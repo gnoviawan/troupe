@@ -344,15 +344,15 @@ async fn after_a_restart_a_full_queue_starts_in_the_same_order() {
     host.engine.start_queue(&tokio::runtime::Handle::current());
     host.until(&ids[2], is_for_the_host(2)).await;
     host.until(&hand_off, is_for_the_host(2)).await;
-    assert_eq!(host.turn(&ids[0]).state, TurnState::Running);
-    assert_eq!(host.turn(&ids[1]).state, TurnState::Running);
+    let runs = |turn: &Turn| turn.state == TurnState::Running;
+    host.until(&ids[0], runs).await;
+    host.until(&ids[1], runs).await;
 
     // Cleo's message is newer than the hand-off and goes before it, and the
     // hand-off leaves a place free.
     let mut releases = releases.into_iter();
     releases.next().unwrap().send(()).unwrap();
-    host.until(&ids[2], |turn| turn.state == TurnState::Running)
-        .await;
+    host.until(&ids[2], runs).await;
     releases.next().unwrap().send(()).unwrap();
     host.until(&hand_off, is_for_the_host(1)).await;
     releases.next().unwrap().send(()).unwrap();

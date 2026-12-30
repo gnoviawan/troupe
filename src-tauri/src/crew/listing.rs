@@ -25,7 +25,8 @@ use std::path::Path;
 
 use super::chat::used;
 use super::seats::Holder;
-use super::store::{CrewStore, CrewView};
+use super::store::CrewStore;
+use super::view::CrewView;
 use crate::acp::session_payload::MaterializedSessionPayload;
 use crate::acp::session_persistence::SessionKind;
 use crate::acp::{SessionIndexEntry, SessionPersistence};

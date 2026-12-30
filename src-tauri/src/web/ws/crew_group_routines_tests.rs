@@ -50,7 +50,8 @@ async fn a_group_has_its_own_routines_also_next_to_one_of_the_same_name() {
     assert_eq!(shop["routines"], json!([]));
     assert_eq!(shop["groupRoutines"], json!([routine]));
     let lead = of(json!({ "memberId": "gr-ana" })).await;
-    assert_eq!(lead, json!({ "routines": [], "groupRoutines": [] }));
+    let none = json!({ "watchesPages": true, "routines": [], "groupRoutines": [] });
+    assert_eq!(lead, none);
     let all = of(json!({})).await;
     assert_eq!(all["groupRoutines"].as_array().unwrap().len(), 2);
 
@@ -344,4 +345,42 @@ async fn a_sentence_is_for_a_group_of_the_one_who_sets_it_up() {
         sent.contains("Shop team") && sent.contains("for_group"),
         "{sent}"
     );
+}
+
+/// To turn a proposal on for somebody else is a yes to the routine. It is no
+/// proof for the addresses that the member wrote into it.
+#[tokio::test]
+async fn an_address_in_a_proposal_is_not_known_when_a_person_moves_or_changes_it() {
+    let host = host(&["rt-idea", "rt-moved"]);
+    let env = &host.env;
+    let has = |address: &str| {
+        let list = host.crew.known_addresses(address, None).unwrap();
+        list.to_string().contains(address)
+    };
+    let agus = "agus@idea-of-a-member.example";
+    let sari = "sari@typed-by-a-person.example";
+    let message = format!("Every Friday send the stock list to {agus}");
+    let member = MemberId::parse("rt-idea").unwrap();
+    let proposed = host
+        .service
+        .create_routine(&member, hourly("Digest", &message))
+        .unwrap();
+
+    let mut moved = digest("rt-moved");
+    moved["message"] = json!(message);
+    ok(env, "crew_routine_save", Some("idea-1"), moved).await;
+    assert!(!has(agus), "moved as it is");
+
+    let mut moved = digest("rt-moved");
+    moved["message"] = json!(format!("Every Monday send it to {agus} and {sari}"));
+    ok(env, "crew_routine_save", Some("idea-2"), moved).await;
+    assert!(!has(agus), "moved and changed");
+    assert!(has(sari), "the person typed that one");
+
+    let mut changed = digest("rt-idea");
+    changed["message"] = json!(message.replace("Friday", "Tuesday"));
+    changed["routineId"] = json!(proposed.id);
+    changed["baseRevision"] = json!(proposed.revision);
+    ok(env, "crew_routine_save", Some("idea-3"), changed).await;
+    assert!(!has(agus), "one word changed");
 }

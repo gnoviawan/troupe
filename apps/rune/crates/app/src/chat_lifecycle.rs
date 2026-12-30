@@ -65,7 +65,8 @@ impl State {
         let request = RESUME_BASE + ui.resume_seq;
         ui.resumes.insert(request, session_id.to_owned());
         log::info!("[chat] resume a stopped chat");
-        self.acp_step(Event::OpenHistorySession(model::acp::OpenHistoryRequest(session_id.to_owned(), None, request)));
+        let options = model::acp::OpenHistoryOptions { one_earlier: self.crew.is_own_talk(session_id), ..Default::default() };
+        self.acp_step(Event::OpenHistorySession(model::acp::OpenHistoryRequest(session_id.to_owned(), Some(options), request)));
     }
 
     /// Whether an action answer is a resume's.

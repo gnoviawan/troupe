@@ -14,7 +14,7 @@ use agent_client_protocol::schema::v1::ContentBlock;
 use parking_lot::Mutex;
 
 use super::sentence::sentence_with;
-use super::words::{own_words, says_something, typed, CUT};
+use super::words::{mark_written_by_ai, own_words, pressed, says_something, typed, CUT};
 use super::CrewStore;
 use crate::crew::draft::DraftText;
 use crate::crew::follow_up::{is_check, request_of};
@@ -22,7 +22,12 @@ use crate::crew::rooms::began_on_phone;
 
 /// The messages of one turn.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Said(Vec<Message>);
+pub struct Said {
+    typed: Vec<Message>,
+    /// Those that an AI wrote and the user sent, such as a press on its button.
+    /// They prove nothing. It needs no proof to stop something or to do less.
+    pressed: Vec<Message>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Message {
@@ -34,6 +39,16 @@ struct Message {
     is_from_phone: bool,
 }
 
+impl Message {
+    fn of(message: &str, is_from_phone: bool) -> Option<Self> {
+        says_something(message).then(|| Self {
+            text: message.to_string(),
+            plain: plain(message),
+            is_from_phone,
+        })
+    }
+}
+
 impl Said {
     #[cfg(test)]
     pub(super) fn of(message: &str) -> Self {
@@ -43,63 +58,82 @@ impl Said {
     }
 
     fn add(&mut self, message: &str, is_from_phone: bool) {
-        if says_something(message) {
-            self.0.push(Message {
-                text: message.to_string(),
-                plain: plain(message),
-                is_from_phone,
-            });
-        }
+        self.typed.extend(Message::of(message, is_from_phone));
     }
 
     /// Whether the user typed any of it on their phone, in the middle of work
     /// that began in Troupe.
     pub(super) fn has_from_phone(&self) -> bool {
-        self.0.iter().any(|message| message.is_from_phone)
+        self.typed.iter().any(|message| message.is_from_phone)
+    }
+
+    /// The messages but those that are `left_out`.
+    #[must_use]
+    pub fn without(mut self, left_out: impl Fn(&str) -> bool) -> Self {
+        for messages in [&mut self.typed, &mut self.pressed] {
+            messages.retain(|message| !left_out(&message.text));
+        }
+        self
     }
 
     /// Whether `quote` stands in one of the messages and says something. "OK"
     /// does not: it proves nothing.
     #[must_use]
     pub fn proves(&self, quote: &str) -> bool {
-        self.message_with(quote, 2).is_some()
+        message_with(&self.typed, quote, 2).is_some()
     }
 
     /// The whole sentence that `quote` was taken from. `None` when it proves
     /// nothing.
     pub(super) fn sentence_with(&self, quote: &str) -> Option<String> {
-        let message = self.message_with(quote, 2)?;
+        let message = message_with(&self.typed, quote, 2)?;
         sentence_with(&message.text, quote)
     }
 
     /// Whether the user wrote this whole line themselves.
     #[must_use]
     pub fn has_line(&self, line: &str) -> bool {
-        self.message_with(line, 3).is_some()
+        message_with(&self.typed, line, 3).is_some()
     }
 
     pub(super) fn messages(&self) -> impl Iterator<Item = &str> {
-        self.0.iter().map(|message| message.text.as_str())
+        self.typed.iter().map(|message| message.text.as_str())
+    }
+
+    /// The sentence with `quote` in what an AI wrote and the user sent, or the
+    /// message that it is all of. Ask it only for what stops something or makes
+    /// it less.
+    #[must_use]
+    pub fn pressed_sentence(&self, quote: &str) -> Option<String> {
+        let Some(message) = message_with(&self.pressed, quote, 2) else {
+            return whole(&self.pressed, quote).map(|message| message.text.clone());
+        };
+        Some(sentence_with(&message.text, quote).unwrap_or_else(|| message.text.clone()))
     }
 
     /// The message that `text` is all of, however short, in small letters and
     /// with its signs: "$3" is quoted as "3" too.
     #[must_use]
     pub fn message(&self, text: &str) -> Option<&str> {
-        let text = bare(text);
-        let mut messages = self.0.iter().map(|message| message.plain.as_str());
-        messages.find(|message| !text.is_empty() && bare(message) == text)
+        whole(&self.typed, text).map(|message| message.plain.as_str())
     }
+}
 
-    /// The first message in which `words`, at least `fewest`, stand.
-    fn message_with(&self, words: &str, fewest: usize) -> Option<&Message> {
-        let words = bare(words);
-        if words.contains(CUT) || !has_words(&words, fewest) {
-            return None;
-        }
-        let mut messages = self.0.iter();
-        messages.find(|message| stands_in(&message.plain, &words))
+/// The one of `messages` that `text` is all of, however short.
+fn whole<'a>(messages: &'a [Message], text: &str) -> Option<&'a Message> {
+    let text = bare(text);
+    let mut messages = messages.iter();
+    messages.find(|message| !text.is_empty() && bare(&message.plain) == text)
+}
+
+/// The first of `messages` in which `words`, at least `fewest`, stand.
+fn message_with<'a>(messages: &'a [Message], words: &str, fewest: usize) -> Option<&'a Message> {
+    let words = bare(words);
+    if words.contains(CUT) || !has_words(&words, fewest) {
+        return None;
     }
+    let mut messages = messages.iter();
+    messages.find(|message| stands_in(&message.plain, &words))
 }
 
 /// [`plain`] without the signs around it.
@@ -193,6 +227,8 @@ pub(super) struct Answers {
     /// The questions that the user answers on their phone, the newest last. The
     /// answer is read a moment after it was given.
     on_phone: Mutex<VecDeque<String>>,
+    /// What an AI proposed last as the user's next message, by the chat.
+    proposed: Mutex<HashMap<String, Vec<String>>>,
 }
 
 /// Nobody types so many answers in that moment.
@@ -350,6 +386,44 @@ impl CrewStore {
         let words = typed(content);
         self.add_words(chat, &words, false);
         self.known.adds(chat, &words);
+        self.user_presses(chat, content);
+    }
+
+    /// Notes what an AI wrote of `content`, which the user sent for the running
+    /// answer of `chat`.
+    pub(crate) fn user_presses(&self, chat: &str, content: &[ContentBlock]) {
+        let words = pressed(content);
+        self.known.presses(chat, &words);
+        let mut chats = self.skills.answers.chats.lock();
+        let answer = chats.get_mut(chat).filter(|answer| answer.is_running);
+        if let Some(answer) = answer {
+            let message = Message::of(&words, false);
+            answer.said.pressed.extend(message);
+        }
+    }
+
+    /// An AI proposes `texts` as the user's next message in `chat`.
+    pub(crate) fn proposes(&self, chat: &str, texts: Vec<String>) {
+        if self.member_of_chat(chat).is_some() {
+            let mut proposed = self.skills.answers.proposed.lock();
+            proposed.insert(chat.to_string(), texts);
+        }
+    }
+
+    /// Says of each text in `content` that is one of those that an AI wrote it.
+    /// An app that does not know the mark sends it as if the user had typed it.
+    pub(crate) fn mark_proposed(&self, chat: &str, content: &mut [ContentBlock]) {
+        let proposed = self.skills.answers.proposed.lock();
+        let Some(proposed) = proposed.get(chat) else {
+            return;
+        };
+        for block in content {
+            if let ContentBlock::Text(text) = block {
+                if proposed.iter().any(|one| one.trim() == text.text.trim()) {
+                    mark_written_by_ai(text);
+                }
+            }
+        }
     }
 
     /// The user typed `text` into the question `question` of the member that
@@ -393,13 +467,14 @@ impl CrewStore {
     }
 
     /// The user wrote `text` where no chat is: a role or a routine. What stood
-    /// in it `before` may be the words of a member. With a `group` it is for
-    /// that group alone.
+    /// in it `before` may be the words of a member, and an address that stood
+    /// there is not the user's when they change what is around it. With a `group`
+    /// it is for that group alone.
     pub(crate) fn user_wrote(&self, group: Option<&str>, text: &str, before: &str) {
-        let before: HashSet<&str> = before.lines().collect();
-        let new = text.lines().filter(|line| !before.contains(line));
+        let old: HashSet<&str> = before.lines().collect();
+        let new = text.lines().filter(|line| !old.contains(line));
         let new = new.collect::<Vec<_>>().join("\n");
-        self.known.wrote(group, &own_words(&new));
+        self.known.wrote(group, &own_words(&new), before);
     }
 }
 

@@ -22,7 +22,8 @@ use crate::State;
 const WRITING: &str = "· writing…";
 
 pub(super) fn view(p: &Page, turn: &Turn) -> El {
-    let mut parts: Vec<El> = Vec::new();
+    // Over the answer, where it stays when the first word comes.
+    let mut parts: Vec<El> = words::stopped_words(turn).map(|words| note(p, words).key("commands-stopped")).into_iter().collect();
     let work = if p.detailed() { super::group_plan::work(p, turn) } else { None };
     let writing = p.room.room.writing(turn);
     // It ended a moment ago, and what stands under it comes in one frame with its end.

@@ -207,8 +207,12 @@ impl RoomsEngine {
 
     /// The turn from the phone that the person's `turn` in `chat` answers
     /// instead: the member goes on with another AI there, and its first message
-    /// is the one that the AI before did not get to.
+    /// is the one that the AI before did not get to. A new topic is no answer to
+    /// anything, also when it begins with the same words.
     async fn answers_for_phone(&self, chat: &str, turn: &str) -> Option<String> {
+        if self.crew.began_topic(chat) {
+            return None;
+        }
         let before = self.crew.chats_before(chat).into_iter().next()?;
         let history = self.acp.persistence()?;
         let new = talks(&history, chat).await.ok()?.into_iter().next()?;

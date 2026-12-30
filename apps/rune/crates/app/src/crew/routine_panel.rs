@@ -1,6 +1,7 @@
 //! The routine panel (mockup 35): what it does, whether it is on, how its last runs went, and
 //! the way to delete it. A side pane on a desktop window, the whole window on a phone.
 
+use model::crew_routine_page::stopped_words;
 use model::crew_routines::{CrewRoutine, Missed, RoutineRun, RunStatus, Whose};
 use rune::{El, col, el, icon, row, text};
 use serde_json::json;
@@ -12,10 +13,10 @@ use ui::{Button, ButtonVariant, Switch, SwitchSize};
 
 use super::form_rows::{FADE, choices_for, removes, small_button};
 use super::local_time;
-use super::routine_app::{count_today, failing_line, failing_reason, offers_edit};
+use super::routine_app::{failing_line, failing_reason, offers_edit, stands_now, watch};
 use super::routine_commands::run_now;
 use super::routine_parts::{
-    ASLEEP, MISSED_LABELS, last_failure, missed_at, panel_when_words, paused_note, picker, runs_failed, time, waits,
+    ASLEEP, MISSED_LABELS, last_failure, missed_at, panel_when_words, paused_note, picker, runs_failed, time, waits, with_items,
 };
 use super::routines::RunsOf;
 use super::routines::whose::{self, Owner};
@@ -42,13 +43,22 @@ pub(super) fn build(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, la
     } else {
         ui::shell::COLLAPSED_RAIL
     };
-    Sheet::new("crew-routine-panel", "Routine")
+    let sheet = Sheet::new("crew-routine-panel", "Routine")
         .pane(phone.map_or(WIDTH, |window| window.0))
         .touch(touch)
         // The design dims the page's content, not the rail or the title bar.
         .page(if touch { 0.0 } else { rail }, ui::shell::TOP_ROW)
-        .child(about(s, t, routine, owner, touch))
-        .child(asleep(s, t, routine, touch, menus))
+        .child(about(s, t, routine, owner, touch));
+    let sheet = if routine.is_page() {
+        // It is looked at again when the computer wakes, so there is nothing to choose.
+        match watch::panel(s, t, routine, touch) {
+            Some(page) => sheet.child(page),
+            None => sheet,
+        }
+    } else {
+        sheet.child(asleep(s, t, routine, touch, menus))
+    };
+    sheet
         .child(recent_runs(s, t, routine, owner, touch))
         .footer(
             removes(t, "Delete routine…", s.routines_locked(), touch)
@@ -143,7 +153,8 @@ fn about(s: &State, t: &'static Tokens, routine: &CrewRoutine, owner: Owner, tou
         Some(owner.name().to_owned()),
         Some(panel_when_words(s, routine)),
         answers_words(s, routine, owner),
-        count_today(s, routine),
+        // The part about the page has it.
+        stands_now(s, routine).filter(|_| !routine.is_page()),
     ];
     let said = said.into_iter().flatten().collect::<Vec<_>>().join(" · ");
     let last_failed = routine.last_run.as_ref().is_some_and(|run| run.status == RunStatus::Failed);
@@ -184,7 +195,16 @@ fn about(s: &State, t: &'static Tokens, routine: &CrewRoutine, owner: Owner, tou
                 .wrap(),
         );
     // Its only moment is gone: say why nothing came of it, and offer the way to run it again.
-    let out = if routine.spent(crate::ids::now_ms() as i64) && last_failed {
+    let out = if let Some(over) = watch::over_words(routine) {
+        out.child(
+            text(over)
+                .key("crew-routine-panel-over")
+                .role("status")
+                .font(sans(if touch { 15.0 } else { 12.0 }, 500.0, if touch { 20.0 } else { 16.0 }))
+                .color(c.foreground)
+                .wrap(),
+        )
+    } else if routine.spent(crate::ids::now_ms() as i64) && last_failed {
         let why = last_failure(s, owner, routine).unwrap_or_else(|| "It failed".to_owned());
         let again = routine.id.clone();
         out.child(
@@ -216,6 +236,7 @@ fn about(s: &State, t: &'static Tokens, routine: &CrewRoutine, owner: Owner, tou
     };
     let now = Button::new("Run now").variant(ButtonVariant::Secondary).disabled(locked || running);
     let now = small_button(t, now, touch).key("crew-routine-panel-run").on_press(move |s: &mut State| s.run_routine(&run));
+    let now = if routine.is_over() { watch::again_button(s, t, routine, "crew-routine-panel", touch) } else { now };
     // Where what is wrong is put right with an Edit, that is the one.
     let change = (!offers_edit(s, routine)).then(|| {
         small_button(t, Button::new("Edit").variant(ButtonVariant::Ghost).disabled(locked), touch)
@@ -267,7 +288,9 @@ fn recent_runs(s: &State, t: &'static Tokens, routine: &CrewRoutine, owner: Owne
     match runs {
         // Older rows stay under the refusal.
         Some(runs) if runs.failed || !runs.rows.is_empty() => {
-            let told = failing_reason(s, owner.name(), routine);
+            // The line over the buttons names the prices, and the run only says that there are several.
+            let page = routine.page_problem().filter(|_| routine.is_failing()).map(stopped_words);
+            let told = page.map(str::to_owned).or_else(|| failing_reason(s, owner.name(), routine));
             out.children(runs.rows.iter().map(|run| run_row(s, t, owner, run, told.as_deref(), touch)))
         }
         Some(runs) if runs.loaded => out.child(heading(t, "It hasn't run yet.", touch)),
@@ -294,7 +317,7 @@ fn run_row(s: &State, t: &'static Tokens, owner: Owner, run: &RoutineRun, told: 
         RunStatus::Cancelled => ("Stopped by you", c.muted_foreground),
         RunStatus::Running | RunStatus::Unknown => ("Ended", c.muted_foreground),
     };
-    let words = run.with_items(run.line(whose::who_ran(s, owner.name(), run), local_time::clock));
+    let words = with_items(s, run, run.line(whose::who_ran(s, owner.name(), run), local_time::clock));
     let fits = !touch && words.chars().count() <= BESIDE;
     let (beside, below) = match run.status {
         RunStatus::Succeeded if !run.late() && fits => (Some(words), None),

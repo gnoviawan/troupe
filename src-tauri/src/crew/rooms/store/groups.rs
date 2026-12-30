@@ -37,7 +37,8 @@ impl RoomStore {
         }
         let db = self.db.lock();
         let running = db.query_row(
-            "SELECT COUNT(*) FROM entry WHERE state = 'running' AND group_id = ?1",
+            "SELECT COUNT(*) FROM entry
+             WHERE state = 'running' AND started_at IS NOT NULL AND group_id = ?1",
             params![group],
             |row| row.get(0),
         )?;

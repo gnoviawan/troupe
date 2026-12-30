@@ -2,6 +2,7 @@
 //! A chat, one prompt and its answer at a time.
 
 use serde_json::json;
+use troupe_protocol::ws::written_by_ai;
 
 use super::*;
 use crate::acp::host_mcp::gateway_harness::Harness;
@@ -52,6 +53,7 @@ fn each_prompt_has_the_last_answer_before_the_next_one() {
         origin: None,
         at: 1_001,
         asked: "Hi".to_string(),
+        is_by_ai: false,
         said: Some("Hello.".to_string()),
     };
     let second = Talk {
@@ -60,8 +62,39 @@ fn each_prompt_has_the_last_answer_before_the_next_one() {
         origin: Some("group".to_string()),
         at: 1_005,
         asked: "Count".to_string(),
+        is_by_ai: false,
         said: None,
     };
     assert_eq!(read("chat-t").unwrap(), [first, second]);
     assert!(matches!(read("nowhere"), Err(ReadChatError::NotFound)));
+}
+
+/// What was asked is the last thing the user sent, and the mark is that one's.
+#[test]
+fn a_talk_says_whether_an_ai_wrote_what_was_asked() {
+    let (harness, _) = Harness::new(&[("chat-t", None)]);
+    let persistence = harness.persistence();
+    let typed = |text: &str| json!({ "content": [{ "type": "text", "text": text }] });
+    let pressed = |text: &str| json!({ "content": [written_by_ai(text)] });
+    for event in [
+        record(1, "user_prompt", pressed("Pay it")),
+        record(2, "user_prompt", typed("Look for it")),
+        record(3, "user_steer", pressed("Look at the first")),
+        record(4, "user_prompt", pressed("Show it")),
+        record(5, "user_steer", typed("In blue")),
+    ] {
+        persistence.enqueue_event(event).unwrap();
+    }
+    let talks = harness.runtime.block_on(talks(persistence, "chat-t"));
+    let talks = talks.unwrap().into_iter();
+    let asked: Vec<_> = talks.map(|talk| (talk.asked, talk.is_by_ai)).collect();
+    let of = |text: &str, is_by_ai: bool| (text.to_string(), is_by_ai);
+    assert_eq!(
+        asked,
+        [
+            of("Pay it", true),
+            of("Look at the first", true),
+            of("In blue", false)
+        ]
+    );
 }

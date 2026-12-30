@@ -3,7 +3,7 @@
 
 use troupe_protocol::ws::{CrewWorkAnswer, CrewWorkFound, CrewWorkState, CrewWorkWhy};
 
-use troupe_crew_words::sent_by_app::ANOTHER_WAY;
+use troupe_crew_words::sent_by_app::{teach_in_group, ANOTHER_WAY, TEACH};
 
 use super::*;
 use crate::acp::orchestrator::WAKE_TURN_PREFIX;
@@ -16,6 +16,9 @@ use crate::web::sink::{AcpEvent, EventSink};
 const ASKED: &str = "Find three coffee suppliers and go on until you have all three.";
 /// What the user asks for in it, as an AI copies it.
 const WORDS: &str = "go on  UNTIL you have all three";
+
+#[path = "until_done_button_tests.rs"]
+mod button_tests;
 
 /// Ana with ben in a group. Nothing runs by itself.
 struct Crew {
@@ -56,6 +59,25 @@ impl Crew {
     /// The user writes `said` in ana's own chat.
     fn asks(&mut self, turn: &str, said: &str) {
         self.runs(&own(), turn, TurnOrigin::User, Some(said));
+    }
+
+    /// The app sends `content` there, as a message or into a running answer.
+    fn gets(&mut self, turn: &str, content: &[ContentBlock], is_added: bool) {
+        let crew = self.host.crew.clone();
+        if is_added {
+            self.asks(turn, "Look for coffee");
+            crew.user_adds(&own(), content);
+        } else {
+            self.asks(turn, &typed(content));
+            crew.user_presses(&own(), content);
+        }
+    }
+
+    /// The user began the job of [`call`], and it goes on.
+    fn has_a_job(&mut self) {
+        self.asks("t1", ASKED);
+        self.call(call(Some(WORDS))).unwrap();
+        self.ends("t1", true);
     }
 
     /// The host starts a turn there that nobody wrote.
@@ -245,32 +267,56 @@ async fn only_the_users_words_make_the_job_smaller() {
     assert_eq!(smaller.work.total, Some(2));
 }
 
-/// "Go on" of the app after the host stopped her. The user pressed a button and
-/// wrote none of the words, so the job still waits for "Keep going". The same
-/// when they reach her in the middle of an answer.
+/// "Go on" of the app after the host stopped her. The user pressed it
+/// and wrote none of the words, so the job still waits for "Keep going".
 #[tokio::test]
 async fn what_go_on_sends_starts_changes_and_ends_no_job() {
     let go_on = [ContentBlock::Text(TextContent::new(ANOTHER_WAY))];
-    let sent = typed(&go_on);
     let quotes = [ANOTHER_WAY, "try another way", "go on, but"];
+    starts_no_job(&go_on, &quotes);
+    changes_no_job(&go_on, &quotes);
+}
+
+/// A person teaches with this press, also a member of a group. It is no job.
+#[tokio::test]
+async fn do_it_like_this_starts_changes_and_ends_no_job() {
+    for sent in [TEACH.to_string(), teach_in_group("Member ana")] {
+        let press = [ContentBlock::Text(TextContent::new(&sent))];
+        let quotes = [sent.as_str(), "do it like this from now on"];
+        starts_no_job(&press, &quotes);
+        changes_no_job(&press, &quotes);
+    }
+    // What the user adds to it is theirs, and another name is no press.
+    for said in [
+        format!("{TEACH} Go on until you have all three."),
+        "@Member ben go on until you have all three, do it like this from now on.".to_string(),
+    ] {
+        let mut crew = Crew::new();
+        crew.asks("t1", &said);
+        let started = crew.call(call(Some(WORDS))).unwrap();
+        assert_eq!(started.work.state, CrewWorkState::Working, "{said}");
+    }
+}
+
+/// `sent` begins an answer of ana's or comes in the middle of one, and she calls
+/// with each of `quotes` out of it.
+fn starts_no_job(sent: &[ContentBlock], quotes: &[&str]) {
     for is_added in [false, true] {
         let mut crew = Crew::new();
-        if is_added {
-            crew.asks("t1", "Look for coffee");
-            crew.host.crew.user_adds(&own(), &go_on);
-        } else {
-            crew.asks("t1", &sent);
-        }
+        crew.gets("t1", sent, is_added);
         for quote in quotes {
             let offered = crew.call(call(Some(quote))).unwrap();
             assert_eq!(offered.work.state, CrewWorkState::Offered, "{quote}");
             assert_eq!(offered.work.words, None, "{quote}");
         }
+    }
+}
 
-        crew.asks("t2", ASKED);
-        crew.call(call(Some(WORDS))).unwrap();
-        crew.ends("t2", true);
-        crew.asks("t3", &sent);
+fn changes_no_job(sent: &[ContentBlock], quotes: &[&str]) {
+    for is_added in [false, true] {
+        let mut crew = Crew::new();
+        crew.has_a_job();
+        crew.gets("t2", sent, is_added);
         for quote in quotes {
             let stop = UntilDone {
                 next: Wish::UserStopped,

@@ -510,6 +510,18 @@ export type CrewMemberChat = {
    * changed. It can still be read, and a turn that began before goes on.
    */
   ended: boolean
+  /**
+   * The talk is long: half of what its AI can hold is in use, the AI had to
+   * cut it down, or the user wrote 60 messages. Only on the personal chat
+   * the member has now. Left out when not, and by older hosts.
+   */
+  isLong?: boolean
+  /**
+   * The user began a new topic after this chat, so the talk goes on under
+   * the line "New topic" in the chat that took its place. Only on a chat
+   * that `ended`. Left out when not, and by older hosts.
+   */
+  newTopic?: boolean
   place: CrewPlace
 }
 
@@ -706,6 +718,119 @@ export type CrewNoteFrom = {
 }
 
 /**
+ * Payload of `crew_page_look`: look at the page of a routine now and not only
+ * at its time. It answers `{ routine }` once that look is over.
+ */
+export type CrewPageLookPayload = {
+  routineId: string
+}
+
+/**
+ * Why a watch turned itself off: `reached`, its price fell under the limit and
+ * the member was told, or `gave_up`, there was no good look for seven days.
+ */
+export type CrewPageOver = 'reached' | 'gave_up' | 'unknown'
+
+export const CrewPageOverValues = ['reached', 'gave_up', 'unknown'] as const
+
+/** A price on a page. */
+export type CrewPagePrice = {
+  amount: number
+  /**
+   * The words that tell it from the other prices of the page, for a person to
+   * pick by. Send them back as `beside` of `when`.
+   */
+  beside?: string
+  /** ISO 4217, `IDR`. */
+  currency: string
+  /**
+   * The amount as Troupe read `shown`, for a person: `$3,500` for "$3.500".
+   * Only there when `shown` can be read in another way too. Show both, so that
+   * a person sees a wrong reading before the page is watched.
+   */
+  readAs?: string
+  /**
+   * For a person: `Rp 1.150.000`. In the words of the page, when it is from its
+   * text.
+   */
+  shown: string
+}
+
+/**
+ * Why a page cannot be watched: the issue code of a refused `crew_page_try` or
+ * save, the `stopReason` of a run that says so, and `problem` of a routine's
+ * `page`.
+ *
+ * `page_address_refused` (it is not https, has a name, password or key in it, or
+ * leads into the network of the host's computer), `page_gone`, `page_refuses`
+ * (the site does not want programs to look at it), `page_sign_in_needed`,
+ * `page_needs_browser` (it has almost no text until its own programs run),
+ * `page_unreadable` (too large, or a picture or a PDF file), `page_moved` (it
+ * leads to another site; watch the page there), `page_no_price`,
+ * `page_price_unclear` (it has several prices and none was picked, or another
+ * one appeared at the place of the one that is watched),
+ * `page_other_currency`, `page_already_under` (only when turning it on: the price
+ * is under the limit now) and `page_no_answer`.
+ */
+export type CrewPageProblem =
+  | 'page_address_refused'
+  | 'page_gone'
+  | 'page_refuses'
+  | 'page_sign_in_needed'
+  | 'page_needs_browser'
+  | 'page_unreadable'
+  | 'page_moved'
+  | 'page_no_price'
+  | 'page_price_unclear'
+  | 'page_other_currency'
+  | 'page_already_under'
+  | 'page_no_answer'
+  | 'unknown'
+
+export const CrewPageProblemValues = [
+  'page_address_refused',
+  'page_gone',
+  'page_refuses',
+  'page_sign_in_needed',
+  'page_needs_browser',
+  'page_unreadable',
+  'page_moved',
+  'page_no_price',
+  'page_price_unclear',
+  'page_other_currency',
+  'page_already_under',
+  'page_no_answer',
+  'unknown'
+] as const
+
+/** The reply to `crew_page_try`: what can be watched there. */
+export type CrewPageTried = {
+  /**
+   * Whether `tell: "changes"` works: it does not on a page that only has a
+   * price Troupe can read.
+   */
+  changes: boolean
+  /** Where the page was found, when it led to another address. */
+  foundAt?: string
+  /** The first lines of what Troupe reads there. */
+  preview: Array<string>
+  /**
+   * One is the price; of several a person picks one. None: no price can be
+   * watched there.
+   */
+  prices: Array<CrewPagePrice>
+}
+
+/**
+ * Payload of `crew_page_try`, a person's press: the host looks at the page now.
+ * It saves nothing.
+ */
+export type CrewPageTryPayload = {
+  /** The whole address, as it stands in `when`. */
+  url: string
+}
+
+/**
  * What one chat of a crew member is for. It never changes for a chat. A
  * client leaves out a chat whose `kind` it does not know.
  */
@@ -801,6 +926,44 @@ export type CrewRetainedChat = {
   name?: string
   /** Older hosts send none: then it is the personal chat. */
   place?: CrewPlace
+}
+
+/**
+ * How a routine that watches a page stands: `page` of a routine. Turning it on
+ * again begins anew. Times are epoch ms.
+ */
+export type CrewRoutinePage = {
+  /** When something last changed that counts. */
+  changedAt?: number
+  /** Where the page is, when `url` of `when` led to another address. */
+  foundAt?: string
+  /** How many lines are left out because they change all the time. */
+  leavesOut?: number
+  /** The last look that worked. Absent until the first one. */
+  lookedAt?: number
+  /**
+   * The next look, which is not a run: `nextRunAt` is left out. Absent while
+   * the routine is off.
+   */
+  nextLookAt?: number
+  /** Set when it turned itself off, with `overAt`. */
+  over?: CrewPageOver
+  overAt?: number
+  /** The price now, of a routine that watches one. */
+  price?: CrewPagePrice
+  /**
+   * With the problem `page_price_unclear`: the prices that may be the one that
+   * is watched, `price` among them when it is still there. A person picks again,
+   * and any save of the routine then begins anew.
+   */
+  prices?: Array<CrewPagePrice>
+  /** Why the page cannot be read, from when it is told until a look works. */
+  problem?: CrewPageProblem
+  /**
+   * Something changed, and it is told later, because the member was told
+   * often enough today.
+   */
+  waits?: boolean
 }
 
 /** One skill in the list of a member, without its steps. */
@@ -2328,6 +2491,22 @@ export type TerminalsWatchState = {
   terminals: Array<WsTerminalSetEntry>
 }
 
+/**
+ * What Troupe says of a text block in its `_meta`, in the content of
+ * `send_prompt` and `steer_prompt` and in what the host recorded of them. It is
+ * not how the block is drawn. A host that does not know it takes the words for
+ * the person's.
+ */
+export type TextBlockMeta = {
+  /**
+   * Only on words that the person sent and did not write: they pressed a
+   * button in a card that an AI drew, or took the message that it proposed.
+   * It stays when they changed some of it. A value that the host does not
+   * know says as well that they are not the person's.
+   */
+  'troupe.dev/writtenBy'?: WrittenBy
+}
+
 /** Who named a chat; a local alias wins over every other source. */
 export type TitleSource =
   | 'background_generated'
@@ -2617,6 +2796,11 @@ export type WebTerminalRoutesChanged = {
   payload: RoutesChanged
   type: 'routes.changed'
 }
+
+/** Who wrote the words of a message, when it wasn't the person who sent it. */
+export type WrittenBy = 'ai'
+
+export const WrittenByValues = ['ai'] as const
 
 /** One element of the `list_agents` reply. Older hosts omit the session lists. */
 export type WsAgentSummary = {
@@ -3064,6 +3248,8 @@ export type WsRequestType =
   | 'crew_routine_ask'
   | 'crew_app_checks'
   | 'crew_app_sample'
+  | 'crew_page_try'
+  | 'crew_page_look'
   | 'crew_initiative'
   | 'crew_initiative_set'
   | 'crew_look_save'
@@ -3291,6 +3477,8 @@ export const WsRequestTypeValues = [
   'crew_routine_ask',
   'crew_app_checks',
   'crew_app_sample',
+  'crew_page_try',
+  'crew_page_look',
   'crew_initiative',
   'crew_initiative_set',
   'crew_look_save',

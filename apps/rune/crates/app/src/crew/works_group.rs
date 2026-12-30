@@ -19,6 +19,7 @@ use rune::{El, IntersectionEntry, IntersectionSpec, Tx, col, icon, row, text};
 use theme::icons as i;
 use troupe_protocol::ws::{CrewWork, CrewWorkPhase as Phase, CrewWorkState as Is};
 
+use super::activity_state::PAGES;
 use super::apart_row::{needs_you, pill};
 use super::group_plan;
 use super::group_transcript::Page;
@@ -35,8 +36,6 @@ use crate::ids::now_ms;
 const DRAWN: f64 = 0.1;
 /// How long a talk that was opened for a card may take to come on screen and to be read.
 const COMES: f64 = 10.0;
-/// How many older pages the way to a card reads before it gives up.
-const PAGES: u32 = 20;
 
 /// Where a card stands. It decides whose jobs and hand-offs can be told of there.
 #[derive(Clone, Copy)]
@@ -376,7 +375,8 @@ impl State {
         }
         let acp = &self.session.chat.acp;
         // A page that did not come before the press is asked for again.
-        let more = way.pages < PAGES
+        let pages = if group.is_some() { PAGES } else { self.pages_back(&talk) };
+        let more = way.pages < pages
             && self.session.status == client::link::Status::Live
             && match group.as_deref().map(|id| self.crew_ui.rooms.group(id)) {
                 Some(room) => room.is_some_and(|room| room.room.has_more && (way.pages == 0 || !room.older_failed)),

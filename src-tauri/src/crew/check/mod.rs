@@ -103,10 +103,12 @@ mod words;
 
 pub(super) use again::{Again, OPENS as CHECK_OPENS};
 pub(super) use alike::sounds_like_troupe;
+pub(crate) use amounts::{money_in, Money, Stands};
 pub(super) use around::Around;
 pub(super) use known::Known;
 pub(super) use look::Looks;
 pub(super) use parts::{has_more_than_words, has_plain_labels, ids_in, shows_who, Ids};
+pub(super) use saved_talks::is_of_person;
 pub use saved_talks::read_saved_talks;
 
 /// Whether a call of `tool_name` sends or posts something, or lets somebody in.
@@ -281,6 +283,9 @@ struct Talk {
     /// The mail addresses the user wrote for this answer. Empty once a request
     /// of it went to one of them.
     named: Vec<Address>,
+    /// The same of what an AI wrote and the user sent, such as a button. It is
+    /// in no other list: such words make nothing known.
+    pressed: Vec<Address>,
     figures: Figures,
 }
 
@@ -291,6 +296,8 @@ struct Talk {
 struct Figures {
     /// The user wrote them for the running answer.
     wrote: Vec<Amount>,
+    /// An AI wrote them, and the user sent them. They explain nothing.
+    pressed: Vec<Amount>,
     /// Tools gave them during the running answer.
     read: Vec<Amount>,
     /// Older ones of the chat, by both, the newest 200.
@@ -318,7 +325,8 @@ enum SlipKind {
     PartOf { factor: u16, than: Figure },
     /// `than` with two digits swapped.
     Swapped { than: Figure },
-    /// The call pays, and the user wrote only this other amount.
+    /// The call pays, and the user wrote only this other amount, or
+    /// sent only this one of an AI.
     Other { than: Figure },
     /// The call pays, and the amount stands nowhere.
     Nowhere,
@@ -329,8 +337,18 @@ enum SlipKind {
 #[cfg_attr(test, derive(Debug))]
 struct Figure {
     shown: String,
-    /// The user wrote it. Otherwise the member read it.
-    by_user: bool,
+    by: By,
+}
+
+/// Where a [`Figure`] comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum By {
+    /// "you wrote"
+    User,
+    /// "your message said": an AI wrote it, and the user sent it, maybe changed.
+    Message,
+    /// "Mia read"
+    Member,
 }
 
 /// One strange thing, with all that its sentence says ([`says`]).
@@ -345,6 +363,9 @@ enum Strange {
     Elsewhere {
         address: Address,
         named: Address,
+        /// An AI wrote `named` in the message that the user sent. Otherwise the
+        /// user wrote it.
+        by_message: bool,
     },
     Link {
         says: String,

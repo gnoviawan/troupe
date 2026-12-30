@@ -433,7 +433,7 @@ async fn send_as_the_queue(
     let config = config.clone();
     let resolve = move |_: &str| Some(config.clone());
     let origin = TurnOrigin::User;
-    let opened = post::open(acp, &store, &member, place, &resolve, origin).await?;
+    let opened = post::open(acp, &store, &member, place, &resolve, origin, None).await?;
     let turn = post::Turn {
         content: "ok".into(),
         pictures: Vec::new(),

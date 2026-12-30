@@ -39,7 +39,7 @@ pub fn queue(count: usize) -> Vec<QueueRow> {
     [("a", "Then run the typecheck"), ("b", "If it passes, update the parity matrix")]
         .iter()
         .take(count)
-        .map(|(id, summary)| QueueRow { id: (*id).into(), summary: (*summary).into(), editable: true })
+        .map(|(id, summary)| QueueRow { id: (*id).into(), summary: (*summary).into(), editable: true, left: false })
         .collect()
 }
 

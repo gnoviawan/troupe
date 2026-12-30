@@ -8,7 +8,7 @@ use std::hash::{Hash, Hasher};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{Address, AddressKind, FindingAbout, Parts, Slip, SlipKind, Strange};
+use super::{Address, AddressKind, By, Figure, FindingAbout, Parts, Slip, Strange};
 use crate::crew::secrets::contains_secret;
 
 /// How the talk shows the turn that asks for it.
@@ -33,16 +33,22 @@ pub(in crate::crew) struct Again {
 struct Thing {
     /// "the amount Rp 2.040.000"
     name: String,
-    /// The amount of the user that it does not fit.
-    wrote: Option<String>,
+    /// The amount of the user's message that it does not fit.
+    than: Option<Figure>,
 }
 
 impl Thing {
     /// `user` is how the sentence calls them.
     fn told(&self, user: &str) -> String {
-        match &self.wrote {
-            Some(wrote) => format!("{} ({user} wrote {wrote})", self.name),
-            None => self.name.clone(),
+        let Some(Figure { shown, by }) = &self.than else {
+            return self.name.clone();
+        };
+        match by {
+            By::Message => {
+                let whose = if user == "I" { "my" } else { "the user's" };
+                format!("{} ({whose} message said {shown})", self.name)
+            }
+            By::User | By::Member => format!("{} ({user} wrote {shown})", self.name),
         }
     }
 }
@@ -57,14 +63,17 @@ impl std::fmt::Debug for Again {
 impl Again {
     /// `request` is of [`request_of`].
     pub(super) fn of<'a>(strange: impl Iterator<Item = &'a Strange>, request: u64) -> Self {
-        let (mut kinds, mut things, mut ids) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut kinds, mut things, mut ids) = (Vec::new(), Vec::<Thing>::new(), Vec::new());
         for one in strange {
             let (kind, thing) = named(one);
             if !kinds.contains(&kind) {
                 kinds.push(kind);
             }
-            if !things.contains(&thing) {
-                things.push(thing);
+            let same = things.iter_mut().find(|other| other.name == thing.name);
+            match same {
+                // One thing, whatever is wrong with it.
+                Some(same) => same.than = same.than.take().or(thing.than),
+                None => things.push(thing),
             }
             ids.push(id_of(one, request));
         }
@@ -77,6 +86,10 @@ impl Again {
 
     pub(in crate::crew) fn is_empty(&self) -> bool {
         self.kinds.is_empty()
+    }
+
+    pub(super) fn count(&self) -> usize {
+        self.things.len()
     }
 
     pub(in crate::crew) fn ids(&self) -> &[u64] {
@@ -137,7 +150,10 @@ pub(super) fn id_of(strange: &Strange, request: u64) -> u64 {
         | Strange::Link {
             goes_to: address, ..
         } => (address.kind, &address.key).hash(&mut hasher),
-        Strange::Amount(slip) => (&slip.shown, user_wrote(slip), request).hash(&mut hasher),
+        Strange::Amount(slip) => {
+            let than = user_sent(slip).map(|than| &than.shown);
+            (&slip.shown, than, request).hash(&mut hasher);
+        }
     }
     hasher.finish()
 }
@@ -159,15 +175,15 @@ fn named(strange: &Strange) -> (&'static str, Thing) {
     let without = kind.strip_suffix(" to").unwrap_or(kind);
     if contains_secret(shown) {
         let name = without.to_string();
-        return (without, Thing { name, wrote: None });
+        return (without, Thing { name, than: None });
     }
     let name = format!("{kind} {shown}");
-    let wrote = match strange {
-        Strange::Amount(slip) => user_wrote(slip).filter(|wrote| !contains_secret(wrote)),
+    let than = match strange {
+        Strange::Amount(slip) => user_sent(slip).filter(|than| !contains_secret(&than.shown)),
         _ => None,
     };
-    let wrote = wrote.map(str::to_string);
-    (without, Thing { name, wrote })
+    let than = than.cloned();
+    (without, Thing { name, than })
 }
 
 fn kind_of(address: &Address, about: FindingAbout) -> &'static str {
@@ -179,15 +195,10 @@ fn kind_of(address: &Address, about: FindingAbout) -> &'static str {
     }
 }
 
-/// The user's own amount that this one does not fit.
-fn user_wrote(slip: &Slip) -> Option<&str> {
-    match &slip.kind {
-        SlipKind::Times { than, .. }
-        | SlipKind::PartOf { than, .. }
-        | SlipKind::Swapped { than }
-        | SlipKind::Other { than } => than.by_user.then_some(than.shown.as_str()),
-        SlipKind::Nowhere => None,
-    }
+/// The amount in the user's message that this one does not fit: they or an AI
+/// wrote it.
+fn user_sent(slip: &Slip) -> Option<&Figure> {
+    slip.kind.than().filter(|than| than.by != By::Member)
 }
 
 /// "a, b and c", and after the eighth "and 4 more".

@@ -790,7 +790,7 @@ fn an_empty_chat_starts_on_the_picked_agent_without_a_switch() {
 /// An agent that never ran here has no lists yet: what was picked for it goes along all the same.
 #[test]
 fn an_empty_chat_starts_with_the_picks_for_an_agent_without_lists() {
-    let sent_with = |picked: Value| {
+    let sent_with = |picked: Value, cached: Option<Value>, still_there: bool| {
         let mut s = empty_chat("/w/alpha");
         s.agents_loaded(Some(json!([{ "id": "cfg", "name": "A", "command": "a-acp" }, { "id": "cfg-b", "name": "B", "command": "b-acp" }])));
         s.composer_switch(&host(), SwitchAct::Agent("cfg-b".into()), &mut rune::Tx::default());
@@ -799,13 +799,25 @@ fn an_empty_chat_starts_with_the_picks_for_an_agent_without_lists() {
         switching["pendingOptions"] = picked;
         rest.insert("switching".into(), switching);
         assert!(!s.session.chat.acp.agent_options_cache.contains_key("cfg-b"));
+        if let Some(cached) = cached {
+            s.session.chat.acp.agent_options_cache.insert("cfg-b".into(), cached);
+        }
+        if !still_there {
+            s.session.composer.agents.retain(|agent| agent.id == "cfg");
+            s.launch_workspace_act(&host(), WorkspaceAct::Mode(Mode::Existing));
+        }
         send(&mut s);
         s
     };
     let all = json!({ "modelId": "fast", "modeId": "plan", "configValues": { "effort": "high" } });
-    assert_eq!(sent_with(all.clone()).session.composer.restart_shown["chat-1"], all);
+    assert_eq!(sent_with(all.clone(), None, true).session.composer.restart_shown["chat-1"], all);
+    let empty = json!({ "models": { "availableModels": [] }, "modes": { "availableModes": [] }, "configOptions": [] });
+    assert_eq!(sent_with(all.clone(), Some(empty), true).session.composer.restart_shown["chat-1"], all, "empty lists tell nothing");
+    let gone = sent_with(all, None, false);
+    assert_eq!(gone.session.composer.launching.as_ref().map(|l| l.config_id.as_str()), Some("cfg"), "the picked agent was removed");
+    assert!(!gone.session.composer.restart_shown.contains_key("chat-1"), "its picks are not the other agent's");
 
-    let mut s = sent_with(json!({ "modelId": "fast" }));
+    let mut s = sent_with(json!({ "modelId": "fast" }), None, true);
     s.launch_spawned(Ok(Some(json!({ "agentId": "agent-2" }))));
     let advertised = json!({ "sessionId": "chat-9", "models": {
         "currentModelId": "opus",

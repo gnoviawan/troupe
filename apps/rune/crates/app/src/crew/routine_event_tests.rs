@@ -9,7 +9,7 @@ use troupe_protocol::ws::DeviceAccess;
 
 use super::*;
 use crate::crew::app_source::{Checks, Issue, Look, Part};
-use crate::crew::routine_draft::{Draft, Field};
+use crate::crew::routine_draft::{Draft, Field, Start};
 use crate::crew::routine_event_scenes::{apps, sample};
 use crate::crew::routines::Then;
 use crate::crew_routines_tests::{answer, calls, dialog, frame, proposal, routine, set_message, with};
@@ -171,7 +171,7 @@ fn turning_on_without_an_app_says_what_to_do_and_sends_nothing() {
     let mut s = with(&[]);
     s.new_routine("mia");
     set_message(&mut s, "Tell me.");
-    draft(&mut s).set_from_app(true);
+    draft(&mut s).set_start(Start::App);
     s.crew_source_tick();
     answer(&mut s, "crew_app_checks", Ok(apps()));
     s.submit_routine(Then::Close);
@@ -186,7 +186,7 @@ fn waiting() -> State {
     let mut s = with(&[]);
     s.new_routine("mia");
     set_message(&mut s, "Tell me what needs an answer.");
-    draft(&mut s).set_from_app(true);
+    draft(&mut s).set_start(Start::App);
     s.crew_source_tick();
     answer(&mut s, "crew_app_checks", Ok(apps()));
     let picker = &mut draft(&mut s).event.picker;
@@ -235,8 +235,10 @@ fn a_save_that_was_given_up_sends_nothing_when_the_app_answers() {
     type Leave = fn(&mut State);
     let ways: [Leave; 3] = [
         routine_dialog::close,
-        |s| draft(s).set_from_app(false),
-        |s| s.crew_ui.routines.relink(),
+        |s| draft(s).set_start(Start::Clock),
+        |s| {
+            s.crew_ui.routines.relink();
+        },
     ];
     for leave in ways {
         let mut s = waiting();
@@ -257,11 +259,11 @@ fn a_save_that_was_given_up_sends_nothing_when_the_app_answers() {
 #[test]
 fn each_side_keeps_what_was_typed() {
     let mut s = editing();
-    draft(&mut s).set_from_app(false);
+    draft(&mut s).set_start(Start::Clock);
     draft(&mut s).time = TextEdit::new("09:30");
-    draft(&mut s).set_from_app(true);
+    draft(&mut s).set_start(Start::App);
     assert!(draft(&mut s).untouched());
-    draft(&mut s).set_from_app(false);
+    draft(&mut s).set_start(Start::Clock);
     s.submit_routine(Then::Close);
     assert_eq!((&saved(&s)["when"]["kind"], &saved(&s)["when"]["expr"]), (&json!("cron"), &json!("30 9 * * *")));
 }
@@ -283,20 +285,20 @@ fn another_detail_is_saved_with_the_rest_of_the_trigger() {
 fn hours_and_cadence_are_read_back_and_checked() {
     let mut s = editing();
     let event = &mut draft(&mut s).event;
-    assert_eq!((event.every_ms, event.between), (420_000, true));
-    event.to = TextEdit::new("8:00");
+    assert_eq!((event.rhythm.every_ms, event.rhythm.between), (420_000, true));
+    event.rhythm.to = TextEdit::new("8:00");
     s.submit_routine(Then::Close);
     assert_eq!(dialog(&s).error, Some((Field::When, "Pick two different times.".to_owned())));
     let event = &mut draft(&mut s).event;
-    event.to = TextEdit::new("21:30");
-    event.every_ms = 3_600_000;
+    event.rhythm.to = TextEdit::new("21:30");
+    event.rhythm.every_ms = 3_600_000;
     s.submit_routine(Then::Close);
     let when = &saved(&s)["when"];
     assert_eq!(when["active_hours"], json!({"from": "08:00", "to": "21:30", "timezone": "Asia/Jayapura"}));
     assert_eq!(when["every_ms"], 3_600_000);
 
     let mut s = editing();
-    draft(&mut s).event.between = false;
+    draft(&mut s).event.rhythm.between = false;
     s.submit_routine(Then::Close);
     assert!(saved(&s)["when"].get("active_hours").is_none());
 }
@@ -304,8 +306,8 @@ fn hours_and_cadence_are_read_back_and_checked() {
 #[test]
 fn new_hours_are_in_this_devices_zone() {
     let mut event = Event::new("mia");
-    event.between = true;
-    let hours = event.hours("Asia/Jakarta").expect("times").expect("hours");
+    event.rhythm.between = true;
+    let hours = event.rhythm.hours("Asia/Jakarta").expect("times").expect("hours");
     assert_eq!((hours.from.as_str(), hours.to.as_str(), hours.timezone.as_str()), ("08:00", "20:00", "Asia/Jakarta"));
 }
 
@@ -317,7 +319,7 @@ fn the_form_says_what_it_looks_for_and_how_often() {
     // An hour and a day have words of their own.
     for (ms, words) in [(3_600_000, "Every hour"), (86_400_000, "Once a day")] {
         let mut s = editing();
-        draft(&mut s).event.every_ms = ms;
+        draft(&mut s).event.rhythm.every_ms = ms;
         assert!(says(&runtime_with(s, DESKTOP), words), "{words}");
     }
 }
@@ -340,7 +342,7 @@ fn a_late_answer_for_another_choice_is_dropped() {
 fn closing_the_dialog_ends_its_reads() {
     let mut s = with(&[]);
     s.new_routine("mia");
-    draft(&mut s).set_from_app(true);
+    draft(&mut s).set_start(Start::App);
     s.crew_source_tick();
     let call = calls(&s, "crew_app_checks")[0].0;
     routine_dialog::close(&mut s);
@@ -375,7 +377,7 @@ fn an_older_host_keeps_routines_at_a_time() {
     let mut s = with(&[]);
     s.new_routine("mia");
     set_message(&mut s, "Tell me.");
-    draft(&mut s).set_from_app(true);
+    draft(&mut s).set_start(Start::App);
     s.crew_source_tick();
     answer(&mut s, "crew_app_checks", Err(("not_implemented", "`crew_app_checks` is not implemented by this server")));
     draft(&mut s).when_open = true;
@@ -387,7 +389,7 @@ fn an_older_host_keeps_routines_at_a_time() {
     assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some(said)));
     assert!(present(&rt, "crew-how-to-update") && present(&rt, "crew-source-again"));
     let mut s = rt.state;
-    draft(&mut s).set_from_app(false);
+    draft(&mut s).set_start(Start::Clock);
     s.submit_routine(Then::Close);
     assert_eq!(saved(&s)["when"]["kind"], "cron");
 }
@@ -406,9 +408,9 @@ fn a_device_that_may_only_look_sees_the_check_and_asks_nothing() {
     for half in ["crew-routine-start/0", "crew-routine-start/1"] {
         assert!(!present(&rt, half), "it can't change what starts it");
     }
-    assert!(draft(&mut rt.state).event.between);
+    assert!(draft(&mut rt.state).event.rhythm.between);
     tap(&mut rt, "crew-routine-between");
-    assert!(draft(&mut rt.state).event.between, "nor its hours");
+    assert!(draft(&mut rt.state).event.rhythm.between, "nor its hours");
     for key in ["crew-source-app-pick", "crew-source-tool-pick", "crew-routine-every-pick", "crew-routine-between"] {
         assert!(locked(&rt, key).is_some_and(|label| !label.is_empty()), "{key} is still read out");
     }
@@ -565,8 +567,8 @@ fn parts_changed_twice_are_named_as_the_form_names_them() {
     let mut s = editing();
     draft(&mut s).name = TextEdit::new("My mail");
     set_message(&mut s, "My words.");
-    draft(&mut s).event.every_ms = 1_800_000;
-    draft(&mut s).event.from = TextEdit::new("09:00");
+    draft(&mut s).event.rhythm.every_ms = 1_800_000;
+    draft(&mut s).event.rhythm.from = TextEdit::new("09:00");
     let mut newer = event(routine("a"));
     newer["revision"] = json!(5);
     newer["name"] = json!("Their mail");
@@ -756,7 +758,7 @@ fn signing_in_leaves_the_dialog_for_the_app() {
     routine_dialog::close(s);
     s.new_routine("mia");
     assert_eq!(dialog(s).message.text, written);
-    assert!(dialog(s).from_app && dialog(s).when_open);
+    assert!(dialog(s).is_app() && dialog(s).when_open);
     assert_eq!((dialog(s).event.picker.app_name(), &dialog(s).event.picker.checks), (Some("Shopee Seller"), &Checks::Wanted));
     routine_dialog::close(s);
     s.new_routine("mia");
@@ -768,7 +770,7 @@ fn a_new_routine_left_empty_brings_nothing_back() {
     for typed in [false, true] {
         let mut s = with(&[]);
         s.new_routine("mia");
-        draft(&mut s).set_from_app(true);
+        draft(&mut s).set_start(Start::App);
         if typed {
             set_message(&mut s, "Tell me.");
         }

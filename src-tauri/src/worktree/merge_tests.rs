@@ -25,6 +25,8 @@ fn repo_with_diverged_topic() -> tempfile::TempDir {
     git_in(p, &["config", "user.email", "t@t.test"]);
     git_in(p, &["config", "user.name", "t"]);
     git_in(p, &["config", "commit.gpgsign", "false"]);
+    // Git for Windows would check files out with CRLF.
+    git_in(p, &["config", "core.autocrlf", "false"]);
     git_in(p, &["checkout", "-q", "-b", "main"]);
     std::fs::write(p.join("a.txt"), "a\n").unwrap();
     git_in(p, &["add", "a.txt"]);

@@ -23,6 +23,7 @@ use super::model::{
     Layout, NamedTemplate, NodeId, NodeKind, NodeSpec, Op, Run, RunId, RunPolicy, RunTrigger,
     Schedule, Step,
 };
+use super::page::Door;
 use super::policy;
 use super::schedule;
 use super::scope::{self, Scope};
@@ -194,6 +195,7 @@ impl AutomationService {
             mcp_servers,
             mcp_client: Arc::new(RmcpClient),
             member_chats,
+            pages: Door::public(),
         })?;
         Ok(Self::new(engine, history))
     }

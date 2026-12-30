@@ -28,6 +28,7 @@ fn ran(store: &RoomStore, run: &str, end: End, at: i64) -> Turn {
         command: Some(&command),
         via: None,
         routine: Some(&by),
+        new_topic: false,
     };
     let ana = Target {
         member_id: "ana".to_string(),

@@ -407,9 +407,13 @@ fn a_store_from_before_the_mark_opens_and_an_older_host_reads_it_after() {
     assert_eq!(
         later,
         [
+            // It has a default.
+            "entry.commands_stopped INTEGER 1",
             "entry.files_json TEXT 0",
             "entry.follows TEXT 0",
             "entry.looked_json TEXT 0",
+            // It has a default.
+            "entry.new_topic INTEGER 1",
             // It has a default.
             "entry.only_files INTEGER 1",
             "entry.ran_on_json TEXT 0",

@@ -227,3 +227,31 @@ fn a_new_width_drops_the_selection_and_searches_again() {
     assert!(s.refresh_terminal_finds(&[], 1.1));
     assert!(found(&s).line > 0, "the needle is on a later line now");
 }
+
+/// Lines that came in since the view was last held don't count twice after Find went to a match.
+#[test]
+fn finds_next_match_stays_on_screen_with_output_pending() {
+    let mut s = crate::tests::showing_alpha();
+    let cells = std::sync::Arc::new(std::sync::Mutex::new(Term::with_scrollback(40, 5, 500)));
+    let print = |from: usize, to: usize| {
+        let mut term = cells.lock().unwrap();
+        for n in from..to {
+            term.advance(format!("{} {n}\r\n", if n == 20 { "needle" } else { "line" }).as_bytes());
+        }
+    };
+    print(0, 100);
+    let mut view = TermView::new(cells.clone());
+    view.hold_lines();
+    view.scrolled = 10;
+    view.find = Some(Find { edit: rune::TextEdit::new("needle"), ..Find::default() });
+    s.session.terms.views.insert("pty-1".into(), view);
+    s.refresh_terminal_finds(&[], 1.0);
+    assert_eq!(s.session.terms.views["pty-1"].find.as_ref().expect("the bar").matches.len(), 1);
+    s.session.terms.views.get_mut("pty-1").expect("a view").scrolled = 10;
+    print(100, 108);
+    s.terminal_find_step("pty-1", false);
+    s.session.terms.views.get_mut("pty-1").expect("a view").hold_lines();
+    let term = cells.lock().unwrap();
+    let top = term.screen_start() - s.session.terms.views["pty-1"].scrolled;
+    assert!((top..top + 5).contains(&20), "the match is at line 20, the screen starts at {top}");
+}

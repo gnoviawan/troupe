@@ -1668,9 +1668,12 @@ pub(super) async fn run_command_loop(
 
             AcpCommand::Steer {
                 session_id,
+                turn_id,
                 content,
                 reply,
-            } => super::steer::run_steer(&cx, &driver_state, session_id, content, reply),
+            } => {
+                super::steer::run_steer(&cx, &driver_state, session_id, turn_id, content, reply);
+            }
 
             AcpCommand::CancelPrompt {
                 session_id,

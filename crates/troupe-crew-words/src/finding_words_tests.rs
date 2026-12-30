@@ -39,7 +39,11 @@ fn every_address_link_and_number_is_found_in_a_sentence() {
     );
     assert_eq!(
         pieces("amount", Some("Rp 2.040.000"), "Rp 2.040.000 is ten times the Rp 204.000 you wrote."),
-        ["Rp 2.040.000", "204.000"]
+        ["Rp 2.040.000", "Rp 204.000"]
+    );
+    assert_eq!(
+        pieces("amount", Some("350000"), "Your message said USD 1.257,50. This pays 350000. The 3.5 stays."),
+        ["USD 1.257,50", "350000", "3.5"]
     );
     assert_eq!(
         pieces("account", Some("8877 001 223"), "First time to account 8877 001 223. It stood in a mail Mia read."),

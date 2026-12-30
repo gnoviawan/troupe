@@ -18,7 +18,7 @@ fn folder(id: &str, path: &str) -> Value {
 
 /// Mia has these, on a computer that takes folders.
 fn has(s: &mut State, folders: &[Value]) {
-    s.crew.takes_folders = true;
+    s.crew.takes.folders = true;
     if let Some(mia) = s.crew.members.iter_mut().find(|m| m.id == "mia") {
         mia.rest.insert("folders".into(), json!(folders));
     }
@@ -120,7 +120,7 @@ pub fn code_folders_scene(s: &mut State) {
 /// `--scene code-crew-hire-folders`: a hire that will work in a project and in a folder.
 pub fn code_hire_folders_scene(s: &mut State) {
     super::code_scenes::code_hire_profile_scene(s);
-    s.crew.takes_folders = true;
+    s.crew.takes.folders = true;
     if let Some(e) = &mut s.crew_ui.editor {
         e.works.projects = vec!["shop".into()];
         e.works.folders = vec![format!("{DOCUMENTS}/Invoices 2026")];

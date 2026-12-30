@@ -7,8 +7,8 @@ use agent_client_protocol::schema::v1::{ContentBlock, TextContent};
 use serde_json::json;
 use troupe_crew_words::sent_by_app::ANOTHER_WAY;
 use troupe_protocol::ws::{
-    CrewMemberSkills, CrewPlace, CrewSkillFields, CrewSkillOfferState, CrewSkillPayload,
-    CrewSkillSetPayload, CrewSkillUndoPayload, CrewSkillWhy, CrewSkills,
+    written_by_ai, CrewMemberSkills, CrewPlace, CrewSkillFields, CrewSkillOfferState,
+    CrewSkillPayload, CrewSkillSetPayload, CrewSkillUndoPayload, CrewSkillWhy, CrewSkills,
 };
 
 use super::*;
@@ -175,18 +175,26 @@ fn an_idea_of_her_own_waits_for_the_user() {
     assert_eq!(ana.skills().offers[0].state, CrewSkillOfferState::Gone);
 }
 
-/// "Go on" after the host stopped her: the user pressed a button, and wrote
-/// none of the words. The same when it reaches her in the middle of an answer.
+/// "Go on" after the host stopped her, or a button that an AI drew: the user
+/// pressed it, and wrote none of the words. The same when it reaches her in the
+/// middle of an answer.
 #[test]
-fn what_go_on_sends_is_nobodys_wish_to_learn() {
+fn what_a_button_sends_is_nobodys_wish_to_learn() {
     let go_on = [ContentBlock::Text(TextContent::new(ANOTHER_WAY))];
-    for quote in [ANOTHER_WAY, "try another way", "go on, but"] {
+    let drawn = [serde_json::from_value(written_by_ai(SAID)).unwrap()];
+    for (sent, quote) in [
+        (&go_on, ANOTHER_WAY),
+        (&go_on, "try another way"),
+        (&go_on, "go on, but"),
+        (&drawn, SAID),
+        (&drawn, "put the total on top"),
+    ] {
         for is_added in [false, true] {
             let ana = ana();
-            let said = (!is_added).then(|| typed(&go_on));
+            let said = (!is_added).then(|| typed(sent));
             let _answering = ana.store.answers(OWN, Some("t1"), None, said.as_deref());
             if is_added {
-                ana.store.user_adds(OWN, &go_on);
+                ana.store.user_adds(OWN, sent);
             }
             let mut wish = wish(NAME);
             wish.because = Some(quote.to_string());

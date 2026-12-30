@@ -13,6 +13,7 @@ use theme::icons as i;
 
 use super::local_time;
 use super::offer_rows::{self, Offered};
+use super::routine_app::watch;
 use super::routine_parts::when_words;
 use super::routines::RoutinesUi;
 use super::routines::whose::{self, Owner};
@@ -164,6 +165,9 @@ impl State {
 /// What a routine that was suggested does now, after "is": "on, next run tomorrow 08:00".
 fn standing(s: &State, routine: &CrewRoutine) -> String {
     let now = now_ms() as i64;
+    if routine.is_over() {
+        return "done watching".to_owned();
+    }
     if routine.spent(now) {
         let ran = routine.last_run.as_ref().is_some_and(|run| run.status == RunStatus::Succeeded);
         let how = if ran { "done" } else { "over" };
@@ -206,8 +210,7 @@ fn button(s: &State, look: Look, row: &Row) -> Option<El> {
 }
 
 fn glyph(t: &'static Tokens, routine: &CrewRoutine, side: f32) -> El {
-    let glyph = if routine.is_event() { &i::INBOX } else { &i::CALENDAR_CLOCK };
-    icon(glyph, side).color(t.colors.muted_foreground).a11y_hidden()
+    icon(watch::glyph(routine), side).color(t.colors.muted_foreground).a11y_hidden()
 }
 
 /// What the turn with the chat's own id `turn` suggested, for under its answer. None when there is

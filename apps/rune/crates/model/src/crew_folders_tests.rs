@@ -75,6 +75,6 @@ fn an_older_host_does_not_say_that_it_takes_folders() {
     let mut crew = crate::crew::State::default();
     for (view, takes) in [(json!({"members": []}), false), (json!({"members": [], "takesFolders": true}), true), (json!({"members": []}), false)] {
         crew.apply_watch(view).expect("a view");
-        assert_eq!(crew.takes_folders, takes);
+        assert_eq!(crew.takes.folders, takes);
     }
 }

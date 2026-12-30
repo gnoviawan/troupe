@@ -37,6 +37,8 @@ pub struct QueueRow {
     pub id: String,
     pub summary: String,
     pub editable: bool,
+    /// It was meant for the topic before, so it goes out only when the person sends it.
+    pub left: bool,
 }
 
 /// What the panel draws: the composer's key, the rows, whether the list is open, and whether
@@ -212,6 +214,16 @@ fn queue_row<S: 'static>(t: &Tokens, spec: &QueueSpec, n: usize, item: &QueueRow
         .child(actions)
 }
 
+/// How many `wait`. Those that were left behind would seem to go out by themselves.
+fn head_words(rows: &[QueueRow], wait: &str) -> String {
+    let (count, left) = (rows.len(), rows.iter().filter(|row| row.left).count());
+    match left {
+        0 => format!("{count} {wait}"),
+        left if left == count => format!("{count} from the topic before"),
+        left => format!("{count} {wait}, {left} from before"),
+    }
+}
+
 /// The panel, or nothing with an empty queue. A hairline closes it off from the field.
 pub fn queue_panel<S: 'static>(t: &'static Tokens, spec: &QueueSpec, on: &OnQueue<S>) -> Option<El> {
     if spec.rows.is_empty() {
@@ -219,11 +231,10 @@ pub fn queue_panel<S: 'static>(t: &'static Tokens, spec: &QueueSpec, on: &OnQueu
     }
     let c = &t.colors;
     let key = spec.key;
-    let count = spec.rows.len();
     let toggle = on.clone();
     let (count_words, clear_words) = match spec.teammate {
-        Some(_) => (format!("{count} waiting"), "Take all back"),
-        None => (format!("{count} queued"), "Clear queue"),
+        Some(_) => (head_words(spec.rows, "waiting"), "Take all back"),
+        None => (head_words(spec.rows, "queued"), "Clear queue"),
     };
     let clear = queue_icon(t, format!("{key}-queue-clear"), &i::X, clear_words.to_owned(), clear_words, QueueAct::Clear, on);
     let head = if spec.phone { row_height(true) } else { 32.0 };

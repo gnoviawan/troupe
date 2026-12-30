@@ -51,7 +51,14 @@ impl TermView {
     /// Keeps the lines being read in place while output comes in below them: `scrolled` counts
     /// from the bottom, which moved (xterm.js holds its viewport the same way).
     pub(crate) fn hold_lines(&mut self) {
-        let Ok(term) = self.cells.lock() else { return };
+        let cells = self.cells.clone();
+        if let Ok(term) = cells.lock() {
+            self.hold_to(&term);
+        }
+    }
+
+    /// [`Self::hold_lines`] for a buffer already locked, which then can't move under the caller.
+    pub(crate) fn hold_to(&mut self, term: &troupe_term::Term) {
         let start = term.screen_start();
         let end = (term.alt_screen(), term.cols(), term.dropped() + start);
         let same = (end.0, end.1) == (self.end.0, self.end.1);
@@ -446,7 +453,7 @@ impl State {
     }
 
     /// The active pane's active tab, when it is a terminal this client shows.
-    fn shown_active_terminal(&self) -> Option<String> {
+    pub(crate) fn shown_active_terminal(&self) -> Option<String> {
         let active = &self.session.workspace.tree().active_pane_id;
         model::workspace::leaves(self.session.workspace.root())
             .into_iter()

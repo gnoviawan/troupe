@@ -439,7 +439,7 @@ impl State {
 
     fn open_from_history(&mut self, session_id: &str, attach_only: bool, why: Why) {
         let request = self.open_request(why);
-        let options = OpenHistoryOptions { attach_only, ..Default::default() };
+        let options = OpenHistoryOptions { attach_only, one_earlier: self.crew.is_own_talk(session_id), ..Default::default() };
         self.acp_step(Event::OpenHistorySession(OpenHistoryRequest(session_id.to_owned(), Some(options), request)));
     }
 
@@ -465,7 +465,7 @@ impl State {
         let Some(session) = self.session.chat.acp.sessions.get(session_id) else { return };
         if session.status == SessionStatus::Error {
             // A crashed chat keeps its error notice; its next send tries again.
-            let queued = self.session.chat.acp.prompt_queues.get(session_id).map_or(0, Vec::len);
+            let queued = self.session.chat.acp.queued_to_go(session_id);
             log::warn!("[chat] reopening a crashed chat failed; {queued} queued");
             if queued > 0 {
                 self.toasts.push(self.now, ui::overlay::ToastKind::Error, CRASH_RESUME_FAILED_QUEUED, None);
@@ -476,7 +476,7 @@ impl State {
             return;
         }
         let recorded = model::acp::queries::is_resume_failure_error(session.last_error.as_ref().and_then(Option::as_deref));
-        let queued = self.session.chat.acp.prompt_queues.get(session_id).map_or(0, Vec::len);
+        let queued = self.session.chat.acp.queued_to_go(session_id);
         log::warn!(
             "[chat] automatic resume of a stopped chat did not reconnect ({}; {queued} queued); manual Resume chat offered",
             if rejected.is_some() || recorded { "resume error" } else { "no live agent" }

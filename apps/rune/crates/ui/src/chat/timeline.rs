@@ -279,6 +279,9 @@ pub fn rows(messages: &[ChatMessage], tools: &[Object], switches: &[Value], acti
             },
             Entry::Message(i) => items.push(Item::Message(i)),
             Entry::Tool(i) => items.push(Item::Tool(i)),
+            // The chat before this line is only read when the reader gets there. Until then nothing
+            // stands over the line, so it says nothing.
+            Entry::Switch(i) if items.is_empty() && model::acp::does_read_on(&switches[i]) => {}
             Entry::Switch(i) => items.push(Item::Switch(i)),
         }
     }

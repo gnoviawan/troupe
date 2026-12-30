@@ -210,10 +210,14 @@ async fn a_member_with_another_ai_does_not_wait_for_the_limit_of_the_old_one() {
 }
 
 /// The person picked another AI in the member's own chat. A job that knew no
-/// end of the limit goes on there too, and neither begins anew.
+/// end of the limit goes on there too, and neither begins anew. After a new topic
+/// the AI is the same, so one that waits for the limit keeps its time, and one
+/// that stands still goes on only from its card.
 #[tokio::test]
-async fn a_job_in_the_members_own_chat_goes_on_with_the_ai_that_was_picked() {
-    for until in [Some(now_ms() + 60 * 60 * 1000), None] {
+async fn a_job_in_the_members_own_chat_moves_to_the_chat_that_takes_over() {
+    let in_an_hour = now_ms() + 60 * 60 * 1000;
+    let cases = [Some(in_an_hour), None].map(|until| [(until, false), (until, true)]);
+    for (until, new_topic) in cases.into_iter().flatten() {
         let host = host(&["ana"], Some("ana"));
         let (turns, mut ends) = holds(2);
         let (old, new) = (chat_of("ana"), "ana-on-another-ai");
@@ -229,17 +233,34 @@ async fn a_job_in_the_members_own_chat_goes_on_with_the_ai_that_was_picked() {
         let job = host.until_job("ana", "the end of the answer", heard).await;
         let limit = TurnEnd::AiLimit { until };
         host.engine.work_hears(&job.id, limit).unwrap();
-        assert_eq!(host.job("ana").why, Some(CrewWorkWhy::AiLimit));
+        let job_at_limit = host.job("ana");
+        assert_eq!(job_at_limit.why, Some(CrewWorkWhy::AiLimit));
 
         let member = host.crew.state().member("ana").cloned().unwrap();
         let picked = GoOn {
             agent: "another-ai",
             instead_of: &old,
             may_approve: true,
+            new_topic,
         };
+        // The person cannot begin a topic while a job waits by itself.
+        let _installed = test_install::install(Arc::clone(&host.engine));
+        assert_eq!(has_job_that_goes_on(&old), until.is_some());
         let goes_on = host.crew.goes_on_in(&member, &picked, new, true);
         goes_on.unwrap();
         host.set_paused("ana", false);
+        if new_topic {
+            let moved = |job: &Work| job.chat_id == new;
+            host.until_job("ana", "the new chat", moved).await;
+            assert!(host.engine.end_works_left());
+            let now = host.job("ana");
+            let before = (job_at_limit.state, until, job_at_limit.rounds);
+            assert_eq!((now.state, now.next_at, now.rounds), before);
+            if until.is_some() {
+                continue;
+            }
+            host.press(&now, CrewWorkAnswer::GoOn);
+        }
         host.in_round("ana", 1).await;
         let now = host.job("ana");
         assert_eq!((now.id, now.chat_id.as_str()), (job.id, new));

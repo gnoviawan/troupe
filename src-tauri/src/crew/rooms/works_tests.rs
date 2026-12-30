@@ -35,7 +35,7 @@ pub fn told(chat: &str, turn: &str, by: TurnBy) -> Told {
         goal: "Three suppliers".to_string(),
         total: None,
         parts: vec![part("One", true), part("Two", false), part("Three", false)],
-        is_only_less: false,
+        takes_away: TakesAway::Nothing,
         next: Wish::GoOn,
         wait_ms: None,
         why: None,

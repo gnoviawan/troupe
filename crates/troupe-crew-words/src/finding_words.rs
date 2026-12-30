@@ -36,7 +36,7 @@ impl Finding {
     }
 
     /// Where an address, a link or an amount stands in [`Self::sentence`]. Each reads from left to
-    /// right, whatever is beside it.
+    /// right, whatever is beside it. A currency in front of an amount belongs to it.
     #[must_use]
     pub fn values(&self) -> Vec<Range<usize>> {
         let says = self.sentence();
@@ -47,13 +47,16 @@ impl Finding {
             found.extend(places.filter(|place| stands_alone(says, place)));
         }
         let mut from = 0;
+        let mut currency = None;
         for word in says.split(char::is_whitespace) {
             let start = from;
             from = start + word.len() + says[start + word.len()..].chars().next().map_or(0, char::len_utf8);
             let left = word.trim_start_matches(AROUND);
             let start = start + word.len() - left.len();
             let bare = left.trim_end_matches(AROUND);
-            let place = start..start + bare.len();
+            let begins = currency.take().filter(|_| bare.starts_with(|c: char| c.is_ascii_digit()));
+            currency = is_currency(word).then_some(start);
+            let place = begins.unwrap_or(start)..start + bare.len();
             let taken = found.iter().any(|other| other.start < place.end && place.start < other.end);
             if !taken && is_value(bare) {
                 found.push(place);
@@ -73,6 +76,11 @@ fn stands_alone(says: &str, place: &Range<usize>) -> bool {
     let (before, after) = (&says[..place.start], &says[place.end..]);
     let ends = after.strip_prefix('.').is_none_or(|rest| !rest.starts_with(char::is_alphanumeric));
     !before.ends_with(|c: char| c == '.' || inside(c)) && !after.starts_with(inside) && ends
+}
+
+/// "Rp" and "USD", and not the first word of a sentence.
+fn is_currency(word: &str) -> bool {
+    matches!(word, "Rp" | "RM") || (word.len() == 3 && word.bytes().all(|b| b.is_ascii_uppercase()))
 }
 
 /// An address, a site, a link or a number with its dots.

@@ -566,6 +566,30 @@ fn an_offer_is_kept_as_the_person_changed_it() {
 }
 
 #[test]
+fn an_address_in_a_line_of_the_member_is_not_the_users_when_they_change_the_line() {
+    let ana = ana();
+    let has = |address: &str| {
+        let list = ana.store.known_addresses(address, None).unwrap();
+        list.to_string().contains(address)
+    };
+    let step = |day: &str| format!("Send it to agus@kopilain.example on {day}");
+    let own = draft(None, &[&step("Friday")], CrewPlace::Personal);
+    let offer = ana.learns(Lesson::Ask(own, CrewSkillWhy::OwnIdea, Vec::new()));
+    let changed = fields(
+        "Invoices",
+        &[&step("Monday"), "Ask sari@pasar.example first"],
+    );
+    let kept = ana.answers_with(&offer, true, Some(changed)).unwrap();
+    assert!(!has("agus@kopilain.example"), "in an offer");
+    assert!(has("sari@pasar.example"));
+
+    let skill = ana.reads(&kept.skill_id.unwrap()).skill;
+    ana.writes_over(&skill.id, skill.rev, &[&step("Sunday")])
+        .unwrap();
+    assert!(!has("agus@kopilain.example"), "in a skill");
+}
+
+#[test]
 fn an_offer_that_waits_stays_however_many_come_after_it() {
     let mut book = Book::new(1);
     let offers = |book: &mut Book, name: &str| {

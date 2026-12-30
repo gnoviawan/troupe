@@ -58,6 +58,8 @@ pub struct Seat<'a> {
     pub place: Place<'a>,
     /// It takes no new turn. One that began before goes on, and can still ask.
     pub ended: bool,
+    /// The person began a new topic after it. The talk goes on under that line.
+    pub new_topic: bool,
 }
 
 impl Seat<'_> {
@@ -139,6 +141,7 @@ impl State {
                 name: Some(&m.name),
                 place: Place::Personal,
                 ended: false,
+                new_topic: false,
             })
         });
         let placed = self.seats.placed.iter().filter_map(move |(id, chat)| {
@@ -152,6 +155,7 @@ impl State {
                     place => place,
                 },
                 ended: chat.ended,
+                new_topic: chat.ended && chat.new_topic,
             })
         });
         // The same id can be hired again; that is somebody else.
@@ -161,6 +165,7 @@ impl State {
             name: chat.name.as_deref().filter(|name| !name.trim().is_empty()),
             place: chat.place.as_ref().map_or(Place::Personal, Place::of),
             ended: true,
+            new_topic: false,
         });
         own.chain(placed).chain(left)
     }
@@ -169,6 +174,13 @@ impl State {
     #[must_use]
     pub fn seat(&self, chat: &str) -> Option<Seat<'_>> {
         self.seats().find(|seat| seat.chat == chat)
+    }
+
+    /// Whether this is a teammate's own chat of now, and the talk in it is long enough that answers
+    /// can get slower.
+    #[must_use]
+    pub fn is_long_talk(&self, chat: &str) -> bool {
+        self.seats.placed.iter().any(|(_, row)| row.chat_id == chat && row.is_long && !row.ended)
     }
 
     /// Who worked in this chat and left the crew since. None for the own chat of somebody who left,
@@ -196,6 +208,12 @@ impl State {
     pub fn chats_in<'a>(&'a self, group: &'a str) -> impl Iterator<Item = Seat<'a>> {
         self.seats()
             .filter(move |seat| seat.place == Place::Group(group))
+    }
+
+    /// Whether this is the chat in which the user talks with a teammate.
+    #[must_use]
+    pub fn is_own_talk(&self, chat: &str) -> bool {
+        self.seat(chat).is_some_and(|seat| seat.member.is_some() && seat.is_personal())
     }
 
     /// Whether the user only reads this chat: it is the crew's, and not a teammate's own.

@@ -20,7 +20,7 @@ use crate::crew::requests::ApprovalRequest;
 use crate::crew::store::now_ms;
 use crate::crew::{CrewStore, MemberId};
 
-const CHAT: &str = "chat";
+pub(super) const CHAT: &str = "chat";
 const APPS: [&str; 11] = [
     "bank",
     "calendar",
@@ -40,24 +40,24 @@ const SEED: &str = "budi@tokorasa.id sari@tokosari.example dina@kopiarunika.exam
     https://instagram.com/kopiarunika";
 
 /// Mia with every app. She works without asking, and has read all there is.
-struct Shop {
+pub(super) struct Shop {
     dir: tempfile::TempDir,
-    store: Arc<CrewStore>,
+    pub(super) store: Arc<CrewStore>,
     apps: Vec<McpServerEntry>,
     asked: usize,
     chat: &'static str,
 }
 
 /// What came of one request.
-struct Asked {
+pub(super) struct Asked {
     /// Allowed without the user.
-    passes: bool,
+    pub(super) passes: bool,
     guard: Option<String>,
-    says: Vec<String>,
+    pub(super) says: Vec<String>,
 }
 
 impl Shop {
-    fn open() -> Self {
+    pub(super) fn open() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(CrewStore::open(dir.path()));
         let mut mia = crate::crew::test_member("mia");
@@ -82,7 +82,7 @@ impl Shop {
     }
 
     /// The user wrote `said`, or nobody did.
-    fn begins(&self, said: Option<&str>) {
+    pub(super) fn begins(&self, said: Option<&str>) {
         self.store.known.begins(self.chat, false, said);
     }
 
@@ -95,7 +95,7 @@ impl Shop {
     }
 
     /// An app's tool `name` gives `answer`.
-    fn gives(&self, name: &str, answer: &Value) {
+    pub(super) fn gives(&self, name: &str, answer: &Value) {
         self.gave(json!({"kind": "other", "title": name, "rawOutput": answer}));
     }
 
@@ -124,7 +124,13 @@ impl Shop {
         .unwrap()
     }
 
-    fn asks(&mut self, name: &str, arguments: &Value, is_looked_into: bool, answer: &str) -> Asked {
+    pub(super) fn asks(
+        &mut self,
+        name: &str,
+        arguments: &Value,
+        is_looked_into: bool,
+        answer: &str,
+    ) -> Asked {
         let mut request = self.request(name);
         let id = request.request_id.clone();
         let mut context = GuardContext::from_raw(Some(arguments));
@@ -151,7 +157,7 @@ impl Shop {
     }
 
     /// The lines on one request, which the user refuses.
-    fn says(&mut self, name: &str, arguments: Value) -> Vec<String> {
+    pub(super) fn says(&mut self, name: &str, arguments: Value) -> Vec<String> {
         self.asks(name, &arguments, true, "no").says
     }
 
@@ -320,8 +326,13 @@ fn two_weeks_of_the_shop_have_few_lines_and_every_wrong_one_among_them() {
         ]
     );
     let file = std::fs::read_to_string(shop.dir.path().join("crew-requests.json")).unwrap();
-    for value in ["roaster", "gmial", "8877", "2.040.000"] {
-        assert!(!file.contains(value));
+    // Whole account numbers: four digits also stand in the ids and times of the file by chance.
+    let accounts = ["8877 001 223", "8877001223", "8877 555 100", "8877555100"];
+    for value in ["roaster", "gmial", "2.040.000"]
+        .into_iter()
+        .chain(accounts)
+    {
+        assert!(!file.contains(value), "{value}");
     }
 }
 
@@ -636,6 +647,8 @@ fn what_was_said_before_another_ai_counts_after_it() {
             agent: "codex-acp",
             instead_of: old,
             may_approve: true,
+            // Then she begins a new topic, and keeps the AI she has.
+            new_topic: new == "third",
         };
         shop.store.goes_on_in(&mia, &picked, new, true).unwrap();
         shop.chat = new;
@@ -730,7 +743,7 @@ fn a_request_waits_no_longer_for_all_that_is_known() {
     let many: Vec<String> = (0..4_900)
         .map(|at| format!("p{at}@shop{at}abc.example"))
         .collect();
-    shop.store.known.wrote(None, &many.join("\n"));
+    shop.store.known.wrote(None, &many.join("\n"), "");
     // People wait 5 ms for it at most. Tests are built without speed, on
     // computers that do other things too, so there is much room here. To compare
     // it letter by letter with each of the 4,900 would still not fit.

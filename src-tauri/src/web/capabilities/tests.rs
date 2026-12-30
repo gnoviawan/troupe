@@ -319,6 +319,8 @@ fn view_only_may_read_but_not_mutate() {
         // Reads that start a member's apps and show what is in them.
         "crew_app_checks",
         "crew_app_sample",
+        "crew_page_try",
+        "crew_page_look",
         "set_default_claude_account",
         "set_project_claude_account",
         "set_chat_claude_account",

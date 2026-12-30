@@ -11,6 +11,7 @@ use super::model::{
     AgentMcpServer, AgentPolicy, AgentTool, Automation, McpToolPolicy, NodeHosts, NodeSecrets,
     NodeSpec, RunPolicy, Schedule, Trigger,
 };
+use super::page;
 use super::schedule::{next_runs, BACKOFF_LADDER_MS};
 
 const PREVIEW_RUNS: usize = 3;
@@ -127,6 +128,9 @@ pub fn trigger_summary(trigger: &Trigger) -> String {
         Trigger::Event {
             event: EventTrigger::AppItems(source),
         } => events::summary(source, None),
+        Trigger::Event {
+            event: EventTrigger::Page(watch),
+        } => page::summary(watch),
     }
 }
 

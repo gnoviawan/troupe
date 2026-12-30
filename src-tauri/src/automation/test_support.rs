@@ -400,6 +400,7 @@ mod engine_support {
     use crate::automation::agents::AgentRegistry;
     use crate::automation::engine::{Clock, Engine, EngineDeps, HttpConfig, MemberChats};
     use crate::automation::mcp::{McpClient, ProjectMcpServers};
+    use crate::automation::page::Door;
     use crate::automation::secrets::{SecretError, SecretVault, Secrets};
     use crate::automation::store::AutomationStore;
 
@@ -481,7 +482,15 @@ mod engine_support {
         mcp_client: Arc<dyn McpClient>,
     ) -> TestEngine {
         let store = Arc::new(AutomationStore::open_in_memory().unwrap());
-        build(store, root, vault, http, mcp_servers, mcp_client, None)
+        build(
+            store,
+            root,
+            vault,
+            http,
+            (mcp_servers, mcp_client),
+            None,
+            Door::shut(),
+        )
     }
 
     /// [`test_engine`] over `store`, so a second engine can stand in for a
@@ -494,7 +503,7 @@ mod engine_support {
     ) -> TestEngine {
         let none: ProjectMcpServers = Arc::new(|_| Vec::new());
         let client = crate::automation::mcp::test_support::FakeMcp::new();
-        build(store, root, vault, http, none, client, None)
+        build(store, root, vault, http, (none, client), None, Door::shut())
     }
 
     /// An engine on an in-memory store that posts routines to `chats`, with
@@ -506,9 +515,9 @@ mod engine_support {
             std::env::temp_dir(),
             Arc::new(MemoryVault::default()),
             HttpConfig::default(),
-            none,
-            crate::automation::mcp::test_support::FakeMcp::new(),
+            (none, crate::automation::mcp::test_support::FakeMcp::new()),
             chats,
+            Door::shut(),
         )
     }
 
@@ -525,9 +534,28 @@ mod engine_support {
             std::env::temp_dir(),
             Arc::new(MemoryVault::default()),
             HttpConfig::default(),
-            servers,
-            client,
+            (servers, client),
             Some(chats),
+            Door::shut(),
+        )
+    }
+
+    /// An engine on `store` whose members have no apps and chat in `chats`, and
+    /// whose routines reach pages through `pages`.
+    pub fn test_engine_with_pages(
+        store: Arc<AutomationStore>,
+        chats: Arc<dyn MemberChats>,
+        pages: Door,
+    ) -> TestEngine {
+        let none: ProjectMcpServers = Arc::new(|_| Vec::new());
+        build(
+            store,
+            std::env::temp_dir(),
+            Arc::new(MemoryVault::default()),
+            HttpConfig::default(),
+            (none, crate::automation::mcp::test_support::FakeMcp::new()),
+            Some(chats),
+            pages,
         )
     }
 
@@ -536,9 +564,9 @@ mod engine_support {
         root: PathBuf,
         vault: Arc<dyn SecretVault>,
         http: HttpConfig,
-        mcp_servers: ProjectMcpServers,
-        mcp_client: Arc<dyn McpClient>,
+        (mcp_servers, mcp_client): (ProjectMcpServers, Arc<dyn McpClient>),
         member_chats: Option<Arc<dyn MemberChats>>,
+        pages: Door,
     ) -> TestEngine {
         let clock = FakeClock::at(1_000);
         let agents = Arc::new(AgentRegistry::in_memory());
@@ -554,6 +582,7 @@ mod engine_support {
             mcp_servers,
             mcp_client,
             member_chats,
+            pages,
         })
         .unwrap();
         TestEngine {

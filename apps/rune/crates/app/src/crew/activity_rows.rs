@@ -22,7 +22,7 @@ use super::activity_state::turn_of_run;
 use super::local_time;
 use super::remembered::{Way, way};
 use super::routine_app::Fix;
-use super::routine_parts::time;
+use super::routine_parts::{time, with_items};
 use super::routines::whose::{Owner, who_ran};
 use super::schedule::small;
 use crate::State;
@@ -457,7 +457,7 @@ fn detail(s: &State, entry: &Row, name: &str) -> (String, bool) {
         What::Failed(run) | What::Stopped(run) | What::Skipped(run) => (run.line(who_ran(s, name, run), local_time::clock), false),
         // A group that keeps to itself does not say here what came of it. That it went well is said above.
         What::Done(run) if run.whose.group().is_some() && run.summary.is_none() && !run.late() => (String::new(), false),
-        What::Done(run) => (run.with_items(run.result(name, local_time::clock)), false),
+        What::Done(run) => (with_items(s, run, run.result(name, local_time::clock)), false),
         What::Handed(handed) => (handed.about(), false),
         What::Capped(_) => (String::new(), false),
         What::NotDone(turn) => {

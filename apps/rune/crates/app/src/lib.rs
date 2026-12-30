@@ -157,6 +157,7 @@ mod composer_drafts_tests;
 mod composer_fold;
 #[cfg(test)]
 mod composer_fold_tests;
+mod composer_from_ai;
 mod composer_keys;
 mod composer_launch_focus;
 #[cfg(test)]
@@ -307,6 +308,10 @@ mod crew_idea_places_tests;
 mod crew_routine_keep_tests;
 #[cfg(test)]
 mod crew_hire_keep_tests;
+#[cfg(test)]
+mod crew_page_looks_tests;
+#[cfg(test)]
+mod crew_page_routines_tests;
 #[cfg(test)]
 mod crew_routines_tests;
 #[cfg(test)]
@@ -743,6 +748,9 @@ mod term_keys;
 mod term_kill;
 mod term_layout;
 mod term_menu;
+mod term_paste;
+#[cfg(target_arch = "wasm32")]
+mod term_paste_web;
 mod term_select;
 mod connection;
 mod link_open;
@@ -1330,7 +1338,10 @@ fn setup_with_config(state: &mut State, wake: Waker, config: Option<Config>) {
     ui::markdown::wake_on_web_diagrams(wake.clone());
     state.formulas.set_waker(wake.clone());
     #[cfg(target_arch = "wasm32")]
-    composer_attach_web::install_drop(wake.clone());
+    {
+        composer_attach_web::install_drop(wake.clone());
+        term_paste_web::install(wake.clone());
+    }
     if let Some(config) = config {
         // The web client asks `/health` first: a server in setup mode or one that refuses its
         // token shows a first-run screen before the link starts.
@@ -1585,12 +1596,14 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= state.crew_faces.arrived();
     changed |= state.crew_code_tick();
     changed |= state.crew_routines_tick();
+    state.page_shown_tick(tx);
     state.crew_suggested_tick();
     changed |= state.crew_source_tick();
     changed |= state.crew_initiative_poll(tx);
     state.about_tab_poll(tx);
     changed |= state.crew_apart_tick(tx);
     changed |= state.crew_rooms_tick();
+    state.crew_long_talk_tick();
     let (files_changed, next_file_line) = state.crew_outbox_tick(now);
     changed |= files_changed;
     state.crew_remembered_tick();
@@ -1615,6 +1628,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= state.crew_talk_end_tick(tx);
     changed |= state.crew_work_way_tick(tx);
     changed |= state.crew_intro_tick();
+    changed |= state.crew_left_words_tick();
     changed |= state.crew_other_ai_tick();
     changed |= state.crew_approvals_tick(now, tx);
     state.crew_approval_settings_tick();
@@ -1784,6 +1798,39 @@ fn window_spec() -> AppSpec<State> {
             ("crew-phone-turned-off", crew::phone_turned_off_scene),
             ("crew-today-phone-broken", crew::today_phone_broken_scene),
             ("crew-today-phone-broken-light", crew::today_phone_broken_light_scene),
+            ("crew-topic", crew::new_topic_scenes::chat_scene),
+            ("crew-topic-light", crew::new_topic_scenes::chat_light_scene),
+            ("code-crew-topic", crew::new_topic_scenes::code_chat_scene),
+            ("crew-topic-waits", crew::new_topic_scenes::waits_scene),
+            ("crew-topic-refused", crew::new_topic_scenes::refused_scene),
+            ("code-crew-topic-refused", crew::new_topic_scenes::code_refused_scene),
+            ("code-crew-topic-away", crew::new_topic_scenes::code_away_scene),
+            ("crew-topic-reply", crew::new_topic_scenes::reply_scene),
+            ("code-crew-topic-reply", crew::new_topic_scenes::code_reply_scene),
+            ("crew-topic-add", crew::new_topic_scenes::add_scene),
+            ("code-crew-topic-add", crew::new_topic_scenes::code_add_scene),
+            ("crew-topic-left", crew::new_topic_scenes::left_scene),
+            ("code-crew-topic-left", crew::new_topic_scenes::code_left_scene),
+            ("crew-topics", crew::new_topic_scenes::topics_scene),
+            ("crew-topics-light", crew::new_topic_scenes::topics_light_scene),
+            ("code-crew-topics", crew::new_topic_scenes::code_topics_scene),
+            ("crew-topic-new", crew::new_topic_scenes::new_scene),
+            ("crew-long-talk", crew::new_topic_scenes::long_scene),
+            ("crew-long-talk-light", crew::new_topic_scenes::long_light_scene),
+            ("code-crew-long-talk", crew::new_topic_scenes::code_long_scene),
+            ("crew-group-topic", crew::new_topic_scenes::group_scene),
+            ("code-crew-group-topic", crew::new_topic_scenes::code_group_scene),
+            ("crew-group-topics", crew::new_topic_scenes::group_topics_scene),
+            ("crew-group-topics-light", crew::new_topic_scenes::group_topics_light_scene),
+            ("code-crew-group-topics", crew::new_topic_scenes::code_group_topics_scene),
+            ("crew-group-topic-add", crew::new_topic_scenes::group_add_scene),
+            ("crew-group-topic-asks", crew::new_topic_scenes::group_asks_scene),
+            ("crew-group-topic-stopped", crew::new_topic_scenes::group_stopped_scene),
+            ("code-crew-group-topic-stopped", crew::new_topic_scenes::code_group_stopped_scene),
+            ("crew-group-topic-waits", crew::new_topic_scenes::group_waits_scene),
+            ("code-crew-group-topic-waits", crew::new_topic_scenes::code_group_waits_scene),
+            ("crew-group-long-talk", crew::new_topic_scenes::group_long_scene),
+            ("code-crew-group-long-talk", crew::new_topic_scenes::code_group_long_scene),
             ("crew-chat-reply", crew::chat_reply_scene),
             ("crew-group-reply", crew::group_reply_scene),
             ("crew-group-replied", crew::group_replied_scene),
@@ -1956,6 +2003,32 @@ fn window_spec() -> AppSpec<State> {
             ("crew-schedule-group-asked-light", crew::routines::group_scenes::asked_light_scene),
             ("code-crew-routine-group-new", crew::routines::group_scenes::code_new_scene),
             ("code-crew-routine-group-panel", crew::routines::group_scenes::code_panel_scene),
+            ("crew-routine-page-new", crew::routines::page_scenes::new_scene),
+            ("crew-routine-page-new-light", crew::routines::page_scenes::new_light_scene),
+            ("crew-routine-page-looking", crew::routines::page_scenes::looking_scene),
+            ("crew-routine-page-price", crew::routines::page_scenes::price_scene),
+            ("crew-routine-page-prices", crew::routines::page_scenes::prices_scene),
+            ("crew-routine-page-prices-light", crew::routines::page_scenes::prices_light_scene),
+            ("crew-routine-page-changes", crew::routines::page_scenes::changes_scene),
+            ("crew-routine-page-currency", crew::routines::page_scenes::currency_scene),
+            ("crew-routine-page-failed", crew::routines::page_scenes::failed_scene),
+            ("crew-routine-page-low", crew::routines::page_scenes::low_scene),
+            ("crew-routine-page-lower", crew::routines::page_scenes::lower_scene),
+            ("crew-routine-page-suggested", crew::routines::page_scenes::suggested_scene),
+            ("crew-routine-page-suggested-found", crew::routines::page_scenes::suggested_found_scene),
+            ("crew-routine-page-edit", crew::routines::page_scenes::edit_scene),
+            ("crew-routine-page-panel", crew::routines::page_scenes::panel_scene),
+            ("crew-routine-page-panel-changes", crew::routines::page_scenes::panel_changes_scene),
+            ("crew-routine-page-panel-gone", crew::routines::page_scenes::panel_gone_scene),
+            ("crew-routine-page-panel-looked", crew::routines::page_scenes::panel_looked_scene),
+            ("crew-routine-page-panel-reached", crew::routines::page_scenes::panel_reached_scene),
+            ("crew-routine-page-panel-reached-light", crew::routines::page_scenes::panel_reached_light_scene),
+            ("crew-routine-page-panel-unclear", crew::routines::page_scenes::panel_unclear_scene),
+            ("crew-routines-pages", crew::routines::page_scenes::rows_scene),
+            ("crew-schedule-pages", crew::routines::page_scenes::schedule_scene),
+            ("crew-schedule-pages-light", crew::routines::page_scenes::schedule_light_scene),
+            ("crew-schedule-pages-all", crew::routines::page_scenes::schedule_all_scene),
+            ("code-automations-crew-pages", crew::routines::page_scenes::code_scene),
             ("crew-group-routines", crew::routines::talk_scenes::talk_scene),
             ("crew-group-routines-detailed", crew::routines::talk_scenes::detailed_scene),
             ("crew-group-routines-light", crew::routines::talk_scenes::light_scene),
@@ -2088,6 +2161,8 @@ fn window_spec() -> AppSpec<State> {
             ("crew-check-alike-light", crew::check_alike_light_scene),
             ("crew-check-amount", crew::check_amount_scene),
             ("crew-check-asked", crew::check_asked_scene),
+            ("crew-check-button", crew::check_button_scene),
+            ("crew-check-button-light", crew::check_button_light_scene),
             ("crew-check-command", crew::check_command_scene),
             ("crew-check-edit", crew::check_edit_scene),
             ("crew-check-group", crew::check_group_scene),

@@ -10,12 +10,14 @@ mod knows;
 mod made;
 mod messenger;
 mod names;
+mod pages;
 mod payloads;
 mod remembered;
 mod skills;
 mod ssh;
 mod watch;
 mod works;
+mod written_by;
 
 pub use agents::*;
 pub use crew::*;
@@ -25,12 +27,14 @@ pub use knows::*;
 pub use made::*;
 pub use messenger::*;
 pub use names::*;
+pub use pages::*;
 pub use payloads::*;
 pub use remembered::*;
 pub use skills::*;
 pub use ssh::*;
 pub use watch::*;
 pub use works::*;
+pub use written_by::*;
 
 #[cfg(test)]
 mod made_tests;

@@ -200,6 +200,8 @@ pub struct Hooks<S> {
     pub beside: Option<Beside<S>>,
     /// What a person's message answers. A member's chat sets it.
     pub replied: Option<Replied<S>>,
+    /// The switch markers, by id, where a new topic began and no agent changed. A member's chat has some.
+    pub topics: Vec<String>,
     /// Whose chat this is, when a crew member has it: a turn's work row says their name.
     pub worker: Option<String>,
     pub worker_waits: Waits,
@@ -304,6 +306,7 @@ impl<S> Clone for Hooks<S> {
             end_open: self.end_open,
             beside: self.beside.clone(),
             replied: self.replied.clone(),
+            topics: self.topics.clone(),
             worker: self.worker.clone(),
             worker_waits: self.worker_waits,
             folds: self.folds.clone(),
@@ -343,6 +346,7 @@ impl<S> Default for Hooks<S> {
             end_open: false,
             beside: None,
             replied: None,
+            topics: Vec::new(),
             worker: None,
             worker_waits: Waits::No,
             folds: None,

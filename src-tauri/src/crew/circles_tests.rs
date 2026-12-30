@@ -37,14 +37,28 @@ struct Turn {
     has_helper: bool,
     /// What the host heard when it stopped the turn last.
     times: Cell<Option<u32>>,
+    /// How many times the member was to be told.
+    told: Cell<u32>,
+}
+
+/// After how many of the same step the turn ends, when it does.
+fn stopped_at(again: Option<Again>) -> Option<u32> {
+    match again {
+        Some(Again::Stop(times)) => Some(times),
+        Some(Again::Tell) | None => None,
+    }
 }
 
 impl Turn {
     fn hears(&self, type_: &'static str, payload: Value) -> bool {
         let event = event(type_, payload);
-        let times = self
+        let again = self
             .circles
             .hears(CHAT, &event, || true, || self.has_helper);
+        if again == Some(Again::Tell) {
+            self.told.set(self.told.get() + 1);
+        }
+        let times = stopped_at(again);
         self.times.set(times.or(self.times.get()));
         times.is_some()
     }
@@ -221,7 +235,7 @@ fn a_step_of_more_than_ten_seconds_waits_for_something() {
         let circles = &turn.circles;
         let went_on = circles.hears_tool(CHAT, &begins, true, begin, || false);
         assert_eq!(went_on, None);
-        circles.hears_tool(CHAT, &ends, false, end, || false)
+        stopped_at(circles.hears_tool(CHAT, &ends, false, end, || false))
     };
     let ten = begin + LONGEST_STEP;
     let more = ten + Duration::from_millis(1);
@@ -344,6 +358,24 @@ fn what_the_member_is_told_and_the_next_turn_begin_anew() {
     assert_eq!(turn.reads_same(1), [1], "the tenth");
 }
 
+/// Once for each run of the same step, long before the turn is stopped.
+#[test]
+fn the_member_is_told_at_the_third_step_and_not_again() {
+    let mut turn = Turn::default();
+    turn.reads_same(2);
+    assert_eq!(turn.told.get(), 0);
+    turn.reads_same(1);
+    assert_eq!(turn.told.get(), 1);
+    assert_eq!(turn.reads_same(7), [7], "it still ends at the tenth");
+    assert_eq!(turn.told.get(), 1);
+    turn.reads_same(2);
+    turn.reads("b.txt", "Nothing there.");
+    turn.reads_same(2);
+    assert_eq!(turn.told.get(), 1, "it did something else in between");
+    turn.reads_same(1);
+    assert_eq!(turn.told.get(), 2);
+}
+
 /// Each chat has steps of its own.
 #[test]
 fn steps_of_two_chats_are_not_taken_together() {
@@ -356,7 +388,7 @@ fn steps_of_two_chats_are_not_taken_together() {
             let now = Instant::now();
             for (tool, begins) in [(begins, true), (ends, false)] {
                 let times = circles.hears_tool(chat, &tool, begins, now, || false);
-                assert_eq!(times, None, "{chat}");
+                assert_eq!(stopped_at(times), None, "{chat}");
             }
         }
     }

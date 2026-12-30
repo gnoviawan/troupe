@@ -275,6 +275,7 @@ pub(crate) fn hooks_pane(s: &State, session: Option<&str>, workspace: Option<&st
         end_open: session.is_some_and(|id| s.made_end_open(id)),
         beside: crate::crew::reply::in_code(s, session),
         replied: crate::crew::reply::quote_in_code(s, session),
+        topics: session.map(|id| s.topics_in(id)).unwrap_or_default(),
         // Of somebody an older host kept no name of there is nobody to name.
         worker: session.and_then(|id| s.crew_chat_member(id)).map(|m| m.name.clone()).filter(|name| name != model::crew_activity::PAST),
         worker_waits: match session.filter(|id| s.crew_chat_member(id).is_some() && s.chat_waiting(id) > 0) {
@@ -459,6 +460,7 @@ impl State {
             return log::info!("[chat] Edit ignored: the composer holds a message that is on its way");
         }
         self.composer_draft_seeded(&host);
+        self.note_sent_before(&host, typed);
         let (reply, typed) = self.split_reply(session_id, typed);
         let draft = self.draft_mut(&host);
         draft.reply = reply;

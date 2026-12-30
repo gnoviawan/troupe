@@ -46,7 +46,7 @@ fn gave(text: &str) -> Figures {
 fn than(shown: &str, by_user: bool) -> Figure {
     Figure {
         shown: shown.to_string(),
-        by_user,
+        by: if by_user { By::User } else { By::Member },
     }
 }
 
@@ -86,6 +86,139 @@ fn a_number_is_shown_with_what_makes_it_money() {
     let text = "Please pay Rp 3,5 jt, or 20 € for 14 bags.";
     let shown: Vec<String> = read(text).into_iter().map(|amount| amount.shown).collect();
     assert_eq!(shown, ["Rp 3,5 jt", "20 €", "14"]);
+}
+
+/// What stands between two numbers may be the currency of either. The check before
+/// sending counts both, so it misses none; on a page only what is a price counts.
+#[test]
+fn no_amount_beside_another_number_is_missed() {
+    let table: [(&str, &[&str], &[&str]); 30] = [
+        // Each with its own.
+        (
+            "Rp 5.000 Rp 3.000",
+            &["Rp 5.000", "Rp 3.000"],
+            &["Rp 5.000", "Rp 3.000"],
+        ),
+        (
+            "Rp1.150.000 Rp. 850.000",
+            &["Rp1.150.000", "Rp. 850.000"],
+            &["Rp1.150.000", "Rp. 850.000"],
+        ),
+        (
+            "Rp 9.000 Rp 8.000 Rp 7.000",
+            &["Rp 9.000", "Rp 8.000", "Rp 7.000"],
+            &["Rp 9.000", "Rp 8.000", "Rp 7.000"],
+        ),
+        (
+            "IDR 5 jt IDR 3 jt",
+            &["IDR 5 jt", "IDR 3 jt"],
+            &["IDR 5 jt", "IDR 3 jt"],
+        ),
+        ("$ 20 $ 15", &["$ 20", "$ 15"], &["$ 20", "$ 15"]),
+        ("$20 $15", &["$20", "$15"], &["$20", "$15"]),
+        (
+            "€ 12,99 € 9,99",
+            &["€ 12,99", "€ 9,99"],
+            &["€ 12,99", "€ 9,99"],
+        ),
+        (
+            "12,99 € 9,99 €",
+            &["12,99 €", "9,99 €"],
+            &["12,99 €", "9,99 €"],
+        ),
+        ("12,99€ 9,99€", &["12,99€", "9,99€"], &["12,99€", "9,99€"]),
+        (
+            "20 USD 15 USD",
+            &["20 USD", "15 USD"],
+            &["20 USD", "15 USD"],
+        ),
+        (
+            "Rp 1.600.000 USD 100",
+            &["Rp 1.600.000", "USD 100"],
+            &["Rp 1.600.000", "USD 100"],
+        ),
+        ("€ 90 $ 100", &["€ 90", "$ 100"], &["€ 90", "$ 100"]),
+        ("US$ 5 S$ 7", &["US$ 5", "S$ 7"], &["US$ 5", "S$ 7"]),
+        // Another number in front.
+        (
+            "Order 4512 Rp 1.500.000",
+            &["4512 Rp", "Rp 1.500.000"],
+            &["Rp 1.500.000"],
+        ),
+        (
+            "Transfer 12 Des 2026 Rp 5.000.000",
+            &["2026 Rp", "Rp 5.000.000"],
+            &["Rp 5.000.000"],
+        ),
+        (
+            "Kopi Gayo 2 Rp 150.000",
+            &["2 Rp", "Rp 150.000"],
+            &["Rp 150.000"],
+        ),
+        (
+            "Qty 2 IDR 75,000",
+            &["2 IDR", "IDR 75,000"],
+            &["IDR 75,000"],
+        ),
+        (
+            "Terjual 12 Rp 1.150.000",
+            &["12 Rp", "Rp 1.150.000"],
+            &["Rp 1.150.000"],
+        ),
+        ("Stok 2 Rp 95000", &["2 Rp", "Rp 95000"], &["Rp 95000"]),
+        (
+            "Terjual 12 Rp 9.000 Rp 8.000",
+            &["12 Rp", "Rp 9.000", "Rp 8.000"],
+            &["Rp 9.000", "Rp 8.000"],
+        ),
+        ("Stok 2 $5", &["$5"], &["$5"]),
+        ("Stok 2 Rp5.000", &["Rp5.000"], &["Rp5.000"]),
+        // And behind.
+        (
+            "1.500.000 Rp 12 pcs",
+            &["1.500.000 Rp", "Rp 12"],
+            &["1.500.000 Rp"],
+        ),
+        ("9,99 € 3 Stück", &["9,99 €", "€ 3"], &["9,99 €"]),
+        ("12€ 3 Stück", &["12€", "€ 3"], &["12€"]),
+        ("$20 AUD 3 bags", &["$20 AUD", "AUD 3"], &["$20 AUD"]),
+        ("3,5 jt untuk 12 orang", &["3,5 jt"], &["3,5 jt"]),
+        // Nothing tells whose it is.
+        ("5 € 3", &["5 €", "€ 3"], &["5 €", "€ 3"]),
+        (
+            "45.000 Rp 95.000",
+            &["45.000 Rp", "Rp 95.000"],
+            &["45.000 Rp", "Rp 95.000"],
+        ),
+        ("14 bags on 12 January", &[], &[]),
+    ];
+    for (text, checked, on_a_page) in table {
+        let amounts = read(text).into_iter().filter(|amount| amount.is_money);
+        let shown: Vec<String> = amounts.map(|amount| amount.shown).collect();
+        assert_eq!(shown, checked, "{text}");
+        let (seen, prices) = money_in(text);
+        let shown: Vec<&str> = prices.into_iter().map(|price| &seen[price.at]).collect();
+        assert_eq!(shown, on_a_page, "{text}");
+    }
+}
+
+/// An order number in front of the amount does not hide a nought too many.
+#[test]
+fn a_slip_behind_another_number_is_seen() {
+    for text in [
+        "Order 4512 Rp 1.750.000",
+        "Transfer 12 Des 2026 Rp 1.750.000",
+    ] {
+        let slips = slips(&payment(text), &wrote("Refund Rani 175.000"));
+        let ten = SlipKind::Times {
+            factor: 10,
+            than: than("175.000", true),
+        };
+        let found = slips
+            .iter()
+            .any(|slip| slip.shown == "Rp 1.750.000" && slip.kind == ten);
+        assert!(found, "{text}");
+    }
 }
 
 #[test]
@@ -277,6 +410,66 @@ fn dotted(amount: u64) -> String {
     dotted
 }
 
+/// An amount that an AI wrote and the user sent makes a line about one that
+/// differs, beside the others, and explains none.
+#[test]
+fn what_an_ai_wrote_is_only_compared() {
+    let pressed = |said: &str, figures: Figures| Figures {
+        pressed: read(said),
+        ..figures
+    };
+    let sent = |shown: &str| Figure {
+        shown: shown.to_string(),
+        by: By::Message,
+    };
+    let said = "Pay Rp 204.000 to Sari";
+    let nothing = || wrote("");
+    let times = |than| SlipKind::Times { factor: 10, than };
+
+    let other = SlipKind::Other {
+        than: sent("Rp 204.000"),
+    };
+    let pays = |amount: &str, figures| kinds(&payment(amount), &figures);
+    assert_eq!(
+        pays("Rp 350.000", pressed(said, nothing())),
+        [SlipKind::Nowhere, other]
+    );
+    let wrong = parts("Total Rp 2.040.000");
+    assert_eq!(
+        kinds(&wrong, &pressed(said, nothing())),
+        [times(sent("Rp 204.000"))]
+    );
+
+    // One that was read keeps its line.
+    let both = Figures {
+        pressed: read("Rp 125.000"),
+        ..gave("Rp 1.250.000")
+    };
+    let of_message = SlipKind::Times {
+        factor: 100,
+        than: sent("Rp 125.000"),
+    };
+    assert_eq!(
+        kinds(&parts("Total Rp 12.500.000"), &both),
+        [times(than("Rp 1.250.000", false)), of_message]
+    );
+
+    // The same amount has no line of its own. That nobody wrote it stays.
+    let same = pays("Rp 204.000", pressed(said, nothing()));
+    assert_eq!(same, [SlipKind::Nowhere]);
+    assert_eq!(same, pays("Rp 204.000", nothing()));
+
+    // What the user typed goes first, and what fits it has no line.
+    let typed = wrote("Make it Rp 350.000");
+    assert_eq!(pays("Rp 350.000", pressed(said, typed.clone())), []);
+    let ten_times = [times(than("Rp 350.000", true))];
+    assert_eq!(
+        pays("Rp 3.500.000", pressed(said, typed.clone())),
+        ten_times
+    );
+    assert_eq!(pays("Rp 3.500.000", typed), ten_times);
+}
+
 /// 500 orders over each of four price lists, which the member read: one to
 /// three goods, shipping, and a discount or a tax. No right one may speak. With
 /// ten times the total that the user wrote, 1,985 of 2,000 are seen: in the
@@ -313,7 +506,7 @@ fn right_orders_are_quiet_and_ten_times_the_total_is_seen() {
             figures.wrote = read(&format!("the total is {}", dotted(total)));
             let wrong = parts(&format!("{lines}Total Rp {}", dotted(total * 10)));
             let kinds = kinds(&wrong, &figures);
-            let is_seen = |kind: &SlipKind| matches!(kind, SlipKind::Times { factor: 10, than } if than.by_user);
+            let is_seen = |kind: &SlipKind| matches!(kind, SlipKind::Times { factor: 10, than } if than.by == By::User);
             seen += usize::from(kinds.iter().any(is_seen));
         }
     }

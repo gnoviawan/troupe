@@ -36,7 +36,7 @@ fn a_hire_shows_where_they_will_work() {
 
         update(&mut rt, |s| s.crew_ui.approvals.view_only = true);
         assert!(!present(&rt, "crew-hire-folder-add") && present(&rt, "crew-hire-folders-cannot"), "{size:?}");
-        update(&mut rt, |s| s.crew.takes_folders = false);
+        update(&mut rt, |s| s.crew.takes.folders = false);
         assert!(!texts(&rt).iter().any(|text| text == "Works in"), "an older computer at {size:?}");
     }
 }

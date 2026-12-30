@@ -7,10 +7,11 @@
 //! number is new says nothing otherwise: a discount and a tax are new too.
 
 use std::collections::BTreeSet;
+use std::ops::Range;
 
 use serde_json::Value;
 
-use super::{Amount, Figure, Figures, Parts, Slip, SlipKind};
+use super::{Amount, By, Figure, Figures, Parts, Slip, SlipKind};
 use crate::crew::addresses::is_unseen;
 use crate::crew::tool_name::word_parts;
 
@@ -24,6 +25,8 @@ const CURRENCIES: [&str; 32] = [
     "sgd", "myr", "rm", "ringgit", "aud", "cad", "nzd", "jpy", "yen", "cny", "rmb", "inr",
     "rupees", "thb", "baht", "php", "vnd", "krw", "hkd", "twd", "chf",
 ];
+/// Behind "$20" they say which dollar it is.
+const DOLLAR_CODES: [&str; 7] = ["usd", "aud", "cad", "nzd", "sgd", "hkd", "twd"];
 /// Apps whose tools take the amount in hundredths.
 const COUNT_IN_CENTS: [&str; 7] = [
     "stripe",
@@ -53,18 +56,204 @@ const MOST_COUNTS: usize = 16;
 const LARGEST_COUNT: u64 = 1000 * ONE;
 
 /// Every number in `text`, in its order, also those that are no money. Not
-/// those that name something: "0412", "A4", "30.12.2026".
+/// those that name something: "0412", "A4", "30.12.2026". One with a currency on
+/// either side is money, also when that may be the currency of its neighbour: no
+/// amount may be missed here.
 pub(super) fn read(text: &str) -> Vec<Amount> {
-    let text: String = text.chars().filter(|c| !is_unseen(*c)).collect();
+    let text = seen(text);
+    let numbers = numbers(&text);
+    let owned = owned(&text, &numbers).into_iter();
+    owned
+        .zip(&numbers)
+        .map(|(stands, number)| Amount {
+            shown: text[number.shown(stands)].to_string(),
+            readings: number.readings.clone(),
+            is_money: number.is_money(),
+        })
+        .collect()
+}
+
+/// An amount in a text of which only the prices count.
+pub(crate) struct Money {
+    /// Where it stands, with its currency.
+    pub at: Range<usize>,
+    /// Every way to read it, in hundredths.
+    pub readings: Vec<u64>,
+    pub stands: Stands,
+}
+
+/// Where the currency of an amount stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Stands {
+    Before,
+    Behind,
+    /// On both sides, as in "$20 AUD".
+    Around,
+    /// Between it and the next number, and nothing tells whose it is.
+    MaybeBehind,
+    /// Between it and the number before it.
+    MaybeBefore,
+    /// Its only currency is that of its neighbour: the 12 of "12 Rp 95.000".
+    Nowhere,
+}
+
+/// The prices in `text`, and `text` without what nobody sees, where they stand.
+/// Unlike [`read`] it leaves out a number beside the currency of another one.
+pub(crate) fn money_in(text: &str) -> (String, Vec<Money>) {
+    let text = seen(text);
+    let numbers = numbers(&text);
+    let owned = owned(&text, &numbers);
+    let money = owned.into_iter().zip(numbers);
+    let money = money.filter(|(stands, number)| number.is_money() && *stands != Stands::Nowhere);
+    let money = money.map(|(stands, number)| Money {
+        at: number.shown(stands),
+        readings: number.readings,
+        stands,
+    });
+    let money = money.collect();
+    (text, money)
+}
+
+fn seen(text: &str) -> String {
+    text.chars().filter(|c| !is_unseen(*c)).collect()
+}
+
+/// A number and what stands around it, whoever it belongs to.
+struct Number {
+    /// Its digits.
+    at: Range<usize>,
+    /// Behind the word that is a part of it, as in "3,5 jt".
+    end: usize,
+    /// Where the currency in front of it begins.
+    before: Option<usize>,
+    /// Where the currency behind it ends.
+    behind: Option<usize>,
+    readings: Vec<u64>,
+}
+
+impl Number {
+    fn is_money(&self) -> bool {
+        self.before.is_some() || self.behind.is_some() || self.end > self.at.end
+    }
+
+    fn shown(&self, stands: Stands) -> Range<usize> {
+        let before = self.before.unwrap_or(self.at.start);
+        let behind = self.behind.unwrap_or(self.end);
+        match stands {
+            Stands::Before | Stands::MaybeBefore => before..self.end,
+            Stands::Behind | Stands::MaybeBehind => self.at.start..behind,
+            Stands::Around | Stands::Nowhere => before..behind,
+        }
+    }
+
+    /// How much it looks like a price: "1.500.000" and "9,99" do, "4512" may be a
+    /// year or an order, and "12" is a count.
+    fn looks(&self, text: &str) -> usize {
+        let digits = &text[self.at.clone()];
+        let last = digits.rsplit(['.', ',']).next().unwrap_or_default();
+        if self.end > self.at.end || (last.len() < digits.len() && matches!(last.len(), 2 | 3)) {
+            2
+        } else {
+            usize::from(digits.len() > 3)
+        }
+    }
+}
+
+fn numbers(text: &str) -> Vec<Number> {
     let mut found = Vec::new();
     let mut from = 0;
     while let Some(at) = text[from..].find(|c: char| c.is_ascii_digit()) {
         let start = from + at;
         let end = start + length(&text[start..]);
-        found.extend(amount(&text, start, end));
+        found.extend(number(text, start, end));
         from = end;
     }
     found
+}
+
+/// Whose the currencies between the `numbers` of `text` are. In "Rp 5 Rp 3" and in
+/// "5 € 3 €" each has its own, and what is written like a price has the one in "4512
+/// Rp 1.500.000".
+fn owned(text: &str, numbers: &[Number]) -> Vec<Stands> {
+    let mut owned = Vec::with_capacity(numbers.len());
+    let mut is_taken = false;
+    while owned.len() < numbers.len() {
+        let first = owned.len();
+        let mut last = first;
+        while between(text, numbers, last) == Between::Either {
+            last += 1;
+        }
+        let is_led = numbers[first].before.is_some() && !is_taken;
+        is_taken = between(text, numbers, last) == Between::OfFirst;
+        let is_followed = numbers[last].behind.is_some();
+        let (one, other) = (numbers[first].looks(text), numbers[last].looks(text));
+        let (start, middle, end) = if is_led {
+            let end = if is_followed {
+                Stands::Around
+            } else {
+                Stands::Before
+            };
+            (Stands::Before, Stands::Before, end)
+        } else if is_followed {
+            (Stands::Behind, Stands::Behind, Stands::Behind)
+        } else if first == last {
+            // "3,5 jt" is money by itself.
+            let is_word = numbers[first].end > numbers[first].at.end;
+            let alone = if is_word {
+                Stands::Behind
+            } else {
+                Stands::Nowhere
+            };
+            (alone, alone, alone)
+        } else if one < other {
+            (Stands::Nowhere, Stands::Before, Stands::Before)
+        } else if one > other {
+            (Stands::Behind, Stands::Behind, Stands::Nowhere)
+        } else {
+            (Stands::MaybeBehind, Stands::Before, Stands::MaybeBefore)
+        };
+        for at in first..=last {
+            owned.push(if at == last {
+                end
+            } else if at == first {
+                start
+            } else {
+                middle
+            });
+        }
+    }
+    owned
+}
+
+#[derive(PartialEq, Eq)]
+enum Between {
+    /// No currency that both could have.
+    Nothing,
+    OfFirst,
+    Either,
+}
+
+/// What stands between the number `at` and the next one.
+fn between(text: &str, numbers: &[Number], at: usize) -> Between {
+    let (number, next) = (&numbers[at], numbers.get(at + 1));
+    let (Some(end), Some(start)) = (number.behind, next.and_then(|next| next.before)) else {
+        return Between::Nothing;
+    };
+    if start >= end {
+        return Between::Nothing;
+    }
+    // "12€ 3", and "$20 AUD 3": the second only says which dollar it is.
+    let is_beside = number.before.is_none() && !text[number.end..].starts_with(is_blank);
+    let is_dollar = number.before.is_some_and(|before| {
+        let sign = text[before..number.at.start].trim_end_matches(is_blank);
+        let code = text[number.end..end].trim().to_lowercase();
+        sign.ends_with('$') && DOLLAR_CODES.contains(&&*code)
+    });
+    if is_beside || is_dollar {
+        Between::OfFirst
+    } else {
+        Between::Either
+    }
 }
 
 /// What an amount field holds, a number or a text. It is money, whatever stands
@@ -104,9 +293,42 @@ pub(super) fn counts_in_cents(tool_name: &str) -> bool {
     parts.iter().any(|part| COUNT_IN_CENTS.contains(&&**part))
 }
 
-/// At most one for each amount of the request, in their order.
+/// At most one for each amount of the request, in their order. After them one
+/// for each that differs from what an AI wrote and the user sent.
 pub(super) fn slips(parts: &Parts, figures: &Figures) -> Vec<Slip> {
-    let talk = Compared::new(parts, figures);
+    let found = compare(parts, figures, &[]);
+    let mut of_message = Vec::new();
+    if !figures.pressed.is_empty() {
+        // What would be wrong, had the user typed those words. It stands beside
+        // the others and takes the place of none.
+        let typed = Figures {
+            wrote: [&figures.wrote[..], &figures.pressed].concat(),
+            ..figures.clone()
+        };
+        let pressed = compare(parts, &typed, &figures.pressed);
+        let by = |kind: &Option<SlipKind>| kind.as_ref().and_then(SlipKind::than).map(|t| t.by);
+        for ((_, kind), pressed) in found.iter().zip(pressed) {
+            if by(kind) != Some(By::User) && by(&pressed.1) == Some(By::Message) {
+                of_message.push(pressed);
+            }
+        }
+    }
+    let slip = |(asked, kind): (&Amount, Option<SlipKind>)| {
+        let shown = asked.shown.clone();
+        kind.map(|kind| Slip { shown, kind })
+    };
+    let all = found.into_iter().chain(of_message);
+    all.filter_map(slip).collect()
+}
+
+/// Each amount of the request once, with what is wrong with it. Those of
+/// `figures.wrote` that are in `pressed` are of an AI.
+fn compare<'a>(
+    parts: &'a Parts,
+    figures: &Figures,
+    pressed: &[Amount],
+) -> Vec<(&'a Amount, Option<SlipKind>)> {
+    let talk = Compared::new(parts, figures, pressed);
     let mut seen = BTreeSet::new();
     let mut only = talk.only_written();
     let mut found = Vec::new();
@@ -118,17 +340,14 @@ pub(super) fn slips(parts: &Parts, figures: &Figures) -> Vec<Slip> {
             let than = only.filter(|_| parts.pays && !talk.is_explained(asked))?;
             only = None;
             Some(SlipKind::Other {
-                than: figure(than, true),
+                than: figure(than, talk.by(than)),
             })
         });
         let kind = kind.or_else(|| {
             let is_nowhere = parts.pays && figures.heard_all && !talk.is_known(asked);
             (is_nowhere && !talk.is_explained(asked)).then_some(SlipKind::Nowhere)
         });
-        found.extend(kind.map(|kind| Slip {
-            shown: asked.shown.clone(),
-            kind,
-        }));
+        found.push((asked, kind));
     }
     found
 }
@@ -137,6 +356,7 @@ pub(super) fn slips(parts: &Parts, figures: &Figures) -> Vec<Slip> {
 struct Compared<'a> {
     parts: &'a Parts,
     figures: &'a Figures,
+    pressed: &'a [Amount],
     /// Every reading of a number in the request.
     asked: BTreeSet<u64>,
     wrote: BTreeSet<u64>,
@@ -151,7 +371,7 @@ struct Compared<'a> {
 }
 
 impl<'a> Compared<'a> {
-    fn new(parts: &'a Parts, figures: &'a Figures) -> Self {
+    fn new(parts: &'a Parts, figures: &'a Figures, pressed: &'a [Amount]) -> Self {
         let Figures {
             wrote,
             read,
@@ -176,6 +396,7 @@ impl<'a> Compared<'a> {
         Self {
             parts,
             figures,
+            pressed,
             asked: readings(parts.amounts.iter()).into_iter().collect(),
             wrote: readings(wrote.iter()).into_iter().collect(),
             known: known.into_iter().collect(),
@@ -191,22 +412,31 @@ impl<'a> Compared<'a> {
             return None;
         }
         let mut wrote = self.figures.wrote.iter();
-        let by_user = wrote.find_map(|own| {
+        let slip = wrote.find_map(|own| {
             if !(own.is_money || largest(own) >= FEWEST) || self.stands_in_request(own) {
                 return None;
             }
             // "10 kg at 150.000" makes ten times as much.
-            self.near(asked, own, true)
+            self.near(asked, own, self.by(own))
                 .filter(|kind| factor(kind).is_none_or(|factor| !self.wrote.contains(&factor)))
         });
-        by_user.or_else(|| {
+        slip.or_else(|| {
             let mut read = self
                 .read
                 .iter()
                 .filter(|read| !self.stands_in_request(read));
-            let kind = read.find_map(|read| self.near(asked, read, false))?;
+            let kind = read.find_map(|read| self.near(asked, read, By::Member))?;
             (!self.is_explained(asked) && !self.is_total(asked)).then_some(kind)
         })
+    }
+
+    /// Whose one of `figures.wrote` is.
+    fn by(&self, own: &Amount) -> By {
+        if self.pressed.contains(own) {
+            By::Message
+        } else {
+            By::User
+        }
     }
 
     /// The only amount the user wrote, unless it stands in the request.
@@ -242,12 +472,12 @@ impl<'a> Compared<'a> {
         })
     }
 
-    fn near(&self, asked: &Amount, own: &Amount, by_user: bool) -> Option<SlipKind> {
+    fn near(&self, asked: &Amount, own: &Amount, by: By) -> Option<SlipKind> {
         let (asked, owned) = (largest(asked), largest(own));
         if owned == 0 {
             return None;
         }
-        let than = figure(own, by_user);
+        let than = figure(own, by);
         for factor in [10, 100, 1000] {
             if factor == 100 && self.parts.in_cents {
                 continue;
@@ -309,10 +539,22 @@ fn largest(amount: &Amount) -> u64 {
     amount.readings.iter().copied().max().unwrap_or_default()
 }
 
-fn figure(amount: &Amount, by_user: bool) -> Figure {
+fn figure(amount: &Amount, by: By) -> Figure {
     Figure {
         shown: amount.shown.clone(),
-        by_user,
+        by,
+    }
+}
+
+impl SlipKind {
+    pub(super) fn than(&self) -> Option<&Figure> {
+        match self {
+            Self::Times { than, .. }
+            | Self::PartOf { than, .. }
+            | Self::Swapped { than }
+            | Self::Other { than } => Some(than),
+            Self::Nowhere => None,
+        }
     }
 }
 
@@ -356,20 +598,23 @@ fn length(text: &str) -> usize {
     end
 }
 
-/// The number at `start..end` of `text`, with what stands around it.
-fn amount(text: &str, start: usize, end: usize) -> Option<Amount> {
+/// The number at `start..end` of `text`, with what stands around it. None when it
+/// names something.
+fn number(text: &str, start: usize, end: usize) -> Option<Number> {
     let before = currency_before(&text[..start]);
     if before.is_none() && is_in_a_name(&text[..start]) {
         return None;
     }
     let (times, word) = money_word(&text[end..], before.is_some());
-    let after = currency_after(&text[end + word..]);
     let readings = ways_to_read(&text[start..end], times);
-    let is_money = before.is_some() || word > 0 || after > 0;
-    (!readings.is_empty()).then(|| Amount {
-        shown: text[before.unwrap_or(start)..end + word + after].to_string(),
+    let word = end + word;
+    let behind = currency_after(&text[word..]);
+    (!readings.is_empty()).then_some(Number {
+        at: start..end,
+        end: word,
+        before,
+        behind: (behind > 0).then_some(word + behind),
         readings,
-        is_money,
     })
 }
 

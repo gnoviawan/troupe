@@ -8,74 +8,18 @@ use model::crew_routines::{CrewRoutine, MAX_MESSAGE_BYTES, MAX_NAME_CHARS, Misse
 use rune::TextEdit;
 use serde_json::{Value, json};
 
-use super::app_source::{Issue, Part};
 use super::local_time;
 use super::routine_event::{Event, Missing};
 use super::routines::Then;
 use crate::chat_strips::{device_timezone, user_timezone};
 
-/// Where an error is shown.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Field {
-    Name,
-    /// Who answers in its group.
-    Who,
-    When,
-    /// A part of what an app is checked for.
-    Source(Part),
-    What,
-    /// Above the buttons.
-    Form,
-}
+#[path = "routine_field.rs"]
+mod field;
+#[path = "routine_page.rs"]
+pub(in crate::crew) mod page;
 
-impl Field {
-    /// The field one of the host's reasons is about, and what to say there. The code decides; None
-    /// for one that only its words place. `event` is the app's side, when that is what is saved.
-    pub(super) fn of_reason(issue: &Issue, event: Option<&Event>) -> Option<(Field, String)> {
-        match issue.code.as_str() {
-            "event_cadence_out_of_range" => {
-                Some((Field::When, "An app can be checked every 5 minutes to 24 hours.".to_owned()))
-            }
-            "invalid_active_hours" => Some((Field::When, "Pick two different times, like 08:00 and 20:00.".to_owned())),
-            _ => {
-                let source = event.and_then(|event| event.picker.fault(issue));
-                source.map(|(part, why)| (Field::Source(part), why)).or_else(|| {
-                    // The host reads the message as a template too, and names the field first.
-                    let braces = [
-                        "invalid_template",
-                        "unknown_node_reference",
-                        "non_ancestor_reference",
-                        "loop_item_outside_body",
-                        "secret_not_allowed",
-                    ];
-                    if !braces.contains(&issue.code.as_str()) {
-                        return None;
-                    }
-                    let why = issue.message.strip_prefix("message")?;
-                    let why = why.strip_prefix(':').or_else(|| why.strip_prefix(' '))?;
-                    Some((Field::What, format!("Troupe can't use what is between the braces: {}", why.trim())))
-                })
-            }
-        }
-    }
-
-    /// The field a host validation message is about.
-    pub fn of_issue(message: &str) -> Field {
-        let message = message.to_lowercase();
-        let about = |words: &[&str]| words.iter().any(|word| message.contains(word));
-        if about(&["who answers"]) {
-            Field::Who
-        } else if about(&["schedule", "cron", "timezone", "every_ms", "when", "trigger"]) {
-            Field::When
-        } else if message.starts_with("name ") {
-            Field::Name
-        } else if about(&["message", "name", "template"]) {
-            Field::What
-        } else {
-            Field::Form
-        }
-    }
-}
+pub(crate) use field::{Field, PagePart};
+use page::PageForm;
 
 /// Where a person finds a part that somebody else changed too, in the words on the form.
 pub(super) const UNDER_WHEN: &str = "under “When”";
@@ -97,12 +41,25 @@ pub(super) const MAY_BE_SAVED: &str = "The connection dropped. This routine may 
 /// Said by the buttons for what is wrong further up.
 const ABOVE: &str = "Check the part marked above, then try again.";
 
+/// Which of the three ways to start it is on screen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Start {
+    #[default]
+    Clock,
+    /// Something new in an app.
+    App,
+    /// A page that changed, or a price that fell.
+    Page,
+}
+
 /// What starts a routine.
 #[derive(Clone, Debug, PartialEq)]
 enum Starts {
     Clock(When),
     /// Something new in an app, as the host stores it.
     App(Value),
+    /// The same of a page.
+    Page(Value),
 }
 
 /// The parts of a routine a person can change here, as the host has them.
@@ -116,7 +73,9 @@ struct Stored {
 
 impl Stored {
     fn of(routine: &CrewRoutine, since: i64) -> Stored {
-        let starts = if routine.is_event() {
+        let starts = if routine.is_page() {
+            Starts::Page(routine.when.clone())
+        } else if routine.is_event() {
             Starts::App(routine.when.clone())
         } else {
             Starts::Clock(with_moment(When::parse(&routine.when), since))
@@ -178,11 +137,12 @@ pub(crate) struct Draft {
     pub naming: bool,
     /// The sentence this device sent the member and got this routine for, to quote.
     pub sentence: Option<String>,
-    /// Something new in an app starts it, not a clock. Both sides keep what was typed.
-    pub from_app: bool,
-    /// An app started it until a group was picked. It does again for a teammate.
-    app_waits: bool,
+    /// What starts it. Each side keeps what was typed.
+    pub start: Start,
+    /// What started it until a group was picked, which only has a clock. It does again for a teammate.
+    start_waits: Option<Start>,
     pub event: Event,
+    pub page: PageForm,
     /// The host's words for a schedule the picker cannot say.
     pub when_label: String,
     pub when: When,
@@ -237,8 +197,9 @@ impl Draft {
             named: false,
             naming: false,
             sentence: None,
-            from_app: false,
-            app_waits: false,
+            start: Start::Clock,
+            start_waits: None,
+            page: PageForm::default(),
             when_label: String::new(),
             when: When::default(),
             time: TextEdit::default(),
@@ -303,8 +264,9 @@ impl Draft {
             self.error = Some((Field::Form, stays(&self.home)));
         }
         // A one-time routine the host turned off when its moment came stays off when saved:
-        // only "Pick a new time" sets out to turn it on again.
-        if routine.proposed || (routine.enabled && routine.spent(self.since)) {
+        // only "Pick a new time" sets out to turn it on again. A page that is done watching is
+        // opened to watch again.
+        if routine.proposed || routine.is_over() || (routine.enabled && routine.spent(self.since)) {
             self.turns_on = true;
         } else if routine.enabled {
             self.turns_on = false;
@@ -323,22 +285,40 @@ impl Draft {
 
     fn show_starts(&mut self, starts: &Starts, routine: &CrewRoutine) {
         self.when_label = routine.when_label.clone();
-        self.from_app = matches!(starts, Starts::App(_));
         match starts {
-            Starts::Clock(when) => self.show(when.clone()),
-            Starts::App(when) => self.event.load(when, &routine.when_label),
+            Starts::Clock(when) => {
+                self.start = Start::Clock;
+                self.show(when.clone());
+            }
+            Starts::App(when) => {
+                self.start = Start::App;
+                self.event.load(when, &routine.when_label);
+            }
+            Starts::Page(when) => {
+                self.start = Start::Page;
+                self.page.load(when, routine);
+            }
         }
-        if self.from_app && self.when_open {
+        if self.is_app() && self.when_open {
             self.event.picker.want();
         }
     }
 
-    /// Start at a time, or when an app has something new.
-    pub fn set_from_app(&mut self, on: bool) {
-        self.from_app = on;
+    pub fn is_app(&self) -> bool {
+        self.start == Start::App
+    }
+
+    pub fn is_page(&self) -> bool {
+        self.start == Start::Page
+    }
+
+    /// Start at a time, when an app has something new, or when a page changed.
+    pub fn set_start(&mut self, start: Start) {
+        self.start = start;
         self.waits = None;
+        self.page.wanted = None;
         self.error = None;
-        if on {
+        if self.is_app() {
             self.event.picker.want();
         }
     }
@@ -346,7 +326,7 @@ impl Draft {
     /// Fold or unfold the When row. What an app offers is asked for once it is on screen.
     pub fn toggle_when(&mut self) {
         self.when_open = !self.when_open;
-        if self.when_open && self.from_app {
+        if self.when_open && self.is_app() {
             self.event.picker.want();
         }
     }
@@ -356,10 +336,16 @@ impl Draft {
         self.waits.is_some() && self.event.picker.saves
     }
 
+    /// Troupe looks at the page now, and that goes on while the form is away.
+    pub fn looks_at_page(&self) -> bool {
+        self.is_page() && self.page.asking()
+    }
+
     /// Open again where it was left, with the member's apps read anew.
     pub fn resume(&mut self) {
         self.when_open = true;
         self.waits = None;
+        self.page.wanted = None;
         self.resumed = true;
         self.error = self.unanswered.then(|| (Field::Form, MAY_BE_SAVED.to_owned()));
         self.event.picker.resume();
@@ -386,8 +372,8 @@ impl Draft {
             && self.answers == new.answers
             && self.picked() == new.picked()
             && self.event.picker.app.is_none()
-            && self.event.between == new.event.between
-            && self.event.every_ms == new.event.every_ms
+            && self.event.rhythm.is_new()
+            && self.page.blank()
     }
 
     /// Somebody else gets it: another teammate or a group.
@@ -395,14 +381,14 @@ impl Draft {
         match &whose {
             Whose::Member(id) => {
                 self.event.picker.set_member(id);
-                if std::mem::take(&mut self.app_waits) {
-                    self.set_from_app(true);
+                if let Some(start) = self.start_waits.take() {
+                    self.set_start(start);
                 }
             }
-            // Apps belong to teammates, so what a group does starts at a time. That is asked for.
-            Whose::Group(_) if self.from_app => {
-                self.set_from_app(false);
-                self.app_waits = true;
+            // Apps and pages are for teammates, so what a group does starts at a time. That is asked for.
+            Whose::Group(_) if self.start != Start::Clock => {
+                self.start_waits = Some(self.start);
+                self.set_start(Start::Clock);
                 self.when_open = true;
             }
             Whose::Group(_) => {}
@@ -450,7 +436,8 @@ impl Draft {
 
     /// Say what is wrong where it is.
     pub fn refuse(&mut self, field: Field, why: String) {
-        self.when_open |= matches!(field, Field::Source(_));
+        self.when_open |= matches!(field, Field::Source(_) | Field::Page(_));
+        self.page.shows |= matches!(field, Field::Page(_));
         self.naming |= field == Field::Name;
         let why = if field == Field::Who { NOBODY.to_owned() } else { why };
         self.error = Some(match field {
@@ -499,7 +486,13 @@ impl Draft {
         let mut start = vec![UNDER_WHEN];
         if started && let Starts::App(when) = &new.starts {
             let both = self.event.rebase(when, &routine.when_label, &user_timezone());
-            if self.from_app {
+            if self.is_app() {
+                start = both;
+            }
+        }
+        if started && let Starts::Page(when) = &new.starts {
+            let both = self.page.rebase(when, &user_timezone());
+            if self.is_page() {
                 start = both;
             }
         }
@@ -607,7 +600,7 @@ impl Draft {
         self.fresh = true;
         self.when_open = true;
         self.waits = None;
-        if self.from_app {
+        if self.is_app() {
             self.event.picker.want();
         }
         self.tried = false;
@@ -646,8 +639,10 @@ impl Draft {
 
     /// What starts it, read from the side on screen.
     fn starts(&self) -> Result<Starts, (Field, String)> {
-        if !self.from_app {
-            return self.picked().map(Starts::Clock).map_err(|why| (Field::When, why.to_owned()));
+        match self.start {
+            Start::Clock => return self.picked().map(Starts::Clock).map_err(|why| (Field::When, why.to_owned())),
+            Start::Page => return self.page.when(&user_timezone()).map(Starts::Page),
+            Start::App => {}
         }
         self.event.when(&user_timezone()).map(Starts::App).map_err(|missing| match missing {
             Missing::Source((part, why)) => (Field::Source(part), why),
@@ -690,8 +685,8 @@ impl Draft {
 
     /// The slots ahead of the schedule on screen, or None where nobody here can count them.
     pub fn next(&self, now: i64) -> Option<Vec<i64>> {
-        // What an app brings has no next time to show.
-        if self.from_app {
+        // What an app or a page brings has no next time to show.
+        if self.start != Start::Clock {
             return None;
         }
         let picked = self.picked().ok()?;
@@ -767,6 +762,10 @@ impl Draft {
                 picked.compile(zone, now, self.since).map_err(|error| (Field::When, error.to_owned()))?
             }
             Starts::App(when) => when,
+            Starts::Page(when) => {
+                self.page.ready(runs)?;
+                when
+            }
         };
         let mut out = json!({
             "name": name,

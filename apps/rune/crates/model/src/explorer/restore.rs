@@ -39,7 +39,9 @@ fn below(dir: &str, root: &str) -> bool {
 /// letters. None outside `root`, and for a path that climbs (`..`).
 #[must_use]
 pub fn in_spelling_of(root: &str, dir: &str, fold: bool) -> Option<String> {
-    let parts = |path: &str| -> Vec<String> { path.split(['/', '\\']).filter(|part| !part.is_empty()).map(str::to_owned).collect() };
+    // On a host with `/` paths, a `\\` is part of a name.
+    let posix = root.starts_with('/');
+    let parts = |path: &str| -> Vec<String> { path.split(|c| c == '/' || (c == '\\' && !posix)).filter(|part| !part.is_empty()).map(str::to_owned).collect() };
     let (base, inside) = (parts(root), parts(dir));
     let same = |a: &String, b: &String| if fold { a.to_lowercase() == b.to_lowercase() } else { a == b };
     if inside.len() < base.len() || inside.iter().any(|part| part == "..") || !base.iter().zip(&inside).all(|(a, b)| same(a, b)) {
@@ -50,5 +52,5 @@ pub fn in_spelling_of(root: &str, dir: &str, fold: bool) -> Option<String> {
         return Some(root.to_owned());
     }
     let separator = if root.contains('\\') && !root.contains('/') { "\\" } else { "/" };
-    Some(format!("{}{separator}{}", root.trim_end_matches(['/', '\\']), rest.join(separator)))
+    Some(format!("{}{separator}{}", root.trim_end_matches(|c| c == '/' || (c == '\\' && !posix)), rest.join(separator)))
 }

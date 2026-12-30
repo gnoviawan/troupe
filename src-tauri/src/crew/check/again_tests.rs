@@ -1,4 +1,4 @@
-use super::super::{Almost, Figure, Heard, Likeness};
+use super::super::{Almost, Heard, Likeness, SlipKind};
 use super::*;
 
 fn address(kind: AddressKind, shown: &str) -> Address {
@@ -30,11 +30,11 @@ fn alike(shown: &str) -> Strange {
     }
 }
 
-fn ten_times(shown: &str, than: &str, by_user: bool) -> Strange {
+fn ten_times(shown: &str, than: &str, by: By) -> Strange {
     let shown = shown.to_string();
     let than = Figure {
         shown: than.into(),
-        by_user,
+        by,
     };
     let factor = 10;
     Strange::Amount(Slip {
@@ -51,11 +51,12 @@ fn shown(strange: &[Strange]) -> String {
 fn it_names_each_thing_and_nothing_that_the_host_knows() {
     let strange = [
         alike("orders@roaster-pay.example"),
-        ten_times("Rp 2.040.000", "204.000", true),
-        ten_times("Rp 90.000", "9.000", false),
+        ten_times("Rp 2.040.000", "204.000", By::User),
+        ten_times("Rp 90.000", "9.000", By::Member),
         Strange::Elsewhere {
             address: address(AddressKind::Mail, "agus@kopi.example"),
             named: address(AddressKind::Mail, "known@known.example"),
+            by_message: false,
         },
         Strange::Link {
             says: "known.example/pay".into(),
@@ -94,12 +95,28 @@ fn it_names_each_thing_and_nothing_that_the_host_knows() {
 }
 
 #[test]
+fn an_amount_that_a_button_said_is_not_told_as_the_users() {
+    let one = ten_times("Rp 2.040.000", "204.000", By::Message);
+    let again = Again::of([one].iter(), 0);
+    let thing = "the amount Rp 2.040.000 (my message said 204.000)";
+    assert_eq!(again.shown(), format!("Check this first: {thing}."));
+    let theirs = thing.replace("my message", "the user's message");
+    assert!(again.prompt().contains(&theirs));
+
+    // The same amount is one thing, also when something else is wrong with it.
+    let read = ten_times("Rp 2.040.000", "9.000", By::Member);
+    let one = ten_times("Rp 2.040.000", "204.000", By::Message);
+    let both = Again::of([read, one].iter(), 0);
+    assert_eq!((both.shown(), both.count()), (again.shown(), 1));
+}
+
+#[test]
 fn the_file_and_the_log_have_only_the_kinds() {
     let strange = [
         alike("orders@roaster-pay.example"),
         alike("sales@roaster-pay.example"),
         new(AddressKind::Site, "shop.example", FindingAbout::Words),
-        ten_times("Rp 2.040.000", "204.000", true),
+        ten_times("Rp 2.040.000", "204.000", By::User),
     ];
     let again = Again::of(strange.iter(), 0);
     let saved = serde_json::to_string(&again).unwrap();

@@ -6,7 +6,7 @@
 use troupe_crew_words::talks::{Talk, UnseenTalk};
 
 use super::*;
-use crate::crew::rooms::model::{Entry, RoomError, Turn, DEFAULT_PAGE, MAX_PAGE};
+use crate::crew::rooms::model::{Entry, RoomError, Turn, Wrote, DEFAULT_PAGE, MAX_PAGE};
 use crate::crew::rooms::{RoomsEngine, Upload};
 use crate::crew::CrewError;
 
@@ -27,6 +27,9 @@ struct SendPayload {
     /// The ids of files sent before with `crew_group_file`.
     #[serde(default)]
     files: Vec<String>,
+    /// The person begins a new topic with it.
+    #[serde(default)]
+    new_topic: bool,
 }
 
 #[derive(Deserialize)]
@@ -205,15 +208,16 @@ fn hand_offs(rooms: &RoomsEngine, payload: &Value) -> Result<Value, RoomError> {
 }
 
 fn send(rooms: &RoomsEngine, payload: &Value, command: Option<&str>) -> Result<Value, RoomError> {
-    let parsed: SendPayload = parse(payload, "groupId, text, mentions, files?")?;
-    let entries = rooms.send_via(
-        &parsed.group_id,
-        &parsed.text,
-        &parsed.mentions,
-        &parsed.files,
+    let parsed: SendPayload = parse(payload, "groupId, text, mentions, files?, newTopic?")?;
+    let entries = rooms.send_message(Wrote {
+        group: &parsed.group_id,
+        text: &parsed.text,
+        mentions: &parsed.mentions,
+        files: &parsed.files,
         command,
-        None,
-    )?;
+        via: None,
+        new_topic: parsed.new_topic,
+    })?;
     Ok(json!({ "entries": entries }))
 }
 
@@ -299,7 +303,7 @@ fn stop(rooms: &RoomsEngine, payload: &Value) -> Result<Value, RoomError> {
 
 /// A turn with its `kind`, as in a transcript.
 fn entry(turn: Turn) -> Entry {
-    Entry::Turn(Box::new(turn))
+    Entry::Turn(Box::new(turn.as_told()))
 }
 
 fn turn_value(turn: Turn) -> Result<Value, RoomError> {

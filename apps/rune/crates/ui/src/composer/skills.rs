@@ -1,5 +1,5 @@
 //! The composer's Add menu where the words go to a teammate or a group: a file, a skill to use, who
-//! can be asked, and an app. A pick reaches the host as an id of its `add` hook, and the host puts
+//! can be asked, a new topic, and an app. A pick reaches the host as an id of its `add` hook, and the host puts
 //! words into the draft or opens the page.
 
 use std::cell::Cell;
@@ -29,6 +29,10 @@ pub const ASK_PICK: &str = "ask:";
 pub const APP_LABEL: &str = "Add an app…";
 /// The hook's word for the page where a teammate gets an app.
 pub const ADD_APP: &str = "add-app";
+
+pub const TOPIC_LABEL: &str = "New topic";
+/// The hook's word for beginning a new topic with the next message.
+pub const TOPIC: &str = "new-topic";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SkillRow {
@@ -69,6 +73,8 @@ pub struct Skills {
     pub people: People,
     /// Whether the teammate can get an app from here.
     pub adds_app: bool,
+    /// Whether the next message can begin a new topic, and is not to begin one already.
+    pub topic: bool,
 }
 
 /// The first skill's place in the submenu, which takes the focus.
@@ -142,6 +148,11 @@ fn people_item<S: 'static>(key: &str, people: &People, add: &OnAdd<S>) -> Option
     Some(item.on_select_tx(pick(add, ASK)).on_hover_open(pick(add, ASK_HOVER)))
 }
 
+/// The row of a new topic.
+pub(super) fn topic_item<S: 'static>(skills: &Skills, add: &OnAdd<S>) -> Option<MenuItem> {
+    skills.topic.then(|| MenuItem::new(TOPIC_LABEL).icon(&i::MESSAGE_SQUARE_PLUS).on_select_tx(pick(add, TOPIC)))
+}
+
 /// The Add menu of a teammate's box and of a group's.
 pub fn add_menu<S: 'static>(t: &'static Tokens, key: &str, open: bool, skills: &Skills, hooks: &AddHooks<S>, trigger: El, layer: &mut Vec<El>) -> El {
     let (show, close) = (hooks.open.clone(), hooks.open.clone());
@@ -154,8 +165,12 @@ pub fn add_menu<S: 'static>(t: &'static Tokens, key: &str, open: bool, skills: &
     for row in item(key, skills, &hooks.add).into_iter().chain(people_item(key, &skills.people, &hooks.add)) {
         menu = menu.item(row);
     }
+    if skills.topic || skills.adds_app {
+        menu = menu.separator();
+    }
+    menu = topic_item(skills, &hooks.add).into_iter().fold(menu, Menu::item);
     if skills.adds_app {
-        menu = menu.separator().item(MenuItem::new(APP_LABEL).icon(&i::PLUG).on_select_tx(pick(&hooks.add, ADD_APP)));
+        menu = menu.item(MenuItem::new(APP_LABEL).icon(&i::PLUG).on_select_tx(pick(&hooks.add, ADD_APP)));
     }
     menu.open(open).on_close(move |s: &mut S| close(s, false)).build(t, layer, trigger.on_press(move |s: &mut S| show(s, true)))
 }

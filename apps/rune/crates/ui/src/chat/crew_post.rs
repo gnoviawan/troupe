@@ -105,6 +105,11 @@ pub(super) fn host_post<S: 'static>(ctx: &Ctx<S>, m: &ChatMessage, last: bool) -
     Some(col().w_full().hover_group().child(view).child(copy))
 }
 
+/// The line where a new topic begins, drawn as the Crew transcript draws it.
+pub(super) fn new_topic(t: &Tokens, key: &str, phone: bool) -> El {
+    col().w_full().pb(12.0).child(line(t, &i::MESSAGE_SQUARE_PLUS, crate::composer::skills::TOPIC_LABEL.to_owned(), phone).key(format!("crew-topic-{key}")))
+}
+
 /// The hire as a work row, drawn as the Crew transcript draws it.
 pub(super) fn hired(t: &Tokens, id: &str, words: String, phone: bool) -> El {
     col().w_full().pb(12.0).child(line(t, &i::USER_PLUS, words, phone).key(format!("crew-hired-marker-{id}")))

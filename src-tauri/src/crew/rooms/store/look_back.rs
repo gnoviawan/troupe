@@ -91,6 +91,8 @@ pub enum By {
     /// The member who looks.
     Itself,
     User,
+    /// The user pressed a button that the member drew.
+    Button,
     Routine,
     Teammate(String),
 }
@@ -103,11 +105,17 @@ pub enum PieceId {
     /// The seq of a prompt in the member's chat outside a group that has this
     /// letter.
     Talk(char, u64),
+    /// Which of its earlier chats with the user, 1 for the first, and the seq
+    /// of a prompt there. A new topic gives no chat another number.
+    Earlier(u64, u64),
 }
+
+/// The letter of the member's chats with the user.
+const WITH_USER: char = 'c';
 
 /// The letter of a place outside a group.
 static TALKS: [(Place, char); 3] = [
-    (Place::Personal, 'c'),
+    (Place::Personal, WITH_USER),
     (Place::Teammates, 't'),
     (Place::Initiative, 'i'),
 ];
@@ -120,12 +128,15 @@ impl PieceId {
         Some(Self::Talk(*letter, seq))
     }
 
-    /// `812` or `c34`, also as `turn 812` and `[turn 812]`.
+    /// `812`, `c34` or `c2-34`, also as `turn 812` and `[turn 812]`.
     #[must_use]
     pub fn parse(text: &str) -> Option<Self> {
         let id = text.trim().trim_matches(['[', ']']);
         let id = id.strip_prefix("turn").unwrap_or(id).trim();
         let letter = id.chars().next()?;
+        if let Some((chat, seq)) = id.strip_prefix(WITH_USER).and_then(|id| id.split_once('-')) {
+            return Some(Self::Earlier(chat.parse().ok()?, seq.parse().ok()?));
+        }
         if TALKS.iter().any(|(_, known)| *known == letter) {
             return Some(Self::Talk(letter, id[1..].parse().ok()?));
         }
@@ -138,6 +149,7 @@ impl std::fmt::Display for PieceId {
         match self {
             Self::Entry(seq) => write!(f, "{seq}"),
             Self::Talk(letter, seq) => write!(f, "{letter}{seq}"),
+            Self::Earlier(chat, seq) => write!(f, "{WITH_USER}{chat}-{seq}"),
         }
     }
 }

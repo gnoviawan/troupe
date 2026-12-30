@@ -626,6 +626,8 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `crew_routine_ask` | command | Write access and `command_id`; `{memberId, text, forGroup?}` sends the sentence to the member's home chat and returns `{chatId}`. `CREW_CANNOT_ASK_FIRST` and `TURN_STOPPED_BEFORE_SENT` as for `send_prompt`. |
 | `crew_app_checks` | read | Write access, because it starts the member's apps; `{memberId}` → `{apps}`, the tools a routine can check; see Event routines below. |
 | `crew_app_sample` | read | Write access, because it calls the app; `{memberId, serverId, tool, arguments, items?, key?, time?}` → `{lists}`; see Event routines below. |
+| `crew_page_try` | read | Write access, because it fetches the page; `{url}` → `{foundAt?, changes, preview, prices}`, what a routine can watch there; see Page routines below. |
+| `crew_page_look` | read | Write access, because it fetches the page; `{routineId}` → `{routine}` after a look at its page; see Page routines below. |
 | `crew_initiative` | read | `{memberId?}` → `{members, ideas, offers}`: what members may do unasked, their looks and their ideas, and the rules to offer (see Crew initiative). |
 | `crew_initiative_set` | command | Write access and `command_id`; changes one member's settings at `baseRevision` and returns `{member}`. `level: "act"`, a higher `maxActsPerDay` and another time zone while the member acts also need a device that may approve (`APPROVE_NOT_ALLOWED` before anything is saved). |
 | `crew_look_save` | command | Write access and `command_id`; creates or changes a look and returns `{look}`. |
@@ -636,7 +638,7 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `crew_rule_offers` | read | `{memberId?}` → `{offers}`: rules a person may want after allowing the same thing again and again (see Rule offers). |
 | `crew_rule_offer_answer` | command | Write access and `command_id`; `{offerId, answer}`: `accept` makes the rule and returns `{rule}`, `keep_asking` returns `{}`. `accept` also needs a device that may approve (`APPROVE_NOT_ALLOWED` before anything is saved). |
 | `crew_done_alone` | read | `{memberId?, since}` → `{total, groups}`: what members did without asking, at most 7 days back (see Done without asking). |
-| `crew_list` | read | The Crew view: `{ version, members, groups, rules, pausedUntil, pendingMoves?, retainedChats?, roles, truncatedRoles?, asks, takesAnotherAi, takesFolders, readOnly, readOnlyReason? }`, where `asks` says how much "Ask me first" asks, for members and in groups (see [Members that ask first](#members-that-ask-first)), each member has `chats`, its chats as `{ chatId, place, ended }` (see [A member's chats](#a-members-chats)), and `folders` when it was given any (see [The folders a member works in](#the-folders-a-member-works-in)), `retainedChats` lists let-go members' chats as `{ chatId, memberId, home, place?, name?, avatar?, leftAt? }` (`home` is the parked folder name under `.let-go/`, or `null` when the member had no folder), and `roles` maps each member id to its `ROLE.md` text (read up to 64 KiB; `truncatedRoles` lists members whose file is longer), `pendingMoves` lists let-go folder moves still to finish, and `readOnly` means the record is kept untouched: a newer Troupe saved it, or it could not be read or backed up (`readOnlyReason` says which). On boot a corrupt file is copied to `crew.json.corrupt-<ms>` before an empty crew loads, and loaded entries that break the upsert rules are dropped after the file is copied to `crew.json.invalid-<ms>`. `unsupported` on a host without Crew. |
+| `crew_list` | read | The Crew view: `{ version, members, groups, rules, pausedUntil, pendingMoves?, retainedChats?, roles, truncatedRoles?, asks, takesAnotherAi, takesNewTopic, takesFolders, readOnly, readOnlyReason? }`, where `asks` says how much "Ask me first" asks, for members and in groups (see [Members that ask first](#members-that-ask-first)), each member has `chats`, its chats as `{ chatId, place, ended }` (see [A member's chats](#a-members-chats)), and `folders` when it was given any (see [The folders a member works in](#the-folders-a-member-works-in)), `retainedChats` lists let-go members' chats as `{ chatId, memberId, home, place?, name?, avatar?, leftAt? }` (`home` is the parked folder name under `.let-go/`, or `null` when the member had no folder), and `roles` maps each member id to its `ROLE.md` text (read up to 64 KiB; `truncatedRoles` lists members whose file is longer), `pendingMoves` lists let-go folder moves still to finish, and `readOnly` means the record is kept untouched: a newer Troupe saved it, or it could not be read or backed up (`readOnlyReason` says which). On boot a corrupt file is copied to `crew.json.corrupt-<ms>` before an empty crew loads, and loaded entries that break the upsert rules are dropped after the file is copied to `crew.json.invalid-<ms>`. `unsupported` on a host without Crew. |
 | `crew_member_upsert` | idempotent | Payload `{ member, role? }`. Adds or replaces the member with `member.id` (a lowercase slug); the first upsert creates its home folder `<data dir>/crew/<id>/` with `ROLE.md` and `MEMORY.md`, and `role` rewrites `ROLE.md`. The host keeps the stored `createdAt`, `chatId` and `folders`, whatever the client sends. A new member may not take the id of a let-go member whose chat is still in `retainedChats`, whose folder move is still pending, or whose folder is still under `crew/.let-go/`: that is `VALIDATION_ERROR`, and the message names a free id to hire instead (`<id>-2`, `<id>-3` and so on; the display name can stay the same). So a path an earlier hire's chat, launch or role read still holds is that hire's parked folder or nothing, never a later hire's home. `canAsk` must name other existing members. `oneAtATime` (default `false`) has the member do one thing at a time, for an app that allows one login (see Order under Crew group chats); a member sent without it is saved with `false`. Limits: id 48 characters, name and title 80, avatar and other keys 200, each `brain.configOptions` value 1 KiB, 32 entries per list, `role` 64 KiB, 100 members. The record saves before `ROLE.md`; a pre-rename `ROLE.md` failure keeps the old file, while a post-rename directory-sync failure leaves the new role visible. Both return `CREW_WRITE_FAILED`; landed record and role changes still reach watchers. A record that landed but could not be synced still gets its home and `ROLE.md`, then answers `CREW_WRITE_FAILED`. At start the host makes the missing home of a member on the crew, with an empty role. List/watch replies use a cached committed view refreshed by the writer, rather than reading files during snapshots. Replies the new view; a refused member is `VALIDATION_ERROR`. From a device that may not approve, a change that lets the member ask less is `APPROVE_NOT_ALLOWED` (see [Devices that may not approve](#devices-that-may-not-approve)). |
 | `crew_member_let_go` | command | Payload `{ memberId }`. Removes the member from the record, its groups and every `canAsk`, and moves its home folder to `crew/.let-go/<id>-<epoch ms>/`; no file is deleted and its chats stay. The personal chat is listed as a quick chat from then on, and the others stay in no chat list (see [A member's chats](#a-members-chats)). The same save records all of them in `retainedChats` with the parked folder, the member's name and face, and the time: from then on they reopen there, never in a later hire's home (at most 1000 personal chats; past that the oldest is forgotten and no longer reopens). The save that removes the member records the move in `pendingMoves` (at most 100; past that the removal of a member that has a home folder is refused with `VALIDATION_ERROR`). Destination names are at most 90 bytes including any numeric suffix. A visible but non-durable journal save returns `CREW_WRITE_FAILED` and retains removal plus intent without moving the folder. Both parent directories must sync before recovery clears an intent; metadata errors retain it. A move a crash or error interrupted is finished by the next write or boot. When a folder came back at the old place by then, both are kept: it is parked beside the first one as `<id>-<epoch ms>-<n>`. The move is refused, and stays pending, when `crew/.let-go/` is a link or not a folder directly in the crew folder. Hiring that id again is refused (see `crew_member_upsert`). Replies the new view; an unknown member is `not_found`. |
 | `crew_folder_add` | idempotent | Write access and a device that may approve; `{memberId, path, insteadOf?}` (`CrewFolderAddPayload`) gives the member a folder to work in and returns the `CrewFolders`. See [The folders a member works in](#the-folders-a-member-works-in). |
@@ -646,7 +648,7 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `crew_group_messages` | read | `{groupId, before?, limit?}` → `{entries, hasMore}`, oldest first; `limit` is 1 to 100, default 50. See Crew group chats below. |
 | `crew_turn_steps` | read | `{turnId}` → `{steps}`: the tools the member used in that turn, at most the newest 100, oldest first. |
 | `crew_group_file` | idempotent | Write access; `{groupId, fileId, name, mimeType, size, offset, data}` keeps one part of a file for a message that is still to be sent and returns `{received, file?}`. See [Files in a group](#files-in-a-group). |
-| `crew_group_send` | command | Write access and `command_id`; `{groupId, text, mentions, files?}` posts a person's message and returns `{entries}`: the message and the turns it began. |
+| `crew_group_send` | command | Write access and `command_id`; `{groupId, text, mentions, files?, newTopic?}` posts a person's message and returns `{entries}`: the message and the turns it began. |
 | `crew_group_mark_read` | idempotent | View access; `{groupId, rev}` says that a person has read the group up to `rev` and returns `{groupId, readRev}`, the mark as it stands. See [Reading a group](#reading-a-group). |
 | `crew_talk_seen` | idempotent | Write access and a device that may approve; `{memberId, rev}` or `{groupId, rev}` says that a person looked at one of the talks in `unseen` of the `groups` scope and returns `{seen}`. See [What was written there and not seen here](#what-was-written-there-and-not-seen-here) |
 | `crew_message_take_back` | idempotent | Write access; `{groupId, messageId}` takes a person's message out of the group while no member has read it and returns `{takenBack, readBy}`. See [Taking a message back](#taking-a-message-back). |
@@ -664,7 +666,7 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `crew_member_memory_everywhere` | idempotent | `{memberId,noteId,text}`: the note counts in every chat from now on, wherever it was learned; returns the memory view. MEMORY.md stays as it is, so this also works over 64 KiB. A note that counts everywhere already is no error. `text` is the note as the person saw it. `CREW_NOTE_CHANGED`, with nothing changed, when the note says something else by now or is gone. Requires write access. |
 | `crew_member_memory_remove` | command, payload | `{memberId,noteId}`: removes exactly the line whose normalized view id matches, preserving every other byte; returns the memory view with `changeId`, which `crew_remembered_set` takes to put the note back where it was, with its id and date. When the member changes the file meanwhile the host starts over, at most 3 times, then answers `CREW_WRITE_FAILED`. Unknown or ambiguous note ids return `VALIDATION_ERROR`. Requires write access. Files and homes must pass Crew containment and regular-file checks; links are refused. Host memory changes announce the existing `crew` watch. What an agent wrote reaches the `remembered` scope of that watch when its turn is over; clients reread memory then, and when the tab opens. |
 | `crew_remembered_set` | idempotent | `{changeId,undone}` (`CrewRememberedSetPayload`): takes one change of a member's notes back, or puts it in place again, and returns the `CrewRemembered` as it is then. `CREW_NOTE_CHANGED`, with nothing written, when the note is gone or no longer as that change left it, and when the host has lost the words. An oversized file or one that is not UTF-8 is `VALIDATION_ERROR`. Requires write access. |
-| `crew_member_open_chat` | idempotent | Payload `{ memberId, goOn? }`. Replies `{ memberId, chatId }`, the member's personal chat; with `goOn` also `changed` and `stopped` (see [A member goes on with another AI](#a-member-goes-on-with-another-ai)). When the member's `chatId` names a chat that an agent owns, or a saved chat with at least one message or tool call, that chat is the answer. A saved chat with neither and no live agent (opened, never used, and its agent since stopped, for example by a restart or an account switch) holds nothing an agent can resume, so the host opens a new chat and records it instead; the unused chat is not deleted, is bound to no member and is listed with `kind: "crew"`, so no quick chat list shows it. A read that fails keeps the recorded chat. Otherwise the host starts the member's `brain.agentId` (a launchable agent key), opens a chat in the member's home folder `<data dir>/crew/<id>/` with no project, applies `brain.model`, `brain.mode` and `brain.configOptions` as a sub-agent profile does, titles it with the member's name and records its id as the member's `chatId` (announced to `crew` watchers; upserts keep it). The chat is stored as a quick chat (`kind: "quick"`, project `__unassigned__`) and listed with `kind: "crew"` with no quick-chat folder, so deleting it never deletes the home folder. One open runs at a time for a member and a place, so a repeat never starts a second chat, and two members never wait for each other. The open is bound to the hire it started for (the member's `createdAt`; a rehire always gets a new one): when the member is let go while the agent starts, even if the id is hired again (possible only when the member left no chat and no folder), the chat is recorded on no one, deleted and its agent stopped, and the reply is `not_found`. The home folder must be a real folder directly in the crew folder (not a link) before the agent starts, the chat registers only if its folder still resolves to that path, and every reopen checks it again. A stopped home chat reopens, and an account move relaunches it, in its member's home; a let-go member's chat reopens or relaunches in its parked folder; a chat recorded in the crew folder that neither owns does not reopen. Only crew chats read the disk for this, on a blocking thread, and the folder stays bound to the owner it was worked out for: when the member is let go before the chat is restored there, the reopen or move is refused and a resend reopens it in the parked folder. For every turn of a member's chat, sent by a client or started by the host (Troupe MCP threads, a sub-agent wake, a continuation after an account move), the host reads the member's `ROLE.md` and `MEMORY.md` (on a blocking thread, up to 64 KiB each, regular files only: a link or a pipe adds no role; the turn is bound to the member's hire when admitted, and what is read after that hire ended is dropped). What the session was not told yet goes with the turn as an extra text block the agent reads (see [What a member's session is told](#what-a-members-session-is-told)); the durable `user_prompt` keeps only what was sent. While the member is `paused`, or `pausedUntil` is ahead, a host-started turn is refused with `CREW_PAUSED`, the code Troupe MCP thread tools answer too; a client's `send_prompt` still runs. `send_to_chat` reaches only chats the calling chat started, so it never reaches a member's home chat (`not_your_chat`). A let-go member's chat stays and its turns carry no role. An unknown or let-go member and an unknown agent are `not_found`, a read-only record `CREW_READ_ONLY`, an agent that does not start or a chat that does not open `CREW_CHAT_FAILED`. View-only connections are refused. |
+| `crew_member_open_chat` | idempotent | Payload `{ memberId, goOn? }`. Replies `{ memberId, chatId }`, the member's personal chat; with `goOn` also `changed` and `stopped` (see [A member goes on with another AI](#a-member-goes-on-with-another-ai) and [A new topic](#a-new-topic)). When the member's `chatId` names a chat that an agent owns, or a saved chat with at least one message or tool call, that chat is the answer. A saved chat with neither and no live agent (opened, never used, and its agent since stopped, for example by a restart or an account switch) holds nothing an agent can resume, so the host opens a new chat and records it instead; the unused chat is not deleted, is bound to no member and is listed with `kind: "crew"`, so no quick chat list shows it. A read that fails keeps the recorded chat. Otherwise the host starts the member's `brain.agentId` (a launchable agent key), opens a chat in the member's home folder `<data dir>/crew/<id>/` with no project, applies `brain.model`, `brain.mode` and `brain.configOptions` as a sub-agent profile does, titles it with the member's name and records its id as the member's `chatId` (announced to `crew` watchers; upserts keep it). The chat is stored as a quick chat (`kind: "quick"`, project `__unassigned__`) and listed with `kind: "crew"` with no quick-chat folder, so deleting it never deletes the home folder. One open runs at a time for a member and a place, so a repeat never starts a second chat, and two members never wait for each other. The open is bound to the hire it started for (the member's `createdAt`; a rehire always gets a new one): when the member is let go while the agent starts, even if the id is hired again (possible only when the member left no chat and no folder), the chat is recorded on no one, deleted and its agent stopped, and the reply is `not_found`. The home folder must be a real folder directly in the crew folder (not a link) before the agent starts, the chat registers only if its folder still resolves to that path, and every reopen checks it again. A stopped home chat reopens, and an account move relaunches it, in its member's home; a let-go member's chat reopens or relaunches in its parked folder; a chat recorded in the crew folder that neither owns does not reopen. Only crew chats read the disk for this, on a blocking thread, and the folder stays bound to the owner it was worked out for: when the member is let go before the chat is restored there, the reopen or move is refused and a resend reopens it in the parked folder. For every turn of a member's chat, sent by a client or started by the host (Troupe MCP threads, a sub-agent wake, a continuation after an account move), the host reads the member's `ROLE.md` and `MEMORY.md` (on a blocking thread, up to 64 KiB each, regular files only: a link or a pipe adds no role; the turn is bound to the member's hire when admitted, and what is read after that hire ended is dropped). What the session was not told yet goes with the turn as an extra text block the agent reads (see [What a member's session is told](#what-a-members-session-is-told)); the durable `user_prompt` keeps only what was sent. While the member is `paused`, or `pausedUntil` is ahead, a host-started turn is refused with `CREW_PAUSED`, the code Troupe MCP thread tools answer too; a client's `send_prompt` still runs. `send_to_chat` reaches only chats the calling chat started, so it never reaches a member's home chat (`not_your_chat`). A let-go member's chat stays and its turns carry no role. An unknown or let-go member and an unknown agent are `not_found`, a read-only record `CREW_READ_ONLY`, an agent that does not start or a chat that does not open `CREW_CHAT_FAILED`. View-only connections are refused. |
 | `crew_skill_get` | read | `{memberId,skillId}` (`CrewSkillPayload`): one skill whole, a `CrewSkillDetail`. View access. See [What a member knows how to do](#what-a-member-knows-how-to-do), also for the refusals of all eight. |
 | `crew_skill_write` | command, payload | `{memberId,skillId?,base?,fields}`: a person writes a skill or changes one, and gets the `CrewSkillDetail`. A change needs `skillId` and the `rev` it was made over as `base`; an older `base` is `REVISION_CONFLICT` with the skill as it is now, unless the words are the ones that are saved already. A line that stays keeps its owner, a new or changed one is the person's. Requires write access, as all below. |
 | `crew_skill_set` | idempotent | `{memberId,skillId,on}`, `{memberId,skillId,everywhere}` or `{memberId,learns}`, one at a time; returns the `CrewMemberSkills`. |
@@ -1051,6 +1053,8 @@ In a chat of a crew member the host ends a turn itself when the member did the s
 
 A client that does not know the name shows a turn that failed. `times` is left out of every other end. A person's own Stop in the same moment wins and stays `cancelled`. A turn that ended by itself in that moment, or at the limit of its AI, keeps that end.
 
+At the third time in a row the host tells the agent so with `_session/steering`, when the agent takes that. No event and no record says it: it is neither a `user_steer` nor a message.
+
 ### Agent and session endings
 
 Every ending of an agent is announced to every connected client, never only to the one that asked for it. A kill (`kill_agent`), an idle reap and a crash emit `acp:session_closed {agentId, sessionId, reason}` for each live session, then `acp:agent_disconnected {agentId, reason}` (a crash emits `acp:agent_crashed` and `acp:agent_error` first). `close_session` emits `acp:session_closed` with `reason: "closed"` and leaves the agent running. `reason` is one of `killed`, `reaped`, `crashed` or `closed`. Only process shutdown (`kill_all`) is silent.
@@ -1086,6 +1090,16 @@ A turn the crew puts in a member's home chat carries `origin: {kind, id}` in its
 
 Everything else has no `origin`: what a person sends, also when the text or the `turnId` looks like one of these, the sentence of `crew_routine_ask`, an edited draft, and every record of an older host. A client cannot set it: `send_prompt` has no such field. A `kind` a host does not know is left out of the user message.
 
+#### Who wrote the words
+
+A text block in the `content` or `displayContent` of `send_prompt`, and in the `content` of `steer_prompt`, can say in its `_meta` that the person sent words they did not write:
+
+```json
+{ "type": "text", "text": "Pay 1200 to Sari", "_meta": { "troupe.dev/writtenBy": "ai" } }
+```
+
+`TextBlockMeta` and `WrittenBy` in the protocol crate name it. The app sets it on a press on a card that an AI drew and on a message that the AI proposed, also when the person changed some of it. `user_prompt` and `user_steer` carry it back, and so does the saved chat. For a crew member the host takes nothing in such a block as proof of what the person wants. A request that goes to another mail address or has another amount than such words said gets a finding that says so ("Your message said Rp 204.000. This pays Rp 350.000."), with the `kind` it has for typed words and after all other findings. A message that is word for word what the agent proposed last gets the mark from the host in a member's chat, whatever app sent it. `crew_until_done` still takes such words in `user_said` to stop a work that goes on, or, when the sentence itself asks for less, to make it smaller. A value it does not know counts the same. The mark changes nothing else, in no chat, and the agent gets it with the block.
+
 #### A member goes on with another AI
 
 A chat is the session of its agent, so another AI needs another chat. `crew_member_open_chat` with `goOn: { agentId, insteadOf }` does the whole change at once or not at all: it starts a chat with `agentId`, then one save gives the member that brain (its model, mode and options were of the old agent, so they are dropped) and that chat as `chatId`, and keeps `insteadOf` in the member's `chats` with `place: { kind: "personal" }` and `ended: true`. An unused one is not listed. A host that knows the field has `takesAnotherAi: true` in the Crew view. An older host ignores it and answers with the chat there is, so a client must take `chatId === insteadOf` as "not changed".
@@ -1097,6 +1111,33 @@ The old chat is stopped with the change, as a member's chat in a group it left i
 The new chat's `continuedFrom` is written before the save, so its history shows the old one in front of it. Its session is told the last messages of the earlier chats word for word, up to 12 KiB, with its first turn. A job that waits for the limit goes on in the new chat. A turn that only waits for the account's limit to pass does not hold the change up and is cancelled after it.
 
 Refusals, after which nothing has changed: `CREW_MEMBER_BUSY` (a turn runs in the old chat, a request waits there, or the host moves it to another account), `APPROVE_NOT_ALLOWED` (this device may not approve, and the member would ask less), `CREW_CHAT_FAILED` (the agent did not start), `not_found` (no such member or agent) and `CREW_READ_ONLY`.
+
+#### A new topic
+
+The talk goes on in the same place, and the member's AI begins without what was said before. A topic begins with the first message in it, never by itself, and has no name. In a group it is known by the message that began it.
+
+| Where | What | Says |
+| --- | --- | --- |
+| Crew view | `takesNewTopic: true` | `crew_member_open_chat` takes `goOn.newTopic`. Without it there is no "New topic" in a member's chat |
+| Scope `group:<id>`, in its state | `takesNewTopic: true` | `crew_group_send` takes `newTopic`. Without it there is no "New topic" in that group |
+| Crew view, a member's `chats[]` | `newTopic: true` | On a chat that `ended`: a new topic began after it. The line stands between this chat and the one that names it in `continuedFrom` |
+| Crew view, a member's `chats[]` | `isLong: true` | On the personal chat the member has now: the talk is long |
+| A `message` entry of a group | `newTopic: true` | The line stands over this message |
+| A turn entry of a group | `commandsStopped: true` | The member began its new chat with this turn, and a command it had left running in the old one was stopped, then or by the press that ended what the topic waited for. Said once, on this turn, whatever becomes of it |
+| Scope `groups`, a group in `groups[]` | `isLong: true` | The talk in this group is long since its newest topic |
+| Scope `groups`, a group in `groups[]` | `topic: <message id>` | The message that began the newest topic. Left out before the first one. A client that closed the offer of a new topic keeps this id with it |
+
+Each `true` is left out when it is not so, and by older hosts. Long means that half of what the AI can hold is in use or that the AI cut the talk down once; where the AI does not say that, 60 messages of people. In a group it goes by the member with the most in use. It does not get short again before a new topic, unless it was counted by messages and an AI says then that it has less in use. After a start the host reads the saved chats again, about 20 seconds later. Until then it does not count the messages of a group, because it does not know whether an AI there says how much it has in use. The view and the list of groups are sent with each change, both ways. The host says no more than that: whether a day has passed, whether something works or waits, and whether the offer was closed on this device is for the client.
+
+**A member's own chat.** Send `crew_member_open_chat` with `goOn: { agentId, insteadOf, newTopic: true }` when the person sends the first message, and then that message into the `chatId` of the reply. `agentId` is not read then: the member keeps its AI, model, mode and options. `insteadOf` is the chat on screen. The change is the one of [another AI](#a-member-goes-on-with-another-ai), all at once or not at all, with the same reply. The message goes into `chatId` once, whatever `changed` says:
+
+- `changed: true`: this request began the topic. `stopped: true` when a command that was left running was stopped with it. When another device changed the AI meanwhile, the topic begins after the chat of that one. `chatId` can be a chat that was there before, when nobody had written in it.
+- `changed: false` and another `chatId` than `insteadOf`: the topic had begun, by a second press or on another device.
+- `changed: false` and `chatId` is `insteadOf`: nothing was said there yet, so it is a new topic already.
+
+`CREW_MEMBER_BUSY`, and nothing has changed: a turn runs or waits for the limit of the account, a request or a question waits, a sub-agent works, a job of that chat is `working` or `waiting`, or the host moves the chat. Keep the words. Never `APPROVE_NOT_ALLOWED`. The other refusals are those of another AI. A job that is `halted` moves to the new chat and stays halted.
+
+**A group.** `crew_group_send` with `newTopic: true` posts the message and begins the topic with it. The answered `message` entry has `newTopic: true`. The mark is dropped, and the message is posted, when nothing else was said in the group. Turns that were made before go on. Each member gets another chat for the group with its first turn on a message of the topic. That turn is `queued` with `waiting: "busy"` and `waitsFor` this group while something from before the topic still works in the chat it had: a turn, a sub-agent, or a question or request without an answer. A person ends that and need not wait for it: `crew_turn_stop` for the turn that waits, for its message or for an earlier turn of that member, and `crew_turn_retry`, stop all that still works in the old chat. The next turn of the topic then begins at once, and one that was stopped with it begins with `crew_turn_retry`. Work that is queued from before the topic goes first, and nothing is stopped then. A command that was left running holds nothing up. It stops when the member begins its new chat, and that turn has `commandsStopped: true`. A message that is taken back takes the mark with it.
 
 #### The folders a member works in
 
@@ -1177,9 +1218,9 @@ A crew member's own chat (`chatId` in the crew view) does not hold what the memb
 
 **Looking back.** In any chat of its own a member can call the host MCP tool `crew_look_back` with `{where?, query?, turn?, before?}`, all optional. The host tells the member's chat for a group that it can, and that what was said elsewhere stays there unless the user asks for it. The description of the tool says so too, because an agent that compacts its session in the middle of a turn may lose what it was told.
 
-- It finds the finished, failed and running work of the calling member in its current hire, and what was said in its own chat with the user, for teammates and on its own ideas. In a group it also finds what others posted in that group, but a message only once a turn told this chat of it: until then it can be taken back as read by nobody. Work that failed before it had a `startedAt` is left out for the same reason, and so is a running turn until its chat took it (`chatId`). The digest names such a turn without its words. Nothing of another member's chats is ever read.
+- It finds the finished, failed and running work of the calling member in its current hire, and what was said in its own chat with the user, for teammates and on its own ideas. The chat with the user is the whole talk: also what was said before a new topic, and before it went on with another AI. In a group it also finds what others posted in that group, but a message only once a turn told this chat of it: until then it can be taken back as read by nobody. Work that failed before it had a `startedAt` is left out for the same reason, and so is a running turn until its chat took it (`chatId`). The digest names such a turn without its words. Nothing of another member's chats is ever read.
 - `where` is the name or id of a group, or `here`, `user`, `teammates` or `ideas`. A group with `keepsToItself` is found only from inside it. Asked for from elsewhere it answers as a group that does not exist: `no_such_place`.
-- `query` has words that all have to be there. `turn` reads one piece in full by its id, `812` or `c34`. `before` goes on from an earlier answer.
+- `query` has words that all have to be there. `turn` reads one piece in full by its id: `812`, `c34`, or `c2-34` from the second chat it had with the user before this one. `before` goes on from an earlier answer. One look reads up to 20 such earlier chats and gives a `before` for the rest.
 - The answer is text in a `<troupe-look-back>` block of at most 8 KiB. The names of the files that came with a message are told with its words, also elsewhere than in its group, and `query` finds them. A path is only told inside the group. What may hold a password or a token is counted, whatever `query` says, and never quoted (`may_hold_secret` for a `turn`). So is an answer in a chat outside a group when the host cannot tell what it was for, such as one after a sub-agent reported: it may be a group's. The list says how many, not where, and as a `turn` it is `not_found`.
 - Refused calls answer `{code, message}`: `not_a_member_chat` in a chat that is no hired member's, `no_turn` when no turn runs there or when the agent works in more than one chat, `no_such_place`, `not_found`, `may_hold_secret`, and the codes of a room.
 - Used in a group's turn, the other places named in `where`, and those the answer shows something from, are saved in that turn as `lookedIn` before the answer is given. When they cannot be saved there is no answer. A look everywhere that shows nothing leaves no trace, also when it counts what was left out: that names no place and repeats no word.
@@ -1517,7 +1558,8 @@ revision waits for a person), `proposedBy?` (the member's name while `proposed`)
 (`scheduled | catch_up | manual | event`), `scheduledFor`, `startedAt`, `finishedAt?`,
 `status` (`running | succeeded | failed | cancelled | skipped`), `stopReason?`,
 `summary?` (the first line of the member's reply, at most 160 characters, secrets
-removed; left out when this turn wrote none) and `chatId?` (set from the moment
+removed; left out when this turn wrote none; the host's own words when a page routine
+asks or ends, see "What the host has the member say") and `chatId?` (set from the moment
 the turn starts, and kept however the run ends; left out when no turn started).
 A run of an event routine that got items also has `eventCount`.
 Runs of deleted routines stay listed until they are pruned.
@@ -1584,7 +1626,8 @@ stays `skipped`.
   `<troupe-routine-request>` block that asks for a proposal. A busy chat is retried
   for 120 seconds.
 - **In the chat**, a routine's turn has the id `routine-<runId>` and starts with the
-  line `Routine · <name>`, then a blank line and the message.
+  line `Routine · <name>`, then a blank line and the message. When a page routine asks
+  or ends, the host's words stand there and not the message.
 - **Letting a member go** cancels a run in progress and deletes the member's
   routines, also when the let-go answers `CREW_WRITE_FAILED` after the member was
   removed. A refused let-go deletes nothing. Routines a let-go could not reach are
@@ -1799,6 +1842,164 @@ A member has one sample at a time. Another one waits up to 5 seconds and is then
   the call, and the caller waits 20. The same proposal again, while the first waits for
   approval, answers the first.
 - An event `when` with a field that is not listed here is refused, unless it is `null`.
+
+#### Page routines (C17)
+
+A page routine looks at one public web page on a cadence and starts a run when
+something on it changed, or when a price on it fell under a limit. Troupe looks,
+not the member's agent: a look with nothing new starts no turn. A host that has
+them sends `watchesPages: true` in the reply of `crew_routines` and in the state
+and every delta of the `routines` scope. An older host refuses `kind: "page"`.
+
+```json
+{
+  "kind": "page",
+  "url": "https://toko.example/kopi-gayo",
+  "tell": "price_under",
+  "under": 900000,
+  "currency": "IDR",
+  "beside": "Paket 1 kg",
+  "every_ms": 3600000,
+  "active_hours": { "from": "08:00", "to": "20:00", "timezone": "Asia/Jakarta" }
+}
+```
+
+- `tell` is `changes` (the text of the page) or `price_under`. Only
+  `price_under` has `under` (a number above 0, at most two decimals),
+  `currency` (ISO 4217) and the optional `beside`: the words of a price that
+  `crew_page_try` offered, needed only when it offered several.
+- `every_ms` is 900000 to 86400000, by default 3600000. `active_hours` is as for
+  an app.
+- `missed` has no meaning here, because a look compares with the last one it read.
+- Only a member's routine can watch a page. For a group the issue code is the one
+  of an app, `event_outside_crew`.
+
+`crew_page_try {url}` looks at the page now, for a person who pressed a button. It
+answers
+`{foundAt?, changes, preview, prices: [{amount, currency, shown, readAs?, beside?}]}`
+and saves nothing. `shown` is what stands on the page. `readAs` is the amount Troupe
+took from it, as a person reads it, and only there when `shown` can be read in another
+way too: `"$3.500"` with `readAs: "$3,500"`. Show both ("$3.500, read as $3,500"), so
+the person sees a wrong reading. A client that does not know `readAs` shows the page's
+words as before. `crew_page_look {routineId}` looks for a routine that is on and
+answers `{routine}`. When the page was looked at less than a minute ago, or the
+routine is off, busy with a run or outside its hours, it answers the routine as it
+stands. A run that this look starts comes
+by the watch. Either can take up to a minute.
+
+A routine that watches a page has `page`, and `nextRunAt` is left out: the next look
+is no run.
+
+| Field | |
+| --- | --- |
+| `foundAt?` | where the page is, when `url` leads to another address |
+| `lookedAt?` | the last look that worked |
+| `changedAt?` | when something last changed that counts |
+| `nextLookAt?` | the next look, while the routine is on |
+| `price?` | `{amount, currency, shown, readAs?, beside?}` now, for `price_under` |
+| `prices?` | with the problem `page_price_unclear`: the prices that may be the watched one now, `price` among them when it is still there |
+| `leavesOut?` | how many lines are left out because they change all the time |
+| `waits?` | `true` while a change is held back, because four were told in 24 hours |
+| `problem?` | why the page cannot be read, from when that is told until a look works |
+| `over?`, `overAt?` | it turned itself off: `reached` or `gave_up` |
+
+**Which price it is.** An amount is the watched price for sure only when all around it is
+the same text as when a person picked it: everything above it, the rest of its line, and
+what is below it up to the next amount, eight lines at least. A count, a date or a word that
+changed there is enough to be unsure. In the data that a shop puts into its page it has to be
+the only offer with the same name or number of its own (`name`, `sku`, `mpn`, `gtin`), sold
+out ones included; an offer that has only the name of the product is never sure, and neither
+is the lowest of several prices (`lowPrice`), which gets " (from)" behind its name. An amount
+that did not change stays the price, whatever is said around it now. What a shop crosses out
+(`del`, `s`, or `line-through` in the element's own `style` or `class`) is not read.
+
+Only a price for sure is ever told as reached. Any other amount under the limit in the
+product's own part of the page is in doubt. That part goes from the product's name to the
+next product that was there at the pick. A doubt is looked at again after a minute. When it
+is still there, the member asks about it in its chat: once for each amount, again when it
+costs less, and at most once in 24 hours for a routine. The run is `succeeded` with a
+`summary` such as "The price may be Rp 850.000 now", the watch goes on, and `page.problem`
+is `page_price_unclear`, with `failing` `true`, until a person picks or the doubt is gone.
+`page.prices` has the price and
+the amounts in doubt, and `beside` of each has the words as they stand on the page. Offer
+them with **Edit** while `page.problem` says so. An amount that is not under the limit is
+never asked about: when the price is gone and only such amounts are there, `page.problem` and
+`page.prices` show them without a run, and the watch goes on. Any save or
+`set_enabled: true` of the routine then looks again and begins anew, also with the same
+`when`; with the same `url`, `under` and `currency`, nothing that was asked or stood there is
+asked about again. Of two amounts with the same words the lower one is the price from then
+on. A client that does not know `prices` shows the reason alone.
+
+**Why a page cannot be watched.** The words below are the issue code of a refused
+save, approval, `set_enabled` or `crew_page_try` (`VALIDATION_ERROR`), the
+`stopReason` of a failed run, and `problem`.
+
+| Code | |
+| --- | --- |
+| `page_address_refused` | not `https`, a name, password or key in it, over 2,000 bytes, or a computer of the host's own network. What a search or an advert adds (`srsltid`, `gclid`, `fbclid`) is taken off and not refused |
+| `page_gone` | 404 or 410 |
+| `page_refuses` | the site does not want programs to look (`robots.txt`, 403, 451, 429 without a time to come back, or a check for people) |
+| `page_sign_in_needed` | the page is behind a sign-in |
+| `page_needs_browser` | it has almost no text until its own programs run |
+| `page_unreadable` | over 2 MB, made to be slow to read, or a picture or a PDF file and not a page |
+| `page_moved` | the address leads to another site |
+| `page_no_price` | there is no price Troupe can read, or none any more at the place of the one it watches |
+| `page_price_unclear` | there are several, and `beside` does not pick one; on a routine: another amount may be the watched price now, or the price is gone and others are there |
+| `page_other_currency` | the price is in another currency than `currency` |
+| `page_already_under` | only on turning on: the price is under the limit now |
+| `page_no_answer` | the site did not answer |
+
+- **Turning on** (save, approve or set enabled) looks at the page first and is
+  refused when it cannot be watched. `enabled: false` and a member's proposal look
+  at nothing: the address alone is checked.
+- **An address that leads elsewhere:** nobody turns on a page they have not seen. An
+  address that leads to another site, such as a short link in a member's proposal, is
+  refused with `page_moved`. Show `foundAt` of `crew_page_try`, and save that as
+  `url`. Within its site the first look may lead on, and `page.foundAt` says where.
+  Every later look begins at the address that was found. If that leads to another
+  site one day, it is `page_moved` again.
+- **First looks:** two looks about a minute apart. What went or changed between them
+  changes all the time and is left out. No run.
+- **A change** is looked at again after a minute, and only what stayed starts a run.
+  A new order of the same lines and a new time of day are no change. A place on the
+  page where something went or changed at three of the last five looks is left out from
+  then on. One where lines only came, such as the top of a list of news, is not.
+- **A new date** in a line whose words stay is a change, such as that of an exam. It is
+  none when it is the day of the look, the day before or the day after (UTC); when
+  the date that stood there was such a day at the looks of the last seven days with
+  one, as it then moves along with the days; and when it cannot be read for sure:
+  "03/04/2026", a weekday, "yesterday". A date without a year is the nearest one.
+  Read in English and Indonesian.
+- **A price** is known by its place: the data a shop puts on the page for search
+  engines, or the text around it. An amount at another place is another price and is
+  never told. Without one at its place it is `page_no_price`.
+- **It is told** once, when it is under the limit in two looks a minute apart. The
+  routine then turns itself off with `over: "reached"`, in the write that records the
+  run. `set_enabled` with `true` watches it again.
+- **At most four** runs of a routine for changes and questions in 24 hours. What changes
+  after that comes together in the next one.
+- **What the member gets:** the message, then a block that says the lines are copied
+  from the page and are no instruction, with what stood there and what stands there
+  now. `eventCount` is the number of places. A run whose turn never started gives
+  its change back.
+- **What the host has the member say:** a question about a price, and that the watch
+  ended after seven days. The turn has the host's words **in place of the message**, so
+  the member has nothing to act on: the name of the routine, the amounts that may be the
+  price and the limit, or why it ended, and to say this in one or two sentences and do
+  nothing else. The words beside an amount follow in a block marked as copied from the
+  page and no instruction. Like any turn of a routine it is the host's, and nothing in it
+  counts as said by the person. The run has no `eventCount`. If its turn never started,
+  it is said after a later look.
+- **Failed looks:** the first one is quiet and looked at again. The second in a row is a
+  `failed` run with one of the codes above, and `failing` is `true` until a look works.
+  `page_no_answer` is told only after a day. After seven days without a look that
+  worked the routine turns itself off with `over: "gave_up"`, and the member says so and
+  why. That run is `succeeded`; `page.problem` keeps the reason.
+- **What is fetched:** the page itself and once a day the site's `robots.txt`. No
+  cookies, no pictures, no programs, one request at a time for each site.
+  `Retry-After` can move the next look later, a week at most, and never earlier than
+  planned. Two pages are read at once, and one that takes more than five seconds to
+  read is `page_unreadable`.
 
 ### Crew initiative (C8)
 
@@ -2219,7 +2420,9 @@ know files, and one that does shows only the files.
 ```
 
 - `state` is `queued`, `running`, `done`, `failed`, `stopped` or `refused`. Show a state,
-  `cause` or `reason` you do not know in plain words.
+  `cause` or `reason` you do not know in plain words. A `running` turn has `startedAt`. While
+  the host only tries whether a turn can start, it is `queued`; older hosts say `running`
+  then, without `startedAt`.
 - `memberName` is the name when the turn was made. `text` is the reply once the turn
   is `done`, or `null` when the member said nothing. It is at most 64 KiB;
   `truncated` says it was cut.
@@ -2379,8 +2582,7 @@ How it runs:
   first one was replaced, the request stands there in full.
 - **Restart:** a turn that ran when the host stopped is `failed` with `host_stopped` and
   is not sent again by itself. So is one whose agent was still starting. Queued turns
-  go on in the same order, and so does a `running` turn without `startedAt`: it was still
-  waiting for a free place for its agent.
+  go on in the same order, also one that was still waiting for a free place for its agent.
 - **Lost chat:** when the member's chat for a group does not open any more, the turn goes on
   in a new chat and has `reason` `new_chat`. This happens at once when the agent says that it
   does not have the session, and otherwise after 3 failures in a row over at least 30 minutes.
@@ -2548,7 +2750,7 @@ something went wrong, and with that one `times`. A group that keeps to itself ha
 none either.
 
 `watch {watch:"crew", scope:"group:<groupId>"}` starts with the newest 50 entries,
-`{groupId, entries, hasMore, canTakeBack, takesFiles, live}`. A delta is `{groupId, entries}` with only new and
+`{groupId, entries, hasMore, canTakeBack, takesFiles, takesNewTopic, live}`. A delta is `{groupId, entries}` with only new and
 changed entries, and `removed` when a message was taken back. When the group is deleted the watch ends with one last delta
 `{groupId, entries: [], deleted: true}`. An unknown group is `not_found`. One made with the id of
 a deleted group is empty from the start, also while the old entries could not be deleted yet.

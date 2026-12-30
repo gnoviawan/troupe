@@ -67,7 +67,8 @@ pub(crate) mod approval_guard;
 mod check_scenes;
 pub use check_scenes::{
     account_scene as check_account_scene, again_scene as check_again_scene, alike_light_scene as check_alike_light_scene, alike_scene as check_alike_scene,
-    amount_scene as check_amount_scene, asked_scene as check_asked_scene, code_scene as check_code_scene, command_scene as check_command_scene, edit_scene as check_edit_scene,
+    amount_scene as check_amount_scene, asked_scene as check_asked_scene, button_light_scene as check_button_light_scene, button_scene as check_button_scene,
+    code_scene as check_code_scene, command_scene as check_command_scene, edit_scene as check_edit_scene,
     group_scene as check_group_scene, link_scene as check_link_scene, many_open_scene as check_many_open_scene,
     many_scene as check_many_scene, older_host_scene as check_older_host_scene, rtl_scene as check_rtl_scene,
     several_scene as check_several_scene, today_scene as check_today_scene,
@@ -251,6 +252,8 @@ pub use learned_scenes::{
 pub(crate) use learned_scenes::{change as skill_change, followed as skill_followed, known as skills_known, new_offer as new_skill_offer};
 pub(crate) mod live_words;
 mod local_time;
+mod left_words;
+mod long_talk;
 pub(crate) mod look_dialog;
 mod member_view;
 pub(crate) use member_view::avatar;
@@ -260,12 +263,11 @@ mod member_folders;
 pub(crate) mod members;
 mod memory_undo;
 mod message_box;
+pub(crate) mod new_topic;
+pub mod new_topic_scenes;
 mod notices;
 mod offer_scenes;
-pub use offer_scenes::{
-    done_alone_scene, done_menu_scene, done_page_scene, offers_answered_scene, offers_scene, offers_view_only_scene,
-    own_rules_scene,
-};
+pub use offer_scenes::{done_alone_scene, done_menu_scene, done_page_scene, offers_answered_scene, offers_scene, offers_view_only_scene, own_rules_scene};
 pub(crate) mod offers;
 mod offer_rows;
 mod own_rules;
@@ -419,9 +421,7 @@ mod skill_stranger;
 mod shell;
 mod suggested;
 mod suggested_scenes;
-pub use suggested_scenes::{
-    chat_routine_offer_scene, chat_routine_on_scene, code_chat_routine_scene, group_routine_scene, today_routine_offer_scene,
-};
+pub use suggested_scenes::{chat_routine_offer_scene, chat_routine_on_scene, code_chat_routine_scene, group_routine_scene, today_routine_offer_scene};
 #[cfg(test)]
 pub(crate) use suggested_scenes::{promo as suggested_promo, turned_on as suggested_turned_on};
 mod take_back;
@@ -468,10 +468,7 @@ pub(crate) use viewer_view::{layer as viewer_layer, picture_coming as viewer_pic
 mod via_scenes;
 #[cfg(test)]
 pub(crate) use via_scenes::FORWARDED;
-pub use via_scenes::{
-    approval_answered_there_light_scene, approval_answered_there_scene, chat_via_light_scene, chat_via_scene, code_chat_via_light_scene,
-    code_chat_via_scene, group_via_light_scene, group_via_scene,
-};
+pub use via_scenes::{approval_answered_there_light_scene, approval_answered_there_scene, chat_via_light_scene, chat_via_scene, code_chat_via_light_scene, code_chat_via_scene, group_via_light_scene, group_via_scene};
 pub(crate) mod unseen;
 mod written;
 mod waiting_row;
@@ -727,10 +724,12 @@ impl State {
 
     /// The store watch supplies the initial device place without reserving a call id.
     pub(crate) fn read_crew_place(&mut self) {
-        self.send(client::ws::Command::Watch {
-            watch: troupe_protocol::ws::WsWatchName::Store,
-            scope: self.device_key(crew::KEY),
-        });
+        for key in [crew::KEY, crew::WORDS_KEY] {
+            self.send(client::ws::Command::Watch {
+                watch: troupe_protocol::ws::WsWatchName::Store,
+                scope: self.device_key(key),
+            });
+        }
     }
 
     pub(crate) fn crew_place_read(
@@ -746,12 +745,13 @@ impl State {
                     .filter(|v| !v.is_null())
                 {
                     match serde_json::from_value::<Record>(value) {
-                        Ok(record) => {
+                        Ok(mut record) => {
                             log::info!(
                                 "[crew] restored {:?} / {:?}",
                                 record.mode,
                                 record.crew_page
                             );
+                            self.crew_words_kept_before(std::mem::take(&mut record.words_left));
                             self.crew.hydrate(record);
                             // Crew keeps its page for later: the address asked for Code.
                             if opened_in_code {

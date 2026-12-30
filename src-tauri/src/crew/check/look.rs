@@ -139,6 +139,7 @@ fn find(
     let request = again::request_of(&parts, arguments);
     let is_left = |one: &&Strange| !looked_at.contains(&again::id_of(one, request));
     let again = Again::of(strange.iter().filter(is_left), request);
+    let things = Again::of(strange.iter(), request).count();
     let has_looked = !strange.is_empty() && again.is_empty();
     let Parts {
         to,
@@ -156,7 +157,7 @@ fn find(
         people,
         taught: Arc::new(Taught { addresses, sources }),
         again,
-        looked_again: has_looked.then(|| says::looked_again(who, strange.len())),
+        looked_again: has_looked.then(|| says::looked_again(who, things)),
         files: Files::default(),
         around: Some(around),
         before: None,
@@ -167,13 +168,17 @@ fn find(
 fn strange_in(parts: &Parts, known: &Known, chat: &str) -> Vec<Strange> {
     let talk = known.talk(chat);
     let mut strange = Vec::new();
-    let is_named = |to: &Address| talk.named.iter().any(|named| is_same(named, to));
+    // "Tell Rani that Sari is at sari@shop.example": it stands in the words.
+    let in_words = |one: &Address| parts.mentioned.iter().any(|it| is_same(it, one));
+    let goes_to = |one: &Address| parts.to.iter().any(|to| is_same(to, one));
+    // One line is enough to say that it goes somewhere else.
     let mut named = None;
-    if !parts.to.iter().any(is_named) {
-        // "Tell Rani that Sari is at sari@shop.example": it stands in the words.
-        let in_words = |one: &Address| parts.mentioned.iter().any(|it| is_same(it, one));
-        // One line is enough to say that it goes somewhere else.
-        named = talk.named.iter().find(|named| !in_words(named));
+    if !talk.named.iter().any(goes_to) {
+        let as_pressed = talk.pressed.iter().any(goes_to);
+        let pressed = talk.pressed.iter().filter(|_| !as_pressed);
+        let wrote = talk.named.iter().map(|named| (named, false));
+        let mut all = wrote.chain(pressed.map(|named| (named, true)));
+        named = all.find(|(named, _)| !in_words(named));
     }
     for address in &parts.to {
         let from = known.heard(chat, address);
@@ -191,9 +196,16 @@ fn strange_in(parts: &Parts, known: &Known, chat: &str) -> Vec<Strange> {
             continue;
         }
         if address.kind == AddressKind::Mail {
-            if let Some(named) = named.take().cloned() {
-                strange.push(Strange::Elsewhere { address, named });
-                continue;
+            if let Some((named, by_message)) = named.take() {
+                strange.push(Strange::Elsewhere {
+                    address: address.clone(),
+                    named: named.clone(),
+                    by_message,
+                });
+                // Where a new one stood is told beside what an AI wrote.
+                if !by_message {
+                    continue;
+                }
             }
         }
         if is_new(from) {
@@ -331,3 +343,7 @@ impl Looks {
 #[cfg(test)]
 #[path = "look_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "look_button_tests.rs"]
+mod button_tests;

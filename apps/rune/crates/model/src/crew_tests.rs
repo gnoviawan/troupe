@@ -77,16 +77,23 @@ fn hydrate_restores_mode_and_place() {
             session_id: "mia".into(),
         },
         last_code_tab: Some("edit-1".into()),
-        detailed: false,
-        code_rail_collapsed: false,
-        group_panel_closed: false,
-        last_member: None,
-        group_tabs: BTreeMap::new(),
-        messenger_put_away: None,
+        long_talks_put_away: BTreeMap::from([("mia".to_owned(), "chat-1".to_owned())]),
+        ..Record::default()
     });
     assert_eq!(state.mode, WorkspaceMode::Crew);
     assert_eq!(state.open_chat(), Some("mia"));
     assert_eq!(state.last_code_tab.as_deref(), Some("edit-1"));
+    let saved: Record = serde_json::from_value(serde_json::to_value(state.record()).expect("a place")).expect("a place");
+    assert_eq!(saved.long_talks_put_away.get("mia").map(String::as_str), Some("chat-1"));
+}
+
+/// It has a key of its own now, and the place is read by an app that saved it here.
+#[test]
+fn the_place_gives_the_words_left_away_and_keeps_them_no_more() {
+    let old: Record = serde_json::from_value(json!({"mode": "crew", "wordsLeft": {"mia": "chat-draft/shop/chat-1"}})).expect("an older place");
+    assert_eq!(old.words_left.get("mia").map(String::as_str), Some("chat-draft/shop/chat-1"));
+    let state = State { words_left: old.words_left, ..State::default() };
+    assert!(serde_json::to_value(state.record()).expect("a place").get("wordsLeft").is_none());
 }
 
 #[test]

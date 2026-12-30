@@ -99,8 +99,8 @@ pub struct Asked<'a> {
 pub fn ask_text(asked: Asked<'_>) -> String {
     let (wants, gets) = match asked.group {
         None => (
-            "The user wants this to happen on a schedule, or when something new shows up in one \
-             of your apps."
+            "The user wants this to happen on a schedule, when something new shows up in one of \
+             your apps, or when a web page changes or a price on it falls."
                 .to_string(),
             "the message you will get each time",
         ),

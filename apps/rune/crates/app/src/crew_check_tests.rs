@@ -63,18 +63,19 @@ fn says(rt: &Runtime<State>, id: &str, words: &str) -> bool {
 
 #[test]
 fn the_sentence_stands_whole_over_the_answers_in_every_place() {
-    let places: [(fn(&mut State), &str); 6] = [
+    let places: [(fn(&mut State), &str); 7] = [
         (crew::check_alike_scene, "perm-mia"),
         (crew::check_link_scene, "perm-mia"),
         (crew::check_group_scene, "perm-raka"),
         (crew::check_today_scene, "perm-leo"),
         (crew::check_code_scene, "perm-mia"),
         (crew::check_rtl_scene, "perm-mia"),
+        (crew::check_button_scene, "perm-mia"),
     ];
     for (n, (make, id)) in places.into_iter().enumerate() {
         for size in [DESKTOP, PHONE, SMALL] {
             // On the smallest phone only her chat surely has the card in view.
-            if size == SMALL && !matches!(n, 0 | 1 | 5) {
+            if size == SMALL && !matches!(n, 0 | 1 | 5 | 6) {
                 continue;
             }
             let s = scene(make);

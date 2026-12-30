@@ -104,12 +104,17 @@ pub(super) fn entity_key(request: &WsRequest) -> Option<EntityKey> {
     ) {
         return Some("subagent_settings".to_string());
     }
-    // These wait for an app or a busy chat, a minute or two; a pause must not
-    // wait behind them. Trying out an app changes no Crew state; a revision or
+    // These wait for an app, a page or a busy chat, a minute or two; a pause must not
+    // wait behind them. Trying one out changes no Crew state; a revision or
     // the idea's state orders the others.
     if matches!(
         request.type_.as_str(),
-        "crew_app_checks" | "crew_app_sample" | "crew_look_save" | "crew_idea_start"
+        "crew_app_checks"
+            | "crew_app_sample"
+            | "crew_page_try"
+            | "crew_page_look"
+            | "crew_look_save"
+            | "crew_idea_start"
     ) {
         return None;
     }

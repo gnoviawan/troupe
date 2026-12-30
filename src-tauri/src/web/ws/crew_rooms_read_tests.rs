@@ -49,7 +49,13 @@ async fn a_talk_with_words_from_the_phone_is_listed_until_somebody_looked() {
         messenger: "telegram",
         written_at: 1,
     };
-    let posted = rooms.send_via(group, "Go", &[], &[], Some("unseen-1"), Some(via));
+    let posted = rooms.send_message(crate::crew::rooms::model::Wrote {
+        group,
+        text: "Go",
+        command: Some("unseen-1"),
+        via: Some(via),
+        ..Default::default()
+    });
     let posted = posted.unwrap();
     let turn = json!(posted[1].id());
     ended(env, group, &turn).await;

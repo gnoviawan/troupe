@@ -769,8 +769,10 @@ impl State {
     /// session does not fall back to the agent's saved record.
     fn shown_restart_picks(&self, session: &str, config_id: &str) -> Option<Value> {
         let sess = self.session.chat.acp.sessions.get(session)?;
-        let pending = sess.rest.get("switching").and_then(|sw| sw.get("pendingOptions")).filter(|p| p.is_object());
-        let (models, modes, options) = if self.armed_config(session).as_deref() == Some(config_id) {
+        let armed = self.armed_config(session);
+        // The picks are the armed agent's: not for the chat's own, when that agent is gone.
+        let pending = sess.rest.get("switching").and_then(|sw| sw.get("pendingOptions")).filter(|p| p.is_object() && armed.as_deref().is_none_or(|a| a == config_id));
+        let (models, modes, options) = if armed.as_deref() == Some(config_id) {
             let cache = self.session.chat.acp.agent_options_cache.get(config_id);
             (
                 cache.and_then(|c| c.get("models")).filter(|v| !v.is_null()).cloned(),
@@ -785,7 +787,7 @@ impl State {
             )
         };
         let (models, modes, options) = overlay_pending(models, modes, options, pending);
-        with_unlisted(picks_of(models.as_ref(), modes.as_ref(), &options), (models.is_some(), modes.is_some(), &options), pending)
+        with_unlisted(picks_of(models.as_ref(), modes.as_ref(), &options), (lists(models.as_ref(), "availableModels"), lists(modes.as_ref(), "availableModes"), &options), pending)
     }
 }
 
@@ -823,6 +825,11 @@ fn overlay_pending(mut models: Option<Value>, mut modes: Option<Value>, mut opti
         }
     }
     (models, modes, options)
+}
+
+/// Whether an agent's `models` or `modes` name any: an empty list tells nothing about a pick.
+fn lists(of: Option<&Value>, key: &str) -> bool {
+    of.and_then(|v| v.get(key)).and_then(Value::as_array).is_some_and(|all| !all.is_empty())
 }
 
 /// `shown` with the pending picks this client has no list for: an agent it never ran has none, and

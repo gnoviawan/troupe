@@ -101,12 +101,13 @@ impl State {
     }
 
     /// Each time a teammate went on with another AI. The new chat names the one it goes on from, and
-    /// the crew says that this one was the teammate's own. It began as the change was made.
+    /// the crew says that this one was the teammate's own. It began as the change was made. A new topic
+    /// changes no AI.
     fn moves(&self) -> Vec<Moved> {
         let chats = self.session.chats.list().iter();
         chats
             .filter_map(|chat| {
-                let before = self.crew.seat(chat.continued_from.as_deref()?).filter(|seat| seat.place == Place::Earlier)?;
+                let before = self.crew.seat(chat.continued_from.as_deref()?).filter(|seat| seat.place == Place::Earlier && !seat.new_topic)?;
                 let member = before.member?;
                 let seat = self.crew.seat(&chat.session_id)?;
                 let own = matches!(seat.place, Place::Personal | Place::Earlier) && seat.member.is_some_and(|m| m.id == member.id);

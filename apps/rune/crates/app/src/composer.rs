@@ -82,6 +82,10 @@ pub struct Draft {
     pub edit: TextEdit,
     /// The message of a teammate that this one answers, in the chat they have with the person.
     pub(crate) reply: Option<model::crew_via::Reply>,
+    /// What an AI wrote and came into this box since the last send.
+    pub(crate) from_ai: Vec<String>,
+    /// It begins a new topic with that teammate (`crew::new_topic`).
+    pub(crate) new_topic: bool,
     pub attachments: Vec<Attachment>,
     /// The image chip whose hover card shows.
     pub attachment_hover: Option<usize>,
@@ -145,6 +149,8 @@ impl Default for Draft {
         Draft {
             edit: TextEdit::new("").rich(),
             reply: None,
+            from_ai: Vec::new(),
+            new_topic: false,
             attachments: Vec::new(),
             attachment_hover: None,
             drop_active: false,
@@ -664,7 +670,7 @@ impl State {
     /// agent's suggestion, Escape dismisses it, and Escape stops a running turn.
     pub(crate) fn composer_key(&mut self, host: &Host, key: &KeyEvent, tx: &mut Tx) -> bool {
         let Some(view) = self.menu_view(host) else {
-            return self.reply_escape(host, key) || self.composer_suggestion_key(host, key, tx) || self.composer_stop_key(host, key);
+            return self.strips_escape(host, key) || self.composer_suggestion_key(host, key, tx) || self.composer_stop_key(host, key);
         };
         let items: Vec<Item> = menu::flat(&view.sections).into_iter().cloned().collect();
         let plain = !key.mods.shift && !key.mods.cmd && !key.mods.ctrl && !key.mods.alt;
@@ -1002,6 +1008,10 @@ impl State {
             log::warn!("[composer] send to {session} before its transcript loaded; kept the draft");
             return;
         }
+        if self.topic_next(host) {
+            self.send_with_new_topic(session);
+            return;
+        }
         let token_text = self
             .draft(host)
             .map(|draft| field::doc_of(&draft.edit).display_text())
@@ -1045,6 +1055,7 @@ impl State {
             crate::chat_start_pick::StartSend::Restarted
             | crate::chat_start_pick::StartSend::Blocked => return,
         };
+        let send = self.says_who_wrote(host, send);
         log::info!("[composer] send to {session}: {}", send_kind(&send));
         let event = match send {
             Send::Text { text } => Event::SendPrompt(session.clone(), text),
@@ -1059,6 +1070,7 @@ impl State {
         };
         let draft = self.draft_mut(host);
         let kept = (draft.edit.clone(), std::mem::take(&mut draft.attachments), draft.reply.take());
+        let from_ai = std::mem::take(&mut draft.from_ai);
         draft.edit.clear();
         draft.reset_panels();
         self.session.composer.rejected = false;
@@ -1066,6 +1078,7 @@ impl State {
         if std::mem::take(&mut self.session.composer.rejected) {
             let draft = self.draft_mut(host);
             (draft.edit, draft.attachments, draft.reply) = kept;
+            draft.from_ai = from_ai;
         } else {
             // A sent recalled prompt ends its browse.
             self.draft_mut(host).history = Default::default();
@@ -1080,55 +1093,8 @@ impl State {
                 self.session.composer.switch_sends.insert(session.clone(), (kept.0.text.clone(), kept.1.clone()));
                 let draft = self.draft_mut(host);
                 (draft.edit, draft.attachments, draft.reply) = kept;
+                draft.from_ai = from_ai;
             }
-        }
-    }
-
-    /// An agent switch that a chat sent its message into is over: with a new chat the message
-    /// leaves the old one's composer, without one it is there to send again.
-    pub(crate) fn settle_switch_sends(&mut self) {
-        let mut ends = self.session.chat.acp.take_switch_ends();
-        let over: Vec<String> =
-            self.session.composer.switch_sends.keys().filter(|chat| !self.session.chat.acp.switch_in_flight(chat)).cloned().collect();
-        for session in over {
-            if let Some(to) = ends.remove(&session).flatten() {
-                self.switch_send_arrived(&session, &to);
-            } else if let Some((_, sent)) = self.session.composer.switch_sends.remove(&session) {
-                log::info!("[composer] an agent switch failed; {session} keeps its message");
-                self.unregister_sent_temps(&session, &sent);
-                if let Some(saved) = self.session.composer.saved.by_host.get_mut(&Host::Chat(session)) {
-                    saved.returned = true;
-                }
-            }
-        }
-    }
-
-    /// The message `session` sent into an agent switch is in the new chat `to`: it leaves this one.
-    pub(crate) fn switch_send_arrived(&mut self, session: &str, to: &str) {
-        let Some((text, sent)) = self.session.composer.switch_sends.remove(session) else { return };
-        let host = Host::Chat(session.to_owned());
-        // Nothing should have changed it; if something did, that was not sent.
-        if self.draft(&host).is_some_and(|draft| draft.edit.text == text && draft.attachments == sent) {
-            let draft = self.draft_mut(&host);
-            draft.edit.clear();
-            draft.attachments.clear();
-            draft.reply = None;
-            self.composer_changed(&host);
-        }
-        // Without a tab to move, nothing else has handed the files over.
-        self.move_session_temps(session, to);
-        // A chat that closed or was deleted before the host confirmed the message has had its
-        // clean-up, and its agent reads nothing more.
-        let (acp, chats) = (&self.session.chat.acp, &self.session.chats);
-        let over = acp.sessions.get(to).map_or(chats.get(to).is_none(), |s| s.status == model::acp::types::SessionStatus::Closed);
-        if over {
-            log::info!("[composer] the new chat is closed already; its message's files go");
-            // Its queue outlives a close, with the files that link it.
-            let queued = self.session.chat.acp.queued_file_uris(to);
-            self.delete_session_temps(to, false, &queued);
-        }
-        if !self.session.composer.saved.mounted.contains(&host) {
-            self.composer_unmount_seeded(&host);
         }
     }
 
@@ -1300,6 +1266,7 @@ impl State {
                     id,
                     summary,
                     editable,
+                    left: model::acp::prompt::waits_for_person(item),
                 })
             })
             .collect()
@@ -1330,21 +1297,13 @@ impl State {
                 log::info!("[composer] a queued prompt stays: the composer holds one that is on its way");
             }
             QueueAct::Edit(id) => {
-                let Some((text, true)) = self
-                    .session.chat
-                    .acp
-                    .prompt_queues
-                    .get(&session)
-                    .and_then(|q| {
-                        q.iter()
-                            .find(|item| item.get("id").and_then(Value::as_str) == Some(&id))
-                    })
-                    .map(queued_text)
-                else {
-                    return;
-                };
+                let queue = self.session.chat.acp.prompt_queues.get(&session);
+                let item = queue.and_then(|q| q.iter().find(|item| item.get("id").and_then(Value::as_str) == Some(&id)));
+                let is_of_ai = item.and_then(|item| item["blocks"].as_array()).is_some_and(|blocks| crate::composer_from_ai::is_of_ai(blocks));
+                let Some((text, true)) = item.map(queued_text) else { return };
                 let (reply, text) = self.split_reply(&session, &text);
                 let draft = self.draft_mut(host);
+                draft.from_ai.extend(is_of_ai.then(|| text.to_owned()));
                 // What the draft answers already stays: the words come under it.
                 draft.reply = draft.reply.take().or(reply);
                 let current = field::doc_of(&draft.edit).display_text();

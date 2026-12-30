@@ -5,9 +5,12 @@ use std::time::Duration;
 use super::*;
 use crate::automation::mcp::test_support::{registry, server, tool, FakeMcp};
 use crate::automation::mcp::ToolSchema;
+use crate::automation::page::test_site::TestSite;
 use crate::automation::routines::answers_of;
 use crate::automation::store::AutomationStore;
-use crate::automation::test_support::{no_history, test_engine_with_apps, FakeChats};
+use crate::automation::test_support::{
+    no_history, test_engine_with_apps, test_engine_with_pages, FakeChats,
+};
 
 /// A hired member whose home chat is `<id>-chat`.
 fn hired(id: &str) -> (Arc<CrewStore>, MemberId) {
@@ -204,4 +207,45 @@ async fn a_member_proposes_for_the_group_it_speaks_in_and_for_no_other() {
     let raka = Some("mcp-raka".to_string());
     let own = "crew:mcp-raka".to_string();
     assert_eq!(all, [(of_team.clone(), None), (of_team, raka), (own, None)]);
+}
+
+#[tokio::test]
+async fn a_page_is_proposed_without_a_look_at_it_and_a_bad_address_is_not() {
+    hired("mcp-page");
+    let site = TestSite::open().await;
+    let engine = test_engine_with_pages(
+        Arc::new(AutomationStore::open_in_memory().unwrap()),
+        FakeChats::delivering(),
+        site.door(),
+    )
+    .engine;
+    let service = Arc::new(AutomationService::new(engine, no_history()));
+    let propose = |url: &str| {
+        let input = json!({
+            "name": "Kopi", "message": "Is it a good price?",
+            "when": { "kind": "page", "url": url, "tell": "price_under", "under": 900_000,
+                      "currency": "IDR" }
+        });
+        propose_routine(service.clone(), "mcp-page-chat", Some(input))
+    };
+    for url in [
+        "https://192.168.1.1/",
+        "https://toko.example/kopi?access_token=abc",
+    ] {
+        let reply = propose(url).await;
+        assert!(!reply.ok);
+        let body = reply.result.unwrap();
+        assert_eq!(body["issues"][0]["code"], "page_address_refused", "{url}");
+    }
+    let reply = propose("https://toko.example/kopi").await;
+    let body = reply.result.unwrap();
+    assert_eq!(
+        body["whenLabel"],
+        "When the price at toko.example is under Rp 900.000, looked at every hour"
+    );
+    service.engine().tick();
+    let routines = service.routines().unwrap();
+    assert_eq!(routines.len(), 1);
+    assert!(!routines[0].armed(), "a person turns it on");
+    assert!(site.asked().is_empty());
 }

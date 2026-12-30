@@ -173,13 +173,14 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
         .child(col().w_full().max_w(look.column()).children(menu).child(boxed))
 }
 
-/// Which earlier message shows, or else the words that are offered, and what the message answers.
+/// Which earlier message shows, or else the words that are offered, whether the message begins a new
+/// topic, and what it answers.
 fn above(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &GroupRoom, phone: bool) -> Option<El> {
     let earlier = room.history_position().map(|at| history_hint(t, "crew-group", at));
     let first = earlier.or_else(|| room.has_offer().then(|| take_back::offered(t, &group.id, room, phone)));
-    match (first, super::reply::strip(s, t, &Host::Group(group.id.clone()), phone)) {
-        (Some(first), Some(reply)) => Some(col().w_full().child(first).child(reply)),
-        (first, reply) => first.or(reply),
+    match (first, super::new_topic::strips(s, t, &Host::Group(group.id.clone()), phone)) {
+        (Some(first), Some(strips)) => Some(col().w_full().child(first).child(strips)),
+        (first, strips) => first.or(strips),
     }
 }
 
@@ -286,7 +287,7 @@ fn field(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &GroupRoom,
             if !phone && s.group_history_key(&keys, key, tx) {
                 return true;
             }
-            if s.group_menu_key(&keys, key) || s.reply_escape(&Host::Group(keys.clone()), key) {
+            if s.group_menu_key(&keys, key) || s.strips_escape(&Host::Group(keys.clone()), key) {
                 return true;
             }
             if phone && phone_newline(key) {

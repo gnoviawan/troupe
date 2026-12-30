@@ -11,22 +11,33 @@
 //! is told to clients as what came before the new one (`continuedFrom`), and the
 //! new AI is told the last of it word for word ([`said_before`]). Nobody sums anything up: the old AI
 //! may not answer any more, and the new one would take a summary for fact.
+//!
+//! A new topic is the same change with the same AI ([`GoOn::new_topic`]). The old
+//! chat keeps the mark ([`PlaceChat::new_topic`]), and the new one is told only
+//! that something was said before and the last of it in short quotes. It waits
+//! until nothing works there any more, because nobody would hear of it.
 
 use std::sync::Arc;
 use std::time::SystemTime;
 
 use super::approvals::asks_less;
-use super::chat::{keep_chat, start_chat, used, AgentResolver, OpenMemberChatError};
+use super::chat::{
+    keep_chat, open_member_chat, start_chat, used, AgentResolver, OpenMemberChatError,
+};
 use super::model::{CrewError, CrewMember, CrewState, MemberBrain, MemberId};
 use super::place::{Place, PlaceChat};
+use super::rooms::store::By;
+use super::rooms::text::{topic_block, Topic};
 use super::secrets::contains_secret;
-use super::store::{now_ms, CrewStore, CrewView};
+use super::store::{now_ms, CrewStore};
 use super::turns::escape_troupe_tags;
+use super::view::CrewView;
 use crate::acp::chat_turn::live_owner;
 use crate::acp::claude_agent::ClaudeLaunchAuth;
 use crate::acp::claude_limit::ClaudeLimitHandle;
 use crate::acp::config::{AgentConfig, AgentId, SessionId};
 use crate::acp::host_mcp::chat_reader::{talks, Talk};
+use crate::acp::session_persistence::SessionPersistence;
 use crate::acp::{AcpManager, AgentActivity};
 use crate::logging::redact_session_id;
 
@@ -42,6 +53,8 @@ pub struct GoOn<'a> {
     /// The personal chat the person had on screen.
     pub instead_of: &'a str,
     pub may_approve: bool,
+    /// The member keeps its AI, whatever `agent` says, and begins a new topic.
+    pub new_topic: bool,
 }
 
 /// The member's personal chat after a press.
@@ -64,7 +77,8 @@ pub struct WentOn {
 ///
 /// # Errors
 /// Nothing has changed then. [`OpenMemberChatError::AtWork`] while a turn runs
-/// in the old chat or a request waits there.
+/// in the old chat or a request waits there, for a new topic also while a
+/// helper, a job or a turn that waits for the limit is not done.
 pub async fn go_on_with(
     acp: &Arc<AcpManager>,
     store: &Arc<CrewStore>,
@@ -74,12 +88,13 @@ pub async fn go_on_with(
 ) -> Result<WentOn, OpenMemberChatError> {
     let (acp, store, member_id) = (Arc::clone(acp), Arc::clone(store), member_id.to_string());
     let (agent, instead_of) = (picked.agent.to_string(), picked.instead_of.to_string());
-    let may_approve = picked.may_approve;
+    let (may_approve, new_topic) = (picked.may_approve, picked.new_topic);
     let change = tokio::spawn(async move {
         let picked = GoOn {
             agent: &agent,
             instead_of: &instead_of,
             may_approve,
+            new_topic,
         };
         change_ai(&acp, &store, &member_id, &picked, &resolve).await
     });
@@ -99,7 +114,7 @@ async fn change_ai(
     let unknown = || CrewError::UnknownMember(member_id.to_string());
     let id = MemberId::parse(member_id).map_err(|_| unknown())?;
     // Whoever opens the chat for a routine or a job waits, and gets the new one.
-    let _opening = store.open_alone(&id, &Place::Personal).await;
+    let opening = store.open_alone(&id, &Place::Personal).await;
     store.writable()?;
     let crew = store.state();
     let member = crew.member(member_id).cloned().ok_or_else(unknown)?;
@@ -107,32 +122,55 @@ async fn change_ai(
         .chat_id
         .as_deref()
         .ok_or_else(|| CrewError::Invalid("the member has no chat yet".into()))?;
-    if old != picked.instead_of {
+    let is_done = !picked.new_topic || store.topic_began_since(old, picked.instead_of);
+    if old != picked.instead_of && is_done {
         return Ok(WentOn {
             chat: old.to_string(),
             changed: false,
             stopped: false,
         });
     }
-    if matches!(hold_on(acp, old).await, Hold::AtWork) {
+    let picked = &GoOn {
+        instead_of: old,
+        ..*picked
+    };
+    if matches!(hold_on(acp, old, picked).await, Hold::AtWork) {
         return Err(OpenMemberChatError::AtWork);
     }
+    let is_used = || {
+        let metadata = acp.persistence().and_then(|all| all.metadata(old).ok());
+        metadata.is_none_or(|metadata| used(&metadata))
+    };
+    if picked.new_topic && !is_used() {
+        // Nothing was said there, so its AI knows nothing yet. It would still be
+        // told what the talk was that it goes on with.
+        let changed = store.begins_topic_unused(&member)?;
+        drop(opening);
+        let chat = open_member_chat(acp, store, member_id, resolve).await?;
+        return Ok(WentOn {
+            chat,
+            changed,
+            stopped: false,
+        });
+    }
     let changed = with_ai(&crew, &member, picked)?;
-    let new = start_chat(acp, store, &crew, &changed, &Place::Personal, resolve).await?;
-    let history = acp.persistence();
-    let metadata = history.as_ref().and_then(|all| all.metadata(old).ok());
-    let is_used = metadata.is_none_or(|metadata| used(&metadata));
+    // The account that was chosen for the old chat is of the old AI.
+    let account_of = picked.new_topic.then_some(old);
+    let own = Place::Personal;
+    let new = start_chat(acp, store, &crew, &changed, &own, account_of, resolve).await?;
+    let is_used = is_used();
+    // Nobody wrote in an unused one, but it may have gone on from another one.
+    let before = if is_used {
+        Some(old.to_string())
+    } else {
+        store.chats_before(old).into_iter().next()
+    };
     // Before the save: a window that hears of the new chat reads it at once.
-    if let Some(history) = history.filter(|_| is_used) {
-        if let Err(error) = history.note_continued_from(&new.chat.0, old).await {
-            log::warn!(
-                "[crew] chat {} does not say that it goes on from another one: {error}",
-                redact_session_id(&new.chat.0)
-            );
-        }
+    if let Some(before) = before {
+        goes_on_from(acp, &new.chat, &before).await;
     }
     // Something may have begun there while the new AI started.
-    let hold = hold_on(acp, old).await;
+    let hold = hold_on(acp, old, picked).await;
     let stopped = has_work_left(acp, old).await;
     let recorded = if matches!(hold, Hold::AtWork) {
         Err(OpenMemberChatError::AtWork)
@@ -144,12 +182,31 @@ async fn change_ai(
     if let Hold::ByLimit(agent) = hold {
         let _ = acp.cancel_prompt(&agent, SessionId(old.to_string())).await;
     }
-    log::info!("[crew] {id} goes on with another AI");
+    let what = if picked.new_topic {
+        "begins a new topic"
+    } else {
+        "goes on with another AI"
+    };
+    log::info!("[crew] {id} {what}");
     Ok(WentOn {
         chat,
         changed: true,
         stopped,
     })
+}
+
+/// Has the history of the chat `new` name `old` as the one before it, so that
+/// the app shows both as one talk.
+pub(super) async fn goes_on_from(acp: &AcpManager, new: &SessionId, old: &str) {
+    let Some(history) = acp.persistence() else {
+        return;
+    };
+    if let Err(error) = history.note_continued_from(&new.0, old).await {
+        log::warn!(
+            "[crew] chat {} does not say that it goes on from another one: {error}",
+            redact_session_id(&new.0)
+        );
+    }
 }
 
 /// What keeps a chat from being over.
@@ -162,8 +219,9 @@ enum Hold {
     AtWork,
 }
 
-async fn hold_on(acp: &AcpManager, chat: &str) -> Hold {
-    if acp.is_host_moving(chat) {
+async fn hold_on(acp: &AcpManager, chat: &str, picked: &GoOn<'_>) -> Hold {
+    let job_goes_on = || super::rooms::has_job_that_goes_on(chat);
+    if acp.is_host_moving(chat) || (picked.new_topic && job_goes_on()) {
         return Hold::AtWork;
     }
     let Some(agent) = live_owner(acp, &SessionId(chat.to_string())).await else {
@@ -172,8 +230,7 @@ async fn hold_on(acp: &AcpManager, chat: &str) -> Hold {
     let Ok(now) = acp.agent_activity(&agent).await else {
         return Hold::Nothing;
     };
-    let waits = now.pending_permissions + now.pending_questions + now.pending_elicitations;
-    if waits > 0 {
+    if waits_for_answer(&now) || (picked.new_topic && is_at_work(&now)) {
         return Hold::AtWork;
     }
     match now.active_turns + now.unprompted_sessions {
@@ -183,18 +240,51 @@ async fn hold_on(acp: &AcpManager, chat: &str) -> Hold {
     }
 }
 
-/// Whether something works for `chat` beside its turn: a helper, or a command
-/// that was left running.
-async fn has_work_left(acp: &AcpManager, chat: &str) -> bool {
+/// Whether something still works in `chat` or waits there for an answer.
+pub(in crate::crew) async fn is_busy(acp: &AcpManager, chat: &str) -> bool {
+    if acp.is_host_moving(chat) {
+        return true;
+    }
     let Some(agent) = live_owner(acp, &SessionId(chat.to_string())).await else {
         return false;
     };
+    let now = acp.agent_activity(&agent).await;
+    now.is_ok_and(|now| waits_for_answer(&now) || is_at_work(&now))
+}
+
+fn waits_for_answer(now: &AgentActivity) -> bool {
+    now.pending_permissions + now.pending_questions + now.pending_elicitations > 0
+}
+
+/// Whether a new topic would lose something of what the agent does. A turn that
+/// waits for the limit counts: the same AI has the same limit, and nobody would
+/// send that message again.
+fn is_at_work(now: &AgentActivity) -> bool {
+    let turns = now.active_turns + now.unprompted_sessions;
+    turns + now.running_subagents + now.running_orchestrated_runs > 0
+}
+
+/// Whether something works for `chat` beside its turn: a helper, or a command
+/// that was left running.
+async fn has_work_left(acp: &AcpManager, chat: &str) -> bool {
+    let now = activity_for(acp, chat).await;
+    now.is_some_and(|now| works_beside(&now))
+}
+
+/// Whether a command that was left running goes on for `chat`.
+pub(in crate::crew) async fn has_command_left(acp: &AcpManager, chat: &str) -> bool {
+    let now = activity_for(acp, chat).await;
+    now.is_some_and(|now| now.running_background_commands + now.running_terminals > 0)
+}
+
+/// What the agent of `chat` does, when it does that for no other chat.
+async fn activity_for(acp: &AcpManager, chat: &str) -> Option<AgentActivity> {
+    let agent = live_owner(acp, &SessionId(chat.to_string())).await?;
     // Nobody can say then which of its chats that is for.
     if acp.holds_another_chat(&agent, chat).await {
-        return false;
+        return None;
     }
-    let now = acp.agent_activity(&agent).await;
-    now.is_ok_and(|now| works_beside(&now))
+    acp.agent_activity(&agent).await.ok()
 }
 
 /// Whether an agent has a helper or a command that goes on beside its turns.
@@ -219,13 +309,16 @@ fn is_at_limit(acp: &AcpManager, agent: &AgentId) -> bool {
 }
 
 /// `member` with the AI `picked`. Its model, mode and options were of the old
-/// one, so they go with it.
+/// one, so they go with it. A new topic changes none of it.
 fn with_ai(
     crew: &CrewState,
     member: &CrewMember,
     picked: &GoOn<'_>,
 ) -> Result<CrewMember, CrewError> {
     let mut changed = member.clone();
+    if picked.new_topic {
+        return Ok(changed);
+    }
     if changed.brain.agent_id != picked.agent {
         changed.brain = MemberBrain {
             agent_id: picked.agent.to_string(),
@@ -241,7 +334,7 @@ fn with_ai(
 impl CrewStore {
     /// Records that `member` goes on in `chat` with the AI `picked`. The chat it
     /// had stays when it `is_used`, and takes no new turn.
-    pub(super) fn goes_on_in(
+    pub(crate) fn goes_on_in(
         &self,
         member: &CrewMember,
         picked: &GoOn<'_>,
@@ -271,6 +364,7 @@ impl CrewStore {
             opened_at: 0,
             ended_at: Some(now),
             gone: !is_used,
+            new_topic: picked.new_topic && is_used,
         });
         for stored in &mut next.members {
             if stored.id == changed.id {
@@ -280,8 +374,37 @@ impl CrewStore {
         self.finish(next)
     }
 
+    /// Begins a new topic in the personal chat of `member`, where nobody wrote yet,
+    /// so the line stands after the chat before it. Answers whether that is new:
+    /// without one, or with a line there, it is a new topic already.
+    fn begins_topic_unused(&self, member: &CrewMember) -> Result<bool, CrewError> {
+        let _writer = self.writer.lock();
+        let mut next = self.prepare()?;
+        let before = next.place_chats.iter_mut();
+        let last = before
+            .filter(|old| is_earlier(old, member))
+            .max_by_key(|old| old.ended_at);
+        let Some(last) = last.filter(|last| !last.new_topic) else {
+            return Ok(false);
+        };
+        last.new_topic = true;
+        self.finish(next)?;
+        Ok(true)
+    }
+
+    /// Whether a new topic began after `instead_of`, the chat a device still has
+    /// on screen, and before `chat`, the one of now.
+    fn topic_began_since(&self, chat: &str, instead_of: &str) -> bool {
+        let before = self.rows_before(chat);
+        let on_screen = before.iter().position(|old| old.chat_id == instead_of);
+        // Of one that nobody wrote in nothing is kept.
+        let mut since = before.iter().take(on_screen.unwrap_or(0) + 1);
+        since.any(|old| old.new_topic)
+    }
+
     /// Whether the talk with `member` in its own chat has `chat` in it: it is
-    /// that chat, or one from before the member went on with another AI.
+    /// that chat, or one from before the member went on with another AI or began
+    /// a new topic.
     pub(super) fn shows_chat(&self, member: &str, chat: &str) -> bool {
         let now = self
             .state()
@@ -293,6 +416,19 @@ impl CrewStore {
     /// The personal chats the member of `chat` had before that one, the newest
     /// first. None when `chat` is not its personal chat now.
     pub(super) fn chats_before(&self, chat: &str) -> Vec<String> {
+        let before = self.rows_before(chat).into_iter();
+        before.map(|old| old.chat_id).collect()
+    }
+
+    /// Whether the personal chat `chat` began a new topic.
+    pub(super) fn began_topic(&self, chat: &str) -> bool {
+        self.rows_before(chat)
+            .first()
+            .is_some_and(|old| old.new_topic)
+    }
+
+    /// The rows of [`Self::chats_before`].
+    pub(super) fn rows_before(&self, chat: &str) -> Vec<PlaceChat> {
         let state = self.state.lock();
         let is_its = |member: &&CrewMember| member.chat_id.as_deref() == Some(chat);
         let Some(member) = state.members.iter().find(is_its) else {
@@ -301,26 +437,38 @@ impl CrewStore {
         let mut before: Vec<_> = state
             .place_chats
             .iter()
-            .filter(|old| old.place.is_personal() && !old.gone)
-            .filter(|old| old.member_id == member.id && old.hire == member.created_at)
+            .filter(|old| is_earlier(old, member))
             .collect();
+        // Two can end in the same moment.
+        before.reverse();
         before.sort_by_key(|old| std::cmp::Reverse(old.ended_at));
-        before.iter().map(|old| old.chat_id.clone()).collect()
+        before.into_iter().cloned().collect()
     }
 
     /// What was said last before `chat`, for a session that knows nothing yet.
+    /// Of what was said before its topic only that there was something.
     async fn said_before(&self, acp: &AcpManager, chat: &str) -> Option<String> {
         let history = acp.persistence()?;
         let mut told = Vec::new();
         let mut room = MOST;
-        'all: for old in self.chats_before(chat) {
-            let said = match talks(&history, &old).await {
-                Ok(said) => said,
-                Err(error) => {
-                    log::warn!("[crew] an earlier chat could not be read: {error:?}");
-                    continue;
-                }
-            };
+        let mut topic = None;
+        'all: for old in self.rows_before(chat) {
+            let said = talks(&history, &old.chat_id).await;
+            if let Err(error) = &said {
+                log::warn!("[crew] an earlier chat could not be read: {error:?}");
+            }
+            let said = said.unwrap_or_default();
+            if old.new_topic {
+                // Another AI may have been picked in the topic.
+                let is_told = !told.is_empty() || has_words(&history, chat).await;
+                let topic_is = if is_told {
+                    Topic::GoesOn
+                } else {
+                    Topic::Begins
+                };
+                topic = Some(topic_block(topic_is, &last_words(&said)));
+                break;
+            }
             for line in said.iter().rev().flat_map(lines) {
                 let Some(left) = room.checked_sub(line.len()) else {
                     break 'all;
@@ -329,8 +477,36 @@ impl CrewStore {
                 told.push(line);
             }
         }
-        (!told.is_empty()).then(|| envelope(told))
+        let told = (!told.is_empty()).then(|| envelope(told));
+        let blocks: Vec<String> = topic.into_iter().chain(told).collect();
+        (!blocks.is_empty()).then(|| blocks.join("\n"))
     }
+}
+
+/// Whether `old` is a personal chat that `member` had and somebody wrote in.
+fn is_earlier(old: &PlaceChat, member: &CrewMember) -> bool {
+    let is_its = old.member_id == member.id && old.hire == member.created_at;
+    is_its && old.place.is_personal() && !old.gone
+}
+
+/// Whether an AI took a message in `chat` before the one that is on its way.
+/// Without the log nobody knows, and the words for later are never untrue.
+async fn has_words(history: &Arc<SessionPersistence>, chat: &str) -> bool {
+    let said = talks(history, chat).await;
+    said.map_or(true, |said| !said.is_empty())
+}
+
+/// What the user wrote last in a chat, or the button that they pressed, and the
+/// answer.
+fn last_words(said: &[Talk]) -> Vec<(By, &str)> {
+    let last = said.iter().rev().find(|talk| talk.origin.is_none());
+    let Some(last) = last else {
+        return Vec::new();
+    };
+    let answer = last.said.as_deref().map(|said| (By::Itself, said));
+    let by = if last.is_by_ai { By::Button } else { By::User };
+    let asked = [(by, last.asked.as_str())];
+    asked.into_iter().chain(answer).collect()
 }
 
 /// [`CrewStore::said_before`] on this host.
@@ -342,6 +518,8 @@ pub(crate) async fn said_before(acp: &AcpManager, chat: &str) -> Option<String> 
 fn lines(talk: &Talk) -> Vec<String> {
     let asked_by = if talk.origin.is_some() {
         "Troupe"
+    } else if talk.is_by_ai {
+        "The user sent words that you wrote, maybe changed"
     } else {
         "The user"
     };

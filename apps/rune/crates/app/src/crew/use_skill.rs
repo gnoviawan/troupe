@@ -1,6 +1,6 @@
 //! What "+" of a message box has besides files: "Use a skill" (a teammate's box in Crew and in Code,
-//! and a group's), "Ask a teammate" and "Add an app…". The first two write words that the person can
-//! change, and send nothing.
+//! and a group's), "Ask a teammate", "New topic" (`new_topic`) and "Add an app…". The first two write
+//! words that the person can change. None of them sends anything.
 
 use std::cell::Cell;
 
@@ -131,7 +131,9 @@ impl State {
         let people = People { any: !who.is_empty(), rows: if asks { who.into_iter().map(person).collect() } else { vec![] }, open: asks };
         let adds_app = self.gets_apps(host).is_some();
         let rows = if open { self.skill_rows(host) } else { vec![] };
-        Skills { any: usable || people.any || adds_app, usable, rows, open, people, adds_app }
+        let topic = self.takes_new_topic(host);
+        let any = usable || people.any || adds_app || topic;
+        Skills { any, usable, rows, open, people, adds_app, topic: topic && !self.topic_next(host) }
     }
 
     /// The words of the Add menu that are not about files. Whether `what` was one.
@@ -150,7 +152,7 @@ impl State {
             return true;
         }
         let (skill, person) = (what.strip_prefix(menu::PICK), what.strip_prefix(menu::ASK_PICK));
-        if !takes || (skill.is_none() && person.is_none() && what != menu::ADD_APP) {
+        if !takes || (skill.is_none() && person.is_none() && !matches!(what, menu::ADD_APP | menu::TOPIC)) {
             return what == menu::CLOSE;
         }
         let draft = self.draft_mut(host);
@@ -159,6 +161,8 @@ impl State {
             self.use_skill(host, id, tx);
         } else if let Some(id) = person {
             self.ask_teammate(host, id, tx);
+        } else if what == menu::TOPIC {
+            self.ask_new_topic(host, tx);
         } else if let Some(id) = self.gets_apps(host).map(|m| m.id.clone()) {
             self.open_about_here(&id);
             self.select_about_tab(AboutTab::Abilities);
@@ -191,15 +195,13 @@ impl State {
     /// After a pick wrote into `host`'s box: these are the user's own words, as typed ones are, and
     /// they may start a stopped chat's resume.
     fn box_written(&mut self, host: &Host, tx: &mut Tx) {
-        let field = if let Host::Group(group) = host {
+        if let Host::Group(group) = host {
             self.group_draft_changed(group);
-            self.group_field(group)
         } else {
             self.draft_started(host, false);
             self.composer_changed(host);
-            format!("{}-field", host.key())
-        };
-        tx.focus(field, true);
+        }
+        tx.focus(self.field_of(host), true);
     }
 
     /// The menu of a group's "+".
@@ -231,6 +233,15 @@ pub(crate) fn sheet_entry(s: &State, t: &Tokens, host: &Host) -> Option<El> {
     Some(out.on_press(|s: &mut State| s.overlays.open(ADD_SKILLS)))
 }
 
+/// The phone's row for a new topic.
+pub(crate) fn topic_entry(s: &State, t: &Tokens, host: &Host) -> Option<El> {
+    if !s.takes_new_topic(host) || s.topic_next(host) {
+        return None;
+    }
+    let out = sheet_row(t, "add-topic", well(t, &i::MESSAGE_SQUARE_PLUS), menu::TOPIC_LABEL, "Begins with your next message", false);
+    Some(out.on_press(sheet_pick(menu::TOPIC.to_owned())))
+}
+
 /// The phone's rows under the files in a teammate's sheet and in a group's, in the groups that the
 /// menu has.
 pub(crate) fn sheet_entries(s: &State, t: &Tokens, host: &Host) -> Vec<El> {
@@ -243,7 +254,7 @@ pub(crate) fn sheet_entries(s: &State, t: &Tokens, host: &Host) -> Vec<El> {
         sheet_row(t, "add-app", well(t, &i::PLUG), menu::APP_LABEL, &where_to, false).on_press(sheet_pick(menu::ADD_APP.to_owned()))
     });
     let writes: Vec<El> = sheet_entry(s, t, host).into_iter().chain(ask).collect();
-    [writes, app.into_iter().collect()].into_iter().filter(|rows| !rows.is_empty()).map(|rows| group(t, rows)).collect()
+    [writes, topic_entry(s, t, host).into_iter().chain(app).collect()].into_iter().filter(|rows| !rows.is_empty()).map(|rows| group(t, rows)).collect()
 }
 
 /// A press in the phone's sheet: it closes, and `what` happens as from the menu.

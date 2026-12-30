@@ -21,7 +21,7 @@ use crate::web::WsRelaySink;
 
 /// How long a steer waits for the agent's reply while the session's events
 /// are held. OpenCode answers in milliseconds.
-const STEER_REPLY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+pub(crate) const STEER_REPLY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// One `steer_prompt` request, already parsed by the carrier.
 pub struct SteerRequest {
@@ -82,7 +82,7 @@ pub async fn steer_turn(
     let hold = (!ephemeral).then(|| relay.hold_for_steer(&session_id.0));
     let reply = tokio::time::timeout(
         STEER_REPLY_TIMEOUT,
-        acp.steer_prompt(&agent_id, session_id.clone(), content.clone()),
+        acp.steer_prompt(&agent_id, session_id.clone(), None, content.clone()),
     )
     .await;
     let result = match reply {

@@ -64,6 +64,9 @@ pub struct Message {
     /// The routine that posted it. None for what a person wrote.
     #[serde(default, deserialize_with = "soft")]
     pub routine: Option<ByRoutine>,
+    /// A new topic begins with it: teammates answer without what was said before.
+    #[serde(default)]
+    pub new_topic: bool,
     /// Nothing was written. The host has words of its own there, for clients that show no files.
     #[serde(default)]
     only_files: bool,
@@ -264,6 +267,9 @@ pub struct Turn {
     /// What gave the answer. None before the member's chat took the turn, and on an older host.
     #[serde(default, deserialize_with = "soft")]
     pub ran_on: Option<RanOn>,
+    /// It began the member's chat for a new topic, and a command left running in the old one was stopped.
+    #[serde(default)]
+    pub commands_stopped: bool,
 }
 
 /// The AI and the model a turn ran on.
@@ -462,6 +468,8 @@ pub struct Room {
     pub can_take_back: bool,
     /// The host takes files for this group.
     pub takes_files: bool,
+    /// A message here can begin a new topic. An older host does not say so.
+    pub takes_new_topic: bool,
     /// Entries of messages that were taken back. A late reply does not bring them back.
     gone: BTreeSet<String>,
     /// What the turns that run have said so far.
@@ -496,6 +504,7 @@ impl Room {
         let gone = self.take_out(&missing);
         self.can_take_back = value.get("canTakeBack").and_then(Value::as_bool) == Some(true);
         self.takes_files = value.get("takesFiles").and_then(Value::as_bool) == Some(true);
+        self.takes_new_topic = value.get("takesNewTopic").and_then(Value::as_bool) == Some(true);
         if let Some(first) = first {
             let joins = self.entries.values().any(|entry| entry.seq() >= first);
             let settled = |entry: &Entry| match entry {
@@ -835,25 +844,6 @@ impl Room {
             _ => true,
         }
     }
-}
-
-/// How busy one group is, and when somebody last wrote in it (the `groups` scope).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Activity {
-    pub group_id: String,
-    #[serde(default)]
-    pub running: u32,
-    /// Epoch milliseconds. 0 when nobody wrote yet.
-    #[serde(default)]
-    pub last_at: i64,
-}
-
-/// The groups in a `groups` frame. It replaces the one before.
-#[must_use]
-pub fn parse_activity(value: &Value) -> Vec<Activity> {
-    let rows = value.get("groups").and_then(Value::as_array);
-    rows.into_iter().flatten().filter_map(|row| Activity::deserialize(row).ok()).collect()
 }
 
 #[cfg(test)]

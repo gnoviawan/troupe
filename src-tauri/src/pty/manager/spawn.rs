@@ -538,6 +538,14 @@ impl PtyManager {
         for _ in 0..50 {
             if let Ok(mut guard) = instance.child.try_lock() {
                 let child = guard.as_mut()?;
+                #[cfg(unix)]
+                if let Ok(pid) = libc::pid_t::try_from(instance.pid) {
+                    if pid > 0 && !super::exit_watch::hang_up_before_reap(pid) {
+                        drop(guard);
+                        std::thread::sleep(Duration::from_millis(10));
+                        continue;
+                    }
+                }
                 match child.try_wait() {
                     Ok(Some(status)) => return i32::try_from(status.exit_code()).ok(),
                     Ok(None) => {}

@@ -4,7 +4,7 @@
 use super::*;
 use crate::crew::skills::{Learned, Wish};
 use troupe_crew_words::sent_by_app::ANOTHER_WAY;
-use troupe_protocol::ws::CrewSkillFields;
+use troupe_protocol::ws::{written_by_ai, CrewSkillFields};
 
 const WISH: &str = "From now on put the total on top";
 
@@ -60,6 +60,21 @@ async fn what_the_app_sends_for_a_press_begins_a_turn_without_words() {
     let turn = running(accept_typed_turn(&env.acp, &env.relay, request).await);
     let words = crew.said_in(&env.chat.0);
     assert_eq!(words, Some(crate::crew::skills::Said::default()));
+    complete_prompt_turn(&env.acp, turn).await.unwrap();
+}
+
+/// It proves nothing, and still stops what it says.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_button_that_an_ai_drew_is_known_to_be_sent() {
+    let env = member_chat("learned-eka", "chat-learned-eka", "Sells shoes.").await;
+    let crew = crate::crew::installed_for_test();
+    let drawn = serde_json::from_value(written_by_ai(WISH)).unwrap();
+    let mut request = typed_request(&env, WISH, WISH);
+    request.record_content = vec![drawn];
+    let turn = running(accept_typed_turn(&env.acp, &env.relay, request).await);
+    let words = crew.said_in(&env.chat.0).expect("the member answers");
+    assert!(words.pressed_sentence("put the total on top").is_some());
+    assert!(!words.proves("put the total on top"));
     complete_prompt_turn(&env.acp, turn).await.unwrap();
 }
 

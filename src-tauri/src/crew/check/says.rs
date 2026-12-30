@@ -3,7 +3,7 @@
 //! it, and what may be a secret is not named at all.
 
 use super::{
-    Address, AddressKind, Almost, Figure, Finding, FindingAbout, FindingKind, Heard, Likeness,
+    Address, AddressKind, Almost, By, Figure, Finding, FindingAbout, FindingKind, Heard, Likeness,
     Slip, SlipKind, SourcePlace, Strange, MAX_FINDINGS,
 };
 use crate::crew::secrets::contains_secret;
@@ -32,11 +32,26 @@ pub(super) fn findings(strange: &[Strange], who: &str) -> (Vec<Finding>, usize) 
             findings.extend(each.map(|(address, from)| new_here(address, *from, about, who)));
         }
     }
-    findings.extend(strange.iter().filter_map(|one| finding(one, who)));
-    findings.sort_by_key(|finding| finding.kind);
+    let mut findings: Vec<_> = findings.into_iter().map(|one| (false, one)).collect();
+    let others = strange.iter();
+    findings.extend(others.filter_map(|one| Some((one.is_of_message(), finding(one, who)?))));
+    // What differs from words that an AI wrote comes last: where an address
+    // stood and how large an amount is say more.
+    findings.sort_by_key(|(is_of_message, finding)| (*is_of_message, finding.kind));
+    let mut findings: Vec<Finding> = findings.into_iter().map(|(_, finding)| finding).collect();
     let more = findings.len().saturating_sub(MAX_FINDINGS);
     findings.truncate(MAX_FINDINGS);
     (findings, more)
+}
+
+impl Strange {
+    fn is_of_message(&self) -> bool {
+        match self {
+            Self::Elsewhere { by_message, .. } => *by_message,
+            Self::Amount(slip) => slip.kind.than().is_some_and(|than| than.by == By::Message),
+            _ => false,
+        }
+    }
 }
 
 /// `None` for a new address, which [`findings`] sees to.
@@ -47,10 +62,18 @@ fn finding(strange: &Strange, who: &str) -> Option<Finding> {
             almost,
             about,
         } => alike(address, almost, *about),
-        Strange::Elsewhere { address, named } => {
+        Strange::Elsewhere {
+            address,
+            named,
+            by_message,
+        } => {
+            let by = if *by_message { By::Message } else { By::User };
+            let said = who_said(by, who);
             let says = match (seen(&address.shown), seen(&named.shown)) {
-                (Some(shown), Some(named)) => format!("You wrote {named}. This goes to {shown}."),
-                _ => "This goes to another address than the one you wrote.".to_string(),
+                (Some(shown), Some(named)) => {
+                    format!("{} {named}. This goes to {shown}.", begins(&said))
+                }
+                _ => format!("This goes to another address than the one {said}."),
             };
             told(
                 FindingKind::Elsewhere,
@@ -259,15 +282,24 @@ fn several(new: &[(&Address, &Heard)], about: FindingAbout, who: &str) -> Findin
     }
 }
 
+fn who_said(by: By, who: &str) -> String {
+    match by {
+        By::User => "you wrote".to_string(),
+        By::Message => "your message said".to_string(),
+        By::Member => format!("{who} read"),
+    }
+}
+
+/// `words` as the beginning of a sentence.
+fn begins(words: &str) -> String {
+    let mut letters = words.chars();
+    let first = letters.next().map(|first| first.to_ascii_uppercase());
+    first.into_iter().chain(letters).collect()
+}
+
 fn amount(slip: &Slip, who: &str) -> String {
     let shown = &slip.shown;
-    let other = |than: &Figure| {
-        if than.by_user {
-            format!("the {} you wrote", than.shown)
-        } else {
-            format!("the {} {who} read", than.shown)
-        }
-    };
+    let other = |than: &Figure| format!("the {} {}", than.shown, who_said(than.by, who));
     match &slip.kind {
         SlipKind::Times { factor, than } => {
             let times = match factor {
@@ -288,7 +320,10 @@ fn amount(slip: &Slip, who: &str) -> String {
         SlipKind::Swapped { than } => {
             format!("{shown} is not {}. Two digits are swapped.", other(than))
         }
-        SlipKind::Other { than } => format!("You wrote {}. This pays {shown}.", than.shown),
+        SlipKind::Other { than } => {
+            let said = begins(&who_said(than.by, who));
+            format!("{said} {}. This pays {shown}.", than.shown)
+        }
         SlipKind::Nowhere => {
             format!("You didn't write {shown}, and Troupe didn't see where {who} got it.")
         }

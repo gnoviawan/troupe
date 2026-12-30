@@ -289,7 +289,7 @@ pub fn snapshot(
                 project_id: session.rest.get("projectId").and_then(Value::as_str).unwrap_or_default().to_owned(),
                 ephemeral: acp.is_ephemeral_session(session_id),
                 busy: session.turn_busy(),
-                queue_length: acp.prompt_queues.get(session_id).map_or(0, Vec::len),
+                queue_length: acp.queued_to_go(session_id),
                 turn_end_seq: notice.and_then(|n| n.get("seq")).and_then(Value::as_f64).map_or(0, |seq| seq.max(0.0) as u64),
                 stop_reason: notice.and_then(|n| n.get("stopReason")).and_then(Value::as_str).map(str::to_owned),
                 background_running,

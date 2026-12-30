@@ -606,7 +606,7 @@ impl State {
         } else {
             crate::crew::routines::RoutinesUi::default()
         };
-        routines.relink();
+        let looks_lost = routines.relink();
         let mut initiative = if kept { std::mem::take(&mut self.crew_ui.initiative) } else { Default::default() };
         initiative.relink();
         let offers = if kept { std::mem::take(&mut self.crew_ui.offers) } else { Default::default() };
@@ -653,6 +653,7 @@ impl State {
         profiles.relink();
         self.crew_ui = crate::crew::members::Ui {
             place_loaded: kept && self.crew_ui.place_loaded,
+            words: if kept { self.crew_ui.words } else { Default::default() },
             about,
             about_tab,
             role,
@@ -687,6 +688,7 @@ impl State {
             ..Default::default()
         };
         self.crew_hires_relinked();
+        self.say_looks_lost(looks_lost);
         self.session.sync.pre_auth_device = Some(Vec::new());
         // The held requests belong to the link that dropped: their calls fail as it closes.
         self.session.sync.legacy_migration = None;
@@ -768,6 +770,9 @@ impl State {
                 self.restore_group_tabs();
             }
             return;
+        }
+        if scope == self.device_key(model::crew::WORDS_KEY) {
+            return self.crew_words_watched(state);
         }
         if scope == model::settings::mcp::KEY {
             return self.mcp_watched(state);

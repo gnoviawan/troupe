@@ -156,6 +156,8 @@ pub fn protocol_schema() -> Value {
     add::<ws::UserPromptEvent>(g);
     add::<ws::UserSteerEvent>(g);
     add::<ws::SteerPromptPayload>(g);
+    add::<ws::TextBlockMeta>(g);
+    add::<ws::WrittenBy>(g);
     add::<ws::SteerOutcome>(g);
     add::<ws::SteerPromptReply>(g);
     add::<ws::StoreReadPayload>(g);
@@ -188,6 +190,10 @@ pub fn protocol_schema() -> Value {
     add::<ws::CrewSkillFilePayload>(g);
     add::<ws::CrewSkillGivePayload>(g);
     add::<ws::CrewSkillGiven>(g);
+    add::<ws::CrewPageTryPayload>(g);
+    add::<ws::CrewPageTried>(g);
+    add::<ws::CrewPageLookPayload>(g);
+    add::<ws::CrewRoutinePage>(g);
     add::<ws::CrewFolderAddPayload>(g);
     add::<ws::CrewFolderRemovePayload>(g);
     add::<ws::CrewFolders>(g);
