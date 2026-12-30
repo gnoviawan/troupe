@@ -473,6 +473,24 @@ fn a_second_amount_beside_the_price_is_for_a_person_to_pick() {
 }
 
 #[test]
+fn a_person_is_asked_once_about_the_same_prices() {
+    let asks = ("fail", Next::AsPlanned);
+    let mut it = Watched::under(900_000);
+    let both = |low: &str| price(&format!("Rp 1.150.000</p><p>{low}"));
+    let mut led = Vec::new();
+    for low in ["Rp 850.000", "Rp 850.000", "Rp 790.000"] {
+        // Once more, and then the sale is over for a moment.
+        it.look(&price("Rp 1.150.000"));
+        it.look(&both(low));
+        led.push(it.look(&both(low)));
+        let view = it.state.view(&it.watch, None);
+        assert_eq!(view.problem, Some(CrewPageProblem::PriceUnclear));
+        assert_eq!(view.prices.len(), 2);
+    }
+    assert_eq!(led, [asks, QUIET, asks]);
+}
+
+#[test]
 fn another_size_is_not_the_one_that_was_picked() {
     let sizes = |small: &str, large: &str| {
         let row = |size: &str, amount: &str| match amount {

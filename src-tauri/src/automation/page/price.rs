@@ -3,6 +3,7 @@
 //! before it counts, so a page with several prices gives them all, each with
 //! the words beside it.
 
+use std::cmp::Ordering;
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -11,16 +12,21 @@ use serde_json::{Map, Value};
 use troupe_protocol::ws::{CrewAmount, CrewPagePrice};
 
 use super::look::Patience;
-use super::place::{
-    is_part, without_free_shipping, words_of, Around, Prices, Spot, Words, MAX_PRICES,
-};
-use crate::crew::check::money_in;
+use super::place::{words_of, Name, Prices, Spot, MAX_PRICES};
+use super::words::{is_paid_often, is_part, without_free_shipping, Kind, Words};
+use crate::crew::check::{money_in, Money, Stands};
 
 /// Marked prices looked at on one page.
 const MAX_MARKED: usize = 50;
 pub(super) const MAX_BESIDE_CHARS: usize = 80;
-/// How many lines above an amount may say what it is for.
-const LINES_ABOVE: usize = 4;
+/// How many lines above an amount, with letters in them, may say what it is for,
+/// and how many of those are kept as its name.
+const LINES_ABOVE: usize = 8;
+const NAMES_ABOVE: usize = 3;
+/// Letters or not.
+const MAX_LINES_BACK: usize = 24;
+/// A longer line tells a story and is no name.
+const MAX_NAME_BYTES: usize = 300;
 /// A price in a longer line than this is part of a story.
 const MAX_LINE_BYTES: usize = 2_000;
 /// The offer, what it is for, and what that is a kind of.
@@ -108,7 +114,12 @@ pub(super) fn prices(page: &Document, lines: &[String], patience: &Patience) -> 
             }
             continue;
         }
-        let shop = offers.prices.iter().map(Spot::of_shop).collect();
+        let shop = offers
+            .prices
+            .iter()
+            .enumerate()
+            .map(Spot::of_shop)
+            .collect();
         match settled(offers.prices) {
             Ok(list) => {
                 (found.list, found.shop) = (list, shop);
@@ -150,7 +161,7 @@ fn settled(prices: Vec<CrewPagePrice>) -> Result<Vec<CrewPagePrice>, CrewPagePri
     }
     let mut told: Vec<(String, CrewPagePrice)> = Vec::new();
     for price in &different {
-        let words = words_of(price).into_said();
+        let words = words_of(price).said;
         if words.is_empty() {
             continue;
         }
@@ -334,41 +345,57 @@ fn from_meta(page: &Document, _: &Patience) -> Offers {
 }
 
 /// A line of the text, read once.
-struct Line<'a> {
-    text: &'a str,
-    /// Its amounts, and each way to read them.
-    money: Vec<(String, Vec<u64>)>,
-    /// Its words, when it may say what an amount below it is for.
+struct Line {
+    /// Without what nobody sees.
+    text: String,
+    money: Vec<Money>,
+    /// What it says, when it has letters and no amount.
     says: Option<Words>,
 }
 
-impl<'a> Line<'a> {
-    fn read(text: &'a str, patience: &Patience) -> Self {
+impl Line {
+    fn read(text: &str, patience: &Patience) -> Self {
         let is_short = text.len() <= MAX_LINE_BYTES && !patience.is_over();
-        let money = if is_short { money_in(text) } else { Vec::new() };
-        let is_words = is_short && money.is_empty() && has_letters(text);
-        Self {
-            text,
-            says: is_words.then(|| Words::of(text)),
-            money,
-        }
+        let (text, money) = if is_short {
+            money_in(text)
+        } else {
+            (String::new(), Vec::new())
+        };
+        let says = (money.is_empty() && has_letters(&text)).then(|| {
+            if text.len() <= MAX_NAME_BYTES {
+                Words::of(&text)
+            } else {
+                Words::default()
+            }
+        });
+        Self { text, money, says }
     }
 
-    /// Its amounts, each with what stands before it and behind it.
-    fn amounts(&self) -> Vec<Amount<'_>> {
+    /// Its amounts that have a currency on the side where the page writes it.
+    fn amounts(&self, habit: Ordering) -> Vec<Amount<'_>> {
         let mut found: Vec<Amount> = Vec::new();
         let mut from = 0;
-        for (shown, readings) in &self.money {
-            let Some(start) = self.text[from..].find(shown).map(|start| from + start) else {
-                continue;
+        for Money {
+            at,
+            readings,
+            stands,
+        } in &self.money
+        {
+            let is_other = match stands {
+                Stands::MaybeBefore => habit == Ordering::Less,
+                Stands::MaybeBehind => habit == Ordering::Greater,
+                _ => false,
             };
-            let before = &self.text[from..start];
+            if is_other {
+                continue;
+            }
+            let before = self.text.get(from..at.start).unwrap_or_default();
             if let Some(last) = found.last_mut() {
                 last.after = before;
             }
-            from = start + shown.len();
+            from = at.end;
             found.push(Amount {
-                shown,
+                shown: &self.text[at.clone()],
                 readings,
                 before,
                 after: &self.text[from..],
@@ -378,6 +405,16 @@ impl<'a> Line<'a> {
     }
 }
 
+/// `Greater` when most amounts of a page have their currency in front of them,
+/// `Less` when they have it behind.
+fn habit(lines: &[Line]) -> Ordering {
+    let count = |sides: &[Stands]| {
+        let money = lines.iter().flat_map(|line| &line.money);
+        money.filter(|money| sides.contains(&money.stands)).count()
+    };
+    count(&[Stands::Before, Stands::Around]).cmp(&count(&[Stands::Behind]))
+}
+
 struct Amount<'a> {
     shown: &'a str,
     readings: &'a [u64],
@@ -385,71 +422,71 @@ struct Amount<'a> {
     after: &'a str,
 }
 
-/// The amounts in the text, each with the words that say what it is for: in front
-/// of it, behind it, in front of the one before it, or in a line above.
+/// The amounts in the text, each with its name and with the words that a person
+/// sees beside it.
 fn from_text(lines: &[String], patience: &Patience) -> Vec<Spot> {
     let lines: Vec<Line> = lines
         .iter()
         .map(|line| Line::read(line, patience))
         .collect();
-    let mut found = Vec::new();
+    let habit = habit(&lines);
+    let mut found: Vec<Spot> = Vec::new();
+    // The price before, whose name goes on for one that has none.
+    let mut last: Option<(usize, Name)> = None;
     for (at, line) in lines.iter().enumerate() {
         if patience.is_over() {
             break;
         }
-        let amounts = line.amounts();
-        let (Some(first), Some(last)) = (amounts.first(), amounts.last()) else {
+        let amounts = line.amounts(habit);
+        if amounts.is_empty() {
             continue;
-        };
-        let near = &lines[at.saturating_sub(LINES_ABOVE)..at];
-        // "Rp 60.000 250 g" and not "250 g Rp 60.000".
-        let is_behind = Words::of(first.before).tell_nothing()
-            && !Words::of(&without_free_shipping(last.after)).tell_nothing();
-        let mut above = near.iter().rev().filter(|line| line.says.is_some());
-        let names = |line: &&Line| line.says.as_ref().is_some_and(|says| !says.tell_nothing());
-        let above = above.clone().find(names).or_else(|| above.next());
-        let above = above.and_then(|line| Some((line.text, line.says.clone()?)));
-        let around = Arc::new(Around {
-            line: Words::of(line.text),
-            above: above
-                .as_ref()
-                .map(|(_, words)| words.clone())
-                .unwrap_or_default(),
-            near: near.iter().filter_map(|line| line.says.clone()).collect(),
-        });
-        let mut known = above;
-        for amount in &amounts {
+        }
+        let near = lines[..at].iter().enumerate().rev().take(MAX_LINES_BACK);
+        let near = near.filter(|(_, line)| has_letters(&line.text));
+        let near: Vec<(usize, &str, &Words)> = near
+            .take(LINES_ABOVE)
+            .filter_map(|(at, line)| Some((at, &*line.text, line.says.as_ref()?)))
+            .collect();
+        let after = last.as_ref().map(|(line, _)| *line);
+        let above = near
+            .iter()
+            .filter(|(at, _, says)| after.is_none_or(|after| *at > after) && !says.tell_nothing());
+        let above: Vec<Words> = above
+            .take(NAMES_ABOVE)
+            .map(|(_, _, says)| (*says).clone())
+            .collect();
+        let mut names = near.iter().filter(|(_, _, says)| !says.tell_nothing());
+        let mut label = names.next().or(near.first()).map(|(_, text, _)| *text);
+        let near: Arc<Vec<Words>> =
+            Arc::new(near.iter().map(|(_, _, says)| (*says).clone()).collect());
+        for (amount, mut name) in amounts.iter().zip(names_of(&amounts)) {
+            let beside = if !name.front.tell_nothing() {
+                Some(amount.before)
+            } else if name.is_part || !name.behind.tell_nothing() {
+                Some(amount.after)
+            } else {
+                let mut own = [amount.before, amount.after].into_iter();
+                label.or_else(|| own.find(|words| has_letters(words)))
+            };
+            label = beside;
+            name.above.clone_from(&above);
+            let goes_on = |(line, _): &&(usize, Name)| *line == at || above.is_empty();
+            if let Some((_, last)) = last.as_ref().filter(goes_on) {
+                name.above.clone_from(&last.above);
+                if name.front.tell_nothing() && name.behind.tell_nothing() {
+                    name.front.core.clone_from(&last.front.core);
+                }
+            }
+            if name.kind == Kind::Price {
+                last = Some((at, name.clone()));
+            }
             let Some(currency) = in_words(amount.shown) else {
                 continue;
             };
             let Some(money) = as_meant(amount.shown, amount.readings, &currency) else {
                 continue;
             };
-            let own = if is_behind {
-                (
-                    amount.after,
-                    Words::of(&without_free_shipping(amount.after)),
-                )
-            } else {
-                (amount.before, Words::of(amount.before))
-            };
-            let is_part = is_part(amount.after);
-            let is_free = !is_part
-                && if is_behind {
-                    !own.1.are_of_no_price()
-                } else {
-                    own.1.tell_nothing()
-                };
-            let label = if !own.1.tell_nothing() {
-                Some(own)
-            } else if is_part {
-                Some((amount.after, Words::of(amount.after)))
-            } else {
-                let said = [amount.before, amount.after].into_iter();
-                let mut said = said.filter(|words| has_letters(words));
-                known.or_else(|| said.next().map(|words| (words, Words::of(words))))
-            };
-            let price = price(money, currency, label.as_ref().map(|(text, _)| *text));
+            let price = price(money, currency, beside);
             let is_unsure = amount.readings.len() > 1 && !is_same_text(amount.shown, &price.shown);
             found.push(Spot {
                 price: CrewPagePrice {
@@ -457,17 +494,53 @@ fn from_text(lines: &[String], patience: &Patience) -> Vec<Spot> {
                     shown: amount.shown.to_string(),
                     ..price
                 },
-                label: label
-                    .as_ref()
-                    .map(|(_, words)| words.clone())
-                    .unwrap_or_default(),
-                is_free,
-                around: Arc::clone(&around),
+                name,
+                line: at,
+                near: Arc::clone(&near),
             });
-            known = label;
         }
     }
     found
+}
+
+/// What the words in one line call each of its `amounts`.
+fn names_of(amounts: &[Amount<'_>]) -> Vec<Name> {
+    let behind = |amount: &Amount| Words::of(&without_free_shipping(amount.after));
+    // "Rp 60.000 250 g Rp 95.000 500 g", and not "250 g Rp 60.000 500 g Rp 95.000".
+    let is_first_named = |first: &Amount| !Words::of(first.before).tell_nothing();
+    let are_named_behind = !amounts.first().is_some_and(is_first_named)
+        && amounts
+            .iter()
+            .map(behind)
+            .all(|words| !words.tell_nothing() && words.kind() == Kind::Price);
+    let mut names: Vec<Name> = Vec::new();
+    for (at, amount) in amounts.iter().enumerate() {
+        let is_taken = at > 0 && (are_named_behind || names[at - 1].is_part);
+        let before = if is_taken { "" } else { amount.before };
+        let is_part = is_part(amount.after);
+        let is_last = at + 1 == amounts.len();
+        let front = Words::of(before);
+        let behind = if is_last || is_part || are_named_behind {
+            behind(amount)
+        } else {
+            Words::default()
+        };
+        let kind = match (front.kind(), behind.kind()) {
+            _ if is_paid_often(before) => Kind::NoPrice,
+            (Kind::NoPrice, _) => Kind::NoPrice,
+            (_, Kind::NoPrice) if is_part => Kind::NoPrice,
+            (Kind::Price, Kind::Price) => Kind::Price,
+            _ => Kind::Unsure,
+        };
+        names.push(Name {
+            kind,
+            is_part,
+            front,
+            behind,
+            above: Vec::new(),
+        });
+    }
+    names
 }
 
 fn is_same_text(one: &str, other: &str) -> bool {
@@ -533,8 +606,8 @@ fn number(text: &str, currency: &str) -> Option<CrewAmount> {
     } else {
         // Any currency makes it money; which one is known already.
         let digits = text.trim_matches(|c: char| !c.is_ascii_digit());
-        let (_, readings) = money_in(&format!("USD {digits}")).into_iter().next()?;
-        readings.into_iter().max()?
+        let (_, money) = money_in(&format!("USD {digits}"));
+        money.first()?.readings.iter().copied().max()?
     };
     CrewAmount::of_hundredths(hundredths).filter(|amount| amount.hundredths() > 0)
 }

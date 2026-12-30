@@ -1862,13 +1862,17 @@ is no run.
 | `problem?` | why the page cannot be read, from when that is told until a look works |
 | `over?`, `overAt?` | it turned itself off: `reached` or `gave_up` |
 
-**Which price it is.** A price is the watched one while the words that it was picked by
-are still in front of it, on its line or above it, whatever else a shop adds ("Hemat
-26%", "Gratis ongkir"). An amount without those words never counts, nor does what a
-shop crosses out (`del`, `s`, or `line-through` in the element's own `style` or
-`class`), what is saved, or what the shipping costs. When a second amount is there, the
-host picks none: the second look in a row records a failed run with `stopReason`
-`page_price_unclear`, and `page.prices` has the amounts. Offer them with **Edit**. Any save
+**Which price it is.** Every amount has a name: the words in front of it and behind it, and
+the nearest lines above. Dates, counts ("12 ulasan", "Dilihat 230 kali"), "Hemat 26%" and
+words that any price may have ("harga", "promo") are no part of it. An amount is the
+watched price only when its own words and the lines above it both are those that were
+picked. When only some of them are, or when a new and lower amount stands in the same line
+or says that it is on sale, it is in doubt. What a shop crosses out (`del`, `s`, or
+`line-through` in the element's own `style` or `class`), what is saved, a rate and what the
+shipping costs are no price. With an amount in doubt the host picks none: the second look
+in a row records a failed run with `stopReason` `page_price_unclear`, and `page.prices` has
+the amounts. The same amounts record that once. While the price stays as it was, new words
+around it change nothing. Offer the amounts with **Edit**. Any save
 or `set_enabled: true` of the routine then looks again and begins anew, also with the
 same `when`. Of two amounts with the same words the lower one is the price from then on.
 A client that does not know `prices` shows the reason alone.
@@ -1887,7 +1891,7 @@ save, approval, `set_enabled` or `crew_page_try` (`VALIDATION_ERROR`), the
 | `page_unreadable` | over 2 MB, made to be slow to read, or a picture or a PDF file and not a page |
 | `page_moved` | the address leads to another site |
 | `page_no_price` | there is no price Troupe can read, or none any more at the place of the one it watches |
-| `page_price_unclear` | there are several, and `beside` does not pick one; on a routine: another amount appeared where the watched price stands |
+| `page_price_unclear` | there are several, and `beside` does not pick one; on a routine: another amount may be the watched price now |
 | `page_other_currency` | the price is in another currency than `currency` |
 | `page_already_under` | only on turning on: the price is under the limit now |
 | `page_no_answer` | the site did not answer |
