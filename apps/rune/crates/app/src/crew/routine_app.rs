@@ -2,7 +2,7 @@
 //! arrived today or how the page stands, and why that fails, with the button that puts it right.
 
 use model::crew_room_words::name_list;
-use model::crew_routine_page::remedy;
+use model::crew_routine_page::{looks_again, remedy};
 use model::crew_routines::{CrewRoutine, LastRun, Remedy, RoutineRun, RunStatus, Status};
 use rune::{El, icon, row, text};
 use theme::Tokens;
@@ -29,6 +29,8 @@ pub(super) enum Fix {
     /// The app, where it can be signed in to again.
     App { member: String, app: Option<String>, server: Option<String> },
     Edit(String),
+    /// Its form, with a look at its page: where it is now, or which prices there are.
+    Look(String, CrewPageProblem),
 }
 
 impl Fix {
@@ -57,7 +59,8 @@ impl Fix {
     /// The way to another address, limit or price of its page, where one helps.
     fn page(s: &State, routine: &CrewRoutine, problem: CrewPageProblem) -> Option<Fix> {
         let helps = remedy(problem) == Remedy::Edit && !s.routines_locked();
-        helps.then(|| Fix::Edit(routine.id.clone()))
+        let id = || routine.id.clone();
+        helps.then(|| if looks_again(problem) { Fix::Look(id(), problem) } else { Fix::Edit(id()) })
     }
 
     /// The way to pick who answers in the group of `routine`, when nobody does.
@@ -70,6 +73,8 @@ impl Fix {
         match self {
             Fix::App { .. } => s.app_words("Fix"),
             Fix::Edit(_) => "Edit".to_owned(),
+            Fix::Look(_, CrewPageProblem::Moved) => "See where".to_owned(),
+            Fix::Look(..) => "Pick again".to_owned(),
         }
     }
 
@@ -77,6 +82,9 @@ impl Fix {
         match self {
             Fix::App { member, app, server } => s.fix_routine_app(member, app.as_deref(), server.as_deref()),
             Fix::Edit(id) => s.edit_routine(id),
+            Fix::Look(id, _) => {
+                s.look_from_form(id);
+            }
         }
     }
 }

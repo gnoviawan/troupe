@@ -3,10 +3,10 @@
 
 use std::hash::{Hash, Hasher};
 
-use model::crew_routine_page::problem_words;
+use model::crew_routine_page::{looks_again, problem_words};
 use model::crew_routines::{self as routines, CrewRoutine, Missed};
 use serde_json::{Value, json};
-use troupe_protocol::ws::{CrewPageProblem, WsError};
+use troupe_protocol::ws::WsError;
 use ui::overlay::ToastKind;
 
 use super::app_source::{Part, issues};
@@ -310,8 +310,9 @@ impl State {
             }
             Act::Enable(id) => {
                 self.crew_ui.routines.switching.remove(&id);
-                let is_low = matches!(&result, Err(e) if problem_of(e) == Some(CrewPageProblem::AlreadyUnder));
-                let opened = matches!(&result, Err(e) if past(e)) && self.pick_new_time(&id) || is_low && self.pick_new_limit(&id);
+                let problem = result.as_ref().err().and_then(problem_of);
+                let opened = matches!(&result, Err(e) if past(e)) && self.pick_new_time(&id)
+                    || problem.is_some_and(|problem| self.page_not_on(&id, problem));
                 if !opened {
                     let conflict = matches!(&result, Err(e) if e.code == "REVISION_CONFLICT");
                     self.routine_settled("Could not change the routine", result);
@@ -538,9 +539,8 @@ impl State {
                     draft.when_open = true;
                     draft.error = Some((Field::When, words(&e)));
                 } else if let Some(problem) = problem_of(&e).filter(|_| draft.is_page()) {
-                    // Which prices there are is asked for again, to pick from.
-                    let picks = matches!(problem, CrewPageProblem::PriceUnclear | CrewPageProblem::OtherCurrency);
-                    if picks {
+                    // Where the page is and which prices there are is asked for again, to say yes to.
+                    if looks_again(problem) && then == Then::Close {
                         self.look_at_page(Some(then));
                     } else {
                         draft.page_refused(problem);

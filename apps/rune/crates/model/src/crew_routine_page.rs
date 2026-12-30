@@ -248,6 +248,13 @@ pub fn remedy(problem: CrewPageProblem) -> Remedy {
     }
 }
 
+/// Whether another look shows the way on: where the page is now, or the prices to pick from.
+#[must_use]
+pub fn looks_again(problem: CrewPageProblem) -> bool {
+    use CrewPageProblem as P;
+    matches!(problem, P::Moved | P::NoPrice | P::PriceUnclear | P::OtherCurrency)
+}
+
 #[cfg(test)]
 #[path = "crew_routine_page_tests.rs"]
 mod tests;

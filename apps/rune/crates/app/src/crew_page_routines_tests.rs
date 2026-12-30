@@ -390,6 +390,62 @@ fn a_price_that_moved_before_it_was_turned_on_is_asked_for_again() {
     assert_eq!(looks(&s), 1);
 }
 
+/// A routine that is on, whose page has a problem since the last look.
+fn stopped(problem: &str) -> Value {
+    let mut out = looked("a");
+    out["failing"] = json!(true);
+    out["page"]["problem"] = json!(problem);
+    out["page"].as_object_mut().expect("a page").remove("price");
+    out
+}
+
+#[test]
+fn a_page_that_moved_leads_to_the_new_address_with_one_press() {
+    let there = "https://seats.example/jakarta-bali";
+    for size in [DESKTOP, PHONE] {
+        let mut rt = runtime_with(pages(&[stopped("page_moved")]), size);
+        draw(&mut rt);
+        assert!(says(&rt, "The page moved") && says(&rt, "See where"), "{size:?}");
+        tap_settled(&mut rt, "crew-routine-failing-a-fix");
+        assert_eq!(calls(&rt.state, "crew_page_try")[0].1, json!({"url": TICKET}));
+        let mut found = found(ONE);
+        found["foundAt"] = json!(there);
+        answer(&mut rt.state, "crew_page_try", Ok(found));
+        draw(&mut rt);
+        assert!(says(&rt, &format!("That address leads to {there}, so Troupe watches that page.")));
+        rt.state.submit_routine(Then::Close);
+        assert_eq!(calls(&rt.state, "crew_routine_save")[0].1["when"]["url"], there);
+    }
+}
+
+#[test]
+fn a_price_that_went_from_its_place_is_picked_again() {
+    let several = &[(1_150_000, "Rp 1.150.000", Some("Morning")), (985_000, "Rp 985.000", Some("Night"))];
+    for problem in ["page_no_price", "page_price_unclear"] {
+        let mut rt = runtime_with(pages(&[stopped(problem)]), DESKTOP);
+        draw(&mut rt);
+        assert!(says(&rt, "Pick again"), "{problem}");
+        tap_settled(&mut rt, "crew-routine-failing-a-fix");
+        answer(&mut rt.state, "crew_page_try", Ok(found(several)));
+        draw(&mut rt);
+        assert!(says(&rt, "Which price?"));
+        tap(&mut rt, "crew-routine-price-0");
+        rt.state.submit_routine(Then::Close);
+        assert_eq!(calls(&rt.state, "crew_routine_save")[0].1["when"]["beside"], "Morning");
+    }
+}
+
+#[test]
+fn one_that_cannot_be_turned_on_from_its_row_opens_where_the_way_on_is() {
+    for problem in ["page_moved", "page_no_price", "page_price_unclear", "page_other_currency"] {
+        let mut s = pages(&[over("a", Some("page_gone"))]);
+        s.set_routine_enabled("a", true);
+        refuse(&mut s, "crew_routine_approve", problem);
+        assert!(dialog(&s).when_open && dialog(&s).turns_on, "{problem}");
+        assert_eq!(looks(&s), 1, "{problem}");
+    }
+}
+
 #[test]
 fn a_price_under_the_limit_already_is_not_turned_on() {
     let mut rt = runtime_with(filled(), PHONE);

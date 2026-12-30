@@ -399,16 +399,41 @@ impl State {
         }
     }
 
-    /// A price that was reached is still that low, so watching it again needs another limit: open the
-    /// form there. Not over a form that is open.
-    pub(in crate::crew) fn pick_new_limit(&mut self, id: &str) -> bool {
+    /// A page could not be turned on from its row, and its form has the way on: a price that was
+    /// reached is still that low and needs another limit, or a look shows what is there now. Not over
+    /// a form that is open.
+    pub(in crate::crew) fn page_not_on(&mut self, id: &str, problem: CrewPageProblem) -> bool {
+        let opened = if pages::looks_again(problem) {
+            self.look_from_form(id)
+        } else {
+            problem == CrewPageProblem::AlreadyUnder && self.page_form(id)
+        };
+        let Some(draft) = self.crew_ui.routines.dialog.as_mut().filter(|_| opened) else { return false };
+        draft.turns_on = true;
+        if problem == CrewPageProblem::AlreadyUnder {
+            draft.page_refused(problem);
+        }
+        true
+    }
+
+    fn page_form(&mut self, id: &str) -> bool {
         if self.crew_ui.routines.dialog.is_some() {
             return false;
         }
         self.edit_routine(id);
-        let Some(draft) = &mut self.crew_ui.routines.dialog else { return false };
-        draft.turns_on = true;
-        draft.page_refused(CrewPageProblem::AlreadyUnder);
+        self.crew_ui.routines.dialog.is_some()
+    }
+
+    /// Open the form of a routine and look at its page: it moved, or its price has to be picked again.
+    pub(in crate::crew) fn look_from_form(&mut self, id: &str) -> bool {
+        if !self.page_form(id) {
+            return false;
+        }
+        self.look_at_page(None);
+        if let Some(draft) = &mut self.crew_ui.routines.dialog {
+            draft.when_open = true;
+            draft.page.shows = true;
+        }
         true
     }
 }
