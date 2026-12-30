@@ -355,12 +355,11 @@ fn a_topic_begins_under_the_day_it_belongs_to() {
     for of in [scenes::topics_scene as Scene, scenes::code_topics_scene] {
         for size in [DESKTOP, PHONE] {
             let rt = drawn(of, size);
-            let tops = |words: &str| -> Vec<f32> {
-                rt.elements().iter().filter(|e| !e.exiting && e.text.as_deref() == Some(words)).map(|e| e.rect[1]).collect()
-            };
-            let (day, topics) = (tops("Today"), tops(LINE));
-            assert_eq!((day.len(), topics.len()), (1, 2), "{size:?}");
-            assert!(topics[0] < day[0] && day[0] < topics[1], "{size:?}: {day:?} {topics:?}");
+            let tops = |is: &dyn Fn(&rune::ElementInfo) -> bool| -> Vec<f32> { rt.elements().iter().filter(|e| !e.exiting && is(e)).map(|e| e.rect[1]).collect() };
+            let days = tops(&|e| e.key.as_deref().is_some_and(|key| key.starts_with("crew-talk-day-")));
+            let topics = tops(&|e| e.text.as_deref() == Some(LINE));
+            assert_eq!((days.len(), topics.len()), (2, 2), "{size:?}: yesterday and today");
+            assert!(days[0] < topics[0] && topics[0] < days[1] && days[1] < topics[1], "{size:?}: {days:?} {topics:?}");
         }
     }
 }
