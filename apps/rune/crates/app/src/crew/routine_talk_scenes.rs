@@ -106,6 +106,7 @@ pub fn delete_scene(s: &mut State) {
 pub fn archive_scene(s: &mut State) {
     about_scene(s);
     s.archive_group(SHOP, true);
+    s.crew.groups.iter_mut().filter(|group| group.id == SHOP).for_each(|group| group.archived = true);
     crate::crew::group_scenes::keep_notice(s);
 }
 
