@@ -5,7 +5,9 @@
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use troupe_protocol::ws::{CrewPageOver, CrewPagePrice, CrewPageProblem, CrewRoutinePage};
+use troupe_protocol::ws::{
+    CrewAmount, CrewPageOver, CrewPagePrice, CrewPageProblem, CrewRoutinePage,
+};
 
 use super::compare::{changes, leave_out, steady, with_dates, with_only, Change, Restless};
 use super::dates::{day_of, Days};
@@ -32,6 +34,8 @@ const TOLD_AFTER_FAILURES: u32 = 2;
 const GIVES_UP_AFTER_MS: i64 = 7 * DAY_MS;
 const GIVES_UP_AFTER_FAILURES: u32 = 5;
 const SILENT_FAILURES: u32 = 3;
+/// Sets of prices a person was asked about that are remembered.
+const ASKED_KEPT: usize = 20;
 
 /// The page of a routine as the last look left it.
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -68,6 +72,8 @@ pub(in crate::automation) struct PageState {
     price_at: Option<PricePlace>,
     /// Those that may be the price now, when nobody can tell.
     maybe: Vec<CrewPagePrice>,
+    /// The amounts of each set that a person was asked about.
+    asked: Vec<Vec<CrewAmount>>,
     /// Failed looks in a row, and those of them with an answer.
     failures: u32,
     answered: u32,
@@ -418,12 +424,29 @@ impl PageState {
         if tells || is_told {
             self.problem = Some(problem);
         }
-        let verdict = if tells && !is_told {
+        let verdict = if tells && !is_told && self.is_news(problem) {
             Verdict::Fail(problem)
         } else {
             Verdict::Quiet
         };
         (verdict, not_before.map_or(Next::AsPlanned, Next::NotBefore))
+    }
+
+    /// Whether a person does not know of `problem` yet. The same prices are asked
+    /// about once.
+    fn is_news(&mut self, problem: CrewPageProblem) -> bool {
+        if problem != CrewPageProblem::PriceUnclear {
+            return true;
+        }
+        let mut amounts: Vec<CrewAmount> = self.maybe.iter().map(|price| price.amount).collect();
+        amounts.sort_unstable();
+        if self.asked.contains(&amounts) {
+            return false;
+        }
+        self.asked.push(amounts);
+        let over = self.asked.len().saturating_sub(ASKED_KEPT);
+        self.asked.drain(..over);
+        true
     }
 
     fn address(&self) -> String {

@@ -88,22 +88,136 @@ fn a_number_is_shown_with_what_makes_it_money() {
     assert_eq!(shown, ["Rp 3,5 jt", "20 €", "14"]);
 }
 
-/// An old price and the new one.
+/// What stands between two numbers may be the currency of either. The check before
+/// sending counts both, so it misses none; on a page only what is a price counts.
 #[test]
-fn two_amounts_side_by_side_have_each_its_own_currency() {
-    for (text, each) in [
-        ("Rp 1.150.000 Rp 850.000", ["Rp 1.150.000", "Rp 850.000"]),
-        ("Rp1.150.000 Rp. 850.000", ["Rp1.150.000", "Rp. 850.000"]),
-        ("IDR 5 jt IDR 3 jt", ["IDR 5 jt", "IDR 3 jt"]),
-        ("$ 20 $ 15", ["$ 20", "$ 15"]),
-        ("$20 $15", ["$20", "$15"]),
-        ("€ 12,99 € 9,99", ["€ 12,99", "€ 9,99"]),
-        ("12,99 € 9,99 €", ["12,99 €", "9,99 €"]),
-        ("20 USD 15 USD", ["20 USD", "15 USD"]),
-        ("$20 AUD 3 bags", ["$20 AUD", "3"]),
+fn no_amount_beside_another_number_is_missed() {
+    let table: [(&str, &[&str], &[&str]); 30] = [
+        // Each with its own.
+        (
+            "Rp 5.000 Rp 3.000",
+            &["Rp 5.000", "Rp 3.000"],
+            &["Rp 5.000", "Rp 3.000"],
+        ),
+        (
+            "Rp1.150.000 Rp. 850.000",
+            &["Rp1.150.000", "Rp. 850.000"],
+            &["Rp1.150.000", "Rp. 850.000"],
+        ),
+        (
+            "Rp 9.000 Rp 8.000 Rp 7.000",
+            &["Rp 9.000", "Rp 8.000", "Rp 7.000"],
+            &["Rp 9.000", "Rp 8.000", "Rp 7.000"],
+        ),
+        (
+            "IDR 5 jt IDR 3 jt",
+            &["IDR 5 jt", "IDR 3 jt"],
+            &["IDR 5 jt", "IDR 3 jt"],
+        ),
+        ("$ 20 $ 15", &["$ 20", "$ 15"], &["$ 20", "$ 15"]),
+        ("$20 $15", &["$20", "$15"], &["$20", "$15"]),
+        (
+            "€ 12,99 € 9,99",
+            &["€ 12,99", "€ 9,99"],
+            &["€ 12,99", "€ 9,99"],
+        ),
+        (
+            "12,99 € 9,99 €",
+            &["12,99 €", "9,99 €"],
+            &["12,99 €", "9,99 €"],
+        ),
+        ("12,99€ 9,99€", &["12,99€", "9,99€"], &["12,99€", "9,99€"]),
+        (
+            "20 USD 15 USD",
+            &["20 USD", "15 USD"],
+            &["20 USD", "15 USD"],
+        ),
+        (
+            "Rp 1.600.000 USD 100",
+            &["Rp 1.600.000", "USD 100"],
+            &["Rp 1.600.000", "USD 100"],
+        ),
+        ("€ 90 $ 100", &["€ 90", "$ 100"], &["€ 90", "$ 100"]),
+        ("US$ 5 S$ 7", &["US$ 5", "S$ 7"], &["US$ 5", "S$ 7"]),
+        // Another number in front.
+        (
+            "Order 4512 Rp 1.500.000",
+            &["4512 Rp", "Rp 1.500.000"],
+            &["Rp 1.500.000"],
+        ),
+        (
+            "Transfer 12 Des 2026 Rp 5.000.000",
+            &["2026 Rp", "Rp 5.000.000"],
+            &["Rp 5.000.000"],
+        ),
+        (
+            "Kopi Gayo 2 Rp 150.000",
+            &["2 Rp", "Rp 150.000"],
+            &["Rp 150.000"],
+        ),
+        (
+            "Qty 2 IDR 75,000",
+            &["2 IDR", "IDR 75,000"],
+            &["IDR 75,000"],
+        ),
+        (
+            "Terjual 12 Rp 1.150.000",
+            &["12 Rp", "Rp 1.150.000"],
+            &["Rp 1.150.000"],
+        ),
+        ("Stok 2 Rp 95000", &["2 Rp", "Rp 95000"], &["Rp 95000"]),
+        (
+            "Terjual 12 Rp 9.000 Rp 8.000",
+            &["12 Rp", "Rp 9.000", "Rp 8.000"],
+            &["Rp 9.000", "Rp 8.000"],
+        ),
+        ("Stok 2 $5", &["$5"], &["$5"]),
+        ("Stok 2 Rp5.000", &["Rp5.000"], &["Rp5.000"]),
+        // And behind.
+        (
+            "1.500.000 Rp 12 pcs",
+            &["1.500.000 Rp", "Rp 12"],
+            &["1.500.000 Rp"],
+        ),
+        ("9,99 € 3 Stück", &["9,99 €", "€ 3"], &["9,99 €"]),
+        ("12€ 3 Stück", &["12€", "€ 3"], &["12€"]),
+        ("$20 AUD 3 bags", &["$20 AUD", "AUD 3"], &["$20 AUD"]),
+        ("3,5 jt untuk 12 orang", &["3,5 jt"], &["3,5 jt"]),
+        // Nothing tells whose it is.
+        ("5 € 3", &["5 €", "€ 3"], &["5 €", "€ 3"]),
+        (
+            "45.000 Rp 95.000",
+            &["45.000 Rp", "Rp 95.000"],
+            &["45.000 Rp", "Rp 95.000"],
+        ),
+        ("14 bags on 12 January", &[], &[]),
+    ];
+    for (text, checked, on_a_page) in table {
+        let amounts = read(text).into_iter().filter(|amount| amount.is_money);
+        let shown: Vec<String> = amounts.map(|amount| amount.shown).collect();
+        assert_eq!(shown, checked, "{text}");
+        let (seen, prices) = money_in(text);
+        let shown: Vec<&str> = prices.into_iter().map(|price| &seen[price.at]).collect();
+        assert_eq!(shown, on_a_page, "{text}");
+    }
+}
+
+/// An order number in front of the amount does not hide a nought too many.
+#[test]
+fn a_slip_behind_another_number_is_seen() {
+    for text in [
+        "Order 4512 Rp 1.750.000",
+        "Transfer 12 Des 2026 Rp 1.750.000",
     ] {
-        let shown: Vec<String> = read(text).into_iter().map(|amount| amount.shown).collect();
-        assert_eq!(shown, each, "{text}");
+        let slips = slips(&payment(text), &wrote("Refund Rani 175.000"));
+        let ten = SlipKind::Times {
+            factor: 10,
+            than: than("175.000", true),
+        };
+        let found = slips
+            .iter()
+            .any(|slip| slip.shown == "Rp 1.750.000" && slip.kind == ten);
+        assert!(found, "{text}");
     }
 }
 

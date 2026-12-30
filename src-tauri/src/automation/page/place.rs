@@ -1,15 +1,26 @@
-//! Which amount on a page is the price that is watched. It is told by the words
-//! beside it, and shops add to those just when a price falls: "Hemat 26%", or a
-//! second amount. So it is the same place while the words are still there,
-//! whatever else is. When more than one amount is there now, a person says which.
+//! Which amount on a page is the price that is watched. Shops change the words
+//! around it just when it falls, and put other amounts beside it. The rule:
+//!
+//! 1. Every amount has a name: the words in front of it and behind it, and the
+//!    nearest lines above. Dates, counts ("12 ulasan"), "Hemat 26%" and what any
+//!    price may have beside it are no part of a name.
+//! 2. It is the watched price only when its own words and the lines above both are
+//!    those that were picked.
+//! 3. When only a part of them is, it is in doubt. So is a new and lower amount in
+//!    the same line, or one that says it is on sale or what is paid.
+//! 4. One amount that is the price, and none in doubt: that is it. None of either:
+//!    there is no price. All else is for a person to pick, never silence and never
+//!    "reached".
+//! 5. What stood there when a person picked is remembered, and what they were asked:
+//!    the same page never asks twice.
 
-use std::collections::BTreeSet;
-use std::sync::{Arc, LazyLock};
+use std::collections::{BTreeSet, HashSet};
+use std::sync::Arc;
 
-use regex::Regex;
 use serde::{Deserialize, Serialize};
 use troupe_protocol::ws::{CrewAmount, CrewPagePrice, CrewPageProblem};
 
+use super::words::{plain, Kind, Words};
 use super::PriceLimit;
 
 /// The most prices a person is given to pick from.
@@ -17,220 +28,119 @@ pub(super) const MAX_PRICES: usize = 20;
 /// Other amounts near the price that are remembered.
 const MAX_OTHERS: usize = 50;
 
-/// Says that a price is lower, and not what it is for.
-static BADGE: LazyLock<Regex> = LazyLock::new(|| {
-    let much = r"\d{1,3}(?:[.,]\d+)?\s*%";
-    let sale = r"\b(?:hemat|diskon|discount|disc|save|potongan|promo|sale|turun)\b[\s:.]*";
-    let up_to = r"(?:up\s+to|hingga|sampai|s[./]?d\.?)?\s*";
-    let all = format!(
-        r"(?i){sale}{up_to}[-–−]?{much}(?:\s*off\b)?|[-–−]\s?{much}(?:\s*off\b)?|{much}\s*off\b|\b(?:setelah|sebelum|after|before)\s+(?:diskon|promo|discount)\b"
-    );
-    Regex::new(&all).expect("a fixed pattern")
-});
-/// Behind a price. In front of an amount it says what the shipping costs, or from
-/// when on it is free.
-static FREE_SHIPPING: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r"(?i)\b(?:gratis|bebas|free)\s+(?:ongkos\s+kirim|ongkir|pengiriman|shipping|delivery)\b",
-    )
-    .expect("a fixed pattern")
-});
-/// Behind an amount that is only a part of a price, or a price by the piece.
-static PART: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)^\s*(?:/|×|(?:per|off|x|sebulan|cashback)\b)").expect("a fixed pattern")
-});
-
-/// Can stand beside any price, so they do not tell which one it is.
-const OF_ANY_PRICE: [&str; 52] = [
-    "harga",
-    "hanya",
-    "cuma",
-    "sekarang",
-    "jadi",
-    "menjadi",
-    "mulai",
-    "dari",
-    "promo",
-    "spesial",
-    "normal",
-    "awal",
-    "asli",
-    "coret",
-    "lama",
-    "hari",
-    "ini",
-    "termurah",
-    "terlaris",
-    "terjual",
-    "ulasan",
-    "penilaian",
-    "stok",
-    "tersisa",
-    "sisa",
-    "tersedia",
-    "dilihat",
-    "orang",
-    "membeli",
-    "price",
-    "only",
-    "just",
-    "now",
-    "today",
-    "from",
-    "was",
-    "sale",
-    "special",
-    "flash",
-    "deal",
-    "regular",
-    "original",
-    "our",
-    "sold",
-    "review",
-    "reviews",
-    "rating",
-    "ratings",
-    "stock",
-    "left",
-    "available",
-    "bestseller",
-];
-/// Beside an amount that is no price: what is saved, the shipping, a rate.
-const OF_NO_PRICE: [&str; 31] = [
-    "hemat",
-    "diskon",
-    "potongan",
-    "cashback",
-    "voucher",
-    "kupon",
-    "poin",
-    "ongkir",
-    "ongkos",
-    "kirim",
-    "pengiriman",
-    "cicilan",
-    "angsuran",
-    "bulan",
-    "bln",
-    "kali",
-    "x",
-    "min",
-    "minimal",
-    "minimum",
-    "belanja",
-    "save",
-    "discount",
-    "off",
-    "coupon",
-    "points",
-    "shipping",
-    "delivery",
-    "month",
-    "mo",
-    "installments",
-];
-
-/// Letters and digits, in lower case, a space between the words.
-fn plain(text: &str) -> String {
-    let words = text
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|word| !word.is_empty());
-    words.map(str::to_lowercase).collect::<Vec<_>>().join(" ")
-}
-
-/// `text` without "Gratis ongkir".
-pub(super) fn without_free_shipping(text: &str) -> String {
-    FREE_SHIPPING.replace_all(text, " ").into_owned()
-}
-
-/// Whether what stands behind an amount says that it is only a part.
-pub(super) fn is_part(after: &str) -> bool {
-    PART.is_match(after)
-}
-
-/// Words of a page to know a price by.
+/// What the page calls an amount.
 #[derive(Clone, Default, Serialize, Deserialize)]
-pub(super) struct Words {
-    /// As [`plain`] has them, without "Hemat 26%".
-    said: String,
-    /// Only those that tell which price it is; empty when none does.
-    core: String,
+pub(super) struct Name {
+    pub kind: Kind,
+    /// A price by the piece or by the month.
+    pub is_part: bool,
+    /// The words in front of it, or those of the amount it stands beside.
+    pub front: Words,
+    pub behind: Words,
+    /// The nearest lines above that say something, the nearest first.
+    pub above: Vec<Words>,
 }
 
-impl Words {
-    pub(super) fn of(text: &str) -> Self {
-        let said = plain(&BADGE.replace_all(text, " "));
-        let mut core: Vec<&str> = said.split(' ').collect();
-        core.retain(|word| !OF_ANY_PRICE.contains(word));
-        // "1rb+ terjual", "4,8 (120 ulasan)".
-        let is_count = |word: &&str| {
-            let unit = word.trim_start_matches(|c: char| c.is_ascii_digit());
-            unit.is_empty() || (unit.len() < word.len() && matches!(unit, "rb" | "jt" | "k"))
-        };
-        let core = if core.iter().all(is_count) {
-            String::new()
-        } else {
-            core.join(" ")
-        };
-        Self { said, core }
+/// How well a name fits the one that was picked.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum Fit {
+    No,
+    /// Enough for an amount that did not change.
+    Partly,
+    Fully,
+}
+
+impl Name {
+    /// The words it was told apart by from the others on the page.
+    fn key(&self) -> String {
+        let above = self.above.iter().map(|words| &*words.said);
+        let own = [&*self.front.said, &*self.behind.said];
+        own.into_iter().chain(above).collect::<Vec<_>>().join("\n")
     }
 
-    /// What two prices with the same words have in common.
-    pub(super) fn into_said(self) -> String {
-        self.said
-    }
-
-    /// Whether they could stand beside any price.
-    pub(super) fn tell_nothing(&self) -> bool {
-        self.core.is_empty()
-    }
-
-    /// Whether `words` stand here, among others. Those that tell nothing do where
-    /// nothing is told.
-    fn has(&self, words: &Self) -> bool {
-        if words.core.is_empty() {
-            return self.core.is_empty();
+    fn fit(&self, picked: &Self) -> Fit {
+        let is_kind = self.kind == Kind::Price || self.kind == picked.kind;
+        if !is_kind || self.is_part != picked.is_part {
+            return Fit::No;
         }
-        let is_in = |words: &str, text: &str| format!(" {text} ").contains(&format!(" {words} "));
-        is_in(&words.said, &self.said) || is_in(&words.core, &self.core)
+        let own = [(&self.front, &picked.front), (&self.behind, &picked.behind)];
+        let own = if own.iter().all(|(now, was)| now.are(was)) {
+            Fit::Fully
+        } else if own.iter().all(|(now, was)| now.are_like(was)) {
+            Fit::Partly
+        } else {
+            return Fit::No;
+        };
+        own.min(self.fit_above(picked))
     }
 
-    /// Whether they stand beside an amount that is no price.
-    pub(super) fn are_of_no_price(&self) -> bool {
-        self.said.split(' ').any(|word| OF_NO_PRICE.contains(&word))
+    fn fit_above(&self, picked: &Self) -> Fit {
+        let (now, was) = (&self.above, &picked.above);
+        let has = |all: &[Words], one: &Words| all.iter().any(|words| words.are(one));
+        let is_same =
+            now.iter().all(|words| has(was, words)) && was.iter().all(|words| has(now, words));
+        if is_same {
+            return Fit::Fully;
+        }
+        // With a name of its own, the line it stands under is enough.
+        if !picked.front.tell_nothing() {
+            let is_same =
+                matches!((now.first(), was.first()), (Some(now), Some(was)) if now.are(was));
+            return if is_same { Fit::Fully } else { Fit::Partly };
+        }
+        let shares = now
+            .iter()
+            .any(|now| was.iter().any(|was| now.are_like(was)));
+        if shares {
+            Fit::Partly
+        } else {
+            Fit::No
+        }
     }
-}
 
-/// What stands around the amounts of one line.
-#[derive(Default)]
-pub(super) struct Around {
-    pub line: Words,
-    /// The nearest line above that says what is below it.
-    pub above: Words,
-    /// All lines near above without an amount.
-    pub near: Vec<Words>,
+    /// Whether no other name stands between them.
+    fn stands_under_those_of(&self, other: &Self) -> bool {
+        self.above.len() == other.above.len()
+            && self
+                .above
+                .iter()
+                .zip(&other.above)
+                .all(|(own, other)| own.are(other))
+    }
+
+    fn is_of_a_sale(&self) -> bool {
+        let mut own = [&self.front, &self.behind].into_iter().chain(&self.above);
+        own.any(Words::are_of_a_sale)
+    }
 }
 
 /// An amount as it stands on the page.
 #[derive(Clone)]
 pub(super) struct Spot {
     pub price: CrewPagePrice,
-    pub label: Words,
-    /// Nothing in front of it says what it is for, so the line and the one above
-    /// may.
-    pub is_free: bool,
-    pub around: Arc<Around>,
+    pub name: Name,
+    /// In which line. An offer of a shop has one for itself.
+    pub line: usize,
+    /// All lines near above, whichever amount they are about.
+    pub near: Arc<Vec<Words>>,
 }
 
 impl Spot {
     /// One from the data of a shop, which gives it a name or none.
-    pub(super) fn of_shop(price: &CrewPagePrice) -> Self {
+    pub(super) fn of_shop((line, price): (usize, &CrewPagePrice)) -> Self {
         Self {
-            label: words_of(price),
+            name: Name {
+                front: words_of(price),
+                ..Name::default()
+            },
             price: price.clone(),
-            is_free: false,
-            around: Arc::default(),
+            line,
+            near: Arc::default(),
         }
+    }
+
+    fn amount(&self) -> CrewAmount {
+        self.price.amount
     }
 }
 
@@ -244,14 +154,14 @@ pub(super) fn words_of(price: &CrewPagePrice) -> Words {
 pub(super) struct Place {
     /// In the data of the shop, and not in the text.
     by_shop: bool,
-    label: Words,
-    /// The words above it, when it had none in front of it.
-    above: Words,
-    /// The words of the other amounts there, which are known not to be it.
-    others: Vec<String>,
-    /// How many amounts were there. The price was the lowest: a price that is
-    /// crossed out by its style alone looks like any other.
-    amounts: usize,
+    name: Name,
+    /// How much it was at the last look.
+    amount: CrewAmount,
+    /// The names of the other amounts there when it was picked.
+    others: HashSet<String>,
+    /// The amounts beside it then under the same name, such as an old price that is
+    /// crossed out by its style alone.
+    beside: Vec<CrewAmount>,
 }
 
 impl Place {
@@ -260,22 +170,88 @@ impl Place {
         if self.by_shop && limit.beside.is_none() {
             return true;
         }
-        let Around { line, above, .. } = &*spot.around;
-        let is_below = || !self.above.tell_nothing() && above.has(&self.above);
-        spot.label.has(&self.label)
-            || (spot.is_free && (line.has(&self.label) || above.has(&self.label) || is_below()))
-    }
-
-    /// Whether `spot` is so near that it may be the price in other words.
-    fn is_near(&self, spot: &Spot) -> bool {
-        let Around { line, near, .. } = &*spot.around;
-        [&self.label, &self.above].into_iter().any(|words| {
-            !words.tell_nothing() && (line.has(words) || near.iter().any(|near| near.has(words)))
-        })
+        match spot.name.fit(&self.name) {
+            Fit::Fully => true,
+            Fit::Partly => spot.amount() == self.amount,
+            Fit::No => false,
+        }
     }
 
     fn knows(&self, spot: &Spot) -> bool {
-        self.others.contains(&spot.label.said) || self.others.contains(&spot.label.core)
+        self.others.contains(&spot.name.key())
+    }
+
+    /// Whether some of the words that were picked stand around `spot`. All do when
+    /// there were none.
+    fn touches(&self, spot: &Spot) -> bool {
+        let words = |name: &Name| -> Vec<Words> {
+            let own = [&name.front, &name.behind].into_iter().chain(&name.above);
+            own.filter(|words| !words.tell_nothing()).cloned().collect()
+        };
+        let picked = words(&self.name);
+        let around = words(&spot.name);
+        let mut around = around.iter().chain(&*spot.near);
+        let is_there = |around: &Words, words: &Words| around.have(words) || around.are_like(words);
+        picked.is_empty() || around.any(|around| picked.iter().any(|words| is_there(around, words)))
+    }
+
+    /// Whether `spot` may be the price in other words. `price` is there still.
+    fn may_be(&self, spot: &Spot, price: Option<&Spot>) -> bool {
+        let is_kind = match spot.name.kind {
+            Kind::Price | Kind::Unsure => true,
+            // "Paket 1 kg hemat" is no saving.
+            Kind::NoPrice => spot.name.front.have(&self.name.front),
+        };
+        if !is_kind || self.knows(spot) {
+            return false;
+        }
+        match price {
+            Some(price) => {
+                let (own, of_price) = (&spot.name, &price.name);
+                let is_beside = spot.line == price.line
+                    || (own.stands_under_those_of(of_price) && own.front.are_of_what_is_paid());
+                let is_whole = !spot.name.is_part || self.name.is_part;
+                is_whole
+                    && spot.amount() < price.amount()
+                    && (is_beside || (spot.name.is_of_a_sale() && self.touches(spot)))
+            }
+            None => self.touches(spot),
+        }
+    }
+
+    /// The price again, of the `spots` in its currency.
+    fn find<'a>(&self, spots: &[&'a Spot], limit: &PriceLimit) -> Result<&'a Spot, NotFound> {
+        let spots = spots.iter().copied();
+        let (mut there, rest): (Vec<&Spot>, Vec<&Spot>) =
+            spots.partition(|spot| self.holds(spot, limit));
+        let is_new = |spot: &&&Spot| !self.knows(spot) && !self.beside.contains(&spot.amount());
+        let new: Vec<&Spot> = there.iter().filter(is_new).copied().collect();
+        // The price from before the sale is the price again when it is alone.
+        if !new.is_empty() {
+            there = new;
+        }
+        let same = there.iter().find(|spot| spot.amount() == self.amount);
+        let is_least = there.iter().all(|spot| spot.amount() >= self.amount);
+        let price = match (same, &there[..]) {
+            // What is new beside it costs more.
+            (Some(same), _) if is_least => Some(*same),
+            (_, [first, others @ ..]) => {
+                if others.iter().any(|spot| spot.amount() != first.amount()) {
+                    return Err(unclear(there.iter().map(|spot| &spot.price)));
+                }
+                Some(*first)
+            }
+            _ => None,
+        };
+        let maybe = rest.into_iter().filter(|spot| self.may_be(spot, price));
+        let maybe: Vec<&CrewPagePrice> = maybe.map(|spot| &spot.price).collect();
+        match price {
+            Some(price) if maybe.is_empty() => Ok(price),
+            None if maybe.is_empty() => Err(CrewPageProblem::NoPrice.into()),
+            price => Err(unclear(
+                price.map(|spot| &spot.price).into_iter().chain(maybe),
+            )),
+        }
     }
 }
 
@@ -321,7 +297,13 @@ impl Prices {
         if let Some(place) = known {
             let spots = self.spots(place.by_shop, limit);
             if !spots.is_empty() {
-                return at(place, &spots, limit).map(|price| (price, place.clone()));
+                let found = place.find(&spots, limit)?;
+                let place = Place {
+                    name: found.name.clone(),
+                    amount: found.amount(),
+                    ..place.clone()
+                };
+                return Ok((found.price.clone(), place));
             }
         }
         if same.is_empty() && !self.list.is_empty() {
@@ -344,66 +326,30 @@ impl Prices {
     fn place_of(&self, found: &CrewPagePrice, limit: &PriceLimit) -> Place {
         let spots = self.spots(self.by_shop, limit);
         let spot = spots.iter().find(|spot| spot.price == *found);
-        let above = spot.filter(|spot| spot.is_free);
+        let name = spot.map(|spot| spot.name.clone()).unwrap_or_default();
         let mut place = Place {
             by_shop: self.by_shop,
-            label: spot.map_or_else(|| words_of(found), |spot| spot.label.clone()),
-            above: above
-                .map(|spot| spot.around.above.clone())
-                .unwrap_or_default(),
-            others: Vec::new(),
-            amounts: 1,
+            name,
+            amount: found.amount,
+            others: HashSet::new(),
+            beside: Vec::new(),
         };
-        for spot in &spots {
-            let (words, own) = (&spot.label, &place.label);
-            let is_other =
-                words.said != own.said && !(words.core.is_empty() && own.core.is_empty());
-            if place.others.len() < MAX_OTHERS
-                && is_other
-                && (place.holds(spot, limit) || place.is_near(spot))
-            {
-                let is_like = words.core == own.core || words.core.is_empty();
-                let words = if is_like { &words.said } else { &words.core };
-                place.others.push(words.clone());
+        let own = place.name.key();
+        let mut beside = BTreeSet::new();
+        for other in &spots {
+            let is_near = spot.is_some_and(|spot| spot.line == other.line) || place.touches(other);
+            if !is_near || place.others.len() + beside.len() >= MAX_OTHERS {
+                continue;
+            }
+            let key = other.name.key();
+            if key != own {
+                place.others.insert(key);
+            } else if other.amount() != found.amount {
+                beside.insert(other.amount());
             }
         }
-        place.amounts = amounts(&there(&place, &spots, limit)).max(1);
+        place.beside = beside.into_iter().collect();
         place
-    }
-}
-
-fn there<'a>(place: &Place, spots: &[&'a Spot], limit: &PriceLimit) -> Vec<&'a Spot> {
-    let spots = spots.iter().copied();
-    spots
-        .filter(|spot| !place.knows(spot) && place.holds(spot, limit))
-        .collect()
-}
-
-fn amounts(spots: &[&Spot]) -> usize {
-    let different: BTreeSet<CrewAmount> = spots.iter().map(|spot| spot.price.amount).collect();
-    different.len()
-}
-
-/// The price at `place` again, of the amounts in its currency.
-fn at(place: &Place, spots: &[&Spot], limit: &PriceLimit) -> Result<CrewPagePrice, NotFound> {
-    let there = there(place, spots, limit);
-    if amounts(&there) > place.amounts {
-        return Err(unclear(there.iter().map(|spot| &spot.price)));
-    }
-    let price = there.iter().map(|spot| &spot.price);
-    let price = price.min_by_key(|price| price.amount);
-    // A lower amount that is new there may be the price in words nobody knows.
-    let maybe = spots.iter().filter(|spot| {
-        price.is_none_or(|price| spot.price.amount < price.amount)
-            && !place.knows(spot)
-            && !spot.label.are_of_no_price()
-            && place.is_near(spot)
-    });
-    let maybe: Vec<&CrewPagePrice> = maybe.map(|spot| &spot.price).collect();
-    match price {
-        Some(price) if maybe.is_empty() => Ok(price.clone()),
-        None if maybe.is_empty() => Err(CrewPageProblem::NoPrice.into()),
-        price => Err(unclear(price.into_iter().chain(maybe))),
     }
 }
 
@@ -439,3 +385,7 @@ fn chosen<'a>(same: &[&'a CrewPagePrice], limit: &PriceLimit) -> Option<&'a Crew
     let near = near.next().filter(|_| near.next().is_none());
     exact.or(near).copied()
 }
+
+#[cfg(test)]
+#[path = "place_tests.rs"]
+mod tests;

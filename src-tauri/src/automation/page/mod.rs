@@ -16,6 +16,7 @@ mod place;
 mod price;
 mod robots;
 mod state;
+mod words;
 #[cfg(test)]
 pub(crate) mod test_site;
 

@@ -7,6 +7,7 @@
 //! number is new says nothing otherwise: a discount and a tax are new too.
 
 use std::collections::BTreeSet;
+use std::ops::Range;
 
 use serde_json::Value;
 
@@ -24,6 +25,8 @@ const CURRENCIES: [&str; 32] = [
     "sgd", "myr", "rm", "ringgit", "aud", "cad", "nzd", "jpy", "yen", "cny", "rmb", "inr",
     "rupees", "thb", "baht", "php", "vnd", "krw", "hkd", "twd", "chf",
 ];
+/// Behind "$20" they say which dollar it is.
+const DOLLAR_CODES: [&str; 7] = ["usd", "aud", "cad", "nzd", "sgd", "hkd", "twd"];
 /// Apps whose tools take the amount in hundredths.
 const COUNT_IN_CENTS: [&str; 7] = [
     "stripe",
@@ -53,19 +56,204 @@ const MOST_COUNTS: usize = 16;
 const LARGEST_COUNT: u64 = 1000 * ONE;
 
 /// Every number in `text`, in its order, also those that are no money. Not
-/// those that name something: "0412", "A4", "30.12.2026".
+/// those that name something: "0412", "A4", "30.12.2026". One with a currency on
+/// either side is money, also when that may be the currency of its neighbour: no
+/// amount may be missed here.
 pub(super) fn read(text: &str) -> Vec<Amount> {
-    let text: String = text.chars().filter(|c| !is_unseen(*c)).collect();
+    let text = seen(text);
+    let numbers = numbers(&text);
+    let owned = owned(&text, &numbers).into_iter();
+    owned
+        .zip(&numbers)
+        .map(|(stands, number)| Amount {
+            shown: text[number.shown(stands)].to_string(),
+            readings: number.readings.clone(),
+            is_money: number.is_money(),
+        })
+        .collect()
+}
+
+/// An amount in a text of which only the prices count.
+pub(crate) struct Money {
+    /// Where it stands, with its currency.
+    pub at: Range<usize>,
+    /// Every way to read it, in hundredths.
+    pub readings: Vec<u64>,
+    pub stands: Stands,
+}
+
+/// Where the currency of an amount stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Stands {
+    Before,
+    Behind,
+    /// On both sides, as in "$20 AUD".
+    Around,
+    /// Between it and the next number, and nothing tells whose it is.
+    MaybeBehind,
+    /// Between it and the number before it.
+    MaybeBefore,
+    /// Its only currency is that of its neighbour: the 12 of "12 Rp 95.000".
+    Nowhere,
+}
+
+/// The prices in `text`, and `text` without what nobody sees, where they stand.
+/// Unlike [`read`] it leaves out a number beside the currency of another one.
+pub(crate) fn money_in(text: &str) -> (String, Vec<Money>) {
+    let text = seen(text);
+    let numbers = numbers(&text);
+    let owned = owned(&text, &numbers);
+    let money = owned.into_iter().zip(numbers);
+    let money = money.filter(|(stands, number)| number.is_money() && *stands != Stands::Nowhere);
+    let money = money.map(|(stands, number)| Money {
+        at: number.shown(stands),
+        readings: number.readings,
+        stands,
+    });
+    let money = money.collect();
+    (text, money)
+}
+
+fn seen(text: &str) -> String {
+    text.chars().filter(|c| !is_unseen(*c)).collect()
+}
+
+/// A number and what stands around it, whoever it belongs to.
+struct Number {
+    /// Its digits.
+    at: Range<usize>,
+    /// Behind the word that is a part of it, as in "3,5 jt".
+    end: usize,
+    /// Where the currency in front of it begins.
+    before: Option<usize>,
+    /// Where the currency behind it ends.
+    behind: Option<usize>,
+    readings: Vec<u64>,
+}
+
+impl Number {
+    fn is_money(&self) -> bool {
+        self.before.is_some() || self.behind.is_some() || self.end > self.at.end
+    }
+
+    fn shown(&self, stands: Stands) -> Range<usize> {
+        let before = self.before.unwrap_or(self.at.start);
+        let behind = self.behind.unwrap_or(self.end);
+        match stands {
+            Stands::Before | Stands::MaybeBefore => before..self.end,
+            Stands::Behind | Stands::MaybeBehind => self.at.start..behind,
+            Stands::Around | Stands::Nowhere => before..behind,
+        }
+    }
+
+    /// How much it looks like a price: "1.500.000" and "9,99" do, "4512" may be a
+    /// year or an order, and "12" is a count.
+    fn looks(&self, text: &str) -> usize {
+        let digits = &text[self.at.clone()];
+        let last = digits.rsplit(['.', ',']).next().unwrap_or_default();
+        if self.end > self.at.end || (last.len() < digits.len() && matches!(last.len(), 2 | 3)) {
+            2
+        } else {
+            usize::from(digits.len() > 3)
+        }
+    }
+}
+
+fn numbers(text: &str) -> Vec<Number> {
     let mut found = Vec::new();
     let mut from = 0;
     while let Some(at) = text[from..].find(|c: char| c.is_ascii_digit()) {
         let start = from + at;
         let end = start + length(&text[start..]);
-        let (amount, behind) = amount(&text, from, start, end);
-        found.extend(amount);
-        from = behind;
+        found.extend(number(text, start, end));
+        from = end;
     }
     found
+}
+
+/// Whose the currencies between the `numbers` of `text` are. In "Rp 5 Rp 3" and in
+/// "5 € 3 €" each has its own, and what is written like a price has the one in "4512
+/// Rp 1.500.000".
+fn owned(text: &str, numbers: &[Number]) -> Vec<Stands> {
+    let mut owned = Vec::with_capacity(numbers.len());
+    let mut is_taken = false;
+    while owned.len() < numbers.len() {
+        let first = owned.len();
+        let mut last = first;
+        while between(text, numbers, last) == Between::Either {
+            last += 1;
+        }
+        let is_led = numbers[first].before.is_some() && !is_taken;
+        is_taken = between(text, numbers, last) == Between::OfFirst;
+        let is_followed = numbers[last].behind.is_some();
+        let (one, other) = (numbers[first].looks(text), numbers[last].looks(text));
+        let (start, middle, end) = if is_led {
+            let end = if is_followed {
+                Stands::Around
+            } else {
+                Stands::Before
+            };
+            (Stands::Before, Stands::Before, end)
+        } else if is_followed {
+            (Stands::Behind, Stands::Behind, Stands::Behind)
+        } else if first == last {
+            // "3,5 jt" is money by itself.
+            let is_word = numbers[first].end > numbers[first].at.end;
+            let alone = if is_word {
+                Stands::Behind
+            } else {
+                Stands::Nowhere
+            };
+            (alone, alone, alone)
+        } else if one < other {
+            (Stands::Nowhere, Stands::Before, Stands::Before)
+        } else if one > other {
+            (Stands::Behind, Stands::Behind, Stands::Nowhere)
+        } else {
+            (Stands::MaybeBehind, Stands::Before, Stands::MaybeBefore)
+        };
+        for at in first..=last {
+            owned.push(if at == last {
+                end
+            } else if at == first {
+                start
+            } else {
+                middle
+            });
+        }
+    }
+    owned
+}
+
+#[derive(PartialEq, Eq)]
+enum Between {
+    /// No currency that both could have.
+    Nothing,
+    OfFirst,
+    Either,
+}
+
+/// What stands between the number `at` and the next one.
+fn between(text: &str, numbers: &[Number], at: usize) -> Between {
+    let (number, next) = (&numbers[at], numbers.get(at + 1));
+    let (Some(end), Some(start)) = (number.behind, next.and_then(|next| next.before)) else {
+        return Between::Nothing;
+    };
+    if start >= end {
+        return Between::Nothing;
+    }
+    // "12€ 3", and "$20 AUD 3": the second only says which dollar it is.
+    let is_beside = number.before.is_none() && !text[number.end..].starts_with(is_blank);
+    let is_dollar = number.before.is_some_and(|before| {
+        let sign = text[before..number.at.start].trim_end_matches(is_blank);
+        let code = text[number.end..end].trim().to_lowercase();
+        sign.ends_with('$') && DOLLAR_CODES.contains(&&*code)
+    });
+    if is_beside || is_dollar {
+        Between::OfFirst
+    } else {
+        Between::Either
+    }
 }
 
 /// What an amount field holds, a number or a text. It is money, whatever stands
@@ -407,30 +595,24 @@ fn length(text: &str) -> usize {
     end
 }
 
-/// The number at `start..end` of `text`, with what stands around it, and where
-/// that ends. What stands before `from` belongs to the number before it: in "Rp 5
-/// Rp 3" and "5 € 3 €" each has its own currency.
-fn amount(text: &str, from: usize, start: usize, end: usize) -> (Option<Amount>, usize) {
-    let before = currency_before(&text[from..start]).map(|at| from + at);
+/// The number at `start..end` of `text`, with what stands around it. None when it
+/// names something.
+fn number(text: &str, start: usize, end: usize) -> Option<Number> {
+    let before = currency_before(&text[..start]);
     if before.is_none() && is_in_a_name(&text[..start]) {
-        return (None, end);
+        return None;
     }
     let (times, word) = money_word(&text[end..], before.is_some());
-    let before_it =
-        before.map(|at| text[at..start].trim_matches(|c: char| is_blank(c) || c == '.'));
-    let after = currency_after(&text[end + word..], before_it);
     let readings = ways_to_read(&text[start..end], times);
-    let is_money = before.is_some() || word > 0 || after > 0;
-    if readings.is_empty() {
-        return (None, end);
-    }
-    let behind = end + word + after;
-    let amount = Amount {
-        shown: text[before.unwrap_or(start)..behind].to_string(),
+    let word = end + word;
+    let behind = currency_after(&text[word..]);
+    (!readings.is_empty()).then_some(Number {
+        at: start..end,
+        end: word,
+        before,
+        behind: (behind > 0).then_some(word + behind),
         readings,
-        is_money,
-    };
-    (Some(amount), behind)
+    })
 }
 
 /// Whether a number behind `before` is the end of a name, such as "A4". The "x"
@@ -455,30 +637,21 @@ fn currency_before(before: &str) -> Option<usize> {
 }
 
 /// How long the currency behind a number is, with the space in front of it.
-/// `before` is the one in front of the number. The same again in front of
-/// another number is the currency of that one.
-fn currency_after(after: &str, before: Option<&str>) -> usize {
+fn currency_after(after: &str) -> usize {
     let word = after.trim_start_matches(is_blank);
     let space = after.len() - word.len();
-    let is_digit = |c: char| c.is_ascii_digit();
-    let is_of_next = |currency: &str| {
-        let rest = word[currency.len()..].trim_start_matches(|c: char| is_blank(c) || c == '.');
-        before.is_some_and(|before| before.eq_ignore_ascii_case(currency))
-            && rest.starts_with(is_digit)
-    };
     // In "5 $3" the sign is that of the next one.
     if let Some(rest) = word.strip_prefix(SIGNS) {
-        let sign = &word[..word.len() - rest.len()];
-        let is_of_next = rest.starts_with(is_digit) || is_of_next(sign);
+        let is_of_next = rest.starts_with(|c: char| c.is_ascii_digit());
         return if is_of_next {
             0
         } else {
             after.len() - rest.len()
         };
     }
-    let currency = word_at_start(word);
-    if is_currency(currency) && !is_of_next(currency) {
-        space + currency.len()
+    let word = word_at_start(word);
+    if is_currency(word) {
+        space + word.len()
     } else {
         0
     }
