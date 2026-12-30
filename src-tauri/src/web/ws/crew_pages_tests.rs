@@ -248,6 +248,47 @@ async fn a_price_that_was_to_be_picked_again_begins_anew_with_any_save() {
 }
 
 #[tokio::test]
+async fn a_save_with_another_pick_keeps_what_was_asked() {
+    let host = host("pg-keep").await;
+    let hour = std::cell::Cell::new(0);
+    let look = |id: Value| {
+        hour.set(hour.get() + 13);
+        host.clock.set(1_800_000_000_000 + hour.get() * 3_600_000);
+        ok(&host.env, "crew_page_look", json!({ "routineId": id }))
+    };
+    let shows = |name: &str| {
+        let page = format!(
+            "<h1>Kopi Gayo 5 kg</h1><p>Rp 1.150.000</p><p>{name}</p><p>Rp 90.000</p>\
+             <p>Disangrai setiap Selasa dan dikirim ke seluruh Indonesia.</p>"
+        );
+        host.site.has("toko.example/kopi", Reply::html(page));
+    };
+    host.clock.set(1_800_000_000_000);
+    let saved = ok(&host.env, "crew_routine_save", under("pg-keep", 50_000)).await;
+    let id = saved["routine"]["id"].clone();
+    shows("Kopi Bali");
+    look(id.clone()).await;
+    let asked = look(id.clone()).await;
+    let page = &asked["routine"]["page"];
+    assert_eq!(page["problem"], "page_price_unclear");
+    assert_eq!(page["prices"][1]["beside"], "Kopi Bali");
+
+    shows("Teh Melati");
+    let mut again = under("pg-keep", 50_000);
+    again["when"]["beside"] = page["prices"][0]["beside"].clone();
+    again["routineId"] = id.clone();
+    again["baseRevision"] = asked["routine"]["revision"].clone();
+    ok(&host.env, "crew_routine_save", again).await;
+    shows("Kopi Bali");
+    for _ in 0..4 {
+        let looked = look(id.clone()).await;
+        let page = &looked["routine"]["page"];
+        assert_eq!(page["price"]["shown"], "Rp 1.150.000");
+        assert_eq!(page["problem"], Value::Null);
+    }
+}
+
+#[tokio::test]
 async fn a_view_only_device_makes_nobody_fetch_a_page() {
     let mut host = host("pg-view").await;
     let view_only = ConnectionAccess::granted(test_policy([127, 0, 0, 1], false, true));

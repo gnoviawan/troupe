@@ -16,9 +16,9 @@ mod place;
 mod price;
 mod robots;
 mod state;
-mod words;
 #[cfg(test)]
 pub(crate) mod test_site;
+mod words;
 
 use serde::{Deserialize, Serialize};
 use troupe_protocol::ws::{CrewAmount, CrewPageProblem};
@@ -96,6 +96,16 @@ impl PageWatch {
     /// Whether both watch the same, so what one saw the other did.
     pub fn same_source(&self, other: &Self) -> bool {
         self.url == other.url && self.tell == other.tell
+    }
+
+    /// Whether both watch the price of the same page with the same limit. A person
+    /// who only picked another amount is not asked again about those they saw.
+    pub fn same_limit(&self, other: &Self) -> bool {
+        let limits = self.limit().zip(other.limit());
+        let is_same = limits.is_some_and(|(one, other)| {
+            (one.under, &one.currency) == (other.under, &other.currency)
+        });
+        self.url == other.url && is_same
     }
 
     /// Whether `now_ms` is inside the active hours.

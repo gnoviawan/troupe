@@ -1,117 +1,47 @@
 //! Which amount on a page is the price that is watched. Shops change the words
-//! around it just when it falls, and put other amounts beside it. The rule:
+//! around it just when it falls, and put other amounts beside it. No list of such
+//! words is ever complete, so what is not known is asked about. The rule:
 //!
-//! 1. Every amount has a name: the words in front of it and behind it, and the
-//!    nearest lines above. Dates, counts ("12 ulasan"), "Hemat 26%" and what any
-//!    price may have beside it are no part of a name.
-//! 2. It is the watched price only when its own words and the lines above both are
-//!    those that were picked.
-//! 3. When only a part of them is, it is in doubt. So is a new and lower amount in
-//!    the same line, or one that says it is on sale or what is paid.
-//! 4. One amount that is the price, and none in doubt: that is it. None of either:
-//!    there is no price. All else is for a person to pick, never silence and never
-//!    "reached".
-//! 5. What stood there when a person picked is remembered, and what they were asked:
-//!    the same page never asks twice.
+//! 1. An amount is the price for sure only when all around it is as it was when a
+//!    person picked it: all words of its line, all lines above it up to another
+//!    amount, and the line below. Only counts, dates and plain words of a sale do
+//!    not count (see `words.rs`).
+//! 2. An amount that did not change is still there, whatever is said around it now.
+//! 3. Any other lower amount in the product's own part of the page is in doubt, and
+//!    any amount there when the price is gone. That part goes from the name of the
+//!    product to the next one that was there when it was picked.
+//! 4. A price for sure that is under the limit is reached. What is in doubt is for a
+//!    person to say, each amount once.
+//! 5. What stood there at the pick, and what a person was asked about and did not
+//!    pick, is known and never asked about again.
 
-use std::collections::{BTreeSet, HashSet};
-use std::sync::Arc;
+use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 use troupe_protocol::ws::{CrewAmount, CrewPagePrice, CrewPageProblem};
 
-use super::words::{plain, Kind, Words};
+use super::compare::Digested;
+use super::words::{are_like, plain};
 use super::PriceLimit;
 
 /// The most prices a person is given to pick from.
 pub(super) const MAX_PRICES: usize = 20;
-/// Other amounts near the price that are remembered.
-const MAX_OTHERS: usize = 50;
+/// Other amounts of the page that are remembered.
+pub(super) const MAX_KNOWN: usize = 1_000;
+/// Lines above the price by which the product is found again.
+const NAMES_KEPT: usize = 8;
 
-/// What the page calls an amount.
-#[derive(Clone, Default, Serialize, Deserialize)]
+/// What stands around an amount, as digests.
+#[derive(Clone, Default)]
 pub(super) struct Name {
-    pub kind: Kind,
-    /// A price by the piece or by the month.
-    pub is_part: bool,
-    /// The words in front of it, or those of the amount it stands beside.
-    pub front: Words,
-    pub behind: Words,
-    /// The nearest lines above that say something, the nearest first.
-    pub above: Vec<Words>,
-}
-
-/// How well a name fits the one that was picked.
-#[derive(PartialEq, Eq, PartialOrd, Ord)]
-enum Fit {
-    No,
-    /// Enough for an amount that did not change.
-    Partly,
-    Fully,
-}
-
-impl Name {
-    /// The words it was told apart by from the others on the page.
-    fn key(&self) -> String {
-        let above = self.above.iter().map(|words| &*words.said);
-        let own = [&*self.front.said, &*self.behind.said];
-        own.into_iter().chain(above).collect::<Vec<_>>().join("\n")
-    }
-
-    fn fit(&self, picked: &Self) -> Fit {
-        let is_kind = self.kind == Kind::Price || self.kind == picked.kind;
-        if !is_kind || self.is_part != picked.is_part {
-            return Fit::No;
-        }
-        let own = [(&self.front, &picked.front), (&self.behind, &picked.behind)];
-        let own = if own.iter().all(|(now, was)| now.are(was)) {
-            Fit::Fully
-        } else if own.iter().all(|(now, was)| now.are_like(was)) {
-            Fit::Partly
-        } else {
-            return Fit::No;
-        };
-        own.min(self.fit_above(picked))
-    }
-
-    fn fit_above(&self, picked: &Self) -> Fit {
-        let (now, was) = (&self.above, &picked.above);
-        let has = |all: &[Words], one: &Words| all.iter().any(|words| words.are(one));
-        let is_same =
-            now.iter().all(|words| has(was, words)) && was.iter().all(|words| has(now, words));
-        if is_same {
-            return Fit::Fully;
-        }
-        // With a name of its own, the line it stands under is enough.
-        if !picked.front.tell_nothing() {
-            let is_same =
-                matches!((now.first(), was.first()), (Some(now), Some(was)) if now.are(was));
-            return if is_same { Fit::Fully } else { Fit::Partly };
-        }
-        let shares = now
-            .iter()
-            .any(|now| was.iter().any(|was| now.are_like(was)));
-        if shares {
-            Fit::Partly
-        } else {
-            Fit::No
-        }
-    }
-
-    /// Whether no other name stands between them.
-    fn stands_under_those_of(&self, other: &Self) -> bool {
-        self.above.len() == other.above.len()
-            && self
-                .above
-                .iter()
-                .zip(&other.above)
-                .all(|(own, other)| own.are(other))
-    }
-
-    fn is_of_a_sale(&self) -> bool {
-        let mut own = [&self.front, &self.behind].into_iter().chain(&self.above);
-        own.any(Words::are_of_a_sale)
-    }
+    /// All words above it, up to another amount.
+    pub above: Digested,
+    /// Those and the words in its line, in front of it and behind it.
+    pub own: Digested,
+    /// All of that and the words below it.
+    pub around: Digested,
+    /// The lines of `above`, from the first to the one behind the last.
+    pub lines: (usize, usize),
 }
 
 /// An amount as it stands on the page.
@@ -119,138 +49,144 @@ impl Name {
 pub(super) struct Spot {
     pub price: CrewPagePrice,
     pub name: Name,
-    /// In which line. An offer of a shop has one for itself.
+    /// The words in its line, as they stand there.
+    pub says: Option<String>,
     pub line: usize,
-    /// All lines near above, whichever amount they are about.
-    pub near: Arc<Vec<Words>>,
 }
 
 impl Spot {
-    /// One from the data of a shop, which gives it a name or none.
-    pub(super) fn of_shop((line, price): (usize, &CrewPagePrice)) -> Self {
-        Self {
-            name: Name {
-                front: words_of(price),
-                ..Name::default()
-            },
-            price: price.clone(),
-            line,
-            near: Arc::default(),
-        }
-    }
-
     fn amount(&self) -> CrewAmount {
         self.price.amount
     }
+
+    /// For a person who is asked about it: "Mulai dari" and not only the product.
+    fn asked(&self) -> CrewPagePrice {
+        let mut price = self.price.clone();
+        if self.says.is_some() {
+            price.beside.clone_from(&self.says);
+        }
+        price
+    }
 }
 
-pub(super) fn words_of(price: &CrewPagePrice) -> Words {
-    price.beside.as_deref().map(Words::of).unwrap_or_default()
-}
-
-/// Where the price stood that is watched. An amount at another place is another
-/// price, such as from when on the shipping is free.
+/// Where the price stood that is watched, as a person picked it.
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Place {
     /// In the data of the shop, and not in the text.
     by_shop: bool,
-    name: Name,
+    own: Digested,
+    above: Digested,
+    around: Digested,
+    /// The nearest lines above it, the nearest first: the name of the product.
+    names: Vec<String>,
     /// How much it was at the last look.
     amount: CrewAmount,
-    /// The names of the other amounts there when it was picked.
-    others: HashSet<String>,
-    /// The amounts beside it then under the same name, such as an old price that is
-    /// crossed out by its style alone.
-    beside: Vec<CrewAmount>,
+    /// The other amounts that a person did not pick: see [`Place::key`].
+    known: HashSet<String>,
+}
+
+/// What a person knows of one product, for when they save its watch again.
+#[derive(Clone, Serialize, Deserialize)]
+pub(super) struct Memory {
+    product: Option<String>,
+    known: HashSet<String>,
 }
 
 impl Place {
-    fn holds(&self, spot: &Spot, limit: &PriceLimit) -> bool {
-        // The only price that a shop has for its page may be called anything.
-        if self.by_shop && limit.beside.is_none() {
-            return true;
+    /// What `spot` is known by. An amount with the very name of the price, such as
+    /// one that is crossed out by its style alone, is known by how much it is.
+    fn key(&self, spot: &Spot) -> String {
+        if spot.name.own == self.own {
+            Self::key_of(spot.amount())
+        } else {
+            spot.name.own.clone()
         }
-        match spot.name.fit(&self.name) {
-            Fit::Fully => true,
-            Fit::Partly => spot.amount() == self.amount,
-            Fit::No => false,
-        }
+    }
+
+    fn key_of(amount: CrewAmount) -> String {
+        format!("={}", amount.hundredths())
     }
 
     fn knows(&self, spot: &Spot) -> bool {
-        self.others.contains(&spot.name.key())
+        self.known.contains(&self.key(spot))
     }
 
-    /// Whether some of the words that were picked stand around `spot`. All do when
-    /// there were none.
-    fn touches(&self, spot: &Spot) -> bool {
-        let words = |name: &Name| -> Vec<Words> {
-            let own = [&name.front, &name.behind].into_iter().chain(&name.above);
-            own.filter(|words| !words.tell_nothing()).cloned().collect()
-        };
-        let picked = words(&self.name);
-        let around = words(&spot.name);
-        let mut around = around.iter().chain(&*spot.near);
-        let is_there = |around: &Words, words: &Words| around.have(words) || around.are_like(words);
-        picked.is_empty() || around.any(|around| picked.iter().any(|words| is_there(around, words)))
-    }
-
-    /// Whether `spot` may be the price in other words. `price` is there still.
-    fn may_be(&self, spot: &Spot, price: Option<&Spot>) -> bool {
-        let is_kind = match spot.name.kind {
-            Kind::Price | Kind::Unsure => true,
-            // "Paket 1 kg hemat" is no saving.
-            Kind::NoPrice => spot.name.front.have(&self.name.front),
-        };
-        if !is_kind || self.knows(spot) {
-            return false;
+    pub(super) fn memory(&self, asked: &[String]) -> Memory {
+        Memory {
+            product: self.names.first().cloned(),
+            known: self.known.iter().chain(asked).cloned().collect(),
         }
-        match price {
-            Some(price) => {
-                let (own, of_price) = (&spot.name, &price.name);
-                let is_beside = spot.line == price.line
-                    || (own.stands_under_those_of(of_price) && own.front.are_of_what_is_paid());
-                let is_whole = !spot.name.is_part || self.name.is_part;
-                is_whole
-                    && spot.amount() < price.amount()
-                    && (is_beside || (spot.name.is_of_a_sale() && self.touches(spot)))
+    }
+
+    /// Takes over what a person knew of the same product.
+    pub(super) fn recall(&mut self, memory: Memory) {
+        if memory.product.as_ref() == self.names.first() {
+            self.known.extend(memory.known);
+            self.known.remove(&Self::key_of(self.amount));
+        }
+    }
+
+    /// Those of `spots` in the product's own part of the page.
+    fn own_part<'a>(&self, spots: &[&'a Spot], lines: &[String]) -> Vec<&'a Spot> {
+        let has = |name: &String| lines.contains(name);
+        let is_there = self.names.iter().any(has);
+        let is_name = |line: &String| {
+            let mut names = self.names.iter();
+            names.any(|name| name == line || (!is_there && are_like(name, line)))
+        };
+        let mut is_inside = self.names.is_empty();
+        let mut from = 0;
+        let is_own = |spot: &&&Spot| {
+            let above = lines.get(from..spot.line).unwrap_or_default();
+            is_inside |= above.iter().any(is_name);
+            from = spot.line;
+            // The next product.
+            if self.knows(spot) && spot.name.above != self.above {
+                is_inside = false;
             }
-            None => self.touches(spot),
-        }
+            is_inside
+        };
+        spots.iter().filter(is_own).copied().collect()
     }
 
-    /// The price again, of the `spots` in its currency.
-    fn find<'a>(&self, spots: &[&'a Spot], limit: &PriceLimit) -> Result<&'a Spot, NotFound> {
-        let spots = spots.iter().copied();
-        let (mut there, rest): (Vec<&Spot>, Vec<&Spot>) =
-            spots.partition(|spot| self.holds(spot, limit));
-        let is_new = |spot: &&&Spot| !self.knows(spot) && !self.beside.contains(&spot.amount());
-        let new: Vec<&Spot> = there.iter().filter(is_new).copied().collect();
+    fn look(&self, page: &Prices, spots: &[&Spot], limit: &PriceLimit) -> Found {
+        let is_same = |spot: &&&Spot| spot.amount() == self.amount;
+        let mut sure = spots.to_vec();
+        sure.retain(|spot| spot.name.around == self.around);
         // The price from before the sale is the price again when it is alone.
-        if !new.is_empty() {
-            there = new;
+        if sure.iter().any(|spot| !self.knows(spot)) {
+            sure.retain(|spot| !self.knows(spot));
         }
-        let same = there.iter().find(|spot| spot.amount() == self.amount);
-        let is_least = there.iter().all(|spot| spot.amount() >= self.amount);
-        let price = match (same, &there[..]) {
-            // What is new beside it costs more.
-            (Some(same), _) if is_least => Some(*same),
-            (_, [first, others @ ..]) => {
-                if others.iter().any(|spot| spot.amount() != first.amount()) {
-                    return Err(unclear(there.iter().map(|spot| &spot.price)));
-                }
-                Some(*first)
-            }
-            _ => None,
+        let is_one = sure
+            .windows(2)
+            .all(|two| two[0].amount() == two[1].amount());
+        let price = sure.iter().find(is_same);
+        let price = price.or_else(|| sure.first().filter(|_| is_one)).copied();
+        let place = |spot: &Spot| Self {
+            amount: spot.amount(),
+            ..self.clone()
         };
-        let maybe = rest.into_iter().filter(|spot| self.may_be(spot, price));
-        let maybe: Vec<&CrewPagePrice> = maybe.map(|spot| &spot.price).collect();
-        match price {
-            Some(price) if maybe.is_empty() => Ok(price),
-            None if maybe.is_empty() => Err(CrewPageProblem::NoPrice.into()),
-            price => Err(unclear(
-                price.map(|spot| &spot.price).into_iter().chain(maybe),
-            )),
+        if let Some(price) = price.filter(|price| price.amount() < limit.under) {
+            return Found::sure(price.price.clone(), place(price));
+        }
+        let mut unchanged = spots.iter().filter(is_same);
+        let price = price.or_else(|| {
+            let spot = unchanged.find(|spot| !self.knows(spot));
+            spot.filter(|_| sure.is_empty()).copied()
+        });
+        let mut maybe = self.own_part(spots, &page.lines);
+        maybe.extend(sure);
+        maybe.retain(|spot| {
+            !self.knows(spot) && price.is_none_or(|price| spot.amount() < price.amount())
+        });
+        let doubts: HashSet<String> = maybe.iter().map(|spot| self.key(spot)).collect();
+        // On the page they stand in this order.
+        maybe.extend(price.filter(|_| !doubts.is_empty()));
+        maybe.sort_by_key(|spot| std::ptr::from_ref::<Spot>(spot));
+        Found {
+            price: price.map(|spot| (spot.price.clone(), place(spot))),
+            prices: different(maybe.into_iter().map(Spot::asked)),
+            doubts: doubts.into_iter().collect(),
         }
     }
 }
@@ -264,126 +200,129 @@ pub(super) struct Prices {
     pub by_shop: bool,
     pub shop: Vec<Spot>,
     pub text: Vec<Spot>,
+    /// The words of each line of the text, none for one with an amount.
+    pub lines: Vec<String>,
 }
 
-/// Why no price of a page is the one that is watched.
-pub(super) struct NotFound {
-    pub problem: CrewPageProblem,
-    /// Those that may be it, for a person to pick from again.
+/// What a look at the price led to.
+pub(super) struct Found {
+    /// The price and its place, when it is there.
+    pub price: Option<(CrewPagePrice, Place)>,
+    /// What each amount is known by that may be the price as well.
+    pub doubts: Vec<String>,
+    /// Those and the price, for a person to pick from. Empty without a doubt.
     pub prices: Vec<CrewPagePrice>,
 }
 
-impl From<CrewPageProblem> for NotFound {
-    fn from(problem: CrewPageProblem) -> Self {
+impl Found {
+    fn sure(price: CrewPagePrice, place: Place) -> Self {
         Self {
-            problem,
+            price: Some((price, place)),
+            doubts: Vec::new(),
             prices: Vec::new(),
         }
     }
 }
 
 impl Prices {
-    /// The price that `limit` is about, and its place: the one at `known`, else,
-    /// at the first look, the one that a person can tell.
-    pub(super) fn pick(
+    /// The price that `limit` is about: the one at `known`, else, at the first look,
+    /// the one that a person picked or that is alone.
+    pub(super) fn look(
         &self,
         limit: &PriceLimit,
         known: Option<&Place>,
-    ) -> Result<(CrewPagePrice, Place), NotFound> {
-        let same = self.list.iter();
-        let same: Vec<&CrewPagePrice> = same
-            .filter(|price| price.currency == limit.currency)
-            .collect();
+    ) -> Result<Found, CrewPageProblem> {
+        let spots = |by_shop: bool| -> Vec<&Spot> {
+            let all = if by_shop { &self.shop } else { &self.text };
+            let mut spots: Vec<&Spot> = all.iter().collect();
+            spots.retain(|spot| spot.price.currency == limit.currency);
+            spots
+        };
         if let Some(place) = known {
-            let spots = self.spots(place.by_shop, limit);
+            let spots = spots(place.by_shop);
             if !spots.is_empty() {
-                let found = place.find(&spots, limit)?;
-                let place = Place {
-                    name: found.name.clone(),
-                    amount: found.amount(),
-                    ..place.clone()
-                };
-                return Ok((found.price.clone(), place));
+                let found = place.look(self, &spots, limit);
+                let is_there = found.price.is_some() || !found.doubts.is_empty();
+                return is_there.then_some(found).ok_or(CrewPageProblem::NoPrice);
             }
         }
-        if same.is_empty() && !self.list.is_empty() {
-            return Err(CrewPageProblem::OtherCurrency.into());
+        let mut list = self.list.clone();
+        list.retain(|price| price.currency == limit.currency);
+        if list.is_empty() && !self.list.is_empty() {
+            return Err(CrewPageProblem::OtherCurrency);
         }
-        if same.is_empty() || known.is_some() {
-            return Err(CrewPageProblem::NoPrice.into());
+        if list.is_empty() || known.is_some() {
+            return Err(CrewPageProblem::NoPrice);
         }
-        let found = chosen(&same, limit).ok_or_else(|| unclear(same.iter().copied()))?;
-        Ok((found.clone(), self.place_of(found, limit)))
+        let spots = spots(self.by_shop);
+        let Some(picked) = chosen(&list, &spots, limit) else {
+            let said = |price: &CrewPagePrice| price.beside.as_deref().map(plain);
+            let key = |price| format!("{:?}={}", said(price), price.amount.hundredths());
+            return Ok(Found {
+                price: None,
+                doubts: list.iter().map(key).collect(),
+                prices: list,
+            });
+        };
+        let place = self.place_of(picked, &spots);
+        Ok(Found::sure(picked.price.clone(), place))
     }
 
-    fn spots(&self, by_shop: bool, limit: &PriceLimit) -> Vec<&Spot> {
-        let all = if by_shop { &self.shop } else { &self.text };
-        let all = all.iter();
-        all.filter(|spot| spot.price.currency == limit.currency)
-            .collect()
-    }
-
-    fn place_of(&self, found: &CrewPagePrice, limit: &PriceLimit) -> Place {
-        let spots = self.spots(self.by_shop, limit);
-        let spot = spots.iter().find(|spot| spot.price == *found);
-        let name = spot.map(|spot| spot.name.clone()).unwrap_or_default();
+    fn place_of(&self, picked: &Spot, spots: &[&Spot]) -> Place {
+        let Name {
+            above,
+            own,
+            around,
+            lines: (from, to),
+        } = picked.name.clone();
+        let names = self.lines.get(from..to).unwrap_or_default().iter().rev();
+        let names = names.filter(|line| !line.is_empty());
         let mut place = Place {
             by_shop: self.by_shop,
-            name,
-            amount: found.amount,
-            others: HashSet::new(),
-            beside: Vec::new(),
+            own,
+            above,
+            around,
+            names: names.take(NAMES_KEPT).cloned().collect(),
+            amount: picked.amount(),
+            known: HashSet::new(),
         };
-        let own = place.name.key();
-        let mut beside = BTreeSet::new();
-        for other in &spots {
-            let is_near = spot.is_some_and(|spot| spot.line == other.line) || place.touches(other);
-            if !is_near || place.others.len() + beside.len() >= MAX_OTHERS {
-                continue;
-            }
-            let key = other.name.key();
-            if key != own {
-                place.others.insert(key);
-            } else if other.amount() != found.amount {
-                beside.insert(other.amount());
-            }
-        }
-        place.beside = beside.into_iter().collect();
+        let others = spots.iter().take(MAX_KNOWN);
+        place.known = others.map(|spot| place.key(spot)).collect();
+        place.known.remove(&Place::key_of(place.amount));
         place
     }
 }
 
-/// That any of `prices` may be the one.
-fn unclear<'a>(prices: impl Iterator<Item = &'a CrewPagePrice>) -> NotFound {
-    let mut different: Vec<CrewPagePrice> = Vec::new();
-    for price in prices {
-        if different.len() < MAX_PRICES && different.iter().all(|it| it.amount != price.amount) {
-            different.push(price.clone());
-        }
-    }
-    NotFound {
-        problem: CrewPageProblem::PriceUnclear,
-        prices: different,
-    }
+/// Each amount once.
+fn different(prices: impl Iterator<Item = CrewPagePrice>) -> Vec<CrewPagePrice> {
+    let mut known = HashSet::new();
+    let prices = prices.filter(|price| known.insert(price.amount.hundredths()));
+    prices.take(MAX_PRICES).collect()
 }
 
-/// The only one of `same`, or the one beside the words of `limit`.
-fn chosen<'a>(same: &[&'a CrewPagePrice], limit: &PriceLimit) -> Option<&'a CrewPagePrice> {
-    let Some(words) = &limit.beside else {
-        return match same {
-            [only] => Some(*only),
+/// The only one of `list`, or the one beside the words of `limit`.
+fn chosen<'a>(list: &[CrewPagePrice], spots: &[&'a Spot], limit: &PriceLimit) -> Option<&'a Spot> {
+    let spot_of = |price: &CrewPagePrice| spots.iter().find(|spot| spot.price == *price).copied();
+    let Some(words) = limit.beside.as_deref().map(plain) else {
+        return match list {
+            [only] => spot_of(only),
             _ => None,
         };
     };
-    let said = |price: &CrewPagePrice| price.beside.as_deref().map(plain).unwrap_or_default();
-    let words = plain(words);
-    let exact = same.iter().find(|price| said(price) == words);
-    let mut near = same.iter().filter(|price| {
-        let own = said(price);
+    let said = |beside: &Option<String>| beside.as_deref().map(plain).unwrap_or_default();
+    if let Some(exact) = list.iter().find(|price| said(&price.beside) == words) {
+        return spot_of(exact);
+    }
+    // As a person was asked about it.
+    if let Some(asked) = spots.iter().find(|spot| said(&spot.says) == words) {
+        return Some(*asked);
+    }
+    let mut near = list.iter().filter(|price| {
+        let own = said(&price.beside);
         !own.is_empty() && (own.contains(&words) || words.contains(&own))
     });
     let near = near.next().filter(|_| near.next().is_none());
-    exact.or(near).copied()
+    near.and_then(spot_of)
 }
 
 #[cfg(test)]

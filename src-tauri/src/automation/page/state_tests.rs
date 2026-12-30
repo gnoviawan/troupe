@@ -76,6 +76,14 @@ impl Watched {
         }))
     }
 
+    /// The price beside `words`.
+    fn picks(&mut self, words: &str) {
+        let PageTell::PriceUnder(limit) = &mut self.watch.tell else {
+            unreachable!()
+        };
+        limit.beside = Some(words.into());
+    }
+
     fn judge(&mut self, looked: Result<Looked, Refusal>) -> (Verdict, Next) {
         let judged = self.state.judge(&self.watch, looked, self.now);
         self.state = judged.state;
@@ -363,15 +371,19 @@ fn an_amount_at_another_place_is_not_the_price_that_is_watched() {
     let shipping = "Gratis ongkir mulai Rp 50.000";
     let by_shop = |name: &str, amount: &str| shop(name, &[amount], shipping);
     let gone = ("fail", Next::AsPlanned);
+    use CrewPageProblem::{NoPrice, PriceUnclear};
     // The price was in the text, or in the data of the shop.
-    for before in [price("Rp 1.150.000"), by_shop("Kopi", "1150000")] {
+    for (before, why) in [
+        (price("Rp 1.150.000"), PriceUnclear),
+        (by_shop("Kopi", "1150000"), NoPrice),
+    ] {
         let mut it = Watched::under(900_000);
         assert_eq!(it.look(&before), QUIET);
         for led in [QUIET, gone, QUIET] {
             assert_eq!(it.look(&price(shipping)), led);
         }
         let view = it.state.view(&it.watch, None);
-        assert_eq!(view.problem, Some(CrewPageProblem::NoPrice));
+        assert_eq!(view.problem, Some(why));
         assert_eq!(view.over, None);
         // It is for sale again.
         assert_eq!(it.look(&before), QUIET);
@@ -381,10 +393,25 @@ fn an_amount_at_another_place_is_not_the_price_that_is_watched() {
                 .replace("1150000", "850000"),
         );
     }
-    // The shop's own data is the price under any name.
-    let mut it = Watched::under(900_000);
-    it.look(&by_shop("Kopi", "1150000"));
-    it.told(&by_shop("Kopi, promo akhir tahun", "850000"));
+    // The shop's data has another name, or the lowest price of several alone.
+    let long = "Kopi Gayo ".repeat(12);
+    for (name, field, now) in [
+        ("Kopi", "price", "Kopi, promo akhir tahun"),
+        ("Kaos Merah", "price", "Kaos Biru"),
+        ("Kopi", "lowPrice", "Kopi (from)"),
+        (long.as_str(), "lowPrice", "(from)"),
+    ] {
+        let mut it = Watched::under(900_000);
+        it.look(&by_shop(name, "1150000"));
+        let is_from = field == "lowPrice";
+        let page = by_shop(if is_from { name } else { now }, "60000");
+        let page = page.replace("\"price\"", &format!("\"{field}\""));
+        assert_eq!([it.look(&page), it.look(&page)], [QUIET, gone], "{now}");
+        let view = it.state.view(&it.watch, None);
+        assert_eq!(view.problem, Some(PriceUnclear));
+        let beside = view.prices[0].beside.as_deref().unwrap_or_default();
+        assert!(beside.ends_with(now), "{beside}");
+    }
 }
 
 /// Shops add words and a second amount just when a price falls.
@@ -401,8 +428,6 @@ fn a_price_on_sale_is_told_whatever_stands_beside_it() {
         "<del>Rp 1.150.000</del> Rp 850.000 Hemat 26%",
         "<span style='text-decoration: line-through'>Rp 1.150.000</span> Rp 850.000",
         // Amounts that are no price of it.
-        "Rp 850.000 Hemat Rp 300.000",
-        "Rp 850.000 Gratis ongkir mulai Rp 50.000",
         "Rp 850.000</p><p>Gratis ongkir mulai Rp 50.000",
         "Rp 850.000</p><p>Cicilan 3 x Rp 283.000",
     ] {
@@ -479,7 +504,8 @@ fn a_person_is_asked_once_about_the_same_prices() {
     let both = |low: &str| price(&format!("Rp 1.150.000</p><p>{low}"));
     let mut led = Vec::new();
     for low in ["Rp 850.000", "Rp 850.000", "Rp 790.000"] {
-        // Once more, and then the sale is over for a moment.
+        // The sale is over for a day.
+        it.now += 24 * HOUR;
         it.look(&price("Rp 1.150.000"));
         it.look(&both(low));
         led.push(it.look(&both(low)));
@@ -488,6 +514,69 @@ fn a_person_is_asked_once_about_the_same_prices() {
         assert_eq!(view.prices.len(), 2);
     }
     assert_eq!(led, [asks, QUIET, asks]);
+    // Nobody answered, and the price itself is still watched.
+    it.told(&price("Rp 880.000</p><p>Rp 850.000 saja"));
+}
+
+/// Another neighbour at each look.
+#[test]
+fn a_list_asks_once_a_day() {
+    let list = |name: &str, amount: usize| {
+        price(&format!("Rp 1.150.000</p><p>{name}</p><p>Rp {amount}.000"))
+    };
+    let mut it = Watched::under(900_000);
+    it.look(&list("Kopi Toraja", 95));
+    let mut asked = 0;
+    for at in 0..72 {
+        let page = list(&format!("Kopi nomor {at}"), 100 + at);
+        let led = [it.led(Ok(read(&page))), it.led(Ok(read(&page)))];
+        asked += led.iter().filter(|led| led.0 == "fail").count();
+    }
+    assert_eq!(asked, 6, "144 hours");
+
+    // Two that take turns are asked about once each.
+    let mut it = Watched::under(900_000);
+    it.look(&price("Rp 1.150.000"));
+    let mut asked = Vec::new();
+    for day in 0..8 {
+        let page = list(["Kopi Bali", "Teh Melati"][day % 2], 90);
+        for _ in 0..24 {
+            if it.look(&page).0 == "fail" {
+                asked.push(day);
+            }
+        }
+    }
+    assert_eq!(asked.len(), 2, "{asked:?}");
+}
+
+/// What a person saw and did not pick stays known when they save.
+#[test]
+fn a_save_does_not_forget_what_was_asked() {
+    let page = |below: &str| price(&format!("Rp 1.150.000</p><p>{below}"));
+    let (one, other) = (page("Obral</p><p>Rp 850.000"), page("Teh</p><p>Rp 80.000"));
+    let mut it = Watched::under(900_000);
+    it.picks("Kopi Gayo 1 kg");
+    it.look(&price("Rp 1.150.000"));
+    it.look(&one);
+    assert_eq!(it.look(&one).0, "fail");
+    // Saved while the other one is there.
+    it.state = it.state.clone().begun_anew();
+    assert!(!it.state.waits_for_pick());
+    it.look(&other);
+    it.now += 48 * HOUR;
+    for page in [&one, &one, &other, &other] {
+        assert_eq!(it.look(page), QUIET);
+        assert!(!it.state.waits_for_pick());
+    }
+    // Another product is new.
+    it.state = it.state.clone().begun_anew();
+    it.picks("Teh Hijau 1 kg");
+    let tea = |page: &str| page.replace("Kopi Gayo", "Teh Hijau");
+    it.look(&tea(&price("Rp 1.150.000")));
+    assert_eq!(
+        [it.look(&tea(&one)).0, it.look(&tea(&one)).0],
+        ["quiet", "fail"]
+    );
 }
 
 #[test]
@@ -500,10 +589,7 @@ fn another_size_is_not_the_one_that_was_picked() {
         price(&format!("{}{}", row("250 g", small), row("1 kg", large)))
     };
     let mut it = Watched::under(900_000);
-    let PageTell::PriceUnder(limit) = &mut it.watch.tell else {
-        unreachable!()
-    };
-    limit.beside = Some("Paket 1 kg".into());
+    it.picks("Paket 1 kg");
     assert_eq!(it.look(&sizes("Rp 60.000", "Rp 950.000")), QUIET);
     // Only the small one is left, then one that says nothing.
     assert_eq!(it.look(&sizes("Rp 60.000", "")), QUIET);
@@ -512,6 +598,7 @@ fn another_size_is_not_the_one_that_was_picked() {
     for small in ["Rp 40.000", "Rp 60.000 Rp 40.000 Hemat 33%"] {
         assert_eq!(it.look(&sizes(small, "Rp 950.000")), QUIET, "{small}");
     }
+    it.now += 24 * HOUR;
     let both = sizes("Rp 60.000", "Rp 950.000 Rp 880.000 Hemat 7%");
     assert_eq!([it.look(&both).0, it.look(&both).0], ["quiet", "fail"]);
     it.look(&sizes("Rp 60.000", "Rp 950.000"));
