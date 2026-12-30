@@ -8,6 +8,7 @@ use futures::future::BoxFuture;
 use super::*;
 use crate::automation::events::EventTrigger;
 use crate::automation::model::{Automation, AutomationId, RunId, Trigger};
+use crate::automation::routine_events::FirstLook;
 use crate::automation::routines::{
     message_of, RoutineDraft, RoutineRef, RoutineWhen, MAX_RUNS_PAGE,
 };
@@ -292,8 +293,8 @@ async fn reply_to(id: String, request: &str, payload: &Value, env: &HandlerEnv) 
     let answered = if request == "crew_routine_ask" {
         ask(payload, env, &crew).await
     } else {
-        match check_app(request, payload, &service, &crew).await {
-            Ok(()) => answer(request, payload, &service, &crew),
+        match check_event(request, payload, &service, &crew).await {
+            Ok(first) => answer(request, payload, &service, &crew, first.as_ref()),
             Err(refusal) => Err(refusal),
         }
     };
@@ -307,19 +308,20 @@ async fn reply_to(id: String, request: &str, payload: &Value, env: &HandlerEnv) 
 }
 
 /// Before a request turns an event routine on, asks its app whether it can
-/// be checked. One that is on and keeps watching the same is not asked
-/// again, so an app that is down does not block an edit of the message.
-async fn check_app(
+/// be checked, or looks at its page. One that is on and keeps watching the same
+/// is not asked again, so an app that is down does not block an edit of the
+/// message.
+async fn check_event(
     request: &str,
     payload: &Value,
     service: &AutomationService,
     crew: &CrewStore,
-) -> Result<(), Refusal> {
+) -> Result<Option<FirstLook>, Refusal> {
     let (member, event, watching) = match request {
         "crew_routine_save" => {
             let asked: SavePayload = parse(payload)?;
             let RoutineWhen::Event(event) = asked.when else {
-                return Ok(());
+                return Ok(None);
             };
             let current = asked
                 .routine_id
@@ -327,12 +329,12 @@ async fn check_app(
                 .transpose()?;
             let stays = current.as_ref().is_none_or(Automation::armed);
             if !asked.enabled.unwrap_or(stays) {
-                return Ok(());
+                return Ok(None);
             }
             let watching = current.filter(Automation::armed);
             // Only a member has apps. The save refuses it for a group.
             let Some(member) = &asked.member_id else {
-                return Ok(());
+                return Ok(None);
             };
             (on_crew(crew, member)?, event, watching)
         }
@@ -345,29 +347,32 @@ async fn check_app(
                 (asked.routine_id, asked.enabled)
             };
             if !enabled {
-                return Ok(());
+                return Ok(None);
             }
             let routine = service.routine(&AutomationId::from(id))?;
             let Trigger::Event { event } = routine.trigger.clone() else {
-                return Ok(());
+                return Ok(None);
             };
             let Some(member) = Scope::member(&routine.project_id) else {
-                return Ok(());
+                return Ok(None);
             };
             (member, event, Some(routine).filter(Automation::armed))
         }
-        _ => return Ok(()),
+        _ => return Ok(None),
     };
-    let EventTrigger::AppItems(source) = event;
     let same = watching.is_some_and(|routine| {
         routine
             .event()
-            .is_some_and(|before| before.same_source(&source))
+            .is_some_and(|before| before.same_source(&event))
     });
-    if !same {
-        service.check_app(&member, &source).await?;
+    if same {
+        return Ok(None);
     }
-    Ok(())
+    match &event {
+        EventTrigger::AppItems(source) => service.check_app(&member, source).await?,
+        EventTrigger::Page(watch) => return Ok(Some(service.check_page(watch).await?)),
+    }
+    Ok(None)
 }
 
 fn answer(
@@ -375,9 +380,14 @@ fn answer(
     payload: &Value,
     service: &AutomationService,
     crew: &CrewStore,
+    first: Option<&FirstLook>,
 ) -> Result<Value, Refusal> {
     let routine = |saved: ServiceResult<Automation>| -> Result<Value, Refusal> {
-        let saved = saved?;
+        let mut saved = saved?;
+        if let Some(first) = first {
+            service.saw_page(&saved.id, first)?;
+            saved = service.routine(&saved.id)?;
+        }
         let view = routine_view(service, &crew.state(), &saved)
             .ok_or_else(|| Refusal::new("not_found", "routine not found"))?;
         Ok(json!({ "routine": view }))
@@ -403,7 +413,7 @@ fn answer(
                     (Vec::new(), group_routines(service, &state, Some(group))?)
                 }
             };
-            Ok(json!({ "routines": members, "groupRoutines": groups }))
+            Ok(json!({ "watchesPages": true, "routines": members, "groupRoutines": groups }))
         }
         "crew_routine_runs" => {
             let asked: RunsPayload = parse(payload)?;

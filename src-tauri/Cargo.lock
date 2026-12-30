@@ -9441,6 +9441,7 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "cron",
+ "dom_query",
  "figcraft-engine",
  "figcraft-mcp",
  "flate2",

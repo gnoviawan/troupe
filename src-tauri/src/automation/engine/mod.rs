@@ -12,6 +12,7 @@ mod http;
 mod look;
 mod mcp;
 mod nodes;
+mod page;
 mod park;
 pub(super) mod poll;
 mod workdir;
@@ -35,6 +36,7 @@ use super::model::{
     Automation, AutomationChanged, AutomationId, NodeSpec, Run, RunId, RunStatus, RunTrigger,
     Schedule, SettledStatus,
 };
+use super::page::{Door, Fetcher};
 use super::routines::fixed_message;
 use super::scope::{Missed, Owner, Scope, CREW_PREFIX, MISSED_AFTER_MS};
 use super::secrets::Secrets;
@@ -106,6 +108,8 @@ pub struct EngineDeps {
     /// Where crew members' routines run; `None` fails them
     /// `routines_unavailable`.
     pub member_chats: Option<Arc<dyn MemberChats>>,
+    /// The way to the pages that routines watch.
+    pub pages: Door,
 }
 
 struct ActiveRun {
@@ -125,6 +129,7 @@ pub struct Engine {
     http: http::HttpRunner,
     mcp: Arc<McpTools>,
     member_chats: Option<Arc<dyn MemberChats>>,
+    pages: Fetcher,
     changes: broadcast::Sender<AutomationChanged>,
     /// One entry per automation with a run in flight: the overlap guard and
     /// the cancel handle.
@@ -152,6 +157,7 @@ impl Engine {
             mcp_servers,
             mcp_client,
             member_chats,
+            pages,
         } = deps;
         let changes = broadcast::channel(256).0;
         let mcp = McpTools::new(
@@ -171,6 +177,7 @@ impl Engine {
             http: http::HttpRunner::new(http)?,
             mcp,
             member_chats,
+            pages: Fetcher::new(pages).map_err(|error| error.to_string())?,
             changes,
             active: Mutex::new(HashMap::new()),
             tasks: TaskTracker::new(),
@@ -330,8 +337,7 @@ impl Engine {
                     automation,
                     scheduled_for,
                 }) => {
-                    if automation.event().is_some() {
-                        self.start_poll(*automation, scheduled_for);
+                    if self.only_looks(&automation, scheduled_for) {
                         continue;
                     }
                     let late = now - scheduled_for > MISSED_AFTER_MS;

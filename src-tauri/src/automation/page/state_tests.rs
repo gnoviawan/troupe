@@ -1,0 +1,377 @@
+//! What a row of looks at one page leads to.
+
+use troupe_protocol::CrewAmount;
+use url::Url;
+
+use super::*;
+use crate::automation::page::fetch::Fetched;
+use crate::automation::page::look::read_page;
+
+const T0: i64 = 1_800_000_000_000;
+const HOUR: i64 = 60 * MINUTE_MS;
+
+/// A routine that is on, and the clock of its host.
+struct Watched {
+    watch: PageWatch,
+    state: PageState,
+    now: i64,
+}
+
+/// What a look led to, in one word, and the next one.
+type Led = (&'static str, Next);
+
+const QUIET: Led = ("quiet", Next::AsPlanned);
+
+fn exam(rooms: &[&str]) -> String {
+    let rooms: String = rooms.iter().map(|room| format!("<li>{room}")).collect();
+    format!(
+        "<h1>Jadwal ujian semester ganjil</h1><ul>{rooms}</ul>\
+         <p>Bawa kartu mahasiswa dan datang lebih awal.</p>"
+    )
+}
+
+fn price(text: &str) -> String {
+    format!(
+        "<h1>Kopi Gayo 1 kg</h1><p>{text}</p>\
+         <p>Disangrai setiap Selasa dan dikirim ke seluruh Indonesia.</p>"
+    )
+}
+
+fn read(html: &str) -> Looked {
+    let page = read_page(Fetched {
+        url: Url::parse("https://kampus.example/jadwal").unwrap(),
+        html: html.to_string(),
+        mark: None,
+    });
+    Looked::Read(Box::new(page.unwrap()))
+}
+
+impl Watched {
+    fn new(tell: PageTell) -> Self {
+        Self {
+            watch: PageWatch {
+                url: "https://kampus.example/jadwal".into(),
+                tell,
+                every_ms: 3_600_000,
+                active_hours: None,
+            },
+            state: PageState::default(),
+            now: T0,
+        }
+    }
+
+    /// One that watches the text, after its two first looks.
+    fn settled(html: &str) -> Self {
+        let mut it = Self::new(PageTell::Changes);
+        it.look(html);
+        assert_eq!(it.look(html), QUIET);
+        it
+    }
+
+    fn under(rupiah: u64) -> Self {
+        Self::new(PageTell::PriceUnder(PriceLimit {
+            under: CrewAmount::of_hundredths(rupiah * 100).unwrap(),
+            currency: "IDR".into(),
+            beside: None,
+        }))
+    }
+
+    fn judge(&mut self, looked: Result<Looked, Refusal>) -> (Verdict, Next) {
+        let judged = self.state.judge(&self.watch, looked, self.now);
+        self.state = judged.state;
+        // The next look comes when it was planned.
+        self.now = match judged.next {
+            Next::At(at) => at,
+            Next::AsPlanned | Next::Never => self.now + HOUR,
+        };
+        (judged.verdict, judged.next)
+    }
+
+    fn led(&mut self, looked: Result<Looked, Refusal>) -> Led {
+        let (verdict, next) = self.judge(looked);
+        let word = match verdict {
+            Verdict::Quiet => "quiet",
+            Verdict::Tell(_) => "tell",
+            Verdict::Fail(_) => "fail",
+        };
+        (word, next)
+    }
+
+    fn look(&mut self, html: &str) -> Led {
+        self.led(Ok(read(html)))
+    }
+
+    fn fails(&mut self, problem: CrewPageProblem) -> Led {
+        self.led(Err(problem.into()))
+    }
+
+    /// The change that the page now has, after the look that makes sure of it.
+    fn told(&mut self, html: &str) -> RunEvent {
+        let soon = Next::At(self.now + MINUTE_MS);
+        assert_eq!(self.look(html), ("quiet", soon));
+        match self.judge(Ok(read(html))).0 {
+            Verdict::Tell(event) => event,
+            _ => panic!("nothing was told"),
+        }
+    }
+}
+
+#[test]
+fn two_first_looks_start_nothing_and_a_change_is_told_once() {
+    let mut it = Watched::new(PageTell::Changes);
+    assert!(it.state.is_new());
+    let soon = Next::At(T0 + MINUTE_MS);
+    assert_eq!(
+        it.look(&exam(&["Aljabar: 201", "Fisika: 105"])),
+        ("quiet", soon)
+    );
+    assert!(it.state.is_new());
+    assert_eq!(it.look(&exam(&["Aljabar: 201", "Fisika: 105"])), QUIET);
+    assert!(!it.state.is_new());
+    assert_eq!(it.look(&exam(&["Aljabar: 201", "Fisika: 105"])), QUIET);
+
+    let event = it.told(&exam(&["Aljabar: 204", "Fisika: 105"]));
+    assert_eq!(event.count, 1);
+    assert_eq!(event.page.as_deref(), Some("https://kampus.example/jadwal"));
+    assert_eq!(
+        event.items,
+        [json!({
+            "was": ["Aljabar: 201"], "now": ["Aljabar: 204"],
+            "after": "Jadwal ujian semester ganjil"
+        })]
+    );
+    assert_eq!(it.look(&exam(&["Aljabar: 204", "Fisika: 105"])), QUIET);
+}
+
+#[test]
+fn what_differs_between_the_first_looks_is_left_out_and_shown() {
+    let page =
+        |visitors: u32, room: &str| exam(&[&format!("Dibaca {visitors} kali"), "Kimia: 3", room]);
+    let mut it = Watched::new(PageTell::Changes);
+    it.look(&page(10, "Fisika: 105"));
+    it.look(&page(12, "Fisika: 105"));
+    assert_eq!(it.look(&page(90, "Fisika: 105")), QUIET);
+    assert_eq!(it.state.view(&it.watch, None).leaves_out, 1);
+    let event = it.told(&page(95, "Fisika: 106"));
+    assert_eq!(event.items[0]["now"], json!(["Fisika: 106"]));
+}
+
+#[test]
+fn a_change_that_is_gone_a_minute_later_is_not_told() {
+    let was = exam(&["Aljabar: 201"]);
+    let mut it = Watched::settled(&was);
+    let soon = Next::At(it.now + MINUTE_MS);
+    assert_eq!(it.look(&exam(&["Sedang diperbaiki"])), ("quiet", soon));
+    assert_eq!(it.look(&was), QUIET);
+    assert_eq!(it.look(&was), QUIET);
+}
+
+#[test]
+fn a_place_that_changes_at_every_look_is_told_three_times_and_then_left_out() {
+    let page = |stock: u32| exam(&[&format!("Sisa kursi {stock}"), "Kimia: 3", "Fisika: 105"]);
+    let mut it = Watched::settled(&page(40));
+    it.told(&page(39));
+    it.told(&page(38));
+    it.told(&page(37));
+    assert_eq!(it.look(&page(36)), QUIET);
+    assert_eq!(it.look(&page(35)), QUIET);
+    assert_eq!(it.state.view(&it.watch, None).leaves_out, 1);
+    // Everything else on the page still counts.
+    let other = page(34).replace("Fisika: 105", "Fisika: 9");
+    assert_eq!(it.told(&other).items[0]["now"], json!(["Fisika: 9"]));
+}
+
+#[test]
+fn the_fifth_change_of_a_day_waits_and_comes_with_the_next() {
+    // Each at another place, so that none is left out.
+    let page = |changed: usize| {
+        let rooms: Vec<String> = (0..8)
+            .map(|n| {
+                format!(
+                    "Ruang {n}: {}",
+                    if n < changed { "penuh" } else { "kosong" }
+                )
+            })
+            .collect();
+        exam(&rooms.iter().map(String::as_str).collect::<Vec<_>>())
+    };
+    let mut it = Watched::settled(&page(0));
+    for changed in 1..=4 {
+        it.told(&page(changed));
+    }
+    for _ in 0..3 {
+        assert_eq!(it.look(&page(5)), QUIET);
+        assert!(it.state.view(&it.watch, None).waits);
+    }
+    assert_eq!(it.look(&page(6)), QUIET);
+    it.now = T0 + 30 * HOUR;
+    let event = it.told(&page(6));
+    assert_eq!(
+        event.items[0]["now"],
+        json!(["Ruang 4: penuh", "Ruang 5: penuh"])
+    );
+    assert!(!it.state.view(&it.watch, None).waits);
+}
+
+#[test]
+fn a_price_is_told_once_and_ends_the_routine() {
+    let mut it = Watched::under(900_000);
+    assert_eq!(it.look(&price("Rp 1.150.000")), QUIET);
+    assert_eq!(it.look(&price("Rp 900.000")), QUIET, "as much is not under");
+    let soon = Next::At(it.now + MINUTE_MS);
+    assert_eq!(it.look(&price("Rp 899.000")), ("quiet", soon));
+    let (verdict, next) = it.judge(Ok(read(&price("Rp 899.000"))));
+    let Verdict::Tell(event) = verdict else {
+        panic!("nothing was told");
+    };
+    assert_eq!(next, Next::Never);
+    assert_eq!(
+        event.items,
+        [json!({
+            "price": "Rp 899.000", "was": "Rp 900.000", "limit": "under Rp 900.000",
+            "beside": "Kopi Gayo 1 kg"
+        })]
+    );
+    let view = it.state.view(&it.watch, None);
+    assert_eq!(view.over, Some(CrewPageOver::Reached));
+    assert_eq!(view.price.unwrap().shown, "Rp 899.000");
+}
+
+#[test]
+fn a_price_that_is_low_for_a_minute_is_not_told() {
+    let mut it = Watched::under(900_000);
+    it.look(&price("Rp 1.150.000"));
+    it.look(&price("Rp 1.150"));
+    assert_eq!(it.look(&price("Rp 1.150.000")), QUIET);
+    let soon = Next::At(it.now + MINUTE_MS);
+    assert_eq!(
+        it.look(&price("Rp 1.150")),
+        ("quiet", soon),
+        "it begins anew"
+    );
+}
+
+#[test]
+fn a_price_that_cannot_be_watched_is_refused_when_it_is_turned_on() {
+    use CrewPageProblem::{AlreadyUnder, NoPrice, OtherCurrency, PriceUnclear};
+    let it = Watched::under(900_000);
+    for (html, why) in [
+        (price("Rp 1.150.000"), None),
+        (price("Rp 899.000"), Some(AlreadyUnder)),
+        (price("$70"), Some(OtherCurrency)),
+        (price("Segera hadir"), Some(NoPrice)),
+        (
+            price("Besar Rp 1.950.000</p><p>Kecil Rp 990.000"),
+            Some(PriceUnclear),
+        ),
+    ] {
+        let Looked::Read(reading) = read(&html) else {
+            unreachable!()
+        };
+        assert_eq!(PageState::refusal(&it.watch, &reading), why, "{html}");
+    }
+}
+
+#[test]
+fn a_failure_is_told_at_the_second_look_and_only_once() {
+    let page = exam(&["Aljabar: 201"]);
+    let mut it = Watched::settled(&page);
+    let gone = CrewPageProblem::Gone;
+    assert_eq!(it.fails(gone), QUIET);
+    assert!(!it.state.is_failing());
+    assert_eq!(it.fails(gone), ("fail", Next::AsPlanned));
+    assert!(it.state.is_failing());
+    assert_eq!(it.fails(gone), QUIET);
+    assert_eq!(it.look(&page), QUIET);
+    assert!(!it.state.is_failing());
+    assert_eq!(it.fails(gone), QUIET, "it counts anew");
+}
+
+#[test]
+fn a_site_that_does_not_answer_is_told_after_a_day() {
+    let mut it = Watched::settled(&exam(&["Aljabar: 201"]));
+    let began = it.now;
+    let mut led = QUIET;
+    while led == QUIET {
+        led = it.fails(CrewPageProblem::NoAnswer);
+    }
+    assert_eq!(led.0, "fail");
+    assert_eq!(it.now - HOUR - began, 24 * HOUR);
+}
+
+#[test]
+fn a_site_is_asked_again_when_it_said() {
+    let mut it = Watched::settled(&exam(&["Aljabar: 201"]));
+    let at = it.now + 5 * HOUR;
+    let busy = Refusal {
+        problem: CrewPageProblem::NoAnswer,
+        not_before: Some(at),
+    };
+    assert_eq!(it.led(Err(busy)), ("quiet", Next::At(at)));
+}
+
+#[test]
+fn after_a_week_without_the_page_it_ends_and_a_long_sleep_is_no_week() {
+    let mut it = Watched::settled(&exam(&["Aljabar: 201"]));
+    it.fails(CrewPageProblem::Gone);
+    it.now += 30 * 24 * HOUR;
+    assert_eq!(it.fails(CrewPageProblem::Gone).1, Next::AsPlanned);
+
+    let mut it = Watched::settled(&exam(&["Aljabar: 201"]));
+    let began = it.now;
+    let mut led = QUIET;
+    while led.1 != Next::Never {
+        led = it.fails(CrewPageProblem::Refuses);
+    }
+    assert_eq!(led.0, "fail");
+    assert_eq!(it.now - HOUR - began, 7 * 24 * HOUR);
+    let view = it.state.view(&it.watch, None);
+    assert_eq!(view.over, Some(CrewPageOver::GaveUp));
+}
+
+#[test]
+fn what_never_reached_the_chat_is_new_again() {
+    let mut it = Watched::settled(&exam(&["Aljabar: 201"]));
+    let new = exam(&["Aljabar: 204"]);
+    it.told(&new);
+    it.state.told_by("run-1");
+    assert!(!it.state.take_back("run-0"), "another run");
+    assert!(it.state.take_back("run-1"));
+    assert!(!it.state.take_back("run-1"));
+    assert_eq!(it.told(&new).items[0]["was"], json!(["Aljabar: 201"]));
+
+    let mut it = Watched::under(900_000);
+    it.look(&price("Rp 1.150.000"));
+    it.told(&price("Rp 899.000"));
+    it.state.told_by("run-2");
+    assert!(it.state.take_back("run-2"));
+    assert_eq!(it.state.over, None);
+    it.told(&price("Rp 899.000"));
+}
+
+#[test]
+fn a_site_that_says_nothing_changed_is_believed() {
+    let page = exam(&["Aljabar: 201"]);
+    let mut it = Watched::settled(&page);
+    assert_eq!(it.led(Ok(Looked::Same)), QUIET);
+    let new = exam(&["Aljabar: 204"]);
+    it.look(&new);
+    // The change is still there a minute later.
+    assert_eq!(it.led(Ok(Looked::Same)).0, "tell");
+
+    let mut it = Watched::under(900_000);
+    it.look(&price("Rp 899.000"));
+    assert_eq!(it.led(Ok(Looked::Same)).0, "tell");
+}
+
+#[test]
+fn what_is_kept_can_be_read_back_and_says_nothing_in_a_log() {
+    let mut it = Watched::settled(&exam(&["Aljabar: 201"]));
+    it.look(&exam(&["Aljabar: 204"]));
+    let kept = serde_json::to_string(&it.state).unwrap();
+    it.state = serde_json::from_str(&kept).unwrap();
+    assert_eq!(it.led(Ok(read(&exam(&["Aljabar: 204"])))).0, "tell");
+
+    let line = format!("{:?}", Watched::under(900_000).watch);
+    assert!(!line.contains("kampus") && !line.contains("900"), "{line}");
+}

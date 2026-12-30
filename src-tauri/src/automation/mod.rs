@@ -14,6 +14,7 @@ pub mod initiative;
 pub mod looks;
 pub mod mcp;
 pub mod model;
+pub mod page;
 pub mod policy;
 pub mod routine_events;
 pub mod routines;

@@ -84,6 +84,7 @@ mod crew_initiative;
 mod crew_folders;
 mod crew_messenger;
 mod crew_offers;
+mod crew_pages;
 mod crew_rooms;
 mod crew_routines;
 mod crew_skills;

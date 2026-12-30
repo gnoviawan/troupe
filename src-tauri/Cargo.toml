@@ -113,6 +113,9 @@ url = "2"
 # MCP server icons: the registrable ("main") domain of a server host, from the
 # embedded Public Suffix List (no network lookup).
 psl = "2"
+# The text and the prices of a web page that a routine watches (MIT). In the tree
+# via tauri-utils.
+dom_query = { version = "0.28", default-features = false }
 # Host names as a person reads them: "xn--" to letters and back. In the tree via url.
 idna = "1"
 

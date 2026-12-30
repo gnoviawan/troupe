@@ -28,8 +28,8 @@ const UPCOMING_WINDOW_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 const MAX_UPCOMING: usize = 20;
 const CHAT_NODE: &str = "chat";
 
-/// What starts a routine: a time, or something new in an app. On the wire it
-/// is the inner object of either, told apart by `kind`.
+/// What starts a routine: a time, something new in an app, or a web page. On
+/// the wire it is the inner object of one of them, told apart by `kind`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum RoutineWhen {
@@ -42,7 +42,7 @@ impl<'de> Deserialize<'de> for RoutineWhen {
     /// just that nothing matched.
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let value = Value::deserialize(deserializer)?;
-        if value["kind"] != "app_items" {
+        if value["kind"] != "app_items" && value["kind"] != "page" {
             return serde_json::from_value(value)
                 .map(Self::Schedule)
                 .map_err(D::Error::custom);
@@ -163,6 +163,9 @@ pub struct CrewRoutine {
     /// Event routines only: the last check of the app failed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub failing: Option<bool>,
+    /// Page routines only: how the page stands.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page: Option<CrewRoutinePage>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_run: Option<RoutineLastRun>,
     pub consecutive_errors: u32,
@@ -225,6 +228,7 @@ impl CrewRoutine {
             upcoming,
             events_today: None,
             failing: None,
+            page: None,
             last_run: automation.last_run.clone().map(RoutineLastRun::from),
             consecutive_errors: automation.consecutive_errors,
             unseen_failures: automation.unseen_failures,

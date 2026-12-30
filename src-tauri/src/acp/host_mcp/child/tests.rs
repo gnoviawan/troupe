@@ -1294,6 +1294,7 @@ fn a_member_proposes_a_routine_in_its_own_chat_and_nowhere_else() {
 
 #[test]
 fn a_member_proposes_a_routine_that_watches_one_of_its_apps() {
+    use crate::automation::events::EventTrigger;
     use crate::automation::mcp::test_support::{registry, server, tool, FakeMcp};
     use crate::automation::mcp::{McpFailure, ToolSchema};
     use crate::automation::service::AutomationService;
@@ -1353,7 +1354,10 @@ fn a_member_proposes_a_routine_that_watches_one_of_its_apps() {
     ));
     let routines = service.routines().unwrap();
     assert_eq!(routines.len(), 1);
-    assert_eq!(routines[0].event().unwrap().server_id, "srv-mail");
+    let Some(EventTrigger::AppItems(source)) = routines[0].event() else {
+        panic!("it watches an app")
+    };
+    assert_eq!(source.server_id, "srv-mail");
     assert_eq!(routines[0].approved_revision, None);
     assert_eq!(routines[0].next_run_at, None);
 }

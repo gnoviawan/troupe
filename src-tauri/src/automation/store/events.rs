@@ -9,9 +9,9 @@ use std::collections::HashSet;
 use rusqlite::{params, Connection, OptionalExtension};
 
 use super::runs::{insert_run_in, settle_in, Cadence};
-use super::{armed_next_run, get_live, AutomationStore, StoreResult};
+use super::{armed_next_run, get_live, pages, AutomationStore, StoreResult};
 use crate::automation::engine::MISSED_REASON;
-use crate::automation::events::{batch, AppItems, Found, RunEvent};
+use crate::automation::events::{batch, EventTrigger, Found, RunEvent};
 use crate::automation::model::{Automation, AutomationId, Run, RunId, RunStatus, SettledStatus};
 use crate::automation::schedule::backoff_ms;
 use crate::automation::scope::Missed;
@@ -81,9 +81,10 @@ impl AutomationStore {
         mut run: Run,
         now_ms: i64,
     ) -> StoreResult<PollOutcome> {
-        let Some(source) = automation.event().map(AppItems::list_hash) else {
+        let Some(EventTrigger::AppItems(source)) = automation.event() else {
             return Ok(PollOutcome::Stale);
         };
+        let source = source.list_hash();
         let id = &automation.id;
         let db = self.conn()?;
         let tx = db.unchecked_transaction()?;
@@ -129,6 +130,7 @@ impl AutomationStore {
                 run.event = Some(RunEvent {
                     count: u32::try_from(new.len()).unwrap_or(u32::MAX),
                     items: Vec::new(),
+                    page: None,
                 });
                 insert_run_in(&tx, &run)?;
                 PollOutcome::Missed(Box::new(run))
@@ -256,14 +258,19 @@ pub(super) fn next_slot(
     now_ms: i64,
 ) -> StoreResult<Option<i64>> {
     let slot = armed_next_run(next, now_ms);
-    if next.event().is_none() && current.is_some_and(|current| current.event().is_some()) {
+    let before = current.and_then(Automation::event);
+    let after = next.event();
+    if before.is_some_and(|before| after.is_none_or(|after| !after.same_source(before))) {
+        pages::forget(db, &next.id)?;
+    }
+    if after.is_none() && before.is_some() {
         // It checks nothing any more, so what it saw may age.
         db.execute(
             "DELETE FROM automation_event_state WHERE automation_id = ?1",
             params![next.id.as_str()],
         )?;
     }
-    let Some(watched) = next.event().filter(|_| next.armed()) else {
+    let Some(watched) = after.filter(|_| next.armed()) else {
         return Ok(slot);
     };
     let watching = current.filter(|current| {
@@ -286,8 +293,10 @@ pub(super) fn next_slot(
     Ok(Some(now_ms))
 }
 
-/// The items of a run whose turn never started are new again.
+/// The items of a run whose turn never started are new again, and so is what
+/// changed on a page.
 pub(super) fn release(db: &Connection, run: &Run) -> StoreResult<()> {
+    pages::take_back(db, run)?;
     let released = db.execute(
         "DELETE FROM automation_event_seen WHERE automation_id = ?1 AND run_id = ?2",
         params![run.automation_id.as_str(), run.id.as_str()],
@@ -302,7 +311,7 @@ pub(super) fn release(db: &Connection, run: &Run) -> StoreResult<()> {
 }
 
 /// The state of `automation` while it is still what the check started from.
-fn unchanged(
+pub(super) fn unchanged(
     db: &Connection,
     automation: &Automation,
     generation: i64,
@@ -313,7 +322,7 @@ fn unchanged(
     Ok((live && state.generation == generation).then_some(state))
 }
 
-fn read_state(db: &Connection, id: &AutomationId) -> StoreResult<EventState> {
+pub(super) fn read_state(db: &Connection, id: &AutomationId) -> StoreResult<EventState> {
     Ok(db
         .query_row(
             "SELECT generation, baselined_at, failing, missed FROM automation_event_state
