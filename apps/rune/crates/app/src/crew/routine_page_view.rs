@@ -170,18 +170,20 @@ fn found(s: &State, t: &'static Tokens, draft: &Draft, locked: bool, touch: bool
     };
     let words = words.key("crew-routine-found").role("status").grow(1.0).shrink().min_w(0.0);
     let spinner = asking.then(|| Spinner::new().size(14.0).decorative().build(c.muted_foreground, false));
-    let head = if touch {
-        let words = row().w_full().min_h(40.0).gap(10.0).items_center().children(spinner).child(words);
-        col().w_full().px(12.0).py(10.0).gap(8.0).child(words).child(row().child(press))
+    // A phone has the button under all of it, so that it does not stand between a question and its answers.
+    let (head, foot) = if touch {
+        let head = row().w_full().min_h(56.0).px(12.0).py(8.0).gap(10.0).items_center().children(spinner).child(words);
+        (head, Some(row().w_full().px(12.0).pb(10.0).child(press)))
     } else {
-        row().w_full().min_h(52.0).px(12.0).py(8.0).gap(12.0).items_center().child(words).children(spinner).child(press)
+        let head = row().w_full().min_h(52.0).px(12.0).py(8.0).gap(12.0).items_center();
+        (head.child(words).children(spinner).child(press), None)
     };
     let led = page.led.then(|| {
         let words = format!("That address leads to {}, so Troupe watches that page.", page.url.text);
         let words = note(t, &words, touch).wrap_anywhere().key("crew-routine-led").role("status");
         row().w_full().px(12.0).pb(10.0).child(words.w_full())
     });
-    let card = col().key("crew-routine-there").w_full().radius(8.0).border(1.0, c.border).child(head).children(more).children(led);
+    let card = col().key("crew-routine-there").w_full().radius(8.0).border(1.0, c.border).child(head).children(more).children(led).children(foot);
     let why = page.tried().and_then(|_| fault(t, draft, PagePart::Address, touch));
     col().key("crew-routine-found-row").w_full().child(row().w_full().px(14.0).py(12.0).child(card)).children(why)
 }

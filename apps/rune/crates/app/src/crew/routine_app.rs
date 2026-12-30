@@ -322,5 +322,10 @@ pub(super) fn failing_line<'a>(
     phone: bool,
 ) -> Option<El> {
     let why = failing_words(s, t, whose, routine, key, phone)?;
+    // The words of the page beside each price need the whole width of a phone.
+    if phone && !watch::reason_lines(routine).is_empty() {
+        let fix = failing_fix(s, t, routine, key, phone).map(|fix| row().w_full().child(fix));
+        return Some(col().w_full().gap(8.0).child(why).children(fix));
+    }
     Some(row().w_full().gap(6.0).items_center().child(why.grow(1.0).min_w(0.0)).children(failing_fix(s, t, routine, key, phone)))
 }
