@@ -41,7 +41,7 @@ use ran_on::json;
 mod read_mark;
 mod runs;
 pub use read_mark::ReadMark;
-pub use runs::command_of_run;
+pub use runs::{command_of_run, STILL_WORKING};
 mod take_back;
 pub use take_back::TakeBack;
 mod unseen;
@@ -933,7 +933,7 @@ fn read_entry(row: &Row<'_>) -> Result<Entry> {
             files: files::files_in(row)?,
             only_files: row.get("only_files")?,
             via: row.get("via")?,
-            routine: parse(row, "routine_json")?,
+            routine: parse_mark(row, "routine_json"),
         }));
     }
     Ok(Entry::Turn(Box::new(read_turn_row(row)?)))
@@ -981,8 +981,8 @@ fn read_turn_row(row: &Row<'_>) -> Result<Turn> {
         hire: row.get("hire")?,
         start_rev: row.get("start_rev")?,
         work_id: row.get("work_id")?,
-        ran_on: parse(row, "ran_on_json")?,
-        routine: parse(row, "routine_json")?,
+        ran_on: parse_mark(row, "ran_on_json"),
+        routine: parse_mark(row, "routine_json"),
     })
 }
 
@@ -1024,6 +1024,15 @@ fn parse<T: DeserializeOwned>(row: &Row<'_>, column: &str) -> Result<Option<T>> 
     let json: Option<String> = row.get(column)?;
     json.map(|json| serde_json::from_str(&json).map_err(corrupt))
         .transpose()
+}
+
+/// [`parse`] of a mark that the entry can do without. One that is damaged costs
+/// only itself, and not the page of the group that the entry is on.
+fn parse_mark<T: DeserializeOwned>(row: &Row<'_>, column: &str) -> Option<T> {
+    parse(row, column).unwrap_or_else(|_| {
+        log::warn!("[crew-rooms] the {column} of an entry is damaged and left out");
+        None
+    })
 }
 
 fn corrupt(error: serde_json::Error) -> rusqlite::Error {

@@ -140,6 +140,10 @@ pub async fn ask(
     max_wait: Duration,
 ) -> Result<String, StartError> {
     let sentence = asked.sentence;
+    // With its turn and not before: the chat may still be on another request.
+    let (noted, of) = (Arc::clone(store), member.clone());
+    let picked = asked.group.map(|group| group.id.clone());
+    let on_taken = move || noted.asks_routine_for(&of, picked.as_deref());
     let turn = Turn {
         content: ask_text(asked),
         pictures: Vec::new(),
@@ -151,15 +155,11 @@ pub async fn ask(
         max_wait,
         still_wanted: None,
         from_phone: None,
-        on_taken: None,
+        on_taken: Some(Arc::new(on_taken)),
     };
     store.user_wrote(None, sentence, "");
-    // Before the turn: the agent may suggest it before that is known here.
-    store.asks_routine_for(member, asked.group.map(|group| group.id.as_str()));
     let never = CancellationToken::new();
-    let started = start(acp, relay, store, member, resolve, turn, &never)
-        .await
-        .inspect_err(|_| store.asks_routine_for(member, None))?;
+    let started = start(acp, relay, store, member, resolve, turn, &never).await?;
     if let Some(running) = started.running {
         let acp = Arc::clone(acp);
         tokio::spawn(async move {

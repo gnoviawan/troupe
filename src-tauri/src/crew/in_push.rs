@@ -93,7 +93,8 @@ fn of_run(crew: &CrewStore, name: &str, chat: &str, event: &Event, turn: Turn) -
             says
         }
     };
-    let in_chat = chat_turn_id(&turn.id);
+    let in_chat = turn.chat_turn_id;
+    let in_chat = in_chat.unwrap_or_else(|| chat_turn_id(&turn.id));
     let said = Some(turn.text.unwrap_or_default());
     match of_turn(crew, name, (chat, in_chat.as_str()), event.end, said) {
         Words::Are(says) => Words::Are(of_routine(says)),

@@ -7,9 +7,9 @@ use std::time::Duration;
 
 use tokio_util::sync::CancellationToken;
 
-use super::{is_paused, target, RoomsEngine, Sent, ROUND};
-use crate::crew::rooms::model::{ByRoutine, Entry, RoomError, Turn, TurnState};
-use crate::crew::rooms::store::command_of_run;
+use super::{is_paused, now, target, RoomsEngine, Sent, ROUND};
+use crate::crew::rooms::model::{self, ByRoutine, Entry, RoomError, Turn, TurnState};
+use crate::crew::rooms::store::{command_of_run, Late, STILL_WORKING};
 use crate::crew::routine_chat::{run_of, turn_of_run};
 use crate::crew::CrewError;
 use crate::web::push::events::{End, Kind};
@@ -165,11 +165,13 @@ impl RoomsEngine {
     }
 
     /// The person hears that the run of each of `ended` is over: one push for each.
+    /// A run whose teammate goes on after the queue stopped waiting is told once that
+    /// is over too.
     /// Not of one that somebody stopped, that no teammate began, or that went
     /// with the host, as for a routine in a teammate's own chat. A group that
     /// keeps to itself tells nothing.
     pub(super) fn tell_runs(&self, ended: &[Turn]) {
-        for turn in ended.iter().filter(|turn| is_of_a_run(turn)) {
+        for turn in ended.iter().filter_map(|turn| self.end_of_run(turn)) {
             let how = match turn.state {
                 TurnState::Done => End::Well,
                 TurnState::Failed => End::Failed,
@@ -199,15 +201,73 @@ impl RoomsEngine {
         }
     }
 
+    /// The turn that ended the run of the ended `turn`: itself, or what its teammate
+    /// did after it took too long. `None` when `turn` ends no run.
+    fn end_of_run(&self, turn: &Turn) -> Option<Turn> {
+        let by = turn.routine.as_ref()?;
+        if turn.retry_of.is_some() || turn.finished_at.is_none() {
+            return None;
+        }
+        let is_first = turn.follows.is_none();
+        if is_first && turn.reason.as_deref() != Some(STILL_WORKING) {
+            return Some(turn.clone());
+        }
+        let end = self.turn_of_run(&by.run_id)?;
+        (end.id == turn.id || is_first).then_some(end)
+    }
+
     /// The turn in a group whose end the news `notice` tells of
     /// ([`Self::tell_runs`]).
     pub(crate) fn run_told(&self, notice: &str) -> Option<Turn> {
-        self.store
-            .turn_of_run(run_of(notice)?)
-            .unwrap_or_else(|error| {
-                log::warn!("[crew-rooms] the turn of a run cannot be read: {error}");
-                None
-            })
+        self.turn_of_run(run_of(notice)?)
+    }
+
+    fn turn_of_run(&self, run: &str) -> Option<Turn> {
+        self.store.turn_of_run(run).unwrap_or_else(|error| {
+            log::warn!("[crew-rooms] the turn of a run cannot be read: {error}");
+            None
+        })
+    }
+
+    /// Whether `turn` is of a run that took too long, and nothing followed it yet.
+    pub(super) fn is_outlived_run(&self, turn: &Turn) -> bool {
+        if !is_of_a_run(turn) || turn.reason.as_deref() != Some(STILL_WORKING) {
+            return false;
+        }
+        let open = self.store.outlived_runs().unwrap_or_else(|error| {
+            log::warn!("[crew-rooms] the long runs could not be read: {error}");
+            Vec::new()
+        });
+        open.iter().any(|it| it.id == turn.id)
+    }
+
+    /// Ends the runs whose teammates still worked when the host before this one
+    /// stopped. Nobody else would: what they did had no entry yet.
+    pub(super) fn end_outlived_runs(&self) -> rusqlite::Result<()> {
+        let crew = self.crew.state();
+        for turn in self.store.outlived_runs()? {
+            let (Some(group), Some(chat)) = (&turn.group_id, &turn.chat_id) else {
+                continue;
+            };
+            let is_there = crew
+                .group(group)
+                .is_some_and(|it| it.members.contains(&turn.member_id));
+            let Some(member) = target(&crew, &turn.member_id).ok().filter(|_| is_there) else {
+                continue;
+            };
+            let late = Late {
+                group,
+                member,
+                follows: Some(&turn),
+                chat,
+                chat_turn: turn.chat_turn_id.as_deref().unwrap_or_default(),
+            };
+            let late = self.store.open_late(late, now())?;
+            let end = model::End::Failed("host_stopped");
+            let ended = self.store.finish(&late.id, late.state, end, now())?;
+            self.send_changes(ended.as_slice());
+        }
+        Ok(())
     }
 
     /// Waits until the queue opened. One that stays closed refuses the message.

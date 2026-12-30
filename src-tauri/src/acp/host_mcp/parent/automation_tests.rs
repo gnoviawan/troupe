@@ -171,10 +171,11 @@ async fn a_member_proposes_for_the_group_it_speaks_in_and_for_no_other() {
         async move { propose_routine(service, chat, Some(input)).await }
     };
     let code = |reply: FrameReply| reply.result.unwrap()["code"].clone();
-    assert_eq!(
-        code(propose("mcp-raka-chat", for_group()).await),
-        "no_group"
-    );
+    // Also when what the person picked was forgotten, so it says what to do then.
+    let refused = propose("mcp-raka-chat", for_group()).await.result.unwrap();
+    assert_eq!(refused["code"], "no_group");
+    let says = refused["message"].as_str().unwrap();
+    assert!(says.contains("pick the group and ask you again"), "{says}");
     let mut mail = new_mail();
     mail["for_group"] = json!(true);
     assert_eq!(

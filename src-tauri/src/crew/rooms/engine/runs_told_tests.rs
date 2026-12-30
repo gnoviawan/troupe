@@ -33,6 +33,31 @@ impl Room {
         self.host.ended(&turn.id).await
     }
 
+    /// The queue stops waiting for `turn`, and Ana works on.
+    async fn outlives(&self, turn: &Turn) {
+        self.host.runs(turn).await;
+        self.host
+            .until(&turn.id, |turn| turn.chat_id.is_some())
+            .await;
+        tokio::time::pause();
+        tokio::time::advance(MAX_RUN + ROUND).await;
+        tokio::time::resume();
+        let turn = self.host.ended(&turn.id).await;
+        assert_eq!(turn.reason.as_deref(), Some("still_working"));
+    }
+
+    /// What came in the group after `turn` took too long.
+    fn after(&self, turn: &Turn) -> Vec<Turn> {
+        let entries = self.host.engine.store.page(GROUP, None, 50);
+        let turns = entries.unwrap().entries.into_iter();
+        let turns = turns.filter_map(|entry| match entry {
+            Entry::Turn(turn) => Some(*turn),
+            Entry::Message(_) => None,
+        });
+        let of_turn = turns.filter(|it| it.follows.as_ref() == Some(&turn.id));
+        of_turn.collect()
+    }
+
     /// Waits until `count` runs were told, and for one more that is wrong. The end
     /// of a turn in a group's chat is a push too here: that it is none is known to
     /// the crew that is installed (`is_place_chat`), and a test has none.
@@ -58,10 +83,14 @@ impl Room {
         self.host.crew.upsert_group(group).unwrap();
     }
 
-    /// `routineEnded` of the group.
-    fn last_run(&self) -> Value {
+    /// The group in the list of groups.
+    fn listed(&self) -> Value {
         let list = watch::groups_value(&self.host.crew, &self.host.engine.store);
-        list["groups"][0]["routineEnded"].clone()
+        list["groups"][0].clone()
+    }
+
+    fn last_run(&self) -> Value {
+        self.listed()["routineEnded"].clone()
     }
 }
 
@@ -99,6 +128,30 @@ async fn a_run_is_one_push_that_says_what_it_brought() {
 }
 
 #[tokio::test]
+async fn the_list_says_which_last_message_a_routine_posted() {
+    let (turns, ends) = holds(2);
+    let mut room = Room::new(turns, ends).await;
+    let turn = room.runs("run-1").await;
+    room.host.runs(&turn).await;
+    let by_routine = json!({ "memberId": null, "line": "Post it.", "routine": true });
+    assert_eq!(room.listed()["last"], by_routine);
+
+    room.host.say("ana", "Monday: the shop window.");
+    release(&mut room.ends);
+    room.host.ended(&turn.id).await;
+    let answer = json!({ "memberId": "ana", "line": "Monday: the shop window." });
+    assert_eq!(room.listed()["last"], answer);
+
+    let typed = room.host.send("Is it open?", &[]).remove(0);
+    let by_person = json!({ "memberId": null, "line": "Is it open?" });
+    assert_eq!(room.listed()["last"], by_person);
+    room.host.runs(&typed).await;
+    room.host.say("ana", "Yes.");
+    release(&mut room.ends);
+    room.host.ended(&typed.id).await;
+}
+
+#[tokio::test]
 async fn a_run_that_fails_is_told_and_its_second_try_is_the_persons() {
     let turns = vec![FakeTurn::Fail("no".to_string())];
     let room = Room::new(turns, VecDeque::new()).await;
@@ -117,6 +170,83 @@ async fn a_run_that_fails_is_told_and_its_second_try_is_the_persons() {
     assert_eq!(room.host.ended(&again.id).await.state, TurnState::Done);
     room.has_told(1).await;
     assert_eq!(room.last_run()["how"], "failed", "the run is over");
+}
+
+/// She is not done when the queue stops waiting, so nobody hears that it failed.
+#[tokio::test]
+async fn a_run_that_takes_too_long_is_told_once_when_it_is_really_over() {
+    let (turns, ends) = holds(2);
+    let mut room = Room::new(turns, ends).await;
+    let turn = room.runs("run-1").await;
+    room.outlives(&turn).await;
+    room.has_told(0).await;
+    assert_eq!(room.last_run(), Value::Null, "it goes on");
+
+    room.host.say("ana", "Four are missing.");
+    release(&mut room.ends);
+    room.has_told(1).await;
+    assert_eq!(room.pushes.heard.lock()[0].id, "routine-run-1");
+    let says = room.pushes.says(&room.host, 0);
+    assert_eq!(
+        says,
+        [
+            "Plan for the week: Four are missing.",
+            "Member ana answered."
+        ]
+    );
+    let end = room.after(&turn).remove(0);
+    let last = json!({
+        "runId": "run-1", "id": "a-routine", "name": PLAN, "at": end.finished_at, "how": "done"
+    });
+    assert_eq!(room.last_run(), last);
+    let (chat, in_chat) = (group_chat_of("ana"), chat_turn_id(&end.id));
+    let engine = &room.host.engine;
+    let said = engine.routine_said(&chat, &in_chat, &in_chat).await;
+    assert_eq!(said.unwrap().text.as_deref(), Some("Four are missing."));
+    let made_in = engine.routine_made_in(&chat, &in_chat);
+    assert_eq!(made_in.turns, [chat_turn_id(&turn.id)]);
+
+    // What a helper of hers brings later is no other end of the run.
+    let wake = "subagent-wake-1";
+    room.host.goes_on_in(&chat, "ana", wake).await;
+    room.host.say("ana", "And a fifth.");
+    release(&mut room.ends);
+    let is_there = || room.after(&turn).len() == 2;
+    room.host.wait("what came later", is_there).await;
+    room.has_told(1).await;
+    assert_eq!(room.last_run(), last);
+}
+
+#[tokio::test]
+async fn a_long_run_that_ends_without_a_word_is_over_too() {
+    let (turns, ends) = holds(1);
+    let mut room = Room::new(turns, ends).await;
+    let turn = room.runs("run-1").await;
+    room.outlives(&turn).await;
+    release(&mut room.ends);
+    room.has_told(1).await;
+    assert_eq!(room.last_run()["how"], "done");
+    assert_eq!(room.after(&turn).remove(0).text, None);
+}
+
+/// One that never ends is over with the host at the latest, and said nothing.
+#[tokio::test]
+async fn a_long_run_ends_with_the_host_and_only_once() {
+    let (turns, ends) = holds(1);
+    let room = Room::new(turns, ends).await;
+    let turn = room.runs("run-1").await;
+    room.outlives(&turn).await;
+    // Killed, so nothing of it is saved.
+    let mut room = Room::again(room.killed().await, 0).await;
+    for _ in 0..2 {
+        let is_over = || room.last_run()["how"] == "failed";
+        room.host.wait("the end of the run", is_over).await;
+        room.has_told(0).await;
+        let after = room.after(&turn);
+        assert_eq!(after.len(), 1);
+        assert_eq!(after[0].reason.as_deref(), Some("host_stopped"));
+        room = room.restarted(0).await;
+    }
 }
 
 #[tokio::test]

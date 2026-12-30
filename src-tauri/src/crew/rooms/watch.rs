@@ -33,7 +33,8 @@ pub fn scope_group(scope: &str) -> Option<&str> {
 }
 
 /// The state and every delta of the `groups` scope. A group nobody wrote in
-/// has `lastAt` 0 and no `last`. `unread`, `readRev` and `saidRev` are how far
+/// has `lastAt` 0 and no `last`. A `last` that a routine posted has `routine: true`,
+/// so nobody reads it as the person's own words. `unread`, `readRev` and `saidRev` are how far
 /// it was read, and are left out when that is not known. `routineEnded` is the run
 /// that ended last ([`routine_ended`]). `handoffsRev` changes
 /// when a hand-off is stored or ends. `unseen` are the talks with words from the
@@ -57,10 +58,15 @@ pub fn groups_value(crew: &CrewStore, store: &RoomStore) -> Value {
                 "lastAt": summary.last.as_ref().map_or(0, |last| last.at),
             });
             if let Some(last) = summary.last {
+                // The answer to a routine is by the member, and not marked.
+                let is_routines = last.by_routine && last.member.is_none();
                 value["last"] = json!({
                     "memberId": last.member.map(|by| by.id),
                     "line": summary_line(&last.text).unwrap_or_default(),
                 });
+                if is_routines {
+                    value["last"]["routine"] = json!(true);
+                }
             }
             if let Some(ended) = routine_ended(store, group) {
                 value["routineEnded"] = ended;

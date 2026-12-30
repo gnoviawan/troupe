@@ -17,7 +17,7 @@ use super::initiative::{self, INITIATIVE_SCOPE};
 use super::model::{CrewMember, CrewState, MemberId};
 use super::store::CrewStore;
 use crate::automation::model::{Automation, AutomationChanged};
-use crate::automation::routines::CrewRoutine;
+use crate::automation::routines::{CrewRoutine, RoutineRun};
 use crate::automation::scope::{Owner, Scope};
 use crate::automation::service::{AutomationService, ServiceResult};
 use crate::web::watch::WatchKind;
@@ -61,6 +61,18 @@ fn proposer<'a>(crew: &'a CrewState, routine: &Automation) -> Option<&'a CrewMem
             }
         }
     }
+}
+
+/// Leaves out of `runs` what was said in a group that is gone or keeps to itself
+/// now, whatever it did when the run ended.
+pub fn without_private_words(crew: &CrewState, mut runs: Vec<RoutineRun>) -> Vec<RoutineRun> {
+    for run in &mut runs {
+        if let Owner::Group(id) = &run.owner {
+            let is_open = crew.group(id).is_some_and(|group| !group.keeps_to_itself);
+            run.summary = run.summary.take().filter(|_| is_open);
+        }
+    }
+    runs
 }
 
 /// The routines of the groups, or of `group`: in the crew's order of the
