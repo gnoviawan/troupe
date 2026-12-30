@@ -556,10 +556,13 @@ impl State {
             return StartSend::Restarted;
         }
         let (cwd, worktree, new_base) = match self.start_target(session) {
-            Target::Stay => {
-                self.session.worktrees.start_picks.remove(session);
-                return StartSend::Normal(send);
-            }
+            Target::Stay => match self.empty_chat_moves(session) {
+                Some((cwd, worktree)) => (cwd, worktree, None),
+                None => {
+                    self.session.worktrees.start_picks.remove(session);
+                    return StartSend::Normal(send);
+                }
+            },
             Target::Blocked(why) => {
                 log::warn!("[chat-start] an empty chat's pick cannot apply");
                 self.toast_error(why, "");
@@ -726,6 +729,31 @@ impl State {
         self.remember_new_chat_agent(&config_id);
     }
 
+    /// Where an empty chat starts again on the agent that was picked for it (`replaceEmptyChat`):
+    /// the place it runs in. It has nothing to hand over, so no switch is recorded and its
+    /// transcript opens without a separator. None without a picked agent, or with messages waiting.
+    fn empty_chat_moves(&self, session: &str) -> Option<(String, Option<LaunchWorktree>)> {
+        let armed = self.armed_config(session)?;
+        let acp = &self.session.chat.acp;
+        if acp.prompt_queues.get(session).is_some_and(|q| !q.is_empty()) {
+            return None;
+        }
+        self.session.composer.agents.iter().find(|agent| agent.id == armed)?;
+        let project = self.project_of(&crate::composer::Host::Chat(session.to_owned()))?;
+        let cwd = self.start_cwd(session)?;
+        let worktree = match self.here(session, &project) {
+            Here::Project => None,
+            Here::Worktree(id) => self.chat_worktrees(&project).into_iter().find(|w| w.id == id).map(|w| LaunchWorktree { path: w.path, branch: w.branch }),
+            // The worktrees aren't listed yet: the chat's own record names its one.
+            Here::Unknown => {
+                let recorded = |key: &str| acp.sessions.get(session)?.rest.get(key)?.as_str().filter(|v| !v.is_empty()).map(str::to_owned);
+                recorded("worktreePath").map(|path| LaunchWorktree { path, branch: recorded("worktreeBranch").unwrap_or_default() })
+            }
+        };
+        log::info!("[chat-start] an empty chat starts on the agent that was picked");
+        Some((cwd, worktree))
+    }
+
     /// The agent the restart starts: an armed switch's target when that agent is listed,
     /// otherwise the chat's own (`chatConfigId`).
     fn restart_config_id(&self, session: &str) -> Option<String> {
@@ -757,7 +785,7 @@ impl State {
             )
         };
         let (models, modes, options) = overlay_pending(models, modes, options, pending);
-        picks_of(models.as_ref(), modes.as_ref(), &options)
+        with_unlisted(picks_of(models.as_ref(), modes.as_ref(), &options), (models.is_some(), modes.is_some(), &options), pending)
     }
 }
 
@@ -795,6 +823,26 @@ fn overlay_pending(mut models: Option<Value>, mut modes: Option<Value>, mut opti
         }
     }
     (models, modes, options)
+}
+
+/// `shown` with the pending picks this client has no list for: an agent it never ran has none, and
+/// its picks go to the new chat as they are, as a switch sends them.
+fn with_unlisted(shown: Option<Value>, (models, modes, options): (bool, bool, &[Value]), pending: Option<&Value>) -> Option<Value> {
+    let Some(pending) = pending else { return shown };
+    let mut picks = shown.unwrap_or_else(|| json!({ "modelId": null, "modeId": null, "configValues": {} }));
+    let model_option = options.iter().any(|o| o.get("category").and_then(Value::as_str) == Some(model::selector::MODEL_CATEGORY));
+    for (key, listed) in [("modelId", models || model_option), ("modeId", modes)] {
+        if !listed && picks[key].is_null() && let Some(id) = pending.get(key).and_then(Value::as_str).filter(|id| !id.is_empty()) {
+            picks[key] = json!(id);
+        }
+    }
+    for (id, value) in pending.get("configValues").and_then(Value::as_object).into_iter().flatten() {
+        if !options.iter().any(|o| o.get("id").and_then(Value::as_str) == Some(id)) {
+            picks["configValues"][id] = value.clone();
+        }
+    }
+    let any = !picks["modelId"].is_null() || !picks["modeId"].is_null() || picks["configValues"].as_object().is_some_and(|values| !values.is_empty());
+    any.then_some(picks)
 }
 
 /// The displayed model, mode and option values as saved picks.

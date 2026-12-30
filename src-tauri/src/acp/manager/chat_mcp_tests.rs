@@ -152,6 +152,15 @@ fn install_loading_agent(
     acp: &AcpManager,
     agent_id: &AgentId,
 ) -> tokio::sync::mpsc::UnboundedReceiver<Option<Vec<McpServer>>> {
+    install_agent_to_load(acp, agent_id, false)
+}
+
+/// The same, or one that has the chat already, so that the host answers for it.
+fn install_agent_to_load(
+    acp: &AcpManager,
+    agent_id: &AgentId,
+    answered_by_host: bool,
+) -> tokio::sync::mpsc::UnboundedReceiver<Option<Vec<McpServer>>> {
     let (sent_tx, sent_rx) = tokio::sync::mpsc::unbounded_channel();
     let (command_tx, mut command_rx) = tokio::sync::mpsc::unbounded_channel();
     tokio::spawn(async move {
@@ -165,7 +174,7 @@ fn install_loading_agent(
                         modes: None,
                         models: None,
                         config_options: None,
-                        answered_by_host: false,
+                        answered_by_host,
                         recovered_cwd: None,
                     }));
                 }
@@ -434,6 +443,46 @@ async fn a_chat_without_a_saved_list_opens_as_before() {
 
     persistence.shutdown().await.unwrap();
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The MCP servers `session/load` carried for a chat with no saved list, as
+/// every chat from before lists were saved has, when the caller sends none.
+async fn load_without_any_list(import_history: bool) -> Option<Vec<String>> {
+    let root = temp_dir(if import_history { "import" } else { "no-list" });
+    let persistence = open(&root).await;
+    register(&persistence, &root, CHAT).await;
+    let acp = manager(&persistence, Arc::new(Mutex::new(host_list())));
+    let agent = AgentId("agent-old-chat".to_string());
+    let mut loaded = install_loading_agent(&acp, &agent);
+    let chat = SessionId(CHAT.to_string());
+    let cwd = root.join("cwd").to_string_lossy().to_string();
+    if import_history {
+        acp.import_session_history(&agent, chat, cwd, Vec::new())
+            .await
+            .unwrap();
+    } else {
+        acp.load_session(&agent, chat, cwd, Vec::new(), None)
+            .await
+            .unwrap();
+    }
+    let sent = loaded.recv().await.unwrap();
+    persistence.shutdown().await.unwrap();
+    let _ = std::fs::remove_dir_all(&root);
+    sent.map(|servers| names(&servers))
+}
+
+#[tokio::test]
+async fn a_reopen_without_any_list_still_connects_the_hosts_own_server() {
+    assert_eq!(
+        load_without_any_list(false).await,
+        Some(vec!["troupe".to_string()]),
+        "without it the agent has no canvas tools (#2881)"
+    );
+}
+
+#[tokio::test]
+async fn a_history_import_connects_no_server() {
+    assert_eq!(load_without_any_list(true).await, None);
 }
 
 #[tokio::test]
@@ -780,17 +829,19 @@ async fn a_member_is_told_everything_again_after_its_chat_was_loaded() {
     assert!(turn().await);
     assert!(!turn().await);
 
-    let acp = AcpManager::new(vec![]);
-    let _loaded = install_loading_agent(&acp, &agent);
-    acp.load_session(
-        &agent,
-        SessionId(chat.to_string()),
-        "/tmp".to_string(),
-        Vec::new(),
-        None,
-    )
-    .await
-    .unwrap();
-    assert!(turn().await);
-    assert!(!turn().await);
+    for answered_by_host in [true, false] {
+        let acp = AcpManager::new(vec![]);
+        let _loaded = install_agent_to_load(&acp, &agent, answered_by_host);
+        acp.load_session(
+            &agent,
+            SessionId(chat.to_string()),
+            "/tmp".to_string(),
+            Vec::new(),
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(turn().await, !answered_by_host, "only the agent forgets");
+        assert!(!turn().await);
+    }
 }

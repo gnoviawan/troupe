@@ -199,6 +199,11 @@ export interface ChatMessage {
    * than on `timestamp`, which replay and echoes stamp with `Date.now()`.
    */
   sentHere?: true
+  /**
+   * The bubble's `turn:` id before a Retry sent its prompt again as a new turn.
+   * The saved history can hold only the earlier attempt.
+   */
+  resentFrom?: string
 }
 
 /**

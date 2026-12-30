@@ -104,7 +104,7 @@ async fn a_chat_still_switches_accounts_after_a_newer_agent_opened_it_and_stoppe
     host.acp.cancel_prompt(&old, chat.clone()).await.unwrap();
     host.acp.wait_turn_idle(&old, chat.clone()).await.unwrap();
     host.prompt_and_leave(&old, &chat, "limit:4102444800");
-    let spare = format!("/{}", host.accounts["Spare"]);
+    let spare = format!("{}{}", std::path::MAIN_SEPARATOR, host.accounts["Spare"]);
     let records = host.log_until(&chat, has_config_dir_chunk).await;
     assert!(
         texts(&records, "message_chunk")

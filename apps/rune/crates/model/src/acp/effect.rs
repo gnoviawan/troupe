@@ -194,12 +194,6 @@ pub enum Effect {
         #[serde(skip_serializing)]
         run: RunId,
     },
-    /// Read live host ownership before reopening history; answered through
-    /// `AgentCommandDone` / `AgentCommandFailed`. This is a read, not a command.
-    ListHostAgents {
-        #[serde(skip_serializing)]
-        open: OpenId,
-    },
     /// Start an agent process for the config; then `Event::AgentCommandDone`
     /// with the spawn reply, or `AgentCommandFailed`.
     SpawnAgent {
@@ -387,6 +381,12 @@ pub enum Effect {
         session_id: String,
         #[serde(skip_serializing)]
         read: PayloadRead,
+    },
+    /// Read which agents run on the host and which chats each one has, then send
+    /// `Event::AgentCommandDone` with the list, or `AgentCommandFailed`.
+    ListHostAgents {
+        #[serde(skip_serializing)]
+        open: super::history::OpenId,
     },
     /// Read the agent configs again, send them with `Event::AgentConfigsChanged`, then
     /// `Event::AgentConfigsRead` with `open`, also when the read failed.

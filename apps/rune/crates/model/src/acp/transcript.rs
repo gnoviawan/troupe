@@ -478,6 +478,15 @@ impl State {
         // Replayed echoes are history, no proof that a turn runs.
         let live = session.replaying().is_none() && session.status != SessionStatus::Closed;
         let mark_turn_active = !duplicate && !session.turn_busy() && live;
+        let stopped = matches!(session.status, SessionStatus::Error | SessionStatus::Closed)
+            || self.agent_status.get(&session.agent_id).and_then(Value::as_str) == Some("error");
+        // A subagent's report comes from the host: nobody went on with the chat.
+        let goes_on = session.replaying().is_none() && !super::subagent_update::is_subagent_update(&content);
+        if goes_on {
+            self.book.restarts.set_continued(&session_id, !duplicate && stopped);
+        }
+        // The error is about an earlier prompt, and its Retry would now send this one.
+        let error_outdated = goes_on && !stopped && matches!(session.last_error, Some(Some(_)));
         let mut message = ChatMessage {
             id: turn_message_id.clone().unwrap_or_else(|| env.new_id("msg")),
             role: Role::User,
@@ -511,6 +520,11 @@ impl State {
             .entry(session_id.clone())
             .or_default()
             .push(message);
+        if error_outdated && let Some(session) = self.sessions.get_mut(&session_id) {
+            session.last_error = Some(None);
+            session.last_error_code = Some(None);
+            session.last_error_data = None;
+        }
         self.leave_circles(&session_id);
         if mark_turn_active && let Some(session) = self.sessions.get_mut(&session_id) {
             session.active_turn = true;

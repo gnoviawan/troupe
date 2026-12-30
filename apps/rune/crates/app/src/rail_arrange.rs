@@ -2,6 +2,7 @@
 //! on the shared sidebar layout, the Pinned block first, then the rest by their manual place
 //! or activity. Before the record is read, chats keep activity order and offer no pin or move.
 
+use model::acp::launch_failed::is_launch_placeholder;
 use std::borrow::Cow;
 
 use model::chats::Chat;
@@ -247,7 +248,12 @@ impl State {
         let layout = self.session.sidebar.shown()?.clone();
         let project = self.session.projects.store.projects.iter().find(|p| p.id == project_id)?;
         let ix = crate::rail_live::RailIndex::new(self);
-        let rows = ix.project_chats(project);
+        // The shared layout keeps no place for a chat only this client has.
+        if is_launch_placeholder(chat_id) {
+            return None;
+        }
+        let mut rows = ix.project_chats(project);
+        rows.retain(|c| !is_launch_placeholder(&c.session_id));
         // An archived row resolves its entry too (as React's arrange takes archived cards), so a
         // chat archived before an agent switch still reads as archived under its new session.
         let archived = ix.project_archived(project);

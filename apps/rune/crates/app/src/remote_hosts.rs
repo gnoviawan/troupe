@@ -4,6 +4,7 @@
 //! credential material belongs to `client::device`; removal clears only the
 //! target host's credential and local cache, never another host's.
 
+use model::acp::launch_failed::is_launch_placeholder;
 use model::remote::{MIXED_CONTENT_ROUTE_REASON, SavedHost, SavedHosts};
 use model::remote_cache::{LOCAL_HOST_ID, OfflineCachedChat, OfflineChatCache, extract_offline_chat};
 use troupe_protocol::ws::{Route, RoutesChanged};
@@ -12,6 +13,10 @@ use crate::State;
 
 #[cfg(target_arch = "wasm32")]
 const ACTIVE_HOST_KEY: &str = "troupe.activeHostId";
+/// The host that served this page, for the tab's life; React keeps it under the same key
+/// (`page-host.ts`).
+#[cfg(target_arch = "wasm32")]
+const PAGE_HOST_KEY: &str = "troupe.pageHostId";
 
 /// Outcome of resolving the web client's launch base URL for the restored active host.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -509,6 +514,18 @@ mod store {
         Ok(())
     }
 
+    pub fn page_host_id() -> Option<String> {
+        session_storage()?.get_item(PAGE_HOST_KEY).ok().flatten().filter(|id| !id.is_empty())
+    }
+
+    pub fn note_page_host(host_id: &str) {
+        if page_host_id().as_deref() != Some(host_id)
+            && session_storage().is_some_and(|session| session.set_item(PAGE_HOST_KEY, host_id).is_err())
+        {
+            log::warn!("[remote] the page's own host could not be stored");
+        }
+    }
+
     pub fn restored_active_host_id() -> String {
         if let Some(window) = web_sys::window() {
             if let Ok(search) = window.location().search() {
@@ -645,11 +662,14 @@ pub(crate) fn build_switch_url(href: &str, host_id: &str, fallback_query: bool) 
 pub(crate) fn resolve_web_base_url(
     origin: &str,
     active_host_id: &str,
+    page_host_id: Option<&str>,
     hosts: &SavedHosts,
     page_protocol: Option<&str>,
     now_ms: u64,
 ) -> WebBaseUrlResolution {
-    if active_host_id.is_empty() || active_host_id == LOCAL_HOST_ID {
+    // The server this page came from is reached over the page's own origin. Its saved routes
+    // (a relay, a tunnel) would be a detour to where the page already is.
+    if active_host_id.is_empty() || active_host_id == LOCAL_HOST_ID || page_host_id == Some(active_host_id) {
         return WebBaseUrlResolution::Url(origin.to_owned());
     }
     let Some(host) = hosts.get(active_host_id, now_ms) else {
@@ -688,6 +708,22 @@ pub(crate) fn resolve_web_base_url(
     WebBaseUrlResolution::Url(origin.to_owned())
 }
 
+/// The host that served this page, once a visit has learnt it. None outside a web page.
+pub(crate) fn page_host_id() -> Option<String> {
+    #[cfg(target_arch = "wasm32")]
+    return store::page_host_id();
+    #[cfg(not(target_arch = "wasm32"))]
+    None
+}
+
+/// Keeps the id of the host that served this page, for the tab's next load.
+pub(crate) fn note_page_host(host_id: &str) {
+    #[cfg(target_arch = "wasm32")]
+    store::note_page_host(host_id);
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = host_id;
+}
+
 /// Resolve the base URL the web client should connect to at boot: the restored saved host
 /// selected via the host switcher, or `BlockedMixedContent` when an `https:` page only has
 /// insecure `http:` routes for that saved host.
@@ -698,7 +734,7 @@ pub fn resolve_web_launch_route(
 ) -> WebBaseUrlResolution {
     let active_host_id = restored_active_host_id();
     let hosts = load();
-    resolve_web_base_url(origin, &active_host_id, &hosts, page_protocol, now_ms)
+    resolve_web_base_url(origin, &active_host_id, page_host_id().as_deref(), &hosts, page_protocol, now_ms)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -898,7 +934,7 @@ impl State {
         self.forget_offline_chats(&host_id, &crew);
         #[cfg(not(target_arch = "wasm32"))]
         let mut updates = Vec::new();
-        for chat in self.session.chats.list().iter().filter(|c| !c.is_crew()) {
+        for chat in self.session.chats.list().iter().filter(|c| !c.is_crew() && !is_launch_placeholder(&c.session_id)) {
             let updated_at = (chat.last_activity_at.is_finite() && chat.last_activity_at > 0.0)
                 .then_some(chat.last_activity_at as u64);
             let entry = OfflineCachedChat {

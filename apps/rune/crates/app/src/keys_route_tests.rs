@@ -273,4 +273,12 @@ fn find_scrolls_to_a_match_that_is_far_away() {
     shows(&mut rt, 902);
     crate::tests::tap(&mut rt, &format!("editor-find-prev-{path}"));
     shows(&mut rt, 300);
+    // Without a match nothing happens, also to the view.
+    rt.update(|s, tx| {
+        *s.session.editors.field(path, ui::editor::Field::Query) = rune::TextEdit::new("no such word".to_owned());
+        tx.scroll_center_in(format!("editor-viewport-{path}"), format!("0:28/editor-line-{path}-900"));
+    });
+    shows(&mut rt, 900);
+    rt.update(|s, _| s.session.editors.replace_next(path));
+    shows(&mut rt, 900);
 }

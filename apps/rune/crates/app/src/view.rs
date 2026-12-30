@@ -371,7 +371,7 @@ const WRITING_SHEETS: [&str; 6] = [
 /// The corner toasts sit in, `[right, bottom]`: the desktop clears the tool strip. Both shells rise
 /// above a composer docked under the stack ([`ui::overlay::toast::inset_clear_of`]) or the card that
 /// stands in its place, and above the foot of a page ([`PAGE_FEET`]), a phone above its
-/// [`PHONE_FEET`] too, from last frame's layout.
+/// [`PHONE_FEET`] and its terminal key bar (`--mobile-dock-height`) too, from last frame's layout.
 /// The phone's drawer covers all of that, so the toasts in it keep the plain inset.
 fn toast_corner(s: &State, desktop: bool) -> [f32; 2] {
     use ui::overlay::toast::{INSET, inset_clear_of};
@@ -383,6 +383,9 @@ fn toast_corner(s: &State, desktop: bool) -> [f32; 2] {
     if desktop || s.session.privacy.notice.open || !crate::phone::toasts_in_drawer(s) {
         under.extend(s.session.composer.attach.shown.borrow().iter().filter_map(|host| rune::memo::window_layout(&format!("{}-tray", host.key()))));
         under.extend(crate::chat_docks::in_a_boxs_place(s).iter().filter_map(|key| rune::memo::window_layout(key)));
+        if !desktop {
+            under.extend(rune::memo::window_layout(crate::term_keys::BAR));
+        }
     }
     let right = if desktop { INSET + ui::shell::TOOL_STRIP } else { INSET };
     inset_clear_of(window, right, &under)
@@ -632,10 +635,8 @@ pub(crate) fn workspace_chat_tab(s: &State, session_id: &str) -> ui::workspace::
     use ui::workspace::ChatTabStatus;
 
     let session = s.session.chat.acp.sessions.get(session_id);
-    let needs_you = !s.session.chat.acp.is_ephemeral_session(session_id) && s.chat_needs_you(session_id, true);
     let status = match s.chat_live_state(session_id) {
-        _ if needs_you => ChatTabStatus::NeedsYou,
-        LiveState::NeedsYou => ChatTabStatus::NeedsYou, // covered by `needs_you`; kept for exhaustiveness
+        LiveState::NeedsYou => ChatTabStatus::NeedsYou,
         LiveState::Running => ChatTabStatus::Working,
         LiveState::Done => ChatTabStatus::NewActivity,
         LiveState::Idle => ChatTabStatus::Idle,
