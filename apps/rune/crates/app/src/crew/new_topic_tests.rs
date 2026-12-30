@@ -403,6 +403,33 @@ fn a_group_gets_the_mark_with_the_message_and_only_with_that_one() {
 }
 
 #[test]
+fn a_mark_that_the_computer_did_not_take_is_not_drawn() {
+    let mut rt = drawn(scenes::group_scene, DESKTOP);
+    let words = typed(&rt.state, &shop());
+    update(&mut rt, |s| assert!(s.send_group_message(GROUP)));
+    let message = json!({"kind": "message", "id": "m2", "seq": 9, "rev": 9, "at": 1, "text": words, "mentions": []});
+    update(&mut rt, |s| crew_routines_tests::answer(s, SEND, Ok(json!({"entries": [message]}))));
+    assert_eq!((lines(&rt), present(&rt, STRIP)), (0, false));
+    assert!(says(&rt, &words), "the message is there");
+}
+
+#[test]
+fn a_topic_that_waits_says_for_what_under_its_line() {
+    for (of, words) in [
+        (scenes::group_waits_scene as Scene, "Waiting, Raka is still on something here."),
+        (scenes::code_group_waits_scene, "Waiting, Raka is still on something here."),
+        (scenes::group_asks_scene, "Waiting, Raka needs your answer here first."),
+    ] {
+        for size in [DESKTOP, PHONE, SMALL] {
+            let rt = drawn(of, size);
+            assert!(says(&rt, words) && present(&rt, "crew-group-skip-t-rain"), "{size:?}: {words}");
+            let (old, line) = (rect(&rt, "crew-group-turn-t-photo"), rect(&rt, "crew-topic-m2"));
+            assert!(old[1] + old[3] <= line[1] + 0.5 && line[1] < rect(&rt, "crew-group-turn-t-rain")[1], "{size:?}");
+        }
+    }
+}
+
+#[test]
 fn the_line_leaves_the_group_with_its_message() {
     let mut rt = drawn(scenes::group_topics_scene, DESKTOP);
     assert_eq!(lines(&rt), 1);

@@ -237,6 +237,49 @@ pub fn code_group_topics_scene(s: &mut State) {
     group_tab(s, group_topics_scene);
 }
 
+/// The new topic is for Raka, whose turn before it is not over: `old` says what it still does.
+fn group_waits(s: &mut State, old: &Value) {
+    let mut ends = json!({"state": "running", "finishedAt": null});
+    ends.as_object_mut().expect("scene turn").extend(old.as_object().expect("scene turn").clone());
+    let mut began = message("@Raka what do we post when it rains?", &json!(["raka"]));
+    let at = began["at"].as_i64().expect("scene time") + 6 * MINUTE;
+    for (field, value) in [("id", json!("m2")), ("seq", json!(3)), ("rev", json!(3)), ("at", json!(at)), ("newTopic", json!(true))] {
+        began[field] = value;
+    }
+    let waits = json!({
+        "requestId": "m2", "state": "queued", "waiting": "busy", "waitsFor": {"place": {"kind": "group", "id": GROUP}},
+        "startedAt": null, "chatId": null, "chatTurnId": null, "finishedAt": null,
+    });
+    let entries = [message("@Raka which photo goes with the Saturday post?", &json!(["raka"])), turn(2, "t-photo", "Raka", &ends), began, turn(4, "t-rain", "Raka", &waits)];
+    show(s, &entries, 1);
+    s.crew_ui.rooms.group_mut(GROUP).room.takes_new_topic = true;
+}
+
+/// `--scene crew-group-topic-waits`: Raka still works on what came before the new topic.
+pub fn group_waits_scene(s: &mut State) {
+    group_waits(s, &json!({}));
+}
+
+/// `--scene code-crew-group-topic-waits`.
+pub fn code_group_waits_scene(s: &mut State) {
+    group_tab(s, group_waits_scene);
+}
+
+/// `--scene crew-group-topic-asks`: Raka asked something before the new topic, and that is still open.
+pub fn group_asks_scene(s: &mut State) {
+    let question = json!({
+        "questionId": "q1", "agentId": "assistant", "text": "Which one do you like better?", "multiSelect": false, "allowFreeText": false,
+        "options": [{"label": "The bags on the counter"}, {"label": "Rina at the roaster"}],
+    });
+    group_waits(s, &json!({"question": question}));
+    let mut members = json!(s.crew.members);
+    let raka = members.as_array_mut().expect("scene crew").iter_mut().find(|m| m["id"] == "raka").expect("Raka");
+    raka["chats"] = json!([{"chatId": "crew-shop-raka", "place": {"kind": "group", "id": GROUP}, "ended": false}]);
+    s.crew.apply_watch(json!({"members": members, "groups": super::group_scenes::groups(), "takesNewTopic": true})).expect("scene crew");
+    let open = json!({"sessions": {"crew-shop-raka": {"busy": true, "needsYou": true, "unread": false}}});
+    s.rail.live.activity.replace(open).expect("scene activity");
+}
+
 /// `--scene crew-group-topic-add`: "New topic" in the "+" of the group's box.
 pub fn group_add_scene(s: &mut State) {
     group(s, false);

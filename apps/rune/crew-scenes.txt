@@ -47,6 +47,7 @@ code-crew-group-routine-new
 code-crew-group-routines
 code-crew-group-settings
 code-crew-group-topic 1440x900 390x844 320x640
+code-crew-group-topic-waits
 code-crew-group-topics
 code-crew-group-until-away
 code-crew-groups
@@ -365,6 +366,8 @@ crew-group-take-back
 crew-group-throw-away
 crew-group-topic 1440x900 390x844 320x640
 crew-group-topic-add
+crew-group-topic-asks
+crew-group-topic-waits 1440x900 390x844 320x640
 crew-group-topics
 crew-group-topics-light
 crew-group-unread
