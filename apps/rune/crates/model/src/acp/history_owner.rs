@@ -56,6 +56,9 @@ impl State {
                 .entry(agent_id.clone())
                 .or_insert_with(|| json!({ "id": agent_id, "capabilities": capabilities }));
             self.agent_status.insert(agent_id.clone(), json!("connected"));
+            let chats = owner.get("ownsSession").and_then(Value::as_array).into_iter().flatten();
+            let chats = chats.filter_map(|id| id.as_str().map(str::to_owned)).collect();
+            self.book.adopted_chats.insert(agent_id.clone(), chats);
             let revision = owner.pointer("/backgroundCommands/revision").and_then(Value::as_f64).unwrap_or(0.0);
             let commands = owner.pointer("/backgroundCommands/sessions").and_then(|all| all.get(&session_id));
             // A report that came during the read can be newer than the list.

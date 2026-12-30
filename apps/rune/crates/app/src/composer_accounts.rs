@@ -513,7 +513,7 @@ impl State {
                 }
                 self.restart_chat(id, None);
                 restarted += 1;
-            } else if !kept_agents.contains(agent) {
+            } else if !kept_agents.contains(agent) && self.session.chat.acp.unloaded_sibling_count(id, agent) == 0 {
                 if busy_agents.contains(agent) {
                     // Its agent stops after the running turns of every chat on it.
                     self.restart_chat(id, None);
@@ -780,7 +780,7 @@ impl State {
                 }
                 // Another chat keeps the agent unless it is an idle unopened chat waiting to
                 // leave it too.
-                let shared = others.iter().any(|o| {
+                let shared = acp.unloaded_sibling_count(session, &agent) > 0 || others.iter().any(|o| {
                     acp.book.open_chat_tabs.contains(*o)
                         || acp.switch_gate(o).blocked
                         || !matches!(restarts.get(*o), Some(Restart { phase: Phase::WaitIdle, .. }))

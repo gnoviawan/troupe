@@ -229,6 +229,23 @@ fn an_idle_chat_opens_on_the_agent_that_has_it_and_keeps_its_commands() {
 }
 
 #[test]
+fn a_reload_after_a_refresh_does_not_stop_a_chat_that_this_page_has_not_loaded() {
+    for (chats, stops) in [(json!([CHAT, "in-another-tab"]), false), (json!([CHAT]), true)] {
+        let (mut s, call) = reopening();
+        hear(&mut s, ended_turn(call, Some("claude")));
+        let mut agents = owner();
+        agents[0]["ownsSession"] = chats;
+        agents[0]["backgroundCommands"]["sessions"] = json!({});
+        host_agents(&mut s, agents);
+        let resume = last_call(&s, WsRequestType::ResumeSession);
+        hear(&mut s, Output::Reply { call: resume, result: Ok(Some(json!({}))) });
+        s.acp_step(Event::ReloadChat(CHAT.to_owned()));
+        assert_eq!(asked(&s, WsRequestType::KillAgent), usize::from(stops), "the other chat's turn runs on agent-3");
+        assert_eq!(asked(&s, WsRequestType::CloseSession), usize::from(!stops));
+    }
+}
+
+#[test]
 fn a_report_that_came_while_the_host_was_asked_wins_over_an_older_list() {
     let (mut s, call) = reopening();
     hear(&mut s, ended_turn(call, Some("claude")));

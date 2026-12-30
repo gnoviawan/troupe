@@ -109,8 +109,8 @@ pub fn reload_confirm_text(agents: usize, commands: usize) -> String {
 }
 
 impl State {
-    /// `liveSiblingCount`: other open chats on `agent_id`. Releasing `session_id` may stop the
-    /// process only when this is 0.
+    /// `liveSiblingCount`: other open chats on `agent_id`, those that this page has not loaded
+    /// included. Releasing `session_id` may stop the process only when this is 0.
     #[must_use]
     pub fn live_sibling_count(&self, session_id: &str, agent_id: &str) -> usize {
         self.sessions
@@ -122,6 +122,15 @@ impl State {
                     && !self.book.ephemeral_sessions.contains(&other.id)
             })
             .count()
+            + self.unloaded_sibling_count(session_id, agent_id)
+    }
+
+    /// Other chats that `agent_id` had when this page took it over from the host, and that this
+    /// page has not loaded: one can run a turn for another device.
+    #[must_use]
+    pub fn unloaded_sibling_count(&self, session_id: &str, agent_id: &str) -> usize {
+        let chats = self.book.adopted_chats.get(agent_id).into_iter().flatten();
+        chats.filter(|id| *id != session_id && !self.sessions.contains_key(*id)).count()
     }
 
     /// A reload of the chat is running (`reloadingChatIds`).
