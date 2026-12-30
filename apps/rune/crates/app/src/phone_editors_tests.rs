@@ -295,3 +295,27 @@ fn a_project_at_the_root_of_the_disk_can_be_browsed() {
         assert_eq!(x.phone_folder().as_deref(), Some(inside));
     }
 }
+
+#[test]
+fn a_toast_on_the_phone_leaves_the_composer_free() {
+    let mut s = crate::tests::showing_alpha();
+    for call in [8, 9] {
+        s.apply(client::ws::Output::Reply { call, result: Ok(None) });
+    }
+    s.install_new_chat("chat-1", "agent-1");
+    s.session.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+    let mut rt = rune::Runtime::new(s, crate::view, (390.0, 844.0), rune::Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt.update_if(|s, _| {
+        s.toasts.push(s.now, ui::overlay::ToastKind::Error, "Could not save", None);
+        true
+    });
+    let card = format!("toast{}", rt.state.toasts.visible()[0].id);
+    for n in 0..20 {
+        rt.frame(0.1 + f64::from(n) * 0.05);
+    }
+    let found = rt.elements();
+    let tray = found.iter().find(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.ends_with("-tray"))).expect("the composer").rect;
+    let toast = found.iter().find(|e| !e.exiting && e.key.as_deref() == Some(&card)).expect("the toast's card").rect;
+    assert!(toast[1] + toast[3] <= tray[1], "{toast:?} over {tray:?}");
+}

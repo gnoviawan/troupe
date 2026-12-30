@@ -456,8 +456,8 @@ pub(super) struct LoadResumeSessionPayload {
     pub(super) cwd: String,
     #[serde(default)]
     pub(super) additional_directories: Vec<String>,
-    /// Absent: reopen without a client MCP list (history open, Resume chat).
-    /// Present, including `[]`: connect these servers and the host plan server.
+    /// Absent: connect the chat's saved servers. Present, including `[]`:
+    /// connect these. The host plan server is connected either way.
     #[serde(default)]
     pub(super) mcp_servers: Option<Vec<agent_client_protocol::schema::v1::McpServer>>,
 }

@@ -10,6 +10,7 @@
 
 mod blit;
 mod engine;
+mod fonts;
 mod host;
 pub mod input;
 mod slot;
