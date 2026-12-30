@@ -157,6 +157,8 @@ export interface CanvasState {
   attachBridge: (projectId: string, mountSeq: number, bridge: CanvasBridge) => void
   detachBridge: (projectId: string, bridge: CanvasBridge) => void
   handleBridgeEvent: (projectId: string, mountSeq: number, event: CanvasBridgeEvent) => void
+  /** The browser cannot load the editor's page over this window's connection. */
+  editorUnreachable: (projectId: string, mountSeq: number) => void
   /** Forward one control-protocol call to the project's editor; `deadline`
    * drops it unrun if it is still queued for a loading editor then. */
   callCanvas: (
@@ -832,6 +834,21 @@ export const useCanvasStore = create<CanvasState>((set, get) => {
     detachBridge: (projectId, bridge) => {
       bridge.dispose()
       if (bridges.get(projectId)?.bridge === bridge) bridges.delete(projectId)
+    },
+
+    editorUnreachable: (projectId, mountSeq) => {
+      if (phaseMountSeq(projectId) !== mountSeq) return
+      logCanvas(
+        'warn',
+        'unreachable',
+        `canvas editor of project ${projectId} mountSeq=${mountSeq} cannot load over this connection`
+      )
+      failMount(
+        projectId,
+        mountSeq,
+        'EDITOR_UNREACHABLE',
+        "Canvas can't open in this browser, because it reaches the computer through Troupe Connect. Open the project in the Troupe desktop app, or in a browser at the computer's own web address."
+      )
     },
 
     handleBridgeEvent: (projectId, mountSeq, event) => {

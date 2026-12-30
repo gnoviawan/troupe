@@ -1044,6 +1044,41 @@ fn a_terminal_the_host_did_not_kill_comes_back_and_one_that_is_gone_does_not() {
 }
 
 #[test]
+fn a_refused_close_attaches_the_terminal_again() {
+    let mut s = alpha_with_layout(serde_json::Value::Null);
+    let config = crate::host::Host::quiet().http().clone();
+    // It waits for a route, so it dials nothing.
+    s.session.terms.host = Some(crate::term_host::TermHost::connect(config, std::sync::Arc::new(|| {}), true));
+    let call = refused_close(&mut s);
+    assert!(!s.session.terms.views.contains_key("pty-1"));
+    s.session.terms.sent.clear();
+    let running = json!({ "terminals": [{ "id": "pty-1", "shell": "bash", "cwd": "/a", "pid": 10, "cols": 40, "rows": 20, "claim": "c2" }] });
+    s.terminal_output(client::terminal::Output::Reply { call, result: Ok(running) });
+    assert!(s.session.terms.views.contains_key("pty-1"), "its screen is back");
+    assert!(s.session.terms.sent.iter().any(|c| matches!(c, client::terminal::Command::Attach { claim, .. } if claim == "c2")));
+    assert_eq!(s.session.terms.names.get("pty-1").map(String::as_str), Some("api"));
+}
+
+#[test]
+fn a_refused_close_says_so_without_a_claim_and_for_a_lost_terminal() {
+    let mut s = alpha_with_layout(serde_json::Value::Null);
+    let call = refused_close(&mut s);
+    let unclaimed = json!({ "terminals": [{ "id": "pty-1", "shell": "bash", "cwd": "/a", "pid": 10 }] });
+    s.terminal_output(client::terminal::Output::Reply { call, result: Ok(unclaimed) });
+    assert_eq!(s.toasts.visible()[0].title, "Not authorized for terminal");
+    assert!(!s.shows_terminal("pty-1"), "there is nothing to attach with");
+
+    let mut s = alpha_with_layout(serde_json::Value::Null);
+    spawned(&mut s, 41, "pty-1");
+    s.session.terms.sessions.sessions.get_mut("pty-1").expect("a session").status = model::terminal::Status::Lost { reason: "gone".into() };
+    s.reap_closed_tabs();
+    let (pane, tab) = tab_of(&s, "pty-1");
+    s.session.workspace.step(model::workspace::Event::CloseTab(pane, tab));
+    s.reap_closed_tabs();
+    assert_eq!(s.session.terms.closing.len(), 1, "only the host knows whether it runs");
+}
+
+#[test]
 fn closing_a_terminal_that_ended_by_itself_asks_nothing_more() {
     let mut s = alpha_with_layout(serde_json::Value::Null);
     spawned(&mut s, 41, "pty-1");

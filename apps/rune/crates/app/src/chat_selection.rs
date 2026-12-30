@@ -39,6 +39,8 @@ pub struct ChatSelection {
     pub phone: Cell<bool>,
     /// The message the phone actions sheet is open on.
     pub sheet: Option<ui::chat::MessageSheet>,
+    /// The chat whose message select-text mode is on for.
+    pub selecting_in: Option<String>,
     /// The sheet Copy row's tick and the close it leads to (`SHEET_COPY_TICK_MS`).
     pub sheet_copy: Option<crate::chat_select::SheetCopy>,
     /// Where the visible chat's Notes list and cards were last laid out, for a drop.

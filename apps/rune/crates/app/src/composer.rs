@@ -1072,6 +1072,10 @@ impl State {
             // The agent reads them during the turn: they go when the session closes.
             self.register_sent_temps(session, &kept.1);
             self.wrote_in_chat(session);
+            // Sent again, so nothing that came back is left to keep.
+            if let Some(saved) = self.session.composer.saved.by_host.get_mut(host) {
+                saved.returned = false;
+            }
             if self.session.chat.acp.switch_in_flight(session) {
                 self.session.composer.switch_sends.insert(session.clone(), (kept.0.text.clone(), kept.1.clone()));
                 let draft = self.draft_mut(host);
@@ -1100,7 +1104,7 @@ impl State {
     }
 
     /// The message `session` sent into an agent switch is in the new chat `to`: it leaves this one.
-    fn switch_send_arrived(&mut self, session: &str, to: &str) {
+    pub(crate) fn switch_send_arrived(&mut self, session: &str, to: &str) {
         let Some((text, sent)) = self.session.composer.switch_sends.remove(session) else { return };
         let host = Host::Chat(session.to_owned());
         // Nothing should have changed it; if something did, that was not sent.
@@ -1113,6 +1117,16 @@ impl State {
         }
         // Without a tab to move, nothing else has handed the files over.
         self.move_session_temps(session, to);
+        // A chat that closed or was deleted before the host confirmed the message has had its
+        // clean-up, and its agent reads nothing more.
+        let (acp, chats) = (&self.session.chat.acp, &self.session.chats);
+        let over = acp.sessions.get(to).map_or(chats.get(to).is_none(), |s| s.status == model::acp::types::SessionStatus::Closed);
+        if over {
+            log::info!("[composer] the new chat is closed already; its message's files go");
+            // Its queue outlives a close, with the files that link it.
+            let queued = self.session.chat.acp.queued_file_uris(to);
+            self.delete_session_temps(to, false, &queued);
+        }
         if !self.session.composer.saved.mounted.contains(&host) {
             self.composer_unmount_seeded(&host);
         }

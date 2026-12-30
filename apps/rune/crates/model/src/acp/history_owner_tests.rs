@@ -1,5 +1,5 @@
-//! Host ownership is authoritative for Crew's idle sessions as well as running turns. The idle
-//! chats of Code are opened again without asking.
+//! A chat opens on the agent that the host says has it: a running turn is attached to, and an idle
+//! chat is resumed there. Crew asks more of it, which is what most of this is about.
 use serde_json::{json, Value};
 
 use super::history::OpenId;
@@ -67,7 +67,14 @@ fn attach_only() -> Option<OpenHistoryOptions> {
     Some(OpenHistoryOptions { attach_only: true, ..Default::default() })
 }
 fn open_chat_how(how: Option<OpenHistoryOptions>, extra: Value, options: Value) -> (State, Vec<Effect>) {
-    let mut state = State::default();
+    open_chat_in(State::default(), how, extra, options)
+}
+fn open_chat_in(
+    mut state: State,
+    how: Option<OpenHistoryOptions>,
+    extra: Value,
+    options: Value,
+) -> (State, Vec<Effect>) {
     state.agent_configs.push(
         serde_json::from_value(json!({
             "id": "config", "name": "Agent", "command": "agent", "args": []
@@ -92,6 +99,16 @@ fn listed(state: &mut State, id: OpenId, owners: Value) -> Vec<Effect> {
         Event::AgentCommandDone(Effect::ListHostAgents { open: id }, owners),
     )
 }
+/// The host has `owners` for an idle chat: it is resumed there, which the host answers itself.
+fn resumed(state: &mut State, id: OpenId, owners: Value) -> Vec<Effect> {
+    let fx = listed(state, id, owners);
+    assert!(!fx.iter().any(|e| matches!(e, Effect::SpawnAgent { .. })), "{fx:?}");
+    let resume = fx
+        .into_iter()
+        .find(|e| matches!(e, Effect::ResumeSession { agent_id, .. } if agent_id == "host"))
+        .expect("the chat is resumed on the agent that has it");
+    run(state, Event::AgentCommandDone(resume, json!({})))
+}
 fn assert_attached(state: &State, fx: &[Effect]) {
     assert_eq!(state.sessions["s1"].agent_id, "host");
     assert_eq!(
@@ -108,15 +125,15 @@ fn assert_attached(state: &State, fx: &[Effect]) {
         .any(|e| matches!(e, Effect::ActionResolved { request: 7, .. })));
 }
 #[test]
-fn idle_host_session_attaches_without_spawn_resume_or_load() {
+fn an_idle_chat_goes_on_with_the_agent_that_has_it() {
     let (mut state, id) = opening(false);
-    let fx = listed(&mut state, id, owners("config"));
+    let fx = resumed(&mut state, id, owners("config"));
     assert_attached(&state, &fx);
     assert!(!state.sessions["s1"].active_turn);
     assert_eq!(state.sessions["s1"].agent_working, Some(true));
     assert_eq!(
-        state.sessions["s1"].background_commands.as_ref().unwrap()["revision"],
-        json!(3)
+        state.sessions["s1"].background_commands.as_ref().unwrap()["revision"].as_f64(),
+        Some(3.0)
     );
     assert!(state.agents["host"]["capabilities"]["loadSession"] == json!(true));
     assert_eq!(
@@ -126,9 +143,17 @@ fn idle_host_session_attaches_without_spawn_resume_or_load() {
     );
 }
 #[test]
+fn an_agent_that_cannot_open_a_chat_again_keeps_the_one_of_crew_that_it_has() {
+    let (mut state, id) = opening(false);
+    let mut owners = owners("config");
+    owners[0]["capabilities"] = json!({});
+    let fx = listed(&mut state, id, owners);
+    assert_attached(&state, &fx);
+}
+#[test]
 fn an_adopted_idle_chat_does_not_take_the_model_picked_in_another_chat() {
     let (mut state, id) = opening(false);
-    listed(&mut state, id, owners("config"));
+    resumed(&mut state, id, owners("config"));
     let update = json!({ "_onConfigOptionsUpdate": { "agentId": "host", "sessionId": "s1", "configOptions": [{
         "id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "own",
         "options": [{ "value": "own", "name": "Own" }, { "value": "other", "name": "Other" }]
@@ -146,23 +171,47 @@ fn an_adopted_idle_chat_does_not_take_the_model_picked_in_another_chat() {
         .any(|e| matches!(e, Effect::SetConfigOption { .. } | Effect::SetModel { .. })));
 }
 #[test]
-fn an_idle_chat_outside_crew_reopens_on_its_own_model_and_asks_nobody() {
+fn a_chat_of_crew_stays_on_the_hosts_model_and_another_goes_back_to_its_own() {
     let model = |current: &str| {
         json!([{ "id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": current,
             "options": [{ "value": "own", "name": "Own" }, { "value": "default", "name": "Default" }] }])
     };
-    let (mut state, fx) = open_chat(json!({ "turnActive": false }), model("own"));
-    assert_eq!(lookup(&fx), None, "it would wait for an answer that changes nothing");
-    let resume = finish_spawn_and_expect_resume(&mut state, fx);
-    let fx = run(
-        &mut state,
-        Event::AgentCommandDone(resume, json!({ "configOptions": model("default") })),
-    );
-    assert!(
-        fx.iter().any(|e| matches!(e, Effect::SetConfigOption { config_id, value, .. }
-            if config_id == "model" && *value == json!("own"))),
-        "{fx:?}"
-    );
+    for crew in [true, false] {
+        let (mut state, id) = opening_of(json!({ "crew": crew, "turnActive": false }), model("own"));
+        let fx = listed(&mut state, id, owners("config"));
+        let resume = fx
+            .into_iter()
+            .find(|e| matches!(e, Effect::ResumeSession { agent_id, .. } if agent_id == "host"))
+            .expect("the chat is resumed on the agent that has it");
+        let fx = run(
+            &mut state,
+            Event::AgentCommandDone(resume, json!({ "configOptions": model("default") })),
+        );
+        let goes_back = fx.iter().any(|e| {
+            matches!(e, Effect::SetConfigOption { config_id, value, .. }
+                if config_id == "model" && *value == json!("own"))
+        });
+        assert_eq!(goes_back, !crew, "{fx:?}");
+    }
+}
+/// The host gives the chats of Crew to other agents by itself, and the old one can still run.
+#[test]
+fn a_running_turn_of_crew_is_looked_for_also_when_the_agent_of_before_is_connected() {
+    for crew in [true, false] {
+        let mut state = State::default();
+        state.agents.insert("old".into(), json!({ "id": "old" }));
+        state.agent_status.insert("old".into(), json!("connected"));
+        let extra = json!({ "crew": crew, "turnActive": true });
+        let (mut state, fx) = open_chat_in(state, None, extra, json!([]));
+        let Some(id) = lookup(&fx) else {
+            assert!(!crew);
+            assert_eq!(state.sessions["s1"].agent_id, "old");
+            continue;
+        };
+        assert!(crew, "Code opens it as before");
+        let fx = listed(&mut state, id, owners("config"));
+        assert_attached(&state, &fx);
+    }
 }
 #[test]
 fn a_running_turn_outside_crew_attaches_to_its_host_owner() {
@@ -174,7 +223,8 @@ fn a_running_turn_outside_crew_attaches_to_its_host_owner() {
 /// An idle chat of Code whose reopen on "fresh" the host refuses: a turn started on "host" since
 /// its history was read. Returns what the open does then.
 fn refused_reopen() -> (State, Vec<Effect>) {
-    let (mut state, fx) = open_chat(json!({ "turnActive": false }), json!([]));
+    let (mut state, id) = opening_of(json!({ "turnActive": false }), json!([]));
+    let fx = listed(&mut state, id, json!([]));
     let resume = finish_spawn_and_expect_resume(&mut state, fx);
     let fx = refuse(&mut state, resume);
     assert_eq!(state.sessions["s1"].last_error, Some(None), "it is no failure yet");
@@ -220,6 +270,8 @@ fn a_turn_the_host_still_gets_ready_shows_once_its_prompt_is_in_the_log() {
     let fx = listed(&mut state, id, owners);
     assert_attached(&state, &fx);
     assert!(!state.sessions["s1"].active_turn, "it may be stopped before the agent has it");
+    let end = fx.into_iter().find(|e| matches!(e, Effect::EndReplay { .. })).expect("the open is over");
+    run(&mut state, Event::ReplayEnd(end));
     run(&mut state, heard_prompt());
     assert!(state.sessions["s1"].active_turn);
 }
@@ -252,14 +304,12 @@ fn an_agent_that_is_not_in_the_list_starts_once_the_list_was_read_again() {
             state.agent_configs = configs;
         }
         let fx = run(&mut state, Event::AgentConfigsRead(id));
-        let id = lookup(&fx).expect("somebody may have it by now");
-        let fx = listed(&mut state, id, json!([]));
-        assert_eq!(read_again(&fx), None, "once per open");
+        assert_eq!((read_again(&fx), lookup(&fx)), (None, None), "once per open");
         assert_eq!(starts(&fx), is_there);
     }
     let (mut state, id) = opening(false);
     state.agent_configs.clear();
-    let fx = listed(&mut state, id, owners("config"));
+    let fx = resumed(&mut state, id, owners("config"));
     assert_attached(&state, &fx);
 }
 #[test]
@@ -327,7 +377,8 @@ fn attaching(turn_live: bool) -> (State, OpenId) {
 fn an_attach_takes_the_agent_that_has_the_chat() {
     for turn_live in [true, false] {
         let (mut state, id) = attaching(turn_live);
-        let fx = listed(&mut state, id, owners("config"));
+        let answer = if turn_live { listed } else { resumed };
+        let fx = answer(&mut state, id, owners("config"));
         assert_attached(&state, &fx);
         assert_eq!(state.sessions["s1"].active_turn, turn_live);
     }
@@ -388,7 +439,7 @@ fn owner_dies_during_lookup_falls_back_to_resume() {
 #[test]
 fn mismatched_owner_is_adopted_without_poisoning_reuse_key() {
     let (mut state, id) = opening(false);
-    let fx = listed(&mut state, id, owners("other-config"));
+    let fx = resumed(&mut state, id, owners("other-config"));
     assert_attached(&state, &fx);
     assert!(state.config_to_live_agent.is_empty());
 }
@@ -398,7 +449,7 @@ fn preferred_config_wins_among_owners() {
     let mut entries = owners("other").as_array().unwrap().clone();
     entries[0]["id"] = json!("other");
     entries.extend(owners("config").as_array().unwrap().clone());
-    let fx = listed(&mut state, id, json!(entries));
+    let fx = resumed(&mut state, id, json!(entries));
     assert_attached(&state, &fx);
 }
 #[test]
@@ -406,7 +457,7 @@ fn own_account_and_other_project_keep_their_reuse_scope() {
     let (mut state, id) = opening(false);
     state.book.own_account_chats.insert("s1".into());
     state.book.projects = vec![json!({"id": "selected-project", "path": "/elsewhere"})];
-    let fx = listed(&mut state, id, owners("config"));
+    let fx = resumed(&mut state, id, owners("config"));
     assert_attached(&state, &fx);
     assert_eq!(
         state.config_to_live_agent
@@ -453,7 +504,7 @@ fn host_reports_during_listing_win_over_its_snapshot() {
             commands: json!([{ "toolCallId": "cmd", "status": "running" }]),
         }),
     );
-    let fx = listed(&mut state, id, owners("config"));
+    let fx = resumed(&mut state, id, owners("config"));
     assert_attached(&state, &fx);
     assert_eq!(state.sessions["s1"].agent_working, Some(false));
     let commands = state.sessions["s1"].background_commands.as_ref().unwrap();
