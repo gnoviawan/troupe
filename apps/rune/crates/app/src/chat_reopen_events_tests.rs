@@ -251,7 +251,12 @@ fn a_report_that_came_while_the_host_was_asked_wins_over_an_older_list() {
     hear(&mut s, ended_turn(call, Some("claude")));
     let report = json!({ "_onBackgroundCommands": { "agentId": "agent-3", "sessionId": CHAT, "revision": 4, "commands": [] } });
     s.acp_step(serde_json::from_value(report).expect("an event"));
-    host_agents(&mut s, owner());
+    let stopped = json!({ "_onAgentWorking": { "agentId": "agent-3", "sessionId": CHAT, "working": false } });
+    s.acp_step(serde_json::from_value(stopped).expect("an event"));
+    let mut agents = owner();
+    agents[0]["workingSessions"] = json!([CHAT]);
+    host_agents(&mut s, agents);
+    assert_eq!(s.session.chat.acp.sessions[CHAT].agent_working, Some(false), "queued prompts would wait for good");
     let commands = s.session.chat.acp.sessions[CHAT].background_commands.clone().expect("its commands");
     assert_eq!((commands["revision"].as_f64(), &commands["commands"]), (Some(4.0), &json!([])));
 }

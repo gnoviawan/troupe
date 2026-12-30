@@ -62,10 +62,12 @@ impl State {
             let revision = owner.pointer("/backgroundCommands/revision").and_then(Value::as_f64).unwrap_or(0.0);
             let commands = owner.pointer("/backgroundCommands/sessions").and_then(|all| all.get(&session_id));
             // A report that came during the read can be newer than the list.
-            let reported = self
-                .book
-                .host_reports
-                .get(&(session_id.clone(), agent_id.clone()))
+            let reports = self.book.host_reports.get(&(session_id.clone(), agent_id.clone()));
+            let working = reports
+                .and_then(|reports| reports.working)
+                .filter(|(_, seq)| *seq > open.report_seq)
+                .map_or_else(|| lists(owner, "workingSessions"), |(working, _)| working);
+            let reported = reports
                 .and_then(|reports| reports.background_commands.as_ref())
                 .filter(|(list, _)| js::finite(list.get("revision")).is_some_and(|held| held >= revision));
             let mut commands = reported.map_or_else(
@@ -74,7 +76,7 @@ impl State {
             );
             commands["agentId"] = json!(agent_id);
             if let Some(session) = self.sessions.get_mut(&session_id) {
-                session.agent_working = Some(lists(owner, "workingSessions"));
+                session.agent_working = Some(working);
                 session.background_commands = Some(commands);
             }
             if let Some(open) = self.book.history.opens.get_mut(&id) {

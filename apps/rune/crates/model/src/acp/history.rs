@@ -94,7 +94,7 @@ pub(crate) struct Open {
     begun: Option<String>,
     live_agent: String,
     /// `hostReportSeq()` when the agent was looked for.
-    report_seq: u64,
+    pub(super) report_seq: u64,
     capabilities: Value,
     /// The session's controls before the reopen call.
     baseline: Option<[Value; 3]>,
