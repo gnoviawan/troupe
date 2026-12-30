@@ -743,3 +743,20 @@ fn a_failed_launch_in_another_project_brings_the_empty_chat_back() {
         assert_eq!(s.draft(&host()).expect("the draft").edit.text, "go", "it still holds the message");
     }
 }
+
+#[test]
+fn a_failed_launch_leaves_what_was_opened_meanwhile_on_screen() {
+    let opened: [fn(&mut State); 2] = [|s| s.open_snapshots(), |s| s.new_chat.quick = Some(crate::new_chat::QuickView::Launcher)];
+    for open in opened {
+        let mut s = empty_chat("/w/alpha");
+        s.launch_workspace_act(&host(), WorkspaceAct::Mode(Mode::Existing));
+        send(&mut s);
+        s.session.composer.launching.as_mut().expect("a launch").project_id = "p-b".into();
+        s.select_project("p-b");
+        open(&mut s);
+        let before = (s.route.clone(), s.new_chat.quick.clone());
+        s.launch_spawned(Err(troupe_protocol::ws::WsError { code: "SPAWN_FAILED".into(), message: "no".into(), details: None }));
+        assert_eq!(s.active_project().map(|p| p.id.as_str()), Some("p-b"));
+        assert!((s.route.clone(), s.new_chat.quick.clone()) == before);
+    }
+}
