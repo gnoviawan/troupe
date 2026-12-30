@@ -173,6 +173,8 @@ fn a_step_without_an_input_or_an_answer_never_counts() {
     assert!(!stops(|_| json!({ "kind": "execute" }), |_| done.clone()));
     let nothing = json!({ "kind": "execute", "rawInput": {} });
     assert!(!stops(|_| nothing.clone(), |_| done.clone()));
+    let fails = with(done.clone(), json!({ "status": "failed" }));
+    assert!(!stops(|_| nothing.clone(), |_| fails.clone()));
     let begin = json!({ "kind": "execute", "rawInput": input });
     for no_answer in [
         json!({}),
@@ -203,7 +205,7 @@ fn a_step_of_more_than_ten_seconds_waits_for_something() {
     let begin = Instant::now();
     let read = |step: usize, end: Instant| {
         let id = format!("call-{step}");
-        let begins = json!({ "toolCallId": id, "rawInput": { "path": "a" } });
+        let begins = json!({ "toolCallId": id, "kind": "read", "rawInput": { "path": "a" } });
         let ends = json!({ "toolCallId": id, "status": "completed", "content": text("No") });
         let circles = &turn.circles;
         assert!(!circles.hears_tool(CHAT, &begins, true, begin, || false));
@@ -248,7 +250,7 @@ fn a_member_that_waits_for_a_helper_or_a_command_is_left_alone() {
 
 #[test]
 fn a_tool_of_troupe_itself_never_counts() {
-    let done = || json!({ "status": "completed", "content": text("Still running.") });
+    let fails = || json!({ "status": "failed", "content": text("Not there.") });
     for tool in [
         json!({ "title": "mcp__troupe__subagent_status", "rawInput": { "id": "1" },
                 "_meta": { "claudeCode": { "toolName": "mcp__troupe__subagent_status" } } }),
@@ -257,11 +259,40 @@ fn a_tool_of_troupe_itself_never_counts() {
         json!({ "title": "mcp__troupe__browser", "rawInput": { "action": "screenshot" },
                 "_meta": { "claudeCode": { "toolName": "mcp__troupe__browser" } } }),
     ] {
-        assert!(!stops(|_| tool.clone(), |_| done()), "{tool}");
+        assert!(!stops(|_| tool.clone(), |_| fails()), "{tool}");
     }
     let of_an_app = json!({ "title": "Tool", "rawInput": { "server": "mail", "tool": "list",
                                                          "arguments": { "id": "1" } } });
-    assert!(stops(|_| of_an_app.clone(), |_| done()));
+    assert!(stops(|_| of_an_app.clone(), |_| fails()));
+}
+
+/// "Next page" answers "ok" each time, and each time it is another page.
+#[test]
+fn what_worked_counts_only_when_it_looked_at_something() {
+    let ok = || json!({ "status": "completed", "content": text("ok") });
+    let fails = || json!({ "status": "failed" });
+    let of_kind = |kind: &str| json!({ "kind": kind, "rawInput": { "to": "next" } });
+    for kind in ["read", "search", "fetch", "execute"] {
+        assert!(stops(|_| of_kind(kind), |_| ok()), "{kind}");
+        assert!(stops(|_| of_kind(kind), |_| fails()), "{kind}");
+    }
+    for kind in ["other", "edit", "delete", "move", "think", "switch_mode"] {
+        assert!(!stops(|_| of_kind(kind), |_| ok()), "{kind}");
+        assert!(stops(|_| of_kind(kind), |_| fails()), "{kind}");
+    }
+    let input = json!({ "server": "mail", "tool": "next_page", "arguments": {} });
+    for app in [
+        json!({ "title": "mcp__mail__next_page", "rawInput": { "to": "next" } }),
+        // Codex says of an app's tool that it is a command.
+        json!({ "kind": "execute", "title": "mail: next_page", "rawInput": input }),
+    ] {
+        assert!(!stops(|_| app.clone(), |_| ok()), "{app}");
+        assert!(stops(|_| app.clone(), |_| fails()), "{app}");
+    }
+    let mut turn = Turn::default();
+    turn.reads_same(4);
+    turn.step(of_kind("other"), ok());
+    turn.begins_anew("it came in between");
 }
 
 #[test]
@@ -270,7 +301,8 @@ fn steps_at_the_same_time_do_not_count() {
     for _ in 0..3 {
         let two = [turn.id(), turn.id()];
         for id in &two {
-            turn.tool(json!({ "toolCallId": id, "rawInput": { "path": "a.txt" } }));
+            let input = json!({ "path": "a.txt" });
+            turn.tool(json!({ "toolCallId": id, "kind": "read", "rawInput": input }));
         }
         for id in &two {
             let end = json!({ "toolCallId": id, "status": "completed", "content": text("No") });
@@ -305,7 +337,7 @@ fn steps_of_two_chats_are_not_taken_together() {
     for step in 1..=4 {
         for chat in ["one", "two"] {
             let id = format!("{chat}-{step}");
-            let begins = json!({ "toolCallId": id, "rawInput": { "path": "a" } });
+            let begins = json!({ "toolCallId": id, "kind": "read", "rawInput": { "path": "a" } });
             let ends = json!({ "toolCallId": id, "status": "completed", "content": text("No") });
             let now = Instant::now();
             assert!(!circles.hears_tool(chat, &begins, true, now, || false));
@@ -455,7 +487,7 @@ fn a_step_counts_once_with_the_input_it_had_in_the_end() {
     let mut turn = Turn::default();
     let mut read = |path: &str| {
         let id = turn.id();
-        turn.tool(json!({ "toolCallId": id, "rawInput": { "path": "" } }));
+        turn.tool(json!({ "toolCallId": id, "kind": "read", "rawInput": { "path": "" } }));
         turn.update(json!({ "toolCallId": id, "rawInput": { "path": path } }));
         let end = json!({ "toolCallId": id, "status": "completed", "content": text("No") });
         let stops = turn.update(end.clone());

@@ -5,8 +5,14 @@
 //!
 //! Every step of a member passes here. Of each the host keeps a fingerprint,
 //! in memory and for as long as the turn goes on; nothing a step says is kept
-//! or logged. In doubt a step counts as another one, so an AI that does not
-//! tell the input or the answer of its steps is never stopped:
+//! or logged. In doubt a step counts as another one.
+//!
+//! A step that failed counts, whatever it was. One that worked counts only when
+//! it looked at something and says what it saw ([`LOOKS`]): the next page, one
+//! more row or a message sent answer "ok" each time, and that is good work.
+//!
+//! An AI that does not tell the input or the answer of its steps is never
+//! stopped:
 //!
 //! - Claude, Codex, Cursor and OpenCode tell both. The answer of a command comes
 //!   from Claude and Codex in pieces, as `_meta.terminal_output_delta`.
@@ -43,6 +49,9 @@ const NEW_EACH_TIME: [&str; 6] = [
     "jobID",
     "outputPath",
 ];
+/// The kinds of steps that look at something and say what they saw. A command
+/// may do more than that, but one that prints nothing never counts.
+const LOOKS: [&str; 4] = ["read", "search", "fetch", "execute"];
 /// Fields whose words are no answer by themselves.
 const SAYS_NOTHING: [&str; 3] = ["type", "status", "mimeType"];
 /// How a command ended. A zero says that nothing went wrong, and no more.
@@ -90,6 +99,8 @@ struct Step {
     is_beside: bool,
     /// It is a tool of the host itself.
     is_hosts: bool,
+    /// It is a tool of an app. Codex says that such a one is a command.
+    is_apps: bool,
 }
 
 /// What one event says of a step.
@@ -103,7 +114,7 @@ struct Heard<'a> {
 
 /// The end of a step, with the fingerprint of its answer when it told one.
 struct End {
-    status: &'static str,
+    has_failed: bool,
     answer: Option<Fingerprint>,
 }
 
@@ -252,6 +263,7 @@ impl Step {
             has_printed: false,
             is_beside,
             is_hosts: false,
+            is_apps: false,
         }
     }
 
@@ -267,6 +279,8 @@ impl Step {
             self.kind = kind.to_string();
         }
         self.is_hosts |= is_hosts_own(tool, &self.kind);
+        let called = &tool["rawInput"];
+        self.is_apps |= called["server"].is_string() && called["tool"].is_string();
         self.title = title.or(self.title);
         self.input = input.or(self.input);
         self.places = places.or(self.places);
@@ -280,17 +294,17 @@ impl Step {
         end
     }
 
-    /// `None` when the AI did not tell the input or the answer.
+    /// `None` when the step does not count, see the module.
     fn print(self, end: &End) -> Option<Fingerprint> {
         let input = self.input?;
-        if end.answer.is_none() && !self.has_printed {
+        let has_answer = end.answer.is_some() || self.has_printed;
+        let looks = !self.is_apps && LOOKS.contains(&self.kind.as_str());
+        if !end.has_failed && !(looks && has_answer) {
             return None;
         }
         let mut all = Sha256::new();
-        for text in [self.kind.as_str(), end.status] {
-            all.update(text.as_bytes());
-            all.update([0]);
-        }
+        all.update(self.kind.as_bytes());
+        all.update([0, u8::from(end.has_failed)]);
         all.update(input);
         all.update(self.printed.finalize());
         for part in [self.title, self.places, end.answer] {
@@ -303,9 +317,9 @@ impl Step {
 
 impl<'a> Heard<'a> {
     fn of(tool: &'a Value, id: &str) -> Self {
-        let status = match tool["status"].as_str() {
-            Some("completed") => Some("completed"),
-            Some("failed") => Some("failed"),
+        let has_failed = match tool["status"].as_str() {
+            Some("completed") => Some(false),
+            Some("failed") => Some(true),
             _ => None,
         };
         let exit = &tool["_meta"]["terminal_exit"]["exit_code"];
@@ -316,8 +330,8 @@ impl<'a> Heard<'a> {
             title: Marks::of(&[&tool["title"]], id, None),
             input: Marks::of(&[&tool["rawInput"]], id, None),
             places: Marks::of(&[&tool["locations"]], id, None),
-            end: status.map(|status| End {
-                status,
+            end: has_failed.map(|has_failed| End {
+                has_failed,
                 answer: Marks::of(&[&tool["rawOutput"], &tool["content"], exit], id, notes),
             }),
         }
