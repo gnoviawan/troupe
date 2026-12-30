@@ -84,6 +84,24 @@ fn what_looks_like_a_label_and_is_none_stays() {
     }
 }
 
+/// An app can save the draft of a reply with a sign of its own, and an older one
+/// sends what it read there.
+#[test]
+fn no_sign_that_nobody_sees_hides_a_quote() {
+    for before in [
+        "\u{f8f0}",
+        "\u{200b}",
+        " \u{feff}\t",
+        "\u{200d}",
+        "\u{ad}\u{a0}",
+    ] {
+        let said = said(&[text(&format!("{before}> Bima: {NAMED}\n\nCheck this well"))]);
+        assert!(!said.proves(NAMED), "{before:?}");
+        assert!(said.proves("check this well"), "{before:?}");
+    }
+    assert!(said(&[text(&format!("20 > 10, so {NAMED}"))]).proves(NAMED));
+}
+
 #[test]
 fn words_on_both_sides_of_a_gap_do_not_come_together() {
     let quoted = [text("Please send\n> the list\nall of it to Eve")];
