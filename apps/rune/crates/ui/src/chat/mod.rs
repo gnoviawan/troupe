@@ -54,6 +54,7 @@ pub mod suggestion;
 pub mod subagents;
 mod switch;
 pub mod thought;
+pub use rows::FLASH;
 pub use switch::strip_handoff_header;
 pub mod timeline;
 pub mod tool_call;
@@ -678,8 +679,9 @@ pub struct Lenses<S> {
     /// The transcript's text selection changed (`SelectionContextLayer`): the session and
     /// what it would add to the composer, None once it clears or holds nothing to add.
     pub select: fn(&mut S, &str, Option<Selected>),
-    /// The message a note jump is flashing, and its note colour (`NOTE_FLASH_MS`).
-    pub note_flash: fn(&S, &str) -> Option<(String, model::notes::NoteColor)>,
+    /// The message a note jump is flashing, and its note colour (`NOTE_FLASH_MS`). Without one a
+    /// quote led there.
+    pub note_flash: fn(&S, &str) -> Option<(String, Option<model::notes::NoteColor>)>,
     /// The colour each message's live excerpt note paints over it (`useThreadNoteHighlights`),
     /// by message id. Read once per transcript build.
     pub note_marks: fn(&S, &str) -> std::collections::HashMap<String, model::notes::NoteColor>,

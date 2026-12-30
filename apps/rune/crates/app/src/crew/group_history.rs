@@ -2,6 +2,7 @@
 //! (`composer_keys`).
 
 use model::crew_mentions;
+use model::crew_via::split;
 use model::prompt_history::{self, Direction};
 use rune::{Key, KeyEvent, Mods, Tx};
 
@@ -32,8 +33,10 @@ impl GroupRoom {
     fn written(&self) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
         for message in self.room.messages().into_iter().rev().filter(|message| message.routine.is_none()) {
-            if !message.text.trim().is_empty() && out.last() != Some(&message.text) {
-                out.push(message.text.clone());
+            // What a message answers is not a part of its words.
+            let typed = split(&message.text).1;
+            if !typed.trim().is_empty() && out.last().is_none_or(|last| last != typed) {
+                out.push(typed.to_owned());
             }
         }
         out

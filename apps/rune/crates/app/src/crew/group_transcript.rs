@@ -258,7 +258,8 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
         let drawn = drawn.key(key(item));
         let drawn = match item {
             Item::Message(message) => super::unseen::message(s, drawn, &page.talk, &message.id),
-            _ => drawn,
+            Item::Turn(turn) => super::reply::marked(s, look, &turn.id, drawn),
+            Item::Chain { .. } => drawn,
         };
         content = content.children(lines).child(drawn);
     }
@@ -366,13 +367,22 @@ fn empty(p: &Page) -> El {
 fn written(p: &Page, message: &Message) -> El {
     let named: Vec<&CrewMemberView> = message.mentions.iter().filter_map(|id| p.member(id)).collect();
     let via = model::crew_via::words(message.via.as_deref());
-    let has_words = !message.text.trim().is_empty();
+    // What a phone's message quotes is drawn by `elsewhere`.
+    let (reply, typed) = if message.via.is_some() { (None, message.text.as_str()) } else { model::crew_via::split(&message.text) };
+    let has_words = !typed.trim().is_empty();
     let files = super::group_file_view::files(p, message);
-    let body = (has_words || files.is_none()).then(|| {
+    let body = (has_words || files.is_none() || reply.is_some()).then(|| {
         let draws = if message.via.is_some() { super::written::elsewhere } else { super::written::plain };
-        super::unseen::words(p.s, draws(p.s, p.look(), &message.text, &named), &p.talk, &message.id)
+        let words = draws(p.s, p.look(), typed, &named);
+        let is_shown = |to: &str| p.reading.items.iter().any(|item| matches!(item, Item::Turn(turn) if turn.id == to));
+        let quote = reply.map(|reply| super::reply::quote(p.s, p.t, p.look().prose(), (&p.talk, &message.id), &reply, is_shown, p.phone).0);
+        let words = match quote {
+            Some(quote) => super::reply::over(quote, typed, words),
+            None => words,
+        };
+        super::unseen::words(p.s, words, &p.talk, &message.id)
     });
-    let own = p.said(&message.id, &message.text);
+    let own = p.said(&message.id, typed);
     let copy = (!p.phone && has_words).then(|| talk::copy(p.s, p.look(), own));
     talk::held(p.look(), talk::written(p.look(), via, files, copy, body), own, false)
 }

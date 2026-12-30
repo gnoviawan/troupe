@@ -15,7 +15,7 @@ pub(crate) const FORWARDED: &str = "> Forwarded from Rudi:\n\
 > Java Preanger is out until Thursday, the truck broke down on the way from Bandung\n\n\
 Put only what we have in the post.";
 
-fn chat(s: &mut State, rows: &[(&str, &str, &str, bool)]) {
+pub(super) fn chat(s: &mut State, rows: &[(&str, &str, &str, bool)]) {
     super::group_scenes::crew(s, super::group_scenes::groups());
     s.crew.enter(CrewPage::Member { id: "raka".into() });
     s.crew.member_chat = MemberChat::Open { member_id: "raka".into(), chat_id: "crew-raka".into() };
@@ -52,8 +52,13 @@ pub fn chat_via_light_scene(s: &mut State) {
 
 /// `--scene code-crew-chat-via`: the same chat as a Code tab.
 pub fn code_chat_via_scene(s: &mut State) {
+    chat_tab(s, chat_via_scene);
+}
+
+/// Raka's chat as `scene` has it, in a Code tab.
+pub(super) fn chat_tab(s: &mut State, scene: fn(&mut State)) {
     super::code_scenes::with_project(s);
-    chat_via_scene(s);
+    scene(s);
     let raka = json!({"id": "crew-raka", "agentId": "assistant", "status": "active", "title": null, "activeTurn": false});
     s.session.chat.acp.sessions.insert("crew-raka".into(), serde_json::from_value(raka).expect("scene session"));
     s.crew.mode = WorkspaceMode::Code;

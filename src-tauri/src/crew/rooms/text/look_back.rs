@@ -4,7 +4,7 @@
 
 use super::elsewhere::{teammate, when, who_asked};
 use super::files::with_names;
-use super::{flat, one_line, why};
+use super::{flat, one_line, why, without_quotes, written};
 use crate::crew::place::Place;
 use crate::crew::rooms::model::TurnState;
 use crate::crew::rooms::store::{cut, AskedBy, By, Piece};
@@ -162,19 +162,24 @@ fn line(crew: &CrewState, piece: &Piece, words: &[String], now: i64) -> String {
     let what = match (&piece.by, &piece.text) {
         (By::Itself, text) => {
             let request = piece.asked.request().or(piece.ask.as_deref());
-            let request =
-                request.map(|request| with_names(excerpt(request, words, MAX_ASKED), &piece.files));
+            let request = request.map(|request| {
+                let typed = excerpt(&without_quotes(request), words, MAX_ASKED);
+                with_names(typed, &piece.files)
+            });
             let asked = who_asked(&piece.asked, request);
             match text {
                 Some(text) => format!("{asked} You said: {}", said(text)),
                 None => format!("{asked} {}", ended(piece)),
             }
         }
-        (by, text) => format!(
-            "{}: {}",
-            speaker(by),
-            said(text.as_deref().unwrap_or_default())
-        ),
+        (by, text) => {
+            let text = text.as_deref().unwrap_or_default();
+            let text = match by {
+                By::User => written(text),
+                _ => text.to_string(),
+            };
+            format!("{}: {}", speaker(by), said(&text))
+        }
     };
     format!(
         "- {}, {what} [turn {}]",

@@ -5,11 +5,13 @@
 use std::ops::Range;
 
 use model::crew_routines::Status;
+use model::crew_via::Reply;
 use rune::TextEdit;
 use serde_json::{json, Value};
 use troupe_protocol::ws::{WsError, WsRequestType};
 
 use super::members::Call;
+use super::reply::ToOne;
 use super::rooms::{GroupRoom, RoomCall};
 use crate::composer_drafts::{add_below, step, track, Step, READ_RETRY};
 use crate::sync::{Pending, CLOSED};
@@ -20,10 +22,10 @@ fn store_key(group: &str) -> String {
 }
 
 /// The draft as the store holds it: its text, where the names in it are, the words that are offered
-/// over it, and the message that is being taken back. Empty for no draft.
+/// over it, the message that is being taken back, and the one that it answers. Empty for no draft.
 fn stored(room: &GroupRoom) -> String {
     let edit = &room.draft;
-    if edit.text.is_empty() && room.back.is_none() && room.taking.is_none() {
+    if edit.text.is_empty() && room.reply.is_none() && room.back.is_none() && room.taking.is_none() {
         return String::new();
     }
     let names: Vec<Value> = edit
@@ -37,7 +39,16 @@ fn stored(room: &GroupRoom) -> String {
     if let Some(taking) = &room.taking {
         draft["taking"] = json!([taking.id, taking.words, taking.files]);
     }
+    if let Some(ToOne { member, quote }) = &room.reply {
+        draft["reply"] = json!([quote.name, quote.words, member]);
+    }
     draft.to_string()
+}
+
+/// Which message the draft answers.
+fn read_reply(value: &Value) -> Option<ToOne> {
+    let part = |n: usize| value.get("reply")?.get(n)?.as_str();
+    Some(ToOne { quote: Reply::to(part(0)?, part(1)?)?, member: part(2)?.to_owned() })
 }
 
 fn read_stored(value: &Value) -> Option<(String, Vec<(Range<usize>, String)>)> {
@@ -124,7 +135,7 @@ fn insert(edit: &mut TextEdit, text: &str, names: &[(Range<usize>, String)]) {
 impl GroupRoom {
     /// Something is written here that did not go out.
     pub(super) fn has_words(&self) -> bool {
-        !self.draft.text.trim().is_empty() || self.back.is_some() || self.taking.is_some()
+        !self.draft.text.trim().is_empty() || self.reply.is_some() || self.back.is_some() || self.taking.is_some()
     }
 
     /// What the store has for the field is known, so the field can be written over.
@@ -327,6 +338,7 @@ impl State {
         if room.saved.touched || !room.draft.text.is_empty() {
             return;
         }
+        room.reply = room.reply.take().or_else(|| read_reply(&value));
         let Some((text, mut names)) = read_stored(&value) else {
             return;
         };

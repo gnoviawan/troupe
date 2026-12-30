@@ -21,6 +21,28 @@ pub(crate) struct Browse {
     pub(crate) shown: String,
 }
 
+/// A queued prompt's typed text (its display blocks, else its blocks), and whether it is
+/// text only, so Edit can take it back. A prompt recorded under other words cannot: Edit would
+/// send those words in its place.
+pub(crate) fn queued_text(item: &Value) -> (String, bool) {
+    let blocks = item
+        .get("displayBlocks")
+        .and_then(Value::as_array)
+        .or_else(|| item.get("blocks").and_then(Value::as_array));
+    let blocks = blocks.map(Vec::as_slice).unwrap_or_default();
+    let text = blocks
+        .iter()
+        .filter(|b| b.get("type").and_then(Value::as_str) == Some("text"))
+        .filter_map(|b| b.get("text").and_then(Value::as_str))
+        .collect();
+    let editable = !blocks.is_empty()
+        && item.get(model::acp::prompt::RECORD_DISPLAY) != Some(&Value::Bool(true))
+        && blocks
+            .iter()
+            .all(|b| b.get("type").and_then(Value::as_str) == Some("text"));
+    (text, editable)
+}
+
 impl State {
     /// A chat runs a turn, or its agent works on its own while the chat is live
     /// (`sessionTurnBusy`): Send turns into Stop and Escape stops it.

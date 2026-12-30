@@ -28,6 +28,7 @@ code-crew-chat-group
 code-crew-chat-knows
 code-crew-chat-learned
 code-crew-chat-remembered
+code-crew-chat-reply 1440x900 390x844 320x640
 code-crew-chat-routine
 code-crew-chat-via 1440x900 390x844 320x640
 code-crew-chat-via-light
@@ -39,6 +40,8 @@ code-crew-folded
 code-crew-group
 code-crew-group-beside 1440x900 1024x768
 code-crew-group-box-skills
+code-crew-group-replied 1440x900 390x844 320x640
+code-crew-group-reply 1440x900 390x844 320x640
 code-crew-group-routine-new
 code-crew-group-routines
 code-crew-group-settings
@@ -217,6 +220,7 @@ crew-chat-paused
 crew-chat-pictures
 crew-chat-remembered
 crew-chat-remembered-undone
+crew-chat-reply 1440x900 390x844 320x640
 crew-chat-routine
 crew-chat-routine-closed
 crew-chat-routine-offer
@@ -336,6 +340,8 @@ crew-group-pictures-shapes
 crew-group-read-already
 crew-group-remembered
 crew-group-remembered-kept
+crew-group-replied 1440x900 390x844 320x640
+crew-group-reply 1440x900 390x844 320x640
 crew-group-routine
 crew-group-routine-offer
 crew-group-routines 1440x900 390x844 320x640

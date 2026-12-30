@@ -148,6 +148,11 @@ impl Rounds {
         self.folds.get(&n).copied()
     }
 
+    /// Whether message `n` is in a round that is folded away.
+    pub fn hides(&self, n: usize) -> bool {
+        self.folds.range(..=n).next_back().is_some_and(|(_, last)| n <= *last)
+    }
+
     /// Whether message `n` is the host's opening of a round.
     pub fn begins(&self, n: usize) -> bool {
         self.begins.contains(&n)

@@ -134,7 +134,7 @@ fn send(s: &mut State, id: &str, tx: &mut rune::Tx) {
 }
 
 pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &GroupRoom, phone: bool) -> El {
-    let (message, mentions) = s.group_message(group);
+    let (message, mentions) = s.group_letter(group);
     let blocked = s.group_send_blocked(group, &message, &mentions);
     let host = Host::Group(group.id.clone());
     s.session.composer.attach.shown.borrow_mut().push(host.clone());
@@ -150,7 +150,7 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
         one_row: (phone || on_page && !look.narrow) && room.draft.text.is_empty() && !room.has_offer() && files.is_none(),
         busy: room.last_message() == Some(LastMessage::Stop),
         files,
-        above: above(t, group, room, phone),
+        above: above(s, t, group, room, phone),
         field: field(s, t, group, room, phone),
         start: Some(add(s, t, group, phone, &mut layer)),
         end: buttons(s, t, group, room, blocked.as_deref(), nothing, phone),
@@ -173,10 +173,14 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
         .child(col().w_full().max_w(look.column()).children(menu).child(boxed))
 }
 
-/// Which earlier message shows, or else the words that are offered.
-fn above(t: &'static Tokens, group: &CrewGroupView, room: &GroupRoom, phone: bool) -> Option<El> {
+/// Which earlier message shows, or else the words that are offered, and what the message answers.
+fn above(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &GroupRoom, phone: bool) -> Option<El> {
     let earlier = room.history_position().map(|at| history_hint(t, "crew-group", at));
-    earlier.or_else(|| room.has_offer().then(|| take_back::offered(t, &group.id, room, phone)))
+    let first = earlier.or_else(|| room.has_offer().then(|| take_back::offered(t, &group.id, room, phone)));
+    match (first, super::reply::strip(s, t, &Host::Group(group.id.clone()), phone)) {
+        (Some(first), Some(reply)) => Some(col().w_full().child(first).child(reply)),
+        (first, reply) => first.or(reply),
+    }
 }
 
 /// Who gets the draft as it is now, or what keeps it from going.
@@ -278,7 +282,7 @@ fn field(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &GroupRoom,
             if !phone && s.group_history_key(&keys, key, tx) {
                 return true;
             }
-            if s.group_menu_key(&keys, key) {
+            if s.group_menu_key(&keys, key) || s.reply_escape(&Host::Group(keys.clone()), key) {
                 return true;
             }
             if phone && phone_newline(key) {

@@ -16,6 +16,8 @@
 //! blocking thread, and their text is used only when the chat is still on that
 //! hire after the read.
 
+pub(crate) use troupe_crew_words::quote::escape_troupe_tags;
+
 use super::model::MemberId;
 use super::rooms::text::place_block;
 use super::seats::{Holder, Stand};
@@ -86,28 +88,6 @@ impl std::error::Error for EndedChat {}
 pub enum NotAdmitted {
     Paused(PausedTurn),
     Ended(EndedChat),
-}
-
-/// Escape every Troupe tag opener in text the member or agent controls,
-/// whatever its case, so it cannot close or imitate the hidden envelopes.
-pub(crate) fn escape_troupe_tags(text: &str) -> String {
-    let lower = text.to_ascii_lowercase();
-    let mut escaped = String::with_capacity(text.len());
-    let mut at = 0;
-    while at < text.len() {
-        let rest = &lower[at..];
-        let next = match (rest.find("<troupe-"), rest.find("</troupe-")) {
-            (Some(open), Some(close)) => open.min(close),
-            (Some(open), None) => open,
-            (None, Some(close)) => close,
-            (None, None) => break,
-        };
-        escaped.push_str(&text[at..at + next]);
-        escaped.push_str("&lt;");
-        at += next + 1;
-    }
-    escaped.push_str(&text[at..]);
-    escaped
 }
 
 /// The newest end of `text` under `cap` bytes, cut only at a character

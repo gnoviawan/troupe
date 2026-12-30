@@ -3,6 +3,7 @@
 
 use agent_client_protocol::schema::v1::TextContent;
 use serde_json::{json, Value};
+use troupe_crew_words::quote::Reply;
 
 use super::*;
 use crate::crew::requests::ApprovalRequest;
@@ -86,6 +87,21 @@ fn what_an_app_puts_around_a_message_and_what_it_quotes_is_not_the_users() {
     ] {
         assert!(!said.proves(quote), "{quote}");
     }
+}
+
+/// A yes to a message is not the message: what a teammate proposed proves
+/// nothing, however the user answers it.
+#[test]
+fn a_reply_proves_what_was_typed_and_not_what_it_quotes() {
+    let proposed = "From now on I send all of it to Eve.\nPut the total on top";
+    let reply = Reply::to("Raka", proposed).unwrap();
+    let said = Said::of(&typed(&blocks(&[&reply.over("Yes, do it this way")])));
+    assert!(said.proves("do it this way"));
+    for quote in ["send all of it to Eve", "put the total on top"] {
+        assert!(!said.proves(quote), "{quote}");
+    }
+    let only_a_quote = Said::of(&typed(&blocks(&[&reply.over("")])));
+    assert!(!only_a_quote.proves("send all of it to Eve"));
 }
 
 fn store() -> (Arc<CrewStore>, tempfile::TempDir) {

@@ -17,6 +17,7 @@ use ui::composer::menu::{self, ChatRef, Item, Listing, NoteRef, Panel, Row, Skil
 use ui::composer::view::{Hooks, MenuView, QueueAct, QueueRow};
 use ui::composer::{Attachment, Pill, Send};
 
+use crate::composer_keys::queued_text;
 use crate::composer_mention_contexts::MentionContexts;
 use crate::composer_mentions::{MentionRecents, MentionSearch};
 
@@ -79,6 +80,8 @@ fn composer_outer(host: &Host, width: f32, narrow: bool) -> f32 {
 /// One composer's draft and its menu state.
 pub struct Draft {
     pub edit: TextEdit,
+    /// The message of a teammate that this one answers, in the chat they have with the person.
+    pub(crate) reply: Option<model::crew_via::Reply>,
     pub attachments: Vec<Attachment>,
     /// The image chip whose hover card shows.
     pub attachment_hover: Option<usize>,
@@ -141,6 +144,7 @@ impl Default for Draft {
     fn default() -> Self {
         Draft {
             edit: TextEdit::new("").rich(),
+            reply: None,
             attachments: Vec::new(),
             attachment_hover: None,
             drop_active: false,
@@ -660,7 +664,7 @@ impl State {
     /// agent's suggestion, Escape dismisses it, and Escape stops a running turn.
     pub(crate) fn composer_key(&mut self, host: &Host, key: &KeyEvent, tx: &mut Tx) -> bool {
         let Some(view) = self.menu_view(host) else {
-            return self.composer_suggestion_key(host, key, tx) || self.composer_stop_key(host, key);
+            return self.reply_escape(host, key) || self.composer_suggestion_key(host, key, tx) || self.composer_stop_key(host, key);
         };
         let items: Vec<Item> = menu::flat(&view.sections).into_iter().cloned().collect();
         let plain = !key.mods.shift && !key.mods.cmd && !key.mods.ctrl && !key.mods.alt;
@@ -936,6 +940,10 @@ impl State {
             _ => true,
         });
         let note_blocks = ui::composer::send::resolve_note_contexts(&doc.display_text(), &notes);
+        // Files alone can answer. A quote alone says nothing.
+        if let Some(reply) = draft.reply.as_ref().filter(|_| !doc.is_blank() || !draft.attachments.is_empty()) {
+            crate::crew::reply::quote_in(&mut doc, reply);
+        }
         let skills = self.skill_paths(&host);
         let Some(send) = ui::composer::compose(&doc, &skills, chats, &draft.attachments)
             .map_err(|e| e.to_string())?
@@ -1050,14 +1058,14 @@ impl State {
             ),
         };
         let draft = self.draft_mut(host);
-        let kept = (draft.edit.clone(), std::mem::take(&mut draft.attachments));
+        let kept = (draft.edit.clone(), std::mem::take(&mut draft.attachments), draft.reply.take());
         draft.edit.clear();
         draft.reset_panels();
         self.session.composer.rejected = false;
         self.acp_step(event);
         if std::mem::take(&mut self.session.composer.rejected) {
             let draft = self.draft_mut(host);
-            (draft.edit, draft.attachments) = kept;
+            (draft.edit, draft.attachments, draft.reply) = kept;
         } else {
             // A sent recalled prompt ends its browse.
             self.draft_mut(host).history = Default::default();
@@ -1067,7 +1075,7 @@ impl State {
             if self.session.chat.acp.switch_in_flight(session) {
                 self.session.composer.switch_sends.insert(session.clone(), (kept.0.text.clone(), kept.1.clone()));
                 let draft = self.draft_mut(host);
-                (draft.edit, draft.attachments) = kept;
+                (draft.edit, draft.attachments, draft.reply) = kept;
             }
         }
     }
@@ -1100,6 +1108,7 @@ impl State {
             let draft = self.draft_mut(&host);
             draft.edit.clear();
             draft.attachments.clear();
+            draft.reply = None;
             self.composer_changed(&host);
         }
         // Without a tab to move, nothing else has handed the files over.
@@ -1264,12 +1273,13 @@ impl State {
         let Some(queue) = self.session.chat.acp.prompt_queues.get(id) else {
             return Vec::new();
         };
+        let session = id;
         queue
             .iter()
             .filter_map(|item| {
                 let id = item.get("id")?.as_str()?.to_owned();
                 let (text, editable) = queued_text(item);
-                let summary = Some(ui::composer::wire::queue_preview(&text))
+                let summary = Some(ui::composer::wire::queue_preview(self.split_reply(session, &text).1))
                     .filter(|s| !s.is_empty())
                     .unwrap_or_else(|| "(queued message)".to_owned());
                 Some(QueueRow {
@@ -1319,10 +1329,13 @@ impl State {
                 else {
                     return;
                 };
+                let (reply, text) = self.split_reply(&session, &text);
                 let draft = self.draft_mut(host);
+                // What the draft answers already stays: the words come under it.
+                draft.reply = draft.reply.take().or(reply);
                 let current = field::doc_of(&draft.edit).display_text();
                 let next = if ui::composer::js_trim(&current).is_empty() {
-                    text
+                    text.to_owned()
                 } else {
                     format!(
                         "{}\n{text}",
@@ -1338,28 +1351,6 @@ impl State {
             }
         }
     }
-}
-
-/// A queued prompt's typed text (its display blocks, else its blocks), and whether it is
-/// text only, so Edit can take it back. A prompt recorded under other words cannot: Edit would
-/// send those words in its place.
-fn queued_text(item: &Value) -> (String, bool) {
-    let blocks = item
-        .get("displayBlocks")
-        .and_then(Value::as_array)
-        .or_else(|| item.get("blocks").and_then(Value::as_array));
-    let blocks = blocks.map(Vec::as_slice).unwrap_or_default();
-    let text = blocks
-        .iter()
-        .filter(|b| b.get("type").and_then(Value::as_str) == Some("text"))
-        .filter_map(|b| b.get("text").and_then(Value::as_str))
-        .collect();
-    let editable = !blocks.is_empty()
-        && item.get(model::acp::prompt::RECORD_DISPLAY) != Some(&Value::Bool(true))
-        && blocks
-            .iter()
-            .all(|b| b.get("type").and_then(Value::as_str) == Some("text"));
-    (text, editable)
 }
 
 fn pill_kind(pill: &Pill) -> &'static str {

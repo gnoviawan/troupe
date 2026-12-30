@@ -44,6 +44,7 @@ pub(crate) struct TalkUi {
     /// The list that is open in the "+" menu of a box is the one of who can be asked, and not the
     /// one of the skills.
     pub(super) asks: bool,
+    pub(super) quotes: super::reply::Quotes,
     beat: f64,
 }
 

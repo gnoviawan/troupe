@@ -161,6 +161,7 @@ pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El 
         },
         mode: s.mode_view(host).map(|mode| ui::composer::controls::ModeView { disabled: older || starting, ..mode }),
         usage: s.usage_view(host),
+        reply: crate::crew::reply::strip(s, t, host, place == Place::Phone),
         cta: s.launcher_update_cta(t, host, place == Place::Phone),
         talk: match (member, host) {
             (Some(member), Host::Chat(id)) => Some(s.crew_talk(member, id)),

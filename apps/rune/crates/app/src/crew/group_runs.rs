@@ -126,6 +126,11 @@ fn says_something(message: &ChatMessage) -> bool {
     message.blocks.iter().any(|block| !empty(block))
 }
 
+/// Whether message `n` is in one of `runs`.
+pub(super) fn hides(runs: &BTreeMap<usize, Run<'_>>, n: usize) -> bool {
+    runs.range(..=n).next_back().is_some_and(|(_, run)| n <= run.last)
+}
+
 /// The text of a message, without its pictures and files.
 pub(super) fn words(message: &ChatMessage) -> String {
     let texts = message.blocks.iter().filter_map(|b| b.get("text").and_then(Value::as_str));

@@ -22,7 +22,7 @@ struct S {
     retry: bool,
     picture: Option<Image>,
     copied: Option<String>,
-    flash: Option<(String, NoteColor)>,
+    flash: Option<(String, Option<NoteColor>)>,
     ticks: usize,
     views: Cell<usize>,
     /// The pane the transcript is drawn in, which the table full view's handler captures.
@@ -257,8 +257,19 @@ fn a_note_flash_tints_its_row_without_building_it() {
     let ink = super::user_chips::note_hue(t, NoteColor::Amber);
     let bordered = |rt: &Runtime<S>| rt.elements().iter().filter(|e| !e.exiting && e.border_color == Some(ink)).count();
     assert_eq!(bordered(&rt), 0);
-    assert_eq!(builds_after(&mut rt, |s| s.flash = Some(("m1".to_owned(), NoteColor::Amber))), 0);
+    assert_eq!(builds_after(&mut rt, |s| s.flash = Some(("m1".to_owned(), Some(NoteColor::Amber)))), 0);
     assert_eq!(bordered(&rt), 1);
+    no_stale_rows();
+}
+
+#[test]
+fn a_message_that_a_quote_leads_to_is_filled_and_has_no_line() {
+    let mut rt = chat(S::default());
+    let fill = theme::tokens("termul", false).colors.foreground.alpha(super::FLASH);
+    let filled = |rt: &Runtime<S>| rt.elements().iter().filter(|e| !e.exiting && e.fill == fill).count();
+    assert_eq!(filled(&rt), 0);
+    assert_eq!(builds_after(&mut rt, |s| s.flash = Some(("m1".to_owned(), None))), 0);
+    assert_eq!(filled(&rt), 1);
     no_stale_rows();
 }
 

@@ -50,7 +50,10 @@ pub(crate) fn lenses() -> Lenses<State> {
         },
         worktree_card: |s: &State, t, session_id| s.session_worktree_card(t, session_id),
         select: |s: &mut State, session_id, selected| s.transcript_selected(session_id, selected),
-        note_flash: |s: &State, _| s.session.chat.notes.flash.clone(),
+        note_flash: |s: &State, _| {
+            let note = s.session.chat.notes.flash.clone().map(|(id, color)| (id, Some(color)));
+            note.or_else(|| Some((s.marked_message()?.to_owned(), None)))
+        },
         note_marks: |s: &State, session_id| {
             let messages = s.session.chat.acp.messages.get(session_id).map_or(&[][..], Vec::as_slice);
             model::notes::note_marks(s.notes_of(session_id), messages, s.session.chat.acp.history_complete(session_id))
@@ -270,7 +273,8 @@ pub(crate) fn hooks_pane(s: &State, session: Option<&str>, workspace: Option<&st
         speaker: crate::crew::member_speaker(s, session),
         noted: crate::crew::member_noted(s, session),
         end_open: session.is_some_and(|id| s.made_end_open(id)),
-        taught: crate::crew::skill_press::in_code(s, session),
+        beside: crate::crew::reply::in_code(s, session),
+        replied: crate::crew::reply::quote_in_code(s, session),
         // Of somebody an older host kept no name of there is nobody to name.
         worker: session.and_then(|id| s.crew_chat_member(id)).map(|m| m.name.clone()).filter(|name| name != model::crew_activity::PAST),
         worker_waits: match session.filter(|id| s.crew_chat_member(id).is_some() && s.chat_waiting(id) > 0) {
@@ -455,7 +459,9 @@ impl State {
             return log::info!("[chat] Edit ignored: the composer holds a message that is on its way");
         }
         self.composer_draft_seeded(&host);
+        let (reply, typed) = self.split_reply(session_id, typed);
         let draft = self.draft_mut(&host);
+        draft.reply = reply;
         draft.edit = ui::composer::field::edit_of(&ui::composer::parse_display(typed));
         let end = draft.edit.text.len();
         draft.edit.set_caret(end);
