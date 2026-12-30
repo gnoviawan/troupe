@@ -26,7 +26,7 @@ impl State {
     /// A frame of the `groups` scope. What had ended before the first one is no news.
     pub(in crate::crew) fn group_runs_ended(&mut self, value: &Value) {
         let before = self.crew_ui.routines.ended.take();
-        let now = LastRuns::after(before.as_ref(), value);
+        let now = LastRuns::after(before.as_ref(), value, |id| self.group_named(id).is_some_and(|group| group.told_elsewhere() == Some(false)));
         let new: Vec<(String, Ended)> = before.iter().flat_map(|before| now.since(before)).map(|(group, run)| (group.to_owned(), run.clone())).collect();
         self.crew_ui.routines.ended = Some(now);
         for (group, run) in new {

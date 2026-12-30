@@ -251,6 +251,18 @@ fn a_run_that_took_too_long_is_told_with_what_came_of_it() {
 }
 
 #[test]
+fn a_run_is_told_also_when_the_clock_was_set_back() {
+    let mut before = groups(Some("stopped"), 3);
+    before["groups"][0]["routineEnded"]["runId"] = json!("g6");
+    before["groups"][0]["routineEnded"]["at"] = json!(RUN_AT + 86_400_000);
+    let mut s = away();
+    s.crew_rooms_activity(&before);
+    s.crew_rooms_activity(&groups(Some("done"), 3));
+    answer(&mut s, READ, Ok(conversation("done", "Tuesday: the roast.")));
+    assert_eq!(told(&s), [("Shop team", "Plan for the week: Tuesday: the roast.")]);
+}
+
+#[test]
 fn a_run_is_not_told_to_who_has_seen_it_or_stopped_it() {
     let asks = |s: &State| calls(s, READ).len();
     let mut s = away();
