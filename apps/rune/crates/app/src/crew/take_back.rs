@@ -56,8 +56,8 @@ enum Answer {
 /// The message that somebody has read, as the host said.
 pub(super) struct Kept {
     id: String,
-    /// Who has it, and that it stays.
-    line: String,
+    /// The names of who has it.
+    read_by: Vec<String>,
 }
 
 /// What the button for the last message does.
@@ -67,8 +67,9 @@ pub(super) enum LastMessage {
     Stop,
     /// Nobody has read it, so it can leave the group.
     TakeBack,
-    /// It stays, for the reason in the line. The words come back once the work on it stops.
-    StopAndEdit(String),
+    /// It stays, because these have read it, or nobody when the computer cannot take one back. The
+    /// words come back once the work on it stops.
+    StopAndEdit(Vec<String>),
 }
 
 impl GroupRoom {
@@ -114,13 +115,13 @@ impl GroupRoom {
     pub(super) fn last_message(&self) -> Option<LastMessage> {
         let request = self.room.running_request()?;
         if let Some(kept) = self.kept.as_ref().filter(|kept| kept.id == request) {
-            return Some(LastMessage::StopAndEdit(kept.line.clone()));
+            return Some(LastMessage::StopAndEdit(kept.read_by.clone()));
         }
         Some(match self.room.unread_request() {
             // Nobody typed it, so there is nothing to give back.
             Some(message) if message.routine.is_some() => LastMessage::Stop,
             Some(_) if self.room.can_take_back => LastMessage::TakeBack,
-            Some(_) => LastMessage::StopAndEdit(words::stays(&[])),
+            Some(_) => LastMessage::StopAndEdit(Vec::new()),
             None => LastMessage::Stop,
         })
     }
@@ -241,18 +242,12 @@ impl State {
                     self.give_words_back(id);
                     return;
                 }
-                let line = words::stays(
-                    &self
-                        .readers(&value)
-                        .iter()
-                        .map(String::as_str)
-                        .collect::<Vec<_>>(),
-                );
+                let read_by = self.readers(&value);
                 let room = self.crew_ui.rooms.group_mut(id);
                 room.taking = None;
                 room.kept = Some(Kept {
                     id: message.to_owned(),
-                    line,
+                    read_by,
                 });
             }
             Err(e) if e.code == CLOSED => {
