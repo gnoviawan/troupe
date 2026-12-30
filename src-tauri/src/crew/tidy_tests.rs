@@ -10,3 +10,9 @@ fn only_the_turn_of_the_press_tidies() {
         assert!(!is_tidy_turn(other), "{other}");
     }
 }
+
+/// One that was dropped first cannot be put back when the change is refused.
+#[test]
+fn it_says_to_change_before_it_drops() {
+    assert!(HOW.contains("change the note that stays before you drop another"));
+}

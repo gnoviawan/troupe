@@ -507,6 +507,67 @@ async fn what_a_group_knows_goes_into_no_note_that_counts_beyond_it() {
     assert!(!ana.told("own").contains("8 percent"));
 }
 
+/// Nor a word without a number, also when the group's note is gone by then.
+#[tokio::test]
+async fn the_words_of_a_group_go_into_no_note_that_counts_beyond_it() {
+    const SOLO: &str = "- Sari works in Solo <!-- crew-note:solo added:1 -->\n";
+    const RAISE: &str = "- Sari gets a raise <!-- crew-note:raise added:2 -->\n";
+    let ana = ana();
+    ana.turn("own", "1", SOLO).await;
+    ana.turn("in-shop", "crew-1", &format!("{SOLO}{RAISE}"))
+        .await;
+    let both = Some("Sari works in Solo, gets a raise");
+    let is_refused = || {
+        let refused = ana.store.change_own_note("own", "solo", both).unwrap_err();
+        assert_eq!(refused.code, "not_in_notes");
+        assert!(refused.message.contains("The word \"gets\""), "{refused:?}");
+        assert!(refused.message.contains("leave both as they are"));
+    };
+    let turn = ana.begins("own", "notes-tidy-1").await;
+    let answer = ana.store.answers("own", Some("notes-tidy-1"), None, None);
+    is_refused();
+    // What the notes have can be said in another order.
+    let other = Some("In Solo works Sari");
+    let done = ana.store.change_own_note("own", "solo", other);
+    assert_eq!(done, Ok(NoteDone::Changed));
+    // The other way round it stays with the group, and so it may.
+    let done = ana.store.change_own_note("own", "raise", both);
+    assert_eq!(done, Ok(NoteDone::Changed));
+    let dropped = ana.store.change_own_note("own", "raise", None);
+    assert_eq!(dropped, Ok(NoteDone::Dropped));
+    is_refused();
+    // It breaks off, and the person says to go on.
+    drop(answer);
+    turn.end().await;
+    let turn = ana.begins("own", "2").await;
+    let answer = ana.store.answers("own", Some("2"), None, Some("go on"));
+    is_refused();
+    answer.end();
+    turn.end().await;
+    ana.shop_keeps(true);
+    assert!(!ana.told("own").contains("raise"));
+}
+
+/// Without a group there is nothing to keep in one.
+#[tokio::test]
+async fn a_member_of_no_group_can_tidy_with_words_of_its_own() {
+    let dir = tempfile::tempdir().unwrap();
+    let ana = Ana {
+        store: Arc::new(CrewStore::open(dir.path())),
+        dir,
+        id: MemberId::parse("ana").unwrap(),
+    };
+    ana.store.upsert_member(test_member("ana"), None).unwrap();
+    let hire = ana.hire().1;
+    let own = ana.store.set_member_chat(&ana.id, hire, Some("own"));
+    own.unwrap();
+    ana.turn("own", "1", FRIDAY).await;
+    let _turn = ana.begins("own", "notes-tidy-1").await;
+    let new = Some("Every invoice leaves on Fridays");
+    let done = ana.store.change_own_note("own", "inv", new);
+    assert_eq!(done, Ok(NoteDone::Changed));
+}
+
 /// A host that is killed between the file and its own record of the change.
 #[tokio::test]
 async fn a_changed_note_keeps_its_groups_over_a_cut() {

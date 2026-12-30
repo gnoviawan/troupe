@@ -3,9 +3,12 @@
 //!
 //! What the person wrote stays, unless they typed something for this answer,
 //! and always while the member tidies up. A note that this chat may not be told
-//! is refused like one that is not there. In a turn that tidies, new words may
-//! only have the numbers, dates and addresses of the notes: [`facts`]. Those of
-//! a note that was learned in a group go into no note that counts beyond it.
+//! is refused like one that is not there. While the member tidies, new words may
+//! only have the numbers, dates and addresses of the notes: [`facts`]. What a
+//! group's note says goes into no note that counts beyond the group: when the
+//! member may know something from another group, each word has to stand in a
+//! note that the changed one can take it from. The group can be open now and
+//! keep to itself later, and then nobody would know where the words are from.
 //!
 //! No refusal tells the member to read MEMORY.md: it can have lines that this
 //! chat is not told.
@@ -15,17 +18,18 @@
 
 use std::collections::HashMap;
 
-use super::facts::are_in;
+use super::facts::{are_in, new_word};
 use super::learned::group_of;
 use super::lines::{above, digest, is_note, lines, swapped, words, Change, Line};
 use super::row::Row;
+use super::tidying::Tidying;
 use super::Hire;
 use crate::crew::memory::{entry, fits, note, note_words, Rewritten};
 use crate::crew::model::{CrewError, MemberId};
 use crate::crew::place::Place;
-use crate::crew::skills::NotDone;
+use crate::crew::private::can_be_of;
+use crate::crew::skills::{NotDone, Said};
 use crate::crew::store::CrewStore;
-use crate::crew::tidy::is_tidy_turn;
 use troupe_protocol::ws::{CrewNoteBy, CrewNoteFrom};
 
 /// What became of the note.
@@ -110,10 +114,26 @@ fn new_words(given: &str) -> Result<String, NotDone> {
     Ok(new)
 }
 
-fn tidies(from: &CrewNoteFrom) -> bool {
-    let turns = [&from.turn_id, &from.goes_on_with];
-    turns.into_iter().flatten().any(|turn| is_tidy_turn(turn))
+/// The refusal of new words while the member tidies.
+fn not_in_notes<T>(what: &str, tidying: Tidying) -> Result<T, NotDone> {
+    let then = if tidying == Tidying::Unfinished {
+        UNFINISHED
+    } else {
+        ""
+    };
+    refused(
+        "not_in_notes",
+        format!(
+            "{what} in none of the notes that this one can take it from. Write only what those \
+             notes have, as they have it. If it is in another note, that one was learned in a \
+             group: leave both as they are.{then}"
+        ),
+    )
 }
+
+/// What the member can do about a refusal in an answer after it broke off.
+const UNFINISHED: &str = " You did not finish tidying up, so its rules hold for this answer too. \
+    If the user asked for this change, tell them to ask once more after it.";
 
 impl CrewStore {
     /// The member that answers in `chat` gives its note `name` the words `new`,
@@ -125,7 +145,8 @@ impl CrewStore {
         new: Option<&str>,
     ) -> Result<NoteDone, NotDone> {
         let new = new.map(new_words).transpose()?;
-        let is_asked = self.said_in(chat).is_some_and(|said| said.is_typed());
+        let said = self.said_in(chat);
+        let is_asked = said.as_ref().is_some_and(Said::is_typed);
         let _writer = self.writer.lock();
         let who = self.member_working_in(chat).zip(self.place_of(chat));
         let (Some((member, place)), Some(from)) = (who, self.works_from(chat)) else {
@@ -143,27 +164,33 @@ impl CrewStore {
         let notes = self.member_notes(&id)?;
         let (told, _) = self.tellable(&hire, &place, &notes);
         let line = named(&told, name)?;
-        let is_tidying = tidies(&from);
-        if (is_tidying || !is_asked) && self.is_of_person(&hire, line) {
+        let tidying = self.tidying(&hire, &place, &from, said.as_ref());
+        if (tidying != Tidying::No || !is_asked) && self.is_of_person(&hire, line) {
             let stays = "The user wrote this note, so it stays.";
-            let next = if is_tidying {
-                "Go on with the next one."
-            } else {
-                "Do not add a second one. If it is no longer true, tell the user in your answer."
+            let next = match tidying {
+                Tidying::Asked => " Go on with the next one.",
+                Tidying::Unfinished => UNFINISHED,
+                Tidying::No => {
+                    " Do not add a second one. If it is no longer true, tell the user in your \
+                     answer."
+                }
             };
-            return refused("users_note", format!("{stays} {next}"));
+            return refused("users_note", format!("{stays}{next}"));
         }
         if let Some(new) = &new {
             if note(line).text == *new {
                 return Ok(NoteDone::Changed);
             }
-            if is_tidying && !are_in(new, self.sources(&hire, &from, &place, &told, line).iter()) {
-                return refused(
-                    "not_in_notes",
-                    "A number, a date or an address in these words is in none of the notes that \
-                     this one can take it from. Write each one exactly as a note has it. If it is \
-                     in another note, that one was learned in a group: leave both as they are.",
-                );
+            if tidying != Tidying::No {
+                let sources = self.sources(&hire, &from, &place, &told, line);
+                if !are_in(new, sources.iter()) {
+                    let what = "A number, a date or an address in these words is";
+                    return not_in_notes(what, tidying);
+                }
+                let word = new_word(new, sources.iter());
+                if let Some(word) = word.filter(|_| self.may_know_beyond(&hire, line)) {
+                    return not_in_notes(&format!("The word \"{word}\" is"), tidying);
+                }
             }
         }
         let all = lines(&notes.text);
@@ -227,10 +254,21 @@ impl CrewStore {
         Ok(())
     }
 
+    /// Whether the member can know something from a group that `line` is not of,
+    /// also from a note that is gone by now.
+    fn may_know_beyond(&self, hire: &Hire, line: &str) -> bool {
+        let groups = can_be_of(&self.state(), &hire.0, hire.1);
+        let line = Line::of(line);
+        let held = self.remembered.held.lock();
+        let of_line = held.learned_in(hire, &line);
+        groups.iter().any(|id| !of_line.contains(id)) || held.has_beyond(hire, &line)
+    }
+
     /// Whether the person wrote `line`, also when the member reworded it since,
     /// or whether nobody knows that the member did. A note is the member's only
     /// when it began with the member: to reword one, or to write it into the
-    /// file anew, makes it nobody else's.
+    /// file anew, makes it nobody else's. That another line, one of the member,
+    /// has the same words says nothing for it, only that of a person against it.
     fn is_of_person(&self, hire: &Hire, line: &str) -> bool {
         let id = |line: &str| {
             let found = note(line);
@@ -239,8 +277,8 @@ impl CrewStore {
         // What a note is known by, and whether it is the member's.
         let mut known: HashMap<String, bool> = HashMap::new();
         let is_members = |known: &HashMap<String, bool>, line: &Line| {
-            let whose: Vec<_> = line.known_by().filter_map(|it| known.get(&it)).collect();
-            whose.contains(&&true) && !whose.contains(&&false)
+            let is_its = line.is_by().any(|it| known.get(&it) == Some(&true));
+            is_its && !line.known_by().any(|it| known.get(&it) == Some(&false))
         };
         let held = self.remembered.held.lock();
         let rows = held.saved.changes.iter();
@@ -249,7 +287,14 @@ impl CrewStore {
                 for it in before.known_by() {
                     known.entry(it).or_insert(false);
                 }
-                is_members(&known, before)
+                let is_its = is_members(&known, before);
+                // It is gone. One that is still there and reads the same is another.
+                if is_its {
+                    for it in before.is_by() {
+                        known.remove(&it);
+                    }
+                }
+                is_its
             });
             let Some(after) = &row.after else {
                 continue;

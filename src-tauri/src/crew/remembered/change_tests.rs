@@ -45,7 +45,12 @@ fn no_refusal_sends_her_to_the_file() {
         assert!(!refused.message.contains("MEMORY.md"), "{refused:?}");
         assert!(refused.message.contains("Do not add a second") || refused.code == "not_saved");
     }
-    assert!(!crate::acp::host_mcp::skill_tools::NOTE_LATE.contains("MEMORY.md"));
+    let late = crate::acp::host_mcp::skill_tools::NOTE_LATE;
+    assert!(!late.contains("MEMORY.md"));
+    assert!(
+        late.contains("Do not drop it again"),
+        "it can be there twice"
+    );
 }
 
 #[tokio::test]
@@ -200,7 +205,7 @@ async fn new_words_have_only_what_the_notes_have_while_she_tidies() {
     assert!(ana.reads().starts_with(FRIDAY));
     // What the same turn took out was in the notes too.
     assert_eq!(ana.drops("own", "rent"), Ok(NoteDone::Dropped));
-    let both = "Invoices go out on Fridays, the rent of $900 on 5 March";
+    let both = "Invoices go out on Fridays, the rent is $900, due on 5 March";
     assert_eq!(ana.makes("own", "inv", both), Ok(NoteDone::Changed));
     turn.end().await;
 
@@ -432,4 +437,95 @@ async fn a_note_of_the_person_stays_theirs_when_its_adding_is_forgotten() {
     assert_eq!(first.from.by, CrewNoteBy::User);
     let _turn = ana.begins("own", TIDY).await;
     assert_eq!(code(ana.drops("own", &milk)), "users_note");
+}
+
+/// As two notes are put together: hers gets the words, and the other one goes.
+#[tokio::test]
+async fn her_own_note_with_the_same_words_opens_none_of_the_persons() {
+    const OLD: &str = "- Ship with JNE, never with others\n";
+    let ana = ana();
+    ana.writes(OLD);
+    let ana = ana.again();
+    ana.has(&format!(
+        "{OLD}- Ship with JNE <!-- crew-note:jne added:1 -->\n"
+    ))
+    .await;
+    let turn = ana.begins("own", TIDY).await;
+    let both = "Ship with JNE, never with others";
+    assert_eq!(ana.makes("own", "jne", both), Ok(NoteDone::Changed));
+    assert_eq!(code(ana.drops("own", OLD)), "users_note");
+    assert_eq!(ana.drops("own", "jne"), Ok(NoteDone::Dropped));
+    turn.end().await;
+    assert_eq!(ana.reads(), OLD);
+
+    // She writes the very same line below it. Only one of the two is hers.
+    ana.has(&format!("{OLD}{OLD}")).await;
+    let _turn = ana.begins("own", TIDY).await;
+    assert_eq!(ana.drops("own", OLD), Ok(NoteDone::Dropped));
+    assert_eq!(code(ana.drops("own", OLD)), "users_note");
+    assert_eq!(ana.reads(), OLD);
+}
+
+#[tokio::test]
+async fn a_note_of_hers_with_another_date_is_still_hers() {
+    let ana = ana();
+    ana.has(FRIDAY).await;
+    ana.has(&FRIDAY.replace("added:1", "added:9")).await;
+    let _turn = ana.begins("own", TIDY).await;
+    assert_eq!(ana.drops("own", "inv"), Ok(NoteDone::Dropped));
+}
+
+/// The account's limit, a Stop, or the host went away.
+#[tokio::test]
+async fn what_the_person_writes_after_a_tidying_that_broke_off_still_tidies() {
+    let ana = ana();
+    ana.has(FRIDAY).await;
+    let milk = ana.is_given("I drink no milk");
+    drop(ana.store.answers("own", Some(TIDY), None, None));
+    let ana = ana.again();
+    // Neither a routine nor an answer in a group ends it, and neither tidies.
+    let routine = ana.store.answers("own", Some("routine-1"), None, None);
+    routine.end();
+    let turn = ana.begins("in-shop", "crew-1").await;
+    let said = Some("They go out on Mondays");
+    let answer = ana.store.answers("in-shop", Some("crew-1"), None, said);
+    let monday = "Invoices go out on Mondays, not before";
+    assert_eq!(ana.makes("in-shop", "inv", monday), Ok(NoteDone::Changed));
+    answer.end();
+    turn.end().await;
+
+    // The first of them breaks off too.
+    for breaks_off in [true, false] {
+        let turn = ana.begins("own", "2").await;
+        let answer = ana.store.answers("own", Some("2"), None, Some("go on"));
+        let refused = ana.drops("own", &milk).unwrap_err();
+        assert_eq!(refused.code, "users_note", "{breaks_off}");
+        assert!(refused.message.contains("ask once more"), "{refused:?}");
+        let made_up = ana.makes("own", "inv", "Invoices go out on Mondays at 9");
+        let refused = made_up.unwrap_err();
+        assert_eq!(refused.code, "not_in_notes", "{breaks_off}");
+        assert!(refused.message.contains("ask once more"), "{refused:?}");
+        if breaks_off {
+            drop(answer);
+        } else {
+            answer.end();
+        }
+        turn.end().await;
+    }
+
+    let _turn = ana.begins("own", "3").await;
+    let said = Some("Forget the milk");
+    let _answer = ana.store.answers("own", Some("3"), None, said);
+    assert_eq!(ana.drops("own", &milk), Ok(NoteDone::Dropped));
+}
+
+#[tokio::test]
+async fn a_tidying_that_came_to_its_end_leaves_nothing_behind() {
+    let ana = ana();
+    let milk = ana.is_given("I drink no milk");
+    ana.store.answers("own", Some(TIDY), None, None).end();
+    let _turn = ana.begins("own", "2").await;
+    let said = Some("Forget the milk");
+    let _answer = ana.store.answers("own", Some("2"), None, said);
+    assert_eq!(ana.drops("own", &milk), Ok(NoteDone::Dropped));
 }

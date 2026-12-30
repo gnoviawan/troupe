@@ -1,4 +1,4 @@
-use super::are_in;
+use super::{are_in, new_word};
 
 fn stand(new: &str, notes: &str) -> bool {
     are_in(new, notes.lines())
@@ -60,4 +60,15 @@ fn a_sign_that_nobody_sees_hides_no_number() {
         "The rent is 9\u{200b}50",
         "The rent is 900, for 50 cups"
     ));
+}
+
+#[test]
+fn a_word_has_to_be_there_as_it_is() {
+    let notes = ["Sari’s raise is in May", "Kopi untuk Büro"];
+    let new = |text: &str| new_word(text, notes.iter());
+    assert_eq!(new("RAISE for... "), Some("for".into()));
+    assert_eq!(new("büro: kopi, Sari's!"), None);
+    assert_eq!(new("Sari raises"), Some("raises".into()));
+    assert_eq!(new("ra\u{200b}ise"), None);
+    assert_eq!(new(" — "), None);
 }

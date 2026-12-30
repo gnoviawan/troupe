@@ -28,10 +28,11 @@ const TIDY_TURN: &str = "notes-tidy-";
 /// What the member reads before it.
 const HOW: &str = "The user pressed a button that asks you to tidy up your notes in MEMORY.md. Do \
 it with the crew_note_change tool, one note at a time, and do not write the file yourself. Put \
-notes that say the same into one of them and drop the others. When two notes contradict each \
-other, keep the newer one. Drop what is over or what only one task needed. Leave every other note \
-alone, and when you are not sure, leave the note. New words may only have numbers, dates and \
-addresses that stand in your notes. Notes that the user wrote stay: go on with the next one when \
+notes that say the same into one of them and drop the others: change the note that stays before \
+you drop another. When two notes contradict each other, keep the newer one. Drop what is over or \
+what only one task needed. Leave every other note alone, and when you are not sure, leave the \
+note. New words may only have numbers, dates and addresses that stand in your notes, so write \
+with the words that the notes have. Notes that the user wrote stay: go on with the next one when \
 a call is refused. Do no other work. At the end say in one or two sentences what you did, in the \
 language you speak with the user. The user sees each change and can take it back, and does not \
 see this block.";

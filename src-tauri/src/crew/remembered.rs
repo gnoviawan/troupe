@@ -31,7 +31,7 @@
 //! the member's, the home of a member who leaves moves away meanwhile, and a
 //! watcher would get two deltas in the wrong order.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
@@ -59,6 +59,7 @@ mod file;
 mod learned;
 mod lines;
 mod row;
+mod tidying;
 use at_work::AtWork;
 pub use change::NoteDone;
 use file::{load, Found};
@@ -103,6 +104,9 @@ struct Saved {
     groups: Groups,
     #[serde(default)]
     at_work: Vec<AtWork>,
+    /// Those who did not come to the end of it: see [`tidying`].
+    #[serde(default)]
+    tidying: BTreeSet<Hire>,
 }
 
 /// One chat a member works in now.
@@ -389,6 +393,8 @@ impl Remembered {
             held.saved
                 .at_work
                 .retain(|work| is_there(&work.member_id, work.hire));
+            let tidying = &mut held.saved.tidying;
+            tidying.retain(|(member, hire)| is_there(member, *hire));
             let dropped = held.saved.changes.len() != before;
             let anew = held.follow_groups(crew);
             (dropped || anew.is_some(), anew.unwrap_or_default())

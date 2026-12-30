@@ -1,5 +1,6 @@
-//! The numbers, dates and addresses in a text. While a member tidies its notes,
-//! new words may only have those that stand in the notes it was told.
+//! The numbers, dates and addresses in a text, and its words. While a member
+//! tidies its notes, a note may only get those that stand in others: the first
+//! always, the words where some of them may be a group's ([`super::change`]).
 //!
 //! It compares what is written, not what it means: "2 pm" is not "14:00". So a
 //! refusal can be wrong, and then the member writes the words as they stand.
@@ -44,6 +45,25 @@ const SIGNS: &str = "$€£¥₹₩฿₫₱₽₺₪₴₦%°";
 pub(super) fn are_in(new: &str, notes: impl Iterator<Item = impl AsRef<str>>) -> bool {
     let known: BTreeSet<String> = notes.flat_map(|note| facts(note.as_ref())).collect();
     facts(new).is_subset(&known)
+}
+
+/// The first word of `new` that stands in none of `notes`. It has to be the same
+/// word: "raises" is not "raise". Where no spaces are between words, all that
+/// stands between two signs is one.
+pub(super) fn new_word(new: &str, notes: impl Iterator<Item = impl AsRef<str>>) -> Option<String> {
+    let known: BTreeSet<String> = notes.flat_map(|note| all_words(note.as_ref())).collect();
+    let mut words = all_words(new).into_iter();
+    words.find(|word| !known.contains(word))
+}
+
+fn all_words(text: &str) -> Vec<String> {
+    let text: String = text.chars().filter(|c| !is_unseen(*c)).collect();
+    let text = text.to_lowercase();
+    let words = text.split(|c: char| !c.is_alphanumeric());
+    words
+        .filter(|word| !word.is_empty())
+        .map(str::to_string)
+        .collect()
 }
 
 /// The numbers, dates and addresses in one note.

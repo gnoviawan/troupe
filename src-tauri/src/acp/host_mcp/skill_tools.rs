@@ -36,7 +36,7 @@ sees the change under your answer and can take it back. A refused call says why;
 
 /// What the agent reads when `crew_note_change` outlives its wait.
 pub const NOTE_LATE: &str = "The Troupe host did not answer in time. The note may have been \
-changed. Calling it again with the same words does no harm.";
+changed or dropped. Giving it the same words again does no harm. Do not drop it again.";
 
 /// Which of the tools a frame serves, and with what.
 #[derive(Debug, Clone, Deserialize, Serialize)]

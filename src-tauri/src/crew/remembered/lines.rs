@@ -43,15 +43,23 @@ impl Line {
         }
     }
 
-    /// What it is the same line by: its digest, and its words while they are
-    /// known. An agent may have written the date anew.
-    pub(super) fn known_by(&self) -> impl Iterator<Item = String> {
+    /// What it is the very same line by: its digest, or the id that is written
+    /// in it together with its words. An agent may have written the date anew.
+    pub(super) fn is_by(&self) -> impl Iterator<Item = String> {
         let digest = Some(self.digest.clone()).filter(|digest| !digest.is_empty());
-        let words = self
-            .raw
-            .as_deref()
-            .map(|raw| format!("words {}", words(raw)));
-        digest.into_iter().chain(words)
+        let named = self.raw.as_deref().and_then(|raw| {
+            let found = note(raw);
+            found.added_at?;
+            Some(format!("id {} words {}", found.id, words(raw)))
+        });
+        digest.into_iter().chain(named)
+    }
+
+    /// The same, and its words alone. Another line can have those too.
+    pub(super) fn known_by(&self) -> impl Iterator<Item = String> {
+        let raw = self.raw.as_deref();
+        let words = raw.map(|raw| format!("words {}", words(raw)));
+        self.is_by().chain(words)
     }
 
     /// The words as a person reads them.

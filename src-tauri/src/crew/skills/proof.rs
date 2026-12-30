@@ -19,6 +19,7 @@ use super::CrewStore;
 use crate::crew::draft::DraftText;
 use crate::crew::follow_up::{is_check, request_of};
 use crate::crew::rooms::began_on_phone;
+use crate::crew::tidy::is_tidy_turn;
 
 /// The messages of one turn.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -65,6 +66,11 @@ impl Said {
     /// does not count.
     pub(in crate::crew) fn is_typed(&self) -> bool {
         !self.typed.is_empty()
+    }
+
+    /// Whether the user sent any of it, also what an AI wrote.
+    pub(in crate::crew) fn is_of_user(&self) -> bool {
+        !self.typed.is_empty() || !self.pressed.is_empty()
     }
 
     /// Whether the user typed any of it on their phone, in the middle of work
@@ -298,12 +304,15 @@ pub(crate) struct Answering {
 impl Answering {
     /// The answer is whole.
     pub(crate) fn end(self) {
-        let mut chats = self.store.skills.answers.chats.lock();
-        if chats
-            .get(&self.chat)
-            .is_some_and(|answer| answer.number == self.number)
-        {
-            chats.remove(&self.chat);
+        let ended = {
+            let mut chats = self.store.skills.answers.chats.lock();
+            let answer = chats.get(&self.chat);
+            let is_it = answer.is_some_and(|answer| answer.number == self.number);
+            is_it.then(|| chats.remove(&self.chat)).flatten()
+        };
+        let Some(answer) = ended else { return };
+        if answer.said.is_of_user() || answer.turn.as_deref().is_some_and(is_tidy_turn) {
+            self.store.ends_tidying(&self.chat);
         }
     }
 }
@@ -349,6 +358,9 @@ impl CrewStore {
         }
         chats.insert(chat.to_string(), answer);
         drop(chats);
+        if turn.is_some_and(is_tidy_turn) {
+            self.begins_tidying(chat);
+        }
         // The turn of an edited draft says that nobody wrote for it: half of it
         // are words of the host.
         let request = turn.and_then(request_of);

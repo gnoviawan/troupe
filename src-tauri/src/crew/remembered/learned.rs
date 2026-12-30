@@ -229,6 +229,17 @@ impl Held {
         ids.map_or(&[], Vec::as_slice)
     }
 
+    /// Whether something that `hire` learned is of a group that `line` is not of.
+    pub(super) fn has_beyond(&self, hire: &Hire, line: &Line) -> bool {
+        let of_line = self.learned_in(hire, line);
+        let mut all = self.saved.learned.iter().flatten();
+        let known = all.find(|learned| learned.is_of(hire));
+        known.is_some_and(|known| {
+            let mut groups = known.lines.values().chain(known.removed.values()).flatten();
+            groups.any(|id| !of_line.contains(id))
+        })
+    }
+
     /// The host wrote `text` as the notes of `hire`.
     pub(super) fn reads(&mut self, hire: &Hire, text: &str) {
         let known = self.learned(hire, text);
