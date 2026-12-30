@@ -17,8 +17,8 @@ use super::initiative::{self, INITIATIVE_SCOPE};
 use super::model::{CrewMember, CrewState, MemberId};
 use super::store::CrewStore;
 use crate::automation::model::{Automation, AutomationChanged};
-use crate::automation::routines::CrewRoutine;
-use crate::automation::scope::Scope;
+use crate::automation::routines::{CrewRoutine, RoutineRun};
+use crate::automation::scope::{Owner, Scope};
 use crate::automation::service::{AutomationService, ServiceResult};
 use crate::web::watch::WatchKind;
 use crate::web::WsRelaySink;
@@ -31,17 +31,64 @@ const COALESCE: Duration = Duration::from_millis(500);
 /// comes before.
 pub(crate) const LOOKUP_RETRY: Duration = Duration::from_secs(30);
 
-/// `routine` as clients read it, signed with its member's name.
+/// `routine` as clients read it, a proposal signed with the name of the member
+/// who made it.
 #[must_use]
 pub fn routine_view(
     service: &AutomationService,
     crew: &CrewState,
     routine: &Automation,
 ) -> Option<CrewRoutine> {
-    let member = Scope::member(&routine.project_id)?;
-    let name = crew.member(member.as_str()).map(|m| m.name.as_str());
+    let name = proposer(crew, routine).map(|m| m.name.as_str());
     let view = CrewRoutine::of(routine, name, service.engine().now_ms())?;
     Some(service.with_events(view, routine))
+}
+
+/// Who proposed `routine`, when a member did: its owner, or for a group the one
+/// who suggested it there.
+fn proposer<'a>(crew: &'a CrewState, routine: &Automation) -> Option<&'a CrewMember> {
+    match Owner::of(&routine.project_id)? {
+        Owner::Member(member) => crew.member(member.as_str()),
+        Owner::Group(_) => {
+            let chat = routine.suggested_in.as_ref()?.chat_id.as_deref()?;
+            let placed = crew.place_chats.iter().find(|it| it.chat_id == chat);
+            match placed {
+                Some(placed) => crew.member(&placed.member_id),
+                None => {
+                    let mut members = crew.members.iter();
+                    members.find(|member| member.chat_id.as_deref() == Some(chat))
+                }
+            }
+        }
+    }
+}
+
+/// Leaves out of `runs` what was said in a group that is gone or keeps to itself
+/// now, whatever it did when the run ended.
+pub fn without_private_words(crew: &CrewState, mut runs: Vec<RoutineRun>) -> Vec<RoutineRun> {
+    for run in &mut runs {
+        if let Owner::Group(id) = &run.owner {
+            let is_open = crew.group(id).is_some_and(|group| !group.keeps_to_itself);
+            run.summary = run.summary.take().filter(|_| is_open);
+        }
+    }
+    runs
+}
+
+/// The routines of the groups, or of `group`: in the crew's order of the
+/// groups, then by name. Those of groups that are gone are left out.
+pub fn group_routines(
+    service: &AutomationService,
+    crew: &CrewState,
+    group: Option<&str>,
+) -> ServiceResult<Vec<CrewRoutine>> {
+    let place = |owner: &Owner| match owner {
+        Owner::Group(id) if group.is_none_or(|group| group == id) => {
+            crew.groups.iter().position(|group| group.id == *id)
+        }
+        _ => None,
+    };
+    listed(service, crew, place)
 }
 
 /// The routines of `member`, or of everyone: in the crew's member order,
@@ -51,29 +98,43 @@ pub fn routines(
     crew: &CrewState,
     member: Option<&MemberId>,
 ) -> ServiceResult<Vec<CrewRoutine>> {
+    let place = |owner: &Owner| match owner {
+        Owner::Member(id) if member.is_none_or(|member| member == id) => {
+            crew.members.iter().position(|m| m.id == id.as_str())
+        }
+        _ => None,
+    };
+    listed(service, crew, place)
+}
+
+/// The routines whose owner has a `place`, in that order and then by name.
+fn listed(
+    service: &AutomationService,
+    crew: &CrewState,
+    place: impl Fn(&Owner) -> Option<usize>,
+) -> ServiceResult<Vec<CrewRoutine>> {
     let all = service.routines()?;
     let mut listed: Vec<(usize, CrewRoutine)> = all
         .iter()
         .filter_map(|routine| {
             let view = routine_view(service, crew, routine)?;
-            let place = crew.members.iter().position(|m| m.id == view.member_id)?;
-            Some((place, view))
+            Some((place(&view.owner)?, view))
         })
-        .filter(|(_, view)| member.is_none_or(|m| m.as_str() == view.member_id))
         .collect();
     listed.sort_by_cached_key(|(place, view)| (*place, view.name.to_lowercase()));
     Ok(listed.into_iter().map(|(_, view)| view).collect())
 }
 
 /// Deletes the routines, looks and ideas of members who were let go while no
-/// automation service ran, or whose let-go crashed before it reached them.
-/// Call before the engine starts, so none of them fires. Only what was made
-/// before a proven let-go goes: a leftover routine is hidden and fails
-/// harmlessly, a deleted one is lost.
+/// automation service ran, or whose let-go crashed before it reached them, and
+/// the routines of groups that are gone. Call before the engine starts, so none
+/// of them fires. Only what was made before a proven let-go goes, and a group is
+/// only gone when the crew's record names everybody: a leftover routine is
+/// hidden and fails harmlessly, a deleted one is lost.
 pub fn delete_orphans(service: &AutomationService, crew: &CrewStore) {
     let store = service.engine().store();
     let kept = store
-        .list_member_scopes()
+        .list_crew_scopes()
         .and_then(|routines| Ok((routines, store.initiative_members()?)));
     let (routines, members) = match kept {
         Ok(kept) => kept,
@@ -82,6 +143,17 @@ pub fn delete_orphans(service: &AutomationService, crew: &CrewStore) {
             return;
         }
     };
+    let state = crew.state();
+    let groups: HashSet<Owner> = routines
+        .iter()
+        .filter_map(|routine| Owner::of(&routine.project_id))
+        .filter(|owner| matches!(owner, Owner::Group(id) if state.group(id).is_none()))
+        .collect();
+    for group in groups.iter().filter(|_| crew.names_everybody()) {
+        if let Err(error) = service.delete_routines_of(group, u64::MAX) {
+            log::warn!("[crew-routines] leftover routines were not all deleted: {error}");
+        }
+    }
     let owners: HashSet<MemberId> = routines
         .iter()
         .filter_map(|routine| Scope::member(&routine.project_id))
@@ -97,10 +169,25 @@ pub fn delete_orphans(service: &AutomationService, crew: &CrewStore) {
     }
 }
 
+/// Deletes what a deleted group left before `group` is made with its id: a
+/// client makes the id from the name, so a later group may have the same. Does
+/// nothing for a group that is there, or while the crew's record may miss one.
+pub fn before_group(service: &AutomationService, crew: &CrewStore, group: &str) {
+    if crew.state().group(group).is_some() || !crew.names_everybody() {
+        return;
+    }
+    if let Err(error) = service.delete_routines_of(&Owner::Group(group.to_string()), u64::MAX) {
+        log::warn!("[crew-routines] leftover routines were not all deleted: {error}");
+    }
+}
+
 /// The state and every delta of the `routines` scope. An empty list for an
 /// error would say that there are none.
 pub fn watch_value(service: &AutomationService, crew: &CrewState) -> ServiceResult<Value> {
-    Ok(json!({ "routines": routines(service, crew, None)? }))
+    Ok(json!({
+        "routines": routines(service, crew, None)?,
+        "groupRoutines": group_routines(service, crew, None)?,
+    }))
 }
 
 /// Member names by id.
@@ -109,8 +196,8 @@ fn names_in(crew: &CrewState) -> HashMap<String, String> {
     crew.members.iter().map(named).collect()
 }
 
-/// Whether a member who has routines is called something else in `crew` than
-/// in `names`: a proposed routine is signed with that name. `names` becomes
+/// Whether a member who has or proposed routines is called something else in
+/// `crew` than in `names`: a proposed routine is signed with that name. `names` becomes
 /// that of `crew`, unless the routines could not be read: then the next call
 /// still sees the new name.
 fn renamed_an_owner(
@@ -125,7 +212,7 @@ fn renamed_an_owner(
         .map(|(id, _)| id.clone())
         .collect();
     let owns = |routine: &Automation| {
-        Scope::member(&routine.project_id).is_some_and(|m| renamed.contains(&m.to_string()))
+        proposer(crew, routine).is_some_and(|member| renamed.contains(&member.id))
     };
     let owner = !renamed.is_empty() && service.routines()?.iter().any(owns);
     *names = now;
@@ -159,11 +246,11 @@ pub async fn forward_changes(
     let mut retry_at: Option<Instant> = None;
     // Whether the routines changed since the last delta of them.
     let mut unsent = false;
-    let of_member = |change: &AutomationChanged| Scope::member(&change.project_id).is_some();
+    let of_crew = |change: &AutomationChanged| Scope::is_crews(&change.project_id);
     loop {
         unsent |= tokio::select! {
             change = changes.recv() => match change {
-                Ok(change) if !of_member(&change) => continue,
+                Ok(change) if !of_crew(&change) => continue,
                 // Dropped events may have been a routine's.
                 Ok(_) | Err(RecvError::Lagged(_)) => true,
                 Err(RecvError::Closed) => return,
@@ -178,7 +265,7 @@ pub async fn forward_changes(
         while crew_changes.try_recv().is_ok() {}
         loop {
             match changes.try_recv() {
-                Ok(change) => unsent |= of_member(&change),
+                Ok(change) => unsent |= of_crew(&change),
                 Err(TryRecvError::Lagged(_)) => unsent = true,
                 Err(TryRecvError::Empty | TryRecvError::Closed) => break,
             }

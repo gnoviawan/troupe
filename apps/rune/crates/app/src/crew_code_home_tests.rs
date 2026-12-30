@@ -721,6 +721,18 @@ fn a_hosts_post_in_code_is_not_the_persons_message() {
     }
 }
 
+/// What a person wrote in a group can answer a message there.
+#[test]
+fn a_reply_in_a_groups_post_in_code_is_drawn_as_a_quote() {
+    let asked = |typed: &str| format!("Group · Shop team\n\n> Bima: 14 kg are roasted.{typed}");
+    for size in [DESKTOP, PHONE] {
+        let rt = runtime_with(chatting(&[("turn:crew-1", "user", &asked("\n\nKeep ten.")), ("a", "agent", "Done.")], false), size);
+        assert!(says(&rt, "Bima: 14 kg are roasted.") && says(&rt, "Keep ten."), "{size:?}");
+        let rt = runtime_with(chatting(&[("turn:crew-1", "user", &asked("")), ("a", "agent", "Done.")], false), size);
+        assert!(says(&rt, "Bima: 14 kg are roasted."), "{size:?}: only files went with it");
+    }
+}
+
 #[test]
 fn a_started_idea_in_code_is_the_hosts_post() {
     let idea = "Idea · Answer Pak Budi\n\nSee https://example.com/a";

@@ -10,6 +10,7 @@
 use model::crew_box_words as words;
 use model::crew_group_files::{self as files, ADD_AGAIN};
 use model::crew_rooms::Message;
+use model::crew_via::split;
 use rune::{row, text, El};
 use serde_json::{json, Value};
 use theme::icons as i;
@@ -21,9 +22,8 @@ use ui::type_::{TEXT_TOUCH, TEXT_XS};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use super::group_drafts::{append, fill};
-use super::rooms::{
-    send_payload, unknown, words as refusal, Act, GroupRoom, RoomCall, NOT_ANSWERED,
-};
+use super::group_outbox::send_payload;
+use super::rooms::{unknown, words as refusal, Act, GroupRoom, RoomCall, NOT_ANSWERED};
 use super::routine_commands::fingerprint;
 use crate::sync::CLOSED;
 use crate::State;
@@ -56,8 +56,8 @@ enum Answer {
 /// The message that somebody has read, as the host said.
 pub(super) struct Kept {
     id: String,
-    /// Who has it, and that it stays.
-    line: String,
+    /// The names of who has it.
+    read_by: Vec<String>,
 }
 
 /// What the button for the last message does.
@@ -67,18 +67,26 @@ pub(super) enum LastMessage {
     Stop,
     /// Nobody has read it, so it can leave the group.
     TakeBack,
-    /// It stays, for the reason in the line. The words come back once the work on it stops.
-    StopAndEdit(String),
+    /// It stays, because these have read it, or nobody when the computer cannot take one back. The
+    /// words come back once the work on it stops.
+    StopAndEdit(Vec<String>),
 }
 
 impl GroupRoom {
-    /// Offer `words` over the field, under what is offered there already.
+    /// Offer `words` over the field, under what is offered there already. A message answers one other,
+    /// so what the first one answers stays, and what the next one does not.
     pub(super) fn offer(&mut self, words: &str) {
         if words.is_empty() {
             return;
         }
-        let before = self.back.take().map(|before| before + "\n");
-        self.back = Some(before.unwrap_or_default() + words);
+        let Some(before) = self.back.take() else {
+            self.back = Some(words.to_owned());
+            return;
+        };
+        let (reply, first) = split(&before);
+        let next = split(words).1;
+        let typed = [first, next].into_iter().filter(|words| !words.is_empty()).collect::<Vec<_>>().join("\n");
+        self.back = Some(reply.map_or_else(|| typed.clone(), |reply| reply.over(&typed)));
     }
 
     /// A message is back that is not in the field.
@@ -107,11 +115,13 @@ impl GroupRoom {
     pub(super) fn last_message(&self) -> Option<LastMessage> {
         let request = self.room.running_request()?;
         if let Some(kept) = self.kept.as_ref().filter(|kept| kept.id == request) {
-            return Some(LastMessage::StopAndEdit(kept.line.clone()));
+            return Some(LastMessage::StopAndEdit(kept.read_by.clone()));
         }
         Some(match self.room.unread_request() {
+            // Nobody typed it, so there is nothing to give back.
+            Some(message) if message.routine.is_some() => LastMessage::Stop,
             Some(_) if self.room.can_take_back => LastMessage::TakeBack,
-            Some(_) => LastMessage::StopAndEdit(words::stays(&[])),
+            Some(_) => LastMessage::StopAndEdit(Vec::new()),
             None => LastMessage::Stop,
         })
     }
@@ -232,18 +242,12 @@ impl State {
                     self.give_words_back(id);
                     return;
                 }
-                let line = words::stays(
-                    &self
-                        .readers(&value)
-                        .iter()
-                        .map(String::as_str)
-                        .collect::<Vec<_>>(),
-                );
+                let read_by = self.readers(&value);
                 let room = self.crew_ui.rooms.group_mut(id);
                 room.taking = None;
                 room.kept = Some(Kept {
                     id: message.to_owned(),
-                    line,
+                    read_by,
                 });
             }
             Err(e) if e.code == CLOSED => {
@@ -368,20 +372,22 @@ impl State {
         ))
     }
 
-    /// The words and files of the last message return to an empty box. Over another message that
-    /// is being made they are offered, and so they are while nobody knows what is saved for the
-    /// field.
+    /// The words and files of the last message return to an empty box, with what it answers. Over
+    /// another message that is being made they are offered, and so they are while nobody knows what is
+    /// saved for the field.
     fn put_group_message_back(&mut self, id: &str, taking: &Taking) {
-        let Some((text, names)) = self.with_names(id, &taking.words) else {
+        let (reply, typed) = self.split_group_reply(id, &taking.words);
+        let Some((text, names)) = self.with_names(id, typed) else {
             return;
         };
         let has_files = !self.group_attachments(id).is_empty();
         let room = self.crew_ui.rooms.group_mut(id);
-        if has_files || !room.draft.text.trim().is_empty() || !room.draft_is_read() {
+        if has_files || !room.draft.text.trim().is_empty() || room.reply.is_some() || !room.draft_is_read() {
             self.offer_message(id, taking);
             return;
         }
         fill(&mut room.draft, &text, &names);
+        room.reply = reply;
         self.group_draft_changed(id);
         let files = self.files_of_taken(id, taking);
         self.put_group_files_back(id, files);
@@ -414,11 +420,16 @@ impl State {
         let room = self.crew_ui.rooms.group_mut(id);
         let (words, files) = (room.back.take(), std::mem::take(&mut room.back_files));
         let asks = room.note.filter(|note| *note == ADD_AGAIN);
-        if let Some((text, names)) = words.and_then(|words| self.with_names(id, &words)) {
-            let draft = &mut self.crew_ui.rooms.group_mut(id).draft;
+        let words = words.unwrap_or_default();
+        let (reply, typed) = self.split_group_reply(id, &words);
+        if let Some((text, names)) = self.with_names(id, typed) {
+            let room = self.crew_ui.rooms.group_mut(id);
+            // What the box answers already stays.
+            room.reply = room.reply.take().or(reply);
+            let draft = &mut room.draft;
             if draft.text.trim().is_empty() {
                 fill(draft, &text, &names);
-            } else {
+            } else if !text.is_empty() {
                 append(draft, &text, &names);
             }
         }
@@ -491,7 +502,10 @@ pub(super) fn offered(t: &'static Tokens, id: &str, room: &GroupRoom, phone: boo
     let c = &t.colors;
     let font = if phone { TEXT_TOUCH } else { TEXT_XS };
     let (add, leave) = (id.to_owned(), id.to_owned());
-    let words = room.back.as_deref().unwrap_or_default();
+    let words = match split(room.back.as_deref().unwrap_or_default()) {
+        (Some(reply), "") => format!("{}: {}", reply.name, reply.words),
+        (_, typed) => typed.split_whitespace().collect::<Vec<_>>().join(" "),
+    };
     let count = files::count(room.back_files.len());
     row()
         .key("crew-group-offered")
@@ -502,7 +516,7 @@ pub(super) fn offered(t: &'static Tokens, id: &str, room: &GroupRoom, phone: boo
         .gap(4.0)
         .items_center()
         .child(
-            text(words.split_whitespace().collect::<Vec<_>>().join(" "))
+            text(words)
                 .key("crew-group-back-words")
                 .font(font)
                 .color(c.muted_foreground)

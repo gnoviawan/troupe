@@ -18,6 +18,8 @@ use crate::crew::routine_app::{Fix, count_today, failing_fix, failing_words, tol
 use crate::crew::routine_ask::ask;
 use crate::crew::routine_parts::{FADE, paused_note, routine_line, row_words, runs_failed, short_line, time};
 use crate::crew::routines::RunsOf;
+use crate::crew::routines::who::AskTo;
+use crate::crew::routines::whose::Owner;
 
 /// Where the words of a routine's row start: past its icon.
 const ICON_AND_GAP: f32 = 28.0;
@@ -46,7 +48,7 @@ pub(super) fn sections(s: &State, t: &'static Tokens, m: &CrewMemberView, phone:
         Status::Ready => {
             body.extend(paused_note(s, t, m, phone));
             body.push(rows(s, t, m, phone, true));
-            body.push(ask(s, t, m, phone, None));
+            body.push(ask(s, t, &AskTo::member(m), phone, None));
             row_menu(s, t, phone, layer);
         }
     }
@@ -96,12 +98,12 @@ fn rows(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool, full: bo
     if mine.is_empty() {
         return card(t, "crew-routines-empty", vec![says(t, "none", "No routines yet.", phone)]);
     }
-    let rows = mine.into_iter().map(|routine| routine_row(s, t, m, routine, phone, full)).collect();
+    let rows = mine.into_iter().map(|routine| routine_row(s, t, m.into(), routine, phone, full)).collect();
     card(t, if full { "crew-routines-card" } else { "crew-about-phone-routines-card" }, rows)
 }
 
 /// `full` adds the icon and the menu; the phone's short list is words and a switch.
-pub(in crate::crew) fn routine_row(s: &State, t: &'static Tokens, m: &CrewMemberView, routine: &CrewRoutine, phone: bool, full: bool) -> El {
+pub(in crate::crew) fn routine_row(s: &State, t: &'static Tokens, owner: Owner, routine: &CrewRoutine, phone: bool, full: bool) -> El {
     let c = &t.colors;
     let ui = &s.crew_ui.routines;
     let locked = s.routines_locked();
@@ -111,9 +113,9 @@ pub(in crate::crew) fn routine_row(s: &State, t: &'static Tokens, m: &CrewMember
     let line = if routine.proposed {
         "Check before it's on".to_owned()
     } else if full {
-        routine_line(s, m, routine)
+        routine_line(s, owner, routine)
     } else {
-        short_line(s, m, routine)
+        short_line(s, owner, routine)
     };
     let ink = if routine.proposed {
         c.warning
@@ -131,16 +133,16 @@ pub(in crate::crew) fn routine_row(s: &State, t: &'static Tokens, m: &CrewMember
         .min_w(0.0)
         .gap(if phone { 2.0 } else { 0.0 })
         .child(if phone { name.wrap().max_lines(2) } else { name.single_line().truncate_fade_width(FADE) })
-        .child(if full && count.is_some() {
+        .child(if phone {
+            // The end of it is how the routine stands, so none of it is cut.
+            line.wrap()
+        } else if full && count.is_some() {
             // The count comes last, after words that can fill a line or two.
             line.wrap().max_lines(3)
-        } else if phone {
-            // The end of it is how the routine stands.
-            line.wrap().max_lines(2)
         } else {
             line.single_line().truncate_fade_width(FADE)
         })
-        .children((!phone).then(|| failing_words(s, t, m, routine, &failing, false)).flatten());
+        .children((!phone).then(|| failing_words(s, t, owner, routine, &failing, false)).flatten());
     let open_id = id.clone();
     let whole = col()
         .key(format!("crew-routine-{id}"))
@@ -193,7 +195,7 @@ pub(in crate::crew) fn routine_row(s: &State, t: &'static Tokens, m: &CrewMember
         .build(t)
         .key(format!("crew-routine-switch-{id}"));
     // Between the icon and the switch a phone has no room for the reason and its button.
-    let below = phone.then(|| failing_words(s, t, m, routine, &failing, true)).flatten().map(|why| {
+    let below = phone.then(|| failing_words(s, t, owner, routine, &failing, true)).flatten().map(|why| {
         let fix = failing_fix(s, t, routine, &failing, true);
         col()
             .w_full()
@@ -248,7 +250,7 @@ fn run_row(s: &State, t: &'static Tokens, m: &CrewMemberView, run: &RoutineRun, 
     // As wide as the glyph of a routine, so both lists of the page start their words on one line.
     let mark = row().size(16.0, 16.0).shrink_by(0.0).items_center().justify_center().child(mark);
     let fix = Fix::of(s, run);
-    let result = if stopped { "Stopped by you".to_owned() } else { run.with_items(run.result(&m.name, local_time::clock)) };
+    let result = if stopped { "Stopped by you".to_owned() } else { run.with_items(run.result(m.name.as_str(), local_time::clock)) };
     let line = |words: String| row_words(words, phone);
     let key = format!("crew-routine-run-line-{id}");
     let ended = local_time::ended(run.at(), crate::ids::now_ms() as i64);

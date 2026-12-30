@@ -27,7 +27,7 @@ use crate::acp::claude_agent::ClaudeLaunchAuth;
 use crate::acp::claude_limit::ClaudeLimitHandle;
 use crate::acp::config::{AgentConfig, AgentId, SessionId};
 use crate::acp::host_mcp::chat_reader::{talks, Talk};
-use crate::acp::AcpManager;
+use crate::acp::{AcpManager, AgentActivity};
 use crate::logging::redact_session_id;
 
 /// How much of the old chat the new AI is told, in bytes.
@@ -194,13 +194,16 @@ async fn has_work_left(acp: &AcpManager, chat: &str) -> bool {
         return false;
     }
     let now = acp.agent_activity(&agent).await;
-    now.is_ok_and(|now| {
-        now.running_subagents
-            + now.running_orchestrated_runs
-            + now.running_background_commands
-            + now.running_terminals
-            > 0
-    })
+    now.is_ok_and(|now| works_beside(&now))
+}
+
+/// Whether an agent has a helper or a command that goes on beside its turns.
+pub(in crate::crew) fn works_beside(now: &AgentActivity) -> bool {
+    now.running_subagents
+        + now.running_orchestrated_runs
+        + now.running_background_commands
+        + now.running_terminals
+        > 0
 }
 
 /// Whether the account of `agent` is at its limit now. The other providers end
@@ -356,7 +359,9 @@ fn lines(talk: &Talk) -> Vec<String> {
             } else {
                 ""
             };
-            format!("{who}: {told}{cut}")
+            // The sign of a quote is one only where a line begins.
+            let gap = if told.starts_with('>') { "\n" } else { " " };
+            format!("{who}:{gap}{told}{cut}")
         })
         .collect()
 }

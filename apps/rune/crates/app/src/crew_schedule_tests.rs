@@ -3,6 +3,7 @@
 
 use model::crew::CrewPage;
 use model::crew_activity::Filter;
+use model::crew_routines::Whose;
 use rune::TextEdit;
 use serde_json::json;
 
@@ -43,7 +44,7 @@ fn tab_reads(rt: &rune::Runtime<State>, name: &str) -> bool {
 }
 
 fn asked_member(s: &State) -> Option<&str> {
-    s.schedule_ask_member().map(|m| m.id.as_str())
+    s.schedule_ask().map(|to| to.by.id.as_str())
 }
 
 #[test]
@@ -74,14 +75,14 @@ fn the_box_starts_on_the_member_last_used_and_keeps_its_words_for_another() {
     assert!(s.crew_ui.routines.ask.text.is_empty(), "words typed for Mia do not go to Leo");
 
     s.crew_ui.routines.ask = TextEdit::new("Every Friday, send me the sales");
-    s.ask_someone_else("mia");
+    s.ask_someone_else(Whose::Member("mia".into()));
     assert_eq!(asked_member(&s), Some("mia"));
     s.open_crew_page(CrewPage::Schedule);
     assert_eq!(asked_member(&s), Some("mia"), "opening the page it is on changes nothing");
-    s.ask_for_routine("mia");
+    s.send_ask("mia", model::crew_routines::Whose::Member("mia".into()));
     let sent = &calls(&s, "crew_routine_ask")[0].1;
     assert_eq!(sent, &json!({"memberId": "mia", "text": "Every Friday, send me the sales"}));
-    s.ask_someone_else("leo");
+    s.ask_someone_else(Whose::Member("leo".into()));
     assert_eq!(asked_member(&s), Some("mia"), "a sentence on its way keeps its member");
 }
 
@@ -91,8 +92,8 @@ fn schedule_opens_only_the_answer_to_its_sentence() {
     frame(&mut s, &[proposal("idea")]);
     assert!(s.crew_ui.routines.dialog.is_none(), "a member's own idea waits in the list");
     s.crew_ui.routines.ask = TextEdit::new("Every Friday, send me the sales");
-    s.ask_someone_else("mia");
-    s.ask_for_routine("mia");
+    s.ask_someone_else(Whose::Member("mia".into()));
+    s.send_ask("mia", model::crew_routines::Whose::Member("mia".into()));
     answer(&mut s, "crew_routine_ask", Ok(json!({"chatId": "crew-mia"})));
     assert_eq!(s.crew_ui.routines.ask_note, Some(AskNote::Sent));
     frame(&mut s, &[proposal("idea"), proposal("answer")]);
@@ -193,7 +194,7 @@ fn a_delete_that_goes_unanswered_twice_is_left_to_the_user() {
     answer(&mut s, "crew_routine_delete", Err((CLOSED, "socket closed")));
     let note = s.toasts.visible().iter().find(|t| t.title == "Remove the old one yourself").and_then(|t| t.description.clone());
     let note = note.expect("a note");
-    assert!(note.contains("may still be on both teammates") && !note.contains("Try again"), "{note}");
+    assert!(note.contains("may still be there twice") && !note.contains("Try again"), "{note}");
     frame(&mut s, &[proposal("p"), theirs]);
     assert_eq!(calls(&s, "crew_routine_delete").len(), 2);
 }
@@ -207,7 +208,7 @@ fn opened() -> usize {
 fn moving() -> State {
     let mut s = schedule(&[proposal("p")]);
     s.edit_routine("p");
-    s.crew_ui.routines.dialog.as_mut().expect("the dialog").member = "leo".into();
+    s.crew_ui.routines.dialog.as_mut().expect("the dialog").set_whose(Whose::Member("leo".into()));
     s
 }
 
@@ -216,7 +217,7 @@ fn a_proposal_turned_on_elsewhere_goes_back_to_its_member() {
     let mut s = moving();
     frame(&mut s, &[routine("p")]);
     let draft = s.crew_ui.routines.dialog.as_ref().expect("still open");
-    assert_eq!((draft.member.as_str(), draft.replaces()), ("mia", None));
+    assert_eq!((draft.whose.member(), draft.replaces()), (Some("mia"), None));
     assert!(draft.error.is_some(), "it says why");
     set_message(&mut s, "Sort the inbox.");
     s.submit_routine(Then::Close);
@@ -239,7 +240,7 @@ fn a_proposal_turned_on_while_its_copy_is_saved_is_kept() {
         assert!(calls(&s, "crew_routine_delete").is_empty(), "Mia's routine is on: {then:?}");
         assert!(s.crew_ui.routines.list.get("p").is_some() && s.crew_ui.routines.list.get("new").is_some());
         if let Some(draft) = &s.crew_ui.routines.dialog {
-            assert_eq!((draft.member.as_str(), draft.replaces()), ("leo", None), "the dialog is on the new one");
+            assert_eq!((draft.whose.member(), draft.replaces()), (Some("leo"), None), "the dialog is on the new one");
         }
     }
 }
@@ -491,7 +492,7 @@ fn a_phones_foot_cuts_nothing_of_who_sets_it_up() {
         for width in [320.0, 340.0, 359.0, 360.0, 375.0, 390.0, 430.0] {
             let mut s = State::default();
             crew::schedule_scene(&mut s);
-            let id = s.schedule_ask_member().expect("somebody sets it up").id.clone();
+            let id = s.schedule_ask().expect("somebody sets it up").by.id.clone();
             s.crew.members.iter_mut().find(|m| m.id == id).expect("the teammate").name = name.to_owned();
             let rt = runtime_with(s, (width, 844.0));
             let all: Vec<_> = rt.elements().into_iter().filter(|e| !e.exiting).collect();
@@ -678,4 +679,73 @@ fn a_row_names_only_a_rule_that_was_there_first() {
     s.crew_ui.approvals.saved_rules[0].created_at = Some(u64::MAX);
     let rt = runtime_with(s, DESKTOP);
     assert!(says(&rt, "Without asking") && !says(&rt, "Under your rule “Replies to customers”"));
+}
+
+/// The box grew by a row when "Open chat" came, and the whole week under it moved.
+#[test]
+fn on_a_phone_a_sent_sentence_moves_nothing_under_the_box() {
+    const STAYS: [&str; 4] = ["crew-routine-ask-box", "crew-schedule-ask-member", "crew-routine-new", "crew-schedule-all-day-emails"];
+    for name in ["Leo", "Dimas"] {
+        for size in [(390.0, 1200.0), (320.0, 1200.0)] {
+            let mut s = State::default();
+            crew::schedule_scene(&mut s);
+            s.session.status = client::link::Status::Live;
+            let id = s.schedule_ask().expect("somebody sets it up").by.id.clone();
+            s.crew.members.iter_mut().find(|m| m.id == id).expect("the teammate").name = name.to_owned();
+            let whose = Whose::Member(id.clone());
+            // What the picker says from when it is sent: only the name.
+            s.ask_someone_else(whose.clone());
+            let mut rt = runtime_with(s, size);
+            let at = |rt: &rune::Runtime<State>| STAYS.map(|key| rt.presented(key).unwrap_or_else(|| panic!("no {key}")).0);
+            let height = |rt: &rune::Runtime<State>| at(rt).map(|rect| (rect[1], rect[3]));
+            let before = height(&rt);
+            let form = at(&rt)[2];
+            let update = |rt: &mut rune::Runtime<State>, change: &dyn Fn(&mut State)| {
+                rt.update_if(|s, _| {
+                    change(s);
+                    true
+                });
+                rt.settle_all();
+                rt.frame(0.1);
+            };
+            update(&mut rt, &|s| {
+                s.crew_ui.routines.ask = TextEdit::new("Every Friday, send me the sales");
+                s.send_ask(&id, whose.clone());
+            });
+            assert!(says(&rt, "Sending…"));
+            assert_eq!((height(&rt), at(&rt)[2]), (before, form), "{name} at {size:?}: it is on its way");
+            update(&mut rt, &|s| answer(s, "crew_routine_ask", Err(("CREW_MEMBER_BUSY", "busy"))));
+            assert!(says(&rt, &format!("{name} is busy.")));
+            if size.0 > 360.0 || name == "Leo" {
+                assert_eq!((height(&rt), at(&rt)[2]), (before, form), "{name} at {size:?}: a short reason has room");
+            }
+            update(&mut rt, &|s| {
+                s.send_ask(&id, whose.clone());
+                answer(s, "crew_routine_ask", Ok(json!({"chatId": "crew-x"})));
+            });
+            assert!(says(&rt, "Sent.") && says(&rt, "Open chat"));
+            assert_eq!((height(&rt), at(&rt)[2]), (before, form), "{name} at {size:?}: it is sent");
+            let all: Vec<_> = rt.elements().into_iter().filter(|e| !e.exiting).collect();
+            for words in ["Sent.", "Open chat"].into_iter().chain((size.0 > 360.0).then_some(name)) {
+                let shown = all.iter().find(|e| e.text.as_deref() == Some(words) && e.rect[1] >= before[0].0 && e.rect[1] < before[0].0 + before[0].1);
+                let weight = if words == "Open chat" { 500.0 } else { 400.0 };
+                let needs = rune::text::advance(words, ui::type_::sans(15.0, weight, 18.0));
+                let wide = shown.unwrap_or_else(|| panic!("no {words}")).rect[2];
+                assert!(wide >= needs - 0.5, "{words} is {wide} wide of {needs} at {size:?}");
+            }
+        }
+    }
+}
+
+/// A reason that has no room beside the picker stands under it, whole.
+#[test]
+fn on_a_phone_a_long_reason_stands_under_the_foot() {
+    let mut s = State::default();
+    crew::schedule_scene(&mut s);
+    let why = "The connection dropped before this finished. Try again.";
+    s.crew_ui.routines.ask_note = Some(AskNote::Failed(why.into()));
+    let rt = runtime_with(s, PHONE);
+    let note = rt.presented("crew-routine-ask-note").expect("the reason").0;
+    let form = rt.presented("crew-routine-new").expect("the form").0;
+    assert!(note[1] >= form[1] + form[3] - 0.5 && note[2] > 300.0, "{note:?} under {form:?}");
 }

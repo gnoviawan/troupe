@@ -180,7 +180,7 @@ pub(crate) enum Call {
 
 impl State {
     pub(crate) fn crew_watched(&mut self, value: Value) {
-        let before = self.crew.members.clone();
+        let (before, groups) = (self.crew.members.clone(), self.crew.groups.clone());
         self.crew_rules_learned(&value);
         // B10: a device that may view but not approve.
         if let Some(can) = value.get("canApprove").and_then(Value::as_bool) {
@@ -193,7 +193,7 @@ impl State {
             self.toast_error("Could not read the crew", "Reconnect to try again.");
             return;
         }
-        self.drop_gone_routines(&before);
+        self.drop_gone_routines(&before, &groups);
         self.crew_groups_watched();
         self.other_ai_watched(&before);
         self.settle_lost_hires();

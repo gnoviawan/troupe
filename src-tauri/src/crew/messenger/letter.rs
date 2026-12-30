@@ -2,9 +2,10 @@
 //! is, and what somebody else wrote with `> ` before each line. Such a line
 //! proves nothing the person said (`crate::crew::skills::words::own_words`).
 
+use troupe_crew_words::quote::{self, escape_troupe_tags, is_line_end};
+
 use super::{Forwarded, What, Written};
 use crate::crew::skills::own_words;
-use crate::crew::turns::escape_troupe_tags;
 
 /// Of a name somebody gave themselves, in characters.
 const MAX_NAME: usize = 64;
@@ -50,7 +51,7 @@ pub(super) fn typed_in(message: &Written) -> Option<&str> {
 fn paragraphs(message: &Written) -> Vec<String> {
     let mut all = Vec::new();
     if let Some(quoted) = &message.quoted {
-        all.extend(quote(quoted));
+        all.extend(quote::lines(quoted));
     }
     if let Some(Forwarded { from }) = &message.forwarded {
         let from = from.as_ref().map(|name| one_line(name));
@@ -59,30 +60,11 @@ fn paragraphs(message: &Written) -> Vec<String> {
             Some(name) => format!("> Forwarded from {name}:"),
             None => "> Forwarded:".to_string(),
         }];
-        lines.extend(quote(&message.text));
+        lines.extend(quote::lines(&message.text));
         all.push(lines.join("\n"));
     }
     all.extend(typed_in(message).map(str::to_string));
     all
-}
-
-/// `text` of somebody else with `> ` before each line. Whatever a teammate or a
-/// screen may take for the end of a line is one, so nothing gets out of the
-/// quote.
-fn quote(text: &str) -> Option<String> {
-    let text = text.trim().replace("\r\n", "\n");
-    if text.is_empty() {
-        return None;
-    }
-    let lines = text.split(is_line_end).map(|line| format!("> {line}"));
-    Some(escape_troupe_tags(&lines.collect::<Vec<_>>().join("\n")))
-}
-
-const fn is_line_end(c: char) -> bool {
-    matches!(
-        c,
-        '\n' | '\r' | '\u{b}' | '\u{c}' | '\u{85}' | '\u{2028}' | '\u{2029}'
-    )
 }
 
 fn one_line(name: &str) -> String {

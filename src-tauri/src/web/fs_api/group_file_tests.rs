@@ -66,6 +66,7 @@ impl Host {
                 only_files: false,
                 command: None,
                 via: None,
+                routine: None,
             };
             store.post_message(sent, vec![], 1).unwrap();
         }

@@ -4,6 +4,7 @@
 use super::*;
 use crate::acp::limit_runtime::send_notice;
 use crate::crew::rooms::test_install;
+use crate::crew::CrewMember;
 use crate::web::permissions::QuestionRendezvous;
 use crate::web::prompt_turn::PromptTurnError;
 use crate::web::sink::EventSink;

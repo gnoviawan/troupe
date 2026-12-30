@@ -94,6 +94,9 @@ pub struct RoutineProposeInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(schema_with = "missed_schema")]
     pub missed: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "for_group_schema")]
+    pub for_group: Option<bool>,
 }
 
 /// A `RoutineWhen`, flat rather than a union, which some clients refuse.
@@ -142,6 +145,13 @@ fn missed_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
         "type": "string",
         "enum": ["run_once", "skip"],
         "description": "What happens to a run the computer slept through: run_once (default) runs once when it wakes, skip leaves it out."
+    })
+}
+
+fn for_group_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({
+        "type": "boolean",
+        "description": "true: a routine of the group you speak in, or of the one the user picked when they asked you for it. Troupe posts the message there at each time, everybody in the group reads it, and you answer it there. It runs at set times only, so not with app_items. Left out, it is a routine of yours."
     })
 }
 
@@ -195,7 +205,8 @@ the open `issues` while any remain.";
 
 pub const ROUTINE_PROPOSE_DESCRIPTION: &str = "Works only in a chat of a Troupe Crew member. \
 Propose one routine of yours: at each time in `when`, Troupe sends you `message` in your own chat \
-with the user, and you answer there, also when you propose it from a group. \
+with the user, and you answer there, also when you propose it from a group. Set `for_group` \
+when the group should get it instead. \
 Use it when the user wants you to do something on a schedule, or when something new shows up in \
 one of your apps, such as a customer's email. For an app, first call the tool yourself to see \
 what its result looks like, then name the list and the item's id in `when` (kind app_items). \

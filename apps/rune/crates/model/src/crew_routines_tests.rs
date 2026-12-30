@@ -44,9 +44,92 @@ fn a_frame_replaces_the_whole_list_and_says_what_is_new() {
     ran["lastRun"] = json!({"runId": "r", "status": "failed", "finishedAt": 5});
     ran["unseenFailures"] = json!(1);
     let news = routines.replace(&json!({"routines": [ran, fresh]})).expect("a frame");
-    assert_eq!(news, [("leo".to_owned(), "fresh".to_owned())]);
+    assert_eq!(news, [(Whose::Member("leo".into()), "fresh".to_owned())]);
     assert_eq!(routines.get("a").map(|r| r.unseen_failures), Some(1));
     assert!(routines.get("old").is_none(), "a routine missing from the frame is gone");
+}
+
+fn of_group(id: &str, group: &str) -> Value {
+    let mut out = routine(id, "");
+    out.as_object_mut().expect("a routine").remove("memberId");
+    out["groupId"] = json!(group);
+    out
+}
+
+#[test]
+fn a_groups_routines_come_beside_the_teammates() {
+    let mut routines = Routines::default();
+    let mut plan = of_group("plan", "shop");
+    plan["answers"] = json!("raka");
+    let own = [routine("a", "mia")];
+    routines.replace(&json!({"routines": own, "groupRoutines": [plan]})).expect("a frame");
+    assert!(routines.for_groups());
+    let plan = routines.get("plan").expect("the group's");
+    assert_eq!((plan.whose.group(), plan.whose.member(), plan.answers.as_deref()), (Some("shop"), None, Some("raka")));
+    assert_eq!((routines.of("mia").len(), routines.of_group("shop").len(), routines.of_group("mia").len()), (1, 1, 0));
+
+    let mut asks = of_group("asks", "shop");
+    asks["proposed"] = json!(true);
+    let news = routines.replace(&json!({"routines": own, "groupRoutines": [asks]})).expect("a frame");
+    assert_eq!(news, [(Whose::Group("shop".into()), "asks".to_owned())]);
+}
+
+/// An older host leaves the key out. One that has it and no routine in it can take the first.
+#[test]
+fn a_host_says_whether_it_has_routines_for_groups() {
+    let mut routines = list(&[routine("a", "mia")]);
+    assert!(!routines.for_groups());
+    routines.replace(&json!({"routines": [], "groupRoutines": []})).expect("a frame");
+    assert!(routines.for_groups());
+}
+
+#[test]
+fn a_run_of_a_group_names_the_group_and_why_it_did_not_go() {
+    let runs = parse_runs(&json!({"runs": [
+        {"runId": "r", "routineId": "plan", "groupId": "shop", "status": "skipped", "stopReason": "archived"},
+        {"runId": "q", "routineId": "plan", "groupId": "shop", "status": "failed", "stopReason": "nobody_answers"},
+    ]}));
+    let lines: Vec<String> = runs.iter().map(|run| run.line("Shop team", |_| String::new())).collect();
+    assert_eq!(lines, ["Archived, didn't run", "Nobody answers in Shop team"]);
+    assert_eq!(runs[0].whose, Whose::Group("shop".into()));
+    assert_eq!(runs[0].whose.on_wire(), ("groupId", "shop"));
+}
+
+/// The teammate who worked is meant and not the group, which has no AI and leaves no crew.
+#[test]
+fn a_failed_run_of_a_group_speaks_of_the_teammate() {
+    let failed = |reason: &str, member| {
+        run("failed", json!({"stopReason": reason})).line(Who::Group { group: "Shop team", member }, |_| String::new())
+    };
+    for (reason, named, nameless) in [
+        ("member_gone", "Nina isn't on the crew any more", "The teammate isn't on the crew any more"),
+        ("agent_not_installed", "Nina's AI isn't installed", "The teammate's AI isn't installed"),
+        ("agent_did_not_start", "Nina's AI didn't start", "The teammate's AI didn't start"),
+        ("chat_did_not_open", "Nina's chat didn't open", "The teammate's chat didn't open"),
+        ("turn_failed", "Nina couldn't finish it", "The teammate couldn't finish it"),
+        ("account_move_failed", "Nina couldn't go on after an account change", "The teammate couldn't go on after an account change"),
+        ("cannot_ask_first", "Not sent, Nina's AI can't ask you first", "Not sent, the teammate's AI can't ask you first"),
+        ("member_busy", "Waited a whole day and never started", "Waited a whole day and never started"),
+        ("nobody_answers", "Nobody answers in Shop team", "Nobody answers in Shop team"),
+    ] {
+        assert_eq!((failed(reason, Some("Nina")).as_str(), failed(reason, None).as_str()), (named, nameless));
+    }
+}
+
+#[test]
+fn a_routine_that_cannot_be_read_costs_only_itself() {
+    let mut whose = routine("whose", "mia");
+    whose.as_object_mut().expect("a routine").remove("memberId");
+    let mut odd = of_group("odd", "shop");
+    odd["revision"] = json!("four");
+    let mut routines = list(&[whose, routine("a", "mia")]);
+    let news = routines.replace(&json!({
+        "routines": [json!("no routine"), routine("a", "mia")], "groupRoutines": [odd, of_group("plan", "shop")],
+    }));
+    assert!(news.expect("a frame").is_empty());
+    let ids: Vec<_> = routines.all().iter().map(|routine| routine.id.as_str()).collect();
+    assert_eq!((ids.as_slice(), routines.left_out), (["a", "plan"].as_slice(), 2));
+    assert!(routines.for_groups() && routines.status == Status::Ready);
 }
 
 #[test]
@@ -88,12 +171,12 @@ fn coming_up_has_each_routine_once_with_its_next_slot() {
     let mut proposed = with("proposed", &[12]);
     proposed["proposed"] = json!(true);
     let routines = list(&[with("a", &[5, 20, 40]), with("b", &[30]), off, proposed]);
-    let next = |held: fn(&str, i64) -> bool| -> Vec<i64> {
+    let next = |held: fn(&CrewRoutine, i64) -> bool| -> Vec<i64> {
         routines.coming_up(10, 3, held).into_iter().map(|(at, _)| at).collect()
     };
     assert_eq!(next(|_, _| false), [20, 30]);
     assert_eq!(next(|_, at| at < 30), [30, 40], "the crew is paused until then");
-    assert!(next(|member, _| member == "mia").is_empty());
+    assert!(next(|routine, _| routine.whose.member() == Some("mia")).is_empty());
 }
 
 #[test]
@@ -156,6 +239,7 @@ fn every_stop_reason_has_plain_words() {
         ("host_stopped", "Troupe stopped mid-run"),
         ("stranded", "Troupe stopped mid-run"),
         ("turn_failed", "Mia couldn't finish it"),
+        ("went_in_circles", "Mia went round in circles"),
         ("chat_unavailable", "Mia's chat didn't open"),
         ("agent_did_not_start", "Mia's AI didn't start"),
         ("routines_unavailable", "Routines weren't running on your computer"),

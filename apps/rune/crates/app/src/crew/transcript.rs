@@ -4,7 +4,7 @@
 use super::code_chat::teller;
 use super::doing::{self, Doing};
 use super::group_runs;
-use super::talk::{self, COLUMN, Look, NameLine, Said, Step, Went};
+use super::talk::{self, COLUMN, Look, NameLine, Said, Step, Went, steady::{self, Stand}};
 use super::talk_seen::Marks;
 use super::works_rounds::{self, Rounds};
 use crate::State;
@@ -85,6 +85,8 @@ pub fn view(
     let newest = shown.iter().rposition(|m| m.role != Role::User).filter(|_| s.crew.detailed);
     let mut item = super::approval_card::chat_item(s, t, session, phone);
     let mut asks = item.as_ref().map_or_else(String::new, |i| i.shape.clone());
+    // What goes again: a card, or the row for the first word.
+    let mut stands: Vec<Stand> = item.iter().filter(|i| i.asked.is_some()).map(|i| Stand::card(&i.id)).collect();
     // How many messages and steps stand over the card.
     let mut over = (0, 0);
     // Whether the last row drawn is the member's own, so that a card under it needs no face.
@@ -102,6 +104,7 @@ pub fn view(
     let ends = s.made_awaited_in(session);
     let busy = ends || s.session.chat.acp.sessions.get(session).is_some_and(model::acp::types::Session::turn_busy);
     let question = s.session.chat.acp.pending_questions.values().any(|q| q.session_id == session) || s.crew_question(session).is_some();
+    stands.extend(s.crew_question(session).map(|asked| Stand::card(asked.id())));
     // What stands under the last message: what it handed off, what goes on, and what was noted.
     let mut under_last = None;
     for (n, message) in shown.iter().enumerate() {
@@ -187,6 +190,11 @@ pub fn view(
                 content = content.children(knows);
                 continue;
             }
+            // Unless the group's routine posted it.
+            if let Some(posted) = super::routines::posted::in_chat(s, look, &post, &message.id, &time) {
+                content = content.child(posted).children(knows);
+                continue;
+            }
             words = post.body.to_owned();
         }
         let via = model::crew_via::of(message);
@@ -204,6 +212,9 @@ pub fn view(
             }
             continue;
         }
+        // What a phone's message quotes is drawn by `written`.
+        let (reply, typed) = if theirs || is_elsewhere { (None, words.as_str()) } else { model::crew_via::split(&words) };
+        let words = typed.to_owned();
         let prose = if is_elsewhere {
             super::written::elsewhere(s, look, &words, &crew)
         } else {
@@ -222,8 +233,16 @@ pub fn view(
         let own = Said { session, id: &message.id, words: &words };
         let can_copy = !message.streaming && !words.trim().is_empty();
         let copy = (can_copy && !phone).then(|| super::skill_press::beside(s, look, own, talk::copy(s, look, own)));
+        let copy = copy.map(|copy| if theirs { super::reply::beside(s, look, own, &member.name, copy) } else { copy });
         if message.role == Role::User {
-            let body = (media.is_none() || !words.trim().is_empty()).then(|| super::unseen::words(s, col().w_full().child(prose), session, &message.id));
+            let is_shown = |to: &str| shown[..n].iter().position(|m| m.id == to).is_some_and(|at| !rounds.hides(at) && !group_runs::hides(&runs, at));
+            let quote = reply.map(|reply| super::reply::quote(s, t, look.prose(), (session, &message.id), &reply, is_shown, phone).0);
+            let prose = col().w_full().child(prose);
+            let body = match quote {
+                Some(quote) => Some(super::reply::over(quote, &words, prose)),
+                None => (media.is_none() || !words.trim().is_empty()).then_some(prose),
+            };
+            let body = body.map(|body| super::unseen::words(s, body, session, &message.id));
             let written = talk::written(look, via, media, copy, body);
             let written = super::unseen::message(s, talk::held(look, written.key(key), own, false), session, &message.id);
             content = content.child(written).children(knows);
@@ -235,7 +254,7 @@ pub fn view(
         if n + 1 == shown.len() {
             let after = under_last.insert([handed.next(None), handed.rest(), told.last()]);
             let ends = item.is_none() && next_tool == tools.len() && !question && after.iter().all(Option::is_none);
-            under = (phone && can_copy && !busy && ends).then(|| talk::copy(s, look, own));
+            under = (phone && can_copy && !busy && ends).then(|| super::reply::beside(s, look, own, &member.name, talk::copy(s, look, own)));
         }
         // The first piece of an answer can be blank. It has the height of the line that comes.
         let line = if message.streaming { look.prose().line_height } else { 0.0 };
@@ -252,7 +271,8 @@ pub fn view(
         };
         let after = is_newest.then(|| runs_on(s, member, session)).flatten();
         let over = Over { at: message.timestamp, after, copy };
-        content = content.child(said(s, look, member, session, over, parts.collect()).key(format!("crew-said-{id}")));
+        let whole = said(s, look, member, session, over, parts.collect()).key(format!("crew-said-{id}"));
+        content = content.child(super::reply::marked(s, look, &message.id, whole));
     }
     let now_in = runs.values().next_back().filter(|run| folded == Some(run.last)).map(|run| run.group.name.as_str());
     let mut later = Vec::new();
@@ -298,6 +318,7 @@ pub fn view(
             None if only_steps => WORKING + talk::BETWEEN + words,
             None => 0.0,
         };
+        stands.extend((room > 0.0).then(|| Stand::row("first-word")));
         let row = working(s, look, member, session, now_in, theirs, ends);
         content = content.child(col().key("crew-now-room").w_full().min_h(room).child(row));
     }
@@ -337,6 +358,8 @@ pub fn view(
     let words = ui::workspace::swapped("crew-chat-first-word", format!("{session} {asked} {only_steps}")) && theirs && !only_steps;
     let made = ui::workspace::swapped("crew-chat-made", format!("{session} {}", s.made_shape()));
     let content = if swapped || answers || words || made || s.chat_card_waits(session) { content.instant_changes() } else { content };
+    let typed = shown.iter().rfind(|m| steady::is_persons(m)).map(|m| m.id.as_str());
+    let content = steady::keep(s, look, session, &rows_key(session), content, stands, &steady::at(s, typed));
     let (id, top) = (session.to_owned(), session.to_owned());
     let list = super::card_places::scrolls(col(), session)
         .key(ui::chat::scroll_key(session))
@@ -461,7 +484,7 @@ pub(super) fn tool_at(tool: &Object) -> f64 {
     tool.get("timestamp").and_then(serde_json::Value::as_f64).unwrap_or(0.0)
 }
 
-fn clock(ms: f64) -> String {
+pub(super) fn clock(ms: f64) -> String {
     #[cfg(not(target_arch = "wasm32"))]
     {
         chrono::DateTime::from_timestamp_millis(ms as i64)
@@ -511,7 +534,7 @@ pub(super) fn marker_time(look: Look, time: &str) -> El {
 /// The start of a turn the host began, such as a routine's run or a hand-off: a work row in place
 /// of the message it posted. What it asked stands under it where `all` is shown. An idea shows that
 /// always, unless its title says it all: the person started it, perhaps in their own words.
-fn post_marker(s: &State, look: Look, post: &Post<'_>, id: &str, time: &str, all: bool) -> El {
+pub(super) fn post_marker(s: &State, look: Look, post: &Post<'_>, id: &str, time: &str, all: bool) -> El {
     let slug = match post.kind {
         Kind::Routine => "routine",
         Kind::Group => "group",

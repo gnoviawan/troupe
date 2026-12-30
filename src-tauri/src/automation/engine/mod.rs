@@ -36,10 +36,13 @@ use super::model::{
     Schedule, SettledStatus,
 };
 use super::routines::fixed_message;
-use super::scope::{Missed, Scope, MEMBER_PREFIX, MISSED_AFTER_MS};
+use super::scope::{Missed, Owner, Scope, CREW_PREFIX, MISSED_AFTER_MS};
 use super::secrets::Secrets;
 use super::store::{AutomationStore, ClaimOutcome, SettleOutcome, StoreResult};
-pub use chat::{LookRule, Looker, MemberChats, Notes, RoutinePost, RoutinePostError, RoutineTurn, TurnStarted};
+pub use chat::{
+    GroupPost, LookRule, Looker, MemberChats, Notes, RoutinePost, RoutinePostError, RoutineTurn,
+    TurnStarted,
+};
 use executor::WalkResult;
 use look::PlanRead;
 use crate::acp::AcpManager;
@@ -50,7 +53,7 @@ const RUN_RETENTION_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
 pub const OVERLAP_REASON: &str = "overlap";
 pub const MISSED_REASON: &str = "missed";
-/// A member's automation that is more than one message to its chat.
+/// An automation of the crew that is more than one message to a chat.
 const NOT_A_ROUTINE: &str = "not_a_routine";
 
 pub trait Clock: Send + Sync {
@@ -302,7 +305,7 @@ impl Engine {
         match self.store.expire_ideas(now) {
             Ok(members) => {
                 for member in members {
-                    self.notify(&format!("{MEMBER_PREFIX}{member}"), None);
+                    self.notify(&format!("{CREW_PREFIX}{member}"), None);
                 }
             }
             Err(error) => log::warn!("[Automation] old ideas not closed: {error}"),
@@ -444,19 +447,21 @@ impl Engine {
         self.notify(&automation.project_id, Some(&automation.id));
     }
 
-    /// Where a run of `project_id` works: the project's root, or the
-    /// member's home folder.
+    /// Where a run of `project_id` works: the project's root, the member's home
+    /// folder, or for a group the crew's, as no step of it touches a file.
     fn root_of(&self, project_id: &str) -> Result<PathBuf, String> {
         match Scope::parse(project_id) {
             Scope::Project(id) => {
                 (self.project_roots)(&id).ok_or_else(|| "project_unavailable".to_string())
             }
-            Scope::Member(member) => self
-                .member_chats
-                .as_ref()
-                .ok_or(chat::UNAVAILABLE)?
-                .home(&member)
-                .ok_or_else(|| chat::MEMBER_GONE.to_string()),
+            Scope::Crew(owner) => {
+                let chats = self.member_chats.as_ref().ok_or(chat::UNAVAILABLE)?;
+                let (folder, reason) = match &owner {
+                    Owner::Member(member) => (chats.home(member), chat::MEMBER_GONE),
+                    Owner::Group(_) => (chats.crew_folder(), chat::UNAVAILABLE),
+                };
+                folder.ok_or_else(|| reason.to_string())
+            }
         }
     }
 
@@ -523,9 +528,7 @@ impl Engine {
         }
         let dir = match self.root_of(&project_id) {
             // Crew shows a routine as its message, so nothing else may run.
-            Ok(_)
-                if Scope::member(&project_id).is_some() && fixed_message(&run.graph).is_none() =>
-            {
+            Ok(_) if Scope::is_crews(&project_id) && fixed_message(&run.graph).is_none() => {
                 Err(NOT_A_ROUTINE.to_string())
             }
             Ok(root) => workdir::Workdir::prepare(root, run.worktree_id.as_deref()).await,
@@ -676,20 +679,21 @@ fn new_run(automation: &Automation, trigger: RunTrigger, scheduled_for: i64, now
 }
 
 /// Where a scope's stdio MCP servers start: the project's root, or the
-/// member's home folder.
+/// member's home folder. A group has none.
 fn server_roots(projects: ProjectRoots, chats: Option<Arc<dyn MemberChats>>) -> ProjectRoots {
     Arc::new(move |scope: &str| match Scope::parse(scope) {
         Scope::Project(id) => projects(&id),
-        Scope::Member(member) => chats.as_ref()?.home(&member),
+        Scope::Crew(Owner::Member(member)) => chats.as_ref()?.home(&member),
+        Scope::Crew(Owner::Group(_)) => None,
     })
 }
 
-/// Whether `trigger` fires the only slot of a member's one-time routine.
+/// Whether `trigger` fires the only slot of a one-time routine of the crew.
 /// Nothing runs it again, so a slot it cannot use fails, where a repeating
 /// routine's is skipped.
 fn only_slot(automation: &Automation, trigger: RunTrigger) -> bool {
     trigger != RunTrigger::Manual
-        && Scope::member(&automation.project_id).is_some()
+        && Scope::is_crews(&automation.project_id)
         && matches!(automation.schedule(), Some(Schedule::At { .. }))
 }
 

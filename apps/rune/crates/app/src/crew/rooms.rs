@@ -108,6 +108,8 @@ pub(crate) struct GroupRoom {
     older: Option<i64>,
     pub older_failed: bool,
     pub draft: TextEdit,
+    /// Which message it answers.
+    pub(super) reply: Option<super::reply::ToOne>,
     /// The draft as this device's store has it (`group_drafts`).
     pub(super) saved: crate::composer_drafts::Saved,
     /// The person's earlier messages, while Arrow Up walks them (`group_history`).
@@ -152,6 +154,7 @@ impl Default for GroupRoom {
             older: None,
             older_failed: false,
             draft: TextEdit::new("").rich(),
+            reply: None,
             saved: Default::default(),
             browse: Default::default(),
             sending: None,
@@ -319,16 +322,6 @@ pub(super) fn unknown(error: &WsError) -> bool {
     error.code == "unsupported" || unknown_command(&error.code, &error.message)
 }
 
-/// What `crew_group_send` takes. `files` are ids of files the host has.
-pub(super) fn send_payload(group: &str, text: &str, mentions: &[String], files: &[String]) -> Value {
-    let mut payload = json!({"groupId": group, "text": text, "mentions": mentions});
-    // An older host turns down a field it does not know.
-    if !files.is_empty() {
-        payload["files"] = json!(files);
-    }
-    payload
-}
-
 /// Under a title that says what did not happen.
 pub(super) fn words(error: &WsError) -> String {
     words_or(error, "Try again.")
@@ -439,12 +432,12 @@ impl State {
     /// The `groups` scope: which groups work now.
     pub(crate) fn crew_rooms_activity(&mut self, value: &Value) {
         let rows = crew_rooms::parse_activity(value);
-        let written = rows.iter().filter(|row| row.last_at > 0);
         self.crew_ui.rooms.reads.told(value);
         self.crew_ui.rooms.looks.told(value);
-        self.crew_ui.rooms.last_at = written.map(|row| (row.group_id.clone(), row.last_at)).collect();
+        self.crew_ui.rooms.last_at = rows.iter().filter(|row| row.last_at > 0).map(|row| (row.group_id.clone(), row.last_at)).collect();
         self.crew_ui.rooms.running = rows.into_iter().map(|row| (row.group_id, row.running)).collect();
         self.hand_offs_changed(value);
+        self.group_runs_ended(value);
     }
 
     /// A frame of one group's conversation: its newest page, or with `delta` what changed.
@@ -560,7 +553,7 @@ impl State {
         group.members.iter().filter_map(|id| self.crew.members.iter().find(|m| m.id == *id)).collect()
     }
 
-    /// What Send would send: the text and who it names.
+    /// What is written and who it names.
     pub(crate) fn group_message(&self, group: &CrewGroupView) -> (String, Vec<String>) {
         let Some(room) = self.crew_ui.rooms.group(&group.id) else { return Default::default() };
         let picked: Vec<_> = room.draft.pills().map(|(range, id)| (range, id.to_owned())).collect();
@@ -596,7 +589,7 @@ impl State {
     /// Send the draft. It stays in the field until the host took it. True when it went out.
     pub(crate) fn send_group_message(&mut self, id: &str) -> bool {
         let Some(group) = self.shown_group(id).filter(|group| !group.archived) else { return false };
-        let (text, mentions) = self.group_message(&group);
+        let (text, mentions) = self.group_letter(&group);
         if self.crew_ui.rooms.unsupported || self.group_send_blocked(&group, &text, &mentions).is_some() {
             return false;
         }
@@ -756,6 +749,7 @@ impl State {
         }
         let Some(sent) = group.sending.take() else { return };
         let resent = std::mem::take(&mut group.resent);
+        let answered = group.outbox.answers();
         let files = group.outbox.end();
         match result {
             Ok(value) => {
@@ -772,6 +766,7 @@ impl State {
                     return;
                 }
                 super::group_drafts::take_out(&mut group.draft, &sent);
+                group.reply.take_if(|to| Some(&to.quote) == answered.as_ref());
                 group.dismissed = None;
                 group.highlight = 0;
                 group.note = None;

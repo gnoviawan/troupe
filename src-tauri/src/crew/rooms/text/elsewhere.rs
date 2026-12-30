@@ -6,7 +6,7 @@ use chrono::TimeZone;
 use troupe_protocol::ws::{PromptKnows, PromptKnowsPlace};
 
 use super::files::with_names;
-use super::{flat, one_line, why};
+use super::{asked_for, flat, one_line, why};
 use crate::crew::rooms::model::TurnState;
 use crate::crew::rooms::store::{AskedBy, Did, Elsewhere, MAX_QUOTED};
 use crate::crew::secrets::contains_secret;
@@ -97,7 +97,12 @@ fn done_line(crew: &CrewState, did: &Did, now: i64) -> Option<String> {
     if said.into_iter().flatten().any(contains_secret) {
         return None;
     }
-    let request = request.map(|request| with_names(quote(request, MAX_QUOTE), &did.files));
+    let request = request.map(|request| {
+        with_names(
+            asked_for(request, |text| quote(text, MAX_QUOTE)),
+            &did.files,
+        )
+    });
     let asked = who_asked(&did.asked, request);
     let answer = match &did.text {
         Some(text) => format!("You said: {}", quote(text, MAX_QUOTE)),
@@ -137,7 +142,7 @@ fn now_line(crew: &CrewState, did: &Did) -> String {
     let on = request
         .filter(|request| !contains_secret(request))
         .map_or_else(String::new, |request| {
-            let quoted = quote(request, MAX_QUOTE_NOW);
+            let quoted = asked_for(request, |text| quote(text, MAX_QUOTE_NOW));
             format!(" on {}", with_names(quoted, &did.files))
         });
     let what = match (did.state, did.asks_user) {

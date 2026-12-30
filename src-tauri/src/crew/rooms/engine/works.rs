@@ -16,7 +16,6 @@ use std::time::Duration;
 
 use troupe_protocol::ws::{CrewWorkPhase, CrewWorkState, CrewWorkWhy};
 
-use super::deliver::STILL_WORKING;
 use super::hand_offs::{group_of, hop_cap};
 use super::works_after::{begins_at, LIMIT_IS_TOLD};
 use super::{log_turn, now, target, RoomsEngine, Scope, ROUND};
@@ -25,6 +24,7 @@ use crate::acp::config::SessionId;
 use crate::crew::post::is_paused;
 use crate::crew::rooms::model::{chat_turn_id, is_engine_turn, End, Turn, TurnState, OWN_HOP_CAP};
 use crate::crew::rooms::sink::{EndedWork, How};
+use crate::crew::rooms::store::STILL_WORKING;
 use crate::crew::rooms::works::{LastLook, Step, Telling, TurnEnd, Work, WorkError};
 use crate::crew::rooms::{installed, text, watch};
 use crate::crew::store::now_ms;
@@ -67,6 +67,7 @@ impl RoomsEngine {
             let how = match ended.how {
                 _ if is_stop => TurnEnd::Stopped,
                 _ if ended.at_limit.is_some() => TurnEnd::AiLimit { until: None },
+                How::InCircles(times) => TurnEnd::InCircles(times),
                 How::Failed | How::MoveFailed => TurnEnd::Failed,
                 How::Done | How::Cancelled => TurnEnd::Finished,
             };
@@ -150,10 +151,13 @@ impl RoomsEngine {
         let end = match (how, state) {
             (Some(How::Done), _) | (None, Some(TurnState::Done)) => TurnEnd::Finished,
             (Some(How::Cancelled), _) | (None, Some(TurnState::Stopped)) => TurnEnd::Stopped,
+            (Some(How::InCircles(times)), _) => TurnEnd::InCircles(times),
             (Some(How::Failed | How::MoveFailed), _) => TurnEnd::Failed,
             (None, None) => CUT_OFF,
             (None, Some(_)) if matches!(reason, Some("host_stopped" | STILL_WORKING)) => CUT_OFF,
-            (None, Some(_)) => TurnEnd::Failed,
+            (None, Some(_)) => row
+                .and_then(|row| row.times)
+                .map_or(TurnEnd::Failed, TurnEnd::InCircles),
         };
         // The limit also stops the rounds that wait.
         let never_began = how.is_none() && row.is_some_and(|row| row.chat_turn_id.is_none());

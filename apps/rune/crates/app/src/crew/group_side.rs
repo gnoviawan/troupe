@@ -16,6 +16,7 @@ use super::group_settings::{add_menu, can_add};
 use super::groups::{ADD, ANSWERS};
 use super::page::Page;
 use super::routine_parts::{FADE, choices, picker};
+use super::routines::here;
 use crate::State;
 
 const WIDTH: f32 = 300.0;
@@ -121,7 +122,8 @@ pub(super) fn beside(page: Page, s: &State, t: &'static Tokens, group: &CrewGrou
         .child(answers.max_w(WIDTH - 32.0))
         .child(text(ANSWERS_NOTE).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).wrap());
 
-    let body = col()
+    let routines = here::side(s, t, group).map(|(add, rows)| section(t, "crew-group-side-routines", here::TITLE, add, false).child(rows));
+    let read = col()
         .key("crew-group-side-body")
         .w_full()
         .grow(1.0)
@@ -129,8 +131,10 @@ pub(super) fn beside(page: Page, s: &State, t: &'static Tokens, group: &CrewGrou
         .scroll(rune::ScrollSpec { stick_bottom: false })
         .child(members)
         .child(section(t, "crew-group-side-answers-section", WHO_ANSWERS, None, false).child(answers))
-        .child(more(t, group))
+        .children(routines)
         .thin_bar(t);
+    // The way to the rest keeps its place at the foot when the routines come in.
+    let body = col().key("crew-group-side-all").w_full().grow(1.0).min_h(0.0).child(read).child(more(t, group));
     let column = col()
         .key("crew-group-side")
         .role("complementary")

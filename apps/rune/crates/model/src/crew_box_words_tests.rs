@@ -77,3 +77,19 @@ fn it_says_who_keeps_a_message_in_the_group() {
         "Mia and Raka have read it already. It stays in the group."
     );
 }
+
+#[test]
+fn in_short_it_still_says_what_the_words_wait_for() {
+    assert_eq!(chat_short("Mia", Chat::Busy), "Waits until Mia is done");
+    assert_eq!(chat_short("Mia", Chat::NeedsYou), "Mia needs you first");
+    assert_eq!(
+        group_short(&["Raka", "Mia"], None, &["Raka"], true),
+        "Raka gets it later"
+    );
+    assert_eq!(
+        group_short(&[], Some("Nina"), &[], true),
+        "Paused, nobody passes it on"
+    );
+    assert_eq!(group_short(&[], None, &[], true), NAME_SOMEBODY);
+    assert_eq!(stays_short(&["Mia"]), "Mia read it, so it stays");
+}

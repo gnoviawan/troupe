@@ -851,6 +851,9 @@ pub struct TurnErrorSummary {
     pub code: Option<i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub provider_code: Option<&'static str>,
+    /// With `went_in_circles`: how many times the same step came.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub times: Option<u32>,
 }
 
 /// An error flattened for the manager's `Err(String)` / event boundaries while
@@ -879,6 +882,10 @@ pub struct AcpErrorDetail {
     /// discriminator, not message text): the agent went away mid-turn, so the
     /// terminator is `crashed`.
     pub connection_closed: bool,
+    /// Typed marker for a turn of a crew member that the host stopped, because
+    /// the same step gave the same answer so many times (`crew::circles`).
+    /// One byte, because a wider one puts the type over that size.
+    pub in_circles: Option<u8>,
 }
 
 impl From<&agent_client_protocol::Error> for AcpErrorDetail {
@@ -895,6 +902,7 @@ impl From<&agent_client_protocol::Error> for AcpErrorDetail {
             .ok(),
             timed_out: false,
             connection_closed: agent_client_protocol::is_incoming_transport_closed(error),
+            in_circles: None,
         }
     }
 }
@@ -914,11 +922,22 @@ impl From<String> for AcpErrorDetail {
             rpc_message_len: None,
             timed_out: false,
             connection_closed: false,
+            in_circles: None,
         }
     }
 }
 
 impl AcpErrorDetail {
+    /// A turn of a crew member that the host stopped, because the same step came
+    /// `times` times.
+    #[must_use]
+    pub(crate) fn went_in_circles(times: u32) -> Self {
+        Self {
+            in_circles: Some(u8::try_from(times).unwrap_or(u8::MAX)),
+            ..Self::from(crate::acp::provider_errors::in_circles_message(times))
+        }
+    }
+
     /// A Codex turn that hit a plan limit (`rate_limited` or `quota_exhausted`).
     /// The message stays generic: the reset time comes from the usage probe.
     #[must_use]
@@ -932,6 +951,7 @@ impl AcpErrorDetail {
             rpc_message_len,
             timed_out: false,
             connection_closed: false,
+            in_circles: None,
         }
     }
 
@@ -953,6 +973,7 @@ impl AcpErrorDetail {
             rpc_message_len,
             timed_out: false,
             connection_closed: false,
+            in_circles: None,
         }
     }
 
@@ -967,6 +988,7 @@ impl AcpErrorDetail {
             rpc_message_len: None,
             timed_out: self.timed_out,
             connection_closed: self.connection_closed,
+            in_circles: self.in_circles,
         }
     }
 
@@ -1017,6 +1039,7 @@ impl AcpErrorDetail {
             code: self.code,
             data: self.data.as_ref().map(client_error_data),
             provider_code,
+            times: self.in_circles.map(u32::from),
         }
     }
 
@@ -1100,6 +1123,9 @@ pub struct AgentErrorEvent {
     /// key on this instead of parsing `message`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub provider_code: Option<&'static str>,
+    /// With `went_in_circles`: how many times the same step came.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub times: Option<u32>,
 }
 
 /// `acp:agent_crashed` (Story 1.9 FR26)

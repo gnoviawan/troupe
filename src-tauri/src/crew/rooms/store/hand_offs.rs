@@ -156,6 +156,7 @@ impl RoomStore {
                 retry_of: None,
                 work_id: None,
                 command_id: None,
+                routine: None,
             };
             let id = insert_turn(&tx, &new, now)?;
             if let Some(refused) = refused {
@@ -512,6 +513,7 @@ impl RoomStore {
             };
             hand_off.state = last.state;
             hand_off.reason = last.reason;
+            hand_off.times = last.times;
             hand_off.started_at = last.started_at;
             if last.text.is_some() {
                 hand_off.text = last.text;

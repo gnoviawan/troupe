@@ -164,7 +164,7 @@ pub fn group_throw_away_scene(s: &mut State) {
 }
 
 /// The notice outlasts the time a picture takes.
-fn keep_notice(s: &mut State) {
+pub(super) fn keep_notice(s: &mut State) {
     let shown = s.toasts.visible().last().map(|toast| toast.id);
     if let Some(id) = shown {
         s.toasts.stick(id);

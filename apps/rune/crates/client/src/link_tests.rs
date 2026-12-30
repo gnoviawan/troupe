@@ -362,3 +362,11 @@ fn a_redial_asks_again_after_the_old_address_refused() {
         ]
     );
 }
+
+/// `/ws` asks the host whether the socket still lives (`Visibility`), so it keeps it.
+#[test]
+fn a_heartbeat_link_keeps_its_socket_when_the_page_is_back() {
+    let (mut link, socket) = live(Liveness::Heartbeat);
+    assert!(link.step(LinkEvent::Returned { away_s: 600.0 }, 600.0).is_empty());
+    assert_eq!(link.live(), Some(socket));
+}

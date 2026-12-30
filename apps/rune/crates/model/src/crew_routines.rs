@@ -1,4 +1,4 @@
-//! A crew member's routines: the host's records and runs, the live list the `routines` watch
+//! The routines of teammates and of groups: the host's records and runs, the live list the `routines` watch
 //! replaces, and what a run reads as in plain words. The host owns every fact; this module
 //! only orders, compares and describes them.
 
@@ -6,10 +6,11 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use troupe_protocol::ws::CrewNoteFrom;
 
+use crate::crew_circles::WENT_IN_CIRCLES;
 use crate::crew_routine_event as event;
 use crate::crew_routine_when::When;
 
-/// The Crew watch scope that carries every member's routines.
+/// The Crew watch scope that carries every routine of the crew.
 pub const SCOPE: &str = "routines";
 /// The host's limits on what a person writes.
 pub const MAX_NAME_CHARS: usize = 80;
@@ -86,11 +87,62 @@ pub struct LastRun {
     pub finished_at: Option<i64>,
 }
 
+/// Whose a routine or a run is: a teammate's, or a group's whose conversation has it. The host names
+/// exactly one of them.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+pub enum Whose {
+    #[serde(rename = "memberId")]
+    Member(String),
+    #[serde(rename = "groupId")]
+    Group(String),
+}
+
+impl Whose {
+    #[must_use]
+    pub fn member(&self) -> Option<&str> {
+        match self {
+            Whose::Member(id) => Some(id),
+            Whose::Group(_) => None,
+        }
+    }
+
+    #[must_use]
+    pub fn group(&self) -> Option<&str> {
+        match self {
+            Whose::Group(id) => Some(id),
+            Whose::Member(_) => None,
+        }
+    }
+
+    /// The field that names it in a request, and the id in it.
+    #[must_use]
+    pub fn on_wire(&self) -> (&'static str, &str) {
+        match self {
+            Whose::Member(id) => ("memberId", id),
+            Whose::Group(id) => ("groupId", id),
+        }
+    }
+}
+
+/// The routine that posted a message in a group, by the name it had then.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ByRoutine {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    pub run_id: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CrewRoutine {
     pub id: String,
-    pub member_id: String,
+    #[serde(flatten)]
+    pub whose: Whose,
+    /// Which teammate answers in the group. None when its leader does, and for a teammate's own.
+    #[serde(default)]
+    pub answers: Option<String>,
     pub name: String,
     #[serde(default)]
     pub message: String,
@@ -109,6 +161,9 @@ pub struct CrewRoutine {
     /// The member set it up and nobody has approved this revision.
     #[serde(default)]
     pub proposed: bool,
+    /// Who suggested it, by name, while `proposed`.
+    #[serde(default)]
+    pub proposed_by: Option<String>,
     /// The answer in which the member suggested it. None for one a person made, and from an older
     /// host.
     #[serde(default, deserialize_with = "readable")]
@@ -168,6 +223,16 @@ impl CrewRoutine {
         once && gone && !self.proposed && !self.armed
     }
 
+    /// Its slots after `now`, soonest first. One that an app starts has none: its next check is not a run.
+    #[must_use]
+    pub fn slots(&self, now: i64) -> Vec<i64> {
+        let slots = self.next_run_at.iter().chain(&self.upcoming).copied();
+        let mut out: Vec<i64> = slots.filter(|at| *at > now && !self.is_event()).collect();
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
     /// What of its app is used to look for something new: "Search mail".
     #[must_use]
     pub fn tool_words(&self) -> Option<String> {
@@ -195,7 +260,8 @@ impl CrewRoutine {
 pub struct RoutineRun {
     pub run_id: String,
     pub routine_id: String,
-    pub member_id: String,
+    #[serde(flatten)]
+    pub whose: Whose,
     #[serde(default)]
     pub routine_name: String,
     #[serde(default)]
@@ -233,6 +299,12 @@ impl RoutineRun {
             && self.started_at - self.scheduled_for > LATE_MS
     }
 
+    /// The host stopped it, because its teammate did the same step again and again.
+    #[must_use]
+    pub fn went_in_circles(&self) -> bool {
+        self.status == RunStatus::Failed && self.stop_reason.as_deref() == Some(WENT_IN_CIRCLES)
+    }
+
     /// What was wrong with the app it needed, when that is why it failed.
     #[must_use]
     pub fn app_problem(&self) -> Option<AppProblem<'_>> {
@@ -255,7 +327,8 @@ impl RoutineRun {
 
     /// One plain line about how it went. `clock` prints a time of day.
     #[must_use]
-    pub fn line(&self, member: &str, clock: impl Fn(i64) -> String) -> String {
+    pub fn line<'a>(&self, who: impl Into<Who<'a>>, clock: impl Fn(i64) -> String) -> String {
+        let who = who.into();
         match self.status {
             RunStatus::Running => "Working on it".to_owned(),
             RunStatus::Cancelled => "Stopped by you".to_owned(),
@@ -265,20 +338,53 @@ impl RoutineRun {
             RunStatus::Succeeded => self.summary().unwrap_or("Finished").to_owned(),
             RunStatus::Failed => {
                 let reason = self.stop_reason.as_deref().unwrap_or("");
-                only_slot_words(reason, member).unwrap_or_else(|| reason_words(reason, member))
+                only_slot_words(reason, who).unwrap_or_else(|| reason_words(reason, who))
             }
             RunStatus::Skipped | RunStatus::Unknown => {
-                reason_words(self.stop_reason.as_deref().unwrap_or(""), member)
+                reason_words(self.stop_reason.as_deref().unwrap_or(""), who)
             }
         }
     }
 
     /// The line for Recent runs, where a late run's result says more than its lateness.
     #[must_use]
-    pub fn result(&self, member: &str, clock: impl Fn(i64) -> String) -> String {
+    pub fn result<'a>(&self, who: impl Into<Who<'a>>, clock: impl Fn(i64) -> String) -> String {
         match (self.status, self.summary()) {
             (RunStatus::Succeeded, Some(summary)) => summary.to_owned(),
-            _ => self.line(member, clock),
+            _ => self.line(who, clock),
+        }
+    }
+}
+
+/// Whom the words about a run speak of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Who<'a> {
+    /// The teammate whose routine ran.
+    Member(&'a str),
+    /// The group whose routine ran, and who answered there, where this device knows it. The host does
+    /// not say it of a run.
+    Group { group: &'a str, member: Option<&'a str> },
+}
+
+impl<'a> From<&'a str> for Who<'a> {
+    fn from(member: &'a str) -> Self {
+        Self::Member(member)
+    }
+}
+
+impl<'a> Who<'a> {
+    /// Whose routine it is.
+    fn home(self) -> &'a str {
+        match self {
+            Self::Member(name) | Self::Group { group: name, .. } => name,
+        }
+    }
+
+    /// Who worked, or `nameless`.
+    fn teammate(self, nameless: &'a str) -> &'a str {
+        match self {
+            Self::Member(name) => name,
+            Self::Group { member, .. } => member.unwrap_or(nameless),
         }
     }
 }
@@ -341,11 +447,11 @@ impl<'a> AppProblem<'a> {
 
 /// Why a one-time routine failed at its only slot. A repeating routine is skipped for the same
 /// reasons, and its next slot makes up for it.
-fn only_slot_words(reason: &str, member: &str) -> Option<String> {
-    match reason {
-        "paused" => Some("Paused when it was due".to_owned()),
-        "member_busy" => Some(format!("{member} was busy when it was due")),
-        "overlap" => Some("The run before was still going when it was due".to_owned()),
+fn only_slot_words(reason: &str, who: Who<'_>) -> Option<String> {
+    match (reason, who) {
+        ("paused", _) => Some("Paused when it was due".to_owned()),
+        ("member_busy", Who::Member(name)) => Some(format!("{name} was busy when it was due")),
+        ("overlap", _) => Some("The run before was still going when it was due".to_owned()),
         _ => None,
     }
 }
@@ -359,20 +465,27 @@ pub fn time_has_passed(message: &str) -> bool {
 
 /// A run's stop reason in plain words.
 #[must_use]
-pub fn reason_words(reason: &str, member: &str) -> String {
+pub fn reason_words<'a>(reason: &str, who: impl Into<Who<'a>>) -> String {
+    let who = who.into();
+    let member = who.teammate("The teammate");
     if let Some(problem) = AppProblem::parse(reason) {
         return problem.words(member);
     }
     match reason {
         "paused" => "Paused, didn't run".to_owned(),
+        "archived" => "Archived, didn't run".to_owned(),
+        "nobody_answers" => format!("Nobody answers in {}", who.home()),
+        // A group's message waits there for a day.
+        "member_busy" if matches!(who, Who::Group { .. }) => "Waited a whole day and never started".to_owned(),
         "member_busy" => format!("{member} was busy"),
         "missed" => "Skipped, your computer was asleep".to_owned(),
         "still_working" => "Still working after 2 hours".to_owned(),
         "member_gone" => format!("{member} isn't on the crew any more"),
         "host_stopped" | "stranded" => "Troupe stopped mid-run".to_owned(),
         "turn_failed" => format!("{member} couldn't finish it"),
+        WENT_IN_CIRCLES => format!("{member} went round in circles"),
         "account_move_failed" => format!("{member} couldn't go on after an account change"),
-        "cannot_ask_first" => format!("Not sent, {member}'s AI can't ask you first"),
+        "cannot_ask_first" => format!("Not sent, {}'s AI can't ask you first", who.teammate("the teammate")),
         "agent_not_installed" => format!("{member}'s AI isn't installed"),
         "agent_did_not_start" => format!("{member}'s AI didn't start"),
         "chat_unavailable" | "chat_did_not_open" | "chat_refused_the_turn" => {
@@ -410,30 +523,46 @@ pub fn runs_cut(runs: &[RoutineRun], since: i64) -> bool {
     runs.len() >= RUNS_LISTED && runs.iter().all(|run| run.started_at >= since - DAY)
 }
 
-/// Every member's routines, as the host last sent them.
+/// Every teammate's and every group's routines, as the host last sent them.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Routines {
     pub status: Status,
     all: Vec<CrewRoutine>,
+    for_groups: bool,
+    /// How many of the newest list this client could not read.
+    pub left_out: usize,
 }
 
 impl Routines {
-    /// Replace the list with the host's. Answers `(member, routine)` for each proposal that was
-    /// not waiting before; nothing in the first list is news.
-    pub fn replace(&mut self, value: &Value) -> Result<Vec<(String, String)>, serde_json::Error> {
-        let next: Vec<CrewRoutine> =
-            serde_json::from_value(value.get("routines").cloned().unwrap_or(Value::Null))?;
+    /// Replace the list with the host's. Answers whose it is and the routine for each proposal that
+    /// was not waiting before; nothing in the first list is news. A routine this client cannot read
+    /// is left out rather than hiding the rest.
+    pub fn replace(&mut self, value: &Value) -> Result<Vec<(Whose, String)>, serde_json::Error> {
+        let of_members: Vec<Value> = serde_json::from_value(value.get("routines").cloned().unwrap_or(Value::Null))?;
+        // An older host has none for groups and does not say so.
+        let of_groups = value.get("groupRoutines").and_then(Value::as_array);
+        let for_groups = of_groups.is_some();
+        let sent = of_members.iter().chain(of_groups.into_iter().flatten());
+        let next: Vec<CrewRoutine> = sent.clone().filter_map(|routine| CrewRoutine::deserialize(routine).ok()).collect();
+        self.left_out = sent.count() - next.len();
         let mut proposals = Vec::new();
         if self.status == Status::Ready {
             for routine in next.iter().filter(|r| r.proposed) {
                 if !self.get(&routine.id).is_some_and(|old| old.proposed) {
-                    proposals.push((routine.member_id.clone(), routine.id.clone()));
+                    proposals.push((routine.whose.clone(), routine.id.clone()));
                 }
             }
         }
         self.all = next;
+        self.for_groups = for_groups;
         self.status = Status::Ready;
         Ok(proposals)
+    }
+
+    /// The host has routines for groups too.
+    #[must_use]
+    pub fn for_groups(&self) -> bool {
+        self.for_groups
     }
 
     /// Put one routine a command answered with in the list, ahead of the watch.
@@ -464,7 +593,17 @@ impl Routines {
     /// One member's routines: what waits for a check first, then the host's order.
     #[must_use]
     pub fn of(&self, member: &str) -> Vec<&CrewRoutine> {
-        let mut out: Vec<_> = self.all.iter().filter(|r| r.member_id == member).collect();
+        self.those(|whose| whose.member() == Some(member))
+    }
+
+    /// The same for one group.
+    #[must_use]
+    pub fn of_group(&self, group: &str) -> Vec<&CrewRoutine> {
+        self.those(|whose| whose.group() == Some(group))
+    }
+
+    fn those(&self, of: impl Fn(&Whose) -> bool) -> Vec<&CrewRoutine> {
+        let mut out: Vec<_> = self.all.iter().filter(|r| of(&r.whose)).collect();
         out.sort_by_key(|r| !r.proposed);
         out
     }
@@ -476,11 +615,11 @@ impl Routines {
     }
 
     /// The next `n` routines across the crew, each once with its next slot, soonest first. The
-    /// host skips a slot of a `held` member, but still lists it.
+    /// host skips a slot of a `held` routine, whose member or group is paused, but still lists it.
     #[must_use]
-    pub fn coming_up(&self, now: i64, n: usize, held: impl Fn(&str, i64) -> bool) -> Vec<(i64, &CrewRoutine)> {
+    pub fn coming_up(&self, now: i64, n: usize, held: impl Fn(&CrewRoutine, i64) -> bool) -> Vec<(i64, &CrewRoutine)> {
         let next = |r: &CrewRoutine| {
-            r.upcoming.iter().copied().filter(|at| *at > now && !held(&r.member_id, *at)).min()
+            r.upcoming.iter().copied().filter(|at| *at > now && !held(r, *at)).min()
         };
         let on = self.all.iter().filter(|r| r.enabled && !r.proposed);
         let mut out: Vec<_> = on.filter_map(|r| Some((next(r)?, r))).collect();

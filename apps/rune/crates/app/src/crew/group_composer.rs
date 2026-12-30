@@ -134,7 +134,7 @@ fn send(s: &mut State, id: &str, tx: &mut rune::Tx) {
 }
 
 pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &GroupRoom, phone: bool) -> El {
-    let (message, mentions) = s.group_message(group);
+    let (message, mentions) = s.group_letter(group);
     let blocked = s.group_send_blocked(group, &message, &mentions);
     let host = Host::Group(group.id.clone());
     s.session.composer.attach.shown.borrow_mut().push(host.clone());
@@ -150,11 +150,11 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
         one_row: (phone || on_page && !look.narrow) && room.draft.text.is_empty() && !room.has_offer() && files.is_none(),
         busy: room.last_message() == Some(LastMessage::Stop),
         files,
-        above: above(t, group, room, phone),
+        above: above(s, t, group, room, phone),
         field: field(s, t, group, room, phone),
         start: Some(add(s, t, group, phone, &mut layer)),
         end: buttons(s, t, group, room, blocked.as_deref(), nothing, phone),
-        strip: strip(s, group, room, &message, &mentions, blocked),
+        strip: strip(s, group, room, (message.as_str(), mentions.as_slice()), blocked, phone),
     };
     let (boxed, corner) = if on_page { (page_box(t, parts, look.narrow), ui::composer::view::RADIUS) } else { (message_box(t, parts), RADIUS) };
     let boxed = group_file_view::drop_target(s, t, room.room.takes_files, &host, boxed, corner, layer);
@@ -173,15 +173,20 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
         .child(col().w_full().max_w(look.column()).children(menu).child(boxed))
 }
 
-/// Which earlier message shows, or else the words that are offered.
-fn above(t: &'static Tokens, group: &CrewGroupView, room: &GroupRoom, phone: bool) -> Option<El> {
+/// Which earlier message shows, or else the words that are offered, and what the message answers.
+fn above(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &GroupRoom, phone: bool) -> Option<El> {
     let earlier = room.history_position().map(|at| history_hint(t, "crew-group", at));
-    earlier.or_else(|| room.has_offer().then(|| take_back::offered(t, &group.id, room, phone)))
+    let first = earlier.or_else(|| room.has_offer().then(|| take_back::offered(t, &group.id, room, phone)));
+    match (first, super::reply::strip(s, t, &Host::Group(group.id.clone()), phone)) {
+        (Some(first), Some(reply)) => Some(col().w_full().child(first).child(reply)),
+        (first, reply) => first.or(reply),
+    }
 }
 
 /// Who gets the draft as it is now, or what keeps it from going.
-fn strip(s: &State, group: &CrewGroupView, room: &GroupRoom, message: &str, mentions: &[String], blocked: Option<String>) -> Strip {
-    let line = |words: String, failed: bool| Strip { key: "crew-group-foot".to_owned(), faces: Vec::new(), words, failed };
+fn strip(s: &State, group: &CrewGroupView, room: &GroupRoom, (message, mentions): (&str, &[String]), blocked: Option<String>, phone: bool) -> Strip {
+    let line = |words: String, failed: bool| Strip { key: "crew-group-foot".to_owned(), words, failed, ..Strip::default() };
+    let fit = |strip: Strip, short: String| if phone { strip.on_phone(short, super::message_box::phone_width()) } else { strip };
     if let Some(why) = &room.error {
         return line(why.clone(), true);
     }
@@ -197,8 +202,9 @@ fn strip(s: &State, group: &CrewGroupView, room: &GroupRoom, message: &str, ment
     if let Some(note) = room.note {
         return line(note.to_owned(), false);
     }
-    if let Some(LastMessage::StopAndEdit(stays)) = room.last_message() {
-        return line(stays, false);
+    if let Some(LastMessage::StopAndEdit(read_by)) = room.last_message() {
+        let read_by: Vec<&str> = read_by.iter().map(String::as_str).collect();
+        return fit(line(words::stays(&read_by), false), words::stays_short(&read_by));
     }
     let named: Vec<&CrewMemberView> = mentions.iter().filter_map(|id| s.crew.members.iter().find(|m| m.id == *id)).collect();
     let lead = s.group_lead(group);
@@ -212,10 +218,12 @@ fn strip(s: &State, group: &CrewGroupView, room: &GroupRoom, message: &str, ment
     let named: Vec<&str> = named.iter().map(String::as_str).collect();
     let busy: Vec<&str> = busy.iter().map(String::as_str).collect();
     let paused = s.crew.paused_at(crate::ids::now_ms() as u64);
-    Strip {
+    let lead = lead.map(|m| m.name.as_str());
+    let strip = Strip {
         faces: who.iter().take(3).map(|m| super::member_view::avatar(s, m, 16.0, ui::crew_face::Motion::Still)).collect(),
-        ..line(words::group(&named, lead.map(|m| m.name.as_str()), &busy, paused), false)
-    }
+        ..line(words::group(&named, lead, &busy, paused), false)
+    };
+    fit(strip, words::group_short(&named, lead, &busy, paused))
 }
 
 /// Whether the host lets `m` start nothing more in a group now. Their own chat holds that up only
@@ -278,7 +286,7 @@ fn field(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &GroupRoom,
             if !phone && s.group_history_key(&keys, key, tx) {
                 return true;
             }
-            if s.group_menu_key(&keys, key) {
+            if s.group_menu_key(&keys, key) || s.reply_escape(&Host::Group(keys.clone()), key) {
                 return true;
             }
             if phone && phone_newline(key) {

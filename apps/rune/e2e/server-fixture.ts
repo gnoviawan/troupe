@@ -16,6 +16,7 @@
  * E2E_FIRST_RUN=1 leaves onboarding undone and seeds no project and no
  * sub-agent profile, so the app opens on its first run. E2E_SECOND_AGENT=1
  * registers the same fake a second time, as another AI to change to.
+ * E2E_ASKED_LOG is a file for what each crew member's AI was asked.
  */
 
 import { type ChildProcess, spawn } from 'node:child_process'
@@ -48,7 +49,8 @@ export const SEED = {
       // repaints only a few times while the reply streams.
       DURATION_SEC: '2',
       RATE: '1',
-      CHUNK_CHARS: '40'
+      CHUNK_CHARS: '40',
+      ...(process.env.E2E_ASKED_LOG ? { ASKED_LOG: process.env.E2E_ASKED_LOG } : {})
     } as Record<string, string>,
     allowTerminal: false
   },

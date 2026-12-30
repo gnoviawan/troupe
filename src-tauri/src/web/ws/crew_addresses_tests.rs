@@ -49,7 +49,7 @@ async fn an_address_is_removed_and_put_back_and_a_resend_does_neither_again() {
     let host = host();
     let address = "anna@removed-shop.example";
     let write = format!("Write to {address}");
-    crate::crew::installed_for_test().user_wrote(&write, "");
+    crate::crew::installed_for_test().user_wrote(None, &write, "");
     assert!(host.has(address).await);
 
     let remove = json!({ "address": address });

@@ -217,6 +217,8 @@ fn a_press_that_got_lost_says_so_and_can_be_pressed_again() {
     tap(&mut rt, GO);
     assert_eq!(asked(&rt.state).len(), 2);
     assert!(!says(&rt, "That did not reach your computer. Try again."));
+    reply(&mut rt, Err(("CREW_ROOMS_UNAVAILABLE", None)));
+    assert!(says(&rt, "Your computer can't do this right now.") && present(&rt, GO));
 }
 
 #[test]

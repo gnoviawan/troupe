@@ -231,6 +231,7 @@ fn a_member_has_only_the_servers_it_was_given_in_its_order() {
     );
     assert_eq!(servers("crew:registry-none"), vec![]);
     assert_eq!(servers("crew:registry-unknown"), vec![]);
+    assert_eq!(servers("crew:group:registry-some"), vec![]);
     assert_eq!(servers("p1").len(), 2);
 }
 

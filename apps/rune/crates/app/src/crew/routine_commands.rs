@@ -11,16 +11,16 @@ use ui::overlay::ToastKind;
 use super::app_source::{Part, issues};
 use super::member_view::older_words;
 use super::members::Call;
-use super::routine_draft::{CHANGED, Draft, Field, MAY_BE_SAVED};
+use super::routine_draft::{CHANGED, Draft, Field, MAY_BE_SAVED, NOBODY};
 use super::routine_event::HOST;
-use super::routines::{Act, Then};
+use super::routines::{Act, Then, who};
 use crate::State;
 use crate::ids::now_ms;
 use crate::sync::{CLOSED, Pending};
 
 /// How long a retry of an unanswered command counts as the same action.
 pub(super) const RETRY_MS: f64 = 10.0 * 60_000.0;
-const CANNOT_CHANGE: &str = "This device can't change routines";
+const CANNOT_CHANGE: &str = "This device can't change routines.";
 const NOT_ANSWERED: &str = "The connection dropped before this finished. Try again.";
 pub(super) const TIME_PASSED: &str = "The time for this routine has passed. Pick a new time.";
 
@@ -33,6 +33,7 @@ pub(super) fn words(error: &WsError) -> String {
         "REVISION_CONFLICT" => CHANGED.to_owned(),
         "CREW_CHAT_FAILED" => "The chat didn't open. Try again.".to_owned(),
         _ if past(error) => TIME_PASSED.to_owned(),
+        "VALIDATION_ERROR" if Field::of_issue(&error.message) == Field::Who => NOBODY.to_owned(),
         "CREW_ROUTINES_UNAVAILABLE" => "Routines aren't running on your computer right now.".to_owned(),
         code if error.message.is_empty() => code.to_owned(),
         _ => error.message.clone(),
@@ -75,12 +76,17 @@ impl State {
         if self.routines_locked() {
             return;
         }
+        let nobody = self.crew_ui.routines.dialog.as_ref().is_some_and(|draft| who::nobody(self, draft));
         let Some(draft) = &mut self.crew_ui.routines.dialog else { return };
         if draft.saving.is_some() || draft.looking() {
             return;
         }
         draft.error = None;
         draft.tried = false;
+        // It would stop at every run. A form that changes nothing only closes.
+        if nobody && !(then == Then::Close && !draft.turns_on && draft.untouched()) {
+            return draft.refuse(Field::Who, NOBODY.to_owned());
+        }
         // A proposal has to be approved before it can run. Trying one saves it without `enabled`:
         // it stays off, unless another device has turned it on meanwhile.
         let tries_proposal = then == Then::Try && draft.proposed;
@@ -154,8 +160,8 @@ impl State {
         if self.routines_locked() || routine.missed == missed || self.crew_ui.routines.setting(id) {
             return;
         }
-        let payload = json!({
-            "memberId": routine.member_id,
+        let (field, owner) = routine.whose.on_wire();
+        let mut payload = json!({
             "routineId": routine.id,
             "baseRevision": routine.revision,
             "name": routine.name,
@@ -163,6 +169,10 @@ impl State {
             "when": routine.when,
             "missed": missed.wire(),
         });
+        payload[field] = json!(owner);
+        if let Some(answers) = &routine.answers {
+            payload["answers"] = json!(answers);
+        }
         self.crew_ui.routines.setting.insert(id.to_owned());
         self.routine_command("crew_routine_save", payload, Act::Missed(id.to_owned()));
     }
@@ -263,6 +273,7 @@ impl State {
                 return;
             }
             Act::Runs(of) => return self.runs_read(&of, tag, result),
+            Act::Told { group, run } => return self.group_run_read(&group, &run, result),
             _ => {}
         }
         let ui = &mut self.crew_ui.routines;
@@ -331,8 +342,8 @@ impl State {
                 Err(e) if e.code != "not_found" => self.replaced_stays(&id, &e),
                 _ => self.routine_deleted(&id),
             },
-            Act::Ask(member) => self.asked(&member, tag, result),
-            Act::List | Act::Refresh | Act::Runs(_) => {}
+            Act::Ask { by, whose } => self.asked(&by, whose, tag, result),
+            Act::List | Act::Refresh | Act::Runs(_) | Act::Told { .. } => {}
         }
     }
 
@@ -344,7 +355,7 @@ impl State {
         }
     }
 
-    /// Delete the proposal `old`, whose copy another member now has. Another device may have
+    /// Delete the proposal `old`, whose copy somebody else now has. Another device may have
     /// approved it since. Then it is no proposal to replace but a routine somebody wants, so both
     /// stay.
     pub(super) fn drop_replaced(&mut self, old: String, revision: i64, again: bool) {
@@ -364,11 +375,11 @@ impl State {
     fn replaced_stays(&mut self, id: &str, error: &WsError) {
         let name = self.crew_ui.routines.list.get(id).map_or("The proposal", |r| r.name.as_str());
         let why = if takes_no_revision(error) {
-            format!("{name} is on both teammates. {}", older_words(self, "take it off the first one"))
+            format!("{name} is there twice. {}", older_words(self, "take the first one away"))
         } else if error.code == "REVISION_CONFLICT" {
             format!("{name} just changed, so the first one stays too. Check it before you remove it.")
         } else if error.code == CLOSED {
-            format!("The connection dropped twice, so {name} may still be on both teammates.")
+            format!("The connection dropped twice, so {name} may still be there twice.")
         } else {
             words(error)
         };

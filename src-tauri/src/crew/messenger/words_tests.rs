@@ -210,6 +210,7 @@ fn all_there_is() -> Vec<String> {
         from_then(i64::MAX, at(9, 0)),
         did_not_work("Mia"),
         did_not_work_in("Shop team"),
+        went_in_circles("Mia", 5),
         cannot_ask("Mia"),
         reached_limit("Mia"),
         in_group("Mia", "Shop team"),

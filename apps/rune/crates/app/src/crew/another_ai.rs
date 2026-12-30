@@ -302,8 +302,15 @@ impl State {
     /// A toast's button was pressed; it does something here when the toast is one of these.
     pub(crate) fn run_brain_undo(&mut self, toast: u64) {
         let Some(at) = self.crew_ui.other_ai.back.iter().position(|back| back.toast == toast) else { return };
-        if self.crew.read_only || self.crew_ui.mutation_pending {
-            self.toast_error("Not changed back", "Another change is being saved. Try again in a moment.");
+        if self.crew.read_only {
+            let why = self.crew.read_only_reason.clone();
+            self.toast_error("Not changed back", why.as_deref().unwrap_or(super::member_view::READ_ONLY));
+            return;
+        }
+        if self.crew_ui.mutation_pending {
+            // It lies over the one that was pressed, so it takes its place and has the button.
+            self.toasts.dismiss(toast);
+            self.crew_ui.other_ai.back[at].toast = self.toast_try_again("Not changed back", "Another change is being saved.");
             return;
         }
         let Back { member, agent, brain, .. } = self.crew_ui.other_ai.back.remove(at);
@@ -482,8 +489,8 @@ impl State {
     /// What is typed and attached in `from`, now in `to`, under what is there.
     fn move_draft(&mut self, from: &str, to: &str) {
         let Some(old) = self.session.composer.drafts.get_mut(&Host::Chat(from.to_owned())) else { return };
-        let (edit, attachments) = (std::mem::take(&mut old.edit), std::mem::take(&mut old.attachments));
-        if edit.text.is_empty() && attachments.is_empty() {
+        let (edit, attachments, reply) = (std::mem::take(&mut old.edit), std::mem::take(&mut old.attachments), old.reply.take());
+        if edit.text.is_empty() && attachments.is_empty() && reply.is_none() {
             return;
         }
         let host = Host::Chat(to.to_owned());
@@ -494,6 +501,7 @@ impl State {
             add_below(&mut draft.edit, &field::doc_of(&edit).display_text());
         }
         draft.attachments.extend(attachments);
+        draft.reply = draft.reply.take().or(reply);
         self.composer_changed(&host);
     }
 }

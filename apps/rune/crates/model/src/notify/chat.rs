@@ -327,5 +327,5 @@ pub fn notice(event: &Event, project_name: Option<&str>, chat_title: Option<&str
         Event::NeedsApproval { .. } => "needs approval",
         Event::HasQuestion { .. } => "has a question",
     };
-    Notice { title, body: format!("{chat} — {suffix}"), target: Some(Target::Chat(event.session_id().to_owned())) }
+    Notice { title, body: format!("{chat} — {suffix}"), target: Some(Target::Chat(event.session_id().to_owned())), id: None }
 }

@@ -11,6 +11,7 @@ use ui::ButtonVariant;
 pub(super) use super::form_rows::{FADE, choices, picker};
 use super::local_time;
 use super::routine_app::count_today;
+use super::routines::whose::{self, Owner, who_ran};
 use super::routines::{RUNS_READ, RunsOf};
 use super::schedule::small;
 use crate::State;
@@ -72,14 +73,17 @@ pub(super) fn paused_note(s: &State, t: &Tokens, m: &CrewMemberView, phone: bool
     } else {
         return None;
     };
-    Some(
-        text(words)
-            .key("crew-routine-paused-note")
-            .role("status")
-            .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 18.0))
-            .color(t.colors.warning)
-            .wrap(),
-    )
+    Some(waits(t, words, phone))
+}
+
+/// The words of a [`paused_note`].
+pub(super) fn waits(t: &Tokens, words: String, phone: bool) -> El {
+    text(words)
+        .key("crew-routine-paused-note")
+        .role("status")
+        .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 18.0))
+        .color(t.colors.warning)
+        .wrap()
 }
 
 /// "Runs" is no word for somebody who reads what the crew did.
@@ -139,35 +143,36 @@ pub(super) fn stops_words(s: &State, member: &str) -> Option<String> {
 }
 
 /// The line under a routine's name: when, then what happened last.
-pub(super) fn routine_line(s: &State, m: &CrewMemberView, routine: &CrewRoutine) -> String {
+pub(super) fn routine_line(s: &State, owner: Owner, routine: &CrewRoutine) -> String {
     let when = when_words(routine);
-    match last_words(s, m, routine) {
+    match last_words(s, owner, routine) {
         Some(last) => format!("{when} · {last}"),
         None => when,
     }
 }
 
 /// The phone's short list says when a routine runs, and what went wrong if something did.
-pub(super) fn short_line(s: &State, m: &CrewMemberView, routine: &CrewRoutine) -> String {
+pub(super) fn short_line(s: &State, owner: Owner, routine: &CrewRoutine) -> String {
     let failed = routine.last_run.as_ref().is_some_and(|run| run.status == RunStatus::Failed);
     let paused = !routine.enabled && !routine.spent(crate::ids::now_ms() as i64);
-    if failed && !paused && count_today(s, routine).is_none() { routine_line(s, m, routine) } else { when_words(routine) }
+    if failed && !paused && count_today(s, routine).is_none() { routine_line(s, owner, routine) } else { when_words(routine) }
 }
 
 /// Why the last run failed, once its runs have been read.
-pub(super) fn last_failure(s: &State, m: &CrewMemberView, routine: &CrewRoutine) -> Option<String> {
+pub(super) fn last_failure<'a>(s: &State, whose: impl Into<Owner<'a>>, routine: &CrewRoutine) -> Option<String> {
+    let owner: Owner = whose.into();
     let last = routine.last_run.as_ref().filter(|run| run.status == RunStatus::Failed)?;
-    [RunsOf::Routine(routine.id.clone()), RunsOf::Member(m.id.clone())]
+    [RunsOf::Routine(routine.id.clone()), owner.runs(), RunsOf::Week]
         .iter()
         .filter_map(|of| s.crew_ui.routines.runs(of))
         .flat_map(|runs| &runs.rows)
         .find(|run| run.run_id == last.run_id && run.status == RunStatus::Failed)
-        .map(|run| run.line(&m.name, local_time::clock))
+        .map(|run| run.line(who_ran(s, owner.name(), run), local_time::clock))
 }
 
-fn last_words(s: &State, m: &CrewMemberView, routine: &CrewRoutine) -> Option<String> {
+fn last_words(s: &State, owner: Owner, routine: &CrewRoutine) -> Option<String> {
     let now = crate::ids::now_ms() as i64;
-    let runs = s.crew_ui.routines.runs(&RunsOf::Member(m.id.clone()));
+    let runs = s.crew_ui.routines.runs(&owner.runs());
     // `lastRun` is the last one that ended; a run still going is only in the runs.
     let running = runs
         .is_some_and(|runs| runs.rows.iter().any(|r| r.routine_id == routine.id && r.status == RunStatus::Running));
@@ -192,7 +197,9 @@ fn last_words(s: &State, m: &CrewMemberView, routine: &CrewRoutine) -> Option<St
             "Yesterday" => "Failed yesterday".to_owned(),
             day => format!("Failed {day}"),
         };
-        return Some(match last_failure(s, m, routine) {
+        // That nobody answers has a line of its own under this one.
+        let why = last_failure(s, owner, routine).filter(|_| !whose::nobody(s, routine));
+        return Some(match why {
             Some(why) => format!("{failed}: {why}"),
             None => failed,
         });

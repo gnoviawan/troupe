@@ -38,7 +38,7 @@ pub(crate) mod apps_install;
 mod apps_scenes;
 pub use apps_scenes::{
     all_light_scene as apps_all_light_scene, all_scene as apps_all_scene, connect_details_scene as apps_connect_details_scene, connect_scene as apps_connect_scene,
-    empty_scene as apps_empty_scene, failed_scene as apps_failed_scene, found_scene as apps_found_scene,
+    away_light_scene as apps_away_light_scene, away_scene as apps_away_scene, empty_scene as apps_empty_scene, failed_scene as apps_failed_scene, found_scene as apps_found_scene,
     hidden_scene as apps_hidden_scene, installed_scene as apps_scene, nothing_scene as apps_nothing_scene,
     searching_scene as apps_searching_scene, sheet_refused_scene as apps_sheet_refused_scene, sheet_scene as apps_sheet_scene,
     remove_scene as apps_remove_scene, sign_in_scene as apps_sign_in_scene, sign_out_scene as apps_sign_out_scene,
@@ -84,7 +84,7 @@ mod approval_scenes;
 pub use approval_scenes::{
     chat_scene as approval_chat_scene, command_scene as approval_command_scene, edit_scene as approval_edit_scene,
     many_scene as approval_many_scene, payment_scene as approval_payment_scene, question_scene, sent_scene as approval_sent_scene,
-    shape_scene as approval_shape_scene, today_waiting_scene, unseen_scene as approval_unseen_scene,
+    went_scene as approval_went_scene, shape_scene as approval_shape_scene, today_waiting_scene, unseen_scene as approval_unseen_scene,
 };
 mod about_folder;
 mod about_saved;
@@ -107,9 +107,7 @@ mod approval_settings_view;
 pub(crate) mod known_addresses;
 mod known_addresses_view;
 mod known_addresses_scenes;
-pub use known_addresses_scenes::{
-    empty_scene as settings_addresses_empty_scene, light_scene as settings_addresses_light_scene, scene as settings_addresses_scene,
-};
+pub use known_addresses_scenes::{empty_scene as settings_addresses_empty_scene, light_scene as settings_addresses_light_scene, scene as settings_addresses_scene};
 mod approval_talk;
 pub(crate) use approval_talk::{Ask, PROMPT};
 mod box_scenes;
@@ -137,7 +135,7 @@ pub use code_home::code_layer;
 mod code_tab_scenes;
 pub use code_tab_scenes::{
     apps_from_code_scene, code_about_scene, code_activity_scene, code_approval_scene, code_chat_apps_scene, code_folded_scene, code_initiative_scene,
-    activity_beside, code_activity_narrow_scene, code_group_beside_scene, code_palette_scene, code_routine_scene, code_settings_scene, code_unasked_scene, code_working_scene,
+    activity_beside, code_activity_narrow_scene, code_group_beside_scene, code_palette_scene, code_routine_scene, code_settings_scene, code_unasked_scene, code_working_scene, code_automations_filter_scene, code_automations_first_scene, code_automations_groups_scene, code_automations_light_scene, code_automations_none_light_scene, code_automations_none_scene, code_automations_scene,
 };
 pub(crate) mod code_tabs;
 mod code_home_parts;
@@ -237,9 +235,7 @@ pub use intro_scenes::{
 mod keep_draft;
 mod knows;
 mod knows_scenes;
-pub use knows_scenes::{
-    chat_knows_detailed_scene, chat_knows_many_scene, chat_knows_scene, chat_knows_text_scene, code_chat_knows_scene, group_kept_scene, group_looked_scene,
-};
+pub use knows_scenes::{chat_knows_detailed_scene, chat_knows_many_scene, chat_knows_scene, chat_knows_text_scene, code_chat_knows_scene, group_kept_scene, group_looked_scene};
 #[cfg(test)]
 pub(crate) use knows_scenes::knew;
 mod learned;
@@ -310,6 +306,9 @@ pub use remembered_scenes::{
 };
 #[cfg(test)]
 pub(crate) use remembered_scenes::{change as remembered_change, group_silent_scene};
+pub(crate) mod reply;
+mod reply_scenes;
+pub use reply_scenes::{chat_reply_light_scene, chat_reply_scene, chat_sheet_scene, code_chat_marked_scene, code_chat_reply_light_scene, code_chat_reply_scene, code_group_replied_scene, code_group_reply_scene, group_marked_scene, group_replied_light_scene, group_replied_scene, group_reply_scene};
 mod room_scenes;
 pub use room_scenes::{
     activity_hand_offs_scene, chat_group_gone_scene, chat_hand_offs_detailed_scene, chat_hand_offs_phone_scene,
@@ -348,8 +347,8 @@ mod schedule;
 mod schedule_daily;
 mod schedule_scenes;
 pub use schedule_scenes::{
-    activity_failed_scene, activity_light_scene, activity_needs_you_scene, activity_no_match_scene, activity_requests_refused_scene, activity_scene,
-    activity_search_scene, activity_times_scene, activity_unread_scene, schedule_all_scene, schedule_empty_scene, schedule_failed_scene, schedule_light_scene, schedule_scene,
+    activity_failed_scene, activity_group_scene, activity_light_scene, activity_needs_you_scene, activity_no_match_scene, activity_requests_refused_scene, activity_scene,
+    activity_search_scene, activity_times_scene, activity_unread_scene, schedule_all_scene, schedule_empty_scene, schedule_failed_scene, schedule_group_all_scene, schedule_group_light_scene, schedule_group_scene, schedule_light_scene, schedule_scene,
 };
 mod scenes;
 pub use scenes::{
@@ -445,7 +444,7 @@ mod today_rows;
 mod today_scenes;
 mod today_skipped;
 pub use today_scenes::{
-    today_busy_light_scene, today_busy_scene, today_checking_scene, today_link_back_scene, today_menu_scene, today_paused_light_scene, today_paused_scene, today_quiet_scene,
+    today_busy_light_scene, today_busy_scene, today_checking_scene, today_group_routine_scene, today_link_back_scene, today_menu_scene, today_paused_light_scene, today_paused_scene, today_quiet_scene,
     today_routines_failed_scene, today_routines_loading_scene, today_waiting_day_scene,
 };
 mod transcript;

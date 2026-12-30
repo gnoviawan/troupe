@@ -1,7 +1,8 @@
 use serde_json::{json, Value};
 
 use super::engine::{
-    LookRule, Looker, MemberChats, Notes, RoutinePost, RoutinePostError, RoutineTurn, TurnStarted,
+    GroupPost, LookRule, Looker, MemberChats, Notes, RoutinePost, RoutinePostError, RoutineTurn,
+    TurnStarted,
 };
 use super::graph::apply_ops;
 use super::initiative::{
@@ -138,9 +139,25 @@ pub(crate) mod test_install {
     }
 }
 
+/// What stands in for the groups of a host.
+pub type InGroups = Box<
+    dyn Fn(
+            GroupPost,
+            RoutinePost,
+            TurnStarted,
+            tokio_util::sync::CancellationToken,
+        ) -> futures::future::BoxFuture<'static, Result<RoutineTurn, RoutinePostError>>
+        + Send
+        + Sync,
+>;
+
 /// Home chats that answer every post with `reply`, or hold it until its run
 /// is cancelled when there is none. Turns run in `chat-ana`.
 pub struct FakeChats {
+    /// Where each post for a group went, next to its place in `posts`.
+    pub to_groups: parking_lot::Mutex<Vec<GroupPost>>,
+    /// Gets what is for a group in place of `posts`, when a test has one.
+    pub in_groups: parking_lot::Mutex<Option<InGroups>>,
     pub home: Option<std::path::PathBuf>,
     pub reply: parking_lot::Mutex<Option<Result<RoutineTurn, RoutinePostError>>>,
     /// `(member id, post)` in order.
@@ -163,6 +180,8 @@ pub struct FakeChats {
 impl FakeChats {
     pub fn answering(reply: Option<Result<RoutineTurn, RoutinePostError>>) -> std::sync::Arc<Self> {
         std::sync::Arc::new(Self {
+            to_groups: parking_lot::Mutex::default(),
+            in_groups: parking_lot::Mutex::default(),
             home: Some(std::env::temp_dir()),
             reply: parking_lot::Mutex::new(reply),
             posts: parking_lot::Mutex::default(),
@@ -189,6 +208,26 @@ impl FakeChats {
 impl MemberChats for FakeChats {
     fn home(&self, _: &MemberId) -> Option<std::path::PathBuf> {
         self.home.clone()
+    }
+
+    fn crew_folder(&self) -> Option<std::path::PathBuf> {
+        self.home.clone()
+    }
+
+    /// As [`Self::post`], under the id of the group.
+    fn post_in_group(
+        &self,
+        to: GroupPost,
+        post: RoutinePost,
+        started: TurnStarted,
+        cancel: tokio_util::sync::CancellationToken,
+    ) -> futures::future::BoxFuture<'_, Result<RoutineTurn, RoutinePostError>> {
+        if let Some(in_groups) = &*self.in_groups.lock() {
+            return in_groups(to, post, started, cancel);
+        }
+        let group = MemberId::parse(&to.group_id).unwrap();
+        self.to_groups.lock().push(to);
+        self.post(&group, post, started, cancel)
     }
 
     fn paused(&self, _: &MemberId) -> bool {
@@ -343,6 +382,7 @@ pub fn hourly(name: &str, message: &str) -> RoutineDraft {
         }
         .into(),
         missed: Missed::RunOnce,
+        answers: None,
     }
 }
 

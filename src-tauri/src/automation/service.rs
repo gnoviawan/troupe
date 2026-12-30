@@ -25,7 +25,7 @@ use super::model::{
 };
 use super::policy;
 use super::schedule;
-use super::scope::{self, Scope, MEMBER_PREFIX};
+use super::scope::{self, Scope};
 use super::secrets::{self, SecretError, Secrets};
 use super::store::{armed_next_run, AutomationStore, StoreError, DB_FILE_NAME};
 use super::suggest::{self, Candidate, Prompt, PromptHistory, SessionHistory, Suggestion};
@@ -207,7 +207,7 @@ impl AutomationService {
     }
 
     pub fn list(&self, project_id: &str) -> ServiceResult<Vec<Automation>> {
-        if project_id.starts_with(MEMBER_PREFIX) {
+        if Scope::is_crews(project_id) {
             return Err(ServiceError::InvalidInput(
                 "a crew member's routines are read in Crew".to_string(),
             ));
@@ -232,8 +232,8 @@ impl AutomationService {
                 "an automation needs a project and a name".to_string(),
             ));
         }
-        // Routines enter a member's scope only through `create_routine`.
-        if project_id.starts_with(MEMBER_PREFIX) {
+        // Routines enter a scope of the crew only through `insert_routine`.
+        if Scope::is_crews(project_id) {
             return Err(ServiceError::InvalidInput(
                 "a crew member's routines are made in Crew".to_string(),
             ));
@@ -669,13 +669,13 @@ impl AutomationService {
         Ok(candidates)
     }
 
-    /// A project's automation; a member's routine is not found, so only
+    /// A project's automation; a routine of the crew is not found, so only
     /// `super::routines` reads or changes one.
     fn load(&self, id: &AutomationId) -> ServiceResult<Automation> {
         self.engine
             .store()
             .get(id)?
-            .filter(|automation| Scope::member(&automation.project_id).is_none())
+            .filter(|automation| !Scope::is_crews(&automation.project_id))
             .ok_or_else(|| ServiceError::NotFound(id.to_string()))
     }
 

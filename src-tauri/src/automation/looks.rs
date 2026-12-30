@@ -410,7 +410,7 @@ impl AutomationService {
     pub fn delete_look(&self, id: &AutomationId, revision: u64) -> ServiceResult<()> {
         let store = self.engine().store();
         store
-            .member_scope_of(id, Purpose::Look)?
+            .crew_scope_of(id, Purpose::Look)?
             .ok_or_else(|| ServiceError::NotFound(format!("look {id}")))?;
         let Some(look) = store.get(id)? else {
             return Ok(());

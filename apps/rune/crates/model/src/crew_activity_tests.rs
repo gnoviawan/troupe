@@ -62,6 +62,19 @@ fn requests_and_runs_make_one_list_newest_first() {
     assert_eq!(ids(&rows), ["expired", "skipped", "auto", "failed", "waits", "done", "answered"]);
 }
 
+/// What a teammate answered for a group is the group's, not theirs.
+#[test]
+fn a_groups_run_is_in_everyones_list_only() {
+    let mut team = run("team", "", "succeeded", NOW - HOUR);
+    team.whose = Whose::Group("shop".into());
+    let runs = [team, run("own", "mia", "succeeded", NOW - 2 * HOUR)];
+    let rows = all(&[], &runs, None);
+    assert_eq!(ids(&rows), ["team", "own"]);
+    assert_eq!(rows[0].what.title("Shop team"), "Shop team finished “Morning sweep”");
+    assert_eq!(days(&rows, |_| 0)[0].lines.len(), 2, "the same routine of two is no one line");
+    assert_eq!(ids(&all(&[], &runs, Some("mia"))), ["own"]);
+}
+
 #[test]
 fn each_segment_lists_and_counts_its_own_rows() {
     let (requests, runs) = both();

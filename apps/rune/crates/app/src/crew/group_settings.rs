@@ -25,6 +25,7 @@ use super::groups::{ADD, ANSWERS, FULL, HOPS, name_ok};
 use super::member_view::{BACK_AT, how_to_update};
 use super::page::Page;
 use super::routine_parts::{FADE, choices, picker};
+use super::routines::here;
 use crate::State;
 
 const ROW_MENU: &str = "crew-group-member-menu";
@@ -46,12 +47,14 @@ pub(super) fn page(s: &State, t: &'static Tokens, group: &CrewGroupView, phone: 
     let off = locked.is_some() || s.group_deleting(&group.id);
     let width = if phone { 390.0 } else { column_width(s.crew_ui.pane_width.get()) };
     let sections = settings::crew_page(width, || {
-        vec![
+        let mut out = vec![
             members(s, t, group, off, phone, layer),
             how_it_works(s, t, group, off, phone, layer),
             brief(s, t, group, off, phone),
-            put_away(s, t, group, off, phone),
-        ]
+        ];
+        out.extend(here::on_page(s, t, group, phone));
+        out.push(put_away(s, t, group, off, phone));
+        out
     });
     // The banner already says why a read-only record cannot change.
     let note = locked.filter(|_| !s.crew.read_only).map(|why| {
@@ -568,9 +571,11 @@ fn working_now(s: &State, group: &str) -> Option<String> {
 pub(super) fn delete_dialog(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
     let Some(group) = s.crew_ui.groups.delete.as_ref().and_then(|id| s.shown_group(id)) else { return };
     let now = working_now(s, &group.id).map_or_else(String::new, |who| format!("{who} working in it now. "));
-    let words = format!(
-        "{now}Work under way here stops. The conversation and what each teammate did for it are deleted. Their own chats stay."
-    );
+    let what = match s.routines_that_go(&group.id) {
+        Some(routines) => format!("The conversation, {routines} and what each teammate did for it"),
+        None => "The conversation and what each teammate did for it".to_owned(),
+    };
+    let words = format!("{now}Work under way here stops. {what} are deleted. Their own chats stay.");
     ConfirmDialog::new("crew-group-delete", format!("Delete {}?", group.name), words)
         .variant(ConfirmVariant::Danger)
         .confirm_label("Delete group")

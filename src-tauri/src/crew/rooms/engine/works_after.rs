@@ -160,28 +160,44 @@ impl RoomsEngine {
             return;
         };
         let title = self.crew.place_title(chat);
+        let title = title.or_else(|| self.relay.saved_title(chat));
+        let end = match how {
+            TurnEnd::Failed | TurnEnd::CutOff { .. } => End::Failed,
+            TurnEnd::AiLimit { .. } => End::AtLimit,
+            TurnEnd::InCircles(times) => End::InCircles(times),
+            _ => End::Well,
+        };
+        self.push_news(chat, id, title, kind, end);
+    }
+
+    /// Sends one push of what the chat `chat` came to, called `title` there. What
+    /// it says is looked up when it goes ([`crate::crew::in_push`]).
+    pub(super) fn push_news(
+        &self,
+        chat: &str,
+        id: String,
+        title: Option<String>,
+        kind: Kind,
+        end: End,
+    ) {
         let event = Event {
             id,
             host_id: None,
             state_dir: self.relay.push_state_dir(),
             chat: Some(chat.to_string()),
-            chat_title: title.or_else(|| self.relay.saved_title(chat)),
+            chat_title: title,
             kind,
             created: now_ms(),
             excluded_device: None,
             permission: None,
-            end: match how {
-                TurnEnd::Failed | TurnEnd::CutOff { .. } => End::Failed,
-                TurnEnd::AiLimit { .. } => End::AtLimit,
-                _ => End::Well,
-            },
+            end,
         };
         events::tell(&event);
         self.after.unsent.lock().push(event);
         self.send_pushes();
     }
 
-    /// Sends what [`Self::tell`] has to push. Answers when to try again.
+    /// Sends what [`Self::push_news`] has to push. Answers when to try again.
     pub(super) fn send_pushes(&self) -> Option<Duration> {
         let mut unsent = self.after.unsent.lock();
         if unsent.is_empty() {

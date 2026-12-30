@@ -4,7 +4,7 @@
 
 use super::elsewhere::{teammate, when, who_asked};
 use super::files::with_names;
-use super::{flat, one_line, why};
+use super::{apart, asked_for, flat, one_line, why};
 use crate::crew::place::Place;
 use crate::crew::rooms::model::TurnState;
 use crate::crew::rooms::store::{cut, AskedBy, By, Piece};
@@ -162,19 +162,27 @@ fn line(crew: &CrewState, piece: &Piece, words: &[String], now: i64) -> String {
     let what = match (&piece.by, &piece.text) {
         (By::Itself, text) => {
             let request = piece.asked.request().or(piece.ask.as_deref());
-            let request =
-                request.map(|request| with_names(excerpt(request, words, MAX_ASKED), &piece.files));
+            let request = request.map(|request| {
+                let asked = asked_for(request, |text| excerpt(text, words, MAX_ASKED));
+                with_names(asked, &piece.files)
+            });
             let asked = who_asked(&piece.asked, request);
             match text {
                 Some(text) => format!("{asked} You said: {}", said(text)),
                 None => format!("{asked} {}", ended(piece)),
             }
         }
-        (by, text) => format!(
-            "{}: {}",
-            speaker(by),
-            said(text.as_deref().unwrap_or_default())
-        ),
+        (By::User, Some(text)) if !text.trim().is_empty() => {
+            // Each in its own marks, so that no quote gets out of them.
+            let (quoted, typed) = apart(text);
+            let typed = typed.map(|typed| said(&typed));
+            let told: Vec<String> = quoted.into_iter().chain(typed).collect();
+            format!("{}: {}", speaker(&By::User), told.join(" "))
+        }
+        (by, text) => {
+            let text = text.as_deref().unwrap_or_default();
+            format!("{}: {}", speaker(by), said(text))
+        }
     };
     format!(
         "- {}, {what} [turn {}]",
@@ -199,6 +207,7 @@ fn speaker(by: &By) -> String {
     match by {
         By::Itself => "You said".to_string(),
         By::User => "The user wrote".to_string(),
+        By::Routine => "A routine wrote".to_string(),
         By::Teammate(name) => format!("{} said", one_line(name)),
     }
 }

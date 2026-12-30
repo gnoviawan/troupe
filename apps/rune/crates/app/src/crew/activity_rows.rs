@@ -9,7 +9,6 @@ use model::crew_request_words::answered_on;
 use model::crew_requests::ApprovalRequest;
 use model::crew_room_words;
 use model::crew_rooms::Turn;
-use model::crew_routines::RoutineRun;
 use model::crew_works_told::Stand;
 use rune::{Color, El, Icon, col, icon, row, text};
 use theme::Tokens;
@@ -19,10 +18,12 @@ use ui::ButtonVariant;
 use ui::type_::sans;
 
 use super::about_tab::AboutTab;
+use super::activity_state::turn_of_run;
 use super::local_time;
 use super::remembered::{Way, way};
 use super::routine_app::Fix;
 use super::routine_parts::time;
+use super::routines::whose::{Owner, who_ran};
 use super::schedule::small;
 use crate::State;
 
@@ -96,9 +97,13 @@ impl Go {
                 None => None,
             },
             What::Failed(run) | What::Done(run) | What::Stopped(run) | What::Skipped(run) => {
-                let m = member(s, run)?;
+                let owner = Owner::of(s, &run.whose)?;
                 if run.chat_id.is_some() {
-                    return Some(Go::Member(m.id.clone(), Some(format!("routine-{}", run.run_id))));
+                    let at = turn_of_run(&run.run_id);
+                    return Some(match owner {
+                        Owner::Member(m) => Go::Member(m.id.clone(), Some(at)),
+                        Owner::Group(group) => Go::Group(group.id.clone(), at),
+                    });
                 }
                 // It never reached the chat; its routine says how its other runs went.
                 s.crew_ui.routines.list.get(&run.routine_id).map(|r| Go::Routine(r.id.clone()))
@@ -327,7 +332,7 @@ fn button(s: &State, t: &'static Tokens, entry: &Row, title: &str, phone: bool) 
             Some(build("Look").on_press(move |s: &mut State| go.run(s)))
         }
         What::Failed(run) => {
-            member(s, run)?;
+            Owner::of(s, &run.whose)?;
             let fix = Fix::of(s, run)?;
             Some(build(&fix.words(s)).on_press(move |s: &mut State| {
                 s.leave_activity_by_row();
@@ -342,7 +347,7 @@ fn button(s: &State, t: &'static Tokens, entry: &Row, title: &str, phone: bool) 
 fn face(s: &State, t: &'static Tokens, entry: &Row) -> El {
     let c = &t.colors;
     let (glyph, ink) = glyph(t, entry);
-    let Some(m) = who(s, entry) else {
+    let Some(owner) = owner(s, entry) else {
         return row()
             .size(FACE, FACE)
             .min_w(FACE)
@@ -356,13 +361,17 @@ fn face(s: &State, t: &'static Tokens, entry: &Row) -> El {
         .center()
         .radius(8.0)
         .fill(c.background)
-        .pin(None, None, Some(-5.0), Some(-4.0))
         .a11y_hidden()
         .child(icon(glyph, 12.0).color(ink));
+    // A group's second face stands in that corner, and the one over it is free.
+    let kind = match owner {
+        Owner::Member(_) => kind.pin(None, None, Some(-5.0), Some(-4.0)),
+        Owner::Group(_) => kind.pin(None, Some(-6.0), Some(-6.0), None),
+    };
     row()
         .size(FACE, FACE)
         .min_w(FACE)
-        .child(super::member_view::avatar(s, m, FACE, ui::crew_face::Motion::Still))
+        .child(owner.face(s, FACE, c.background))
         .child(kind)
 }
 
@@ -385,16 +394,20 @@ fn glyph(t: &Tokens, entry: &Row) -> (&'static Icon, Color) {
     }
 }
 
-fn member<'a>(s: &'a State, run: &RoutineRun) -> Option<&'a CrewMemberView> {
-    s.crew.members.iter().find(|m| m.id == run.member_id)
+/// The teammate a row is about, or the group whose routine ran, while they are there.
+fn owner<'a>(s: &'a State, entry: &Row) -> Option<Owner<'a>> {
+    match entry.what {
+        What::Failed(run) | What::Done(run) | What::Stopped(run) | What::Skipped(run) => Owner::of(s, &run.whose),
+        _ => who(s, entry).map(Owner::Member),
+    }
 }
 
-/// The teammate a row is about, while they are on the crew.
+/// The teammate of a row that is no routine's run.
 fn who<'a>(s: &'a State, entry: &Row) -> Option<&'a CrewMemberView> {
     let named = |id: &str| s.crew.members.iter().find(|m| m.id == id);
     match entry.what {
         What::Waiting(r) | What::Auto(r) | What::Answered(r) | What::Expired(r) => s.crew_approval_member(r),
-        What::Failed(run) | What::Done(run) | What::Stopped(run) | What::Skipped(run) => member(s, run),
+        What::Failed(run) | What::Done(run) | What::Stopped(run) | What::Skipped(run) => run.whose.member().and_then(named),
         What::Handed(handed) => handed.first().from_member_id.as_deref().and_then(named),
         What::Capped(capped) => named(&capped.turn.member_id),
         What::NotDone(turn) => named(&turn.member_id),
@@ -412,8 +425,13 @@ fn name(s: &State, entry: &Row) -> String {
         What::Handed(handed) => handed.first().from_member_name.clone().unwrap_or_default(),
         What::Capped(capped) => capped.turn.member_name.clone(),
         What::NotDone(turn) => turn.member_name.clone(),
-        // Requests and runs outlive the member who had them.
-        _ => who(s, entry).map_or_else(|| PAST.to_owned(), |m| m.name.clone()),
+        // Requests and runs outlive the member who had them, and a group's its group.
+        What::Failed(run) | What::Done(run) | What::Stopped(run) | What::Skipped(run)
+            if run.whose.group().is_some() && owner(s, entry).is_none() =>
+        {
+            "A past group".to_owned()
+        }
+        _ => owner(s, entry).map_or_else(|| PAST.to_owned(), |owner| owner.name().to_owned()),
     }
 }
 
@@ -436,7 +454,9 @@ fn detail(s: &State, entry: &Row, name: &str) -> (String, bool) {
             (r.source().into_iter().chain(from).collect::<Vec<_>>().join(" · "), false)
         }
         What::Expired(r) => (r.source().unwrap_or_default(), false),
-        What::Failed(run) | What::Stopped(run) | What::Skipped(run) => (run.line(name, local_time::clock), false),
+        What::Failed(run) | What::Stopped(run) | What::Skipped(run) => (run.line(who_ran(s, name, run), local_time::clock), false),
+        // A group that keeps to itself does not say here what came of it. That it went well is said above.
+        What::Done(run) if run.whose.group().is_some() && run.summary.is_none() && !run.late() => (String::new(), false),
         What::Done(run) => (run.with_items(run.result(name, local_time::clock)), false),
         What::Handed(handed) => (handed.about(), false),
         What::Capped(_) => (String::new(), false),

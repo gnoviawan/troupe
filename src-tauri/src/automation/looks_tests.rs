@@ -14,7 +14,8 @@ use super::initiative::{
 use super::mcp::test_support::{registry, server, tool, FakeMcp};
 use super::mcp::ToolSchema;
 use super::model::{Automation, AutomationId, IssueCode, Purpose, RunId, RunStatus, Trigger};
-use super::routines::{RoutineRef, MAX_ROUTINES_PER_MEMBER};
+use super::routines::{RoutineRef, MAX_ROUTINES_PER_OWNER};
+use super::scope::Owner;
 use super::service::{AutomationService, ServiceError};
 use super::store::{AutomationStore, IdeaRefusal, StoredInitiative, MIGRATIONS};
 use super::test_support::{
@@ -554,7 +555,7 @@ async fn routines_show_no_look_and_reach_none() {
     let look = host.look(&ana()).await;
     let run = host.run_of(&look);
     let mut routines = Vec::new();
-    for n in 0..MAX_ROUTINES_PER_MEMBER {
+    for n in 0..MAX_ROUTINES_PER_OWNER {
         let draft = hourly(&format!("Digest {n}"), "Sum up.");
         routines.push(
             host.service
@@ -575,7 +576,7 @@ async fn routines_show_no_look_and_reach_none() {
     host.run_of(&look);
     let page = host
         .service
-        .routine_runs(Some(&member()), None, None, 1)
+        .routine_runs(Some(&Owner::from(&member())), None, None, 1)
         .unwrap();
     assert_eq!(page.len(), 1);
     assert_eq!(page[0].run_id, digest);

@@ -26,8 +26,9 @@ use super::text::Answer;
 use super::{installed, now, words, MessageRef};
 use crate::crew::from_phone::is_from_phone;
 use crate::crew::made::TurnsOf;
+use crate::crew::rooms::model::chat_turn_id;
 use crate::crew::rooms::works::Work;
-use crate::crew::rooms::{self, began_on_phone, chat_turn_of, Limit, RoomsEngine};
+use crate::crew::rooms::{self, began_on_phone, chat_turn_of, Limit, RoomsEngine, RoutineEnd};
 use crate::crew::routine_chat::is_routine_turn;
 use crate::crew::{CrewState, MemberId};
 use crate::web::push::events::{self, Event, Kind, Listener};
@@ -100,6 +101,11 @@ fn hears(messenger: &Messenger, event: &Event) -> store::Result<()> {
         store.none_sent_of(&format!("{NEWS}:{}:", job.id))?;
         let (id, rev) = (job.id, job.rev);
         (Happening::Job { id, rev }, is_from_there)
+    } else if let Some(run) = rooms.run_told(&event.id) {
+        // In a group the chat has another id for it, and nothing goes on with it.
+        let turn = chat_turn_id(&run.id);
+        let root = turn.clone();
+        (Happening::Routine { turn, root }, false)
     } else if event.kind == Kind::TurnFinished {
         let turn = event.id.clone();
         let root = if is_routine_turn(&turn) {
@@ -274,7 +280,7 @@ pub(super) async fn look(
 /// The turns whose files go with news of `happened`.
 fn turns_of(rooms: &RoomsEngine, happened: &Happened) -> TurnsOf {
     match &happened.what {
-        Happening::Routine { turn, .. } => TurnsOf::one(&happened.chat, turn),
+        Happening::Routine { turn, .. } => rooms.routine_made_in(&happened.chat, turn),
         Happening::Job { id, .. } => rooms.job(id).map_or_else(TurnsOf::default, |job| {
             // What the person wrote there was answered there, with its files.
             let first = (!happened.is_from_there).then_some(job.turn_id);
@@ -341,17 +347,22 @@ async fn routine(
         return Err(Why::Newer);
     }
     let who = &whom.name;
-    let end = match (&ran.text, ran.has_failed) {
-        (_, true) => Some(match rooms.own_limit(whom.id) {
+    let limit = || match whom.group {
+        Some(_) => rooms.limit_of(&happened.chat),
+        None => rooms.own_limit(whom.id),
+    };
+    let end = match (&ran.text, ran.end) {
+        (_, RoutineEnd::InCircles(times)) => Some(words::went_in_circles(who, times)),
+        (_, RoutineEnd::Failed) => Some(match limit() {
             Limit::Until(until) => words::can_go_on(who, until, at),
             Limit::Reached => words::reached_limit(who),
             Limit::No => words::did_not_work(who),
         }),
-        (Some(_), false) => None,
-        (None, false) if made.is_some() => made,
+        (Some(_), RoutineEnd::Well) => None,
+        (None, RoutineEnd::Well) if made.is_some() => made,
         // It went on behind its answer, and that was told.
-        (None, false) if turn != root => return Err(Why::NothingToSay),
-        (None, false) => Some(words::said_nothing(who)),
+        (None, RoutineEnd::Well) if turn != root => return Err(Why::NothingToSay),
+        (None, RoutineEnd::Well) => Some(words::said_nothing(who)),
     };
     let parts = [ran.title, ran.text, end];
     Ok(Told::of(parts.into_iter().flatten()))

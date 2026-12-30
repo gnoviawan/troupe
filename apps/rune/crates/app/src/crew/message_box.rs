@@ -8,9 +8,14 @@ use ui::composer::talk::{Strip, Talk};
 
 use crate::State;
 
+/// How wide the box is on a phone, once the window was laid out.
+pub(super) fn phone_width() -> Option<f32> {
+    super::page::window_width().map(|width| width - 2.0 * super::page::NARROW_SIDE)
+}
+
 impl State {
     /// What the box says for `member`, whose chat is `session`.
-    pub(crate) fn crew_talk(&self, member: &CrewMemberView, session: &str) -> Talk {
+    pub(crate) fn crew_talk(&self, member: &CrewMemberView, session: &str, phone: bool) -> Talk {
         let acp = &self.session.chat.acp;
         let closed = acp
             .sessions
@@ -35,20 +40,19 @@ impl State {
             Chat::Ready
         };
         let own = self.crew_home_member(session).is_some();
-        Talk {
-            name: member.name.clone(),
-            strip: Strip {
-                key: "crew-member-goes-to".to_owned(),
-                faces: vec![super::member_view::avatar(
-                    self,
-                    member,
-                    16.0,
-                    ui::crew_face::Motion::Still,
-                )],
-                words: if own { words::chat(&member.name, state) } else { words::other_chat(&member.name, state) },
-                failed: false,
-            },
-        }
+        let strip = Strip {
+            key: "crew-member-goes-to".to_owned(),
+            faces: vec![super::member_view::avatar(
+                self,
+                member,
+                16.0,
+                ui::crew_face::Motion::Still,
+            )],
+            words: if own { words::chat(&member.name, state) } else { words::other_chat(&member.name, state) },
+            ..Strip::default()
+        };
+        let strip = if phone { strip.on_phone(words::chat_short(&member.name, state), phone_width()) } else { strip };
+        Talk { name: member.name.clone(), strip }
     }
 
     /// A teammate's chat has no Resume button: what is sent opens it again, after a failure too.

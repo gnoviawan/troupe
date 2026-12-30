@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use crate::automations::Schedule;
 use crate::crew_routine_when::{Repeat, When};
-use crate::crew_routines::{CrewRoutine, RoutineRun, Routines, RunStatus};
+use crate::crew_routines::{CrewRoutine, RoutineRun, Routines, RunStatus, Whose};
 
 const HOUR: i64 = 3_600_000;
 const DAY: u64 = 24 * 3_600_000;
@@ -22,7 +22,7 @@ const MANY: usize = 4;
 pub enum Went<'a> {
     /// Still to come.
     Later,
-    /// Still to come, but the member or the whole crew is paused then.
+    /// Still to come, but its member, its group or the whole crew is paused then.
     Held,
     Run(&'a RoutineRun),
     /// A clock routine with many slots this day.
@@ -35,7 +35,7 @@ pub enum Went<'a> {
 pub struct Slot<'a> {
     pub at: i64,
     pub routine: &'a str,
-    pub member: &'a str,
+    pub whose: &'a Whose,
     pub name: &'a str,
     pub went: Went<'a>,
 }
@@ -53,7 +53,7 @@ pub struct Daily<'a> {
     pub routine: &'a CrewRoutine,
     /// Its next slot, without one that ran already.
     pub next: Option<i64>,
-    /// The member or the whole crew is paused at that slot.
+    /// Its member, its group or the whole crew is paused at that slot.
     pub held: bool,
     /// More than one slot in a day.
     pub often: bool,
@@ -72,7 +72,7 @@ pub fn daily<'a>(
     runs: &'a [RoutineRun],
     now: i64,
     day_start: impl Fn(i64) -> i64,
-    held: impl Fn(&str, i64) -> bool,
+    held: impl Fn(&CrewRoutine, i64) -> bool,
 ) -> Vec<Daily<'a>> {
     let today = day_start(now);
     let end = day_start(today + 36 * HOUR);
@@ -85,7 +85,7 @@ pub fn daily<'a>(
         Daily {
             routine,
             next,
-            held: next.is_some_and(|at| held(&routine.member_id, at)),
+            held: next.is_some_and(|at| held(routine, at)),
             // Two slots of one time of day are 23 to 25 hours apart.
             often: next.is_some_and(|first| slots.iter().any(|at| *at > first && *at - first < 20 * HOUR)),
             last: mine.iter().copied().max_by_key(|run| run.started_at),
@@ -128,7 +128,7 @@ pub fn week<'a>(
     runs: &'a [RoutineRun],
     now: i64,
     day_start: impl Fn(i64) -> i64,
-    held: impl Fn(&str, i64) -> bool,
+    held: impl Fn(&CrewRoutine, i64) -> bool,
 ) -> Vec<Day<'a>> {
     let shown_once: Vec<&str> = routines.all().iter().filter(|r| every_day(r)).map(|r| r.id.as_str()).collect();
     let is_daily = |id: &str| shown_once.contains(&id);
@@ -141,7 +141,7 @@ pub fn week<'a>(
         for routine in routines.all().iter().filter(|r| is_on(r) && !r.is_event() && !is_daily(&r.id)) {
             for at in routine.upcoming.iter().copied().filter(|at| (start..end).contains(at) && *at > now) {
                 if !ran_at(runs, &routine.id, at) {
-                    let went = if held(&routine.member_id, at) { Went::Held } else { Went::Later };
+                    let went = if held(routine, at) { Went::Held } else { Went::Later };
                     slots.push(slot(routine, at, went));
                 }
             }
@@ -151,7 +151,7 @@ pub fn week<'a>(
             slots.extend(ran.map(|run| Slot {
                 at: shown_at(run, start),
                 routine: &run.routine_id,
-                member: &run.member_id,
+                whose: &run.whose,
                 name: routines.get(&run.routine_id).map_or(run.routine_name.as_str(), |r| r.name.as_str()),
                 went: Went::Run(run),
             }));
@@ -182,10 +182,10 @@ pub struct Skips {
 /// `held` anyway. None when nobody can say that nothing would: something can still arrive, or the
 /// list ends early.
 #[must_use]
-pub fn skips(routines: &Routines, now: i64, until: i64, held: impl Fn(&str, i64) -> bool) -> Option<Skips> {
-    let on: Vec<&CrewRoutine> = routines.all().iter().filter(|r| is_on(r) && !held(&r.member_id, now)).collect();
+pub fn skips(routines: &Routines, now: i64, until: i64, held: impl Fn(&CrewRoutine, i64) -> bool) -> Option<Skips> {
+    let on: Vec<&CrewRoutine> = routines.all().iter().filter(|r| is_on(r) && !held(r, now)).collect();
     let clocks: Vec<&CrewRoutine> = on.iter().copied().filter(|r| !r.is_event()).collect();
-    let slots = |r: &CrewRoutine| r.upcoming.iter().filter(|at| **at > now && **at < until && !held(&r.member_id, **at)).count();
+    let slots = |r: &CrewRoutine| r.upcoming.iter().filter(|at| **at > now && **at < until && !held(r, **at)).count();
     let ends_early = |r: &CrewRoutine| r.upcoming.len() >= LISTED && r.upcoming.iter().all(|at| *at < until);
     let beyond_the_list = until - now > DAYS_AHEAD as i64 * 24 * HOUR;
     let out = Skips {
@@ -202,7 +202,7 @@ fn is_on(routine: &CrewRoutine) -> bool {
 }
 
 fn slot<'a>(routine: &'a CrewRoutine, at: i64, went: Went<'a>) -> Slot<'a> {
-    Slot { at, routine: &routine.id, member: &routine.member_id, name: &routine.name, went }
+    Slot { at, routine: &routine.id, whose: &routine.whose, name: &routine.name, went }
 }
 
 /// A run stands at its slot. One that caught up on an earlier day's slot stands where it began.
@@ -224,7 +224,7 @@ fn plain(slot: &Slot) -> bool {
 /// "All day". A run that failed, was stopped or is still going keeps its own row, so none of those
 /// is only a count. Beside such a row an "All day" that has nothing to count would be the routine a
 /// second time, with "Nothing yet" next to "Failed".
-fn fold<'a>(slots: &mut Vec<Slot<'a>>, events: &[&'a CrewRoutine], now: i64, held: &impl Fn(&str, i64) -> bool) {
+fn fold<'a>(slots: &mut Vec<Slot<'a>>, events: &[&'a CrewRoutine], now: i64, held: &impl Fn(&CrewRoutine, i64) -> bool) {
     let mut rows: BTreeMap<&'a str, Vec<Slot<'a>>> = BTreeMap::new();
     for s in slots.iter().filter(|s| plain(s)) {
         rows.entry(s.routine).or_default().push(*s);
@@ -238,7 +238,7 @@ fn fold<'a>(slots: &mut Vec<Slot<'a>>, events: &[&'a CrewRoutine], now: i64, hel
             Some(times) => usize::try_from(times).unwrap_or(usize::MAX),
             None => rows.get(routine.id.as_str()).map_or(0, |rows| ran(rows)),
         };
-        let held = held(&routine.member_id, now);
+        let held = held(routine, now);
         if done > 0 || held || !slots.iter().any(|s| s.routine == routine.id) {
             slots.push(slot(routine, now, Went::AllDay { done, held }));
         }

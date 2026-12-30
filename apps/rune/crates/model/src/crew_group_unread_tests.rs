@@ -111,3 +111,20 @@ fn a_row_in_a_plan_holds_the_line_when_nothing_else_is_new() {
     let part = NewPart::of(&room, mark(5, 8)).expect("new");
     assert_eq!(line(&room, part).as_deref(), Some("t3"), "her answer stands by itself");
 }
+
+/// The person was away when a routine posted its sentence, so what was new before it stays new, and the
+/// line stands above the routine.
+#[test]
+fn what_a_routine_posts_is_not_read_by_the_person() {
+    let mut posted = message("m2", 6);
+    posted["routine"] = json!({"id": "plan", "name": "Plan for the week", "runId": "r1"});
+    let mut answered = said("t2", 7, "nina", 8);
+    answered["requestId"] = json!("m2");
+    let entries = [message("m1", 1), said("t1", 2, "nina", 3), posted, answered];
+    let whole = room(&entries);
+    assert_eq!(wrote_upto(&whole), 1);
+    let new = NewPart::of(&whole, mark(3, 8)).expect("an answer nobody has read");
+    assert_eq!(line(&whole, new).as_deref(), Some("m2"));
+    let more = NewPart::of(&whole, mark(1, 8)).expect("two answers nobody has read");
+    assert_eq!(line(&whole, more).as_deref(), Some("t1"));
+}

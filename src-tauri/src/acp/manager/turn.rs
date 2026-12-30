@@ -8,6 +8,7 @@
 //! removes the marker owns the terminator.
 
 use super::*;
+use crate::acp::provider_errors::{classify_provider_error, ProviderErrorKind};
 
 /// One-shot hook the command loop runs on the driver thread the moment it
 /// ACCEPTS a prompt (`try_begin_turn` succeeded) and before the turn task is
@@ -73,6 +74,27 @@ pub(super) fn emit_turn_outcome(
     emit_turn_terminator(sinks, agent_id, session_id, turn_id, stop_reason, error);
 }
 
+/// `outcome`, or the end of a turn that the host stopped when the same step came
+/// `times` times, whatever the agent answered to the cancel. An agent that went
+/// away keeps its own end, and so does a limit: the chat goes on after that one.
+pub(super) fn in_circles_outcome(
+    outcome: Result<StopReason, events::AcpErrorDetail>,
+    times: Option<u32>,
+) -> Result<StopReason, events::AcpErrorDetail> {
+    let Some(times) = times else {
+        return outcome;
+    };
+    match outcome {
+        Err(detail) if detail.connection_closed || is_limit(&detail) => Err(detail),
+        _ => Err(events::AcpErrorDetail::went_in_circles(times)),
+    }
+}
+
+fn is_limit(detail: &events::AcpErrorDetail) -> bool {
+    let kind = classify_provider_error(detail);
+    kind.is_some_and(|kind| ProviderErrorKind::is_limit(kind.code()))
+}
+
 /// The durable copy of a failed turn's error. The session log replays it on
 /// every reopen, so it keeps the RPC error's own message, never the `data`
 /// that `Display` appends (it can carry request headers), masked and capped.
@@ -84,6 +106,7 @@ fn turn_error_summary(
         message: detail.client_message(),
         code: detail.code,
         provider_code,
+        times: detail.in_circles.map(u32::from),
     }
 }
 
@@ -128,3 +151,7 @@ pub(super) fn emit_crash_terminators(
     }
     active.len()
 }
+
+#[cfg(test)]
+#[path = "turn_tests.rs"]
+mod tests;

@@ -24,6 +24,11 @@ pub(crate) const DEBOUNCE: f64 = 0.4;
 /// The pause before a failed draft read is asked again.
 pub(crate) const READ_RETRY: f64 = 2.0;
 
+/// How a saved draft ends that answers a message of a teammate, so that a quote which the person
+/// typed themselves comes back as they typed it. An older app puts the text with it into the box and
+/// sends it: at the end the quote still begins its line, and every host reads it as one.
+const ANSWERS: char = '\u{f8f0}';
+
 /// The project id React files quick chats and the quick launcher under.
 const UNASSIGNED: &str = model::chats::UNASSIGNED_PROJECT;
 
@@ -175,9 +180,13 @@ impl State {
                 == Some("quick")
     }
 
-    /// The draft's text as React's composer value holds it: typed text, each pill as its token.
+    /// The draft's text as React's composer value holds it: typed text, each pill as its token. With
+    /// [`ANSWERS`] what it answers is in it too.
     fn draft_text(&self, host: &Host) -> Option<String> {
-        self.draft(host).map(|d| field::doc_of(&d.edit).display_text())
+        self.draft(host).map(|d| {
+            let typed = field::doc_of(&d.edit).display_text();
+            d.reply.as_ref().map_or_else(|| typed.clone(), |reply| format!("{}{ANSWERS}", reply.over(&typed)))
+        })
     }
 
     /// Writes each changed draft now rather than after its pause (the app is quitting).
@@ -422,7 +431,9 @@ impl State {
             return false;
         }
         log::info!("[composer] restored a saved draft ({} chars)", value.chars().count());
+        let (reply, value) = value.strip_suffix(ANSWERS).map_or((None, value), model::crew_via::split);
         let draft = self.draft_mut(host);
+        draft.reply = draft.reply.take().or(reply);
         field::set_doc(&mut draft.edit, &ui::composer::parse_display(value));
         self.composer_changed(host);
         // A skill pill's path comes from the project's skills list, which is otherwise only

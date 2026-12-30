@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 
 use model::crew::{CrewPage, WorkspaceMode};
 use model::crew_posts::{by_host, turn_id};
+use model::crew_rooms::Room;
 use rune::TextEdit;
 
 use super::code_tabs::Shown;
@@ -22,6 +23,27 @@ pub(crate) struct Ui {
     /// The page was left for the place a row is about, so the way back finds it as it was.
     row_opened: bool,
     jump: Option<Jump>,
+}
+
+/// What a run's turn is called: in a teammate's chat it is the turn's own id, and in a group
+/// [`answer_of`] finds the turn by it.
+pub(super) fn turn_of_run(run: &str) -> String {
+    format!("{RUN}{run}")
+}
+
+const RUN: &str = "routine-";
+
+/// Why a turn failed whose teammate goes on with it after the host stopped waiting.
+const STILL_WORKING: &str = "still_working";
+
+/// The turn that answers the message a run posted in a group: the first one, or what follows it when
+/// that took too long. The host tells the end of a run by the same turn.
+pub(super) fn answer_of<'a>(room: &'a Room, run: &str) -> Option<&'a str> {
+    let posted = room.messages().into_iter().find(|m| m.routine.as_ref().is_some_and(|by| by.run_id == run))?;
+    let first = room.turns().filter(|turn| turn.request_id == posted.id).min_by_key(|turn| turn.seq)?;
+    let goes_on = room.turns().filter(|turn| turn.follows.as_deref() == Some(first.id.as_str()));
+    let end = goes_on.min_by_key(|turn| turn.seq).filter(|_| first.reason.as_deref() == Some(STILL_WORKING));
+    Some(end.unwrap_or(first).id.as_str())
 }
 
 /// The turn a page is opened for.
@@ -65,6 +87,12 @@ impl State {
     pub(super) fn jump_to_group_turn(&mut self, group: &str, turn: String) {
         let page = CrewPage::Group { id: group.to_owned() };
         self.crew_ui.feeds.activity.jump = Some(Jump { page, turn, pages: 0, found: false });
+    }
+
+    /// The answer to what a routine's run posted in a group, in either workspace.
+    pub(super) fn open_group_at_run(&mut self, group: &str, run: &str) {
+        self.open_group_here(group);
+        self.jump_to_group_turn(group, turn_of_run(run));
     }
 
     /// Everything of the week again: no filter, no teammate and no search.
@@ -134,7 +162,7 @@ impl State {
                     return more(acp.history_complete(chat));
                 };
                 let first = &said[at];
-                let key = if jump.turn.starts_with("routine-") && by_host(&first.id) {
+                let key = if jump.turn.starts_with(RUN) && by_host(&first.id) {
                     format!("crew-routine-marker-{}", first.id)
                 } else {
                     // The host's other posts have several looks. The answer to one has a single key.
@@ -148,7 +176,11 @@ impl State {
                     return Place::Wait;
                 };
                 let keys = super::group_transcript::shown_keys(self, id, i64::MIN);
-                let own = ["turn", "chain"].map(|kind| format!("crew-group-{kind}-{}", jump.turn));
+                let turn = match jump.turn.strip_prefix(RUN) {
+                    Some(run) => answer_of(&group.room, run).unwrap_or_default(),
+                    None => jump.turn.as_str(),
+                };
+                let own = ["turn", "chain"].map(|kind| format!("crew-group-{kind}-{turn}"));
                 match own.into_iter().find(|key| keys.contains(key)) {
                     Some(key) => Place::Row(ui::chat::scroll_key(&model::crew_rooms::scope(id)), key),
                     None => more(!group.room.has_more || group.older_failed),

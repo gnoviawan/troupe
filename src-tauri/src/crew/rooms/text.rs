@@ -5,6 +5,7 @@
 //! hand-offs are for the agent only.
 
 use chrono::TimeZone;
+use troupe_crew_words::quote::{parts, Part};
 
 mod elsewhere;
 pub use elsewhere::elsewhere_block;
@@ -17,6 +18,7 @@ pub use works::{job_block, round_block, round_text, Round};
 
 use super::model::{Turn, TurnState};
 use super::store::{cut, Asked, Missed, Posted, Read};
+use crate::acp::provider_errors::WENT_IN_CIRCLES;
 use crate::automation::model::wire_name;
 use crate::crew::turns::escape_troupe_tags;
 use crate::crew::{CrewGroup, CrewMember, CrewState};
@@ -40,6 +42,8 @@ const HAND_OFFS: &str = "troupe-hand-offs";
 const TEAMMATE: &str = "troupe-teammate";
 /// How a person's message is signed.
 const USER: &str = "User";
+/// How a routine's message is signed.
+const ROUTINE: &str = "Routine";
 /// How a member's own reply is signed in a chat that does not have it.
 const YOU: &str = "You";
 /// Goes after messages with such a reply.
@@ -77,6 +81,8 @@ pub const NOT_IN_THIS_CHAT: &str =
 pub const MAX_RECENT: usize = 20;
 const MAX_RECENT_BYTES: usize = 8 * 1024;
 const MAX_RECENT_EACH: usize = 1024;
+/// What a message quotes, where both stand on one line, in characters.
+const MAX_QUOTE_BESIDE: usize = 120;
 /// One answer, and all answers of one turn.
 const MAX_ANSWER: usize = 8 * 1024;
 const MAX_ANSWERS: usize = 32 * 1024;
@@ -263,6 +269,18 @@ pub fn may_ask(left: u32, members: &[&CrewMember]) -> String {
     )
 }
 
+/// Tells that a routine posted the message `turn` answers. `None` when a person
+/// did.
+#[must_use]
+pub fn by_routine(turn: &Turn) -> Option<String> {
+    let routine = turn.routine.as_ref()?;
+    Some(format!(
+        "The user's routine \"{}\" posted the message below at its time. The user may not be \
+         here now.",
+        one_line(&routine.name)
+    ))
+}
+
 /// Tells who the text of a hand-off is from.
 #[must_use]
 pub fn asked_by(turn: &Turn) -> String {
@@ -364,6 +382,9 @@ fn why(reason: &str) -> &'static str {
         "host_stopped" => "Troupe stopped in the middle of it",
         "account_move_failed" => "the work could not go on after an account change",
         "turn_failed" => "the work ended with an error",
+        WENT_IN_CIRCLES => {
+            "the same step gave the same answer again and again, so Troupe stopped it"
+        }
         _ => "the chat could not be used",
     }
 }
@@ -490,11 +511,15 @@ fn recent_lines(recent: &[Posted]) -> Vec<String> {
     let mut held = 0;
     for posted in recent.iter().rev().take(MAX_RECENT) {
         let name = match &posted.member {
+            None if posted.by_routine => ROUTINE.to_string(),
             None => USER.to_string(),
             Some(_) if posted.is_own => YOU.to_string(),
             Some(by) => one_line(&by.name),
         };
-        let flat = flat(&posted.text);
+        let flat = match &posted.member {
+            None => written(&posted.text),
+            Some(_) => flat(&posted.text),
+        };
         let short = cut(&flat, MAX_RECENT_EACH);
         let more = if short.len() < flat.len() { "…" } else { "" };
         let line = format!(
@@ -522,6 +547,50 @@ fn clock(at: i64) -> String {
 
 fn flat(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The message of a person on one line. The sign of a quote is one only where a
+/// line begins, so here it is said in words what they did not write themselves.
+fn written(text: &str) -> String {
+    let told = parts(text).into_iter().map(|part| match part {
+        Part::Typed(words) => flat(&words),
+        Part::Quoted(words) => quoting(&words),
+    });
+    told.collect::<Vec<_>>().join(" ")
+}
+
+/// How the `words` begin that a person quotes. They cannot end their own
+/// quotation marks.
+fn quoting(words: &str) -> String {
+    let flat = flat(words).replace('"', "'");
+    let short: String = flat.chars().take(MAX_QUOTE_BESIDE).collect();
+    let more = if short.len() < flat.len() { "…" } else { "" };
+    format!("(quoting \"{}{more}\")", escape_troupe_tags(&short))
+}
+
+/// What a person quotes in the message `text`, as [`quoting`] says it, and what
+/// they typed themselves.
+fn apart(text: &str) -> (Option<String>, Option<String>) {
+    let (mut quoted, mut typed) = (Vec::new(), Vec::new());
+    for part in parts(text) {
+        match part {
+            Part::Quoted(words) => quoted.push(words),
+            Part::Typed(words) if words.trim().is_empty() => {}
+            Part::Typed(words) => typed.push(words),
+        }
+    }
+    let quoted = (!quoted.is_empty()).then(|| quoting(&quoted.join(" ")));
+    (quoted, (!typed.is_empty()).then(|| typed.join("\n\n")))
+}
+
+/// What a person asked for in the message `text`: what they typed, as `quote`
+/// gives it. What they quote is told only when there is nothing else.
+fn asked_for(text: &str, quote: impl Fn(&str) -> String) -> String {
+    match apart(text) {
+        (_, Some(typed)) => quote(&typed),
+        (Some(quoted), None) => quoted,
+        (None, None) => quote(text),
+    }
 }
 
 /// A name or title as it may stand in a line or the block.

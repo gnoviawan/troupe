@@ -23,6 +23,32 @@ pub struct Strip {
     pub words: String,
     /// It says what went wrong, in red.
     pub failed: bool,
+    /// It never takes a second line, see [`Strip::on_phone`].
+    pub one_line: bool,
+}
+
+/// The sides of the line and what is between a face and the words.
+const SIDE: f32 = 16.0;
+const GAP: f32 = 6.0;
+const FACE: f32 = 16.0;
+const FACE_GAP: f32 = 2.0;
+
+impl Strip {
+    /// A phone's line about who gets the words and what they wait for. It changes when a turn begins
+    /// and ends, and the talk over the box would move with a second line. So it says `short` where
+    /// its words don't fit in a box `width` wide.
+    #[must_use]
+    pub fn on_phone(mut self, short: String, width: Option<f32>) -> Self {
+        let faces = self.faces.len() as f32;
+        let beside = if self.faces.is_empty() { 0.0 } else { faces * (FACE + FACE_GAP) - FACE_GAP + GAP };
+        // The box has an edge of half a pixel at each side.
+        let room = width.map(|width| width - 1.0 - 2.0 * SIDE - beside);
+        if room.is_some_and(|room| rune::text::advance(&self.words, TEXT_TOUCH).ceil() > room) {
+            self.words = short;
+        }
+        self.one_line = true;
+        self
+    }
 }
 
 /// What makes a chat's composer a teammate's message box.
@@ -44,7 +70,8 @@ pub struct MessageBox {
     pub busy: bool,
     /// What goes along with the words, over them.
     pub files: Option<El>,
-    /// A caption over the words ("History 2/6").
+    /// What stands close over the words, also on one row: which earlier message shows ("History 2/6"),
+    /// or what the message answers.
     pub above: Option<El>,
     pub field: El,
     /// The buttons at the left.
@@ -55,7 +82,7 @@ pub struct MessageBox {
 }
 
 pub(super) fn strip(t: &Tokens, strip: Strip, phone: bool) -> El {
-    let line = row().w_full().min_h(36.0).px(16.0).py(6.0).gap(6.0);
+    let line = row().w_full().min_h(36.0).px(SIDE).py(6.0).gap(GAP);
     says(t, line, strip, phone)
 }
 
@@ -63,23 +90,24 @@ pub(super) fn strip(t: &Tokens, strip: Strip, phone: bool) -> El {
 fn says(t: &Tokens, line: El, strip: Strip, phone: bool) -> El {
     let c = &t.colors;
     let faces =
-        (!strip.faces.is_empty()).then(|| row().gap(2.0).items_center().children(strip.faces));
+        (!strip.faces.is_empty()).then(|| row().gap(FACE_GAP).items_center().children(strip.faces));
+    let words = text(strip.words)
+        .role(if strip.failed { "alert" } else { "status" })
+        .font(if phone { TEXT_TOUCH } else { TEXT_XS })
+        .color(if strip.failed {
+            c.destructive
+        } else {
+            c.muted_foreground
+        });
+    let words = if strip.one_line {
+        words.single_line().truncate()
+    } else {
+        words.wrap()
+    };
     line.key(strip.key)
         .items_center()
         .children(faces)
-        .child(
-            text(strip.words)
-                .role(if strip.failed { "alert" } else { "status" })
-                .font(if phone { TEXT_TOUCH } else { TEXT_XS })
-                .color(if strip.failed {
-                    c.destructive
-                } else {
-                    c.muted_foreground
-                })
-                .wrap()
-                .grow(1.0)
-                .min_w(0.0),
-        )
+        .child(words.grow(1.0).min_w(0.0))
 }
 
 /// The card on its strip.

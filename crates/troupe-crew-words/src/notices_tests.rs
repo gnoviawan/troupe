@@ -64,6 +64,8 @@ fn a_turn_without_an_answer_says_what_became_of_it() {
     assert_eq!(both(&unknown("Mia")), ("Mia is done.", "Mia is done."));
     assert_eq!(both(&failed("Mia")), ("Something went wrong while Mia was working.", "Mia couldn't answer."));
     assert_eq!(both(&at_limit("Mia")), ("The AI's limit is reached.", "Mia couldn't answer."));
+    let circles = "Mia stopped. The same step gave the same answer 10 times.";
+    assert_eq!(both(&in_circles("Mia", 10)), (circles, "Mia couldn't answer."));
 }
 
 #[test]
@@ -78,6 +80,12 @@ fn a_job_says_how_it_stands() {
         (json!({ "state": "halted", "why": "asks" }), format!("Has a question about {goal}"), needs),
         (json!({ "state": "halted", "why": "limit", "rounds": 10 }), format!("Needs your answer on {goal}: 10 rounds used."), needs),
         (json!({ "state": "halted", "why": "ai_limit" }), format!("Needs your answer on {goal}: The AI's limit is reached."), needs),
+        (json!({ "state": "halted", "why": "stuck" }), format!("Is stuck on {goal}: 3 rounds brought nothing new."), needs),
+        (
+            json!({ "state": "halted", "why": "stuck", "inCircles": true }),
+            format!("Is stuck on {goal}: The same step gave the same answer again and again."),
+            needs,
+        ),
         (json!({ "phase": "needs_you" }), format!("Needs your answer on {goal}"), needs),
         (json!({}), format!("Is working on {goal}"), "Bima works on a job."),
     ] {
@@ -87,6 +95,19 @@ fn a_job_says_how_it_stands() {
     assert!(long.shown.chars().count() <= MOST);
     assert!(long.shown.contains("…”: size"), "the question has room");
     assert_eq!(both(&of(json!({ "state": "ended", "why": "done", "goal": "Password: hunter2" }))), ("Bima finished a job.", "Bima finished a job."));
+}
+
+#[test]
+fn a_routine_of_a_group_stands_before_what_it_brought() {
+    let plan = |says: Says| routine("Plan for the week", says);
+    let says = plan(answer("Nina", "**Monday:** the shop window.\n\nTuesday: beans.").unwrap());
+    assert_eq!(both(&says), ("Plan for the week: Monday: the shop window. Tuesday: beans.", "Nina answered."));
+    assert_eq!(both(&plan(silent("Nina"))), ("Plan for the week: Is done, but wrote no answer.", "Nina is done."));
+    assert_eq!(both(&plan(failed("Nina"))), ("Plan for the week: Something went wrong while Nina was working.", "Nina couldn't answer."));
+    assert_eq!(both(&plan(answer("Nina", "The plan is ready.").unwrap()).kept()), ("Nina answered.", "Nina answered."));
+    let long = routine(&"beans ".repeat(30), answer("Nina", &"plan ".repeat(200)).unwrap());
+    assert!(long.shown.chars().count() <= MOST && long.shown.contains("…: plan"), "{}", long.shown);
+    assert_eq!(both(&routine("Password: hunter2", silent("Nina"))), ("Nina is done.", "Nina is done."));
 }
 
 #[test]

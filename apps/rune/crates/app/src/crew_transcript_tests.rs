@@ -188,6 +188,222 @@ fn nothing_moves_when_the_first_word_comes() {
     }
 }
 
+/// A talk that is longer than its page, with Mia's request at its end.
+fn long_asking(size: (f32, f32)) -> Runtime<State> {
+    let mut rt = asking(size);
+    rt.update(|s, _| {
+        let messages = s.session.chat.acp.messages.get_mut("crew-mia").expect("the chat");
+        for n in 0..24_u8 {
+            let role = if n % 2 == 0 { "user" } else { "agent" };
+            let said = json!({"id": format!("old-{n}"), "role": role, "blocks": [{"type": "text", "text": words(30)}], "streaming": false, "timestamp": 0.01 * f64::from(n)});
+            messages.insert(usize::from(n), serde_json::from_value(said).expect("a message"));
+        }
+    });
+    rt.settle_all();
+    rt.frame(FRAME);
+    assert_eq!(rt.scroll_at_bottom(&ui::chat::scroll_key("crew-mia")), Some(true));
+    rt
+}
+
+/// How far the talk goes on under its last row.
+fn under(rt: &Runtime<State>, last: &str) -> f32 {
+    let end = |key: &str| {
+        let found = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(key));
+        let [_, y, _, h] = found.unwrap_or_else(|| panic!("{key} is on screen")).rect;
+        y + h
+    };
+    end("crew-chat-rows-crew-mia") - end(last)
+}
+
+fn yes(s: &mut State) {
+    let mut list = ledger(s);
+    list[0]["state"] = json!("answered");
+    list[0]["answer"] = json!({"optionId": "allow", "at": 6, "edited": false});
+    s.apply(requests_frame(list));
+}
+
+fn says_of_mia(s: &mut State, said: &str, streaming: bool) {
+    s.session.chat.acp.messages.get_mut("crew-mia").expect("the chat").retain(|m| m.id != "a9");
+    says_next(s, json!({"id": "a9", "role": "agent", "blocks": [{"type": "text", "text": said}], "streaming": streaming, "timestamp": 60.0}));
+}
+
+fn turn_ends(s: &mut State) {
+    let idle = json!({"id": "crew-mia", "agentId": "assistant", "status": "active", "title": null, "activeTurn": false});
+    s.session.chat.acp.sessions.insert("crew-mia".into(), serde_json::from_value(idle).expect("a session"));
+}
+
+/// Makes a change and looks for 20 frames whether what was said before stays where it is.
+fn stays(rt: &mut Runtime<State>, key: &str, what: &str, change: impl FnOnce(&mut State)) {
+    let before = top(rt, key);
+    rt.update(|s, _| change(s));
+    for n in 0..20 {
+        rt.frame(FRAME);
+        let now = top(rt, key);
+        assert!((now - before).abs() < 1.0, "{what}, frame {n}: from {before} to {now}");
+    }
+}
+
+/// The letter of [`asking`] is higher than what a phone shows of the talk.
+const CARDS: [(f32, f32); 4] = [SIZES[0], SIZES[1], SIZES[2], (320.0, 640.0)];
+
+fn place(rt: &Runtime<State>, key: &str) -> [f32; 4] {
+    let found = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(key));
+    found.unwrap_or_else(|| panic!("{key} is on screen")).rect
+}
+
+/// What came of request `id` is in the view of `talk` with some of the talk above it, and what is
+/// empty under `last` is no more than the view less the 360 px that a phone keeps for the talk.
+fn result_shows(rt: &Runtime<State>, talk: &str, id: &str, last: &str, what: &str) {
+    let [_, view, _, high] = place(rt, &ui::chat::scroll_key(talk));
+    let [_, result, _, tall] = place(rt, &format!("crew-approval-result-{id}"));
+    let [_, y, _, h] = place(rt, last);
+    assert!(result - view >= 100.0 && result + tall <= view + high, "{what}: {result} in {view} and {high}");
+    let empty = view + high - y - h;
+    assert!((0.0..=high - 360.0 + 40.0).contains(&empty), "{what}: {empty} of {high} is empty");
+}
+
+/// The host has the yes. Nothing drops, unless the card was too tall to leave its room.
+fn answered(rt: &mut Runtime<State>, size: (f32, f32)) {
+    tap(rt, "crew-approval-send-perm-mia");
+    if size.0 > 700.0 {
+        return stays(rt, "crew-message-a2", &format!("the list says yes, {size:?}"), yes);
+    }
+    rt.update(|s, _| yes(s));
+    for n in 0..20 {
+        rt.frame(FRAME);
+        result_shows(rt, "crew-mia", "perm-mia", "crew-now-room", &format!("{size:?}, frame {n}"));
+    }
+    let [_, _, _, view] = place(rt, &ui::chat::scroll_key("crew-mia"));
+    let room = under(rt, "crew-now-room");
+    assert!(room > (view - 360.0) * 0.6, "{size:?}: {room} in {view}, the words that come have room");
+}
+
+/// The card went and all that was said before dropped by its height.
+#[test]
+fn nothing_drops_when_a_request_is_answered() {
+    for size in CARDS {
+        for answer in ["Sent.", ""] {
+            let what = |what: &str| format!("{what}, {size:?}, {answer:?}");
+            let mut rt = long_asking(size);
+            let card = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("crew-approval-perm-mia")).expect("the card").rect[3];
+            answered(&mut rt, size);
+            assert!(!present(&rt, "crew-approval-perm-mia") && present(&rt, "crew-working-crew-mia"));
+            assert!(under(&rt, "crew-now-room") < card, "{} for a card of {card}", under(&rt, "crew-now-room"));
+            if !answer.is_empty() {
+                stays(&mut rt, "crew-message-a2", &what("one word"), |s| says_of_mia(s, answer, true));
+                stays(&mut rt, "crew-message-a2", &what("it is all"), |s| says_of_mia(s, answer, false));
+            }
+            // With a word, or without one when it failed.
+            stays(&mut rt, "crew-message-a2", &what("the turn ends"), turn_ends);
+
+            rt.update(|s, _| says_next(s, json!({"id": "u10", "role": "user", "blocks": [{"type": "text", "text": "Thanks."}], "streaming": false, "timestamp": 70.0})));
+            rt.settle_all();
+            rt.frame(FRAME);
+            assert!(under(&rt, "crew-message-u10") < 40.0, "{}: {}", what("the next message"), under(&rt, "crew-message-u10"));
+        }
+    }
+}
+
+/// An answer that is longer than the card pushes the talk up only once it has filled the room.
+#[test]
+fn an_answer_fills_the_room_of_the_card_before_anything_moves() {
+    // What a talk keeps free under its end, and four lines, which is all that 15 words can take.
+    const FILLED: f32 = 24.0 + 4.0 * 26.0;
+    for size in CARDS {
+        let mut rt = long_asking(size);
+        answered(&mut rt, size);
+        let before = top(&rt, "crew-message-a2");
+        let mut room = under(&rt, "crew-now-room");
+        for count in (5..400).step_by(15) {
+            rt.update(|s, _| says_of_mia(s, &words(count), true));
+            for n in 0..6 {
+                rt.frame(FRAME);
+                let at = top(&rt, "crew-message-a2");
+                assert!(at <= before + 1.0, "it never drops: {size:?}, {count} words, frame {n}: {before} {at}");
+                assert!(room < FILLED || (at - before).abs() < 1.0, "there was room, {room}: {size:?}, {count} words, frame {n}: {before} {at}");
+            }
+            room = under(&rt, "crew-now-room");
+        }
+        assert!(room < 40.0 && top(&rt, "crew-message-a2") < before - 100.0, "{size:?}: {room}");
+    }
+}
+
+/// The same in a group, where it is Raka's post.
+#[test]
+fn what_came_of_a_tall_card_is_in_view_in_a_group() {
+    for size in [(390.0, 844.0), (320.0, 640.0)] {
+        let mut s = State::default();
+        crew::group_approval_scene(&mut s);
+        let mut rt = runtime_with(s, size);
+        rt.settle_all();
+        rt.frame(FRAME);
+        let talk = "group:shop-team";
+        let [_, _, _, view] = place(&rt, &ui::chat::scroll_key(talk));
+        assert!(size.0 > 360.0 || place(&rt, "crew-approval-perm-raka")[3] > view, "the card is higher than the view");
+        let mut list = ledger(&rt.state);
+        list[0]["turnId"] = json!("crew-t-raka");
+        list[0]["state"] = json!("answered");
+        list[0]["answer"] = json!({"optionId": "allow", "at": 6, "edited": false});
+        rt.update(|s, _| s.apply(requests_frame(list)));
+        for n in 0..20 {
+            rt.frame(FRAME);
+            result_shows(&rt, talk, "perm-raka", "crew-group-turn-t-raka", &format!("{size:?}, frame {n}"));
+        }
+        assert!(!present(&rt, "crew-approval-perm-raka"));
+    }
+}
+
+/// Stop before the first word took the row and the room kept for the word away at once.
+#[test]
+fn nothing_drops_when_a_turn_ends_without_a_word() {
+    for size in SIZES {
+        let mut rt = long_asking(size);
+        rt.update(|s, _| {
+            s.session.chat.acp.pending_permissions.remove("perm-mia");
+            s.crew_ui.approvals.requests.clear();
+            says_next(s, json!({"id": "u9", "role": "user", "blocks": [{"type": "text", "text": "And the parcel?"}], "streaming": false, "timestamp": 50.0}));
+        });
+        rt.settle_all();
+        rt.frame(FRAME);
+        assert!(present(&rt, "crew-working-crew-mia"));
+        stays(&mut rt, "crew-message-u9", &format!("the turn ends, {size:?}"), turn_ends);
+        assert!(!present(&rt, "crew-working-crew-mia"));
+    }
+}
+
+/// The room goes where nobody sees it go, and it does not come back at the end of the talk.
+#[test]
+fn the_room_of_a_card_is_gone_once_it_was_scrolled_away() {
+    for size in SIZES {
+        let mut rt = long_asking(size);
+        answered(&mut rt, size);
+        assert!(under(&rt, "crew-now-room") > 60.0, "{size:?}");
+        let mut before = top(&rt, "crew-message-a2");
+        for _ in 0..60 {
+            rt.wheel(size.0 / 2.0, 400.0, 20.0);
+            rt.frame(FRAME);
+            let now = top(&rt, "crew-message-a2");
+            assert!(now >= before - 0.5 && now - before < 60.0, "it goes with the wheel: {before} {now}");
+            before = now;
+        }
+        for _ in 0..30 {
+            rt.frame(0.1);
+        }
+        assert!(under(&rt, "crew-now-room") < 40.0, "{size:?}: {}", under(&rt, "crew-now-room"));
+    }
+}
+
+#[test]
+fn another_size_of_the_window_takes_the_room_of_a_card() {
+    let mut rt = long_asking(SIZES[0]);
+    answered(&mut rt, SIZES[0]);
+    rt.set_viewport((1440.0, 700.0), 1.0);
+    for _ in 0..30 {
+        rt.frame(0.1);
+    }
+    assert!(under(&rt, "crew-now-room") < 40.0, "{}", under(&rt, "crew-now-room"));
+}
+
 fn answered_scene(s: &mut State) {
     crew::approval_chat_scene(s);
     s.session.chat.acp.pending_permissions.remove("perm-mia");

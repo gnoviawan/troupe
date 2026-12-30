@@ -7,6 +7,7 @@ use theme::Tokens;
 
 use super::local_time::{clock, day_date, days_from, weekday};
 use super::routines::RunsOf;
+use super::routines::whose::{self, Owner};
 use super::today_routines::{Line, button, line, section, under};
 use crate::State;
 
@@ -47,11 +48,14 @@ pub(super) fn block(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
     // for a teammate who is paused for themselves, and those did not wait for the crew.
     let row = |skipped: &Skipped<'_>| {
         let routine = routines.list.get(skipped.routine)?;
-        let member = s.crew.members.iter().find(|m| m.id == skipped.member && !m.paused)?;
+        let owner = Owner::of(s, skipped.whose)?;
+        if whose::answers(s, routine).is_none_or(|who| who.paused) {
+            return None;
+        }
         let id = routine.id.clone();
         let latest = *skipped.at.first()?;
         let said = Line { words: routine.name.clone(), under: when(&skipped.at, now), at: clock(latest) };
-        let row = line(s, t, format!("crew-today-skipped-{id}"), member, said, phone);
+        let row = line(s, t, format!("crew-today-skipped-{id}"), owner, said, phone);
         Some((skipped.at.len(), row.on_press(move |s: &mut State| s.open_routine(&id))))
     };
     let rows: Vec<(usize, El)> = skips.rows.iter().filter_map(row).collect();

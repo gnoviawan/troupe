@@ -10,6 +10,7 @@ use serde_json::Value;
 use super::TurnEnd;
 use crate::acp::session_persistence::PersistedEventRecord;
 use crate::acp::subagents::SUBAGENT_META_KEY;
+use crate::crew::circles::ended_so;
 use crate::crew::requests::Asked;
 use crate::crew::rooms::sink::goes_on;
 
@@ -34,8 +35,9 @@ pub(in crate::crew::rooms) struct Left {
     pub is_from_host: bool,
     /// Its last turn ran when the host stopped.
     pub was_running: bool,
-    /// How it ended. An error counts as a stop of the host: an agent that a
-    /// computer ends first, as it shuts down, is one.
+    /// How it ended. An error counts as a stop of the host, but for the one with
+    /// which the host itself stops a member: an agent that a computer ends
+    /// first, as it shuts down, is one.
     pub how: TurnEnd,
 }
 
@@ -130,13 +132,15 @@ pub(in crate::crew::rooms) fn left(
         (stop, _) => stop.is_none(),
     };
     let may_have_acted = was_killed || calls.iter().any(acted) || asked.iter().any(was_let_in_it);
-    let how = match stop {
-        Some("cancelled") => TurnEnd::Stopped,
-        None | Some("interrupted" | "error" | "timeout" | "crashed") => {
+    let in_circles = end.and_then(|end| ended_so(&end.payload));
+    let how = match (stop, in_circles) {
+        (_, Some(times)) => TurnEnd::InCircles(times),
+        (Some("cancelled"), None) => TurnEnd::Stopped,
+        (None | Some("interrupted" | "error" | "timeout" | "crashed"), None) => {
             TurnEnd::CutOff { may_have_acted }
         }
-        Some(_) if had_helpers => TurnEnd::CutOff { may_have_acted },
-        Some(_) => TurnEnd::Finished,
+        (Some(_), None) if had_helpers => TurnEnd::CutOff { may_have_acted },
+        (Some(_), None) => TurnEnd::Finished,
     };
     Ok(Some(Left {
         is_from_host: records[prompt].payload["origin"].is_object(),

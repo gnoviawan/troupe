@@ -47,30 +47,46 @@ impl State {
             }
         };
         let title = self.crew_chat_name(chat).unwrap_or_else(|| member.name.clone());
-        Some(self.notice_saying(&title, chat, &says))
+        Some(self.notice_saying(&title, Target::Chat(chat.to_owned()), &self.for_everywhere(chat, says)))
     }
 
     /// The notice of a request in the ledger. `title` says who asks and where. None when that is
     /// nobody on the crew any more.
     pub(super) fn crew_request_notice(&self, title: &str, request: &ApprovalRequest) -> Option<Notice> {
         let member = self.crew_approval_member(request)?;
-        Some(self.notice_saying(title, &request.session_id, &self.request_says(member, request)))
+        let chat = &request.session_id;
+        let says = self.for_everywhere(chat, self.request_says(member, request));
+        Some(self.notice_saying(title, Target::Chat(chat.clone()), &says))
+    }
+
+    /// `says` of what happened in `chat`, without its words when that is a chat of a group that keeps to
+    /// itself: a notification shows on a locked phone and over whatever else is open.
+    fn for_everywhere(&self, chat: &str, says: Says) -> Says {
+        let group = self.crew.seat(chat).and_then(|seat| seat.place.group());
+        if group.is_some_and(|id| self.is_kept_in(id)) { says.kept() } else { says }
+    }
+
+    /// Whether nothing of the group `id` is told outside it. Nobody knows any more how one was that is
+    /// gone.
+    fn is_kept_in(&self, id: &str) -> bool {
+        self.group_named(id).is_none_or(|group| group.told_elsewhere() == Some(false))
     }
 
     /// The notice of a job. None when its teammate is not on the crew any more.
     pub(in crate::crew) fn crew_work_notice(&self, title: &str, work: &CrewWork) -> Option<Notice> {
         let member = self.crew.members.iter().find(|member| member.id == work.member_id)?;
         let says = words::job(&member.name, work);
-        let is_kept = work.group_id.as_deref().is_some_and(|id| self.group_named(id).is_none_or(|group| group.told_elsewhere() == Some(false)));
-        Some(self.notice_saying(title, &work.chat_id, &if is_kept { says.kept() } else { says }))
+        let is_kept = work.group_id.as_deref().is_some_and(|id| self.is_kept_in(id));
+        Some(self.notice_saying(title, Target::Chat(work.chat_id.clone()), &if is_kept { says.kept() } else { says }))
     }
 
-    fn notice_saying(&self, title: &str, chat: &str, says: &Says) -> Notice {
+    pub(in crate::crew) fn notice_saying(&self, title: &str, target: Target, says: &Says) -> Notice {
         let hides = self.push.hide_content;
         Notice {
             title: if hides { HIDDEN_TITLE.to_owned() } else { clean(title) },
             body: sanitize(says.on(hides), MOST),
-            target: Some(Target::Chat(chat.to_owned())),
+            target: Some(target),
+            id: None,
         }
     }
 
@@ -87,18 +103,25 @@ impl State {
     fn turn_says(&self, chat: &str, member: &CrewMemberView) -> Says {
         let name = member.name.as_str();
         if let Some(failed) = self.session.chat.acp.last_failure(chat) {
-            return if failed.at_limit { words::at_limit(name) } else { words::failed(name) };
+            return match failed.in_circles {
+                Some(circles) => circles.notice(name),
+                None if failed.at_limit => words::at_limit(name),
+                None => words::failed(name),
+            };
         }
         let Some(answer) = self.newest_words(chat) else { return words::unknown(name) };
-        if let Some(says) = words::answer(name, &answer) {
+        self.answer_says(name, &answer, self.session.chat.acp.ended_turn(chat).map(|turn| (chat, turn)))
+    }
+
+    /// What tells of a turn that ended well and said `answer`: how that begins, else what it made. `at`
+    /// is its chat and its own id there.
+    pub(in crate::crew) fn answer_says(&self, name: &str, answer: &str, at: Option<(&str, &str)>) -> Says {
+        if let Some(says) = words::answer(name, answer) {
             return says;
         }
         let list = &self.crew_ui.made.list;
-        let Some(turn) = self.session.chat.acp.ended_turn(chat).filter(|turn| list.has_looked(chat, turn)) else {
-            return words::unknown(name);
-        };
-        let made = list.under((chat, turn), |_| false, &[], None);
-        crew_made::in_notice(name, &made).unwrap_or_else(|| words::silent(name))
+        let Some(at) = at.filter(|(chat, turn)| list.has_looked(chat, turn)) else { return words::unknown(name) };
+        crew_made::in_notice(name, &list.under(at, |_| false, &[], None)).unwrap_or_else(|| words::silent(name))
     }
 
     /// What the agent said last in the turn that ended in `chat`: after a tool or a thought begins a new

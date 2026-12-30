@@ -108,6 +108,15 @@ type Version = (u64, u64);
 /// Markdown blocks keyed by the buffer version they were split at.
 type BlockCache = RefCell<Option<(Version, Vec<model::editor::markdown::Block>)>>;
 
+/// How the view follows a caret that a key press in the text didn't move.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Show {
+    /// Just into view (Find).
+    Near,
+    /// The middle of the code, or the top of the document (a file opened at a line).
+    Jump,
+}
+
 /// One editor tab's view state.
 pub struct Pane {
     pub highlights: RefCell<Highlights>,
@@ -124,8 +133,8 @@ pub struct Pane {
     pub page: usize,
     /// The caret's chunk to scroll into view after the next frame.
     pub reveal: bool,
-    /// A line that [`Editors::reveal_line`] went to and [`Editors::show_revealed`] has to show.
-    pub jumped: bool,
+    /// The caret went somewhere on its own, and [`Editors::show_revealed`] has to show it.
+    pub show: Option<Show>,
     /// A Markdown file: it has the toolbar's Preview / Source switch.
     pub markdown: bool,
     /// An SVG file: the same Preview / Source switch, preview by default.
@@ -169,7 +178,7 @@ impl Pane {
             columns: 0,
             page: 20,
             reveal: false,
-            jumped: false,
+            show: None,
             markdown: is_markdown(path),
             svg: is_svg(path),
             preview: is_markdown(path) || is_svg(path),
@@ -474,18 +483,22 @@ impl Editors {
         }
         self.lines.remove(path);
         if let Some(pane) = self.panes.get_mut(path) {
-            pane.jumped = true;
+            pane.show = Some(Show::Jump);
         }
     }
 
-    /// Scrolls to the line [`Self::reveal_line`] went to, once `path` is on screen.
-    pub fn show_revealed(&mut self, path: &str, tx: &mut rune::Tx) -> bool {
-        let jumped = self.panes.get_mut(path).is_some_and(|pane| std::mem::take(&mut pane.jumped));
-        if jumped {
-            log::info!("[editor] scroll to the revealed line");
-            view::show_caret(self, path, true, tx);
+    fn show_found(&mut self, path: &str) {
+        if let Some(pane) = self.panes.get_mut(path) {
+            pane.show = Some(Show::Near);
         }
-        jumped
+    }
+
+    /// Scrolls to where [`Self::reveal_line`] or Find went, once `path` is on screen.
+    pub fn show_revealed(&mut self, path: &str, tx: &mut rune::Tx) -> bool {
+        let Some(show) = self.panes.get_mut(path).and_then(|pane| pane.show.take()) else { return false };
+        log::debug!("[editor] scroll to the caret: {show:?}");
+        view::show_caret(self, path, show == Show::Jump, tx);
+        true
     }
 
     /// Opens `path` (an editor tab mounted), with the draft the record kept for it.
@@ -658,6 +671,7 @@ impl Editors {
         let Some(bar) = &pane.find else { return };
         if let Some(next) = find::next_match(&doc.editor, &bar.query(), !forward) {
             self.apply(path, Command::Select(Selection { anchor: next.start, head: next.end }));
+            self.show_found(path);
         }
     }
 
@@ -685,6 +699,7 @@ impl Editors {
         };
         if let Some(pane) = self.panes.get_mut(path) {
             pane.reveal = true;
+            pane.show = Some(Show::Near);
             if let Some((edit_line, delta, caret, spans)) = fold_touch {
                 pane.retarget_closed(edit_line, delta, false, caret, &spans);
             }
@@ -741,6 +756,7 @@ impl Editors {
         }
         for (path, m) in moves {
             self.apply(&path, Command::Select(Selection { anchor: m.start, head: m.end }));
+            self.show_found(&path);
         }
     }
 

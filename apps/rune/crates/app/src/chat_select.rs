@@ -199,6 +199,10 @@ pub fn message_sheet(s: &State, t: &'static Tokens, window: (f32, f32), layer: &
         s.session.chat.selection.sheet_copy = Some(SheetCopy { close, copied: !copy.text.is_empty() });
         tx.wake_at(close);
     })];
+    let reply = crate::crew::reply::sheet_row(s, t, &sheet.session, &sheet.message_id);
+    // Over "Reply to Raka" the title says what it is about and not what one can do.
+    let title = if reply.is_some() { "Message" } else { sheet.title() };
+    rows.extend(reply);
     rows.extend(crate::crew::skill_press::sheet_row(s, t, &sheet.session, &sheet.message_id));
     // A talk of the crew has no more, and leaves the excerpt out.
     if !sheet.excerpt.text.is_empty() {
@@ -223,7 +227,7 @@ pub fn message_sheet(s: &State, t: &'static Tokens, window: (f32, f32), layer: &
             (lenses.retry)(s, &session);
         }));
     }
-    crate::phone::sheet(MESSAGE_SHEET, sheet.title().to_owned(), s)
+    crate::phone::sheet(MESSAGE_SHEET, title.to_owned(), s)
         .child(rune::col().w_full().items_stretch().children(rows))
         .build(t, window, layer);
 }

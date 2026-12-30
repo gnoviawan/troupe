@@ -22,7 +22,8 @@ use ui::{Button, ButtonSize, ButtonVariant};
 
 use super::made::Homes;
 use super::rooms::GroupRoom;
-use super::talk::{self, Look, Said};
+use super::routines::posted;
+use super::talk::{self, Look, Said, steady::{self, Stand}};
 use super::talk_seen::Marks;
 use crate::State;
 
@@ -241,10 +242,12 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
         .children(room.room.has_more.then(|| earlier(&page)));
     let mut marks = Marks::of(s, look, &page.talk);
     let new_at = s.crew_ui.rooms.reads.new_at(&group.id, &page.reading);
+    let mut stands = Vec::new();
     for (n, item) in page.reading.items.iter().enumerate() {
         let (at, said, drawn) = match item {
-            Item::Message(message) => (message.at, None, written(&page, message)),
+            Item::Message(message) => (message.at, None, posted::marker(&page, message).unwrap_or_else(|| written(&page, message))),
             Item::Turn(turn) => {
+                stands.extend(goes_again(&page, turn));
                 let said = turn.said().or(room.room.writing(turn)).and(turn.finished_at.or(turn.started_at));
                 (turn.started_at.unwrap_or(turn.created_at), said, super::group_turn::view(&page, turn))
             }
@@ -257,7 +260,8 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
         let drawn = drawn.key(key(item));
         let drawn = match item {
             Item::Message(message) => super::unseen::message(s, drawn, &page.talk, &message.id),
-            _ => drawn,
+            Item::Turn(turn) => super::reply::marked(s, look, &turn.id, drawn),
+            Item::Chain { .. } => drawn,
         };
         content = content.children(lines).child(drawn);
     }
@@ -279,11 +283,20 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
     if asks || news || held || made || room.room.keeps_words() {
         content = content.instant_changes();
     }
+    stands.extend(strays.iter().map(|request| Stand::card(&request.request_id)));
     content = content
         .children(strays.into_iter().map(|request| stray(&page, request)))
         .children(waiting.iter().map(|seat| super::work_view::stray_chat(&page, seat)));
 
     let session = page.talk.clone();
+    // Code's talks go on as every chat of Troupe does.
+    if !look.code {
+        let typed = page.reading.items.iter().rev().find_map(|item| match item {
+            Item::Message(message) if message.routine.is_none() => Some(message.id.as_str()),
+            _ => None,
+        });
+        content = steady::keep(s, look, &session, ENTRIES, content, stands, &steady::at(s, typed));
+    }
     let content = super::works_group::watched(content, session.clone());
     let (at_end, top) = (session.clone(), group.id.clone());
     let list = super::card_places::scrolls(col(), &session)
@@ -316,6 +329,15 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
             s.crew_ui.rooms.reads.touch(&id);
         }
     })
+}
+
+/// What of a turn goes again: the cards that wait, and the row for its first word.
+fn goes_again(p: &Page, turn: &Turn) -> Vec<Stand> {
+    let requests = p.s.turn_requests(turn).filter(|r| r.is_pending() && p.s.crew_turn_shows(r)).map(|r| Stand::card(&r.request_id));
+    let question = p.s.turn_question(turn).map(|asks| Stand::card(&asks.question_id));
+    let blocked = p.s.turn_blocked(turn).then(|| Stand::card(&turn.id));
+    let is_silent = turn.open() && turn.said().or(p.room.room.writing(turn)).is_none();
+    requests.chain(question).chain(blocked).chain(is_silent.then(|| Stand::row(&turn.id))).collect()
 }
 
 /// The way to the page before this one, for a transcript too short to scroll and a read that failed.
@@ -365,13 +387,22 @@ fn empty(p: &Page) -> El {
 fn written(p: &Page, message: &Message) -> El {
     let named: Vec<&CrewMemberView> = message.mentions.iter().filter_map(|id| p.member(id)).collect();
     let via = model::crew_via::words(message.via.as_deref());
-    let has_words = !message.text.trim().is_empty();
+    // What a phone's message quotes is drawn by `elsewhere`.
+    let (reply, typed) = if message.via.is_some() { (None, message.text.as_str()) } else { model::crew_via::split(&message.text) };
+    let has_words = !typed.trim().is_empty();
     let files = super::group_file_view::files(p, message);
-    let body = (has_words || files.is_none()).then(|| {
+    let body = (has_words || files.is_none() || reply.is_some()).then(|| {
         let draws = if message.via.is_some() { super::written::elsewhere } else { super::written::plain };
-        super::unseen::words(p.s, draws(p.s, p.look(), &message.text, &named), &p.talk, &message.id)
+        let words = draws(p.s, p.look(), typed, &named);
+        let is_shown = |to: &str| p.reading.items.iter().any(|item| matches!(item, Item::Turn(turn) if turn.id == to));
+        let quote = reply.map(|reply| super::reply::quote(p.s, p.t, p.look().prose(), (&p.talk, &message.id), &reply, is_shown, p.phone).0);
+        let words = match quote {
+            Some(quote) => super::reply::over(quote, typed, words),
+            None => words,
+        };
+        super::unseen::words(p.s, words, &p.talk, &message.id)
     });
-    let own = p.said(&message.id, &message.text);
+    let own = p.said(&message.id, typed);
     let copy = (!p.phone && has_words).then(|| talk::copy(p.s, p.look(), own));
     talk::held(p.look(), talk::written(p.look(), via, files, copy, body), own, false)
 }

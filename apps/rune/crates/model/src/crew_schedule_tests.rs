@@ -293,7 +293,7 @@ fn daily_rows_go_by_the_time_of_day_and_those_that_run_often_come_last() {
 fn a_pause_counts_the_starts_it_skips() {
     let now = 10 * DAY;
     let until = now + 2 * DAY;
-    let nobody = |_: &str, _: i64| false;
+    let nobody = |_: &CrewRoutine, _: i64| false;
     let rows = [
         routine("daily", &[now + HOUR, now + HOUR + DAY, now + HOUR + 2 * DAY]),
         // The slot at the very end of the pause runs.
@@ -309,7 +309,7 @@ fn a_pause_counts_the_starts_it_skips() {
 #[test]
 fn a_pause_never_says_that_nothing_would_start_when_something_can() {
     let now = 10 * DAY;
-    let nobody = |_: &str, _: i64| false;
+    let nobody = |_: &CrewRoutine, _: i64| false;
     let arrives = list(&[event("mail")]);
     assert_eq!(skips(&arrives, now, now + DAY, nobody), None);
     let both = list(&[event("mail"), routine("daily", &[now + HOUR])]);

@@ -2,6 +2,7 @@
 //! it was written on, and a schedule says when it runs, and when not, before it is saved.
 
 use model::crew::{CrewPage, WorkspaceMode};
+use model::crew_routines::Whose;
 use rune::{Key, KeyEvent, Mods, Runtime, TextEdit};
 use serde_json::json;
 
@@ -285,7 +286,7 @@ fn what_was_written_for_somebody_who_left_goes_on_for_another() {
         without_mia(&mut s);
         assert_eq!(s.toasts.visible().len(), said, "it is said once");
         s.new_routine("leo");
-        assert_eq!((dialog(&s).message.text.as_str(), dialog(&s).member.as_str()), (WORDS, "leo"));
+        assert_eq!((dialog(&s).message.text.as_str(), dialog(&s).whose.member()), (WORDS, Some("leo")));
         s.crew_ui.routines.dialog = None;
         s.new_routine("leo");
         assert!(dialog(&s).message.text.is_empty(), "thrown away is thrown away");
@@ -403,7 +404,7 @@ fn sentence_for_mia() -> State {
     s.session.status = client::link::Status::Live;
     s.crew.last_member = Some("leo".into());
     s.open_crew_page(CrewPage::Schedule);
-    s.ask_someone_else("mia");
+    s.ask_someone_else(Whose::Member("mia".into()));
     s.crew_ui.routines.ask = TextEdit::new("Every Friday, send me the sales");
     s
 }
@@ -416,7 +417,7 @@ fn leos_routines(s: &mut State) {
 }
 
 fn box_says(s: &State) -> (Option<&str>, &str) {
-    (s.schedule_ask_member().map(|m| m.id.as_str()), s.crew_ui.routines.ask.text.as_str())
+    (s.schedule_ask().map(|to| to.by.id.as_str()), s.crew_ui.routines.ask.text.as_str())
 }
 
 #[test]
@@ -439,7 +440,7 @@ fn schedules_sentence_is_there_after_other_pages() {
 fn an_answer_finds_the_sentence_it_is_about_when_another_page_is_open() {
     let sent = || {
         let mut s = sentence_for_mia();
-        s.ask_for_routine("mia");
+        s.send_ask("mia", model::crew_routines::Whose::Member("mia".into()));
         leos_routines(&mut s);
         s
     };
@@ -448,7 +449,7 @@ fn an_answer_finds_the_sentence_it_is_about_when_another_page_is_open() {
     assert_eq!(s.crew_ui.routines.ask_note, None, "Leo's box has nothing to say about it");
     s.open_crew_page(CrewPage::Schedule);
     assert_eq!(box_says(&s), (Some("mia"), "Every Friday, send me the sales"));
-    assert_eq!(s.crew_ui.routines.ask_note, Some(AskNote::Failed("Mia is busy. Try again in a moment.".into())));
+    assert_eq!(s.crew_ui.routines.ask_note, Some(AskNote::Failed("Mia is busy.".into())));
 
     let mut s = sent();
     answer(&mut s, "crew_routine_ask", Ok(json!({"chatId": "crew-mia"})));

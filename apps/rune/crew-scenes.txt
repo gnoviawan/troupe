@@ -1,6 +1,13 @@
 # The Crew scenes that rune.yml draws on Linux, one per line and sorted by name.
 # Without sizes a scene is drawn at 1440x900 and 390x844. Sizes after the name replace both.
 # 320 is the narrowest phone, 1024x768 a narrow window with the window's own buttons.
+code-automations-crew 1440x900 390x844 320x1400
+code-automations-crew-first
+code-automations-crew-groups 1440x1400 390x1700
+code-automations-crew-light
+code-automations-crew-only
+code-automations-none
+code-automations-none-light
 code-crew-about
 code-crew-about-folders 1440x900 390x1400 320x1600
 code-crew-about-from-home
@@ -17,10 +24,14 @@ code-crew-approval-marks
 code-crew-approval-own-answers
 code-crew-box-skills
 code-crew-chat-apps 1440x900 1024x768
+code-crew-chat-circles
 code-crew-chat-group
 code-crew-chat-knows
 code-crew-chat-learned
 code-crew-chat-remembered
+code-crew-chat-reply 1440x900 390x844 320x640
+code-crew-chat-reply-light
+code-crew-chat-reply-marked
 code-crew-chat-routine
 code-crew-chat-via 1440x900 390x844 320x640
 code-crew-chat-via-light
@@ -32,6 +43,10 @@ code-crew-folded
 code-crew-group
 code-crew-group-beside 1440x900 1024x768
 code-crew-group-box-skills
+code-crew-group-replied 1440x900 390x844 320x640
+code-crew-group-reply 1440x900 390x844 320x640
+code-crew-group-routine-new
+code-crew-group-routines
 code-crew-group-settings
 code-crew-group-until-away
 code-crew-groups
@@ -46,6 +61,8 @@ code-crew-palette
 code-crew-rail 1440x900
 code-crew-rail-folded 1440x900
 code-crew-routine
+code-crew-routine-group-new
+code-crew-routine-group-panel
 code-crew-settings
 code-crew-skill-give
 code-crew-unasked
@@ -99,7 +116,9 @@ crew-about-skills-older
 crew-about-skills-unreadable
 crew-about-skills-view-only
 crew-activity
+crew-activity-circles
 crew-activity-failed
+crew-activity-group 1440x900 390x1700
 crew-activity-handoffs
 crew-activity-light
 crew-activity-needs-you
@@ -111,6 +130,7 @@ crew-activity-told 1440x900 390x844 320x640
 crew-activity-unread
 crew-apart
 crew-apart-asks
+crew-apart-circles
 crew-apart-earlier
 crew-apart-ideas
 crew-apart-left
@@ -158,9 +178,12 @@ crew-approval-shape
 crew-approval-two
 crew-approval-unread 1440x900 390x844 320x640
 crew-approval-unseen
+crew-approval-went 390x844 320x640
 crew-apps
 crew-apps-all
 crew-apps-all-light
+crew-apps-away
+crew-apps-away-light
 crew-apps-connect 1440x900 390x844 320x640
 crew-apps-connect-details
 crew-apps-empty
@@ -184,6 +207,9 @@ crew-box-skills-add
 crew-box-skills-light
 crew-box-skills-long 1440x900 390x844 320x640
 crew-box-skills-written
+crew-chat-circles
+crew-chat-circles-light
+crew-chat-circles-reads
 crew-chat-failed
 crew-chat-followed
 crew-chat-group-gone
@@ -205,6 +231,9 @@ crew-chat-paused
 crew-chat-pictures
 crew-chat-remembered
 crew-chat-remembered-undone
+crew-chat-reply 1440x900 390x844 320x640
+crew-chat-reply-light
+crew-chat-reply-sheet 390x844 320x640
 crew-chat-routine
 crew-chat-routine-closed
 crew-chat-routine-offer
@@ -270,17 +299,21 @@ crew-group
 crew-group-about
 crew-group-about-asks
 crew-group-about-asks-older 1440x900 390x1400
+crew-group-about-routines 1440x1300 390x2000
 crew-group-approval
+crew-group-archive-routines
 crew-group-archive-undo
 crew-group-archived
 crew-group-box-ask
 crew-group-box-skills
 crew-group-box-skills-many
 crew-group-changed
+crew-group-circles
 crew-group-command
+crew-group-delete-routines
 crew-group-delete-working
 crew-group-detailed 1440x900 390x844 320x640
-crew-group-draft
+crew-group-draft 1440x900 390x844 320x640
 crew-group-empty
 crew-group-empty-rail
 crew-group-failed
@@ -318,10 +351,19 @@ crew-group-pictures-missing-light
 crew-group-pictures-mixed
 crew-group-pictures-mixed-light
 crew-group-pictures-shapes
-crew-group-read-already
+crew-group-read-already 1440x900 390x844 320x640
 crew-group-remembered
 crew-group-remembered-kept
+crew-group-replied 1440x900 390x844 320x640
+crew-group-replied-light
+crew-group-reply 1440x900 390x844 320x640
+crew-group-reply-marked
 crew-group-routine
+crew-group-routine-offer
+crew-group-routines 1440x900 390x844 320x640
+crew-group-routines-detailed 1440x900 390x844 320x640
+crew-group-routines-light
+crew-group-routines-none
 crew-group-send-failed
 crew-group-skill-answered
 crew-group-stray
@@ -413,7 +455,7 @@ crew-member-queued
 crew-member-simple
 crew-member-went-over 1440x900 390x844 320x640
 crew-member-window-buttons 1440x900 390x844 1024x768
-crew-member-working
+crew-member-working 1440x900 390x844 320x640
 crew-members
 crew-offers
 crew-offers-answered
@@ -452,8 +494,18 @@ crew-routine-app-none
 crew-routine-app-older
 crew-routine-app-sign-in
 crew-routine-changed
+crew-routine-circles
 crew-routine-custom
 crew-routine-delete
+crew-routine-group-answers
+crew-routine-group-delete
+crew-routine-group-new 1440x900 390x844 320x640
+crew-routine-group-new-light
+crew-routine-group-nobody 1440x900 390x844 320x640
+crew-routine-group-panel 1440x900 390x844 320x640
+crew-routine-group-panel-light
+crew-routine-group-suggested
+crew-routine-group-who
 crew-routine-late
 crew-routine-marker-detailed
 crew-routine-marker-simple
@@ -476,9 +528,18 @@ crew-routines-runs
 crew-routines-unsupported
 crew-schedule
 crew-schedule-all
+crew-schedule-circles 1440x900 390x1700
+crew-schedule-circles-all 1440x1300 390x1900 320x2400
 crew-schedule-empty
 crew-schedule-failed 1440x900 390x844 320x1200
+crew-schedule-group 1440x900 390x1700
+crew-schedule-group-all 1440x1300 390x1900
+crew-schedule-group-ask 1440x900 390x844 320x640
+crew-schedule-group-asked 1440x900 390x844 320x640
+crew-schedule-group-asked-light
+crew-schedule-group-light
 crew-schedule-light
+crew-schedule-long-all 390x1900 320x2400
 crew-settings-addresses
 crew-settings-addresses-empty
 crew-settings-addresses-light
@@ -533,6 +594,7 @@ crew-today-busy-light
 crew-today-checking
 crew-today-first
 crew-today-first-day
+crew-today-group-routine
 crew-today-hello
 crew-today-ideas 320x844
 crew-today-link-back
@@ -560,6 +622,7 @@ crew-until-away
 crew-until-between
 crew-until-by-words
 crew-until-cannot
+crew-until-circles
 crew-until-done
 crew-until-done-unchecked
 crew-until-failed

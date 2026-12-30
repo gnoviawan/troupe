@@ -19,7 +19,7 @@ use theme::Tokens;
 use super::Hooks;
 
 /// One question a build asked the hooks.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 enum Query {
     Image(String),
     /// Whether the read of a message's picture failed.
@@ -32,6 +32,8 @@ enum Query {
     Card(String),
     /// The formulas the card of this key drew before they were ready.
     Formulas(String),
+    /// Whether the rasters of a drawing that was left out, until all of them are there, are ready.
+    Rasters(Vec<Image>),
     /// How a card's page stands. Asking again also keeps it running.
     Page(super::CardPage),
     /// A clip's face holds an element, which has no digest: a subtree that asked for one
@@ -199,6 +201,12 @@ pub(super) fn with_formulas<R>(key: &str, build: impl FnOnce() -> R) -> R {
     built
 }
 
+/// The builds running now left a drawing out, because one of its `rasters` is not ready: they are
+/// built again when all are.
+pub(crate) fn until_ready(rasters: Vec<Image>) {
+    record(|| Query::Rasters(rasters), 0);
+}
+
 /// What the hooks answer to `query` now, or None when it has no digest to compare.
 fn answer<S>(hooks: &Hooks<S>, query: &Query) -> Option<u64> {
     match query {
@@ -214,6 +222,7 @@ fn answer<S>(hooks: &Hooks<S>, query: &Query) -> Option<u64> {
         Query::Card(key) => hooks.cards.as_ref().map(|cards| hash_of(&(cards.view)(key.as_str()))),
         Query::Page(page) => hooks.cards.as_ref().map(|cards| page_answer((cards.page)(page))),
         Query::Formulas(key) => Some(rune_kit::math::version(key)),
+        Query::Rasters(rasters) => Some(u64::from(rasters.iter().all(Image::is_ready))),
         Query::Clip => None,
     }
 }

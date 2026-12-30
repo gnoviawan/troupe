@@ -48,10 +48,12 @@ pub fn said_upto(room: &Room, mark: GroupRead) -> i64 {
     room.turns().filter_map(|turn| turn.said_rev).fold(mark.said, i64::max)
 }
 
-/// When the person last wrote in the group. They have read what was there then.
+/// When the person last wrote in the group. They have read what was there then. What a routine posts
+/// there they did not write.
 #[must_use]
 pub fn wrote_upto(room: &Room) -> i64 {
-    room.messages().iter().map(|message| message.rev).max().unwrap_or(0)
+    let written = room.messages().into_iter().filter(|message| message.routine.is_none());
+    written.map(|message| message.rev).max().unwrap_or(0)
 }
 
 /// What was new when somebody looked. What comes later is not in it, so the line above it stays
@@ -80,7 +82,8 @@ impl NewPart {
     }
 
     /// The first item of the transcript that is new. A row in a plan or a chain counts when nothing
-    /// that stands by itself is new. None when nothing of it shows.
+    /// that stands by itself is new. The routine that asked for the first of them is new with it. None
+    /// when nothing of it shows.
     #[must_use]
     pub fn begins(self, reading: &Reading<'_>) -> Option<usize> {
         let stands = |item: &Item<'_>| matches!(item, Item::Turn(turn) if self.has(turn));
@@ -89,7 +92,9 @@ impl NewPart {
             Item::Chain { turns, .. } => turns.iter().any(|turn| self.has(turn)),
             Item::Message(_) => false,
         };
-        reading.items.iter().position(stands).or_else(|| reading.items.iter().position(holds))
+        let first = reading.items.iter().position(stands).or_else(|| reading.items.iter().position(holds))?;
+        let asks = |at: &usize| matches!(&reading.items[*at], Item::Message(message) if message.routine.is_some() && message.rev > self.after);
+        Some(first.checked_sub(1).filter(asks).unwrap_or(first))
     }
 }
 

@@ -179,6 +179,9 @@ impl Delivery {
             Ok(PhoneEnd::Stopped) | Err(StartError::Cancelled) => {
                 Ended::Over(Vec::new(), words::has_stopped)
             }
+            Ok(PhoneEnd::InCircles(times)) => {
+                self.over(&words::went_in_circles(&self.name(), times))
+            }
             Ok(PhoneEnd::Failed) => self.failed(id).await,
             Err(
                 StartError::Busy | StartError::KeepsApp | StartError::NoRoom | StartError::Paused,

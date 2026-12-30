@@ -83,8 +83,10 @@ pub(super) fn view(p: &Page, turn: &Turn) -> El {
     }
     parts.extend(limit);
     let copied = turn.said().filter(|_| !turn.open() && !ends).map(|said| p.said(&turn.id, said));
-    let copy = copied.filter(|_| !p.phone).map(|said| super::skill_press::beside(p.s, p.look(), said, talk::copy(p.s, p.look(), said)));
-    parts.extend(copied.filter(|_| is_last).map(|said| talk::copy(p.s, p.look(), said)));
+    // What was handed off in a teammate's own chat is not said in that chat.
+    let reply = |said, copy| if p.own { copy } else { super::reply::beside(p.s, p.look(), said, &turn.member_name, copy) };
+    let copy = copied.filter(|_| !p.phone).map(|said| reply(said, super::skill_press::beside(p.s, p.look(), said, talk::copy(p.s, p.look(), said))));
+    parts.extend(copied.filter(|_| is_last).map(|said| reply(said, talk::copy(p.s, p.look(), said))));
     // Copy takes this place, so that nothing moves when the first word comes, nor when Copy does.
     parts.extend((is_last && (turn.open() || writing.is_some() || ends)).then(|| rune::el().key("copy-place").h(talk::COPY_PHONE)));
     parts.extend(noted);
@@ -201,7 +203,9 @@ fn works(p: &Page, turn: &Turn) -> El {
     if writes || doing.what == "writing" && p.room.has_quiet_row(turn) {
         doing.what = if writes { "writing" } else { "working" }.to_owned();
     }
-    doing::line(p.look(), "writing".to_owned(), &turn.member_name, &doing)
+    let line = doing::line(p.look(), "writing".to_owned(), &turn.member_name, &doing);
+    // The first words take its place in Crew, also under steps, so it is as high as a line of them.
+    if p.look().code { line } else { line.min_h(p.look().prose().line_height) }
 }
 
 /// The side of Skip on a phone.

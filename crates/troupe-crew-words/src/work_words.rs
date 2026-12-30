@@ -247,7 +247,12 @@ fn halted(work: &CrewWork, about: &About<'_>) -> String {
         Some(Why::Limit) if work.rounds < work.rounds_max => so_far(work, "The time for this is used up."),
         Some(Why::Limit) => so_far(work, &format!("{} used.", rounds(work.rounds_max))),
         Some(Why::Stuck) => {
-            let words = so_far(work, "3 rounds brought nothing new.");
+            let why = if work.in_circles {
+                "The same step gave the same answer again and again."
+            } else {
+                "3 rounds brought nothing new."
+            };
+            let words = so_far(work, why);
             said(work).map_or_else(|| words.clone(), |said| format!("{words} {said}"))
         }
         Some(Why::Cannot) => so_far(work, &said(work).unwrap_or_else(|| format!("{name} can't do this.").into())),

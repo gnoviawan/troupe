@@ -4,7 +4,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use model::crew::CrewMemberView;
 use model::crew_remembered::stands_under;
 use model::crew_rooms::Turn;
 use model::crew_routines::{CrewRoutine, Routines, RunStatus};
@@ -13,10 +12,10 @@ use theme::Tokens;
 use theme::icons as i;
 
 use super::local_time;
-use super::member_view;
 use super::offer_rows::{self, Offered};
-use super::routine_parts::{held, when_words};
+use super::routine_parts::when_words;
 use super::routines::RoutinesUi;
+use super::routines::whose::{self, Owner};
 use super::talk::Look;
 use crate::ids::now_ms;
 use crate::{Route, State};
@@ -129,10 +128,13 @@ impl State {
         self.session.chat.drawn.borrow().iter().any(|drawn| drawn == chat) || self.groups_on_screen().iter().any(of_group)
     }
 
-    /// Whether the routine that is open belongs to an answer on screen, so that it stays over it in
-    /// Code.
+    /// Whether the routine that is open belongs to an answer or to a group on screen, so that it stays
+    /// over it in Code.
     pub(super) fn routine_over_its_answer(&self) -> bool {
         let ui = &self.crew_ui.routines;
+        if self.routine_over_its_group() {
+            return true;
+        }
         let edited = ui.dialog.as_ref().and_then(|draft| draft.routine.as_deref());
         let open = edited.into_iter().chain(ui.panel.as_deref()).filter_map(|id| ui.list.get(id));
         open.filter_map(chat_of).any(|chat| self.answers_on_screen(chat))
@@ -170,17 +172,12 @@ fn standing(s: &State, routine: &CrewRoutine) -> String {
     if !s.crew_ui.routines.switch_on(routine) {
         return "paused".to_owned();
     }
-    if let Some(member) = s.crew.members.iter().find(|m| m.id == routine.member_id && m.paused) {
-        return format!("on, but {} is paused", member.name);
+    if let Some(why) = whose::still(s, routine, now) {
+        return format!("on, but {}", why.words());
     }
-    if held(s, &routine.member_id, now) {
-        return "on, but your crew is paused".to_owned();
-    }
-    // The next one of what an app starts is only its next check.
-    let slots = routine.next_run_at.iter().chain(&routine.upcoming).copied();
-    match slots.filter(|at| *at > now && !routine.is_event()).min() {
+    match routine.slots(now).first() {
         Some(at) => {
-            let slot = local_time::slot(at, now).replace("Today", "today").replace("Tomorrow", "tomorrow");
+            let slot = local_time::slot(*at, now).replace("Today", "today").replace("Tomorrow", "tomorrow");
             format!("on, next run {slot}")
         }
         None => "on".to_owned(),
@@ -234,8 +231,10 @@ fn card_row(s: &State, look: Look, kept: &Kept, row: &Row) -> El {
     let waits = row.waits();
     let routine = row.now.unwrap_or(row.was);
     let id = routine.id.clone();
+    // In a teammate's own chat, and beside one that is for the teammate alone.
+    let group = Owner::of(s, &routine.whose).and_then(Owner::group).map(|group| format!(" · for {}", group.name)).unwrap_or_default();
     let said = match row.now {
-        Some(routine) if waits => when_words(routine),
+        Some(routine) if waits => when_words(routine) + &group,
         Some(routine) => capital(&standing(s, routine)),
         None => s.crew_ui.routines.suggested.gone(&id),
     };
@@ -296,10 +295,9 @@ fn line(s: &State, look: Look, row_of: &Row) -> El {
 /// The suggestions on Today, under what the crew could do without asking. None while there are none.
 pub(super) fn section(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
     let ui = &s.crew_ui.routines;
-    let member = |routine: &CrewRoutine| s.crew.members.iter().find(|m| m.id == routine.member_id);
     let rows = ui.suggested.today.rows(&ui.list, |routine| routine.proposed);
     let rows: Vec<El> =
-        rows.iter().filter_map(|row| Some(today_row(s, Look::new(t, phone), row, member(row.latest())?))).collect();
+        rows.iter().filter_map(|row| Some(today_row(s, Look::new(t, phone), row, Owner::of(s, &row.latest().whose)?))).collect();
     if rows.is_empty() {
         return None;
     }
@@ -307,22 +305,26 @@ pub(super) fn section(s: &State, t: &'static Tokens, phone: bool) -> Option<El> 
     Some(out.w_full().gap(8.0).children(rows))
 }
 
-fn today_row(s: &State, look: Look, row: &Row, m: &CrewMemberView) -> El {
+fn today_row(s: &State, look: Look, row: &Row, owner: Owner) -> El {
     let waits = row.waits();
     let id = row.was.id.clone();
     let said = match row.now {
         Some(routine) if waits => format!("{} · {}", routine.name, when_words(routine)),
         _ => became(s, row),
     };
+    let title = match owner {
+        Owner::Member(member) => format!("{} suggests a routine", member.name),
+        Owner::Group(group) => format!("A routine for {}", group.name),
+    };
     let offered = Offered {
         key: format!("crew-suggestion-{id}"),
-        title: format!("{} suggests a routine", m.name),
+        title,
         said: vec![said],
         waits,
         height: s.crew_ui.routines.suggested.today.height(row),
         press: button(s, look, row),
     };
-    let face = member_view::avatar(s, m, if look.phone { 28.0 } else { 24.0 }, ui::crew_face::Motion::Still);
+    let face = owner.face(s, if look.phone { 28.0 } else { 24.0 }, look.t.colors.background);
     let out = offer_rows::on_today(look, face, offered);
     if !waits {
         return out;

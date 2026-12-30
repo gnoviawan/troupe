@@ -7,7 +7,7 @@ use rune::TextEdit;
 use serde_json::{Value, json};
 
 use super::approval_scenes::{request, today_waiting_scene};
-use super::routine_scenes::{GMAIL, looks_into, propose, routine, run, show, today};
+use super::routine_scenes::{GMAIL, looks_into, of_group, propose, routine, run, show, show_both, today};
 use super::routines::RunsOf;
 use crate::State;
 
@@ -40,7 +40,7 @@ fn prices() -> Value {
 
 /// One of everything a week shows. What still runs is on later days, so the hour the runner
 /// draws at changes no row.
-fn week() -> Vec<Value> {
+pub(super) fn week() -> Vec<Value> {
     let sweep = routine("sweep", "leo", "Morning inbox sweep", "0 8 * * *", today(DAY + 8 * HOUR));
     let stock = routine("stock", "raka", "Stock update to regulars", "0 10 * * *", today(DAY + 10 * HOUR));
     let sales = routine("sales", "bima", "December sales so far", "0 8 * * 1", today(4 * DAY + 8 * HOUR));
@@ -55,7 +55,7 @@ fn week() -> Vec<Value> {
     vec![sweep, stock, prices(), sales, promo, event("emails", "leo", "When a customer emails"), chase, friday]
 }
 
-fn runs() -> Vec<Value> {
+pub(super) fn runs() -> Vec<Value> {
     let emails = ("emails", "When a customer emails");
     let mut out: Vec<Value> = (1..=6)
         .map(|n| run(&format!("e{n}"), emails, "leo", "succeeded", today(n), json!("Answered Bu Sari about the beans")))
@@ -107,6 +107,77 @@ pub fn schedule_failed_scene(s: &mut State) {
     slow["stopReason"] = json!("turn_failed");
     let mut all: Vec<Value> = runs().into_iter().filter(|run| run["runId"] != "r1").collect();
     all.extend([lost, slow]);
+    s.crew_ui.routines.fill(RunsOf::Week, &json!({ "runs": all }));
+}
+
+/// Shop team, whose leader is Raka, and Month-end, whose leader left.
+pub(super) fn groups(s: &mut State) {
+    let groups = json!([
+        {"id": "shop-team", "name": "Shop team", "members": ["raka", "leo", "bima"], "lead": "raka", "archived": false},
+        {"id": "month-end", "name": "Month-end", "members": ["bima", "leo"], "lead": null, "archived": false},
+    ]);
+    s.crew.groups = serde_json::from_value(groups).expect("scene groups");
+}
+
+const PLAN: (&str, &str) = ("plan", "Plan for the week");
+const CLOSE: (&str, &str) = ("close", "Close the books");
+
+/// Shop team plans on Mondays and counts the beans every day, for which Bima answers. Nobody
+/// answers in Month-end.
+pub(super) fn of_groups() -> Vec<Value> {
+    let done = |mut routine: Value, id: &str, status: &str, at: i64| {
+        routine["lastRun"] = json!({"runId": id, "status": status, "finishedAt": today(at)});
+        routine
+    };
+    let plan = routine(PLAN.0, "", PLAN.1, "0 9 * * 1", today(3 * DAY + 9 * HOUR));
+    let mut beans = routine("beans", "", "Count what is left of the beans", "0 17 * * *", today(DAY + 17 * HOUR));
+    beans["answers"] = json!("bima");
+    let close = routine(CLOSE.0, "", CLOSE.1, "0 9 1 * *", today(2 * DAY + 9 * HOUR));
+    vec![
+        of_group(done(plan, "g1", "succeeded", 9 * MINUTE), "shop-team"),
+        of_group(beans, "shop-team"),
+        of_group(done(close, "g2", "failed", -6 * HOUR), "month-end"),
+    ]
+}
+
+/// What the groups' routines did: a plan that Shop team wrote, one of a group that keeps to itself,
+/// and one that nobody answered.
+fn runs_of_groups() -> Vec<Value> {
+    let plan = run("g1", PLAN, "", "succeeded", today(9 * MINUTE), json!("Three posts, and the market on Saturday"));
+    let quiet = run("g3", CLOSE, "", "succeeded", today(-30 * HOUR), Value::Null);
+    let mut nobody = run("g2", CLOSE, "", "failed", today(-6 * HOUR), Value::Null);
+    nobody["stopReason"] = json!("nobody_answers");
+    nobody["chatId"] = Value::Null;
+    vec![of_group(plan, "shop-team"), of_group(nobody, "month-end"), of_group(quiet, "month-end")]
+}
+
+/// `--scene crew-schedule-group`: the week with what two groups do.
+pub fn schedule_group_scene(s: &mut State) {
+    schedule_scene(s);
+    groups(s);
+    show_both(s, week(), of_groups());
+    let all: Vec<Value> = runs().into_iter().chain(runs_of_groups()).collect();
+    s.crew_ui.routines.fill(RunsOf::Week, &json!({ "runs": all }));
+}
+
+/// `--scene crew-schedule-group-light`: the same in the light theme.
+pub fn schedule_group_light_scene(s: &mut State) {
+    schedule_group_scene(s);
+    s.dark = false;
+}
+
+/// `--scene crew-schedule-group-all`: every routine, those of the groups last.
+pub fn schedule_group_all_scene(s: &mut State) {
+    schedule_group_scene(s);
+    s.crew_ui.feeds.all_routines = true;
+}
+
+/// `--scene crew-activity-group`: what the groups' routines did, among the rest.
+pub fn activity_group_scene(s: &mut State) {
+    activity_scene(s);
+    groups(s);
+    show_both(s, week(), of_groups());
+    let all: Vec<Value> = runs().into_iter().chain(runs_of_groups()).collect();
     s.crew_ui.routines.fill(RunsOf::Week, &json!({ "runs": all }));
 }
 
