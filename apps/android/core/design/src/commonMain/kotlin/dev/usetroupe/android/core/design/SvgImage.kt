@@ -14,7 +14,8 @@ internal expect class Svg {
     fun draw(width: Int, height: Int, inTime: Boolean = true): ImageBitmap?
 }
 
-internal expect fun readSvg(svg: String): Svg?
+/** @param bundled a file of the app itself, which needs no caution */
+internal expect fun readSvg(svg: String, bundled: Boolean = false): Svg?
 
 /** Only shapes and style, and no work without an end. */
 internal expect fun isHarmless(svg: String): Boolean
