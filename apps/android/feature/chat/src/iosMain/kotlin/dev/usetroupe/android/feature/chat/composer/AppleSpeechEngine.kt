@@ -15,7 +15,7 @@ import platform.Speech.SFSpeechRecognitionTask
 import platform.Speech.SFSpeechRecognitionTaskHintDictation
 import platform.Speech.SFSpeechRecognizer
 
-/** What is said between two sessions waits for the next one, up to about five seconds of it. */
+/** What is said while no session listens waits for the next one, up to about five seconds of it. */
 private const val WAITING_BUFFERS = 50
 
 /** Apple's service ends a session after a minute, one on the phone goes on. */
@@ -50,14 +50,16 @@ internal class AppleSpeechEngine : SpeechEngine {
         next.begin()
         if (session !== next) return
         if (recorder == null) recorder = SpeechRecorder(::hear, ::lost).also { it.start() }
-        while (waiting.isNotEmpty() && session === next) next.hear(waiting.removeFirst())
+        while (waiting.isNotEmpty() && session === next && next.listens) next.hear(waiting.removeFirst())
     }
 
     private fun hear(buffer: AVAudioPCMBuffer) {
         val open = session
-        if (open != null) return open.hear(buffer)
+        if (open?.listens == true) return open.hear(buffer)
         waiting += buffer
         if (waiting.size > WAITING_BUFFERS) waiting.removeFirst()
+        // Last, since the next session takes at once what waits.
+        open?.keepPace()
     }
 
     /** The next session begins with a new one. */
@@ -89,6 +91,10 @@ internal class AppleSpeechEngine : SpeechEngine {
         private val pace = SpeechPace(longest = if (offline) Long.MAX_VALUE else LONGEST_ONLINE_MS)
         private var heard = ""
 
+        /** Until it was asked for the rest. What is said after that is none of its words. */
+        var listens = true
+            private set
+
         private fun now() = opened.elapsedNow().inWholeMilliseconds
 
         fun begin() {
@@ -98,7 +104,8 @@ internal class AppleSpeechEngine : SpeechEngine {
             audio.taskHint = SFSpeechRecognitionTaskHintDictation
             if (!request.plain) {
                 audio.addsPunctuation = true
-                audio.contextualStrings = request.vocabulary.take(MOST_NAMES)
+                // The names of a person's files and projects stay on the phone: iOS only asked for the voice.
+                if (offline) audio.contextualStrings = request.vocabulary.take(MOST_NAMES)
             }
             task = recognizer.recognitionTaskWithRequest(audio) { result, error -> if (session === this) answered(result, error) }
         }
@@ -106,9 +113,16 @@ internal class AppleSpeechEngine : SpeechEngine {
         fun hear(buffer: AVAudioPCMBuffer) {
             audio.appendAudioPCMBuffer(buffer)
             onEvent(SpeechEvent.Level(rmsAsAndroid(buffer.loudness())))
+            keepPace()
+        }
+
+        fun keepPace() {
             when (pace.next(now())) {
                 SpeechPace.Next.Listen -> Unit
-                SpeechPace.Next.AskForTheRest -> audio.endAudio()
+                SpeechPace.Next.AskForTheRest -> {
+                    listens = false
+                    audio.endAudio()
+                }
                 SpeechPace.Next.Silence -> end(SpeechEvent.Failed(SpeechError.Silence))
                 SpeechPace.Next.Over -> end(SpeechEvent.Result(heard))
             }
