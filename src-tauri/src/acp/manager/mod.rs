@@ -2529,6 +2529,7 @@ impl AcpManager {
     /// List sessions on the given agent. Gated on the agent's
     /// `sessionCapabilities.list`. Pass `cwd` to filter by working directory;
     /// pass `cursor` for pagination (opaque token from a prior response).
+    /// Sessions Troupe opened for itself are left out.
     pub async fn list_sessions(
         &self,
         agent_id: &AgentId,
@@ -2538,7 +2539,14 @@ impl AcpManager {
         let caps = self.capabilities(agent_id)?;
         gate_list_sessions(&caps)?;
         let tx = self.command_tx(agent_id)?;
-        send_command(&tx, |reply| AcpCommand::ListSessions { cwd, cursor, reply }).await
+        let mut listed: ListSessionsResponse =
+            send_command(&tx, |reply| AcpCommand::ListSessions { cwd, cursor, reply }).await?;
+        if let Some(persistence) = &self.persistence {
+            listed
+                .sessions
+                .retain(|info| !persistence.is_temporary_session(&info.session_id.0));
+        }
+        Ok(listed)
     }
 
     /// Register a prompt turn with the driver without awaiting the long agent

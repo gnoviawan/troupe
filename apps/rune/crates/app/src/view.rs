@@ -160,6 +160,7 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
     // keyboard: it takes the narrow pane's layout, where Enter sends. The page keeps React's rule.
     let native_thread = cfg!(not(target_arch = "wasm32")) && matches!(s.route, Route::ThreadWindow(_));
     let phone = !native_thread && size.is_some_and(|[w, _]| w <= PHONE_MAX_WIDTH);
+    s.session.terms.phone.set(phone);
     let window = size.map_or((1280.0, 800.0), |[w, h]| (w, h));
     // The collapsed rail's hover panels and diff stat watches exist only on the desktop.
     s.rail.collapsed_drawn.set(!phone && !s.layout.record.rail_expanded);

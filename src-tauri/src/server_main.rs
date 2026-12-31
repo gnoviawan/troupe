@@ -859,9 +859,9 @@ fn warn_plaintext_transport() {
 /// share the same setup.
 fn init_tracing() {
     tracing_subscriber::fmt()
-        .with_env_filter(
+        .with_env_filter(termul_manager_lib::automation::mcp::without_transport_logs(
             EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
-        )
+        ))
         .init();
     brand_env::flush_deprecations();
 }

@@ -46,7 +46,7 @@ use resolve::backend_command;
 pub(crate) use commands::resolve_branch_ref;
 pub use commands::{
     git_checkout_branch, git_commit_stamped, git_create_branch, git_discard_file,
-    git_get_commit_context, git_get_diff, git_get_log, git_get_status_detail, git_push_current,
+    git_get_commit_context, git_get_diff, git_get_log, git_get_status_detail, git_known_path_base, git_push_current,
     git_stage_file, git_stage_hunk, git_unstage_file, git_unstage_hunk,
 };
 pub use commit_detail::{
@@ -73,6 +73,11 @@ pub fn git_path_on_host(cwd: &str, git_path: &str) -> std::path::PathBuf {
 
 const POLL_INTERVAL_MS: u64 = 6000;
 const GIT_COMMAND_TIMEOUT_MS: u64 = 2000;
+/// For a command that changes the index or the working tree. It is only a stop for one that
+/// hangs: git killed halfway leaves `index.lock` behind, and then every later command of the
+/// user fails until they delete that file. One large file, a filter (LFS) or a hook easily takes
+/// longer than [`GIT_COMMAND_TIMEOUT_MS`].
+const GIT_WRITE_TIMEOUT_MS: u64 = 120_000;
 
 /// Windows-specific polling multiplier for longer intervals between checks
 #[cfg(target_os = "windows")]
@@ -471,15 +476,25 @@ impl GitTracker {
         Self::run_git_command_with_timeout(cwd, args, GIT_COMMAND_TIMEOUT_MS)
     }
 
+    /// [`Self::run_git_command`] for one that changes the index or the working tree
+    /// ([`GIT_WRITE_TIMEOUT_MS`]).
+    pub fn run_git_write(cwd: &str, args: &[&str]) -> Option<std::process::Output> {
+        Self::run_git_command_with_timeout(cwd, args, GIT_WRITE_TIMEOUT_MS)
+    }
+
     /// [`Self::run_git_command`] with every pathspec taken literally
     /// (`git --literal-pathspecs`): a path a client sent is a file name,
     /// never a glob (`*`) or magic (`:/`) that reaches files it did not name.
     /// A flag, not `GIT_LITERAL_PATHSPECS`, so it also reaches git inside WSL.
-    pub fn run_git_command_literal(cwd: &str, args: &[&str]) -> Option<std::process::Output> {
+    pub fn run_git_command_literal(
+        cwd: &str,
+        args: &[&str],
+        timeout_ms: u64,
+    ) -> Option<std::process::Output> {
         let mut literal = Vec::with_capacity(args.len() + 1);
         literal.push("--literal-pathspecs");
         literal.extend_from_slice(args);
-        Self::run_git_command(cwd, &literal)
+        Self::run_git_command_with_timeout(cwd, &literal, timeout_ms)
     }
 
     /// Run a git command with an explicit timeout (ms). Network-bound commands
@@ -565,4 +580,8 @@ mod hunk_patch_props_tests;
 #[cfg(all(test, unix))]
 mod status_props_tests;
 #[cfg(test)]
+mod subfolder_tests;
+#[cfg(test)]
 mod tests;
+#[cfg(all(test, unix))]
+mod write_time_tests;
