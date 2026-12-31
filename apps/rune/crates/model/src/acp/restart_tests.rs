@@ -579,3 +579,86 @@ fn reload_waits_while_a_retry_releases_the_chat() {
     assert!(kill(&fx).is_none(), "no second restart starts");
     assert!(s.is_retrying_crashed("s1"));
 }
+
+/// `s1` read from the host's history, last on `agent-1`.
+fn stored_chat() -> Value {
+    json!({
+        "metadata": { "id": "s1", "agentId": "agent-1", "agentConfigId": "config", "cwd": "/work", "lastSeq": 1 },
+        "messages": [{ "id": "turn:t0", "role": "user", "seq": 1, "timestamp": 1, "streaming": false, "blocks": [{ "type": "text", "text": "hello" }] }],
+        "toolCalls": []
+    })
+}
+
+fn with_config(s: &mut State) {
+    s.agent_configs.push(serde_json::from_value(json!({ "id": "config", "name": "Agent", "command": "agent", "args": [] })).expect("a config"));
+}
+
+fn wanted(fx: &[Effect], kind: fn(&Effect) -> bool) -> Effect {
+    fx.iter().find(|e| kind(e)).cloned().unwrap_or_else(|| panic!("not in {fx:?}"))
+}
+
+/// Retry exists because the old agent is stuck. Whether it could be stopped or not, the chat must come back on a new
+/// agent and never on the stuck one.
+#[test]
+fn a_retry_starts_a_new_agent_whether_the_old_one_was_released_or_not() {
+    for (shared, released) in [(false, true), (false, false), (true, true), (true, false)] {
+        let mut sessions = json!({ "s1": session("s1", "agent-1", json!({})) });
+        if shared {
+            sessions["s2"] = session("s2", "agent-1", json!({}));
+        }
+        let case = format!("shared {shared}, released {released}");
+        let mut s = state(sessions);
+        with_config(&mut s);
+        s.agent_status.insert("agent-1".into(), json!("error"));
+        let fx = run(&mut s, Event::RetryCrashedSession("s1".into(), None));
+        let release = wanted(&fx, |e| matches!(e, Effect::KillAgent { .. } | Effect::CloseAgentSession { .. }));
+        let answer = match (&release, released) {
+            (Effect::CloseAgentSession { .. }, true) => Event::SessionCommandDone(release, Value::Null),
+            (Effect::CloseAgentSession { .. }, false) => Event::SessionCommandFailed(release, "gone".into()),
+            (_, true) => Event::AgentCommandDone(release, Value::Null),
+            (_, false) => Event::AgentCommandFailed(release, "gone".into(), None),
+        };
+        let fx = run(&mut s, answer);
+        // The old agent answers again meanwhile: it is still not the one to use.
+        s.agent_status.insert("agent-1".into(), json!("connected"));
+        let read = wanted(&fx, |e| matches!(e, Effect::ReadSessionPayload { .. }));
+        let fx = run(&mut s, Event::SessionPayloadRead(read, Ok(Some(stored_chat()))));
+        assert!(!fx.iter().any(|e| matches!(e, Effect::ListHostAgents { .. })), "{case}: nobody looks for the old agent: {fx:?}");
+        assert!(fx.iter().any(|e| matches!(e, Effect::SpawnAgent { .. })), "{case}: a new agent starts: {fx:?}");
+    }
+}
+
+/// A chat from another device or an earlier start has the same tools as a new one: the servers switched on in Connectors
+/// go with it, whichever way its agent reopens it.
+#[test]
+fn a_chat_opened_from_history_gets_the_enabled_mcp_servers_its_agent_supports() {
+    let server = |id: &str, enabled: bool, kind: &str| {
+        json!({ "id": id, "type": kind, "name": id, "url": format!("https://{id}.test/mcp"), "headers": [], "enabled": enabled })
+    };
+    for (how, sessions) in [("load", json!({ "loadSession": true })), ("resume", json!({ "sessionCapabilities": { "resume": {} } }))] {
+        let mut s = state(json!({}));
+        with_config(&mut s);
+        s.mcp_servers = [server("on", true, "http"), server("off", false, "http"), server("old", true, "sse")]
+            .into_iter()
+            .map(|v| serde_json::from_value(v).expect("a server"))
+            .collect();
+        let open = Event::OpenHistorySession(OpenHistoryRequest("s1".into(), None, 0));
+        let fx = run(&mut s, open);
+        let read = wanted(&fx, |e| matches!(e, Effect::ReadSessionPayload { .. }));
+        let fx = run(&mut s, Event::SessionPayloadRead(read, Ok(Some(stored_chat()))));
+        let list = wanted(&fx, |e| matches!(e, Effect::ListHostAgents { .. }));
+        let fx = run(&mut s, Event::AgentCommandDone(list, json!([])));
+        let spawn = wanted(&fx, |e| matches!(e, Effect::SpawnAgent { .. }));
+        let mut capabilities = sessions.clone();
+        capabilities["mcpCapabilities"] = json!({ "http": true, "sse": false });
+        let fx = run(&mut s, Event::AgentCommandDone(spawn, json!({ "agentId": "fresh", "capabilities": capabilities })));
+        let (Effect::LoadSession { mcp_servers, .. } | Effect::ResumeSession { mcp_servers, .. }) =
+            wanted(&fx, |e| matches!(e, Effect::LoadSession { .. } | Effect::ResumeSession { .. }))
+        else {
+            unreachable!()
+        };
+        let sent = serde_json::to_value(&mcp_servers).expect("servers");
+        let names: Vec<_> = sent.as_array().into_iter().flatten().filter_map(|m| m["name"].as_str()).collect();
+        assert_eq!(names, ["on"], "{how}: not the one switched off, nor the one the agent cannot reach");
+    }
+}

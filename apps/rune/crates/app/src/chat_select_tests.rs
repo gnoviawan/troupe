@@ -543,3 +543,20 @@ fn select_mode_ends_when_its_chat_leaves_the_screen() {
     assert_eq!(rt.state.session.chat.reader.selecting(), None);
     assert!(!rt.state.overlays.is_open(MESSAGE_SELECT), "and takes no Back press");
 }
+
+/// The bar floats over the reply it was made from: the selected text must never show through it, also under the pointer.
+#[test]
+fn the_floating_bar_hides_the_text_under_it_also_while_hovered() {
+    let mut rt = noted_chat();
+    let bar = |rt: &Runtime<State>| rt.elements().into_iter().find(|e| e.key.as_deref() == Some("chat-selection-actions")).expect("the bar");
+    let edge = bar(&rt).rect;
+    let chip = |key: &str| rt.find(key).unwrap_or_else(|| panic!("{key} shows"));
+    let places = [("its edge", (edge[0] + 2.5, edge[1] + edge[3] / 2.0)), ("Add", chip("chat-selection-add")), ("Save", chip("chat-selection-save-note"))];
+    for (place, (x, y)) in places {
+        rt.pointer_move(x, y);
+        settle(&mut rt);
+        let bar = bar(&rt);
+        let solid = bar.effective_fill.expect("the bar has a ground").a * bar.opacity * bar.layer_opacity;
+        assert!(solid > 0.999, "solid with the pointer on {place}, not {solid}");
+    }
+}

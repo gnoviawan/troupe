@@ -672,3 +672,62 @@ fn a_project_settings_save_the_host_did_not_apply_restarts_nothing() {
     let rt = save_project_account(json!({ "applied": false }));
     assert!(calls(&rt.state, WsRequestType::CloseSession).is_empty(), "nothing restarts");
 }
+
+/// The project moves to Work while the chat's tab is closed; `before` sets the scene first.
+fn project_moves_with_the_chat_closed(before: impl Fn(&mut State)) -> Runtime<State> {
+    let mut rt = claude_chat();
+    rt.update_if(|s, _| {
+        s.session.workspace.close(&format!("chat-{CHAT}"));
+        s.sync_chats();
+        before(s);
+        true
+    });
+    settle(&mut rt);
+    rt.update_if(|s, _| {
+        s.apply_project_account(model::settings::accounts::Provider::Claude, "p-a");
+        true
+    });
+    settle(&mut rt);
+    rt
+}
+
+fn killed(rt: &Runtime<State>) -> Vec<Value> {
+    calls(&rt.state, WsRequestType::KillAgent).into_iter().map(|(_, p)| p["agentId"].clone()).collect()
+}
+
+/// A chat nobody has open must not come back by itself because the project's account changed. Its old agent stops, but only
+/// when it is idle, and never under another chat that uses it.
+#[test]
+fn a_project_account_change_stops_a_closed_chats_agent_and_does_not_reopen_the_chat() {
+    let not_reopened = |rt: &Runtime<State>, case: &str| {
+        assert!(calls(&rt.state, WsRequestType::CloseSession).is_empty(), "{case}: the chat does not restart");
+        assert!(calls(&rt.state, WsRequestType::GetSessionPayloadTail).is_empty(), "{case}: the chat is not read again");
+        assert!(calls(&rt.state, WsRequestType::SpawnAgent).is_empty(), "{case}: no new agent starts");
+    };
+    let rt = project_moves_with_the_chat_closed(|_| {});
+    assert_eq!(killed(&rt), ["agent-1"], "idle: its agent stops at once");
+    not_reopened(&rt, "idle");
+
+    let turn = |s: &mut State, on: bool| s.session.chat.acp.sessions.get_mut(CHAT).expect("the chat").active_turn = on;
+    let mut rt = project_moves_with_the_chat_closed(|s| turn(s, true));
+    assert!(killed(&rt).is_empty(), "busy: the reply goes on");
+    rt.update_if(|s, _| {
+        turn(s, false);
+        true
+    });
+    settle(&mut rt);
+    assert_eq!(killed(&rt), ["agent-1"], "busy: its agent stops when the reply ends");
+    not_reopened(&rt, "busy");
+
+    // Another chat of the project is open on the same agent: that one restarts, by itself.
+    let rt = project_moves_with_the_chat_closed(|s| {
+        s.install_new_chat("chat-2", "agent-1");
+        s.session.chat.acp.sessions.get_mut("chat-2").expect("the open chat").rest.insert("projectId".into(), json!("p-a"));
+        s.session.composer.namespaces.insert("chat-2".into(), format!("config:{CLAUDE}"));
+        s.session.workspace.step(model::workspace::Event::AddAgentChatTab("chat-2".into(), None));
+        s.sync_chats();
+    });
+    assert!(killed(&rt).is_empty(), "shared: the agent of an open chat goes on");
+    let closed: Vec<_> = calls(&rt.state, WsRequestType::CloseSession).into_iter().map(|(_, p)| p["sessionId"].clone()).collect();
+    assert_eq!(closed, ["chat-2"], "shared: only the open chat restarts");
+}
