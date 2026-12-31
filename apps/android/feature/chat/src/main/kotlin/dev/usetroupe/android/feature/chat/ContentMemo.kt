@@ -2,7 +2,6 @@ package dev.usetroupe.android.feature.chat
 
 import androidx.collection.LruCache
 
-
 /**
  * A small least-recently-used map from content to what was derived from it (parsed Markdown,
  * highlighted code, a line diff). A LazyColumn row loses its `remember`ed values when it scrolls
