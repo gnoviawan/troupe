@@ -258,7 +258,11 @@ object WorkMapping {
     /** Every tool card as F3b's [WorkToolCall], with the subagent records and their child calls resolved. */
     fun toolCalls(model: TranscriptModel): List<WorkToolCall> = toolCalls(model.items.filterIsInstance<TranscriptItem.ToolCall>())
 
-    /** Only the calls [subagents] looks at, and what those subagents called: cheap enough for a tap to wait for. */
+    /**
+     * Only the calls [subagents] looks at, and what those subagents called. The restart and switch
+     * checks need no more, and they read it on the main thread: on a tap, and with every new model
+     * while the restart question is open. Hold it per model ([ModelMemo]).
+     */
     fun subagentCalls(model: TranscriptModel): List<WorkToolCall> = toolCalls(
         model.items.filterIsInstance<TranscriptItem.ToolCall>().filter { subagentRecord(it.meta) != null || parentToolUseId(it.meta as? JsonObject) != null },
     )
