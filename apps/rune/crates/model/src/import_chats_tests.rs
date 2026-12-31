@@ -19,6 +19,10 @@ fn texts_match_the_dialog() {
     assert_eq!(failure_text(Some("ACP_IMPORT_INCOMPLETE: replay ended early")), "Part of this chat's history could not be read.");
     assert_eq!(failure_text(Some("session/load Timed Out")), "The agent took too long to respond.");
     assert_eq!(failure_text(Some("no answer within 30s")), "The agent took too long to respond.");
+    assert_eq!(
+        failure_text(Some("ACP_IMPORT_STILL_LOADING: the agent has not finished an earlier load of this session")),
+        "The agent is still loading this chat. Try again in a moment."
+    );
     assert_eq!(failure_text(None), "This chat could not be imported.");
     assert_eq!(summary_text(Summary { imported: 2, failed: 0, skipped: 0 }), "2 imported");
     assert_eq!(summary_text(Summary { imported: 0, failed: 1, skipped: 3 }), "0 imported, 1 failed, 3 skipped");

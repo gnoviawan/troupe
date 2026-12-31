@@ -325,6 +325,11 @@ pub(super) async fn handle_session_notification(
     notification: agent_client_protocol::schema::v1::SessionNotification,
 ) -> Result<(), agent_client_protocol::Error> {
     let session_id = notification.session_id.0.to_string();
+    // The rest of a load an import gave up on: the store dropped its session.
+    if state.lock().is_abandoned_import(&session_id) {
+        state.lock().import_push(&session_id, notification.update);
+        return Ok(());
+    }
     // A command list that repeats the last one fanned out for the session
     // (same set, any order) is dropped here, before the idle nudge and before
     // the relay allocates a seq: no live event, no durable record, no seq

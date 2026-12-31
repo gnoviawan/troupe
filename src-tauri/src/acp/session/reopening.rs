@@ -70,7 +70,7 @@ impl ReopenReservation {
     /// agent that works on both at once can answer the close first. The agent
     /// may then have the session although the host closed it, see
     /// [`Self::close_again`].
-    fn is_overtaken(&self) -> bool {
+    pub(crate) fn is_overtaken(&self) -> bool {
         self.is_overtaken_in(&self.state.lock())
     }
 
