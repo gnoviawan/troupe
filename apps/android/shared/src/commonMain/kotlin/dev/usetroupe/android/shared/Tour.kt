@@ -106,10 +106,11 @@ private fun Part(name: String, content: @Composable ColumnScope.() -> Unit) {
 private fun Chats() = Column {
     val colors = TroupeTheme.colors
     SectionLabel("Needs you", count = 2)
-    RaisedCard(Modifier.padding(top = 2.dp, bottom = 6.dp)) {
-        Text("Clean up the build cache", style = TroupeTheme.typography.cardTitle, color = colors.foreground)
-        CommandBox("rm -rf dist .turbo && bun run build", Modifier.padding(top = 9.dp))
-        ButtonRow(Modifier.padding(top = 12.dp)) {
+    // As `HomePage` of :core:design's tests, so the two phones can lie side by side.
+    RaisedCard(Modifier.padding(top = 2.dp, bottom = 6.dp), padding = PaddingValues(top = 4.dp, bottom = 12.dp)) {
+        ListRow("Clean up the build cache", {}, mark = RowMark.Dot(colors.warning, "Needs you"), weight = RowWeight.Unread, meta = "now", strong = "troupe-web", quiet = "Wants to run a command")
+        CommandBox("rm -rf dist .turbo && bun run build", Modifier.padding(horizontal = 20.dp), maxLines = 2)
+        ButtonRow(Modifier.padding(start = 14.dp, top = 12.dp, end = 14.dp)) {
             TroupeButton("Allow once", {}, size = TroupeButtonSize.Phone)
             TroupeButton("Reject", {}, size = TroupeButtonSize.Phone, variant = TroupeButtonVariant.Secondary)
         }
@@ -234,6 +235,7 @@ private fun TourSheet(visible: Boolean, onDismiss: () -> Unit) {
         onDismissRequest = {
             onDismiss()
             opened = null
+            words = ""
         },
         title = project?.name ?: "Projects",
         path = listOfNotNull(opened),

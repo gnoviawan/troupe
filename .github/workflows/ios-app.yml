@@ -98,7 +98,7 @@ jobs:
         working-directory: apps/ios
         run: |
           set -o pipefail
-          brew install xcodegen
+          brew install xcodegen ffmpeg
           xcodegen generate
           mkdir -p "$OUT"
           xcodebuild build-for-testing -project Troupe.xcodeproj -scheme Troupe \

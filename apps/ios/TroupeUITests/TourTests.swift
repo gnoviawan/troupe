@@ -22,6 +22,10 @@ final class TourTests: XCTestCase {
         rest(1)
         try walk("light")
         try window()
+    }
+
+    /// Here and not at the end of the walk: a walk that fails is worth seeing too, and the app is still open.
+    override func tearDown() {
         endFilm()
     }
 
@@ -66,7 +70,7 @@ final class TourTests: XCTestCase {
         drag(from: height * 0.55, to: height * 0.85)
         rest(1)
 
-        part("api-server").tap()
+        part("~/code/api-server").tap()
         XCTAssertTrue(part("New chat here").waitForExistence(timeout: 5), "The project did not open")
         rest(1)
         try picture("\(theme)-6-pushed")
@@ -75,7 +79,10 @@ final class TourTests: XCTestCase {
         rest(1)
 
         search.tap()
-        rest(1.5)
+        // The lesson about sliding over the letters, if ci/walk.sh could not switch it off.
+        let lesson = app.buttons["Continue"]
+        if lesson.waitForExistence(timeout: 1.5) { lesson.tap() }
+        rest(1)
         try picture("\(theme)-7-typing")
         app.typeText("docs")
         rest(1)
@@ -106,7 +113,7 @@ final class TourTests: XCTestCase {
         part("Open the sheet").tap()
         XCTAssertTrue(part("Search projects").waitForExistence(timeout: 5), "The sheet did not open")
         rest(1)
-        part("api-server").tap()
+        part("~/code/api-server").tap()
         XCTAssertTrue(part("New chat here").waitForExistence(timeout: 5), "The project did not open")
         rest(1)
         swipeBack()
@@ -148,14 +155,19 @@ final class TourTests: XCTestCase {
     private func startFilm() {
         guard let folder else { return }
         FileManager.default.createFile(atPath: folder.appendingPathComponent("ready").path, contents: nil)
-        let filming = folder.appendingPathComponent("filming").path
-        for _ in 0 ..< 100 where !FileManager.default.fileExists(atPath: filming) { rest(0.2) }
+        wait(for: "filming")
     }
 
     private func endFilm() {
         guard let folder else { return }
         FileManager.default.createFile(atPath: folder.appendingPathComponent("walked").path, contents: nil)
-        rest(2)
+        wait(for: "filmed")
+    }
+
+    /// Until ci/walk.sh has made the file [name], but no longer than 20 seconds.
+    private func wait(for name: String) {
+        guard let path = folder?.appendingPathComponent(name).path else { return }
+        for _ in 0 ..< 100 where !FileManager.default.fileExists(atPath: path) { rest(0.2) }
     }
 
     private func rest(_ seconds: TimeInterval) {
