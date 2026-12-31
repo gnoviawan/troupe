@@ -252,12 +252,9 @@ fn in_a_terminal_an_app_shortcut_fires_and_every_other_ctrl_key_reaches_the_shel
     rt.frame(0.1);
     assert_eq!(rt.presented_focus_key(), Some("terminal-surface-pty-1"));
     // As the window does it: the focused terminal hears the key first, and the app what it leaves.
+    rt.on_key = Some(|s, ev, tx| super::on_key(s, ev, tx));
     let send = |rt: &mut rune::Runtime<State>, binding: &str| {
-        let before = written(&rt.state);
         rt.key(press(binding));
-        if written(&rt.state) == before {
-            rt.update_if(|s, tx| super::on_key(s, &press(binding), tx));
-        }
         rt.frame(0.1);
     };
     send(&mut rt, "ctrl+e");
