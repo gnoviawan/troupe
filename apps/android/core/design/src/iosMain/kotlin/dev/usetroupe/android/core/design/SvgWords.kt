@@ -15,7 +15,7 @@ internal val FONT = setOf("font-size", "font-weight", "font-style", "font-family
 /** What `text` takes from the tags around it. */
 internal class Lettering(
     private val meter: SvgMeter,
-    private val size: Float = 16f,
+    val size: Float = 16f,
     private val weight: Int = 400,
     private val slanted: Boolean = false,
     private val families: String = "",
