@@ -1,0 +1,240 @@
+name: iOS TestFlight
+
+# Checks Apple's setup and uploads the iPhone app to TestFlight. GitHub runs `schedule` only from
+# the default branch, so a timer outside GitHub starts the nightly:
+#   gh workflow run ios-testflight.yml --ref feat/ios -f mode=release
+# apps/ios/testflight/README.md explains the setup. The Apple keys live in the environment
+# `ios-testflight`, which only accepts feat/ios. The job that builds the app never gets them.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches: [feat/ios]
+    paths:
+      - '.github/workflows/ios-testflight.yml'
+      - 'apps/ios/testflight/**'
+  push:
+    branches: [feat/ios]
+    paths:
+      - '.github/workflows/ios-testflight.yml'
+      - 'apps/ios/testflight/**'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'check: say what is missing. release: upload when there is something new. archive: only build, without Apple keys.'
+        default: check
+        type: choice
+        options: [check, release, archive]
+
+permissions:
+  contents: read
+
+concurrency:
+  # A release goes on to its end. Two at once could upload the same commit twice.
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.mode || github.event_name }}
+  cancel-in-progress: ${{ inputs.mode != 'release' }}
+
+jobs:
+  scripts:
+    name: Test the scripts
+    if: ${{ github.event_name != 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: apps/ios/testflight
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          sparse-checkout: apps/ios/testflight
+
+      - name: Lint the shell scripts
+        run: shellcheck ./*.sh
+
+      - name: Unit tests
+        run: node --test
+
+  check:
+    name: Check Apple's setup
+    if: ${{ github.event_name == 'push' || inputs.mode == 'check' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: ios-testflight
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          sparse-checkout: apps/ios/testflight
+
+      - name: Say what is missing
+        # A push only reports. A check that someone asked for is red until Apple's side is ready.
+        continue-on-error: ${{ github.event_name == 'push' }}
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: node apps/ios/testflight/testflight.mjs check
+
+  plan:
+    name: Decide whether to upload
+    if: ${{ inputs.mode == 'release' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: ios-testflight
+    permissions:
+      contents: read
+      # A build number is the number of the run that made it. This finds that run's commit.
+      actions: read
+    outputs:
+      upload: ${{ steps.plan.outputs.upload }}
+      build-number: ${{ steps.plan.outputs.build-number }}
+    steps:
+      - name: Checkout history
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+          sparse-checkout: apps/ios/testflight
+
+      - name: Compare with the last build
+        id: plan
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node apps/ios/testflight/testflight.mjs plan
+
+  archive:
+    name: Build the app for devices
+    needs: plan
+    if: ${{ !cancelled() && (inputs.mode == 'archive' || needs.plan.outputs.upload == 'true') }}
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Use the runner's JDK 17
+        run: |
+          set -euo pipefail
+          echo "JAVA_HOME=$JAVA_HOME_17_arm64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_17_arm64/bin" >> "$GITHUB_PATH"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-read-only: true
+
+      - name: Select the newest stable Xcode
+        run: |
+          version=$(ls -d /Applications/Xcode_*.app | grep -iv beta | sed -E 's#.*/Xcode_([0-9.]+)\.app#\1#' \
+            | sort -t. -k1,1n -k2,2n -k3,3n | tail -1)
+          sudo xcode-select -s "/Applications/Xcode_${version}.app"
+          # The CryptoKit provider's klib links the Swift runtime from /Applications/Xcode.app.
+          sudo ln -sfn "/Applications/Xcode_${version}.app" /Applications/Xcode.app
+          xcodebuild -version
+          brew install xcodegen
+
+      # The wrapper download from the macOS runners drops now and then; retry it on its own.
+      - name: Fetch the Gradle distribution
+        working-directory: apps/android
+        run: |
+          for attempt in 1 2 3; do
+            ./gradlew --version && exit 0
+            sleep 30
+          done
+          exit 1
+
+      - name: Archive
+        env:
+          BUILD_NUMBER: ${{ needs.plan.outputs.build-number || format('{0}.{1}', github.run_number, github.run_attempt) }}
+        run: |
+          apps/ios/testflight/archive.sh "$BUILD_NUMBER" "$RUNNER_TEMP/archive"
+          tar -czf "$RUNNER_TEMP/Troupe.xcarchive.tar.gz" -C "$RUNNER_TEMP/archive" Troupe.xcarchive
+
+      - name: Keep the archive for the upload
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: ios-archive
+          path: ${{ runner.temp }}/Troupe.xcarchive.tar.gz
+          compression-level: 0
+          retention-days: 3
+
+  upload:
+    name: Sign and upload to TestFlight
+    needs: archive
+    if: ${{ !cancelled() && inputs.mode == 'release' && needs.archive.result == 'success' }}
+    runs-on: macos-15
+    timeout-minutes: 30
+    environment: ios-testflight
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          sparse-checkout: apps/ios/testflight
+
+      - name: Select the newest stable Xcode
+        run: |
+          version=$(ls -d /Applications/Xcode_*.app | grep -iv beta | sed -E 's#.*/Xcode_([0-9.]+)\.app#\1#' \
+            | sort -t. -k1,1n -k2,2n -k3,3n | tail -1)
+          sudo xcode-select -s "/Applications/Xcode_${version}.app"
+          xcodebuild -version
+
+      - name: Download the archive
+        uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
+        with:
+          name: ios-archive
+          path: ${{ runner.temp }}
+
+      - name: Sign and upload
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          tar -xzf "$RUNNER_TEMP/Troupe.xcarchive.tar.gz" -C "$RUNNER_TEMP"
+          apps/ios/testflight/upload.sh "$RUNNER_TEMP/Troupe.xcarchive" "$RUNNER_TEMP/testflight"
+
+      - name: Delete the key
+        if: ${{ always() }}
+        run: rm -rf "$RUNNER_TEMP/testflight"
+
+  distribute:
+    name: Give the build to the testers
+    needs: [plan, archive, upload]
+    # A night without an upload still runs this: it finishes what an earlier night could not.
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.upload.result == 'success' || needs.plan.outputs.upload == 'false') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    environment: ios-testflight
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Checkout history
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+          sparse-checkout: apps/ios/testflight
+
+      - name: Wait for Apple and give the build to the testers
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          GITHUB_TOKEN: ${{ github.token }}
+          BUILD_NUMBER: ${{ needs.plan.outputs.upload == 'true' && needs.plan.outputs.build-number || '' }}
+        run: node apps/ios/testflight/testflight.mjs distribute
