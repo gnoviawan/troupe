@@ -2,6 +2,7 @@ package dev.usetroupe.android.core.design
 
 import androidx.collection.LruCache
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -178,37 +179,47 @@ fun AgentLogo(
     val dark = TroupeTheme.colors.isDark
     val ink = tint.copy(alpha = 1f)
     val px = with(LocalDensity.current) { size.roundToPx() }
-    val logo = remember(spec, dark, ink, assets) {
-        val key = Triple(spec, dark, ink)
-        readLogos[key] ?: readLogo(assets, spec, dark, ink).also { readLogos.put(key, it) }
+    val key = LogoKey(spec, dark, ink, px)
+    val logo = rememberLogo(key) {
+        val read = key.copy(px = 0)
+        (readLogos[read] ?: readLogo(assets, spec, dark, ink).also { readLogos.put(read, it) }).picture(px)
     }
-    val image = remember(logo, px) { logo.picture(px) }
-    if (image == null) {
-        placeholder()
-        return
+    when {
+        logo == null -> Spacer(modifier.size(size))
+        logo.image == null -> placeholder()
+        else -> Image(logo.image, contentDescription = null, modifier = modifier.size(size), alpha = if (logo.tinted) tint.alpha else 1f)
     }
-    Image(image, contentDescription = null, modifier = modifier.size(size), alpha = if (logo.tinted) tint.alpha else 1f)
 }
 
+/** All that a logo's pixels depend on. */
+internal data class LogoKey(val spec: AgentLogoSpec, val dark: Boolean, val ink: Color, val px: Int)
+
+/** The pixels of a logo; without an [image] there is none, or it cannot be read. */
+internal class LogoPicture(val image: ImageBitmap?, val tinted: Boolean)
+
+/** What [draw] gives, or null as long as the phone is still drawing. All calls of [draw] come from one place, one after the other. */
+@Composable
+internal expect fun rememberLogo(key: LogoKey, draw: () -> LogoPicture): LogoPicture?
+
 /** A logo ready to draw; [svg] is null when there is none or it cannot be read. */
-private class ReadLogo(private val svg: Svg?, val tinted: Boolean) {
-    private val pictures = HashMap<Int, ImageBitmap>()
+private class ReadLogo(private val svg: Svg?, private val tinted: Boolean) {
+    private val pictures = HashMap<Int, LogoPicture>()
     private var failures = 0
 
     /** Drawn once for each size. It may fail once, since the phone may only have been busy: a file without an end costs its time in each try. */
-    fun picture(px: Int): ImageBitmap? {
+    fun picture(px: Int): LogoPicture {
         pictures[px]?.let { return it }
-        if (svg == null || failures == 2) return null
-        return svg.draw(px, px).also { if (it == null) failures++ else pictures[px] = it }
+        val image = if (svg == null || failures == 2) null else svg.draw(px, px)
+        return LogoPicture(image, tinted).also { if (image == null) failures++ else pictures[px] = it }
     }
 }
 
 /**
  * Every row of a chat list has a logo, and a list has few agents: each one is read once, and drawn once for each
  * size. As shapes it would be drawn again in each frame of a moving page, and a [tinted][ReadLogo.tinted] one, whose
- * shapes can overlap, in a buffer of its own to fade it. Only the main thread asks.
+ * shapes can overlap, in a buffer of its own to fade it. Only [rememberLogo] asks.
  */
-private val readLogos = LruCache<Triple<AgentLogoSpec, Boolean, Color>, ReadLogo>(64)
+private val readLogos = LruCache<LogoKey, ReadLogo>(64)
 
 private fun readLogo(assets: Assets, spec: AgentLogoSpec, dark: Boolean, ink: Color): ReadLogo {
     val (text, brand) = AgentLogoCatalog.get(assets).resolve(spec) ?: return ReadLogo(null, tinted = false)

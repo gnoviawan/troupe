@@ -12,7 +12,7 @@ on:
       - '.github/workflows/ios-app.yml'
       - 'apps/ios/**'
       - '!apps/ios/testflight/**'
-      - 'apps/android/core/design/**'
+      - 'apps/android/core/**'
       - 'apps/android/build-logic/**'
       - 'apps/android/gradle/**'
   # Only these runs save the Gradle cache that the pull requests read.
@@ -22,7 +22,7 @@ on:
       - '.github/workflows/ios-app.yml'
       - 'apps/ios/**'
       - '!apps/ios/testflight/**'
-      - 'apps/android/core/design/**'
+      - 'apps/android/core/**'
       - 'apps/android/build-logic/**'
       - 'apps/android/gradle/**'
   workflow_dispatch:
