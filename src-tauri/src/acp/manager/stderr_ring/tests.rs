@@ -239,8 +239,26 @@ fn a_secret_is_masked_right_after_a_letter_digit_or_escaped_line_break() {
             assert!(masked.contains("[redacted]") && !masked.contains("secret"), "{before}{flag}: {masked}");
         }
     }
+    // Right after an ordinary letter too, when it looks random.
+    for shape in ["Bearer hunter2-Secret-0123", "sk-hunter2-Secret-0123456789", "sk_live_hunter2Secret0123456789"] {
+        let masked = redact_line(&format!("a{shape}"));
+        assert!(masked.contains("[redacted]") && !masked.contains("Secret"), "a{shape}: {masked}");
+    }
     // A word that ends like a prefix is no secret.
     for plain in ["task-force-for-the-new-release", "the disk-usage-analysis-tool failed", "a 1-token limit", "non-user me:you"] {
         assert_eq!(redact_line(plain), plain);
+    }
+}
+
+/// A password with a space or an escaped quote in it is masked to its end.
+#[test]
+fn a_quoted_password_is_masked_whole() {
+    for (line, masked) in [
+        (r#"psql --password "one\" two" -h db"#, "psql --password [redacted] -h db"),
+        (r"psql --password one\ two -h db", "psql --password [redacted] -h db"),
+        (r#"psql --password one" two" -h db"#, "psql --password [redacted] -h db"),
+        (r#"{"password": "one\" two", "port": 1}"#, r#"{"password": [redacted], "port": 1}"#),
+    ] {
+        assert_eq!(redact_line(line), masked);
     }
 }
