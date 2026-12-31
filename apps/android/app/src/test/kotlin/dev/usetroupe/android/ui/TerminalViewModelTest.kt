@@ -20,7 +20,6 @@ import dev.usetroupe.android.feature.projects.terminal.TerminalListPhase
 import dev.usetroupe.android.feature.projects.terminal.TerminalSessionEvent
 import dev.usetroupe.android.feature.projects.terminal.TerminalStatusUi
 import dev.usetroupe.android.terminal.InMemoryTerminalNotes
-import java.time.ZoneOffset
 import java.util.Locale
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -29,6 +28,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.datetime.TimeZone
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -49,7 +49,7 @@ class TerminalViewModelTest {
     private val sessions = FakeSessions(workspace)
 
     private fun TestScope.vm(port: FakeTerminalPort = FakeTerminalPort(hub)): TerminalViewModel {
-        val vm = TerminalViewModel(sessions, port, notes, shell, clock = { NOW }, zone = ZoneOffset.UTC, locale = Locale.UK)
+        val vm = TerminalViewModel(sessions, port, notes, shell, clock = { NOW }, zone = TimeZone.UTC, locale = Locale.UK)
         backgroundScope.launch { vm.list.collect {} }
         backgroundScope.launch { vm.session.collect {} }
         backgroundScope.launch { vm.snapshots.collect {} }

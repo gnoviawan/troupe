@@ -35,7 +35,6 @@ import dev.usetroupe.android.ui.LauncherViewModel
 import dev.usetroupe.android.ui.ShellNav
 import dev.usetroupe.android.ui.saveMedia
 import dev.usetroupe.android.ui.shareMedia
-import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -276,4 +275,4 @@ private fun HomeSheets(launcher: LauncherViewModel, onEvent: (LauncherEvent) -> 
 
 /** The signed-in login's first two letters for the avatar; none when this phone only pairs. */
 private fun initials(login: String?): String? =
-    login?.filter { it.isLetterOrDigit() }?.take(2)?.uppercase(Locale.ROOT)?.ifEmpty { null }
+    login?.filter { it.isLetterOrDigit() }?.take(2)?.uppercase()?.ifEmpty { null }

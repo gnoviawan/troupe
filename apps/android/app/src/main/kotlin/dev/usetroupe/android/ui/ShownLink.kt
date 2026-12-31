@@ -1,16 +1,17 @@
 package dev.usetroupe.android.ui
 
 import dev.usetroupe.android.core.data.host.SavedHost
-import dev.usetroupe.android.core.design.clockTime
+import dev.usetroupe.android.core.design.PhoneClock
+import dev.usetroupe.android.core.model.platform.Locale
+import dev.usetroupe.android.core.model.platform.clockTime
+import dev.usetroupe.android.core.model.platform.defaultLocale
+import dev.usetroupe.android.core.model.platform.formatted
+import dev.usetroupe.android.core.model.platform.localTime
 import dev.usetroupe.android.feature.hosts.ReconnectEscalation
 import dev.usetroupe.android.feature.hosts.ReconnectEscalation.Stage
 import dev.usetroupe.android.feature.projects.shell.HostLink
 import dev.usetroupe.android.feature.projects.shell.ScopeLink
 import dev.usetroupe.android.session.LinkState
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -19,6 +20,9 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.runningFold
 import kotlinx.coroutines.flow.transformLatest
+import kotlinx.datetime.DateTimeUnit
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.minus
 
 /**
  * The link to the shown host. While it is reconnecting, [stage] is how far that has come and
@@ -78,7 +82,7 @@ internal fun followLink(
     return combine(pasts, activeHostId) { pasts, id -> id?.let { pasts.hosts[it] } to pasts.onScreen }
         // A new attempt of the same drop is no news.
         .distinctUntilChanged { (a, wasOnScreen), (b, isOnScreen) ->
-            a?.link?.javaClass == b?.link?.javaClass && a?.leftAt == b?.leftAt && a?.countFrom == b?.countFrom && wasOnScreen == isOnScreen
+            a?.link?.let { it::class } == b?.link?.let { it::class } && a?.leftAt == b?.leftAt && a?.countFrom == b?.countFrom && wasOnScreen == isOnScreen
         }
         .transformLatest { (host, onScreen) ->
             val countFrom = host?.countFrom
@@ -123,12 +127,12 @@ private fun offlineSince(since: Long?, nowMs: Long) =
     HostLink(ScopeLink.Offline, since?.takeIf { it > 0 }?.let { sinceLabel(it, nowMs) })
 
 /** "14:02" today, "yesterday", else "12 Dec", in the phone's zone and clock. */
-internal fun sinceLabel(since: Long, nowMs: Long, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String {
-    val then = Instant.ofEpochMilli(since).atZone(zone)
-    val today = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
-    return when (then.toLocalDate()) {
-        today -> clockTime(then, locale)
-        today.minusDays(1) -> "yesterday"
-        else -> DateTimeFormatter.ofPattern("d MMM", locale).format(then)
+internal fun sinceLabel(since: Long, nowMs: Long, zone: TimeZone = TimeZone.currentSystemDefault(), locale: Locale = defaultLocale()): String {
+    val then = localTime(since, zone)
+    val today = localTime(nowMs, zone).date
+    return when (then.date) {
+        today -> then.clockTime(PhoneClock.hours24.value, locale)
+        today.minus(1, DateTimeUnit.DAY) -> "yesterday"
+        else -> then.formatted("d MMM", locale)
     }
 }

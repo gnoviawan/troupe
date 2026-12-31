@@ -15,10 +15,13 @@ import dev.usetroupe.android.core.data.domain.TranscriptItem
 import dev.usetroupe.android.core.model.PersistedSessionStatus
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.TurnId
+import dev.usetroupe.android.core.model.platform.randomUuid
 import dev.usetroupe.android.drafts.DraftKey
 import dev.usetroupe.android.feature.chat.composer.ComposerDraft
 import dev.usetroupe.android.feature.chat.transcript.TranscriptAgent
-import java.util.UUID
+import kotlin.text.unicode.ExperimentalUnicodeApi
+import kotlin.text.unicode.codePointCount
+import kotlin.text.unicode.offsetByCodePoints
 
 /**
  * A message the user sent that the host has not echoed yet. The phone mints [turnId] at the tap and
@@ -51,7 +54,7 @@ data class PendingSend(
     fun sentAt(atMs: Long): PendingSend = copy(stage = Stage.Sent(atMs))
 
     companion object {
-        fun newTurn(): TurnId = TurnId(UUID.randomUUID().toString())
+        fun newTurn(): TurnId = TurnId(randomUuid())
     }
 }
 
@@ -100,6 +103,7 @@ data class ChatStart(
         )
 
         /** The name the host will give the chat: its first prompt's first line, cut short (`normalize_title`, `normalize.rs`). */
+        @OptIn(ExperimentalUnicodeApi::class)
         private fun titleFrom(text: String): String {
             val line = text.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty().trim()
             return if (line.codePointCount(0, line.length) > MAX_TITLE) line.take(line.offsetByCodePoints(0, MAX_TITLE)) + "…" else line

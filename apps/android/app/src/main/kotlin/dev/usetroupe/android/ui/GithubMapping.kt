@@ -23,6 +23,7 @@ import dev.usetroupe.android.core.data.github.glyphOf
 import dev.usetroupe.android.core.data.workspace.WorkspaceCodes
 import dev.usetroupe.android.core.data.workspace.WorkspaceResult
 import dev.usetroupe.android.core.data.workspace.isTooOld
+import dev.usetroupe.android.core.model.platform.Locale
 import dev.usetroupe.android.feature.chat.github.CheckTone
 import dev.usetroupe.android.feature.chat.github.GithubChangesUi
 import dev.usetroupe.android.feature.chat.github.GithubCheckRowUi
@@ -44,11 +45,10 @@ import dev.usetroupe.android.feature.projects.github.GithubRowUi
 import dev.usetroupe.android.feature.projects.github.GithubSectionUi
 import dev.usetroupe.android.feature.projects.github.GithubSegment
 import dev.usetroupe.android.feature.projects.shell.rowTime
-import java.time.Duration
-import java.time.Instant
-import java.time.OffsetDateTime
-import java.time.ZoneId
-import java.util.Locale
+import kotlin.time.Duration
+import kotlin.time.Instant
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toJavaZoneId
 
 /** The filter chips, kept per tab visit: PR and issue states apart, the rest shared. */
 internal data class GithubChips(
@@ -309,7 +309,8 @@ internal object GithubMapping {
     }
 
     /** The time of a row, as every list of the app writes it. */
-    fun time(iso: String, nowMs: Long, zone: ZoneId, locale: Locale): String = parse(iso)?.let { rowTime(it.toEpochMilli(), nowMs, zone, locale) }.orEmpty()
+    fun time(iso: String, nowMs: Long, zone: TimeZone, locale: Locale): String =
+        parse(iso)?.let { rowTime(it.toEpochMilliseconds(), nowMs, zone.toJavaZoneId(), locale) }.orEmpty()
 
     // ---- item -----------------------------------------------------------------------------
 
@@ -467,14 +468,14 @@ internal object GithubMapping {
     /** `4m`, `1h`, `2d`; `now` under a minute; empty for an unreadable time. */
     fun shortAge(iso: String, nowMs: Long): String {
         val then = parse(iso) ?: return ""
-        val d = Duration.between(then, Instant.ofEpochMilli(nowMs)).coerceAtLeast(Duration.ZERO)
+        val d = (Instant.fromEpochMilliseconds(nowMs) - then).coerceAtLeast(Duration.ZERO)
         return when {
-            d.toMinutes() < 1 -> "now"
-            d.toHours() < 1 -> "${d.toMinutes()}m"
-            d.toDays() < 1 -> "${d.toHours()}h"
-            d.toDays() < 30 -> "${d.toDays()}d"
-            d.toDays() < 365 -> "${d.toDays() / 30}mo"
-            else -> "${d.toDays() / 365}y"
+            d.inWholeMinutes < 1 -> "now"
+            d.inWholeHours < 1 -> "${d.inWholeMinutes}m"
+            d.inWholeDays < 1 -> "${d.inWholeHours}h"
+            d.inWholeDays < 30 -> "${d.inWholeDays}d"
+            d.inWholeDays < 365 -> "${d.inWholeDays / 30}mo"
+            else -> "${d.inWholeDays / 365}y"
         }
     }
 
@@ -485,10 +486,10 @@ internal object GithubMapping {
 
     private fun within(iso: String, nowMs: Long, windowMs: Long): Boolean {
         val then = parse(iso) ?: return false
-        return nowMs - then.toEpochMilli() <= windowMs
+        return nowMs - then.toEpochMilliseconds() <= windowMs
     }
 
-    private fun parse(iso: String): Instant? = runCatching { OffsetDateTime.parse(iso).toInstant() }.getOrNull()
+    private fun parse(iso: String): Instant? = runCatching { Instant.parse(iso) }.getOrNull()
 
     fun initials(login: String): String = login.filter { it.isLetterOrDigit() }.take(2).uppercase()
 }

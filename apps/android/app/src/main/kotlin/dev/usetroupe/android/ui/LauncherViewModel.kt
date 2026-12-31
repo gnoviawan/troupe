@@ -31,6 +31,7 @@ import dev.usetroupe.android.core.design.ToastMessage
 import dev.usetroupe.android.core.design.againWithPhoneClock
 import dev.usetroupe.android.core.model.AccountProvider
 import dev.usetroupe.android.core.model.SessionId
+import dev.usetroupe.android.core.model.platform.epochMillis
 import dev.usetroupe.android.drafts.DraftKeeper
 import dev.usetroupe.android.drafts.DraftKey
 import dev.usetroupe.android.drafts.DraftStay
@@ -205,7 +206,7 @@ private data class HostFacts(
 @OptIn(ExperimentalCoroutinesApi::class)
 class LauncherViewModel(
     private val sessions: SessionPort,
-    private val clock: () -> Long = System::currentTimeMillis,
+    private val clock: () -> Long = ::epochMillis,
     /** The shown computer's name, for the hero line and the strip. */
     computerName: Flow<String?> = flowOf(null),
     /** Keeps the unsent message of each project, and of none, while the app is closed. */

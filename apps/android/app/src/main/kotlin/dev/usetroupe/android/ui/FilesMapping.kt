@@ -8,6 +8,9 @@ import dev.usetroupe.android.core.data.workspace.GitStatusEntry
 import dev.usetroupe.android.core.data.workspace.WorkspaceCodes
 import dev.usetroupe.android.core.data.workspace.WorkspaceResult
 import dev.usetroupe.android.core.data.workspace.isTooOld
+import dev.usetroupe.android.core.model.platform.Locale
+import dev.usetroupe.android.core.model.platform.defaultLocale
+import dev.usetroupe.android.core.model.platform.fixed
 import dev.usetroupe.android.feature.chat.files.FileBody
 import dev.usetroupe.android.feature.chat.work.ChangedFileStatus
 import dev.usetroupe.android.feature.projects.files.ChangeRowUi
@@ -20,9 +23,9 @@ import dev.usetroupe.android.feature.projects.files.GitTrouble
 import dev.usetroupe.android.feature.projects.files.GitWord
 import dev.usetroupe.android.feature.projects.files.Tick
 import dev.usetroupe.android.feature.projects.shell.rowTime
-import java.time.OffsetDateTime
-import java.time.ZoneId
-import java.util.Locale
+import kotlin.time.Instant
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toJavaZoneId
 
 /**
  * The project checkout the Files tab shows: the active project's folder on the active host.
@@ -253,7 +256,7 @@ object FilesMapping {
 
     /** Why a push did not arrive, with the next step. The computer has no pull route, so "pull" happens in its terminal. */
     fun pushTrouble(failure: WorkspaceResult.Failed, branch: String, computer: String): GitTrouble {
-        val m = failure.message.lowercase(Locale.ROOT)
+        val m = failure.message.lowercase()
         return when {
             failure.code == WorkspaceCodes.UNREACHABLE -> GitTrouble("${first(computer)} did not answer. Push again when it does.")
             "could not read username" in m || "authentication failed" in m || "permission denied" in m || "403" in m ->
@@ -308,7 +311,7 @@ object FilesMapping {
 
     fun isMarkdown(path: String): Boolean = extension(path) in setOf("md", "markdown", "mdx")
 
-    private fun extension(path: String): String = name(path).substringAfterLast('.', "").lowercase(Locale.ROOT)
+    private fun extension(path: String): String = name(path).substringAfterLast('.', "").lowercase()
 
     /** A lexer name for the chat highlighter (`transcript/highlight/Languages.kt`); unknown names stay plain. */
     fun language(path: String): String? = when (val ext = extension(path)) {
@@ -327,13 +330,13 @@ object FilesMapping {
 
     fun size(bytes: Long): String = when {
         bytes < 1024 -> "$bytes B"
-        bytes < 1024 * 1024 -> String.format(Locale.ROOT, "%.1f KB", bytes / 1024.0).replace(".0 ", " ")
-        else -> String.format(Locale.ROOT, "%.1f MB", bytes / (1024.0 * 1024.0)).replace(".0 ", " ")
+        bytes < 1024 * 1024 -> "${fixed(bytes / 1024.0, 1)} KB".replace(".0 ", " ")
+        else -> "${fixed(bytes / (1024.0 * 1024.0), 1)} MB".replace(".0 ", " ")
     }
 
     /** Git's strict ISO 8601 date as every list says a time; empty when it cannot be read. */
-    fun gitTime(isoDate: String, nowMs: Long, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String =
-        runCatching { OffsetDateTime.parse(isoDate).toInstant().toEpochMilli() }.getOrNull()?.let { rowTime(it, nowMs, zone, locale) }.orEmpty()
+    fun gitTime(isoDate: String, nowMs: Long, zone: TimeZone = TimeZone.currentSystemDefault(), locale: Locale = defaultLocale()): String =
+        runCatching { Instant.parse(isoDate).toEpochMilliseconds() }.getOrNull()?.let { rowTime(it, nowMs, zone.toJavaZoneId(), locale) }.orEmpty()
 
     /**
      * `%D` with `--decorate=full` (`commands.rs:733-786`) as short labels, and whether HEAD is

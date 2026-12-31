@@ -4,6 +4,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.usetroupe.android.core.design.ToastMessage
 import dev.usetroupe.android.core.model.TerminalSetEntry
+import dev.usetroupe.android.core.model.platform.Locale
+import dev.usetroupe.android.core.model.platform.defaultLocale
+import dev.usetroupe.android.core.model.platform.epochMillis
+import dev.usetroupe.android.core.model.platform.randomUuid
 import dev.usetroupe.android.core.terminal.ScreenLine
 import dev.usetroupe.android.core.terminal.TerminalLinkState
 import dev.usetroupe.android.core.terminal.TerminalScreen
@@ -30,9 +34,6 @@ import dev.usetroupe.android.terminal.TerminalHandle
 import dev.usetroupe.android.terminal.TerminalHub
 import dev.usetroupe.android.terminal.TerminalNotes
 import dev.usetroupe.android.terminal.TerminalPort
-import java.time.ZoneId
-import java.util.Locale
-import java.util.UUID
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -64,6 +65,7 @@ import kotlinx.coroutines.flow.transform
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.datetime.TimeZone
 
 /** Navigation the Terminal tab asks for. */
 sealed interface TerminalNav {
@@ -125,9 +127,9 @@ class TerminalViewModel(
     private val terminals: TerminalPort,
     private val notesStore: TerminalNotes,
     private val shell: StateFlow<ShellUiState>,
-    private val clock: () -> Long = System::currentTimeMillis,
-    private val zone: ZoneId = ZoneId.systemDefault(),
-    private val locale: Locale = Locale.getDefault(),
+    private val clock: () -> Long = ::epochMillis,
+    private val zone: TimeZone = TimeZone.currentSystemDefault(),
+    private val locale: Locale = defaultLocale(),
 ) : ViewModel() {
     private val _nav = MutableSharedFlow<TerminalNav>(extraBufferCapacity = 8, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val nav: SharedFlow<TerminalNav> = _nav.asSharedFlow()
@@ -755,7 +757,7 @@ class TerminalViewModel(
             saved += SavedTerminal(row.name, cwd, output)
             if (!wasOpen && handle != null) h.forget(row.id)
         }
-        return Snapshot(UUID.randomUUID().toString(), name, clock(), saved)
+        return Snapshot(randomUuid(), name, clock(), saved)
     }
 
     /** The terminal as it is open here, or one joined for the moment and attached (or given up on after 5 s). */

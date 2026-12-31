@@ -1,12 +1,12 @@
 package dev.usetroupe.android.hosts
 
 import dev.usetroupe.android.core.data.host.SavedHost
+import dev.usetroupe.android.core.model.platform.parseUri
 import dev.usetroupe.android.core.net.connect.ConnectRouteKind
 import dev.usetroupe.android.core.net.crypto.HostFingerprint
 import dev.usetroupe.android.feature.hosts.HostsCopy
 import dev.usetroupe.android.feature.hosts.HostsLogic
 import dev.usetroupe.android.feature.hosts.HostsLogic.AddHostInput
-import java.net.URI
 
 /**
  * Pairing links as the app receives them: from the scanner, a pasted code screen, or a deep
@@ -25,7 +25,7 @@ object PairingDeepLink {
     fun parse(uri: String): AddHostInput.PairingLink? {
         val text = uri.trim()
         val normalized = if (text.startsWith("$SCHEME://", ignoreCase = true)) {
-            val parsed = runCatching { URI(text) }.getOrNull() ?: return null
+            val parsed = parseUri(text) ?: return null
             if (!parsed.host.equals("pair", ignoreCase = true)) return null
             val fields = parsed.rawFragment ?: parsed.rawQuery ?: return null
             "https://$APP_HOST$PAIR_PATH#$fields"
