@@ -66,7 +66,7 @@ pub use set_watch::TerminalSetObserver;
 pub(crate) use resolve::{resolve_spawn_program, ResolvedProgram};
 pub use types::{
     ExternalResizer, PreservedTerminal, SpawnOptions, SpawnedTerminal, TerminalAttachResult,
-    TerminalInfo, TerminalOutputChunk, TerminalReplay, FLUSH_INTERVAL, MAX_PENDING,
+    TerminalInfo, TerminalOutputChunk, TerminalReplay, FLUSH_INTERVAL, MAX_CHUNK, MAX_PENDING,
     OVERFLOW_NOTICE, READ_BUF, SCROLLBACK_CAP,
 };
 

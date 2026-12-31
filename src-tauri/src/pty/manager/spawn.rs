@@ -635,13 +635,15 @@ impl PtyManager {
 
             // The Tauri frontend channel may be None for detached terminals.
             let for_channel = channel_ref.map(|ch| (ch, data.clone()));
-            publish(
-                data,
-                &broadcast_tx,
-                &output_log,
-                &output_log_bytes,
-                &next_output_seq,
-            );
+            for piece in data.chunks(MAX_CHUNK) {
+                publish(
+                    piece.to_vec(),
+                    &broadcast_tx,
+                    &output_log,
+                    &output_log_bytes,
+                    &next_output_seq,
+                );
+            }
             if let Some((ch, data)) = for_channel {
                 if let Err(e) = ch.send(Response::new(data)) {
                     log::error!("[PTY {}] Failed to send data via channel: {}", id, e);
