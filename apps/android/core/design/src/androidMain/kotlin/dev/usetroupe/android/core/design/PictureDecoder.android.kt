@@ -6,6 +6,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.unit.IntSize
 import java.util.Base64
 
+internal actual val mostSvgPx = Int.MAX_VALUE
+
 internal actual fun pictureSize(head: ByteArray): IntSize? {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(head, 0, head.size, bounds)

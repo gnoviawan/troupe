@@ -124,7 +124,7 @@ jobs:
       # --rerun: the captures are side files the test task does not declare as
       # outputs, so a build-cache hit would restore the task but no PNGs.
       - name: Capture the Android screens
-        run: ./gradlew :app:testDebugUnitTest --rerun --tests 'dev.usetroupe.android.parity.ParityScreensTest' -Proborazzi.test.record=true
+        run: ./gradlew :shared:testAndroidHostTest --rerun --tests 'dev.usetroupe.android.parity.ParityScreensTest' -Proborazzi.test.record=true
 
       - name: Upload the Android captures
         if: ${{ !cancelled() }}
@@ -132,8 +132,8 @@ jobs:
         with:
           name: parity-android
           path: |
-            apps/android/app/build/outputs/parity/
-            apps/android/app/build/reports/tests/
+            apps/android/shared/build/outputs/parity/
+            apps/android/shared/build/reports/tests/
           if-no-files-found: warn
 
   report:

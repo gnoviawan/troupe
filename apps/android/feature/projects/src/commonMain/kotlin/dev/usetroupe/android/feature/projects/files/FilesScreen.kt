@@ -1,0 +1,203 @@
+package dev.usetroupe.android.feature.projects.files
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import dev.usetroupe.android.core.design.HeaderAction
+import dev.usetroupe.android.core.design.PageLoading
+import dev.usetroupe.android.core.design.PageNote
+import dev.usetroupe.android.core.design.Segment
+import dev.usetroupe.android.core.design.SegmentOption
+import dev.usetroupe.android.core.design.TroupeColors
+import dev.usetroupe.android.core.design.TroupeIcons
+import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.design.TroupeToast
+import dev.usetroupe.android.core.design.keyboardShown
+import dev.usetroupe.android.core.design.sheet.SheetHost
+import dev.usetroupe.android.core.design.sheet.SheetRow
+import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
+import dev.usetroupe.android.feature.projects.shell.ScopeHeader
+import dev.usetroupe.android.feature.projects.shell.ScopeLink
+import dev.usetroupe.android.feature.projects.shell.ScopeUi
+import dev.usetroupe.android.feature.projects.shell.TabNote
+
+/**
+ * The Files tab root (mockup `t-files`, `t-push`, `t-files2`): the header with search and the menu,
+ * `Changes | All files`, then the changed files with the commit box in the composer's place, or one
+ * folder. Sheets and the delete confirm draw over the screen, topmost last, so system back closes the
+ * topmost one first.
+ */
+@Composable
+fun FilesScreen(
+    state: FilesUiState,
+    scope: ScopeUi,
+    onEvent: (FilesEvent) -> Unit,
+    tabBar: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = TroupeTheme.colors
+    // The menu is a passing choice with no effect outside this screen.
+    var menuOpen by remember { mutableStateOf(false) }
+    val tree = state.tree
+    val computer = scope.computer ?: "the computer"
+    val off = "This phone can only look".takeIf { state.readOnlyReason != null } ?: "When $computer is back".takeIf { state.away }
+    Box(modifier.fillMaxSize().background(colors.background)) {
+        Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
+            ScopeHeader(
+                state.changes.branchLine?.let { scope.copy(branch = it) } ?: scope,
+                onOpen = { onEvent(FilesEvent.OpenProjects) },
+            ) {
+                HeaderAction(TroupeIcons.Search, "Search files", onClick = { onEvent(FilesEvent.Search) })
+                HeaderAction(TroupeIcons.MoreHorizontal, "More for files", onClick = { menuOpen = true })
+            }
+            Segment<FilesSegment?>(
+                options = listOf(
+                    SegmentOption(FilesSegment.Changes, "Changes", state.changeCount.takeIf { it > 0 }),
+                    SegmentOption(FilesSegment.Files, "All files"),
+                ),
+                selected = state.segment,
+                onSelect = { picked -> picked?.let { onEvent(FilesEvent.Segment(it)) } },
+                label = "What to show",
+                modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 2.dp, bottom = 6.dp),
+            )
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                val phase = if (state.segment == FilesSegment.Changes) state.changes.phase else tree.phase
+                when {
+                    state.away && phase == LoadPhase.Loading && scope.link == ScopeLink.Connecting -> PageLoading("Loading")
+                    state.away && phase != LoadPhase.Ready && scope.computer != null -> PageNote("The files show here when $computer is back.", title = "Nothing to show yet")
+                    state.segment == null -> if (phase == LoadPhase.NoProject || phase == LoadPhase.NoFolder) FilesTree(tree, state.canWrite, computer, onEvent) else PageLoading("Loading")
+                    state.segment == FilesSegment.Changes -> ChangesList(state.changes, state.canWrite, computer, onEvent)
+                    else -> FilesTree(tree, state.canWrite, computer, onEvent)
+                }
+                // The list goes under the box at the bottom, as it does under the composer.
+                Box(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(32.dp)
+                        .background(Brush.verticalGradient(listOf(colors.background.copy(alpha = 0f), colors.background))),
+                )
+                TroupeToast(
+                    toast = state.toast,
+                    onGone = { onEvent(FilesEvent.ToastGone) },
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp),
+                )
+            }
+            if (state.segment == FilesSegment.Changes) {
+                CommitDock(
+                    changes = state.changes,
+                    canWrite = state.canWrite,
+                    hold = state.readOnlyReason ?: "You can commit and push when $computer is back.".takeIf { state.away },
+                    fixed = state.readOnlyReason != null,
+                    onEvent = onEvent,
+                )
+            } else {
+                val note = state.notice ?: state.readOnlyReason ?: "You can open and change files when $computer is back.".takeIf { state.away && tree.phase == LoadPhase.Ready }
+                note?.let { TabNote(it) }
+            }
+            HiddenWhileTyping(tabBar)
+        }
+        SheetHost(menuOpen.takeIf { it }) {
+            FilesMenuSheet(state = state, off = off, onDismiss = { menuOpen = false }, onEvent = onEvent)
+        }
+        SheetHost(tree.actions.takeIf { tree.confirmDelete == null }) { actions ->
+            FileActionsSheet(
+                row = actions,
+                copied = tree.copiedPath == actions.path,
+                off = off,
+                onEvent = onEvent,
+            )
+        }
+        SheetHost(state.changes.branchSheet) { sheet ->
+            BranchSheet(sheet = sheet, busy = state.changes.busy, off = off, onEvent = onEvent)
+        }
+        SheetHost(tree.confirmDelete) { DeleteConfirm(row = it, onEvent = onEvent) }
+    }
+}
+
+/** Reads the keyboard in its own scope; the tab bar steps aside while a field is typing. */
+@Composable
+private fun HiddenWhileTyping(content: @Composable () -> Unit) {
+    if (!keyboardShown()) content()
+}
+
+@Composable
+private fun FilesMenuSheet(state: FilesUiState, off: String?, onDismiss: () -> Unit, onEvent: (FilesEvent) -> Unit) {
+    val hasGit = state.changes.phase == LoadPhase.Ready
+    val mayHaveGit = hasGit || state.changes.phase == LoadPhase.Loading
+    fun pick(event: FilesEvent) {
+        onDismiss()
+        onEvent(event)
+    }
+    TroupeMobileSheet(visible = true, onDismissRequest = onDismiss, title = "Files", bodyPadding = PaddingValues(0.dp), bodySpacing = 0.dp) {
+        if (mayHaveGit) {
+            SheetRow(
+                title = "Switch branch",
+                icon = TroupeIcons.GitBranch,
+                value = state.changes.branch,
+                enabled = off == null && hasGit,
+                reason = off,
+                onClick = { pick(FilesEvent.BranchSheet(true)) },
+            )
+            SheetRow(title = "Git history", icon = TroupeIcons.History, enabled = hasGit, onClick = { pick(FilesEvent.History) })
+        }
+        SheetRow(
+            title = "New file",
+            icon = TroupeIcons.FilePlus,
+            enabled = off == null,
+            reason = off,
+            onClick = { pick(FilesEvent.StartCreate(NewEntry.File)) },
+        )
+        SheetRow(
+            title = "New folder",
+            icon = TroupeIcons.FolderPlus,
+            enabled = off == null,
+            reason = off,
+            onClick = { pick(FilesEvent.StartCreate(NewEntry.Folder)) },
+        )
+    }
+}
+
+/** Added is green, a changed file is `diff-modified`, a deletion destructive (`docs/design/status.md`). */
+internal fun GitWord.ink(colors: TroupeColors): Color = when (this) {
+    GitWord.Added, GitWord.Untracked -> colors.diffAddedForeground
+    GitWord.Modified, GitWord.Renamed -> colors.diffModified
+    GitWord.Deleted -> colors.destructive
+}
+
+/** `+a −r` in the diff colours, null when both are zero. */
+internal fun diffCounts(added: Int, removed: Int, colors: TroupeColors): AnnotatedString? {
+    if (added == 0 && removed == 0) return null
+    return buildAnnotatedString {
+        if (added > 0) withStyle(SpanStyle(color = colors.diffAddedForeground)) { append("+$added") }
+        if (added > 0 && removed > 0) append(" ")
+        if (removed > 0) withStyle(SpanStyle(color = colors.destructive)) { append("−$removed") }
+    }
+}
+
+internal fun diffWords(added: Int, removed: Int): String = buildList {
+    if (added > 0) add("$added lines added")
+    if (removed > 0) add("$removed lines removed")
+}.joinToString(", ")

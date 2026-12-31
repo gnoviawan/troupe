@@ -13,6 +13,9 @@ import kotlin.test.assertTrue
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
+import platform.Foundation.NSFileManager
+import platform.Foundation.NSTemporaryDirectory
+import platform.Foundation.NSUUID
 
 /** As much of a file as the app has when it asks for the shape of a picture. */
 private const val HEAD_BYTES = 64 * 1024
@@ -49,6 +52,36 @@ class PicturesOnIphoneTest {
             assertTrue(file.size > 2 * HEAD_BYTES, "$format has ${file.size} bytes")
             assertEquals(IntSize(800, 400), pictureSize(file), "$format")
             assertEquals(2f, pictureRatio(file.copyOf(HEAD_BYTES)), "the start of $format")
+        }
+    }
+
+    @Test
+    fun anSvgIsNotDrawnAtTheSizeOfAPhoto() {
+        val svg = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 10'><rect width='20' height='10'/></svg>"
+        val drawn = assertNotNull(decodePicture(svg.encodeToByteArray(), 2048))
+        assertEquals(1024 to 512, drawn.width to drawn.height)
+    }
+
+    /** What an icon may not do, a picture in a reply may not either. */
+    @Test
+    fun anSvgFromAReplyKeepsToTheLimitsOfAnIcon() {
+        fun reply(body: String) = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'>$body</svg>".encodeToByteArray()
+        val curve = "<path fill='none' stroke='#f00' d='M0 0S32 0 32 32'/>"
+        assertNotNull(decodePicture(reply(curve), 2048))
+        assertNull(decodePicture(reply("<g transform='scale(1e6)'>$curve</g>"), 2048), "a drawing far larger than its picture")
+
+        val folder = "${NSTemporaryDirectory()}svg-notes-${NSUUID().UUIDString}"
+        val files = NSFileManager.defaultManager
+        val before = SvgNotes.ofApp
+        try {
+            SvgNotes(folder)
+            val hash = SvgNotes.hashOf(reply(curve).decodeToString())
+            for (time in 1..2) files.createFileAtPath("$folder/$hash.$time", contents = null, attributes = null)
+            SvgNotes.ofApp = SvgNotes(folder)
+            assertNull(decodePicture(reply(curve), 2048), "the app ended twice while it drew this one")
+        } finally {
+            SvgNotes.ofApp = before
+            files.removeItemAtPath(folder, null)
         }
     }
 

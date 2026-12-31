@@ -27,6 +27,8 @@ android {
     }
     // What the perf runs show on Home is tested like the rest of the app (`BenchHomeTest`).
     sourceSets.getByName("testDebug").kotlin.srcDir("src/fakeHost/kotlin/dev/usetroupe/android/bench")
+    // Fakes of a computer, which the tests of `:shared` use too.
+    sourceSets.getByName("test").kotlin.srcDir(project(":shared").file("src/testShared/kotlin"))
     if (stagingKeystore != null) {
         signingConfigs {
             create("staging") {
@@ -76,27 +78,23 @@ androidComponents {
 }
 
 dependencies {
+    // The app itself: its navigation, its screen models and the graph. Here is only what holds it on Android.
+    implementation(project(":shared"))
     implementation(project(":core:model"))
-    implementation(project(":core:cards"))
     implementation(project(":core:net"))
-    implementation(project(":core:terminal"))
     implementation(project(":core:data"))
     implementation(project(":core:design"))
-    implementation(project(":feature:hosts"))
-    implementation(project(":feature:projects"))
     implementation(project(":feature:chat"))
-    implementation(project(":feature:settings"))
+    implementation(project(":feature:hosts"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
-    implementation(libs.androidx.navigation3.runtime)
-    implementation(libs.androidx.navigation3.ui)
     // ViewModels, lifecycle-aware collection, the process foreground signal.
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.lifecycle.process)
     // Custom Tabs for the Connect sign-in page.
     implementation(libs.androidx.browser)
-    // The app graph opens the Room database, the DataStore files and the OkHttp sockets itself.
+    // What the shell hands the app graph: the Room database, the DataStore files and the OkHttp sockets.
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.okhttp)
@@ -108,5 +106,7 @@ dependencies {
     }
     implementation(libs.unifiedpush.embedded.fcm.distributor)
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(project(":core:terminal"))
+    testImplementation(project(":feature:projects"))
     "baselineProfile"(project(":baselineprofile"))
 }

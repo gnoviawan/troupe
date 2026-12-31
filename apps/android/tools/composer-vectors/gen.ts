@@ -1,5 +1,5 @@
 /**
- * Regenerates feature/chat/src/test/resources/composer/vectors.json from the PWA's own composer, so
+ * Regenerates feature/chat/src/androidHostTest/resources/composer/vectors.json from the PWA's own composer, so
  * the phone's prompts are checked against the real TypeScript output.
  *
  *   bun apps/android/tools/composer-vectors/gen.ts          # rewrite vectors.json
@@ -38,7 +38,7 @@ import {
   sanitizeDisplayText
 } from '../../../../src/renderer/lib/skill-tokens'
 
-const OUT = join(import.meta.dir, '../../feature/chat/src/test/resources/composer/vectors.json')
+const OUT = join(import.meta.dir, '../../feature/chat/src/androidHostTest/resources/composer/vectors.json')
 
 type Step =
   | { do: 'type'; text: string }

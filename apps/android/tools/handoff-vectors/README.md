@@ -1,6 +1,6 @@
 # Handoff summary vectors
 
-`gen.ts` runs the PWA's handoff builder (`src/renderer/components/chat/handoff-summary.ts`) over a fixed set of inputs and writes the inputs and outputs to `feature/chat/src/test/resources/handoff/vectors.json`. `HandoffSummaryParityTest` checks the Kotlin port (`feature/chat/.../work/HandoffSummary.kt`) against every vector.
+`gen.ts` runs the PWA's handoff builder (`src/renderer/components/chat/handoff-summary.ts`) over a fixed set of inputs and writes the inputs and outputs to `feature/chat/src/androidHostTest/resources/handoff/vectors.json`. `HandoffSummaryParityTest` checks the Kotlin port (`feature/chat/.../work/HandoffSummary.kt`) against every vector.
 
 Run it from the repository root. It needs Bun and no installed packages.
 
