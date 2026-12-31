@@ -1,5 +1,6 @@
 plugins {
-    alias(libs.plugins.troupe.kmp.compose)
+    alias(libs.plugins.troupe.kmp.feature)
+    alias(libs.plugins.troupe.kmp.screenshots)
 }
 
 kotlin {
@@ -16,10 +17,33 @@ kotlin {
 
     sourceSets {
         commonMain.dependencies {
-            implementation(project(":core:design"))
+            implementation(project(":core:net"))
+            implementation(project(":core:cards"))
+            implementation(project(":core:terminal"))
+            implementation(project(":feature:hosts"))
+            implementation(project(":feature:projects"))
+            implementation(project(":feature:chat"))
+            implementation(project(":feature:settings"))
+            implementation(libs.androidx.collection)
+            implementation(libs.androidx.lifecycle.viewmodel.compose)
+            implementation(libs.androidx.navigation3.runtime)
+            implementation(libs.cmp.navigation3.ui)
+            // The app graph opens the database and the small stores itself.
+            implementation(libs.androidx.room.runtime)
+            implementation(libs.androidx.datastore.preferences.core)
+        }
+        androidMain.dependencies {
+            implementation(libs.androidx.activity.compose)
+            implementation(libs.androidx.navigation3.ui)
         }
         matching { it.name.startsWith("ios") }.configureEach {
             languageSettings.optIn("kotlinx.cinterop.ExperimentalForeignApi")
+        }
+        // Created by the screenshot plugin.
+        matching { it.name == "androidHostTest" }.configureEach {
+            // Fakes of a computer, which the tests of `:app` use too.
+            kotlin.srcDir("src/testShared/kotlin")
+            dependencies { implementation(libs.okhttp) }
         }
     }
 }

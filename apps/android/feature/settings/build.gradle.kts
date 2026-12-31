@@ -1,4 +1,8 @@
 plugins {
-    alias(libs.plugins.troupe.android.feature)
-    alias(libs.plugins.troupe.android.screenshots)
+    alias(libs.plugins.troupe.kmp.feature)
+    alias(libs.plugins.troupe.kmp.screenshots)
+}
+
+kotlin {
+    android {}
 }

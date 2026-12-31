@@ -1,11 +1,18 @@
 plugins {
-    alias(libs.plugins.troupe.android.feature)
-    alias(libs.plugins.troupe.android.screenshots)
+    alias(libs.plugins.troupe.kmp.feature)
+    alias(libs.plugins.troupe.kmp.screenshots)
 }
 
-dependencies {
-    // BackHandler for the drawer overlay and the sheets above it.
-    implementation(libs.androidx.activity.compose)
-    // The Terminal tab draws `:core:terminal` screens (cells, cursor, keys).
-    implementation(project(":core:terminal"))
+kotlin {
+    android {}
+
+    sourceSets {
+        commonMain.dependencies {
+            // The Terminal tab draws `:core:terminal` screens (cells, cursor, keys).
+            implementation(project(":core:terminal"))
+        }
+        matching { it.name.startsWith("ios") }.configureEach {
+            languageSettings.optIn("kotlinx.cinterop.ExperimentalForeignApi")
+        }
+    }
 }

@@ -52,7 +52,7 @@ Rerun the script after the mockup changes or after a screen's `mockup` changes. 
 | `mockup/` | The mockup images the table names, 412x915. |
 | `report.html.ts` | Renders the HTML report and the job summary. |
 
-The Android side is `apps/android/app/src/test/kotlin/dev/usetroupe/android/parity/`. `ParityFixture` reads the same `fixture.json` into the app's fakes and folds the transcripts with `TranscriptFold`. `ParityScreensTest` writes `app/build/outputs/parity/<screen>.png` and `<screen>.bounds.json` from each node's `testTag`.
+The Android side is `apps/android/shared/src/androidHostTest/kotlin/dev/usetroupe/android/parity/`. `ParityFixture` reads the same `fixture.json` into the app's fakes and folds the transcripts with `TranscriptFold`. `ParityScreensTest` writes `shared/build/outputs/parity/<screen>.png` and `<screen>.bounds.json` from each node's `testTag`.
 
 ## Run it
 
