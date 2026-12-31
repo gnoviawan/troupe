@@ -42,16 +42,14 @@ final class TourTests: XCTestCase {
         page.swipeUp(velocity: .slow)
         rest(1)
         try picture("\(theme)-3-parts")
-        for _ in 0 ..< 6 { page.swipeUp(velocity: .fast) }
-        rest(1.5)
         let last = part("Chat number 40")
-        XCTAssertTrue(last.exists, "The list did not reach its end")
+        XCTAssertTrue(swipe(until: last) { page.swipeUp(velocity: .fast) }, "The list did not reach its end in 15 swipes")
         XCTAssertLessThanOrEqual(last.frame.maxY, height - 34, "The last row stands under the home indicator")
         try picture("\(theme)-4-end")
-        for _ in 0 ..< 7 { page.swipeDown(velocity: .fast) }
-        rest(1)
+        let opener = part("Open the sheet")
+        XCTAssertTrue(swipe(until: opener) { page.swipeDown(velocity: .fast) }, "The list did not get back to its start in 15 swipes")
 
-        part("Open the sheet").tap()
+        opener.tap()
         let search = part("Search projects")
         XCTAssertTrue(search.waitForExistence(timeout: 5), "The sheet did not open")
         rest(1)
@@ -126,6 +124,16 @@ final class TourTests: XCTestCase {
         XCTAssertTrue(part("Search projects").waitForExistence(timeout: 5), "The swipe from the edge did not go back to the list")
         rest(1)
         try picture("window-2-back")
+    }
+
+    /// How far one swipe throws the list depends on how fast the Mac is, so this looks after each one. The last swipe takes
+    /// [row], which can be half in view, to the edge of the list.
+    private func swipe(until row: XCUIElement, by one: () -> Void) -> Bool {
+        for _ in 0 ..< 15 where !row.exists { one() }
+        guard row.exists else { return false }
+        one()
+        rest(1.5)
+        return row.exists
     }
 
     private func swipeBack() {
