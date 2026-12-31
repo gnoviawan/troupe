@@ -70,7 +70,7 @@ private data class LinkPasts(val onScreen: Boolean = false, val hosts: Map<Strin
  * [dev.usetroupe.android.session.SessionPort.shownLink].
  */
 @OptIn(ExperimentalCoroutinesApi::class)
-internal fun followLink(
+fun followLink(
     links: Flow<Map<String, LinkState>>,
     activeHostId: Flow<String?>,
     onScreen: Flow<Boolean>,

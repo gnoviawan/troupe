@@ -85,6 +85,7 @@ dependencies {
     implementation(project(":core:data"))
     implementation(project(":core:design"))
     implementation(project(":feature:chat"))
+    implementation(project(":feature:hosts"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     // ViewModels, lifecycle-aware collection, the process foreground signal.
