@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import dev.usetroupe.android.MainActivity
@@ -89,15 +90,18 @@ class AndroidNoticeBoard(private val context: Context) : NoticeBoard {
         }
     }
 
-    private companion object {
-        const val ID = 1
-        const val REVIEW = "Review"
-        const val REJECT = "Reject"
-        const val EXTRA_HOST = "dev.usetroupe.android.host"
-        const val EXTRA_CHAT = "dev.usetroupe.android.chat"
-        const val EXTRA_WAITING = "dev.usetroupe.android.waiting"
+    companion object {
+        /** From Android 12 on a button can wait for the phone's unlock. Before, it would work on a locked phone. */
+        val canAskToUnlock: Boolean get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
-        fun tag(key: NoticeKey): String = listOf(key.place.hostId, key.place.chatId.orEmpty(), key.waiting.orEmpty()).joinToString("/")
+        private const val ID = 1
+        private const val REVIEW = "Review"
+        private const val REJECT = "Reject"
+        private const val EXTRA_HOST = "dev.usetroupe.android.host"
+        private const val EXTRA_CHAT = "dev.usetroupe.android.chat"
+        private const val EXTRA_WAITING = "dev.usetroupe.android.waiting"
+
+        private fun tag(key: NoticeKey): String = listOf(key.place.hostId, key.place.chatId.orEmpty(), key.waiting.orEmpty()).joinToString("/")
     }
 }
 

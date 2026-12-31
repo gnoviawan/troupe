@@ -29,6 +29,7 @@ import dev.usetroupe.android.fakes.FakeConnectors.Companion.connector
 import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.FakeWorkspace
 import dev.usetroupe.android.fakes.Fixtures
+import dev.usetroupe.android.fakes.mediaOf
 import dev.usetroupe.android.feature.chat.composer.AddPage
 import dev.usetroupe.android.feature.chat.composer.AssistEvent
 import dev.usetroupe.android.feature.chat.composer.ChangesRequest
@@ -423,7 +424,7 @@ class ConnectorsViewModelTest {
 
     private fun TestScope.openChat(): ChatViewModel {
         ws.live("c1")
-        val chat = ChatViewModel(sessions, InMemoryLastPlaceStore(), compute = main.dispatcher, connectors = vm)
+        val chat = ChatViewModel(sessions, InMemoryLastPlaceStore(), compute = main.dispatcher, connectors = vm, mediaLoader = mediaOf(sessions))
         backgroundScope.launch { chat.composer.collect {} }
         chat.show("c1")
         runCurrent()

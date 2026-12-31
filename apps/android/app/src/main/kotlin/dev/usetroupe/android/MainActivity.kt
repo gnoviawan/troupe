@@ -7,12 +7,16 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import dev.usetroupe.android.core.design.PhoneClock
 import dev.usetroupe.android.nav.AppRoot
 import dev.usetroupe.android.notifications.NoticeTap
 import dev.usetroupe.android.notifications.NoticeTaps
 import dev.usetroupe.android.platform.AndroidPhone
 import dev.usetroupe.android.ui.HostsViewModel
+import kotlinx.coroutines.launch
 
 /**
  * The only activity. It shows [AppRoot], polls the Connect sign-in when the user comes back, and
@@ -30,6 +34,9 @@ class MainActivity : ComponentActivity() {
         // Before the first screen, so a cold start opens this chat's computer and not the last one.
         if (savedInstanceState == null && !intent.isFromRecents) NoticeTap.placeOf(intent)?.let(noticeTaps::tap)
         val phone = AndroidPhone(this)
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) { c.signInUrls.collect(phone::openSignIn) }
+        }
         setContent {
             AppRoot(
                 graph = c,

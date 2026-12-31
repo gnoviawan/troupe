@@ -36,14 +36,13 @@ private const val SHARE_DIR = "composer/share"
  * Android 10 that needs the storage permission, which this app doesn't ask for, so it answers
  * false there.
  */
-suspend fun saveMedia(context: Context, item: ReplyMediaItem, open: suspend (url: String) -> MediaSource?): Boolean = withContext(Dispatchers.IO) {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) insertIntoMediaStore(context.applicationContext, item, open) else false
+suspend fun saveMedia(context: Context, item: ReplyMediaItem, loader: ReplyMediaLoader): Boolean = withContext(Dispatchers.IO) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) insertIntoMediaStore(context.applicationContext, item, loader) else false
 }
 
 @RequiresApi(Build.VERSION_CODES.Q)
-private suspend fun insertIntoMediaStore(context: Context, item: ReplyMediaItem, open: suspend (url: String) -> MediaSource?): Boolean {
-    val source = open(item.url) ?: return false
-    return source.use { src ->
+private suspend fun insertIntoMediaStore(context: Context, item: ReplyMediaItem, loader: ReplyMediaLoader): Boolean {
+    return loader.read(item.url) { src ->
         val mime = exportMime(item, src.mime)
         val volume = MediaStore.VOLUME_EXTERNAL_PRIMARY
         val (collection: Uri, folder: String) = when (item.kind) {
@@ -62,7 +61,7 @@ private suspend fun insertIntoMediaStore(context: Context, item: ReplyMediaItem,
             resolver.insert(collection, values)
         } catch (_: IllegalArgumentException) {
             null
-        } ?: return false
+        } ?: return@read false
         val copied = try {
             resolver.openOutputStream(uri)?.use { copyCapped(src.source.inputStream(), it) } == true
         } catch (_: IOException) {
@@ -74,7 +73,7 @@ private suspend fun insertIntoMediaStore(context: Context, item: ReplyMediaItem,
             resolver.delete(uri, null, null)
         }
         copied
-    }
+    } == true
 }
 
 /**
@@ -82,9 +81,9 @@ private suspend fun insertIntoMediaStore(context: Context, item: ReplyMediaItem,
  * FileProvider. False when the bytes couldn't be fetched or nothing can receive them. The
  * previous share's file is dropped first, so the folder holds one file at most.
  */
-suspend fun shareMedia(context: Context, item: ReplyMediaItem, open: suspend (url: String) -> MediaSource?): Boolean {
+suspend fun shareMedia(context: Context, item: ReplyMediaItem, loader: ReplyMediaLoader): Boolean {
     val app = context.applicationContext
-    val (file, mime) = withContext(Dispatchers.IO) { writeShareFile(app, item, open) } ?: return false
+    val (file, mime) = withContext(Dispatchers.IO) { writeShareFile(app, item, loader) } ?: return false
     val uri = FileProvider.getUriForFile(app, "${app.packageName}.composer.files", file)
     val send = Intent(Intent.ACTION_SEND).apply {
         type = mime
@@ -103,12 +102,11 @@ suspend fun shareMedia(context: Context, item: ReplyMediaItem, open: suspend (ur
     }
 }
 
-private suspend fun writeShareFile(context: Context, item: ReplyMediaItem, open: suspend (url: String) -> MediaSource?): Pair<File, String>? {
+private suspend fun writeShareFile(context: Context, item: ReplyMediaItem, loader: ReplyMediaLoader): Pair<File, String>? {
     val dir = File(context.cacheDir, SHARE_DIR)
     dir.deleteRecursively()
     if (!dir.mkdirs() && !dir.isDirectory) return null
-    val source = open(item.url) ?: return null
-    return source.use { src ->
+    return loader.read(item.url) { src ->
         val mime = exportMime(item, src.mime)
         val file = File(dir, exportFileName(item, mime))
         val copied = try {

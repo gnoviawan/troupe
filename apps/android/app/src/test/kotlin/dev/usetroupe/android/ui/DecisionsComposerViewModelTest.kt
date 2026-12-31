@@ -17,6 +17,7 @@ import dev.usetroupe.android.core.model.ToolKind
 import dev.usetroupe.android.core.model.TurnId
 import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.FakeWorkspace
+import dev.usetroupe.android.fakes.mediaOf
 import dev.usetroupe.android.feature.chat.composer.ChangesRequest
 import dev.usetroupe.android.feature.chat.composer.ComposerDraft
 import dev.usetroupe.android.feature.chat.composer.ComposerEvent
@@ -72,7 +73,7 @@ class DecisionsComposerViewModelTest {
         open(FakeSessions(ws, link))
 
     private fun TestScope.open(sessions: FakeSessions): ChatViewModel {
-        val vm = ChatViewModel(sessions, InMemoryLastPlaceStore(), compute = main.dispatcher)
+        val vm = ChatViewModel(sessions, InMemoryLastPlaceStore(), compute = main.dispatcher, mediaLoader = mediaOf(sessions))
         backgroundScope.launch { vm.composer.collect {} }
         backgroundScope.launch { vm.status.collect {} }
         vm.show("c1")

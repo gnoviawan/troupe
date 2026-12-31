@@ -5,10 +5,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.usetroupe.android.AppGraph
 import dev.usetroupe.android.core.design.DarkBars
@@ -43,6 +40,9 @@ import kotlinx.coroutines.launch
  * navigation. The shell of each phone shows this and nothing else.
  *
  * A screen model outlives the window, so it gets [services] and never [phone].
+ *
+ * The shell itself opens the pages of [AppGraph.signInUrls] while its window is on screen. They are not
+ * repeated, so it has to listen before the first frame, also when the window was made anew.
  */
 @Composable
 fun AppRoot(
@@ -55,10 +55,6 @@ fun AppRoot(
     /** Back on the first screen. */
     onExit: () -> Unit,
 ) {
-    val lifecycle = LocalLifecycleOwner.current
-    LaunchedEffect(lifecycle) {
-        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { graph.signInUrls.collect(phone::openSignIn) }
-    }
     val dark = graph.appearance.mode.collectAsStateWithLifecycle().value.isDark(isSystemInDarkTheme())
     val darkBars = remember { DarkBars() }
     LaunchedEffect(dark, darkBars.status, darkBars.navigation) { phone.followTheme(dark || darkBars.status, dark || darkBars.navigation) }
@@ -129,7 +125,7 @@ private fun appViewModels(graph: AppGraph, services: PhoneServices, noticeTaps: 
                 computerName = computerName,
                 connectors = connectors,
                 modelUses = graph.modelUses,
-                media = graph.media ?: replyMediaLoader(graph.sessions, services.webMedia, services.videoReader),
+                mediaLoader = graph.media ?: replyMediaLoader(graph.sessions, services.webMedia, services.videoReader),
             )
         },
         launcher = launcher,

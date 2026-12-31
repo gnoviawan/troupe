@@ -32,6 +32,7 @@ import dev.usetroupe.android.drafts.FileDraftStore
 import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.FakeWorkspace
 import dev.usetroupe.android.fakes.Fixtures
+import dev.usetroupe.android.fakes.mediaOf
 import dev.usetroupe.android.feature.chat.composer.AgentQuestion
 import dev.usetroupe.android.feature.chat.composer.ComposerDraft
 import dev.usetroupe.android.feature.chat.composer.ComposerEvent
@@ -108,7 +109,7 @@ class NothingLostTest {
         var chat = window()
             private set
 
-        private fun window() = ChatViewModel(sessions, InMemoryLastPlaceStore(), clock = { Fixtures.NOW }, compute = main.dispatcher, starts = launcher.starts, drafts = keeper, questionOf = questionOf)
+        private fun window() = ChatViewModel(sessions, InMemoryLastPlaceStore(), clock = { Fixtures.NOW }, compute = main.dispatcher, starts = launcher.starts, drafts = keeper, questionOf = questionOf, mediaLoader = mediaOf(sessions))
 
         init {
             keeper.follow(sessions.workspace)

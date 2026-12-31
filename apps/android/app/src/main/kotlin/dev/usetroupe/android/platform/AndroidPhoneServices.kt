@@ -64,11 +64,11 @@ internal class AndroidPhoneServices(context: Context) : PhoneServices {
 
     override val push by lazy { UnifiedPushTransport(app) }
     override val board by lazy { AndroidNoticeBoard(app) }
-    override val canAskToUnlock get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    override val canAskToUnlock get() = AndroidNoticeBoard.canAskToUnlock
 
     override fun keepAwake(): AutoCloseable = KeepAwake(app)
 
-    override val webMedia get() = OkHttpWebMedia
+    override val webMedia by lazy { OkHttpWebMedia() }
     override val videoReader get() = RetrieverVideoReader
     override val signInCallback by lazy { LoopbackCallback() }
 

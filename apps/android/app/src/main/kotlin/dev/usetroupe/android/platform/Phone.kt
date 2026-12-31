@@ -1,7 +1,7 @@
 package dev.usetroupe.android.platform
 
 import dev.usetroupe.android.feature.chat.transcript.media.ReplyMediaItem
-import dev.usetroupe.android.ui.MediaSource
+import dev.usetroupe.android.ui.ReplyMediaLoader
 
 /** What the screens ask of the phone around the app. It belongs to the window, so no screen model may keep it. */
 interface Phone {
@@ -14,11 +14,11 @@ interface Phone {
     /** Offers [text] to the other apps. */
     fun share(text: String)
 
-    /** Offers the file of [item], whose bytes [open] fetches, to the other apps; false when it cannot be had or nothing takes it. */
-    suspend fun share(item: ReplyMediaItem, open: suspend (url: String) -> MediaSource?): Boolean
+    /** Offers the file of [item], whose bytes [loader] has, to the other apps; false when it cannot be had or nothing takes it. */
+    suspend fun share(item: ReplyMediaItem, loader: ReplyMediaLoader): Boolean
 
     /** Puts the file of [item] with the person's own pictures, videos or music; false when that did not work. */
-    suspend fun save(item: ReplyMediaItem, open: suspend (url: String) -> MediaSource?): Boolean
+    suspend fun save(item: ReplyMediaItem, loader: ReplyMediaLoader): Boolean
 
     /** Says [line] over everything for a moment. */
     fun say(line: String)

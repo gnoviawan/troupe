@@ -21,7 +21,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import dev.usetroupe.android.MainActivity
 import dev.usetroupe.android.feature.chat.transcript.media.ReplyMediaItem
-import dev.usetroupe.android.ui.MediaSource
+import dev.usetroupe.android.ui.ReplyMediaLoader
 import dev.usetroupe.android.ui.saveMedia
 import dev.usetroupe.android.ui.shareMedia
 
@@ -37,9 +37,9 @@ internal class AndroidPhone(private val activity: ComponentActivity) : Phone {
         activity.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
-    override suspend fun share(item: ReplyMediaItem, open: suspend (url: String) -> MediaSource?) = shareMedia(activity, item, open)
+    override suspend fun share(item: ReplyMediaItem, loader: ReplyMediaLoader) = shareMedia(activity, item, loader)
 
-    override suspend fun save(item: ReplyMediaItem, open: suspend (url: String) -> MediaSource?) = saveMedia(activity, item, open)
+    override suspend fun save(item: ReplyMediaItem, loader: ReplyMediaLoader) = saveMedia(activity, item, loader)
 
     override fun say(line: String) = Toast.makeText(activity, line, Toast.LENGTH_SHORT).show()
 

@@ -41,6 +41,7 @@ import okio.FileSystem
 import okio.IOException
 import okio.Path
 import okio.buffer
+import okio.use
 
 /** The host's own limit for a picture (`media_bytes.rs`), for one from an address or a `data:` url. */
 private const val IMAGE_MAX_BYTES = 25L * 1024 * 1024
@@ -70,8 +71,8 @@ class ReplyMediaLoader(
     private val shapes: PictureShapes = PictureShapes(),
     private val reach: (hostId: String) -> Flow<Reach> = { flowOf(Reach.Here) },
     private val reconnected: (suspend (hostId: String) -> Unit)? = null,
-    private val web: WebMedia = WebMedia.None,
-    private val videoReader: VideoReader = VideoReader.None,
+    private val web: WebMedia,
+    private val videoReader: VideoReader,
 ) : MediaLoader {
     private data class Key(val url: String, val maxPx: Int)
 
@@ -223,16 +224,15 @@ class ReplyMediaLoader(
         shapes[key.url] = bitmap.width.toFloat() / bitmap.height
     }
 
-    private suspend fun fetchImage(url: String, onRatio: (Float) -> Unit): ByteArray? = opened(url)?.use { image ->
-        if (image.length > IMAGE_MAX_BYTES) return null
-        readCapped(image.source, IMAGE_MAX_BYTES) { head -> pictureRatio(head)?.let(onRatio) }
+    private suspend fun fetchImage(url: String, onRatio: (Float) -> Unit): ByteArray? = lend(url) { image ->
+        if (image.length > IMAGE_MAX_BYTES) null else readCapped(image.source, IMAGE_MAX_BYTES) { head -> pictureRatio(head)?.let(onRatio) }
     }
 
-    /** Opens a `data:` or https url; null for any other. */
-    private suspend fun opened(url: String): MediaSource? {
-        val data = parseDataUrl(url) ?: return httpsUrl(url)?.let { web.open(it) }
+    /** Lends the bytes of a `data:` or https url; null for any other. */
+    private suspend fun <T : Any> lend(url: String, use: suspend (MediaSource) -> T?): T? {
+        val data = parseDataUrl(url) ?: return httpsUrl(url)?.let { web.read(it, use) }
         val bytes = data.bytes() ?: return null
-        return MediaSource(data.mime.ifEmpty { null }, bytes.size.toLong(), Buffer().write(bytes))
+        return use(MediaSource(data.mime.ifEmpty { null }, bytes.size.toLong(), Buffer().write(bytes)))
     }
 
     /** What the computer says of one of its files; for the copy on the phone see [followVideo]. */
@@ -293,15 +293,16 @@ class ReplyMediaLoader(
         }
     }
 
-    /** The bytes behind [url] for save and share; null when they cannot be had. Close it. */
-    suspend fun open(url: String): MediaSource? {
-        val file = ComputerFile.of(url) ?: return withContext(ioDispatcher) { opened(url) }
-        val got = bytesOf(file) as? ComputerFiles.Answer.Got ?: return null
-        return try {
-            MediaSource(mediaMime(url), got.file.length(), disk.source(got.file).buffer())
+    /** Lends [use] the bytes behind [url] for save and share, and closes them; null when they cannot be had. */
+    suspend fun <T : Any> read(url: String, use: suspend (MediaSource) -> T?): T? = withContext(ioDispatcher) {
+        val file = ComputerFile.of(url) ?: return@withContext lend(url, use)
+        val got = bytesOf(file) as? ComputerFiles.Answer.Got ?: return@withContext null
+        val copy = try {
+            disk.source(got.file).buffer()
         } catch (_: IOException) {
-            null
+            return@withContext null
         }
+        copy.use { use(MediaSource(mediaMime(url), got.file.length(), it)) }
     }
 
     /** The video at [url], or its copy on the phone. */
@@ -316,7 +317,7 @@ class ReplyMediaLoader(
 private fun httpsUrl(url: String): String? = url.trim().takeIf { it.startsWith("https://", ignoreCase = true) }
 
 /** The loader of the computers [sessions] reaches. The system's temporary folder is the app's own cache folder on a phone. */
-fun replyMediaLoader(sessions: SessionPort, web: WebMedia = WebMedia.None, videoReader: VideoReader = VideoReader.None): ReplyMediaLoader {
+fun replyMediaLoader(sessions: SessionPort, web: WebMedia, videoReader: VideoReader): ReplyMediaLoader {
     val cache = FileSystem.SYSTEM_TEMPORARY_DIRECTORY
     return ReplyMediaLoader(
         ComputerFiles(cache / "computer-media") { host -> sessions.workspace.value?.takeIf { it.hostId == host }?.media },

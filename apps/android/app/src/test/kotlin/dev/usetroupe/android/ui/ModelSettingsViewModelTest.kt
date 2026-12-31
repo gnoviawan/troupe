@@ -22,6 +22,7 @@ import dev.usetroupe.android.core.model.SessionModelState
 import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.FakeWorkspace
 import dev.usetroupe.android.fakes.Fixtures
+import dev.usetroupe.android.fakes.mediaOf
 import dev.usetroupe.android.feature.chat.composer.AgentOption
 import dev.usetroupe.android.feature.chat.composer.AgentSettings
 import dev.usetroupe.android.feature.chat.composer.ComposerDraft
@@ -700,7 +701,7 @@ class ModelSettingsViewModelTest {
     }
 
     private fun TestScope.chat(starts: StateFlow<Map<String, ChatStart>> = MutableStateFlow(emptyMap())): ChatViewModel {
-        val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), clock = { now }, compute = main.dispatcher, starts = starts, modelUses = uses)
+        val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), clock = { now }, compute = main.dispatcher, starts = starts, modelUses = uses, mediaLoader = mediaOf())
         backgroundScope.launch { vm.composer.collect {} }
         vm.show("c2")
         runCurrent()

@@ -256,8 +256,14 @@ object WorkMapping {
     // ---- tool calls ----------------------------------------------------------------------------
 
     /** Every tool card as F3b's [WorkToolCall], with the subagent records and their child calls resolved. */
-    fun toolCalls(model: TranscriptModel): List<WorkToolCall> {
-        val items = model.items.filterIsInstance<TranscriptItem.ToolCall>()
+    fun toolCalls(model: TranscriptModel): List<WorkToolCall> = toolCalls(model.items.filterIsInstance<TranscriptItem.ToolCall>())
+
+    /** Only the calls [subagents] looks at, and what those subagents called: cheap enough for a tap to wait for. */
+    fun subagentCalls(model: TranscriptModel): List<WorkToolCall> = toolCalls(
+        model.items.filterIsInstance<TranscriptItem.ToolCall>().filter { subagentRecord(it.meta) != null || parentToolUseId(it.meta as? JsonObject) != null },
+    )
+
+    private fun toolCalls(items: List<TranscriptItem.ToolCall>): List<WorkToolCall> {
         val base = items.map(::baseToolCall)
         val children = base.filter { it.parentToolCallId != null }.groupBy { it.parentToolCallId }
         return items.zip(base) { item, call ->
