@@ -270,6 +270,12 @@ fn one_path_status(cwd: &str, path: &str) -> Option<std::process::Output> {
     GitTracker::run_git_command_literal(cwd, &args, GIT_READ_TIMEOUT_MS)
 }
 
+/// [`git_path_base`] for a command that changes something. A client's path starts at the top of
+/// the repository; from the project's folder it could name another file there.
+fn write_base(cwd: &str) -> Result<String, String> {
+    git_known_path_base(cwd).ok_or_else(|| "git found no repository in this folder".to_string())
+}
+
 pub fn git_get_diff(cwd: &str, path: &str, staged: bool) -> Result<String, String> {
     let cwd = &git_path_base(cwd);
     if is_git_ignored(cwd, path)? {
@@ -469,7 +475,7 @@ pub fn git_create_branch(cwd: &str, branch: &str, start_ref: Option<&str>) -> Re
 
 /// Stage a single file (`git add -- <path>`). Works for modified and untracked files.
 pub fn git_stage_file(cwd: &str, path: &str) -> Result<(), String> {
-    git_path_command_result(&git_path_base(cwd), &["add", "--", path], "git add")
+    git_path_command_result(&write_base(cwd)?, &["add", "--", path], "git add")
 }
 
 /// Unstage a single file.
@@ -480,7 +486,7 @@ pub fn git_stage_file(cwd: &str, path: &str) -> Result<(), String> {
 /// (Git >= 2.23). With no commits yet there is no HEAD to reset to, so the
 /// entry is removed from the index while the working-tree file is kept intact.
 pub fn git_unstage_file(cwd: &str, path: &str) -> Result<(), String> {
-    let cwd = &git_path_base(cwd);
+    let cwd = &write_base(cwd)?;
     if repo_has_head(cwd) {
         git_path_command_result(cwd, &["reset", "-q", "HEAD", "--", path], "git reset")
     } else {
@@ -522,7 +528,7 @@ fn run_git_with_input(
 /// renderer from the displayed diff.
 fn run_git_apply(cwd: &str, args: &[&str], patch: &str) -> Result<(), String> {
     // From a folder inside the repository, git leaves out the files outside it without a word.
-    let output = run_git_with_input(&git_path_base(cwd), args, patch.as_bytes(), GIT_WRITE_TIMEOUT_MS)?;
+    let output = run_git_with_input(&write_base(cwd)?, args, patch.as_bytes(), GIT_WRITE_TIMEOUT_MS)?;
     if output.status.success() {
         Ok(())
     } else {
@@ -576,7 +582,7 @@ fn delete_untracked_path(cwd: &str, path: &str) -> Result<(), String> {
 /// tracked changes revert the working tree to the index (`git checkout -- <path>`),
 /// which preserves any staged content. A clean/unknown path is a no-op.
 pub fn git_discard_file(cwd: &str, path: &str) -> Result<(), String> {
-    let cwd = &git_path_base(cwd);
+    let cwd = &write_base(cwd)?;
     let status_output =
         one_path_status(cwd, path)
         .ok_or_else(|| "Failed to run git status".to_string())?;

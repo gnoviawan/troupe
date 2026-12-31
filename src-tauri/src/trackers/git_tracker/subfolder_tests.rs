@@ -100,3 +100,26 @@ fn a_path_starts_at_the_top_of_the_work_tree() {
     assert_eq!(base(plain.path()), plain.path(), "no repository");
     std::fs::remove_dir_all(&repo).ok();
 }
+
+/// When git can't tell the top of the repository, a path from there could name another file in the
+/// project's folder. So nothing is changed, and nobody is told that it was.
+#[test]
+fn nothing_is_changed_when_the_repository_is_not_found() {
+    if git_missing() {
+        return;
+    }
+    let plain = tempfile::tempdir().unwrap();
+    std::fs::write(plain.path().join("a.txt"), "one\n").unwrap();
+    let cwd = plain.path().to_str().unwrap();
+    let patch = "--- a/a.txt\n+++ b/a.txt\n@@ -1 +1,2 @@\n one\n+two\n";
+    for (action, result) in [
+        ("stage", git_stage_file(cwd, "a.txt")),
+        ("unstage", git_unstage_file(cwd, "a.txt")),
+        ("discard", git_discard_file(cwd, "a.txt")),
+        ("stage a hunk", git_stage_hunk(cwd, "a.txt", patch)),
+        ("unstage a hunk", git_unstage_hunk(cwd, "a.txt", patch)),
+    ] {
+        let error = result.expect_err(action);
+        assert_eq!(error, "git found no repository in this folder", "{action}");
+    }
+}

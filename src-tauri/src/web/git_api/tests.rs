@@ -72,6 +72,8 @@ fn test_router(state: AppState) -> axum::Router {
         .route("/git/stage", post(stage))
         .route("/git/unstage", post(unstage))
         .route("/git/discard", post(discard))
+        .route("/git/stage-hunk", post(crate::web::git_hunk_api::stage_hunk))
+        .route("/git/unstage-hunk", post(crate::web::git_hunk_api::unstage_hunk))
         .route("/git/log", post(get_log))
         .route("/git/commit", post(commit))
         .route("/git/push", post(push))
@@ -384,10 +386,12 @@ async fn a_credential_in_the_project_is_not_shown_or_staged() {
     std::fs::write(&secret, "hunter2").expect("write");
     crate::web::host_secrets::protect(&secret);
     let state = test_state(&repo.join("app"));
-    for uri in ["/git/diff", "/git/stage", "/git/discard"] {
-        let request =
-            serde_json::json!({ "cwd": repo.join("app"), "path": "app/host.token", "staged": false });
-        let resp = post_json(state.clone(), uri, &request).await;
+    let routes = ["diff", "stage", "discard", "stage-hunk", "unstage-hunk"];
+    for uri in routes.map(|route| format!("/git/{route}")) {
+        let request = serde_json::json!({
+            "cwd": repo.join("app"), "path": "app/host.token", "staged": false, "hunkPatch": "",
+        });
+        let resp = post_json(state.clone(), &uri, &request).await;
         let body: IpcBody<serde_json::Value> = body_as(resp.into_body()).await;
         assert_eq!(body.code.as_deref(), Some("FORBIDDEN"), "{uri}");
     }

@@ -28,7 +28,9 @@ use serde::Deserialize;
 use crate::trackers::git_tracker;
 use crate::web::command_ledger::{fingerprint_of, no_entity, run_http};
 use crate::web::fs_api::IpcBody;
-use crate::web::git_api::{cwd_string, outside_project_refusal, path_base, resolve_cwd};
+use crate::web::git_api::{
+    cwd_string, host_credential_refusal, outside_project_refusal, path_base, resolve_cwd,
+};
 use crate::web::ws::AppState;
 
 /// `POST /git/stage-hunk | unstage-hunk { cwd, path, hunkPatch }` body.
@@ -127,7 +129,9 @@ async fn run_hunk_write(
         Ok(base) => base,
         Err(refused) => return refused,
     };
-    if let Some(refused) = outside_project_refusal(&cwd, &req.path, peer, state) {
+    if let Some(refused) = host_credential_refusal(&cwd, &req.path)
+        .or_else(|| outside_project_refusal(&cwd, &req.path, peer, state))
+    {
         return refused;
     }
     let cwd_for_log = cwd.clone();
