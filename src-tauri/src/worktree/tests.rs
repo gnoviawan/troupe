@@ -648,6 +648,58 @@ fn test_copy_worktree_include_files_skips_symlink() {
     assert!(result.skipped.iter().any(|s| s.reason == "symlink"));
 }
 
+/// An ignored folder is not in a new worktree. The files in it are what the list is for.
+#[test]
+fn an_included_file_is_copied_into_a_folder_the_worktree_lacks() {
+    let project = tempfile::tempdir().unwrap();
+    let worktree = tempfile::tempdir().unwrap();
+    let write = |file: &str| {
+        let path = project.path().join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, file).unwrap();
+    };
+    write("config/local/.env");
+    write("config/local/keys/dev.env");
+    std::fs::write(project.path().join(".worktree-include"), "config/local/**\n").unwrap();
+    let result = WorktreeManager::copy_worktree_include_files(
+        project.path().to_str().unwrap(),
+        worktree.path().to_str().unwrap(),
+    )
+    .expect("a copy");
+    for file in ["config/local/.env", "config/local/keys/dev.env"] {
+        let copy = std::fs::read_to_string(worktree.path().join(file)).ok();
+        assert_eq!(copy.as_deref(), Some(file), "{:?}", result.skipped.iter().map(|s| &s.reason).collect::<Vec<_>>());
+    }
+    assert_eq!((result.copied, result.skipped.len()), (2, 0));
+}
+
+/// A folder of the worktree that is a link must not carry a copy out of it, not even below a
+/// folder that would have to be made.
+#[cfg(unix)]
+#[test]
+fn an_included_file_never_leaves_the_worktree_through_a_link() {
+    use std::os::unix::fs::symlink;
+    let project = tempfile::tempdir().unwrap();
+    let worktree = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    for folder in ["out", "nowhere"] {
+        std::fs::create_dir_all(project.path().join(folder).join("deep")).unwrap();
+        std::fs::write(project.path().join(folder).join("deep/.env"), "x").unwrap();
+    }
+    std::fs::write(project.path().join(".worktree-include"), "**/.env\n").unwrap();
+    symlink(outside.path(), worktree.path().join("out")).unwrap();
+    symlink(outside.path().join("gone"), worktree.path().join("nowhere")).unwrap();
+    let result = WorktreeManager::copy_worktree_include_files(
+        project.path().to_str().unwrap(),
+        worktree.path().to_str().unwrap(),
+    )
+    .expect("a result");
+    assert_eq!(result.copied, 0);
+    let reasons: Vec<_> = result.skipped.iter().map(|s| s.reason.as_str()).collect();
+    assert_eq!(reasons, ["path-escape", "path-escape"]);
+    assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
+}
+
 #[test]
 fn test_copy_worktree_include_files_skips_already_present() {
     let project = tempfile::tempdir().unwrap();
