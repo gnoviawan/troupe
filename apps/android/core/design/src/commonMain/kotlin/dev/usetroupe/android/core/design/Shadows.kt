@@ -12,6 +12,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
+import kotlin.math.pow
 
 /** One CSS `box-shadow` layer: `[inset] x y blur spread color`. */
 @Immutable
@@ -111,7 +112,7 @@ data class TroupeShadow(val layers: List<ShadowLayer>) {
         }
 
         private fun srgbFromLinear(c: Float): Float =
-            if (c <= 0.0031308f) 12.92f * c else (1.055f * Math.pow(c.toDouble(), 1 / 2.4) - 0.055).toFloat()
+            if (c <= 0.0031308f) 12.92f * c else (1.055f * c.toDouble().pow(1 / 2.4) - 0.055).toFloat()
     }
 }
 

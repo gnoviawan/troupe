@@ -1,6 +1,5 @@
 package dev.usetroupe.android.core.design
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.BoxScope
@@ -67,7 +66,7 @@ fun BoxScope.TroupePopover(
     width: Dp = 320.dp,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    BackHandler(enabled = visible, onBack = onDismissRequest)
+    SystemBackHandler(enabled = visible, onBack = onDismissRequest)
     val trigger = anchor.bounds
     val motion = rememberMenuMotion(visible && trigger != null)
     if (!motion.rendered || trigger == null) return

@@ -1,0 +1,156 @@
+package dev.usetroupe.android.core.design
+
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.PixelMap
+import androidx.compose.ui.graphics.toPixelMap
+import kotlin.math.abs
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.time.measureTime
+import platform.Foundation.NSProcessInfo
+
+/** What Skia draws of the files that the Android tests give to AndroidSVG. */
+class SvgOnIphoneTest {
+    private val orange = Color(0xFFFF6600)
+    private val rect = "<rect width='32' height='32' fill='#ff6600'/>"
+
+    private fun svg(body: String, root: String = "viewBox='0 0 32 32'") = "<svg xmlns='http://www.w3.org/2000/svg' $root>$body</svg>"
+
+    private fun drawn(svg: String, dark: Boolean = true): PixelMap? = drawSvgFile(svg, 96, dark)?.toPixelMap()
+
+    private fun assertColor(expected: Color, actual: Color, about: String) = assertTrue(
+        maxOf(abs(expected.red - actual.red), abs(expected.green - actual.green), abs(expected.blue - actual.blue), abs(expected.alpha - actual.alpha)) < 0.02f,
+        "$about: expected $expected, was $actual",
+    )
+
+    @Test
+    fun whatIconsAreMadeOfIsDrawn() {
+        mapOf(
+            "a shape" to svg(rect),
+            "a size and no box" to svg(rect, "width='32' height='32px'"),
+            "a size beside a box" to svg(rect, "width='500' height='500' viewBox='0 0 32 32'"),
+            "a clip" to svg("<clipPath id='c'><use href='#r'/></clipPath><defs><rect id='r' width='32' height='32'/></defs><g clip-path='url(#c)'>$rect</g>"),
+            "a pattern" to svg("<pattern id='p' width='8' height='8' patternUnits='userSpaceOnUse'>$rect</pattern><rect width='32' height='32' fill='url(#p)'/>"),
+            "a copy" to svg("<defs><g id='r'>$rect</g></defs><use href='#r'/>"),
+            "a symbol" to svg("<symbol id='r' viewBox='0 0 32 32'>$rect</symbol><use href='#r'/>"),
+            "a name with a plus beside a style" to svg("<title>C++</title><style>rect{fill:#ff6600}</style><rect width='32' height='32'/>"),
+            "a style in CDATA" to svg("<style><![CDATA[.a{fill:#ff6600}]]></style><rect class='a' width='32' height='32'/>"),
+            "a declaration and a doctype" to
+                "<?xml version='1.0' encoding='UTF-8'?><!-- made by hand --><!DOCTYPE svg PUBLIC '-//W3C//DTD SVG 1.1//EN' 'http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd'>" + svg(rect),
+            "a rule for a shape in a group" to svg("<style>/* mark */ .a > g rect{fill:#ff6600}</style><g class='a'><g><rect width='32' height='32'/></g></g>"),
+            "the more exact rule" to svg("<style>#r{fill:#ff6600}.b{fill:#00f}rect{fill:#0f0}</style><rect id='r' class='b' fill='#fff' width='32' height='32'/>"),
+            "its own style over every rule" to svg("<style>#r{fill:#0f0}</style><rect id='r' style='fill:#ff6600' width='32' height='32'/>"),
+            "a wide colour" to svg("<rect width='32' height='32' style='fill:#000;fill:color(display-p3 1 0.4 0)'/>"),
+        ).forEach { (what, file) ->
+            val picture = assertNotNull(drawn(file), what)
+            listOf(4 to 4, 48 to 48, 91 to 91).forEach { (x, y) -> assertColor(orange, picture[x, y], "$what at $x, $y") }
+        }
+    }
+
+    @Test
+    fun aRuleForAnotherPlaceDoesNotFit() {
+        val file = svg("<style>.a > rect{fill:#000}b rect{fill:#000}rect:hover{fill:#000}g+rect{fill:#000}@media print{rect{fill:#000}}</style><g class='a'><g>$rect</g></g>")
+        assertColor(orange, assertNotNull(drawn(file))[48, 48], "the shape's own colour")
+    }
+
+    @Test
+    fun theThemeOfTheAppPicksThePartOfTheSheet() {
+        val file = svg("<style>path{fill:#ff6600}@media (prefers-color-scheme: dark){path{fill:#00ff66}}</style><path d='M0 0h32v32H0z'/>")
+        assertColor(Color(0xFF00FF66), assertNotNull(drawn(file, dark = true))[48, 48], "dark")
+        assertColor(orange, assertNotNull(drawn(file, dark = false))[48, 48], "light")
+    }
+
+    @Test
+    fun aWideLogoIsWhole() {
+        val picture = assertNotNull(drawn(svg("<rect width='30' height='30' fill='#ff6600'/><rect x='90' width='30' height='30' fill='#ff6600'/>", "viewBox='0 0 120 30'")))
+        assertColor(orange, picture[4, 48], "its start")
+        assertColor(orange, picture[91, 48], "its end")
+        assertEquals(0f, picture[4, 20].alpha, "over it")
+    }
+
+    /** What a file of a few bytes can ask for. Here nothing can stop Skia, so none of it may reach it. */
+    @Test
+    fun aFileThatAsksForTooMuchIsRefusedInTime() {
+        val levels = 0 until 40
+        mapOf(
+            "copies of copies" to svg("<defs><g id='u40'>$rect</g>" + levels.joinToString("") { "<g id='u$it'><use href='#u${it + 1}'/><use href='#u${it + 1}'/></g>" } + "</defs><use href='#u0'/>"),
+            "a copy of itself" to svg("<g id='a'><use href='#a'/>$rect</g>"),
+            "two copies of each other" to svg("<g id='a'><use href='#b'/></g><g id='b'><use href='#a'/></g>$rect"),
+            "a clip by itself" to svg("<clipPath id='c'><rect width='32' height='32' clip-path='url(#c)'/></clipPath><g clip-path='url(#c)'>$rect</g>"),
+            "a paint of itself" to svg("<pattern id='p' width='8' height='8'><rect width='8' height='8' fill='url(#p)'/></pattern><rect width='32' height='32' fill='url(#p)'/>"),
+            "clips of clips" to svg("<clipPath id='c40'>$rect</clipPath>" + levels.joinToString("") { "<clipPath id='c$it'>" + "<rect width='32' height='32' clip-path='url(#c${it + 1})'/>".repeat(2) + "</clipPath>" } + "<g clip-path='url(#c0)'>$rect</g>"),
+            "a pattern of patterns" to
+                svg((0 until 6).joinToString("") { "<pattern id='p$it' width='32' height='32' patternUnits='userSpaceOnUse'><g fill='url(#p${it + 1})'>${"<rect width='1' height='1'/>".repeat(50)}</g></pattern>" } + "<pattern id='p6'>$rect</pattern><rect width='32' height='32' fill='url(#p0)'/>"),
+            "tags within tags" to svg("<g>".repeat(4_000) + rect + "</g>".repeat(4_000)),
+            "an entity" to "<!DOCTYPE svg [<!ENTITY a 'b'>]>" + svg(rect).replace("<rect", "<!ENTITY a><rect"),
+            "a script" to svg("<script>1</script>$rect"),
+            "a picture" to svg("<image width='32' height='32' href='https://example.com/a.png'/>$rect"),
+            "a picture under another prefix" to svg("<s:image xmlns:s='http://www.w3.org/2000/svg' width='32' height='32'/>$rect"),
+            "a broken file" to "<svg",
+            "too long a file" to svg(rect + " ".repeat(70_000)),
+            "a sheet of queries without an end" to svg("<style>${"@media ".repeat(9_000)}</style>"),
+        ).forEach { (what, file) ->
+            var picture: PixelMap? = null
+            val time = measureTime { picture = drawn(file) }
+            assertTrue(time.inWholeMilliseconds < 1_000, "$what took $time")
+            assertTrue(picture == null || picture!!.buffer.all { it == 0 }, "$what is not drawn")
+        }
+    }
+
+    @Test
+    fun whatIsSlowOnAndroidEndsHere() {
+        mapOf(
+            "a pattern of a thousand billion steps" to svg("<pattern id='p' width='.00001' height='.00001' patternUnits='userSpaceOnUse'>$rect</pattern><rect width='32' height='32' fill='url(#p)'/>"),
+            "a pattern whose steps are too small to add up" to
+                svg("<pattern id='p' x='1e8' width='1' height='1' patternUnits='userSpaceOnUse'>$rect</pattern><rect x='1e8' width='1e6' height='32' fill='url(#p)'/>", "viewBox='100000000 0 32 32'"),
+            "a rule that fits in every way but the last" to svg("<style>a ${"g ".repeat(20)}rect{fill:#000}</style>" + "<g>".repeat(40) + rect + "</g>".repeat(40)),
+        ).forEach { (what, file) ->
+            val time = measureTime { drawn(file) }
+            assertTrue(time.inWholeMilliseconds < 1_000, "$what took $time")
+        }
+    }
+
+    @Test
+    fun anSvgAsAPictureKeepsItsShape() {
+        val picture = assertNotNull(decodePicture(svg(rect, "width='200' height='100' viewBox='0 0 32 16'").encodeToByteArray(), 64))
+        assertEquals(64 to 32, picture.width to picture.height)
+        assertNull(decodePicture("words".encodeToByteArray(), 64))
+    }
+
+    /** Every bundled logo, as `AgentLogosTest` checks them on Android. */
+    @Test
+    fun everyLogoFillsItsTile() {
+        val sources = checkNotNull(NSProcessInfo.processInfo.environment["TROUPE_DESIGN_FILES"]) { "no TROUPE_DESIGN_FILES" }
+        AppFiles.assets = "$sources/assets"
+        val manifest = checkNotNull(bundledAssets().text("agent-icons/acp/manifest.json"))
+        val ids = Regex("\"id\":\\s*\"([^\"]+)\"").findAll(manifest).map { it.groupValues[1] }.toList()
+        assertTrue(ids.size > 40, "${ids.size} logos")
+        val catalog = AgentLogoCatalog.get(bundledAssets())
+        val small = ids.flatMap { id -> listOf(true, false).map { id to it } }.filter { (id, dark) ->
+            val (text, brand) = checkNotNull(catalog.resolve(AgentLogoSpec(id))) { id }
+            val picture = readSvg(paint(text, brand, dark, Color.White))?.draw(96, 96)
+            picture == null || picture.longSide() < 45
+        }
+        assertEquals(emptyList(), small)
+    }
+
+    @Test
+    fun aGradientBrandColoursEveryPath() {
+        val brand = AgentBrand("#000000", "#000000", "#ff0000" to "#0000ff", "#ff0000" to "#0000ff")
+        val text = paint("<svg viewBox='0 0 24 24'><path fill='currentColor' d='M0 0h24v24H0z'/></svg>", brand, dark = true, tint = Color.White)
+        val picture = assertNotNull(readSvg(text)?.draw(96, 96)).toPixelMap()
+        assertTrue(picture[2, 93].red > 0.9f && picture[2, 93].blue < 0.1f, "red at the bottom left: ${picture[2, 93]}")
+        assertTrue(picture[93, 2].blue > 0.9f && picture[93, 2].red < 0.1f, "blue at the top right: ${picture[93, 2]}")
+    }
+
+    private fun ImageBitmap.longSide(): Int {
+        val pixels = toPixelMap()
+        val ink = (0 until width * height).filter { pixels[it % width, it / width].alpha > 0.16f }
+        if (ink.isEmpty()) return 0
+        return maxOf(ink.maxOf { it % width } - ink.minOf { it % width }, ink.maxOf { it / width } - ink.minOf { it / width })
+    }
+}

@@ -1,7 +1,6 @@
 package dev.usetroupe.android.core.design
 
-import android.graphics.BitmapFactory
-import android.util.LruCache
+import androidx.collection.LruCache
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Text
@@ -22,8 +21,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
-import java.text.BreakIterator
-import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -81,12 +78,11 @@ private const val LETTER_GROWS_TO = 1.2f
 internal fun projectLetter(name: String): String {
     val trimmed = name.trim()
     if (trimmed.isEmpty()) return "?"
-    val end = BreakIterator.getCharacterInstance(Locale.ROOT).run {
-        setText(trimmed)
-        next()
-    }
-    return trimmed.substring(0, if (end == BreakIterator.DONE) trimmed.length else end).uppercase(Locale.ROOT)
+    return trimmed.substring(0, firstCharacterEnd(trimmed)).uppercase()
 }
+
+/** Where the first character of [text] ends as a person counts them. [text] is not empty. */
+internal expect fun firstCharacterEnd(text: String): Int
 
 /** Blue is what every project starts with, so it says nobody picked one; so do gray and a name this app does not know. */
 private fun TroupeColors.projectTint(name: String?): Color? = when (name) {
@@ -141,10 +137,6 @@ internal fun drawIcon(icon: String, px: Int, colors: TroupeColors): ProjectPictu
 }
 
 /** 32 bytes can name a picture of a gigabyte, and some kinds are unpacked whole before they are made small. */
-private fun ByteArray.isSmallPicture(): Boolean {
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeByteArray(this, 0, size, bounds)
-    return maxOf(bounds.outWidth, bounds.outHeight) in 1..MAX_ICON_SIDE
-}
+private fun ByteArray.isSmallPicture(): Boolean = pictureSize(this)?.let { maxOf(it.width, it.height) <= MAX_ICON_SIDE } == true
 
 private const val MAX_ICON_SIDE = 2048

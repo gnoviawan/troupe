@@ -1,6 +1,5 @@
 package dev.usetroupe.android.core.design.sheet
 
-import android.view.View
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -20,14 +19,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.focus.FocusManager
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 
-/** What is open over one page, in the order it opened. [view] is the window it is drawn in. */
+/** What is open over one page, in the order it opened. Each window has a [focus] of its own, so that names the one it is drawn in. */
 @Stable
-private class OpenOverlays(val view: View) {
+private class OpenOverlays(val focus: FocusManager) {
     val list = mutableStateListOf<Overlay>()
 }
 
@@ -94,8 +94,8 @@ private class Overlay(private val all: OpenOverlays, val place: Any) : RememberO
  */
 @Composable
 fun SheetLayer(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    val view = LocalView.current
-    val overlays = remember(view) { OpenOverlays(view) }
+    val focus = LocalFocusManager.current
+    val overlays = remember(focus) { OpenOverlays(focus) }
     val scrims = remember { PageScrims() }
     Box(modifier.fillMaxSize()) {
         CompositionLocalProvider(LocalOpenOverlays provides overlays, LocalPageScrims provides scrims, content = content)
@@ -124,7 +124,7 @@ private fun DrawOverlay(overlay: Overlay) {
  */
 @Composable
 private fun InLayer(overlayClosed: Boolean, content: @Composable (wanted: Boolean, onClosed: () -> Unit) -> Unit) {
-    val overlays = LocalOpenOverlays.current?.takeIf { it.view === LocalView.current }
+    val overlays = LocalOpenOverlays.current?.takeIf { it.focus === LocalFocusManager.current }
     if (overlays == null) {
         content(true) {}
         return

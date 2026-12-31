@@ -64,6 +64,14 @@ private fun CommonExtension.configureAndroidCommon() {
     lint.disable += setOf("GradleDependency", "NewerVersionAvailable", "AndroidGradlePluginVersion")
 }
 
+private fun Project.writeComposeReports() {
+    if (providers.gradleProperty(TroupeBuild.COMPOSE_REPORTS_PROPERTY).orNull != "true") return
+    extensions.configure<ComposeCompilerGradlePluginExtension> {
+        reportsDestination.set(layout.buildDirectory.dir("compose_compiler"))
+        metricsDestination.set(layout.buildDirectory.dir("compose_compiler"))
+    }
+}
+
 private fun Project.configureKotlinAndroid() {
     extensions.configure<KotlinAndroidProjectExtension> {
         jvmToolchain(TroupeBuild.JDK)
@@ -73,8 +81,8 @@ private fun Project.configureKotlinAndroid() {
 
 /**
  * `troupe.kmp.library`: Kotlin Multiplatform with kotlinx.serialization (`:core:model`, `:core:net`). The Android
- * modules consume its `jvm` target; `iosSimulatorArm64` builds only on a macOS host, so on Linux CI
- * its tasks are skipped. Shared tests live in `commonTest` (kotlin.test), JVM-only ones in `jvmTest`.
+ * modules consume its `jvm` target; the two iOS targets, a phone and the simulator, link only on a
+ * macOS host, so on Linux CI their test tasks are skipped. Shared tests live in `commonTest` (kotlin.test), JVM-only ones in `jvmTest`.
  */
 class TroupeKmpLibraryPlugin : Plugin<Project> {
     override fun apply(target: Project): Unit = with(target) {
@@ -83,6 +91,7 @@ class TroupeKmpLibraryPlugin : Plugin<Project> {
         extensions.configure<KotlinMultiplatformExtension> {
             jvmToolchain(TroupeBuild.JDK)
             jvm { compilerOptions.jvmTarget.set(JvmTarget.JVM_17) }
+            iosArm64()
             iosSimulatorArm64()
             // Platform primitives (security exceptions) are expect classes with JVM typealiases.
             compilerOptions.freeCompilerArgs.add("-Xexpect-actual-classes")
@@ -98,10 +107,10 @@ class TroupeKmpLibraryPlugin : Plugin<Project> {
 }
 
 /**
- * `troupe.kmp.android.library`: Kotlin Multiplatform with an Android target and
- * `iosSimulatorArm64` (`:core:data`). The Android target comes from AGP's KMP library plugin
+ * `troupe.kmp.android.library`: Kotlin Multiplatform with an Android target and the two iOS ones
+ * (`:core:data`, `:core:design`). The Android target comes from AGP's KMP library plugin
  * (`com.android.kotlin.multiplatform.library`) rather than `jvm()`, because the module ships
- * Android resources and Room's Android runtime; the module's build file creates it with
+ * Android resources or needs the Android runtime of a library; the module's build file creates it with
  * `kotlin { android { ... } }` and this plugin fills in the SDK levels and namespace. Shared
  * tests live in `commonTest` (kotlin.test), Android-only ones in `androidHostTest`.
  */
@@ -110,8 +119,6 @@ class TroupeKmpAndroidLibraryPlugin : Plugin<Project> {
         pluginManager.apply("org.jetbrains.kotlin.multiplatform")
         pluginManager.apply("com.android.kotlin.multiplatform.library")
         pluginManager.apply("org.jetbrains.kotlin.plugin.serialization")
-        // Room's processor.
-        pluginManager.apply("com.google.devtools.ksp")
         // The KMP Android target has no lint tasks of its own; the standalone lint plugin adds them.
         pluginManager.apply("com.android.lint")
         extensions.configure<KotlinMultiplatformExtension> {
@@ -123,6 +130,7 @@ class TroupeKmpAndroidLibraryPlugin : Plugin<Project> {
                 }
                 minSdk = TroupeBuild.MIN_SDK
             }
+            iosArm64()
             iosSimulatorArm64()
             compilerOptions.freeCompilerArgs.add("-Xexpect-actual-classes")
         }
@@ -137,6 +145,26 @@ class TroupeKmpAndroidLibraryPlugin : Plugin<Project> {
         // Android lint answer to them too.
         tasks.register("testDebugUnitTest") { dependsOn("testAndroidHostTest") }
         tasks.register("lintDebug") { dependsOn("lint") }
+    }
+}
+
+/**
+ * `troupe.kmp.compose`: `troupe.kmp.android.library` with Compose Multiplatform, for screens and parts that
+ * Android and the iPhone draw from the same code (`:core:design`). On Android the `org.jetbrains.compose`
+ * libraries stand for the androidx ones, which stay at the BOM's versions as in every other module.
+ */
+class TroupeKmpComposePlugin : Plugin<Project> {
+    override fun apply(target: Project): Unit = with(target) {
+        pluginManager.apply("troupe.kmp.android.library")
+        pluginManager.apply("org.jetbrains.kotlin.plugin.compose")
+        writeComposeReports()
+        dependencies {
+            add("commonMainImplementation", lib("cmp-runtime"))
+            add("commonMainImplementation", lib("cmp-ui"))
+            add("commonMainImplementation", lib("cmp-foundation"))
+            add("commonMainImplementation", lib("cmp-material3"))
+            add("androidMainImplementation", platform(lib("compose-bom")))
+        }
     }
 }
 
@@ -163,12 +191,7 @@ class TroupeAndroidComposePlugin : Plugin<Project> {
     override fun apply(target: Project): Unit = with(target) {
         pluginManager.apply("org.jetbrains.kotlin.plugin.compose")
         android { buildFeatures.compose = true }
-        if (providers.gradleProperty(TroupeBuild.COMPOSE_REPORTS_PROPERTY).orNull == "true") {
-            extensions.configure<ComposeCompilerGradlePluginExtension> {
-                reportsDestination.set(layout.buildDirectory.dir("compose_compiler"))
-                metricsDestination.set(layout.buildDirectory.dir("compose_compiler"))
-            }
-        }
+        writeComposeReports()
         dependencies {
             add("implementation", platform(lib("compose-bom")))
             add("implementation", lib("compose-ui"))
@@ -257,6 +280,39 @@ class TroupeAndroidBenchmarkPlugin : Plugin<Project> {
     }
 }
 
+private const val SHARED_SCREEN_TESTS = "core/design/src/testShared/kotlin"
+
+/** What a test that draws a screen on the JVM needs, on both kinds of module. */
+private val SCREEN_TEST_LIBRARIES = listOf("junit", "compose-ui-test-junit4", "robolectric", "roborazzi", "roborazzi-compose")
+
+/**
+ * `troupe.kmp.screenshots`: `troupe.android.screenshots` for a `troupe.kmp.compose` module. The tests stand in
+ * `androidHostTest`; the pictures go to the same folder and answer to the same task and property.
+ */
+class TroupeKmpScreenshotsPlugin : Plugin<Project> {
+    override fun apply(target: Project): Unit = with(target) {
+        pluginManager.apply("io.github.takahirom.roborazzi")
+        extensions.configure<KotlinMultiplatformExtension> {
+            targets.withType(KotlinMultiplatformAndroidLibraryTarget::class.java).configureEach {
+                withHostTest {
+                    isIncludeAndroidResources = true
+                    isReturnDefaultValues = true
+                }
+            }
+            // `withHostTest` above creates it, when the module's build file creates the Android target.
+            sourceSets.matching { it.name == "androidHostTest" }.configureEach {
+                kotlin.srcDir(rootProject.file(SHARED_SCREEN_TESTS))
+                dependencies {
+                    implementation(project.dependencies.platform(lib("compose-bom")))
+                    SCREEN_TEST_LIBRARIES.forEach { implementation(lib(it)) }
+                    implementation(lib("kotlin-test-junit"))
+                    implementation(lib("compose-ui-test-manifest"))
+                }
+            }
+        }
+    }
+}
+
 /**
  * `troupe.android.screenshots`: Roborazzi screenshot tests on Robolectric (JVM, no device).
  * `./gradlew testDebugUnitTest -Proborazzi.test.record=true` writes PNGs to
@@ -268,15 +324,12 @@ class TroupeAndroidScreenshotsPlugin : Plugin<Project> {
         android {
             testOptions.unitTests.isIncludeAndroidResources = true
             // `Shifts.kt`: what moved on a screen, for the tests of every module that draws one.
-            sourceSets.getByName("test").kotlin.srcDir(rootProject.file("core/design/src/testShared/kotlin"))
+            sourceSets.getByName("test").kotlin.srcDir(rootProject.file(SHARED_SCREEN_TESTS))
         }
         dependencies {
             add("testImplementation", platform(lib("compose-bom")))
-            add("testImplementation", lib("compose-ui-test-junit4"))
+            SCREEN_TEST_LIBRARIES.forEach { add("testImplementation", lib(it)) }
             add("debugImplementation", lib("compose-ui-test-manifest"))
-            add("testImplementation", lib("robolectric"))
-            add("testImplementation", lib("roborazzi"))
-            add("testImplementation", lib("roborazzi-compose"))
         }
     }
 }

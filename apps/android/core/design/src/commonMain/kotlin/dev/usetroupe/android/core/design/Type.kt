@@ -20,33 +20,26 @@ const val INTER_FEATURES = "cv11, ss01, ss03, cv02"
 /** [INTER_FEATURES] plus tabular figures, for counts and times that change. */
 const val INTER_NUMERIC_FEATURES = "$INTER_FEATURES, tnum"
 
+/** The font files of this module. */
+internal enum class FontFile { Inter, InterItalic, PaperMono }
+
+internal expect fun font(file: FontFile, weight: FontWeight, style: FontStyle, settings: FontVariation.Settings): Font
+
+/** Android adds room above and under a line that no browser and no iPhone adds. */
+internal expect val NoFontPadding: PlatformTextStyle?
+
 private val UI_WEIGHTS = listOf(FontWeight.Normal, FontWeight.Medium, FontWeight.SemiBold, FontWeight.Bold)
 
 /**
  * Inter Variable (rsms/inter 4.1, OFL). The web build ships the wght-only cut, which sits at
- * Inter's default optical size; pin `opsz` to 14 so Android does not pick another one.
+ * Inter's default optical size; pin `opsz` to 14 so a phone does not pick another one.
  */
 val InterFamily: FontFamily = FontFamily(
     UI_WEIGHTS.flatMap { weight ->
+        val settings = FontVariation.Settings(FontVariation.weight(weight.weight), FontVariation.Setting("opsz", 14f))
         listOf(
-            Font(
-                R.font.inter_variable,
-                weight = weight,
-                style = FontStyle.Normal,
-                variationSettings = FontVariation.Settings(
-                    FontVariation.weight(weight.weight),
-                    FontVariation.Setting("opsz", 14f),
-                ),
-            ),
-            Font(
-                R.font.inter_variable_italic,
-                weight = weight,
-                style = FontStyle.Italic,
-                variationSettings = FontVariation.Settings(
-                    FontVariation.weight(weight.weight),
-                    FontVariation.Setting("opsz", 14f),
-                ),
-            ),
+            font(FontFile.Inter, weight, FontStyle.Normal, settings),
+            font(FontFile.InterItalic, weight, FontStyle.Italic, settings),
         )
     },
 )
@@ -54,11 +47,7 @@ val InterFamily: FontFamily = FontFamily(
 /** Paper Mono (wght 100-800, roman only, OFL), converted from the PWA's woff2. */
 val PaperMonoFamily: FontFamily = FontFamily(
     UI_WEIGHTS.map { weight ->
-        Font(
-            R.font.paper_mono,
-            weight = weight,
-            variationSettings = FontVariation.Settings(FontVariation.weight(weight.weight)),
-        )
+        font(FontFile.PaperMono, weight, FontStyle.Normal, FontVariation.Settings(FontVariation.weight(weight.weight)))
     },
 )
 
@@ -79,7 +68,7 @@ private fun inter(
     lineHeight = lineHeight,
     fontWeight = weight,
     fontFeatureSettings = features,
-    platformStyle = PlatformTextStyle(includeFontPadding = false),
+    platformStyle = NoFontPadding,
     lineHeightStyle = WebLineHeight,
 )
 
@@ -150,7 +139,7 @@ data class TroupeTypography(
                 fontFamily = PaperMonoFamily,
                 fontSize = 15.sp,
                 lineHeight = 24.sp,
-                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                platformStyle = NoFontPadding,
                 lineHeightStyle = WebLineHeight,
             ),
             numeric = inter(15.sp, 24.sp, features = INTER_NUMERIC_FEATURES),
@@ -169,7 +158,7 @@ data class TroupeTypography(
                 lineHeight = 19.sp,
                 // Ligatures would hide what a command really says.
                 fontFeatureSettings = "liga 0, calt 0",
-                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                platformStyle = NoFontPadding,
                 lineHeightStyle = WebLineHeight,
                 textDirection = TextDirection.Ltr,
             ),

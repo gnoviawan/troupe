@@ -1,7 +1,5 @@
 package dev.usetroupe.android.core.design
 
-import android.content.Context
-import android.view.accessibility.AccessibilityManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.tween
@@ -31,7 +29,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalAccessibilityManager
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -96,9 +93,7 @@ fun TroupeToast(toast: ToastMessage?, onGone: () -> Unit, modifier: Modifier = M
     SideEffect { if (toast != null) last = toast }
     val shown = toast ?: last ?: return
 
-    val reader = LocalContext.current.let { context ->
-        remember(context) { context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager }
-    }
+    val readsAloud = rememberReadsAloud()
     val timeouts = LocalAccessibilityManager.current
     val gone by rememberUpdatedState(onGone)
     LaunchedEffect(toast?.id) {
@@ -106,7 +101,7 @@ fun TroupeToast(toast: ToastMessage?, onGone: () -> Unit, modifier: Modifier = M
         val wanted = if (toast.action == null) ToastClock.SHOW_MS else ToastClock.SHOW_WITH_ACTION_MS
         val show = timeouts?.calculateRecommendedTimeoutMillis(wanted, containsText = true, containsControls = toast.action != null) ?: wanted
         val words = listOfNotNull(toast.text, toast.action).joinToString()
-        val clock = ToastClock(show, if (reader?.isTouchExplorationEnabled == true) ToastClock.readingMs(words) else 0L)
+        val clock = ToastClock(show, if (readsAloud()) ToastClock.readingMs(words) else 0L)
         while (!clock.done) {
             delay(STEP_MS)
             clock.pass(STEP_MS)

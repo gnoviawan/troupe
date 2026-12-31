@@ -27,7 +27,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.AnnotatedString
@@ -56,7 +55,7 @@ fun largeText(): Boolean = LocalDensity.current.fontScale >= LARGE_TEXT
 
 /** A phone narrower than the 360dp the pages are drawn for. */
 @Composable
-fun narrowPhone(): Boolean = LocalConfiguration.current.screenWidthDp < 360
+fun narrowPhone(): Boolean = screenWidthDp() < 360
 
 /** Two parts of a line often do not both fit here, so one of them may go under the other. */
 @Composable

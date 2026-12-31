@@ -2,10 +2,10 @@ package dev.usetroupe.android.core.design
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
-import org.junit.Test
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /** Token values against the UI spec (section 1.2), which took them from the running theme. */
 class TokensTest {

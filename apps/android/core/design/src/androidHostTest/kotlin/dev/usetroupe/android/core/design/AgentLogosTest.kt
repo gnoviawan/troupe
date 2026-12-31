@@ -85,7 +85,7 @@ class AgentLogosTest {
     @Composable
     private fun Shapes(spec: AgentLogoSpec, dark: Boolean) {
         val tint = TroupeTheme.colors.foreground.copy(alpha = 0.8f)
-        val (text, brand) = checkNotNull(AgentLogoCatalog.get(RuntimeEnvironment.getApplication()).resolve(spec))
+        val (text, brand) = checkNotNull(AgentLogoCatalog.get(assetsOf(RuntimeEnvironment.getApplication())).resolve(spec))
         val svg = remember(spec, dark) { SVG.getFromString(paint(text, brand, dark, tint.copy(alpha = 1f))).scalable() }
         ComposeCanvas(Modifier.size(13.dp).alpha(if (brand == null) tint.alpha else 1f)) {
             drawIntoCanvas { svg.renderToCanvas(it.nativeCanvas, RenderOptions().viewPort(0f, 0f, size.width, size.height)) }

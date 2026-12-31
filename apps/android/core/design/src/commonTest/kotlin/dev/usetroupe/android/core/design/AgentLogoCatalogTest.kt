@@ -1,8 +1,8 @@
 package dev.usetroupe.android.core.design
 
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
-import org.junit.Test
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
 
 class AgentLogoCatalogTest {
     private val mono = """<svg viewBox="0 0 24 24"><path fill="currentColor" d="M0 0h24v24H0z"/></svg>"""
@@ -16,32 +16,32 @@ class AgentLogoCatalogTest {
     )
 
     @Test
-    fun `a bundled single-colour logo takes the seed brand`() {
+    fun aBundledSingleColourLogoTakesTheSeedBrand() {
         assertEquals(mono to seedBrand, catalog.resolve(AgentLogoSpec("claude-acp")))
     }
 
     @Test
-    fun `a full-colour logo keeps its own fills`() {
+    fun aFullColourLogoKeepsItsOwnFills() {
         val gemini = AgentLogoSpec("gemini", host = AgentLogoOverride(brand = hostBrand))
         assertEquals(colour to null, catalog.resolve(gemini))
     }
 
     @Test
-    fun `the host overlay replaces the seed for its agent`() {
+    fun theHostOverlayReplacesTheSeedForItsAgent() {
         val hostIcon = mono.replace("M0 0", "M1 1")
         val spec = AgentLogoSpec("claude-acp", host = AgentLogoOverride(icon = hostIcon, brand = hostBrand))
         assertEquals(hostIcon to hostBrand, catalog.resolve(spec))
     }
 
     @Test
-    fun `a stored icon wins and an uploaded one is never branded`() {
+    fun aStoredIconWinsAndAnUploadedOneIsNeverBranded() {
         val uploaded = mono.replace("M0 0", "M2 2")
         assertEquals(uploaded to null, catalog.resolve(AgentLogoSpec("claude-acp", customSvg = uploaded)))
         assertEquals(mono to seedBrand, catalog.resolve(AgentLogoSpec("claude-acp", customSvg = mono)))
     }
 
     @Test
-    fun `an icon with a forbidden element is refused`() {
+    fun anIconWithAForbiddenElementIsRefused() {
         val script = """<svg><script>alert(1)</script></svg>"""
         // The host's entry replaces the seed's for that agent, so its missing brand stays missing.
         assertEquals(mono to null, catalog.resolve(AgentLogoSpec("claude-acp", host = AgentLogoOverride(icon = script))))
@@ -49,13 +49,13 @@ class AgentLogoCatalogTest {
     }
 
     @Test
-    fun `an agent with no logo anywhere draws the placeholder`() {
+    fun anAgentWithNoLogoAnywhereDrawsThePlaceholder() {
         assertNull(catalog.resolve(AgentLogoSpec("unknown-agent")))
         assertNull(catalog.resolve(AgentLogoSpec(null)))
     }
 
     @Test
-    fun `a brand needs hex colours, and a gradient needs both stop pairs`() {
+    fun aBrandNeedsHexColoursAndAGradientNeedsBothStopPairs() {
         assertNull(parseAgentBrand("red", "#000000"))
         assertEquals(AgentBrand("#000000", "#FFFFFF"), parseAgentBrand("#000000", "#FFFFFF", listOf("#000000", "#111111")))
         assertEquals(

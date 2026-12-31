@@ -1,6 +1,5 @@
 package dev.usetroupe.android.core.design.sheet
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.EnterTransition
@@ -79,6 +78,7 @@ import androidx.compose.ui.unit.max
 import dev.usetroupe.android.core.design.DarkenBars
 import dev.usetroupe.android.core.design.HeaderAction
 import dev.usetroupe.android.core.design.NameLine
+import dev.usetroupe.android.core.design.SystemBackHandler
 import dev.usetroupe.android.core.design.TouchWatch
 import dev.usetroupe.android.core.design.TroupeDurations
 import dev.usetroupe.android.core.design.TroupeHairline
@@ -224,7 +224,7 @@ internal fun OpenSheet(
     val scrim = remember { { openness.value * SheetDrag.scrimFactor(drag.offsetPx, drag.heightPx.coerceAtLeast(1f)) } }
     LocalPageScrims.current.Count(remember { { scrim() * SCRIM_ALPHA } })
 
-    BackHandler(enabled = shown) {
+    SystemBackHandler(enabled = shown) {
         if (path.isNotEmpty()) onBack() else onDismissRequest()
     }
 

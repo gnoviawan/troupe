@@ -1,7 +1,7 @@
 package dev.usetroupe.android.core.design
 
-import org.junit.Assert.assertEquals
-import org.junit.Test
+import kotlin.test.Test
+import kotlin.test.assertEquals
 
 class VisibleTextTest {
     @Test
@@ -28,5 +28,7 @@ class VisibleTextTest {
     fun wordsKeepTheSpacesOfTheirLanguage() {
         assertEquals("Continuer\u00A0? \u4F60\u597D\u3000\u4F60", visible("Continuer\u00A0? \u4F60\u597D\u3000\u4F60"))
         assertEquals("exe\\u202E", visible("exe\u202E"))
+        // Tag characters, beyond what one Char holds: whole sentences can hide in them.
+        assertEquals("ok\\uE0041 \uD83D\uDE80", visible("ok\uDB40\uDC41 \uD83D\uDE80"))
     }
 }

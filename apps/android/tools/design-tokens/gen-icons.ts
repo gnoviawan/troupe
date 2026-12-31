@@ -23,7 +23,7 @@ const DATA = join(ROOT, 'node_modules/@hugeicons/core-free-icons/dist/esm/index.
 const PKG = join(ROOT, 'node_modules/@hugeicons/core-free-icons/package.json')
 const OUT = join(
   HERE,
-  '../../core/design/src/main/kotlin/dev/usetroupe/android/core/design/TroupeIcons.kt'
+  '../../core/design/src/commonMain/kotlin/dev/usetroupe/android/core/design/TroupeIcons.kt'
 )
 
 if (!existsSync(DATA)) throw new Error(`no Hugeicons data at ${DATA}; run bun install in ${ROOT}`)

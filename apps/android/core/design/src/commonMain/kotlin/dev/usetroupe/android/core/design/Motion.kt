@@ -1,7 +1,5 @@
 package dev.usetroupe.android.core.design
 
-import android.content.Context
-import android.provider.Settings
 import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Easing
@@ -108,13 +106,13 @@ object TroupeDurations {
 }
 
 /**
- * True when the system's "Remove animations" is on (`ANIMATOR_DURATION_SCALE == 0`). Every Troupe
+ * True when the system's "Remove animations" ("Reduce Motion" on an iPhone) is on. Every Troupe
  * animation then takes its instant path.
  */
 val LocalReducedMotion = staticCompositionLocalOf { false }
 
-internal fun Context.animationsRemoved(): Boolean =
-    Settings.Global.getFloat(contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+@Composable
+internal expect fun systemReducesMotion(): Boolean
 
 private val NotSliding = mutableStateOf(false)
 

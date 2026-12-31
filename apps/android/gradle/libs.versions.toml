@@ -7,6 +7,10 @@ coroutines = "1.11.0"
 serialization = "1.13.0"
 atomicfu = "0.33.0"
 composeBom = "2026.12.00"
+# The Compose of the modules that the iPhone app shares. On Android it only points at the same
+# androidx libraries, whose versions the BOM above sets, so keep the two on one Compose release.
+composeMultiplatform = "1.13.0"
+androidxCollection = "1.6.0"
 activity = "1.13.1"
 coreKtx = "1.20.0"
 lifecycle = "2.11.1"
@@ -65,6 +69,12 @@ compose-ui-test-manifest = { module = "androidx.compose.ui:ui-test-manifest" }
 compose-foundation = { module = "androidx.compose.foundation:foundation" }
 compose-material3 = { module = "androidx.compose.material3:material3" }
 
+cmp-runtime = { module = "org.jetbrains.compose.runtime:runtime", version.ref = "composeMultiplatform" }
+cmp-ui = { module = "org.jetbrains.compose.ui:ui", version.ref = "composeMultiplatform" }
+cmp-foundation = { module = "org.jetbrains.compose.foundation:foundation", version.ref = "composeMultiplatform" }
+cmp-material3 = { module = "org.jetbrains.compose.material3:material3", version.ref = "composeMultiplatform" }
+androidx-collection = { module = "androidx.collection:collection", version.ref = "androidxCollection" }
+
 androidx-camera-core = { module = "androidx.camera:camera-core", version.ref = "camerax" }
 androidx-camera-camera2 = { module = "androidx.camera:camera-camera2", version.ref = "camerax" }
 androidx-camera-lifecycle = { module = "androidx.camera:camera-lifecycle", version.ref = "camerax" }
@@ -120,4 +130,8 @@ troupe-android-feature = { id = "troupe.android.feature" }
 troupe-android-screenshots = { id = "troupe.android.screenshots" }
 troupe-kmp-library = { id = "troupe.kmp.library" }
 troupe-kmp-android-library = { id = "troupe.kmp.android.library" }
+troupe-kmp-compose = { id = "troupe.kmp.compose" }
+troupe-kmp-screenshots = { id = "troupe.kmp.screenshots" }
+# From the build-logic classpath, so without a version.
+ksp = { id = "com.google.devtools.ksp" }
 troupe-android-benchmark = { id = "troupe.android.benchmark" }

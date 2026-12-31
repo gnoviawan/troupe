@@ -1,7 +1,6 @@
 package dev.usetroupe.android.core.design
 
-import android.content.Context
-import android.util.LruCache
+import androidx.collection.LruCache
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
@@ -11,12 +10,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
-import com.caverock.androidsvg.SVG
-import org.json.JSONArray
-import org.json.JSONObject
+import kotlin.concurrent.Volatile
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 
 /** An agent's brand colour per theme, with an optional two-stop gradient (`AgentBrandColor`). */
 @Immutable
@@ -71,43 +69,41 @@ internal class AgentLogoCatalog(
 
         @Volatile private var loaded: AgentLogoCatalog? = null
 
-        fun get(context: Context): AgentLogoCatalog =
-            loaded ?: synchronized(this) { loaded ?: load(context.applicationContext).also { loaded = it } }
+        /** Two threads that ask at once both read the files, and find the same in them. */
+        fun get(assets: Assets): AgentLogoCatalog = loaded ?: load(assets).also { loaded = it }
 
-        private fun load(context: Context): AgentLogoCatalog {
-            val assets = context.assets
-            fun read(name: String): String? =
-                runCatching { assets.open("$DIR/$name").bufferedReader().use { it.readText() } }.getOrNull()
-            val manifest = read("manifest.json")?.let(::JSONArray) ?: JSONArray()
+        private fun load(assets: Assets): AgentLogoCatalog {
+            val manifest = assets.text("$DIR/manifest.json")?.let { json.decodeFromString<List<ManifestEntry>>(it) }.orEmpty()
             val bundled = HashMap<String, String>()
-            for (i in 0 until manifest.length()) {
-                val entry = manifest.optJSONObject(i) ?: continue
-                val svg = read(entry.optString("file")) ?: continue
-                bundled[entry.optString("id")] = svg
-            }
-            val overrides = read("troupe.json")?.let(::JSONObject)?.optJSONArray("overrides") ?: JSONArray()
+            for (entry in manifest) bundled[entry.id] = assets.text("$DIR/${entry.file}") ?: continue
+            val overlay = assets.text("$DIR/troupe.json")?.let { json.decodeFromString<SeedOverlay>(it) }
             val seed = HashMap<String, AgentLogoOverride>()
-            for (i in 0 until overrides.length()) {
-                val entry = overrides.optJSONObject(i) ?: continue
-                val id = entry.optString("id").takeIf { it.isNotEmpty() && it !in seed } ?: continue
-                seed[id] = AgentLogoOverride(
-                    icon = entry.optString("icon").takeIf { it.isNotEmpty() },
-                    brand = entry.optJSONObject("brandColor")?.let(::brandOf),
-                )
+            for (entry in overlay?.overrides.orEmpty()) {
+                if (entry.id in seed) continue
+                seed[entry.id] = AgentLogoOverride(entry.icon, entry.brandColor?.run { parseAgentBrand(light, dark, gradient?.light, gradient?.dark) })
             }
             return AgentLogoCatalog(bundled, seed)
         }
 
-        private fun brandOf(json: JSONObject): AgentBrand? {
-            val gradient = json.optJSONObject("gradient")
-            return parseAgentBrand(
-                light = json.optString("light"),
-                dark = json.optString("dark"),
-                gradientLight = gradient?.optJSONArray("light")?.let { listOf(it.optString(0), it.optString(1)) },
-                gradientDark = gradient?.optJSONArray("dark")?.let { listOf(it.optString(0), it.optString(1)) },
-            )
-        }
+        private val json = Json { ignoreUnknownKeys = true }
     }
+}
+
+/** `manifest.json`: a bundled logo and its file. */
+@Serializable
+private class ManifestEntry(val id: String, val file: String)
+
+/** `troupe.json`, the part of it that says how agents look. */
+@Serializable
+private class SeedOverlay(val overrides: List<Entry> = emptyList()) {
+    @Serializable
+    class Entry(val id: String, val icon: String? = null, val brandColor: Brand? = null)
+
+    @Serializable
+    class Brand(val light: String? = null, val dark: String? = null, val gradient: Gradient? = null)
+
+    @Serializable
+    class Gradient(val light: List<String>? = null, val dark: List<String>? = null)
 }
 
 internal const val CURRENT_COLOR = "currentColor"
@@ -139,7 +135,7 @@ internal const val MAX_SVG_CHARS = 64 * 1024
 /**
  * Host or user SVG text, or null when it is not one plain `<svg>`. The web strips forbidden
  * elements with DOMPurify; this refuses the whole icon instead, so the placeholder shows.
- * AndroidSVG fetches nothing on its own (no external file resolver is registered).
+ * What draws it fetches nothing on its own.
  */
 internal fun sanitizeAgentSvg(svg: String): String? {
     val text = svg.trim()
@@ -163,19 +159,12 @@ internal fun paint(svg: String, brand: AgentBrand?, dark: Boolean, tint: Color):
     return coloured.substring(0, end) + defs + coloured.substring(end)
 }
 
-/** Fills the room it gets. AndroidSVG draws one with a width and a height at that many pixels, in the corner. */
-internal fun SVG.scalable(): SVG = apply {
-    if (documentViewBox == null && documentWidth > 0f && documentHeight > 0f) setDocumentViewBox(0f, 0f, documentWidth, documentHeight)
-    setDocumentWidth("100%")
-    setDocumentHeight("100%")
-}
-
-internal fun hex(color: Color): String = "#%06X".format(color.toArgb() and 0xFFFFFF)
+internal fun hex(color: Color): String = "#" + (color.toArgb() and 0xFFFFFF).toString(16).uppercase().padStart(6, '0')
 
 /**
  * An agent's logo at [size] (`AgentGlyph.tsx`, `EntryGlyph`). A single-colour logo without a
  * brand takes [tint]; its alpha applies to the whole glyph, as `text-foreground/80` does to
- * `currentColor`. With no logo to draw, or one AndroidSVG cannot parse, [placeholder] draws.
+ * `currentColor`. With no logo to draw, or one that cannot be read, [placeholder] draws.
  */
 @Composable
 fun AgentLogo(
@@ -185,13 +174,13 @@ fun AgentLogo(
     tint: Color = TroupeTheme.colors.foreground.copy(alpha = 0.8f),
     placeholder: @Composable () -> Unit,
 ) {
-    val context = LocalContext.current
+    val assets = rememberAssets()
     val dark = TroupeTheme.colors.isDark
     val ink = tint.copy(alpha = 1f)
     val px = with(LocalDensity.current) { size.roundToPx() }
-    val logo = remember(spec, dark, ink, context) {
+    val logo = remember(spec, dark, ink, assets) {
         val key = Triple(spec, dark, ink)
-        readLogos[key] ?: readLogo(context, spec, dark, ink).also { readLogos.put(key, it) }
+        readLogos[key] ?: readLogo(assets, spec, dark, ink).also { readLogos.put(key, it) }
     }
     val image = remember(logo, px) { logo.picture(px) }
     if (image == null) {
@@ -202,7 +191,7 @@ fun AgentLogo(
 }
 
 /** A logo ready to draw; [svg] is null when there is none or it cannot be read. */
-private class ReadLogo(private val svg: SVG?, val tinted: Boolean) {
+private class ReadLogo(private val svg: Svg?, val tinted: Boolean) {
     private val pictures = HashMap<Int, ImageBitmap>()
     private var failures = 0
 
@@ -210,7 +199,7 @@ private class ReadLogo(private val svg: SVG?, val tinted: Boolean) {
     fun picture(px: Int): ImageBitmap? {
         pictures[px]?.let { return it }
         if (svg == null || failures == 2) return null
-        return svg.draw(px).also { if (it == null) failures++ else pictures[px] = it }
+        return svg.draw(px, px).also { if (it == null) failures++ else pictures[px] = it }
     }
 }
 
@@ -221,7 +210,7 @@ private class ReadLogo(private val svg: SVG?, val tinted: Boolean) {
  */
 private val readLogos = LruCache<Triple<AgentLogoSpec, Boolean, Color>, ReadLogo>(64)
 
-private fun readLogo(context: Context, spec: AgentLogoSpec, dark: Boolean, ink: Color): ReadLogo {
-    val (text, brand) = AgentLogoCatalog.get(context).resolve(spec) ?: return ReadLogo(null, tinted = false)
+private fun readLogo(assets: Assets, spec: AgentLogoSpec, dark: Boolean, ink: Color): ReadLogo {
+    val (text, brand) = AgentLogoCatalog.get(assets).resolve(spec) ?: return ReadLogo(null, tinted = false)
     return ReadLogo(readSvg(paint(text, brand, dark, ink)), tinted = brand == null && text.contains(CURRENT_COLOR, ignoreCase = true))
 }

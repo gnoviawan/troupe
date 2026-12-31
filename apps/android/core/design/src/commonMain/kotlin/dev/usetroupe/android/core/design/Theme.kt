@@ -7,9 +7,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ReadOnlyComposable
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.ui.platform.LocalContext
 
 val LocalTroupeColors = staticCompositionLocalOf { TroupeColors.Dark }
 val LocalTroupeTypography = staticCompositionLocalOf { TroupeTypography.Default }
@@ -26,8 +24,7 @@ fun TroupeTheme(
     reducedMotion: Boolean? = null,
     content: @Composable () -> Unit,
 ) {
-    val context = LocalContext.current
-    val reduced = reducedMotion ?: remember(context) { context.animationsRemoved() }
+    val reduced = reducedMotion ?: systemReducesMotion()
     val colors = if (dark) TroupeColors.Dark else TroupeColors.Light
     val shadows = if (dark) TroupeShadows.Dark else TroupeShadows.Light
     val typography = TroupeTypography.Default
