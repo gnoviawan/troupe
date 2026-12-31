@@ -15,6 +15,7 @@ import dev.usetroupe.android.core.data.workspace.WorkspaceResult
 import dev.usetroupe.android.core.data.workspace.WritePrecondition
 import dev.usetroupe.android.core.data.workspace.isReadOnly
 import dev.usetroupe.android.core.design.ToastMessage
+import dev.usetroupe.android.core.model.platform.epochMillis
 import dev.usetroupe.android.drafts.DraftKeeper
 import dev.usetroupe.android.feature.chat.files.CommitEvent
 import dev.usetroupe.android.feature.chat.files.CommitFileUi
@@ -219,7 +220,7 @@ private const val UNDO_DEPTH = 200
 class FilesViewModel(
     private val sessions: SessionPort,
     private val computerName: () -> String? = { null },
-    private val clock: () -> Long = System::currentTimeMillis,
+    private val clock: () -> Long = ::epochMillis,
     /** Keeps each checkout's commit message while the app is closed. */
     drafts: DraftKeeper? = null,
 ) : ViewModel() {

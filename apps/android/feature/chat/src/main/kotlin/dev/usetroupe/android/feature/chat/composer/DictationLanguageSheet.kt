@@ -1,24 +1,18 @@
 package dev.usetroupe.android.feature.chat.composer
 
-import android.view.WindowManager
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.DialogWindowProvider
 import dev.usetroupe.android.core.design.RowNote
 import dev.usetroupe.android.core.design.SectionLabel
 import dev.usetroupe.android.core.design.TroupeDurations
@@ -55,15 +49,7 @@ internal fun DictationLanguageSheet(voice: VoiceInput, visible: Boolean, onDismi
         }
     }
     if (!open) return
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        val window = (LocalView.current.parent as? DialogWindowProvider)?.window
-        SideEffect {
-            // The sheet draws its own scrim.
-            window?.setDimAmount(0f)
-            // Before Android 11 a window hears about the keyboard only in this mode.
-            @Suppress("DEPRECATION")
-            window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-        }
+    SheetWindow(onDismiss) {
         // The chat's own keyboard padding stops at its window, so the search field lifts the sheet here.
         DictationLanguageSheetContent(voice, visible, onDismiss, Modifier.imePadding())
     }

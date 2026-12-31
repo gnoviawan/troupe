@@ -24,6 +24,7 @@ import dev.usetroupe.android.fakes.FakeHostsPort
 import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.FakeWorkspace
 import dev.usetroupe.android.fakes.Fixtures
+import dev.usetroupe.android.fakes.QuietPhone
 import dev.usetroupe.android.feature.chat.composer.ComposerEvent
 import dev.usetroupe.android.feature.chat.composer.ComposerNotice
 import dev.usetroupe.android.nav.LastPlace
@@ -76,7 +77,7 @@ class OneTryAgainTest {
         )
         composeRule.setContent {
             TroupeTheme(dark = true, reducedMotion = true) {
-                TroupeApp(vms = app.vms, lastChat = { app.places.load().chatId }, onOpenUrl = {}, onExit = {})
+                TroupeApp(vms = app.vms, lastChat = { app.places.load().chatId }, phone = QuietPhone, onExit = {})
             }
         }
         composeRule.waitForIdle()

@@ -11,6 +11,7 @@ import dev.usetroupe.android.core.model.AccountProvider
 import dev.usetroupe.android.core.model.AgentAuthMethod
 import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.AgentSignInNotice
+import dev.usetroupe.android.core.model.platform.parseUri
 import dev.usetroupe.android.core.model.signInMethods
 import dev.usetroupe.android.feature.settings.agents.SignInCopy
 import dev.usetroupe.android.feature.settings.agents.SignInEvent
@@ -18,7 +19,6 @@ import dev.usetroupe.android.feature.settings.agents.SignInStep
 import dev.usetroupe.android.feature.settings.agents.SignInUi
 import dev.usetroupe.android.feature.settings.agents.SignInWay
 import dev.usetroupe.android.session.HostWorkspace
-import java.net.URI
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -283,10 +283,10 @@ internal fun deviceCode(message: String): Pair<String, String>? {
     return (text to code).takeIf { code.count { it != '-' } >= 4 && code.any(Char::isDigit) }
 }
 
-private val DEVICE_CODE_AT_END = Regex("""^(.*\S)\s*:\s*([A-Z0-9]+(?:-[A-Z0-9]+)*)\s*$""", RegexOption.DOT_MATCHES_ALL)
+private val DEVICE_CODE_AT_END = Regex("""^([\s\S]*\S)\s*:\s*([A-Z0-9]+(?:-[A-Z0-9]+)*)\s*$""")
 
 /** An http(s) address of the computer itself; the host takes no other. */
 internal fun opensOnlyThere(address: String): Boolean {
-    val host = runCatching { URI(address) }.getOrNull()?.takeIf { it.scheme == "http" || it.scheme == "https" }?.host ?: return false
+    val host = parseUri(address)?.takeIf { it.scheme == "http" || it.scheme == "https" }?.host ?: return false
     return host == "localhost" || host.endsWith(".localhost") || host.startsWith("127.") || host == "[::1]"
 }

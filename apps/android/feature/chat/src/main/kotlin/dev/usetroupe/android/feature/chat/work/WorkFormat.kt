@@ -1,6 +1,6 @@
 package dev.usetroupe.android.feature.chat.work
 
-import java.util.Locale
+import dev.usetroupe.android.core.model.platform.fixed
 import kotlin.math.max
 import kotlin.math.roundToLong
 
@@ -14,7 +14,7 @@ import kotlin.math.roundToLong
  */
 fun formatTurnDuration(durationMs: Long?): String? {
     if (durationMs == null) return null
-    val totalSeconds = max(1L, Math.round(durationMs / 1000.0))
+    val totalSeconds = max(1L, (durationMs / 1000.0).roundToLong())
     val hours = totalSeconds / 3600
     val minutes = (totalSeconds % 3600) / 60
     val seconds = totalSeconds % 60
@@ -47,16 +47,15 @@ fun opencodeStatusLine(retryAttempt: Int?, compaction: String?): String? = when 
 /** A settled call's elapsed time: `{n}ms`, `{n.n}s`, `{n}s` (`formatDuration`, `ToolCallCard.tsx:182-186`). */
 fun formatToolDuration(ms: Long): String = when {
     ms < 1000 -> "${max(0L, ms)}ms"
-    ms < 60_000 -> String.format(Locale.ROOT, "%.1fs", ms / 1000.0)
-    else -> "${Math.round(ms / 1000.0)}s"
+    ms < 60_000 -> "${fixed(ms / 1000.0, 1)}s"
+    else -> "${(ms / 1000.0).roundToLong()}s"
 }
 
 /** `842 tok`, `37.8k tok`, `1.2M tok` (`formatTokens`, `subagent-strip.ts:253-260`). */
 fun formatTokens(tokens: Double): String {
     val n = max(0L, tokens.roundToLong())
     if (n < 1000) return "$n tok"
-    fun compact(value: Double, unit: String) =
-        String.format(Locale.ROOT, "%.1f", value).removeSuffix(".0") + "$unit tok"
+    fun compact(value: Double, unit: String) = fixed(value, 1).removeSuffix(".0") + "$unit tok"
     return if (n < 1_000_000) compact(n / 1000.0, "k") else compact(n / 1_000_000.0, "M")
 }
 

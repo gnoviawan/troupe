@@ -1,15 +1,7 @@
 package dev.usetroupe.android.ui
 
-import android.Manifest
-import android.content.Context
-import android.content.Intent
-import android.os.Build
-import android.provider.Settings
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -27,6 +19,7 @@ import dev.usetroupe.android.hosts.HostsPort
 import dev.usetroupe.android.notifications.ComputerPush
 import dev.usetroupe.android.notifications.Notifications
 import dev.usetroupe.android.notifications.NotificationsState
+import dev.usetroupe.android.platform.rememberNotificationQuestion
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -42,7 +35,7 @@ class NotificationsViewModel(
         NotificationsMapping.page(state, saved.orEmpty(), canAskToUnlock)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, NotificationsMapping.page(notifications.state.value, emptyList(), canAskToUnlock))
 
-    /** True when Android has to be asked first: the choice is kept, and counts once Android agrees. */
+    /** True when the phone has to be asked first: the choice is kept, and counts once it agrees. */
     fun turn(switch: NotificationSwitch, on: Boolean): Boolean {
         val now = notifications.state.value
         notifications.setChoices(NotificationsMapping.with(now.choices, switch, on))
@@ -103,12 +96,11 @@ object NotificationsMapping {
     }
 }
 
-/** The page with Android's permission question, which comes when a switch goes on and never before. */
+/** The page with the phone's own question, which comes when a switch goes on and never before. */
 @Composable
-fun NotificationsRoute(model: NotificationsViewModel, onBack: () -> Unit) {
+fun NotificationsRoute(model: NotificationsViewModel, onBack: () -> Unit, onPhoneSettings: () -> Unit) {
     val state by model.state.collectAsStateWithLifecycle()
-    val context = LocalContext.current
-    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { model.recheck() }
+    val ask = rememberNotificationQuestion(onAnswer = model::recheck)
     LifecycleResumeEffect(model) {
         model.recheck()
         onPauseOrDispose {}
@@ -116,18 +108,11 @@ fun NotificationsRoute(model: NotificationsViewModel, onBack: () -> Unit) {
     NotificationsScreen(state) { event ->
         when (event) {
             NotificationsEvent.Back -> onBack()
-            is NotificationsEvent.Turn ->
-                if (model.turn(event.switch, event.on) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    ask.launch(Manifest.permission.POST_NOTIFICATIONS)
-                }
+            is NotificationsEvent.Turn -> if (model.turn(event.switch, event.on)) ask()
             is NotificationsEvent.Act -> when (event.action) {
-                NoteAction.OpenPhoneSettings -> openNotificationSettings(context)
+                NoteAction.OpenPhoneSettings -> onPhoneSettings()
                 NoteAction.TryAgain -> model.retry()
             }
         }
     }
-}
-
-private fun openNotificationSettings(context: Context) {
-    context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
 }

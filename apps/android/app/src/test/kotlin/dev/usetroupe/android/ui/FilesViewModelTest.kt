@@ -35,6 +35,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import okio.Path.Companion.toOkioPath
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -856,7 +857,7 @@ class FilesViewModelTest {
         val temp = TemporaryFolder().apply { create() }
         val api = FakeWorkspaceApi()
         fun open(): FilesViewModel {
-            val keeper = DraftKeeper(FileDraftStore(temp.root, clock = { 0L }, io = main.dispatcher), backgroundScope)
+            val keeper = DraftKeeper(FileDraftStore(temp.root.toOkioPath(), clock = { 0L }, io = main.dispatcher), backgroundScope)
             val vm = FilesViewModel(FakeSessions(FakeWorkspace(files = api)), clock = { 0L }, drafts = keeper)
             backgroundScope.launch { vm.state.collect {} }
             vm.open()

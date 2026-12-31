@@ -6,6 +6,7 @@ import dev.usetroupe.android.core.data.domain.DeviceResult
 import dev.usetroupe.android.core.data.domain.DevicesApi
 import dev.usetroupe.android.core.data.domain.DevicesState
 import dev.usetroupe.android.core.model.DeviceId
+import dev.usetroupe.android.core.model.platform.epochMillis
 import dev.usetroupe.android.feature.hosts.DeviceAskUi
 import dev.usetroupe.android.feature.hosts.DeviceConfirm
 import dev.usetroupe.android.feature.hosts.DeviceMay
@@ -50,7 +51,7 @@ enum class DevicesNav {
 class DevicesViewModel(
     private val sessions: SessionPort,
     private val hosts: HostsPort,
-    private val clock: () -> Long = System::currentTimeMillis,
+    private val clock: () -> Long = ::epochMillis,
 ) : ViewModel() {
     /** The user's answer so far to one device. A new code starts it over, with View only. */
     private data class Answer(

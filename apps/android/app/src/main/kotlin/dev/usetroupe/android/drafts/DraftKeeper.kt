@@ -1,10 +1,9 @@
 package dev.usetroupe.android.drafts
 
-import android.util.Log
 import dev.usetroupe.android.feature.chat.composer.ComposerDraft
+import dev.usetroupe.android.platform.logWarning
 import dev.usetroupe.android.session.HostWorkspace
 import dev.usetroupe.android.ui.backBefore
-import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
@@ -28,6 +27,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import okio.IOException
 
 /**
  * Keeps each composer's unsent message in [store]: a moment after the last change, or at once on
@@ -281,7 +281,7 @@ class DraftKeeper(
     private suspend fun <T : Any> orNull(call: suspend () -> T?): T? = try {
         call()
     } catch (e: IOException) {
-        Log.w(TAG, "A draft could not be kept: ${e.message}")
+        logWarning(TAG, "A draft could not be kept: ${e.message}")
         null
     }
 

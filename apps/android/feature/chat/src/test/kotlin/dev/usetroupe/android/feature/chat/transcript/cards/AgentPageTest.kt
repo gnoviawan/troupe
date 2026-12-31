@@ -33,9 +33,7 @@ class AgentPageTest {
         html,
         "A page",
         AgentPageNews(dark = true, data = emptyMap()),
-        onHeight = { heights += it },
-        onLeft = { left++ },
-        onGone = { gone++ },
+        AgentPageEvents(onHeight = { heights += it }, onLeft = { left++ }, onGone = { gone++ }),
     )
 
     private fun request(url: String) = object : WebResourceRequest {

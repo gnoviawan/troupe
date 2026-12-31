@@ -131,7 +131,7 @@ internal fun phoneRows(notifications: Flow<NotificationsState>): Map<SettingsLin
 internal fun SettingsPage(app: NavScope, route: SettingsRoute) {
     when (route) {
         SettingsRoute.Settings -> SettingsHome(app.vms.settings)
-        SettingsRoute.Notifications -> NotificationsRoute(app.vms.notifications, onBack = app.nav::pop)
+        SettingsRoute.Notifications -> NotificationsRoute(app.vms.notifications, onBack = app.nav::pop, onPhoneSettings = app.phone::openNotificationSettings)
         SettingsRoute.Account -> {
             val state by app.vms.settings.state.collectAsStateWithLifecycle()
             AccountScreen(state, app.vms.settings::onEvent)

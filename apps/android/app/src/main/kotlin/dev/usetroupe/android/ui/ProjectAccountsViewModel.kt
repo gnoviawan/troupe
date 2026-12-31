@@ -6,6 +6,7 @@ import dev.usetroupe.android.core.data.domain.AccountsState
 import dev.usetroupe.android.core.model.AccountId
 import dev.usetroupe.android.core.model.AccountProvider
 import dev.usetroupe.android.core.model.ProjectId
+import dev.usetroupe.android.core.model.platform.epochMillis
 import dev.usetroupe.android.feature.settings.accounts.ProjectAccountsEvent
 import dev.usetroupe.android.feature.settings.accounts.ProjectAccountsUiState
 import dev.usetroupe.android.session.HostWorkspace
@@ -24,7 +25,7 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalCoroutinesApi::class)
 class ProjectAccountsViewModel(
     private val workspace: StateFlow<HostWorkspace?>,
-    private val clock: () -> Long = System::currentTimeMillis,
+    private val clock: () -> Long = ::epochMillis,
 ) : ViewModel() {
     /** @param visit counts the pages opened, so a late answer finds out whether its page is still there */
     private data class Local(val visit: Int = 0, val project: ProjectId? = null, val open: AccountProvider? = null, val notice: String? = null)

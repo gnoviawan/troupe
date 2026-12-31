@@ -11,32 +11,24 @@ import android.graphics.Matrix
 import android.media.ExifInterface
 import android.net.Uri
 import android.provider.OpenableColumns
-import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
-import dev.usetroupe.android.core.data.composer.MAX_EMBED_BYTES
-import dev.usetroupe.android.core.data.composer.MAX_IMAGE_BYTES
-import dev.usetroupe.android.core.data.composer.PendingAttachment
-import dev.usetroupe.android.core.data.composer.guessMimeType
-import dev.usetroupe.android.core.data.composer.isImageMime
-import dev.usetroupe.android.core.data.composer.isTextLike
+import dev.usetroupe.android.feature.chat.ioDispatcher
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
-import java.util.UUID
 import kotlin.math.max
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -54,7 +46,7 @@ internal fun rememberAttachmentPickers(onAssist: (AssistEvent) -> Unit): (Attach
     var cameraTarget by rememberSaveable { mutableStateOf<String?>(null) }
     fun read(uri: Uri, fallbackName: String? = null) {
         scope.launch {
-            val event = withContext(Dispatchers.IO) { AttachmentReader.read(context.contentResolver, uri, fallbackName) }
+            val event = withContext(ioDispatcher) { AttachmentReader.read(fallbackName) { PickedUri(context.contentResolver, uri) } }
             onAssist(event)
         }
     }
@@ -66,7 +58,7 @@ internal fun rememberAttachmentPickers(onAssist: (AssistEvent) -> Unit): (Attach
         if (saved && target != null) read(Uri.parse(target), fallbackName = "photo.jpg")
     }
     fun openCamera() {
-        val uri = runCatching { AttachmentReader.cameraUri(context) }.getOrNull()
+        val uri = runCatching { cameraUri(context) }.getOrNull()
             ?: return onAssist(AssistEvent.Refused(CAMERA_FAILED))
         cameraTarget = uri.toString()
         try {
@@ -105,45 +97,16 @@ internal fun rememberAttachmentPickers(onAssist: (AssistEvent) -> Unit): (Attach
 
 private const val CAMERA_FAILED = "The camera could not save a photo."
 
-/**
- * Reads a picked uri into an attachment (`chat-attachments.ts` limits): an image becomes a JPEG of
- * at most [MAX_EDGE_PX] on its long edge at quality [JPEG_QUALITY], unless it is already a small
- * PNG, JPEG, WebP or GIF; a text-like file of at most 512 KiB becomes embedded text; anything else
- * is refused with a short reason.
- */
-internal object AttachmentReader {
-    /** The long-edge cap for a sent photo, so a frame stays a few hundred KB. */
-    const val MAX_EDGE_PX = 2048
+/** A fresh cache file for the camera to write, as a content uri of the FileProvider in this module's manifest. */
+private fun cameraUri(context: Context): Uri {
+    val dir = File(context.cacheDir, "composer").apply { mkdirs() }
+    val file = File(dir, "photo-${System.currentTimeMillis()}.jpg")
+    return FileProvider.getUriForFile(context, "${context.packageName}.composer.files", file)
+}
 
-    const val JPEG_QUALITY = 85
-
-    /** An image at most this big, within [MAX_EDGE_PX] and upright, goes as it is. */
-    private const val PASSTHROUGH_BYTES = 1L * 1024 * 1024
-
-    private val PASSTHROUGH_MIME = setOf("image/png", "image/jpeg", "image/webp", "image/gif")
-
-    /** The FileProvider authority declared in this module's manifest. */
-    fun authority(context: Context): String = "${context.packageName}.composer.files"
-
-    /** A fresh cache file for the camera to write, as a content uri. */
-    fun cameraUri(context: Context): Uri {
-        val dir = File(context.cacheDir, "composer").apply { mkdirs() }
-        val file = File(dir, "photo-${System.currentTimeMillis()}.jpg")
-        return FileProvider.getUriForFile(context, authority(context), file)
-    }
-
-    fun read(resolver: ContentResolver, uri: Uri, fallbackName: String? = null): AssistEvent = runCatching {
-        val (shownName, size) = describe(resolver, uri)
-        val name = shownName ?: fallbackName ?: "attachment"
-        val mime = resolver.getType(uri) ?: guessMimeType(name)
-        when {
-            isImageMime(mime) && mime != "image/svg+xml" -> readImage(resolver, uri, name, mime, size)
-            isTextLike(name, mime) -> readText(resolver, uri, name, mime, size)
-            else -> AssistEvent.Refused("$name can't be attached. Pick a photo or a text file.")
-        }
-    }.getOrElse { AssistEvent.Refused("That file could not be read.") }
-
-    private fun describe(resolver: ContentResolver, uri: Uri): Pair<String?, Long?> =
+/** A picked uri as the [AttachmentReader] reads it. */
+internal class PickedUri(private val resolver: ContentResolver, private val uri: Uri) : PickedFile {
+    private val described: Pair<String?, Long?> =
         resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { cursor ->
             if (!cursor.moveToFirst()) return@use null to null
             val name = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME).takeIf { it >= 0 }?.let(cursor::getString)
@@ -151,57 +114,45 @@ internal object AttachmentReader {
             name to size
         } ?: (null to null)
 
-    private fun readText(resolver: ContentResolver, uri: Uri, name: String, mime: String, size: Long?): AssistEvent {
-        if (size != null && size > MAX_EMBED_BYTES) return tooBig(name)
-        val bytes = resolver.openInputStream(uri)?.use { it.readAtMost(MAX_EMBED_BYTES + 1) } ?: return unreadable(name)
-        if (bytes.size > MAX_EMBED_BYTES) return tooBig(name)
-        val textMime = if (mime == "application/octet-stream") guessMimeType(name) else mime
-        return AssistEvent.Attach(PendingAttachment.TextFile(UUID.randomUUID().toString(), name, textMime, bytes.decodeToString()))
-    }
+    override val name: String? get() = described.first
+    override val size: Long? get() = described.second
+    override val mime: String? = resolver.getType(uri)
 
-    private fun tooBig(name: String) = AssistEvent.Refused("$name is over 512 KB. Attach a smaller text file.")
+    override fun start(limit: Long): ByteArray? = open { it.readAtMost(limit) }
 
-    private fun unreadable(name: String) = AssistEvent.Refused("$name could not be read.")
-
-    private fun readImage(resolver: ContentResolver, uri: Uri, name: String, mime: String, size: Long?): AssistEvent {
+    override fun picture(jpeg: Boolean): PickedPicture? {
         // A bounds-only decode always returns null; the size comes back in the options.
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        val stream = resolver.openInputStream(uri) ?: return unreadable(name)
-        stream.use { BitmapFactory.decodeStream(it, null, bounds) }
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return unreadable(name)
-        val rotation = if (mime == "image/jpeg") resolver.openInputStream(uri)?.use(::exifRotation) ?: 0 else 0
-        val longEdge = max(bounds.outWidth, bounds.outHeight)
-        val small = size != null && size <= PASSTHROUGH_BYTES && longEdge <= MAX_EDGE_PX && rotation == 0 && mime in PASSTHROUGH_MIME
-        val (bytes, sentMime, sentName) = if (small) {
-            val raw = resolver.openInputStream(uri)?.use { it.readAtMost(PASSTHROUGH_BYTES + 1) } ?: return unreadable(name)
-            Triple(raw, mime, name)
-        } else {
-            val jpeg = downscale(resolver, uri, longEdge, rotation) ?: return unreadable(name)
-            Triple(jpeg, "image/jpeg", name.substringBeforeLast('.') + ".jpg")
+        open { BitmapFactory.decodeStream(it, null, bounds) }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        val rotation = if (jpeg) open(::exifRotation) ?: 0 else 0
+        val edge = max(bounds.outWidth, bounds.outHeight)
+        return object : PickedPicture {
+            override val longEdge = edge
+            override val upright = rotation == 0
+
+            override fun jpeg(maxEdge: Int, quality: Int): ByteArray? = downscale(edge, rotation, maxEdge, quality)
         }
-        if (bytes.size > MAX_IMAGE_BYTES) return AssistEvent.Refused("$name is over 10 MB.")
-        val data = Base64.encodeToString(bytes, Base64.NO_WRAP)
-        return AssistEvent.Attach(PendingAttachment.Image(UUID.randomUUID().toString(), sentName, sentMime, data))
     }
 
-    private fun downscale(resolver: ContentResolver, uri: Uri, longEdge: Int, rotation: Int): ByteArray? {
+    private fun downscale(longEdge: Int, rotation: Int, maxEdge: Int, quality: Int): ByteArray? {
         var sample = 1
-        while (longEdge / (sample * 2) >= MAX_EDGE_PX) sample *= 2
-        val decoded = resolver.openInputStream(uri)?.use {
-            BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
-        } ?: return null
-        val scale = MAX_EDGE_PX.toFloat() / max(decoded.width, decoded.height)
+        while (longEdge / (sample * 2) >= maxEdge) sample *= 2
+        val decoded = open { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample }) } ?: return null
+        val scale = maxEdge.toFloat() / max(decoded.width, decoded.height)
         val matrix = Matrix().apply {
             if (scale < 1f) postScale(scale, scale)
             if (rotation != 0) postRotate(rotation.toFloat())
         }
         val shaped = if (matrix.isIdentity) decoded else Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
         val out = ByteArrayOutputStream()
-        shaped.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)
+        shaped.compress(Bitmap.CompressFormat.JPEG, quality, out)
         if (shaped !== decoded) shaped.recycle()
         decoded.recycle()
         return out.toByteArray()
     }
+
+    private fun <T> open(read: (InputStream) -> T): T? = resolver.openInputStream(uri)?.use(read)
 
     private fun exifRotation(stream: InputStream): Int =
         when (ExifInterface(stream).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {

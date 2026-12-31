@@ -26,6 +26,7 @@ import dev.usetroupe.android.core.model.TurnId
 import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.FakeWorkspace
 import dev.usetroupe.android.fakes.Fixtures
+import dev.usetroupe.android.fakes.mediaOf
 import dev.usetroupe.android.feature.chat.composer.AccountUse
 import dev.usetroupe.android.feature.chat.composer.ComposerEvent
 import dev.usetroupe.android.feature.chat.composer.ComposerNotice
@@ -34,7 +35,6 @@ import dev.usetroupe.android.feature.chat.composer.ModelPickerEvent
 import dev.usetroupe.android.nav.InMemoryLastPlaceStore
 import dev.usetroupe.android.session.LinkState
 import java.time.Instant
-import java.time.ZoneOffset
 import java.util.Locale
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -43,6 +43,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.datetime.TimeZone
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -58,7 +59,7 @@ class UsageMappingTest {
 
     /** A Thursday. */
     private val now = Instant.parse("2026-12-24T14:00:00Z").toEpochMilli()
-    private val words = UsageWords(now, ZoneOffset.UTC, Locale.UK)
+    private val words = UsageWords(now, TimeZone.UTC, Locale.UK)
     private val work = AccountId("work")
     private val personal = AccountId("personal")
 
@@ -96,7 +97,7 @@ class UsageMappingTest {
     fun aPhoneWithATwelveHourClockSaysResetsThatWay() {
         PhoneClock.set(hours24 = false)
         try {
-            val use = UsageWords(now, ZoneOffset.UTC, Locale.US).use(AccountsState.Loaded(accounts(session(71.0, "2026-12-24T18:40:00Z"))), project = null)
+            val use = UsageWords(now, TimeZone.UTC, Locale.US).use(AccountsState.Loaded(accounts(session(71.0, "2026-12-24T18:40:00Z"))), project = null)
             assertEquals("5-hour limit, 71% used, resets 6:40 PM", use?.words)
         } finally {
             PhoneClock.set(hours24 = true)
@@ -247,7 +248,7 @@ class UsageMappingTest {
     private val later = limit.copy(resetsAt = Fixtures.NOW + 3_600_000)
 
     private fun TestScope.open(ws: FakeWorkspace, clock: () -> Long = { Fixtures.NOW }, sessions: FakeSessions = FakeSessions(ws)): ChatViewModel {
-        val vm = ChatViewModel(sessions, InMemoryLastPlaceStore(), clock = clock, compute = main.dispatcher, computerName = flowOf("Studio"))
+        val vm = ChatViewModel(sessions, InMemoryLastPlaceStore(), clock = clock, compute = main.dispatcher, computerName = flowOf("Studio"), mediaLoader = mediaOf(sessions))
         backgroundScope.launch { vm.composer.collect {} }
         vm.show("c1")
         runCurrent()

@@ -3,6 +3,7 @@ package dev.usetroupe.android.session
 import dev.usetroupe.android.core.data.domain.ProjectIcon
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.test.runTest
+import okio.Path.Companion.toOkioPath
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -12,7 +13,7 @@ class ProjectIconFilesTest {
     @get:Rule
     val folder = TemporaryFolder()
 
-    private fun files() = ProjectIconFiles(folder.root, EmptyCoroutineContext)
+    private fun files() = ProjectIconFiles(folder.root.toOkioPath(), EmptyCoroutineContext)
     private val found = ProjectIcon("data:image/svg+xml;base64,Zm91bmQ=")
     private val picked = ProjectIcon("data:image/png;base64,cGlja2Vk", picked = true)
 

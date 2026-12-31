@@ -15,6 +15,7 @@ import dev.usetroupe.android.core.model.TurnId
 import dev.usetroupe.android.core.model.WsEventType
 import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.FakeWorkspace
+import dev.usetroupe.android.fakes.mediaOf
 import dev.usetroupe.android.feature.chat.composer.ComposerDraft
 import dev.usetroupe.android.feature.chat.composer.ComposerEvent
 import dev.usetroupe.android.feature.chat.composer.ContextMeter
@@ -73,7 +74,7 @@ class SteerTest {
             promptFlow("c2").value = PromptState(running = true, turnId = TurnId("t1"), route = PromptRoute.Open(AgentId("agent-1")))
         }
         val sessions = FakeSessions(ws)
-        val vm = ChatViewModel(sessions, InMemoryLastPlaceStore(), clock = { 9_000L }, compute = main.dispatcher)
+        val vm = ChatViewModel(sessions, InMemoryLastPlaceStore(), clock = { 9_000L }, compute = main.dispatcher, mediaLoader = mediaOf(sessions))
         val composer get() = vm.composer.value
         val rows get() = vm.transcript.value.rows
 

@@ -17,13 +17,13 @@ import dev.usetroupe.android.feature.projects.github.GithubHomeBody
 import dev.usetroupe.android.feature.projects.github.GithubHomeEvent
 import dev.usetroupe.android.feature.projects.github.GithubSegment
 import dev.usetroupe.android.session.LinkState
-import java.time.ZoneOffset
 import java.util.Locale
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
+import kotlinx.datetime.TimeZone
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -40,7 +40,7 @@ class GithubStatesTest {
     private val nav = mutableListOf<GithubNav>()
 
     private fun TestScope.open(): GithubViewModel {
-        val vm = GithubViewModel(sessions, computerName = { "Studio" }, clock = { Fixtures.NOW }, zone = ZoneOffset.UTC, locale = Locale.UK)
+        val vm = GithubViewModel(sessions, computerName = { "Studio" }, clock = { Fixtures.NOW }, zone = TimeZone.UTC, locale = Locale.UK)
         backgroundScope.launch { vm.state.collect {} }
         backgroundScope.launch { vm.nav.collect { nav += it } }
         vm.open()

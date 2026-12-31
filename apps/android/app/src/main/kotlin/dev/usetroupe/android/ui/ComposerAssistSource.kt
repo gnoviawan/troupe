@@ -1,6 +1,5 @@
 package dev.usetroupe.android.ui
 
-import android.util.Log
 import dev.usetroupe.android.core.data.composer.ChatMention
 import dev.usetroupe.android.core.data.composer.FileMention
 import dev.usetroupe.android.core.data.composer.fileMentions
@@ -21,6 +20,7 @@ import dev.usetroupe.android.feature.chat.composer.ComposerAssist
 import dev.usetroupe.android.feature.chat.composer.ComposerDraft
 import dev.usetroupe.android.feature.chat.composer.FileSearch
 import dev.usetroupe.android.feature.chat.connectors.ConnectorsUiState
+import dev.usetroupe.android.platform.logWarning
 import dev.usetroupe.android.session.HostWorkspace
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -93,7 +93,7 @@ internal data class SkillsLoad(val skills: List<AgentSkill> = emptyList(), val f
 
 /** The host's own words stay in the log: the menu gets only what the user can act on. */
 private fun WorkspaceResult.Failed.assistFailure(read: String): AssistFailure {
-    Log.w("TroupeConn", "composer $read read failed: $code $message")
+    logWarning("TroupeConn", "composer $read read failed: $code $message")
     return if (code == WorkspaceCodes.ROUTE_REFUSED) AssistFailure.HostTooOld else AssistFailure.Failed
 }
 

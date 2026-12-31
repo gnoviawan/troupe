@@ -1,10 +1,5 @@
 package dev.usetroupe.android.feature.chat.transcript.media
 
-import android.graphics.SurfaceTexture
-import android.media.AudioAttributes
-import android.media.MediaPlayer
-import android.view.Surface
-import android.view.TextureView
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -26,8 +21,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -41,83 +34,33 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeSpinner
 import dev.usetroupe.android.core.design.TroupeTheme
-import java.io.IOException
 import kotlinx.coroutines.delay
 
-/** One video's [MediaPlayer]: it starts as soon as it has both its bytes and a surface to draw on. */
+/** One video playing. It starts by itself as soon as it has both its bytes and a place to draw on. */
 @Stable
-private class VideoPlayback(source: String) {
-    var playing by mutableStateOf(false)
-        private set
-    var failed by mutableStateOf(false)
-        private set
-    var ratio by mutableFloatStateOf(0f)
-        private set
-    var positionMs by mutableLongStateOf(0L)
-        private set
-    var durationMs by mutableLongStateOf(0L)
-        private set
+internal interface VideoPlayback {
+    val playing: Boolean
+    val failed: Boolean
 
-    private var prepared = false
+    /** Width over height, 0 until it is known. */
+    val ratio: Float
+    val positionMs: Long
+    val durationMs: Long
 
-    /** Off once the page or the app is left, also when that is before the video is ready. */
-    private var wanted = true
-    private val player = MediaPlayer().apply {
-        setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MOVIE).build())
-        setOnVideoSizeChangedListener { _, width, height -> if (width > 0 && height > 0) ratio = width.toFloat() / height }
-        setOnPreparedListener {
-            prepared = true
-            durationMs = it.duration.toLong().coerceAtLeast(0)
-            if (wanted) play()
-        }
-        setOnCompletionListener {
-            playing = false
-            positionMs = durationMs
-        }
-        setOnErrorListener { _, _, _ ->
-            playing = false
-            failed = true
-            true
-        }
-    }
+    fun play()
+    fun pause()
 
-    init {
-        try {
-            player.setDataSource(source)
-            player.prepareAsync()
-        } catch (_: IOException) {
-            failed = true
-        } catch (_: IllegalArgumentException) {
-            failed = true
-        }
-    }
+    /** Brings [positionMs] up to date. */
+    fun syncPosition()
+    fun release()
 
-    fun drawOn(surface: Surface?) = player.setSurface(surface)
-
-    fun play() {
-        wanted = true
-        if (!prepared || failed) return
-        player.start()
-        playing = true
-    }
-
-    fun pause() {
-        wanted = false
-        if (playing) player.pause()
-        playing = false
-    }
-
-    fun syncPosition() {
-        if (prepared && !failed) positionMs = player.currentPosition.toLong()
-    }
-
-    fun release() = player.release()
+    @Composable
+    fun Picture(modifier: Modifier)
 }
 
 /**
@@ -166,7 +109,7 @@ private fun LoadingVideo(loading: PlayState.Loading?) {
 
 @Composable
 private fun Playing(item: ReplyMediaItem, source: String, current: Boolean) {
-    val playback = remember(source) { VideoPlayback(source) }
+    val playback = remember(source) { videoPlayback(source) }
     DisposableEffect(playback) { onDispose { playback.release() } }
     LaunchedEffect(playback, current) { if (!current) playback.pause() }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { playback.pause() }
@@ -179,10 +122,7 @@ private fun Playing(item: ReplyMediaItem, source: String, current: Boolean) {
     if (playback.failed) return MediaFailedChip(item.name, MediaFailure.Broken, plays = true)
     val colors = TroupeTheme.colors
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        AndroidView(
-            factory = { context -> TextureView(context).apply { surfaceTextureListener = SurfaceTo(playback) } },
-            modifier = (if (playback.ratio > 0f) Modifier.aspectRatio(playback.ratio) else Modifier.fillMaxSize()),
-        )
+        playback.Picture(if (playback.ratio > 0f) Modifier.aspectRatio(playback.ratio) else Modifier.fillMaxSize())
         Row(
             Modifier
                 .align(Alignment.BottomCenter)
@@ -219,14 +159,4 @@ private fun Playing(item: ReplyMediaItem, source: String, current: Boolean) {
             )
         }
     }
-}
-
-private class SurfaceTo(private val playback: VideoPlayback) : TextureView.SurfaceTextureListener {
-    override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) = playback.drawOn(Surface(texture))
-
-    override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) = Unit
-
-    override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean = true
-
-    override fun onSurfaceTextureUpdated(texture: SurfaceTexture) = Unit
 }

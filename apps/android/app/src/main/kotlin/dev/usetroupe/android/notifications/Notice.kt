@@ -4,6 +4,9 @@ import dev.usetroupe.android.core.data.push.NotificationChoices
 import dev.usetroupe.android.core.data.push.TurnEnd
 import dev.usetroupe.android.core.model.PushKind
 import dev.usetroupe.android.core.model.PushPayload
+import kotlin.text.unicode.ExperimentalUnicodeApi
+import kotlin.text.unicode.codePointCount
+import kotlin.text.unicode.offsetByCodePoints
 
 /** The Android channels, so the person can set a sound for each in the phone's settings. */
 enum class NoticeChannel(val id: String, val title: String) {
@@ -95,6 +98,7 @@ object NoticeMapper {
     private fun commandIn(message: PushPayload): String? = message.body.substringAfter(APPROVAL_PREFIX, "").ifBlank { null }
 
     /** One line of at most [COMMAND_MAX] characters, as the host cuts it (`push/payload.rs`, `sanitize_title`). */
+    @OptIn(ExperimentalUnicodeApi::class)
     private fun oneLine(title: String): String? {
         val line = title.map { if (it.isISOControl()) ' ' else it }.joinToString("").trim().replace(SPACES, " ").ifEmpty { return null }
         if (line.codePointCount(0, line.length) <= COMMAND_MAX) return line

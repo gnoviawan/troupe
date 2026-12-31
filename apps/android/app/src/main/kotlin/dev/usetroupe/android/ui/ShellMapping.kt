@@ -6,10 +6,14 @@ import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
 import dev.usetroupe.android.core.data.domain.Project
 import dev.usetroupe.android.core.data.domain.ProjectsState
 import dev.usetroupe.android.core.data.host.SavedHost
-import dev.usetroupe.android.core.design.clockTime
+import dev.usetroupe.android.core.design.PhoneClock
 import dev.usetroupe.android.core.model.ChatTurnEnd
 import dev.usetroupe.android.core.model.PersistedSessionStatus
 import dev.usetroupe.android.core.model.SessionId
+import dev.usetroupe.android.core.model.platform.clockTime
+import dev.usetroupe.android.core.model.platform.formatted
+import dev.usetroupe.android.core.model.platform.localTime
+import dev.usetroupe.android.core.model.platform.localeOf
 import dev.usetroupe.android.core.net.connect.ConnectRouteKind
 import dev.usetroupe.android.feature.hosts.HostRowUi
 import dev.usetroupe.android.feature.hosts.HostStatusWord
@@ -27,11 +31,10 @@ import dev.usetroupe.android.feature.settings.ComputerStatus
 import dev.usetroupe.android.feature.settings.SettingsComputer
 import dev.usetroupe.android.hosts.FleetSnapshot
 import dev.usetroupe.android.session.LinkState
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 import dev.usetroupe.android.feature.projects.shell.HostStatus as ShellHostStatus
+import kotlinx.datetime.DateTimeUnit
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.minus
 
 /**
  * Pure projections of the session and domain layers onto the F1 shell and F2 picker contracts.
@@ -244,29 +247,30 @@ object ShellMapping {
     }
 
     /** When a computer was last there, after "last seen": `today, 09:12`, `yesterday, 18:40`, `3 Dec`. */
-    fun lastSeenLong(atMs: Long, nowMs: Long, zone: ZoneId = ZoneId.systemDefault()): String? {
+    fun lastSeenLong(atMs: Long, nowMs: Long, zone: TimeZone = TimeZone.currentSystemDefault()): String? {
         if (atMs <= 0L) return null
-        val at = Instant.ofEpochMilli(atMs).atZone(zone)
-        val today = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
-        val day = when (at.toLocalDate()) {
+        val at = localTime(atMs, zone)
+        val today = localTime(nowMs, zone).date
+        val day = when (at.date) {
             today -> "today"
-            today.minusDays(1) -> "yesterday"
+            today.minus(1, DateTimeUnit.DAY) -> "yesterday"
             else -> return shortDate(atMs, nowMs, zone)
         }
-        return "$day, ${clockTime(at, Locale.US)}"
+        return "$day, ${at.clockTime(PhoneClock.hours24.value, US)}"
     }
 
     /** When a device was last there, at the end of its row: `now`, `5m`, `2h`, then `3 Dec`. */
-    fun lastSeenShort(atMs: Long, nowMs: Long, zone: ZoneId = ZoneId.systemDefault()): String =
+    fun lastSeenShort(atMs: Long, nowMs: Long, zone: TimeZone = TimeZone.currentSystemDefault()): String =
         if (atMs > 0 && nowMs - atMs >= DAY_MS) shortDate(atMs, nowMs, zone) else HostsLogic.relativeAge(atMs, nowMs)
 
     private const val DAY_MS = 86_400_000L
+    private val US = localeOf("en-US")
 
     /** `3 Dec`, with the year when it is not this year. */
-    fun shortDate(atMs: Long, nowMs: Long, zone: ZoneId = ZoneId.systemDefault()): String {
-        val date = Instant.ofEpochMilli(atMs).atZone(zone).toLocalDate()
-        val sameYear = date.year == Instant.ofEpochMilli(nowMs).atZone(zone).year
-        return DateTimeFormatter.ofPattern(if (sameYear) "d MMM" else "d MMM yyyy", Locale.US).format(date)
+    fun shortDate(atMs: Long, nowMs: Long, zone: TimeZone = TimeZone.currentSystemDefault()): String {
+        val date = localTime(atMs, zone).date
+        val sameYear = date.year == localTime(nowMs, zone).year
+        return date.formatted(if (sameYear) "d MMM" else "d MMM yyyy", US)
     }
 
     /** Why the host is not up, after the status word: the last failed attempt, or the refusal. */
@@ -303,5 +307,5 @@ object ShellMapping {
         isActive = row.isActive,
     )
 
-    fun sortKey(name: String): String = name.lowercase(Locale.ROOT)
+    fun sortKey(name: String): String = name.lowercase()
 }

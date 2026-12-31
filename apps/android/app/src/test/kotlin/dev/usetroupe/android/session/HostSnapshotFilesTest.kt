@@ -4,6 +4,7 @@ import dev.usetroupe.android.core.data.domain.HostSnapshot
 import dev.usetroupe.android.core.model.ProjectList
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.test.runTest
+import okio.Path.Companion.toOkioPath
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Rule
@@ -14,7 +15,7 @@ class HostSnapshotFilesTest {
     @get:Rule
     val folder = TemporaryFolder()
 
-    private fun files() = HostSnapshotFiles(folder.root, EmptyCoroutineContext)
+    private fun files() = HostSnapshotFiles(folder.root.toOkioPath(), EmptyCoroutineContext)
     private val snapshot = HostSnapshot(sessions = emptyList(), projects = ProjectList(emptyList()))
 
     @Test

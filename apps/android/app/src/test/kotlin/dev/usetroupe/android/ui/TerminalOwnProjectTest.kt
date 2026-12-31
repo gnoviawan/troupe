@@ -13,7 +13,6 @@ import dev.usetroupe.android.feature.projects.terminal.SnapshotsEvent
 import dev.usetroupe.android.feature.projects.terminal.TerminalListEvent
 import dev.usetroupe.android.feature.projects.terminal.TerminalSessionEvent
 import dev.usetroupe.android.terminal.InMemoryTerminalNotes
-import java.time.ZoneOffset
 import java.util.Locale
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,6 +20,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.datetime.TimeZone
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Rule
@@ -41,7 +41,7 @@ class TerminalOwnProjectTest {
     private val nav = mutableListOf<TerminalNav>()
 
     private fun TestScope.vm(): TerminalViewModel {
-        val vm = TerminalViewModel(sessions, FakeTerminalPort(hub), notes, shell, clock = { NOW }, zone = ZoneOffset.UTC, locale = Locale.UK)
+        val vm = TerminalViewModel(sessions, FakeTerminalPort(hub), notes, shell, clock = { NOW }, zone = TimeZone.UTC, locale = Locale.UK)
         backgroundScope.launch { vm.list.collect {} }
         backgroundScope.launch { vm.session.collect {} }
         backgroundScope.launch { vm.snapshots.collect {} }

@@ -13,6 +13,7 @@ import dev.usetroupe.android.fakes.ConnectorComputer.Companion.LINEAR
 import dev.usetroupe.android.fakes.FakeHostsPort
 import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.Fixtures
+import dev.usetroupe.android.fakes.QuietPhone
 import dev.usetroupe.android.feature.chat.connectors.ConnectorEvent
 import dev.usetroupe.android.nav.TroupeApp
 import kotlinx.coroutines.CompletableDeferred
@@ -58,7 +59,7 @@ class ConnectorFormOfTheAppTest {
         )
         composeRule.setContent {
             TroupeTheme(dark = true, reducedMotion = true) {
-                TroupeApp(vms = app.vms, lastChat = { null }, onOpenUrl = {}, onExit = {})
+                TroupeApp(vms = app.vms, lastChat = { null }, phone = QuietPhone, onExit = {})
             }
         }
         composeRule.waitForIdle()

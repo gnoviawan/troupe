@@ -14,8 +14,8 @@ import dev.usetroupe.android.feature.projects.files.GitHelp
 import dev.usetroupe.android.feature.projects.files.GitTrouble
 import dev.usetroupe.android.feature.projects.files.GitWord
 import dev.usetroupe.android.feature.projects.files.Tick
-import java.time.ZoneOffset
 import java.util.Locale
+import kotlinx.datetime.TimeZone
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -239,9 +239,9 @@ class FilesMappingTest {
     @Test
     fun aCommitSaysYesterdayAndNotItsHour() {
         val now = java.time.OffsetDateTime.parse("2026-12-20T12:00:00+00:00").toInstant().toEpochMilli()
-        assertEquals("2h", FilesMapping.gitTime("2026-12-20T10:00:00+00:00", now, ZoneOffset.UTC, Locale.UK))
-        assertEquals("Yesterday", FilesMapping.gitTime("2026-12-19T17:27:00+00:00", now, ZoneOffset.UTC, Locale.UK))
-        assertEquals("Thu", FilesMapping.gitTime("2026-12-17T12:00:00+00:00", now, ZoneOffset.UTC, Locale.UK))
+        assertEquals("2h", FilesMapping.gitTime("2026-12-20T10:00:00+00:00", now, TimeZone.UTC, Locale.UK))
+        assertEquals("Yesterday", FilesMapping.gitTime("2026-12-19T17:27:00+00:00", now, TimeZone.UTC, Locale.UK))
+        assertEquals("Thu", FilesMapping.gitTime("2026-12-17T12:00:00+00:00", now, TimeZone.UTC, Locale.UK))
         assertEquals("", FilesMapping.gitTime("not a date", now))
     }
 }

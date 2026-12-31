@@ -1,7 +1,11 @@
 package dev.usetroupe.android.ui
 
-import dev.usetroupe.android.core.design.clockTime
+import dev.usetroupe.android.core.design.PhoneClock
 import dev.usetroupe.android.core.model.TerminalSetEntry
+import dev.usetroupe.android.core.model.platform.Locale
+import dev.usetroupe.android.core.model.platform.clockTime
+import dev.usetroupe.android.core.model.platform.formatted
+import dev.usetroupe.android.core.model.platform.localTime
 import dev.usetroupe.android.core.terminal.ScreenLine
 import dev.usetroupe.android.core.terminal.TerminalKey
 import dev.usetroupe.android.core.terminal.TerminalLinkState
@@ -17,10 +21,8 @@ import dev.usetroupe.android.feature.projects.terminal.TerminalRowUi
 import dev.usetroupe.android.feature.projects.terminal.TerminalStatusUi
 import dev.usetroupe.android.terminal.HistoryEntry
 import dev.usetroupe.android.terminal.Snapshot
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.util.Locale
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toJavaZoneId
 
 /** What a row says of a screen. A busy program changes the screen many times a second, a row far less. */
 data class TerminalGlance(val status: TerminalStatus, val cwd: String?, val lastLine: String?, val lastOutputAtMs: Long?)
@@ -64,7 +66,7 @@ object TerminalMapping {
         names: Map<String, String>,
         projectPath: String?,
         now: Long,
-        zone: ZoneId,
+        zone: TimeZone,
         locale: Locale,
         closing: Set<String> = emptySet(),
     ): List<TerminalRowUi> = facts.mapIndexed { index, f ->
@@ -76,7 +78,7 @@ object TerminalMapping {
             folder = cwd?.takeIf { lastLine == null || it.trimEnd('/') != projectPath?.trimEnd('/') }?.let(::baseName),
             status = if (f.id in closing) TerminalStatusUi.Closing else status(f.glance?.status, f.entry),
             lastLine = lastLine,
-            time = f.glance?.lastOutputAtMs?.let { rowTime(it, now, zone, locale) },
+            time = f.glance?.lastOutputAtMs?.let { rowTime(it, now, zone.toJavaZoneId(), locale) },
         )
     }
 
@@ -101,34 +103,34 @@ object TerminalMapping {
     fun detail(screen: TerminalScreen?, entry: TerminalSetEntry?): String =
         listOfNotNull(screen?.shell?.let(::baseName), (screen?.cwd ?: entry?.cwd)?.let(::baseName)).joinToString(" · ")
 
-    fun exited(screen: TerminalScreen, exitedAtMs: Long?, now: Long, zone: ZoneId, locale: Locale): ExitedUi? {
+    fun exited(screen: TerminalScreen, exitedAtMs: Long?, now: Long, zone: TimeZone, locale: Locale): ExitedUi? {
         val s = screen.status as? TerminalStatus.Exited ?: return null
         val lastError = if (s.exitCode != null && s.exitCode != 0) {
             screen.lines.lastOrNull { ERROR.containsMatchIn(it.text) }?.let { oneLine(it.text) }?.removePrefix("error: ")
         } else {
             null
         }
-        return ExitedUi(s.exitCode, s.signal, exitedAtMs?.let { rowTime(it, now, zone, locale) }, lastError)
+        return ExitedUi(s.exitCode, s.signal, exitedAtMs?.let { rowTime(it, now, zone.toJavaZoneId(), locale) }, lastError)
     }
 
-    fun history(entries: List<HistoryEntry>, now: Long, zone: ZoneId, locale: Locale): List<HistoryCommandUi> =
-        entries.map { HistoryCommandUi(it.command, it.terminalName, rowTime(it.atMs, now, zone, locale)) }
+    fun history(entries: List<HistoryEntry>, now: Long, zone: TimeZone, locale: Locale): List<HistoryCommandUi> =
+        entries.map { HistoryCommandUi(it.command, it.terminalName, rowTime(it.atMs, now, zone.toJavaZoneId(), locale)) }
 
     /** New terminal's Recent chips: distinct commands, newest first. */
     fun recent(entries: List<HistoryEntry>, limit: Int = 4): List<String> = entries.map { it.command }.distinct().take(limit)
 
-    fun snapshots(list: List<Snapshot>, now: Long, zone: ZoneId, locale: Locale): List<SnapshotUi> =
-        list.map { s -> SnapshotUi(s.id, oneLine(s.name), rowTime(s.createdAtMs, now, zone, locale), s.terminals.map { oneLine(it.name) }) }
+    fun snapshots(list: List<Snapshot>, now: Long, zone: TimeZone, locale: Locale): List<SnapshotUi> =
+        list.map { s -> SnapshotUi(s.id, oneLine(s.name), rowTime(s.createdAtMs, now, zone.toJavaZoneId(), locale), s.terminals.map { oneLine(it.name) }) }
 
     /** The name of saved screens nobody named: "28 Dec, 09:12". It is read on other days, so it holds the date. */
-    fun savedName(now: Long, zone: ZoneId, locale: Locale): String {
-        val time = Instant.ofEpochMilli(now).atZone(zone)
-        return "${DateTimeFormatter.ofPattern("d MMM", locale).format(time)}, ${clockTime(time, locale)}"
+    fun savedName(now: Long, zone: TimeZone, locale: Locale): String {
+        val time = localTime(now, zone)
+        return "${time.formatted("d MMM", locale)}, ${time.clockTime(PhoneClock.hours24.value, locale)}"
     }
 
     /** The newest saved screens, as the list shows them under the terminals. */
-    fun saved(list: List<Snapshot>, now: Long, zone: ZoneId, locale: Locale): List<SavedScreenUi> =
-        list.take(SAVED_SHOWN).map { SavedScreenUi(it.id, oneLine(it.name), rowTime(it.createdAtMs, now, zone, locale)) }
+    fun saved(list: List<Snapshot>, now: Long, zone: TimeZone, locale: Locale): List<SavedScreenUi> =
+        list.take(SAVED_SHOWN).map { SavedScreenUi(it.id, oneLine(it.name), rowTime(it.createdAtMs, now, zone.toJavaZoneId(), locale)) }
 
     /** [lines] of output as the first message of a chat. The fence is longer than any in the output, so none of it gets out. */
     fun chatDraft(lines: List<String>): String {

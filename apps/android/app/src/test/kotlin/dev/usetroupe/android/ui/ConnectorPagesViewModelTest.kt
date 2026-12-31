@@ -51,7 +51,7 @@ class ConnectorPagesViewModelTest {
 
     private fun TestScope.open() {
         sessions = FakeSessions(studio.on(Fixtures.HOST_A, backgroundScope))
-        shared = ConnectorsViewModel(sessions)
+        shared = ConnectorsViewModel(sessions) { _, _, _ -> null }
         vm = ConnectorPagesViewModel(sessions.workspace, computer, shared)
         backgroundScope.launch { vm.whileShown() }
         backgroundScope.launch { vm.saved.collect { closed++ } }

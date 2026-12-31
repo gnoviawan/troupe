@@ -10,20 +10,24 @@ import dev.usetroupe.android.core.data.domain.TranscriptError
 import dev.usetroupe.android.core.data.domain.UsageLevel
 import dev.usetroupe.android.core.data.domain.UsageWindow
 import dev.usetroupe.android.core.data.domain.isUsageLimit
-import dev.usetroupe.android.core.design.clockTime
+import dev.usetroupe.android.core.design.PhoneClock
 import dev.usetroupe.android.core.model.AccountId
 import dev.usetroupe.android.core.model.AccountUsageStatus
 import dev.usetroupe.android.core.model.ProjectId
 import dev.usetroupe.android.core.model.SessionId
+import dev.usetroupe.android.core.model.platform.Locale
+import dev.usetroupe.android.core.model.platform.clockTime
+import dev.usetroupe.android.core.model.platform.defaultLocale
+import dev.usetroupe.android.core.model.platform.formatted
+import dev.usetroupe.android.core.model.platform.localTime
+import dev.usetroupe.android.core.model.platform.localeOf
 import dev.usetroupe.android.feature.chat.composer.AccountUse
 import dev.usetroupe.android.feature.chat.composer.ComposerNotice
 import dev.usetroupe.android.feature.chat.composer.LimitWay
-import java.time.Instant
-import java.time.ZoneId
-import java.time.ZonedDateTime
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 import kotlin.math.roundToInt
+import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.daysUntil
 
 /** What came of going on with another account, for the stop at the message [prompt]. */
 internal data class LimitAnswer(
@@ -51,8 +55,8 @@ internal data class LimitAnswer(
 /** An account and a usage limit in words. They name an account, so nothing here is logged. */
 internal class UsageWords(
     private val nowMs: Long,
-    private val zone: ZoneId = ZoneId.systemDefault(),
-    private val locale: Locale = Locale.getDefault(),
+    private val zone: TimeZone = TimeZone.currentSystemDefault(),
+    private val locale: Locale = defaultLocale(),
 ) {
     /**
      * The account row of the model sheet for a chat or, with [chat] null, for the next one in [project].
@@ -145,34 +149,31 @@ internal class UsageWords(
     /** "18:40", "tomorrow 02:10", "Thu 09:00", "Jan 4". */
     private fun short(at: Long): String = day(at) { time, days ->
         when {
-            days == 0L -> clock(time)
-            days == 1L -> "tomorrow ${clock(time)}"
-            days in 2L..6L -> "${WEEKDAY.format(time)} ${clock(time)}"
-            else -> DATE.format(time)
+            days == 0 -> clock(time)
+            days == 1 -> "tomorrow ${clock(time)}"
+            days in 2..6 -> "${time.formatted("EEE", ENGLISH)} ${clock(time)}"
+            else -> time.formatted("MMM d", ENGLISH)
         }
     }
 
     /** "at 18:40", "tomorrow at 02:10", "on Thursday at 09:00", "on January 4". */
     private fun at(at: Long): String = day(at) { time, days ->
         when {
-            days == 0L -> "at ${clock(time)}"
-            days == 1L -> "tomorrow at ${clock(time)}"
-            days in 2L..6L -> "on ${LONG_WEEKDAY.format(time)} at ${clock(time)}"
-            else -> "on ${LONG_DATE.format(time)}"
+            days == 0 -> "at ${clock(time)}"
+            days == 1 -> "tomorrow at ${clock(time)}"
+            days in 2..6 -> "on ${time.formatted("EEEE", ENGLISH)} at ${clock(time)}"
+            else -> "on ${time.formatted("MMMM d", ENGLISH)}"
         }
     }
 
-    private fun day(at: Long, words: (ZonedDateTime, Long) -> String): String {
-        val time = Instant.ofEpochMilli(at).atZone(zone)
-        return words(time, time.toLocalDate().toEpochDay() - Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate().toEpochDay())
+    private fun day(at: Long, words: (LocalDateTime, days: Int) -> String): String {
+        val time = localTime(at, zone)
+        return words(time, localTime(nowMs, zone).date.daysUntil(time.date))
     }
 
-    private fun clock(time: ZonedDateTime): String = clockTime(time, locale)
+    private fun clock(time: LocalDateTime): String = time.clockTime(PhoneClock.hours24.value, locale)
 
     private companion object {
-        val WEEKDAY: DateTimeFormatter = DateTimeFormatter.ofPattern("EEE", Locale.ENGLISH)
-        val LONG_WEEKDAY: DateTimeFormatter = DateTimeFormatter.ofPattern("EEEE", Locale.ENGLISH)
-        val DATE: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM d", Locale.ENGLISH)
-        val LONG_DATE: DateTimeFormatter = DateTimeFormatter.ofPattern("MMMM d", Locale.ENGLISH)
+        val ENGLISH: Locale = localeOf("en")
     }
 }
