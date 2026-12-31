@@ -5,7 +5,6 @@ import dev.usetroupe.android.core.model.platform.urlEncode
 import kotlin.reflect.KClass
 import kotlin.reflect.safeCast
 
-
 /** How one screen is saved: its [name], or `name:argument` for a screen that shows one thing of many. */
 internal class SavedScreen<R : Route>(
     val name: String,
