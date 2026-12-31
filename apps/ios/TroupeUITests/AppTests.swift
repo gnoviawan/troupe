@@ -78,8 +78,8 @@ final class AppTests: XCTestCase {
             rest(1)
             try picture("16-add")
             try press("Photos")
-            // The photo of the walk is the only one taken this year.
-            try touch(app.images, "label CONTAINS %@", String(Calendar.current.component(.year, from: Date())), within: 20) { try picture("17-photos") }
+            // The photo of the walk is the last one added, and the system shows that one first.
+            try touch(app.images, "identifier == %@", "PXGGridLayout-Info", within: 20) { try picture("17-photos") }
             rest(2)
             try press("Add to chat")
             try press("Files on this phone")
