@@ -153,6 +153,42 @@ final class AppTests: XCTestCase {
             try press("Back")
             try need("Search chats")
         }
+        step("play") {
+            try press("Add dark mode to settings, ")
+            try need("at sunset too", within: 20)
+            try press("Message")
+            app.typeText("Show me a film of it")
+            rest(0.5)
+            try press("Send message")
+            try need("Video: The switch", within: 60)
+            try need("Audio: The sound", within: 20)
+            rest(2)
+            try picture("31-media")
+
+            let sound = part("Audio: The sound")
+            sound.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5)).tap()
+            try says("Playing", sound)
+            rest(1)
+            try picture("32-sound")
+            drag(sound, from: 0.3, to: 0.75)
+            rest(0.5)
+            try picture("33-sound-further")
+
+            try press("Video: The switch")
+            try need("Pause", within: 20)
+            let place = part("Position")
+            guard place.waitForExistence(timeout: 20) else { throw Missing(words: "Position") }
+            rest(1)
+            try picture("34-film")
+            drag(place, from: 0.1, to: 0.8)
+            rest(1)
+            try picture("35-film-further")
+            try press("Pause")
+            try need("Play")
+            try press("Close")
+            try press("Back")
+            try need("Search chats")
+        }
         step("light") {
             try press("Settings")
             try need("This phone")
@@ -335,6 +371,16 @@ final class AppTests: XCTestCase {
 
     private func need(_ words: String, within seconds: TimeInterval = 6) throws {
         guard part(words).waitForExistence(timeout: seconds) else { throw Missing(words: words) }
+    }
+
+    private func says(_ state: String, _ one: XCUIElement, within seconds: TimeInterval = 10) throws {
+        let there = expectation(for: NSPredicate(format: "value CONTAINS %@", state), evaluatedWith: one)
+        guard XCTWaiter().wait(for: [there], timeout: seconds) == .completed else { throw Missing(words: "\(state), but \(one.value ?? "nothing")") }
+    }
+
+    private func drag(_ one: XCUIElement, from: Double, to: Double) {
+        one.coordinate(withNormalizedOffset: CGVector(dx: from, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: one.coordinate(withNormalizedOffset: CGVector(dx: to, dy: 0.5)), withVelocity: .slow, thenHoldForDuration: 0.3)
     }
 
     /// Puts a finger on what is called [words], or else on what says them. Its place and not the element, since

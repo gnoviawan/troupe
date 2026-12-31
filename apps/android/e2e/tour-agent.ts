@@ -3,7 +3,8 @@
  * `tests/e2e/fake-longrun-agent.ts`, but plays the chats of `tour-world.ts`: a prompt `[TOUR:<id>]`
  * runs the steps of that chat. The person's own words go to the host as `displayContent`, so the
  * marker is not in the picture. A chat started on the phone has no marker: it plays the chat whose first
- * words it repeats, and any other prompt gets one short reply, which names the files that came with it.
+ * words it repeats, and any other prompt gets one short reply, which names the files that came with it, or
+ * with a film and a sound when it asks for one.
  *
  * Env TOUR_AGENT: claude, codex or gemini, whose models it lists.
  */
@@ -39,6 +40,7 @@ function request(method: string, params: Json): Promise<Message> {
 const turns = new Map<string, Message['id']>()
 const picks = new Map<string, Record<string, string>>()
 const troupe = new Map<string, Program>()
+const folders = new Map<string, string>()
 
 /** The last plan of each chat, sent again while it works. */
 const plans = new Map<string, Fields>()
@@ -95,6 +97,7 @@ function opened(id: Message['id'], sessionId: string, params: Fields): void {
   const servers = (params.mcpServers ?? []) as unknown as (Program & { name: string })[]
   const own = servers.find((server) => server.name === 'troupe' && server.command)
   if (own) troupe.set(sessionId, own)
+  folders.set(sessionId, String(params.cwd))
   respond(id, { sessionId, modes: modes(sessionId), configOptions: options(sessionId) })
   setTimeout(
     () =>
@@ -319,6 +322,37 @@ async function play(sessionId: string, steps: Step[]): Promise<void> {
   end(sessionId, 'end_turn')
 }
 
+/** A film of 20 seconds in the chat's folder and five seconds of a tone in the reply itself, for a phone to play. */
+async function filmed(sessionId: string): Promise<string> {
+  const film = '-f lavfi -i testsrc2=size=1280x720:rate=30:duration=20 -f lavfi -i sine=330:duration=20'
+  const args = `-nostdin -y -v error ${film} -b:v 4M -pix_fmt yuv420p switch.mp4`.split(' ')
+  const code = await new Promise<number | null>((done, fail) =>
+    spawn('ffmpeg', args, { cwd: folders.get(sessionId), stdio: ['ignore', 'ignore', 'inherit'] })
+      .on('error', fail)
+      .on('close', done)
+  )
+  if (code !== 0) throw new Error(`ffmpeg ended with ${code}`)
+  const rate = 8_000
+  const samples = Buffer.from({ length: rate * 5 }, (_, i) =>
+    Math.round(128 + 60 * Math.sin((i * 2 * Math.PI * 440) / rate))
+  )
+  const head = Buffer.alloc(44)
+  head.write('RIFF')
+  head.writeUInt32LE(36 + samples.length, 4)
+  head.write('WAVEfmt ', 8)
+  head.writeUInt32LE(16, 16)
+  head.writeUInt16LE(1, 20)
+  head.writeUInt16LE(1, 22)
+  head.writeUInt32LE(rate, 24)
+  head.writeUInt32LE(rate, 28)
+  head.writeUInt16LE(1, 32)
+  head.writeUInt16LE(8, 34)
+  head.write('data', 36)
+  head.writeUInt32LE(samples.length, 40)
+  const sound = Buffer.concat([head, samples]).toString('base64')
+  return `This is how it goes.\n\n![The switch](switch.mp4)\n\n![The sound](data:audio/wav;base64,${sound})\n`
+}
+
 /** What came with a prompt besides its words. The first bytes tell a picture from one that only says it is. */
 function enclosed(prompt: Json): string[] {
   return ((prompt ?? []) as Fields[]).flatMap((block) => {
@@ -377,14 +411,14 @@ function handle({ id, method, params, result, error }: Message): void {
       const chat = marked ?? [ASKED, ...Object.values(CHATS)].find(({ you }) => text.includes(you))
       turns.set(sessionId, id)
       const came = enclosed(p.prompt)
-      const steps = chat?.steps ?? [
-        {
-          say: came.length
-            ? `You sent ${came.join(' and ')}.`
-            : 'Done. The change is small and the tests pass.'
-        }
-      ]
-      play(sessionId, steps).catch((failure) => {
+      const reply = async (): Promise<Step[]> => {
+        if (chat) return chat.steps
+        if (text.includes('Show me a film of it')) return [{ say: await filmed(sessionId) }]
+        const sent = came.length ? `You sent ${came.join(' and ')}.` : undefined
+        return [{ say: sent ?? 'Done. The change is small and the tests pass.' }]
+      }
+      const played = reply().then((steps) => play(sessionId, steps))
+      played.catch((failure) => {
         update(sessionId, {
           sessionUpdate: 'agent_message_chunk',
           content: { type: 'text', text: `The tour agent failed: ${failure}` }
