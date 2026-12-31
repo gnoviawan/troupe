@@ -81,7 +81,7 @@ pub struct TokenUsageHistory {
     pub until: NaiveDate,
     /// Oldest day first. A day without use has no row.
     pub rows: Vec<TokenUsageRow>,
-    /// Transcripts that could not be read.
+    /// Transcripts and folders that could not be read.
     pub unread_files: usize,
     /// Unix epoch milliseconds.
     pub checked_at: i64,
@@ -90,7 +90,8 @@ pub struct TokenUsageHistory {
 /// One model request in a transcript.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Request {
-    /// The same request written again has the same key.
+    /// The same request written again has the same key. For Codex that holds
+    /// only within a thread and its forks.
     key: Option<u64>,
     at: DateTime<Utc>,
     model: Arc<str>,
@@ -102,7 +103,9 @@ struct Request {
 struct Transcript {
     /// Where the next read starts: after the last whole line.
     offset: u64,
-    modified: Option<SystemTime>,
+    /// The file's size and time at the last read. A coarse clock can leave the
+    /// time of a file that grew.
+    seen: Option<(u64, SystemTime)>,
     requests: Vec<Request>,
     codex: codex::State,
 }
@@ -138,8 +141,9 @@ impl TokenUsageReader {
 
         let mut files = self.files.lock();
         let mut found = HashSet::new();
-        let mut unread_files = 0;
-        for (agent, path) in transcripts(roots, oldest) {
+        let (paths, unread_folders) = transcripts(roots, oldest);
+        let mut unread_files = unread_folders;
+        for (agent, path) in paths {
             if !found.insert(path.clone()) {
                 continue;
             }
@@ -154,7 +158,10 @@ impl TokenUsageReader {
                 unread_files += 1;
             }
         }
-        files.retain(|path, _| found.contains(path));
+        // A folder that could not be read hides its files. They keep their counts.
+        if unread_folders == 0 {
+            files.retain(|path, _| found.contains(path));
+        }
 
         let rows = sum(files.values(), |at| {
             let day = at.with_timezone(&offset).date_naive();
@@ -178,11 +185,11 @@ impl Transcript {
     fn read_on(&mut self, agent: TranscriptAgent, path: &Path) -> std::io::Result<()> {
         let mut file = std::fs::File::open(path)?;
         let metadata = file.metadata()?;
-        let modified = metadata.modified().ok();
+        let seen = metadata.modified().ok().map(|at| (metadata.len(), at));
         if metadata.len() < self.offset {
             // Not the file it was: read it from the start.
             *self = Self::default();
-        } else if self.modified.is_some() && self.modified == modified {
+        } else if self.seen.is_some() && self.seen == seen {
             return Ok(());
         }
         file.seek(SeekFrom::Start(self.offset))?;
@@ -204,68 +211,84 @@ impl Transcript {
                 TranscriptAgent::Codex => self.codex.read_line(text, &mut self.requests),
             }
         }
-        self.modified = modified;
+        self.seen = seen;
         Ok(())
     }
 }
 
-/// Every transcript below `roots` changed since `oldest`.
-fn transcripts(roots: &[TranscriptRoot], oldest: SystemTime) -> Vec<(TranscriptAgent, PathBuf)> {
+/// Every transcript below `roots` changed since `oldest`, and how many files and
+/// folders could not be looked at. A folder that is not there is no failure.
+fn transcripts(
+    roots: &[TranscriptRoot],
+    oldest: SystemTime,
+) -> (Vec<(TranscriptAgent, PathBuf)>, usize) {
     let mut out = Vec::new();
+    let mut unread = 0;
+    let mut missed = |error: std::io::Error| {
+        if error.kind() != std::io::ErrorKind::NotFound {
+            log::warn!("[token-usage] a folder could not be read: {:?}", error.kind());
+            unread += 1;
+        }
+    };
     let mut seen = HashSet::new();
     for root in roots {
         // An Account folder links to the shared one: read it once.
-        let Ok(dir) = root.dir.canonicalize() else {
-            continue;
+        let dir = match root.dir.canonicalize() {
+            Ok(dir) => dir,
+            Err(error) => {
+                missed(error);
+                continue;
+            }
         };
         if !seen.insert(dir.clone()) {
             continue;
         }
         let mut folders = vec![(dir, 0)];
         while let Some((folder, depth)) = folders.pop() {
-            let Ok(entries) = std::fs::read_dir(&folder) else {
-                continue;
-            };
-            for entry in entries.flatten() {
-                let Ok(kind) = entry.file_type() else {
+            let entries = match std::fs::read_dir(&folder) {
+                Ok(entries) => entries,
+                Err(error) => {
+                    missed(error);
                     continue;
-                };
-                let path = entry.path();
-                if kind.is_dir() {
-                    if depth < MAX_DEPTH {
-                        folders.push((path, depth + 1));
+                }
+            };
+            for entry in entries {
+                let looked = entry.and_then(|entry| {
+                    let path = entry.path();
+                    let kind = entry.file_type()?;
+                    if kind.is_dir() {
+                        return Ok((path, true));
                     }
-                } else if kind.is_file()
-                    && path.extension().is_some_and(|ext| ext == "jsonl")
-                    && entry
-                        .metadata()
-                        .and_then(|metadata| metadata.modified())
-                        .is_ok_and(|modified| modified >= oldest)
-                {
-                    out.push((root.agent, path));
+                    let recent = kind.is_file()
+                        && path.extension().is_some_and(|ext| ext == "jsonl")
+                        && entry.metadata()?.modified()? >= oldest;
+                    Ok((if recent { path } else { PathBuf::new() }, false))
+                });
+                match looked {
+                    Ok((path, true)) if depth < MAX_DEPTH => folders.push((path, depth + 1)),
+                    Ok((path, false)) if !path.as_os_str().is_empty() => {
+                        out.push((root.agent, path));
+                    }
+                    Ok(_) => {}
+                    Err(error) => missed(error),
                 }
             }
         }
     }
-    out
+    (out, unread)
 }
 
 type Read<'a> = &'a (TranscriptAgent, Transcript);
 /// When a request ran, on which model, and its counts so far.
 type Counted = (DateTime<Utc>, Arc<str>, Tokens);
 
-/// Sum the requests of the days `day_of` accepts. A request in two transcripts
-/// counts once: a resumed Claude chat and a forked Codex chat start with a copy
-/// of the chat they came from.
+/// Sum the requests of the days `day_of` accepts. A copied request counts once,
+/// where it was first made: a resumed Claude chat and a forked Codex thread start
+/// with a copy of the chat they came from.
 fn sum<'a>(
     transcripts: impl Iterator<Item = Read<'a>>,
     day_of: impl Fn(DateTime<Utc>) -> Option<NaiveDate>,
 ) -> Vec<TokenUsageRow> {
-    // Originals first, so a fork gives way to the chat it copied.
-    let mut transcripts: Vec<Read<'a>> = transcripts.collect();
-    transcripts.sort_by_key(|(_, transcript)| transcript.codex.is_fork());
-
-    let mut keyed: HashMap<(TranscriptAgent, u64), Counted> = HashMap::new();
     let mut totals: BTreeMap<(NaiveDate, TranscriptAgent, Arc<str>), Tokens> = BTreeMap::new();
     let mut add = |agent, at, model: &Arc<str>, tokens: Tokens| {
         if let Some(day) = day_of(at) {
@@ -273,41 +296,43 @@ fn sum<'a>(
             *total = total.plus(tokens);
         }
     };
+    // Claude names each request, so a name is one request wherever it is written.
+    let mut replies: HashMap<u64, Counted> = HashMap::new();
+    let mut threads: Vec<&Transcript> = Vec::new();
     for (agent, transcript) in transcripts {
+        if *agent == TranscriptAgent::Codex {
+            threads.push(transcript);
+            continue;
+        }
         for request in &transcript.requests {
-            match (agent, request.key) {
-                (_, None) => add(*agent, request.at, &request.model, request.tokens),
-                (TranscriptAgent::Claude, Some(key)) => {
-                    // Each line of one reply carries the counts so far.
-                    keyed
-                        .entry((*agent, key))
-                        .and_modify(|(at, _, tokens)| {
-                            *at = (*at).min(request.at);
-                            *tokens = tokens.max(request.tokens);
-                        })
-                        .or_insert_with(|| {
-                            (request.at, Arc::clone(&request.model), request.tokens)
-                        });
-                }
-                (TranscriptAgent::Codex, Some(key)) => {
-                    let copied = transcript.codex.is_fork() && keyed.contains_key(&(*agent, key));
-                    if !copied {
-                        add(*agent, request.at, &request.model, request.tokens);
-                    }
-                    keyed.entry((*agent, key)).or_insert_with(|| {
-                        (request.at, Arc::clone(&request.model), Tokens::default())
-                    });
-                }
-            }
+            let Some(key) = request.key else {
+                add(*agent, request.at, &request.model, request.tokens);
+                continue;
+            };
+            // Each line of one reply carries the counts so far.
+            replies
+                .entry(key)
+                .and_modify(|(at, _, tokens)| {
+                    *at = (*at).min(request.at);
+                    *tokens = tokens.max(request.tokens);
+                })
+                .or_insert_with(|| (request.at, Arc::clone(&request.model), request.tokens));
         }
     }
-    for ((agent, _), (at, model, tokens)) in &keyed {
-        if !tokens.is_zero() {
-            add(*agent, *at, model, *tokens);
-        }
+    for (at, model, tokens) in replies.values() {
+        add(TranscriptAgent::Claude, *at, model, *tokens);
     }
+    codex::count_threads(&threads, |request| {
+        add(
+            TranscriptAgent::Codex,
+            request.at,
+            &request.model,
+            request.tokens,
+        );
+    });
     totals
         .into_iter()
+        .filter(|(_, tokens)| !tokens.is_zero())
         .map(|((day, agent, model), tokens)| TokenUsageRow {
             day,
             agent,

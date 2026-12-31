@@ -198,12 +198,14 @@ fn codex_reading(w: &Value) -> Reading {
     }
 }
 
-/// `codexChipUsage`: the 5-hour window first, the weekly one beside it when it is not calm.
+/// `codexChipUsage`: the 5-hour window first, the longer one (weekly, or monthly on some plans;
+/// the fuller of both) beside it when it is not calm.
 #[must_use]
 pub fn codex_chip_usage(usage: Option<&Value>) -> Option<(Reading, Option<Reading>)> {
     let windows = ok_windows(usage);
     let session = windows.iter().find(|w| kind(w) == "session");
-    let weekly = windows.iter().find(|w| kind(w) == "weekly");
+    let longer: Vec<&Value> = windows.iter().filter(|w| kind(w) != "session").collect();
+    let weekly = most_used(&longer).map(|i| longer[i]);
     let main = session.or(weekly).or(windows.first())?;
     let other = if session.is_some() { weekly } else { None }
         .map(codex_reading)

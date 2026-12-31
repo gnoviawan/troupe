@@ -26,9 +26,9 @@ const MENU: &str = "account-menu";
 /// `CLAUDE_USAGE_POLL_MS`, in seconds.
 const USAGE_POLL: f64 = 300.0;
 
-/// How long to wait before a failed first list read is tried again: 5 s, then twice as long
+/// How long to wait before a failed first read is tried again: 5 s, then twice as long
 /// each time, up to 5 minutes.
-fn list_retry_wait(failures: u32) -> f64 {
+fn retry_wait(failures: u32) -> f64 {
     (5.0 * f64::from(1u32 << failures.saturating_sub(1).min(6))).min(300.0)
 }
 
@@ -40,8 +40,8 @@ pub struct Group {
     pub loading: bool,
     pub error: Option<String>,
     pub refreshing: bool,
-    /// The last usage read failed; the rows keep the read before it.
-    pub usage_failed: bool,
+    /// The last usage reads that failed in a row; the rows keep the read before them.
+    pub usage_failures: u32,
     /// How many list reads failed in a row with no list to show, and when to try again.
     pub(crate) list_failures: u32,
     pub(crate) list_retry: Option<f64>,
@@ -359,10 +359,19 @@ impl State {
     /// Windows whose reset passed start again. Returns whether one did, and when to wake.
     pub(crate) fn accounts_tick(&mut self, now: f64, visible: bool) -> (bool, Option<f64>) {
         let page = self.overlays.is_open(crate::settings_view::APP) && self.settings_page().id == PAGE;
-        let shown = if page { Provider::ALL.to_vec() } else { self.composer_providers() };
+        let composers = self.composer_providers();
+        let shown = if page { Provider::ALL.to_vec() } else { composers.clone() };
         let mut wake: Option<f64> = None;
         let mut settled = false;
         for p in Provider::ALL {
+            // The composers' own tick tries their lists again; the page has the others.
+            let retry = self.account_group(p).list_retry.filter(|_| page && !composers.contains(&p));
+            if retry.is_some_and(|at| at <= now) {
+                self.account_group_mut(p).list_retry = None;
+                self.accounts_reload(p);
+            } else {
+                wake = retry.into_iter().chain(wake).reduce(f64::min);
+            }
             if !shown.contains(&p) {
                 self.account_group_mut(p).next_usage = None;
                 continue;
@@ -522,7 +531,7 @@ impl State {
                     g.list_retry = None;
                 } else {
                     g.list_failures += 1;
-                    g.list_retry = Some(now + list_retry_wait(g.list_failures));
+                    g.list_retry = Some(now + retry_wait(g.list_failures));
                 }
                 match result {
                     Ok(Some(snapshot)) => {
@@ -552,16 +561,24 @@ impl State {
                 }
             }
             AccountsCall::Usage(p) => {
+                let now = self.now;
                 let g = self.account_group_mut(p);
                 g.refreshing = false;
-                g.usage_failed = !matches!(result, Ok(Some(_)));
+                g.usage_failures = if matches!(result, Ok(Some(_))) { 0 } else { g.usage_failures + 1 };
+                // With nothing to show yet, five minutes is too long to wait.
+                if g.usage_failures > 0 && g.usage.is_empty() {
+                    g.next_usage = Some(now + retry_wait(g.usage_failures));
+                }
                 match result {
                     Ok(Some(mut reply)) => {
                         let reads = match reply["usage"].take() {
                             Value::Array(reads) => reads,
                             _ => Vec::new(),
                         };
-                        g.usage.retain(|id, _| reads.iter().any(|u| u["accountId"] == json!(id)));
+                        // The host listed its accounts when it was asked. One added since then is
+                        // in the list held here, and its reading stays.
+                        let listed = |id: &str| g.snapshot.as_ref().is_some_and(|s| model::settings::account_chip::find_account(s, id).is_some());
+                        g.usage.retain(|id, _| listed(id) || reads.iter().any(|u| u["accountId"] == json!(id)));
                         g.take_usage(reads.into_iter(), crate::ids::now_ms());
                     }
                     Ok(None) => log::warn!("[{}Accounts.usage] the host sent no usage", p.id()),

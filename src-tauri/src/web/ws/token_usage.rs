@@ -26,39 +26,45 @@ pub(super) async fn handle_list_token_usage(
     payload: &Value,
     acp: &Arc<AcpManager>,
 ) -> WsReply {
-    let parsed: ListTokenUsagePayload = serde_json::from_value(payload.clone()).unwrap_or_default();
+    let refused = |message: String| WsReply::err(id.clone(), WsErrorCode::Unsupported, message);
+    let parsed: ListTokenUsagePayload = match serde_json::from_value(payload.clone()) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            return refused(format!(
+                "malformed list_token_usage payload (want days?, utcOffsetMinutes?): {error}"
+            ))
+        }
+    };
     let Some(offset) = parsed
         .utc_offset_minutes
         .checked_mul(60)
         .and_then(chrono::FixedOffset::east_opt)
     else {
-        return WsReply::err(
-            id,
-            WsErrorCode::Unsupported,
-            "list_token_usage: utcOffsetMinutes is not a time zone".to_string(),
-        );
+        return refused("list_token_usage: utcOffsetMinutes is not a time zone".to_string());
     };
     let days = parsed.days.unwrap_or(DEFAULT_DAYS);
-    let roots = transcript_roots(acp);
+    let roots = match transcript_roots(acp) {
+        Ok(roots) => roots,
+        Err(error) => {
+            warn!(error = %error, "list_token_usage could not list the accounts");
+            return refused(error);
+        }
+    };
     let read =
         tokio::task::spawn_blocking(move || READER.read(&roots, days, offset, chrono::Utc::now()))
             .await;
     match read {
-        Ok(history) => ok_with_payload(id, &history),
+        Ok(history) => ok_with_payload(id.clone(), &history),
         Err(error) => {
             warn!(error = %error, "list_token_usage failed");
-            WsReply::err(
-                id,
-                WsErrorCode::Unsupported,
-                "The transcripts on this host could not be read".to_string(),
-            )
+            refused("The transcripts on this host could not be read".to_string())
         }
     }
 }
 
-fn transcript_roots(acp: &AcpManager) -> Vec<TranscriptRoot> {
-    let claude = acp.claude_agent().config_dirs();
-    let codex = acp.codex_agent().config_dirs();
+fn transcript_roots(acp: &AcpManager) -> Result<Vec<TranscriptRoot>, String> {
+    let claude = acp.claude_agent().config_dirs()?;
+    let codex = acp.codex_agent().config_dirs()?;
     let below = |agent, dirs: Vec<std::path::PathBuf>, names: &'static [&'static str]| {
         dirs.into_iter().flat_map(move |dir| {
             names.iter().map(move |name| TranscriptRoot {
@@ -67,13 +73,13 @@ fn transcript_roots(acp: &AcpManager) -> Vec<TranscriptRoot> {
             })
         })
     };
-    below(TranscriptAgent::Claude, claude, &["projects"])
+    Ok(below(TranscriptAgent::Claude, claude, &["projects"])
         .chain(below(
             TranscriptAgent::Codex,
             codex,
             &["sessions", "archived_sessions"],
         ))
-        .collect()
+        .collect())
 }
 
 #[cfg(test)]

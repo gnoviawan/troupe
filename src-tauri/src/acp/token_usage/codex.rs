@@ -2,12 +2,13 @@
 //! and the last request's own counts, and no model. The model is the one of the
 //! `turn_context` before them.
 
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use serde::Deserialize;
 
-use super::{hashed, Request, Tokens};
+use super::{hashed, Request, Tokens, Transcript};
 
 /// Before the first `turn_context`, which only an old rollout has.
 const UNKNOWN_MODEL: &str = "unknown";
@@ -16,11 +17,66 @@ const UNKNOWN_MODEL: &str = "unknown";
 pub(super) struct State {
     model: Option<Arc<str>>,
     total: Option<Counts>,
-    fork: bool,
+    /// The rollout's own `session_meta`. A fork also copies its parent's.
+    thread: Option<Thread>,
+}
+
+#[derive(Debug)]
+struct Thread {
+    id: String,
+    parent: Option<String>,
+    started: DateTime<Utc>,
+}
+
+/// A fork writes its parent's lines as it starts. When the parent's rollout is
+/// gone, this long after the start is still the copy.
+const COPY_TIME: TimeDelta = TimeDelta::seconds(2);
+
+fn parent_of(transcript: &Transcript) -> Option<&str> {
+    transcript.codex.thread.as_ref()?.parent.as_deref()
+}
+
+/// Call `count` for every request of `threads` once. A fork's request that one of
+/// its ancestors made is the ancestor's. Requests of threads that are not related
+/// can have equal counts, and each of them is its own.
+pub(super) fn count_threads(threads: &[&Transcript], mut count: impl FnMut(&Request)) {
+    let by_id: HashMap<&str, &Transcript> = threads
+        .iter()
+        .filter_map(|t| Some((t.codex.thread.as_ref()?.id.as_str(), *t)))
+        .collect();
+    for transcript in threads {
+        let mut copied: HashSet<Option<u64>> = HashSet::new();
+        let mut visited: HashSet<&str> = HashSet::new();
+        let mut next = parent_of(transcript);
+        let mut orphan = false;
+        while let Some(id) = next.filter(|id| visited.insert(id)) {
+            let Some(ancestor) = by_id.get(id) else {
+                orphan = true;
+                break;
+            };
+            copied.extend(ancestor.requests.iter().map(|request| request.key));
+            next = parent_of(ancestor);
+        }
+        let copy_ends = transcript
+            .codex
+            .thread
+            .as_ref()
+            .filter(|_| orphan)
+            .map(|thread| thread.started + COPY_TIME);
+        for request in &transcript.requests {
+            let is_copy =
+                copied.contains(&request.key) || copy_ends.is_some_and(|end| request.at <= end);
+            if !is_copy {
+                count(request);
+            }
+        }
+    }
 }
 
 #[derive(Deserialize)]
 struct Line {
+    #[serde(rename = "type")]
+    kind: String,
     timestamp: DateTime<Utc>,
     payload: Payload,
 }
@@ -29,6 +85,7 @@ struct Line {
 struct Payload {
     #[serde(rename = "type")]
     kind: Option<String>,
+    id: Option<String>,
     model: Option<String>,
     forked_from_id: Option<String>,
     info: Option<Info>,
@@ -79,20 +136,30 @@ impl Counts {
 }
 
 impl State {
-    pub(super) fn is_fork(&self) -> bool {
-        self.fork
-    }
-
     pub(super) fn read_line(&mut self, text: &str, out: &mut Vec<Request>) {
         let marked = |name: &str| text.contains(name);
         if !marked("\"token_count\"") && !marked("\"turn_context\"") && !marked("\"session_meta\"")
         {
             return;
         }
-        let Ok(Line { timestamp, payload }) = serde_json::from_str::<Line>(text) else {
+        let Ok(Line {
+            kind,
+            timestamp,
+            payload,
+        }) = serde_json::from_str::<Line>(text)
+        else {
             return;
         };
-        self.fork |= payload.forked_from_id.is_some();
+        if kind == "session_meta" {
+            if let (None, Some(id)) = (&self.thread, payload.id) {
+                self.thread = Some(Thread {
+                    id,
+                    parent: payload.forked_from_id,
+                    started: timestamp,
+                });
+            }
+            return;
+        }
         if let Some(model) = payload.model.filter(|model| !model.is_empty()) {
             self.model = Some(Arc::from(model));
         }

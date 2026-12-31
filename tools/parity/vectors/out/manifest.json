@@ -399,7 +399,7 @@
     "provider-usage": {
       "sources": {
         "src/renderer/lib/claude-usage-format.ts": "7db226efdfde02bb47bd84bc30f44492fc563397",
-        "src/renderer/lib/codex-usage-format.ts": "4fb544137138683231c26b909146a4b90ebb1309",
+        "src/renderer/lib/codex-usage-format.ts": "1fa319e133056b413c837fc24f08bb410a4cf020",
         "src/renderer/lib/antigravity-usage-format.ts": "3d37161f25b4eb54d949d36598da8738e6806218",
         "src/renderer/components/settings/provider/account-status.tsx": "b17d6f421f11cc78789ca9a0e26dff84c9b1299e"
       },

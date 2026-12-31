@@ -207,7 +207,7 @@ fn provider_group(s: &State, t: &'static Tokens, p: Provider, layer: &mut Vec<El
     };
     let status_words = if g.refreshing {
         Some("Updating…".to_owned())
-    } else if host_reads && g.usage_failed {
+    } else if host_reads && g.usage_failures > 0 {
         Some("Usage could not be updated".to_owned())
     } else {
         checked.map(|at| rules::format_checked(at, crate::editor_host::epoch_ms()))

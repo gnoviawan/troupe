@@ -83,11 +83,10 @@ impl CodexAgentService {
 
     /// Every directory the agent keeps chats in on this host; none without host
     /// state.
-    #[must_use]
-    pub fn config_dirs(&self) -> Vec<PathBuf> {
-        self.account_store()
-            .and_then(|store| store.config_dirs())
-            .unwrap_or_default()
+    pub fn config_dirs(&self) -> Result<Vec<PathBuf>, String> {
+        self.profile_store
+            .as_ref()
+            .map_or_else(|| Ok(Vec::new()), |store| store.config_dirs())
     }
 
     pub fn add_account(&self, name: &str) -> Result<CodexAccount, String> {

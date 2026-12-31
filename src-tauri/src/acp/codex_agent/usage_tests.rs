@@ -440,8 +440,20 @@ fn a_running_agent_updates_the_account_it_was_started_on() {
         .take_live_quota(&agent, &quota(35, "2026-10-13T12:00:20Z"))
         .is_none());
     // After the reset the share starts again.
-    let next = service.take_live_quota(&agent, &quota(2, "2026-10-13T17:00:00Z"));
-    assert_eq!(next.unwrap().windows[0].percent, 2.0);
+    let next = service
+        .take_live_quota(&agent, &quota(2, "2026-10-13T17:00:00Z"))
+        .unwrap();
+    assert_eq!(next.windows[0].percent, 2.0);
+
+    // Reports in one millisecond still have an order.
+    let later = service.take_live_quota(&agent, &quota(3, "2026-10-13T17:00:00Z"));
+    assert!(later.unwrap().checked_at > next.checked_at);
+
+    // A window that names no reset takes what the agent says last.
+    let bare = |percent: u32| serde_json::json!({ "pools": [{ "poolId": "codex", "meters": [{ "meterId": "secondary", "usedPercent": percent, "window": "P7D" }] }] });
+    service.take_live_quota(&agent, &bare(90)).unwrap();
+    let restarted = service.take_live_quota(&agent, &bare(2)).unwrap();
+    assert_eq!(restarted.windows[0].percent, 2.0);
 
     service.forget_live_agent(&agent);
     assert!(service.take_live_quota(&agent, &quota(80, at)).is_none());

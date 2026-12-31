@@ -51,8 +51,8 @@ impl Tokens {
 
 #[derive(Clone, Debug, PartialEq)]
 struct Row {
-    /// Days before the last day of the history.
-    ago: usize,
+    /// The day, as its midnight in UTC.
+    day: f64,
     agent: Provider,
     model: String,
     tokens: Tokens,
@@ -62,7 +62,7 @@ struct Row {
 #[derive(Clone, Debug, PartialEq)]
 pub struct History {
     rows: Vec<Row>,
-    /// Transcripts the host could not read.
+    /// Transcripts and folders the host could not read.
     pub unread_files: usize,
 }
 
@@ -94,13 +94,12 @@ impl History {
     /// Reads a reply; `None` when it is not one. A row this client cannot place is left out.
     #[must_use]
     pub fn from_value(v: &Value) -> Option<Self> {
-        let until = day_ms(v.get("until")?)?;
+        day_ms(v.get("until")?)?;
         let rows = v.get("rows")?.as_array()?;
         let row = |r: &Value| {
             let count = |key: &str| r.get(key).and_then(Value::as_f64).unwrap_or(0.0).max(0.0);
-            let ago = (until - day_ms(r.get("day")?)?) / DAY_MS;
             Some(Row {
-                ago: (ago >= 0.0).then_some(ago.round() as usize)?,
+                day: day_ms(r.get("day")?)?,
                 agent: match r.get("agent")?.as_str()? {
                     "claude" => Provider::Claude,
                     "codex" => Provider::Codex,
@@ -116,14 +115,19 @@ impl History {
         })
     }
 
-    /// The days of `period`, ending today.
+    /// The days of `period`, ending `today` (see [`today`]). A history read yesterday keeps
+    /// each count on its own day.
     #[must_use]
-    pub fn range(&self, period: Period) -> Range {
+    pub fn range(&self, period: Period, today: f64) -> Range {
         let bars = period.days / period.step;
         let mut out = Range { bars: vec![Tokens::default(); bars], total: Tokens::default(), models: Vec::new() };
         let mut models: BTreeMap<(&str, &str), Model> = BTreeMap::new();
-        for r in self.rows.iter().filter(|r| r.ago < period.days) {
-            let bar = bars - 1 - r.ago / period.step;
+        for r in &self.rows {
+            let ago = (today - r.day) / DAY_MS;
+            if ago < 0.0 || ago >= period.days as f64 {
+                continue;
+            }
+            let bar = bars - 1 - ago as usize / period.step;
             out.bars[bar].add(r.tokens);
             out.total.add(r.tokens);
             let model = models.entry((r.agent.id(), &r.model)).or_insert_with(|| Model { agent: r.agent, name: r.model.clone(), total: 0.0, bars: vec![0.0; bars] });
@@ -134,6 +138,12 @@ impl History {
         out.models.sort_by(|a, b| b.total.total_cmp(&a.total));
         out
     }
+}
+
+/// Today on a clock `offset_minutes` east of UTC, as that date's midnight in UTC.
+#[must_use]
+pub fn today(now_ms: f64, offset_minutes: i32) -> f64 {
+    ((now_ms + f64::from(offset_minutes) * 60_000.0) / DAY_MS).floor() * DAY_MS
 }
 
 #[cfg(test)]

@@ -398,18 +398,23 @@ fn a_failed_first_account_read_is_tried_again_with_a_growing_wait() {
 #[test]
 fn a_limit_goes_once_its_window_has_reset() {
     let mut rt = claude_chat();
-    let soon = crate::ids::now_ms() / 1000.0 + 0.4;
+    let resets = |rt: &mut Runtime<State>, in_s: f64| {
+        rt.update_if(|s, _| {
+            let usage = json!({ "used": 5, "size": 10, "baselineUsed": 0, "updatedAt": 1.0, "source": "acp",
+                "rateLimit": { "status": "rejected", "kind": "five_hour", "resetsAt": crate::ids::now_ms() / 1000.0 + in_s } });
+            s.session.chat.acp.session_usage.insert(CHAT.into(), serde_json::from_value(usage).expect("usage"));
+            true
+        });
+    };
+    resets(&mut rt, 3600.0);
     rt.update_if(|s, _| {
-        let usage = json!({ "used": 5, "size": 10, "baselineUsed": 0, "updatedAt": 1.0, "source": "acp",
-            "rateLimit": { "status": "rejected", "kind": "five_hour", "resetsAt": soon } });
-        s.session.chat.acp.session_usage.insert(CHAT.into(), serde_json::from_value(usage).expect("usage"));
         let (passed, wake) = s.limits_tick(s.now);
-        assert!(!passed && wake.is_some_and(|at| at > s.now && at < s.now + 1.0), "it wakes at the reset: {wake:?}");
+        assert!(!passed && wake.is_some_and(|at| at > s.now + 3000.0 && at <= s.now + 3600.0), "it wakes at the reset: {wake:?}");
         true
     });
-    rt.frame(rt.state.now + 0.01);
+    settle(&mut rt);
     assert!(present(&rt, DOCK));
-    std::thread::sleep(std::time::Duration::from_millis(500));
+    resets(&mut rt, -1.0);
     rt.update_if(|s, _| {
         assert!(s.limits_tick(s.now).0, "and asks for a redraw");
         true

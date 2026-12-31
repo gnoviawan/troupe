@@ -182,7 +182,9 @@ impl CodexAgentService {
 /// Two reports of one window can name reset times a little apart.
 const SAME_RESET_SECS: i64 = 60;
 
-/// Whether `a` and `b` are readings of the same window before the same reset.
+/// Whether `a` and `b` are known to be readings of the same window before the
+/// same reset. Two readings that name no reset are not: the window can have
+/// started again between them.
 fn same_window(a: &CodexUsageWindow, b: &CodexUsageWindow) -> bool {
     let at = |w: &CodexUsageWindow| {
         w.resets_at
@@ -193,7 +195,6 @@ fn same_window(a: &CodexUsageWindow, b: &CodexUsageWindow) -> bool {
     a.kind == b.kind
         && match (at(a), at(b)) {
             (Some(a), Some(b)) => (a - b).abs() <= SAME_RESET_SECS,
-            (None, None) => true,
             _ => false,
         }
 }
@@ -227,13 +228,18 @@ impl super::CodexAgentService {
         params: &serde_json::Value,
     ) -> Option<CodexAccountUsage> {
         let account_id = self.live_agents.lock().get(agent_id).cloned()?;
-        let windows = windows_from_quota(params);
+        let mut cache = self.usage_cache.lock();
+        let previous = cache.get(&account_id).map(|entry| &entry.usage);
+        let plan = previous.and_then(|usage| usage.plan_type.as_deref());
+        let windows = windows_from_quota(params, plan);
         if windows.is_empty() {
             return None;
         }
-        let now = chrono::Utc::now().timestamp_millis();
-        let mut cache = self.usage_cache.lock();
-        let previous = cache.get(&account_id).map(|entry| &entry.usage);
+        // Read under the lock and never before the read it replaces: clients keep
+        // the newest of two reports by this time.
+        let now = chrono::Utc::now()
+            .timestamp_millis()
+            .max(previous.map_or(0, |usage| usage.checked_at + 1));
         let known = previous.map_or(&[][..], |usage| usage.windows.as_slice());
         let windows: Vec<CodexUsageWindow> = windows
             .into_iter()

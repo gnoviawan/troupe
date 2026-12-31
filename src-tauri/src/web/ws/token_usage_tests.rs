@@ -24,7 +24,12 @@ async fn a_host_without_transcripts_answers_an_empty_history() {
 #[tokio::test]
 async fn an_offset_that_is_no_time_zone_is_refused() {
     let acp = Arc::new(AcpManager::new(vec![]));
-    let reply =
-        handle_list_token_usage("1".into(), &json!({ "utcOffsetMinutes": i32::MAX }), &acp).await;
-    assert_eq!(reply.err.unwrap().code, "unsupported");
+    for payload in [
+        json!({ "utcOffsetMinutes": i32::MAX }),
+        json!({ "utcOffsetMinutes": i64::from(i32::MAX) + 1 }),
+        json!({ "days": "week", "utcOffsetMinutes": 420 }),
+    ] {
+        let reply = handle_list_token_usage("1".into(), &payload, &acp).await;
+        assert_eq!(reply.err.unwrap().code, "unsupported", "{payload}");
+    }
 }

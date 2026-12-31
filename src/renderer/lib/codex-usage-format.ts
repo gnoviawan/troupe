@@ -28,6 +28,12 @@ export function codexWindowShort(window: CodexUsageWindow): string {
   return window.kind === 'weekly' ? 'Wk' : '5h'
 }
 
+/** The limit kind a chat's limit carries for a window. */
+export function codexLimitKind(window: CodexUsageWindow): string {
+  if (window.kind === 'monthly') return 'monthly'
+  return window.kind === 'weekly' ? 'seven_day' : 'five_hour'
+}
+
 /** The window the bar shows first: the most used one that has not reset. */
 export function primaryCodexWindow(
   usage: CodexAccountUsage | undefined,
@@ -70,7 +76,13 @@ export function codexChipUsage(usage: CodexAccountUsage | undefined): {
 } | null {
   if (usage?.status !== 'ok' || usage.windows.length === 0) return null
   const session = usage.windows.find((window) => window.kind === 'session')
-  const weekly = usage.windows.find((window) => window.kind === 'weekly')
+  // The longer window: weekly on paid plans, monthly on others, the fuller one with both.
+  const weekly = usage.windows
+    .filter((window) => window.kind !== 'session')
+    .reduce<CodexUsageWindow | undefined>(
+      (top, window) => (top && top.percent >= window.percent ? top : window),
+      undefined
+    )
   const mainWindow = session ?? weekly ?? usage.windows[0]
   if (!mainWindow) return null
   const otherWindow = mainWindow === session ? weekly : null

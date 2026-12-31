@@ -131,11 +131,7 @@ pub fn usage_from_rate_limits(
         );
     };
     let plan_type = plan_name(snapshot).or_else(|| result.get("rateLimits").and_then(plan_name));
-    // Free and Go plans have one window, and it is monthly.
-    let primary_kind = match plan_type.as_deref() {
-        Some("free" | "go") => "monthly",
-        _ => "session",
-    };
+    let primary_kind = primary_kind(plan_type.as_deref());
     let mut windows = Vec::new();
     if let Some(window) = window_from(snapshot.get("primary"), primary_kind) {
         windows.push(window);
@@ -212,6 +208,15 @@ fn window_from(value: Option<&Value>, fallback_kind: &str) -> Option<CodexUsageW
     })
 }
 
+/// What the primary window is when Codex names no length: Free and Go plans have
+/// one window, and it is monthly.
+fn primary_kind(plan_type: Option<&str>) -> &'static str {
+    match plan_type {
+        Some("free" | "go") => "monthly",
+        _ => "session",
+    }
+}
+
 fn window_kind(mins: i64) -> &'static str {
     if mins <= SHORT_WINDOW_MAX_MINS {
         "session"
@@ -225,8 +230,9 @@ fn window_kind(mins: i64) -> &'static str {
 /// The windows of the main Codex allowance in an ACP `quota/status_update`,
 /// which the Codex adapter sends when Codex reports a change. Empty when the
 /// message has none: a model's own allowance or credits are not the plan.
+/// `plan_type` is the plan the Account was last read with; the message has none.
 #[must_use]
-pub fn windows_from_quota(params: &Value) -> Vec<CodexUsageWindow> {
+pub fn windows_from_quota(params: &Value, plan_type: Option<&str>) -> Vec<CodexUsageWindow> {
     let Some(pool) = params
         .get("pools")
         .and_then(Value::as_array)
@@ -244,7 +250,7 @@ pub fn windows_from_quota(params: &Value) -> Vec<CodexUsageWindow> {
         .flatten()
         .filter_map(|meter| {
             let fallback = match meter.get("meterId")?.as_str()? {
-                "primary" => "session",
+                "primary" => primary_kind(plan_type),
                 "secondary" => "weekly",
                 _ => return None,
             };

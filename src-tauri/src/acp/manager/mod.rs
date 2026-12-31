@@ -1248,11 +1248,15 @@ impl AcpManager {
         sinks: Vec<Arc<dyn EventSink>>,
         sessions: SubagentSessions,
     ) -> Result<SpawnOutcome, String> {
-        let (host_auth_ready, _, _, _) = self
+        let (host_auth_ready, _, codex, _) = self
             .prepare_spawn_config(&mut config, project_id, chat)
             .await?;
-        self.spawn_with_sinks(config, host_auth_ready, sinks, None, sessions)
-            .await
+        let outcome = self
+            .spawn_with_sinks(config, host_auth_ready, sinks, None, sessions)
+            .await?;
+        // It spends the same Account's limits as a chat's own agent.
+        self.codex_agent.note_live_agent(&outcome.agent_id, &codex);
+        Ok(outcome)
     }
 
     /// Launch-arg normalization, the persisted Factory key, and the managed

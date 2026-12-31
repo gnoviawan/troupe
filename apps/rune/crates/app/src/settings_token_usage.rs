@@ -2,7 +2,7 @@
 //! transcripts on the host. The sums are `model::settings::token_usage`.
 
 use model::settings::accounts::Provider;
-use model::settings::token_usage::{History, Model, PERIODS, Period, Range, Tokens as Count};
+use model::settings::token_usage::{History, Model, PERIODS, Period, Range, Tokens as Count, today};
 use rune::{El, col, el, row, text};
 use serde_json::{Value, json};
 use theme::Tokens;
@@ -85,10 +85,12 @@ pub(crate) fn section(s: &State, t: &'static Tokens) -> El {
     let heading = Heading { title: "Token use", description: "Counted from the chat files of Claude Code and Codex.", ..Heading::default() };
     let body = match &use_.history {
         Some(history) => {
-            let range = history.range(period);
+            let now = crate::ids::now_ms();
+            let range = history.range(period, today(now, crate::ids::utc_offset_minutes(now)));
             if range.models.is_empty() {
                 let title = format!("No tokens used in the last {}", period.label);
-                empty_state(t, "token-empty", "History", &title, "Use shows here after a chat with Claude Code or Codex.", None)
+                let empty = empty_state(t, "token-empty", "History", &title, "Use shows here after a chat with Claude Code or Codex.", None);
+                col().w_full().gap(8.0).items_stretch().child(empty).children(note(t, use_, history))
             } else {
                 filled(s, t, history, period, &range)
             }
@@ -119,7 +121,7 @@ fn filled(s: &State, t: &'static Tokens, history: &History, period: Period, rang
             .padding(16.0)
             .gap(16.0)
             .items_stretch()
-            .child(figure(t, count, &when))
+            .child(row().w_full().gap(12.0).items_start().child(figure(t, count, &when).grow(1.0).min_w(0.0)).child(steps(t, period, picked.map(|i| bars - 1 - i))))
             .child(chart(t, period, range, picked)),
     ];
     let listed = if use_.all_models { range.models.len() } else { MODELS };
@@ -133,13 +135,19 @@ fn filled(s: &State, t: &'static Tokens, history: &History, period: Period, rang
         let toggle = Button::new(words).variant(ButtonVariant::Ghost).size(size).build(t).key("token-models").on_press(move |s: &mut State| s.accounts_ui.token_use.all_models = !all);
         out = out.child(row().child(toggle));
     }
-    let note = match (use_.failed, history.unread_files) {
-        (true, _) => Some("These numbers could not be updated.".to_owned()),
-        (_, 0) => None,
-        (_, 1) => Some("1 chat file could not be read, so the count is low.".to_owned()),
-        (_, n) => Some(format!("{n} chat files could not be read, so the count is low.")),
+    out.children(note(t, use_, history))
+}
+
+/// Why the numbers can be old or low.
+fn note(t: &Tokens, use_: &TokenUse, history: &History) -> Option<El> {
+    let words = if use_.failed {
+        "These numbers could not be updated."
+    } else if history.unread_files > 0 {
+        "Some chat files could not be read, so the count is low."
+    } else {
+        return None;
     };
-    out.children(note.map(|n| text(n).key("token-note").font(floored(TEXT_XS)).color(t.colors.muted_foreground).wrap()))
+    Some(text(words).key("token-note").font(floored(TEXT_XS)).color(t.colors.muted_foreground).wrap())
 }
 
 /// The number, what it counts, and what it is made of.
@@ -152,6 +160,28 @@ fn figure(t: &Tokens, count: Count, when: &str) -> El {
         .child(text(token_count(count.total())).font(tabular(sans(24.0, 500.0, 32.0))).color(c.foreground).key("token-total").help(exact(count.total())))
         .child(quiet(when.to_owned()).key("token-when"))
         .child(quiet(parts).key("token-parts"))
+}
+
+/// The bars by a keyboard or a finger, since one of thirty is too thin to press and too many to
+/// tab through: earlier starts at today, and later than today is the whole period again.
+fn steps(t: &'static Tokens, period: Period, back: Option<usize>) -> El {
+    let last = period.days / period.step - 1;
+    let unit = if period.step == 1 { "day" } else { "week" };
+    let size = if ui::pointer::coarse() { ui::pointer::TOUCH_TARGET } else { 28.0 };
+    let step = |key: &str, glyph: &str, label: String, to: Option<Option<usize>>| {
+        let button = ui::quiet_icon_button(t, crate::settings_accounts::glyph(glyph), label, size, 14.0).key(key.to_owned());
+        match to {
+            Some(to) => button.on_press(move |s: &mut State| s.accounts_ui.token_use.picked = to),
+            None => button.disabled(true).opacity(0.4),
+        }
+    };
+    let earlier = back.map_or(Some(0), |b| (b < last).then_some(b + 1)).map(Some);
+    let later = back.map(|b| b.checked_sub(1));
+    row()
+        .key("token-steps")
+        .gap(4.0)
+        .child(step("token-earlier", "ChevronLeft", format!("Earlier {unit}"), earlier))
+        .child(step("token-later", "ChevronRight", format!("Later {unit}"), later))
 }
 
 /// Every digit, with commas.

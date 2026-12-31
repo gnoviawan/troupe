@@ -65,7 +65,7 @@ fn the_figure_and_the_models_answer_for_the_same_days() {
     let mut rt = page(Some(Ok(history(6))), (1280.0, 2400.0));
     assert_eq!(words(&rt, "token-total").as_deref(), Some("3M"), "a month first");
     assert_eq!(words(&rt, "token-when").as_deref(), Some("tokens in the last 30 days"));
-    assert_eq!(words(&rt, "token-note").as_deref(), Some("2 chat files could not be read, so the count is low."));
+    assert_eq!(words(&rt, "token-note").as_deref(), Some("Some chat files could not be read, so the count is low."));
     let model = |rt: &Runtime<State>, key: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).and_then(|e| e.label).unwrap_or_else(|| panic!("no {key}"));
     assert_eq!(model(&rt, "token-model-codex-gpt"), "gpt, Codex: 3M tokens");
 
@@ -76,6 +76,18 @@ fn the_figure_and_the_models_answer_for_the_same_days() {
     assert_eq!(model(&rt, "token-model-claude-model-0"), "model-0, Claude Code: 1K tokens");
     tap(&mut rt, "token-bar-0");
     assert_eq!(words(&rt, "token-total").as_deref(), Some("3M"), "a second press shows the period again");
+
+    // The same by steps, for a keyboard and a finger.
+    tap(&mut rt, "token-earlier");
+    assert_eq!(words(&rt, "token-when").as_deref(), Some("tokens today"));
+    for _ in 0..3 {
+        tap(&mut rt, "token-earlier");
+    }
+    assert_eq!(words(&rt, "token-total").as_deref(), Some("2M"), "three days back");
+    for _ in 0..4 {
+        tap(&mut rt, "token-later");
+    }
+    assert_eq!(words(&rt, "token-when").as_deref(), Some("tokens in the last 30 days"));
 
     assert!(!present(&rt, "token-model-claude-model-5"));
     tap(&mut rt, "token-models");
@@ -92,7 +104,8 @@ fn the_figure_and_the_models_answer_for_the_same_days() {
 #[test]
 fn reading_empty_and_failed_each_say_what_they_are() {
     assert!(present(&page(None, (1280.0, 2400.0)), "token-loading"));
-    let empty = page(Some(Ok(json!({ "since": day(83), "until": day(0), "rows": [], "unreadFiles": 0, "checkedAt": 1 }))), (1280.0, 2400.0));
+    let empty = page(Some(Ok(json!({ "since": day(83), "until": day(0), "rows": [], "unreadFiles": 1, "checkedAt": 1 }))), (1280.0, 2400.0));
+    assert!(present(&empty, "token-note"), "an empty count says it is incomplete too");
     assert!(present(&empty, "token-empty") && !present(&empty, "token-chart"));
 
     let mut failed = page(Some(Err(())), (1280.0, 2400.0));
@@ -110,6 +123,10 @@ fn a_phone_has_every_range_and_finger_sized_parts() {
     let ranges = rect(&rt, "token-range");
     assert!(ranges[0] >= 0.0 && ranges[0] + ranges[2] <= 390.0 && ranges[3] >= 44.0, "{ranges:?}");
     assert!(rect(&rt, "token-model-codex-gpt")[3] >= 44.0);
+    for step in ["token-earlier", "token-later"] {
+        let r = rect(&rt, step);
+        assert!(r[2] >= 44.0 && r[3] >= 44.0 && r[0] + r[2] <= 390.0, "{step}: {r:?}");
+    }
     let (bar, card) = (rect(&rt, "token-bar-0"), rect(&rt, "token-card"));
     assert!(bar[2] >= 20.0 && bar[3] >= 44.0, "a week is wide enough to press: {bar:?}");
     assert!(bar[0] + bar[2] <= card[0] + card[2], "{bar:?} in {card:?}");

@@ -183,25 +183,105 @@ fn a_codex_total_that_starts_again_counts_the_request_itself() {
     assert_eq!(f.read(7).rows[0].tokens, tokens(150, 0, 0, 15));
 }
 
+fn meta(id: &str, parent: Option<&str>, at: &str) -> String {
+    codex(
+        "session_meta",
+        at,
+        serde_json::json!({ "id": id, "forked_from_id": parent }),
+    )
+}
+
+fn by_day(history: &TokenUsageHistory) -> Vec<(i64, u64)> {
+    let today = now().date_naive();
+    let row = |r: &TokenUsageRow| ((today - r.day).num_days(), r.tokens.output);
+    history.rows.iter().map(row).collect()
+}
+
 #[test]
-fn a_forked_codex_chat_does_not_count_the_chat_it_copied() {
+fn a_fork_leaves_what_it_copied_to_the_thread_and_the_day_that_made_it() {
     let f = Fixture::new();
-    let at = hours_ago(2);
-    let copied = |at: &str| count(at, (100, 0, 10), (100, 0, 10));
-    f.write("codex/z-original.jsonl", &[copied(&at)]);
+    let (then, today) = (hours_ago(72), hours_ago(1));
+    let first = |at: &str| count(at, (100, 0, 10), (100, 0, 10));
+    // Read before its parent, and copied with today's times.
     f.write(
         "codex/a-fork.jsonl",
         &[
-            codex(
-                "session_meta",
-                &at,
-                serde_json::json!({ "id": "f", "forked_from_id": "z" }),
-            ),
-            copied(&hours_ago(1)),
-            count(&hours_ago(1), (300, 0, 30), (200, 0, 20)),
+            meta("f", Some("p"), &today),
+            meta("p", None, &today),
+            first(&today),
+            count(&today, (300, 0, 30), (200, 0, 20)),
         ],
     );
-    assert_eq!(f.read(7).rows[0].tokens, tokens(300, 0, 0, 30));
+    f.write("codex/z-parent.jsonl", &[meta("p", None, &then), first(&then)]);
+    // A fork of the fork copies both.
+    f.write(
+        "codex/b-fork.jsonl",
+        &[
+            meta("g", Some("f"), &today),
+            first(&today),
+            count(&today, (300, 0, 30), (200, 0, 20)),
+            count(&today, (301, 0, 31), (1, 0, 1)),
+        ],
+    );
+    assert_eq!(by_day(&f.read(7)), vec![(3, 10), (0, 21)]);
+}
+
+#[test]
+fn equal_counts_of_threads_that_are_not_related_all_count() {
+    let f = Fixture::new();
+    let at = hours_ago(1);
+    let first = || count(&at, (100, 0, 10), (100, 0, 10));
+    let second = || count(&at, (200, 0, 20), (100, 0, 10));
+    f.write("codex/a.jsonl", &[meta("a", None, &at), first(), second()]);
+    f.write("codex/b.jsonl", &[meta("b", None, &at), first()]);
+    f.write(
+        "codex/c.jsonl",
+        &[meta("c", Some("b"), &at), first(), second()],
+    );
+    assert_eq!(f.read(7).rows[0].tokens, tokens(400, 0, 0, 40));
+}
+
+#[test]
+fn a_fork_whose_parent_is_gone_counts_only_what_came_after_its_copy() {
+    let f = Fixture::new();
+    f.write(
+        "codex/fork.jsonl",
+        &[
+            meta("f", Some("gone"), &hours_ago(2)),
+            count(&hours_ago(2), (900, 0, 90), (900, 0, 90)),
+            count(&hours_ago(1), (1000, 0, 100), (100, 0, 10)),
+        ],
+    );
+    assert_eq!(f.read(7).rows[0].tokens, tokens(100, 0, 0, 10));
+}
+
+#[test]
+fn growth_is_read_even_when_the_file_time_stays() {
+    let f = Fixture::new();
+    let at = hours_ago(1);
+    let path = f.write("claude/p/one.jsonl", &[claude("a", "m", &at, 40)]);
+    let time = fs::metadata(&path).unwrap().modified().unwrap();
+    assert_eq!(f.read(7).rows[0].tokens.output, 40);
+    let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
+    file.write_all(claude("b", "m", &at, 2).as_bytes()).unwrap();
+    file.set_modified(time).unwrap();
+    assert_eq!(f.read(7).rows[0].tokens.output, 42);
+}
+
+/// A name longer than a file system allows fails to open as no missing folder does.
+#[test]
+fn a_folder_that_cannot_be_read_is_told_and_keeps_its_counts() {
+    let f = Fixture::new();
+    f.write("claude/p/one.jsonl", &[claude("a", "m", &hours_ago(1), 40)]);
+    f.read(7);
+    let roots = [TranscriptRoot {
+        agent: TranscriptAgent::Claude,
+        dir: f.root.path().join("x".repeat(4096)),
+    }];
+    let offset = FixedOffset::east_opt(0).unwrap();
+    let history = f.reader.read(&roots, 7, offset, now());
+    assert_eq!(history.unread_files, 1);
+    assert_eq!(history.rows[0].tokens.output, 40);
 }
 
 #[test]
@@ -237,18 +317,12 @@ fn days_follow_the_time_zone_of_the_client_and_the_asked_range() {
         ],
     );
     let today = now().date_naive();
-    let days = |h: &TokenUsageHistory| -> Vec<(i64, u64)> {
-        h.rows
-            .iter()
-            .map(|r| ((today - r.day).num_days(), r.tokens.output))
-            .collect()
-    };
     let week = f.read(7);
     assert_eq!((today - week.since).num_days(), 6);
-    assert_eq!(days(&week), vec![(6, 2), (0, 1)]);
+    assert_eq!(by_day(&week), vec![(6, 2), (0, 1)]);
     // Five hours west, 02:00 UTC is still yesterday.
-    assert_eq!(days(&f.read_in(7, -300)), vec![(6, 2), (1, 1)]);
-    assert_eq!(days(&f.read(1)), vec![(0, 1)]);
+    assert_eq!(by_day(&f.read_in(7, -300)), vec![(6, 2), (1, 1)]);
+    assert_eq!(by_day(&f.read(1)), vec![(0, 1)]);
 }
 
 #[cfg(unix)]
@@ -263,7 +337,8 @@ fn a_folder_linked_from_an_account_is_read_once() {
         agent: TranscriptAgent::Claude,
         dir: link,
     });
-    let found = transcripts(&roots, SystemTime::UNIX_EPOCH);
+    let (found, unread) = transcripts(&roots, SystemTime::UNIX_EPOCH);
+    assert_eq!(unread, 0);
     assert_eq!(found.len(), 1);
 }
 

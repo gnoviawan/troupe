@@ -192,7 +192,7 @@ fn a_quota_status_gives_the_windows_of_the_plan_only() {
         { "poolId": "gpt-mini", "meters": [{ "meterId": "primary", "usedPercent": 99, "window": "PT5H" }] },
         { "poolId": "credits", "meters": [{ "meterId": "balance", "unit": "credits", "remaining": 3 }] }
     ] });
-    let windows = windows_from_quota(&params);
+    let windows = windows_from_quota(&params, Some("plus"));
     let read: Vec<(&str, f64, Option<i64>)> = windows
         .iter()
         .map(|w| (w.kind.as_str(), w.percent, w.window_duration_mins))
@@ -208,6 +208,9 @@ fn a_quota_status_gives_the_windows_of_the_plan_only() {
         windows[0].resets_at.as_deref(),
         Some("2026-10-13T12:00:00.000Z")
     );
-    assert!(windows_from_quota(&json!({ "pools": [] })).is_empty());
-    assert!(windows_from_quota(&json!({ "pools": "later" })).is_empty());
+    let bare = json!({ "pools": [{ "poolId": "codex", "meters": [{ "meterId": "primary", "usedPercent": 5 }] }] });
+    assert_eq!(windows_from_quota(&bare, Some("free"))[0].kind, "monthly");
+    assert_eq!(windows_from_quota(&bare, None)[0].kind, "session");
+    assert!(windows_from_quota(&json!({ "pools": [] }), Some("plus")).is_empty());
+    assert!(windows_from_quota(&json!({ "pools": "later" }), Some("plus")).is_empty());
 }

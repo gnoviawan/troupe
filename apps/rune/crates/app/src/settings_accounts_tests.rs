@@ -1226,3 +1226,38 @@ fn a_spent_window_starts_again_at_its_reset() {
     });
     assert!(words(&rt).iter().any(|w| w == "0%"), "{:?}", words(&rt));
 }
+
+#[test]
+fn the_page_tries_a_failed_first_list_and_usage_again() {
+    let mut rt = runtime_at((1280.0, 800.0));
+    edit(&mut rt, |s| s.open_settings(Some(PAGE)));
+    for (kind, wait) in [(WsRequestType::ListCodexAccounts, 5.5), (WsRequestType::ListClaudeUsage, 5.5)] {
+        let sent = calls(&rt, kind).len();
+        let (call, _) = last(&rt, kind);
+        reply(&mut rt, call, Err(refused("gone")));
+        edit(&mut rt, |s| {
+            s.accounts_tick(s.now + 1.0, true);
+        });
+        assert_eq!(calls(&rt, kind).len(), sent, "{kind:?} waits first");
+        edit(&mut rt, move |s| {
+            s.accounts_tick(s.now + wait, true);
+        });
+        assert_eq!(calls(&rt, kind).len(), sent + 1, "{kind:?} is asked again");
+    }
+}
+
+#[test]
+fn a_reply_from_before_an_account_was_added_keeps_its_reading() {
+    let mut rt = opened();
+    let (old, _) = last(&rt, WsRequestType::ListCodexUsage);
+    let read = |id: &str| json!({ "accountId": id, "status": "ok", "checkedAt": 5.0, "message": null, "windows": [] });
+    edit(&mut rt, |s| {
+        let g = s.account_group_mut(model::settings::accounts::Provider::Codex);
+        g.snapshot.as_mut().unwrap()["accounts"].as_array_mut().unwrap().push(json!({ "id": "new", "name": "New", "builtin": false, "signedIn": true }));
+        g.usage.insert("new".into(), read("new"));
+        g.usage.insert("gone".into(), read("gone"));
+    });
+    reply(&mut rt, old, Ok(json!({ "usage": [read("default")] })));
+    let held: Vec<String> = rt.state.account_group(model::settings::accounts::Provider::Codex).usage.keys().cloned().collect();
+    assert_eq!(held, ["default", "new"]);
+}
