@@ -68,10 +68,7 @@ internal fun SvgTag.all(): Sequence<SvgTag> = sequence {
 }
 
 /** `24` or `24px`; null for a part of something else. */
-private fun SvgTag.pixels(name: String): Float? = attributes[name]?.trim()?.removeSuffix("px")?.toFloatOrNull()?.takeIf { it > 0f }
-
-internal fun SvgTag.viewBox(): String? =
-    attributes["viewBox"] ?: pixels("width")?.let { width -> pixels("height")?.let { "0 0 $width $it" } }
+internal fun SvgTag.pixels(name: String): Float? = attributes[name]?.trim()?.removeSuffix("px")?.toFloatOrNull()?.takeIf { it > 0f }
 
 /** Width over height as the file gives them, below zero when it does not. */
 internal fun SvgTag.ratio(): Float {
