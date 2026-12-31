@@ -78,8 +78,13 @@ fn commands_update(seq: u64, name: &str) -> PersistedEventRecord {
     )
 }
 
+/// A `usage_update` of `used` tokens.
+fn usage_update(seq: u64, used: u64) -> PersistedEventRecord {
+    event(seq, "usage_update", json!({"used": used, "size": 1000}))
+}
+
 /// `session_created` at 1, the kept model switch at 2, the kept command list
-/// at 3, then ten turns (seq 4..=33).
+/// at 3, the kept context usage at 4, then ten turns (seq 5..=34).
 fn enqueue_kept_log(persistence: &SessionPersistence) {
     persistence
         .enqueue_event(event(
@@ -92,8 +97,9 @@ fn enqueue_kept_log(persistence: &SessionPersistence) {
     persistence
         .enqueue_event(commands_update(3, "kept"))
         .unwrap();
+    persistence.enqueue_event(usage_update(4, 400)).unwrap();
     for turn in 0..10u64 {
-        let seq = 4 + turn * 3;
+        let seq = 5 + turn * 3;
         let turn_id = format!("turn-{seq}");
         for (seq, type_, payload) in [
             (
@@ -119,9 +125,9 @@ fn enqueue_kept_log(persistence: &SessionPersistence) {
     }
 }
 
-/// Splice seq-intruder controls and commands records (seq <= the running
-/// max) into the log far before the tail window, so a tail read scans them
-/// into both caches without tripping the salvage itself.
+/// Splice seq-intruder controls, commands and usage records (seq <= the
+/// running max) into the log far before the tail window, so a tail read scans
+/// them into the caches without tripping the salvage itself.
 fn splice_intruders(messages_path: &Path) {
     let original = fs::read(messages_path).unwrap();
     let offset = original
@@ -132,7 +138,11 @@ fn splice_intruders(messages_path: &Path) {
         .map(|(index, _)| index + 1)
         .unwrap();
     let mut spliced = original[..offset].to_vec();
-    for record in [config_update(5, "haiku"), commands_update(6, "intruder")] {
+    for record in [
+        config_update(5, "haiku"),
+        commands_update(6, "intruder"),
+        usage_update(6, 600),
+    ] {
         spliced.extend(serde_json::to_vec(&record).unwrap());
         spliced.push(b'\n');
     }
@@ -140,14 +150,14 @@ fn splice_intruders(messages_path: &Path) {
     fs::write(messages_path, spliced).unwrap();
 }
 
-/// A store whose log carries both intruders, reopened so both caches start
+/// A store whose log carries the intruders, reopened so the caches start
 /// unseeded. Returns the store and the session directory.
 async fn reopened_with_intruders(root: &Path) -> (Arc<SessionPersistence>, PathBuf) {
     reopened(root, true).await
 }
 
 /// The kept log, spliced with intruders when `intruders`, in a store
-/// reopened so both caches start unseeded.
+/// reopened so the caches start unseeded.
 async fn reopened(root: &Path, intruders: bool) -> (Arc<SessionPersistence>, PathBuf) {
     let persistence = registered(root).await;
     enqueue_kept_log(&persistence);
@@ -248,9 +258,11 @@ fn corrupt_backups(dir: &Path) -> usize {
 enum Cached {
     Commands,
     Controls,
+    Progress,
 }
 
-/// The value one cache serves: the command name or the model selection.
+/// The value one cache serves: the command name, the model selection or the
+/// used context.
 async fn read(persistence: &Arc<SessionPersistence>, cached: Cached) -> Value {
     match cached {
         Cached::Commands => persistence
@@ -264,6 +276,12 @@ async fn read(persistence: &Arc<SessionPersistence>, cached: Cached) -> Value {
             .unwrap()
             .and_then(|controls| controls.config_options)
             .map_or(Value::Null, |options| options[0]["currentValue"].clone()),
+        Cached::Progress => persistence
+            .last_progress_async("session-1")
+            .await
+            .unwrap()
+            .usage
+            .map_or(Value::Null, |usage| json!(usage.used)),
     }
 }
 
@@ -271,6 +289,7 @@ fn kept(cached: Cached) -> Value {
     match cached {
         Cached::Commands => json!("kept"),
         Cached::Controls => json!("opus"),
+        Cached::Progress => json!(400),
     }
 }
 
@@ -325,6 +344,11 @@ async fn a_commands_scan_overtaken_by_salvage_rescans_the_repaired_log() {
     assert_an_overtaken_scan_rescans_the_repaired_log(Cached::Commands).await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_progress_scan_overtaken_by_salvage_rescans_the_repaired_log() {
+    assert_an_overtaken_scan_rescans_the_repaired_log(Cached::Progress).await;
+}
+
 async fn assert_an_append_after_salvage_beats_the_overtaken_scan(cached: Cached) {
     let root = temp_dir(&format!("append-{cached:?}"));
     let (persistence, _) = reopened_with_intruders(&root).await;
@@ -359,10 +383,16 @@ async fn a_commands_append_after_salvage_beats_the_overtaken_scan() {
     assert_an_append_after_salvage_beats_the_overtaken_scan(Cached::Commands).await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_progress_append_after_salvage_beats_the_overtaken_scan() {
+    assert_an_append_after_salvage_beats_the_overtaken_scan(Cached::Progress).await;
+}
+
 fn appended(cached: Cached) -> (PersistedEventRecord, Value) {
     match cached {
         Cached::Commands => (commands_update(40, "appended"), json!("appended")),
         Cached::Controls => (config_update(40, "sonnet"), json!("sonnet")),
+        Cached::Progress => (usage_update(40, 900), json!(900)),
     }
 }
 
@@ -412,6 +442,11 @@ async fn a_commands_append_queued_across_a_salvage_survives_its_forget() {
     assert_an_append_queued_across_a_salvage_survives_its_forget(Cached::Commands).await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_progress_append_queued_across_a_salvage_survives_its_forget() {
+    assert_an_append_queued_across_a_salvage_survives_its_forget(Cached::Progress).await;
+}
+
 async fn assert_a_forget_of_another_session_keeps_the_scan(cached: Cached) {
     let root = temp_dir(&format!("other-{cached:?}"));
     let (persistence, _) = reopened(&root, false).await;
@@ -437,6 +472,11 @@ async fn a_controls_scan_survives_a_forget_of_another_session() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_commands_scan_survives_a_forget_of_another_session() {
     assert_a_forget_of_another_session_keeps_the_scan(Cached::Commands).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_progress_scan_survives_a_forget_of_another_session() {
+    assert_a_forget_of_another_session_keeps_the_scan(Cached::Progress).await;
 }
 
 /// Every lock-free scan loses to a forget of its session: the read neither
@@ -483,11 +523,17 @@ async fn a_commands_read_that_keeps_losing_scans_under_the_session_lock() {
     assert_a_read_that_keeps_losing_scans_under_the_session_lock(Cached::Commands).await;
 }
 
+#[tokio::test]
+async fn a_progress_read_that_keeps_losing_scans_under_the_session_lock() {
+    assert_a_read_that_keeps_losing_scans_under_the_session_lock(Cached::Progress).await;
+}
+
 /// Whether `cached` holds an entry that serves the session.
 fn is_cached(persistence: &SessionPersistence, cached: Cached) -> bool {
     match cached {
         Cached::Commands => persistence.inner.last_commands.lookup("session-1").is_ok(),
         Cached::Controls => persistence.inner.last_controls.lookup("session-1").is_ok(),
+        Cached::Progress => persistence.inner.last_progress.lookup("session-1").is_ok(),
     }
 }
 
@@ -522,6 +568,7 @@ async fn assert_a_locked_scan_overtaken_by_a_delete_leaves_nothing_cached(cached
     let result = match cached {
         Cached::Commands => persistence.last_commands_async("session-1").await.map(drop),
         Cached::Controls => persistence.last_controls_async("session-1").await.map(drop),
+        Cached::Progress => persistence.last_progress_async("session-1").await.map(drop),
     };
     assert!(
         matches!(result, Err(SessionPersistenceError::SessionNotFound)),
@@ -542,6 +589,11 @@ async fn a_controls_locked_scan_overtaken_by_a_delete_leaves_nothing_cached() {
 #[tokio::test]
 async fn a_commands_locked_scan_overtaken_by_a_delete_leaves_nothing_cached() {
     assert_a_locked_scan_overtaken_by_a_delete_leaves_nothing_cached(Cached::Commands).await;
+}
+
+#[tokio::test]
+async fn a_progress_locked_scan_overtaken_by_a_delete_leaves_nothing_cached() {
+    assert_a_locked_scan_overtaken_by_a_delete_leaves_nothing_cached(Cached::Progress).await;
 }
 
 /// The writer applies an append to the caches before it releases the
@@ -589,6 +641,11 @@ async fn the_writer_applies_a_commands_append_under_the_entry_lock() {
     assert_the_writer_applies_an_append_under_the_entry_lock(Cached::Commands).await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_writer_applies_a_progress_append_under_the_entry_lock() {
+    assert_the_writer_applies_an_append_under_the_entry_lock(Cached::Progress).await;
+}
+
 /// A delete drops the catalog entry before anything else; a registration
 /// of the same id can land right after. The remove itself must drop the
 /// cached values, or the new session would read the deleted one's.
@@ -625,6 +682,11 @@ async fn a_new_controls_registration_of_a_removed_id_reads_its_own_log() {
 #[tokio::test]
 async fn a_new_commands_registration_of_a_removed_id_reads_its_own_log() {
     assert_a_new_registration_of_a_removed_id_reads_its_own_log(Cached::Commands).await;
+}
+
+#[tokio::test]
+async fn a_new_progress_registration_of_a_removed_id_reads_its_own_log() {
+    assert_a_new_registration_of_a_removed_id_reads_its_own_log(Cached::Progress).await;
 }
 
 /// The locked last resort clones the catalog entry, then a delete and a new
@@ -689,6 +751,11 @@ async fn a_controls_locked_scan_overtaken_by_a_reregistration_never_seeds() {
 #[tokio::test]
 async fn a_commands_locked_scan_overtaken_by_a_reregistration_never_seeds() {
     assert_a_locked_scan_overtaken_by_a_reregistration_never_seeds(Cached::Commands).await;
+}
+
+#[tokio::test]
+async fn a_progress_locked_scan_overtaken_by_a_reregistration_never_seeds() {
+    assert_a_locked_scan_overtaken_by_a_reregistration_never_seeds(Cached::Progress).await;
 }
 
 fn command_list(name: &str, seq: u64) -> Option<CommandList> {
