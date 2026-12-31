@@ -650,18 +650,20 @@ export function forgetStop(sessionId: SessionId): void {
  * runs, as the host can run another turn than this client thinks.
  */
 export function pressStop(sessionId: SessionId): { turnId?: string; answered: () => void } {
-  const turnId = turnToStop(sessionId)
-  if (!turnId) return { answered: () => {} }
   const first = stops.get(sessionId)
+  const twice = first && !first.answered && Date.now() - first.at < STOP_AGAIN_MS
+  // The second half of a double click means the same turn, also when the first gave it up.
+  const turnId = turnToStop(sessionId) ?? (twice ? first.turnId : undefined)
+  if (!turnId) return { answered: () => {} }
   if (first?.turnId === turnId) {
     const answered = (): void => {
       first.answered = true
     }
-    if (!first.answered && Date.now() - first.at < STOP_AGAIN_MS) return { turnId, answered }
+    if (twice) return { turnId, answered }
     void logFrontendError({
       level: 'info',
       source: 'acp-store.cancelPrompt',
-      message: `Stop pressed again on session ${sessionId}; stopping whatever runs`
+      message: 'Stop pressed again; stopping whatever runs'
     })
     return { answered }
   }

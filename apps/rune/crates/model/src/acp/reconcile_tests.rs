@@ -393,6 +393,19 @@ fn a_stop_without_an_answer_counts_after_a_second() {
     assert_eq!(press(&mut chat), None, "the time counts from the first press");
 }
 
+/// The first press gives an unconfirmed prompt up, so no turn is open any more. A double click still means that one: the
+/// host may have started another meanwhile.
+#[test]
+fn a_double_click_on_an_unconfirmed_prompt_names_it_both_times() {
+    let mut chat = Chat::new();
+    chat.send_lost();
+    assert_eq!(press(&mut chat).as_deref(), Some("id-1"));
+    chat.now += 999.0;
+    assert_eq!(press(&mut chat).as_deref(), Some("id-1"));
+    chat.now += 1.0;
+    assert_eq!(press(&mut chat), None);
+}
+
 #[test]
 fn the_first_stop_of_the_next_turn_names_it() {
     let mut chat = Chat::new();

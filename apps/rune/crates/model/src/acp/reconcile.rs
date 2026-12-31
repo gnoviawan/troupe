@@ -443,13 +443,16 @@ impl State {
     /// The user pressed Stop: the turn it names. Pressed again for the same turn, it names none
     /// and ends whatever runs, as the host can run another turn than this client thinks.
     pub(crate) fn press_stop(&mut self, session_id: &str, now: f64, fx: &mut Vec<Effect>) -> Option<String> {
-        let turn_id = self.turn_to_stop(session_id)?;
+        let first = self.book.reconcile.stops.get(session_id);
+        // The second half of a double click means the same turn, also when the first gave it up.
+        let twice = first.filter(|first| !first.answered && now - first.at < STOP_AGAIN_MS).map(|first| first.turn_id.clone());
+        let turn_id = self.turn_to_stop(session_id).or(twice)?;
         let stops = &mut self.book.reconcile.stops;
         if let Some(first) = stops.get(session_id).filter(|first| first.turn_id == turn_id) {
             if !first.answered && now - first.at < STOP_AGAIN_MS {
                 return Some(turn_id);
             }
-            fx.push(Effect::info("acp-store.cancelPrompt", format!("Stop pressed again on session {session_id}; stopping whatever runs")));
+            fx.push(Effect::info("acp-store.cancelPrompt", "Stop pressed again; stopping whatever runs".to_owned()));
             return None;
         }
         stops.insert(session_id.to_owned(), Stop { turn_id: turn_id.clone(), at: now, answered: false });

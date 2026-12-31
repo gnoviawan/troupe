@@ -904,6 +904,22 @@ describe('prompt pending-reconcile (AD-6)', () => {
       expect(named()).toEqual(['theirs', 'theirs', undefined])
     })
 
+    it('stays in a double click on a prompt nobody confirmed, which the first press gives up', async () => {
+      const at = Date.now()
+      const now = vi.spyOn(Date, 'now').mockReturnValue(at)
+      cancel.mockImplementation(() => new Promise(() => {}))
+      const mine = await sendMine()
+      void stop()
+      activeWirePromptTurns.delete('s1')
+      now.mockReturnValue(at + 999)
+      void stop()
+      now.mockReturnValue(at + 1_000)
+      void stop()
+      now.mockRestore()
+      cancel.mockImplementation(async () => {})
+      expect(named()).toEqual([mine, mine, undefined])
+    })
+
     it('counts a refused Stop as answered', async () => {
       cancel.mockRejectedValueOnce(drop())
       start()

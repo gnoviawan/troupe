@@ -38,7 +38,7 @@ impl State {
     /// From now on, another Stop of the same turn means everything (`State::cancel_prompt`).
     pub(crate) fn stop_answered(&mut self, session_id: String, turn_id: String, result: Result<Option<Value>, WsError>) {
         if let Err(e) = result {
-            log::warn!("[chat] a stop in {session_id} failed: {}: {}", e.code, e.message);
+            log::warn!("[chat] a stop failed: {}: {}", e.code, e.message);
             self.toast_error(STOP_FAILED, &e.message);
         }
         self.acp_step(Event::StopAnswered(session_id, turn_id));
