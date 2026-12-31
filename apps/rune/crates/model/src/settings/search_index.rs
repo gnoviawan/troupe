@@ -26,7 +26,7 @@ const fn inside(entry: Entry, id: &'static str) -> Entry {
     Entry { reveal: Some(id), ..entry }
 }
 
-pub const APP: [Entry; 78] = [
+pub const APP: [Entry; 79] = [
     // Remote access (#2840). Old Troupe Connect, tunnel and pairing search terms stay as
     // keywords, so they land on this page. Same Wi-Fi draws on desktop inside Advanced.
     e(
@@ -219,16 +219,8 @@ pub const APP: [Entry; 78] = [
     // Preferences
     e("preferences", "Theme", "Pick the colors for the whole app.", &["theme", "color theme", "dark", "light", "appearance", "colors"], Some("color-theme")),
     e("preferences", "Interface zoom", "Make everything larger or smaller (50–300%).", &["ui zoom", "zoom", "interface scale", "window zoom", "magnify"], Some("ui-zoom-row")),
-    on(
-        e(
-            "preferences",
-            "Translucent sidebar",
-            "Show the desktop through the project sidebar (macOS).",
-            &["translucent", "transparent", "vibrancy", "glass", "blur", "sidebar", "appearance"],
-            Some("translucent-rail"),
-        ),
-        Runtime::Macos,
-    ),
+    e("preferences", "Glass", "Frosted window, menus and dialogs, over any dark theme.", &["translucent", "transparent", "vibrancy", "glass", "blur", "frosted", "sidebar", "appearance"], Some("glass")),
+    e("preferences", "Glass opacity", "How much of the desktop the window covers.", &["translucent", "transparent", "transparency", "opacity", "glass", "blur", "appearance"], Some("glass-opacity")),
     e("preferences", "Notify when a terminal agent finishes", "Notify when a long-running terminal tab goes quiet.", &["notification", "terminal", "idle", "agent"], Some("notify-terminal-idle")),
     e("preferences", "Notify when an agent chat turn finishes", "Notify when an agent chat turn ends and nothing is queued.", &["notification", "chat", "finished", "agent"], Some("notify-turn-finished")),
     e("preferences", "Notify when an agent chat needs you", "Notify when an agent waits for your approval or an answer.", &["notification", "approval", "permission", "question"], Some("notify-needs-you")),
@@ -495,20 +487,13 @@ pub const PROJECT: [Entry; 12] = [
 ];
 
 /// `appPrefSearchIndex()`: the entries whose rows this runtime draws. The web client has no
-/// updater; the desktop app has no server form; the translucent sidebar is macOS only; the
-/// terminal renderer row is not drawn.
+/// updater; the desktop app has no server form; the terminal renderer row is not drawn.
 pub fn app(web: bool) -> Vec<&'static Entry> {
-    listed(web, cfg!(target_os = "macos"))
-}
-
-/// [`app`] with the macOS check supplied, so a test can cover both desktops.
-pub fn listed(web: bool, macos: bool) -> Vec<&'static Entry> {
     APP.iter()
         .filter(|entry| match entry.runtime {
             Runtime::Any => true,
             Runtime::Desktop => !web,
             Runtime::Web => web,
-            Runtime::Macos => !web && macos,
             Runtime::Unported => false,
         })
         .collect()

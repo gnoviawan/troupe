@@ -132,3 +132,16 @@ Roles that sit next to each other stay at least 15° apart in OKLCH hue. Do not 
 <p className="text-sm text-destructive">Failed to load project files.</p>
 <div className="fixed inset-0 z-50 flex items-center justify-center bg-overlay/50" />
 ```
+
+## Glass (Rune)
+
+Glass is a setting over any dark theme, in the Rune client only (#4118). Light themes, the phone layout and a system that asks for less transparency stay solid. `colors.background` never turns translucent. A surface asks `ui::glass` (`apps/rune/crates/ui/src/glass.rs`) instead:
+
+| Surface | Call |
+|---|---|
+| Fill of a pane inside the workspace card | `glass::pane(solid)` |
+| Menu, dialog, toast or composer that floats | `.float_fill(t, solid)` |
+| Code block or table set into a pane | `glass::well(t, solid)` |
+| Hairline on glass | `glass::line(t, solid)` |
+
+Each returns `solid` while glass is off. Do not fade content out under a painted gradient of the ground colour: on glass it shows as a band. Use `scroll_edge_fade`.

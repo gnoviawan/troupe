@@ -20,6 +20,7 @@ impl State {
         next.extend(keys_next);
         changed |= self.updater_toast_sync();
         self.updater_install_tick(tx);
+        self.glass_tick(tx);
         changed |= self.terminal_paste_tick(tx.focused());
         (changed, next.into_iter().reduce(f64::min))
     }

@@ -1,6 +1,7 @@
 //! The floating find and replace widget (`components/find/FindWidget.tsx`) and the go-to-line
 //! field (`GoToLineWidget.tsx`) over the editor's top right.
 
+use crate::glass::Float as _;
 use rune::{El, Tx, row, text};
 use theme::Tokens;
 use theme::icons as i;
@@ -20,7 +21,7 @@ fn panel(t: &Tokens, key: String) -> El {
         .px(6.0)
         .py(6.0)
         .radius(12.0)
-        .fill(c.popover)
+        .float_fill(t, c.popover)
         .border(1.0, c.border)
 }
 

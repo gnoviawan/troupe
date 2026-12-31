@@ -399,7 +399,7 @@ const MARK_BOX: f32 = 28.0;
 /// the main area. The phone drawer has none.
 pub fn rail_header(t: &Tokens, collapsed: bool, toggle: Option<El>, lights: f32) -> El {
     let line = if toggle.is_some() { 1.0 } else { 0.0 };
-    let bar = || row().key("rail-header").w_full().h(TOP_ROW).items_center().border_sides([0.0, 0.0, line, 0.0], t.colors.border);
+    let bar = || row().key("rail-header").w_full().h(TOP_ROW).items_center().border_sides([0.0, 0.0, line, 0.0], crate::glass::pane(t.colors.border));
     let toggle = match toggle {
         Some(toggle) if collapsed && lights <= 0.0 => {
             return bar()
