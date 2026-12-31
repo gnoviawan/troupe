@@ -642,7 +642,7 @@ fn unique_temp_dir(tag: &str) -> std::path::PathBuf {
     dir
 }
 
-fn git(cwd: &std::path::Path, args: &[&str]) -> std::process::Output {
+pub(super) fn git(cwd: &std::path::Path, args: &[&str]) -> std::process::Output {
     let out =
         GitTracker::run_git_command(cwd.to_str().unwrap(), args).expect("git command should run");
     assert!(
@@ -655,7 +655,7 @@ fn git(cwd: &std::path::Path, args: &[&str]) -> std::process::Output {
 }
 
 /// Init a repo with deterministic identity. Returns the repo path.
-fn init_repo(tag: &str) -> std::path::PathBuf {
+pub(super) fn init_repo(tag: &str) -> std::path::PathBuf {
     let dir = unique_temp_dir(tag);
     git(&dir, &["init", "-q"]);
     git(&dir, &["config", "user.email", "t@example.com"]);
@@ -673,7 +673,7 @@ fn porcelain(cwd: &std::path::Path, path: &str) -> String {
 }
 
 /// Skip the test body (returning true) when git is unavailable in the env.
-fn git_missing() -> bool {
+pub(super) fn git_missing() -> bool {
     GitTracker::run_git_command(std::env::temp_dir().to_str().unwrap(), &["--version"]).is_none()
 }
 
