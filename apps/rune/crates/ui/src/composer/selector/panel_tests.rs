@@ -641,3 +641,25 @@ fn a_long_list_of_options_scrolls_to_its_last_one() {
     settle(&mut rt);
     assert!(reaches_the_end(&mut rt, "chat-options", "chat-opt-o39"));
 }
+
+/// An option can have more choices than the window has room for: the last one must be reachable (#608).
+#[test]
+fn a_long_list_of_choices_scrolls_to_its_last_one() {
+    let mut rt = window(Sample::MoreOptions, (900.0, 600.0), 900.0);
+    rt.state.change = |spec| {
+        let choice = |n: usize| model::selector::OptionChoice { value: format!("v{n}"), name: format!("Choice {n}"), description: None, unavailable: false };
+        spec.rest_sections = vec![model::selector::ChoiceSection::Radio {
+            id: "style".into(),
+            option_id: "style".into(),
+            label: "Output style".into(),
+            value: Some("v0".into()),
+            choices: (0..60).map(choice).collect(),
+        }];
+    };
+    rt.invalidate();
+    settle(&mut rt);
+    rt.state.flyout = Some("style".into());
+    rt.invalidate();
+    settle(&mut rt);
+    assert!(reaches_the_end(&mut rt, "chat-opt-flyout-style", "chat-opt-flyout-style-style-v59"));
+}
