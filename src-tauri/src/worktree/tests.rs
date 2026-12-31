@@ -700,6 +700,32 @@ fn an_included_file_never_leaves_the_worktree_through_a_link() {
     assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
 }
 
+/// Nor through a link in the place of the file itself, or a name that looks like a path.
+#[cfg(unix)]
+#[test]
+fn an_included_file_never_leaves_the_worktree_through_its_name() {
+    let project = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let worktree = home.path().join("worktree");
+    std::fs::create_dir(&worktree).unwrap();
+    let odd = r"new\..\..\outside\.env";
+    for file in [".env", odd] {
+        std::fs::write(project.path().join(file), "secret").unwrap();
+    }
+    std::fs::write(project.path().join(".worktree-include"), "**/.env\n.env\n").unwrap();
+    std::os::unix::fs::symlink(home.path().join("target"), worktree.join(".env")).unwrap();
+    let result = WorktreeManager::copy_worktree_include_files(
+        project.path().to_str().unwrap(),
+        worktree.to_str().unwrap(),
+    )
+    .expect("a result");
+    let beside: Vec<_> = std::fs::read_dir(home.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert_eq!(beside, ["worktree"], "nothing was written beside the worktree");
+    assert_eq!(std::fs::read_to_string(worktree.join(odd)).ok().as_deref(), Some("secret"));
+    let skipped: Vec<_> = result.skipped.iter().map(|s| (s.path.as_str(), s.reason.as_str())).collect();
+    assert_eq!(skipped, [(".env", "already-present")]);
+}
+
 #[test]
 fn test_copy_worktree_include_files_skips_already_present() {
     let project = tempfile::tempdir().unwrap();

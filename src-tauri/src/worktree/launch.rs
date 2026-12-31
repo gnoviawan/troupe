@@ -227,10 +227,10 @@ impl WorktreeManager {
                 if !ft.is_file() {
                     continue;
                 }
-                let rel_str = match entry_path.strip_prefix(project_root) {
-                    Ok(rel) => rel.to_string_lossy().replace('\\', "/"),
-                    Err(_) => continue,
+                let Ok(rel) = entry_path.strip_prefix(project_root) else {
+                    continue;
                 };
+                let rel_str = rel.to_string_lossy().replace('\\', "/");
                 let mut hit = false;
                 for (i, re) in compiled.iter().enumerate() {
                     if re.is_match(&rel_str) {
@@ -241,7 +241,9 @@ impl WorktreeManager {
                 if !hit {
                     continue;
                 }
-                let dest = worktree_root.join(&rel_str);
+                // By its own path, not by the text above: on Unix a `\` is part of a name, and
+                // `a\..\..\b` would become a path out of the worktree.
+                let dest = worktree_root.join(rel);
 
                 // Defense 2: path-escape — the copy must land inside the worktree. The
                 // folder may not be there yet (an ignored one never is in a new worktree):
@@ -256,8 +258,9 @@ impl WorktreeManager {
                     continue;
                 }
 
-                // Defense 3: COPYFILE_EXCL — skip if already present.
-                if dest.exists() {
+                // Defense 3: COPYFILE_EXCL — skip if already present. A link that leads
+                // nowhere is there too: a copy would write the file it names.
+                if std::fs::symlink_metadata(&dest).is_ok() {
                     result.skipped.push(IncludeSkipReason {
                         path: rel_str.clone(),
                         reason: "already-present".to_string(),
@@ -301,8 +304,13 @@ impl WorktreeManager {
 }
 
 /// Whether `folder`, or the nearest folder above it that exists, resolves to a place inside
-/// `root`. A link that leads nowhere counts as there, and does not.
+/// `root`. A link that leads nowhere counts as there, and does not. Neither does a path with `..`,
+/// as that could lead anywhere from a folder that isn't there yet.
 fn leads_inside(folder: &std::path::Path, root: &std::path::Path) -> bool {
+    let up = std::path::Component::ParentDir;
+    if folder.components().any(|part| part == up) {
+        return false;
+    }
     folder
         .ancestors()
         .find(|path| std::fs::symlink_metadata(path).is_ok())
