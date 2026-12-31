@@ -9,7 +9,7 @@ import kotlinx.datetime.toInstant
 import platform.Foundation.*
 
 /**
- * [identifier] is the ICU form (`en_US`). The formatter gets a locale made from it and never
+ * [identifier] is `en_US` from the phone and `en-US` from a tag. The formatter gets a locale made from it and never
  * `NSLocale.currentLocale`: that one carries the phone's 12 or 24 hour choice and rewrites a pattern with it.
  */
 actual class Locale internal constructor(internal val identifier: String) {
