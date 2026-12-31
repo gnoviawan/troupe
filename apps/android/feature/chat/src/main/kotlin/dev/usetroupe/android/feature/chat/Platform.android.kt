@@ -38,8 +38,6 @@ internal fun phoneLocale(): Locale = LocalConfiguration.current.locales[0]
 @Composable
 internal fun rememberReadsAloud(): () -> Boolean {
     val context = LocalContext.current
-    return remember(context) {
-        val reader = context.getSystemService(AccessibilityManager::class.java)
-        { reader?.isTouchExplorationEnabled == true }
-    }
+    val reader = remember(context) { context.getSystemService(AccessibilityManager::class.java) }
+    return remember(reader) { { reader?.isTouchExplorationEnabled == true } }
 }
