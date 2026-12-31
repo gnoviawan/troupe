@@ -117,8 +117,6 @@ impl State {
             return;
         };
         self.browser.pending_copy.push(url);
-        self.toasts
-            .push(self.now, ToastKind::Info, "Page address copied", None);
     }
 
     /// Cycles Desktop → Tablet → Mobile → Desktop from the toolbar device control.

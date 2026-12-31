@@ -148,7 +148,7 @@ pub(crate) fn parts(s: &State, t: &'static Tokens, collapsed: bool, still: bool,
             }),
         ),
         ("needs_you", part(|h| s.needs_you_chats().hash(h))),
-        ("viewing", part(|h| (s.viewing(), crate::view::active_chat_session(s)).hash(h))),
+        ("viewing", part(|h| (s.viewing(), s.rail_open_chat(), s.rail_covered()).hash(h))),
         (
             "terminals",
             part(|h| {
@@ -224,10 +224,10 @@ fn computers(s: &State, h: &mut DefaultHasher) {
     }
     (&s.host_switcher.active_host_id, &s.fleet.folded).hash(h);
     crate::rail_hosts_view::computer_label(s, &s.host_switcher.active_host_id).hash(h);
-    crate::rail_hosts_view::status_words(&s.session.status).hash(h);
+    crate::rail_hosts_view::status_words(s).hash(h);
     for (id, parked) in &s.fleet.parked {
         (id, crate::rail_hosts_view::computer_label(s, id)).hash(h);
-        crate::rail_hosts_view::status_words(&parked.session.status).hash(h);
+        crate::rail_hosts_view::status_words(parked).hash(h);
         // An offline computer folds unless opened, and lists its saved chats.
         let offline = crate::fleet::parked_offline(parked);
         (offline, s.computer_folded(id)).hash(h);

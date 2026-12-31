@@ -257,6 +257,9 @@ fn connect_opens_the_paste_dialog_and_a_fresh_token_finishes_it() {
     edit(&mut rt, move |s| s.mcp_fetched(effect, Ok(reply)));
     assert!(rt.state.overlays.is_open(PASTE));
     assert!(present(&rt, "complete"));
+    crate::tests::polled(&mut rt);
+    crate::tests::polled(&mut rt);
+    assert_eq!(rt.take_url_requests(), ["https://auth.example/x"], "the page opens by itself, once");
     edit(&mut rt, |s| {
         s.now += 1.5;
         let now = s.now;
@@ -472,4 +475,38 @@ fn use_the_form_needs_exactly_one_server() {
     let d = rt.state.mcp_ui.dialog.as_ref().unwrap();
     assert!(d.json.is_none());
     assert_eq!((d.name.text.as_str(), d.url.text.as_str()), ("a", "https://a.example.com/sse"));
+}
+
+/// A pasted server that is refused leaves a line in the log, so a report can say why. The line has the server's name and
+/// the reason, never the tokens that were pasted with it.
+#[test]
+fn a_refused_mcp_json_is_logged_with_its_reason_and_without_its_secrets() {
+    capture_logs();
+    const SECRET: &str = "hunter2-mcp-json-secret";
+    let env = format!(r#"{{"command": "x", "env": {{"TOKEN": "{SECRET}"}}}}"#);
+    let headers = format!(r#"[{{"name": "Authorization", "value": 5, "note": "{SECRET}"}}]"#);
+    let cases = [
+        (false, format!(r#"{{"mcpServers": {{"log-a": {env}"#), "Invalid JSON: SyntaxError"),
+        (false, format!(r#"{{"mcpServers": {{"log-b": {{"type": "http", "headers": {{"Authorization": "{SECRET}"}}}}}}}}"#), "log-b: URL is required."),
+        (false, format!(r#"{{"mcpServers": {{"log-c": {{"url": "https://c.test", "headers": {headers}}}}}}}"#), "log-c: headers must be"),
+        (false, format!(r#"{{"mcpServers": {{}}, "env": {{"TOKEN": "{SECRET}"}}}}"#), "No MCP servers found in the JSON."),
+        (true, format!(r#"{{"mcpServers": {{"log-d": {env}}}}}"#), "Edit expects a single server object"),
+    ];
+    for (editing, json, reason) in cases {
+        let mut rt = opened();
+        if editing {
+            edit(&mut rt, |s| s.open_mcp_edit("off"));
+        } else {
+            tap(&mut rt, "add-server");
+        }
+        tap(&mut rt, "show-json");
+        edit(&mut rt, |s| s.mcp_ui.dialog.as_mut().unwrap().json.as_mut().unwrap().text = TextEdit::new(&json));
+        LOGGED.lock().unwrap().retain(|line| !line.contains(reason));
+        tap(&mut rt, "save-json");
+        assert!(present(&rt, "json-errors"), "refused on screen: {reason}");
+        let logged = LOGGED.lock().unwrap().iter().any(|line| line.contains("MCP server JSON rejected") && line.contains(reason));
+        assert!(logged, "not in the log: {reason}");
+        let leaked = LOGGED.lock().unwrap().iter().filter(|line| line.contains(SECRET)).count();
+        assert_eq!(leaked, 0, "the secret is in the log: {reason}");
+    }
 }

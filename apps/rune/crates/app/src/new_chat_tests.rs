@@ -524,3 +524,55 @@ fn onboarding_with_a_project_lands_on_its_new_chat_launcher() {
     assert_eq!(s.session.workspace.launcher_pane(), Some(pane(&s).as_str()), "the launcher covers the active pane");
     assert!(calls(&s, WsRequestType::SpawnAgent).is_empty(), "no agent starts before Send");
 }
+
+#[test]
+fn a_new_chat_for_another_project_opens_there_and_takes_the_keyboard() {
+    let mut rt = shown(alpha_with_a_tab());
+    rt.update_if(|s, _| {
+        s.session.host = Some(crate::host::Host::quiet());
+        s.open_new_chat(Some("p-b"), None, "test");
+        true
+    });
+    assert_eq!(rt.state.session.workspace.launcher_pane(), None, "the project does not show yet");
+    rt.update_if(|s, _| {
+        for _ in 0..2 {
+            let call = s.session.sync.sent.iter().rev().find_map(|c| match c {
+                Command::Call { call, kind: WsRequestType::StoreRead, .. } => Some(*call),
+                _ => None,
+            });
+            s.apply(read_reply(call.expect("a record read"), Value::Null));
+        }
+        true
+    });
+    crate::tests::polled(&mut rt);
+    crate::tests::polled(&mut rt);
+    assert_eq!(rt.state.new_chat.when_shown, None);
+    assert!(rt.state.session.workspace.tree().agent_launcher_pane_id.is_some());
+    let mut focused = None;
+    rt.update(|_, tx| focused = tx.focused().map(str::to_owned));
+    assert_eq!(focused, Some(format!("{}-field", Host::Launcher("p-b".into()).key())));
+}
+
+#[test]
+fn a_new_chat_without_a_project_is_a_quick_chat() {
+    let mut s = crate::tests::loaded();
+    s.session.projects.store.projects.clear();
+    s.session.projects.store.active_project_id.clear();
+    assert!(s.active_project().is_none());
+    s.open_new_chat(None, None, "test");
+    assert_eq!(s.new_chat.quick, Some(QuickView::Launcher));
+}
+
+#[test]
+fn next_and_previous_tab_go_round_the_tabs_of_the_pane() {
+    let mut s = alpha_with_a_tab();
+    s.install_new_chat("chat-2", "agent-1");
+    s.session.workspace.step(model::workspace::Event::AddAgentChatTab("chat-2".into(), None));
+    let mut seen = vec![crate::view::active_chat_session(&s)];
+    for step in [1, 1, -1] {
+        s.cycle_tab(step);
+        seen.push(crate::view::active_chat_session(&s));
+    }
+    let [one, two] = [Some("chat-1".to_owned()), Some("chat-2".to_owned())];
+    assert_eq!(seen, [two.clone(), one.clone(), two, one]);
+}

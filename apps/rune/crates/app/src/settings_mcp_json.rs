@@ -69,7 +69,7 @@ impl State {
         if let (Some(server), Some(enabled)) = (&mut editing, json_rules::json_enabled(&text)) {
             server.insert("enabled".into(), json!(enabled));
         }
-        *d = ServerDialog::of(&draft, editing);
+        *d = ServerDialog { carried: d.typed(), ..ServerDialog::of(&draft, editing) };
     }
 
     fn json_errors(&mut self, errors: Vec<String>) {
@@ -174,6 +174,7 @@ pub fn json_dialog(t: &'static Tokens, d: &ServerDialog, view: &JsonView, height
         .footer(cancel)
         .footer(save)
         .open(true)
+        .keep_typed(d.typed())
         .on_close(|s: &mut State| s.close_mcp_dialog())
         .build(t, layer);
 }

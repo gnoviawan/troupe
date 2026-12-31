@@ -127,11 +127,11 @@ fn clean_file_closes_at_once_and_dirty_file_prompts_keep_or_discard() {
     tap(&mut rt, "sftp-file-close");
     assert!(rt.state.overlays.is_open(FILE_EDITOR), "dirty editor stays mounted behind the confirm");
     assert!(rt.state.overlays.is_open(UNSAVED_FILE));
-    assert!(present(&rt, "sftp-unsaved-keep"));
-    assert!(present(&rt, "sftp-unsaved-save"));
-    assert!(present(&rt, "sftp-unsaved-discard"));
+    assert!(present(&rt, "cancel"));
+    assert!(present(&rt, "confirm"));
+    assert!(present(&rt, "secondary"));
 
-    tap(&mut rt, "sftp-unsaved-keep");
+    tap(&mut rt, "cancel");
     assert!(!rt.state.overlays.is_open(UNSAVED_FILE));
     assert!(rt.state.overlays.is_open(FILE_EDITOR));
     assert!(rt.state.sftp_file_dirty(), "Keep editing preserves unsaved edits");
@@ -146,7 +146,7 @@ fn clean_file_closes_at_once_and_dirty_file_prompts_keep_or_discard() {
     assert!(rt.state.overlays.is_open(FILE_EDITOR));
 
     tap(&mut rt, "sftp-file-close");
-    tap(&mut rt, "sftp-unsaved-discard");
+    tap(&mut rt, "secondary");
     assert!(!rt.state.overlays.is_open(UNSAVED_FILE));
     assert!(!rt.state.overlays.is_open(FILE_EDITOR));
     assert!(rt.state.ssh.model.editing_file.is_none());
@@ -182,7 +182,7 @@ fn mod_s_and_confirm_save_write_the_buffer_and_keep_edits_typed_in_flight() {
 
     tap(&mut rt, "sftp-file-close");
     assert!(rt.state.overlays.is_open(UNSAVED_FILE));
-    tap(&mut rt, "sftp-unsaved-save");
+    tap(&mut rt, "confirm");
     let writes = sent(&rt.state, WsRequestType::SftpWriteFile);
     assert_eq!(writes.len(), 2);
     let second_call = writes[1].0;
@@ -217,7 +217,7 @@ fn dirty_editor_blocks_opening_another_remote_file_and_breadcrumbs_navigate() {
 
     // Discard edits, then click parent breadcrumb segment `/home/deploy`.
     tap(&mut rt, "sftp-file-close");
-    tap(&mut rt, "sftp-unsaved-discard");
+    tap(&mut rt, "secondary");
     tap(&mut rt, "sftp-crumb-/home/deploy");
     let (_, list_payload) = sent(&rt.state, WsRequestType::SftpListDir).pop().expect("breadcrumb listed parent");
     assert_eq!(list_payload["request"]["remotePath"], json!("/home/deploy"));

@@ -201,3 +201,16 @@ fn copy_on_a_code_block_copies_and_leaves_the_block_rendered() {
     tap(&mut rt, &copy.expect("a Copy button on the fence"));
     assert_eq!(rt.state.editors.focused, None, "the press did not put the caret in the block");
 }
+
+#[test]
+fn a_document_heading_is_smaller_in_a_narrow_column() {
+    let height = |width: f32| {
+        let mut rt = open("# Title\n");
+        rt.set_viewport((width, 900.0), 1.0);
+        rt.invalidate();
+        settle(&mut rt);
+        let title = rt.elements().into_iter().find(|e| e.text.as_deref() == Some("Title")).expect("the heading");
+        title.rect[3]
+    };
+    assert_eq!((height(1000.0), height(390.0)), (36.0, 32.0));
+}

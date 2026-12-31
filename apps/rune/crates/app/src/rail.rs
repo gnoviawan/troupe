@@ -269,6 +269,9 @@ impl State {
             crate::DRAWER => self.drawer_end_rename(true),
             crate::subagent_panel_view::SUBAGENT_SHEET => self.close_subagent_sheet(),
             // Back, or the stack closing under it, cancels "Close Terminal".
+            crate::git::DROP_STASH_CONFIRM => self.session.git.drop_stash = None,
+            crate::settings_subagents::DELETE_CONFIRM => self.subagents_ui.deleting = None,
+            crate::term_close::KILL => self.session.terms.killing = None,
             crate::term_close::KEY => {
                 self.session.terms.close_remember = false;
                 self.session.workspace.cancel_terminal_close();

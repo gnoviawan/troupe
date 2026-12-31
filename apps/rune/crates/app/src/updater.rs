@@ -184,6 +184,14 @@ impl State {
         (hooks.download)();
     }
 
+    /// Open download page: the next poll opens it (it needs the window).
+    pub fn updater_open_page(&mut self) {
+        if let Phase::Manual { page, .. } = &self.updater.phase {
+            log::info!("[updater] opening the release page");
+            self.updater.open_page = Some(page.clone());
+        }
+    }
+
     pub fn updater_install(&mut self, tx: &mut Tx) {
         if let (Some(hooks), Phase::Ready { .. }) = (hooks(), &self.updater.phase) {
             (hooks.install)(self, tx);
@@ -191,7 +199,7 @@ impl State {
     }
 
     /// Try again: the failed step again.
-    pub fn updater_retry(&mut self, step: Step, tx: &mut Tx) {
+    pub fn updater_retry(&mut self, step: Step) {
         match step {
             Step::Check => {
                 self.updater.phase = Phase::Idle;
@@ -203,8 +211,9 @@ impl State {
                     self.updater_download();
                 }
                 Some(version) => {
+                    // It closes the terminals that run, so it asks as the first install does.
                     self.updater.phase = Phase::Ready { version };
-                    self.updater_install(tx);
+                    self.updater_install_ask();
                 }
                 None => {
                     self.updater.phase = Phase::Idle;
@@ -218,7 +227,7 @@ impl State {
     /// its answer in a toast, and a found update is always announced.
     pub fn updater_report(&mut self, phase: Phase) {
         let check_ended = matches!(self.updater.phase, Phase::Checking);
-        if check_ended && matches!(phase, Phase::UpToDate | Phase::Available { .. } | Phase::Failed { step: Step::Check, .. }) {
+        if check_ended && matches!(phase, Phase::UpToDate | Phase::Available { .. } | Phase::Manual { .. } | Phase::Failed { step: Step::Check, .. }) {
             self.updater.last_checked = Some(crate::ids::now_ms());
         }
         if let Phase::Available { version } | Phase::Ready { version } = &phase {
@@ -226,7 +235,7 @@ impl State {
         }
         // A found update is answered by the update toast (`updater_toast`); a check the user
         // started from the menu is answered whatever a reminder says.
-        if check_ended && self.updater.from_menu && matches!(phase, Phase::Available { .. }) {
+        if check_ended && self.updater.from_menu && matches!(phase, Phase::Available { .. } | Phase::Manual { .. }) {
             self.updater.toasts.asked = true;
         }
         if let Phase::Failed { step, message } = &phase {

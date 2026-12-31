@@ -19,6 +19,7 @@ use figcraft_engine::Session;
 use figcraft_ui_egui::{ControlReply, FigApp, NoServices, Shell};
 use serde_json::{Map, Value, json};
 
+use crate::fonts;
 use crate::host::{Answer, Code, Host, HostError};
 
 /// A `ui.*` request waiting for the frame that answers it.
@@ -54,6 +55,7 @@ impl Engine {
     /// Like [`Engine::new`], wiring `on_repaint` to egui's repaint callback so FigCraft's
     /// background render worker wakes the Rune window when a rendered canvas texture arrives.
     pub fn with_repaint(mount_seq: u64, on_repaint: Option<Box<dyn Fn() + Send + Sync>>) -> Engine {
+        fonts::load_inter();
         let mut fig = FigApp::new(Session::new(), Box::new(NoServices));
         fig.shell = Shell::Kiosk;
         let ctx = egui::Context::default();

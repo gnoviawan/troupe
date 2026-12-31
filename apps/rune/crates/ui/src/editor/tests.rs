@@ -53,6 +53,27 @@ fn ctrl_f_seeds_find_with_the_selection_and_enter_steps_through_matches() {
 }
 
 #[test]
+fn find_opens_again_with_the_last_query() {
+    let mut e = loaded("one\ntwo one", None, 1.0);
+    e.key(PATH, &ctrl('f'));
+    *e.field(PATH, super::Field::Query) = rune::TextEdit::new("two".to_owned());
+    e.panes.get_mut(PATH).and_then(|p| p.find.as_mut()).expect("find").whole_word = true;
+    e.close_find(PATH);
+    e.docs.docs.get_mut(PATH).expect("the file").editor.apply(troupe_editor::Command::Select(troupe_editor::Selection::caret(1)), 0.0);
+    e.key(PATH, &ctrl('f'));
+    e.follow_find();
+    let bar = e.panes[PATH].find.as_ref().expect("find opens");
+    assert_eq!((bar.query.text.as_str(), bar.whole_word), ("two", true));
+    assert_eq!(e.docs.docs[PATH].editor.selection().range(), 1..1, "nothing is selected yet");
+
+    e.close_find(PATH);
+    e.key(PATH, &ctrl('a'));
+    e.key(PATH, &ctrl('f'));
+    let bar = e.panes[PATH].find.as_ref().expect("find opens");
+    assert_eq!((bar.query.text.as_str(), bar.whole_word), ("one\\ntwo one", true), "the selection comes first");
+}
+
+#[test]
 fn copy_and_paste_go_through_the_window() {
     let mut e = loaded("hello", None, 1.0);
     e.key(PATH, &ctrl('a'));
@@ -218,4 +239,32 @@ fn altgr_text_types_and_mod_alt_chords_keep_their_bindings() {
     assert_eq!(e.key(PATH, &key(Key::Command('b'), mod_alt)), Outcome::Ignored);
     assert_eq!(e.key(PATH, &key(Key::Command('n'), Mods { shift: true, ..mod_alt })), Outcome::Ignored);
     assert_eq!(text(&e), "ab@ą");
+}
+
+#[test]
+fn a_press_inside_a_character_goes_to_its_start() {
+    // The middle of a skin-toned thumb and of a family.
+    let mut e = loaded("a👍🏽b👨\u{200d}👩\u{200d}👧", None, 1.0);
+    e.press(PATH, 2, false);
+    assert_eq!(e.docs.docs[PATH].editor.selection().range(), 1..1);
+    e.press(PATH, 7, true);
+    assert_eq!(e.docs.docs[PATH].editor.selection().range(), 1..4);
+    e.press(PATH, 3, false);
+    e.key(PATH, &key(Key::Delete, Mods::default()));
+    assert_eq!(text(&e), "a👍🏽👨\u{200d}👩\u{200d}👧");
+}
+
+#[test]
+fn a_word_is_what_the_language_of_the_file_says() {
+    let words = |path: &str| {
+        let mut e = Editors::default();
+        e.open(path, None);
+        e.step(Event::Loaded { path: path.into(), result: Ok(Read { content: "border-radius".into(), modified_at: 1.0, content_hash: None }) });
+        e.key(path, &key(Key::End, Mods::default()));
+        e.apply(path, troupe_editor::Command::Move { motion: troupe_editor::Motion::WordLeft, extend: false });
+        let head = e.docs.docs[path].editor.selection().head;
+        e.key(path, &ctrl('f'));
+        (head, e.panes[path].find.as_ref().expect("find").query().words)
+    };
+    assert_eq!((words("/p/a.css"), words("/p/a.rs")), ((0, "-"), (7, "")));
 }

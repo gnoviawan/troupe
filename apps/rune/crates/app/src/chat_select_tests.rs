@@ -430,6 +430,9 @@ fn the_shortcuts_act_on_a_chat_in_a_pane_that_is_not_the_active_one() {
     let mut rt = drag_selected_chat_with(split_beside);
     assert!(selection_key(&mut rt, true), "Cmd/Ctrl+Shift+L is taken");
     assert_eq!(excerpts(&rt.state), ["First paragraph of the reply.\n\nSecond p"], "and saved the selection");
+    settle(&mut rt);
+    assert_eq!(crate::view::active_chat_session(&rt.state).as_deref(), Some(CHAT), "its pane is the active one now");
+    assert!(present(&rt, &format!("notes-list-{CHAT}")), "so its notes show");
     let mut rt = drag_selected_chat_with(split_beside);
     assert!(selection_key(&mut rt, false), "Cmd/Ctrl+L is taken");
     assert!(draft_text(&mut rt).starts_with("First paragraph of the reply. Second p"), "and added the selection");
@@ -517,4 +520,43 @@ fn a_press_on_the_bar_keeps_the_selection_so_add_to_context_lands() {
     let mut rt = drag_selected_chat();
     click_chip_with_live_leave(&mut rt, "chat-selection-add");
     assert!(draft_text(&mut rt).starts_with("First paragraph of the reply. Second p"), "the context pill is in the composer");
+}
+
+/// Another chat comes on screen while a message is in select mode.
+#[test]
+fn select_mode_ends_when_its_chat_leaves_the_screen() {
+    let mut rt = claude_chat();
+    settle(&mut rt);
+    assert_eq!(rt.state.drawn_chats(), [CHAT]);
+    rt.update(|s, tx| s.start_message_select(&MessageSheet { session: CHAT.into(), ..sheet(false) }, tx));
+    settle(&mut rt);
+    crate::tests::polled(&mut rt);
+    assert_eq!(rt.state.session.chat.reader.selecting(), Some("m1"), "it stays while its chat shows");
+    rt.update_if(|s, _| {
+        let pane = s.session.workspace.tree().active_pane_id.clone();
+        s.session.workspace.step(model::workspace::Event::AddAgentChatTab("other".into(), Some(pane)));
+        true
+    });
+    settle(&mut rt);
+    assert_eq!(rt.state.drawn_chats(), ["other"]);
+    crate::tests::polled(&mut rt);
+    assert_eq!(rt.state.session.chat.reader.selecting(), None);
+    assert!(!rt.state.overlays.is_open(MESSAGE_SELECT), "and takes no Back press");
+}
+
+/// The bar floats over the reply it was made from: the selected text must never show through it, also under the pointer.
+#[test]
+fn the_floating_bar_hides_the_text_under_it_also_while_hovered() {
+    let mut rt = noted_chat();
+    let bar = |rt: &Runtime<State>| rt.elements().into_iter().find(|e| e.key.as_deref() == Some("chat-selection-actions")).expect("the bar");
+    let edge = bar(&rt).rect;
+    let chip = |key: &str| rt.find(key).unwrap_or_else(|| panic!("{key} shows"));
+    let places = [("its edge", (edge[0] + 2.5, edge[1] + edge[3] / 2.0)), ("Add", chip("chat-selection-add")), ("Save", chip("chat-selection-save-note"))];
+    for (place, (x, y)) in places {
+        rt.pointer_move(x, y);
+        settle(&mut rt);
+        let bar = bar(&rt);
+        let solid = bar.effective_fill.expect("the bar has a ground").a * bar.opacity * bar.layer_opacity;
+        assert!(solid > 0.999, "solid with the pointer on {place}, not {solid}");
+    }
 }

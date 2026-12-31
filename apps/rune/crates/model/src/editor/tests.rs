@@ -296,6 +296,40 @@ fn a_reload_changes_the_version_even_though_the_revision_restarts() {
     assert_ne!(docs.docs[PATH].version(), before);
 }
 
+#[test]
+fn a_reload_that_fails_keeps_the_unsaved_text() {
+    let mut docs = Docs::default();
+    open(&mut docs, None, read("a", 1.0));
+    type_text(&mut docs, "!");
+    docs.docs.get_mut(PATH).expect("open").external_conflict = true;
+    let text = docs.docs[PATH].editor.text();
+    assert_eq!(step(&mut docs, Event::Reload { path: PATH.into() }, 2.0), [Effect::Read { path: PATH.into() }]);
+    let doc = &docs.docs[PATH];
+    assert!(doc.is_dirty() && doc.read_only(), "until the read lands nothing is given up, and nothing is typed");
+    assert_eq!(doc.draft().map(|d| d.content), Some(text.clone()));
+
+    let fx = step(&mut docs, Event::Loaded { path: PATH.into(), result: Err(("NETWORK_ERROR".into(), "offline".into())) }, 3.0);
+    assert!(fx.contains(&Effect::ReloadFailed { path: PATH.into(), message: "offline".into() }));
+    let doc = &docs.docs[PATH];
+    assert_eq!((doc.editor.text(), doc.is_dirty(), doc.read_only(), doc.external_conflict), (text, true, false, true));
+
+    step(&mut docs, Event::Reload { path: PATH.into() }, 4.0);
+    step(&mut docs, Event::Loaded { path: PATH.into(), result: Ok(read("theirs", 5.0)) }, 5.0);
+    let doc = &docs.docs[PATH];
+    assert_eq!((doc.editor.text().as_str(), doc.is_dirty(), doc.external_conflict), ("theirs", false, false));
+}
+
+#[test]
+fn a_file_that_never_opened_stays_unavailable_when_a_reload_fails() {
+    let mut docs = Docs::default();
+    step(&mut docs, Event::Open { path: PATH.into(), draft: None }, 0.0);
+    for _ in 0..2 {
+        step(&mut docs, Event::Loaded { path: PATH.into(), result: Err(("NOT_FOUND".into(), "gone".into())) }, 1.0);
+        assert!(matches!(docs.docs[PATH].load, Load::Unavailable(_)));
+        step(&mut docs, Event::Reload { path: PATH.into() }, 2.0);
+    }
+}
+
 /// A tab closed while its file loaded and opened again has two reads on the wire.
 #[test]
 fn a_second_read_never_replaces_the_buffer_of_an_open_file() {

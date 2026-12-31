@@ -63,7 +63,7 @@ fn an_agent_that_deletes_forgets_first_then_the_history_then_the_chat() {
         host_calls(&fx),
         [
             Effect::CloseChatTab { session_id: "s1".into() },
-            Effect::DeleteSessionTempFiles { session_id: "s1".into(), queued: Vec::new() },
+            Effect::DeleteSessionTempFiles { session_id: "s1".into(), deleted: true, queued: Vec::new() },
         ]
     );
     assert_eq!(indexed(&state), ["s2"]);

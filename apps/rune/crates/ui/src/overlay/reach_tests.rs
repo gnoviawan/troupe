@@ -317,15 +317,14 @@ fn corner_view(s: &Corner, _: &mut Cx<Corner>) -> El {
 #[test]
 fn the_close_button_draws_at_its_side_and_reaches_44_on_a_coarse_pointer() {
     for coarse in [false, true] {
-        for (dialog, side, radius) in [(false, 28.0, 6.0), (true, 32.0, 8.0)] {
+        let (side, radius) = (28.0, 6.0);
+        for dialog in [false, true] {
             crate::pointer::sync_coarse(coarse);
             let rt = settled(Corner { dialog }, corner_view, (800.0, 600.0));
             crate::pointer::sync_coarse(false);
             let close = element(&rt, "close");
             let want = if coarse {
                 crate::pointer::TOUCH_TARGET
-            } else if dialog {
-                32.0
             } else {
                 40.0
             };
@@ -341,9 +340,7 @@ fn the_close_button_draws_at_its_side_and_reaches_44_on_a_coarse_pointer() {
                     .unwrap_or_else(|| panic!("coarse {coarse}, side {side}: the drawing"))
             };
             assert_eq!((drawn.rect[2], drawn.rect[3]), (side, side), "coarse {coarse}, side {side}: the drawing stays {side}");
-            // A coarse 32 is drawn as `icon-xs` (radius 6) to get Button's 44 pt wrap.
-            let want_radius = if coarse && dialog { 6.0 } else { radius };
-            assert_eq!(drawn.radius, want_radius, "coarse {coarse}, side {side}: the drawing's radius");
+            assert_eq!(drawn.radius, radius, "coarse {coarse}, side {side}: the drawing's radius");
             let (cx, cy) = (close.rect[0] + close.rect[2] / 2.0, close.rect[1] + close.rect[3] / 2.0);
             let (dx, dy) = (drawn.rect[0] + side / 2.0, drawn.rect[1] + side / 2.0);
             assert!((cx - dx).abs() < 0.5 && (cy - dy).abs() < 0.5, "the drawing is centred in the hit box");

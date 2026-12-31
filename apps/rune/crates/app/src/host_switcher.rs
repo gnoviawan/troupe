@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use client::link::Status;
 #[cfg(not(target_arch = "wasm32"))]
-use model::remote::last_successful_route_url;
+use model::remote::planned_endpoint;
 use model::remote::SavedHost;
 use model::remote_cache::{
     LOCAL_HOST_ID, LOCAL_HOST_LABEL, OfflineCachedChat, format_relative_time_ms,
@@ -388,6 +388,11 @@ impl State {
     /// Switch the client to `host_id` (Rune's equivalent of React's `switchHost`).
     /// Never kills host PTYs: dropping/reloading client sockets detaches cleanly.
     pub fn switch_host(&mut self, host_id: &str) {
+        // The last saves are on their way over this computer's link.
+        if matches!(self.quit, crate::quit::Quit::Leaving { .. }) {
+            log::info!("[host-switcher] the app is quitting; no switch");
+            return;
+        }
         if host_id.is_empty() {
             return;
         }
@@ -431,18 +436,13 @@ impl State {
                     .and_then(|l| l.config.as_ref().map(|c| c.base_url.clone()))
                     .unwrap_or_default();
             } else if let Some(saved) = self.remote_hosts.get(&target, now) {
-                self.session.server = self.preferred_route_url(&saved).unwrap_or_default();
+                self.session.server =
+                    planned_endpoint(&saved, None, self.session.remote_epoch.current()).unwrap_or_default();
                 self.session.remote_host = Some(saved);
             } else {
                 self.session.remote_host = None;
             }
         }
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn preferred_route_url(&self, host: &SavedHost) -> Option<String> {
-        last_successful_route_url(host, self.session.remote_epoch.current())
-            .or_else(|| host.routes.first().map(|route| route.url.clone()))
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -452,12 +452,17 @@ impl State {
         }
         let now = self.host_switcher_now_ms();
         let saved = self.remote_hosts.get(host_id, now)?;
-        let base_url = self.preferred_route_url(&saved)?;
+        let base_url = planned_endpoint(&saved, None, self.session.remote_epoch.current())?;
         let device = self
             .host_switcher
             .device_auth
             .clone()
             .or_else(|| remote_hosts::native_device_auth(None));
+        // The account's keys can hold more than these: the grant of a computer that has just let
+        // this device in, and the key it then got there.
+        let granted = self.troupe_connect.remote_device_auth.clone();
+        let able = |keys: &client::DeviceAuth| keys.can_authenticate_route(host_id);
+        let device = device.clone().filter(able).or_else(|| granted.filter(able)).or(device);
         Some(client::Config {
             base_url,
             token: None,
@@ -707,9 +712,6 @@ impl State {
             for outcome in outcomes {
                 match outcome {
                     Ok(host_id) => {
-                        if let Some(device_auth) = &self.host_switcher.device_auth {
-                            device_auth.clear_host_memory(&host_id);
-                        }
                         self.offline_chats.delete_host(&host_id);
                         self.remote_hosts.remove_host(&host_id);
                         self.finish_host_removal(&host_id);
@@ -730,6 +732,14 @@ impl State {
 
     pub(crate) fn finish_host_removal(&mut self, host_id: &str) {
         self.drop_parked(host_id);
+        // The key is off the disk. The account and every computer's state can still hold a copy.
+        let states = self.fleet.parked.values().map(|parked| &**parked).chain([&*self]);
+        let copies = states.flat_map(|s| {
+            [s.host_switcher.device_auth.as_ref(), s.first_run.config.as_ref().and_then(|c| c.device.as_ref())]
+        });
+        for keys in copies.chain([self.troupe_connect.remote_device_auth.as_ref()]).flatten() {
+            keys.clear_host_memory(host_id);
+        }
         self.host_switcher.removing = false;
         self.host_switcher.remove_error = None;
         self.host_switcher.pending_remove = None;
@@ -910,15 +920,12 @@ impl State {
         if let Some(wake) = self.waker.clone()
             && let Some(config) = self.config_for_host(host_id)
         {
+            self.host_switcher.device_auth = config.device.clone();
             // By the host asked for: saved hosts can share a route URL, so a lookup by URL
             // could race another host's routes.
             let race = self.route_race_config_for(Some(host_id), &config);
-            #[cfg(test)]
-            {
-                self.session.race_host = race.as_ref().map(|r| r.host_id.clone());
-            }
-            self.session.terms.host = Some(crate::term_host::TermHost::connect(config.clone(), wake.clone()));
-            self.connect(crate::Host::connect_with_race(config, wake, race));
+            self.session.server = config.base_url.clone();
+            self.connect_links(config, wake, race, true);
         }
         #[cfg(target_arch = "wasm32")]
         {

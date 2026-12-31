@@ -51,7 +51,7 @@ impl Explorer {
     pub fn phone_folder(&self) -> Option<String> {
         let root = self.tree.root.as_deref()?;
         match self.phone_dir.as_deref() {
-            Some(dir) if dir == root || dir.strip_prefix(root).is_some_and(|r| r.starts_with(['/', '\\'])) => Some(dir.to_owned()),
+            Some(dir) if model::explorer::is_within(dir, root) => Some(dir.to_owned()),
             _ => Some(root.to_owned()),
         }
     }
@@ -322,14 +322,15 @@ fn entry_row<S: 'static>(x: &Explorer, lens: Lens<S>, t: &'static Tokens, entry:
 pub fn phone_confirm<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static Tokens, layer: &mut Vec<El>) {
     let Some(entry) = get(s).tree.deleting.first() else { return };
     let message = if entry.dir {
-        "This will delete the folder and all its contents. This cannot be undone."
+        "Everything in the folder is deleted too. This cannot be undone."
     } else {
-        "This will delete the file. This cannot be undone."
+        "This cannot be undone."
     };
-    crate::overlay::ConfirmDialog::new("phone-files-delete", format!("Delete {}", entry.name), message)
+    crate::overlay::ConfirmDialog::new("phone-files-delete", format!("Delete \"{}\"?", entry.name), message)
         .variant(crate::overlay::ConfirmVariant::Danger)
         .confirm_label("Delete")
         .loading(get(s).tree.busy)
+        .loading_label("Deleting…")
         .open(true)
         .on_cancel(move |s: &mut S| lens(s).step(Event::CancelDelete))
         .on_confirm(move |s: &mut S| lens(s).step(Event::ConfirmDelete))

@@ -16,6 +16,7 @@ use crate::Level;
 
 pub mod git;
 mod restore;
+pub use restore::in_spelling_of;
 pub mod search;
 
 #[cfg(test)]
@@ -278,6 +279,8 @@ pub fn parent_of(path: &str) -> &str {
     let trimmed = path.trim_end_matches(['/', '\\']);
     match trimmed.rfind(['/', '\\']) {
         Some(0) => "/",
+        // A drive's root keeps its separator: `C:` alone is the drive's current folder.
+        Some(2) if trimmed.as_bytes()[1] == b':' && trimmed.as_bytes()[0].is_ascii_alphabetic() => &trimmed[..3],
         Some(i) => &trimmed[..i],
         None => "",
     }
@@ -299,7 +302,8 @@ pub fn base_name(path: &str) -> &str {
 /// `path` is `dir` or inside it.
 #[must_use]
 pub fn is_within(path: &str, dir: &str) -> bool {
-    path == dir || path.strip_prefix(dir).is_some_and(|rest| rest.starts_with(['/', '\\']))
+    // A root such as `/` or `C:\\` ends in its separator.
+    path == dir || path.strip_prefix(dir.trim_end_matches(['/', '\\'])).is_some_and(|rest| rest.starts_with(['/', '\\']))
 }
 
 /// A name for a copy of `name` that `taken` does not hold: with [`Copies::Keep`], `name` itself

@@ -8,7 +8,7 @@ use ui::overlay::FieldMenu as _;
 use model::snapshots::Snapshot;
 use rune::{El, Tx, col, icon, row, text, text_input};
 use theme::Tokens;
-use ui::overlay::Modal;
+use ui::overlay::{ConfirmDialog, ConfirmVariant, Modal};
 use ui::type_::{MONO_XS, TEXT_BASE, TEXT_SM, TEXT_SM_SEMIBOLD, TEXT_XS_MEDIUM, TEXT_XS_SEMIBOLD, TITLE, TITLE_LG, sans};
 use ui::{Button, ButtonSize, ButtonVariant};
 
@@ -52,7 +52,7 @@ pub fn page(s: &State, t: &'static Tokens, phone: bool, caption: f32) -> El {
             .border_sides([0.0, 0.0, 1.0, 0.0], c.border)
             .child(
                 row().min_w(0.0).gap(8.0).items_center().child(dot).child(
-                    text("Workspace Snapshots").font(TEXT_SM_SEMIBOLD).color(c.foreground).role("heading").single_line().truncate(),
+                    text("Workspace snapshots").font(TEXT_SM_SEMIBOLD).color(c.foreground).role("heading").single_line().truncate(),
                 ),
             );
         if !list.is_empty() {
@@ -67,7 +67,7 @@ pub fn page(s: &State, t: &'static Tokens, phone: bool, caption: f32) -> El {
             .child(dot)
             .child(text(project.map_or(String::new(), |p| p.name.clone())).font(TITLE_LG).color(c.foreground))
             .child(text("/").font(sans(18.0, 400.0, 28.0)).color(c.border).mx(4.0))
-            .child(text("Workspace Snapshots").font(sans(18.0, 400.0, 28.0)).color(c.secondary_foreground));
+            .child(text("Workspace snapshots").font(sans(18.0, 400.0, 28.0)).color(c.secondary_foreground));
         row()
             .key("snapshots-header")
             .w_full()
@@ -408,7 +408,7 @@ fn create(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
     let description = text_input(&ui.description, field_font)
         .key("snapshot-description")
         .label("Description (optional)")
-        .placeholder("Describe the state of your workspace...".to_owned(), c.muted_foreground)
+        .placeholder("Describe the state of your workspace…".to_owned(), c.muted_foreground)
         .color(c.foreground)
         .w_full()
         .h(74.0)
@@ -421,12 +421,12 @@ fn create(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
         .on_edit_menu(|s: &mut State| &mut s.session.snapshots.description);
     let can_create = !ui.name.text.trim().is_empty() && !ui.creating;
     let cancel = Button::new("Cancel")
-        .variant(ButtonVariant::Ghost)
+        .variant(ButtonVariant::Outline)
         .size(ButtonSize::Sm)
         .build(t)
         .key("cancel")
         .on_press(|s: &mut State| s.close(CREATE));
-    let confirm = Button::new(if ui.creating { "Creating..." } else { "Create" })
+    let confirm = Button::new(if ui.creating { "Creating…" } else { "Create" })
         .size(ButtonSize::Sm)
         .disabled(!can_create)
         .build(t)
@@ -438,24 +438,9 @@ fn create(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
         .child(col().w_full().child(caption(t, "Description (optional)")).child(description));
     footer(modal, phone, cancel, confirm)
         .open(true)
+        .keep_typed(ui::overlay::typed([&ui.name, &ui.description]))
         .on_close(|s: &mut State| s.close(CREATE))
         .build(t, layer);
-}
-
-fn confirm_body(t: &Tokens, verb: &str, name: &str, rest: &str) -> El {
-    let c = &t.colors;
-    col()
-        .w_full()
-        .gap(16.0)
-        .child(
-            row()
-                .w_full()
-                .flex_wrap()
-                .child(text(format!("Are you sure you want to {verb} the snapshot ")).font(TEXT_SM).color(c.foreground))
-                .child(text(format!("\"{name}\"")).font(TEXT_SM_SEMIBOLD).color(c.foreground))
-                .child(text("?").font(TEXT_SM).color(c.foreground)),
-        )
-        .child(text(rest.to_owned()).font(TEXT_SM).color(c.muted_foreground).wrap().w_full())
 }
 
 fn restore(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
@@ -463,83 +448,46 @@ fn restore(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
         return;
     };
     let c = &t.colors;
-    let busy = s.session.snapshots.restoring;
     let plural = if snapshot.pane_count == 1 { "" } else { "s" };
-    let rest = format!(
-        "This will close all current terminals and recreate {} terminal{plural} from the snapshot.",
-        snapshot.pane_count
-    );
-    let mut body = confirm_body(t, "restore", &snapshot.name, &rest);
+    let rest = format!("This closes all current terminals and recreates {} terminal{plural} from the snapshot.", snapshot.pane_count);
+    let mut dialog = ConfirmDialog::new(RESTORE, format!("Restore \"{}\"?", snapshot.name), rest)
+        .variant(ConfirmVariant::Danger)
+        .confirm_label("Restore")
+        .loading(s.session.snapshots.restoring)
+        .loading_label("Restoring…")
+        .phone(phone)
+        .open(true)
+        .on_cancel(|s: &mut State| s.close_snapshot_confirm(RESTORE))
+        .on_confirm(|s: &mut State| s.confirm_restore());
     if s.has_running_terminals() {
-        body = body.child(
+        dialog = dialog.extra(
             row()
                 .key("restore-warning")
                 .w_full()
                 .gap(8.0)
                 .padding(12.0)
-                .radius(4.0)
+                .radius(8.0)
                 .fill(c.warning.alpha(0.1))
                 .border(1.0, c.warning.alpha(0.5))
                 .child(icon(glyph("AlertTriangle"), 16.0).color(c.warning).mt(2.0).a11y_hidden())
-                .child(
-                    text("Warning: You have terminals with running processes. Restoring will terminate these processes.")
-                        .font(TEXT_SM)
-                        .color(c.warning)
-                        .wrap()
-                        .grow(1.0)
-                        .min_w(0.0),
-                ),
+                .child(text("Some terminals have running processes. Restoring terminates them.").font(TEXT_SM).color(c.warning).wrap().grow(1.0).min_w(0.0)),
         );
     }
-    let cancel = Button::new("Cancel")
-        .variant(ButtonVariant::Ghost)
-        .size(ButtonSize::Sm)
-        .disabled(busy)
-        .build(t)
-        .key("cancel")
-        .autofocus()
-        .on_press(|s: &mut State| s.close_snapshot_confirm(RESTORE));
-    let confirm = Button::new(if busy { "Restoring..." } else { "Restore" })
-        .size(ButtonSize::Sm)
-        .icon(glyph("RotateCcw"))
-        .disabled(busy)
-        .build(t)
-        .key("confirm-restore")
-        .on_press(|s: &mut State| s.confirm_restore());
-    let modal = Modal::new(RESTORE, "Restore Snapshot").width(480.0).child(body);
-    footer(modal, phone, cancel, confirm)
-        .open(true)
-        .on_close(|s: &mut State| s.close_snapshot_confirm(RESTORE))
-        .build(t, layer);
+    dialog.build(t, layer);
 }
 
 fn delete(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
     let Some(snapshot) = s.session.snapshots.delete.as_ref().filter(|_| s.overlays.is_open(DELETE)) else {
         return;
     };
-    let c = &t.colors;
-    let busy = s.session.snapshots.deleting;
-    let body = confirm_body(t, "delete", &snapshot.name, "This action cannot be undone.");
-    let cancel = Button::new("Cancel")
-        .variant(ButtonVariant::Ghost)
-        .size(ButtonSize::Sm)
-        .disabled(busy)
-        .build(t)
-        .key("cancel")
-        .autofocus()
-        .on_press(|s: &mut State| s.close_snapshot_confirm(DELETE));
-    let confirm = Button::new(if busy { "Deleting..." } else { "Delete" })
-        .size(ButtonSize::Sm)
-        .icon(glyph("Trash2"))
-        .fill(c.destructive_fill)
-        .ink(c.destructive_foreground)
-        .disabled(busy)
-        .build(t)
-        .key("confirm-delete")
-        .on_press(|s: &mut State| s.confirm_delete());
-    let modal = Modal::new(DELETE, "Delete Snapshot").width(480.0).child(body);
-    footer(modal, phone, cancel, confirm)
+    ConfirmDialog::new(DELETE, format!("Delete \"{}\"?", snapshot.name), "This cannot be undone.")
+        .variant(ConfirmVariant::Danger)
+        .confirm_label("Delete")
+        .loading(s.session.snapshots.deleting)
+        .loading_label("Deleting…")
+        .phone(phone)
         .open(true)
-        .on_close(|s: &mut State| s.close_snapshot_confirm(DELETE))
+        .on_cancel(|s: &mut State| s.close_snapshot_confirm(DELETE))
+        .on_confirm(|s: &mut State| s.confirm_delete())
         .build(t, layer);
 }

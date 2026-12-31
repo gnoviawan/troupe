@@ -68,9 +68,10 @@ fn wait_until_exited(pid: libc::pid_t) -> bool {
     }
 }
 
-/// Whether child `pid` is still an unreaped zombie (nobody has waited it yet).
+/// Whether child `pid` is an unreaped zombie (`Some(true)`) or still runs
+/// (`Some(false)`). `None` when it is no longer our child to wait for.
 #[cfg(unix)]
-fn still_unreaped(pid: libc::pid_t) -> bool {
+fn poll_exited(pid: libc::pid_t) -> Option<bool> {
     // SAFETY: `siginfo_t` is plain data; all-zero is a valid value.
     let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
     // SAFETY: `info` is a valid out-parameter; WNOHANG makes this a poll.
@@ -83,7 +84,7 @@ fn still_unreaped(pid: libc::pid_t) -> bool {
         )
     };
     // SAFETY: `waitid` filled `info` (or left it zeroed with WNOHANG).
-    rc == 0 && unsafe { info.si_pid() } == pid
+    (rc == 0).then(|| unsafe { info.si_pid() } == pid)
 }
 
 /// SIGHUP (then SIGCONT, so stopped jobs see it) every process left in the
@@ -93,9 +94,35 @@ fn still_unreaped(pid: libc::pid_t) -> bool {
 #[cfg(unix)]
 pub(super) fn hang_up_session(instance: &TerminalInstance, sid: libc::pid_t) -> usize {
     let guard = instance.child.blocking_lock();
-    if guard.is_none() || !still_unreaped(sid) {
+    if guard.is_none() || poll_exited(sid) != Some(true) {
         return 0;
     }
+    let leftovers = hang_up_leftovers(sid);
+    drop(guard);
+    leftovers
+}
+
+/// Before the reader reaps child `pid`, hang up the jobs it left. On macOS the
+/// kernel closes the PTY while the shell exits, so the reader sees EOF and can
+/// reap it before the watcher above gets here, and then the watcher has no
+/// session left to hang up (#2683). Call it with the child lock held. False
+/// while the child still runs: reaping it now would skip the hang-up.
+#[cfg(unix)]
+pub(super) fn hang_up_before_reap(pid: libc::pid_t) -> bool {
+    match poll_exited(pid) {
+        Some(true) => {
+            hang_up_leftovers(pid);
+            true
+        }
+        Some(false) => false,
+        // Not ours to wait for (already reaped): nothing to hang up.
+        None => true,
+    }
+}
+
+/// The hang-up itself. The caller makes sure that `sid` is an unreaped zombie.
+#[cfg(unix)]
+fn hang_up_leftovers(sid: libc::pid_t) -> usize {
     let leftovers = session_members(sid);
     for &pid in &leftovers {
         // SAFETY: `kill` has no memory-safety preconditions; the session's
@@ -106,7 +133,6 @@ pub(super) fn hang_up_session(instance: &TerminalInstance, sid: libc::pid_t) -> 
             libc::kill(pid, libc::SIGCONT);
         }
     }
-    drop(guard);
     if !leftovers.is_empty() {
         log::info!(
             "[PtyManager] shell exited; hung up {} process(es) left in its session",

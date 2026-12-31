@@ -185,3 +185,30 @@ fn an_overflow_drops_what_went_in_before_the_caret() {
     assert_eq!(overflow("éé€", 4, 2), Some(2..4));
     assert_eq!(overflow("abcdef", 0, 4), Some(4..6));
 }
+
+/// The card that says when the catalog was synced arrives late and changes height. It sits under everything else, so the
+/// search box and the cards never move while someone aims at them.
+#[test]
+fn the_sync_card_arrives_without_moving_the_search_the_list_or_the_paging() {
+    let mut rt = opened();
+    let g = generation(&rt);
+    answer(&mut rt, CatalogFetch::Search { generation: g, query: String::new(), append: false }, Ok(page(&["a/one", "a/two"], Some("c2"), 3)));
+    let rect = |rt: &Runtime<State>, key: &str| {
+        rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting).unwrap_or_else(|| panic!("no {key}")).rect
+    };
+    let keys = ["catalog-search", "mcp-catalog-scroll", "paging"];
+    for _ in 0..30 {
+        rt.frame(0.05);
+    }
+    let before = keys.map(|key| rect(&rt, key));
+    answer(&mut rt, CatalogFetch::Status(1), Ok(status()));
+    for _ in 0..30 {
+        rt.frame(0.05);
+    }
+    let sync = rect(&rt, "catalog-source");
+    for (key, before) in keys.iter().zip(before) {
+        let now = rect(&rt, key);
+        assert_eq!(now, before, "{key} stays where it was");
+        assert!(now[1] + now[3] <= sync[1], "{key} is above the source card: {now:?} {sync:?}");
+    }
+}

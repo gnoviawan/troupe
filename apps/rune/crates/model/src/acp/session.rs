@@ -464,6 +464,7 @@ impl State {
         // agent (#3652).
         fx.push(Effect::DeleteSessionTempFiles {
             session_id: id.clone(),
+            deleted: false,
             queued: self.queued_file_uris(&id),
         });
         if self.book.ephemeral_sessions.remove(&id)
@@ -560,6 +561,7 @@ impl State {
     /// whose last tab closed, and forget its clamp logs.
     pub(crate) fn drop_session_transcript(&mut self, session_id: &str) {
         self.drop_session_bookkeeping(session_id, false);
+        self.book.restarts.set_continued(session_id, false);
         self.book.older_error.remove(session_id);
         self.book.host_heads.remove(session_id);
         for call in self.tool_calls.get(session_id).into_iter().flatten() {

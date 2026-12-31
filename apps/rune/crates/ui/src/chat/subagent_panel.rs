@@ -494,6 +494,7 @@ pub fn panel<S: 'static>(t: &'static Tokens, state: &S, p: PanelSpec, hooks: Hoo
             .child(IconActionButton::new(&i::CHEVRON_RIGHT, "Next subagent").disabled(p.next.is_none()).build(t).key(format!("subagent-next-{}", p.session)).on_press(step(p.next.clone())));
     }
     let top = top.child(IconActionButton::new(&i::X, "Close").build(t).key(format!("subagent-close-{}", p.session)).on_press(close()));
+    let size = if crate::pointer::coarse() { ButtonSize::Touch } else { ButtonSize::Xs };
     let mut actions = row().gap(8.0).flex_wrap().items_center().child(status_label(t, st, wait));
     if let Some(time) = elapsed_text(t, duration_ms(p.tool, st, now_ms())) {
         actions = actions.child(text("·").font(TEXT_XS).color(c.muted_foreground).a11y_hidden()).child(time);
@@ -507,7 +508,7 @@ pub fn panel<S: 'static>(t: &'static Tokens, state: &S, p: PanelSpec, hooks: Hoo
             Button::new(label)
                 .icon(&i::SQUARE)
                 .variant(ButtonVariant::Outline)
-                .size(ButtonSize::Xs)
+                .size(size)
                 .disabled(p.stopping)
                 .build(t)
                 .key(format!("subagent-stop-{session}"))
@@ -571,7 +572,7 @@ pub fn panel<S: 'static>(t: &'static Tokens, state: &S, p: PanelSpec, hooks: Hoo
         .border_sides([1.0, 0.0, 0.0, 0.0], c.border)
         .child(icon(&i::CLOCK, 14.0).color(c.muted_foreground))
         .child(text(super::subagent_detail::footer_words(p.tool, st)).font(TEXT_XS).color(c.muted_foreground).wrap().grow(1.0).min_w(0.0))
-        .child(Button::new("Back to chat").variant(ButtonVariant::Ghost).size(ButtonSize::Xs).build(t).key(format!("subagent-back-to-chat-{}", p.session)).on_press(close()));
+        .child(Button::new("Back to chat").variant(ButtonVariant::Ghost).size(size).build(t).key(format!("subagent-back-to-chat-{}", p.session)).on_press(close()));
     let (session, prev, next, total) = (p.session.to_owned(), p.prev, p.next, p.total);
     let inner = col()
         .key(format!("subagent-panel-{id}"))

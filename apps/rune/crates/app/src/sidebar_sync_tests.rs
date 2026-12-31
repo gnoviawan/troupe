@@ -870,3 +870,15 @@ fn edits_made_on_a_record_that_turned_unreadable_are_not_written_over_its_replac
     assert_eq!(writes(&s), before, "nothing queued on the old record is written");
     assert_eq!(names(&s), ["p-c", "p-b", "p-a"]);
 }
+
+#[test]
+fn an_arrangement_that_fails_leaves_the_store_before_the_next_read_lands() {
+    let mut s = loaded();
+    let layout = shared(Arrangement { groups: vec![], ungrouped: vec!["p-a".into(), "p-b".into(), "p-c".into()] });
+    s.apply(first_frame(Some(&layout)));
+    s.projects_step(ProjectEvent::ReorderProjects(vec!["p-c".into(), "p-a".into(), "p-b".into()]));
+    assert_eq!(names(&s), ["p-c", "p-a", "p-b"]);
+    let (write, _) = last_call(&s, WsRequestType::StoreWrite);
+    s.apply(read_failed(write));
+    assert_eq!(names(&s), ["p-a", "p-b", "p-c"], "what the host holds shows again at once");
+}

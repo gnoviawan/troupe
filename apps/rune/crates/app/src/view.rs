@@ -80,6 +80,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     }
     let mut layer = Vec::new();
     let root = screen(s, t, cx, caption, &mut layer);
+    crate::quit::dialog(s, t, &mut layer);
     let root = crate::screen_swap::land(s, ui::overlay::root(root, layer));
     // Only while the command editor has focus: a window paste handler otherwise turns an
     // unclaimed Ctrl+V into a clipboard read (the browser's permission prompt).
@@ -173,6 +174,8 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
     ui::overlay::mobile_sheet::sync_safe_area_bottom(cx.safe_area()[2]);
     s.session.chat.motion.observe(cx.is_reduced_motion());
     s.rail.drag.desktop.set(!phone);
+    s.glass_sync(cx, phone);
+    let t = ui::glass::tokens(t);
     let mut root = row().key(ROOT).w_full().h_full().fill(t.colors.background);
     if let Some(screen) = crate::first_run_view::screen(s, t, phone, layer) {
         // Onboarding's project step opens the new project modal over its screen.
@@ -209,13 +212,14 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
         s.sync_card_pages(cx, overlay_open(layer));
         toaster(s, t, phone, layer);
         // Its breadcrumb row is the window's titlebar, so no band goes above it.
-        return root.child(screen);
+        return if ui::glass::on() { glass_root(t).child(screen) } else { root.child(screen) };
     }
     if let Some(screen) = crate::offline_host_view::offline_screen(s, t, phone, layer) {
         crate::settings_view::build(s, t, phone, window, caption.titlebar, layer);
         // Settings opens here, and About's Install asks first.
         crate::updater_toast::confirm(s, t, layer);
         s.sync_card_pages(cx, true);
+        toaster(s, t, phone, layer);
         return root.child(banded(screen, caption));
     }
     if let Route::NotFound(path) = &s.route {
@@ -223,8 +227,10 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
         s.sync_card_pages(cx, true);
         return root.child(banded(not_found(t, path), caption));
     }
-    let glass = !phone && glass_rail(s);
-    if glass {
+    let glass_rail = !phone && glass_rail(s);
+    if ui::glass::on() {
+        root = glass_root(t);
+    } else if glass_rail {
         // The root fill would hide the desktop behind the sidebar. The shell row paints it.
         root = row().key(ROOT).w_full().h_full();
     }
@@ -235,7 +241,7 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
         if !s.layout.record.rail_expanded {
             hide_traffic_lights(cx);
         }
-        root.children(desktop_frame(s, t, cx, caption, glass, layer))
+        root.children(desktop_frame(s, t, cx, caption, glass_rail, layer))
     };
     crate::rail_menus::build(s, t, layer);
     crate::import_chats_view::build(s, t, phone, layer);
@@ -315,17 +321,18 @@ fn toast_inset(s: &State, desktop: bool) -> [f32; 2] {
     [right, bottom + notice.map_or(0.0, |[_, h]| h + ui::overlay::toast::GAP)]
 }
 
-/// The corner toasts sit in, `[right, bottom]`: the phone shell keeps the plain inset, unless the
-/// privacy notice shows, which stays until the user closes it; the desktop clears the tool strip.
-/// Both rise above a composer docked under the stack ([`ui::overlay::toast::inset_clear_of`]),
-/// from last frame's layout.
+/// The corner toasts sit in, `[right, bottom]`; the desktop clears the tool strip. Both rise
+/// above a composer docked under the stack ([`ui::overlay::toast::inset_clear_of`]), the phone
+/// above its terminal key bar too (`--mobile-dock-height`), from last frame's layout.
 fn toast_corner(s: &State, desktop: bool) -> [f32; 2] {
     use ui::overlay::toast::{INSET, inset_clear_of};
-    let clears = desktop || s.session.privacy.notice.open;
-    let (Some(window), true) = (rune::memo::layout_size("overlay-root"), clears) else { return [INSET, INSET] };
-    let composers: Vec<[f32; 4]> = s.session.composer.attach.shown.borrow().iter().filter_map(|host| rune::memo::window_layout(&format!("{}-tray", host.key()))).collect();
+    let Some(window) = rune::memo::layout_size("overlay-root") else { return [INSET, INSET] };
+    let mut docked: Vec<[f32; 4]> = s.session.composer.attach.shown.borrow().iter().filter_map(|host| rune::memo::window_layout(&format!("{}-tray", host.key()))).collect();
+    if !desktop {
+        docked.extend(rune::memo::window_layout(crate::term_keys::BAR));
+    }
     let right = if desktop { INSET + ui::shell::TOOL_STRIP } else { INSET };
-    inset_clear_of(window, right, &composers)
+    inset_clear_of(window, right, &docked)
 }
 
 /// The toasts' region, pinned to the bottom-right of what holds it ([`toast_inset`]). The
@@ -405,26 +412,43 @@ fn editor_body(s: &State, t: &'static Tokens, tab: &model::workspace::Tab, phone
         .or_else(|| ui::editor::view_with(s, editors, editors_mut, t, file_path, &host))
 }
 
-/// The desktop shell. `caption.width` is the caption buttons' width: the side panel's header ends
-/// clear of them while it shows, else the main area's top row (`selectTopRowRoles`).
-/// The macOS translucent sidebar is on. The window is transparent; only this rail lets the
-/// desktop through.
+/// The macOS translucent sidebar is on, without Glass, which covers it. The window is
+/// transparent; only this rail lets the desktop through.
 fn glass_rail(s: &State) -> bool {
-    cfg!(target_os = "macos") && s.settings.get("translucentRail") == &Value::Bool(true)
+    cfg!(target_os = "macos") && !ui::glass::on() && s.settings.get("translucentRail") == &Value::Bool(true)
 }
 
+/// The window's ground under glass: the system's material, the theme's tint over it, and the wash
+/// the rail, the tool strip and the gaps round the card share.
+fn glass_root(t: &Tokens) -> El {
+    // On macOS the material replaces its element's own fill, so the tint is a layer over it.
+    let layer = |key: &'static str, fill: rune::Color| {
+        el().key(key).pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).fill(fill).a11y_hidden()
+    };
+    let mut root = row().key(ROOT).w_full().h_full();
+    if cfg!(target_os = "macos") && ui::glass::look().desktop {
+        root = root.system_material(rune::SystemMaterial::Popover);
+    }
+    let [top, bottom] = ui::glass::wash(t);
+    let wash = layer("glass-wash", rune::Color::TRANSPARENT).linear_gradient(180.0, [(0.0, top), (1.0, bottom)]);
+    root.child(layer("glass-tint", ui::glass::window(t))).child(wash)
+}
+
+/// The desktop shell. `caption.width` is the caption buttons' width: the side panel's header ends
+/// clear of them while it shows, else the main area's top row (`selectTopRowRoles`).
 fn desktop_frame(
     s: &State,
     t: &'static Tokens,
     cx: &Cx<State>,
     caption: Caption,
-    glass: bool,
+    glass_rail: bool,
     layer: &mut Vec<El>,
 ) -> Vec<El> {
+    let glass = ui::glass::on();
     let (lights, caption) = (caption.lights, caption.width);
     let expanded = s.layout.record.rail_expanded;
     let side = s.layout.record.side_panel_visible && s.side_panel_tab().is_some();
-    let mut parts = vec![rail(s, t, !expanded, cx.is_reduced_motion(), s.width(Edge::Rail) as f32, glass, lights, layer)];
+    let mut parts = vec![rail(s, t, !expanded, cx.is_reduced_motion(), s.width(Edge::Rail) as f32, glass_rail, lights, layer)];
     // The rail's divider (`main`'s `border-l`). A Rune border takes no layout space and the
     // main area's fills would cover it, so the row keeps a 1 pt strip for it, as CSS does,
     // whichever screen the main area shows (workspace, snapshots, SSH, a quick chat).
@@ -432,19 +456,38 @@ fn desktop_frame(
         .key("shell-row")
         .grow(1.0)
         .h_full()
-        .min_w(0.0)
-        .pl(DIVIDER)
-        .border_sides([0.0, 0.0, 0.0, DIVIDER], t.colors.border)
-        .child(main_area(s, t, cx, if side { 0.0 } else { caption }, layer));
-    if glass {
+        .min_w(0.0);
+    if !glass {
+        shell_row = shell_row.pl(DIVIDER).border_sides([0.0, 0.0, 0.0, DIVIDER], t.colors.border);
+    }
+    if glass_rail {
         shell_row = shell_row.fill(t.colors.background);
     }
+    let mut panes = vec![main_area(s, t, cx, if side { 0.0 } else { caption }, layer)];
     if side {
-        shell_row = shell_row.child(side_panel(s, t, caption, layer));
+        panes.push(side_panel(s, t, caption, layer));
     }
+    shell_row = if glass { shell_row.child(glass_card(t, panes)) } else { shell_row.children(panes) };
     parts.push(shell_row.child(crate::tool_strip::strip(s, t, caption > 0.0)));
     s.measure_panes(cx);
     parts
+}
+
+/// The workspace and side panel under glass: one rounded card on the window's ground. The clip is
+/// a layer inside the card, so the card keeps its hairline.
+fn glass_card(t: &Tokens, panes: Vec<El>) -> El {
+    use ui::glass::{CARD_GAP, CARD_RADIUS};
+    let inside = row().key("glass-card-clip").w_full().h_full().min_w(0.0).clip_rounded(CARD_RADIUS).children(panes);
+    let card = row()
+        .key("glass-card")
+        .w_full()
+        .h_full()
+        .min_w(0.0)
+        .radius(CARD_RADIUS)
+        .fill(ui::glass::card(t))
+        .child(inside);
+    let card = ui::glass::lit(t, card);
+    el().key("glass-card-gap").grow(1.0).h_full().min_w(0.0).py(CARD_GAP).child(card)
 }
 
 fn rail_toggle(t: &Tokens, expanded: bool) -> El {
@@ -501,14 +544,14 @@ fn rail(
 ) -> El {
     let width = if collapsed { COLLAPSED_RAIL } else { width };
     let mut nav = col().key("shell-rail").role("navigation").label("Projects").w(width).h_full().clip_rounded(0.0);
-    // Popover is the behind-window material this Rune pin draws. A 60% background tint keeps
-    // the rows readable, the same wash the classic sidebar uses over its material.
+    // Popover is the behind-window material this Rune pin draws. A 60% rail-ground tint keeps
+    // the rows readable and the rail apart from the main area.
     nav = if glass {
         nav.system_material(rune::SystemMaterial::Popover).child(
-            el().key("rail-tint").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).fill(t.colors.background.alpha(0.6)).a11y_hidden(),
+            el().key("rail-tint").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).fill(t.colors.rail_ground.alpha(0.6)).a11y_hidden(),
         )
     } else {
-        nav.fill(t.colors.rail_ground)
+        nav.fill(ui::glass::pane(t.colors.rail_ground))
     };
     let mut nav = nav.child(crate::rail_view::body(s, t, collapsed, still, Some(rail_toggle(t, !collapsed)), lights, layer));
     if !collapsed {
@@ -534,10 +577,8 @@ pub(crate) fn workspace_chat_tab(s: &State, session_id: &str) -> ui::workspace::
     use ui::workspace::ChatTabStatus;
 
     let session = s.session.chat.acp.sessions.get(session_id);
-    let needs_you = !s.session.chat.acp.is_ephemeral_session(session_id) && s.chat_needs_you(session_id, true);
     let status = match s.chat_live_state(session_id) {
-        _ if needs_you => ChatTabStatus::NeedsYou,
-        LiveState::NeedsYou => ChatTabStatus::NeedsYou, // covered by `needs_you`; kept for exhaustiveness
+        LiveState::NeedsYou => ChatTabStatus::NeedsYou,
         LiveState::Running => ChatTabStatus::Working,
         LiveState::Done => ChatTabStatus::NewActivity,
         LiveState::Idle => ChatTabStatus::Idle,
@@ -619,7 +660,7 @@ fn main_area(
             glyph: &|tab: &model::workspace::Tab| match tab {
                 model::workspace::Tab::AgentChat { session_id, .. } => {
                     let data = crate::agent_icons::chat_data(s, session_id);
-                    Some(crate::agent_icons::view(s, t, &data, 12.0))
+                    Some(crate::agent_icons::view(s, t, &data, 14.0))
                 }
                 _ => None,
             },
@@ -775,7 +816,7 @@ fn side_panel(s: &State, t: &'static Tokens, caption: f32, layer: &mut Vec<El>) 
         .label("Side panel")
         .w(s.width(Edge::SidePanel) as f32)
         .h_full()
-        .border_sides([0.0, 0.0, 0.0, 1.0], t.colors.border)
+        .border_sides([0.0, 0.0, 0.0, 1.0], ui::glass::line(t, t.colors.border))
         .child(shell::panel_header_badge(t, tab.label(), badge, actions))
         .child(body.transition(rune::Transition::none()))
         .child(

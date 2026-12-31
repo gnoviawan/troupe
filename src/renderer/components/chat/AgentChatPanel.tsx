@@ -80,6 +80,7 @@ import { PlanPanel } from './PlanPanel'
 import { PromptReconcileNotice } from './PromptReconcileNotice'
 import { ReloadChatConfirmDialog } from './ReloadChatConfirmDialog'
 import { StoppedChatDock } from './StoppedChatDock'
+import { trackComposerSend } from './track-composer-send'
 import { useAdoptedLaunchSession } from './use-adopted-launch-session'
 import { useApprovalDock } from './use-approval-dock'
 import { useChatRehydrate } from './use-chat-rehydrate'
@@ -482,10 +483,7 @@ export function AgentChatPanel({
       if (start === 'blocked') return false
       if (start === 'restarted') return
       startAutoResume()
-      void sendPrompt(sessionId, text).catch((err) => {
-        if (isAgentDeadError(err)) return
-        toast.error('Could not send your message. Try again.')
-      })
+      return trackComposerSend(sessionId, () => sendPrompt(sessionId, text))
     },
     [sendPrompt, sessionId, startAutoResume]
   )
@@ -499,10 +497,9 @@ export function AgentChatPanel({
       if (start === 'blocked') return false
       if (start === 'restarted') return
       startAutoResume()
-      void sendPromptBlocks(sessionId, blocks, { displayBlocks }).catch((err) => {
-        if (isAgentDeadError(err)) return
-        toast.error('Could not send your message. Try again.')
-      })
+      return trackComposerSend(sessionId, () =>
+        sendPromptBlocks(sessionId, blocks, { displayBlocks })
+      )
     },
     [sendPromptBlocks, sessionId, startAutoResume]
   )

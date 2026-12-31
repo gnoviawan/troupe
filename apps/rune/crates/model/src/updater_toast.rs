@@ -27,6 +27,8 @@ pub const INSTALL_FAILED: &str = "Update install failed";
 pub struct ToastTrack {
     /// The available toast's version and its toast id.
     pub available: Option<(String, u64)>,
+    /// The page the available toast's action opens; none when it downloads.
+    pub page: Option<String>,
     /// The ready toast's version and its toast id.
     pub ready: Option<(String, u64)>,
     /// The download progress toast's version and its toast id.
@@ -61,13 +63,26 @@ pub fn available_title(channel: Channel) -> &'static str {
 }
 
 /// The available toast's line, by update mode (a package manager's build is told to use yay).
-pub fn available_description(version: &str, managed: bool) -> String {
-    if managed { format!("Version {version} is available. Update with yay.") } else { format!("Version {version} is ready to download.") }
+/// A `manual` update is installed from its release page.
+pub fn available_description(version: &str, managed: bool, manual: bool) -> String {
+    if managed {
+        format!("Version {version} is available. Update with yay.")
+    } else if manual {
+        format!("Version {version}. Open the download page to install it manually.")
+    } else {
+        format!("Version {version} is ready to download.")
+    }
 }
 
 /// The available toast's action.
-pub fn available_action(managed: bool) -> &'static str {
-    if managed { "Use yay" } else { "Download" }
+pub fn available_action(managed: bool, manual: bool) -> &'static str {
+    if managed {
+        "Use yay"
+    } else if manual {
+        "Open download page"
+    } else {
+        "Download"
+    }
 }
 
 pub fn ready_description(version: &str) -> String {

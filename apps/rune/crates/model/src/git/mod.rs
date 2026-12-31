@@ -86,6 +86,9 @@ pub struct StashInfo {
     pub index: u32,
     pub name: String,
     pub message: String,
+    /// The stash commit: which stash this is, wherever it moves in the list. Not from an older host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hash: Option<String>,
 }
 
 /// `GitStatusErrors`: the last failure of each read, cleared by its next success.
@@ -261,6 +264,8 @@ pub enum Event {
     StashApply(String, u32),
     StashPop(String, u32),
     StashDrop(String, u32),
+    /// Drops the stash at this index only while it is still this commit.
+    StashDropExact(String, u32, String),
     BranchSwitch(String, String),
     BranchCreate(String, String),
     /// `refreshTracked`: every tracked working copy, a few at a time.
@@ -297,7 +302,7 @@ pub enum Call {
     StashSave { cwd: String, message: Option<String>, include_untracked: Option<bool> },
     StashApply { cwd: String, index: u32 },
     StashPop { cwd: String, index: u32 },
-    StashDrop { cwd: String, index: u32 },
+    StashDrop { cwd: String, index: u32, hash: Option<String> },
     BranchSwitch { cwd: String, name: String },
     CreateBranch { cwd: String, name: String },
 }
@@ -346,7 +351,9 @@ impl Call {
             }
             Call::StashApply { cwd, index } => ("stashApply", vec![json!(cwd), json!(index)]),
             Call::StashPop { cwd, index } => ("stashPop", vec![json!(cwd), json!(index)]),
-            Call::StashDrop { cwd, index } => ("stashDrop", vec![json!(cwd), json!(index)]),
+            Call::StashDrop { cwd, index, hash } => {
+                ("stashDrop", [json!(cwd), json!(index)].into_iter().chain(hash.as_ref().map(|h| json!(h))).collect())
+            }
             Call::BranchSwitch { cwd, name } => ("branchSwitch", vec![json!(cwd), json!(name)]),
             Call::CreateBranch { cwd, name } => ("createBranch", vec![json!(cwd), json!(name)]),
         }
@@ -383,7 +390,7 @@ impl Call {
             "stashSave" => Call::StashSave { cwd, message: text(1), include_untracked: args.get(2).and_then(Value::as_bool) },
             "stashApply" => Call::StashApply { cwd, index: index()? },
             "stashPop" => Call::StashPop { cwd, index: index()? },
-            "stashDrop" => Call::StashDrop { cwd, index: index()? },
+            "stashDrop" => Call::StashDrop { cwd, index: index()?, hash: text(2) },
             "branchSwitch" => Call::BranchSwitch { cwd, name: text(1)? },
             "createBranch" => Call::CreateBranch { cwd, name: text(1)? },
             _ => return None,
@@ -405,7 +412,8 @@ impl Call {
             Call::StashSave { cwd, .. } => ("git_stash_save", cwd.clone(), true),
             Call::StashApply { cwd, index } => ("git_stash_apply", key(&[cwd, &index.to_string()]), false),
             Call::StashPop { cwd, index } => ("git_stash_pop", key(&[cwd, &index.to_string()]), false),
-            Call::StashDrop { cwd, index } => ("git_stash_drop", key(&[cwd, &index.to_string()]), false),
+            Call::StashDrop { cwd, index, hash: None } => ("git_stash_drop", key(&[cwd, &index.to_string()]), false),
+            Call::StashDrop { cwd, index, hash: Some(hash) } => ("git_stash_drop", key(&[cwd, &index.to_string(), hash]), false),
             _ => return None,
         };
         Some(Ledger { kind, entity, fresh })
@@ -454,7 +462,10 @@ impl Call {
             }
             Call::StashApply { cwd, index } => post("/git/stash-apply", json!({ "cwd": cwd, "index": index })),
             Call::StashPop { cwd, index } => post("/git/stash-pop", json!({ "cwd": cwd, "index": index })),
-            Call::StashDrop { cwd, index } => post("/git/stash-drop", json!({ "cwd": cwd, "index": index })),
+            Call::StashDrop { cwd, index, hash: None } => post("/git/stash-drop", json!({ "cwd": cwd, "index": index })),
+            Call::StashDrop { cwd, index, hash: Some(hash) } => {
+                post("/git/stash-drop", json!({ "cwd": cwd, "index": index, "expectedHash": hash }))
+            }
             Call::BranchSwitch { cwd, name } => post("/git/branch-switch", json!({ "cwd": cwd, "name": name })),
             Call::CreateBranch { cwd, name } => post("/git/create-branch", json!({ "cwd": cwd, "branch": name })),
         }

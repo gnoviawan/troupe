@@ -136,9 +136,9 @@ fn new_project(s: &State, t: &'static Tokens, phone: bool, window_h: f32, layer:
         .fill(c.secondary);
         modal = modal.child(note);
     }
-    let cancel = Button::new("Cancel").variant(ButtonVariant::Ghost).size(ButtonSize::Sm).build(t).key("cancel").on_press(|s: &mut State| s.close(NEW_PROJECT));
+    let cancel = Button::new("Cancel").variant(ButtonVariant::Outline).size(ButtonSize::Sm).build(t).key("cancel").on_press(|s: &mut State| s.close(NEW_PROJECT));
     let create = Button::new("Create").size(ButtonSize::Sm).disabled(!can_create).build(t).key("create").on_press(|s: &mut State| s.create_project());
-    footer(modal, phone, cancel, create).open(true).on_close(|s: &mut State| s.close(NEW_PROJECT)).build(t, layer);
+    footer(modal, phone, cancel, create).open(true).keep_typed(ui::overlay::typed([&r.project_path, &r.project_name])).on_close(|s: &mut State| s.close(NEW_PROJECT)).build(t, layer);
     // A select's list opens above the modal.
     layer.extend(pops);
 }
@@ -175,7 +175,7 @@ fn advanced_options(s: &State, t: &'static Tokens, phone: bool, pops: &mut Vec<E
                 .radius(4.0)
                 .fill(c.secondary.alpha(0.4))
                 .border(1.0, c.border.alpha(0.6))
-                .child(text("Included Environment Variables:").font(TEXT_XS_SEMIBOLD).color(c.muted_foreground).mb(6.0))
+                .child(text("Included environment variables:").font(TEXT_XS_SEMIBOLD).color(c.muted_foreground).mb(6.0))
                 .child(row().gap(6.0).flex_wrap().children(chips)),
         );
     }
@@ -279,7 +279,7 @@ fn picker(s: &State, t: &'static Tokens, phone: bool, window_h: f32, layer: &mut
             .justify_center()
             .items_center()
             .child(ui::Spinner::new().size(16.0).decorative().build(c.muted_foreground, false))
-            .child(text("Listing directory...").font(body_font).color(c.muted_foreground))
+            .child(text("Listing directory…").font(body_font).color(c.muted_foreground))
     } else if p.entries.is_empty() {
         note("picker-empty", p.error.clone().unwrap_or_else(|| "No subdirectories in this folder".into()))
     } else {
@@ -305,8 +305,8 @@ fn picker(s: &State, t: &'static Tokens, phone: bool, window_h: f32, layer: &mut
         col().key("picker-list").w_full().gap(2.0).children(rows)
     };
     let list = col().key("picker-listing").w_full().min_h(200.0).max_h(listing_max(window_h)).scroll(rune::ScrollSpec { stick_bottom: false }).child(listing).thin_bar(t);
-    let cancel = Button::new("Cancel").variant(ButtonVariant::Ghost).size(ButtonSize::Sm).build(t).key("picker-cancel").on_press(|s: &mut State| s.close(PICKER));
-    let select = Button::new("Select Current Folder").size(ButtonSize::Sm).disabled(p.current.is_empty()).build(t).key("picker-select").on_press(|s: &mut State| s.folder_picker_select());
-    let modal = Modal::new(PICKER, "Select Project Folder").width(560.0).max_height(window_h).child(col().w_full().gap(8.0).child(bar).child(list));
+    let cancel = Button::new("Cancel").variant(ButtonVariant::Outline).size(ButtonSize::Sm).build(t).key("picker-cancel").on_press(|s: &mut State| s.close(PICKER));
+    let select = Button::new("Select current folder").size(ButtonSize::Sm).disabled(p.current.is_empty()).build(t).key("picker-select").on_press(|s: &mut State| s.folder_picker_select());
+    let modal = Modal::new(PICKER, "Select project folder").width(560.0).max_height(window_h).child(col().w_full().gap(8.0).child(bar).child(list));
     footer(modal, phone, cancel, select).open(true).on_close(|s: &mut State| s.close(PICKER)).build(t, layer);
 }

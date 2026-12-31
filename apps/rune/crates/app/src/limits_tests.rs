@@ -50,7 +50,7 @@ fn a_chat_near_its_limit_warns_until_dismissed() {
     tap(&mut rt, &format!("{DOCK}-dismiss"));
     settle(&mut rt);
     assert!(!present(&rt, DOCK), "Dismiss hides it for this window");
-    set_limit(&mut rt, json!({ "status": "allowed_warning", "percent": 90, "kind": "five_hour", "resetsAt": 99 }));
+    set_limit(&mut rt, json!({ "status": "allowed_warning", "percent": 90, "kind": "five_hour", "resetsAt": 4_000_000_000.0 }));
     assert!(present(&rt, DOCK), "a new window shows it again");
 }
 
@@ -337,5 +337,112 @@ fn an_antigravity_switch_that_restarted_the_chat_cancels_the_hosts_continue() {
     reopen(&mut rt, "agent-2");
     let (_, cancel) = calls(&rt.state, WsRequestType::SetAntigravityResume).pop().expect("the cancel");
     assert_eq!(cancel, json!({ "sessionId": CHAT, "at": null }));
+    assert!(rt.state.session.composer.limits.resume.is_empty());
+}
+
+/// The app's poll once per `step` seconds.
+fn wait(rt: &mut Runtime<State>, step: f64, times: usize, visible: bool) {
+    for _ in 0..times {
+        rt.update_if(|s, _| {
+            s.now += step;
+            s.accounts_tick(s.now, visible);
+            true
+        });
+        settle(rt);
+    }
+}
+
+#[test]
+fn an_open_chat_reads_its_usage_every_five_minutes_while_the_window_shows() {
+    let mut rt = claude_chat();
+    let reads = |rt: &Runtime<State>| calls(&rt.state, WsRequestType::ListClaudeUsage).len();
+    let first = reads(&rt);
+    wait(&mut rt, 301.0, 4, true);
+    assert_eq!(reads(&rt), first + 4);
+    assert!(calls(&rt.state, WsRequestType::ListCodexUsage).is_empty(), "only the provider of the chat");
+    wait(&mut rt, 301.0, 4, false);
+    assert_eq!(reads(&rt), first + 4, "a hidden window reads nothing");
+    wait(&mut rt, 1.0, 1, true);
+    assert_eq!(reads(&rt), first + 5, "and catches up when it shows again");
+}
+
+#[test]
+fn a_failed_first_account_read_is_tried_again_with_a_growing_wait() {
+    let mut rt = claude_chat();
+    rt.update_if(|s, _| {
+        s.account_group_mut(model::settings::accounts::Provider::Claude).snapshot = None;
+        s.session.composer.account_chips = Default::default();
+        true
+    });
+    settle(&mut rt);
+    let lists = |rt: &Runtime<State>| calls(&rt.state, WsRequestType::ListClaudeAccounts);
+    for pause in [5.0, 10.0] {
+        let (call, _) = lists(&rt).pop().expect("a list read");
+        let sent = lists(&rt).len();
+        rt.update_if(|s, _| {
+            let error = troupe_protocol::ws::WsError { code: "INTERNAL".into(), message: "x".into(), details: None };
+            s.apply(Output::Reply { call, result: Err(error) });
+            true
+        });
+        wait(&mut rt, pause - 2.0, 1, true);
+        assert_eq!(lists(&rt).len(), sent, "not yet after {pause} s");
+        wait(&mut rt, 3.0, 1, true);
+        assert_eq!(lists(&rt).len(), sent + 1, "again after {pause} s");
+    }
+    answer(&mut rt, WsRequestType::ListClaudeAccounts, claude_snapshot(json!({}), json!({})));
+    let sent = lists(&rt).len();
+    wait(&mut rt, 400.0, 2, true);
+    assert_eq!(lists(&rt).len(), sent);
+}
+
+#[test]
+fn a_limit_goes_once_its_window_has_reset() {
+    let mut rt = claude_chat();
+    let resets = |rt: &mut Runtime<State>, in_s: f64| {
+        rt.update_if(|s, _| {
+            let usage = json!({ "used": 5, "size": 10, "baselineUsed": 0, "updatedAt": 1.0, "source": "acp",
+                "rateLimit": { "status": "rejected", "kind": "five_hour", "resetsAt": crate::ids::now_ms() / 1000.0 + in_s } });
+            s.session.chat.acp.session_usage.insert(CHAT.into(), serde_json::from_value(usage).expect("usage"));
+            true
+        });
+    };
+    resets(&mut rt, 3600.0);
+    rt.update_if(|s, _| {
+        let (passed, wake) = s.limits_tick(s.now);
+        assert!(!passed && wake.is_some_and(|at| at > s.now + 3000.0 && at <= s.now + 3600.0), "it wakes at the reset: {wake:?}");
+        true
+    });
+    settle(&mut rt);
+    assert!(present(&rt, DOCK));
+    resets(&mut rt, -1.0);
+    rt.update_if(|s, _| {
+        assert!(s.limits_tick(s.now).0, "and asks for a redraw");
+        true
+    });
+    settle(&mut rt);
+    assert!(!present(&rt, DOCK), "{:?}", texts(&rt));
+    assert!(rt.state.session.chat.acp.session_usage[CHAT].rate_limit.is_none());
+}
+
+/// #3590.
+#[test]
+fn a_continue_the_host_dropped_during_a_switch_does_not_come_back() {
+    let mut rt = claude_chat();
+    let codex = model::settings::accounts::Provider::Codex;
+    let set_aside = |s: &mut State| {
+        s.session.composer.limits.saved.insert(CHAT.into(), (codex, Some(super::limits::Resume { at: 5.0, turn: None })));
+    };
+    rt.update_if(|s, _| {
+        set_aside(s);
+        s.limit_switch_settled(CHAT, false);
+        assert!(s.session.composer.limits.resume.remove(CHAT).is_some(), "the host still holds it");
+        set_aside(s);
+        true
+    });
+    deliver(&mut rt, WsEventType::CodexLimitAction, 9, json!({ "sessionId": CHAT, "projectId": "p-a", "action": "resume_cancelled" }));
+    rt.update_if(|s, _| {
+        s.limit_switch_settled(CHAT, false);
+        true
+    });
     assert!(rt.state.session.composer.limits.resume.is_empty());
 }

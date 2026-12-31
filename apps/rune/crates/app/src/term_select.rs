@@ -59,6 +59,11 @@ pub struct Find {
 }
 
 impl Find {
+    /// The matches are read again before the next frame, as the search addon does on a resize.
+    pub(crate) fn set_stale(&mut self) {
+        self.stale = true;
+    }
+
     /// "n of m", "No results", or nothing before a query.
     pub fn count(&self) -> String {
         match (self.edit.text.is_empty(), self.active, self.matches.len()) {
@@ -205,6 +210,7 @@ impl State {
         let Some(view) = self.session.terms.views.get_mut(id) else { return };
         let cells = view.cells.clone();
         let Ok(term) = cells.lock() else { return };
+        view.hold_to(&term);
         let shown_top = top(&term, view);
         let Some(find) = &mut view.find else { return };
         let from = match (find.active.and_then(|i| find.matches.get(i)), forward) {

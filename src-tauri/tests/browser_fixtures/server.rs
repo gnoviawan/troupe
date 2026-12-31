@@ -17,6 +17,10 @@ use std::time::Duration;
 const MAX_REQUEST_HEAD: usize = 16 * 1024;
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_REPORT: usize = 64 * 1024;
+/// The hosted card page, answered only after `SLOW_CARD_DELAY`.
+const SLOW_CARD_PATH: &str = "/hosted-card-slow.html";
+/// Longer than a case takes to click Pay beside the loading frame.
+const SLOW_CARD_DELAY: Duration = Duration::from_secs(15);
 
 pub const REDIRECT_PATH: &str = "/redirect";
 pub const REDIRECT_TARGET_PATH: &str = "/redirect-target.html";
@@ -102,7 +106,7 @@ fn route(path: &str) -> Reply {
         "/far-button.html" => Reply::Page(include_str!("pages/far-button.html")),
         "/checkout-script-button.html" => Reply::Page(include_str!("pages/checkout-script-button.html")),
         "/checkout-hosted.html" => Reply::Page(include_str!("pages/checkout-hosted.html")),
-        "/hosted-card.html" => Reply::Page(include_str!("pages/hosted-card.html")),
+        "/hosted-card.html" | SLOW_CARD_PATH => Reply::Page(include_str!("pages/hosted-card.html")),
         "/link-away.html" => Reply::Page(include_str!("pages/link-away.html")),
         "/upload.html" => Reply::Page(include_str!("pages/upload.html")),
         "/download.html" => Reply::Page(include_str!("pages/download.html")),
@@ -255,6 +259,10 @@ fn serve(mut stream: TcpStream, reports: &Reports) -> io::Result<()> {
             all.push(report.to_string());
         }
         return Ok(());
+    }
+
+    if path == SLOW_CARD_PATH {
+        std::thread::sleep(SLOW_CARD_DELAY);
     }
 
     let (status, extra_headers, body): (&str, String, &str) = match route(path) {

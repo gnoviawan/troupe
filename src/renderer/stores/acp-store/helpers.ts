@@ -85,10 +85,12 @@ import {
   latestModelPick,
   notePickSent,
   type OptionValues,
+  optionOnTheWay,
   ownComposerOptions,
   pickOnTheWay,
   readComposerOptions,
   reopenRestores,
+  type SentPick,
   savedAgentWideValues,
   savedModelValues,
   startOwnOptions,
@@ -938,7 +940,11 @@ export function isLivePreparedSession(
   sessionId: SessionId
 ): boolean {
   const session = state.sessions[sessionId]
-  return session?.status === 'active' && state.agentStatus[session.agentId] === 'connected'
+  return (
+    session?.status === 'active' &&
+    state.agentStatus[session.agentId] === 'connected' &&
+    !stoppingAgentIds.has(session.agentId)
+  )
 }
 
 /**
@@ -1723,6 +1729,8 @@ export async function applyOptionValues(
     kept?: ReadonlySet<string>
     /** True once a newer model pick brings its own values. */
     superseded?: () => boolean
+    /** Called with a value the chat is on already. */
+    onFound?: (optionId: string, stored: string) => void
   }
 ): Promise<void> {
   const { source } = opts
@@ -1753,7 +1761,10 @@ export async function applyOptionValues(
       )
       continue
     }
-    if (option.currentValue === wire) continue
+    if (option.currentValue === wire && !optionOnTheWay(sessionId, optionId)) {
+      opts.onFound?.(optionId, valueId)
+      continue
+    }
     try {
       await get().setConfigOption(sessionId, optionId, wire, setOpts)
       void logFrontendError({
@@ -1925,22 +1936,42 @@ export function runHeldReapply(get: AcpGet, sessionId: SessionId): void {
   }
 }
 
+/** Look at the chat's saved options once more, after what else sets them now. */
+export function reapplyAfterPick(get: AcpGet, sessionId: SessionId): void {
+  if (!get().sessions[sessionId]) return
+  reapplyRerun.add(sessionId)
+  runHeldReapply(get, sessionId)
+}
+
 /**
- * `send` sends a pick of the user and notes its answer; `modelId` for a model
- * pick. A reapply asked for meanwhile runs after the chat's last pick.
+ * `send` sends `pick`, a pick of the user, and notes its answer. A reapply asked for meanwhile runs after the chat's last pick.
  */
 export async function sendingUserPick(
   get: AcpGet,
   sessionId: SessionId,
-  modelId: string | null,
+  pick: SentPick,
   send: () => Promise<void>
 ): Promise<void> {
-  const answered = notePickSent(sessionId, modelId)
+  const answered = notePickSent(sessionId, pick)
   try {
     await send()
   } finally {
     answered()
     runHeldReapply(get, sessionId)
+  }
+}
+
+/** `send` sends a model by itself, for a restore or a reapply. */
+export async function sendingOwnModel(
+  sessionId: SessionId,
+  modelId: string,
+  send: () => Promise<void>
+): Promise<void> {
+  const answered = notePickSent(sessionId, { modelId, own: true })
+  try {
+    await send()
+  } finally {
+    answered()
   }
 }
 
@@ -2385,6 +2416,11 @@ export const SWITCH_SPLICE_ID_PREFIX = 'switch-splice:'
  * joined a running turn instead of opening one, so it is not the prompt.
  */
 export function lastOwnUserPromptBlocks(messages: ChatMessage[]): ContentBlock[] | null {
+  return lastOwnUserPrompt(messages)?.blocks ?? null
+}
+
+/** The message {@link lastOwnUserPromptBlocks} reads. */
+export function lastOwnUserPrompt(messages: ChatMessage[]): ChatMessage | null {
   for (let i = messages.length - 1; i >= 0; i--) {
     if (
       messages[i].role === 'user' &&
@@ -2392,7 +2428,7 @@ export function lastOwnUserPromptBlocks(messages: ChatMessage[]): ContentBlock[]
       !messages[i].steered &&
       !messages[i].id.startsWith(SWITCH_SPLICE_ID_PREFIX)
     ) {
-      return messages[i].blocks
+      return messages[i]
     }
   }
   return null

@@ -51,6 +51,7 @@ pub mod mention_transcript;
 #[cfg(test)]
 mod mention_transcript_tests;
 mod history;
+mod history_owner;
 mod history_install;
 mod host_error;
 mod import;
@@ -355,6 +356,9 @@ pub struct Book {
     /// The newest host report per (session, agent).
     #[serde(skip)]
     pub host_reports: BTreeMap<(String, String), HostReports>,
+    /// Per agent that the host already ran, the chats it had when one of them opened here.
+    #[serde(skip)]
+    pub adopted_chats: BTreeMap<String, BTreeSet<String>>,
     #[serde(skip)]
     pub report_seq: u64,
     /// Per session, the wire id of the prompt turn this client has open.
@@ -363,6 +367,9 @@ pub struct Book {
     /// Dispatched prompts waiting for their command to settle, by turn id.
     #[serde(skip)]
     pub dispatches: BTreeMap<String, Dispatch>,
+    /// Chats whose launch has yet to send their first prompt: what is sent meanwhile queues.
+    #[serde(skip)]
+    pub awaiting_launch: BTreeSet<String>,
     #[serde(skip)]
     pub busy_retries: BTreeMap<String, BusyRetry>,
     #[serde(skip)]
@@ -421,6 +428,9 @@ pub struct Book {
     /// The agent switches in flight.
     #[serde(skip)]
     pub(crate) switch: switch_run::SwitchBook,
+    /// The session whose log is read in anew ([`State::begin_log_fold`]).
+    #[serde(skip)]
+    pub(crate) folding: Option<String>,
     /// Summary-only handoff turns whose echo shows no user bubble.
     #[serde(skip)]
     pub(crate) handoff_only_turns: BTreeSet<String>,
@@ -452,6 +462,9 @@ pub struct Book {
     /// credential.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub remembered_auth_methods: BTreeMap<String, String>,
+    /// Agents whose stop the host hasn't answered yet (`stoppingAgentIds`).
+    #[serde(skip)]
+    pub(crate) stopping_agents: BTreeSet<String>,
     /// `agent\0method` to the authenticate in flight.
     #[serde(skip)]
     pub(crate) auth_flights: BTreeMap<String, FlightId>,
@@ -832,6 +845,9 @@ pub fn step(state: &mut State, event: Event, env: &mut Env<'_>) -> Vec<Effect> {
         Event::ReloadChat(session_id) => state.reload_chat(session_id, env, &mut fx),
         Event::RetryCrashedSession(session_id, wire) => state.retry_crashed_session(session_id, wire, env, &mut fx),
         Event::TurnEnd(end) => state.on_turn_end(end, env, &mut fx),
+        Event::HoldForLaunch(session_id) => {
+            state.book.awaiting_launch.insert(session_id);
+        }
         Event::SendPrompt(session_id, text) => {
             let blocks = vec![serde_json::json!({ "type": "text", "text": text })];
             let pending = switch_run::SwitchPending {
@@ -852,7 +868,8 @@ pub fn step(state: &mut State, event: Event, env: &mut Env<'_>) -> Vec<Effect> {
                 display_blocks: Some(options.display_blocks.clone().unwrap_or(blocks.clone())),
                 account_chat_id: None,
             };
-            if !state.send_into_armed_switch(&session_id, pending, &mut fx) {
+            // A launch's first prompt was written for the agent that the chat started with.
+            if options.leads_queue || !state.send_into_armed_switch(&session_id, pending, &mut fx) {
                 state.send_prompt(&session_id, blocks, options, env, &mut fx);
             }
         }
@@ -980,6 +997,7 @@ pub fn step(state: &mut State, event: Event, env: &mut Env<'_>) -> Vec<Effect> {
         Event::SessionPayloadRead(read, outcome) => {
             state.on_session_payload_read(read, outcome, &mut fx);
         }
+        Event::AgentConfigsRead(open) => state.find_history_agent(open, &mut fx),
         Event::RespondPermission(request_id, option_id) => {
             state.respond_permission(&request_id, option_id, &mut fx);
         }

@@ -158,7 +158,7 @@ fn panel(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> El 
         .key("automations")
         .w_full()
         .h_full()
-        .fill(c.background)
+        .fill(ui::glass::pane(c.background))
         .child(aside)
         .child(
             scroll(
@@ -660,8 +660,8 @@ pub fn dialogs(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         .map_or("", |(_, name)| name.as_str());
     ConfirmDialog::new(
         DELETE_CONFIRM,
-        "Delete automation",
-        format!("Delete \"{name}\"? It stops running and its run history is removed. This cannot be undone."),
+        format!("Delete \"{name}\"?"),
+        "It stops running and its run history is removed. This cannot be undone.",
     )
     .variant(ConfirmVariant::Danger)
     .confirm_label("Delete")

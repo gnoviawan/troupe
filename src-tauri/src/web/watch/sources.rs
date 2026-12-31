@@ -77,6 +77,7 @@ pub const AGENT_TRANSIENT_EVENTS: &[&str] = &[
     "agent_sign_in_resolved",
     "browser_policy_changed",
     "comu_policy_changed",
+    "codex_usage_update",
 ];
 
 /// Full state of the `projects` watch.

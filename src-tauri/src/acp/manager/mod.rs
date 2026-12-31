@@ -82,6 +82,7 @@ pub(crate) use gates::{
 };
 mod handover;
 mod history;
+mod import_load;
 mod import_session_history;
 mod late_record;
 mod launch;
@@ -99,6 +100,7 @@ mod project_binding;
 mod prompt_suggestions;
 #[cfg(test)]
 mod prompt_suggestions_tests;
+mod quota;
 mod reopen;
 mod reopen_gate;
 #[cfg(test)]
@@ -332,9 +334,8 @@ enum AcpCommand {
         session_id: SessionId,
         cwd: String,
         additional_directories: Vec<PathBuf>,
-        /// `None` keeps the historical reopen (no client MCP list). `Some`
-        /// attaches that list plus the host plan server. An empty vec still
-        /// attaches the plan server — a reload with no project servers.
+        /// `None` sends no MCP servers, the host's own included: only a
+        /// history import does that. Every other reopen carries `Some`.
         mcp_servers: Option<Vec<McpServer>>,
         /// Record the replayed history as durable records of the session
         /// instead of dropping it (see `import_session_history`).
@@ -705,6 +706,8 @@ pub(crate) struct ReapRecord {
     /// When `Some(n)`, a turn begins as the n-th probe is answered (that
     /// answer already reports it), modelling activity landing mid-sweep.
     pub turn_begins_at_probe: parking_lot::Mutex<Option<usize>>,
+    /// The fake driver refuses to dispose a session, as the real one does when a prompt came.
+    pub refuses_disposal: parking_lot::Mutex<bool>,
 }
 
 /// Registry entry for a live agent.
@@ -1246,11 +1249,15 @@ impl AcpManager {
         sinks: Vec<Arc<dyn EventSink>>,
         sessions: SubagentSessions,
     ) -> Result<SpawnOutcome, String> {
-        let (host_auth_ready, _, _, _) = self
+        let (host_auth_ready, _, codex, _) = self
             .prepare_spawn_config(&mut config, project_id, chat)
             .await?;
-        self.spawn_with_sinks(config, host_auth_ready, sinks, None, sessions)
-            .await
+        let outcome = self
+            .spawn_with_sinks(config, host_auth_ready, sinks, None, sessions)
+            .await?;
+        // It spends the same Account's limits as a chat's own agent.
+        self.codex_agent.note_live_agent(&outcome.agent_id, &codex);
+        Ok(outcome)
     }
 
     /// Launch-arg normalization, the persisted Factory key, and the managed
@@ -1467,6 +1474,7 @@ impl AcpManager {
         let thread_stderr_ring = stderr_ring.clone();
         let thread_persistence = self.persistence.clone();
         let thread_host_plan_server = self.host_plan_server.clone();
+        let thread_codex_agent = self.codex_agent.clone();
         let thread_mcp_registry = self.mcp_registry.get().cloned().unwrap_or_else(|| Arc::new(|project| {
             crate::automation::service::installed().map(|service| service.engine().mcp().servers(project)).unwrap_or_default()
         }));
@@ -1477,6 +1485,7 @@ impl AcpManager {
                 run_agent(
                     thread_config,
                     sinks,
+                    thread_codex_agent,
                     thread_host_plan_server,
                     thread_mcp_registry,
                     thread_agent_id,
@@ -1994,8 +2003,8 @@ impl AcpManager {
 
     /// Load an existing session. Gated on the agent's `loadSession` capability.
     ///
-    /// `mcp_servers`: `None` reopens as before (no client MCP list). `Some`
-    /// connects those servers and the host plan server on this session.
+    /// `mcp_servers`: `Some` connects those servers, `None` the chat's saved
+    /// list. The host's own server is connected either way.
     pub async fn load_session(
         &self,
         agent_id: &AgentId,
@@ -2073,9 +2082,13 @@ impl AcpManager {
         // Resolve the command channel BEFORE a new plan token exists, so an
         // unknown agent returns without leaving a registered token behind.
         let tx = self.command_tx(agent_id)?;
-        let (mcp_servers, plan_token) = self
-            .prepare_reopen_mcp(agent_id, &session_id.0, &caps, mcp_servers)
-            .await?;
+        // An import only reads the session's history, then closes it.
+        let (mcp_servers, plan_token) = if import_history {
+            (None, None)
+        } else {
+            self.prepare_reopen_mcp(agent_id, &session_id.0, &caps, mcp_servers)
+                .await?
+        };
         let saved = self.saved_options(&session_key).await;
         let restoring = (!saved.is_empty()).then(|| self.begin_restoring(agent_id, &session_id));
         let mut outcome = send_command(&tx, |reply| AcpCommand::LoadSession {
@@ -2307,11 +2320,11 @@ impl AcpManager {
 
     /// Build the MCP list for a reopen.
     ///
-    /// `None` leaves the request with no client MCP list and no host plan
-    /// server. `Some` prepends the host plan server, injects OAuth headers, and
-    /// gates transports. The renderer sends `Some` on every history reopen, not
-    /// only Reload this chat, so the agent keeps the `troupe` server and the
-    /// user's MCP servers (#1420).
+    /// Prepends the host plan server, injects OAuth headers, and gates
+    /// transports. `None` (neither the client nor the chat's record names a
+    /// list, as in every chat from before lists were saved) still gets the host
+    /// plan server: without it the agent loses the canvas tools and every other
+    /// `troupe` tool in the middle of the chat (#1420, #2881).
     ///
     /// When this agent already holds a settled plan token for the session, the
     /// reopen passes the same token again and returns no token to settle, so
@@ -2328,9 +2341,6 @@ impl AcpManager {
         caps: &AgentCapabilities,
         mcp_servers: Option<Vec<McpServer>>,
     ) -> Result<(Option<Vec<McpServer>>, Option<String>), String> {
-        let Some(mcp_servers) = mcp_servers else {
-            return Ok((None, None));
-        };
         // A token from an earlier create or reload on another agent stays
         // valid here: that agent's child can still hold it, and the reopen can
         // fail. `settle_reopen_plan_token` drops it once the reopen succeeds.
@@ -2348,7 +2358,7 @@ impl AcpManager {
             }
         };
         let mut combined = build_internal_plan_stdio(&agent_id.0, port, &token, &provisional_sid);
-        combined.extend(only_the_hosts(mcp_servers));
+        combined.extend(only_the_hosts(mcp_servers.unwrap_or_default()));
         // Count before OAuth injection. `inject_oauth_tokens` returns servers
         // that can carry bearer tokens. Logging that value, including its
         // length, is clear-text logging of the tokens.
@@ -2802,7 +2812,8 @@ impl AcpManager {
                     ACP_SESSION_OWNED_BY_OTHER
                 );
                 return Err(format!(
-                    "{ACP_SESSION_OWNED_BY_OTHER}: session {} is owned by live agent {} with a                      turn in flight; stop that agent or wait for the turn to complete",
+                    "{ACP_SESSION_OWNED_BY_OTHER}: session {} is owned by live agent {} with a \
+                     turn in flight; stop that agent or wait for the turn to complete",
                     session_id.0, owner.0
                 ));
             }
@@ -3483,6 +3494,7 @@ impl AcpManager {
             }),
             probes: Mutex::new(0),
             turn_begins_at_probe: Mutex::new(None),
+            refuses_disposal: Mutex::new(false),
         });
         let record_for_task = record.clone();
         let (command_tx, mut command_rx) = mpsc::unbounded_channel();
@@ -3515,7 +3527,9 @@ impl AcpManager {
                     AcpCommand::DisposeEphemeralSession { session_id, reply } => {
                         // Mirrors the real command loop: only an ephemeral
                         // session owned by this driver can be disposed.
-                        if !(ephemeral && sessions.contains(&session_id.0)) {
+                        if *record_for_task.refuses_disposal.lock()
+                            || !(ephemeral && sessions.contains(&session_id.0))
+                        {
                             let _ = reply.send(Err("session is not ephemeral".to_string()));
                             continue;
                         }

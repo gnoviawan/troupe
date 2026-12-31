@@ -100,6 +100,32 @@ impl State {
             .collect()
     }
 
+    /// Whether a page (Snapshots) or the SSH workspace stands in the main area, over every chat.
+    fn main_area_taken(&self) -> bool {
+        self.route != crate::Route::Workspace || (self.ssh.model.workspace_open && self.ssh_available())
+    }
+
+    /// Whether the project's panes are out of sight: under a quick chat or its launcher, a page or
+    /// the SSH workspace.
+    pub(crate) fn rail_covered(&self) -> bool {
+        self.new_chat.quick.is_some() || self.main_area_taken()
+    }
+
+    /// The chat whose row the rail marks open: the quick chat shown over the workspace, none
+    /// under its launcher, else the active pane's chat. The panes keep their chats under a quick
+    /// chat, so [`crate::view::active_chat_session`] alone would mark one that is not on screen.
+    /// None under a page or the SSH workspace, which show no chat.
+    pub(crate) fn rail_open_chat(&self) -> Option<String> {
+        if self.main_area_taken() {
+            return None;
+        }
+        match &self.new_chat.quick {
+            Some(crate::new_chat::QuickView::Chat(id)) => Some(id.clone()),
+            Some(_) => None,
+            None => crate::view::active_chat_session(self),
+        }
+    }
+
     /// A turn is open (`turnBusy`): the host's record says busy, or this client's live session
     /// does. Warm-pool sessions are never busy.
     pub(crate) fn chat_turn_busy(&self, session_id: &str) -> bool {
@@ -107,7 +133,8 @@ impl State {
             && (self.rail.live.activity.get(session_id).is_some_and(|r| r.busy) || self.local_busy(session_id))
     }
 
-    /// `useChatLiveState`: the host's record, plus this client's own running turn.
+    /// `useChatLiveState`: the host's record, plus what this client knows of its own session: a
+    /// running turn, a reopen that failed, an agent that is gone.
     pub(crate) fn chat_live_state(&self, session_id: &str) -> LiveState {
         self.live_state_in(session_id, &self.viewing())
     }
@@ -120,7 +147,7 @@ impl State {
         let record = self.rail.live.activity.get(session_id);
         let busy = self.chat_turn_busy(session_id);
         let unread = record.is_some_and(|r| r.unread) && !viewing.contains(session_id);
-        live_state(record.is_some_and(|r| r.needs_you), busy, unread)
+        live_state(self.chat_needs_you(session_id, true), busy, unread)
     }
 
     /// The chat's project: the host's record, else this client's session (`chatProjectId`).
@@ -196,7 +223,7 @@ impl State {
     /// `useProjectChats`: the project's chats, newest first, scoped by the worktree pick (a
     /// picked worktree keeps its own chats; the project folder keeps all of them).
     pub(crate) fn rail_project_chats<'a>(&'a self, project: &Project) -> Vec<Cow<'a, Chat>> {
-        let scoped = self.worktree_scoped(project, self.session.chats.list().iter().filter(|c| c.project_id.as_deref() == Some(project.id.as_str())));
+        let scoped = self.worktree_scoped(project, self.session.chats.list().iter().filter(|c| !c.discovered && c.project_id.as_deref() == Some(project.id.as_str())));
         self.fold_switched(scoped)
     }
 
@@ -387,7 +414,7 @@ impl<'a> RailIndex<'a> {
         let mut by_project: HashMap<&'a str, Vec<&'a Chat>> = HashMap::new();
         let mut chats: HashMap<&'a str, &'a Chat> = HashMap::new();
         for chat in s.session.chats.list() {
-            if let Some(project) = chat.project_id.as_deref() {
+            if let Some(project) = chat.project_id.as_deref().filter(|_| !chat.discovered) {
                 by_project.entry(project).or_default().push(chat);
             }
             chats.entry(chat.session_id.as_str()).or_insert(chat);

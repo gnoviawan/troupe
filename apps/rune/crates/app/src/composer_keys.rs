@@ -78,6 +78,9 @@ impl State {
             Key::Down if plain => Direction::Newer,
             _ => return false,
         };
+        if self.composer_locked(host) {
+            return false;
+        }
         // A chat no one typed in yet has no draft: its composer is an empty one.
         self.draft_mut(host);
         let Some(draft) = self.draft(host) else { return false };

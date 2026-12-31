@@ -386,3 +386,21 @@ fn an_older_prefs_ack_does_not_apply_a_newer_draft() {
     s.prefs_write_settled(Vec::new(), true, 2);
     assert!(s.session.secrets.form.is_none(), "its own ack applies the draft");
 }
+
+/// The keychain refuses a secret: the project's record isn't written, neither with the secret
+/// nor with a mark that has nothing behind it, and the user hears of it.
+#[test]
+fn a_refused_secret_writes_no_project_record() {
+    let mut s = crate::State::default();
+    held(&mut s);
+    s.session.projects.store.projects[0].client.env_vars.as_mut().unwrap()[0].value = "next-secret".into();
+    let sent = |s: &crate::State| s.session.sync.sent.iter().map(|c| format!("{c:?}")).filter(|c| c.contains("StoreWrite")).count();
+    let before = sent(&s);
+    s.projects_step(ProjectEvent::PersistProjectPrefs);
+    assert_eq!(sent(&s), before, "the secret goes first");
+    let call = put_calls(&s).remove(0);
+    let refused = client::http::HttpError::Refused { status: 503, code: "KEYRING_ERROR".into(), message: "OS keychain unavailable".into() };
+    s.project_secret_replied(call, Err(refused));
+    assert_eq!(sent(&s), before);
+    assert_eq!(s.toasts.visible().len(), 1);
+}

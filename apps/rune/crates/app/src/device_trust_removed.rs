@@ -143,6 +143,7 @@ pub(crate) fn forget_confirm(s: &State, t: &'static Tokens, layer: &mut Vec<El>)
         .confirm_label(model::remote_access::copy("devices.removed.delete"))
         .cancel_label("Cancel")
         .loading(s.device_trust.list.is_busy(&target.id))
+        .loading_label("Deleting…")
         .open(s.overlays.is_open(FORGET_CONFIRM))
         .on_cancel(|s: &mut State| s.cancel_forget_device())
         .on_confirm(|s: &mut State| s.confirm_forget_device());
