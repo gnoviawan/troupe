@@ -203,6 +203,7 @@ pub fn layer(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         .confirm_label(copy.confirm)
         .cancel_label("Keep project")
         .loading(s.session.busy.resending)
+        .loading_label("Stopping…")
         .open(true)
         .on_cancel(|s: &mut State| s.dismiss_project_busy())
         .on_confirm(|s: &mut State| s.confirm_project_busy())

@@ -369,7 +369,7 @@ pub fn build_context_menu<S: 'static>(
                 .shortcut(shortcut_label('V'))
                 .disabled(!editable),
         )
-        .item(item("Select All", ContextAction::SelectAll).shortcut(shortcut_label('A')))
+        .item(item("Select all", ContextAction::SelectAll).shortcut(shortcut_label('A')))
         .separator()
         .item(
             item("Find in page…", ContextAction::FindInPage)

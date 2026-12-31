@@ -8,8 +8,8 @@
 
 use std::ops::Range;
 
-use crate::lines::{Change, map_pos};
-use crate::{Editor, Selection};
+use crate::lines::{Change, map_selection};
+use crate::Editor;
 
 /// The comment syntax of one language: CodeMirror's `commentTokens` language data.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -168,11 +168,8 @@ impl Editor {
         if changes.is_empty() {
             return;
         }
-        let sel = Selection {
-            anchor: map_pos(&changes, self.sel.anchor, after),
-            head: map_pos(&changes, self.sel.head, after),
-        };
-        self.commit(&changes, sel, now);
+        let sel = map_selection(&changes, self.sel, after);
+        self.commit(&changes, sel, true, now);
     }
 
     fn block_comment(&mut self, lang: Option<&str>, range: Range<usize>, now: f64) {
@@ -187,14 +184,12 @@ impl Editor {
             ],
             Some(Found { open: (open_at, open_margin), close: (close_at, close_margin) }) => vec![
                 (open_at - open.chars().count()..open_at + open_margin, String::new()),
-                (close_at - close_margin..close_at + close.chars().count(), String::new()),
+                // An empty comment has one space for both tokens.
+                ((close_at - close_margin).max(open_at + open_margin)..close_at + close.chars().count(), String::new()),
             ],
         };
-        let sel = Selection {
-            anchor: map_pos(&changes, self.sel.anchor, false),
-            head: map_pos(&changes, self.sel.head, false),
-        };
-        self.commit(&changes, sel, now);
+        let sel = map_selection(&changes, self.sel, false);
+        self.commit(&changes, sel, true, now);
     }
 
     /// `findBlockComment`: whether `from..to` is block-commented, with the comment's tokens

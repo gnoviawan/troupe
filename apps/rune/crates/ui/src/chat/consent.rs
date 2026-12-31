@@ -8,6 +8,7 @@ use serde_json::Value;
 use theme::Tokens;
 use theme::icons as i;
 
+use super::comu_consent::Place;
 use super::prompt_card::{INSET, Ink, Weight, answer, consent_head, fact, facts, footer, panel};
 
 fn s<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
@@ -90,7 +91,11 @@ pub(super) fn answers<S: 'static>(t: &Tokens, ticket: &Value, prefix: &str, name
 }
 
 /// The card for `ticket`, from `agent`; `answer` sends the pressed option.
-pub fn card<S: 'static>(t: &'static Tokens, ticket: &Value, agent: &str, phone: bool, armed: bool, answer: fn(&mut S, String, String)) -> El {
+pub fn card<S: 'static>(t: &'static Tokens, ticket: &Value, agent: &str, phone: bool, place: Place, armed: bool, answer: fn(&mut S, String, String)) -> El {
+    let prefix = match place {
+        Place::Chat => "browser-consent",
+        Place::Corner => "browser-consent-corner",
+    };
     let request = s(ticket, "requestId").unwrap_or_default();
     let action = s(ticket, "action").unwrap_or("navigate");
     let file = s(ticket, "targetKind") == Some("file");
@@ -130,6 +135,6 @@ pub fn card<S: 'static>(t: &'static Tokens, ticket: &Value, agent: &str, phone: 
         .pb(12.0)
         .child(consent_head(t, title(action, file).to_owned(), None, text(said).wrap_anywhere(), phone))
         .child(facts(t, lines));
-    let card = col().key(format!("browser-consent-{request}")).role("region").label(title(action, file)).w_full().child(body);
-    panel(t, card.child(answers(t, ticket, "browser-consent", |option| option_label(option, action, file), phone, armed, answer)))
+    let card = col().key(format!("{prefix}-{request}")).role("region").label(title(action, file)).w_full().child(body);
+    panel(t, card.child(answers(t, ticket, prefix, |option| option_label(option, action, file), phone, armed, answer)))
 }

@@ -40,7 +40,7 @@ import {
   parseReuseKey
 } from '../acp-reuse-keys'
 import { _resetComposerSessionsForTesting } from './composer-options'
-import { ephemeralSessionIds } from './ephemeral-ids'
+import { ephemeralSessionIds, stoppingAgentIds } from './ephemeral-ids'
 import {
   isReusableStatus,
   keepCreatedAt,
@@ -585,6 +585,18 @@ export const sessionReopenGenerations = new Map<SessionId, number>()
 export const handoffOnlyTurnIds = new Set<string>()
 
 /**
+ * Chats whose last prompt came from another device while they were stopped
+ * here. That prompt is not the one that failed, so a Retry sends nothing.
+ */
+export const chatsContinuedElsewhere = new Set<SessionId>()
+
+/** Runs for each new last prompt of a chat, and when its transcript goes. */
+export function setContinuedElsewhere(sessionId: SessionId, continued: boolean): void {
+  if (continued) chatsContinuedElsewhere.add(sessionId)
+  else chatsContinuedElsewhere.delete(sessionId)
+}
+
+/**
  * Wire `turnId` of the turn THIS client dispatched and has not yet closed, per
  * session. A terminator citing a different turn id is a stale one (a replay of
  * an earlier turn) and must not end the current turn.
@@ -1012,7 +1024,11 @@ export function ensureLiveAgent(
   }
 
   const existing = get().configToLiveAgent[reuseKey]
-  if (existing && isReusableStatus(get().agentStatus[existing])) {
+  if (
+    existing &&
+    isReusableStatus(get().agentStatus[existing]) &&
+    !stoppingAgentIds.has(existing)
+  ) {
     if (options.holder) holdAgent(existing, options.holder)
     return Promise.resolve(existing)
   }

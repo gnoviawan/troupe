@@ -1,6 +1,6 @@
 // The ACP store's authenticate-on-demand scenarios for `acp.ts`:
-// `withAuthRetry` and `authenticateBeforeSession` around `setMode` and
-// `setModel`. Each restates a case of `auth-recovery.test.ts`.
+// `withAuthRetry` and `authenticateBeforeSession` around `setMode`, `setModel`
+// and `setConfigOption`, and the sign-in after a failed prompt. Each restates a case of `auth-recovery.test.ts`.
 import type { Scenario } from '../record'
 import { AGENT, ev, idle, S, seeded } from './acp-fixtures'
 
@@ -41,6 +41,25 @@ function withSibling(state: Record<string, unknown>, methods: unknown[]) {
 const REQUIRED = { reject: 'ACP_AUTH_REQUIRED: sign in first' }
 const setMode = ev('setMode', S, 'code')
 const setModel = ev('setModel', S, 'm2')
+const effort = (currentValue: string) => ({
+  id: 'effort',
+  name: 'Effort',
+  category: 'thought_level',
+  type: 'select',
+  currentValue,
+  options: [
+    { value: 'low', name: 'Low' },
+    { value: 'high', name: 'High' }
+  ]
+})
+/** `chat`, whose agent offers an effort. */
+function chatWithEffort(methods: unknown[]) {
+  const state = chat(methods) as { sessions: Record<string, object> }
+  const session = { ...state.sessions[S], configOptions: [effort('low')] }
+  return { ...state, sessions: { ...state.sessions, [S]: session } }
+}
+const setEffort = ev('setConfigOption', S, 'effort', 'high')
+const send = (words: string) => ev('sendPrompt', S, words)
 const FACTORY = 'acp-registry:factory-droid'
 const factoryMethods = [method('factory-api-key'), method('login')]
 
@@ -167,5 +186,68 @@ export const authRetryScenarios: Scenario[] = [
     },
     initial: chat([method('oauth')]),
     steps: [setMode, ev('authenticateAgent', AGENT, 'oauth'), ev('releaseHeld')]
+  },
+  {
+    name: 'set_config_option_signs_in_and_sends_again',
+    context: { configReplies: [REQUIRED, [effort('high')]], agentReplies: [null] },
+    initial: chatWithEffort([method('oauth')]),
+    steps: [setEffort]
+  },
+  {
+    name: 'set_config_option_failing_again_after_the_sign_in_forgets_the_method',
+    context: {
+      configReplies: [{ reject: '401 Unauthorized' }, { reject: 'Not logged in' }],
+      agentReplies: [null]
+    },
+    initial: chatWithEffort([method('oauth')]),
+    steps: [setEffort]
+  },
+  {
+    name: 'a_prompt_whose_sign_in_expired_signs_in_and_is_not_sent_again',
+    context: { dispatch: [{ error: '401 Unauthorized' }], agentReplies: [null] },
+    initial: chat([method('oauth')]),
+    steps: [send('one')]
+  },
+  {
+    name: 'a_prompt_whose_sign_in_expired_revives_a_chat_in_error',
+    context: { dispatch: [{ error: 'ACP_AUTH_REQUIRED: sign in first' }], agentReplies: [null] },
+    initial: {
+      ...chat([method('oauth')]),
+      agentStatus: { [AGENT]: 'error' },
+      sessions: {
+        [S]: { ...(chat([]) as { sessions: Record<string, object> }).sessions[S], status: 'error' }
+      }
+    },
+    steps: [send('one')]
+  },
+  {
+    name: 'a_prompt_with_several_methods_asks_for_a_new_chat',
+    context: { dispatch: [{ error: 'Not logged in' }] },
+    initial: chat([method('m1'), method('m2')]),
+    steps: [send('one')]
+  },
+  {
+    name: 'a_prompt_without_a_usable_method_keeps_its_own_error',
+    context: { dispatch: [{ error: 'Not logged in' }, { error: 'boom' }] },
+    initial: chat([]),
+    steps: [send('one'), send('two')]
+  },
+  {
+    name: 'a_prompt_whose_sign_in_fails_shows_why',
+    context: {
+      dispatch: [{ error: 'Not logged in' }],
+      agentReplies: [{ reject: 'browser closed' }]
+    },
+    initial: chat([method('oauth')]),
+    steps: [send('one')]
+  },
+  {
+    name: 'a_sign_in_that_ends_behind_a_newer_prompt_says_nothing',
+    context: {
+      dispatch: [{ error: 'Not logged in' }, { receipt: 'accepted' }],
+      agentReplies: [{ hold: true, release: null }]
+    },
+    initial: chat([method('oauth')]),
+    steps: [send('one'), send('two'), ev('releaseHeld')]
   }
 ]

@@ -81,11 +81,11 @@ pub(crate) struct Gate {
     queued: Option<Queued>,
     form: Option<FormHold>,
     /// The latest commit refused to write. The settings form stays dirty.
-    refused: bool,
+    pub(crate) refused: bool,
     /// Secrets whose current value is already in the keychain.
     held: Vec<Held>,
     /// Removals that wait for the prefs record write to succeed.
-    pending_drops: Vec<SecretName>,
+    pub(crate) pending_drops: Vec<SecretName>,
     /// Removals for a deleted project. They retry on a later save.
     eager_drops: Vec<SecretName>,
     /// Send [`Self::eager_drops`] once the wire is idle.
@@ -106,6 +106,13 @@ pub(crate) struct Gate {
     pub(crate) hold: bool,
     #[cfg(test)]
     pub(crate) sent: Vec<(SecretCall, HttpRequest)>,
+}
+
+impl Gate {
+    /// A prefs save waits for its secrets, or for the secrets of the save before it.
+    pub(crate) fn committing(&self) -> bool {
+        self.batch.is_some() || self.queued.is_some()
+    }
 }
 
 impl State {
@@ -456,6 +463,7 @@ impl State {
             if self.session.secrets.queued.is_none() {
                 self.session.secrets.form = None;
                 self.session.secrets.refused = true;
+                self.prefs_save_refused();
                 self.projects_step(ProjectEvent::PrefsWriteFailed(batch.signature));
                 self.toast_error(
                     "Could not save project settings",
@@ -487,6 +495,7 @@ impl State {
         if !connected {
             log::warn!("[project-secrets] not connected; the project prefs were not written");
             self.session.secrets.refused = true;
+            self.prefs_save_refused();
             self.projects_step(ProjectEvent::PrefsWriteFailed(signature));
             self.toast_error(
                 "Could not save project settings",

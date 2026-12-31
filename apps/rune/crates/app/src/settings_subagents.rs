@@ -22,6 +22,8 @@ use crate::sync::Pending;
 
 pub const PAGE: &str = "subagents";
 const MENU: &str = "subagent-profile-menu";
+/// The confirm before a profile goes.
+pub const DELETE_CONFIRM: &str = "subagent-profile-delete";
 
 /// One change, turned into the host's input against the newest view when it is sent.
 #[derive(Clone, Debug, PartialEq)]
@@ -68,6 +70,8 @@ pub struct SubagentsUi {
     rereading: bool,
     pub expanded: Option<String>,
     pub menu: Option<String>,
+    /// The profile the delete confirm names.
+    pub deleting: Option<String>,
     /// The profile whose model chip's panel is open.
     pub model_menu: Option<String>,
     /// The open profile panel's state (one panel is open at a time) and its search field.
@@ -108,6 +112,18 @@ impl State {
     /// The page opened: read the settings.
     pub(crate) fn subagents_opened(&mut self) {
         self.call(WsRequestType::SubagentSettingsGet, json!({}), Pending::Subagents(SubagentCall::Read));
+    }
+
+    /// The delete confirm's yes.
+    fn subagents_confirm_delete(&mut self) {
+        let asked = self.subagents_ui.deleting.take();
+        self.close(DELETE_CONFIRM);
+        let Some(id) = asked else { return };
+        if self.subagents_ui.expanded.as_ref() == Some(&id) {
+            self.subagents_ui.expanded = None;
+        }
+        log::info!("[subagents] profile delete confirmed");
+        self.subagents_change(Change::Delete(id));
     }
 
     pub(crate) fn subagents_change(&mut self, change: Change) {
@@ -321,10 +337,8 @@ fn profile_row(s: &State, t: &'static Tokens, p: &Object, all: &[Object], layer:
     let trigger = ui::quiet_icon_button(t, glyph("MoreHorizontal"), format!("Actions for {id}"), 28.0, 14.0).key("actions").on_press(move |s: &mut State| s.subagents_ui.menu = Some(menu_id.clone()));
     let delete = MenuItem::new("Delete").icon(glyph("Trash2")).destructive().disabled(!deletable).on_select(move |s: &mut State| {
         s.subagents_ui.menu = None;
-        if s.subagents_ui.expanded.as_deref() == Some(del.as_str()) {
-            s.subagents_ui.expanded = None;
-        }
-        s.subagents_change(Change::Delete(del.clone()));
+        s.subagents_ui.deleting = Some(del.clone());
+        s.overlays.open(DELETE_CONFIRM);
     });
     let mut menu = Menu::new(menu_key)
         .width(208.0)
@@ -422,6 +436,15 @@ pub fn page(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> Vec<El> {
     let Some(view) = s.subagents_view() else {
         return vec![group(t, "subagents", "Sub-agents", vec![], vec![notice(t, "loading", "Loading sub-agent settings…")])];
     };
+    if let Some(id) = ui.deleting.as_ref().filter(|_| s.overlays.is_open(DELETE_CONFIRM)) {
+        ui::overlay::ConfirmDialog::new(DELETE_CONFIRM, format!("Delete the profile \"{id}\"?"), "Agents can no longer start it. This cannot be undone.")
+            .variant(ui::overlay::ConfirmVariant::Danger)
+            .confirm_label("Delete")
+            .open(true)
+            .on_cancel(|s: &mut State| s.close(DELETE_CONFIRM))
+            .on_confirm(|s: &mut State| s.subagents_confirm_delete())
+            .build(t, layer);
+    }
     let enabled = view["enabled"].as_bool().unwrap_or(false);
     let running = view["maxRunning"].as_i64().unwrap_or(rules::RUNNING.0);
     let depth = view["maxDepth"].as_i64().unwrap_or(rules::DEPTH.0);

@@ -1,5 +1,5 @@
 //! The terminal pane's context menu (`ConnectedTerminal`'s `ContextMenuContent`): Copy, Paste,
-//! Select All, Explain with AI, Fix Command with AI and Restart Terminal. The two AI rows open
+//! Select All, Explain with AI, Fix command with AI and Restart terminal. The two AI rows open
 //! the inline assist card (`TerminalAssistPanel`) at the pane's bottom right; its suggested
 //! commands are inserted at the prompt for review, never run. The card's answer comes from a
 //! one-shot run of the selected agent (`assistTerminal`, `model::acp::oneshot`).
@@ -103,12 +103,12 @@ pub fn build(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         .disabled(!selected))
         .item(item("Paste", |s, id, tx| s.terminal_paste_clipboard(id, tx)).shortcut(shortcut('V')))
         .separator()
-        .item(item("Select All", |s, id, _| s.terminal_select_all(id)).shortcut(shortcut('A')))
+        .item(item("Select all", |s, id, _| s.terminal_select_all(id)).shortcut(shortcut('A')))
         .separator()
         .item(item("Explain with AI", |s, id, _| s.terminal_assist(id, AssistKind::Explain)).disabled(!selected))
-        .item(item("Fix Command with AI", |s, id, _| s.terminal_assist(id, AssistKind::Fix)).disabled(!selected))
+        .item(item("Fix command with AI", |s, id, _| s.terminal_assist(id, AssistKind::Fix)).disabled(!selected))
         .separator()
-        .item(item("Restart Terminal", |s, id, _| s.restart_terminal(id)).icon(glyph("RefreshCcw")))
+        .item(item("Restart terminal", |s, id, _| s.restart_terminal(id)).icon(glyph("RefreshCcw")))
         .on_close(|s: &mut State| s.close(MENU));
     let _ = menu.build(t, layer, rune::el());
 }
@@ -161,7 +161,7 @@ pub fn assist_card(s: &State, t: &'static Tokens, id: &str) -> Option<El> {
     let mut card = col()
         .key(format!("terminal-assist-{id}"))
         .role("complementary")
-        .label(format!("Terminal AI assist — {title}"))
+        .label(format!("Terminal AI assist: {title}"))
         .w(420.0)
         .radius(8.0)
         .clip_rounded(8.0)
@@ -175,7 +175,7 @@ pub fn assist_card(s: &State, t: &'static Tokens, id: &str) -> Option<El> {
     };
     if !commands.is_empty() {
         let mut list = col().w_full().px(12.0).py(8.0).gap(4.0).border_sides([1.0, 0.0, 0.0, 0.0], c.border.alpha(0.6)).child(
-            text("Suggested commands — inserted for review, never run")
+            text("Suggested commands, inserted for review and never run")
                 .font(TEXT_XS_MEDIUM)
                 .color(c.muted_foreground),
         );
@@ -212,7 +212,7 @@ impl State {
         self.overlays.open(MENU);
     }
 
-    /// "Explain with AI" or "Fix Command with AI" (`runTerminalAssist`): the selected output
+    /// "Explain with AI" or "Fix command with AI" (`runTerminalAssist`): the selected output
     /// goes to the selected agent in a hidden one-shot session, with the terminal's folder and
     /// its last exit code; the card says so until the answer comes back.
     pub(crate) fn terminal_assist(&mut self, id: &str, kind: AssistKind) {
@@ -276,7 +276,7 @@ impl State {
         self.terminal_write(id, command);
     }
 
-    /// "Restart Terminal" (`restartTerminal`): a fresh shell takes the tab's place in its pane
+    /// "Restart terminal" (`restartTerminal`): a fresh shell takes the tab's place in its pane
     /// and keeps its name; the old PTY is killed once the tab moves to the new one.
     pub(crate) fn restart_terminal(&mut self, id: &str) {
         let pane = model::workspace::leaves(self.session.workspace.root())

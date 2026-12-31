@@ -187,7 +187,31 @@ fn hydrated_links_count_only_chats_that_still_exist_and_a_failed_read_stops_the_
     );
     let linked = s.github_linked_chats("p-a", "github.com/acme/app#15");
     assert_eq!(linked.iter().map(|l| l.link.session_id.as_str()).collect::<Vec<_>>(), ["chat-1"], "a deleted chat drops out");
-    assert!(s.session.chat.acp.book.read_only_guards.contains_key("chat-1"));
+
+    // The row says what the chat's tab and its rail row say, to a screen reader too.
+    fn view(s: &State, _: &mut rune::Cx<State>) -> rune::El {
+        let chats = s.github_linked_chats("p-a", "github.com/acme/app#15");
+        rune::col().w(600.0).children(crate::github_handoff_view::linked_chats(theme::tokens("termul", true), &chats, false, None))
+    }
+    let mut rt = rune::Runtime::new(s, view, (600.0, 200.0), rune::Env::new(true, 1.0));
+    let mut said = |busy: bool, needs_you: bool, unread: bool| {
+        let record = json!({ "busy": busy, "needsYou": needs_you, "unread": unread, "turnEnd": null, "projectId": "p-a" });
+        rt.update_if(|s, _| {
+            s.apply(Output::WatchState { watch: troupe_protocol::ws::WsWatchName::ChatActivity, scope: String::new(), state: json!({ "sessions": { "chat-1": record } }) });
+            true
+        });
+        rt.frame(0.1);
+        let words = ["Running", "Needs you", "New activity"];
+        let found: Vec<_> = rt.elements().into_iter().filter(|e| !e.exiting).collect();
+        let row = found.iter().find(|e| e.key.as_deref() == Some("github-linked-chat-1")).and_then(|e| e.label.clone()).expect("the row");
+        let shown: Vec<_> = found.into_iter().filter_map(|e| e.text).filter(|t| words.contains(&t.as_str())).collect();
+        (shown.join("|"), words.into_iter().find(|w| row.ends_with(w)).unwrap_or_default())
+    };
+    assert_eq!(said(true, false, false), ("Running".into(), "Running"));
+    assert_eq!(said(true, true, false), ("Needs you".into(), "Needs you"), "also in the middle of a turn");
+    assert_eq!(said(false, false, true), ("New activity".into(), "New activity"));
+    assert_eq!(said(false, false, false), (String::new(), ""));
+    assert!(rt.state.session.chat.acp.book.read_only_guards.contains_key("chat-1"));
 }
 
 #[test]

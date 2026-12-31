@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use std::path::Path;
 
+use super::import_load::ReopenLimit;
 use super::*;
 
 use crate::acp::legacy_models::{resolve_models, WithLegacyModels};
@@ -272,23 +273,6 @@ fn has_directory_mismatch_context(lower: &str) -> bool {
         || lower.contains("mismatch")
 }
 
-fn same_directory_path(left: &str, right: &str) -> bool {
-    if crate::worktree::worktree_path_key(left) == crate::worktree::worktree_path_key(right) {
-        return true;
-    }
-    match (std::fs::canonicalize(left), std::fs::canonicalize(right)) {
-        (Ok(canon_left), Ok(canon_right)) => {
-            let left_lossy = canon_left.to_string_lossy();
-            let left_plain = crate::path_validation::strip_verbatim_prefix(&left_lossy);
-            let right_lossy = canon_right.to_string_lossy();
-            let right_plain = crate::path_validation::strip_verbatim_prefix(&right_lossy);
-            crate::worktree::worktree_path_key(&left_plain)
-                == crate::worktree::worktree_path_key(&right_plain)
-        }
-        _ => false,
-    }
-}
-
 fn canonical_git_common_dir(dir: &str) -> Option<String> {
     let raw = crate::worktree::git::run_git_env_success(
         &["rev-parse", "--git-common-dir"],
@@ -333,7 +317,7 @@ pub(super) async fn validate_recovered_cwd(
     {
         return RecoveredCwdDecision::Rejected("quick_chat_reserved");
     }
-    if same_directory_path(original_cwd, &candidate) {
+    if crate::worktree::same_directory_path(original_cwd, &candidate) {
         return RecoveredCwdDecision::Rejected("same_directory");
     }
 
@@ -380,7 +364,7 @@ fn recompute_additional_directories(
 ) -> Vec<PathBuf> {
     additional_directories
         .iter()
-        .filter(|dir| !same_directory_path(&dir.to_string_lossy(), new_cwd))
+        .filter(|dir| !crate::worktree::same_directory_path(&dir.to_string_lossy(), new_cwd))
         .cloned()
         .collect()
 }
@@ -475,6 +459,7 @@ pub(super) async fn run_session_reopen_with_recovery<ReopenFn, ReopenFut, T>(
     req: ReopenRequest<'_>,
     cx: &ConnectionTo<Agent>,
     req_state: &Mutex<DriverState>,
+    limit: ReopenLimit<'_>,
     send_reopen: ReopenFn,
 ) -> Result<SessionReopenOutcome, String>
 where
@@ -482,7 +467,7 @@ where
     ReopenFut: Future<Output = Result<T, agent_client_protocol::Error>>,
     T: IntoSessionReopenOutcome,
 {
-    run_session_reopen_with(req, req_state, send_reopen, |cursor| {
+    run_session_reopen_within(limit, req, req_state, send_reopen, |cursor| {
         let mut list_req = agent_client_protocol::schema::v1::ListSessionsRequest::new();
         if let Some(cursor) = cursor {
             list_req = list_req.cursor(cursor);
@@ -527,11 +512,31 @@ where
     .await
 }
 
+/// [`run_session_reopen_within`] under the ordinary reopen limit.
+#[cfg(test)]
+pub(super) async fn run_session_reopen_with<ReopenFn, ReopenFut, ListFn, ListFut, T>(
+    req: ReopenRequest<'_>,
+    req_state: &Mutex<DriverState>,
+    send_reopen: ReopenFn,
+    list_sessions: ListFn,
+) -> Result<SessionReopenOutcome, String>
+where
+    ReopenFn: FnMut(String, Vec<PathBuf>) -> ReopenFut,
+    ReopenFut: Future<Output = Result<T, agent_client_protocol::Error>>,
+    ListFn: FnMut(Option<String>) -> ListFut,
+    ListFut: Future<Output = Result<ListSessionsResponse, agent_client_protocol::Error>>,
+    T: IntoSessionReopenOutcome,
+{
+    let limit = ReopenLimit::Total(session_reopen_timeout());
+    run_session_reopen_within(limit, req, req_state, send_reopen, list_sessions).await
+}
+
 /// Testable core of [`run_session_reopen_with_recovery`]: runs the initial
-/// reopen attempt, detects directory-mismatch errors before `error.data` is
+/// reopen attempt within `limit`, detects directory-mismatch errors before `error.data` is
 /// stripped, discovers and validates the relocated worktree directory, and
 /// retries once.
-pub(super) async fn run_session_reopen_with<ReopenFn, ReopenFut, ListFn, ListFut, T>(
+pub(super) async fn run_session_reopen_within<ReopenFn, ReopenFut, ListFn, ListFut, T>(
+    limit: ReopenLimit<'_>,
     req: ReopenRequest<'_>,
     req_state: &Mutex<DriverState>,
     mut send_reopen: ReopenFn,
@@ -545,11 +550,12 @@ where
     T: IntoSessionReopenOutcome,
 {
     let timeout = session_reopen_timeout();
-    let first_attempt = tokio::time::timeout(
-        timeout,
-        send_reopen(req.cwd.to_string(), req.additional_directories.to_vec()),
-    )
-    .await;
+    let first_attempt = limit
+        .run(send_reopen(
+            req.cwd.to_string(),
+            req.additional_directories.to_vec(),
+        ))
+        .await;
 
     let raw_error = match first_attempt {
         Ok(Ok(response)) => {
@@ -558,14 +564,14 @@ where
             return Ok(outcome);
         }
         Ok(Err(error)) => error,
-        Err(_) => {
+        Err(waited) => {
             log::warn!(
-                "[acp] session {} {} timed out after {timeout:?}; \
+                "[acp] session {} {} timed out after {waited:.0?}; \
                  check agent stderr in RUST_LOG=debug",
                 crate::logging::redact_session_id(req.session_id),
                 req.op
             );
-            return Err(format!("{} timed out after {timeout:?}", req.op));
+            return Err(format!("{} timed out after {waited:.0?}", req.op));
         }
     };
 
@@ -623,8 +629,9 @@ where
         req.op
     );
     let retry_dirs = recompute_additional_directories(req.additional_directories, &recovered_cwd);
-    let retry_attempt =
-        tokio::time::timeout(timeout, send_reopen(recovered_cwd.clone(), retry_dirs)).await;
+    let retry_attempt = limit
+        .run(send_reopen(recovered_cwd.clone(), retry_dirs))
+        .await;
 
     match retry_attempt {
         Ok(Ok(response)) => {
@@ -651,12 +658,12 @@ where
             );
             Err(wire)
         }
-        Err(_) => {
+        Err(waited) => {
             log::warn!(
-                "[acp] session {redacted} {} retry after cwd mismatch timed out after {timeout:?}",
+                "[acp] session {redacted} {} retry after cwd mismatch timed out after {waited:.0?}",
                 req.op
             );
-            Err(format!("{} timed out after {timeout:?}", req.op))
+            Err(format!("{} timed out after {waited:.0?}", req.op))
         }
     }
 }
@@ -664,3 +671,7 @@ where
 #[cfg(test)]
 #[path = "reopen_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "reopen_props_tests.rs"]
+mod props_tests;

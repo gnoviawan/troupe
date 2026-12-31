@@ -2,6 +2,7 @@
  * Prompt slice — extracted from ../acp-store.ts (spec-04 PR B). Pure move, no logic changes.
  */
 
+import type { PersistedComposerOptions } from '@shared/types/persistence.types'
 import { WS_ERROR_CODES } from '@shared/types/web-protocol.types'
 import { toast } from 'sonner'
 import type { StateCreator } from 'zustand'
@@ -46,13 +47,16 @@ import {
 } from '../../prompt-queue-orchestration'
 import { dropAgentPromptsInSession } from '../child-approvals'
 import {
+  type KeptFromPick,
   keepingUserPicks,
   latestModelPick,
-  modelOnTheWay,
+  modelsOnTheWay,
   modelValuesPatch,
   nextPickSeq,
+  noteNewerValues,
   noteOwnPick,
   noteUserPick,
+  optionOnTheWay,
   readComposerOptions,
   savedModelValues
 } from '../composer-options'
@@ -71,9 +75,10 @@ import {
   newId,
   nextQueueId,
   plainLastError,
+  reapplyAfterPick,
   recoverPromptToQueue,
-  runHeldReapply,
   SWITCH_SPLICE_ID_PREFIX,
+  sendingOwnModel,
   sendingUserPick,
   sessionProjectId,
   waitForReadvertisedOptions,
@@ -109,6 +114,7 @@ import {
   rejectCommitMessageCollector,
   rejectTerminalAssistCollector,
   sendNowCalls,
+  setContinuedElsewhere,
   terminalAssistCollectors
 } from '../shared-state'
 import type { AcpSession, AcpState, ChatMessage, TurnEndSetter } from '../types'
@@ -487,8 +493,13 @@ export async function runPromptTurn(
           break
         }
       }
-      userMessage =
-        userIndex >= 0 ? { ...list[userIndex], id: `turn:${turnId}`, ...guardField } : null
+      const reused = userIndex >= 0 ? list[userIndex] : null
+      userMessage = reused && {
+        ...reused,
+        id: `turn:${turnId}`,
+        ...(reused.id.startsWith('turn:') ? { resentFrom: reused.id } : {}),
+        ...guardField
+      }
       if (!userMessage) {
         // An explicitly-empty display override (the summary-only switch
         // dispatch) appends NO user bubble: the caller said the turn has no
@@ -602,6 +613,7 @@ export async function runPromptTurn(
   // dispatch): a replayed `prompt_complete` for the PREVIOUS turn arriving
   // while a warm-pool promotion is awaited must not close this new turn.
   activeWirePromptTurns.set(sessionId, turnId)
+  setContinuedElsewhere(sessionId, false)
 
   /**
    * AD-6: the reply (a receipt, or the stop reason the turn ran to) resolves
@@ -882,6 +894,12 @@ function isAlreadyResolved(err: unknown): boolean {
   return err instanceof AcpTransportError && err.code === WS_ERROR_CODES.ALREADY_RESOLVED
 }
 
+/** A send that went into an agent switch is refused when no new chat came of it: the
+ * composer keeps the draft, and the chat's banner has the reason. */
+function requireSwitched(newSessionId: SessionId | null): void {
+  if (newSessionId === null) throw new Error('the agent switch did not happen')
+}
+
 export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState> = (set, get) => ({
   pendingPermissions: {},
   pendingQuestions: {},
@@ -911,7 +929,7 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
           wireBlocks: [{ type: 'text', text }],
           displayBlocks: [{ type: 'text', text }]
         })
-        .then(() => undefined)
+        .then(requireSwitched)
     }
     return runPromptTurn(set, get, sessionId, [{ type: 'text', text }], (session, turnId) =>
       acpApi.sendPrompt(session.agentId, sessionId, text, turnId)
@@ -937,7 +955,7 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
           wireBlocks: blocks,
           displayBlocks: options?.displayBlocks ?? blocks
         })
-        .then(() => undefined)
+        .then(requireSwitched)
     }
     return runPromptTurn(
       set,
@@ -1160,13 +1178,16 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
     const isModel = session.configOptions.some(
       (option) => option.id === configId && option.category === MODEL_CATEGORY
     )
-    // The model the value is set on, a pick on its way included: if it moved
-    // before the reply, the value's model is unknown.
-    const modelAtRequest = modelOnTheWay(sessionId) ?? currentSessionModel(session)
+    // The models the value may be set on: the last one picked, or one before it
+    // when the agent refuses that. On another one, which the agent went to by
+    // itself, the value's model is unknown.
+    const modelsAtRequest = [currentSessionModel(session), ...modelsOnTheWay(sessionId)]
     const send = async (): Promise<void> => {
       // A restore running on this chat leaves a user's own pick alone, also
       // while the agent hasn't answered it yet.
-      if (opts?.persist !== false) noteUserPick(sessionId, configId)
+      if (opts?.persist !== false) {
+        noteUserPick(sessionId, configId)
+      }
       const response = await withAuthRetry(
         get,
         session.agentId,
@@ -1230,22 +1251,28 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
         const stored = typeof valueId === 'boolean' ? String(valueId) : valueId
         // A model pick is the record's model; a scoped value also belongs to
         // the model the session runs, so that model brings it back.
-        const patch = isModel
+        const model = currentSessionModel(get().sessions[sessionId])
+        const patch: PersistedComposerOptions = isModel
           ? { modelId: stored, configValues: { [configId]: stored } }
           : {
               configValues: { [configId]: stored },
-              ...(currentSessionModel(get().sessions[sessionId]) === modelAtRequest
-                ? modelValuesPatch(modelAtRequest, { [configId]: stored }, updated)
+              ...(modelsAtRequest.includes(model)
+                ? modelValuesPatch(model, { [configId]: stored }, updated)
                 : {})
             }
         if (opts?.persist !== false) {
+          noteNewerValues(sessionId, patch.modelValues)
           noteOwnPick(sessionId, patch)
           persistComposerOptions(agentConfigId, patch, sessionId)
         }
       }
     }
-    if (opts?.persist === false) await send()
-    else await sendingUserPick(get, sessionId, isModel ? String(valueId) : null, send)
+    if (opts?.persist === false)
+      await (isModel ? sendingOwnModel(sessionId, String(valueId), send) : send())
+    else {
+      const pick = { optionId: configId, ...(isModel ? { modelId: String(valueId) } : {}) }
+      await sendingUserPick(get, sessionId, pick, send)
+    }
   },
 
   setMode: async (sessionId, modeId, opts) => {
@@ -1276,7 +1303,7 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
       }
     }
     if (opts?.persist === false) await send()
-    else await sendingUserPick(get, sessionId, null, send)
+    else await sendingUserPick(get, sessionId, {}, send)
   },
 
   setModel: async (sessionId, modelId, opts) => {
@@ -1323,8 +1350,8 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
       }
       cacheOptionsFromSession(set, get, sessionId)
     }
-    if (opts?.persist === false) await send()
-    else await sendingUserPick(get, sessionId, modelId, send)
+    if (opts?.persist === false) await sendingOwnModel(sessionId, modelId, send)
+    else await sendingUserPick(get, sessionId, { modelId }, send)
   },
 
   // The composer's model pick: the model first (the agent re-advertises
@@ -1336,7 +1363,7 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
     if (!session) throw new Error(`unknown session ${sessionId}`)
     const seq = nextPickSeq()
     latestModelPick.set(sessionId, seq)
-    const run = async (kept: ReadonlySet<string>): Promise<void> => {
+    const run = async (kept: KeptFromPick): Promise<void> => {
       const configId = configIdForAgentId(get(), session.agentId)
       const restore =
         values ??
@@ -1346,7 +1373,18 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
       if (latestModelPick.get(sessionId) !== seq) return
       const live = get().sessions[sessionId]
       if (!live) return
-      if (currentSessionModel(live) !== modelId) {
+      // The chat is on it already: nothing is sent, but it is saved as any pick.
+      const foundAsPicked = (patch: PersistedComposerOptions): void => {
+        noteOwnPick(sessionId, patch)
+        if (configId) persistComposerOptions(configId, patch, sessionId)
+      }
+      kept.modelDone = true
+      const last = modelsOnTheWay(sessionId).at(-1) ?? modelId
+      // Not with another model on the way: the chat would end on that.
+      if (currentSessionModel(live) === modelId && last === modelId) {
+        const option = live.configOptions.find((o) => o.category === MODEL_CATEGORY)
+        foundAsPicked({ modelId, ...(option ? { configValues: { [option.id]: modelId } } : {}) })
+      } else {
         const modelOption = live.configOptions.find(
           (o) => o.category === MODEL_CATEGORY && isUsableConfigOption(o)
         )
@@ -1360,19 +1398,41 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
         }
       }
       if (latestModelPick.get(sessionId) !== seq) return
-      await applyOptionValues(get, sessionId, restore, {
-        source: 'acp.pickModel',
-        modelId,
-        kept,
-        superseded: () => latestModelPick.get(sessionId) !== seq
-      })
+      // Those still on the way are newer than what is to be set now.
+      for (const optionId of kept.early) {
+        if (optionOnTheWay(sessionId, optionId)) kept.options.add(optionId)
+      }
+      await applyOptionValues(
+        get,
+        sessionId,
+        { ...restore, ...kept.newer },
+        {
+          source: 'acp.pickModel',
+          modelId,
+          kept: kept.options,
+          superseded: () => latestModelPick.get(sessionId) !== seq,
+          onFound: (optionId, stored) => {
+            const options = get().sessions[sessionId]?.configOptions ?? []
+            const patch = {
+              configValues: { [optionId]: stored },
+              ...modelValuesPatch(modelId, { [optionId]: stored }, options)
+            }
+            // Only a favorite's values are the user's choice. One that was looked
+            // up is the chat's own from now on, but no news for the others.
+            if (values) foundAsPicked(patch)
+            else noteOwnPick(sessionId, patch)
+          }
+        }
+      )
     }
     try {
-      await keepingUserPicks(sessionId, run)
+      await keepingUserPicks(sessionId, { modelId, favorite: values !== undefined }, run)
     } finally {
       if (latestModelPick.get(sessionId) === seq) {
         latestModelPick.delete(sessionId)
-        runHeldReapply(get, sessionId)
+        // The pick set its model's values, not the others: with the model the
+        // agent may have gone back to its own mode, and said so in its answer only.
+        reapplyAfterPick(get, sessionId)
       }
     }
   },

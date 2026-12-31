@@ -1,10 +1,15 @@
 import type { ClaudeRateLimit } from '@shared/types/claude-accounts.types'
-import type { CodexAccountUsage, CodexUsageWindow } from '@shared/types/codex-accounts.types'
+import type { CodexAccountUsage } from '@shared/types/codex-accounts.types'
 import { useEffect, useState } from 'react'
 import { create } from 'zustand'
 import { toastAccountChoiceError } from '@/components/settings/provider/account-choice-error'
 import { codexAccountsApi } from '@/lib/codex-accounts-api'
-import { codexResetSeconds, formatUsageReset, primaryCodexWindow } from '@/lib/codex-usage-format'
+import {
+  codexLimitKind,
+  codexResetSeconds,
+  formatUsageReset,
+  primaryCodexWindow
+} from '@/lib/codex-usage-format'
 import { logFrontendError } from '@/lib/log-api'
 import { useAcpStore } from '@/stores/acp-store'
 import {
@@ -20,7 +25,8 @@ const WINDOW_NAMES: Record<string, string> = {
   five_hour: '5-hour',
   seven_day: 'weekly',
   session: '5-hour',
-  weekly: 'weekly'
+  weekly: 'weekly',
+  monthly: 'monthly'
 }
 
 export const windowName = (limit: ClaudeRateLimit): string =>
@@ -36,10 +42,6 @@ export const isNearLimit = (limit: ClaudeRateLimit): boolean =>
 /** At the limit. Codex has no paid overage that carries the turn. */
 export const isAtLimit = (limit: ClaudeRateLimit): boolean => limit.status === 'rejected'
 
-function kindOf(window: CodexUsageWindow): string {
-  return window.kind === 'weekly' ? 'seven_day' : 'five_hour'
-}
-
 /** The limit to show: a rejected turn first, else the probe window. */
 export function codexDisplayLimit(
   live: ClaudeRateLimit | null,
@@ -50,7 +52,7 @@ export function codexDisplayLimit(
     return {
       status: 'rejected',
       resetsAt: live.resetsAt ?? codexResetSeconds(window),
-      kind: live.kind ?? (window ? kindOf(window) : null),
+      kind: live.kind ?? (window ? codexLimitKind(window) : null),
       percent: live.percent ?? window?.percent ?? 100,
       overageInUse: false
     }
@@ -59,7 +61,7 @@ export function codexDisplayLimit(
   return {
     status: window.percent >= 100 ? 'rejected' : 'allowed_warning',
     resetsAt: codexResetSeconds(window),
-    kind: kindOf(window),
+    kind: codexLimitKind(window),
     percent: window.percent,
     overageInUse: false
   }

@@ -213,6 +213,9 @@ pub struct ComposerUi {
     pub picked_read: bool,
     /// The model refused the send this step (`ActionRejected`): the draft goes back.
     pub(crate) rejected: bool,
+    /// What chats sent into an agent switch that still runs. It stays in the composer, read-only,
+    /// until the new chat exists; if none comes, nothing was lost.
+    pub(crate) switch_sends: BTreeMap<String, (String, Vec<Attachment>)>,
     /// Per session, the agent namespace its history names.
     pub namespaces: BTreeMap<String, String>,
     /// The project and folder of each chat the launcher started, until the chat list names it.
@@ -297,7 +300,7 @@ impl State {
         self.session.composer.widths.get(host).copied().is_some_and(|w| w > 0.0 && w < ui::composer::view::NARROW_PX)
     }
 
-    /// The folder the composer's skills and mentions read: a chat's own working folder
+    /// The folder the composer's mentions read: a chat's own working folder
     /// (`session.cwd`, a worktree's for a worktree chat), the launcher's project folder.
     pub(crate) fn root_of(&self, host: &Host) -> Option<String> {
         if let Host::Chat(id) = host {
@@ -318,6 +321,26 @@ impl State {
             .iter()
             .find(|p| p.id == project)
             .and_then(|p| p.path.clone())
+    }
+
+    /// The folder the composer's skills come from; empty for the global ones only. A chat reads
+    /// its project's main folder: `.agents` is not carried into worktrees.
+    pub(crate) fn skills_root(&self, host: &Host) -> String {
+        match host {
+            Host::Chat(session) => self.skills_index_root(session),
+            Host::Launcher(_) => self.root_of(host).unwrap_or_default(),
+        }
+    }
+
+    /// The slash commands of the session the next message goes to: an armed switch's prepared
+    /// one (`promptSessionId`), none before that is there.
+    fn slash_commands(&self, session: &str) -> Vec<Value> {
+        let acp = &self.session.chat.acp;
+        let session = match self.armed_config(session) {
+            Some(_) => acp.switch_target_session(session).map(|target| target.id.as_str()),
+            None => Some(session),
+        };
+        session.and_then(|id| acp.commands.get(id)).cloned().unwrap_or_default()
     }
 
     pub(crate) fn project_of(&self, host: &Host) -> Option<String> {
@@ -394,10 +417,10 @@ impl State {
         match trigger.kind {
             TriggerKind::Slash => {
                 let commands = match host {
-                    Host::Chat(id) => self.session.chat.acp.commands.get(id).cloned().unwrap_or_default(),
+                    Host::Chat(id) => self.slash_commands(id),
                     Host::Launcher(_) => Vec::new(),
                 };
-                let root = self.root_of(host).unwrap_or_default();
+                let root = self.skills_root(host);
                 let skills = self.session.composer.skills.get(&root).cloned().unwrap_or_default();
                 let mut sections = menu::slash_sections(&commands, &skills, &trigger.query);
                 sections.extend(self.slash_option_sections(host, &trigger.query));
@@ -425,7 +448,7 @@ impl State {
                         let now = crate::ids::now_ms().max(0.0) as u64;
                         self.fold_switched(self.session.chats.of_project(&p).collect())
                             .iter()
-                            .filter(|c| !c.shows(skip))
+                            .filter(|c| !c.shows(skip) && !model::acp::launch_failed::is_launch_placeholder(&c.session_id))
                             .map(|c| ChatRef {
                                 title: c.label().to_owned(),
                                 session_id: c.session_id.clone(),
@@ -577,8 +600,7 @@ impl State {
 
     /// Asks the host for the project's skills once per folder (`skillsApi.listSkills`).
     fn fetch_skills(&mut self, host: &Host) {
-        let root = self.root_of(host).unwrap_or_default();
-        self.fetch_skills_for(root);
+        self.fetch_skills_for(self.skills_root(host));
     }
 
     /// `skillsApi.listSkills(root)`, once per folder; an empty root lists the global ones.
@@ -868,7 +890,7 @@ impl State {
     /// The agent's skills list for `host` as (name, path): what a send or a Retry frames its
     /// skill pills with.
     pub(crate) fn skill_paths(&self, host: &Host) -> Vec<(String, String)> {
-        let root = self.root_of(host).unwrap_or_default();
+        let root = self.skills_root(host);
         self.session.composer
             .skills
             .get(&root)
@@ -949,6 +971,10 @@ impl State {
             self.launch_from(host);
             return;
         };
+        if self.session.composer.switch_sends.contains_key(session) {
+            log::info!("[composer] send to {session} ignored: its last message is still on the way to another agent");
+            return;
+        }
         if !self.session.chat.loaded.contains(session) {
             log::warn!("[composer] send to {session} before its transcript loaded; kept the draft");
             return;
@@ -1003,6 +1029,7 @@ impl State {
                 wire,
                 Some(SendOptions {
                     display_blocks: display,
+                    ..Default::default()
                 }),
             ),
         };
@@ -1020,6 +1047,62 @@ impl State {
             self.draft_mut(host).history = Default::default();
             // The agent reads them during the turn: they go when the session closes.
             self.register_sent_temps(session, &kept.1);
+            // Sent again, so nothing that came back is left to keep.
+            if let Some(saved) = self.session.composer.saved.by_host.get_mut(host) {
+                saved.returned = false;
+            }
+            if self.session.chat.acp.switch_in_flight(session) {
+                self.session.composer.switch_sends.insert(session.clone(), (kept.0.text.clone(), kept.1.clone()));
+                let draft = self.draft_mut(host);
+                (draft.edit, draft.attachments) = kept;
+            }
+        }
+    }
+
+    /// An agent switch that a chat sent its message into is over: with a new chat the message
+    /// leaves the old one's composer, without one it is there to send again.
+    pub(crate) fn settle_switch_sends(&mut self) {
+        let mut ends = self.session.chat.acp.take_switch_ends();
+        let over: Vec<String> =
+            self.session.composer.switch_sends.keys().filter(|chat| !self.session.chat.acp.switch_in_flight(chat)).cloned().collect();
+        for session in over {
+            if let Some(to) = ends.remove(&session).flatten() {
+                self.switch_send_arrived(&session, &to);
+            } else if let Some((_, sent)) = self.session.composer.switch_sends.remove(&session) {
+                log::info!("[composer] an agent switch failed; {session} keeps its message");
+                self.unregister_sent_temps(&session, &sent);
+                if let Some(saved) = self.session.composer.saved.by_host.get_mut(&Host::Chat(session)) {
+                    saved.returned = true;
+                }
+            }
+        }
+    }
+
+    /// The message `session` sent into an agent switch is in the new chat `to`: it leaves this one.
+    pub(crate) fn switch_send_arrived(&mut self, session: &str, to: &str) {
+        let Some((text, sent)) = self.session.composer.switch_sends.remove(session) else { return };
+        let host = Host::Chat(session.to_owned());
+        // Nothing should have changed it; if something did, that was not sent.
+        if self.draft(&host).is_some_and(|draft| draft.edit.text == text && draft.attachments == sent) {
+            let draft = self.draft_mut(&host);
+            draft.edit.clear();
+            draft.attachments.clear();
+            self.composer_changed(&host);
+        }
+        // Without a tab to move, nothing else has handed the files over.
+        self.move_session_temps(session, to);
+        // A chat that closed or was deleted before the host confirmed the message has had its
+        // clean-up, and its agent reads nothing more.
+        let (acp, chats) = (&self.session.chat.acp, &self.session.chats);
+        let over = acp.sessions.get(to).map_or(chats.get(to).is_none(), |s| s.status == model::acp::types::SessionStatus::Closed);
+        if over {
+            log::info!("[composer] the new chat is closed already; its message's files go");
+            // Its queue outlives a close, with the files that link it.
+            let queued = self.session.chat.acp.queued_file_uris(to);
+            self.delete_session_temps(to, false, &queued);
+        }
+        if !self.session.composer.saved.mounted.contains(&host) {
+            self.composer_unmount_seeded(&host);
         }
     }
 
@@ -1215,6 +1298,9 @@ impl State {
                 self.acp_step(Event::RemoveQueuedPrompt(session, Value::String(id)))
             }
             QueueAct::Move(id, to) => self.move_queued(&session, id, to),
+            QueueAct::Edit(_) if self.composer_locked(host) => {
+                log::info!("[composer] a queued prompt stays: the composer holds one that is on its way");
+            }
             QueueAct::Edit(id) => {
                 let Some((text, true)) = self
                     .session.chat

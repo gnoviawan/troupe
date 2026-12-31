@@ -330,11 +330,9 @@ fn a_newer_model_pick_ends_the_older_ones_values_and_holds_the_heal() {
     let read = find(&second, |e| matches!(e, Effect::ReadComposerOptions { .. })).expect("its values are read");
     let update = event(json!({ "_onConfigOptionsUpdate": { "sessionId": "s1", "configOptions": effort_and_tone("high", "dry") } }));
     apply(&mut state, update);
-    // As an options update leaves it that came while a heal ran.
-    state.book.heal_rerun.insert("s1".into());
     let asked = apply(&mut state, Event::ControlSet(find(&first, set_option).expect("the effort"), None));
     assert_eq!(sets(&asked), Vec::<String>::new(), "the first pick is over");
-    assert!(state.book.heal_rerun.contains("s1"), "the heal still waits");
+    assert!(find(&asked, |e| matches!(e, Effect::ReadComposerOptions { .. })).is_none(), "the heal still waits: {asked:?}");
 
     let saved = json!({ "modelValues": { "m2": { "tone": "warm" } } });
     let setting = apply(&mut state, Event::ComposerOptionsRead(read, saved));

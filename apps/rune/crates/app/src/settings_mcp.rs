@@ -71,6 +71,8 @@ pub struct McpUi {
     /// The model may run a queued registry write in this step: a page write or a registry answer.
     pub registry_step: bool,
     pub polls: Vec<Poll>,
+    /// The sign-in pages flows just got, for the next poll to open.
+    pub sign_in_pages: Vec<String>,
     pub dialog: Option<crate::settings_mcp_dialog::ServerDialog>,
     pub paste: crate::settings_mcp_dialog::PasteUi,
     /// The catalog under the added servers.

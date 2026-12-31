@@ -312,6 +312,10 @@ pub enum Event {
     RetryCrashedSession(String, #[serde(default)] Option<super::RetryWire>),
     #[serde(rename = "sendPrompt")]
     SendPrompt(String, String),
+    /// A new chat's first prompt waits for the launcher's picks; it comes with
+    /// [`SendOptions::leads_queue`].
+    #[serde(rename = "holdForLaunch")]
+    HoldForLaunch(String),
     #[serde(rename = "sendPromptBlocks")]
     SendPromptBlocks(String, Vec<Value>, #[serde(default)] Option<SendOptions>),
     #[serde(rename = "cancelPrompt")]
@@ -447,6 +451,9 @@ pub enum Event {
     /// What an [`Effect::ReadSessionPayload`] read.
     #[serde(skip_deserializing)]
     SessionPayloadRead(Effect, PayloadReadOutcome),
+    /// An [`Effect::ReadAgentConfigs`] for this history open is over.
+    #[serde(skip_deserializing)]
+    AgentConfigsRead(super::history::OpenId),
     /// The user picked a permission option; none cancels the request.
     #[serde(rename = "respondPermission")]
     RespondPermission(String, #[serde(default)] Option<String>),

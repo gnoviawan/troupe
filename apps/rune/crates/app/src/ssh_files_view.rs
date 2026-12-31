@@ -10,14 +10,14 @@ use model::ssh::sftp::Entry;
 use rune::{El, Tx, col, el, icon, row, text, text_input};
 use theme::Tokens;
 use ui::ThinBar as _;
-use ui::overlay::Modal;
+use ui::overlay::{ConfirmDialog, Modal};
 use ui::type_::{MONO_XS, MONO_XS_MEDIUM, TEXT_SM, TEXT_SM_SEMIBOLD, TEXT_XS, TEXT_XS_MEDIUM, TEXT_XS_SEMIBOLD, mono};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
 use crate::ssh::sftp_editor::{is_save_chord, path_segments};
 use crate::ssh::{FILE_EDITOR, NAME_DIALOG, NameKind, REMOTE_CONFIRM, RemoteConfirm, UNSAVED_FILE};
-use crate::ssh_view::{Confirm, confirm, glyph};
+use crate::ssh_view::{split_question, Confirm, confirm, glyph};
 
 fn fingerprint(t: &Tokens, value: &str, key: String) -> El {
     let c = &t.colors;
@@ -310,7 +310,8 @@ fn remote_confirm(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
     let (title, message, label) = match pending {
         RemoteConfirm::Delete { entry, host, .. } => {
             let (title, message) = messages::delete_remote(&entry.name, entry.is_dir(), host);
-            (title.to_owned(), message, "Delete")
+            let (title, message) = split_question(message, title);
+            (title, message, "Delete")
         }
         RemoteConfirm::Replace { dir, conflicts, host, .. } => {
             let (title, message) = messages::replace_remote(conflicts, dir, host);
@@ -349,12 +350,12 @@ fn name_dialog(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         .w_full()
         .gap(8.0)
         .justify_end()
-        .child(Button::new("Cancel").variant(ButtonVariant::Ghost).size(ButtonSize::Sm).build(t).key("cancel").on_press(|s: &mut State| {
+        .child(Button::new("Cancel").variant(ButtonVariant::Outline).size(ButtonSize::Sm).build(t).key("cancel").on_press(|s: &mut State| {
             s.ssh.naming = None;
             s.close(NAME_DIALOG);
         }))
         .child(Button::new(label).size(ButtonSize::Sm).build(t).key("sftp-name-submit").on_press(|s: &mut State| s.sftp_submit_name()));
-    Modal::new(NAME_DIALOG, title).width(400.0).child(col().w_full().gap(16.0).child(input).child(footer)).open(true).on_close(|s: &mut State| {
+    Modal::new(NAME_DIALOG, title).width(400.0).child(col().w_full().gap(16.0).child(input).child(footer)).open(true).keep_typed(ui::overlay::typed([&s.ssh.name])).on_close(|s: &mut State| {
         s.ssh.naming = None;
         s.close(NAME_DIALOG);
     })
@@ -399,7 +400,7 @@ fn file_editor(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         .gap(8.0)
         .items_center()
         .child(text(file.path.clone()).font(MONO_XS).color(c.muted_foreground).grow(1.0).min_w(0.0).single_line().truncate())
-        .child(Button::new("Close").variant(ButtonVariant::Ghost).size(ButtonSize::Sm).build(t).key("sftp-file-close").on_press(|s: &mut State| s.sftp_close_file()))
+        .child(Button::new("Close").variant(ButtonVariant::Outline).size(ButtonSize::Sm).build(t).key("sftp-file-close").on_press(|s: &mut State| s.sftp_close_file()))
         .child(
             Button::new(save_label)
                 .size(ButtonSize::Sm)
@@ -415,36 +416,14 @@ fn file_editor(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
 /// The `"Unsaved changes"` confirmation over a dirty SFTP file editor (`SSHFileEditor`).
 fn unsaved_file_confirm(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
     let Some(file) = s.ssh.model.editing_file.as_ref().filter(|_| s.overlays.is_open(UNSAVED_FILE)) else { return };
-    let c = &t.colors;
-    let body = text(format!("“{}” has unsaved changes.", file.name))
-        .font(TEXT_SM)
-        .color(c.muted_foreground);
-    let keep = Button::new("Keep editing")
-        .variant(ButtonVariant::Outline)
-        .size(ButtonSize::Sm)
-        .build(t)
-        .key("sftp-unsaved-keep")
-        .autofocus()
-        .on_press(|s: &mut State| s.sftp_keep_editing_file());
-    let save = Button::new("Save")
-        .size(ButtonSize::Sm)
-        .disabled(s.ssh.file_saving)
-        .build(t)
-        .key("sftp-unsaved-save")
-        .on_press(|s: &mut State| s.sftp_save_file());
-    let discard = Button::new("Discard")
-        .variant(ButtonVariant::Destructive)
-        .size(ButtonSize::Sm)
-        .build(t)
-        .key("sftp-unsaved-discard")
-        .on_press(|s: &mut State| s.sftp_discard_file());
-    Modal::new(UNSAVED_FILE, "Unsaved changes")
-        .width(360.0)
-        .child(body)
-        .footer(keep)
-        .footer(save)
-        .footer(discard)
+    ConfirmDialog::new(UNSAVED_FILE, format!("Save changes to “{}”?", file.name), "They are lost if you discard them.")
+        .cancel_label("Keep editing")
+        .secondary("Discard", |s: &mut State| s.sftp_discard_file())
+        .confirm_label("Save")
+        .loading(s.ssh.file_saving)
+        .loading_label("Saving…")
         .open(true)
-        .on_close(|s: &mut State| s.sftp_keep_editing_file())
+        .on_cancel(|s: &mut State| s.sftp_keep_editing_file())
+        .on_confirm(|s: &mut State| s.sftp_save_file())
         .build(t, layer);
 }

@@ -20,7 +20,8 @@ impl Drop for TempTree {
 }
 
 fn write_skill(root: &Path, folder: &str, frontmatter_name: Option<&str>) -> PathBuf {
-    let dir = root.join(folder);
+    // Callers join `a/b` roots; the index returns native separators.
+    let dir = root.components().collect::<PathBuf>().join(folder);
     fs::create_dir_all(&dir).unwrap();
     let skill_md = dir.join("SKILL.md");
     let body = match frontmatter_name {

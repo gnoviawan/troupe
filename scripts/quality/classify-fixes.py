@@ -79,6 +79,7 @@ out.append("Rows were first classified by which paths each commit touched (`scri
 out.append("## Status values\n")
 out.append("- **in scope / todo**: needs a property test")
 out.append("- **tested**: the test exists, and fails without the fix")
+out.append("- **read**: the rule holds in Rune and a test names it, checked by reading the code only")
 out.append("- **no property**: there's nothing to state as a property; the reason is given")
 out.append("- **skipped**: out of scope; the reason is given")
 out.append("- **needs Rune check**: a renderer-only fix; it's in scope only if `apps/rune/crates/model` has the same logic")

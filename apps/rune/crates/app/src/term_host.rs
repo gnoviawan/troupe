@@ -13,17 +13,27 @@ use client::terminal::{self, Command, Output};
 use client::{CallId, Config};
 use rune::Waker;
 use serde_json::json;
-use troupe_protocol::terminal::WebTerminalRequestType;
+use troupe_protocol::terminal::{TerminalStateSnapshot, WebTerminalRequestType};
 use troupe_term::Term;
 
 pub type Cells = Arc<Mutex<Term>>;
-type Shared = Arc<Mutex<BTreeMap<String, Cells>>>;
+type Shared = Arc<Mutex<BTreeMap<String, Slot>>>;
+
+/// One open terminal: its cells, and the text it starts with (a restored tab's history), which
+/// a replay from the start keeps.
+struct Slot {
+    cells: Cells,
+    history: Vec<String>,
+}
 
 /// What the link reports to the app.
 #[derive(Debug)]
 pub enum TermEvent {
     /// A terminal's cells changed.
     Changed(String),
+    /// The link attached to a terminal, which is in this state now. Its changes while the link
+    /// was away sent no event here.
+    Attached(String, TerminalStateSnapshot),
     /// Anything else the machine said (replies, lifecycle events, lost claims, status).
     Link(Output),
 }
@@ -47,7 +57,11 @@ impl Feed {
     }
 
     fn cells(&self, id: &str) -> Option<Cells> {
-        self.shared.lock().ok()?.get(id).cloned()
+        self.shared.lock().ok()?.get(id).map(|slot| slot.cells.clone())
+    }
+
+    fn history(&self, id: &str) -> Vec<String> {
+        self.shared.lock().ok().and_then(|map| map.get(id).map(|slot| slot.history.clone())).unwrap_or_default()
     }
 
     /// Parses `bytes` into the terminal's cells in slices, so the view never waits long for the
@@ -55,9 +69,11 @@ impl Feed {
     fn absorb(&mut self, id: &str, reset: bool, bytes: &[u8]) -> Option<Command> {
         let cells = self.cells(id)?;
         let mut replies = Vec::new();
+        let history = if reset { self.history(id) } else { Vec::new() };
         if reset && let Ok(mut term) = cells.lock() {
             let (cols, rows, scrollback) = (term.cols() as u16, term.rows() as u16, term.scrollback());
             *term = Term::with_scrollback(cols, rows, scrollback);
+            crate::term_history::fill(&mut term, &history);
         }
         for slice in bytes.chunks(16 * 1024) {
             let Ok(mut term) = cells.lock() else { return None };
@@ -82,7 +98,8 @@ impl Feed {
     fn output(&mut self, output: Output, events: &mut Vec<TermEvent>, writes: &mut Vec<Command>) {
         let (id, reset, bytes) = match output {
             Output::Data { terminal_id, bytes, .. } => (terminal_id, false, bytes),
-            Output::Replay { terminal_id, reset, mut bytes, gap, .. } => {
+            Output::Replay { terminal_id, reset, mut bytes, gap, snapshot } => {
+                events.push(TermEvent::Attached(terminal_id.clone(), snapshot));
                 if gap {
                     log::info!("[term] {terminal_id} replay lost output; the screen may be incomplete");
                     bytes.extend_from_slice(GAP_MARKER.as_bytes());
@@ -125,7 +142,8 @@ mod imp {
     }
 
     impl TermHost {
-        pub fn connect(config: Config, wake: Waker) -> TermHost {
+        /// `awaits_route`: the link dials nothing before its first [`Command::Route`].
+        pub fn connect(config: Config, wake: Waker, awaits_route: bool) -> TermHost {
             let (commands, inbox) = mpsc::channel::<Command>();
             let (outbox, events) = mpsc::channel();
             let shared = Shared::default();
@@ -133,7 +151,8 @@ mod imp {
             thread::Builder::new()
                 .name("troupe-terminal".into())
                 .spawn(move || {
-                    let mut driver = Driver::new(terminal::TerminalClient::new(config));
+                    let mut driver =
+                        Driver::new(terminal::TerminalClient::new(config).awaiting_route(awaits_route));
                     driver.start();
                     loop {
                         loop {
@@ -180,8 +199,8 @@ mod imp {
             self.events.try_iter().collect()
         }
 
-        pub fn open(&mut self, id: &str, cols: u16, rows: u16, scrollback: usize) -> Cells {
-            open(&self.shared, id, cols, rows, scrollback)
+        pub fn open(&mut self, id: &str, cols: u16, rows: u16, scrollback: usize, history: Vec<String>) -> Cells {
+            open(&self.shared, id, cols, rows, scrollback, history)
         }
 
         pub fn forget(&mut self, id: &str) {
@@ -194,6 +213,7 @@ mod imp {
 
 #[cfg(target_arch = "wasm32")]
 mod imp {
+    use std::cell::Cell;
     use std::collections::VecDeque;
     use std::rc::Rc;
 
@@ -216,6 +236,37 @@ mod imp {
     /// rather than let a flood grow the queue without bound.
     const MAX_BACKLOG: usize = 4 * 1024 * 1024;
 
+    /// How long the page was hidden. The browser's event notes it, because a phone can freeze a
+    /// hidden page before the app runs again.
+    #[derive(Default)]
+    struct Away {
+        /// When the page was hidden, in milliseconds by the wall clock.
+        hidden_at: Cell<Option<f64>>,
+        /// The seconds it was away, once it is back and until the link is told.
+        returned: Cell<Option<f64>>,
+    }
+
+    impl Away {
+        fn follow(away: &Rc<Away>, wake: Waker) -> Option<crate::host::VisibilityListener> {
+            let away = away.clone();
+            let note = move || {
+                let now = js_sys::Date::now();
+                if crate::host::page_hidden() {
+                    if away.hidden_at.get().is_none() {
+                        away.hidden_at.set(Some(now));
+                    }
+                } else if let Some(at) = away.hidden_at.take() {
+                    // The longest time counts when the link hasn't heard of the one before.
+                    away.returned.set(Some(((now - at) / 1000.0).max(away.returned.get().unwrap_or(0.0))));
+                    wake();
+                }
+            };
+            // A page that opened hidden.
+            note();
+            crate::host::VisibilityListener::install(note)
+        }
+    }
+
     pub struct TermHost {
         driver: WebDriver<terminal::TerminalClient>,
         queued: Vec<Command>,
@@ -228,14 +279,19 @@ mod imp {
         /// The output bytes in `backlog`.
         backlog_bytes: usize,
         armed: Option<f64>,
+        away: Rc<Away>,
+        _listener: Option<crate::host::VisibilityListener>,
     }
 
     impl TermHost {
-        pub fn connect(config: Config, wake: Waker) -> TermHost {
+        /// `awaits_route`: the link dials nothing before its first [`Command::Route`].
+        pub fn connect(config: Config, wake: Waker, awaits_route: bool) -> TermHost {
             let notify = wake.clone();
             let shared = Shared::default();
+            let client = terminal::TerminalClient::new(config).awaiting_route(awaits_route);
+            let (away, wake_on_return) = (Rc::<Away>::default(), wake.clone());
             TermHost {
-                driver: WebDriver::new(terminal::TerminalClient::new(config), Rc::new(move || notify())),
+                driver: WebDriver::new(client, Rc::new(move || notify())),
                 queued: Vec::new(),
                 started: false,
                 wake,
@@ -244,6 +300,8 @@ mod imp {
                 backlog: VecDeque::new(),
                 backlog_bytes: 0,
                 armed: None,
+                _listener: Away::follow(&away, wake_on_return),
+                away,
             }
         }
 
@@ -257,6 +315,9 @@ mod imp {
             if !self.started {
                 self.started = true;
                 outputs.extend(self.driver.pump(Some(Event::Start), now));
+            }
+            if let Some(away_s) = self.away.returned.take() {
+                outputs.extend(self.driver.pump(Some(Event::Command(Command::Returned { away_s })), now));
             }
             for command in std::mem::take(&mut self.queued) {
                 outputs.extend(self.driver.pump(Some(Event::Command(command)), now));
@@ -285,8 +346,8 @@ mod imp {
             events
         }
 
-        pub fn open(&mut self, id: &str, cols: u16, rows: u16, scrollback: usize) -> Cells {
-            open(&self.shared, id, cols, rows, scrollback)
+        pub fn open(&mut self, id: &str, cols: u16, rows: u16, scrollback: usize, history: Vec<String>) -> Cells {
+            open(&self.shared, id, cols, rows, scrollback, history)
         }
 
         pub fn forget(&mut self, id: &str) {
@@ -317,9 +378,14 @@ mod imp {
 
 /// The cells of terminal `id`, made at `cols` x `rows` with `scrollback` lines the first time.
 /// A later open keeps the buffer the terminal already has.
-fn open(shared: &Shared, id: &str, cols: u16, rows: u16, scrollback: usize) -> Cells {
+fn open(shared: &Shared, id: &str, cols: u16, rows: u16, scrollback: usize, history: Vec<String>) -> Cells {
     let mut map = shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    map.entry(id.to_owned()).or_insert_with(|| Arc::new(Mutex::new(Term::with_scrollback(cols, rows, scrollback)))).clone()
+    let slot = map.entry(id.to_owned()).or_insert_with(|| {
+        let mut term = Term::with_scrollback(cols, rows, scrollback);
+        crate::term_history::fill(&mut term, &history);
+        Slot { cells: Arc::new(Mutex::new(term)), history }
+    });
+    slot.cells.clone()
 }
 
 #[cfg(test)]

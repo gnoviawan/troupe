@@ -2068,3 +2068,72 @@ async fn in_flight_session_writes_refuse_after_revoke_while_writer_is_held() {
         state.pty.force_kill(&session.id).await.unwrap();
     }
 }
+
+/// The branch, the folder and the exit code change between the moment an attach reads the
+/// terminal's state and the moment it is sent. The client hears the state first, then the changes,
+/// in order. Without an attach they go out at once.
+#[tokio::test]
+async fn state_changes_during_an_attach_are_sent_after_its_state() {
+    use crate::trackers::terminal_events::TerminalEvent;
+    let changes = || {
+        let terminal_id = || "test".to_string();
+        let branch = |name: &str| TerminalEvent::GitBranchChanged {
+            terminal_id: terminal_id(),
+            branch: Some(name.into()),
+        };
+        [
+            branch("one"),
+            TerminalEvent::CwdChanged {
+                terminal_id: terminal_id(),
+                cwd: "/new".into(),
+            },
+            TerminalEvent::ExitCodeChanged {
+                terminal_id: terminal_id(),
+                exit_code: 3,
+            },
+            TerminalEvent::GitStatusChanged {
+                terminal_id: terminal_id(),
+                status: None,
+            },
+            branch("two"),
+        ]
+    };
+    let mut ctx = super::tests::gate_test_ctx(true);
+    let (tx, mut rx) = mpsc::channel(32);
+    let _attaching = ctx.begin_attach("test", None);
+    for event in changes() {
+        forward_or_buffer_hub_event(&event, &ctx.authorized, &ctx.attaching, &tx, None)
+            .await
+            .unwrap();
+    }
+    assert!(rx.try_recv().is_err(), "nothing goes before the state");
+    tx.send(Message::Text("the state".into())).await.unwrap();
+    ctx.finish_attach(&tx, "test", 0).await.unwrap();
+    let mut sent = Vec::new();
+    while let Ok(Message::Text(text)) = rx.try_recv() {
+        sent.push(match text.as_str() {
+            "the state" => "state".to_string(),
+            text => {
+                let frame: serde_json::Value = serde_json::from_str(text).unwrap();
+                let payload = &frame["payload"];
+                let kind = payload["type"].as_str().unwrap();
+                format!("{kind} {}", payload["branch"].as_str().unwrap_or_default())
+            }
+        });
+    }
+    let expected = [
+        "state",
+        "git_branch_changed one",
+        "cwd_changed ",
+        "exit_code_changed ",
+        "git_status_changed ",
+        "git_branch_changed two",
+    ];
+    assert_eq!(sent, expected);
+
+    let [first, ..] = changes();
+    forward_or_buffer_hub_event(&first, &ctx.authorized, &ctx.attaching, &tx, None)
+        .await
+        .unwrap();
+    assert!(rx.try_recv().is_ok(), "the attach is over");
+}

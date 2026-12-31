@@ -161,7 +161,10 @@ pub(super) async fn close_overtaken_reopen<T>(
 
 /// The answer to `request`, or an error when it did not come within
 /// [`ANSWER_LIMIT`]. The connection drops an answer that comes later.
-async fn answer_in_time<T>(method: &str, request: impl Future<Output = T>) -> Result<T, String> {
+pub(super) async fn answer_in_time<T>(
+    method: &str,
+    request: impl Future<Output = T>,
+) -> Result<T, String> {
     tokio::time::timeout(ANSWER_LIMIT, request)
         .await
         .map_err(|_| format!("the agent did not answer {method} within {ANSWER_LIMIT:?}"))

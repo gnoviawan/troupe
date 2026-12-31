@@ -489,9 +489,9 @@ impl Emu {
         // The cursor may now sit where the last character never was.
         self.preceding = 0;
         self.mark_wrap = false;
-        self.normal.resize(old, cols, rows, self.scrollback);
+        self.normal.resize(old, cols, rows, self.scrollback, Some(&mut self.prompt_mark));
         if self.alt_active {
-            self.alt.resize(old, cols, rows, 0);
+            self.alt.resize(old, cols, rows, 0, None);
         } else {
             self.alt = Buffer::new(cols, rows, 0);
             self.alt.lines.clear();

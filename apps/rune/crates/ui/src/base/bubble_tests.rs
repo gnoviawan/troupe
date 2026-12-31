@@ -36,3 +36,18 @@ fn reactions_hang_8_px_in_from_the_trailing_edge_and_10_px_below() {
         assert!((b[1] + b[3] + 10.0 - (r[1] + r[3])).abs() < 0.5, "{align:?}: 10 px below: {b:?} {r:?}");
     }
 }
+
+/// A path, a key or a hash has no place to break.
+#[test]
+fn a_long_word_breaks_inside_the_bubble() {
+    let view = |_: &(), _: &mut Cx<()>| {
+        let t = theme::tokens("termul", true);
+        col().w(300.0).child(Bubble::new("a1b2c3d4".repeat(40)).variant(BubbleVariant::Secondary).build(t).key("b"))
+    };
+    let mut rt = Runtime::new((), view, (300.0, 400.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    let found = rt.elements();
+    let bubble = found.iter().find(|e| e.key.as_deref() == Some("b")).expect("the bubble").rect;
+    assert!(bubble[0] >= 0.0 && bubble[2] <= 300.0, "{bubble:?}");
+    assert!(bubble[3] > 60.0, "on several lines: {bubble:?}");
+}

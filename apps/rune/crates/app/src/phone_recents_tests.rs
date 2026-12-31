@@ -924,3 +924,25 @@ fn the_recents_sheet_closes_once_its_chat_leaves_the_list() {
     assert!(!rt.state.overlays.is_open(crate::phone::RECENTS), "Back never lands on a sheet nobody sees");
     assert!(rt.state.overlays.is_open(crate::DRAWER), "the drawer under it stays");
 }
+
+/// A chat is named after its first message, which can be long. Its status, time and ⋯ stay on screen.
+#[test]
+fn a_long_chat_title_is_cut_and_its_menu_button_stays_on_screen() {
+    let title = "Find out why the nightly build fails on the second runner when the cache was written by the first one";
+    let mut s = seeded(&[("c1", Some("p-a"), DAY)], json!({}));
+    s.session.chats.list_mut().iter_mut().find(|c| c.session_id == "c1").expect("the chat").title = title.into();
+    let mut rt = runtime_with(s, PHONE);
+    open_drawer(&mut rt);
+    for _ in 0..10 {
+        rt.frame(0.1);
+    }
+    let row = element(&rt, "recent-c1");
+    let inside = |e: &rune::ElementInfo| !e.exiting && e.path.starts_with(&row.path);
+    let elements = rt.elements();
+    let words = elements.iter().find(|e| inside(e) && e.text.as_deref() == Some(title)).expect("the title");
+    let more = elements.iter().find(|e| inside(e) && e.key.as_deref() == Some("actions")).expect("the menu button").rect;
+    let drawer = element(&rt, crate::DRAWER).rect;
+    assert!(words.text_cut, "the title is cut");
+    assert!(words.rect[0] + words.rect[2] <= more[0], "before the menu button: {:?} {more:?}", words.rect);
+    assert!(more[2] >= 44.0 && more[0] + more[2] <= drawer[0] + drawer[2], "which is whole, in the drawer: {more:?} {drawer:?}");
+}

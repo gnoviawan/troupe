@@ -230,7 +230,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, height: f32, layer: &mu
     let c = &t.colors;
     let h = &s.session.terms.history;
     let mut filter_layer = Vec::new();
-    let filter = Select::new(FILTER, &["This Project", "All Projects"])
+    let filter = Select::new(FILTER, &["This project", "All projects"])
         .value(Some(usize::from(h.all_projects)))
         .label("Filter")
         .width(140.0)
@@ -257,7 +257,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, height: f32, layer: &mu
                 .gap(8.0)
                 .items_center()
                 .child(icon(glyph("History"), 18.0).color(c.muted_foreground).a11y_hidden())
-                .child(text("Command History").font(TEXT_SM_MEDIUM).color(c.foreground).role("heading")),
+                .child(text("Command history").font(TEXT_SM_MEDIUM).color(c.foreground).role("heading")),
         )
         .child(filter);
     let field = text_input(&h.query, TEXT_SM)
@@ -265,7 +265,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, height: f32, layer: &mu
         .align_y(rune::Align::Center)
         .key("command-history-search")
         .label("Search commands")
-        .placeholder("Search commands...".to_owned(), c.muted_foreground)
+        .placeholder("Search commands…".to_owned(), c.muted_foreground)
         .color(c.foreground)
         .w_full()
         .px(12.0)
@@ -346,7 +346,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, height: f32, layer: &mu
         col().w_full().h(height * 0.5).child(list).scroll(rune::ScrollSpec { stick_bottom: false }).thin_bar(t)
     };
     let can_clear = !h.all_projects && !h.clearing && s.active_project().and_then(|p| h.loaded.get(&p.id)).is_some_and(|l| !l.is_empty());
-    let mut clear = ui::base::Button::new(if h.clearing { "Clearing..." } else { "Clear History" })
+    let mut clear = ui::base::Button::new(if h.clearing { "Clearing…" } else { "Clear history" })
         .variant(ui::base::ButtonVariant::Ghost)
         .size(if ui::pointer::coarse() { ui::base::ButtonSize::Touch } else { ui::base::ButtonSize::Xs })
         .icon(glyph("Trash2"))
@@ -374,7 +374,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, height: f32, layer: &mu
     let card = col()
         .key("command-history-panel")
         .role("dialog")
-        .label("Command History")
+        .label("Command history")
         .w_full()
         .max_w(672.0)
         .radius(12.0)
@@ -392,13 +392,14 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, height: f32, layer: &mu
     layer.extend(filter_layer);
     ConfirmDialog::new(
         CONFIRM,
-        "Clear Command History",
-        "Are you sure you want to clear the command history for this project? This action cannot be undone.",
+        "Clear this project's command history?",
+        "This cannot be undone.",
     )
     .confirm_label("Clear")
     .cancel_label("Cancel")
     .variant(ConfirmVariant::Danger)
     .loading(h.clearing)
+    .loading_label("Clearing…")
     .open(s.overlays.is_open(CONFIRM))
     .on_cancel(|s: &mut State| s.close(CONFIRM))
     .on_confirm(|s: &mut State| s.clear_command_history())

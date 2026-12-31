@@ -108,7 +108,7 @@ fn a_switched_quick_chats_own_row_deletes_its_own_session() {
     open_delete(&mut rt, "q0");
     let shown = texts(&rt);
     assert!(
-        shown.iter().any(|t| t == "Delete “switch test”? Files the agent created in this chat’s folder are deleted too."),
+        shown.iter().any(|t| t == "Delete “switch test”?") && shown.iter().any(|t| t == "Files the agent created in this chat’s folder are deleted too."),
         "{shown:?}"
     );
     tap(&mut rt, "confirm");
@@ -127,9 +127,11 @@ fn a_switched_quick_chats_own_row_copies_its_own_reference_and_id() {
     assert!(reference.starts_with("Troupe chat: switch test\nChat ID: q0\n"), "{reference}");
     rt.update(|s, _| s.close(CHAT_MENU));
     rt.frame(0.016);
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
     menu_item(&mut rt, "q0", "Copy chat ID");
-    let copied: Vec<Option<String>> = rt.state.toasts.visible().iter().filter(|t| t.title == "Chat ID copied").map(|t| t.description.clone()).collect();
-    assert_eq!(copied, [Some("q0".to_owned())]);
+    assert_eq!(clipboard.text().as_deref().map(String::as_str), Some("q0"));
+    assert!(rt.state.toasts.visible().is_empty(), "a copy that worked raises no toast");
 }
 
 #[test]
@@ -172,13 +174,13 @@ fn the_phone_recents_sheet_still_deletes_the_whole_conversation() {
 }
 
 #[test]
-fn the_quick_chat_confirm_reads_reacts_copy() {
+fn the_quick_chat_confirm_asks_and_says_what_goes_with_it() {
     let mut rt = switched_quick_chat();
     open_delete(&mut rt, "q1");
     let shown = texts(&rt);
-    assert!(shown.iter().any(|t| t == "Delete quick chat"), "{shown:?}");
+    assert!(shown.iter().any(|t| t == "Delete “Scratch”?"), "{shown:?}");
     assert!(
-        shown.iter().any(|t| t == "Delete “Scratch”? Files the agent created in this chat’s folder are deleted too."),
+        shown.iter().any(|t| t == "Files the agent created in this chat’s folder are deleted too."),
         "{shown:?}"
     );
 }
@@ -189,11 +191,11 @@ fn each_kind_of_chat_reads_its_own_confirm() {
     assert_eq!(delete_scope(&older, false), DeleteScope::Older);
     assert_eq!(
         delete_copy(&older, DeleteScope::Older),
-        ("Delete older chat", "Delete “Untitled Chat”? This removes the chat record. Files in the original folder are kept.".to_owned())
+        ("Delete “Untitled Chat”?".to_owned(), "This removes the chat record. Files in the original folder are kept.")
     );
     let project = chat(json!({ "sessionId": "c1", "projectId": "p-a", "title": "Plan", "lastActivityAt": 0.0 }));
     assert_eq!(delete_scope(&project, false), DeleteScope::Conversation);
-    assert_eq!(delete_copy(&project, DeleteScope::Conversation), ("Delete chat", "Delete “Plan”? This action cannot be undone.".to_owned()));
+    assert_eq!(delete_copy(&project, DeleteScope::Conversation), ("Delete “Plan”?".to_owned(), "This cannot be undone."));
 }
 
 #[test]

@@ -22,6 +22,11 @@ use crate::composer::Host;
 use crate::sync::{Pending, Shared};
 
 const REMOVE_CONFIRM: &str = "remove-custom-agent";
+
+/// An agent row's Copy JSON button in [`State::mark_copied`].
+fn copy_json_key(entry: &str) -> String {
+    format!("agent-json-{entry}")
+}
 /// How long after the link goes live the first background check waits.
 const FIRST_CHECK_DELAY_S: f64 = 5.0;
 
@@ -408,7 +413,7 @@ impl State {
         match rules::export_config(&config) {
             Ok(json) => {
                 tx.copy(json);
-                self.toasts.push(self.now, ToastKind::Success, format!("Copied {} config JSON", entry.agent_name), None);
+                self.mark_copied(&copy_json_key(entry_id), tx);
             }
             Err(_) => {
                 log::error!("[AcpAgentsSettings:copyJson] Failed to copy a custom agent config");
@@ -519,12 +524,13 @@ pub fn available(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>
         let busy = ui.busy.contains(&id);
         ConfirmDialog::new(
             REMOVE_CONFIRM,
-            "Remove custom agent",
-            format!("Remove \"{name}\" from Agent chats? Its saved configuration will be deleted. This action cannot be undone."),
+            format!("Remove \"{name}\"?"),
+            "It leaves Agent chats and its saved configuration is deleted. This cannot be undone.",
         )
         .variant(ConfirmVariant::Danger)
         .confirm_label("Remove")
         .loading(busy)
+        .loading_label("Removing…")
         .open(true)
         .on_cancel(|s: &mut State| s.agents_ui.removing = None)
         .on_confirm(move |s: &mut State| s.agents_delete(&id, &name, true))
@@ -600,10 +606,11 @@ fn agent_row(s: &State, t: &'static Tokens, entry: &SupportedEntry, drift: &rule
     {
         let (copy_id, id, name) = (entry.id.clone(), config.id.clone(), entry.agent_name.clone());
         let busy = s.agents_ui.busy.contains(&config.id);
-        let copy = Button::new("Copy JSON")
+        let (copy_label, copy_glyph) = s.copy_words(&copy_json_key(&entry.id), "Copy JSON");
+        let copy = Button::new(copy_label)
             .variant(ButtonVariant::Ghost)
             .size(ButtonSize::Sm)
-            .icon(glyph("Clipboard"))
+            .icon(copy_glyph)
             .build(t)
             .key("copy-json")
             .on_press(move |s: &mut State, tx: &mut rune::Tx| s.agents_copy_json(&copy_id, tx));

@@ -13,10 +13,10 @@ fn a_reminder_holds_the_toast_back_for_a_day() {
 fn the_available_toast_words_follow_the_channel_and_the_mode() {
     assert_eq!(available_title(Channel::Stable), "Update available");
     assert_eq!(available_title(Channel::Nightly), "Nightly update available");
-    assert_eq!(available_description("0.7.1", false), "Version 0.7.1 is ready to download.");
-    assert_eq!(available_description("0.7.1", true), "Version 0.7.1 is available. Update with yay.");
-    assert_eq!(available_action(false), "Download");
-    assert_eq!(available_action(true), "Use yay");
+    assert_eq!(available_description("0.7.1", false, false), "Version 0.7.1 is ready to download.");
+    assert_eq!(available_description("0.7.1", true, false), "Version 0.7.1 is available. Update with yay.");
+    assert_eq!(available_action(false, false), "Download");
+    assert_eq!(available_action(true, false), "Use yay");
     assert_eq!(YAY_COMMAND, "yay -S termul-manager");
 }
 

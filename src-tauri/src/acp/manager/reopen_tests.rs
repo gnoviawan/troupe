@@ -68,7 +68,7 @@ for line in sys.stdin:
         send({"jsonrpc": "2.0", "id": rid, "result": {}})
 "#;
 
-fn run_git_checked(cwd: &Path, args: &[&str]) {
+pub(super) fn run_git_checked(cwd: &Path, args: &[&str]) {
     let output = Command::new("git")
         .args(args)
         .current_dir(cwd)
@@ -83,7 +83,7 @@ fn run_git_checked(cwd: &Path, args: &[&str]) {
     );
 }
 
-fn init_git_repo(repo_dir: &Path) {
+pub(super) fn init_git_repo(repo_dir: &Path) {
     std::fs::create_dir_all(repo_dir).unwrap();
     run_git_checked(repo_dir, &["init"]);
     run_git_checked(repo_dir, &["config", "user.email", "test@example.com"]);
@@ -748,4 +748,193 @@ async fn load_session_recovers_via_session_list_fallback_and_persists_cwd() {
     acp.kill_all().await;
     persistence.shutdown().await.unwrap();
     let _ = std::fs::remove_dir_all(&base);
+}
+
+/// An agent that goes silent ends the reopen after the time limit, wherever it does: on the first
+/// request, on the list of sessions, or on the request for the folder that it named.
+#[tokio::test(start_paused = true)]
+async fn a_silent_agent_does_not_hang_the_reopen() {
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Silent {
+        FirstRequest,
+        List,
+        Retry,
+    }
+    let base = std::env::temp_dir().join(format!("troupe-reopen-silent-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&base).unwrap();
+    let (main_repo, worktree_dir) = init_repo_with_worktree(&base);
+    let main_str = main_repo.to_string_lossy().to_string();
+    let wt_str = worktree_dir.to_string_lossy().to_string();
+
+    for silent in [Silent::FirstRequest, Silent::List, Silent::Retry] {
+        let state = Mutex::new(DriverState::new());
+        let (main, named) = (main_str.clone(), wt_str.clone());
+        let reopen = run_session_reopen_with(
+            ReopenRequest {
+                op: "session/resume",
+                session_id: "ses_silent",
+                cwd: &main_str,
+                additional_directories: &[],
+                supports_session_list: true,
+            },
+            &state,
+            move |cwd, _dirs| {
+                let named = (silent == Silent::Retry).then(|| named.clone());
+                let hangs = silent == Silent::FirstRequest || cwd != main;
+                async move {
+                    if hangs {
+                        std::future::pending::<()>().await;
+                    }
+                    Err::<ResumeSessionResponse, _>(cwd_mismatch_error(
+                        "ses_silent",
+                        &cwd,
+                        named.as_deref(),
+                    ))
+                }
+            },
+            |_cursor| std::future::pending(),
+        );
+        // The clock is paused, so an hour passes at once.
+        let error = tokio::time::timeout(Duration::from_secs(3600), reopen)
+            .await
+            .unwrap_or_else(|_| panic!("{silent:?}: the reopen hangs"))
+            .err()
+            .unwrap_or_else(|| panic!("{silent:?}: nothing was opened"));
+        // Without the list, the agent's own refusal is what the user can act on.
+        assert_eq!(
+            error.contains("timed out"),
+            silent != Silent::List,
+            "{silent:?}: {error}"
+        );
+        assert_eq!(state.lock().session_root("ses_silent"), None, "{silent:?}");
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Writes down that a reopen was asked for, and answers it once the test says so.
+const WAITING_MOCK_AGENT: &str = r#"
+import json, os, sys, time
+
+base = os.environ["MOCK_BASE"]
+
+def send(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+for line in sys.stdin:
+    if not line.strip():
+        continue
+    msg = json.loads(line)
+    method, rid = msg.get("method"), msg.get("id")
+    if method == "initialize":
+        send({"jsonrpc": "2.0", "id": rid, "result": {
+            "protocolVersion": 1,
+            "agentCapabilities": {
+                "loadSession": True,
+                "sessionCapabilities": {"resume": {}, "close": {}},
+            },
+            "authMethods": [],
+        }})
+    elif method in ("session/resume", "session/load"):
+        open(os.path.join(base, "asked"), "w").close()
+        while not os.path.exists(os.path.join(base, "answer")):
+            time.sleep(0.01)
+        send({"jsonrpc": "2.0", "id": rid, "result": {}})
+    elif rid is not None:
+        send({"jsonrpc": "2.0", "id": rid, "result": {}})
+"#;
+
+/// After a restart nothing writes a chat's log until it is opened again. The writer is back before
+/// the agent hears of the reopen, or what it sends from then on is lost (#621).
+#[tokio::test]
+async fn a_chat_reopened_after_a_restart_is_recorded_from_the_start() {
+    use crate::acp::session_persistence::{PersistedEventRecord, SESSION_SCHEMA_VERSION};
+    let Some(python) = super::super::real_loop_tests::find_python() else {
+        return;
+    };
+    let _serial = super::super::real_loop_tests::TIMEOUT_TEST_LOCK
+        .lock()
+        .await;
+    const CHAT: &str = "ses_restarted";
+    let event = |seq, text: &str| PersistedEventRecord {
+        schema_version: SESSION_SCHEMA_VERSION,
+        session_id: CHAT.to_string(),
+        seq,
+        type_: "user_prompt".to_string(),
+        recorded_at: 1,
+        payload: json!({ "sessionId": CHAT, "content": [{ "type": "text", "text": text }] }),
+    };
+    for load in [true, false] {
+        let base =
+            std::env::temp_dir().join(format!("troupe-reopen-writer-{}", uuid::Uuid::new_v4()));
+        let cwd = base.join("work");
+        std::fs::create_dir_all(&cwd).unwrap();
+        let script = base.join("agent.py");
+        std::fs::write(&script, WAITING_MOCK_AGENT).unwrap();
+        let store_dir = base.join("sessions");
+        let before = SessionPersistence::open(store_dir.clone()).await.unwrap();
+        before
+            .register_session(SessionRegistration {
+                session_id: CHAT.to_string(),
+                cwd: cwd.clone(),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        before.enqueue_event(event(1, "before")).unwrap();
+        before.shutdown().await.unwrap();
+
+        let persistence = SessionPersistence::open(store_dir).await.unwrap();
+        // The shutdown closed the open turn with a record of its own.
+        let next = persistence.last_seq(CHAT).unwrap() + 1;
+        let after = || event(next, "after");
+        assert!(
+            persistence.enqueue_event(after()).is_err(),
+            "no writer yet"
+        );
+        let acp = Arc::new(AcpManager::with_persistence(vec![], persistence.clone()));
+        let spawned = acp
+            .spawn(AgentConfig {
+                config_id: None,
+                name: "mock".to_string(),
+                command: python.to_string(),
+                args: vec!["-u".to_string(), script.to_string_lossy().to_string()],
+                env: HashMap::from([(
+                    "MOCK_BASE".to_string(),
+                    base.to_string_lossy().to_string(),
+                )]),
+                allow_terminal: false,
+            })
+            .await
+            .expect("spawn the mock agent");
+        let reopen = async {
+            let chat = SessionId(CHAT.to_string());
+            let cwd = cwd.to_string_lossy().to_string();
+            if load {
+                acp.load_session(&spawned.agent_id, chat, cwd, vec![], None).await
+            } else {
+                acp.resume_session(&spawned.agent_id, chat, cwd, vec![], None).await
+            }
+        };
+        let recorded = async {
+            while !base.join("asked").exists() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            let recorded = persistence.enqueue_event(after());
+            std::fs::write(base.join("answer"), "").unwrap();
+            recorded
+        };
+        let (reopened, recorded) = tokio::time::timeout(Duration::from_secs(60), async {
+            tokio::join!(reopen, recorded)
+        })
+        .await
+        .expect("the reopen goes through");
+        reopened.unwrap_or_else(|e| panic!("load {load}: {e}"));
+        recorded.unwrap_or_else(|e| panic!("load {load}: the agent works, but nothing records it: {e}"));
+        acp.kill_all().await;
+        persistence.shutdown().await.unwrap();
+        let saved = persistence.replay_after(CHAT, next - 1).unwrap();
+        assert_eq!(saved[0].payload["content"][0]["text"], "after", "load {load}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

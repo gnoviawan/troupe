@@ -115,6 +115,23 @@ fn the_strip_starts_where_the_chat_runs() {
 }
 
 #[test]
+fn the_strip_names_the_computer_shown() {
+    let mut s = empty_chat("/w/alpha");
+    crate::settings_troupe_connect_tests::with_remote_fleet_target(&mut s);
+    let host = troupe_protocol::ws::AuthHost {
+        id: "host-remote-3".into(),
+        display_name: "Cloud Box".into(),
+        public_spki: "spki".into(),
+        generation: 1,
+    };
+    s.remote_hosts.upsert_host(&host, &[], 1).unwrap();
+    assert_eq!(strip(&s).current_computer_label, "This computer");
+
+    s.host_switcher.active_host_id = "host-remote-3".into();
+    assert_eq!(strip(&s).current_computer_label, "Cloud Box");
+}
+
+#[test]
 fn picking_where_the_chat_already_runs_sends_in_place() {
     let mut s = empty_chat("/w/alpha");
     s.launch_workspace_act(&host(), WorkspaceAct::Mode(Mode::Existing));
@@ -678,4 +695,147 @@ fn an_empty_chat_starting_again_elsewhere_says_so_in_its_field() {
     rt.frame(0.0);
     let shown: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).collect();
     assert!(shown.iter().any(|t| t == crate::launch::STARTING), "{shown:?}");
+}
+
+/// The picks of an armed switch are what the empty chat shows; the restart keeps them.
+#[test]
+fn a_restart_keeps_the_model_that_was_picked_for_an_armed_switch() {
+    let mut s = empty_chat("/w/alpha");
+    s.agents_loaded(Some(json!([{ "id": "cfg", "name": "A", "command": "a-acp" }, { "id": "cfg-b", "name": "B", "command": "b-acp" }])));
+    s.launch_workspace_act(&host(), WorkspaceAct::Mode(Mode::Existing));
+    s.composer_switch(&host(), SwitchAct::Agent("cfg-b".into()), &mut rune::Tx::default());
+    let listed = json!({ "currentModelId": "opus", "availableModels": [{ "modelId": "opus", "name": "Opus" }, { "modelId": "fast", "name": "Fast" }] });
+    s.session.chat.acp.agent_options_cache.insert("cfg-b".into(), json!({ "models": listed }));
+    let rest = &mut s.session.chat.acp.sessions.get_mut("chat-1").expect("the empty chat").rest;
+    let mut switching = rest["switching"].clone();
+    switching["pendingOptions"] = json!({ "modelId": "fast" });
+    rest.insert("switching".into(), switching);
+    send(&mut s);
+    s.launch_spawned(Ok(Some(json!({ "agentId": "agent-2" }))));
+    let advertised = json!({ "sessionId": "chat-9", "models": {
+        "currentModelId": "opus",
+        "availableModels": [{ "modelId": "opus", "name": "Opus" }, { "modelId": "fast", "name": "Fast" }]
+    } });
+    s.launch_created("agent-2".into(), Vec::new(), Ok(Some(advertised)));
+    s.flush_chat();
+    let model = calls_with_id(&s, WsRequestType::SetModel);
+    assert_eq!(model.last().map(|(_, p)| (p["sessionId"].clone(), p["modelId"].clone())), Some((json!("chat-9"), json!("fast"))));
+}
+
+/// The picked repository belongs to another project, which came on screen for the launch.
+#[test]
+fn a_failed_launch_in_another_project_brings_the_empty_chat_back() {
+    for (elsewhere, moved_on) in [(true, false), (true, true), (false, false)] {
+        let mut s = empty_chat("/w/alpha");
+        s.launch_workspace_act(&host(), WorkspaceAct::Mode(Mode::Existing));
+        send(&mut s);
+        assert!(s.session.composer.launching.is_some());
+        if elsewhere {
+            s.session.composer.launching.as_mut().expect("a launch").project_id = "p-b".into();
+            s.select_project("p-b");
+        }
+        if moved_on {
+            s.select_project("p-c");
+        }
+        s.launch_spawned(Err(troupe_protocol::ws::WsError { code: "SPAWN_FAILED".into(), message: "no".into(), details: None }));
+        let active = s.active_project().map(|p| p.id.clone());
+        assert_eq!(active.as_deref(), Some(if moved_on { "p-c" } else { "p-a" }), "elsewhere {elsewhere}, moved on {moved_on}");
+        assert_eq!(s.draft(&host()).expect("the draft").edit.text, "go", "it still holds the message");
+    }
+}
+
+#[test]
+fn a_failed_launch_leaves_what_was_opened_meanwhile_on_screen() {
+    let opened: [fn(&mut State); 2] = [|s| s.open_snapshots(), |s| s.new_chat.quick = Some(crate::new_chat::QuickView::Launcher)];
+    for open in opened {
+        let mut s = empty_chat("/w/alpha");
+        s.launch_workspace_act(&host(), WorkspaceAct::Mode(Mode::Existing));
+        send(&mut s);
+        s.session.composer.launching.as_mut().expect("a launch").project_id = "p-b".into();
+        s.select_project("p-b");
+        open(&mut s);
+        let before = (s.route.clone(), s.new_chat.quick.clone());
+        s.launch_spawned(Err(troupe_protocol::ws::WsError { code: "SPAWN_FAILED".into(), message: "no".into(), details: None }));
+        assert_eq!(s.active_project().map(|p| p.id.as_str()), Some("p-b"));
+        assert!((s.route.clone(), s.new_chat.quick.clone()) == before);
+    }
+}
+
+/// An empty chat has nothing to hand over: no switch is written down, and the new chat opens
+/// without a separator (`docs/in-chat-agent-switch.md`).
+#[test]
+fn an_empty_chat_starts_on_the_picked_agent_without_a_switch() {
+    for (cwd, folder) in [("/w/alpha", "/w/alpha"), (FEAT, FEAT)] {
+        let mut s = empty_chat(cwd);
+        s.agents_loaded(Some(json!([{ "id": "cfg", "name": "A", "command": "a-acp" }, { "id": "cfg-b", "name": "B", "command": "b-acp" }])));
+        s.composer_switch(&host(), SwitchAct::Agent("cfg-b".into()), &mut rune::Tx::default());
+        send(&mut s);
+        assert_eq!(calls(&s, WsRequestType::SpawnAgent)[0]["config"]["configId"], "cfg-b");
+        s.launch_spawned(Ok(Some(json!({ "agentId": "agent-2" }))));
+        assert_eq!(calls(&s, WsRequestType::CreateSession)[0]["cwd"], folder);
+        s.launch_created("agent-2".into(), Vec::new(), Ok(Some(json!({ "sessionId": "chat-9" }))));
+        s.flush_chat();
+        assert!(calls(&s, WsRequestType::RecordAgentSwitch).is_empty(), "nothing to hand over");
+        assert_eq!(chat_tabs(&s), ["chat-9"], "it takes the empty chat's tab");
+        assert!(s.session.chat.acp.agent_switches.get("chat-9").is_none_or(Vec::is_empty), "no separator");
+        let sent = calls(&s, WsRequestType::SendPrompt);
+        assert_eq!((sent.len(), sent[0]["content"][0]["text"].as_str()), (1, Some("go")), "only what was written");
+    }
+}
+
+/// An agent that never ran here has no lists yet: what was picked for it goes along all the same.
+#[test]
+fn an_empty_chat_starts_with_the_picks_for_an_agent_without_lists() {
+    let sent_with = |picked: Value, cached: Option<Value>, still_there: bool| {
+        let mut s = empty_chat("/w/alpha");
+        s.agents_loaded(Some(json!([{ "id": "cfg", "name": "A", "command": "a-acp" }, { "id": "cfg-b", "name": "B", "command": "b-acp" }])));
+        s.composer_switch(&host(), SwitchAct::Agent("cfg-b".into()), &mut rune::Tx::default());
+        let rest = &mut s.session.chat.acp.sessions.get_mut("chat-1").expect("the empty chat").rest;
+        let mut switching = rest["switching"].clone();
+        switching["pendingOptions"] = picked;
+        rest.insert("switching".into(), switching);
+        assert!(!s.session.chat.acp.agent_options_cache.contains_key("cfg-b"));
+        if let Some(cached) = cached {
+            s.session.chat.acp.agent_options_cache.insert("cfg-b".into(), cached);
+        }
+        if !still_there {
+            s.session.composer.agents.retain(|agent| agent.id == "cfg");
+            s.launch_workspace_act(&host(), WorkspaceAct::Mode(Mode::Existing));
+        }
+        send(&mut s);
+        s
+    };
+    let all = json!({ "modelId": "fast", "modeId": "plan", "configValues": { "effort": "high" } });
+    assert_eq!(sent_with(all.clone(), None, true).session.composer.restart_shown["chat-1"], all);
+    let empty = json!({ "models": { "availableModels": [] }, "modes": { "availableModes": [] }, "configOptions": [] });
+    assert_eq!(sent_with(all.clone(), Some(empty), true).session.composer.restart_shown["chat-1"], all, "empty lists tell nothing");
+    let gone = sent_with(all, None, false);
+    assert_eq!(gone.session.composer.launching.as_ref().map(|l| l.config_id.as_str()), Some("cfg"), "the picked agent was removed");
+    assert!(!gone.session.composer.restart_shown.contains_key("chat-1"), "its picks are not the other agent's");
+
+    let mut s = sent_with(json!({ "modelId": "fast" }), None, true);
+    s.launch_spawned(Ok(Some(json!({ "agentId": "agent-2" }))));
+    let advertised = json!({ "sessionId": "chat-9", "models": {
+        "currentModelId": "opus",
+        "availableModels": [{ "modelId": "opus", "name": "Opus" }, { "modelId": "fast", "name": "Fast" }]
+    } });
+    s.launch_created("agent-2".into(), Vec::new(), Ok(Some(advertised)));
+    s.flush_chat();
+    let model = calls_with_id(&s, WsRequestType::SetModel);
+    assert_eq!(model.last().map(|(_, p)| p["modelId"].clone()), Some(json!("fast")));
+}
+
+#[test]
+fn an_empty_chat_keeps_its_worktree_when_the_list_is_not_there() {
+    let mut s = empty_chat(FEAT);
+    s.agents_loaded(Some(json!([{ "id": "cfg", "name": "A", "command": "a-acp" }, { "id": "cfg-b", "name": "B", "command": "b-acp" }])));
+    s.session.projects.store.projects.iter_mut().find(|p| p.id == "p-a").expect("alpha").client.worktrees = None;
+    let rest = &mut s.session.chat.acp.sessions.get_mut("chat-1").expect("the empty chat").rest;
+    rest.insert("worktreePath".into(), json!(FEAT));
+    rest.insert("worktreeBranch".into(), json!("feat"));
+    s.composer_switch(&host(), SwitchAct::Agent("cfg-b".into()), &mut rune::Tx::default());
+    send(&mut s);
+    s.launch_spawned(Ok(Some(json!({ "agentId": "agent-2" }))));
+    let created = &calls(&s, WsRequestType::CreateSession)[0];
+    assert_eq!((&created["cwd"], &created["worktreePath"], &created["worktreeBranch"]), (&json!(FEAT), &json!(FEAT), &json!("feat")));
 }

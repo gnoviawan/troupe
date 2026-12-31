@@ -727,7 +727,7 @@ fn summary(s: &State, t: &Tokens, flow: &AddFlow) -> El {
         .and_then(|v| v["accounts"].as_array())
         .and_then(|a| a.iter().find(|x| x["id"] == json!(default_id)))
         .and_then(|x| x["name"].as_str());
-    let default = default_name.map_or("No".to_owned(), |n| format!("No — {n} stays default"));
+    let default = default_name.map_or("No".to_owned(), |n| format!("No, {n} stays default"));
     let line = |key: &str, k: String, v: String| {
         row()
             .key(key.to_owned())
@@ -1177,7 +1177,7 @@ fn add_dialog(s: &State, t: &'static Tokens, flow: &AddFlow, layer: &mut Vec<El>
     if !matches!(flow.step, Step::Failed(_)) {
         body.insert(0, steps(t, &flow.step));
     }
-    let mut d = Dialog::new(ADD, "").width(400.0).child(
+    let mut d = Dialog::new(ADD, "").keep_typed(ui::overlay::typed([&flow.name, &flow.code])).width(400.0).child(
         col()
             .key("add-flow")
             .w_full()
@@ -1218,6 +1218,7 @@ fn rename_dialog(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
     }
     let busy = ui.rename_busy;
     Dialog::new(RENAME, "Rename account")
+        .keep_typed(ui::overlay::typed([&ui.rename]))
         .description("Troupe shows this name instead of the email address.")
         .width(420.0)
         .child(body)

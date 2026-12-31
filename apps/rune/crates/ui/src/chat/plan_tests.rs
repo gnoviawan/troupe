@@ -47,10 +47,10 @@ fn a_new_plan_opens_on_the_phone_and_shuts_its_details() {
     let mut r = Reader::default();
     r.note_plan("s", Some(&plan(&[("A", "pending")])));
     assert!(r.plan_collapsed("s", false, true), "the phone starts folded");
-    r.toggle_plan_entry("s", 0);
+    r.toggle_plan_entry("s", "content:A");
     r.note_plan("s", Some(&plan(&[("B", "pending")])));
     assert!(!r.plan_collapsed("s", false, true), "setCollapsed(settled) on a new plan");
-    assert!(!r.is_plan_entry_open("s", 0), "the old entry's detail does not carry over");
+    assert!(!r.is_plan_entry_open("s", "content:A"), "the old entry's detail does not carry over");
 }
 
 #[test]
@@ -102,4 +102,55 @@ fn the_body_glides_on_the_accordion_timing() {
     assert!((body.springs.enter.duration - t.numbers.acc_expand / 1000.0).abs() < 1e-6);
     assert!((body.springs.exit.duration - t.numbers.acc_collapse / 1000.0).abs() < 1e-6);
     assert_eq!(body_transition(t, true), Transition::none());
+}
+
+fn entry(v: serde_json::Value) -> PlanEntry {
+    serde_json::from_value(v).expect("an entry")
+}
+
+#[test]
+fn every_step_has_a_name_of_its_own() {
+    let names = crate::chat::plan::entry_ids(&plan(&[("A", "pending"), ("A", "pending"), ("A#1", "pending"), ("1:content:A", "pending")]));
+    let own: std::collections::BTreeSet<_> = names.iter().collect();
+    assert_eq!(own.len(), 4, "{names:?}");
+}
+
+#[test]
+fn an_open_step_stays_open_when_it_gets_an_id_and_when_its_text_changes_after() {
+    let mut r = Reader::default();
+    r.note_plan("s", Some(&plan(&[("A", "pending"), ("B", "pending")])));
+    r.toggle_plan_entry("s", "content:A");
+    let b = || entry(serde_json::json!({ "content": "B", "status": "pending" }));
+    let a = |text: &str| entry(serde_json::json!({ "id": "x", "content": text, "status": "pending" }));
+    r.note_plan("s", Some(&[a("A"), b()]));
+    assert!(r.is_plan_entry_open("s", "id:x") && !r.is_plan_entry_open("s", "content:B"));
+    r.note_plan("s", Some(&[a("A, but better"), b()]));
+    assert!(r.is_plan_entry_open("s", "id:x"));
+
+    // The agent gives two steps the same id.
+    let mut r = Reader::default();
+    r.note_plan("s", Some(&plan(&[("A", "pending"), ("B", "pending")])));
+    r.toggle_plan_entry("s", "content:A");
+    let list = [entry(serde_json::json!({ "id": "x", "content": "B", "status": "pending" })), a("A")];
+    r.note_plan("s", Some(&list));
+    let open: Vec<bool> = crate::chat::plan::entry_ids(&list).iter().map(|name| r.is_plan_entry_open("s", name)).collect();
+    assert_eq!(open, [false, true]);
+
+    // Two steps with one text, of which the open one goes: the other one doesn't take its place.
+    let mut r = Reader::default();
+    r.note_plan("s", Some(&plan(&[("A", "pending"), ("A", "pending"), ("B", "pending")])));
+    r.toggle_plan_entry("s", "content:A");
+    r.note_plan("s", Some(&[a("A"), b()]));
+    assert!(!r.is_plan_entry_open("s", "id:x"));
+    // Nor when it gets another id later.
+    r.note_plan("s", Some(&[entry(serde_json::json!({ "id": "y", "content": "A", "status": "pending" })), b()]));
+    assert!(!r.is_plan_entry_open("s", "id:y"));
+
+    // Two steps with one text: nobody can say which of them was open.
+    let mut r = Reader::default();
+    r.note_plan("s", Some(&plan(&[("A", "pending"), ("B", "pending")])));
+    r.toggle_plan_entry("s", "content:A");
+    let twin = entry(serde_json::json!({ "id": "y", "content": "A", "status": "pending" }));
+    r.note_plan("s", Some(&[a("A"), twin, b()]));
+    assert!(!r.is_plan_entry_open("s", "id:x") && !r.is_plan_entry_open("s", "id:y"));
 }

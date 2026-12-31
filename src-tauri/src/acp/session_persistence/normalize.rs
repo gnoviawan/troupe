@@ -30,6 +30,7 @@ pub fn is_durable_event(type_: &str) -> bool {
             | "comu_stop_changed"
             | "comu_session_active"
             | "agent_working"
+            | "codex_usage_update"
             | "background_commands"
             | "prompt_suggestions"
             | "auth_required"

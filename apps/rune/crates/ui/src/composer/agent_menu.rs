@@ -171,7 +171,7 @@ fn menu<S: 'static>(t: &Tokens, spec: &Spec, hooks: &Hooks<S>) -> Menu {
     }
     for choice in &spec.agents {
         let (pick, id) = (hooks.pick_agent.clone(), choice.id.clone());
-        let mut item = MenuItem::new(choice.name.clone()).checked(choice.picked);
+        let mut item = MenuItem::new(choice.name.clone()).picked(choice.picked);
         if choice.visual.is_some() {
             item = item.leading(visual(t, spec.agent_icons, choice.visual.as_ref(), 14.0));
         }

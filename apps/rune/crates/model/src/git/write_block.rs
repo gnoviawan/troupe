@@ -43,6 +43,7 @@ pub(super) fn write_cwd(event: &Event) -> Option<&str> {
         | E::StashApply(cwd, _)
         | E::StashPop(cwd, _)
         | E::StashDrop(cwd, _)
+        | E::StashDropExact(cwd, _, _)
         | E::BranchSwitch(cwd, _)
         | E::BranchCreate(cwd, _) => Some(cwd),
         _ => None,

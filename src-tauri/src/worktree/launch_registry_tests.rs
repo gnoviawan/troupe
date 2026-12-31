@@ -78,3 +78,17 @@ fn global_registry_round_trip_uses_take_once() {
     assert!(take_launch_created(&path, "chat/zz99"));
     assert!(!take_launch_created(&path, "chat/zz99"));
 }
+
+#[cfg(unix)]
+#[test]
+fn a_symlink_names_only_the_directory_it_points_at() {
+    let root = tempfile::tempdir().unwrap();
+    let path = |name: &str| root.path().join(name).to_str().unwrap().to_string();
+    std::fs::create_dir(path("wt")).unwrap();
+    std::fs::create_dir(path("wt ")).unwrap();
+    std::os::unix::fs::symlink(path("wt "), path("alias")).unwrap();
+    std::os::unix::fs::symlink(path("wt"), path("link")).unwrap();
+
+    assert!(same_directory_path(&path("link"), &path("wt")));
+    assert!(!same_directory_path(&path("alias"), &path("wt")));
+}

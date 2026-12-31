@@ -175,7 +175,7 @@ impl Bubble {
             BubbleVariant::Destructive => (Some(c.destructive_fill), c.destructive_foreground),
         };
         let words = if self.spans.is_empty() { text(self.body) } else { rune::rich(self.body, self.spans) };
-        let mut words = words.font(BUBBLE_TEXT).color(ink).wrap().selectable(self.selectable);
+        let mut words = words.font(BUBBLE_TEXT).color(ink).wrap_anywhere().selectable(self.selectable);
         for chip in self.links {
             let (icon, size) = match chip.icon {
                 Some(pixels) => (InlineIcon::image(pixels).radius(2.0), 14.0),

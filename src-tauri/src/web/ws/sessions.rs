@@ -252,7 +252,7 @@ pub(super) async fn handle_get_session_payload(
                     crate::crew::listing::mark_opened(&persistence, &mut payload);
                     tracing::debug!(
                         target: "termul::web::ws",
-                        session_id = %parsed.session_id,
+                        session_id = %crate::logging::redact_session_id(&parsed.session_id),
                         messages = payload.messages.len(),
                         "get_session_payload: materialized host payload"
                     );
@@ -268,7 +268,7 @@ pub(super) async fn handle_get_session_payload(
                     // stays in the host log.
                     tracing::warn!(
                         target: "termul::web::ws",
-                        session_id = %parsed.session_id,
+                        session_id = %crate::logging::redact_session_id(&parsed.session_id),
                         error = %error,
                         "get_session_payload: host payload materialization failed"
                     );
@@ -329,7 +329,7 @@ pub(super) async fn handle_get_session_payload_tail(
                     crate::crew::listing::mark_opened(&persistence, &mut payload);
                     tracing::debug!(
                         target: "termul::web::ws",
-                        session_id = %parsed.session_id,
+                        session_id = %crate::logging::redact_session_id(&parsed.session_id),
                         messages = payload.messages.len(),
                         "get_session_payload_tail: materialized host tail payload"
                     );
@@ -341,7 +341,7 @@ pub(super) async fn handle_get_session_payload_tail(
                 Err(error) => {
                     tracing::warn!(
                         target: "termul::web::ws",
-                        session_id = %parsed.session_id,
+                        session_id = %crate::logging::redact_session_id(&parsed.session_id),
                         error = %error,
                         "get_session_payload_tail: host tail materialization failed"
                     );
@@ -404,7 +404,7 @@ pub(super) async fn handle_get_session_payload_before(
                 Ok(payload) => {
                     tracing::debug!(
                         target: "termul::web::ws",
-                        session_id = %parsed.session_id,
+                        session_id = %crate::logging::redact_session_id(&parsed.session_id),
                         before_seq = parsed.before_seq,
                         messages = payload.messages.len(),
                         exhausted = payload.exhausted.unwrap_or(false),
@@ -418,7 +418,7 @@ pub(super) async fn handle_get_session_payload_before(
                 Err(error) => {
                     tracing::warn!(
                         target: "termul::web::ws",
-                        session_id = %parsed.session_id,
+                        session_id = %crate::logging::redact_session_id(&parsed.session_id),
                         error = %error,
                         "get_session_payload_before: host page materialization failed"
                     );
@@ -504,7 +504,7 @@ pub(super) async fn handle_record_agent_switch(
         Ok(()) => {
             tracing::debug!(
                 target: "termul::web::ws",
-                session_id = %parsed.session_id,
+                session_id = %crate::logging::redact_session_id(&parsed.session_id),
                 "record_agent_switch: durable marker recorded"
             );
             WsReply::ok(id, Some(json!({})))
@@ -526,7 +526,7 @@ pub(super) async fn handle_record_agent_switch(
             // Ids-only context stays in the host log.
             tracing::warn!(
                 target: "termul::web::ws",
-                session_id = %parsed.session_id,
+                session_id = %crate::logging::redact_session_id(&parsed.session_id),
                 error = %error,
                 "record_agent_switch: durable marker write failed"
             );
@@ -589,7 +589,7 @@ pub(super) async fn handle_recover_session_snapshot(
             }
             tracing::warn!(
                 target: "termul::web::ws",
-                session_id = %parsed.session_id,
+                session_id = %crate::logging::redact_session_id(&parsed.session_id),
                 error = %error,
                 "recover_session_snapshot: transient snapshot materialization failure"
             );
@@ -671,7 +671,7 @@ pub(super) async fn handle_get_session_cursor(
                 .last_seq(&parsed.session_id)
                 .unwrap_or_else(|error| {
                     tracing::warn!(
-                        session_id = %parsed.session_id,
+                        session_id = %crate::logging::redact_session_id(&parsed.session_id),
                         error = ?error,
                         "get_session_cursor: last_seq lookup failed"
                     );
@@ -681,7 +681,7 @@ pub(super) async fn handle_get_session_cursor(
         .unwrap_or(0);
     tracing::debug!(
         target: "termul::web::ws",
-        session_id = %parsed.session_id,
+        session_id = %crate::logging::redact_session_id(&parsed.session_id),
         watermark,
         "get_session_cursor"
     );

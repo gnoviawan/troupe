@@ -590,3 +590,70 @@ fn a_listing_that_answers_in_time_opens_the_row_and_a_refresh_failure_stays_sile
     assert!(s.session.explorer.tree.inline.is_some(), "a refresh of a listed folder fails silently, as in React");
     assert!(s.toasts.visible().is_empty());
 }
+
+#[test]
+fn a_tab_that_waits_for_its_save_closes_under_its_new_name() {
+    let mut s = editing_on_a_host();
+    s.session.workspace.step(model::workspace::Event::AddEditorTab(A.into(), None));
+    let shows = |s: &State, path: &str| {
+        let id = model::workspace::editor_tab_id(path);
+        model::workspace::leaves(s.session.workspace.root()).iter().any(|leaf| leaf.tabs.iter().any(|tab| tab.id() == id))
+    };
+    rename_asked(&mut s);
+    assert!(rename_sent(&s));
+    s.session.workspace.close(&model::workspace::editor_tab_id(A));
+    s.session.workspace.save_and_close();
+    s.session.workspace.requests.clear();
+    s.save_and_close(A.into());
+    assert!(s.session.editor_host.writes.is_empty(), "the save waits for the rename");
+    rename_answered(&mut s, Ok(serde_json::Value::Null));
+    assert!(shows(&s, B), "it waits under the new name");
+    write_answered(&mut s, B, "xdisk");
+    assert!(!shows(&s, B), "it is saved");
+}
+
+/// Whether names that differ in case are one file: the host's system says so. Its paths are only
+/// asked when it doesn't say what it is.
+#[test]
+fn the_hosts_system_decides_whether_names_fold_their_case() {
+    let folds = |os: Option<&str>, root: &str| {
+        let mut s = State::default();
+        s.session.composer.selector.acp_catalog = os.map(|os| serde_json::json!({ "host": { "os": os }, "agents": [] }));
+        s.server_folds_case(Some(root))
+    };
+    for (os, root, want) in [
+        (Some("linux"), "/Users/me/p", false),
+        (Some("macos"), "/w/p", true),
+        (Some("windows"), "/w/p", true),
+        (None, "/w/p", false),
+        (None, "/Users/me/p", true),
+        (None, r"C:\p", true),
+        (None, r"\\server\p", true),
+    ] {
+        assert_eq!(folds(os, root), want, "{os:?} {root}");
+    }
+}
+
+/// People look for `.env` and `.github` in the tree. What git ignores is dimmed, so it is out of the way and still there.
+#[test]
+fn the_tree_lists_dotfiles_and_dims_what_git_ignores() {
+    let mut rt = listed_tree();
+    let names = [(".git", "directory", false), (".github", "directory", false), ("node_modules", "directory", true), (".env", "file", true), ("a.rs", "file", false)];
+    rt.update_if(|s, _tx| {
+        let root = s.active_project().and_then(|p| p.path.clone()).expect("the project has a folder");
+        let row = |(name, kind, ignored): (&str, &str, bool)| serde_json::json!({ "name": name, "path": format!("{root}/{name}"), "type": kind, "ignored": ignored });
+        let answer = serde_json::json!(names.map(row));
+        s.session.explorer.step(Tree::Listed { dir: root, result: Ok(Entry::parse_listing(&answer).expect("a listing")) });
+        true
+    });
+    for _ in 0..10 {
+        rt.frame(0.1);
+    }
+    let ink = |name: &str| {
+        let row = rt.elements().into_iter().find(|e| !e.exiting && e.text.as_deref() == Some(name)).unwrap_or_else(|| panic!("{name} is not listed"));
+        row.text_color.expect("a colour").a * row.opacity
+    };
+    for (name, _, ignored) in names {
+        assert_eq!(ink(name) < 0.9, ignored, "{name} dimmed: ink {}", ink(name));
+    }
+}

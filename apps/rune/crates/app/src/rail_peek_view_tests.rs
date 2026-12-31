@@ -41,7 +41,7 @@ fn label(rt: &Runtime<State>, key: &str) -> String {
 }
 
 /// Rests the pointer on `key` at app time `at`, then lets the hover intent run out.
-fn rest_on(rt: &mut Runtime<State>, key: &str, at: f64) {
+pub(crate) fn rest_on(rt: &mut Runtime<State>, key: &str, at: f64) {
     let (x, y) = rt.find(key).unwrap_or_else(|| panic!("no {key}"));
     rt.state.now = at;
     rt.pointer_move(x, y);
@@ -55,7 +55,7 @@ fn leave(rt: &mut Runtime<State>) {
     rt.frame(0.1);
 }
 
-fn tick(rt: &mut Runtime<State>, now: f64) {
+pub(crate) fn tick(rt: &mut Runtime<State>, now: f64) {
     tick_focused(rt, now, None);
 }
 

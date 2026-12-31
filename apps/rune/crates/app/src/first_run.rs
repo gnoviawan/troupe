@@ -344,6 +344,9 @@ impl State {
             Ok(body) => {
                 self.first_run.health_host_id =
                     body.get("hostId").and_then(Value::as_str).filter(|id| !id.is_empty()).map(str::to_owned);
+                if let Some(id) = self.first_run.health_host_id.as_deref().filter(|_| self.first_run_is_direct()) {
+                    crate::remote_hosts::note_page_host(id);
+                }
                 if body["status"] == json!("ok") {
                     self.first_run.remote_policy = match body.get("remotePolicy").and_then(Value::as_str) {
                         Some("off") => Some("off".into()),
@@ -484,6 +487,16 @@ impl State {
             )
     }
 
+    /// The saved computer the page was opened for. The address alone can name another one: every
+    /// computer on a relay has the relay's address. `None` on a page that its own computer serves.
+    fn opened_computer(&self, config: &Config) -> Option<String> {
+        if self.first_run_is_direct() {
+            return None;
+        }
+        let id = config.expected_host_id.as_ref().unwrap_or(&self.host_switcher.active_host_id);
+        self.remote_hosts.get(id, crate::ids::now_ms() as u64).map(|host| host.id)
+    }
+
     /// Starts the link with the token the gates settled on.
     pub(crate) fn first_run_connect(&mut self) {
         let (Some(config), Some(wake)) = (self.first_run.config.clone(), self.first_run.waker.clone()) else {
@@ -498,9 +511,10 @@ impl State {
         {
             self.first_run.connect_attempts += 1;
         }
-        self.session.terms.host = Some(crate::term_host::TermHost::connect(config.clone(), wake.clone()));
-        let race = self.route_race_config(&config);
-        self.connect(crate::Host::connect_with_race(config, wake, race));
+        // The last link's race may have moved it, and it decides which credentials HTTP carries.
+        self.session.server = config.base_url.clone();
+        let race = self.route_race_config_for(self.opened_computer(&config).as_deref(), &config);
+        self.connect_links(config, wake, race, true);
     }
 
     /// The token form's Continue (`handleSubmit`). The token is kept as the `#token=` link keeps

@@ -4,10 +4,11 @@
 //!
 //! Rune web shares its device id with React web, so both clients write this key. Before each
 //! write the app reads the key again and [`merge`]s only what Rune changed into what the key
-//! holds now: React's entries, scrollback and transcripts are never dropped or rolled back.
+//! holds now: React's entries are never dropped or rolled back. The output of a terminal this
+//! client shows is replaced by the text it shows ([`with_output`]).
 //! The value is then trimmed under the host's cap as React's `trimTerminalLayout` does.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Map, Value, json};
 
@@ -50,6 +51,43 @@ pub fn saved_shell(saved: &[Value], id: &str) -> Option<String> {
 #[must_use]
 pub fn saved_cwd(saved: &[Value], id: &str) -> Option<String> {
     entry_of(saved, id).and_then(|t| t["cwd"].as_str()).filter(|c| !c.trim().is_empty()).map(str::to_owned)
+}
+
+/// The most lines saved for a terminal (`DEFAULT_SCROLLBACK_LIMIT`).
+pub const MAX_LINES: usize = 10_000;
+
+/// What terminal `id` printed before the restart, from a layout's terminal list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Printed {
+    /// Its text, line by line (`scrollback`).
+    Lines(Vec<String>),
+    /// What its program wrote (`transcript`), which React saves for a terminal it doesn't show.
+    Raw(String),
+}
+
+/// The saved output of terminal `id` in a layout's terminal list.
+#[must_use]
+pub fn saved_output(saved: &[Value], id: &str) -> Option<Printed> {
+    let entry = entry_of(saved, id)?;
+    // React's order: the transcript, when there is one, is the newer of the two.
+    if let Some(raw) = entry["transcript"].as_str().filter(|raw| !raw.is_empty()) {
+        return Some(Printed::Raw(raw.to_owned()));
+    }
+    let lines: Vec<String> = entry["scrollback"].as_array()?.iter().filter_map(Value::as_str).map(str::to_owned).collect();
+    (!lines.is_empty()).then_some(Printed::Lines(lines))
+}
+
+/// `list` with the text each terminal shows now (`output`, by id). What React saved of such a
+/// terminal is older: its transcript and modes go, as they would be replayed instead.
+#[must_use]
+pub fn with_output(mut list: Vec<Value>, output: &BTreeMap<String, Vec<String>>) -> Vec<Value> {
+    for entry in list.iter_mut().filter_map(Value::as_object_mut) {
+        let Some(lines) = entry.get("id").and_then(Value::as_str).and_then(|id| output.get(id)) else { continue };
+        entry.insert("scrollback".into(), json!(lines[lines.len().saturating_sub(MAX_LINES)..]));
+        entry.remove("transcript");
+        entry.remove("modes");
+    }
+    list
 }
 
 fn fields(tab: &Shown) -> [(&'static str, Option<&str>); 3] {

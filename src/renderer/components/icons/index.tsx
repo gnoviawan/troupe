@@ -44,6 +44,7 @@ import {
   Clock01Icon,
   CodeIcon,
   Comment01Icon,
+  ComputerPhoneSyncIcon,
   ComputerTerminal01Icon,
   CopyIcon,
   CopyXIcon,
@@ -449,6 +450,8 @@ export const SearchList = hugeIcon('SearchList', SearchList01Icon)
 export const Canvas = hugeIcon('Canvas', CanvasIcon)
 export const CalendarClock = hugeIcon('CalendarClock', CalendarClockIcon)
 export const Note = hugeIcon('Note', Note01Icon)
+// Drawn by the Rune client only: its icon catalog is generated from this module.
+export const Remote = hugeIcon('Remote', ComputerPhoneSyncIcon)
 export const AtSign = hugeIcon('AtSign', AtIcon)
 export const Folder2 = hugeIcon('Folder2', Folder02Icon)
 export const QrCode = hugeIcon('QrCode', QrCodeIcon)

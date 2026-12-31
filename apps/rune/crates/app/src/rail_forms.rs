@@ -54,7 +54,7 @@ fn new_group(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
     let name = field(
         t,
         &s.rail.group_name,
-        "Enter group name...",
+        "Enter group name…",
         "Group folder name",
     )
     .key("group-name")
@@ -62,7 +62,7 @@ fn new_group(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
     .on_edit_menu(|s: &mut State| &mut s.rail.group_name)
     .on_submit(|s: &mut State, _tx: &mut Tx| s.create_group());
     let cancel = Button::new("Cancel")
-        .variant(ButtonVariant::Ghost)
+        .variant(ButtonVariant::Outline)
         .size(ButtonSize::Sm)
         .build(t)
         .key("cancel")
@@ -83,6 +83,7 @@ fn new_group(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         .footer(cancel)
         .footer(create)
         .open(true)
+        .keep_typed(ui::overlay::typed([&s.rail.group_name]))
         .on_close(|s: &mut State| s.close(NEW_GROUP))
         .build(t, layer);
 }

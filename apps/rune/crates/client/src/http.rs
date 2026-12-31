@@ -41,7 +41,10 @@ pub struct HttpRequest {
 }
 
 /// Paths whose request bodies carry secret values.
-const SECRET_PATHS: &[&str] = &["/api/automation-secrets", "/host/project-secrets", MCP_CALL];
+const SECRET_PATHS: &[&str] = &["/api/automation-secrets", "/host/project-secrets", MCP_CALL, FACTORY_KEY];
+
+/// Saves the Factory API key the user typed.
+const FACTORY_KEY: &str = "/acp/factory-key";
 
 /// One MCP tool call for a chat card. Its arguments can hold what the user typed.
 const MCP_CALL: &str = "/mcp-servers/call";
@@ -92,6 +95,20 @@ impl HttpRequest {
         } else {
             HTTP_BUDGET_MS
         }
+    }
+
+    /// Refuses to send a typed Factory API key to `base_url` over plain `http:`, except to this
+    /// machine (React's `requireSecureTransport`).
+    pub(crate) fn check_transport(&self, base_url: &str) -> Result<(), HttpError> {
+        let secure = crate::relay_bearer::issuer_origin(base_url).is_some();
+        if secure || self.path != FACTORY_KEY || self.body.is_none() {
+            return Ok(());
+        }
+        Err(HttpError::Refused {
+            status: 0,
+            code: "INSECURE_TRANSPORT".to_owned(),
+            message: "Connect to Troupe over HTTPS to send a Factory API key.".to_owned(),
+        })
     }
 }
 

@@ -62,7 +62,7 @@ pub enum Link {
         due: f64,
     },
     /// The host refused this client for good (bad token, protocol mismatch).
-    /// Only a new [`LinkEvent::Start`] tries again.
+    /// Only a new [`LinkEvent::Start`], or another address ([`LinkEvent::Redial`]), tries again.
     Halted {
         code: String,
         message: String,
@@ -121,9 +121,17 @@ pub enum LinkEvent {
         fatal: bool,
     },
     Tick,
+    /// The address to dial changed: a link that is dialing, waiting to dial or
+    /// refused starts over now. A live link, or one that stopped, stays as it is.
+    Redial,
     /// The page was hidden (`true`) or shown again (`false`).
     Visibility {
         hidden: bool,
+    },
+    /// The page shows again after `away_s` seconds, by the wall clock: a timer may have stood
+    /// still while the device slept.
+    Returned {
+        away_s: f64,
     },
 }
 
@@ -150,6 +158,10 @@ pub enum LinkEffect {
     Down,
     Status(Status),
 }
+
+/// A page away for longer than this no longer trusts a socket it can't probe
+/// (`VISIBILITY_STALE_THRESHOLD_MS`).
+pub const AWAY_S: f64 = 30.0;
 
 /// How a live socket is judged alive.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -334,8 +346,27 @@ impl LinkMachine {
                     LinkEffect::Status(Status::Halted { code, message }),
                 )
             }
+            (
+                Link::Opening { socket, .. } | Link::Authenticating { socket, .. },
+                LinkEvent::Redial,
+            ) => {
+                let mut fx = Effects::one(LinkEffect::Close(*socket));
+                fx.extend(self.open(0, now, false));
+                fx
+            }
+            (Link::Backoff { .. }, LinkEvent::Redial) => self.open(0, now, false),
+            // The old address refused; the new one has not answered yet.
+            (Link::Halted { .. }, LinkEvent::Redial) => self.open(0, now, true),
             (_, LinkEvent::Tick) => self.tick(now, previous),
             (_, LinkEvent::Visibility { hidden }) => self.visibility(hidden, now),
+            // The network can have dropped the socket without a word, and there is no probe to
+            // ask with. A heartbeat link asks (`visibility`).
+            (Link::Live { .. }, LinkEvent::Returned { away_s })
+                if self.liveness == Liveness::CloseOnly && away_s > AWAY_S =>
+            {
+                log::info!("[client] the page was away for {away_s:.0}s; replacing the socket");
+                self.fail(now)
+            }
             _ => Effects::none(),
         }
     }

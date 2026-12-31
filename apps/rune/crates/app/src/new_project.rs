@@ -364,7 +364,7 @@ impl State {
     pub(crate) fn browse_folder(&mut self, pick_for: PickFor, tx: &mut rune::Tx) {
         #[cfg(not(target_arch = "wasm32"))]
         if self.first_run.config.as_ref().is_some_and(|c| c.host_local.is_some()) {
-            let options = rune::FileDialogOptions { title: "Select Project Folder".into(), ..Default::default() };
+            let options = rune::FileDialogOptions { title: "Select project folder".into(), ..Default::default() };
             let picked_for = pick_for.clone();
             tx.open_folder(options, move |s: &mut State, answer, _tx| match answer {
                 Ok(Some(path)) => s.folder_picked(picked_for.clone(), &path.to_string_lossy()),

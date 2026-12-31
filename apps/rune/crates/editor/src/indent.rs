@@ -101,7 +101,7 @@ fn is_char_literal(chars: &[char], open: usize) -> bool {
 }
 
 impl Editor {
-    fn leading_ws(&self, line: usize) -> usize {
+    pub(crate) fn leading_ws(&self, line: usize) -> usize {
         let start = self.text.line_to_char(line);
         self.text.slice(start..start + line_len(&self.text, line)).chars().take_while(|c| c.is_whitespace()).count()
     }
@@ -146,7 +146,7 @@ impl Editor {
             return;
         }
         let sel = Selection { anchor: map_pos(&changes, self.sel.anchor, true), head: map_pos(&changes, self.sel.head, true) };
-        self.commit(&changes, sel, now);
+        self.commit(&changes, sel, false, now);
     }
 
     /// Mod-Enter (`insertBlankLine`): a new line below the caret's line, indented like it (one
@@ -159,10 +159,10 @@ impl Editor {
         let chars: Vec<char> = self.text.slice(start..end).chars().collect();
         let indent: String = chars.iter().take_while(|c| c.is_whitespace()).collect();
         let blank = indent.chars().count() == chars.len();
-        let opens = !blank && matches!(chars.last(), Some('{' | '(' | '['));
+        let opens = !blank && matches!(chars.iter().rfind(|c| !c.is_whitespace()), Some('{' | '(' | '['));
         let text = format!("\n{indent}{}", if opens { INDENT } else { "" });
         let from = if blank { start } else { end };
         let caret = from + text.chars().count();
-        self.commit(&[(from..end, text)], Selection::caret(caret), now);
+        self.commit(&[(from..end, text)], Selection::caret(caret), false, now);
     }
 }

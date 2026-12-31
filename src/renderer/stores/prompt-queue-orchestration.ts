@@ -198,12 +198,14 @@ export function buildRecoverPromptToQueuePatch(
   const restoredOpenTurnId =
     session?.openTurnId === attemptedTurnId ? previousOpenTurnId : (session?.openTurnId ?? null)
 
-  const promptQueues = queuedOrigin
-    ? {
-        ...state.promptQueues,
-        [sessionId]: [queuedOrigin, ...(state.promptQueues[sessionId] ?? [])]
-      }
-    : appendQueuedPrompt(state.promptQueues, sessionId, blocks, createQueueId, displayBlocks)
+  const item =
+    queuedOrigin ??
+    appendQueuedPrompt({}, sessionId, blocks, createQueueId, displayBlocks)[sessionId][0]
+  // What waits in the queue was sent after it.
+  const promptQueues = {
+    ...state.promptQueues,
+    [sessionId]: [item, ...(state.promptQueues[sessionId] ?? [])]
+  }
 
   return {
     messages: {
