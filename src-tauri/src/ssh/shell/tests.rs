@@ -47,40 +47,125 @@ fn input_writer_waits_for_the_channel_and_fails_once_the_session_is_gone() {
     assert_eq!(written.recv_timeout(soon).expect("returned"), Err(ErrorKind::BrokenPipe));
 }
 
+/// Takes each piece after `slow`, or never.
+struct Program {
+    slow: Option<Duration>,
+    got: Mutex<Vec<String>>,
+}
+
+impl Program {
+    fn new(slow: Option<Duration>) -> Self {
+        Self { slow, got: Mutex::default() }
+    }
+
+    fn got(&self) -> Vec<String> {
+        self.got.lock().unwrap().clone()
+    }
+}
+
+impl Remote for Program {
+    async fn data(&self, bytes: &[u8]) -> Result<(), String> {
+        match self.slow {
+            Some(time) => tokio::time::sleep(time).await,
+            None => std::future::pending().await,
+        }
+        if bytes == b"broken" {
+            return Err("gone".to_string());
+        }
+        self.got.lock().unwrap().push(String::from_utf8_lossy(bytes).into_owned());
+        Ok(())
+    }
+
+    async fn resize(&self, cols: u16, rows: u16) {
+        self.got.lock().unwrap().push(format!("{cols}x{rows}"));
+    }
+}
+
+/// The terminal's queue: hands over each of `pieces` when the last one was taken, then ends.
+/// Returns how many were taken.
+async fn queue(tx: mpsc::UnboundedSender<ShellCmd>, pieces: &[&str]) -> usize {
+    for (index, piece) in pieces.iter().enumerate() {
+        let (sent, taken) = oneshot::channel();
+        let _ = tx.send(ShellCmd::Input(piece.as_bytes().to_vec(), sent));
+        if taken.await.is_err() {
+            return index;
+        }
+    }
+    let _ = tx.send(ShellCmd::InputEnd);
+    pieces.len()
+}
+
 /// A remote program that doesn't read must not keep its connection open after the tab closed.
 #[tokio::test(start_paused = true)]
 async fn a_close_ends_the_wait_for_input_nobody_reads() {
     let (tx, mut rx) = mpsc::unbounded_channel();
-    tx.send(ShellCmd::Resize(80, 24)).ok();
-    tx.send(ShellCmd::Resize(100, 30)).ok();
-    tx.send(ShellCmd::Close).ok();
-    let stuck = std::future::pending::<Result<(), ()>>();
-    let ended = tokio::time::timeout(Duration::from_secs(60), send_input(stuck, &mut rx, CLOSE_TIMEOUT));
-    assert_eq!(ended.await.expect("the close ends it"), (Sent::Closed, Some((100, 30))));
-}
-
-/// What was typed right before a close still goes out to a program that reads.
-#[tokio::test(start_paused = true)]
-async fn a_close_gives_input_on_its_way_a_moment() {
-    let (tx, mut rx) = mpsc::unbounded_channel();
-    tx.send(ShellCmd::Close).ok();
-    let arrived = AtomicBool::new(false);
-    let slow = async {
-        tokio::time::sleep(CLOSE_TIMEOUT / 2).await;
-        arrived.store(true, Ordering::Release);
-        Ok::<(), ()>(())
+    let program = Program::new(None);
+    let started = Instant::now();
+    let close = async {
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        let _ = tx.send(ShellCmd::Close);
     };
-    assert_eq!(send_input(slow, &mut rx, CLOSE_TIMEOUT).await, (Sent::Closed, None));
-    assert!(arrived.load(Ordering::Acquire));
+    let run = async {
+        let ended = write_until_closed(&program, &mut rx).await;
+        rx.close();
+        while rx.try_recv().is_ok() {}
+        ended
+    };
+    let ended = tokio::time::timeout(Duration::from_secs(60), async {
+        tokio::join!(run, queue(tx.clone(), &["one", "two"]), close)
+    });
+    assert_eq!(ended.await.expect("the close ends it"), (true, 0, ()));
+    assert_eq!(started.elapsed(), Duration::from_secs(5) + CLOSE_TIMEOUT);
 }
 
-#[tokio::test]
-async fn input_that_is_taken_or_fails_says_so() {
-    let (_tx, mut rx) = mpsc::unbounded_channel();
-    let taken = send_input(async { Ok::<(), &str>(()) }, &mut rx, CLOSE_TIMEOUT).await;
-    assert_eq!(taken, (Sent::Taken, None));
-    let failed = send_input(async { Err("gone") }, &mut rx, CLOSE_TIMEOUT).await;
-    assert_eq!(failed, (Sent::Failed("gone"), None));
+/// What was typed right before a close still goes out to a program that reads, every piece of it.
+#[tokio::test(start_paused = true)]
+async fn a_close_lets_the_input_before_it_go_out() {
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let program = Program::new(Some(CLOSE_TIMEOUT / 10));
+    let close = async {
+        tokio::time::sleep(CLOSE_TIMEOUT / 20).await;
+        let _ = tx.send(ShellCmd::Close);
+    };
+    let started = Instant::now();
+    let run = write_until_closed(&program, &mut rx);
+    let ended = tokio::join!(run, queue(tx.clone(), &["one", "two", "three"]), close);
+    assert_eq!(ended, (true, 3, ()));
+    assert_eq!(program.got(), ["one", "two", "three"]);
+    assert!(started.elapsed() < CLOSE_TIMEOUT, "and nothing waits after the last one");
+}
+
+/// All of it together gets the time of one close, however many pieces wait.
+#[tokio::test(start_paused = true)]
+async fn many_slow_pieces_do_not_hold_a_close_up() {
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let program = Program::new(Some(CLOSE_TIMEOUT * 2 / 3));
+    let _ = tx.send(ShellCmd::Close);
+    let started = Instant::now();
+    let run = async {
+        let ended = write_until_closed(&program, &mut rx).await;
+        rx.close();
+        while rx.try_recv().is_ok() {}
+        ended
+    };
+    let ended = tokio::join!(run, queue(tx.clone(), &["one", "two", "three"]));
+    assert_eq!((ended, program.got()), ((true, 1), vec!["one".to_string()]));
+    assert_eq!(started.elapsed(), CLOSE_TIMEOUT);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_last_resize_during_a_send_follows_it_and_a_broken_send_ends_all() {
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let program = Program::new(Some(Duration::from_secs(1)));
+    let resize = async {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let _ = tx.send(ShellCmd::Resize(80, 24));
+        let _ = tx.send(ShellCmd::Resize(100, 30));
+    };
+    let run = write_until_closed(&program, &mut rx);
+    let ended = tokio::join!(run, queue(tx.clone(), &["one", "broken", "two"]), resize);
+    assert_eq!(ended, (false, 1, ()), "the connection broke");
+    assert_eq!(program.got(), ["one", "100x30"]);
 }
 
 #[test]
