@@ -819,6 +819,7 @@ A session log event has one of three delivery tiers (`tier_of` in `src-tauri/src
 | `acp:browser_open_request` | agent | `agents` watch delta. A POSIX host captured a URL the agent tried to open, `{agentId, url}`. On Windows the host sends the sign-in URL Antigravity printed to stderr after opening the browser itself, with `agentOpened: true` and the agent's `agentName`. A delta lost to a gap is lost. |
 | `acp:agent_sign_in_request` | agent | `agents` watch delta. The host holds a request-scoped URL elicitation raised during `authenticate` (Codex device-code sign-in), `{agentId, requestId, url, message}`. `message` carries the device code and is never logged. Clients answer through `respond_elicitation` with the `requestId`. A delta lost to a gap is lost. |
 | `acp:agent_sign_in_resolved` | agent | `agents` watch delta. The host no longer holds that sign-in prompt (completed, answered, replaced, or its `authenticate` ended), `{agentId, requestId}`. |
+| `acp:codex_usage_update` | agent | `agents` watch delta. A running Codex agent reported new plan limits, `{usage}` with the same shape as one entry of `list_codex_usage`. |
 | `acp:worktree_branch_renamed` | agent | `chat_history` watch delta. The host renamed a worktree's branch. |
 | `acp:worktree_progress` | none | Plain Tauri event on the desktop only, `{progressId, line}`. The `worktree_create` command emits it while `git worktree add` runs. It never travels the relay. |
 
