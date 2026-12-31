@@ -125,12 +125,14 @@ fun PairingCodeScreen(state: PairingCodeUiState, onEvent: (PairingCodeEvent) -> 
         onBack = { onEvent(PairingCodeEvent.Back) },
         footer = {
             ConnectButton(state, onEvent)
-            GateButton(
-                text = ConnectCopy.SCAN_INSTEAD,
-                onClick = { onEvent(PairingCodeEvent.ScanInstead) },
-                variant = TroupeButtonVariant.Secondary,
-                leadingIcon = TroupeIcons.QrCode,
-            )
+            if (state.scanAvailable) {
+                GateButton(
+                    text = ConnectCopy.SCAN_INSTEAD,
+                    onClick = { onEvent(PairingCodeEvent.ScanInstead) },
+                    variant = TroupeButtonVariant.Secondary,
+                    leadingIcon = TroupeIcons.QrCode,
+                )
+            }
         },
         contentPadding = PaddingValues(0.dp),
     ) {
