@@ -203,7 +203,14 @@ describe('isSocketHttpPath', () => {
       '/search/content',
       '/github/context',
       '/skills?projectRoot=%2Fapp',
-      '/skills/review'
+      '/skills/review',
+      '/mcp-servers/call',
+      '/mcp-servers/probe',
+      '/mcp-servers/icons',
+      '/mcp-servers/oauth/start',
+      '/mcp-servers/oauth/complete',
+      '/mcp-servers/oauth/status',
+      '/mcp-servers/oauth/disconnect'
     ]) {
       expect(isSocketHttpPath(path)).toBe(true)
     }
@@ -214,6 +221,9 @@ describe('isSocketHttpPath', () => {
       '/acp/install',
       '/projectsx',
       '/skills-index',
+      '/mcp-servers/oauth',
+      '/mcp-catalog/search',
+      '/oauth/callback?code=c',
       '/fs/../server',
       '/fs//read',
       '/fs/%2e%2e/x',

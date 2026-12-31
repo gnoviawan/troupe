@@ -998,8 +998,14 @@ impl State {
             } => self.acp_step(model::acp::Event::AgentsWatchDelta(delta)),
             Output::WatchDelta {
                 watch: WsWatchName::ChatHistory,
+                delta,
                 ..
-            } => self.list_chats(),
+            } => {
+                if delta["event"] == "worktree_branch_renamed" {
+                    self.worktree_branch_renamed(&delta["payload"]);
+                }
+                self.list_chats();
+            }
             Output::WatchState {
                 watch: WsWatchName::BrowserScreencast,
                 scope,

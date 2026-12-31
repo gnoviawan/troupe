@@ -79,3 +79,28 @@ fn a_restore_retried_is_asked_about_again() {
     t.retry_restore("pty-r");
     assert!(t.should_restore("pty-r"), "asked again once its project is settled");
 }
+
+/// After a fresh claim was refused too, only a new look at the terminal asks again. A claim refused after a lost link is like
+/// the first one.
+#[test]
+fn a_terminal_refused_twice_is_asked_for_when_it_is_looked_at_anew_or_the_link_was_lost() {
+    let shown = BTreeSet::from(["pty-a".to_owned()]);
+    let twice = |between: &dyn Fn(&mut Terminals)| {
+        let mut t = Terminals::default();
+        t.spawn(1, "alpha", None);
+        t.spawned(1, spawned("pty-a"));
+        t.refused("pty-a", "no", reclaim::Cursor::default());
+        assert_eq!(t.to_reclaim(&shown), [("pty-a".to_owned(), "alpha".to_owned())]);
+        t.reclaim(2, "pty-a");
+        assert!(t.reclaimed(2, Some(spawned("pty-a"))).is_some());
+        between(&mut t);
+        t.refused("pty-a", "no", reclaim::Cursor::default());
+        t
+    };
+    let mut t = twice(&|_| {});
+    assert!(t.to_reclaim(&shown).is_empty() && !t.may_come_back("pty-a"), "two windows would go on for ever");
+    assert!(t.to_reclaim(&BTreeSet::new()).is_empty(), "it is out of sight");
+    assert_eq!(t.to_reclaim(&shown).len(), 1, "and looked at again");
+    assert_eq!(twice(&Terminals::linked).to_reclaim(&shown).len(), 1, "the link was lost in between");
+    assert_eq!(twice(&|t| t.attached("pty-a")).to_reclaim(&shown).len(), 1, "the host had accepted the fresh claim");
+}

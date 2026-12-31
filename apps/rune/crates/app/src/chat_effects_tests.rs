@@ -278,3 +278,68 @@ fn a_host_merge_replaces_a_method_this_client_did_not_change() {
     assert_eq!(again["baseRevision"], 2);
     assert_eq!(again["value"]["data"]["b"], "new");
 }
+
+/// Alpha with a chat, the page its agent opened beside it, and two notes in a third pane, where the user works. The agent
+/// then closes its page. Returns the notes' pane.
+fn an_agent_closed_its_page(fullscreen: bool) -> (rune::Runtime<crate::State>, String) {
+    use model::workspace::{Direction, Event, Tab, find_pane_containing_tab};
+    let mut s = crate::tests::showing_alpha();
+    s.apply(crate::tests::read_reply(8, Value::Null));
+    s.apply(crate::tests::read_reply(9, Value::Null));
+    s.session.chat.acp.book.desktop = true;
+    s.session.workspace.step(Event::AddAgentChatTab(CHAT.into(), None));
+    s.acp_step(event(json!({
+        "_onBrowserAgentTab": [{ "action": "open", "tabId": "page", "url": "https://example.com", "sessionId": CHAT }, null]
+    })));
+    let page = find_pane_containing_tab(s.session.workspace.root(), "browser-page").expect("the page beside the chat").id.clone();
+    let note = Tab::Editor { id: "edit-/w/alpha/a.md".into(), file_path: "/w/alpha/a.md".into() };
+    s.session.workspace.step(Event::SplitPane(page, Direction::Horizontal, note, None, None));
+    s.session.workspace.step(Event::AddEditorTab("/w/alpha/b.md".into(), None));
+    let notes = s.session.workspace.tree().active_pane_id.clone();
+    let mut rt = crate::tests::runtime_with(s, (1280.0, 800.0));
+    rt.on_key = Some(|s, ev, tx| crate::keys::on_key(s, ev, tx));
+    if fullscreen {
+        rt.update_if(|s, _| {
+            s.session.workspace.toggle_fullscreen(&notes);
+            true
+        });
+    }
+    rt.update_if(|s, _| {
+        s.acp_step(event(json!({ "_onBrowserTabClosed": { "tabId": "page" } })));
+        true
+    });
+    rt.frame(0.1);
+    assert!(find_pane_containing_tab(rt.state.session.workspace.root(), "browser-page").is_none(), "the page is closed");
+    (rt, notes)
+}
+
+/// The tabs left after the close-tab key.
+fn after_the_close_tab_key(rt: &mut rune::Runtime<crate::State>) -> Vec<String> {
+    let mac = crate::keys::platform().mac;
+    let mods = rune::Mods { ctrl: !mac, cmd: true, ..rune::Mods::default() };
+    rt.key(rune::KeyEvent { key: rune::Key::Command('w'), mods });
+    rt.frame(1.0);
+    let leaves = model::workspace::leaves(rt.state.session.workspace.root());
+    leaves.into_iter().flat_map(|leaf| leaf.tabs.iter()).map(|tab| tab.id().to_owned()).collect()
+}
+
+/// An agent closes its page when it likes. The user goes on in the pane they work in: the next key or new tab must not go
+/// to another one.
+#[test]
+fn an_agent_closing_its_page_leaves_the_user_in_their_pane() {
+    let (mut rt, notes) = an_agent_closed_its_page(false);
+    assert_eq!(rt.state.session.workspace.tree().active_pane_id, notes);
+    let left = [format!("chat-{CHAT}"), "edit-/w/alpha/a.md".to_owned()];
+    assert_eq!(after_the_close_tab_key(&mut rt), left, "the note goes, not the chat");
+}
+
+/// With one pane fullscreen the others are out of sight. A key must never act on a pane the user can't see.
+#[test]
+fn an_agent_closing_a_hidden_page_leaves_the_fullscreen_pane_active() {
+    let (mut rt, notes) = an_agent_closed_its_page(true);
+    let tree = rt.state.session.workspace.tree();
+    assert_eq!(tree.fullscreen_pane_id.as_ref(), Some(&notes), "still fullscreen");
+    assert_eq!(tree.active_pane_id, notes);
+    let left = [format!("chat-{CHAT}"), "edit-/w/alpha/a.md".to_owned()];
+    assert_eq!(after_the_close_tab_key(&mut rt), left, "the note on screen goes, not the hidden chat");
+}

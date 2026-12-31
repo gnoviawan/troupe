@@ -64,6 +64,9 @@ pub enum WatchKind {
     /// What every chat list shows for each agent chat: working, needs you,
     /// unread turn end.
     ChatActivity,
+    /// What each agent chat asks and does: the oldest waiting request, the
+    /// running step, why the last turn failed, the last line of the reply.
+    ChatDetails,
     /// SSH session progress, host-key questions, session ends and transfer
     /// progress (`troupe-server --desktop`); host-local connections only.
     Ssh,
@@ -85,6 +88,7 @@ impl WatchKind {
             Self::Store => "store",
             Self::Terminals => "terminals",
             Self::ChatActivity => "chat_activity",
+            Self::ChatDetails => "chat_details",
             Self::Ssh => "ssh",
             Self::BrowserScreencast => "browser_screencast",
             Self::Crew => "crew",
@@ -102,6 +106,7 @@ impl WatchKind {
             "store" => Some(Self::Store),
             "terminals" => Some(Self::Terminals),
             "chat_activity" => Some(Self::ChatActivity),
+            "chat_details" => Some(Self::ChatDetails),
             "ssh" => Some(Self::Ssh),
             "browser_screencast" => Some(Self::BrowserScreencast),
             "crew" => Some(Self::Crew),
@@ -119,6 +124,7 @@ impl WatchKind {
             | Self::ChatHistory
             | Self::Agents
             | Self::ChatActivity
+            | Self::ChatDetails
             | Self::Ssh
             => scope.is_empty(),
             Self::Crew => {
