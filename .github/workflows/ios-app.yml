@@ -41,10 +41,10 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: 'walk: build for the simulator and film the walks, one Mac job in place of three. screens: the same with a picture of every main screen in place of the walks. computer: check what the walk asks of its computer, without a Mac.'
+        description: 'walk: build for the simulator and film the walks, one Mac job in place of three. screens: the same with a picture of every main screen in place of the walks. device: only the build for a phone and its size. computer: check what the walk asks of its computer, without a Mac.'
         default: all
         type: choice
-        options: [all, walk, screens, computer]
+        options: [all, walk, screens, device, computer]
       configuration:
         description: 'What the walk runs. The times and the film of Release are those people get.'
         default: Debug
@@ -174,7 +174,7 @@ jobs:
   simulator:
     name: Build for the simulator and walk through it
     needs: [computer, compile]
-    if: ${{ !cancelled() && inputs.only != 'computer' && needs.computer.result == 'success' && needs.compile.result != 'failure' }}
+    if: ${{ !cancelled() && !contains(fromJSON('["device", "computer"]'), inputs.only) && needs.computer.result == 'success' && needs.compile.result != 'failure' }}
     runs-on: macos-15
     timeout-minutes: 100
     env:
@@ -286,7 +286,7 @@ jobs:
 
   device:
     name: Build unsigned for a phone
-    if: ${{ inputs.only == 'all' }}
+    if: ${{ inputs.only == 'all' || inputs.only == 'device' }}
     runs-on: macos-15
     timeout-minutes: 100
     steps:
