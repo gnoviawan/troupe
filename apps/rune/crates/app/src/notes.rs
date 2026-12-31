@@ -2,6 +2,7 @@
 //! the React client writes, plus the note editor's transient state. The pure record rules are
 //! `model::notes`; this module owns reads, writes, deletion undo and source jumps.
 
+use model::log_ids::redact_session_id;
 use std::collections::{BTreeMap, BTreeSet};
 
 use model::notes::{self, NoteColor, NoteKind, ThreadNote};
@@ -178,7 +179,7 @@ impl State {
                 if e.code == crate::sync::CLOSED {
                     return;
                 }
-                log::warn!("[notes] reading {chat} failed: {}: {}", e.code, e.message);
+                log::warn!("[notes] reading {chat} failed: {}: {}", e.code, e.message, chat = redact_session_id(&chat));
                 self.session.chat.notes.unreadable.insert(chat.clone());
             }
         }
@@ -197,7 +198,7 @@ impl State {
     pub(crate) fn notes_written(&mut self, chat: String, result: Result<Option<Value>, troupe_protocol::ws::WsError>) {
         self.session.chat.notes.writing.remove(&chat);
         if let Err(e) = result {
-            log::warn!("[notes] writing {chat} failed: {}: {}", e.code, e.message);
+            log::warn!("[notes] writing {chat} failed: {}: {}", e.code, e.message, chat = redact_session_id(&chat));
             self.toast_error("Failed to save notes", &e.message);
         }
     }

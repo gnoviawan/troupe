@@ -4,6 +4,7 @@
 //! switched chat's reopen follows its markers to the session the conversation continues in,
 //! so its tab moves there with the whole transcript.
 
+use model::log_ids::redact_session_id;
 use client::CallId;
 use client::cursor::Cursor;
 use client::ws::Command;
@@ -18,10 +19,10 @@ use crate::sync::Pending;
 impl State {
     /// Opens a chat tab's session from its history through the model.
     pub(crate) fn reopen_chat(&mut self, session_id: &str) {
-        log::info!("[chat] reopen {session_id}");
+        log::info!("[chat] reopen {session_id}", session_id = redact_session_id(&session_id));
         match serde_json::from_value(json!({ "openHistorySession": [session_id] })) {
             Ok(event) => self.acp_step(event),
-            Err(e) => log::warn!("[chat] could not ask to reopen {session_id}: {e}"),
+            Err(e) => log::warn!("[chat] could not ask to reopen {session_id}: {e}", session_id = redact_session_id(&session_id)),
         }
     }
 
@@ -91,7 +92,7 @@ impl State {
                 if !mcp_servers.is_empty() {
                     payload["mcpServers"] = json!(mcp_servers);
                 }
-                log::info!("[chat] {kind:?} {session_id}");
+                log::info!("[chat] {kind:?} {session_id}", session_id = redact_session_id(&session_id));
                 self.command(kind, payload, Pending::Agent(Box::new(effect)));
             }
             _ => return Some(effect),
@@ -239,7 +240,7 @@ impl State {
         let book = &self.session.chat.acp.book;
         let watermark = book.history_watermarks.get(session_id).copied().unwrap_or(0.0);
         let seq = book.live_turn_replay_floors.get(session_id).map_or(watermark, |floor| floor.min(watermark)) as u64;
-        log::info!("[chat] following {session_id} from seq {seq}");
+        log::info!("[chat] following {session_id} from seq {seq}", session_id = redact_session_id(&session_id));
         // The log sends them again from there.
         self.session.chat.held_events.forget(session_id);
         let cursor = Cursor { log_epoch, last_seq: seq, head_seq: seq };

@@ -3,6 +3,7 @@
 //! (`armAgentSwitch`); the model runs it on the next send. A busy chat holds the pick until
 //! the user waits or cancels the turn, and cancel-then-switch arms once the turn cleared.
 
+use model::log_ids::redact_session_id;
 use model::acp::Event;
 use rune::Tx;
 use serde_json::{Value, json};
@@ -80,14 +81,14 @@ impl State {
                 if self.chat_config_id(&session).as_deref() == Some(config.as_str()) {
                     self.drop_pending_arm(&session);
                     if armed.is_some() {
-                        log::info!("[composer] chat {session} keeps its agent");
+                        log::info!("[composer] chat {session} keeps its agent", session = redact_session_id(&session));
                         self.acp_step(Event::CancelAgentSwitch(session.clone()));
                         self.remember_cancelled_switch(&session);
                     }
                     return self.close_agent_menu(host, tx);
                 }
                 if self.session.chat.acp.switch_gate(&session).blocked {
-                    log::info!("[composer] chat {session} is busy; holding the switch to {config}");
+                    log::info!("[composer] chat {session} is busy; holding the switch to {config}", session = redact_session_id(&session));
                     self.draft_mut(host).switch_confirm = Some(config);
                     return;
                 }
@@ -96,7 +97,7 @@ impl State {
             }
             SwitchAct::Cancel => {
                 let armed = self.armed_config(&session);
-                log::info!("[composer] chat {session} cancels its agent switch");
+                log::info!("[composer] chat {session} cancels its agent switch", session = redact_session_id(&session));
                 self.drop_pending_arm(&session);
                 self.acp_step(Event::CancelAgentSwitch(session.clone()));
                 if armed.is_some() {
@@ -111,7 +112,7 @@ impl State {
             SwitchAct::CancelTurnAndSwitch => {
                 let Some(config) = self.draft_mut(host).switch_confirm.take() else { return };
                 self.close_agent_menu(host, tx);
-                log::info!("[composer] chat {session} stops its turn to switch to {config}");
+                log::info!("[composer] chat {session} stops its turn to switch to {config}", session = redact_session_id(&session));
                 self.acp_step(Event::CancelPrompt(session.clone()));
                 self.session.chat.pending_arm.insert(session, (config, self.now + TURN_CLEAR_TIMEOUT_S));
                 self.arm_when_turn_cleared();
@@ -125,7 +126,7 @@ impl State {
     }
 
     fn arm_switch(&mut self, session: &str, config: &str) {
-        log::info!("[composer] chat {session} arms a switch to {config}");
+        log::info!("[composer] chat {session} arms a switch to {config}", session = redact_session_id(&session));
         self.acp_step(Event::ArmAgentSwitch(session.to_owned(), config.to_owned(), 0));
         // An empty chat moves to the picked agent at once in React (`replaceEmptyChat`): it is
         // remembered now, not when the chat finally sends.
@@ -151,7 +152,7 @@ impl State {
     fn drop_pending_arm(&mut self, session: &str) {
         self.session.composer.selector.arm_picks.remove(session);
         if let Some((config, _)) = self.session.chat.pending_arm.remove(session) {
-            log::info!("[composer] chat {session} drops its held switch to {config}");
+            log::info!("[composer] chat {session} drops its held switch to {config}", session = redact_session_id(&session));
         }
     }
 
@@ -163,7 +164,7 @@ impl State {
         for session in &expired {
             self.session.composer.selector.arm_picks.remove(session);
             let Some((config, _)) = self.session.chat.pending_arm.remove(session) else { continue };
-            log::warn!("[composer] cancel-then-switch to {config} failed for {session}: the turn did not end in time");
+            log::warn!("[composer] cancel-then-switch to {config} failed for {session}: the turn did not end in time", session = redact_session_id(&session));
             self.toasts.push(now, ToastKind::Error, "Could not switch the agent: Error: timed out waiting for turn to clear", None);
         }
         (!expired.is_empty(), self.session.chat.pending_arm.values().map(|(_, due)| *due).reduce(f64::min))
@@ -185,7 +186,7 @@ impl State {
         if let Some(option) = from_option {
             picks["configValues"] = json!({ option: model_id });
         }
-        log::info!("[composer] chat {session} picks {model_id} for its switch to {target}");
+        log::info!("[composer] chat {session} picks {model_id} for its switch to {target}", session = redact_session_id(&session));
         match serde_json::from_value(picks) {
             Ok(picks) => self.acp_step(Event::SetSwitchPendingOption(session.to_owned(), picks)),
             Err(e) => log::warn!("[composer] unreadable switch pick: {e}"),

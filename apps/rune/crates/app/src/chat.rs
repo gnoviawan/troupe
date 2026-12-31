@@ -3,6 +3,7 @@
 //! each session event the link delivers becomes a `model::acp` event. A chat the launcher
 //! started is installed here from the launch.
 
+use model::log_ids::redact_session_id;
 use std::collections::{BTreeMap, BTreeSet};
 
 use client::cursor::Cursor;
@@ -279,7 +280,7 @@ impl State {
     }
 
     fn add_chat_tab(&mut self, session_id: &str) {
-        log::info!("[chat] open {session_id}");
+        log::info!("[chat] open {session_id}", session_id = redact_session_id(&session_id));
         self.session.workspace.step(WorkspaceEvent::AddAgentChatTab(session_id.to_owned(), None));
     }
 
@@ -318,11 +319,11 @@ impl State {
         let payload = match result {
             Ok(Some(payload)) => payload,
             Ok(None) => {
-                log::warn!("[chat] no history for {session_id}");
+                log::warn!("[chat] no history for {session_id}", session_id = redact_session_id(&session_id));
                 return;
             }
             Err(e) => {
-                log::warn!("[chat] reading the history of {session_id} failed: {}: {}", e.code, e.message);
+                log::warn!("[chat] reading the history of {session_id} failed: {}: {}", e.code, e.message, session_id = redact_session_id(&session_id));
                 self.session.chat.requested.remove(&session_id);
                 return;
             }
@@ -346,7 +347,7 @@ impl State {
         if let Some(ns) = text("stableAgentNamespace") {
             self.session.composer.namespaces.insert(session_id.clone(), ns);
         }
-        log::info!("[chat] history of {session_id}: {} messages, {} tool calls", messages.len(), tools.len());
+        log::info!("[chat] history of {session_id}: {} messages, {} tool calls", messages.len(), tools.len(), session_id = redact_session_id(&session_id));
         // A transcript that arrives whole shows in its final state, not row by row.
         if !messages.is_empty() || !tools.is_empty() {
             self.session.chat.motion.loaded();
@@ -381,7 +382,7 @@ impl State {
                 self.session.chat.acp.book.history_watermarks.get(&session_id).copied().unwrap_or(0.0)
             }
             Err(e) => {
-                log::warn!("[chat] history of {session_id} has no readable watermark: {e}");
+                log::warn!("[chat] history of {session_id} has no readable watermark: {e}", session_id = redact_session_id(&session_id));
                 0.0
             }
         };
@@ -396,7 +397,7 @@ impl State {
     pub(crate) fn follow_session(&mut self, session_id: &str) {
         self.session.chat.requested.insert(session_id.to_owned());
         if self.session.chat.loaded.insert(session_id.to_owned()) {
-            log::info!("[chat] following {session_id}");
+            log::info!("[chat] following {session_id}", session_id = redact_session_id(&session_id));
             self.send(Command::Subscribe { session_id: session_id.to_owned(), cursor: Cursor::default() });
         }
     }
@@ -510,7 +511,7 @@ impl State {
                     }
                 }
             }
-            Some(Err(e)) => log::warn!("[chat] unreadable {:?} event for {session}: {e}", event.kind),
+            Some(Err(e)) => log::warn!("[chat] unreadable {:?} event for {session}: {e}", event.kind, session = redact_session_id(&session)),
             None => {}
         }
     }
@@ -640,11 +641,11 @@ impl State {
             Ok(reply) => DispatchOutcome::Answered(reply.unwrap_or(Value::Null)),
             Err(e) if is_turn_in_progress(&e) => DispatchOutcome::Busy,
             Err(e) if is_outcome_uncertain(&e) => {
-                log::info!("[chat] the prompt for {session_id} lost its reply: {}", e.code);
+                log::info!("[chat] the prompt for {session_id} lost its reply: {}", e.code, session_id = redact_session_id(&session_id));
                 DispatchOutcome::Uncertain { message: e.message, outcome_unknown: e.code == "outcome_unknown" }
             }
             Err(e) => {
-                log::warn!("[chat] the prompt for {session_id} was refused: {}: {}", e.code, e.message);
+                log::warn!("[chat] the prompt for {session_id} was refused: {}: {}", e.code, e.message, session_id = redact_session_id(&session_id));
                 let agent_dead = AGENT_DEAD.iter().any(|m| e.message.contains(m));
                 DispatchOutcome::Failed { message: e.message, agent_dead, code: Some(e.code) }
             }

@@ -3,6 +3,7 @@
 //! whole `State` with its links, projects, chats and terminals. Showing it again
 //! is a swap, not a reload.
 
+use model::log_ids::redact_session_id;
 use model::remote_cache::LOCAL_HOST_ID;
 
 use super::*;
@@ -296,10 +297,10 @@ impl State {
     /// Opens the saved chat `chat_id` of the offline computer `host_id`, read only.
     pub(crate) fn read_saved_chat(&mut self, host_id: &str, chat_id: &str) {
         let Some(chat) = self.offline_chats.get_chat(host_id, chat_id) else {
-            log::warn!("[fleet] saved chat {chat_id} of {host_id} is no longer cached");
+            log::warn!("[fleet] saved chat {chat_id} of {host_id} is no longer cached", chat_id = redact_session_id(&chat_id));
             return;
         };
-        log::info!("[fleet] read saved chat {chat_id} of {host_id}");
+        log::info!("[fleet] read saved chat {chat_id} of {host_id}", chat_id = redact_session_id(&chat_id));
         self.offline_chats.touch(host_id, chat_id);
         crate::remote_hosts::touch_offline_chat(host_id, chat_id);
         self.fleet.reading = Some(SavedChatRead { host_id: host_id.to_owned(), chat });
@@ -309,7 +310,7 @@ impl State {
     /// Closes the saved chat dialog.
     pub(crate) fn close_saved_chat(&mut self) {
         if let Some(read) = self.fleet.reading.take() {
-            log::info!("[fleet] closed saved chat {} of {}", read.chat.chat_id, read.host_id);
+            log::info!("[fleet] closed saved chat {} of {}", redact_session_id(&read.chat.chat_id), read.host_id);
         }
         self.overlays.close(crate::saved_chat_view::KEY);
     }
