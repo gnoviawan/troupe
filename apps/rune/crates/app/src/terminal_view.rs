@@ -100,6 +100,8 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, touch: bool) -> Option
                 s.restart_terminal(&restart);
             }));
         }
+        // The host is asked first: most often another window replaced the claim.
+        Some(Status::Lost { .. }) if s.session.terms.sessions.may_come_back(terminal_id) => {}
         Some(Status::Lost { reason }) => body = body.child(note(format!("Disconnected from this terminal: {reason}"))),
         _ => {}
     }

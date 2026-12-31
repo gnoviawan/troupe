@@ -99,6 +99,9 @@ impl State {
     pub(crate) fn terminal_drag(&mut self, id: &str, d: &Drag, tx: &mut rune::Tx) -> bool {
         let m = self.session.terms.metrics();
         self.session.terms.focused = Some(id.to_owned());
+        if d.phase == Phase::Down {
+            self.session.terms.sessions.used(id);
+        }
         if self.terminal_wants_mouse(id) {
             self.terminal_mouse_drag(id, d);
             return true;

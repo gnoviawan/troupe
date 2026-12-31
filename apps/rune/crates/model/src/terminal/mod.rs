@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub mod completion;
 pub mod history;
 pub mod line;
+pub mod reclaim;
 pub mod routes;
 pub mod session;
 pub mod store;
@@ -88,6 +89,7 @@ pub struct Terminals {
     pub restoring: BTreeMap<u64, Restoring>,
     /// Restored tabs already asked about, so each is asked once.
     asked: BTreeSet<String>,
+    reclaims: reclaim::Reclaims,
 }
 
 impl Terminals {
@@ -193,6 +195,7 @@ impl Terminals {
     /// nothing.
     pub fn close(&mut self, id: &str) -> Option<Session> {
         self.restoring.retain(|_, r| r.terminal_id != id);
+        self.reclaims.forget(id);
         self.sessions.remove(id)
     }
 

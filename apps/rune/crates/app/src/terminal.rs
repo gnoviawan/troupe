@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use client::CallId;
 use client::terminal::{Command, Output};
+use model::terminal::reclaim::Cursor;
 use model::terminal::{DEFAULT_SIZE, Spawned, Terminals};
 use model::workspace::{Event as WorkspaceEvent, Tab};
 use rune::{KeyEvent, Tx};
@@ -150,6 +151,8 @@ pub struct TerminalUi {
     pub history: crate::command_history::HistoryUi,
     /// The command editor's sessions, drafts and completions.
     pub editor: crate::command_editor::EditorUi,
+    /// The view last drew the phone shell, which shows one pane.
+    pub(crate) phone: std::cell::Cell<bool>,
     /// The phone key bar shows only its toggle and Paste.
     pub keys_hidden: bool,
     /// Whether the focused cursor showed in the last frame, to redraw when it blinks.
@@ -356,6 +359,7 @@ impl State {
         if matches!(output, Output::Status(client::link::Status::Live)) {
             // Channel recovery starts a new episode: the next failure toasts again.
             self.session.terms.write_failure.clear();
+            self.session.terms.sessions.linked();
         }
         match output {
             Output::Reply { call, result } if self.session.terms.sessions.spawning.contains_key(&call) => match result {
@@ -394,15 +398,16 @@ impl State {
                 }
             },
             Output::Reply { call, result } if self.session.terms.sessions.restoring.contains_key(&call) => self.terminal_restored(call, result),
+            Output::Reply { call, result } if self.session.terms.sessions.reclaiming(call).is_some() => self.terminal_reclaimed(call, result),
             Output::Reply { call, result } if self.session.terms.closing.contains_key(&call) => self.terminal_close_answered(call, result),
             Output::Reply { result: Err(e), .. } => log::warn!("[term] request failed: {} {}", e.code, e.message),
             Output::Status(status) => self.session.connection.note_terminal(&status, self.now),
             Output::Reply { .. } | Output::Data { .. } | Output::Replay { .. } => {}
-            Output::Attached(attached) => log::info!("[term] attached {} (pid {})", attached.id, attached.pid),
-            Output::Lost { terminal_id, error } => {
-                log::warn!("[term] lost {terminal_id}: {}", error.code);
-                self.session.terms.sessions.lost(&terminal_id, &error.message);
+            Output::Attached(attached) => {
+                log::info!("[term] attached {} (pid {})", attached.id, attached.pid);
+                self.session.terms.sessions.attached(&attached.id);
             }
+            Output::Lost { terminal_id, log_epoch, last_seq, error } => self.terminal_lost(&terminal_id, Cursor { log_epoch, last_seq }, &error),
             Output::Event(event) => match event {
                 WebTerminalEventPayload::Exit { terminal_id, exit_code, .. } => {
                     log::info!("[term] {terminal_id} exited ({exit_code:?})");
@@ -651,6 +656,7 @@ impl State {
             return self.command_editor_key(id, key, tx);
         }
         self.session.terms.focused = Some(id.to_owned());
+        self.session.terms.sessions.used(id);
         self.session.terms.blink_from = self.now;
         if let Some(chord) = crate::keys::chord(key, self.shortcuts.platform)
             && model::shortcuts::find_match(&self.shortcuts, &chord).is_some()

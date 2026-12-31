@@ -601,6 +601,7 @@ mod term_kill;
 mod term_layout;
 mod term_menu;
 mod term_paste;
+mod term_reclaim;
 #[cfg(target_arch = "wasm32")]
 mod term_paste_web;
 mod term_select;
@@ -1233,6 +1234,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= state.pump_viewers();
     state.sync_terminal_close_setting();
     changed |= state.pump_terminals(now);
+    state.reclaim_shown_terminals();
     let (connection_changed, next_connection) = state.connection_tick();
     changed |= connection_changed;
     let (shell_changed, next_shell) = state.shell_ticks(now, tx);

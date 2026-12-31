@@ -137,6 +137,48 @@ fn a_refusal_for_the_current_attach_loses_the_terminal() {
     assert!(matches!(&out[..], [Output::Lost { terminal_id, .. }] if terminal_id == "term-1"));
 }
 
+/// The app attaches a lost terminal again from where its output stands, or the text would show twice.
+#[test]
+fn a_lost_terminal_says_where_its_output_stands() {
+    let mut host = Host::new();
+    host.connect();
+    let id = host.attach();
+    host.frame(json!({
+        "type": "replay", "terminalId": "term-1", "chunks": [], "gap": false, "reset": false, "logEpoch": "e1", "latestSeq": 4,
+        "snapshot": { "cwd": null, "gitBranch": null, "gitStatus": null, "exitCode": null, "exited": false }
+    }));
+    host.frame(json!({ "id": id, "success": true, "data": {} }));
+    host.frame(data(5));
+    host.frame(data(7));
+    let id = host.request("attach")["id"].clone();
+    let out = host.frame(json!({ "id": id, "success": false, "error": "no", "code": "UNAUTHORIZED" }));
+    assert!(matches!(&out[..], [Output::Lost { log_epoch: Some(epoch), last_seq: 5, .. }] if epoch == "e1"), "{out:?}");
+}
+
+/// A busy terminal on a slow connection: each chunk after a hole asked for the whole recent output again, which made the
+/// connection slower still.
+#[test]
+fn output_after_a_hole_asks_for_what_is_missing_once() {
+    let mut host = Host::new();
+    host.connect();
+    let id = host.attach();
+    host.frame(json!({ "id": id, "success": true, "data": {} }));
+    host.frame(data(1));
+    let attaches = |host: &Host| host.sent.iter().filter(|r| r["type"] == "attach").count();
+    let before = attaches(&host);
+    for seq in 3..=20 {
+        assert_eq!(host.frame(data(seq)), vec![], "chunk 2 is missing");
+    }
+    assert_eq!(attaches(&host) - before, 1, "one request is on its way already");
+    let id = host.request("attach")["id"].clone();
+    host.frame(json!({
+        "type": "replay", "terminalId": "term-1", "chunks": [], "gap": false, "reset": false, "logEpoch": "e1", "latestSeq": 20,
+        "snapshot": { "cwd": null, "gitBranch": null, "gitStatus": null, "exitCode": null, "exited": false }
+    }));
+    host.frame(json!({ "id": id, "success": true, "data": {} }));
+    assert_eq!(attaches(&host) - before, 1, "its answer held all of them");
+}
+
 #[test]
 fn an_idle_terminal_socket_is_not_replaced() {
     let mut host = Host::new();

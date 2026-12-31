@@ -59,6 +59,8 @@ mod refusal_tests;
 #[cfg(test)]
 mod terminal_tests;
 #[cfg(test)]
+mod terminal_props_tests;
+#[cfg(test)]
 mod ws_device_tests;
 #[cfg(test)]
 mod ws_background_props_tests;
