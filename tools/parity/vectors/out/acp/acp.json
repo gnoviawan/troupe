@@ -291298,5 +291298,713 @@
     }
    }
   ]
+ },
+ {
+  "store": "acp",
+  "name": "a_failed_turn_of_another_device_leaves_the_prompt_waiting",
+  "context": {
+   "dispatch": [
+    {
+     "uncertain": "closed"
+    }
+   ]
+  },
+  "initial": {
+   "sessions": {
+    "s1": {
+     "id": "s1",
+     "agentId": "agent-1",
+     "cwd": "/work",
+     "projectId": "p1",
+     "status": "active",
+     "title": null,
+     "activeTurn": false,
+     "openTurnId": null,
+     "modes": null,
+     "models": null,
+     "configOptions": [],
+     "lastError": null,
+     "createdAt": 1
+    }
+   },
+   "messages": {
+    "s1": []
+   },
+   "toolCalls": {},
+   "plans": {},
+   "commands": {},
+   "commandsSeq": {},
+   "sessionUsage": {},
+   "sessionIndex": [],
+   "pendingPermissions": {},
+   "pendingQuestions": {},
+   "pendingElicitations": {},
+   "pendingBrowserConsents": {},
+   "agentStatus": {},
+   "turnEndNotices": {},
+   "promptQueues": {},
+   "suppressQueueFlush": {},
+   "agentOptionsCache": {},
+   "configToLiveAgent": {},
+   "activeSessionId": null,
+   "preparedSessions": {},
+   "agentSwitches": {},
+   "agents": {},
+   "pendingSignIn": {},
+   "autoOpenBrowserUrl": {},
+   "launchingSessionIds": {},
+   "discoveredSessions": {},
+   "book": {
+    "seq": 68100,
+    "historyWatermarks": {},
+    "mcpSharedSync": true
+   }
+  },
+  "steps": [
+   {
+    "event": {
+     "action": "sendPrompt",
+     "args": [
+      "s1",
+      "hello"
+     ]
+    },
+    "ids": [
+     "id-1",
+     "id-2"
+    ],
+    "effects": [
+     {
+      "kind": "persistSession",
+      "sessionId": "s1"
+     },
+     {
+      "kind": "dispatchPrompt",
+      "agentId": "agent-1",
+      "sessionId": "s1",
+      "turnId": "id-1",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "hello"
+       }
+      ]
+     },
+     {
+      "kind": "log",
+      "level": "warn",
+      "source": "command-engine",
+      "message": "send_prompt id-1 on s1 lost its reply; waiting to confirm and resending the same id"
+     }
+    ],
+    "state": {
+     "sessions": {
+      "s1": {
+       "id": "s1",
+       "agentId": "agent-1",
+       "cwd": "/work",
+       "projectId": "p1",
+       "status": "active",
+       "title": null,
+       "activeTurn": true,
+       "openTurnId": "turn-id-2",
+       "modes": null,
+       "models": null,
+       "configOptions": [],
+       "lastError": null,
+       "createdAt": 1,
+       "latestPromptTurnId": "id-1",
+       "lastErrorCode": null
+      }
+     },
+     "messages": {
+      "s1": [
+       {
+        "id": "turn:id-1",
+        "role": "user",
+        "blocks": [
+         {
+          "type": "text",
+          "text": "hello"
+         }
+        ],
+        "streaming": false,
+        "timestamp": 1700000001000,
+        "seq": 68101,
+        "sentHere": true
+       }
+      ]
+     },
+     "toolCalls": {},
+     "plans": {},
+     "commands": {},
+     "commandsSeq": {},
+     "sessionUsage": {},
+     "sessionIndex": [],
+     "pendingPermissions": {},
+     "pendingQuestions": {},
+     "pendingElicitations": {},
+     "pendingBrowserConsents": {},
+     "agentStatus": {},
+     "turnEndNotices": {},
+     "promptQueues": {},
+     "suppressQueueFlush": {},
+     "agentOptionsCache": {},
+     "configToLiveAgent": {},
+     "activeSessionId": null,
+     "preparedSessions": {},
+     "agentSwitches": {},
+     "agents": {},
+     "pendingSignIn": {},
+     "autoOpenBrowserUrl": {},
+     "launchingSessionIds": {},
+     "discoveredSessions": {},
+     "promptCommandStates": {
+      "s1": {
+       "commandId": "id-1",
+       "kind": "send_prompt",
+       "entityKey": "s1",
+       "phase": "pending-reconcile",
+       "outcomeUnknown": false,
+       "attempts": 1
+      }
+     },
+     "book": {
+      "seq": 68101,
+      "historyWatermarks": {},
+      "mcpSharedSync": true
+     }
+    }
+   },
+   {
+    "event": {
+     "action": "_onUserPrompt",
+     "args": [
+      {
+       "sessionId": "s1",
+       "turnId": "t9",
+       "content": [
+        {
+         "type": "text",
+         "text": "hello"
+        }
+       ]
+      },
+      3
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "sessions": {
+      "s1": {
+       "id": "s1",
+       "agentId": "agent-1",
+       "cwd": "/work",
+       "projectId": "p1",
+       "status": "active",
+       "title": null,
+       "activeTurn": true,
+       "openTurnId": "turn-id-2",
+       "modes": null,
+       "models": null,
+       "configOptions": [],
+       "lastError": null,
+       "createdAt": 1,
+       "latestPromptTurnId": "id-1",
+       "lastErrorCode": null
+      }
+     },
+     "messages": {
+      "s1": [
+       {
+        "id": "turn:id-1",
+        "role": "user",
+        "blocks": [
+         {
+          "type": "text",
+          "text": "hello"
+         }
+        ],
+        "streaming": false,
+        "timestamp": 1700000001000,
+        "seq": 68101,
+        "sentHere": true
+       },
+       {
+        "id": "turn:t9",
+        "role": "user",
+        "blocks": [
+         {
+          "type": "text",
+          "text": "hello"
+         }
+        ],
+        "streaming": false,
+        "timestamp": 1700000002000,
+        "seq": 68102,
+        "hostSeq": 3
+       }
+      ]
+     },
+     "toolCalls": {},
+     "plans": {},
+     "commands": {},
+     "commandsSeq": {},
+     "sessionUsage": {},
+     "sessionIndex": [],
+     "pendingPermissions": {},
+     "pendingQuestions": {},
+     "pendingElicitations": {},
+     "pendingBrowserConsents": {},
+     "agentStatus": {},
+     "turnEndNotices": {},
+     "promptQueues": {},
+     "suppressQueueFlush": {},
+     "agentOptionsCache": {},
+     "configToLiveAgent": {},
+     "activeSessionId": null,
+     "preparedSessions": {},
+     "agentSwitches": {},
+     "agents": {},
+     "pendingSignIn": {},
+     "autoOpenBrowserUrl": {},
+     "launchingSessionIds": {},
+     "discoveredSessions": {},
+     "promptCommandStates": {
+      "s1": {
+       "commandId": "id-1",
+       "kind": "send_prompt",
+       "entityKey": "s1",
+       "phase": "pending-reconcile",
+       "outcomeUnknown": false,
+       "attempts": 1
+      }
+     },
+     "book": {
+      "seq": 68102,
+      "historyWatermarks": {},
+      "mcpSharedSync": true
+     }
+    }
+   },
+   {
+    "event": {
+     "action": "_onAgentError",
+     "args": [
+      {
+       "agentId": "agent-1",
+       "sessionId": "s1",
+       "message": "boom"
+      }
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "sessions": {
+      "s1": {
+       "id": "s1",
+       "agentId": "agent-1",
+       "cwd": "/work",
+       "projectId": "p1",
+       "status": "active",
+       "title": null,
+       "activeTurn": true,
+       "openTurnId": "turn-id-2",
+       "modes": null,
+       "models": null,
+       "configOptions": [],
+       "lastError": "boom",
+       "createdAt": 1,
+       "latestPromptTurnId": "id-1",
+       "lastErrorCode": null
+      }
+     },
+     "messages": {
+      "s1": [
+       {
+        "id": "turn:id-1",
+        "role": "user",
+        "blocks": [
+         {
+          "type": "text",
+          "text": "hello"
+         }
+        ],
+        "streaming": false,
+        "timestamp": 1700000001000,
+        "seq": 68101,
+        "sentHere": true
+       },
+       {
+        "id": "turn:t9",
+        "role": "user",
+        "blocks": [
+         {
+          "type": "text",
+          "text": "hello"
+         }
+        ],
+        "streaming": false,
+        "timestamp": 1700000002000,
+        "seq": 68102,
+        "hostSeq": 3
+       }
+      ]
+     },
+     "toolCalls": {},
+     "plans": {},
+     "commands": {},
+     "commandsSeq": {},
+     "sessionUsage": {},
+     "sessionIndex": [],
+     "pendingPermissions": {},
+     "pendingQuestions": {},
+     "pendingElicitations": {},
+     "pendingBrowserConsents": {},
+     "agentStatus": {},
+     "turnEndNotices": {},
+     "promptQueues": {},
+     "suppressQueueFlush": {},
+     "agentOptionsCache": {},
+     "configToLiveAgent": {},
+     "activeSessionId": null,
+     "preparedSessions": {},
+     "agentSwitches": {},
+     "agents": {},
+     "pendingSignIn": {},
+     "autoOpenBrowserUrl": {},
+     "launchingSessionIds": {},
+     "discoveredSessions": {},
+     "promptCommandStates": {
+      "s1": {
+       "commandId": "id-1",
+       "kind": "send_prompt",
+       "entityKey": "s1",
+       "phase": "pending-reconcile",
+       "outcomeUnknown": false,
+       "attempts": 1
+      }
+     },
+     "book": {
+      "seq": 68102,
+      "historyWatermarks": {},
+      "mcpSharedSync": true
+     }
+    }
+   },
+   {
+    "event": {
+     "action": "_onPromptComplete",
+     "args": [
+      {
+       "agentId": "agent-1",
+       "sessionId": "s1",
+       "stopReason": "error",
+       "turnId": "t9"
+      }
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "sessions": {
+      "s1": {
+       "id": "s1",
+       "agentId": "agent-1",
+       "cwd": "/work",
+       "projectId": "p1",
+       "status": "active",
+       "title": null,
+       "activeTurn": true,
+       "openTurnId": "turn-id-2",
+       "modes": null,
+       "models": null,
+       "configOptions": [],
+       "lastError": "boom",
+       "createdAt": 1,
+       "latestPromptTurnId": "id-1",
+       "lastErrorCode": null
+      }
+     },
+     "messages": {
+      "s1": [
+       {
+        "id": "turn:id-1",
+        "role": "user",
+        "blocks": [
+         {
+          "type": "text",
+          "text": "hello"
+         }
+        ],
+        "streaming": false,
+        "timestamp": 1700000001000,
+        "seq": 68101,
+        "sentHere": true
+       },
+       {
+        "id": "turn:t9",
+        "role": "user",
+        "blocks": [
+         {
+          "type": "text",
+          "text": "hello"
+         }
+        ],
+        "streaming": false,
+        "timestamp": 1700000002000,
+        "seq": 68102,
+        "hostSeq": 3
+       }
+      ]
+     },
+     "toolCalls": {},
+     "plans": {},
+     "commands": {},
+     "commandsSeq": {},
+     "sessionUsage": {},
+     "sessionIndex": [],
+     "pendingPermissions": {},
+     "pendingQuestions": {},
+     "pendingElicitations": {},
+     "pendingBrowserConsents": {},
+     "agentStatus": {},
+     "turnEndNotices": {},
+     "promptQueues": {},
+     "suppressQueueFlush": {},
+     "agentOptionsCache": {},
+     "configToLiveAgent": {},
+     "activeSessionId": null,
+     "preparedSessions": {},
+     "agentSwitches": {},
+     "agents": {},
+     "pendingSignIn": {},
+     "autoOpenBrowserUrl": {},
+     "launchingSessionIds": {},
+     "discoveredSessions": {},
+     "promptCommandStates": {
+      "s1": {
+       "commandId": "id-1",
+       "kind": "send_prompt",
+       "entityKey": "s1",
+       "phase": "pending-reconcile",
+       "outcomeUnknown": false,
+       "attempts": 1
+      }
+     },
+     "book": {
+      "seq": 68102,
+      "historyWatermarks": {},
+      "mcpSharedSync": true
+     }
+    }
+   },
+   {
+    "event": {
+     "action": "_onUserPrompt",
+     "args": [
+      {
+       "sessionId": "s1",
+       "turnId": "id-1",
+       "content": [
+        {
+         "type": "text",
+         "text": "hello"
+        }
+       ]
+      },
+      3
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "sessions": {
+      "s1": {
+       "id": "s1",
+       "agentId": "agent-1",
+       "cwd": "/work",
+       "projectId": "p1",
+       "status": "active",
+       "title": null,
+       "activeTurn": true,
+       "openTurnId": "turn-id-2",
+       "modes": null,
+       "models": null,
+       "configOptions": [],
+       "lastError": "boom",
+       "createdAt": 1,
+       "latestPromptTurnId": "id-1",
+       "lastErrorCode": null
+      }
+     },
+     "messages": {
+      "s1": [
+       {
+        "id": "turn:id-1",
+        "role": "user",
+        "blocks": [
+         {
+          "type": "text",
+          "text": "hello"
+         }
+        ],
+        "streaming": false,
+        "timestamp": 1700000001000,
+        "seq": 68101,
+        "sentHere": true
+       },
+       {
+        "id": "turn:t9",
+        "role": "user",
+        "blocks": [
+         {
+          "type": "text",
+          "text": "hello"
+         }
+        ],
+        "streaming": false,
+        "timestamp": 1700000002000,
+        "seq": 68102,
+        "hostSeq": 3
+       }
+      ]
+     },
+     "toolCalls": {},
+     "plans": {},
+     "commands": {},
+     "commandsSeq": {},
+     "sessionUsage": {},
+     "sessionIndex": [],
+     "pendingPermissions": {},
+     "pendingQuestions": {},
+     "pendingElicitations": {},
+     "pendingBrowserConsents": {},
+     "agentStatus": {},
+     "turnEndNotices": {},
+     "promptQueues": {},
+     "suppressQueueFlush": {},
+     "agentOptionsCache": {},
+     "configToLiveAgent": {},
+     "activeSessionId": null,
+     "preparedSessions": {},
+     "agentSwitches": {},
+     "agents": {},
+     "pendingSignIn": {},
+     "autoOpenBrowserUrl": {},
+     "launchingSessionIds": {},
+     "discoveredSessions": {},
+     "book": {
+      "seq": 68103,
+      "historyWatermarks": {},
+      "mcpSharedSync": true
+     }
+    }
+   },
+   {
+    "event": {
+     "action": "_onPromptComplete",
+     "args": [
+      {
+       "agentId": "agent-1",
+       "sessionId": "s1",
+       "stopReason": "end_turn",
+       "turnId": "id-1"
+      }
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "sessions": {
+      "s1": {
+       "id": "s1",
+       "agentId": "agent-1",
+       "cwd": "/work",
+       "projectId": "p1",
+       "status": "active",
+       "title": null,
+       "activeTurn": false,
+       "openTurnId": null,
+       "modes": null,
+       "models": null,
+       "configOptions": [],
+       "lastError": "boom",
+       "createdAt": 1,
+       "latestPromptTurnId": "id-1",
+       "lastErrorCode": null
+      }
+     },
+     "messages": {
+      "s1": [
+       {
+        "id": "turn:id-1",
+        "role": "user",
+        "blocks": [
+         {
+          "type": "text",
+          "text": "hello"
+         }
+        ],
+        "streaming": false,
+        "timestamp": 1700000001000,
+        "seq": 68101,
+        "sentHere": true
+       },
+       {
+        "id": "turn:t9",
+        "role": "user",
+        "blocks": [
+         {
+          "type": "text",
+          "text": "hello"
+         }
+        ],
+        "streaming": false,
+        "timestamp": 1700000002000,
+        "seq": 68102,
+        "hostSeq": 3
+       }
+      ]
+     },
+     "toolCalls": {},
+     "plans": {},
+     "commands": {},
+     "commandsSeq": {},
+     "sessionUsage": {},
+     "sessionIndex": [],
+     "pendingPermissions": {},
+     "pendingQuestions": {},
+     "pendingElicitations": {},
+     "pendingBrowserConsents": {},
+     "agentStatus": {},
+     "turnEndNotices": {
+      "s1": {
+       "seq": 1,
+       "stopReason": "end_turn"
+      }
+     },
+     "promptQueues": {},
+     "suppressQueueFlush": {},
+     "agentOptionsCache": {},
+     "configToLiveAgent": {},
+     "activeSessionId": null,
+     "preparedSessions": {},
+     "agentSwitches": {},
+     "agents": {},
+     "pendingSignIn": {},
+     "autoOpenBrowserUrl": {},
+     "launchingSessionIds": {},
+     "discoveredSessions": {},
+     "book": {
+      "seq": 68103,
+      "historyWatermarks": {},
+      "mcpSharedSync": true
+     }
+    }
+   }
+  ]
  }
 ]

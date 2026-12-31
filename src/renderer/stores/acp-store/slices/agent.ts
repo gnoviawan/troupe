@@ -949,9 +949,15 @@ export const createAgentSlice: StateCreator<AcpState, [], [], AgentSliceState> =
     if (hadBugReport && sessionId)
       rejectBugReportCollector(sessionId, e.message || 'The ACP agent reported an error')
     if (hadCommit || hadAssist || hadBugReport) return
-    // The turn ends here (below) — a prompt still waiting to confirm must stop
-    // resending; the host's `error`/`timeout` terminator follows.
-    endPromptTrackingForAgentFailure(get(), e.agentId, sessionId)
+    // The host runs one turn at a time. Where another device's ran, that one
+    // failed, and a prompt of this client that is still on its way keeps the
+    // chat busy.
+    const sentHere =
+      !!sessionId && otherPromptTurns.has(sessionId) && activeWirePromptTurns.has(sessionId)
+    // Else the turn ends here (below) — a prompt still waiting to confirm must
+    // stop resending; the host's `error`/`timeout` terminator follows.
+    if (sentHere) otherPromptTurns.delete(sessionId)
+    else endPromptTrackingForAgentFailure(get(), e.agentId, sessionId)
     // Flush coalesced updates so the error reflects the final transcript state.
     flushCoalescedSync()
     const detail = parseAcpErrorDetail(e)
@@ -990,8 +996,7 @@ export const createAgentSlice: StateCreator<AcpState, [], [], AgentSliceState> =
                 : e.message,
               lastErrorCode: detail.code ?? null,
               lastErrorData: detail.data,
-              activeTurn: false,
-              openTurnId: null
+              ...(sentHere ? {} : { activeTurn: false, openTurnId: null })
             }
           }
         }
