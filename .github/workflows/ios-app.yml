@@ -8,7 +8,7 @@ name: iOS app
 # Simulator: apps/ios/TroupeUITests walking through the parts of the design system and through the real app,
 # which pairs with a real troupe-server on the same Mac. The artifact `ios-evidence` has the films of both
 # walks and their pictures, dark and light, and the time of a cold start.
-# Compile: every shared module for an iPhone, on Linux; the Mac takes them from there and links.
+# Compile: every shared module for a phone and for the simulator, on Linux; the Mac takes them from there and links.
 # Phone: on a manual run, the app linked for a device, unsigned, and its size (`ios-app-size`).
 
 on:
@@ -121,7 +121,7 @@ jobs:
 
       - name: Compile
         working-directory: apps/android
-        run: ./gradlew :shared:compileKotlinIosSimulatorArm64
+        run: ./gradlew :shared:compileKotlinIosArm64 :shared:compileKotlinIosSimulatorArm64
 
       # The Mac then only links.
       - name: Hand the modules to the Mac

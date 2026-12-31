@@ -45,7 +45,7 @@ import kotlinx.coroutines.delay
 @Stable
 internal interface VideoPlayback {
     val playing: Boolean
-    val failed: Boolean
+    val failure: MediaFailure?
 
     /** Width over height, 0 until it is known. */
     val ratio: Float
@@ -122,7 +122,7 @@ private fun Playing(item: ReplyMediaItem, source: String, current: Boolean) {
             delay(200)
         }
     }
-    if (playback.failed) return MediaFailedChip(item.name, MediaFailure.Broken, plays = true)
+    playback.failure?.let { return MediaFailedChip(item.name, it, plays = true) }
     val colors = TroupeTheme.colors
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         playback.Picture(if (playback.ratio > 0f) Modifier.aspectRatio(playback.ratio) else Modifier.fillMaxSize())

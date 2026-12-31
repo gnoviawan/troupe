@@ -120,7 +120,7 @@ schemes:
     run:
       config: Debug
     test:
-      # The walks ask for Release by name, when they are filmed for people.
+      # A Release framework takes three quarters of an hour to link.
       config: Debug
       targets: [TroupeUITests]
     archive:

@@ -22,7 +22,7 @@ internal actual fun videoPlayback(source: String): VideoPlayback = MediaPlayerVi
 private class MediaPlayerVideo(source: String) : VideoPlayback {
     override var playing by mutableStateOf(false)
         private set
-    override var failed by mutableStateOf(false)
+    override var failure by mutableStateOf<MediaFailure?>(null)
         private set
     override var ratio by mutableFloatStateOf(0f)
         private set
@@ -49,7 +49,7 @@ private class MediaPlayerVideo(source: String) : VideoPlayback {
         }
         setOnErrorListener { _, _, _ ->
             playing = false
-            failed = true
+            failure = MediaFailure.Broken
             true
         }
     }
@@ -59,9 +59,9 @@ private class MediaPlayerVideo(source: String) : VideoPlayback {
             player.setDataSource(source)
             player.prepareAsync()
         } catch (_: IOException) {
-            failed = true
+            failure = MediaFailure.Broken
         } catch (_: IllegalArgumentException) {
-            failed = true
+            failure = MediaFailure.Broken
         }
     }
 
@@ -69,7 +69,7 @@ private class MediaPlayerVideo(source: String) : VideoPlayback {
 
     override fun play() {
         wanted = true
-        if (!prepared || failed) return
+        if (!prepared || failure != null) return
         player.start()
         playing = true
     }
@@ -81,7 +81,7 @@ private class MediaPlayerVideo(source: String) : VideoPlayback {
     }
 
     override fun syncPosition() {
-        if (prepared && !failed) positionMs = player.currentPosition.toLong()
+        if (prepared && failure == null) positionMs = player.currentPosition.toLong()
     }
 
     override fun release() = player.release()

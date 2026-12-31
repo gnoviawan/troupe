@@ -53,6 +53,13 @@ class PicturesOnIphoneTest {
     }
 
     @Test
+    fun anSvgIsNotDrawnAtTheSizeOfAPhoto() {
+        val svg = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 10'><rect width='20' height='10'/></svg>"
+        val drawn = assertNotNull(decodePicture(svg.encodeToByteArray(), 2048))
+        assertEquals(1024 to 512, drawn.width to drawn.height)
+    }
+
+    @Test
     fun whatIsNoPictureIsNone() {
         assertNull(decodeSampledImage(byteArrayOf(1, 2, 3), 64))
         assertNull(decodeSampledImage(ByteArray(0), 64))

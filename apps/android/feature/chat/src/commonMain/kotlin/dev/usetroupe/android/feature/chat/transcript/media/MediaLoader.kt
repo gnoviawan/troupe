@@ -50,6 +50,9 @@ sealed interface MediaFailure {
 
     /** The computer is not connected, so it was not asked. It is as soon as it is back. */
     data object Away : MediaFailure
+
+    /** This phone's app has nothing yet that plays a video. */
+    data object NoPlayer : MediaFailure
 }
 
 /**
@@ -64,6 +67,7 @@ fun mediaFailureText(name: String, why: MediaFailure, plays: Boolean = false): S
     }
     MediaFailure.HostTooOld -> "Update Troupe on this computer to ${if (plays) "play" else "see"} $name"
     MediaFailure.Away -> "$name ${if (plays) "plays" else "shows"} here once this computer is connected"
+    MediaFailure.NoPlayer -> "The iPhone app can't play videos yet"
     MediaFailure.Broken, MediaFailure.Unreadable, MediaFailure.Locked, MediaFailure.NoAnswer -> "$name couldn't be read"
 }
 
@@ -84,7 +88,7 @@ fun retryPause(why: MediaFailure, tries: Int, works: Boolean): Long? = when (why
     MediaFailure.NoAnswer -> OfflinePauses[tries.coerceAtMost(OfflinePauses.lastIndex)]
     // Nothing is sent for it: only the phone's own connection is looked at.
     MediaFailure.Away -> AWAY_PAUSE
-    is MediaFailure.TooLarge, MediaFailure.Unreadable, MediaFailure.HostTooOld -> null
+    is MediaFailure.TooLarge, MediaFailure.Unreadable, MediaFailure.HostTooOld, MediaFailure.NoPlayer -> null
 }
 
 /** The tries for one picture in a row. One that stays [MediaFailure.Locked] is left alone until it is looked at anew. */
