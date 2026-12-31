@@ -7,14 +7,17 @@ import kotlin.math.roundToInt
 /** How far into a file its `<svg` can stand, after a declaration and comments. */
 private const val SVG_HEAD_BYTES = 4096
 
+/** The long edge up to which this phone draws an SVG that someone else wrote. */
+internal expect val mostSvgPx: Int
+
 /** The size of a picture from its first bytes, without unpacking it. Null when they do not say. */
 internal expect fun pictureSize(head: ByteArray): IntSize?
 
 /** The pixels of a picture file at about [maxPx] on the long edge, so a 4000px photo never lands in memory at full size. */
 expect fun decodeSampledImage(bytes: ByteArray, maxPx: Int): ImageBitmap?
 
-/** A picture file's pixels, at most about [maxPx] on the long edge; an SVG is drawn at [maxPx]. Null when it is no picture. */
-fun decodePicture(bytes: ByteArray, maxPx: Int): ImageBitmap? = decodeSampledImage(bytes, maxPx) ?: drawPictureSvg(bytes, maxPx)
+/** A picture file's pixels, at most about [maxPx] on the long edge; an SVG is drawn at [maxPx], or [mostSvgPx]. Null when it is no picture. */
+fun decodePicture(bytes: ByteArray, maxPx: Int): ImageBitmap? = decodeSampledImage(bytes, maxPx) ?: drawPictureSvg(bytes, minOf(maxPx, mostSvgPx))
 
 /** Width over height from the first bytes of a picture, or null when they do not say. */
 fun pictureRatio(head: ByteArray): Float? = pictureSize(head)?.let { it.width.toFloat() / it.height }
