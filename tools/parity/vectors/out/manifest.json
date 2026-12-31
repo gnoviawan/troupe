@@ -2,8 +2,8 @@
   "stores": {
     "workspace": {
       "sources": {
-        "src/renderer/stores/workspace-store/tree.ts": "9bc407e6894af5401efcc1b913e77e6fd93f43e3",
-        "src/renderer/stores/workspace-store/slices/pane.ts": "f2daf5316c44371e8e175b955efa2e133fe9a6b8",
+        "src/renderer/stores/workspace-store/tree.ts": "e245a119c485de49f4c9624dc48086d47a646e5b",
+        "src/renderer/stores/workspace-store/slices/pane.ts": "9ad01147e73704bb8419999dc96c49630c4fe584",
         "src/renderer/stores/workspace-store/slices/projects.ts": "e1bfbf9a8bd00e4f0ab182d7c993ef25a9c97215",
         "src/renderer/stores/workspace-store/slices/sync.ts": "12a374844a2220726c2d7629841e7c161f7fffa8",
         "src/renderer/stores/workspace-store/slices/tabs.ts": "8bbb39a1610902154155dbd71926e176b7f3fad8",
