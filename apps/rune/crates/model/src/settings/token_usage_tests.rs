@@ -32,13 +32,3 @@ fn a_reply_that_is_no_history_is_refused() {
     assert_eq!(History::from_value(&json!({})), None);
     assert_eq!(History::from_value(&json!({ "until": "soon", "rows": [] })), None);
 }
-
-#[test]
-fn the_clock_of_the_reader_gives_its_offset() {
-    let midnight = iso_ms(Some("2026-12-31T00:00:00Z")).unwrap();
-    assert_eq!(utc_offset_minutes(midnight), 0);
-    // Midnight in Jakarta is 17:00 UTC the day before; in New York it is 05:00 UTC.
-    assert_eq!(utc_offset_minutes(midnight - 7.0 * 3_600_000.0), 420);
-    assert_eq!(utc_offset_minutes(midnight + 5.0 * 3_600_000.0), -300);
-    assert_eq!(utc_offset_minutes(midnight - 14.0 * 3_600_000.0), 840);
-}

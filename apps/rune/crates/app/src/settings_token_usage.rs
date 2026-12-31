@@ -2,7 +2,7 @@
 //! transcripts on the host. The sums are `model::settings::token_usage`.
 
 use model::settings::accounts::Provider;
-use model::settings::token_usage::{History, RANGES, Range, Tokens as Count, utc_offset_minutes};
+use model::settings::token_usage::{History, RANGES, Range, Tokens as Count};
 use rune::{El, col, el, row, text};
 use serde_json::{Value, json};
 use theme::Tokens;
@@ -41,7 +41,7 @@ impl State {
             return;
         }
         use_.loading = true;
-        let offset = utc_offset_minutes(crate::ids::day_start(crate::ids::now_ms()));
+        let offset = crate::ids::utc_offset_minutes(crate::ids::now_ms());
         self.call(
             WsRequestType::ListTokenUsage,
             json!({ "days": RANGES[RANGES.len() - 1], "utcOffsetMinutes": offset }),

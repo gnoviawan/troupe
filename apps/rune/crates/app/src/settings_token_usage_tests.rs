@@ -21,6 +21,7 @@ fn page(answer: Option<Result<Value, ()>>, size: (f32, f32)) -> Runtime<State> {
     draw(&mut rt);
     let (call, asked) = calls(&rt.state, WsRequestType::ListTokenUsage).pop().expect("the page asks");
     assert_eq!(asked["days"], 90);
+    assert_eq!(asked["utcOffsetMinutes"], chrono::Local::now().offset().local_minus_utc() / 60);
     if let Some(answer) = answer {
         let error = || troupe_protocol::ws::WsError { code: "INTERNAL".into(), message: "x".into(), details: None };
         rt.update_if(|s, _| {

@@ -109,14 +109,6 @@ impl History {
     }
 }
 
-/// Minutes east of UTC of the clock whose day starts at `day_start_ms`.
-#[must_use]
-pub fn utc_offset_minutes(day_start_ms: f64) -> i32 {
-    let west = day_start_ms.rem_euclid(DAY_MS) / 60_000.0;
-    // Zones run from 12 hours west to 14 hours east.
-    (if west > 720.0 { 1440.0 - west } else { -west }).round() as i32
-}
-
 #[cfg(test)]
 #[path = "token_usage_tests.rs"]
 mod tests;
