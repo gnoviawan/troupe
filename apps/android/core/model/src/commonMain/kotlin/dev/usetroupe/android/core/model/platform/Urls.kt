@@ -33,10 +33,21 @@ fun urlDecode(text: String): String = buildString {
 }
 
 /** The parts of an address, as they stand in it. [port] is -1 when it has none. */
-class UriParts(val scheme: String?, val host: String?, val port: Int, val rawPath: String, val rawQuery: String?, val rawFragment: String?) {
+class UriParts(
+    val scheme: String?,
+    val rawUserInfo: String?,
+    val host: String?,
+    val port: Int,
+    val rawPath: String,
+    val rawQuery: String?,
+    val rawFragment: String?,
+) {
     /** `java.net.URI.getFragment` */
     val fragment: String? get() = rawFragment?.let { urlDecode(it.replace("+", "%2B")) }
 }
 
-/** `java.net.URI(text)`; null when it is not one. The host is null too when it is not a name or a number of a computer. */
+/**
+ * `java.net.URI(text)`; null when it is not one. The host is null when it is not the name or the number of a
+ * computer, and then there is no user and no port either. A `_` in a name is right on a phone and wrong on a JDK.
+ */
 expect fun parseUri(text: String): UriParts?

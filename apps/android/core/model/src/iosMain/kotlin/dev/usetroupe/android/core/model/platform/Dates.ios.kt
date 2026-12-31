@@ -12,7 +12,13 @@ import platform.Foundation.*
  * [identifier] is the ICU form (`en_US`). The formatter gets a locale made from it and never
  * `NSLocale.currentLocale`: that one carries the phone's 12 or 24 hour choice and rewrites a pattern with it.
  */
-actual class Locale internal constructor(internal val identifier: String)
+actual class Locale internal constructor(internal val identifier: String) {
+    override fun equals(other: Any?): Boolean = other is Locale && other.identifier == identifier
+
+    override fun hashCode(): Int = identifier.hashCode()
+
+    override fun toString(): String = identifier
+}
 
 actual fun defaultLocale(): Locale = Locale(NSLocale.currentLocale.localeIdentifier)
 
@@ -33,13 +39,15 @@ actual fun firstDayOfWeek(locale: Locale): DayOfWeek {
 }
 
 private fun gregorian(): NSCalendar = checkNotNull(NSCalendar.calendarWithIdentifier(NSCalendarIdentifierGregorian))
+    .apply { timeZone = utc }
+
+private val utc = NSTimeZone.timeZoneForSecondsFromGMT(0)
 
 /** Writes the date in UTC and in the ISO calendar with the digits 0 to 9, whatever the locale would take, as `java.time` does. */
 private fun formatter(locale: Locale, shape: NSDateFormatter.() -> Unit) = NSDateFormatter().apply {
-    val separator = if ('@' in locale.identifier) ';' else '@'
-    this.locale = NSLocale(localeIdentifier = "${locale.identifier}${separator}numbers=latn")
+    this.locale = NSLocale(localeIdentifier = locale.identifier.substringBefore('@') + "@calendar=gregorian;numbers=latn")
     calendar = gregorian()
-    timeZone = NSTimeZone.timeZoneForSecondsFromGMT(0)
+    timeZone = utc
     shape()
 }
 
