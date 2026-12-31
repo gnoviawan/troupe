@@ -13,9 +13,11 @@ use std::collections::BTreeMap;
 use rune_core::machine::{Attempt, Effects};
 use serde_json::{Value, json};
 use troupe_protocol::terminal::{
-    TerminalAttachResult, TerminalStateSnapshot, WebTerminalErrorCode, WebTerminalEventPayload,
-    WebTerminalFrame, WebTerminalReply, WebTerminalRequest, WebTerminalRequestType,
+    TerminalAttachResult, TerminalStateSnapshot, WebTerminalErrReply, WebTerminalErrorCode,
+    WebTerminalEventPayload, WebTerminalFrame, WebTerminalOkReply, WebTerminalReply,
+    WebTerminalRequest, WebTerminalRequestType,
 };
+use troupe_protocol::{False, True};
 
 use crate::device::{RefusalKind, device_refusal_kind};
 use crate::ledger::{Carrier, Ledger, is_in_progress_receipt};
@@ -585,6 +587,10 @@ impl TerminalClient {
         let frame = match serde_json::from_str::<WebTerminalFrame>(text) {
             Ok(frame) => frame,
             Err(e) => {
+                let value = serde_json::from_str::<Value>(text).unwrap_or_default();
+                if let Some(reply) = self.unreadable_reply(&value) {
+                    return self.reply(reply, now, fx);
+                }
                 log::warn!(
                     "[client] unreadable /terminal/ws frame ({} bytes): {e}",
                     text.len()
@@ -667,6 +673,29 @@ impl TerminalClient {
             }
             WebTerminalFrame::Event(event) => fx.push(Effect::Output(Output::Event(event.payload))),
         }
+    }
+
+    /// What ends a request whose reply `WebTerminalReply` cannot read, as on `/ws`
+    /// (`WsClient::unreadable_reply`). One that says it went well did, whatever it left out.
+    /// Without a code of its own nobody knows whether the request ran. A frame with a `type` is
+    /// not a reply.
+    fn unreadable_reply(&self, value: &Value) -> Option<WebTerminalReply> {
+        let id = value.get("id").and_then(Value::as_str)?;
+        if value.get("type").is_some() || !self.inflight.contains_key(id) {
+            return None;
+        }
+        let id = id.to_owned();
+        if value.get("success") == Some(&Value::Bool(true)) {
+            log::warn!("[client] the terminal reply to {id} brings no data");
+            return Some(WebTerminalReply::Ok(WebTerminalOkReply { id, success: True, data: Value::Null }));
+        }
+        let said = |key: &str| value.get(key).and_then(Value::as_str);
+        let code = said("code").unwrap_or(WebTerminalErrorCode::OutcomeUnknown.as_str()).to_owned();
+        let error = said("error")
+            .unwrap_or("This app could not read the host's answer. Check whether it took effect.")
+            .to_owned();
+        log::warn!("[client] unreadable terminal reply to {id}, settled as {code}");
+        Some(WebTerminalReply::Err(WebTerminalErrReply { id, success: False, error, code }))
     }
 
     fn reply(&mut self, reply: WebTerminalReply, now: f64, fx: &mut Fx) {
