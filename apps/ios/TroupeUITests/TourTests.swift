@@ -42,16 +42,14 @@ final class TourTests: XCTestCase {
         page.swipeUp(velocity: .slow)
         rest(1)
         try picture("\(theme)-3-parts")
-        for _ in 0 ..< 6 { page.swipeUp(velocity: .fast) }
-        rest(1.5)
         let last = part("Chat number 40")
-        XCTAssertTrue(last.exists, "The list did not reach its end")
+        XCTAssertTrue(swipe(until: last) { page.swipeUp(velocity: .fast) }, "The list did not reach its end in 15 swipes")
         XCTAssertLessThanOrEqual(last.frame.maxY, height - 34, "The last row stands under the home indicator")
         try picture("\(theme)-4-end")
-        for _ in 0 ..< 7 { page.swipeDown(velocity: .fast) }
-        rest(1)
+        let opener = part("Open the sheet")
+        XCTAssertTrue(swipe(until: opener) { page.swipeDown(velocity: .fast) }, "The list did not get back to its start in 15 swipes")
 
-        part("Open the sheet").tap()
+        opener.tap()
         let search = part("Search projects")
         XCTAssertTrue(search.waitForExistence(timeout: 5), "The sheet did not open")
         rest(1)
@@ -116,6 +114,28 @@ final class TourTests: XCTestCase {
         XCTAssertTrue(row.waitForNonExistence(timeout: 5), "The swipe from the edge did not close the sheet in a window")
         rest(1)
 
+        // Such a window gets no room for the keyboard by itself; the sheet has to stand above it.
+        button.tap()
+        let search = part("Search languages", in: app)
+        XCTAssertTrue(search.waitForExistence(timeout: 5), "The sheet in a window did not open again")
+        rest(1)
+        search.tap()
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5), "The keyboard did not come up in the sheet in a window")
+        rest(1)
+        try picture("window-2-typing")
+        XCTAssertLessThanOrEqual(part("Deutsch", in: app).frame.maxY, keyboard.frame.minY, "The last row stands behind the keyboard")
+        app.typeText("deu")
+        XCTAssertTrue(row.waitForNonExistence(timeout: 5), "What was typed did not reach the field")
+        rest(1)
+        try picture("window-3-found")
+        XCTAssertLessThanOrEqual(part("Deutsch", in: app).frame.maxY, keyboard.frame.minY, "The row that was found stands behind the keyboard")
+        XCTAssertLessThan(search.frame.maxY, part("Deutsch", in: app).frame.minY + 1, "The field and the row cover each other")
+        swipeBack(at: 0.3)
+        XCTAssertTrue(search.waitForNonExistence(timeout: 5), "The swipe from the edge did not close the sheet above the keyboard")
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5), "The keyboard stayed after its sheet had gone")
+        rest(1)
+
         part("Open the sheet").tap()
         XCTAssertTrue(part("Search projects").waitForExistence(timeout: 5), "The sheet did not open")
         rest(1)
@@ -125,13 +145,24 @@ final class TourTests: XCTestCase {
         swipeBack()
         XCTAssertTrue(part("Search projects").waitForExistence(timeout: 5), "The swipe from the edge did not go back to the list")
         rest(1)
-        try picture("window-2-back")
+        try picture("window-4-back")
     }
 
-    private func swipeBack() {
+    /// How far one swipe throws the list depends on how fast the Mac is, so this looks after each one. The last swipe takes
+    /// [row], which can be half in view, to the edge of the list.
+    private func swipe(until row: XCUIElement, by one: () -> Void) -> Bool {
+        for _ in 0 ..< 15 where !row.exists { one() }
+        guard row.exists else { return false }
+        one()
+        rest(1.5)
+        return row.exists
+    }
+
+    /// [height] is where the finger is, as a part of the page: a keyboard takes the touches on it.
+    private func swipeBack(at height: CGFloat = 0.7) {
         let page = app.windows.firstMatch
-        page.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.7))
-            .press(forDuration: 0.02, thenDragTo: page.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.7)), withVelocity: .fast, thenHoldForDuration: 0)
+        page.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: height))
+            .press(forDuration: 0.02, thenDragTo: page.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: height)), withVelocity: .fast, thenHoldForDuration: 0)
     }
 
     /// Whatever says [words], first. Compose joins the words of a row into one label.
