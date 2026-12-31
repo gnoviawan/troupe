@@ -11,6 +11,7 @@ import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /** The common replacements that are Kotlin on both platforms answer as the Java calls did that they replace. */
 class SameAsJavaTest {
@@ -19,7 +20,7 @@ class SameAsJavaTest {
     // No `_`: a name with one is right on Android and wrong on this JDK.
     private val addressParts = listOf("a", "Z", "7", "box", "1", "80", ":", ":", "/", "/", "?", "#", "@", "@", ".", ".", "-", "[", "]", "[::1]", "%41", "%", "%4", "+", ";", "&=", "|", " ", "é", "🚀", "\u00A0", "\u0085", "\u2028", "1.2.3.4", "2147483648")
     private val ipv6Parts = listOf("1", "ab", "FFFF", "12345", "g", ":", ":", ":", ":", "::", "1:2:3", "1:2:3:4:5:6:7", "1.2.3.4", "300.1.1.1", ".", "%en0", "%")
-    private val ipv4Parts = listOf("1", "0", "25", "256", "001", ".", ".", ".", ".", "a", "-", ":", "80")
+    private val ipv4Parts = listOf("1", "0", "25", "256", "001", "10.0", "1.2.3.4", ".", ".", ".", ".", "a", "-")
     private val base64 = "ABCxyz019+/=-_ \n".toList()
 
     private fun <T> written(from: List<T>): String = List(random.nextInt(12)) { from.random(random) }.joinToString("")
@@ -55,11 +56,17 @@ class SameAsJavaTest {
         assertEquals(parseUri(text).parts(), readUri(text).parts(), text)
     }
 
-    /** Each on its own, for what random parts seldom make. */
+    /** The address of a computer on its own, for what the parts above seldom make. */
     @Test
-    fun hosts() = repeat(200_000) {
-        val host = if (random.nextBoolean()) "[" + written(ipv6Parts) + "]" else written(ipv4Parts)
-        assertEquals(parseUri("https://$host").parts(), readUri("https://$host").parts(), host)
+    fun computers() {
+        val valid = List(200_000) {
+            val host = if (random.nextBoolean()) "[" + written(ipv6Parts) + "]" else written(ipv4Parts)
+            val text = "https://" + listOf("", "", "a@", "a:%41@", "@", "[@").random(random) + host + listOf("", "", ":", ":80", ":2147483647", ":2147483648", ":+1").random(random)
+            assertEquals(parseUri(text).parts(), readUri(text).parts(), text)
+            parseUri(text)?.host
+        }.filterNotNull()
+        // Else the parts are too wild to prove a thing.
+        for (kind in listOf("\\[.*]", "[0-9]+(\\.[0-9]+){3}", "[^\\[]*[a-z][^\\[]*")) assertTrue(valid.count(Regex(kind)::matches) > 500, kind)
     }
 
     private fun UriParts?.parts() = this?.run { listOf(scheme, rawUserInfo, host, port, rawPath, rawQuery, rawFragment) }
