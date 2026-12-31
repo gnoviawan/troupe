@@ -856,13 +856,13 @@ async fn a_chat_reopened_after_a_restart_is_recorded_from_the_start() {
         .lock()
         .await;
     const CHAT: &str = "ses_restarted";
-    let event = |seq| PersistedEventRecord {
+    let event = |seq, text: &str| PersistedEventRecord {
         schema_version: SESSION_SCHEMA_VERSION,
         session_id: CHAT.to_string(),
         seq,
         type_: "user_prompt".to_string(),
         recorded_at: 1,
-        payload: json!({ "sessionId": CHAT, "content": [{ "type": "text", "text": "hi" }] }),
+        payload: json!({ "sessionId": CHAT, "content": [{ "type": "text", "text": text }] }),
     };
     for load in [true, false] {
         let base =
@@ -881,11 +881,17 @@ async fn a_chat_reopened_after_a_restart_is_recorded_from_the_start() {
             })
             .await
             .unwrap();
-        before.enqueue_event(event(1)).unwrap();
+        before.enqueue_event(event(1, "before")).unwrap();
         before.shutdown().await.unwrap();
 
         let persistence = SessionPersistence::open(store_dir).await.unwrap();
-        assert!(persistence.enqueue_event(event(2)).is_err(), "no writer yet");
+        // The shutdown closed the open turn with a record of its own.
+        let next = persistence.last_seq(CHAT).unwrap() + 1;
+        let after = || event(next, "after");
+        assert!(
+            persistence.enqueue_event(after()).is_err(),
+            "no writer yet"
+        );
         let acp = Arc::new(AcpManager::with_persistence(vec![], persistence.clone()));
         let spawned = acp
             .spawn(AgentConfig {
@@ -914,7 +920,7 @@ async fn a_chat_reopened_after_a_restart_is_recorded_from_the_start() {
             while !base.join("asked").exists() {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
-            let recorded = persistence.enqueue_event(event(2));
+            let recorded = persistence.enqueue_event(after());
             std::fs::write(base.join("answer"), "").unwrap();
             recorded
         };
@@ -927,7 +933,8 @@ async fn a_chat_reopened_after_a_restart_is_recorded_from_the_start() {
         recorded.unwrap_or_else(|e| panic!("load {load}: the agent works, but nothing records it: {e}"));
         acp.kill_all().await;
         persistence.shutdown().await.unwrap();
-        assert_eq!(persistence.last_seq(CHAT).unwrap(), 2, "load {load}");
+        let saved = persistence.replay_after(CHAT, next - 1).unwrap();
+        assert_eq!(saved[0].payload["content"][0]["text"], "after", "load {load}");
         let _ = std::fs::remove_dir_all(&base);
     }
 }
