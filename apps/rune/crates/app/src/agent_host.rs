@@ -104,6 +104,10 @@ impl State {
                         payload[key] = value;
                     }
                 }
+                if let Some((path, branch)) = self.import_ui.worktree_of(cwd) {
+                    payload["worktreePath"] = json!(path);
+                    payload["worktreeBranch"] = json!(branch);
+                }
                 (WsRequestType::ImportAgentSession, payload)
             }
             Effect::PromoteSession { agent_id, session_id } => {

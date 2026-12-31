@@ -40,6 +40,18 @@ pub struct ImportChatsUi {
     run: Option<u64>,
     /// The agent config the last listing read.
     listed_config: Option<String>,
+    /// The worktree the dialog opened on, as `(folder, branch)`; none for the project's folder.
+    worktree: Option<(String, String)>,
+}
+
+impl ImportChatsUi {
+    /// The worktree a chat that ran in `cwd` belongs to: the one the dialog reads, when it is
+    /// that folder. The host records it as for a new chat there, so the chat names it.
+    pub(crate) fn worktree_of(&self, cwd: &str) -> Option<(&str, &str)> {
+        let (path, branch) = self.worktree.as_ref()?;
+        let same = model::workspace::normalize_path(path) == model::workspace::normalize_path(cwd);
+        same.then_some((path.as_str(), branch.as_str()))
+    }
 }
 
 pub(crate) fn is_import_request(request: u64) -> bool {
@@ -74,6 +86,10 @@ impl State {
         let Some((cwd, project)) = self.import_target() else { return };
         log::info!("[rail] chat import started for project {project}");
         self.overlays.open(IMPORT_CHATS);
+        self.import_ui.worktree = match self.launch_checkout(&project) {
+            Ok(crate::worktree_launch::Checkout::Existing { path, branch }) => Some((path, branch)),
+            _ => None,
+        };
         let token = self.import_ui.chats.open(&cwd, &project);
         self.import_list(token);
     }
@@ -171,6 +187,7 @@ impl State {
         let running = ui.run.take().is_some();
         ui.requests.clear();
         ui.listed_config = None;
+        ui.worktree = None;
         ui.chats.close();
         if running {
             self.acp_step(Event::StopImport);

@@ -500,6 +500,7 @@ pub(super) async fn converge_promoted_session(
         let mut state = driver_state.lock();
         if state.session_root(&session_id.0).is_some() {
             state.unmark_ephemeral(&session_id.0);
+            persistence.forget_temporary_session(&session_id.0);
             log::info!(
                 "[acp] {agent_id} session {} promoted to durable",
                 crate::logging::redact_session_id(&session_id.0)

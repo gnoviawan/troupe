@@ -1,4 +1,5 @@
 use client::ws::{Command, Output};
+use model::import_chats::Phase;
 use rune::{Key, KeyEvent, Mods, Runtime};
 use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsRequestType};
@@ -364,4 +365,72 @@ fn the_phone_agent_select_is_full_width_with_a_touch_trigger() {
     let field = rect(&rt, "import-chats-agent-field");
     assert_eq!(trigger[3], 44.0);
     assert!((trigger[2] - field[2]).abs() < 0.5, "trigger {} vs field {}", trigger[2], field[2]);
+}
+
+#[test]
+fn an_agent_that_did_not_start_says_why_and_can_be_tried_again() {
+    let mut rt = runtime_with(ready_state(), (1280.0, 800.0));
+    open(&mut rt);
+    let error = WsError { code: "agent_unavailable".into(), message: "claude-acp not found".into(), details: None };
+    reply(&mut rt, WsRequestType::SpawnAgent, Err(error));
+    assert_eq!(rt.state.import_ui.chats.phase, Some(Phase::Error("claude-acp not found".into())), "no error name");
+    let spawns = calls(&rt.state, WsRequestType::SpawnAgent).len();
+    tap(&mut rt, "import-chats-retry");
+    assert_eq!(calls(&rt.state, WsRequestType::SpawnAgent).len(), spawns + 1);
+}
+
+#[test]
+fn an_agent_that_went_away_during_the_listing_can_be_tried_again() {
+    let mut rt = runtime_with(ready_state(), (1280.0, 800.0));
+    open(&mut rt);
+    let capabilities = json!({ "loadSession": true, "sessionCapabilities": { "list": {} } });
+    answer(&mut rt, WsRequestType::SpawnAgent, json!({ "agentId": "agent-1", "capabilities": capabilities, "authMethods": [] }));
+    rt.update_if(|s, _| {
+        s.session.chat.acp.agent_status.insert("agent-1".into(), json!("disconnected"));
+        true
+    });
+    answer(&mut rt, WsRequestType::ListSessions, json!({ "sessions": [] }));
+    assert!(present(&rt, "import-chats-unavailable"), "{:?}", rt.state.import_ui.chats.phase);
+    let spawns = calls(&rt.state, WsRequestType::SpawnAgent).len();
+    tap(&mut rt, "import-chats-retry");
+    assert!(present(&rt, "import-chats-loading"));
+    assert_eq!(calls(&rt.state, WsRequestType::SpawnAgent).len(), spawns + 1, "a new agent starts");
+}
+
+/// Imports `s-1`, which ran in `cwd`, with the project's worktree `feat` picked.
+fn import_on_a_worktree(cwd: &str) -> Value {
+    let mut s = ready_state();
+    let folder = "/w/alpha/.termul/worktrees/feat";
+    let project = s.session.projects.store.projects.iter_mut().find(|p| p.id == "p-a").expect("alpha");
+    project.client.is_git_repo = Some(true);
+    project.client.worktrees = Some(vec![model::prefs::Worktree {
+        id: "wt-1".into(),
+        name: "feat".into(),
+        branch: "feat".into(),
+        path: folder.into(),
+        created_at: "t".into(),
+        outside_project_root: None,
+    }]);
+    s.layout.record.worktree_pick_by_project.insert("p-a".into(), folder.into());
+    let mut rt = runtime_with(s, (1280.0, 800.0));
+    open(&mut rt);
+    let capabilities = json!({ "loadSession": true, "sessionCapabilities": { "list": {} } });
+    answer(&mut rt, WsRequestType::SpawnAgent, json!({ "agentId": "agent-1", "capabilities": capabilities, "authMethods": [] }));
+    answer(&mut rt, WsRequestType::ListSessions, json!({ "sessions": [{ "sessionId": "s-1", "title": "One", "cwd": cwd }] }));
+    tap(&mut rt, "import-chat-s-1");
+    tap(&mut rt, "import-chats-import");
+    calls(&rt.state, WsRequestType::ImportAgentSession).pop().expect("the chat is imported").1
+}
+
+#[test]
+fn a_chat_of_a_worktree_is_imported_with_its_worktree() {
+    let import = import_on_a_worktree("/w/alpha/.termul/worktrees/feat");
+    assert_eq!(import["worktreePath"], "/w/alpha/.termul/worktrees/feat");
+    assert_eq!(import["worktreeBranch"], "feat");
+}
+
+#[test]
+fn a_chat_of_another_folder_does_not_get_the_worktree() {
+    let import = import_on_a_worktree("/w/alpha");
+    assert!(import.get("worktreePath").is_none(), "{import}");
 }
