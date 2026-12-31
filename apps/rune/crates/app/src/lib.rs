@@ -1123,6 +1123,7 @@ pub(crate) fn reload_for_host(
 }
 
 fn setup(state: &mut State, wake: Waker) {
+    theme::apply_inter_features();
     let launch = LAUNCH.get();
     let config = launch.and_then(|l| l.config.clone());
     setup_with_config(state, wake, config);

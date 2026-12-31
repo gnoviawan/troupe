@@ -74,6 +74,7 @@ Terminal ANSI colors and selection do not follow `--primary`. Troupe pins them i
 | State | On `background` / `card` | On `popover` (menus, pickers, panels) |
 | --- | --- | --- |
 | Hover | `bg-foreground/[0.03]` | `bg-foreground/[0.06]` |
+| Rail row text, Rune | At rest a row's name is halfway between `secondary-foreground` and `muted-foreground` (`ui::shell::row_ink`), and the navigation rows are `muted-foreground`. Only the open chat, its project, the open SSH host and the row under the pointer stand out: pure white `#ffffff` in dark themes, `foreground` in light ones | n/a |
 | Rail row hover (hover and focus-within) | `bg-row-hover` (3%); a fade that ends in it uses `from-row-hover-solid`. Icon-only rows on the collapsed Rail use `bg-foreground/[0.06]`. | n/a |
 | Picked / you are here | `.keycap` (index.css) | `bg-foreground/10`, no tick (`PICKER_ROW_SELECTED`, `MENU_PICKED_CLASS`) |
 | A chosen card in a list | `bg-foreground/[0.03] ring-1 ring-foreground/[0.12]` | n/a |
