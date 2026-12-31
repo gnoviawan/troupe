@@ -995,3 +995,26 @@ fn a_usage_check_waits_for_the_host_as_long_as_the_host_works_on_it() {
     let out = host.reply("check_antigravity_usage", json!({ "status": "ok" }));
     assert_eq!(out, vec![Output::Reply { call: 9, result: Ok(Some(json!({ "status": "ok" }))) }], "the late answer still counts");
 }
+
+/// The app asks for its chats as soon as it starts. Before the host has let the client in, the question would be refused
+/// and the list would look empty, so it waits for the handshake.
+#[test]
+fn the_chat_list_is_asked_for_only_after_the_host_let_the_client_in() {
+    let mut host = Host::new();
+    host.command(Command::Call {
+        call: 1,
+        kind: troupe_protocol::ws::WsRequestType::ListPersistedSessions,
+        payload: json!({}),
+        ledgered: false,
+    });
+    host.step(Event::Start);
+    assert!(host.sent.is_empty(), "no socket yet: {:?}", host.sent);
+    host.step(Event::Socket(SocketEvent::Opened(host.socket.unwrap())));
+    host.step(Event::Tick);
+    assert_eq!(host.requests("authenticate").len(), 1);
+    assert_eq!(host.sent.len(), 1, "only the handshake goes out: {:?}", host.sent);
+    host.reply("authenticate", json!({ "historyMode": "server", "protocolVersion": 7 }));
+    assert_eq!(host.requests("list_persisted_sessions").len(), 1, "then the list is asked for");
+    let out = host.reply("list_persisted_sessions", json!([]));
+    assert_eq!(out, vec![Output::Reply { call: 1, result: Ok(Some(json!([]))) }]);
+}
