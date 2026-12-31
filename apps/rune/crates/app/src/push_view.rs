@@ -175,6 +175,7 @@ pub(crate) fn move_confirm(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
     .confirm_label("Move push here")
     .cancel_label("Cancel")
     .loading(s.push.busy != PushBusy::Idle)
+    .loading_label("Moving…")
     .open(s.overlays.is_open(PUSH_MOVE_CONFIRM))
     .on_cancel(|s: &mut State| s.push_cancel_move())
     .on_confirm(|s: &mut State| s.push_confirm_move())

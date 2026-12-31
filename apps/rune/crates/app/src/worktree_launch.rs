@@ -570,16 +570,20 @@ impl State {
         if let Some(launch) = &mut self.session.worktrees.launch {
             launch.path = Some(created.path.clone());
         }
-        // CAP-5: `.worktree-include` files; best effort, the launch goes on either way.
+        // CAP-5: `.worktree-include` files; best effort, the launch goes on either way. The host first
+        // links the folders the project shares: a file copied into one would make a real folder of it.
+        let symlinks = self.project_by_id(&c.project).and_then(|p| p.client.symlink_dirs.clone()).unwrap_or_default();
         if let Some(op) = self.session.worktrees.ops.get_mut(&c.progress) {
             op.append_line("Copying .worktree-include files\u{2026}");
         }
         let request = HttpRequest {
             method: Method::Post,
             path: "/worktree/copy-include-files".into(),
-            body: Some(json!({ "projectPath": c.root, "worktreePath": created.path })),
+            body: Some(json!({ "projectPath": c.root, "worktreePath": created.path, "symlinkDirs": symlinks })),
             command_id: None,
         };
+        #[cfg(test)]
+        self.session.worktrees.sent.push(request.clone());
         match &mut self.session.host {
             Some(host) => host.request(request, Fetch::Worktree(WorktreeFetch::Include { progress: c.progress })),
             None => self.launch_include_copied(&c.progress, Ok(Value::Null)),

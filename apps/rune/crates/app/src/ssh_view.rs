@@ -10,7 +10,7 @@ use model::ssh::{HOSTS_TAB, Profile, Session, Status};
 use model::workspace::Tab;
 use rune::{El, PointerPress, Tx, col, el, icon, row, text, text_input};
 use theme::Tokens;
-use ui::overlay::Modal;
+use ui::overlay::{ConfirmDialog, ConfirmVariant, Modal};
 use ui::type_::{MONO_XS, TEXT_SM, TEXT_SM_SEMIBOLD, TEXT_XS, TEXT_XS_MEDIUM};
 use ui::{Button, ButtonSize, ButtonVariant};
 
@@ -78,7 +78,8 @@ pub fn rail_section(s: &State, t: &'static Tokens, still: bool) -> Option<El> {
 fn rail_host(s: &State, t: &'static Tokens, profile: &Profile) -> El {
     let c = &t.colors;
     let (id, menu_id) = (profile.id.clone(), profile.id.clone());
-    let active = s.ssh.model.active_profile_id() == Some(profile.id.as_str());
+    // Snapshots stands over the SSH workspace too.
+    let active = s.route == crate::Route::Workspace && s.ssh.model.active_profile_id() == Some(profile.id.as_str());
     let line = row()
         .key(format!("rail-ssh-{}", profile.id))
         .role("button")
@@ -92,10 +93,11 @@ fn rail_host(s: &State, t: &'static Tokens, profile: &Profile) -> El {
         .radius(8.0)
         .fill(if active { c.rail_keycap_fill } else { rune::Color::TRANSPARENT })
         .hover(if active { c.rail_keycap_fill } else { c.row_hover })
+        .hover_group()
         .focusable(true)
         .focus_ring(2.0, 0.0, c.focus_ring)
         .child(icon(glyph("Server"), 14.0).color(c.muted_foreground).a11y_hidden())
-        .child(text(profile.name.clone()).font(TEXT_XS).color(c.secondary_foreground).single_line().truncate_fade_width(2.0).min_w(0.0).grow(1.0))
+        .child(text(profile.name.clone()).font(TEXT_XS).color(ui::shell::row_ink(t, active)).group_color(ui::shell::row_ink(t, true)).single_line().truncate_fade_width(2.0).min_w(0.0).grow(1.0))
         .children(host_status(s, &profile.id).map(|status| dot(status_color(t, status))))
         .on_press(move |s: &mut State| s.ssh.model.select_profile(Some(&id)))
         .on_secondary_press(move |s: &mut State, at: PointerPress, _tx: &mut Tx| s.ssh_open_host_menu(&menu_id, Some(at), true));
@@ -133,7 +135,7 @@ pub fn workspace(s: &State, t: &'static Tokens, caption: f32) -> El {
         Some(session) => session_view(s, t, session),
         None => crate::ssh_hosts_view::hosts_view(s, t),
     };
-    col().key("ssh-workspace").grow(1.0).h_full().min_w(0.0).fill(c.background).child(header).child(body)
+    col().key("ssh-workspace").grow(1.0).h_full().min_w(0.0).fill(ui::glass::pane(c.background)).child(header).child(body)
 }
 
 fn tab_chip(t: &Tokens, id: &str, label: &str, active: bool, status: Option<rune::Color>, closable: bool) -> El {
@@ -284,7 +286,7 @@ fn connection_panel(s: &State, t: &'static Tokens, session: &Session, profile: &
                     .items_center()
                     .child(save)
                     .child(el().grow(1.0))
-                    .child(Button::new("Cancel").variant(ButtonVariant::Ghost).size(ButtonSize::Sm).build(t).key("ssh-secret-cancel").on_press(move |s: &mut State| s.ssh_cancel(&cancel)))
+                    .child(Button::new("Cancel").variant(ButtonVariant::Outline).size(ButtonSize::Sm).build(t).key("ssh-secret-cancel").on_press(move |s: &mut State| s.ssh_cancel(&cancel)))
                     .child(Button::new("Connect").size(ButtonSize::Sm).build(t).key("ssh-secret-connect").on_press({
                         let tab = tab.clone();
                         move |s: &mut State| s.ssh_submit_secret(&tab)
@@ -306,7 +308,7 @@ fn connection_panel(s: &State, t: &'static Tokens, session: &Session, profile: &
         }
         card.child(text(format!("Connecting to {}", profile.name)).font(TEXT_SM_SEMIBOLD).color(c.foreground).role("heading"))
             .child(stages)
-            .child(row().w_full().justify_end().child(Button::new("Cancel").variant(ButtonVariant::Ghost).size(ButtonSize::Sm).build(t).key("ssh-cancel").on_press(move |s: &mut State| s.ssh_cancel(&tab))))
+            .child(row().w_full().justify_end().child(Button::new("Cancel").variant(ButtonVariant::Outline).size(ButtonSize::Sm).build(t).key("ssh-cancel").on_press(move |s: &mut State| s.ssh_cancel(&tab))))
     } else {
         let message = match (&session.ended, &session.error) {
             (Some(end), _) => messages::describe_end(end, profile),
@@ -438,11 +440,11 @@ fn host_editor(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         .w_full()
         .gap(8.0)
         .justify_end()
-        .child(Button::new("Cancel").variant(ButtonVariant::Ghost).size(ButtonSize::Sm).build(t).key("ssh-form-cancel").on_press(|s: &mut State| s.close(EDITOR)))
+        .child(Button::new("Cancel").variant(ButtonVariant::Outline).size(ButtonSize::Sm).build(t).key("ssh-form-cancel").on_press(|s: &mut State| s.close(EDITOR)))
         .child(Button::new("Save").variant(ButtonVariant::Outline).size(ButtonSize::Sm).disabled(form.saving).build(t).key("ssh-form-save").on_press(|s: &mut State| s.ssh_save_host(false)))
         .child(Button::new("Save and connect").size(ButtonSize::Sm).disabled(form.saving).build(t).key("ssh-form-connect").on_press(|s: &mut State| s.ssh_save_host(true)));
     let title = if form.id.is_some() { "Edit host" } else { "Add host" };
-    Modal::new(EDITOR, title).width(520.0).child(body.child(footer)).open(true).on_close(|s: &mut State| s.close(EDITOR)).build(t, layer);
+    Modal::new(EDITOR, title).width(520.0).child(body.child(footer)).open(true).keep_typed(form.typed()).on_close(|s: &mut State| s.close(EDITOR)).build(t, layer);
 }
 
 /// A confirm with a destructive action.
@@ -455,35 +457,37 @@ pub(crate) struct Confirm<'a> {
     pub on_cancel: fn(&mut State),
 }
 
-/// The confirm dialog: its message, Cancel (focused first) and the destructive action.
+/// The confirm dialog: Cancel (focused first) and the destructive action.
 pub(crate) fn confirm(t: &'static Tokens, spec: Confirm<'_>, layer: &mut Vec<El>) {
     let Confirm { key, title, message, label, on_confirm, on_cancel } = spec;
-    let c = &t.colors;
-    let footer = row()
-        .w_full()
-        .gap(8.0)
-        .justify_end()
-        .child(Button::new("Cancel").variant(ButtonVariant::Ghost).size(ButtonSize::Sm).build(t).key("cancel").autofocus().on_press(move |s: &mut State| on_cancel(s)))
-        .child(
-            Button::new(label)
-                .size(ButtonSize::Sm)
-                .fill(c.destructive_fill)
-                .ink(c.destructive_foreground)
-                .build(t)
-                .key("confirm")
-                .on_press(move |s: &mut State| on_confirm(s)),
-        );
-    let body = col().w_full().gap(16.0).child(text(message).font(TEXT_SM).color(c.muted_foreground)).child(footer);
-    Modal::new(key, title).width(440.0).child(body).open(true).on_close(move |s: &mut State| on_cancel(s)).build(t, layer);
+    ConfirmDialog::new(key, title, message)
+        .variant(ConfirmVariant::Danger)
+        .confirm_label(label)
+        .open(true)
+        .on_cancel(move |s: &mut State| on_cancel(s))
+        .on_confirm(move |s: &mut State| on_confirm(s))
+        .build(t, layer);
+}
+
+/// `words` as a question and what follows it, split after its last
+/// question mark (a name before it may hold one too); `fallback` asks when it has none.
+pub(crate) fn split_question(words: String, fallback: &str) -> (String, String) {
+    match words.rsplit_once("? ") {
+        Some((question, rest)) => (format!("{question}?"), rest.to_owned()),
+        None => (fallback.to_owned(), words),
+    }
 }
 
 fn delete_host(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
     let Some((id, name)) = s.ssh.delete_host.as_ref().filter(|_| s.overlays.is_open(DELETE_HOST)) else { return };
     let open = s.ssh.model.sessions_of(id).count();
+    // The host's words ask first: the question is the title, what follows from it the message.
+    let words = messages::delete_host_message(name, open);
+    let (title, message) = split_question(words, "Delete this host?");
     let spec = Confirm {
         key: DELETE_HOST,
-        title: "Delete host",
-        message: messages::delete_host_message(name, open),
+        title: &title,
+        message,
         label: "Delete",
         on_confirm: State::ssh_confirm_delete,
         on_cancel: |s| {

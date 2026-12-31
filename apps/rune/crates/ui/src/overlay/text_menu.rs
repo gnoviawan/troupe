@@ -195,7 +195,7 @@ pub fn build<S: 'static>(t: &Tokens, layer: &mut Vec<El>) {
         .item(row("Cut", 'X', req.selected, Action::Cut))
         .separator()
         .item(row("Paste", 'V', true, Action::Paste))
-        .item(row("Select All", 'A', true, Action::SelectAll))
+        .item(row("Select all", 'A', true, Action::SelectAll))
         .build(t, layer, rune::el());
 }
 

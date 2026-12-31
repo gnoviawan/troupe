@@ -357,6 +357,7 @@ pub fn editor(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         .footer(cancel)
         .footer(save)
         .open(true)
+        .keep_typed(ui::overlay::typed([&e.name, &e.shell, &e.args, &e.cwd, &e.env]))
         .on_close(|s: &mut State| s.close(EDITOR))
         .build(t, layer);
     layer.extend(menus);

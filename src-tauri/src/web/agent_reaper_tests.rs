@@ -191,6 +191,24 @@ async fn ephemeral_session_is_disposed_then_agent_stopped() {
     assert!(*record.shut_down.lock());
 }
 
+/// A warm session that can't be disposed was taken by a prompt or a chat a moment ago: its agent
+/// runs on, and the next sweep looks again.
+#[tokio::test]
+async fn an_agent_whose_warm_session_is_in_use_is_kept_until_the_next_sweep() {
+    let manager = Arc::new(AcpManager::new(vec![]));
+    let (agent_id, record) = quiet_agent(&manager, "agent-taken", &["warm"], true);
+    *record.refuses_disposal.lock() = true;
+
+    let reaped = reap_idle_agents(&manager, Instant::now(), WINDOW).await;
+    assert!(reaped.is_empty(), "{reaped:?}");
+    let_fake_driver_drain().await;
+    assert!(!*record.shut_down.lock());
+
+    *record.refuses_disposal.lock() = false;
+    let reaped = reap_idle_agents(&manager, Instant::now(), WINDOW).await;
+    assert_eq!(reaped, vec![agent_id]);
+}
+
 /// Loop behavior with a tiny window + sweep: a quiet agent disappears once the
 /// window elapses, and the loop exits when the shutdown future resolves.
 #[tokio::test]

@@ -136,9 +136,9 @@ fn new_project(s: &State, t: &'static Tokens, phone: bool, window_h: f32, layer:
         .fill(c.secondary);
         modal = modal.child(note);
     }
-    let cancel = Button::new("Cancel").variant(ButtonVariant::Ghost).size(ButtonSize::Sm).build(t).key("cancel").on_press(|s: &mut State| s.close(NEW_PROJECT));
+    let cancel = Button::new("Cancel").variant(ButtonVariant::Outline).size(ButtonSize::Sm).build(t).key("cancel").on_press(|s: &mut State| s.close(NEW_PROJECT));
     let create = Button::new("Create").size(ButtonSize::Sm).disabled(!can_create).build(t).key("create").on_press(|s: &mut State| s.create_project());
-    footer(modal, phone, cancel, create).open(true).on_close(|s: &mut State| s.close(NEW_PROJECT)).build(t, layer);
+    footer(modal, phone, cancel, create).open(true).keep_typed(ui::overlay::typed([&r.project_path, &r.project_name])).on_close(|s: &mut State| s.close(NEW_PROJECT)).build(t, layer);
     // A select's list opens above the modal.
     layer.extend(pops);
 }
@@ -175,7 +175,7 @@ fn advanced_options(s: &State, t: &'static Tokens, phone: bool, pops: &mut Vec<E
                 .radius(4.0)
                 .fill(c.secondary.alpha(0.4))
                 .border(1.0, c.border.alpha(0.6))
-                .child(text("Included Environment Variables:").font(TEXT_XS_SEMIBOLD).color(c.muted_foreground).mb(6.0))
+                .child(text("Included environment variables:").font(TEXT_XS_SEMIBOLD).color(c.muted_foreground).mb(6.0))
                 .child(row().gap(6.0).flex_wrap().children(chips)),
         );
     }
@@ -291,7 +291,7 @@ fn picker(s: &State, t: &'static Tokens, phone: bool, window_h: f32, layer: &mut
             .justify_center()
             .items_center()
             .child(ui::Spinner::new().size(16.0).decorative().build(c.muted_foreground, false))
-            .child(text(if crew.is_some() { "Reading the folders…" } else { "Listing directory..." }).font(body_font).color(c.muted_foreground))
+            .child(text(if crew.is_some() { "Reading the folders…" } else { "Listing directory…" }).font(body_font).color(c.muted_foreground))
     } else if p.entries.is_empty() {
         note("picker-empty", p.error.clone().unwrap_or_else(|| none.to_owned()))
     } else {
@@ -318,10 +318,10 @@ fn picker(s: &State, t: &'static Tokens, phone: bool, window_h: f32, layer: &mut
     };
     let list = col().key("picker-listing").w_full().min_h(200.0).max_h(listing_max(window_h)).scroll(rune::ScrollSpec { stick_bottom: false }).child(listing).thin_bar(t);
     // On a phone Crew ends every question with the same two buttons.
-    let (quiet, size) = if phone && crew.is_some() { (ButtonVariant::Secondary, ButtonSize::Touch) } else { (ButtonVariant::Ghost, ButtonSize::Sm) };
+    let (quiet, size) = if phone && crew.is_some() { (ButtonVariant::Secondary, ButtonSize::Touch) } else { (ButtonVariant::Outline, ButtonSize::Sm) };
     let cancel = Button::new("Cancel").variant(quiet).size(size).build(t).key("picker-cancel").on_press(|s: &mut State| s.close(PICKER));
-    let select = Button::new(if crew.is_some() { "Use this folder" } else { "Select Current Folder" }).size(size).disabled(p.current.is_empty()).build(t).key("picker-select").on_press(|s: &mut State| s.folder_picker_select());
-    let title = crew.unwrap_or_else(|| "Select Project Folder".to_owned());
+    let select = Button::new(if crew.is_some() { "Use this folder" } else { "Select current folder" }).size(size).disabled(p.current.is_empty()).build(t).key("picker-select").on_press(|s: &mut State| s.folder_picker_select());
+    let title = crew.unwrap_or_else(|| "Select project folder".to_owned());
     let body = col().w_full().gap(8.0).children(whose).child(bar).child(list);
     let modal = Modal::new(PICKER, title).width(560.0).max_height(window_h).child(body);
     footer(modal, phone, cancel, select).open(true).on_close(|s: &mut State| s.close(PICKER)).build(t, layer);

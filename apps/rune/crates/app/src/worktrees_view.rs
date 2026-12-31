@@ -2,7 +2,7 @@
 //! branch options (New or Existing branch, the branch list with search and remotes, Branch Name
 //! and Start Reference), the Path Preview, the Symlink Directories, the live
 //! `WorktreeCreationCard` while git runs, the error and not-a-repo notes, and Cancel /
-//! Create & open. On a phone the fields and buttons are 44 points tall with 15-point text
+//! Create and open. On a phone the fields and buttons are 44 points tall with 15-point text
 //! (`TOUCH_FIELD_CLASS`, `PHONE_MODAL_BUTTON_CLASS`).
 
 use ui::ThinBar as _;
@@ -150,18 +150,18 @@ fn advanced(s: &State, t: &'static Tokens, m: Metrics, d: &Dialog) -> El {
         .child(
             col()
                 .w_full()
-                .child(caption(t, m, "Branch Type"))
-                .child(row().w_full().gap(8.0).child(kind("branch-new", "New Branch", BranchType::New)).child(kind("branch-existing", "Existing Branch", BranchType::Existing))),
+                .child(caption(t, m, "Branch type"))
+                .child(row().w_full().gap(8.0).child(kind("branch-new", "New branch", BranchType::New)).child(kind("branch-existing", "Existing branch", BranchType::Existing))),
         );
     match d.branch_type {
         BranchType::Existing => out = out.child(branch_picker(s, t, m, d)),
         BranchType::New => {
             let form = d.form();
-            let branch = field(t, m, &d.new_branch, &form.branch_placeholder(), "Branch Name")
+            let branch = field(t, m, &d.new_branch, &form.branch_placeholder(), "Branch name")
                 .key("new-branch")
                 .on_edit_menu(|s: &mut State| &mut s.session.worktrees.dialog.get_or_insert_with(Dialog::default).new_branch)
                 .on_submit(|s: &mut State, _tx: &mut Tx| s.create_worktree());
-            let start = field(t, m, &d.start_ref, "HEAD, main, or a commit hash", "Start Reference")
+            let start = field(t, m, &d.start_ref, "HEAD, main, or a commit hash", "Start reference")
                 .key("start-ref")
                 .on_edit_menu(|s: &mut State| &mut s.session.worktrees.dialog.get_or_insert_with(Dialog::default).start_ref)
                 .on_submit(|s: &mut State, _tx: &mut Tx| s.create_worktree());
@@ -173,8 +173,8 @@ fn advanced(s: &State, t: &'static Tokens, m: Metrics, d: &Dialog) -> El {
                     .mb(4.0)
             };
             out = out
-                .child(col().w_full().child(optional("Branch Name")).child(branch).child(note(t, m, form.branch_hint())))
-                .child(col().w_full().child(optional("Start Reference")).child(start).child(note(t, m, "Defaults to HEAD if not specified".into())));
+                .child(col().w_full().child(optional("Branch name")).child(branch).child(note(t, m, form.branch_hint())))
+                .child(col().w_full().child(optional("Start reference")).child(start).child(note(t, m, "Defaults to HEAD if not specified".into())));
         }
     }
     out
@@ -182,7 +182,7 @@ fn advanced(s: &State, t: &'static Tokens, m: Metrics, d: &Dialog) -> El {
 
 fn branch_picker(_s: &State, t: &'static Tokens, m: Metrics, d: &Dialog) -> El {
     let c = &t.colors;
-    let mut picker = col().key("branch-picker").w_full().child(caption(t, m, "Select Branch"));
+    let mut picker = col().key("branch-picker").w_full().child(caption(t, m, "Select branch"));
     if d.branches_loading {
         return picker.child(
             row()
@@ -191,14 +191,14 @@ fn branch_picker(_s: &State, t: &'static Tokens, m: Metrics, d: &Dialog) -> El {
                 .py(8.0)
                 .items_center()
                 .child(ui::Spinner::new().size(14.0).decorative().build(c.muted_foreground, false))
-                .child(text("Loading branches...").font(TEXT_XS).color(c.muted_foreground)),
+                .child(text("Loading branches…").font(TEXT_XS).color(c.muted_foreground)),
         );
     }
     let search = text_input(&d.search, m.field())
         .single_line()
         .align_y(rune::Align::Center)
         .label("Search branches")
-        .placeholder("Search branches...", c.muted_foreground)
+        .placeholder("Search branches…", c.muted_foreground)
         .color(c.foreground)
         .key("branch-search")
         .w_full()
@@ -327,7 +327,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
             }
             s.create_worktree();
         });
-    let mut modal = Modal::new(NEW_WORKTREE, "New Worktree")
+    let mut modal = Modal::new(NEW_WORKTREE, "New worktree")
         .width(520.0)
         .child(col().w_full().child(caption(t, m, "Project")).child(read_only))
         .child(
@@ -345,7 +345,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
         modal = modal.child(advanced(s, t, m, d));
     }
     modal = modal.child(
-        col().w_full().child(caption(t, m, "Path Preview")).child(
+        col().w_full().child(caption(t, m, "Path preview")).child(
             row()
                 .key("path-preview")
                 .w_full()
@@ -360,7 +360,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
     let dirs = project.client.symlink_dirs.clone().unwrap_or_default();
     if !dirs.is_empty() {
         let mut section = col().key("symlinks").w_full().child(
-            disclosure(t, m, "symlinks-toggle", "Link2", format!("Symlink Directories ({})", dirs.len()), d.show_symlinks)
+            disclosure(t, m, "symlinks-toggle", "Link2", format!("Symlink directories ({})", dirs.len()), d.show_symlinks)
                 .on_press(|s: &mut State| s.worktree_dialog(|d| d.show_symlinks = !d.show_symlinks)),
         );
         if d.show_symlinks {
@@ -409,7 +409,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
     };
     // A terminal opens only in the project on screen; another project's create just creates.
     let opens = s.active_project().is_some_and(|a| a.id == project.id);
-    let create = Button::new(if creating { "Creating..." } else if opens { "Create & open" } else { "Create" })
+    let create = Button::new(if creating { "Creating…" } else if opens { "Create and open" } else { "Create" })
         .size(size)
         .leading(lead)
         .disabled(!can_proceed || creating || d.name.text.trim().is_empty())
@@ -420,6 +420,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
         .footer(cancel)
         .footer(create)
         .open(true)
+        .keep_typed(ui::overlay::typed([&d.name, &d.new_branch, &d.start_ref]))
         .on_close(|s: &mut State| s.close(NEW_WORKTREE))
         .build(t, layer);
 }

@@ -69,7 +69,8 @@ export function replaceNode(root: PaneNode, targetId: string, replacement: PaneN
   return root
 }
 
-// Remove a node by id and return the updated tree (or null if the root was removed)
+// Remove a node by id and return the updated tree (or null if the root was removed).
+// A child that became a split of this direction joins its parent's group.
 export function removeNode(root: PaneNode, targetId: string): PaneNode | null {
   if (root.id === targetId) return null
   if (root.type === 'split') {
@@ -89,12 +90,20 @@ export function removeNode(root: PaneNode, targetId: string): PaneNode | null {
     const survivingSizes = survivingEntries.map((e) => root.sizes[e.originalIndex])
     const survivingTotal = survivingSizes.reduce((a, b) => a + b, 0)
     const totalOriginal = root.sizes.reduce((a, b) => a + b, 0)
-    const normalizedSizes = survivingSizes.map((s) => (s / survivingTotal) * totalOriginal)
-    return {
-      ...root,
-      children: survivingEntries.map((e) => e.node),
-      sizes: normalizedSizes
-    }
+    const children: PaneNode[] = []
+    const sizes: number[] = []
+    survivingEntries.forEach(({ node }, i) => {
+      const size = (survivingSizes[i] / survivingTotal) * totalOriginal
+      if (node.type === 'split' && node.direction === root.direction) {
+        const innerTotal = node.sizes.reduce((a, b) => a + b, 0)
+        children.push(...node.children)
+        sizes.push(...node.sizes.map((part) => size * (part / innerTotal)))
+      } else {
+        children.push(node)
+        sizes.push(size)
+      }
+    })
+    return { ...root, children, sizes }
   }
   return root
 }
@@ -332,8 +341,8 @@ export function buildProjectWorkspace(
 
 /**
  * Close `tabId` in `paneId` of a workspace without touching any store. An
- * emptied pane collapses into its sibling (and focus moves there) unless it is
- * the only pane. Returns null when the tab is not in that pane.
+ * emptied pane collapses into its sibling (which takes the focus if the pane had
+ * it) unless it is the only pane. Returns null when the tab is not in that pane.
  */
 export function closeTabInWorkspace(
   workspace: ProjectWorkspace,
@@ -363,10 +372,12 @@ export function closeTabInWorkspace(
     pane.tabs.length === 0 &&
     getAllLeafPanes(newRoot).length > 1
   ) {
-    // Find sibling to focus
+    // Find sibling to focus, unless the user is in another pane
     const parent = findParentSplit(newRoot, paneId)
     let newActivePaneId = activePaneId
-    if (parent) {
+    const staysActive =
+      activePaneId !== paneId && findPaneById(newRoot, activePaneId)?.type === 'leaf'
+    if (parent && !staysActive) {
       const siblingIdx = parent.children.findIndex((c) => c.id !== paneId)
       if (siblingIdx >= 0) {
         const siblingLeaves = getAllLeafPanes(parent.children[siblingIdx])

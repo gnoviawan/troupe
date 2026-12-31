@@ -340,3 +340,18 @@ fn reconnect_without_a_current_route_says_so_and_stays_pressable() {
     rt.frame(0.3);
     assert_eq!(label(&rt, "computer-host-b-reconnect").as_deref(), Some("Reconnect"));
 }
+
+#[test]
+fn a_computers_name_takes_the_full_ink_under_the_pointer() {
+    let mut rt = runtime_with(two_computers(), (1280.0, 800.0));
+    let t = rt.state.tokens();
+    let ink = |rt: &rune::Runtime<State>| {
+        rt.elements().into_iter().find(|e| e.path.contains("rail-computer-host-b") && e.text.as_deref() == Some("host-b")).expect("its name").text_color
+    };
+    assert_eq!(ink(&rt), Some(ui::shell::row_ink(t, false)));
+    let (x, y) = rt.find("rail-computer-host-b").expect("the header");
+    rt.pointer_move(x, y);
+    rt.frame(1.0);
+    rt.frame(2.0);
+    assert_eq!(ink(&rt), Some(ui::shell::row_ink(t, true)));
+}

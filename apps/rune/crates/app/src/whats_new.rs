@@ -175,7 +175,7 @@ pub(crate) fn build(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
                 .key("release-notes")
                 .w_full()
                 .gap(6.0)
-                .child(text("Release Notes").font(TEXT_XS_MEDIUM).color(c.muted_foreground))
+                .child(text("Release notes").font(TEXT_XS_MEDIUM).color(c.muted_foreground))
                 .child(notes_body),
         );
     let mut dialog = Dialog::new(MODAL, "What's New")

@@ -1289,13 +1289,24 @@ impl State {
             } => self.acp_step(model::acp::Event::AgentsWatchState(state)),
             Output::WatchDelta {
                 watch: WsWatchName::Agents,
+                mut delta,
+                ..
+            } if delta["event"] == "codex_usage_update" => self.codex_usage_pushed(delta["payload"].take()),
+            Output::WatchDelta {
+                watch: WsWatchName::Agents,
                 delta,
                 ..
             } => self.acp_step(model::acp::Event::AgentsWatchDelta(delta)),
             Output::WatchDelta {
                 watch: WsWatchName::ChatHistory,
+                delta,
                 ..
-            } => self.list_chats(),
+            } => {
+                if delta["event"] == "worktree_branch_renamed" {
+                    self.worktree_branch_renamed(&delta["payload"]);
+                }
+                self.list_chats();
+            }
             Output::WatchState {
                 watch: WsWatchName::BrowserScreencast,
                 scope,
@@ -2053,7 +2064,7 @@ impl State {
                     self.rename_terminal(&terminal_id, &name)
                 }
                 ui::workspace::Request::KillTerminal { terminal_id } => {
-                    self.kill_terminal_process(&terminal_id)
+                    self.ask_kill_terminal(terminal_id)
                 }
                 ui::workspace::Request::ReloadChat { session_id } => self.reload_chat(&session_id),
                 ui::workspace::Request::PopOutChat { session_id } => self.pop_out_chat(&session_id),

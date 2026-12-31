@@ -221,7 +221,7 @@ pub fn editor(
         .on_key(|s: &mut State, key: &rune::KeyEvent, _tx: &mut Tx| s.automation_editor_key(key))
         .w_full()
         .h_full()
-        .fill(c.background)
+        .fill(ui::glass::pane(c.background))
         .child(header);
     match (inspector, phone) {
         (Some(panel), false) => {
@@ -461,8 +461,8 @@ pub fn dialogs(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
     };
     ConfirmDialog::new(
         DISCARD_CONFIRM,
-        "Discard unsaved changes",
-        format!("Close the editor and discard {changes}?"),
+        format!("Discard {changes}?"),
+        "Closing the editor loses them.",
     )
     .variant(ConfirmVariant::Danger)
     .confirm_label("Discard")

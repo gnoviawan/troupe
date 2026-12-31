@@ -1,6 +1,7 @@
 //! The flyout of an option: its choices in one menu on the overlay layer (a bottom sheet on
 //! touch), beside its row in the option list and over its button in the strip.
 
+use crate::glass::Float as _;
 use model::selector::{ChoiceSection, OptionChoice};
 use rune::{El, Key, KeyEvent, Spring, SpringPair, Transition, Tx, col, row, text};
 use theme::Tokens;
@@ -137,6 +138,11 @@ pub(super) fn option_flyout<S: 'static>(
                     .pb(8.0),
             )
             .child(list);
+        // React's `max-h-[70dvh]`: the scrim stays in reach over a long list.
+        let sheet = match crate::overlay::window_height() {
+            Some(h) => sheet.max_h(h * 0.7),
+            None => sheet,
+        };
         let close = hooks.act.clone();
         // The sheet is modal (`Sheet`): a press on its scrim only closes it.
         let dismiss = move |s: &mut S| close(s, SelectorAct::ToggleFlyout(None), &mut Tx::default());
@@ -156,7 +162,7 @@ pub(super) fn option_flyout<S: 'static>(
             .min_w(180.0)
             .max_w(256.0)
             .radius(12.0)
-            .fill(c.popover)
+            .float_fill(t, c.popover)
             .border(0.5, c.popover_edge)
             .focus_return(&menu.anchor)
             .preserve_focus_on_press(true)
@@ -196,7 +202,15 @@ fn choice_list<S: 'static>(t: &'static Tokens, menu: &ChoiceMenu<'_>, disabled: 
             true
         })
     };
-    let mut out = col().key(menu.key.clone()).role("menu").label(menu.label.to_owned()).w_full();
+    // Its frame is never taller than the window has room for; a longer list scrolls in it.
+    let mut out = col()
+        .key(menu.key.clone())
+        .role("menu")
+        .label(menu.label.to_owned())
+        .w_full()
+        .shrink()
+        .min_h(0.0)
+        .scroll(rune::ScrollSpec { stick_bottom: false });
     out = if touch {
         out.px(12.0).pb(12.0)
     } else {

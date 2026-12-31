@@ -378,3 +378,40 @@ fn a_finger_on_a_provider_raises_no_keyboard() {
     tap(&mut rt, "model-sheet-tab-gemini");
     assert!(!rt.elements().iter().any(|e| e.focused && e.role == "textbox"), "the search waits for its own tap");
 }
+
+/// Opening the sheet to pick a model must not bring the keyboard up over half of it.
+#[test]
+fn opening_the_sheet_raises_no_keyboard() {
+    let mut rt = phone_chat();
+    tap(&mut rt, CHIP);
+    let fields: Vec<_> = rt.elements().into_iter().filter(|e| e.role == "textbox" && !e.exiting).collect();
+    assert!(fields.iter().any(|e| e.key.as_deref().is_some_and(|k| k.starts_with("model-sheet"))), "the sheet has its search field");
+    let focused: Vec<_> = fields.iter().filter(|e| e.focused).map(|e| &e.key).collect();
+    assert!(focused.is_empty(), "no text field has the focus: {focused:?}");
+}
+
+/// Some agents offer Fast mode as a plain yes or no. It is the Fast switch all the same, and the agent gets a real true
+/// or false, not a word it would refuse.
+#[test]
+fn a_yes_or_no_fast_option_is_the_fast_switch_and_sends_true_or_false() {
+    for on in [false, true] {
+        let mut rt = phone_chat();
+        rt.update_if(|s, _| {
+            let options = s.session.chat.acp.sessions.get_mut("chat-1").expect("the chat").rest.get_mut("configOptions").expect("options");
+            options.as_array_mut().expect("a list").push(json!({ "id": "fast", "name": "Fast mode", "type": "boolean", "currentValue": on }));
+            true
+        });
+        rt.frame(0.1);
+        let spec = rt.state.selector_spec(&host(), ui::composer::view::Place::Phone).expect("a selector");
+        let section = spec.edit_sections.iter().chain(&spec.rest_sections).find(|s| s.id() == "fast").expect("the Fast option");
+        let model::selector::ChoiceSection::Toggle { checked, .. } = section else { panic!("a switch, not {section:?}") };
+        assert_eq!(*checked, on, "the switch shows the agent's value");
+        tap(&mut rt, CHIP);
+        act(&mut rt, SelectorAct::ToggleOption { option_id: "fast".into(), checked: !on });
+        assert_eq!(
+            sent(&rt.state, WsRequestType::SetConfigOption),
+            [json!({ "agentId": "agent-1", "sessionId": "chat-1", "configId": "fast", "valueId": !on })],
+            "from {on}"
+        );
+    }
+}

@@ -61,7 +61,12 @@ impl Task {
             E::StashPop(cwd, index) => mutation(Call::StashPop { cwd: cwd.clone(), index }, cwd),
             E::StashDrop(cwd, index) => chain(
                 cwd.clone(),
-                [Link::write(Call::StashDrop { cwd, index }, None, OnError::Abort)],
+                [Link::write(Call::StashDrop { cwd, index, hash: None }, None, OnError::Abort)],
+                [Link::Sub(Spawn::Stashes)],
+            ),
+            E::StashDropExact(cwd, index, hash) => chain(
+                cwd.clone(),
+                [Link::write(Call::StashDrop { cwd, index, hash: Some(hash) }, None, OnError::Abort)],
                 [Link::Sub(Spawn::Stashes)],
             ),
             E::BranchSwitch(cwd, name) => chain(

@@ -30,7 +30,7 @@ use crate::crew::rooms::sink::EndedWork;
 use crate::crew::rooms::works::{left, Left, Telling, TurnEnd, Work, WorkError};
 use crate::crew::store::now_ms;
 use crate::crew::CrewState;
-use crate::web::push::events::{self, End, Event, Kind};
+use crate::web::push::events::{self, Event, Kind, TurnEnd as PushEnd};
 
 /// How long a push waits for somebody who sends it. A host that starts opens
 /// the queue before it can send any.
@@ -162,10 +162,10 @@ impl RoomsEngine {
         let title = self.crew.place_title(chat);
         let title = title.or_else(|| self.relay.saved_title(chat));
         let end = match how {
-            TurnEnd::Failed | TurnEnd::CutOff { .. } => End::Failed,
-            TurnEnd::AiLimit { .. } => End::AtLimit,
-            TurnEnd::InCircles(times) => End::InCircles(times),
-            _ => End::Well,
+            TurnEnd::Failed | TurnEnd::CutOff { .. } => PushEnd::Failed,
+            TurnEnd::AiLimit { .. } => PushEnd::Limit,
+            TurnEnd::InCircles(times) => PushEnd::InCircles(times),
+            _ => PushEnd::Done,
         };
         self.push_news(chat, id, title, kind, end);
     }
@@ -178,7 +178,7 @@ impl RoomsEngine {
         id: String,
         title: Option<String>,
         kind: Kind,
-        end: End,
+        end: PushEnd,
     ) {
         let event = Event {
             id,
@@ -190,7 +190,7 @@ impl RoomsEngine {
             created: now_ms(),
             excluded_device: None,
             permission: None,
-            end,
+            end: (kind == Kind::TurnFinished).then_some(end),
         };
         events::tell(&event);
         self.after.unsent.lock().push(event);

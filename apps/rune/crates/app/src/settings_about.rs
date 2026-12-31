@@ -50,6 +50,9 @@ pub struct LogActions {
     pub reveal: fn(&mut State, &mut Tx),
 }
 
+/// The log's Copy button in [`State::mark_copied`].
+pub const COPY_LOG: &str = "copy-log-button";
+
 static LOG_ACTIONS: OnceLock<LogActions> = OnceLock::new();
 
 /// Sets the log actions; call before the app runs. Without them the log row copies the
@@ -177,7 +180,7 @@ fn logs(s: &State, t: &'static Tokens, web: bool, layer: &mut Vec<El>) -> El {
         Some(small(t, "Report", "report-bug-button").label("Report a bug").on_press(|s: &mut State| s.open_bug_report())),
     );
     let desktop = LOG_ACTIONS.get().copied().filter(|_| !web);
-    let copy = small(t, "Copy", "copy-log-button")
+    let copy = small(t, s.copy_words(COPY_LOG, "Copy").0, "copy-log-button")
         .label("Copy log contents")
         .on_press(move |s: &mut State, tx: &mut Tx| match desktop {
             Some(actions) => (actions.copy)(s, tx),
@@ -293,6 +296,6 @@ pub(crate) fn restart_warning(t: &Tokens) -> El {
         t,
         "server-restart-notice",
         Tone::Warning,
-        "Saving these settings restarts the server. You're taken to the new address automatically — anyone else connected has to reload.",
+        "Saving these settings restarts the server. You're taken to the new address automatically. Anyone else connected has to reload.",
     )
 }

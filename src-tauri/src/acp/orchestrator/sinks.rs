@@ -10,7 +10,8 @@ use crate::acp::orchestrator::run::{RunCapture, RunId};
 use crate::web::sink::{AcpEvent, EventSink};
 use crate::web::WsRelaySink;
 
-/// Forwards only events addressed to the root chat; drops everything else
+/// Forwards only events addressed to the root chat, and the plan limits of the
+/// Account the child spends; drops everything else
 /// (the child's own `session_created`, agent-level events). This is what
 /// keeps the child invisible as a chat while its re-addressed transcript,
 /// permission cards, questions and elicitations reach the renderers and
@@ -28,7 +29,8 @@ impl RerouteFilter {
 
 impl EventSink for RerouteFilter {
     fn emit(&self, event: &AcpEvent) {
-        if event.sid.as_deref() != Some(self.root.as_str()) {
+        let for_root = event.sid.as_deref() == Some(self.root.as_str());
+        if !for_root && event.type_ != events::EVENT_CODEX_USAGE_UPDATE {
             return;
         }
         for sink in &self.sinks {

@@ -338,10 +338,10 @@ fn remove_asks_first_cancel_keeps_the_computer_and_remove_deletes_it_from_this_d
     home_menu(&mut rt, 2);
     assert!(!rt.state.remote_popover.open, "the popover gives way to the confirm");
     assert!(present(&rt, "host-remove-dialog"));
-    assert!(shows(&rt, "Remove host"));
+    assert!(shows(&rt, "Remove this host?"));
     assert!(shows(
         &rt,
-        "Remove \"HOME\" from this device? This deletes its saved record, cached chats, and device credential on this device only. Other hosts are not affected."
+        "This deletes the saved record of \"HOME\", cached chats, and device credential on this device only. Other hosts are not affected."
     ));
     tap(&mut rt, "cancel");
     redraw(&mut rt);

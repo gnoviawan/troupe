@@ -91,6 +91,7 @@ use crate::acp::{AcpManager, AgentId};
 use crate::browser_automation::core::ports::ConsentOption;
 use crate::crew::requests::{may_allow, Sight};
 use crate::web::sink::ClientId;
+use crate::web::store::unix_ms;
 
 pub use elicitations::ElicitationTickets;
 pub use mcp_installs::McpInstallTickets;
@@ -115,6 +116,8 @@ struct PermissionTicket {
     /// The original `permission_request` payload, re-delivered to a client
     /// that subscribes while the ticket is pending.
     request: Value,
+    /// When it was raised (Unix ms).
+    raised_at: u64,
     /// `Some(client)` once a client has won the ticket (first-response-wins);
     /// further responses are `AlreadyResolved` or `Duplicate`.
     resolved_by: Option<ClientId>,
@@ -151,6 +154,12 @@ struct QueuedTicket {
     agent_id: AgentId,
     options: Value,
     request: Value,
+    raised_at: u64,
+}
+
+/// The payloads of `waiting`.
+fn requests(waiting: Vec<(u64, Value)>) -> Vec<Value> {
+    waiting.into_iter().map(|(_, request)| request).collect()
 }
 
 /// How many ended turn ids a session remembers. A late request belongs to
@@ -181,6 +190,7 @@ impl State {
                 session_id: session_id.to_string(),
                 options: ticket.options,
                 request: ticket.request,
+                raised_at: ticket.raised_at,
                 resolved_by: None,
             },
         );
@@ -441,6 +451,7 @@ impl PermissionRendezvous {
                 agent_id: AgentId(field("agentId").unwrap_or("unknown").to_string()),
                 options: payload.get("options").cloned().unwrap_or(Value::Array(vec![])),
                 request: payload.clone(),
+                raised_at: unix_ms(),
             },
         );
     }
@@ -471,6 +482,7 @@ impl PermissionRendezvous {
                 agent_id,
                 options,
                 request,
+                raised_at: unix_ms(),
             },
         );
     }
@@ -509,6 +521,12 @@ impl PermissionRendezvous {
     /// installs this list as the session's pending approvals.
     #[must_use]
     pub fn pending_requests(&self, session_id: &str) -> Vec<Value> {
+        requests(self.waiting(session_id))
+    }
+
+    /// [`Self::pending_requests`], each with when it was raised (Unix ms).
+    #[must_use]
+    pub fn waiting(&self, session_id: &str) -> Vec<(u64, Value)> {
         let state = self.state.lock();
         let Some(queue) = state.sessions.get(session_id) else {
             return Vec::new();
@@ -517,11 +535,12 @@ impl PermissionRendezvous {
             .tickets
             .get(&queue.outstanding)
             .filter(|ticket| ticket.resolved_by.is_none())
-            .map(|ticket| ticket.request.clone());
-        outstanding
-            .into_iter()
-            .chain(queue.queued.iter().map(|ticket| ticket.request.clone()))
-            .collect()
+            .map(|ticket| (ticket.raised_at, ticket.request.clone()));
+        let queued = queue
+            .queued
+            .iter()
+            .map(|ticket| (ticket.raised_at, ticket.request.clone()));
+        outstanding.into_iter().chain(queued).collect()
     }
 
     /// The rejection for a `request_id` with no outstanding ticket: a recently

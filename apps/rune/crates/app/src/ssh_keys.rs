@@ -125,7 +125,7 @@ pub fn shows_passphrase(info: Option<&KeyInfo>, has_stored: bool) -> bool {
 /// A secret field's placeholder and help, for the password and the key passphrase alike.
 pub fn secret_copy(has_stored: bool) -> (&'static str, &'static str) {
     if has_stored {
-        ("Saved — type to replace", "Saved in your system keychain. Leave empty to keep it.")
+        ("Saved. Type to replace", "Saved in your system keychain. Leave empty to keep it.")
     } else {
         ("Optional", "Saved in your system keychain. Leave empty to be asked when you connect.")
     }

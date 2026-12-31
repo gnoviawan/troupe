@@ -160,3 +160,19 @@ fn the_monogram_is_the_first_grapheme_upper_cased() {
     assert_eq!(project_monogram_size(40.0), 28.0);
     assert_eq!(project_monogram_size(8.0), 8.0);
 }
+
+/// The open chat row and the open tab stand out from the rail, and the row's quiet text still
+/// reads on them (WCAG AA).
+#[test]
+fn the_open_row_stands_out_and_its_age_reads_on_every_dark_theme() {
+    let ratio = |a: rune::Color, b: rune::Color| {
+        let (a, b) = (a.luminance(), b.luminance());
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    };
+    for t in theme::all().iter().filter(|t| t.dark) {
+        let c = &t.colors;
+        assert!(ratio(c.rail_keycap_fill, c.rail_ground) >= 1.25, "{}: {}", t.id, ratio(c.rail_keycap_fill, c.rail_ground));
+        let age = ratio(age_ink(t, true), c.rail_keycap_fill);
+        assert!(age >= 4.5, "{}: {age}", t.id);
+    }
+}

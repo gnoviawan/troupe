@@ -68,7 +68,7 @@ pub(crate) fn experimental_page(s: &State, t: &'static Tokens) -> Vec<El> {
         let back = switch_back_row(t, "clients-switch-back");
         described(t, "clients", "Clients", "Applies to this device only. Other devices keep their own choice.", vec![], vec![card(t, "clients-card", vec![back])])
     });
-    clients.into_iter().chain([crate::chat_cards::settings_group(s, t)]).collect()
+    clients.into_iter().chain([crate::glass::settings_group(s, t), crate::chat_cards::settings_group(s, t)]).collect()
 }
 
 #[cfg(target_arch = "wasm32")]

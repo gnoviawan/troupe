@@ -99,11 +99,21 @@ pub struct HostForm {
     pub tags: TextEdit,
     pub error: Option<String>,
     pub saving: bool,
+    /// Save tidied fields the user had typed in, which filled them again.
+    pub tidied: bool,
     /// The keys in `~/.ssh` and what the host says about the typed path (`ssh_keys`).
     pub keys: crate::ssh_keys::KeyHelp,
     /// The password and key passphrase fields show their text (`SecretInput`'s Show/Hide).
     pub show_password: bool,
     pub show_passphrase: bool,
+}
+
+impl HostForm {
+    /// Whether the user typed in the form.
+    pub(crate) fn typed(&self) -> bool {
+        let fields = [&self.name, &self.host, &self.port, &self.username, &self.key_path, &self.password, &self.passphrase, &self.group, &self.tags];
+        self.tidied || ui::overlay::typed(fields)
+    }
 }
 
 /// The open host menu: the host id, the secondary-press point (none when it opened from More),

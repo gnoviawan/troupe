@@ -277,6 +277,7 @@ fn view_only_may_read_but_not_mutate() {
         "list_claude_usage",
         "list_codex_accounts",
         "list_codex_usage",
+        "list_token_usage",
         "list_antigravity_accounts",
         "list_antigravity_usage",
         "subagent_settings_get",
@@ -474,6 +475,8 @@ fn only_a_host_local_connection_may_watch_ssh() {
     );
     let projects = json!({ "watch": "projects", "scope": "" });
     assert!(ws_request_permitted("watch", &projects, VIEW_ONLY, Some(&id)));
+    let details = json!({ "watch": "chat_details", "scope": "" });
+    assert!(ws_request_permitted("watch", &details, VIEW_ONLY, Some(&id)));
     assert!(ws_request_permitted("unwatch", &ssh, VIEW_ONLY, Some(&id)));
 }
 

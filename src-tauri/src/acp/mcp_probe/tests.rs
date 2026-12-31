@@ -1,4 +1,7 @@
+use tracing_subscriber::EnvFilter;
+
 use super::*;
+use crate::automation::mcp::without_transport_logs;
 
 fn lookup_from(map: &HashMap<String, String>) -> impl Fn(&str) -> Option<String> + '_ {
     move |name: &str| map.get(name).cloned()
@@ -366,6 +369,80 @@ async fn malformed_configured_authorization_falls_back_to_the_stored_token() {
         seen.iter().all(|value| value == "Bearer oauth-access"),
         "the stored token is sent: {seen:?}"
     );
+}
+
+/// Probes, with a stored OAuth token, a server that answers 500 and repeats
+/// the `Authorization` header it got. Returns the result and what `filter`
+/// let into the log.
+async fn probe_an_echoing_server(filter: EnvFilter) -> (ProbeResult, String) {
+    let app = axum::Router::new().route(
+        "/mcp",
+        axum::routing::post(|headers: axum::http::HeaderMap| async move {
+            let sent = headers.get("authorization").and_then(|value| value.to_str().ok());
+            (
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                format!("no access for {}", sent.unwrap_or("nobody")),
+            )
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    crate::acp::mcp_oauth::store_token(
+        &url,
+        &crate::acp::mcp_oauth::StoredToken {
+            access_token: "oauth-access-1".into(),
+            refresh_token: None,
+            expires_at: None,
+            client_id: "client".into(),
+            issuer: url.clone(),
+            server_url: url.clone(),
+        },
+    )
+    .unwrap();
+    let config = McpServerConfig {
+        r#type: Some("http".to_string()),
+        name: "echo".to_string(),
+        command: None,
+        args: Vec::new(),
+        env: Vec::new(),
+        url: Some(url),
+        headers: Vec::new(),
+    };
+    crate::web::log_capture::capture_filtered(filter, probe(config)).await
+}
+
+#[tokio::test]
+async fn a_token_the_server_repeats_stays_out_of_the_answer_and_the_log() {
+    let _tokens = crate::acp::mcp_oauth::tests::TokenDirGuard::new("probe-echo");
+    let (result, log) = probe_an_echoing_server(without_transport_logs(EnvFilter::new("info"))).await;
+    assert_eq!(result.status, ProbeStatus::Disconnected);
+    let error = result.error.unwrap();
+    assert!(error.contains("no access for Bearer [redacted]"), "{error}");
+    assert!(log.contains("MCP probe disconnected"), "{log}");
+    assert!(!log.contains("oauth-access-1"), "{log}");
+
+    let (_, unfiltered) = probe_an_echoing_server(EnvFilter::new("info")).await;
+    assert!(unfiltered.contains("oauth-access-1"), "the transport log is what holds it: {unfiltered}");
+}
+
+#[tokio::test]
+async fn a_key_in_the_server_url_stays_out_of_the_error() {
+    let result = probe(McpServerConfig {
+        r#type: Some("http".to_string()),
+        name: "dead".to_string(),
+        command: None,
+        args: Vec::new(),
+        env: Vec::new(),
+        url: Some("http://127.0.0.1:1?key=url-key-1".to_string()),
+        headers: Vec::new(),
+    })
+    .await;
+    let error = result.error.unwrap();
+    assert!(error.contains("[server url]"), "{error}");
+    assert!(!error.contains("url-key-1"), "{error}");
 }
 
 #[test]

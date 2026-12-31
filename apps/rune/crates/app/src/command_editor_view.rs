@@ -2,6 +2,7 @@
 //! block): the folder and git branch chips, the draft in the terminal's font with its caret,
 //! selection and completion ghost, and the completion list above the caret.
 
+use ui::glass::Float as _;
 use rune::{Cursor, El, Phase, col, el, icon, row, text};
 use theme::Tokens;
 use troupe_editor::{Command, line_len, wrap};
@@ -215,7 +216,7 @@ fn completion_list(s: &State, t: &'static Tokens, m: ui::terminal::Metrics, id: 
         .px(4.0)
         .py(4.0)
         .radius(12.0)
-        .fill(c.popover)
+        .float_fill(t, c.popover)
         .border(1.0, c.border);
     for (i, r) in visible {
         let lit = i == shown.lit;

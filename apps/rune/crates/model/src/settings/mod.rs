@@ -31,6 +31,7 @@ pub mod search;
 pub mod search_index;
 pub mod subagents;
 pub mod time_limits;
+pub mod token_usage;
 pub mod troupe_mcp;
 
 use serde::{Deserialize, Serialize};

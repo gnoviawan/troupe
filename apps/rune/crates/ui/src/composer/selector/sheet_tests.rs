@@ -18,6 +18,8 @@ struct S {
     more: bool,
     flyout: Option<String>,
     context: Option<u32>,
+    /// This many more modes than the sample has.
+    long_mode: Option<usize>,
     width: f32,
     acts: Vec<SelectorAct>,
     compacts: usize,
@@ -55,6 +57,10 @@ fn view(s: &S, _: &mut rune::Cx<S>) -> El {
         }
         model::selector::ChoiceSection::Toggle { .. } => None,
     });
+    if let (Some(choices), Some(model::selector::ChoiceSection::Radio { choices: listed, .. })) = (s.long_mode, spec.edit_sections.last_mut()) {
+        let choice = |n: usize| model::selector::OptionChoice { value: format!("v{n}"), name: format!("Choice {n}"), description: None, unavailable: false };
+        listed.extend((0..choices).map(choice));
+    }
     let context = s.context.map(|percent| ContextUse { percent, compact: Some(CompactView { phase: CompactPhase::Idle, blocked: false }) });
     let mut above = Vec::new();
     let body = sheet_body(t, &spec, context, s.width, &hooks(), Rc::new(|s: &mut S, _| s.compacts += 1), &mut above);
@@ -70,6 +76,7 @@ fn sheet(sample: Sample, width: f32) -> Runtime<S> {
         more: false,
         flyout: None,
         context: None,
+        long_mode: None,
         width,
         acts: Vec::new(),
         compacts: 0,
@@ -256,4 +263,30 @@ fn a_finger_reads_a_models_description_under_its_name() {
     let row = at(&rt, "model-Opus 4.5").rect;
     let words = shown(&rt, "Most capable for hard work").expect("the description").rect;
     assert!(words[1] > row[1] && words[1] + words[3] <= row[1] + row[3], "{words:?} in {row:?}");
+}
+
+/// A long list of choices keeps its title and a strip of the page above it in reach, and scrolls to its last choice. A
+/// short one is as tall as its choices.
+#[test]
+fn a_long_list_of_choices_stays_on_the_phone_and_scrolls_to_its_last_one() {
+    let mut rt = with(|s| (s.more, s.flyout) = (true, Some("mode".into())));
+    let short = at(&rt, "opt-flyout-mode-sheet").rect;
+    assert!(short[3] < 200.0, "two choices need no more: {short:?}");
+    rt.update(|s, _| s.long_mode = Some(60));
+    settle(&mut rt);
+    let long = at(&rt, "opt-flyout-mode-sheet").rect;
+    assert!(long[1] >= 844.0 * 0.3 - 1.0 && long[1] + long[3] <= 844.5, "inside the window: {long:?}");
+    let last = |rt: &Runtime<S>| {
+        let e = at(rt, "opt-flyout-mode-mode-v59");
+        e.visible[3] >= e.rect[3] - 0.5 && e.rect[1] + e.rect[3] <= 844.5
+    };
+    assert!(!last(&rt), "the last choice starts out of view");
+    let r = at(&rt, "opt-flyout-mode").visible;
+    for _ in 0..40 {
+        rt.pointer_move(r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
+        rt.wheel(r[0] + r[2] / 2.0, r[1] + r[3] / 2.0, -200.0);
+        rt.frame(0.016);
+    }
+    settle(&mut rt);
+    assert!(last(&rt), "and scrolls into view");
 }

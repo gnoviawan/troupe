@@ -44,7 +44,7 @@ pub(crate) fn unavailable<S: 'static>(t: &'static Tokens, path: &str, why: &mode
         .child(lines)
         .child(
             buttons.child(
-                crate::Button::new("Copy Path")
+                crate::Button::new("Copy path")
                     .variant(crate::ButtonVariant::Ghost)
                     .size(crate::ButtonSize::Sm)
                     .icon(&theme::icons::COPY)

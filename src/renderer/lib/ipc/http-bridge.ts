@@ -9,8 +9,8 @@
  * router with this socket's device attached and answers the route's response,
  * which becomes a `Response` so callers do not change.
  *
- * The host serves file, git, worktree, project, search, GitHub and skill
- * routes. A refused route answers like the relay's own `E2EE_ONLY` refusal. A
+ * The host serves file, git, worktree, project, search, GitHub, skill and
+ * connector routes. A refused route answers like the relay's own `E2EE_ONLY` refusal. A
  * streamed (NDJSON) response arrives whole, once the route finishes.
  */
 
@@ -41,7 +41,13 @@ export const SOCKET_HTTP_ROUTE_PREFIXES = [
   '/search/',
   '/github/',
   '/skills',
-  '/mcp-servers/call'
+  '/mcp-servers/call',
+  '/mcp-servers/probe',
+  '/mcp-servers/icons',
+  '/mcp-servers/oauth/start',
+  '/mcp-servers/oauth/complete',
+  '/mcp-servers/oauth/status',
+  '/mcp-servers/oauth/disconnect'
 ] as const
 
 /** Whether `path` (path and query) is a workspace route `http.invoke` carries. */

@@ -14,6 +14,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import {
   copyFile,
+  exists,
   mkdir,
   open,
   readDir,
@@ -112,6 +113,21 @@ async function searchWithRipgrep(
 }
 
 const activeWatchers = new Map<string, () => void>()
+
+/**
+ * Whether a rename of `oldPath` to `newPath` would land on another entry: the native rename
+ * replaces it without a word. The folder's list tells `a.txt` from `A.txt`, and has a link that
+ * leads nowhere, which `exists` does not see. `exists` in turn sees another spelling of a name on a
+ * disk that ignores case, where the new case of the same name is no other file.
+ */
+async function isTaken(oldPath: string, newPath: string): Promise<boolean> {
+  if (oldPath === newPath) return false
+  const cut = Math.max(newPath.lastIndexOf('/'), newPath.lastIndexOf('\\'))
+  // Without the list a rename could replace something unseen: then it fails with this error.
+  const entries = await readDir(newPath.slice(0, cut + 1))
+  if (entries.some((entry) => entry.name === newPath.slice(cut + 1))) return true
+  return oldPath.toLowerCase() !== newPath.toLowerCase() && (await exists(newPath))
+}
 
 function shouldIgnore(name: string): boolean {
   return ALWAYS_IGNORE.includes(name)
@@ -236,15 +252,17 @@ export function createTauriFilesystemApi(): FilesystemApi {
             const fullPath = `${normalizedDirPath.replace(/\/+$/, '')}/${name}`
             let size = 0
             let modified = Date.now()
+            let isDir = entry.isDirectory ?? false
             try {
               const info = await stat(fullPath)
+              // `stat` follows a link, the entry does not: a linked folder opens like one.
+              if (entry.isSymlink) isDir = info.isDirectory
               size = info.size
               modified = info.mtime?.getTime() ?? Date.now()
             } catch {
               // Ignore stat errors, use defaults
             }
 
-            const isDir = entry.isDirectory ?? false
             return {
               name,
               path: fullPath,
@@ -755,6 +773,10 @@ export function createTauriFilesystemApi(): FilesystemApi {
         return webServerFilesystem.renameFile(oldPath, newPath)
       }
       try {
+        if (await isTaken(oldPath, newPath)) {
+          const name = newPath.split(/[\\/]/).pop() ?? newPath
+          return { success: false, error: `"${name}" already exists`, code: 'ALREADY_EXISTS' }
+        }
         await rename(oldPath, newPath)
         return { success: true, data: undefined }
       } catch (err) {

@@ -15,7 +15,6 @@ use ui::browser::{
     CONTEXT_MENU, ContextAction, ContextMenuProps, DragBox, KeyDisposition, PaneCallbacks,
     PaneSurfaceProps, build_context_menu, input, surface,
 };
-use ui::overlay::ToastKind;
 use ui::type_::{TEXT_BASE, TEXT_SM, TEXT_XS, TEXT_XS_MEDIUM};
 
 use super::now_u64;
@@ -186,8 +185,6 @@ impl State {
                     .filter(|u| !u.is_empty())
                 {
                     tx.copy(url);
-                    self.toasts
-                        .push(self.now, ToastKind::Info, "Page address copied", None);
                 }
             }
             ContextAction::FindInPage => self.browser_open_find(tab_id),

@@ -5,6 +5,7 @@ use std::sync::{Arc, OnceLock, Weak};
 
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
+use troupe_protocol::ws::PushKind;
 
 use crate::acp::events::{
     EVENT_PERMISSION_REQUEST, EVENT_PROMPT_COMPLETE, EVENT_QUESTION_REQUEST,
@@ -33,6 +34,45 @@ impl Kind {
     }
 }
 
+/// How a turn ended, the `end` of its push.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TurnEnd {
+    Done,
+    Failed,
+    /// Failed because the provider's quota or session limit is used up.
+    Limit,
+    /// Troupe stopped it: a crew member did the same step so many times. A
+    /// push says [`TurnEnd::Failed`] then ([`TurnEnd::in_a_push`]).
+    #[serde(skip)]
+    InCircles(u32),
+}
+
+impl TurnEnd {
+    fn of(stop_reason: &str, payload: &serde_json::Value) -> Self {
+        if !matches!(stop_reason, "error" | "timeout" | "crashed" | "interrupted") {
+            return Self::Done;
+        }
+        let code = payload.pointer("/error/providerCode").and_then(serde_json::Value::as_str);
+        if code.is_some_and(ProviderErrorKind::is_limit) {
+            Self::Limit
+        } else if let Some(times) = ended_so(payload) {
+            Self::InCircles(times)
+        } else {
+            Self::Failed
+        }
+    }
+
+    /// The words that a phone knows.
+    #[must_use]
+    pub fn in_a_push(self) -> Self {
+        match self {
+            Self::InCircles(_) => Self::Failed,
+            end => end,
+        }
+    }
+}
+
 /// The approval-specific metadata a permission push needs. The option ids
 /// are the immutable ids of the original request; push tokens bind to them so
 /// an answer cannot be swapped for another choice.
@@ -50,19 +90,6 @@ pub struct PermissionDetails {
     pub look_first: Option<String>,
 }
 
-/// How the turn ended that [`Kind::TurnFinished`] tells of.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum End {
-    #[default]
-    Well,
-    /// With an error, or it was cut off.
-    Failed,
-    /// Its AI reached a limit.
-    AtLimit,
-    /// Troupe stopped it: a crew member did the same step so many times.
-    InCircles(u32),
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Event {
     pub id: String,
@@ -74,7 +101,25 @@ pub struct Event {
     pub created: u64,
     pub excluded_device: Option<String>,
     pub permission: Option<PermissionDetails>,
-    pub end: End,
+    /// Set on [`Kind::TurnFinished`] only.
+    pub end: Option<TurnEnd>,
+}
+
+impl Event {
+    /// The word a subscription asks for this push with.
+    #[must_use]
+    pub fn push_kind(&self) -> PushKind {
+        match self.kind {
+            Kind::TurnFinished => match self.end {
+                Some(TurnEnd::Failed | TurnEnd::Limit | TurnEnd::InCircles(_)) => PushKind::TurnFailed,
+                Some(TurnEnd::Done) | None => PushKind::TurnFinished,
+            },
+            Kind::PermissionNeeded => PushKind::PermissionNeeded,
+            Kind::QuestionWaiting => PushKind::QuestionWaiting,
+            Kind::DevicePaired => PushKind::DevicePaired,
+            Kind::DeviceChangesRequested => PushKind::DeviceChangesRequested,
+        }
+    }
 }
 
 pub trait Listener: Send + Sync {
@@ -184,28 +229,16 @@ fn agent_event_lazy(
     state_dir: Option<PathBuf>,
     chat_title: impl FnOnce() -> Option<String>,
 ) -> Option<Event> {
-    let mut end = End::Well;
-    let (kind, key) = match name {
+    let (kind, key, end) = match name {
         EVENT_PROMPT_COMPLETE => {
             let stop_reason = payload.get("stopReason").and_then(|value| value.as_str())?;
             if stop_reason == "cancelled" {
                 return None;
             }
-            if matches!(stop_reason, "error" | "timeout" | "crashed" | "interrupted") {
-                let code = payload.pointer("/error/providerCode");
-                let code = code.and_then(serde_json::Value::as_str);
-                end = if code.is_some_and(ProviderErrorKind::is_limit) {
-                    End::AtLimit
-                } else if let Some(times) = ended_so(payload) {
-                    End::InCircles(times)
-                } else {
-                    End::Failed
-                };
-            }
-            (Kind::TurnFinished, "turnId")
+            (Kind::TurnFinished, "turnId", Some(TurnEnd::of(stop_reason, payload)))
         }
-        EVENT_PERMISSION_REQUEST => (Kind::PermissionNeeded, "requestId"),
-        EVENT_QUESTION_REQUEST => (Kind::QuestionWaiting, "questionId"),
+        EVENT_PERMISSION_REQUEST => (Kind::PermissionNeeded, "requestId", None),
+        EVENT_QUESTION_REQUEST => (Kind::QuestionWaiting, "questionId", None),
         _ => return None,
     };
     let id = payload

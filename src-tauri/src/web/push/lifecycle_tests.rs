@@ -39,7 +39,7 @@ async fn lease_starts_deduplicates_per_state_dir_and_stops_cleanly() {
         created: events::now(),
         excluded_device: None,
         permission: None,
-        end: Default::default(),
+        end: None,
     });
     assert!(!dir.path().join("remote").exists());
 

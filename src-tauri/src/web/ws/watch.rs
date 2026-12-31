@@ -1,7 +1,7 @@
 //! `watch` / `unwatch` handlers: subscriptions to the watches of
 //! [`crate::web::watch::WatchHub`] (projects, chat-history index, agent
 //! roster, project file changes, store keys, project terminal set, chat
-//! activity, SSH events for a host-local connection, browser screencasts, and
+//! activity and details, SSH events for a host-local connection, browser screencasts, and
 //! the Crew record).
 //! The notify watchers behind the `fs` watch live in
 //! [`crate::web::fs_watcher::FsWatchHub`]; connection close releases every
@@ -9,8 +9,8 @@
 
 use super::*;
 use crate::web::watch::{
-    agents_state, chat_activity_state, chat_history_state, fs_state, projects_state, store_state,
-    terminals_state, SubscribeError, WatchKind, WatchRevision,
+    agents_state, chat_activity_state, chat_details_state, chat_history_state, fs_state,
+    projects_state, store_state, terminals_state, SubscribeError, WatchKind, WatchRevision,
 };
 
 /// `watch` / `unwatch` payload: `{watch, scope?}`.
@@ -58,6 +58,10 @@ pub(super) fn handle_watch(id: String, payload: &Value, env: &HandlerEnv) -> WsR
             WatchKind::ChatActivity => chat_activity_state(relay),
             _ => agents_state(&env.acp),
         }),
+        WatchKind::ChatDetails => {
+            WsRelaySink::pace_chat_details(relay);
+            hub.subscribe(kind, &scope, &env.out_tx, || chat_details_state(relay))
+        }
         WatchKind::Terminals => hub.subscribe(kind, &scope, &env.out_tx, || {
             terminals_state(&env.pty, &scope)
         }),

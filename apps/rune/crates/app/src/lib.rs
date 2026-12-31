@@ -460,6 +460,7 @@ mod github_item_view;
 mod github_logic;
 #[cfg(test)]
 mod github_tests;
+mod glass;
 mod github_view;
 #[cfg(test)]
 mod handlers_tests;
@@ -624,6 +625,7 @@ mod settings_about_tests;
 mod settings_computers_tests;
 mod settings_accounts;
 mod settings_accounts_dialogs;
+mod settings_token_usage;
 #[cfg(target_arch = "wasm32")]
 mod settings_agent_icon_web;
 mod settings_agents;
@@ -750,6 +752,7 @@ mod term_kill;
 mod term_layout;
 mod term_menu;
 mod term_paste;
+mod term_reclaim;
 #[cfg(target_arch = "wasm32")]
 mod term_paste_web;
 mod term_select;
@@ -813,7 +816,7 @@ pub use host::Host;
 pub use model::notify as notifications;
 pub use notify::{Notifier, Permission as NotificationPermission, PermissionRead, set_notifier, set_permission_reader};
 pub use push::{DeepLink, ValidatedPush, build_deep_link, parse_deep_link, parse_push_payload};
-pub use settings_about::{LogActions, set_build_version, set_log_actions, set_switch_back};
+pub use settings_about::{COPY_LOG, LogActions, set_build_version, set_log_actions, set_switch_back};
 pub use crash_screen::set_recovered_hook as set_panic_recovered_hook;
 pub use updater::{ShellHooks, UpdaterHooks, set_updater, updater_available};
 pub use view::view;
@@ -928,6 +931,8 @@ pub struct State {
     pub phone: phone::PhoneUi,
     /// `settings/app` `uiZoomLevel`.
     pub zoom: ui::Zoom,
+    /// The Glass look's slider drag and what the window was asked for.
+    pub glass: glass::GlassUi,
     /// Agent logos, their overlay catalog and async raster cache.
     pub agent_icons: ui::agent_icon::AgentIcons,
     /// Crew members' face rasters.
@@ -1116,6 +1121,7 @@ impl Default for State {
             keys: keys::KeysUi::default(),
             phone: phone::PhoneUi::default(),
             zoom: ui::Zoom::DEFAULT,
+            glass: glass::GlassUi::default(),
             agent_icons: ui::agent_icon::AgentIcons::default(),
             crew_faces: ui::crew_face::Faces::default(),
             new_chat: new_chat::NewChatUi::default(),
@@ -1309,6 +1315,7 @@ pub(crate) fn reload_for_host(
 }
 
 fn setup(state: &mut State, wake: Waker) {
+    theme::apply_inter_features();
     let launch = LAUNCH.get();
     let config = launch.and_then(|l| l.config.clone());
     setup_with_config(state, wake, config);
@@ -1421,6 +1428,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= state.pump_viewers();
     state.sync_terminal_close_setting();
     changed |= state.pump_terminals(now);
+    state.reclaim_shown_terminals();
     let (connection_changed, next_connection) = state.connection_tick();
     changed |= connection_changed;
     let (shell_changed, next_shell) = state.shell_ticks(now, tx);
@@ -1542,11 +1550,13 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= remote_access_changed;
     let (add_computer_changed, next_add_computer) = state.add_computer_tick(now);
     changed |= add_computer_changed;
-    let next_accounts = state.accounts_tick(now);
+    let (usage_settled, next_accounts) = state.accounts_tick(now, tx.window_visible());
+    changed |= usage_settled;
     let next_codex_auth = state.codex_auth_tick(now);
     let next_chips = state.account_chips_tick(now);
     let next_plans = state.plan_usage_tick(now, tx.window_visible());
-    let next_limits = state.limits_tick(now);
+    let (limit_passed, next_limits) = state.limits_tick(now);
+    changed |= limit_passed;
     let (target_ended, next_target) = state.settings_target_tick(now);
     changed |= target_ended;
     let (clock_changed, next_clock) = state.subagent_clock_tick(now, tx.window_visible());

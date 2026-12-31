@@ -306,3 +306,34 @@ fn the_advanced_options_captions_are_sentence_case() {
     assert!(labels.iter().any(|t| t == "Project template"), "{labels:?}");
     assert!(labels.iter().any(|t| t == "Default terminal"), "{labels:?}");
 }
+
+/// A project with no name or no folder cannot be found again. Spaces alone are neither.
+#[test]
+fn create_needs_a_name_and_a_folder_and_trims_both() {
+    for (path, name) in [("", ""), ("   ", "Site"), ("/w/site", ""), ("/w/site", "   ")] {
+        let mut rt = opened((1280.0, 800.0));
+        rt.state.rail.project_path = rune::TextEdit::new(path);
+        settle(&mut rt);
+        rt.state.rail.project_name = rune::TextEdit::new(name);
+        settle(&mut rt);
+        let create = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("create") && !e.exiting).expect("Create");
+        assert!(create.disabled, "Create is off for {path:?} and {name:?}");
+        tap(&mut rt, "create");
+        rt.update(|_, tx| tx.focus("project-name", false));
+        rt.frame(later());
+        rt.key(KeyEvent { key: Key::Enter, mods: Mods::default() });
+        settle(&mut rt);
+        assert!(rt.state.new_project.runs.is_empty(), "nothing is created for {path:?} and {name:?}");
+        assert!(rt.state.overlays.is_open(NEW_PROJECT), "the form stays open for {path:?} and {name:?}");
+    }
+    let mut rt = opened((1280.0, 800.0));
+    rt.state.rail.project_path = rune::TextEdit::new("  /w/site ");
+    settle(&mut rt);
+    rt.state.rail.project_name = rune::TextEdit::new("  My site ");
+    settle(&mut rt);
+    tap(&mut rt, "create");
+    assert_eq!(waiting(&rt), Some(Call::Post("/fs/mkdir", json!({ "path": "/w/site" }))));
+    answer(&mut rt, Ok(Value::Null));
+    let added = calls(&rt, WsRequestType::AddProject);
+    assert_eq!((&added[0]["name"], &added[0]["path"]), (&json!("My site"), &json!("/w/site")));
+}

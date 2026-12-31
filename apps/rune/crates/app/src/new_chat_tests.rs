@@ -576,3 +576,32 @@ fn next_and_previous_tab_go_round_the_tabs_of_the_pane() {
     let [one, two] = [Some("chat-1".to_owned()), Some("chat-2".to_owned())];
     assert_eq!(seen, [two.clone(), one.clone(), two, one]);
 }
+
+/// Closing the last tab of the pane under the new chat screen closes that pane, and the screen with it. The app must not go
+/// on as if the screen were still open: the close-tab key would do nothing, with no sign why.
+#[test]
+fn the_close_tab_key_works_after_the_pane_under_the_new_chat_screen_closed() {
+    let mut s = alpha_with_a_tab();
+    let chat = pane(&s);
+    let note = model::workspace::Tab::Editor { id: "edit-/w/alpha/a.md".into(), file_path: "/w/alpha/a.md".into() };
+    let left = Some(model::workspace::Position::Left);
+    s.session.workspace.step(model::workspace::Event::SplitPane(chat.clone(), model::workspace::Direction::Horizontal, note, left, None));
+    s.session.workspace.step(model::workspace::Event::AddEditorTab("/w/alpha/b.md".into(), None));
+    let mut rt = shown(s);
+    rt.on_key = Some(|s, ev, tx| crate::keys::on_key(s, ev, tx));
+    tap(&mut rt, &format!("new-tab-{chat}"));
+    tap_label(&mut rt, "New chat");
+    assert!(present(&rt, &ui::workspace::launcher_key(&chat)), "the new chat screen covers the chat");
+    tap(&mut rt, "tab-close-chat-chat-1");
+    let tabs = |rt: &Runtime<State>| -> Vec<String> {
+        let leaves = model::workspace::leaves(rt.state.session.workspace.root());
+        leaves.into_iter().flat_map(|leaf| leaf.tabs.iter()).map(|tab| tab.id().to_owned()).collect()
+    };
+    assert_eq!(tabs(&rt), ["edit-/w/alpha/a.md", "edit-/w/alpha/b.md"], "the chat's pane is gone");
+    let mac = crate::keys::platform().mac;
+    let mods = rune::Mods { ctrl: !mac, cmd: true, ..rune::Mods::default() };
+    rt.key(rune::KeyEvent { key: rune::Key::Command('w'), mods });
+    rt.frame(1.0);
+    assert_eq!(tabs(&rt), ["edit-/w/alpha/a.md"], "the key closes the active tab");
+    assert_eq!(rt.state.session.workspace.tree().agent_launcher_pane_id, None, "no new chat screen is open");
+}

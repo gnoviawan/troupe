@@ -189,8 +189,6 @@ pub struct Reader {
     away: BTreeSet<String>,
     /// Chats whose whole transcript fits its viewport, as last laid out.
     fits: BTreeSet<String>,
-    /// Chats that are scrolled up to their first loaded row, as last laid out.
-    at_top: BTreeSet<String>,
     /// Sub-agent update events the reader folded or opened by hand, by message id.
     update_folds: BTreeMap<String, bool>,
     /// Sub-agent update events that opened by themselves for a waiting question.
@@ -645,11 +643,6 @@ impl Reader {
     fn set_fits(&mut self, session_id: &str, fits: bool) -> bool {
         if fits { self.fits.insert(session_id.to_owned()) } else { self.fits.remove(session_id) }
     }
-
-    /// Records whether the session shows its first loaded row from its top; true when that changed.
-    fn set_at_top(&mut self, session_id: &str, at_top: bool) -> bool {
-        if at_top { self.at_top.insert(session_id.to_owned()) } else { self.at_top.remove(session_id) }
-    }
 }
 
 /// How the transcript reaches the app's state.
@@ -1042,7 +1035,10 @@ pub fn transcript_mode_on<S: 'static>(
     let measured = session.clone();
     let watch = ctx.hooks.watched.clone();
     let laid_out = session.clone();
-    let viewport = col()
+    // The painted fades need a solid ground; on glass the rows themselves fade out.
+    let glass = crate::glass::on();
+    let viewport = if glass { col().scroll_edge_fade(LIST_PADDING_Y) } else { col() };
+    let viewport = viewport
         .key(scroll_key(session_id))
         .role("log")
         .label("Messages")
@@ -1061,11 +1057,10 @@ pub fn transcript_mode_on<S: 'static>(
         })
         .on_scroll_offset_state(move |s: &mut S, at: ScrollPos, tx: &mut rune::Tx| {
             let fits = at.max[1] < 1.0;
-            let moved = (lenses.reader_mut)(s).set_at_top(&measured, at.offset[1] < 1.0);
             let changed = (lenses.reader_mut)(s).set_fits(&measured, fits);
             if changed && fits && fills_itself((lenses.acp)(s), &measured) {
                 (lenses.step)(s, acp::Event::LoadOlderMessages(measured.clone(), OLDER_PAGE));
-            } else if !moved || !(lenses.acp)(s).history_complete(&measured) {
+            } else {
                 tx.live_only();
             }
         })
@@ -1087,11 +1082,10 @@ pub fn transcript_mode_on<S: 'static>(
             }
         })
         .child(viewport)
-        .children(edges(t))
+        .children((!glass).then(|| edges(t)).into_iter().flatten())
         .children(strip);
     let frame = if away { frame.child(latest::scroll_to_latest::<S>(t, session_id, new)) } else { frame };
-    let at_start = away && (lenses.reader)(state).at_top.contains(session_id);
-    match older_status::older_banner_kind(acp_state, session_id, at_start) {
+    match older_status::older_banner_kind(acp_state, session_id) {
         Some(kind) => frame.child(older_status::banner(t, kind, session_id, step)),
         None => frame,
     }

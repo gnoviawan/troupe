@@ -6,14 +6,16 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// A window shorter than this is the 5-hour window. A longer window is weekly.
+/// A window shorter than this is the 5-hour window.
 const SHORT_WINDOW_MAX_MINS: i64 = 12 * 60;
+/// A window at least this long is monthly. Between the two it is weekly.
+const MONTH_WINDOW_MIN_MINS: i64 = 28 * 24 * 60;
 
 /// One usage window of an Account.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CodexUsageWindow {
-    /// `session` (about 5 hours) or `weekly`.
+    /// `session` (about 5 hours), `weekly` or `monthly`.
     pub kind: String,
     /// Percent used, 0–100.
     pub percent: f64,
@@ -129,8 +131,9 @@ pub fn usage_from_rate_limits(
         );
     };
     let plan_type = plan_name(snapshot).or_else(|| result.get("rateLimits").and_then(plan_name));
+    let primary_kind = primary_kind(plan_type.as_deref());
     let mut windows = Vec::new();
-    if let Some(window) = window_from(snapshot.get("primary"), "session") {
+    if let Some(window) = window_from(snapshot.get("primary"), primary_kind) {
         windows.push(window);
     }
     if let Some(window) = window_from(snapshot.get("secondary"), "weekly") {
@@ -193,17 +196,92 @@ fn window_from(value: Option<&Value>, fallback_kind: &str) -> Option<CodexUsageW
     let value = value.filter(|value| !value.is_null())?;
     let percent = value.get("usedPercent")?.as_f64()?.clamp(0.0, 100.0);
     let duration = value.get("windowDurationMins").and_then(Value::as_i64);
-    let kind = match duration {
-        Some(mins) if mins <= SHORT_WINDOW_MAX_MINS => "session",
-        Some(_) => "weekly",
-        None => fallback_kind,
-    };
+    let kind = duration.map_or_else(
+        || fallback_kind.to_string(),
+        |mins| window_kind(mins).to_string(),
+    );
     Some(CodexUsageWindow {
-        kind: kind.to_string(),
+        kind,
         percent,
         resets_at: resets_at_iso(value.get("resetsAt")),
         window_duration_mins: duration,
     })
+}
+
+/// What the primary window is when Codex names no length: Free and Go plans have
+/// one window, and it is monthly.
+fn primary_kind(plan_type: Option<&str>) -> &'static str {
+    match plan_type {
+        Some("free" | "go") => "monthly",
+        _ => "session",
+    }
+}
+
+fn window_kind(mins: i64) -> &'static str {
+    if mins <= SHORT_WINDOW_MAX_MINS {
+        "session"
+    } else if mins < MONTH_WINDOW_MIN_MINS {
+        "weekly"
+    } else {
+        "monthly"
+    }
+}
+
+/// The windows of the main Codex allowance in an ACP `quota/status_update`,
+/// which the Codex adapter sends when Codex reports a change. Empty when the
+/// message has none: a model's own allowance or credits are not the plan.
+/// `plan_type` is the plan the Account was last read with; the message has none.
+#[must_use]
+pub fn windows_from_quota(params: &Value, plan_type: Option<&str>) -> Vec<CodexUsageWindow> {
+    let Some(pool) = params
+        .get("pools")
+        .and_then(Value::as_array)
+        .and_then(|pools| {
+            pools
+                .iter()
+                .find(|pool| pool.get("poolId").and_then(Value::as_str) == Some("codex"))
+        })
+    else {
+        return Vec::new();
+    };
+    pool.get("meters")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|meter| {
+            let fallback = match meter.get("meterId")?.as_str()? {
+                "primary" => primary_kind(plan_type),
+                "secondary" => "weekly",
+                _ => return None,
+            };
+            let duration = meter
+                .get("window")
+                .and_then(Value::as_str)
+                .and_then(iso_duration_mins);
+            Some(CodexUsageWindow {
+                kind: duration.map_or(fallback, window_kind).to_string(),
+                percent: meter.get("usedPercent")?.as_f64()?.clamp(0.0, 100.0),
+                resets_at: meter
+                    .get("resetsAt")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+                window_duration_mins: duration,
+            })
+        })
+        .collect()
+}
+
+/// `P7D`, `PT5H` and `PT30M`, the forms the adapter writes, in minutes.
+fn iso_duration_mins(text: &str) -> Option<i64> {
+    let (count, unit) = if let Some(time) = text.strip_prefix("PT") {
+        match time.strip_suffix('H') {
+            Some(hours) => (hours, 60),
+            None => (time.strip_suffix('M')?, 1),
+        }
+    } else {
+        (text.strip_prefix('P')?.strip_suffix('D')?, 24 * 60)
+    };
+    count.parse::<i64>().ok()?.checked_mul(unit)
 }
 
 fn resets_at_iso(value: Option<&Value>) -> Option<String> {

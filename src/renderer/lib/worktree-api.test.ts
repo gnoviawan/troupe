@@ -32,6 +32,16 @@ describe('worktreeApi', () => {
     mockIsTauriContext.mockReturnValue(true)
   })
 
+  it('copyIncludeFiles hands the desktop command the linked folders', async () => {
+    mockInvoke.mockResolvedValue({ success: true, data: { ran: 0, copied: 0, skipped: [] } })
+    await worktreeApi.copyIncludeFiles('/project', '/wt', ['node_modules'])
+    expect(mockInvoke).toHaveBeenCalledWith('worktree_copy_include_files', {
+      projectPath: '/project',
+      worktreePath: '/wt',
+      symlinkDirs: ['node_modules']
+    })
+  })
+
   describe('list', () => {
     it('calls invoke with worktree_list and projectPath', async () => {
       const mockResult = {

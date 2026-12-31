@@ -189,7 +189,7 @@ pub fn unmount_confirms<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'stat
         let Some(message) = &session.unsaved_close else { continue };
         let name = session.doc_path.rsplit(['/', '\\']).next().unwrap_or(&session.doc_path);
         let (retry, discard, keep) = (session.project_id.clone(), session.project_id.clone(), session.project_id.clone());
-        ConfirmDialog::new(format!("canvas-unmount-{}", session.project_id), "Canvas not saved", format!("\"{name}\" could not be saved before closing: {message}"))
+        ConfirmDialog::new(format!("canvas-unmount-{}", session.project_id), format!("Try again to save \"{name}\"?"), format!("It could not be saved before closing: {message}"))
             .confirm_label("Retry")
             .cancel_label("Keep editing")
             .secondary("Discard changes", move |s: &mut S| lens(s).unmount(&discard, true))

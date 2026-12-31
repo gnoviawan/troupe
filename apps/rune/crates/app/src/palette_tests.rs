@@ -94,7 +94,7 @@ fn computer_use_settings_is_a_navigation_command_and_opens_its_page() {
     let mut rt = desktop();
     let rows = rows(&rt.state, false);
     let at = rows.iter().position(|r| r.id == "open-comu-preferences").expect("the command row");
-    assert_eq!(rows[at].label, "Computer Use Settings");
+    assert_eq!(rows[at].label, "Computer Use settings");
     assert_eq!(rows[at].description.as_deref(), Some("Configure Troupe Comu allowed apps, cursor, and system permissions"));
     assert_eq!(rows[at - 1].id, "open-app-preferences", "it follows App Preferences as in React");
     rt.update_if(|s, _| {
