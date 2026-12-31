@@ -5,13 +5,17 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.PixelMap
 import androidx.compose.ui.graphics.toPixelMap
 import kotlin.math.abs
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.measureTime
+import platform.Foundation.NSFileManager
 import platform.Foundation.NSProcessInfo
+import platform.Foundation.NSTemporaryDirectory
+import platform.Foundation.NSUUID
 
 /** What Skia draws of the files that the Android tests give to AndroidSVG. */
 class SvgOnIphoneTest {
@@ -110,12 +114,79 @@ class SvgOnIphoneTest {
             "a long path" to svg("<path stroke='#000' stroke-width='20' d='M0 0${"L1 32L32 1".repeat(4_000)}'/>"),
             "many selectors for many declarations" to svg("<style>${"a,".repeat(20_000)}a{${"x:y;".repeat(4_000)}}</style>$rect"),
             "layers within layers" to svg("<g opacity='.9'>".repeat(40) + rect + "</g>".repeat(40)),
+            "a long transform" to svg("<g id='a' transform='${"rotate(1)".repeat(3_000)}'>$rect</g>" + "<use href='#a'/>".repeat(1_000)),
+            "a transform read by a thousand copies" to svg("<g id='a' transform='${"rotate(1)".repeat(2_000)}'>$rect</g>" + "<use href='#a'/>".repeat(1_000)),
+            "words for points read by a thousand copies" to svg("<polygon id='a' points='${"x".repeat(19_000)}'/>" + "<use href='#a'/>".repeat(1_000) + rect),
             "a clip many times" to svg("<clipPath id='c'><path d='M0 0h32v32H0z'/></clipPath>" + "<g clip-path='url(#c)'>$rect</g>".repeat(500)),
         ).forEach { (what, file) ->
             var picture: PixelMap? = null
             val time = measureTime { picture = drawn(file) }
             assertTrue(time.inWholeMilliseconds < 1_000, "$what took $time")
             assertTrue(picture == null || picture!!.buffer.all { it == 0 }, "$what is not drawn")
+        }
+    }
+
+    /** Skia draws a curve in as many steps as it is long. Thirty of them, this large, once took 48 seconds and 2.5 GB. */
+    @Test
+    fun aSmallFileOfAVastDrawingIsRefusedInTime() {
+        val random = Random(1)
+        fun curves(size: Double) = "<path fill='none' stroke='#f00' stroke-width='${size / 32}' d='M0 0" +
+            (0 until 30).joinToString("") { "S" + (0 until 4).joinToString(" ") { "${random.nextDouble() * size}" } } + "'/>"
+        val usual = curves(32.0)
+        assertNotNull(drawn(svg(usual)), "as large as the picture")
+        assertNotNull(drawn(svg("<g transform='translate(-9000 -5000)'><g transform='matrix(1 0 0 1 9000 5000)'>$usual</g></g>")), "moved away and back")
+        mapOf(
+            "enlarged" to svg("<g transform='scale(1e6)'>$usual</g>"),
+            "enlarged in steps" to svg("<g transform='scale(9)'>".repeat(6) + usual + "</g>".repeat(6)),
+            "enlarged by a copy" to svg("<g id='a' transform='scale(9)'>$usual</g><g transform='scale(9)'><use href='#a' transform='rotate(9) scale(90)'/></g>"),
+            "enlarged beyond all numbers and back" to svg("<g transform='scale(1e8)'>".repeat(6) + "<g transform='scale(1e-8)'>".repeat(6) + usual + "</g>".repeat(12)),
+            "a tiny box" to svg(usual, "viewBox='0 0 .00001 .00001'"),
+            "a tiny box within" to svg("<svg viewBox='0 0 .00001 .00001'>$usual</svg>"),
+            "a tiny box of a symbol" to svg("<symbol id='a' viewBox='0 0 .00001 .00001'>$usual</symbol><use href='#a' width='32' height='32'/>"),
+            "vast numbers" to svg(curves(1e8)),
+            "vast words" to svg("<text font-size='1e6'>S</text>"),
+            "a vast line" to svg("<path stroke='#000' stroke-width='1e6' d='M0 0L9 9'/>"),
+            "in a pattern" to svg("<pattern id='p' width='8' height='8' patternUnits='userSpaceOnUse' patternTransform='scale(1e5)'>$usual</pattern><rect width='32' height='32' fill='url(#p)'/>"),
+            "in a clip" to svg("<clipPath id='c' transform='scale(1e5)'>$usual</clipPath><g clip-path='url(#c)'>$rect</g>"),
+        ).forEach { (what, file) ->
+            var picture: PixelMap? = null
+            val time = measureTime { picture = drawn(file) }
+            assertTrue(time.inWholeMilliseconds < 1_000, "$what took $time")
+            assertNull(picture, what)
+        }
+    }
+
+    @Test
+    fun whatTheAppDrewWhenItEndedIsNotTriedAgain() {
+        val folder = "${NSTemporaryDirectory()}svg-notes-${NSUUID().UUIDString}"
+        val files = NSFileManager.defaultManager
+        fun notes() = files.contentsOfDirectoryAtPath(folder, null).orEmpty().map { it.toString() }
+        val before = SvgNotes.ofApp
+        try {
+            val one = svg(rect)
+            val other = svg(rect + rect)
+            val running = SvgNotes(folder)
+            var during = emptyList<String>()
+            running.during(one) { during = notes() }
+            assertEquals(1, during.size, "a note while it is drawn")
+            assertEquals(emptyList(), notes(), "and none after")
+
+            // The app ends while it draws: the note stays.
+            files.createFileAtPath("$folder/${during.single()}", contents = null, attributes = null)
+            SvgNotes.ofApp = SvgNotes(folder)
+            assertNotNull(readSvg(one)?.draw(96, 96), "the app can end at any time, so once is no proof")
+            assertEquals(during, notes(), "but it stays noted")
+
+            SvgNotes.ofApp.during(one) { during = notes() }
+            during.forEach { files.createFileAtPath("$folder/$it", contents = null, attributes = null) }
+            SvgNotes.ofApp = SvgNotes(folder)
+            assertNull(readSvg(one), "the second time it is given up")
+            assertNotNull(readSvg(one, bundled = true)?.draw(96, 96), "a file of the app itself")
+            assertNotNull(readSvg(other)?.draw(96, 96), "another one")
+            assertEquals(during.sorted(), notes().sorted(), "it stays noted, and nothing else does")
+        } finally {
+            SvgNotes.ofApp = before
+            files.removeItemAtPath(folder, null)
         }
     }
 

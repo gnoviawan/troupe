@@ -115,6 +115,7 @@ internal class SvgSheet(private val root: SvgTag, private val meter: SvgMeter) {
         tag.attributes["style"]?.let { said += declarations(it) }
         said.remove("style")
         said.remove("class")
+        if (said.values.any { it.length > MOST_VALUE }) throw TooMuch()
         val upTo = BooleanArray(steps.size) { above[it] || here[it] }
         return SvgTag(tag.name, said).also { copy ->
             copy.words.append(tag.words)

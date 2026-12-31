@@ -64,8 +64,6 @@ targets:
           - CFBundleURLName: dev.usetroupe.ios
             CFBundleURLSchemes: [troupe]
         LSRequiresIPhoneOS: true
-        # What the store is told about encryption. Waits for the owner to confirm it.
-        ITSAppUsesNonExemptEncryption: false
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
           UISceneConfigurations:
