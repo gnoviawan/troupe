@@ -2,7 +2,7 @@ use client::ws::{Command, Output};
 use model::import_chats::Phase;
 use rune::{Key, KeyEvent, Mods, Runtime};
 use serde_json::{Value, json};
-use troupe_protocol::ws::{WsError, WsRequestType};
+use troupe_protocol::ws::{WsError, WsRequestType, WsWatchName};
 
 use super::IMPORT_CHATS;
 use crate::State;
@@ -420,8 +420,12 @@ fn import_on_a_worktree(cwd: &str, renamed: &str) -> Value {
     answer(&mut rt, WsRequestType::ListSessions, json!({ "sessions": [{ "sessionId": "s-1", "title": "One", "cwd": cwd }] }));
     tap(&mut rt, "import-chat-s-1");
     rt.update_if(|s, _| {
-        let project = s.session.projects.store.projects.iter_mut().find(|p| p.id == "p-a").expect("alpha");
-        project.client.worktrees.as_mut().expect("worktrees")[0].branch = renamed.into();
+        if renamed != "feat" {
+            // Another client renamed it: the host tells every client.
+            let payload = json!({ "worktreePath": folder, "oldBranch": "feat", "newBranch": renamed });
+            let delta = json!({ "changed": [], "event": "worktree_branch_renamed", "payload": payload });
+            s.apply(Output::WatchDelta { watch: WsWatchName::ChatHistory, scope: String::new(), delta });
+        }
         true
     });
     tap(&mut rt, "import-chats-import");
