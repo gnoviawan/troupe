@@ -180,7 +180,7 @@ enum WsLedgerKind {
 
 impl WsLedgerKind {
     /// Nobody decided on a name that this client's schema does not have, so it counts as harm.
-    fn runs_twice_with_harm(&self) -> bool {
+    fn does_harm_twice(&self) -> bool {
         match self {
             Self::Typed(kind) => runs_twice_with_harm(*kind),
             Self::Raw(name) => {
@@ -829,7 +829,7 @@ impl WsClient {
         let Some(socket) = self.link.live() else {
             return;
         };
-        for (call, given_up) in self.ledger.lapsed(WsLedgerKind::runs_twice_with_harm) {
+        for (call, given_up) in self.ledger.lapsed(WsLedgerKind::does_harm_twice) {
             log::warn!("[client] a request was not sent again: the host may have forgotten that it had it");
             // Who sends by name knows `closed` as "it may have happened".
             let code = match given_up.kind {
