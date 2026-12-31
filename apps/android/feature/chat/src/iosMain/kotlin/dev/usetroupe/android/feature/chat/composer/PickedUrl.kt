@@ -13,9 +13,9 @@ import platform.Foundation.NSURLContentTypeKey
 import platform.Foundation.NSURLFileSizeKey
 import platform.Foundation.closeFile
 import platform.Foundation.fileHandleForReadingFromURL
-import platform.Foundation.readDataUpToLength
 import platform.UniformTypeIdentifiers.UTType
 import platform.UniformTypeIdentifiers.UTTypeImage
+import platform.UniformTypeIdentifiers.conformsToType
 import platform.posix.memcpy
 
 /** What a file is when the phone's word for it is of no use here: the [AttachmentReader] then goes by its name. */
