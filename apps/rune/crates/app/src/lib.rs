@@ -312,6 +312,7 @@ mod github_item_view;
 mod github_logic;
 #[cfg(test)]
 mod github_tests;
+mod glass;
 mod github_view;
 #[cfg(test)]
 mod handlers_tests;
@@ -761,6 +762,8 @@ pub struct State {
     pub phone: phone::PhoneUi,
     /// `settings/app` `uiZoomLevel`.
     pub zoom: ui::Zoom,
+    /// The Glass look's slider drag and what the window was asked for.
+    pub glass: glass::GlassUi,
     /// Agent logos, their overlay catalog and async raster cache.
     pub agent_icons: ui::agent_icon::AgentIcons,
     /// The quick chat view and a New chat waiting for its project to show.
@@ -941,6 +944,7 @@ impl Default for State {
             keys: keys::KeysUi::default(),
             phone: phone::PhoneUi::default(),
             zoom: ui::Zoom::DEFAULT,
+            glass: glass::GlassUi::default(),
             agent_icons: ui::agent_icon::AgentIcons::default(),
             new_chat: new_chat::NewChatUi::default(),
             settings: model::settings::State::default(),

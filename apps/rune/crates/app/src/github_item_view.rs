@@ -49,7 +49,7 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &model::workspace::Tab, phon
     let key = model::github::item_key(&at.cwd, at.repo, at.number);
     let detail = s.session.github.cache.item(&at).cloned().unwrap_or_default();
     let c = &t.colors;
-    let root = col().key(format!("github-item-{key}")).w_full().h_full().min_h(0.0).fill(c.background);
+    let root = col().key(format!("github-item-{key}")).w_full().h_full().min_h(0.0).fill(ui::glass::pane(c.background));
     let Some(data) = &detail.data else {
         let mut page = col().w_full().max_w(768.0).gap(12.0).px(16.0).py(16.0);
         if detail.status == Status::Error {

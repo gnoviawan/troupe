@@ -3,6 +3,7 @@
 //! menu at the "+" that asked (above the toolbar's "+"); the phone opens a bottom sheet titled
 //! "Add a step".
 
+use ui::glass::Float as _;
 use ui::overlay::FieldMenu as _;
 use model::automations::NodeKind;
 use model::automations::kinds::{self, Group};
@@ -151,7 +152,7 @@ pub(crate) fn add_menu(s: &State, t: &Tokens, ed: &EditorUi) -> Option<El> {
         .key("automation-add-menu")
         .role("menu")
         .label("Add a step")
-        .fill(c.popover)
+        .float_fill(t, c.popover)
         .border(1.0, c.border);
     if request.phone {
         let sheet = menu
