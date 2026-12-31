@@ -3,6 +3,9 @@ name: iOS app
 # The parts of the iPhone app that need a Mac. Simulator only: no signing, no Apple secrets.
 # Design system: :core:design's tests on an iPhone simulator, the shared ones and those of the
 # iPhone's own drawing of logos and pictures.
+# Simulator: the app as a Release build, and apps/ios/TroupeUITests walking through it. The artifact
+# `ios-evidence` has the film of the walk and its pictures, dark and light.
+# Phone: the same app linked for a device, unsigned, and its size (`ios-app-size`).
 
 on:
   pull_request:
@@ -12,6 +15,7 @@ on:
       - '.github/workflows/ios-app.yml'
       - 'apps/ios/**'
       - 'apps/android/core/design/**'
+      - 'apps/android/shared/**'
       - 'apps/android/build-logic/**'
       - 'apps/android/gradle/**'
   workflow_dispatch:
@@ -50,3 +54,87 @@ jobs:
           name: ios-design-tests
           path: apps/android/core/design/build/test-results/
           if-no-files-found: error
+
+  simulator:
+    name: Build for the simulator and walk through it
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      OUT: ${{ github.workspace }}/apps/ios/build/evidence
+      DERIVED: ${{ github.workspace }}/apps/ios/build/xcode
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Set up the Mac
+        uses: ./apps/ios/ci/setup
+        with:
+          simulator: 'true'
+
+      - name: Build
+        working-directory: apps/ios
+        run: |
+          set -o pipefail
+          brew install xcodegen
+          xcodegen generate
+          mkdir -p "$OUT"
+          xcodebuild build-for-testing -project Troupe.xcodeproj -scheme Troupe \
+            -destination "id=$UDID" -derivedDataPath "$DERIVED" 2>&1 | tee "$RUNNER_TEMP/build.log" \
+            | grep -E "error:|^e: |warning: .*(kt|swift)|What went wrong|FAILED|SUCCEEDED" || { tail -80 "$RUNNER_TEMP/build.log"; exit 1; }
+
+      - name: Walk
+        run: apps/ios/ci/walk.sh
+
+      - name: Upload evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: ios-evidence
+          path: apps/ios/build/evidence/
+
+  device:
+    name: Build unsigned for a phone
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Set up the Mac
+        uses: ./apps/ios/ci/setup
+
+      - name: Build
+        working-directory: apps/ios
+        run: |
+          set -o pipefail
+          brew install xcodegen
+          xcodegen generate
+          xcodebuild build -project Troupe.xcodeproj -scheme Troupe -configuration Release \
+            -destination generic/platform=iOS -derivedDataPath build/xcode CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$RUNNER_TEMP/build.log" \
+            | grep -E "error:|^e: |What went wrong|FAILED|SUCCEEDED" || { tail -80 "$RUNNER_TEMP/build.log"; exit 1; }
+
+      - name: Size
+        working-directory: apps/ios/build/xcode/Build/Products/Release-iphoneos
+        run: |
+          ditto -c -k --keepParent Troupe.app "$RUNNER_TEMP/Troupe.zip"
+          strip -x -o "$RUNNER_TEMP/Troupe.stripped" Troupe.app/Troupe
+          {
+            echo "Release build for a phone, unsigned, $(lipo -archs Troupe.app/Troupe)"
+            echo "app folder:       $(du -sk Troupe.app | cut -f1) KB"
+            echo "app zipped:       $(( $(stat -f%z "$RUNNER_TEMP/Troupe.zip") / 1024 )) KB"
+            echo "program:          $(( $(stat -f%z Troupe.app/Troupe) / 1024 )) KB"
+            echo "program stripped: $(( $(stat -f%z "$RUNNER_TEMP/Troupe.stripped") / 1024 )) KB"
+          } | tee "$RUNNER_TEMP/size.txt" >> "$GITHUB_STEP_SUMMARY"
+          cat "$RUNNER_TEMP/size.txt"
+          plutil -p Troupe.app/Info.plist
+          ls -R Troupe.app | head -60
+
+      - name: Upload the size
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: ios-app-size
+          path: ${{ runner.temp }}/size.txt

@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Walks the built app on a booted simulator (TourTests), films only the walk and keeps its pictures.
+# Env: UDID, OUT (where the evidence goes), DERIVED (what build-for-testing used).
+set -uo pipefail
+ios="$(cd "$(dirname "$0")/.." && pwd)"
+walk="$(mktemp -d)"
+mkdir -p "$OUT"
+
+xcrun simctl status_bar "$UDID" override --time 9:41 --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3
+xcrun simctl ui "$UDID" appearance dark
+
+TEST_RUNNER_WALK_DIR="$walk" xcodebuild test-without-building -project "$ios/Troupe.xcodeproj" -scheme Troupe \
+  -destination "id=$UDID" -derivedDataPath "$DERIVED" -resultBundlePath "$OUT/walk.xcresult" >"$OUT/walk.log" 2>&1 &
+test=$!
+
+until [ -e "$walk/ready" ] || ! kill -0 "$test" 2>/dev/null; do sleep 0.2; done
+if [ -e "$walk/ready" ]; then
+  xcrun simctl io "$UDID" recordVideo --codec=h264 --force "$walk/walk.mp4" 2>"$walk/film.log" &
+  film=$!
+  until grep -q "Recording started" "$walk/film.log" || ! kill -0 "$film" 2>/dev/null; do sleep 0.1; done
+  touch "$walk/filming"
+  until [ -e "$walk/walked" ] || ! kill -0 "$test" 2>/dev/null; do sleep 0.2; done
+  kill -INT "$film"
+  wait "$film"
+fi
+wait "$test"
+result=$?
+grep -E "Test Case|TEST EXECUTE|error:" "$OUT/walk.log"
+
+cp "$walk"/*.png "$OUT/" 2>/dev/null
+if [ -s "$walk/walk.mp4" ]; then
+  # The simulator films at the size of its screen; this is as sharp as needed and under 10 MB.
+  avconvert --preset Preset1280x720 --source "$walk/walk.mp4" --output "$OUT/walk.mp4" --replace || cp "$walk/walk.mp4" "$OUT/walk.mp4"
+  ls -l "$walk/walk.mp4" "$OUT/walk.mp4"
+fi
+if [ "$result" -eq 0 ]; then rm -rf "$OUT/walk.xcresult"; fi
+exit "$result"

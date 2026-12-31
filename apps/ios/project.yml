@@ -1,0 +1,107 @@
+# The Xcode project of the Troupe iPhone app: `xcodegen generate` in this folder writes Troupe.xcodeproj.
+# Swift holds the start of the app; every screen comes from apps/android/shared (Compose Multiplatform).
+#
+# From the command line: CURRENT_PROJECT_VERSION=<number> and DEVELOPMENT_TEAM=<team> after xcodebuild.
+name: Troupe
+options:
+  bundleIdPrefix: dev.usetroupe
+  deploymentTarget:
+    iOS: "17.0"
+configs:
+  Debug: debug
+  Release: release
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    CODE_SIGN_STYLE: Automatic
+    TARGETED_DEVICE_FAMILY: "1"
+    SUPPORTS_MACCATALYST: NO
+    SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
+    # The build step below runs Gradle, which reads and writes outside of Xcode's folders.
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+    # Kotlin builds the shared framework for these processors only.
+    ARCHS: arm64
+targets:
+  Troupe:
+    type: application
+    platform: iOS
+    sources:
+      - path: Troupe
+      # One set of files for both phones: the agents' logos and the fonts of :core:design.
+      - path: ../android/core/design/src/androidMain/assets/agent-icons
+        type: folder
+        buildPhase: resources
+      - path: ../android/core/design/src/androidMain/assets/licenses
+        type: folder
+        buildPhase: resources
+      - path: ../android/core/design/src/androidMain/res/font
+        type: folder
+        buildPhase: resources
+    preBuildScripts:
+      - name: Build the shared framework
+        # Gradle knows best what is out of date.
+        basedOnDependencyAnalysis: false
+        script: |
+          set -e
+          cd "$SRCROOT/../android"
+          ./gradlew :shared:embedAndSignAppleFrameworkForXcode
+    info:
+      path: Troupe/Info.plist
+      properties:
+        CFBundleDisplayName: Troupe
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleURLTypes:
+          - CFBundleURLName: dev.usetroupe.ios
+            CFBundleURLSchemes: [troupe]
+        LSRequiresIPhoneOS: true
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+          UISceneConfigurations:
+            UIWindowSceneSessionRoleApplication:
+              - UISceneConfigurationName: Main
+                UISceneDelegateClassName: $(PRODUCT_MODULE_NAME).SceneDelegate
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UIApplicationSupportsIndirectInputEvents: true
+        # Compose draws at 120 frames a second only with this key.
+        CADisableMinimumFrameDurationOnPhone: true
+        NSCameraUsageDescription: Troupe uses the camera to scan the pairing code on your computer and to take pictures you add to a chat.
+        NSMicrophoneUsageDescription: Troupe uses the microphone while you dictate a message.
+        NSSpeechRecognitionUsageDescription: Troupe turns what you say into the text of a message.
+        NSPhotoLibraryUsageDescription: Troupe adds the photos you pick to a chat.
+        NSPhotoLibraryAddUsageDescription: Troupe saves pictures from a chat to your photos when you ask it to.
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.usetroupe.ios
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        FRAMEWORK_SEARCH_PATHS: $(inherited) $(SRCROOT)/../android/shared/build/xcode-frameworks/$(CONFIGURATION)/$(SDK_NAME)
+        OTHER_LDFLAGS: $(inherited) -framework TroupeShared
+  TroupeUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [TroupeUITests]
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: dev.usetroupe.ios.uitests
+        TEST_TARGET_NAME: Troupe
+    dependencies:
+      - target: Troupe
+schemes:
+  Troupe:
+    build:
+      targets:
+        Troupe: all
+        TroupeUITests: [test]
+    run:
+      config: Debug
+    test:
+      # The walk is filmed, and only a Release build moves as it does for people.
+      config: Release
+      targets: [TroupeUITests]
+    archive:
+      config: Release

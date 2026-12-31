@@ -1,0 +1,130 @@
+import XCTest
+
+/// Walks through the app the way a person would and looks at what must hold on every iPhone: the page
+/// starts under the clock, ends above the home indicator, and the sheet follows the finger.
+///
+/// With WALK_DIR set it writes pictures there and waits for the film to run (ci/walk.sh).
+final class TourTests: XCTestCase {
+    private let app = XCUIApplication()
+    private let folder = ProcessInfo.processInfo.environment["WALK_DIR"].map { URL(fileURLWithPath: $0) }
+
+    override func setUp() {
+        continueAfterFailure = false
+    }
+
+    func testTour() throws {
+        app.launch()
+        XCTAssertTrue(part("Open the sheet").waitForExistence(timeout: 60), "The first page did not come up")
+        rest(2)
+        startFilm()
+        try walk("dark")
+        part("Light theme").tap()
+        rest(1)
+        try walk("light")
+        endFilm()
+    }
+
+    private func walk(_ theme: String) throws {
+        let page = app.windows.firstMatch
+        let height = page.frame.height
+        XCTAssertGreaterThan(part("On this iPhone").frame.minY, 54, "The header stands under the clock")
+        try picture("\(theme)-1-top")
+
+        page.swipeUp(velocity: .slow)
+        rest(1)
+        try picture("\(theme)-2-parts")
+        page.swipeUp(velocity: .slow)
+        rest(1)
+        try picture("\(theme)-3-parts")
+        for _ in 0 ..< 6 { page.swipeUp(velocity: .fast) }
+        rest(1.5)
+        let last = part("Chat number 40")
+        XCTAssertTrue(last.exists, "The list did not reach its end")
+        XCTAssertLessThanOrEqual(last.frame.maxY, height - 34, "The last row stands under the home indicator")
+        try picture("\(theme)-4-end")
+        for _ in 0 ..< 7 { page.swipeDown(velocity: .fast) }
+        rest(1)
+
+        part("Open the sheet").tap()
+        let search = part("Search projects")
+        XCTAssertTrue(search.waitForExistence(timeout: 5), "The sheet did not open")
+        rest(1)
+        try picture("\(theme)-5-sheet")
+
+        // A short pull comes back.
+        let open = search.frame.minY
+        pull(from: open - 30, by: 50)
+        rest(1)
+        XCTAssertTrue(search.exists, "A short pull closed the sheet")
+        XCTAssertEqual(search.frame.minY, open, accuracy: 1, "The sheet did not come back to its place")
+
+        // The body scrolls on its own.
+        drag(from: height * 0.85, to: height * 0.55)
+        rest(1)
+        XCTAssertEqual(search.frame.minY, open, accuracy: 1, "Scrolling the list moved the sheet")
+        drag(from: height * 0.55, to: height * 0.85)
+        rest(1)
+
+        part("api-server").tap()
+        XCTAssertTrue(part("New chat here").waitForExistence(timeout: 5), "The project did not open")
+        rest(1)
+        try picture("\(theme)-6-pushed")
+        part("Back").tap()
+        XCTAssertTrue(search.waitForExistence(timeout: 5), "Back did not lead to the list")
+        rest(1)
+
+        search.tap()
+        rest(1.5)
+        try picture("\(theme)-7-typing")
+        app.typeText("docs")
+        rest(1)
+        try picture("\(theme)-8-found")
+
+        // A long pull closes it.
+        pull(from: search.frame.minY - 30, by: 260)
+        XCTAssertTrue(search.waitForNonExistence(timeout: 5), "A long pull did not close the sheet")
+        rest(1)
+        try picture("\(theme)-9-closed")
+    }
+
+    /// Whatever says [words], first. Compose joins the words of a row into one label.
+    private func part(_ words: String) -> XCUIElement {
+        app.windows.firstMatch.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch
+    }
+
+    private func pull(from y: CGFloat, by distance: CGFloat) {
+        drag(from: y, to: y + distance)
+    }
+
+    /// Slow, and still at the end, so nothing is thrown.
+    private func drag(from: CGFloat, to: CGFloat) {
+        let page = app.windows.firstMatch
+        let corner = page.coordinate(withNormalizedOffset: .zero)
+        let x = page.frame.width / 2
+        corner.withOffset(CGVector(dx: x, dy: from))
+            .press(forDuration: 0.05, thenDragTo: corner.withOffset(CGVector(dx: x, dy: to)), withVelocity: 300, thenHoldForDuration: 0.3)
+    }
+
+    private func picture(_ name: String) throws {
+        let shot = XCUIScreen.main.screenshot()
+        guard let folder else { return }
+        try shot.pngRepresentation.write(to: folder.appendingPathComponent("\(name).png"))
+    }
+
+    private func startFilm() {
+        guard let folder else { return }
+        FileManager.default.createFile(atPath: folder.appendingPathComponent("ready").path, contents: nil)
+        let filming = folder.appendingPathComponent("filming").path
+        for _ in 0 ..< 100 where !FileManager.default.fileExists(atPath: filming) { rest(0.2) }
+    }
+
+    private func endFilm() {
+        guard let folder else { return }
+        FileManager.default.createFile(atPath: folder.appendingPathComponent("walked").path, contents: nil)
+        rest(2)
+    }
+
+    private func rest(_ seconds: TimeInterval) {
+        Thread.sleep(forTimeInterval: seconds)
+    }
+}
