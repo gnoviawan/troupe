@@ -2,6 +2,7 @@ package dev.usetroupe.android.notifications
 
 import android.app.NotificationManager
 import android.content.Context
+import android.os.Build
 import android.os.Looper
 import dev.usetroupe.android.core.data.crypto.HostKeyManager
 import dev.usetroupe.android.core.data.crypto.SecretCipher
@@ -33,6 +34,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.shadows.ShadowPowerManager
+import org.robolectric.util.ReflectionHelpers
 
 /** The notifications as the app builds them, over the real saved computers. */
 @RunWith(RobolectricTestRunner::class)
@@ -49,14 +51,14 @@ class PhoneNotificationsTest {
     }
 
     /** The buttons of a request's notification on a phone with [access] to the computer. */
-    private fun buttonsWith(access: AccessLevel): List<String> {
+    private fun buttonsWith(access: AccessLevel, android: Int = Build.VERSION_CODES.UPSIDE_DOWN_CAKE): List<String> {
         runBlocking {
             saved.saveHost(HOST_A, "Studio", "spki-a")
             saved.saveCredential(HOST_A, "secret", deviceId = null, access = access)
         }
         val push = phoneNotifications(
-            phone = phone,
             saved = saved,
+            board = AndroidNoticeBoard(phone),
             settings = InMemoryPushSettings(NotificationChoices(needsYou = true, rejectButton = true)),
             transport = FakeTransport(),
             // The request still waits: the app takes a notification away when the computer says that nothing does.
@@ -65,6 +67,8 @@ class PhoneNotificationsTest {
             sessions = FakeSessions(FakeWorkspace()),
             foreground = MutableStateFlow(false),
             scope = scope,
+            canAskToUnlock = onAndroid(android) { AndroidNoticeBoard.canAskToUnlock },
+            keepAwake = { KeepAwake(phone) },
         )
         push.onMessage(
             HOST_A,
@@ -87,6 +91,25 @@ class PhoneNotificationsTest {
 
     @Test
     fun aPhoneThatMayAnswerGetsReject() = assertEquals(listOf("Review", "Reject"), buttonsWith(AccessLevel.FULL_CONTROL))
+
+    /** Before Android 12 a button works on a locked phone. */
+    @Test
+    fun aPhoneThatCannotAskForTheUnlockGetsNoReject() {
+        assertEquals(listOf("Review"), buttonsWith(AccessLevel.FULL_CONTROL, android = Build.VERSION_CODES.R))
+    }
+
+    @Test
+    fun fromAndroid12OnItCanAsk() = assertEquals(listOf("Review", "Reject"), buttonsWith(AccessLevel.FULL_CONTROL, android = Build.VERSION_CODES.S))
+
+    private fun <T> onAndroid(version: Int, look: () -> T): T {
+        val real = Build.VERSION.SDK_INT
+        ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", version)
+        return try {
+            look()
+        } finally {
+            ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", real)
+        }
+    }
 
     private object Plain : SecretCipher {
         override fun seal(plaintext: ByteArray) = plaintext

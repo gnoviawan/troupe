@@ -11,6 +11,7 @@ import dev.usetroupe.android.core.model.TurnId
 import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.FakeWorkspace
 import dev.usetroupe.android.fakes.Fixtures
+import dev.usetroupe.android.fakes.mediaOf
 import dev.usetroupe.android.feature.chat.composer.ComposerDraft
 import dev.usetroupe.android.feature.chat.composer.ComposerEvent
 import dev.usetroupe.android.feature.chat.composer.ModelPickerEvent
@@ -41,7 +42,7 @@ class NamedChatSendTest {
     /** A phone whose computer answers for the named chat when [read] completes. */
     private inner class Phone(private val scope: TestScope, val ws: FakeWorkspace = FakeWorkspace(entries = listOf(Fixtures.claude, Fixtures.gemini))) {
         val read = CompletableDeferred<Unit>()
-        val chat = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), clock = { Fixtures.NOW }, compute = main.dispatcher)
+        val chat = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), clock = { Fixtures.NOW }, compute = main.dispatcher, mediaLoader = mediaOf())
         val composer get() = chat.composer.value
         val transcript get() = chat.transcript.value
         val sent get() = ws.submitted.map { (chat, agent, _) -> chat to agent.value }

@@ -17,6 +17,7 @@ import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.FakeConnectors
 import dev.usetroupe.android.fakes.FakeWorkspace
 import dev.usetroupe.android.fakes.Fixtures
+import dev.usetroupe.android.fakes.mediaOf
 import dev.usetroupe.android.feature.chat.composer.BannerAction
 import dev.usetroupe.android.feature.chat.composer.ComposerDraft
 import dev.usetroupe.android.feature.chat.composer.ComposerEvent
@@ -67,7 +68,7 @@ class SendFeedbackTest {
         val places = InMemoryLastPlaceStore()
         val launcher = LauncherViewModel(sessions, clock = { Fixtures.NOW }, compute = main.dispatcher)
         val shell = ShellViewModel(sessions, FakeHostsPort(), places, clock = { Fixtures.NOW }, starts = launcher.starts)
-        val chat = ChatViewModel(sessions, places, clock = { Fixtures.NOW }, compute = compute, starts = launcher.starts)
+        val chat = ChatViewModel(sessions, places, clock = { Fixtures.NOW }, compute = compute, starts = launcher.starts, mediaLoader = mediaOf(sessions))
         val shown = mutableListOf<ChatTranscriptUiState>()
 
         init {

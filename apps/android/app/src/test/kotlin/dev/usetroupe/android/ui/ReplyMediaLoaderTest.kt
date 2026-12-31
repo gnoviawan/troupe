@@ -6,6 +6,9 @@ import dev.usetroupe.android.fakes.FakeMediaHost
 import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.FakeWorkspace
 import dev.usetroupe.android.fakes.Fixtures
+import dev.usetroupe.android.fakes.NoVideos
+import dev.usetroupe.android.fakes.NoWeb
+import dev.usetroupe.android.fakes.mediaOf
 import dev.usetroupe.android.feature.chat.transcript.media.ComputerFile
 import dev.usetroupe.android.feature.chat.transcript.media.MediaFailure
 import dev.usetroupe.android.feature.chat.transcript.media.MediaImageState
@@ -54,7 +57,7 @@ class ReplyMediaLoaderTest {
     private val host = FakeMediaHost()
     private var now = 0L
     private val loader by lazy {
-        ReplyMediaLoader(ComputerFiles(File(disk.root, "media").toOkioPath(), nanos = { now.also { now += 3_000_000_000L } }) { host.api })
+        ReplyMediaLoader(ComputerFiles(File(disk.root, "media").toOkioPath(), nanos = { now.also { now += 3_000_000_000L } }) { host.api }, web = NoWeb, videoReader = RetrieverVideoReader)
     }
     private val sales = ComputerFile("host-a", "/work/alpha/sales.png")
 
@@ -92,7 +95,7 @@ class ReplyMediaLoaderTest {
             host.refusal = code
             val before = host.refused.get()
             val asked = mutableListOf<Int>()
-            val old = ReplyMediaLoader(ComputerFiles(File(disk.root, code).toOkioPath()) { host.api }, reconnected = { id ->
+            val old = ReplyMediaLoader(ComputerFiles(File(disk.root, code).toOkioPath()) { host.api }, web = NoWeb, videoReader = NoVideos, reconnected = { id ->
                 assertEquals("host-a", id)
                 asked += host.refused.get() - before
                 host.refusal = null
@@ -166,12 +169,12 @@ class ReplyMediaLoaderTest {
     fun `while the computer is away the copy on the phone shows and nothing is asked`() = runTest {
         val chart = fresh()
         host.files[chart.path] = png(40, 20)
-        replyMediaLoader(sessions(LinkState.Connected(write = true))).follow(chart.address, 1024, works = false).toList()
+        mediaOf(sessions(LinkState.Connected(write = true))).follow(chart.address, 1024, works = false).toList()
         val before = host.asked.size
 
         val away = sessions(LinkState.Reconnecting(1))
         val asked = mutableListOf<Int>()
-        val states = replyMediaLoader(away).follow(chart.address, 1024, works = false).onEach {
+        val states = mediaOf(away).follow(chart.address, 1024, works = false).onEach {
             asked += host.asked.size
             host.files[chart.path] = png(80, 20)
             away.setLink(LinkState.Connected(write = true))
@@ -187,7 +190,7 @@ class ReplyMediaLoaderTest {
         host.files[chart.path] = png(40, 20)
         val away = sessions(LinkState.Reconnecting(1))
         var saidAt = 0L
-        val states = replyMediaLoader(away).follow(chart.address, 1024, works = false).onEach {
+        val states = mediaOf(away).follow(chart.address, 1024, works = false).onEach {
             if (it !is MediaImageState.Failed) return@onEach
             saidAt = testScheduler.currentTime
             assertEquals("nothing is asked", 0, host.asked.size)
@@ -201,7 +204,7 @@ class ReplyMediaLoaderTest {
     }
 
     private fun linked(link: Flow<Reach>) =
-        ReplyMediaLoader(ComputerFiles(File(disk.root, "media").toOkioPath(), nanos = { now.also { now += 3_000_000_000L } }) { host.api }, reach = { link })
+        ReplyMediaLoader(ComputerFiles(File(disk.root, "media").toOkioPath(), nanos = { now.also { now += 3_000_000_000L } }) { host.api }, reach = { link }, web = NoWeb, videoReader = RetrieverVideoReader)
 
     @Test
     fun `a connection that is made again at once is not called away`() = runTest {
@@ -280,7 +283,7 @@ class ReplyMediaLoaderTest {
         val asked = host.asked.size
         var looks = 0
         val link = flow { emit(if (looks++ == 0) Reach.Here else Reach.Away) }
-        linked(link).open(sales.address)!!.use { assertArrayEquals(picture, it.stream.readBytes()) }
+        assertArrayEquals(picture, linked(link).read(sales.address) { it.source.readByteArray() })
         assertEquals(asked, host.asked.size)
     }
 
@@ -422,10 +425,11 @@ class ReplyMediaLoaderTest {
     fun `save and share get the bytes of the computer`() = runTest {
         val picture = png(40, 40)
         host.files[sales.path] = picture
-        loader.open(sales.address)!!.use {
+        val read = loader.read(sales.address) {
             assertEquals("image/png", it.mime)
-            assertArrayEquals(picture, it.stream.readBytes())
+            it.source.readByteArray()
         }
-        assertNull(loader.open(ComputerFile("host-a", "/work/none.png").address))
+        assertArrayEquals(picture, read)
+        assertNull(loader.read(ComputerFile("host-a", "/work/none.png").address) { it.source.readByteArray() })
     }
 }

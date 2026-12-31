@@ -33,6 +33,7 @@ import dev.usetroupe.android.nav.AppViewModels
 import dev.usetroupe.android.nav.TroupeApp
 import dev.usetroupe.android.nav.computerRows
 import dev.usetroupe.android.nav.phoneRows
+import dev.usetroupe.android.notifications.AndroidNoticeBoard
 import dev.usetroupe.android.notifications.ChatPlace
 import dev.usetroupe.android.notifications.NoticeTap
 import dev.usetroupe.android.notifications.NoticeTaps
@@ -45,11 +46,15 @@ import dev.usetroupe.android.ui.GithubViewModel
 import dev.usetroupe.android.ui.HomeViewModel
 import dev.usetroupe.android.ui.HostsViewModel
 import dev.usetroupe.android.ui.LauncherViewModel
+import dev.usetroupe.android.ui.LoopbackCallback
 import dev.usetroupe.android.ui.NotificationsViewModel
+import dev.usetroupe.android.ui.OkHttpWebMedia
+import dev.usetroupe.android.ui.RetrieverVideoReader
 import dev.usetroupe.android.ui.SettingsViewModel
 import dev.usetroupe.android.ui.ShellMapping
 import dev.usetroupe.android.ui.ShellViewModel
 import dev.usetroupe.android.ui.TerminalViewModel
+import dev.usetroupe.android.ui.replyMediaLoader
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -93,7 +98,7 @@ class MainActivity : ComponentActivity() {
                     )
                 }
                 val computerName = remember { combine(c.hosts.hosts, c.sessions.activeHostId) { hosts, id -> hosts?.firstOrNull { it.hostId == id }?.name } }
-                val connectorsVm = viewModel { ConnectorsViewModel(c.sessions) }
+                val connectorsVm = viewModel { ConnectorsViewModel(c.sessions, LoopbackCallback()) }
                 LaunchedEffect(connectorsVm, dark) { connectorsVm.follow(dark) }
                 LaunchedEffect(connectorsVm) { followSignIns(connectorsVm) }
                 val launcherVm = viewModel {
@@ -120,7 +125,7 @@ class MainActivity : ComponentActivity() {
                             computerName = computerName,
                             connectors = connectorsVm,
                             modelUses = c.modelUses,
-                            media = c.media,
+                            mediaLoader = c.media ?: replyMediaLoader(c.sessions, OkHttpWebMedia(), RetrieverVideoReader),
                         )
                     },
                     launcher = launcherVm,
@@ -148,7 +153,7 @@ class MainActivity : ComponentActivity() {
                     github = viewModel { GithubViewModel(c.sessions, computerName = { shellVm.state.value.host?.name }) },
                     terminal = viewModel { TerminalViewModel(c.sessions, c.terminals, c.terminalNotes, shellVm.state) },
                     notifications = viewModel {
-                        NotificationsViewModel(c.notifications, c.hosts, canAskToUnlock = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+                        NotificationsViewModel(c.notifications, c.hosts, canAskToUnlock = AndroidNoticeBoard.canAskToUnlock)
                     },
                 )
                 LaunchedEffect(hostsVm) {

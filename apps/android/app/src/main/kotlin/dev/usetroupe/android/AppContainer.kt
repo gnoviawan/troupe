@@ -43,6 +43,8 @@ import dev.usetroupe.android.drafts.DraftKeeper
 import dev.usetroupe.android.drafts.FileDraftStore
 import dev.usetroupe.android.hosts.HostsController
 import dev.usetroupe.android.nav.AppStateStore
+import dev.usetroupe.android.notifications.AndroidNoticeBoard
+import dev.usetroupe.android.notifications.KeepAwake
 import dev.usetroupe.android.notifications.ManagerHostReach
 import dev.usetroupe.android.notifications.ManagerSockets
 import dev.usetroupe.android.notifications.Notifications
@@ -57,6 +59,8 @@ import dev.usetroupe.android.terminal.DataStoreTerminalNotes
 import dev.usetroupe.android.terminal.HostTerminals
 import dev.usetroupe.android.terminal.TerminalNotes
 import dev.usetroupe.android.terminal.TerminalPort
+import dev.usetroupe.android.ui.OkHttpWebMedia
+import dev.usetroupe.android.ui.RetrieverVideoReader
 import dev.usetroupe.android.ui.replyMediaLoader
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -154,7 +158,8 @@ class AppContainer(context: Context) : AppGraph {
 
     override val terminalNotes: TerminalNotes = DataStoreTerminalNotes(TroupeDataStores.preferences(app, "terminal_notes"))
 
-    private val gateway = ClientConnectGateway(ConnectClient(http = OkHttpTransport(http)))
+    private val requests = OkHttpTransport(http)
+    private val gateway = ClientConnectGateway(ConnectClient(http = requests))
 
     override val sessions = AppSessions(
         manager = manager,
@@ -165,7 +170,7 @@ class AppContainer(context: Context) : AppGraph {
         scope = appScope,
     )
 
-    override val media = replyMediaLoader(sessions)
+    override val media = replyMediaLoader(sessions, OkHttpWebMedia(), RetrieverVideoReader)
 
     override val drafts = DraftKeeper(FileDraftStore(files / "drafts"), appScope, drop = manager::drop).also { it.follow(sessions.workspace) }
 
@@ -177,15 +182,16 @@ class AppContainer(context: Context) : AppGraph {
         enrollments = enrollments,
         manager = manager,
         hostKeys = hostKeys,
-        http = http,
+        http = requests,
+        sockets = sockets,
         scope = appScope,
         beforeRemove = { notifications.forget(it) },
         beforeSignOut = { notifications.signOut() },
     )
 
     override val notifications: Notifications = phoneNotifications(
-        phone = app,
         saved = hostRepository,
+        board = AndroidNoticeBoard(app),
         settings = runBlocking(Dispatchers.IO) { DataStorePushSettings.create(app) },
         transport = UnifiedPushTransport(app),
         reach = ManagerHostReach(ManagerSockets(manager), paired = credentials::isEnrolled, scope = appScope),
@@ -193,6 +199,8 @@ class AppContainer(context: Context) : AppGraph {
         sessions = sessions,
         foreground = foreground.foreground,
         scope = appScope,
+        canAskToUnlock = AndroidNoticeBoard.canAskToUnlock,
+        keepAwake = { KeepAwake(app) },
     )
 
     init {
