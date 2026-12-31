@@ -118,6 +118,41 @@ final class AppTests: XCTestCase {
             try press("Back")
             try need("Search chats")
         }
+        step("voice") {
+            try press("Add dark mode to settings, ")
+            try need("at sunset too", within: 20)
+            try press("Dictate")
+            // iOS asks for the microphone, then for turning speech into text.
+            let phone = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons
+            try touch(phone, "label == %@", "Allow") { try picture("25-may-listen") }
+            rest(1)
+            try touch(phone, "label == %@", "Allow") { try picture("26-may-write") }
+            // Whether it hears anything is up to the Mac, which may have no microphone. It says one or the other.
+            try need("Cancel dictation")
+            rest(2)
+            try picture("27-dictating")
+            try press("Cancel dictation")
+            try press("Back")
+
+            try press("Settings")
+            try need("This phone")
+            _ = find("Dictation language")
+            try press("Dictation language")
+            try press("More languages")
+            rest(1)
+            try picture("28-languages")
+            try press("Search languages")
+            app.typeText("indones")
+            try need("Indonesian")
+            rest(1)
+            try picture("29-found")
+            try press("Indonesian")
+            rest(1)
+            try picture("30-picked")
+            try need("Indonesian")
+            try press("Back")
+            try need("Search chats")
+        }
         step("light") {
             try press("Settings")
             try need("This phone")
