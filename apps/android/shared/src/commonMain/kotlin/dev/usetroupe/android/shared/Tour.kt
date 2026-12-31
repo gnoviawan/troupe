@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -34,6 +35,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import dev.usetroupe.android.core.design.AgentLogo
 import dev.usetroupe.android.core.design.AgentLogoSpec
 import dev.usetroupe.android.core.design.ButtonRow
@@ -49,9 +51,11 @@ import dev.usetroupe.android.core.design.RaisedCard
 import dev.usetroupe.android.core.design.RowMark
 import dev.usetroupe.android.core.design.RowWeight
 import dev.usetroupe.android.core.design.SectionLabel
+import dev.usetroupe.android.core.design.SheetWindow
 import dev.usetroupe.android.core.design.TroupeButton
 import dev.usetroupe.android.core.design.TroupeButtonSize
 import dev.usetroupe.android.core.design.TroupeButtonVariant
+import dev.usetroupe.android.core.design.TroupeDurations
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeLayout
 import dev.usetroupe.android.core.design.TroupeRadii
@@ -60,11 +64,13 @@ import dev.usetroupe.android.core.design.sheet.SheetLayer
 import dev.usetroupe.android.core.design.sheet.SheetRow
 import dev.usetroupe.android.core.design.sheet.SheetSearchField
 import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
+import kotlinx.coroutines.delay
 
 /** The parts of the design system on one page, until the real screens move in here. */
 @Composable
 internal fun Tour(dark: Boolean, onDark: (Boolean) -> Unit) {
     var sheet by rememberSaveable { mutableStateOf(false) }
+    var languages by rememberSaveable { mutableStateOf(false) }
     CompositionLocalProvider(LocalProjectLooks provides TourLooks) {
         SheetLayer {
             Column(Modifier.fillMaxSize().background(TroupeTheme.colors.background).statusBarsPadding()) {
@@ -76,7 +82,7 @@ internal fun Tour(dark: Boolean, onDark: (Boolean) -> Unit) {
                     item("chats") { Chats() }
                     item("type") { Type() }
                     item("colours") { Colours() }
-                    item("buttons") { Buttons() }
+                    item("buttons") { Buttons(onWindow = { languages = true }) }
                     item("agents") { Agents() }
                     item("projects") { SectionLabel("Projects", count = Projects.size) }
                     items(Projects, key = { it.id }) { ProjectRow(it) }
@@ -85,6 +91,7 @@ internal fun Tour(dark: Boolean, onDark: (Boolean) -> Unit) {
                 }
             }
             TourSheet(sheet) { sheet = false }
+            SheetInAWindow(languages) { languages = false }
         }
     }
 }
@@ -165,7 +172,7 @@ private fun Swatch(name: String, color: Color) = Column(Modifier.width(60.dp), h
 }
 
 @Composable
-private fun Buttons() = Part("Buttons") {
+private fun Buttons(onWindow: () -> Unit) = Part("Buttons") {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         TroupeButton("Primary", {}, leadingIcon = TroupeIcons.Plus)
         TroupeButton("Secondary", {}, variant = TroupeButtonVariant.Secondary)
@@ -176,6 +183,7 @@ private fun Buttons() = Part("Buttons") {
         TroupeButton("Disabled", {}, enabled = false)
         TroupeButton("Small", {}, variant = TroupeButtonVariant.Secondary, size = TroupeButtonSize.Sm)
     }
+    TroupeButton("Sheet in a window", onWindow, variant = TroupeButtonVariant.Secondary)
 }
 
 private val Agents = listOf(
@@ -245,6 +253,22 @@ private fun TourSheet(visible: Boolean, onDismiss: () -> Unit) {
             SheetRow("New chat here", icon = TroupeIcons.ChatEdit, onClick = {})
             SheetRow("Files", icon = TroupeIcons.Folder, value = "128", chevron = true, onClick = {})
             SheetRow("Ask before edits", selected = true, onClick = {})
+        }
+    }
+}
+
+/** As the dictation row opens its languages: in a window of its own, which goes when the sheet has slid out. */
+@Composable
+private fun SheetInAWindow(visible: Boolean, onDismiss: () -> Unit) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(visible) {
+        if (!visible) delay(TroupeDurations.SHEET_CLOSE.toLong())
+        open = visible
+    }
+    if (!open) return
+    Dialog(onDismissRequest = onDismiss, properties = SheetWindow) {
+        TroupeMobileSheet(visible, onDismiss, title = "Dictation language", bodyPadding = PaddingValues(0.dp), bodySpacing = 0.dp) {
+            listOf("English", "Bahasa Indonesia", "Deutsch").forEach { SheetRow(it, selected = it == "English", onClick = onDismiss) }
         }
     }
 }

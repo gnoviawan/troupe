@@ -21,6 +21,7 @@ final class TourTests: XCTestCase {
         part("Light theme").tap()
         rest(1)
         try walk("light")
+        try window()
         endFilm()
     }
 
@@ -85,6 +86,39 @@ final class TourTests: XCTestCase {
         XCTAssertTrue(search.waitForNonExistence(timeout: 5), "A long pull did not close the sheet")
         rest(1)
         try picture("\(theme)-9-closed")
+    }
+
+    /// A sheet in a window of its own, and the swipe from the edge that goes back.
+    private func window() throws {
+        let page = app.windows.firstMatch
+        let button = part("Sheet in a window")
+        for _ in 0 ..< 6 where !button.exists || button.frame.maxY > page.frame.height - 60 { page.swipeUp(velocity: .slow) }
+        button.tap()
+        let row = part("Bahasa Indonesia")
+        XCTAssertTrue(row.waitForExistence(timeout: 5), "The sheet in a window did not open")
+        rest(1)
+        try picture("window-1-open")
+        XCTAssertLessThanOrEqual(part("Deutsch").frame.maxY, page.frame.height - 34, "Its last row stands under the home indicator")
+        swipeBack()
+        XCTAssertTrue(row.waitForNonExistence(timeout: 5), "The swipe from the edge did not close the sheet in a window")
+        rest(1)
+
+        part("Open the sheet").tap()
+        XCTAssertTrue(part("Search projects").waitForExistence(timeout: 5), "The sheet did not open")
+        rest(1)
+        part("api-server").tap()
+        XCTAssertTrue(part("New chat here").waitForExistence(timeout: 5), "The project did not open")
+        rest(1)
+        swipeBack()
+        XCTAssertTrue(part("Search projects").waitForExistence(timeout: 5), "The swipe from the edge did not go back to the list")
+        rest(1)
+        try picture("window-2-back")
+    }
+
+    private func swipeBack() {
+        let page = app.windows.firstMatch
+        page.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.7))
+            .press(forDuration: 0.02, thenDragTo: page.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.7)), withVelocity: .fast, thenHoldForDuration: 0)
     }
 
     /// Whatever says [words], first. Compose joins the words of a row into one label.
