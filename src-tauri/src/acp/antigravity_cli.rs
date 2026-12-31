@@ -1,8 +1,8 @@
 //! Local Antigravity CLI (`agy`) detection for the ACP catalog.
 //!
 //! Since CLI 1.5.0 the Antigravity CLI serves the same ACP server through
-//! `agy acp`. A machine that already has that binary on `PATH` or under
-//! `~/.gemini/bin` can spawn it without downloading the catalog archive.
+//! `agy acp`. A machine that already has that binary on `PATH` or in a known
+//! install folder can spawn it without downloading the catalog archive.
 //! CLI versions older than 1.5.0 are left for the catalog install path.
 
 use std::io::Read;
@@ -96,15 +96,32 @@ fn push_unique(out: &mut Vec<PathBuf>, candidate: PathBuf) {
     out.push(candidate);
 }
 
-/// PATH hit first, then `~/.gemini/bin` (the CLI launcher's observed install
-/// location). Duplicates are dropped.
+/// Where `agy` lands when it is not on PATH: the default folder of Google's
+/// `install.ps1` (`%LOCALAPPDATA%\agy\bin`) and `install.sh` (`~/.local/bin`),
+/// then `~/.gemini/bin`. Those scripts ignore a failed PATH setup, so the binary
+/// can be installed and still not be on PATH.
+pub(crate) fn agy_install_dirs(home: Option<&Path>, local_app_data: Option<&Path>) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(base) = local_app_data {
+        dirs.push(base.join("agy").join("bin"));
+    }
+    if let Some(home) = home {
+        dirs.push(home.join(".local").join("bin"));
+        dirs.push(home.join(".gemini").join("bin"));
+    }
+    dirs
+}
+
+/// PATH hit first, then the known install folders. Duplicates are dropped.
 fn agy_candidates() -> Vec<PathBuf> {
     let mut out = Vec::new();
     if let Some(path) = resolve_runtime_executable("agy", &runtime_resolution_path()) {
         push_unique(&mut out, path);
     }
-    if let Some(home) = home_dir() {
-        let bin = home.join(".gemini").join("bin");
+    let local_app_data = std::env::var_os("LOCALAPPDATA")
+        .filter(|dir| cfg!(windows) && !dir.is_empty())
+        .map(PathBuf::from);
+    for bin in agy_install_dirs(home_dir().as_deref(), local_app_data.as_deref()) {
         #[cfg(windows)]
         let names = ["agy.exe", "agy"];
         #[cfg(not(windows))]

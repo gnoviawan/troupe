@@ -340,7 +340,7 @@ pub struct AcpCatalogService {
     /// catalog probe cache so a catalog list does not spawn `--version` on
     /// every call.
     opencode_probe: TimedProbeCache<PathBuf>,
-    /// Cached Antigravity CLI PATH/`~/.gemini/bin` probe, carrying the
+    /// Cached Antigravity CLI probe (PATH, then install folders), carrying the
     /// resolved path plus the probed CLI version. `None` inside the slot
     /// means the last probe found no `agy` with an `acp` subcommand. Shares
     /// [`PROBE_TTL`] with the catalog probe cache so a catalog list does not
@@ -506,8 +506,8 @@ impl AcpCatalogService {
     }
 
     /// When the `antigravity-acp` agent has no Troupe-managed install, attach
-    /// a local Antigravity CLI (1.5.0+, `agy acp`) found on PATH or under
-    /// `~/.gemini/bin`. A managed install already in `installed` wins and this
+    /// a local Antigravity CLI (1.5.0+, `agy acp`) found on PATH or in a known
+    /// install folder. A managed install already in `installed` wins and this
     /// probe does not run.
     pub async fn apply_external_antigravity(&self, catalog: &mut AcpCatalog) {
         let needs_probe = catalog
