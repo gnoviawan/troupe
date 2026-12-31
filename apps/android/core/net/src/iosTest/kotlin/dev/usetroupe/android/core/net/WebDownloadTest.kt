@@ -131,6 +131,14 @@ class WebDownloadTest {
     }
 
     @Test
+    fun anAnswerOfManyPartsIsNone() {
+        val before = kept()
+        val part = "--next\r\nContent-Type: image/png\r\n\r\n${"x".repeat(1000)}\r\n".encodeToByteArray()
+        asked("200 OK\r\nContent-Type: multipart/x-mixed-replace; boundary=next", part.size * 5L, part) { assertNull(it) }
+        assertEquals(before, kept())
+    }
+
+    @Test
     fun aFileJustOverTheLimitAndAnErrorAreNone() {
         val before = kept()
         asked("200 OK\r\nContent-Length: ${most + 1}", most + 1) { assertNull(it) }
