@@ -4,6 +4,7 @@ import dev.usetroupe.android.fakes.FakeMediaHost
 import dev.usetroupe.android.feature.chat.transcript.media.ComputerFile
 import dev.usetroupe.android.feature.chat.transcript.media.MediaFailure
 import dev.usetroupe.android.platform.length
+import dev.usetroupe.android.platform.setLastModified
 import java.io.File
 import kotlin.random.Random
 import kotlinx.coroutines.CompletableDeferred
