@@ -348,6 +348,20 @@ fn the_agent_a_chat_left_closes_only_its_copy() {
     assert_eq!(chat.step(), step("Run the tests", Some("execute")));
 }
 
+#[test]
+fn a_late_end_from_the_agent_a_chat_left_does_not_end_the_new_turn() {
+    let mut chat = Chat::prompted();
+    chat.event("user_prompt", json!({ "agentId": "a2" }));
+    chat.call(shell("t1", "Run the tests"));
+    chat.event(
+        "prompt_complete",
+        json!({ "agentId": "a1", "stopReason": "crashed" }),
+    );
+    let seen = chat.seen(true, &[]);
+    assert_eq!(seen.failure, None);
+    assert_eq!(chat.step(), step("Run the tests", Some("execute")));
+}
+
 /// The agent of a deleted chat can still run, and hold a request.
 #[test]
 fn a_deleted_chat_stays_gone() {
@@ -779,13 +793,16 @@ fn an_ask_takes_what_it_leaves_out_from_its_call() {
     assert_eq!((ask.text.as_str(), ask.cut), ("make", false));
 
     chat.call(shell("t4", "socks5Tcp network access to example.com"));
-    let network = json!({ "toolCallId": "t4", "rawInput": { "command": "make" } });
-    let ask = asked(&chat, network);
-    assert_eq!(
-        (ask.text.as_str(), ask.cut),
-        ("make", true),
-        "only its call says that it wants the network"
-    );
+    for title in [None, Some("make")] {
+        let network =
+            json!({ "toolCallId": "t4", "title": title, "rawInput": { "command": "make" } });
+        let ask = asked(&chat, network);
+        assert_eq!(
+            (ask.text.as_str(), ask.cut),
+            ("make", true),
+            "only its call says that it wants the network"
+        );
+    }
 
     let unknown = asked(&chat, json!({ "toolCallId": "t3", "kind": "execute" }));
     assert_eq!((unknown.text.as_str(), unknown.cut), ("", true));

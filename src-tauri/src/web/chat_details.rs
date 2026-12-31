@@ -469,7 +469,9 @@ impl ChatDetailsTable {
                 true
             }
             "prompt_complete" => {
-                facts.end_turn(payload);
+                if facts.is_owner(payload) {
+                    facts.end_turn(payload);
+                }
                 true
             }
             _ => {
@@ -686,17 +688,19 @@ fn permission_text(
 ) -> (String, bool) {
     let input = &tool["rawInput"];
     let title = text(tool, "title").filter(|title| !title.trim().is_empty());
-    let title = title.or(call.map(|call| call.title.as_str()));
+    let call_title = call.map(|call| call.title.as_str());
     if let Some(command) = command(input).filter(|_| kind == Some("execute")) {
         // Codex asks for network access along with a command, and names a
         // protocol other than HTTP only in the title.
-        let network = title.is_some_and(|title| title.contains(" network access to "));
+        let wants_network = |title: &str| title.contains(" network access to ");
+        let network = title.is_some_and(wants_network) || call_title.is_some_and(wants_network);
         // The text is trimmed, and a space after a backslash belongs to the command.
         let escaped_end = command.trim_end().ends_with('\\');
         let whole = !network && !escaped_end && !hides(&command) && only_a_command(input, folder);
         return (command, whole);
     }
-    (title.unwrap_or_default().to_string(), false)
+    let said = title.or(call_title);
+    (said.unwrap_or_default().to_string(), false)
 }
 
 /// Whether `input` is one command line that runs in `folder`, and nothing else
