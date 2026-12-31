@@ -167,20 +167,20 @@ class SvgOnIphoneTest {
             val other = svg(rect + rect)
             val running = SvgNotes(folder)
             var during = emptyList<String>()
-            running.during(one) { during = notes() }
-            assertEquals(1, during.size, "a note while it is drawn")
+            running.during(one) { running.during(one) { during = notes() } }
+            assertEquals(2, during.size, "a note for each thread that draws it")
             assertEquals(emptyList(), notes(), "and none after")
 
-            // The app ends while it draws: the note stays.
-            files.createFileAtPath("$folder/${during.single()}", contents = null, attributes = null)
+            // The app ends while it draws: the notes stay.
+            during.forEach { files.createFileAtPath("$folder/$it", contents = null, attributes = null) }
             SvgNotes.ofApp = SvgNotes(folder)
-            assertNotNull(readSvg(one)?.draw(96, 96), "the app can end at any time, so once is no proof")
-            assertEquals(during, notes(), "but it stays noted")
+            assertNotNull(readSvg(one)?.draw(96, 96), "the app can end at any time, so one end is no proof")
+            assertEquals(during.sorted(), notes().sorted(), "but it stays noted")
 
             SvgNotes.ofApp.during(one) { during = notes() }
             during.forEach { files.createFileAtPath("$folder/$it", contents = null, attributes = null) }
             SvgNotes.ofApp = SvgNotes(folder)
-            assertNull(readSvg(one), "the second time it is given up")
+            assertNull(readSvg(one), "after the second end it is given up")
             assertNotNull(readSvg(one, bundled = true)?.draw(96, 96), "a file of the app itself")
             assertNotNull(readSvg(other)?.draw(96, 96), "another one")
             assertEquals(during.sorted(), notes().sorted(), "it stays noted, and nothing else does")
