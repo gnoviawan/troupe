@@ -23,10 +23,11 @@ static BEARER: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// `name=value`, `name: value` and `"name": "value"` pairs whose name says the value is a
-/// secret. Groups: the prefix to keep, the name, the value.
+/// secret. In JSON inside JSON the quotes are `\"`, here and in the flags below. Groups: the
+/// prefix to keep, the name, the value.
 static NAMED_SECRET: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r#"(?i)(["']?([A-Za-z0-9_.-]*(?:api[_-]?key|token|secret|passw(?:or)?d|authorization|credential)[A-Za-z0-9_.-]*)["']?\s*[:=]\s*)("(?:[^"\\]|\\.)*"|'[^']*'|\S+)"#,
+        r#"(?i)((?:\\?["'])?([A-Za-z0-9_.-]*(?:api[_-]?key|token|secret|passw(?:or)?d|authorization|credential)[A-Za-z0-9_.-]*)(?:\\?["'])?\s*[:=]\s*)(\\"(?:[^"\\]|\\\\(?:\\.|[^\\])|\\[^"\\])*\\"|"(?:[^"\\]|\\.)*"|'[^']*'|\S+)"#,
     )
     .expect("valid named secret pattern")
 });
@@ -35,7 +36,7 @@ static NAMED_SECRET: LazyLock<Regex> = LazyLock::new(|| {
 /// to keep, the flag's name, the value.
 static FLAG_SECRET: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r#"(?i)((?:^|[^a-z0-9_-]|\\[nrt])--?([a-z0-9_-]*(?:api[_-]?key|token|secret|passw(?:or)?d|credential)[a-z0-9_-]*)\s+)((?:"(?:[^"\\]|\\.)*"|'[^']*'|\\.|[^\s-])(?:"(?:[^"\\]|\\.)*"|'[^']*'|\\.|\S)*)"#,
+        r#"(?i)((?:^|[^a-z0-9_-]|\\[nrt])--?([a-z0-9_-]*(?:api[_-]?key|token|secret|passw(?:or)?d|credential)[a-z0-9_-]*)\s+)((?:\\"(?:[^"\\]|\\\\(?:\\.|[^\\])|\\[^"\\])*\\"|"(?:[^"\\]|\\.)*"|'[^']*'|\\.|[^\s-])(?:\\"(?:[^"\\]|\\\\(?:\\.|[^\\])|\\[^"\\])*\\"|"(?:[^"\\]|\\.)*"|'[^']*'|\\.|\S)*)"#,
     )
     .expect("valid secret flag pattern")
 });
@@ -44,7 +45,7 @@ static FLAG_SECRET: LazyLock<Regex> = LazyLock::new(|| {
 /// value as one shell word, its quoted parts included.
 static USER_FLAG: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r#"((?:^|[^A-Za-z0-9_-]|\\[nrt])(?:-u|--user)[\s=]+)((?:"(?:[^"\\]|\\.)*"|'[^']*'|\\.|\S)+)"#,
+        r#"((?:^|[^A-Za-z0-9_-]|\\[nrt])(?:-u|--user)[\s=]+)((?:\\"(?:[^"\\]|\\\\(?:\\.|[^\\])|\\[^"\\])*\\"|"(?:[^"\\]|\\.)*"|'[^']*'|\\.|\S)+)"#,
     )
     .expect("valid user flag pattern")
 });
@@ -112,14 +113,16 @@ fn mask_user_password(word: &str) -> String {
     let Some((user, password)) = word.split_once(':') else {
         return word.to_string();
     };
-    let open = user.chars().next().filter(|c| matches!(c, '"' | '\''));
-    let close = open.filter(|quote| password.ends_with(*quote));
+    let open = [r#"\""#, "\"", "'"]
+        .into_iter()
+        .find(|quote| user.starts_with(quote));
+    let close = open.filter(|quote| password.ends_with(quote));
     // Inside the quotes of the whole word, further quotes are part of the password.
-    let typed = close.map_or(password, |_| &password[..password.len() - 1]);
-    if typed.is_empty() || (open.is_none() && matches!(typed, "''" | "\"\"")) {
+    let typed = close.map_or(password, |quote| &password[..password.len() - quote.len()]);
+    if typed.is_empty() || (open.is_none() && matches!(typed, "''" | "\"\"" | r#"\"\""#)) {
         return word.to_string();
     }
-    format!("{user}:{MASK}{}", close.map(String::from).unwrap_or_default())
+    format!("{user}:{MASK}{}", close.unwrap_or_default())
 }
 
 /// `max_tokens=4096` names a count of tokens, not a token.
