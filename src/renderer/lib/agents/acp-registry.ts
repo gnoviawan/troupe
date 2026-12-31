@@ -23,7 +23,7 @@ export interface RegistryLauncher {
 /** A per-`platform-arch` binary target. */
 export interface RegistryBinaryTarget {
   cmd: string
-  /** HTTPS release archive (.zip or .tar.gz) from the ACP registry. */
+  /** HTTPS release download from the ACP registry: an archive, or the executable itself. */
   archive?: string
   args?: string[]
   env?: Record<string, string>
@@ -314,17 +314,18 @@ function isSafePackage(pkg: string): boolean {
 }
 
 /**
- * An archive is installable only when it is an HTTPS URL whose path ends with a
- * format the Rust installer can extract (zip / gzip-tar). Anything else (raw
- * binaries, `.tar.bz2`, ...) returns `undefined` so the agent is not marked
- * installable from a format we cannot unpack.
+ * The download when the host can install it (`download_kind` in
+ * `src-tauri/src/acp/archive.rs`): an HTTPS zip / gzip-tar, or the agent's own
+ * executable, whose file name is exactly `cmd`. Anything else (`.tar.bz2`, ...)
+ * returns `undefined` so the agent is not marked installable.
  */
-function supportedArchiveUrl(archive: string | undefined): string | undefined {
+function supportedArchiveUrl(archive: string | undefined, cmd: string): string | undefined {
   if (typeof archive !== 'string' || !archive.startsWith('https://')) return undefined
-  const path = archive.split(/[?#]/)[0].toLowerCase()
-  return path.endsWith('.zip') || path.endsWith('.tar.gz') || path.endsWith('.tgz')
-    ? archive
-    : undefined
+  const path = archive.split(/[?#]/)[0]
+  if (/\.(zip|tar\.gz|tgz)$/i.test(path)) return archive
+  const fileName = path.slice(path.lastIndexOf('/') + 1)
+  const isExecutable = ['', './', '.\\'].some((prefix) => cmd === prefix + fileName)
+  return fileName !== '' && isExecutable ? archive : undefined
 }
 
 /** Derive an `AgentConfig` (or unavailability) for the given platform-arch. */
@@ -361,7 +362,7 @@ export function deriveAgentConfig(agent: RegistryAgent, platformArch: string): D
 
   const target = dist.binary?.[platformArch]
   if (target) {
-    const archiveUrl = supportedArchiveUrl(target.archive)
+    const archiveUrl = supportedArchiveUrl(target.archive, target.cmd)
     return {
       kind: 'needs-install',
       cmd: target.cmd,

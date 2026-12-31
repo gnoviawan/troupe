@@ -1610,14 +1610,26 @@ fn catalog_source_serializes_lowercase() {
     );
 }
 
+/// #3114: since 1.5.32 the registry ships Antigravity for Windows as a bare
+/// `.exe`, and the row told people to install it themselves.
 #[test]
-fn is_https_archive_url_validates_scheme_and_format() {
-    assert!(is_https_archive_url("https://example.com/agent.zip"));
-    assert!(is_https_archive_url("https://example.com/agent.tar.gz"));
-    assert!(is_https_archive_url("https://example.com/agent.tgz"));
-    assert!(!is_https_archive_url("http://example.com/agent.zip"));
-    assert!(!is_https_archive_url("https://example.com/agent.exe"));
-    assert!(!is_https_archive_url("ftp://example.com/agent.zip"));
+fn bundled_antigravity_is_installable_on_every_platform_it_ships_for() {
+    let bundled = parse_bundled_catalog().unwrap();
+    let agent = bundled
+        .iter()
+        .find(|agent| agent.id == "antigravity-acp")
+        .expect("bundled Antigravity");
+    let host = host_with_runtimes(false, false);
+    let targets = parse_binary_platform_targets(&agent.distribution);
+    assert!(targets.iter().any(|target| target.os == "windows"));
+    for target in targets {
+        let platform = format!("{}-{}", target.os, target.arch);
+        assert_eq!(
+            compute_catalog_agent(agent, &host, &platform, CatalogSource::Bundled).status,
+            SupportedAcpAgentStatus::InstallRequired,
+            "{platform}"
+        );
+    }
 }
 
 #[test]

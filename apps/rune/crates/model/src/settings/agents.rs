@@ -576,11 +576,17 @@ fn env_of(v: Option<&Value>) -> Object {
     v.and_then(Value::as_object).cloned().unwrap_or_default()
 }
 
-/// `supportedArchiveUrl`: an https `.zip`, `.tar.gz` or `.tgz`.
-fn archive_url(archive: Option<&str>) -> Option<String> {
+/// `supportedArchiveUrl`: an https `.zip`, `.tar.gz` or `.tgz`, or the agent's own
+/// executable, whose file name is exactly `cmd`.
+fn archive_url(archive: Option<&str>, cmd: &str) -> Option<String> {
     let archive = archive.filter(|a| a.starts_with("https://"))?;
-    let path = archive.split(['?', '#']).next().unwrap_or_default().to_lowercase();
-    (path.ends_with(".zip") || path.ends_with(".tar.gz") || path.ends_with(".tgz")).then(|| archive.to_owned())
+    let path = archive.split(['?', '#']).next().unwrap_or_default();
+    let lower = path.to_lowercase();
+    let packed = lower.ends_with(".zip") || lower.ends_with(".tar.gz") || lower.ends_with(".tgz");
+    let cmd = crate::js_trim(cmd);
+    let cmd = cmd.strip_prefix("./").or_else(|| cmd.strip_prefix(".\\")).unwrap_or(cmd);
+    let file_name = path.rsplit('/').next().unwrap_or_default();
+    (packed || (!file_name.is_empty() && file_name == cmd)).then(|| archive.to_owned())
 }
 
 /// `deriveAgentConfig`: npx, then uvx, then the platform's binary.
@@ -603,11 +609,12 @@ pub fn derive_agent_config(agent: &RegistryAgent, platform_arch: &str) -> Derive
         return Derived::Runnable { name: agent.name.clone(), command: "uvx".to_owned(), args, env };
     }
     if let Some(target) = dist.get("binary").and_then(|b| b.get(platform_arch)).and_then(Value::as_object) {
+        let cmd = target.get("cmd").and_then(Value::as_str).unwrap_or_default();
         return Derived::NeedsInstall {
-            cmd: target.get("cmd").and_then(Value::as_str).unwrap_or_default().to_owned(),
+            cmd: cmd.to_owned(),
             args: strings(target.get("args")),
             env: env_of(target.get("env")),
-            archive_url: archive_url(target.get("archive").and_then(Value::as_str)),
+            archive_url: archive_url(target.get("archive").and_then(Value::as_str), cmd),
         };
     }
     Derived::Unavailable

@@ -131,10 +131,21 @@ describe('deriveAgentConfig', () => {
     expect(targz).toMatchObject({ archiveUrl: 'https://e.com/x.tar.gz?t=1' })
   })
 
-  it('rejects archive formats the installer cannot extract', () => {
+  it('accepts the bare executable the registry ships for Windows', () => {
+    const archive = 'https://e.com/windows-x64/cli_windows_x64.exe'
+    const res = deriveAgentConfig(
+      agent({ binary: { 'windows-x86_64': { cmd: './cli_windows_x64.exe', archive } } }),
+      'windows-x86_64'
+    )
+    expect(res).toMatchObject({ kind: 'needs-install', archiveUrl: archive })
+  })
+
+  it('rejects downloads the installer cannot use', () => {
     for (const archive of [
       'https://e.com/x.tar.bz2',
-      'https://e.com/x.exe',
+      'https://e.com/setup.exe',
+      'https://e.com/download/',
+      'http://e.com/x.exe',
       'http://e.com/x.zip'
     ]) {
       const res = deriveAgentConfig(

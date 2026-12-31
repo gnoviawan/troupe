@@ -1101,11 +1101,11 @@ fn parse_binary_platform_targets(dist: &serde_json::Value) -> Vec<PlatformTarget
 
 /// Compute the status for a binary-distributed agent.
 /// - Binary on PATH (bare name) → `ready`
-/// - Binary not on PATH + HTTPS archive → `install-required` (clickable
+/// - Binary not on PATH + installable HTTPS download → `install-required` (clickable
 ///   one-click install). The catalog is the trusted Zed ACP registry, so no
 ///   `sha256` digest is required or verified — `AcpInstallService::install`
 ///   downloads + extracts + activates without integrity verification.
-/// - Binary not on PATH + no archive → `manual-install`
+/// - Binary not on PATH + no installable download → `manual-install`
 /// - No platform target → `unavailable`
 ///
 /// The PATH probe is injected so the "binary on PATH → ready" branch (matrix
@@ -1126,26 +1126,16 @@ fn compute_binary_status(
         return SupportedAcpAgentStatus::Ready;
     }
 
-    // Binary not on PATH. Any installable HTTPS archive (zip/tar.gz/tgz) is
+    // Binary not on PATH. Any HTTPS download the installer handles is
     // `install-required` — the catalog is trusted (Zed ACP registry), so no
     // `sha256` digest is required. `AcpInstallService::install` proceeds
     // without integrity verification.
     if let Some(url) = archive {
-        if is_https_archive_url(url) {
+        if crate::acp::archive::download_kind(url, cmd).is_some() {
             return SupportedAcpAgentStatus::InstallRequired;
         }
     }
     SupportedAcpAgentStatus::ManualInstall
-}
-
-/// Check if a URL is HTTPS + an allowed archive format (zip / tar.gz / tgz).
-/// Mirrors `supportedArchiveUrl` in `acp-registry.ts:148-154`.
-fn is_https_archive_url(url: &str) -> bool {
-    if !url.starts_with("https://") {
-        return false;
-    }
-    let path = url.split(['?', '#']).next().unwrap_or(url).to_lowercase();
-    path.ends_with(".zip") || path.ends_with(".tar.gz") || path.ends_with(".tgz")
 }
 
 /// Fill the OpenCode catalog row from an external v2 binary.

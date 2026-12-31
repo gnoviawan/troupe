@@ -61,8 +61,8 @@ use sha2::{Digest, Sha256};
 use tokio::sync::Mutex as TokioMutex;
 
 use crate::acp::archive::{
-    extract_archive, mark_executable, mark_spawnables_in_tree, normalize_cmd_path,
-    resolve_cmd_in_root, MAX_ARCHIVE_BYTES,
+    download_kind, extract_archive, mark_executable, mark_spawnables_in_tree, normalize_cmd_path,
+    resolve_cmd_in_root, DownloadKind, MAX_ARCHIVE_BYTES,
 };
 use crate::acp::atomic_file::{self, NewerSchema};
 use crate::acp::catalog::{CatalogAgent, HostCapability, SupportedAcpAgentStatus};
@@ -888,7 +888,7 @@ impl AcpInstallService {
     /// 3. Best-effort read the catalog-declared `sha256` (audit only — NOT
     ///    verified; the catalog is trusted).
     /// 4. Acquire the per-`agent_id` mutex (serialize same-agent installs).
-    /// 5. Download → extract into staging → atomic swap.
+    /// 5. Download → stage (extract, or move a bare executable) → atomic swap.
     /// 6. Update the manifest.
     pub async fn install(
         self: &Arc<Self>,
@@ -1017,10 +1017,19 @@ impl AcpInstallService {
         let bytes_len = downloaded.size;
         let archive_path = downloaded.path;
 
-        if let Err(e) = extractor.extract(&archive_path, &staging).await {
+        let staged = match download_kind(archive_url, cmd) {
+            // The download is the program: move it to where `cmd` points.
+            Some(DownloadKind::Executable) => {
+                fs::rename(&archive_path, staging.join(normalize_cmd_path(cmd))).map_err(|e| {
+                    InstallError::new(code::INSTALL_FAILED, format!("stage executable: {e}"))
+                })
+            }
+            Some(DownloadKind::Archive) | None => extractor.extract(&archive_path, &staging).await,
+        };
+        if let Err(e) = staged {
             let _ = std::fs::remove_dir_all(&tmp_dir);
             log::error!(
-                "[acp-install] {} extract failure agent={} code={} msg={}",
+                "[acp-install] {} staging failure agent={} code={} msg={}",
                 crate::logging::run_id(),
                 agent_id_log,
                 e.code,
