@@ -10,16 +10,26 @@ import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.viewinterop.AndroidView
 import dev.usetroupe.android.core.terminal.TerminalKey
 
-/** Where the input view hands what the user typed; the screen applies the sticky modifiers. */
-internal interface TerminalInputSink {
-    /** Typed text; [ctrl] and [alt] are held on a hardware keyboard. */
-    fun onText(text: String, ctrl: Boolean, alt: Boolean)
-
-    fun onKey(key: TerminalKey)
-
-    fun onFocus(focused: Boolean)
+/** The terminal's keyboard target on the screen. [onKeyboard] gets it, and null when it is gone and its keyboard with it. */
+@Composable
+internal fun TerminalInput(sink: TerminalInputSink, onKeyboard: (TerminalKeyboard?) -> Unit, modifier: Modifier = Modifier) {
+    val hostView = LocalView.current
+    AndroidView(
+        factory = { context -> TerminalInputView(context).also(onKeyboard) },
+        update = { it.sink = sink },
+        onRelease = {
+            it.hideKeyboard(hostView)
+            it.sink = null
+            onKeyboard(null)
+        },
+        modifier = modifier,
+    )
 }
 
 /** Hardware and IME key codes that name a terminal key rather than a character. */
@@ -45,7 +55,7 @@ internal fun terminalKeyFor(keyCode: Int): TerminalKey? = when (keyCode) {
  * commits through [TerminalInputConnection]; hardware keys, `adb shell input text` and Maestro's
  * `inputText` arrive as key events in [onKeyDown]. Both paths end in [sink].
  */
-internal class TerminalInputView(context: Context) : View(context) {
+private class TerminalInputView(context: Context) : View(context), TerminalKeyboard {
     var sink: TerminalInputSink? = null
 
     init {
@@ -74,8 +84,7 @@ internal class TerminalInputView(context: Context) : View(context) {
         sink?.onFocus(gainFocus)
     }
 
-    /** Takes focus and asks for the soft keyboard. */
-    fun showKeyboard() {
+    override fun showKeyboard() {
         requestFocus()
         // The IME serves a view only after it has focus: ask on the next frame.
         post { context.getSystemService(InputMethodManager::class.java)?.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT) }

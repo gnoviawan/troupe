@@ -55,8 +55,7 @@ import dev.usetroupe.android.core.design.troupeShadow
  * is, asks for the camera when needed, and offers "Enter a code instead".
  *
  * The camera itself sits behind [preview], a composable slot, so screenshots and tests draw a fake
- * surface; the decoder sits behind [QrScanner] in `CameraXQrScanner.kt`, so the default slot can be
- * replaced with a fake that emits codes. Nothing here talks to the host: a decoded string is one
+ * surface and can emit codes. Nothing here talks to the host: a decoded string is one
  * [ScanQrEvent.CodeScanned] for the wiring to parse and open.
  */
 @Composable

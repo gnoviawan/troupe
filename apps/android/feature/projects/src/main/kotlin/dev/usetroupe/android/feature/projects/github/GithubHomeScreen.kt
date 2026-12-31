@@ -1,22 +1,18 @@
 package dev.usetroupe.android.feature.projects.github
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -72,6 +68,8 @@ import dev.usetroupe.android.core.design.TroupeSpinner
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.WordsField
 import dev.usetroupe.android.core.design.sheet.SheetHost
+import dev.usetroupe.android.feature.projects.BackHandler
+import dev.usetroupe.android.feature.projects.keyboardShown
 import dev.usetroupe.android.feature.projects.shell.ScopeHeader
 import dev.usetroupe.android.feature.projects.shell.ScopeUi
 import dev.usetroupe.android.feature.projects.shell.TabNote
@@ -136,10 +134,9 @@ fun GithubHomeScreen(
 }
 
 /** Reads the keyboard in its own scope; the tab bar steps aside while a field is typing. */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HiddenWhileTyping(content: @Composable () -> Unit) {
-    if (!WindowInsets.isImeVisible) content()
+    if (!keyboardShown()) content()
 }
 
 /** The inline search well under the title; it takes focus when it opens. */

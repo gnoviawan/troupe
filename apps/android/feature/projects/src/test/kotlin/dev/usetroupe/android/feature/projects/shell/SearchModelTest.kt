@@ -1,14 +1,14 @@
 package dev.usetroupe.android.feature.projects.shell
 
-import java.time.Instant
-import java.time.ZoneOffset
-import java.util.Locale
+import dev.usetroupe.android.core.model.platform.localeOf
+import kotlin.time.Instant
+import kotlinx.datetime.TimeZone
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 /** What search finds, and what the sheet behind the header counts. */
 class SearchModelTest {
-    private val now = Instant.parse("2026-12-20T09:41:00Z").toEpochMilli()
+    private val now = Instant.parse("2026-12-20T09:41:00Z").toEpochMilliseconds()
 
     private fun chat(id: String, minutesAgo: Int, change: HomeChat.() -> HomeChat = { this }) =
         HomeChat(id = id, title = id, projectId = "web", projectName = "troupe-web", updatedAt = now - minutesAgo * 60_000L).change()
@@ -22,7 +22,7 @@ class SearchModelTest {
     )
 
     private fun find(query: String, filter: SearchFilter? = null) =
-        SearchModel.build(chats, query, filter, now, ZoneOffset.UTC, Locale.US).map { it.title }
+        SearchModel.build(chats, query, filter, now, TimeZone.UTC, localeOf("en-US")).map { it.title }
 
     @Test
     fun everyChatButTheArchivedOnesNewestFirstUntilSomethingIsAsked() =
@@ -49,7 +49,7 @@ class SearchModelTest {
 
     @Test
     fun aRowSaysWhereTheChatLivesAndItsBranch() {
-        val row = SearchModel.build(chats, "uploads", null, now, ZoneOffset.UTC, Locale.US).single()
+        val row = SearchModel.build(chats, "uploads", null, now, TimeZone.UTC, localeOf("en-US")).single()
         assertEquals("api-server", row.place)
         assertEquals("object-store", row.branch)
         assertEquals("50m", row.time)

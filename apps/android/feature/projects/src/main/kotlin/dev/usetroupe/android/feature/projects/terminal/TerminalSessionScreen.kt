@@ -1,7 +1,5 @@
 package dev.usetroupe.android.feature.projects.terminal
 
-import android.content.ClipboardManager
-import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -14,16 +12,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -51,10 +46,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -63,7 +56,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import dev.usetroupe.android.core.design.ButtonRow
 import dev.usetroupe.android.core.design.CardTitle
 import dev.usetroupe.android.core.design.HeaderAction
@@ -82,6 +74,8 @@ import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.hairlineTop
 import dev.usetroupe.android.core.design.troupeShadow
 import dev.usetroupe.android.core.terminal.TerminalKey
+import dev.usetroupe.android.feature.projects.keyboardShown
+import dev.usetroupe.android.feature.projects.rememberClipboardText
 import dev.usetroupe.android.feature.projects.shell.ShellText
 import kotlin.math.roundToInt
 
@@ -111,7 +105,6 @@ fun TerminalSessionScreen(
  * [keysShown] draws the extra keys as if the input had focus, and [initialSelection] starts with
  * a held selection and its menu.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun TerminalSessionContent(
     state: TerminalSessionUiState,
@@ -121,8 +114,7 @@ internal fun TerminalSessionContent(
     initialSelection: TerminalSelection? = null,
 ) {
     val colors = TroupeTheme.colors
-    val context = LocalContext.current
-    val hostView = LocalView.current
+    val clipboardText = rememberClipboardText()
     val events by rememberUpdatedState(onEvent)
     val latest by rememberUpdatedState(state)
     val palette = remember(colors) { TerminalPalette.from(colors) }
@@ -142,7 +134,7 @@ internal fun TerminalSessionContent(
 
     fun paste() {
         if (latest.readOnly) return
-        readClipboard(context)?.let { events(TerminalSessionEvent.Paste(it)) }
+        clipboardText()?.let { events(TerminalSessionEvent.Paste(it)) }
     }
 
     val sink = remember {
@@ -158,10 +150,10 @@ internal fun TerminalSessionContent(
     }
 
     // Closing the keyboard (back, or the IME's own button) ends typing: the read bar comes back.
-    val imeVisible = WindowInsets.isImeVisible
+    val imeVisible = keyboardShown()
     var imeWasVisible by remember { mutableStateOf(false) }
     LaunchedEffect(imeVisible) {
-        if (imeWasVisible && !imeVisible) input.view?.clearFocus()
+        if (imeWasVisible && !imeVisible) input.keyboard?.clearFocus()
         imeWasVisible = imeVisible
     }
 
@@ -186,7 +178,7 @@ internal fun TerminalSessionContent(
                                 selection = null
                                 menuOpen = false
                             }
-                            canType -> input.view?.showKeyboard()
+                            canType -> input.keyboard?.showKeyboard()
                         }
                     },
                     onSelection = { next, settled ->
@@ -218,15 +210,12 @@ internal fun TerminalSessionContent(
                     )
                 }
                 if (canType) {
-                    AndroidView(
-                        factory = { ctx -> TerminalInputView(ctx).also { input.view = it } },
-                        update = { it.sink = sink },
-                        // Exiting, turning view-only or leaving the screen: the keyboard goes too.
-                        onRelease = {
-                            it.hideKeyboard(hostView)
-                            it.sink = null
-                            input.view = null
-                            inputFocused = false
+                    // Exiting, turning view-only or leaving the screen: the keyboard goes too.
+                    TerminalInput(
+                        sink = sink,
+                        onKeyboard = {
+                            input.keyboard = it
+                            if (it == null) inputFocused = false
                         },
                         modifier = Modifier.size(1.dp),
                     )
@@ -250,7 +239,7 @@ internal fun TerminalSessionContent(
                 else -> ReadBar(
                     readOnly = state.readOnly,
                     fontSize = state.fontSize,
-                    onTapToType = { input.view?.showKeyboard() },
+                    onTapToType = { input.keyboard?.showKeyboard() },
                     onFontSize = { events(TerminalSessionEvent.FontSize(it)) },
                 )
             }
@@ -260,16 +249,9 @@ internal fun TerminalSessionContent(
     }
 }
 
-/** The input view, once its factory ran; gone while the screen cannot type. */
+/** The keyboard, once it is on the screen; gone while the screen cannot type. */
 private class InputHolder {
-    var view: TerminalInputView? = null
-}
-
-/** The clipboard's text, or null when it holds none. */
-internal fun readClipboard(context: Context): String? {
-    val clip = context.getSystemService(ClipboardManager::class.java)?.primaryClip ?: return null
-    if (clip.itemCount == 0) return null
-    return clip.getItemAt(0).coerceToText(context)?.toString()?.takeIf { it.isNotEmpty() }
+    var keyboard: TerminalKeyboard? = null
 }
 
 @Composable

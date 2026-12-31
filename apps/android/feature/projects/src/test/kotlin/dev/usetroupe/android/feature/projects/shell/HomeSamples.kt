@@ -10,13 +10,13 @@ import dev.usetroupe.android.core.model.ChatStep
 import dev.usetroupe.android.core.model.PermissionOption
 import dev.usetroupe.android.core.model.PermissionOptionKind
 import dev.usetroupe.android.core.model.ToolKind
-import java.time.Instant
-import java.time.ZoneOffset
-import java.util.Locale
+import dev.usetroupe.android.core.model.platform.localeOf
+import kotlin.time.Instant
+import kotlinx.datetime.TimeZone
 
 /** The mockup's Home: eight running or fresh chats of four projects and a quick one, then older days. */
 object HomeSamples {
-    val now: Long = Instant.parse("2026-12-20T14:41:00Z").toEpochMilli()
+    val now: Long = Instant.parse("2026-12-20T14:41:00Z").toEpochMilliseconds()
     private const val MINUTE = 60_000L
     private const val HOUR = 60 * MINUTE
     private const val DAY = 24 * HOUR
@@ -104,5 +104,5 @@ object HomeSamples {
     fun input(chats: List<HomeChat> = this.chats, details: Map<String, ChatDetail> = this.details, answers: Map<String, HomeAnswer> = emptyMap()) =
         HomeInput(chats, projects, now, computer = "Studio", details = details, answers = answers)
 
-    fun home(input: HomeInput = input(), before: HomeOrder = HomeOrder()): HomeUi = HomeModel.build(input, before, ZoneOffset.UTC, Locale.UK)
+    fun home(input: HomeInput = input(), before: HomeOrder = HomeOrder()): HomeUi = HomeModel.build(input, before, TimeZone.UTC, localeOf("en-GB"))
 }
