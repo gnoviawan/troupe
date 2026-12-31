@@ -45,7 +45,12 @@ import kotlinx.coroutines.delay
 @Stable
 internal interface VideoPlayback {
     val playing: Boolean
-    val failed: Boolean
+
+    /** Why it does not play. */
+    val failure: MediaFailure?
+
+    /** It plays as soon as more of it came. */
+    val waits: Boolean get() = false
 
     /** Width over height, 0 until it is known. */
     val ratio: Float
@@ -59,12 +64,14 @@ internal interface VideoPlayback {
     fun syncPosition()
     fun release()
 
+    /** Goes to a place in milliseconds. Null on a phone where the bar only shows. */
+    val seek: ((Long) -> Unit)? get() = null
+
     @Composable
     fun Picture(modifier: Modifier)
 }
 
-/** [source] is a file or an address the phone's player opens. */
-internal expect fun videoPlayback(source: String): VideoPlayback
+internal expect fun videoPlayback(of: PlayState.Playable): VideoPlayback
 
 /**
  * A video in the viewer. It loads and plays once it is [current] and was tapped here or in the chat
@@ -72,16 +79,15 @@ internal expect fun videoPlayback(source: String): VideoPlayback
  */
 @Composable
 internal fun VideoPage(item: ReplyMediaItem, current: Boolean, start: Boolean) {
-    if (!playsMedia) return MediaFailedChip(item.name, MediaFailure.NoPlayer, plays = true)
     var wanted by remember(item.url) { mutableStateOf(start) }
     val loader = LocalMediaLoader.current
     var state by remember(item.url) { mutableStateOf<PlayState?>(null) }
     LaunchedEffect(item.url, wanted, loader) { if (wanted) loader.play(item.url).collect { state = it } }
     val failed = state as? PlayState.Failed
-    val ready = state as? PlayState.Ready
+    val ready = state as? PlayState.Playable
     when {
         failed != null -> MediaFailedChip(item.name, failed.why, plays = true)
-        ready != null -> Playing(item, ready.source, current)
+        ready != null -> Playing(item, ready, current)
         else -> {
             val info = rememberVideoInfo(item.url)
             info?.poster?.let { Image(it, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
@@ -112,8 +118,8 @@ private fun LoadingVideo(loading: PlayState.Loading?) {
 }
 
 @Composable
-private fun Playing(item: ReplyMediaItem, source: String, current: Boolean) {
-    val playback = remember(source) { videoPlayback(source) }
+private fun Playing(item: ReplyMediaItem, of: PlayState.Playable, current: Boolean) {
+    val playback = remember(of) { videoPlayback(of) }
     DisposableEffect(playback) { onDispose { playback.release() } }
     LaunchedEffect(playback, current) { if (!current) playback.pause() }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { playback.pause() }
@@ -123,10 +129,11 @@ private fun Playing(item: ReplyMediaItem, source: String, current: Boolean) {
             delay(200)
         }
     }
-    if (playback.failed) return MediaFailedChip(item.name, MediaFailure.Broken, plays = true)
+    playback.failure?.let { return MediaFailedChip(item.name, it, plays = true) }
     val colors = TroupeTheme.colors
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         playback.Picture(if (playback.ratio > 0f) Modifier.aspectRatio(playback.ratio) else Modifier.fillMaxSize())
+        if (playback.waits) TroupeSpinner(size = 24.dp)
         Row(
             Modifier
                 .align(Alignment.BottomCenter)
@@ -150,12 +157,25 @@ private fun Playing(item: ReplyMediaItem, source: String, current: Boolean) {
                     PlayGlyph(16.dp, colors.foreground)
                 }
             }
-            val part = if (playback.durationMs > 0) (playback.positionMs.toFloat() / playback.durationMs).coerceIn(0f, 1f) else 0f
-            Box(Modifier.weight(1f).height(3.dp).clip(CircleShape).background(colors.foreground.copy(alpha = 0.25f))) {
-                Box(Modifier.fillMaxHeight().fillMaxWidth(part).background(colors.foreground))
+            val seek = playback.seek?.takeIf { playback.durationMs > 0 }
+            var held by remember(playback) { mutableStateOf<Float?>(null) }
+            val part = held ?: if (playback.durationMs > 0) (playback.positionMs.toFloat() / playback.durationMs).coerceIn(0f, 1f) else 0f
+            val bar: @Composable (Modifier) -> Unit = { modifier ->
+                Box(modifier.height(3.dp).clip(CircleShape).background(colors.foreground.copy(alpha = 0.25f))) {
+                    Box(Modifier.fillMaxHeight().fillMaxWidth(part).background(colors.foreground))
+                }
+            }
+            if (seek == null) {
+                bar(Modifier.weight(1f))
+            } else {
+                val go = { to: Float -> seek((to * playback.durationMs).toLong()) }
+                Box(
+                    Modifier.weight(1f).height(48.dp).seekable(playback, taps = true, onHeld = { held = it }, onSeek = go).seekSemantics(part, go),
+                    contentAlignment = Alignment.Center,
+                ) { bar(Modifier.fillMaxWidth()) }
             }
             Text(
-                "${formatDuration(playback.positionMs)} / ${formatDuration(playback.durationMs)}",
+                "${formatDuration((held?.let { it * playback.durationMs })?.toLong() ?: playback.positionMs)} / ${formatDuration(playback.durationMs)}",
                 style = TroupeTheme.typography.numeric,
                 color = colors.foreground,
                 maxLines = 1,

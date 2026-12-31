@@ -6,6 +6,7 @@ import dev.usetroupe.android.core.model.platform.epochMillis
 import dev.usetroupe.android.core.model.platform.sha256Hex
 import dev.usetroupe.android.feature.chat.transcript.media.ComputerFile
 import dev.usetroupe.android.feature.chat.transcript.media.MediaFailure
+import dev.usetroupe.android.feature.chat.transcript.media.MediaParts
 import dev.usetroupe.android.platform.children
 import dev.usetroupe.android.platform.disk
 import dev.usetroupe.android.platform.ioDispatcher
@@ -17,6 +18,7 @@ import kotlin.concurrent.Volatile
 import kotlin.time.TimeSource
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -26,6 +28,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import okio.FileHandle
 import okio.IOException
 import okio.Path
 import okio.buffer
@@ -54,6 +57,9 @@ private const val OWN = "own-"
 /** How often a file that changes while it is read is started again. */
 private const val READS = 3
 
+/** A computer that is connected can still be busy. */
+private const val ASK_AGAIN_MS = 1_000L
+
 /**
  * Pictures and videos of the computers, read through [api] and kept as files in [folder], also
  * for the next start of the app. The host sends no date with a file, so a kept one is compared by its
@@ -76,6 +82,12 @@ class ComputerFiles(
         data class There(val size: Long) : Look
 
         data class Missing(val why: MediaFailure) : Look
+    }
+
+    sealed interface Opened {
+        class Whole(val answer: Answer) : Opened
+
+        class InParts(val parts: MediaParts) : Opened
     }
 
     /** [checkedAt] is null for one of an earlier run. [outdated]: the computer had another file there at the last [look]. */
@@ -130,6 +142,111 @@ class ComputerFiles(
                 (if (target.length() > 0) keptOr(file, target) else null) ?: read(file, target, onStart, onRead)
             } catch (_: IOException) {
                 Answer.Missing(MediaFailure.Unreadable)
+            }
+        }
+    }
+
+    /** [file] for a player that reads it where it is, unless the phone has it. [back] returns once its computer can be asked again. */
+    suspend fun open(file: ComputerFile, back: suspend () -> Unit): Opened = withContext(ioDispatcher) {
+        if (saved?.contains(mark(file.hostId)) == false) return@withContext Opened.Whole(Answer.Missing(MediaFailure.NoAnswer))
+        prepare()
+        val name = nameOf(file)
+        locks.getOrPut(name) { Mutex() }.withLock {
+            val target = folder / name
+            val copy = try {
+                if (target.length() > 0) keptOr(file, target) else null
+            } catch (_: IOException) {
+                Answer.Missing(MediaFailure.Unreadable)
+            }
+            if (copy != null) return@withLock Opened.Whole(copy)
+            when (val start = window(file, 0, WINDOW_BYTES)) {
+                is MediaRead.Window -> when {
+                    start.size == 0L -> Opened.Whole(Answer.Missing(MediaFailure.Broken))
+                    start.size > keptBytes -> Opened.Whole(Answer.Missing(MediaFailure.TooLarge(start.size, keptBytes)))
+                    else -> Opened.InParts(Parts(file, target, start, back))
+                }
+                else -> Opened.Whole(Answer.Missing(failureOf(start)))
+            }
+        }
+    }
+
+    /** Keeps what it read, so going back asks nobody, and [target] once all of it came. Its first bytes are [start]. */
+    private inner class Parts(private val file: ComputerFile, private val target: Path, start: MediaRead.Window, private val back: suspend () -> Unit) : MediaParts {
+        override val name = file.name
+        override val size = start.size
+
+        private val part = folder / "${target.name}-${nanos()}$PART"
+        private val turn = Mutex()
+        private val came = BooleanArray(((size + WINDOW_BYTES - 1) / WINDOW_BYTES).toInt())
+        private var unread: MediaRead.Window? = start
+        private var open: FileHandle? = null
+        private var closed = false
+
+        override suspend fun read(offset: Long, most: Int): ByteArray? = withContext(ioDispatcher) {
+            turn.withLock {
+                if (offset >= size || most <= 0) return@withLock ByteArray(0)
+                val nth = (offset / WINDOW_BYTES).toInt()
+                val until = minOf(size, (nth + 1L) * WINDOW_BYTES, offset + most)
+                try {
+                    if (!closed && fetched(nth)) bytes(offset, (until - offset).toInt()) else null
+                } catch (_: IOException) {
+                    null
+                }
+            }
+        }
+
+        private fun bytes(offset: Long, count: Int): ByteArray? {
+            val bytes = ByteArray(count)
+            var read = 0
+            while (read < count) read += handle().read(offset + read, bytes, read, count - read).takeIf { it > 0 } ?: return null
+            return bytes
+        }
+
+        private suspend fun fetched(nth: Int): Boolean {
+            unread?.let(::keep)
+            unread = null
+            while (!came[nth]) {
+                val read = window(file, nth.toLong() * WINDOW_BYTES, WINDOW_BYTES)
+                when {
+                    read == MediaRead.Unreachable -> {
+                        delay(ASK_AGAIN_MS)
+                        back()
+                    }
+                    // Another size is another file.
+                    read !is MediaRead.Window || read.size != size || read.bytes.isEmpty() -> return false
+                    else -> {
+                        keep(read)
+                        return came[nth]
+                    }
+                }
+            }
+            return true
+        }
+
+        private fun keep(read: MediaRead.Window) {
+            handle().write(read.offset, read.bytes, 0, read.bytes.size)
+            val end = read.offset + read.bytes.size
+            var nth = ((read.offset + WINDOW_BYTES - 1) / WINDOW_BYTES).toInt()
+            while (nth < came.size && minOf(size, (nth + 1L) * WINDOW_BYTES) <= end) came[nth++] = true
+            if (came.all { it }) whole()
+        }
+
+        /** The open file stays the same one under its new name. */
+        private fun whole() {
+            handle().flush()
+            disk.atomicMove(part, target)
+            kept.update { it + (target.name to Kept(versionOf(target) + 1, nanos())) }
+            trim(target)
+        }
+
+        private fun handle(): FileHandle = open ?: disk.openReadWrite(part).also { open = it }
+
+        override suspend fun close() = withContext(ioDispatcher) {
+            turn.withLock {
+                closed = true
+                open?.close()
+                open = null
+                part.remove()
             }
         }
     }

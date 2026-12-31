@@ -106,7 +106,7 @@ private fun <T> ByteArray.asPicture(whole: Boolean = true, read: (CGImageSourceR
     }
 }
 
-private fun bitmapOf(image: CGImageRef): ImageBitmap? {
+fun bitmapOf(image: CGImageRef): ImageBitmap? {
     val width = CGImageGetWidth(image).toInt()
     val height = CGImageGetHeight(image).toInt()
     if (width == 0 || height == 0) return null

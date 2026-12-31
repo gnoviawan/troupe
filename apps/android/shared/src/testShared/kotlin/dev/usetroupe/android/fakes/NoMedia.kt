@@ -17,7 +17,7 @@ object NoWeb : WebMedia {
 object NoVideos : VideoReader {
     override suspend fun ofFile(path: Path): VideoInfo? = null
 
-    override suspend fun ofBytes(bytes: ByteArray): VideoInfo? = null
+    override suspend fun ofBytes(bytes: ByteArray, mime: String): VideoInfo? = null
 
     override suspend fun ofAddress(url: String): VideoInfo? = null
 }

@@ -17,8 +17,8 @@ import dev.usetroupe.android.core.net.ws.NsUrlSessionSocketFactory
 import dev.usetroupe.android.notifications.NoNotices
 import dev.usetroupe.android.notifications.NoPush
 import dev.usetroupe.android.ui.AboutThisPhone
+import dev.usetroupe.android.ui.AssetVideoReader
 import dev.usetroupe.android.ui.LoopbackCallback
-import dev.usetroupe.android.ui.NoVideoReader
 import dev.usetroupe.android.ui.UrlSessionWebMedia
 import okio.Path
 import okio.Path.Companion.toPath
@@ -62,7 +62,7 @@ internal class ApplePhoneServices : PhoneServices {
     override fun keepAwake(): AutoCloseable = BackgroundTime()
 
     override val webMedia by lazy { UrlSessionWebMedia() }
-    override val videoReader = NoVideoReader
+    override val videoReader = AssetVideoReader
     override val signInCallback by lazy { LoopbackCallback() }
 
     override fun dictationLanguageName(picked: String?): String? =

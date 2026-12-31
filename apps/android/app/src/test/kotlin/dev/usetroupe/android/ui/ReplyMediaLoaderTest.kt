@@ -366,6 +366,23 @@ class ReplyMediaLoaderTest {
         assertEquals(PlayState.Failed(MediaFailure.NotFound), loader.play(none.address).toList().last())
     }
 
+    @Test
+    fun `a phone that plays in parts begins with the first of them`() = runTest {
+        val run = ComputerFile("host-a", "/work/alpha/run.mp4")
+        host.files[run.path] = ByteArray(700_000)
+        val files = ComputerFiles(File(disk.root, "media").toOkioPath()) { host.api }
+        val loader = ReplyMediaLoader(files, web = NoWeb, videoReader = NoVideos, inParts = true)
+
+        val parts = (loader.play(run.address).toList().last() as PlayState.InParts).parts
+        assertEquals(1, host.asked.size)
+        for (at in 0L until 700_000L step 100_000) parts.read(at, 1)
+        parts.close()
+        assertTrue("the copy plays", loader.play(run.address).toList().last() is PlayState.Ready)
+
+        val none = ComputerFile("host-a", "/work/alpha/none.mp4")
+        assertEquals(PlayState.Failed(MediaFailure.NotFound), loader.play(none.address).toList().last())
+    }
+
     /** Plays [video], so that the phone has its bytes; they say that it takes [ms]. */
     private suspend fun ReplyMediaLoader.played(video: ComputerFile, ms: Long) {
         val copy = (play(video.address).toList().last() as PlayState.Ready).source

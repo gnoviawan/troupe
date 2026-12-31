@@ -51,7 +51,7 @@ internal class OkHttpWebMedia(client: () -> OkHttpClient = { OkHttpClient() }) :
 internal object RetrieverVideoReader : VideoReader {
     override suspend fun ofFile(path: Path): VideoInfo? = read { setDataSource(path.toString()) }
 
-    override suspend fun ofBytes(bytes: ByteArray): VideoInfo? = read { setDataSource(BytesDataSource(bytes)) }
+    override suspend fun ofBytes(bytes: ByteArray, mime: String): VideoInfo? = read { setDataSource(BytesDataSource(bytes)) }
 
     override suspend fun ofAddress(url: String): VideoInfo? = read { setDataSource(url, emptyMap()) }
 

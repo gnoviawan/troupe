@@ -28,7 +28,8 @@ class MediaSource(val mime: String?, val length: Long, val source: BufferedSourc
 interface VideoReader {
     suspend fun ofFile(path: Path): VideoInfo?
 
-    suspend fun ofBytes(bytes: ByteArray): VideoInfo?
+    /** @param mime what the [bytes] are said to be */
+    suspend fun ofBytes(bytes: ByteArray, mime: String): VideoInfo?
 
     /** An https [url]. */
     suspend fun ofAddress(url: String): VideoInfo?

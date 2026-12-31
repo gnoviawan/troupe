@@ -9,10 +9,10 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.UIKitInteropProperties
 import androidx.compose.ui.viewinterop.UIKitView
+import dev.usetroupe.android.core.design.LayerView
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
-import kotlinx.cinterop.readValue
 import platform.AVFoundation.AVCaptureConnection
 import platform.AVFoundation.AVCaptureDevice
 import platform.AVFoundation.AVCaptureDeviceInput
@@ -30,9 +30,6 @@ import platform.AVFoundation.AVMetadataObjectTypeQRCode
 import platform.AVFoundation.hasTorch
 import platform.AVFoundation.requestAccessForMediaType
 import platform.AVFoundation.torchMode
-import platform.CoreGraphics.CGRectZero
-import platform.QuartzCore.CATransaction
-import platform.UIKit.UIView
 import platform.darwin.NSObject
 import platform.darwin.dispatch_async
 import platform.darwin.dispatch_get_main_queue
@@ -59,7 +56,7 @@ internal actual fun QrScannerPreview(modifier: Modifier, torchOn: Boolean, onCod
 /** The camera with the phone's own reader of codes. Whoever starts it stops it. */
 private class QrCamera(private val onCode: (String) -> Unit) : NSObject(), AVCaptureMetadataOutputObjectsDelegateProtocol {
     private val session = AVCaptureSession()
-    val view: UIView = CameraView(session)
+    val view = LayerView(AVCaptureVideoPreviewLayer(session = session).also { it.videoGravity = AVLayerVideoGravityResizeAspectFill })
 
     /** Starting and stopping block for as long as the camera takes. */
     private val queue = dispatch_queue_create("dev.usetroupe.ios.scan", null)
@@ -98,22 +95,6 @@ private class QrCamera(private val onCode: (String) -> Unit) : NSObject(), AVCap
         if (last?.let { it.elapsedNow() < 1.seconds } == true) return
         last = TimeSource.Monotonic.markNow()
         onCode(text)
-    }
-}
-
-private class CameraView(session: AVCaptureSession) : UIView(frame = CGRectZero.readValue()) {
-    private val picture = AVCaptureVideoPreviewLayer(session = session).also {
-        it.videoGravity = AVLayerVideoGravityResizeAspectFill
-        layer.addSublayer(it)
-    }
-
-    override fun layoutSubviews() {
-        super.layoutSubviews()
-        // A layer moves to its new size by itself, a quarter of a second behind the page.
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        picture.setFrame(bounds)
-        CATransaction.commit()
     }
 }
 

@@ -3,7 +3,7 @@ package dev.usetroupe.android.feature.chat.transcript.media
 import android.media.AudioAttributes
 import android.media.MediaPlayer
 
-internal actual fun audioPlayer(source: String, events: AudioEvents): AudioPlayer? {
+internal actual fun audioPlayer(source: String, mime: String?, events: AudioEvents): AudioPlayer? {
     val player = MediaPlayer()
     player.setAudioAttributes(
         AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build(),

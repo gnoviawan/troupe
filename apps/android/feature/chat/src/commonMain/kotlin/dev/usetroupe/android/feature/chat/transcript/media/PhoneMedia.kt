@@ -1,4 +1,4 @@
 package dev.usetroupe.android.feature.chat.transcript.media
 
-/** This phone's app plays videos and sounds. */
-internal expect val playsMedia: Boolean
+/** This phone's player asks for the bytes of a video as it needs them. Any other gets a video of a computer whole. */
+expect val playsInParts: Boolean

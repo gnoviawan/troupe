@@ -51,7 +51,7 @@ sealed interface MediaFailure {
     /** The computer is not connected, so it was not asked. It is as soon as it is back. */
     data object Away : MediaFailure
 
-    /** This phone's app does not play anything yet ([playsMedia]). */
+    /** The bytes are there, and of a kind this phone does not play. */
     data object NoPlayer : MediaFailure
 }
 
@@ -67,7 +67,7 @@ fun mediaFailureText(name: String, why: MediaFailure, plays: Boolean = false): S
     }
     MediaFailure.HostTooOld -> "Update Troupe on this computer to ${if (plays) "play" else "see"} $name"
     MediaFailure.Away -> "$name ${if (plays) "plays" else "shows"} here once this computer is connected"
-    MediaFailure.NoPlayer -> "The iPhone app can't play $name yet"
+    MediaFailure.NoPlayer -> "This phone can't play $name"
     MediaFailure.Broken, MediaFailure.Unreadable, MediaFailure.Locked, MediaFailure.NoAnswer -> "$name couldn't be read"
 }
 
@@ -112,13 +112,29 @@ class Retries(private val works: Boolean) {
     }
 }
 
+/** A file that is read where the player is, so it starts before all of it came. */
+interface MediaParts {
+    val name: String
+    val size: Long
+
+    /** Up to [most] bytes from [offset], and none past the end. It waits while the file cannot be had, and is null when it never can. */
+    suspend fun read(offset: Long, most: Int): ByteArray?
+
+    suspend fun close()
+}
+
 /** How far a video is on its way to the player. */
 sealed interface PlayState {
     /** [size] is 0 until it is known. */
     data class Loading(val read: Long, val size: Long) : PlayState
 
-    /** [source] is a file or an address the player opens. */
-    data class Ready(val source: String) : PlayState
+    sealed interface Playable : PlayState
+
+    /** [source] is a file or an address the player opens. [mime] is there when it says nothing of its kind itself. */
+    data class Ready(val source: String, val mime: String? = null) : Playable
+
+    /** Only for a phone that [playsInParts]. */
+    class InParts(val parts: MediaParts) : Playable
 
     data class Failed(val why: MediaFailure) : PlayState
 }

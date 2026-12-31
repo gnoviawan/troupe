@@ -1,5 +1,7 @@
 package dev.usetroupe.android.feature.chat.composer
 
+import dev.usetroupe.android.feature.chat.PhoneSound
+import dev.usetroupe.android.feature.chat.SoundQueue
 import platform.AVFAudio.AVAudioEngine
 import platform.AVFAudio.AVAudioEngineConfigurationChangeNotification
 import platform.AVFAudio.AVAudioPCMBuffer
@@ -8,16 +10,11 @@ import platform.AVFAudio.AVAudioSessionCategoryOptionDuckOthers
 import platform.AVFAudio.AVAudioSessionCategoryRecord
 import platform.AVFAudio.AVAudioSessionInterruptionNotification
 import platform.AVFAudio.AVAudioSessionModeMeasurement
-import platform.AVFAudio.AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation
 import platform.AVFAudio.setActive
 import platform.Foundation.NSNotificationCenter
 import platform.darwin.NSObjectProtocol
 import platform.darwin.dispatch_async
 import platform.darwin.dispatch_get_main_queue
-import platform.darwin.dispatch_queue_create
-
-/** One for all recorders, so the microphone of one is off before that of the next goes on. */
-private val AudioQueue = dispatch_queue_create("dev.usetroupe.ios.speech", null)
 
 /** About twelve a second, at the 48,000 samples of an iPhone. */
 private const val SAMPLES = 4096u
@@ -32,13 +29,14 @@ internal class SpeechRecorder(private val onBuffer: (AVAudioPCMBuffer) -> Unit, 
     private var listeners: List<NSObjectProtocol> = emptyList()
 
     fun start() {
+        PhoneSound.take(this) { onLost(SpeechError.Microphone) }
         listeners = listOf(
             // A call, or Siri.
             listen(AVAudioSessionInterruptionNotification, null) { onLost(SpeechError.Microphone) },
             // Other headphones: the engine stopped, and starts again with the next session.
             listen(AVAudioEngineConfigurationChangeNotification, engine) { if (!engine.running) onLost(SpeechError.Disconnected) },
         )
-        dispatch_async(AudioQueue) { if (!record()) tell { onLost(SpeechError.Microphone) } }
+        dispatch_async(SoundQueue) { if (!record()) tell { onLost(SpeechError.Microphone) } }
     }
 
     private fun record(): Boolean {
@@ -57,11 +55,11 @@ internal class SpeechRecorder(private val onBuffer: (AVAudioPCMBuffer) -> Unit, 
     fun stop() {
         stopped = true
         listeners.forEach { NSNotificationCenter.defaultCenter.removeObserver(it) }
-        dispatch_async(AudioQueue) {
+        dispatch_async(SoundQueue) {
             engine.inputNode.removeTapOnBus(0u)
             engine.stop()
-            AVAudioSession.sharedInstance().setActive(false, withOptions = AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation, error = null)
         }
+        PhoneSound.give(this)
     }
 
     private fun tell(news: () -> Unit) = dispatch_async(dispatch_get_main_queue()) { if (!stopped) news() }

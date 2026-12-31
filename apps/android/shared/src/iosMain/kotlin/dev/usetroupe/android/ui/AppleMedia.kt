@@ -1,8 +1,14 @@
 package dev.usetroupe.android.ui
 
+import androidx.compose.ui.graphics.ImageBitmap
+import dev.usetroupe.android.core.design.bitmapOf
 import dev.usetroupe.android.core.net.downloadFile
+import dev.usetroupe.android.feature.chat.transcript.media.TILE_IMAGE_PX
 import dev.usetroupe.android.feature.chat.transcript.media.VideoInfo
+import dev.usetroupe.android.feature.chat.transcript.media.assetOf
 import dev.usetroupe.android.platform.ioDispatcher
+import kotlin.coroutines.resume
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import okio.FileSystem
 import okio.IOException
@@ -10,6 +16,11 @@ import okio.Path
 import okio.Path.Companion.toPath
 import okio.buffer
 import okio.use
+import platform.AVFoundation.*
+import platform.CoreGraphics.CGSizeMake
+import platform.CoreMedia.CMTimeGetSeconds
+import platform.CoreMedia.CMTimeMake
+import platform.Foundation.NSUUID
 
 /** [WebMedia] over `NSURLSession`: the body goes to a file first, and is lent from there. */
 internal class UrlSessionWebMedia : WebMedia {
@@ -29,11 +40,45 @@ internal class UrlSessionWebMedia : WebMedia {
     }
 }
 
-/** The iPhone app does not look into videos yet: a tile has no picture and no length. */
-internal object NoVideoReader : VideoReader {
-    override suspend fun ofFile(path: Path): VideoInfo? = null
+/** [VideoReader] over AVFoundation, which reads of an address only what it needs. */
+internal object AssetVideoReader : VideoReader {
+    override suspend fun ofFile(path: Path): VideoInfo? = assetOf(path.toString())?.let { look(it) }
 
-    override suspend fun ofBytes(bytes: ByteArray): VideoInfo? = null
+    override suspend fun ofBytes(bytes: ByteArray, mime: String): VideoInfo? = withContext(ioDispatcher) {
+        val file = FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "look-${NSUUID().UUIDString}"
+        try {
+            FileSystem.SYSTEM.write(file) { write(bytes) }
+            assetOf(file.toString(), mime)?.let { look(it) }
+        } catch (_: IOException) {
+            null
+        } finally {
+            FileSystem.SYSTEM.delete(file, mustExist = false)
+        }
+    }
 
-    override suspend fun ofAddress(url: String): VideoInfo? = null
+    override suspend fun ofAddress(url: String): VideoInfo? = assetOf(url)?.let { look(it) }
+
+    private suspend fun look(asset: AVURLAsset): VideoInfo? {
+        val length = lengthOf(asset)
+        val frame = firstFrame(asset)
+        return if (length == null && frame == null) null else VideoInfo(frame, length)
+    }
+
+    private suspend fun lengthOf(asset: AVURLAsset): Long? {
+        suspendCancellableCoroutine { asset.loadValuesAsynchronouslyForKeys(listOf(LENGTH)) { it.resume(Unit) } }
+        if (asset.statusOfValueForKey(LENGTH, error = null) != AVKeyValueStatusLoaded) return null
+        return CMTimeGetSeconds(asset.duration).takeIf { it.isFinite() && it > 0 }?.let { (it * 1000).toLong() }
+    }
+
+    private suspend fun firstFrame(asset: AVURLAsset): ImageBitmap? {
+        val frames = AVAssetImageGenerator.assetImageGeneratorWithAsset(asset)
+        frames.appliesPreferredTrackTransform = true
+        frames.maximumSize = CGSizeMake(TILE_IMAGE_PX.toDouble(), TILE_IMAGE_PX.toDouble())
+        return suspendCancellableCoroutine { answer ->
+            answer.invokeOnCancellation { frames.cancelAllCGImageGeneration() }
+            frames.generateCGImageAsynchronouslyForTime(CMTimeMake(0, 1)) { image, _, _ -> answer.resume(image?.let(::bitmapOf)) }
+        }
+    }
+
+    private const val LENGTH = "duration"
 }

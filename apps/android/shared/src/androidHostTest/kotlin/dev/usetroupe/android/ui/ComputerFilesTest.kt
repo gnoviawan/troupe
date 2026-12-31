@@ -262,4 +262,63 @@ class ComputerFilesTest {
         next.read(all[2])
         assertEquals(listOf(true, false, true), all.map { next.kept(it) != null })
     }
+
+    private suspend fun ComputerFiles.parts(file: ComputerFile, back: suspend () -> Unit = {}) = (open(file, back) as ComputerFiles.Opened.InParts).parts
+
+    @Test
+    fun `a player reads a video where it is and is kept waiting for no other part`() = runBlocking {
+        val video = Random(2).nextBytes(1_300_000)
+        host.files[sales.path] = video
+        val parts = files().parts(sales)
+
+        assertEquals(1_300_000L, parts.size)
+        assertArrayEquals(video.copyOfRange(0, 1_000), parts.read(0, 1_000))
+        assertEquals("the first part came with its size", listOf(0L), host.asked.map { it.second })
+        assertArrayEquals("the end, before the middle", video.copyOfRange(1_299_000, 1_300_000), parts.read(1_299_000, 5_000))
+        assertArrayEquals("no further than one part", video.copyOfRange(131_000, 131_072), parts.read(131_000, 5_000))
+        assertEquals(0, parts.read(1_300_000, 5_000)!!.size)
+        assertEquals(listOf(0L, 9 * 131_072L), host.asked.map { it.second })
+
+        parts.close()
+        assertEquals("half a video is not kept", emptyList<String>(), folder().list().orEmpty().toList())
+    }
+
+    @Test
+    fun `a video that was read to its end is on the phone`() = runBlocking {
+        val video = Random(3).nextBytes(300_000)
+        host.files[sales.path] = video
+        val files = files()
+        val parts = files.parts(sales)
+        for (at in listOf(200_000L, 0L, 262_144L)) parts.read(at, 10)
+
+        assertArrayEquals(video, files.kept(sales)!!.toFile().readBytes())
+        assertArrayEquals("and still plays", video.copyOfRange(5, 15), parts.read(5, 10))
+        parts.close()
+        assertEquals(1, folder().list().orEmpty().size)
+        assertTrue(files.open(sales) {} is ComputerFiles.Opened.Whole)
+    }
+
+    @Test
+    fun `a video waits for its computer and ends when it is another one there`() = runBlocking {
+        host.files[sales.path] = ByteArray(300_000)
+        var waited = 0
+        val parts = files().parts(sales) {
+            waited++
+            host.away = false
+        }
+        host.away = true
+        assertEquals(10, parts.read(200_000, 10)?.size)
+        assertEquals(1, waited)
+
+        host.files[sales.path] = ByteArray(290_000)
+        assertEquals(null, parts.read(270_000, 10))
+        parts.close()
+    }
+
+    @Test
+    fun `a video too large for the phone is not begun`() = runBlocking {
+        host.files[sales.path] = ByteArray(300_000)
+        val open = files(keptBytes = 200_000).open(sales) {} as ComputerFiles.Opened.Whole
+        assertEquals(ComputerFiles.Answer.Missing(MediaFailure.TooLarge(300_000, 200_000)), open.answer)
+    }
 }
