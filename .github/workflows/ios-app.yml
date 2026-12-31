@@ -1,11 +1,14 @@
 name: iOS app
 
-# The parts of the iPhone app that need a Mac. Simulator only: no signing, no Apple secrets.
+# The iPhone app. Simulator only: no signing, no Apple secrets. A pull request builds Debug, since a Release
+# framework takes three quarters of an hour to link; that one is for a manual run here and for TestFlight.
 # Design system: :core:design's tests on an iPhone simulator, the shared ones and those of the
 # iPhone's own drawing of logos and pictures.
-# Simulator: the app as a Release build, and apps/ios/TroupeUITests walking through it. The artifact
-# `ios-evidence` has the film of the walk and its pictures, dark and light.
-# Phone: the same app linked for a device, unsigned, and its size (`ios-app-size`).
+# Simulator: apps/ios/TroupeUITests walking through the parts of the design system and through the real app,
+# which pairs with a real troupe-server on the same Mac. The artifact `ios-evidence` has the films of both
+# walks and their pictures, dark and light, and the time of a cold start.
+# Compile: every shared module for a phone, on Linux, without the link.
+# Phone: on a manual run, the app linked for a device, unsigned, and its size (`ios-app-size`).
 
 on:
   pull_request:
@@ -16,7 +19,9 @@ on:
       - 'apps/ios/**'
       - '!apps/ios/testflight/**'
       - 'apps/android/core/**'
+      - 'apps/android/feature/**'
       - 'apps/android/shared/**'
+      - 'apps/android/e2e/*.ts'
       - 'apps/android/build-logic/**'
       - 'apps/android/gradle/**'
   # Only these runs save the Gradle cache that the pull requests read.
@@ -27,7 +32,9 @@ on:
       - 'apps/ios/**'
       - '!apps/ios/testflight/**'
       - 'apps/android/core/**'
+      - 'apps/android/feature/**'
       - 'apps/android/shared/**'
+      - 'apps/android/e2e/*.ts'
       - 'apps/android/build-logic/**'
       - 'apps/android/gradle/**'
   workflow_dispatch:
@@ -36,6 +43,11 @@ on:
         description: 'Only build for the simulator and film the walk: one Mac job in place of three.'
         default: false
         type: boolean
+      configuration:
+        description: 'What the walk runs. The times and the film of Release are those people get.'
+        default: Debug
+        type: choice
+        options: [Debug, Release]
 
 permissions:
   contents: read
@@ -65,15 +77,6 @@ jobs:
         working-directory: apps/android
         run: ./gradlew :core:design:iosSimulatorArm64Test --device "$UDID"
 
-      # The tests above run on the simulator's target only.
-      - name: Compile the shared modules for a phone
-        if: ${{ !cancelled() }}
-        working-directory: apps/android
-        run: >
-          ./gradlew --continue
-          :core:model:compileKotlinIosArm64 :core:net:compileKotlinIosArm64 :core:terminal:compileKotlinIosArm64
-          :core:cards:compileKotlinIosArm64 :core:data:compileKotlinIosArm64 :core:design:compileKotlinIosArm64
-
       - name: Upload test results
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
@@ -82,13 +85,44 @@ jobs:
           path: apps/android/core/design/build/test-results/
           if-no-files-found: error
 
+  compile:
+    name: Compile the shared modules for a phone
+    if: ${{ !inputs.walk }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/feat/ios' }}
+
+      - name: Compile
+        working-directory: apps/android
+        run: ./gradlew :shared:compileKotlinIosArm64
+
   simulator:
     name: Build for the simulator and walk through it
     runs-on: macos-15
-    timeout-minutes: 60
+    timeout-minutes: 100
     env:
+      CONFIGURATION: ${{ inputs.configuration || 'Debug' }}
       OUT: ${{ github.workspace }}/apps/ios/build/evidence
       DERIVED: ${{ github.workspace }}/apps/ios/build/xcode
+      TROUPE_SERVER_BIN: ${{ github.workspace }}/apps/ios/build/server/troupe-server
+      # The newest release whose server speaks the app's version of the protocol. Building it here would take half an hour.
+      SERVER_TAG: v0.8.0
+      SERVER_SHA256: 79af2f5bb425077c9489bbcde9e39609119b624ae7a76d7242e61e0e277c4bee
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -97,8 +131,24 @@ jobs:
 
       - name: Set up the Mac
         uses: ./apps/ios/ci/setup
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
-          simulator: 'true'
+          bun-version: 1.3.x
+
+      - name: Fetch troupe-server
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          name="troupe-rune-${SERVER_TAG#v}-macos-aarch64.tar.gz"
+          gh release download "$SERVER_TAG" -R "$GITHUB_REPOSITORY" -p "$name" -D "$RUNNER_TEMP"
+          echo "$SERVER_SHA256  $RUNNER_TEMP/$name" | shasum -a 256 -c -
+          mkdir -p "$(dirname "$TROUPE_SERVER_BIN")"
+          tar -xzf "$RUNNER_TEMP/$name" -C "$RUNNER_TEMP"
+          find "$RUNNER_TEMP" -name troupe-server -type f -exec cp {} "$TROUPE_SERVER_BIN" \;
+          "$TROUPE_SERVER_BIN" --version
 
       - name: Build
         working-directory: apps/ios
@@ -107,11 +157,22 @@ jobs:
           brew install xcodegen ffmpeg
           xcodegen generate
           mkdir -p "$OUT"
-          xcodebuild build-for-testing -project Troupe.xcodeproj -scheme Troupe \
-            -destination "id=$UDID" -derivedDataPath "$DERIVED" 2>&1 | tee "$RUNNER_TEMP/build.log" \
-            | grep -E "error:|^e: |warning: .*(kt|swift)|What went wrong|FAILED|SUCCEEDED" || { tail -80 "$RUNNER_TEMP/build.log"; exit 1; }
+          xcodebuild build-for-testing -project Troupe.xcodeproj -scheme Troupe -configuration "$CONFIGURATION" \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$DERIVED" 2>&1 | tee "$OUT/build.log" \
+            | grep -E "error:|^e: |warning: .*(kt|swift)|What went wrong|FAILED|SUCCEEDED" || { tail -80 "$OUT/build.log"; exit 1; }
 
-      - name: Walk
+      # Not before the build, which needs the memory.
+      - name: Boot a simulator
+        run: |
+          set -euo pipefail
+          udid=$(python3 apps/ios/ci/boot_simulator.py)
+          echo "UDID=$udid" >> "$GITHUB_ENV"
+
+      - name: Walk through the real app
+        run: apps/ios/e2e/app.sh
+
+      - name: Walk through the design system
+        if: ${{ !cancelled() && env.UDID != '' && env.CONFIGURATION == 'Debug' }}
         run: apps/ios/ci/walk.sh
 
       - name: Upload evidence
@@ -123,9 +184,9 @@ jobs:
 
   device:
     name: Build unsigned for a phone
-    if: ${{ !inputs.walk }}
+    if: ${{ github.event_name == 'workflow_dispatch' && !inputs.walk }}
     runs-on: macos-15
-    timeout-minutes: 60
+    timeout-minutes: 100
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
