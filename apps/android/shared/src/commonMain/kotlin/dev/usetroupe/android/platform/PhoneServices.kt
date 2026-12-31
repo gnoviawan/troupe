@@ -54,6 +54,9 @@ interface PhoneServices {
     val push: PushTransport
     val board: NoticeBoard
 
+    /** This app can receive them at all. Without it Settings has no page for them. */
+    val notifies: Boolean get() = true
+
     /** A button on a notification can wait for the phone's unlock. */
     val canAskToUnlock: Boolean
 

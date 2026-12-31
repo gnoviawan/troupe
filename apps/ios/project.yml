@@ -38,6 +38,10 @@ targets:
       - path: ../android/core/design/src/androidMain/res/font
         type: folder
         buildPhase: resources
+      # The document around a page an agent wrote.
+      - path: ../android/feature/chat/src/androidMain/res/raw
+        type: folder
+        buildPhase: resources
     preBuildScripts:
       - name: Build the shared framework
         # Gradle knows best what is out of date.
@@ -45,7 +49,8 @@ targets:
         script: |
           set -e
           cd "$SRCROOT/../android"
-          ./gradlew :shared:embedAndSignAppleFrameworkForXcode
+          ./gradlew :shared:embedAndSignAppleFrameworkForXcode :shared:iosComposeResources
+          ditto shared/build/compose-resources "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/compose-resources"
     info:
       path: Troupe/Info.plist
       properties:
@@ -70,6 +75,15 @@ targets:
         UIApplicationSupportsIndirectInputEvents: true
         # Compose draws at 120 frames a second only with this key.
         CADisableMinimumFrameDurationOnPhone: true
+        # Plain http and ws only to computers at home: by address, by a name without a dot or in .local, and
+        # in the person's own tailnet, which is encrypted. The app has its own switch for it, off at first.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+          NSExceptionDomains:
+            ts.net:
+              NSIncludesSubdomains: true
+              NSExceptionAllowsInsecureHTTPLoads: true
+        NSLocalNetworkUsageDescription: Troupe connects to your own computer in the same network.
         NSCameraUsageDescription: Troupe uses the camera to scan the pairing code on your computer and to take pictures you add to a chat.
         NSMicrophoneUsageDescription: Troupe uses the microphone while you dictate a message.
         NSSpeechRecognitionUsageDescription: Troupe turns what you say into the text of a message.
