@@ -3,6 +3,9 @@ package dev.usetroupe.android.feature.hosts
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 
+/** This app reads a pairing code with the camera. */
+internal expect val scansCodes: Boolean
+
 /**
  * A live camera preview with QR analysis, bound to the current lifecycle. `torchOn` follows the
  * screen's flashlight control. A host that pairs with a code never leaves this screen without one,
