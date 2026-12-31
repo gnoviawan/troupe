@@ -69,6 +69,6 @@ class AppleSpeechTest {
         var known: SpeechSupport? = null
         AppleSpeechEngine().support { known = it }
         assertEquals("id-ID", known.tagFor("id"))
-        assertEquals("en-US", known.tagFor("en-ID"))
+        assertEquals("en-ID", known.tagFor("en-ID"), "iOS knows English of many places")
     }
 }
