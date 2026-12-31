@@ -251,6 +251,8 @@ fn transcripts(roots: &[TranscriptRoot], oldest: SystemTime) -> Vec<(TranscriptA
 }
 
 type Read<'a> = &'a (TranscriptAgent, Transcript);
+/// When a request ran, on which model, and its counts so far.
+type Counted = (DateTime<Utc>, Arc<str>, Tokens);
 
 /// Sum the requests of the days `day_of` accepts. A request in two transcripts
 /// counts once: a resumed Claude chat and a forked Codex chat start with a copy
@@ -263,8 +265,7 @@ fn sum<'a>(
     let mut transcripts: Vec<Read<'a>> = transcripts.collect();
     transcripts.sort_by_key(|(_, transcript)| transcript.codex.is_fork());
 
-    let mut keyed: HashMap<(TranscriptAgent, u64), (DateTime<Utc>, Arc<str>, Tokens)> =
-        HashMap::new();
+    let mut keyed: HashMap<(TranscriptAgent, u64), Counted> = HashMap::new();
     let mut totals: BTreeMap<(NaiveDate, TranscriptAgent, Arc<str>), Tokens> = BTreeMap::new();
     let mut add = |agent, at, model: &Arc<str>, tokens: Tokens| {
         if let Some(day) = day_of(at) {
