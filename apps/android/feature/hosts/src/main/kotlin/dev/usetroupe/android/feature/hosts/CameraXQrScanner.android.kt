@@ -36,21 +36,13 @@ import com.google.mlkit.vision.common.InputImage
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
 
-/**
- * The barcode seam. The real implementation is [MlKitQrScanner]; screenshots and tests pass a fake
- * so nothing touches a camera.
- */
-fun interface QrScanner {
-    /** Decode one camera frame; [onCode] receives the first QR payload in it. */
-    fun scan(image: ImageProxy, onCode: (String) -> Unit)
-}
-
 /** ML Kit barcode scanning (`com.google.mlkit:barcode-scanning`, bundled model, offline). */
 @androidx.annotation.OptIn(androidx.camera.core.ExperimentalGetImage::class)
-class MlKitQrScanner : QrScanner {
+private class MlKitQrScanner {
     private val client = BarcodeScanning.getClient()
 
-    override fun scan(image: ImageProxy, onCode: (String) -> Unit) {
+    /** Decode one camera frame; [onCode] receives the first QR payload in it. */
+    fun scan(image: ImageProxy, onCode: (String) -> Unit) {
         val media = image.image
         if (media == null) {
             image.close()
@@ -89,12 +81,11 @@ fun CameraXScannerPreview(
     modifier: Modifier = Modifier,
     torchOn: Boolean = false,
     onCode: (String) -> Unit,
-    scanner: QrScanner = remember { MlKitQrScanner() },
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val currentOnCode by rememberUpdatedState(onCode)
-    val currentScanner by rememberUpdatedState(scanner)
+    val scanner = remember { MlKitQrScanner() }
     val previewView = remember {
         PreviewView(context).apply {
             scaleType = PreviewView.ScaleType.FILL_CENTER
@@ -128,7 +119,7 @@ fun CameraXScannerPreview(
                             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                             .build()
                         analysis.setAnalyzer(executor) { image ->
-                            currentScanner.scan(image) { code ->
+                            scanner.scan(image) { code ->
                                 val now = System.currentTimeMillis()
                                 val previous = lastDelivery.get()
                                 if (now - previous >= 1000 && lastDelivery.compareAndSet(previous, now)) {

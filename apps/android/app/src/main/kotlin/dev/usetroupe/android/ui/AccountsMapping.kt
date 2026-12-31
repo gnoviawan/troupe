@@ -10,13 +10,19 @@ import dev.usetroupe.android.core.data.domain.SetupResult
 import dev.usetroupe.android.core.data.domain.SignInState
 import dev.usetroupe.android.core.data.domain.UsageLevel
 import dev.usetroupe.android.core.data.domain.UsageWindow
+import dev.usetroupe.android.core.design.PhoneClock
 import dev.usetroupe.android.core.design.againWithPhoneClock
-import dev.usetroupe.android.core.design.clockTime
 import dev.usetroupe.android.core.model.AccountProvider
 import dev.usetroupe.android.core.model.AccountUsageStatus
 import dev.usetroupe.android.core.model.ProjectId
 import dev.usetroupe.android.core.model.SubagentProfile
 import dev.usetroupe.android.core.model.SubagentSettings
+import dev.usetroupe.android.core.model.platform.Locale
+import dev.usetroupe.android.core.model.platform.clockTime
+import dev.usetroupe.android.core.model.platform.defaultLocale
+import dev.usetroupe.android.core.model.platform.epochMillis
+import dev.usetroupe.android.core.model.platform.formatted
+import dev.usetroupe.android.core.model.platform.localTime
 import dev.usetroupe.android.feature.settings.SettingsRow
 import dev.usetroupe.android.feature.settings.accounts.AccountsCopy
 import dev.usetroupe.android.feature.settings.accounts.AccountsList
@@ -33,10 +39,6 @@ import dev.usetroupe.android.feature.settings.subagents.SubagentKind
 import dev.usetroupe.android.feature.settings.subagents.SubagentRules
 import dev.usetroupe.android.feature.settings.subagents.SubagentsCopy
 import dev.usetroupe.android.session.HostWorkspace
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -48,6 +50,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.datetime.TimeZone
 
 /** The time now and again each minute, and when the phone's clock setting changed, for a page that says when something is or was. */
 internal fun everyMinute(clock: () -> Long): Flow<Long> = flow {
@@ -148,7 +151,7 @@ object AccountsMapping {
     val accountsRow: ComputerRowSource = { ws ->
         accountStates(ws).map { states ->
             if (states.values.all { it == AccountsState.Unsupported }) return@map null
-            val now = System.currentTimeMillis()
+            val now = epochMillis()
             val fullest = states.values.filterIsInstance<AccountsState.Loaded>()
                 .mapNotNull { it.value.default?.fullest(now) }
                 .maxByOrNull { it.percentUsed }
@@ -171,8 +174,8 @@ object AccountsMapping {
         states: Map<AccountProvider, AccountsState>,
         entries: List<ComposerAgentEntry>,
         nowMs: Long,
-        zone: ZoneId = ZoneId.systemDefault(),
-        locale: Locale = Locale.getDefault(),
+        zone: TimeZone = TimeZone.currentSystemDefault(),
+        locale: Locale = defaultLocale(),
     ): AccountsList {
         val loaded = states.values.filterIsInstance<AccountsState.Loaded>().map { it.value }
         val asked = states.values.none { it == AccountsState.NotLoaded }
@@ -185,14 +188,14 @@ object AccountsMapping {
         }
     }
 
-    private fun provider(shown: ProviderAccounts, entries: List<ComposerAgentEntry>, nowMs: Long, zone: ZoneId, locale: Locale) = ProviderAccountsUi(
+    private fun provider(shown: ProviderAccounts, entries: List<ComposerAgentEntry>, nowMs: Long, zone: TimeZone, locale: Locale) = ProviderAccountsUi(
         provider = shown.provider,
         logo = entries.firstOrNull { it.configId == shown.provider.configId }?.let(ChatMapping::logo),
         accounts = shown.accounts.map { account(it, nowMs, zone, locale) },
         switchesAtLimit = shown.autoSwitch.takeIf { shown.accounts.size > 1 || shown.autoSwitch },
     )
 
-    private fun account(account: Account, nowMs: Long, zone: ZoneId, locale: Locale): SettingsAccount {
+    private fun account(account: Account, nowMs: Long, zone: TimeZone, locale: Locale): SettingsAccount {
         val works = account.signIn == SignInState.SignedIn || account.signIn == SignInState.Unknown
         val login = when (account.signIn) {
             SignInState.SignedOut -> AccountsCopy.SIGNED_OUT
@@ -219,8 +222,8 @@ object AccountsMapping {
         shown: ProviderAccounts,
         project: ProjectId,
         nowMs: Long,
-        zone: ZoneId = ZoneId.systemDefault(),
-        locale: Locale = Locale.getDefault(),
+        zone: TimeZone = TimeZone.currentSystemDefault(),
+        locale: Locale = defaultLocale(),
     ): ProjectAccountUi? {
         if (shown.accounts.size < 2) return null
         val accounts = shown.accounts.map { account(it, nowMs, zone, locale) }
@@ -256,7 +259,7 @@ object AccountsMapping {
         AccountUsageStatus.Ok, AccountUsageStatus.SignedOut -> null
     }
 
-    private fun usage(window: UsageWindow, nowMs: Long, zone: ZoneId, locale: Locale): UsageLine {
+    private fun usage(window: UsageWindow, nowMs: Long, zone: TimeZone, locale: Locale): UsageLine {
         val used = "${window.percentUsed.roundToInt()}%"
         val resetsAt = window.resetsAt
         return when {
@@ -272,12 +275,12 @@ object AccountsMapping {
     }
 
     /** "18:40" within a day, "Thu" within a week, "4 Jan" after that, in the phone's own way of writing them. */
-    internal fun resetTime(at: Long, nowMs: Long, zone: ZoneId, locale: Locale): String {
-        val time = Instant.ofEpochMilli(at).atZone(zone)
+    internal fun resetTime(at: Long, nowMs: Long, zone: TimeZone, locale: Locale): String {
+        val time = localTime(at, zone)
         return when {
-            at - nowMs < DAY_MS -> clockTime(time, locale)
-            at - nowMs < 7 * DAY_MS -> DateTimeFormatter.ofPattern("EEE", locale).format(time)
-            else -> DateTimeFormatter.ofPattern("d MMM", locale).format(time)
+            at - nowMs < DAY_MS -> time.clockTime(PhoneClock.hours24.value, locale)
+            at - nowMs < 7 * DAY_MS -> time.formatted("EEE", locale)
+            else -> time.formatted("d MMM", locale)
         }
     }
 

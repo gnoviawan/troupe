@@ -30,6 +30,7 @@ import dev.usetroupe.android.core.model.ToolKind
 import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.FakeWorkspace
 import dev.usetroupe.android.fakes.Fixtures
+import dev.usetroupe.android.fakes.mediaOf
 import dev.usetroupe.android.feature.chat.composer.ComposerDraft
 import dev.usetroupe.android.feature.chat.composer.ComposerEvent
 import dev.usetroupe.android.feature.chat.composer.ComposerNotice
@@ -71,7 +72,7 @@ class AnsweringInTheChatTest {
     private val ws = FakeWorkspace()
 
     private fun TestScope.open(compute: CoroutineDispatcher = main.dispatcher): ChatViewModel {
-        val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), compute = compute, computerName = flowOf("Studio"))
+        val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), compute = compute, computerName = flowOf("Studio"), mediaLoader = mediaOf())
         backgroundScope.launch { vm.composer.collect {} }
         backgroundScope.launch { vm.status.collect {} }
         vm.show("c1")

@@ -1,21 +1,25 @@
 package dev.usetroupe.android.session
 
-import android.content.Context
 import dev.usetroupe.android.core.data.domain.ProjectIcon
 import dev.usetroupe.android.core.data.domain.ProjectIconStore
 import dev.usetroupe.android.core.model.TroupeJson
-import java.io.File
-import java.io.IOException
+import dev.usetroupe.android.platform.children
+import dev.usetroupe.android.platform.disk
+import dev.usetroupe.android.platform.ioDispatcher
+import dev.usetroupe.android.platform.readText
+import dev.usetroupe.android.platform.remove
+import dev.usetroupe.android.platform.replaceText
 import kotlin.coroutines.CoroutineContext
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
+import okio.IOException
+import okio.Path
 
 /** [ProjectIconStore] as a folder for each computer in [folder], with a file for each project that has an icon. */
-class ProjectIconFiles(private val folder: File, private val io: CoroutineContext = Dispatchers.IO) : ProjectIconStore {
+class ProjectIconFiles(private val folder: Path, private val io: CoroutineContext = ioDispatcher) : ProjectIconStore {
     /** The one project of a file, by its id. */
     private val kept = MapSerializer(String.serializer(), ProjectIcon.serializer())
 
@@ -25,7 +29,7 @@ class ProjectIconFiles(private val folder: File, private val io: CoroutineContex
     private var folders: Set<String>? = null
 
     override suspend fun load(hostId: String): Map<String, ProjectIcon> = withContext(io) {
-        of(hostId).listFiles().orEmpty().filter { it.extension == JSON }.flatMap { read(it).entries }.associate { it.toPair() }
+        of(hostId).children().filter { it.name.endsWith(JSON) }.flatMap { read(it).entries }.associate { it.toPair() }
     }
 
     override suspend fun save(hostId: String, projectId: String, icon: ProjectIcon?) = withContext(io) { lock.withLock { write(hostId, projectId, icon) } }
@@ -33,16 +37,13 @@ class ProjectIconFiles(private val folder: File, private val io: CoroutineContex
     private fun write(hostId: String, projectId: String, icon: ProjectIcon?) {
         // An answer can still come in for a computer that was just removed.
         if (folders?.contains(fileNameOf(hostId)) == false) return
-        val file = File(of(hostId), "${fileNameOf(projectId)}.$JSON")
+        val file = of(hostId) / "${fileNameOf(projectId)}$JSON"
         try {
             if (icon == null) {
-                file.delete()
+                file.remove()
             } else {
-                file.parentFile?.mkdirs()
-                // Whole or not at all: the app can be killed while it writes.
-                val next = File(file.path + ".new")
-                next.writeText(TroupeJson.encodeToString(kept, mapOf(projectId to icon)))
-                next.renameTo(file)
+                disk.createDirectories(of(hostId))
+                file.replaceText(TroupeJson.encodeToString(kept, mapOf(projectId to icon)))
             }
         } catch (_: IOException) {
             // It is asked for again.
@@ -54,11 +55,11 @@ class ProjectIconFiles(private val folder: File, private val io: CoroutineContex
         val names = hostIds.mapTo(HashSet(), ::fileNameOf)
         lock.withLock {
             folders = names
-            folder.listFiles().orEmpty().filterNot { it.name in names }.forEach { it.deleteRecursively() }
+            folder.children().filterNot { it.name in names }.forEach(Path::remove)
         }
     }
 
-    private fun read(file: File): Map<String, ProjectIcon> = try {
+    private fun read(file: Path): Map<String, ProjectIcon> = try {
         TroupeJson.decodeFromString(kept, file.readText())
     } catch (_: IOException) {
         emptyMap()
@@ -67,12 +68,9 @@ class ProjectIconFiles(private val folder: File, private val io: CoroutineContex
         emptyMap()
     }
 
-    private fun of(hostId: String) = File(folder, fileNameOf(hostId))
+    private fun of(hostId: String) = folder / fileNameOf(hostId)
 
-    companion object {
-        private const val JSON = "json"
-
-        /** Out of the phone's backup, like the kept lists. */
-        fun create(context: Context): ProjectIconFiles = ProjectIconFiles(File(context.noBackupFilesDir, "project_icons"))
+    private companion object {
+        const val JSON = ".json"
     }
 }

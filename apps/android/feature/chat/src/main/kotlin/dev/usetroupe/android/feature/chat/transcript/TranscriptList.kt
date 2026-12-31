@@ -7,7 +7,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -17,19 +16,17 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -75,9 +72,10 @@ import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeSpinner
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.design.troupeShadow
+import dev.usetroupe.android.feature.chat.keyboardShown
 import dev.usetroupe.android.feature.chat.transcript.cards.CardReading
 import dev.usetroupe.android.feature.chat.transcript.cards.LocalCardReading
-import dev.usetroupe.android.core.design.troupeShadow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
@@ -127,7 +125,6 @@ private val ChatTranscriptUiState.lastIndex: Int
  * scroll, keeps its place when older rows are prepended, and shows the older-history row, the jump
  * button and the 24dp edge fades.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun TranscriptList(
     state: ChatTranscriptUiState,
@@ -228,7 +225,7 @@ internal fun TranscriptList(
     }
 
     // The keyboard opening jumps to the end once (`AgentChatPanel.tsx:316-337`), but not for a card's own field.
-    val imeVisible = WindowInsets.isImeVisible
+    val imeVisible = keyboardShown()
     LaunchedEffect(imeVisible) {
         if (imeVisible && !reading.typing) {
             follow.pinned = true

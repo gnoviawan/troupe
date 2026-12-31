@@ -17,7 +17,6 @@ import dev.usetroupe.android.feature.settings.accounts.UsageLine
 import dev.usetroupe.android.feature.settings.agents.SignInEvent
 import dev.usetroupe.android.feature.settings.agents.SignInStep
 import dev.usetroupe.android.session.HostWorkspace
-import java.time.ZoneId
 import java.util.Locale
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,6 +25,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.datetime.TimeZone
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -75,7 +75,7 @@ class AccountsViewModelTest {
 
     @Test
     fun aResetIsATimeWithinADayAndADayAfterThat() {
-        fun at(ms: Long) = AccountsMapping.resetTime(ms, AccountFrames.NOW, ZoneId.of("UTC"), Locale.GERMANY)
+        fun at(ms: Long) = AccountsMapping.resetTime(ms, AccountFrames.NOW, TimeZone.UTC, Locale.GERMANY)
         assertEquals("18:40", at(1_798_396_800_000))
         assertEquals("Do", at(1_798_707_600_000).trimEnd('.'))
         assertEquals("16 Jan.", at(AccountFrames.NOW + 20 * 86_400_000L))

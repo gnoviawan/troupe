@@ -2,8 +2,8 @@ package dev.usetroupe.android.ui
 
 import dev.usetroupe.android.core.design.PhoneClock
 import java.time.Instant
-import java.time.ZoneOffset
 import java.util.Locale
+import kotlinx.datetime.TimeZone
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -11,7 +11,7 @@ import org.junit.Test
 /** Every page writes a time of day as the phone's clock setting says. */
 class PhoneClockWordsTest {
     private val now = ms("2026-12-20T16:00:00Z")
-    private val utc = ZoneOffset.UTC
+    private val utc = TimeZone.UTC
 
     private fun ms(at: String) = Instant.parse(at).toEpochMilli()
 

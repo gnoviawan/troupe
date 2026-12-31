@@ -17,6 +17,9 @@ import dev.usetroupe.android.core.data.github.GithubStateFilter
 import dev.usetroupe.android.core.data.workspace.WorkspaceResult
 import dev.usetroupe.android.core.data.workspace.isReadOnly
 import dev.usetroupe.android.core.design.ToastMessage
+import dev.usetroupe.android.core.model.platform.Locale
+import dev.usetroupe.android.core.model.platform.defaultLocale
+import dev.usetroupe.android.core.model.platform.epochMillis
 import dev.usetroupe.android.feature.chat.github.CheckTone
 import dev.usetroupe.android.feature.chat.github.GithubChecksBody
 import dev.usetroupe.android.feature.chat.github.GithubChecksEvent
@@ -40,8 +43,6 @@ import dev.usetroupe.android.feature.projects.github.GithubHomeUiState
 import dev.usetroupe.android.feature.projects.github.GithubSegment
 import dev.usetroupe.android.feature.projects.shell.ScopeLink
 import dev.usetroupe.android.session.SessionPort
-import java.time.ZoneId
-import java.util.Locale
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
@@ -63,6 +64,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.datetime.TimeZone
 
 /**
  * The GitHub tab: the active project's repository through the computer's `gh`
@@ -74,9 +76,9 @@ import kotlinx.coroutines.launch
 class GithubViewModel(
     private val sessions: SessionPort,
     private val computerName: () -> String? = { null },
-    private val clock: () -> Long = System::currentTimeMillis,
-    private val zone: ZoneId = ZoneId.systemDefault(),
-    private val locale: Locale = Locale.getDefault(),
+    private val clock: () -> Long = ::epochMillis,
+    private val zone: TimeZone = TimeZone.currentSystemDefault(),
+    private val locale: Locale = defaultLocale(),
 ) : ViewModel() {
     private val model = MutableStateFlow(GithubModel())
     private var opened = false

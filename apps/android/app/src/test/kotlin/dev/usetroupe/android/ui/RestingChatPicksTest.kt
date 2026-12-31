@@ -6,6 +6,7 @@ import dev.usetroupe.android.core.data.domain.ReopenResult
 import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.FakeWorkspace
 import dev.usetroupe.android.fakes.Fixtures
+import dev.usetroupe.android.fakes.mediaOf
 import dev.usetroupe.android.feature.chat.composer.ComposerDraft
 import dev.usetroupe.android.feature.chat.composer.ComposerEvent
 import dev.usetroupe.android.feature.chat.composer.ComposerNotice
@@ -35,7 +36,7 @@ class RestingChatPicksTest {
 
     /** Chat c2, which has no agent. */
     private fun TestScope.openChat(): ChatViewModel {
-        val chat = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), clock = { Fixtures.NOW }, compute = main.dispatcher)
+        val chat = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), clock = { Fixtures.NOW }, compute = main.dispatcher, mediaLoader = mediaOf())
         backgroundScope.launch { chat.composer.collect {} }
         chat.show("c2")
         runCurrent()

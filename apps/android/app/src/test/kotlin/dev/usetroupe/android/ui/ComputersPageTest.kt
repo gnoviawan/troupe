@@ -16,6 +16,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.datetime.TimeZone
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -57,15 +58,15 @@ class ComputersPageTest {
         assertNull(ShellMapping.lastSeenLong(0, now))
         val dec2 = java.time.LocalDate.of(2026, 12, 2).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
         val dec21 = java.time.LocalDate.of(2026, 12, 21).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
-        assertEquals("2 Dec", ShellMapping.shortDate(dec2, dec21, ZoneOffset.UTC))
-        assertEquals("2 Dec 2026", ShellMapping.shortDate(dec2, dec21 + 365L * 86_400_000, ZoneOffset.UTC))
+        assertEquals("2 Dec", ShellMapping.shortDate(dec2, dec21, TimeZone.UTC))
+        assertEquals("2 Dec 2026", ShellMapping.shortDate(dec2, dec21 + 365L * 86_400_000, TimeZone.UTC))
         val hour = 3_600_000L
         val evening = dec21 + 20 * hour
-        assertEquals("today, 09:12", ShellMapping.lastSeenLong(dec21 + 9 * hour + 12 * 60_000, evening, ZoneOffset.UTC))
-        assertEquals("yesterday, 18:40", ShellMapping.lastSeenLong(dec21 - 6 * hour + 40 * 60_000, evening, ZoneOffset.UTC))
-        assertEquals("2 Dec", ShellMapping.lastSeenLong(dec2, evening, ZoneOffset.UTC))
-        assertEquals("2h", ShellMapping.lastSeenShort(evening - 2 * hour, evening, ZoneOffset.UTC))
-        assertEquals("2 Dec", ShellMapping.lastSeenShort(dec2, evening, ZoneOffset.UTC))
+        assertEquals("today, 09:12", ShellMapping.lastSeenLong(dec21 + 9 * hour + 12 * 60_000, evening, TimeZone.UTC))
+        assertEquals("yesterday, 18:40", ShellMapping.lastSeenLong(dec21 - 6 * hour + 40 * 60_000, evening, TimeZone.UTC))
+        assertEquals("2 Dec", ShellMapping.lastSeenLong(dec2, evening, TimeZone.UTC))
+        assertEquals("2h", ShellMapping.lastSeenShort(evening - 2 * hour, evening, TimeZone.UTC))
+        assertEquals("2 Dec", ShellMapping.lastSeenShort(dec2, evening, TimeZone.UTC))
     }
 
     @Test

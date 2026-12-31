@@ -11,15 +11,20 @@ import dev.usetroupe.android.core.data.session.HostSessionManager
 import dev.usetroupe.android.core.data.session.HostStatus
 import dev.usetroupe.android.core.data.session.RepositoryHostCredentialStore
 import dev.usetroupe.android.core.data.session.StoredConnectSession
+import dev.usetroupe.android.core.model.platform.epochMillis
 import dev.usetroupe.android.core.net.connect.ConnectError
 import dev.usetroupe.android.core.net.connect.ConnectResult
 import dev.usetroupe.android.core.net.connect.ConnectRoute
+import dev.usetroupe.android.core.net.connect.HttpOutcome
+import dev.usetroupe.android.core.net.connect.HttpRequest
+import dev.usetroupe.android.core.net.connect.HttpTransport
 import dev.usetroupe.android.core.net.log.ConnectionLog
 import dev.usetroupe.android.core.net.ws.RefusalReason
+import dev.usetroupe.android.core.net.ws.SocketFactory
 import dev.usetroupe.android.feature.hosts.HostsLogic.AddHostInput
+import dev.usetroupe.android.platform.ioDispatcher
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -33,8 +38,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import okhttp3.OkHttpClient
-import okhttp3.Request
 import dev.usetroupe.android.session.PendingEnrollments
 
 /**
@@ -59,10 +62,11 @@ class HostsController(
     private val enrollments: PendingEnrollments,
     private val manager: HostSessionManager,
     private val hostKeys: HostKeyManager,
-    private val http: OkHttpClient,
+    private val http: HttpTransport,
+    sockets: SocketFactory,
     private val scope: CoroutineScope,
-    private val clock: () -> Long = System::currentTimeMillis,
-    private val keyProbe: HostKeyProbe = HostKeyProbe(http),
+    private val clock: () -> Long = ::epochMillis,
+    private val keyProbe: HostKeyProbe = HostKeyProbe(sockets),
     /** Ends what this phone keeps on a computer (push messages) while the connection still stands. */
     private val beforeRemove: suspend (hostId: String) -> Unit = {},
     /** The same for every computer, while the account still opens the way to them. */
@@ -250,7 +254,7 @@ class HostsController(
 
     private suspend fun grantFor(saved: SavedHost): OpenHostResult {
         val session = activeSession() ?: return OpenHostResult.NeedsPairing(ERROR_NEEDS_PAIRING)
-        val signer = withContext(Dispatchers.IO) { hostKeys.signer(saved.hostId) }
+        val signer = withContext(ioDispatcher) { hostKeys.signer(saved.hostId) }
         return when (val result = gateway.createGrant(session.sessionToken, saved.hostId, signer)) {
             is ConnectResult.Success -> {
                 ConnectionLog.record(saved.hostId, "Connect grant issued, expires in ${(result.value.expiresAtMs - clock()) / 1000}s")
@@ -276,7 +280,7 @@ class HostsController(
         is ConnectError.RateLimited -> "429 retry after ${error.retryAfterSeconds ?: "?"}s"
         is ConnectError.Refused -> "${error.status} ${error.code}"
         is ConnectError.ServerError -> "${error.status}"
-        is ConnectError.Network -> "network: ${error.cause?.javaClass?.simpleName ?: "error"} ${error.cause?.message.orEmpty()}"
+        is ConnectError.Network -> "network: ${error.cause?.let { it::class.simpleName } ?: "error"} ${error.cause?.message.orEmpty()}"
         is ConnectError.Protocol -> "protocol: ${error.message}"
     }
 
@@ -298,15 +302,16 @@ class HostsController(
         sessions.load()?.takeUnless { it.isExpiredAt(clock()) }
 
     /** `GET {url}/health` → `hostId` (`host_routes.rs:39-80`); it carries no host key. */
-    private suspend fun healthHostId(url: String): String? = withContext(Dispatchers.IO) {
-        runCatching {
-            val request = Request.Builder().url(url.trimEnd('/') + "/health").get().build()
-            http.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return@use null
-                val body = response.body.string()
-                Json.parseToJsonElement(body).jsonObject["hostId"]?.jsonPrimitive?.content
-            }
-        }.getOrNull()
+    private suspend fun healthHostId(url: String): String? {
+        val answer = try {
+            http.execute(HttpRequest("GET", url.trimEnd('/') + "/health", headers = emptyMap(), body = null))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return null
+        }
+        if (answer !is HttpOutcome.Reply || answer.status !in 200..299) return null
+        return runCatching { Json.parseToJsonElement(answer.body).jsonObject["hostId"]?.jsonPrimitive?.content }.getOrNull()
     }
 
     private suspend fun guard(block: suspend () -> Boolean): Boolean = try {

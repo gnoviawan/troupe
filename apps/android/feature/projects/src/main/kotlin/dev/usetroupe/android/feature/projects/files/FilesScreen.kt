@@ -3,14 +3,11 @@ package dev.usetroupe.android.feature.projects.files
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.Text
@@ -40,6 +37,7 @@ import dev.usetroupe.android.core.design.TroupeToast
 import dev.usetroupe.android.core.design.sheet.SheetHost
 import dev.usetroupe.android.core.design.sheet.SheetRow
 import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
+import dev.usetroupe.android.feature.projects.keyboardShown
 import dev.usetroupe.android.feature.projects.shell.ScopeHeader
 import dev.usetroupe.android.feature.projects.shell.ScopeLink
 import dev.usetroupe.android.feature.projects.shell.ScopeUi
@@ -140,10 +138,9 @@ fun FilesScreen(
 }
 
 /** Reads the keyboard in its own scope; the tab bar steps aside while a field is typing. */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HiddenWhileTyping(content: @Composable () -> Unit) {
-    if (!WindowInsets.isImeVisible) content()
+    if (!keyboardShown()) content()
 }
 
 @Composable

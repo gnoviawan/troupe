@@ -1,6 +1,5 @@
 package dev.usetroupe.android.feature.chat.composer
 
-import android.view.accessibility.AccessibilityManager
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -39,7 +38,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalAccessibilityManager
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -64,6 +62,7 @@ import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.mirrorInRtl
 import dev.usetroupe.android.core.design.pressFill
+import dev.usetroupe.android.feature.chat.rememberReadsAloud
 import kotlinx.coroutines.delay
 
 /** A choice of at most this many short values stands open at the end of its line. */
@@ -129,11 +128,10 @@ private fun CloseSoon(picker: ModelPickerState, words: String, touches: Int, clo
     val before = remember { touches }
     val now by rememberUpdatedState(picker)
     val timeouts = LocalAccessibilityManager.current
-    val context = LocalContext.current
-    val reader = remember(context) { context.getSystemService(AccessibilityManager::class.java) }
+    val readsAloud = rememberReadsAloud()
     LaunchedEffect(touches) {
         if (touches != before) return@LaunchedEffect
-        if (reader?.isTouchExplorationEnabled == true) delay(ToastClock.readingMs(words))
+        if (readsAloud()) delay(ToastClock.readingMs(words))
         delay(timeouts?.calculateRecommendedTimeoutMillis(NOTHING_MS, containsText = true) ?: NOTHING_MS)
         if (now.path.lastOrNull() == ModelSheetRoute.Model) close()
     }

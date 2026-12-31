@@ -91,12 +91,10 @@ internal data class ConnectorPlace(
  * them all.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
-class ConnectorsViewModel internal constructor(
+class ConnectorsViewModel(
     private val sessions: SessionPort,
     private val callback: SignInCallback,
 ) : ViewModel() {
-    constructor(sessions: SessionPort) : this(sessions, LoopbackCallback())
-
     private val _dark = MutableStateFlow(false)
     internal val dark: StateFlow<Boolean> = _dark.asStateFlow()
 

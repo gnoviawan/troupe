@@ -17,6 +17,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.datetime.TimeZone
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -122,7 +123,7 @@ class ShownLinkTest {
     @Test
     fun sinceIsATimeTodayAndADayBefore() {
         fun at(day: Int, hour: Int) = LocalDateTime.of(2026, 12, day, hour, 2).toInstant(ZoneOffset.UTC).toEpochMilli()
-        fun label(day: Int, hour: Int) = sinceLabel(at(day, hour), nowMs = at(19, 20), zone = ZoneOffset.UTC, locale = Locale.UK)
+        fun label(day: Int, hour: Int) = sinceLabel(at(day, hour), nowMs = at(19, 20), zone = TimeZone.UTC, locale = Locale.UK)
         assertEquals("14:02", label(19, 14))
         assertEquals("yesterday", label(18, 14))
         assertEquals("12 Dec", label(12, 14))

@@ -34,6 +34,7 @@ import dev.usetroupe.android.core.design.TroupeLayout
 import dev.usetroupe.android.core.design.TroupeSpinner
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
+import dev.usetroupe.android.core.model.platform.epochMillis
 import kotlinx.coroutines.delay
 
 /**
@@ -166,10 +167,10 @@ private fun SecondaryButton(text: String, enabled: Boolean = true, onClick: () -
 /** `m:ss` since [sinceMs], ticking once a second. Not a live region: it would announce every tick. */
 @Composable
 private fun ElapsedSince(sinceMs: Long) {
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var now by remember { mutableLongStateOf(epochMillis()) }
     LaunchedEffect(sinceMs) {
         while (true) {
-            now = System.currentTimeMillis()
+            now = epochMillis()
             delay(1_000)
         }
     }

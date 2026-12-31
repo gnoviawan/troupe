@@ -1,6 +1,5 @@
 package dev.usetroupe.android.nav
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -9,10 +8,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -32,12 +29,14 @@ import dev.usetroupe.android.feature.projects.shell.TroupeTabBar
 import dev.usetroupe.android.feature.projects.shell.overToastFloor
 import dev.usetroupe.android.feature.projects.shell.toastFloor
 import dev.usetroupe.android.notifications.NoticeTaps
+import dev.usetroupe.android.platform.OnSystemBack
+import dev.usetroupe.android.platform.Phone
 import dev.usetroupe.android.ui.Gate
 import dev.usetroupe.android.ui.HostCover
 import kotlinx.coroutines.flow.filterNotNull
 
 /**
- * The single-activity navigation. The gate picks the root (sign in, no hosts, or the shell). The
+ * The navigation of the one window. The gate picks the root (sign in, no hosts, or the shell). The
  * shell is four tabs (Chats, Terminal, Files, GitHub), each with its own back stack ([TabStacks]);
  * a pushed screen (a chat, search, settings, the add-computer flow) covers the tab bar.
  * System and predictive back pop the tab on screen, a tab's root goes back to Chats, and back on
@@ -52,8 +51,8 @@ import kotlinx.coroutines.flow.filterNotNull
 @Composable
 fun TroupeApp(
     vms: AppViewModels,
+    phone: Phone,
     lastChat: suspend () -> String?,
-    onOpenUrl: (String) -> Unit,
     onExit: () -> Unit,
     /** Chats asked for by a tapped notification, also the one that started the app. */
     noticeTaps: NoticeTaps = remember { NoticeTaps() },
@@ -61,12 +60,8 @@ fun TroupeApp(
     onShowing: (chatId: String?) -> Unit = {},
     scanPreview: (@Composable (Modifier, Boolean, (String) -> Unit) -> Unit)? = null,
 ) {
-    val context = LocalContext.current
     val nav = rememberAppNav(vms.hosts.gate)
-    val openUrl by rememberUpdatedState(onOpenUrl)
-    val app = remember(vms, nav, context, scanPreview) {
-        NavScope(vms, nav, context, openUrl = { openUrl(it) }, scanPreview = scanPreview)
-    }
+    val app = remember(vms, nav, phone, scanPreview) { NavScope(vms, nav, phone, scanPreview) }
     val gate by vms.hosts.gate.collectAsStateWithLifecycle()
 
     // A tapped notification says which chat opens at a cold start, before the last one.
@@ -114,7 +109,7 @@ fun TroupeApp(
         return
     }
     // NavDisplay owns back above a root.
-    BackHandler(enabled = gate == Gate.Shell && nav.tabs.rootGoesBack && nav.tabs.visible.size == 1) { nav.back(gate) }
+    OnSystemBack(enabled = gate == Gate.Shell && nav.tabs.rootGoesBack && nav.tabs.visible.size == 1) { nav.back(gate) }
     val looks by vms.shell.projectLooks.collectAsStateWithLifecycle()
     CompositionLocalProvider(LocalToastFloor provides remember { ToastFloor() }, LocalProjectLooks provides looks) {
         Box(Modifier.fillMaxSize()) {

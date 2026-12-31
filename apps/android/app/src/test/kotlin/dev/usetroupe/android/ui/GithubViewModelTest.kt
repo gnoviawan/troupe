@@ -34,7 +34,6 @@ import dev.usetroupe.android.feature.projects.github.GithubRowUi
 import dev.usetroupe.android.feature.projects.github.GithubSectionUi
 import dev.usetroupe.android.feature.projects.github.GithubSegment
 import dev.usetroupe.android.session.LinkState
-import java.time.ZoneOffset
 import java.util.Locale
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -43,6 +42,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.datetime.TimeZone
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -59,7 +59,7 @@ class GithubViewModelTest {
 
     private fun TestScope.harness(link: LinkState = LinkState.Connected(write = true), gh: FakeGithubApi = FakeGithubApi()): Harness {
         val sessions = FakeSessions(FakeWorkspace(github = gh), link)
-        val vm = GithubViewModel(sessions, computerName = { "Studio" }, clock = { Fixtures.NOW }, zone = ZoneOffset.UTC, locale = Locale.UK)
+        val vm = GithubViewModel(sessions, computerName = { "Studio" }, clock = { Fixtures.NOW }, zone = TimeZone.UTC, locale = Locale.UK)
         val navs = mutableListOf<GithubNav>()
         backgroundScope.launch { vm.state.collect {} }
         backgroundScope.launch { vm.nav.collect { navs += it } }

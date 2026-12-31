@@ -3,12 +3,17 @@ package dev.usetroupe.android.drafts
 import dev.usetroupe.android.core.data.composer.PendingAttachment
 import dev.usetroupe.android.core.model.ContentBlock
 import dev.usetroupe.android.core.model.TroupeJson
+import dev.usetroupe.android.core.model.platform.epochMillis
+import dev.usetroupe.android.core.model.platform.sha256Hex
 import dev.usetroupe.android.feature.chat.composer.ComposerDraft
-import java.io.File
-import java.io.IOException
-import java.security.MessageDigest
+import dev.usetroupe.android.platform.children
+import dev.usetroupe.android.platform.disk
+import dev.usetroupe.android.platform.ioDispatcher
+import dev.usetroupe.android.platform.isFile
+import dev.usetroupe.android.platform.readText
+import dev.usetroupe.android.platform.remove
+import dev.usetroupe.android.platform.replaceText
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -22,6 +27,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
+import okio.Path
 
 /** The composer a draft was typed in. [id] names it on disk. */
 sealed interface DraftKey {
@@ -149,38 +155,38 @@ interface DraftStore {
  * that is gone or cannot be read drops that file from the draft and keeps the rest.
  */
 class FileDraftStore(
-    private val dir: File,
-    private val clock: () -> Long = System::currentTimeMillis,
-    private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val dir: Path,
+    private val clock: () -> Long = ::epochMillis,
+    private val io: CoroutineDispatcher = ioDispatcher,
 ) : DraftStore {
     override suspend fun read(key: DraftKey): ComposerDraft? = withContext(io) {
         val folder = folder(key)
         val stored = stored(folder)
         val draft = stored?.let { draftOf(it, folder) }?.takeUnless { it.isBlank }
-        if (draft == null) folder.deleteRecursively()
+        if (draft == null) folder.remove()
         draft
     }
 
     override suspend fun write(key: DraftKey, draft: ComposerDraft, host: String?) = withContext(io) {
         val folder = folder(key)
-        if (!folder.isDirectory && !folder.mkdirs()) throw IOException("No folder for a draft")
+        disk.createDirectories(folder)
         val names = draft.attachments.map { attachment ->
-            hash(attachment.id).also { name -> File(folder, name).let { if (!it.exists()) replace(it, content(attachment)) } }
+            hash(attachment.id).also { name -> (folder / name).let { if (!disk.exists(it)) it.replaceText(content(attachment)) } }
         }
-        replace(File(folder, DRAFT), json(key, draft, names, host).toString())
+        (folder / DRAFT).replaceText(json(key, draft, names, host).toString())
         val kept = names.toSet() + DRAFT
-        folder.listFiles().orEmpty().forEach { if (it.name !in kept) it.delete() }
+        folder.children().forEach { if (it.name !in kept) it.remove() }
     }
 
     override suspend fun delete(key: DraftKey) {
-        withContext(io) { folder(key).deleteRecursively() }
+        withContext(io) { folder(key).remove() }
     }
 
     override suspend fun hosts(): Map<DraftKey, String?> = withContext(io) {
-        dir.listFiles().orEmpty().mapNotNull { folder ->
+        dir.children().mapNotNull { folder ->
             val json = stored(folder)
             val key = json?.string("key")?.let { DraftKey.parse(it) }
-            if (key == null) folder.deleteRecursively()
+            if (key == null) folder.remove()
             key?.let { Triple(json["savedAt"]?.jsonPrimitive?.longOrNull ?: 0L, it, json.string("host")) }
         }.sortedBy { it.first }.associate { (_, key, host) -> key to host }
     }
@@ -188,9 +194,9 @@ class FileDraftStore(
     override suspend fun savedAt(key: DraftKey): Long? = withContext(io) { stored(folder(key))?.get("savedAt")?.jsonPrimitive?.longOrNull }
 
     /** What `draft.json` says; null when there is none, it is damaged, or it is too old. */
-    private fun stored(folder: File): JsonObject? {
-        val file = File(folder, DRAFT)
-        if (!file.isFile) return null
+    private fun stored(folder: Path): JsonObject? {
+        val file = folder / DRAFT
+        if (!file.isFile()) return null
         val json = runCatching { TroupeJson.parseToJsonElement(file.readText()).jsonObject }.getOrNull() ?: return null
         val savedAt = json["savedAt"]?.jsonPrimitive?.longOrNull ?: return null
         return json.takeIf { clock() - savedAt < MAX_AGE_MS }
@@ -223,7 +229,7 @@ class FileDraftStore(
         )
     }
 
-    private fun draftOf(json: JsonObject, folder: File): ComposerDraft {
+    private fun draftOf(json: JsonObject, folder: Path): ComposerDraft {
         val draft = ComposerDraft.fromDisplay(json.string("text").orEmpty())
         val end = draft.text.length
         return draft.copy(
@@ -235,11 +241,11 @@ class FileDraftStore(
         )
     }
 
-    private fun attachment(json: JsonObject, folder: File): PendingAttachment? {
+    private fun attachment(json: JsonObject, folder: Path): PendingAttachment? {
         val id = json.string("id") ?: return null
         val name = json.string("name") ?: return null
         val type = json.string("type") ?: return null
-        val file = json.string("content")?.let { File(folder, it) } ?: return null
+        val file = json.string("content")?.let { folder / it } ?: return null
         val content = runCatching { file.readText() }.getOrNull() ?: return null
         return when (json.string("kind")) {
             IMAGE -> PendingAttachment.Image(id, name, type, content)
@@ -264,17 +270,9 @@ class FileDraftStore(
 
     private fun JsonObject.string(name: String): String? = (this[name] as? JsonPrimitive)?.contentOrNull
 
-    /** The app can be killed at any moment, so a file is either the old one or the whole new one. */
-    private fun replace(file: File, text: String) {
-        val part = File(file.parentFile, file.name + ".part")
-        part.writeText(text)
-        if (!part.renameTo(file)) throw IOException("A draft file could not be replaced")
-    }
+    private fun folder(key: DraftKey) = dir / hash(key.id)
 
-    private fun folder(key: DraftKey) = File(dir, hash(key.id))
-
-    private fun hash(text: String): String =
-        MessageDigest.getInstance("SHA-256").digest(text.encodeToByteArray()).joinToString("") { "%02x".format(it) }
+    private fun hash(text: String): String = sha256Hex(text.encodeToByteArray())
 
     companion object {
         const val MAX_AGE_MS = 30L * 24 * 60 * 60 * 1000

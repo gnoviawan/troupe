@@ -1,6 +1,5 @@
 package dev.usetroupe.android.feature.chat.composer
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -67,6 +66,7 @@ import dev.usetroupe.android.core.design.sheet.FramedSheet
 import dev.usetroupe.android.core.design.sheet.SheetRow
 import dev.usetroupe.android.core.design.sheet.sheetFrameHeight
 import dev.usetroupe.android.core.design.softEdges
+import dev.usetroupe.android.feature.chat.BackHandler
 import kotlinx.coroutines.delay
 
 /** The agents that are not on the sheet itself. */

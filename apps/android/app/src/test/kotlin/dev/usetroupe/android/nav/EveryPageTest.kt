@@ -10,7 +10,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -29,6 +28,7 @@ import dev.usetroupe.android.fakes.ConnectorComputer.Companion.LINEAR
 import dev.usetroupe.android.fakes.FakeHostsPort
 import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.Fixtures
+import dev.usetroupe.android.fakes.QuietPhone
 import dev.usetroupe.android.fakes.WorkFixtures
 import dev.usetroupe.android.feature.projects.shell.Tab
 import dev.usetroupe.android.ui.FakeTerminalHub
@@ -111,14 +111,13 @@ class EveryPageTest {
     private fun walk(theme: String) {
         // The first moment of a cold start, before the app knows where it starts.
         val headerless = setOf(HostsRoute.Loading::class.java)
-        assertEquals("a screen that is not walked", emptySet<Class<*>>(), Route.screens.map { it.type }.toSet() - (roots + pages).map { it::class.java }.toSet() - headerless)
+        assertEquals("a screen that is not walked", emptySet<Class<*>>(), Route.screens.map { it.type.java }.toSet() - (roots + pages).map { it::class.java }.toSet() - headerless)
         val app = app()
         var route by mutableStateOf<Route>(roots.first())
         composeRule.setContent {
             TroupeTheme(dark = theme == "dark", reducedMotion = true) {
                 val nav = rememberAppNav(app.vms.hosts.gate)
-                val context = LocalContext.current
-                val scope = remember(nav) { NavScope(app.vms, nav, context, openUrl = {}, scanPreview = { modifier, _, _ -> Box(modifier) }) }
+                val scope = remember(nav) { NavScope(app.vms, nav, QuietPhone, scanPreview = { modifier, _, _ -> Box(modifier) }) }
                 key(route) {
                     LaunchedEffect(Unit) {
                         app.vms.chat.show(route.chatOnScreen)

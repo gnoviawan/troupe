@@ -8,6 +8,7 @@ import dev.usetroupe.android.core.data.domain.OfflineChat
 import dev.usetroupe.android.core.data.domain.OfflineChats
 import dev.usetroupe.android.core.data.host.SavedHost
 import dev.usetroupe.android.core.design.againWithPhoneClock
+import dev.usetroupe.android.core.model.platform.epochMillis
 import dev.usetroupe.android.core.net.log.ConnectionLog
 import dev.usetroupe.android.feature.hosts.AddComputerTab
 import dev.usetroupe.android.feature.hosts.AddHostEvent
@@ -131,7 +132,7 @@ class HostsViewModel(
     private val sessions: SessionPort,
     private val signIn: SignInPort,
     private val lastPlace: LastPlaceStore,
-    private val clock: () -> Long = System::currentTimeMillis,
+    private val clock: () -> Long = ::epochMillis,
     private val connectionLog: (hostId: String?) -> List<String> = { ConnectionLog.lines(it, ConnectionReport.LOG_LINES) },
     private val offlineChats: OfflineChats = OfflineChats.None,
     /** This phone as a host's approval box names it (`Build.MODEL`). */

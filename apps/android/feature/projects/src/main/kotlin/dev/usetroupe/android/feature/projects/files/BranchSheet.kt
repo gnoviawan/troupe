@@ -1,6 +1,5 @@
 package dev.usetroupe.android.feature.projects.files
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -39,6 +38,7 @@ import dev.usetroupe.android.core.design.WordsField
 import dev.usetroupe.android.core.design.sheet.SheetRow
 import dev.usetroupe.android.core.design.sheet.SheetSearchField
 import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
+import dev.usetroupe.android.feature.projects.BackHandler
 
 /**
  * The branch sheet: the current branch, Create branch (a name field and Create and switch once open),

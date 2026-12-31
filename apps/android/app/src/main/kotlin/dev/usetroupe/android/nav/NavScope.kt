@@ -1,17 +1,11 @@
 package dev.usetroupe.android.nav
 
-import android.content.ClipData
-import android.content.ClipDescription
-import android.content.ClipboardManager
-import android.content.Context
-import android.content.Intent
-import android.os.Build
-import android.os.PersistableBundle
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import dev.usetroupe.android.feature.hosts.HostPickerEvent
 import dev.usetroupe.android.feature.hosts.OfflineHostEvent
 import dev.usetroupe.android.feature.projects.shell.ShellEvent
+import dev.usetroupe.android.platform.Phone
 import dev.usetroupe.android.ui.ChatViewModel
 import dev.usetroupe.android.ui.ConnectorsViewModel
 import dev.usetroupe.android.ui.FilesViewModel
@@ -43,8 +37,7 @@ class AppViewModels(
 internal class NavScope(
     val vms: AppViewModels,
     val nav: AppNav,
-    val context: Context,
-    val openUrl: (String) -> Unit,
+    val phone: Phone,
     /** Stands in for the camera in tests. */
     val scanPreview: (@Composable (Modifier, Boolean, (String) -> Unit) -> Unit)?,
 ) {
@@ -67,19 +60,9 @@ internal class NavScope(
         nav.openComposer()
     }
 
-    fun copy(text: String, secret: Boolean = false) = context.copyText(text, secret)
+    val openUrl: (String) -> Unit = phone::openUrl
 
-    fun share(text: String) {
-        val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
-        context.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-    }
-}
+    fun copy(text: String, secret: Boolean = false) = phone.copy(text, secret)
 
-/** Puts [text] in the clipboard. A [secret] is hidden in the preview the system shows and kept out of a keyboard's history. */
-internal fun Context.copyText(text: String, secret: Boolean) {
-    val clip = ClipData.newPlainText("Troupe", text)
-    if (secret && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        clip.description.extras = PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
-    }
-    getSystemService(ClipboardManager::class.java)?.setPrimaryClip(clip)
+    fun share(text: String) = phone.share(text)
 }

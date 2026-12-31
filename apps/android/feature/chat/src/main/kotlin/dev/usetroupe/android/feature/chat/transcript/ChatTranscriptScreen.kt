@@ -1,6 +1,5 @@
 package dev.usetroupe.android.feature.chat.transcript
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -36,6 +35,7 @@ import dev.usetroupe.android.core.design.LocalTextEdge
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.sheet.ConfirmSheet
 import dev.usetroupe.android.core.design.sheet.SheetHost
+import dev.usetroupe.android.feature.chat.BackHandler
 import dev.usetroupe.android.feature.chat.transcript.cards.CardSheetLayer
 import dev.usetroupe.android.feature.chat.transcript.cards.CardSheets
 import dev.usetroupe.android.feature.chat.transcript.cards.CardsAhead

@@ -1,6 +1,6 @@
 package dev.usetroupe.android.feature.projects.shell
 
-import dev.usetroupe.android.core.design.clockTime
+import dev.usetroupe.android.core.design.PhoneClock
 import dev.usetroupe.android.core.design.commandToRead
 import dev.usetroupe.android.core.design.isOddSpace
 import dev.usetroupe.android.core.model.ChatAsk
@@ -8,12 +8,19 @@ import dev.usetroupe.android.core.model.ChatAskKind
 import dev.usetroupe.android.core.model.ChatLastMessage
 import dev.usetroupe.android.core.model.PermissionOptionKind
 import dev.usetroupe.android.core.model.ToolKind
-import java.time.Instant
-import java.time.LocalDate
-import java.time.ZoneId
-import java.time.ZonedDateTime
-import java.time.format.DateTimeFormatter
-import java.util.Locale
+import dev.usetroupe.android.core.model.platform.Locale
+import dev.usetroupe.android.core.model.platform.clockTime
+import dev.usetroupe.android.core.model.platform.defaultLocale
+import dev.usetroupe.android.core.model.platform.formatted
+import dev.usetroupe.android.core.model.platform.localTime
+import kotlin.text.unicode.CodePoint
+import kotlin.text.unicode.ExperimentalUnicodeApi
+import kotlin.text.unicode.asCodePointSequence
+import kotlin.text.unicode.category
+import kotlinx.datetime.DateTimeUnit
+import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.minus
 
 /**
  * Lays out Home: who waits for the user, who works, then the rest by the day of their last
@@ -21,7 +28,7 @@ import java.util.Locale
  */
 object HomeModel {
     /** [before] is the order of the last layout: the chat on the card stays there while it waits, and the working ones keep their places. */
-    fun build(input: HomeInput, before: HomeOrder = HomeOrder(), zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): HomeUi {
+    fun build(input: HomeInput, before: HomeOrder = HomeOrder(), zone: TimeZone = TimeZone.currentSystemDefault(), locale: Locale = defaultLocale()): HomeUi {
         val all = input.chats
         if (all.isEmpty()) {
             return HomeUi(
@@ -49,7 +56,7 @@ object HomeModel {
         val working = everyWorking.filterNot { it.chat.archived }
         val rest = (chats - waiting.toSet() - working.toSet()).sortedWith(newest)
 
-        val today = localDate(input.nowMs, zone)
+        val today = localTime(input.nowMs, zone).date
         val showPlace = input.filter !is ChatFilter.Project
         val focus = input.view == HomeView.Focus
         fun row(now: Now) = chatRow(now.chat, showPlace, input.nowMs, zone, locale).copy(status = now.status, note = now.note())
@@ -63,11 +70,11 @@ object HomeModel {
         }
         fun group(kind: HomeGroupKind, of: List<Now>, count: Int? = null) = HomeGroup(kind, of.map(::chat), count).takeIf { of.isNotEmpty() }
         val byDay = rest.groupBy { now ->
-            val day = localDate(now.chat.updatedAt, zone)
+            val day = localTime(now.chat.updatedAt, zone).date
             when {
                 // Later than today: the computer's clock is ahead, or midnight just passed.
                 day >= today -> HomeGroupKind.Today
-                day == today.minusDays(1) -> HomeGroupKind.Yesterday
+                day == today.minus(1, DateTimeUnit.DAY) -> HomeGroupKind.Yesterday
                 else -> HomeGroupKind.Earlier
             }
         }
@@ -166,9 +173,10 @@ object HomeModel {
      * command, mask a secret and what follows it (`curl -H "Cookie: [redacted]`, with `cut: false`), or
      * send no text at all; and a character that does not show can hide a part. Then only the chat may ask.
      */
+    @OptIn(ExperimentalUnicodeApi::class)
     fun fitsOnCard(ask: ChatAsk): Boolean {
         val command = ended(ask.text.orEmpty())
-        return showsAll(ask) && command.length <= CARD_CHARS && command.lines().size <= CARD_LINES && command.codePoints().noneMatch(::hides)
+        return showsAll(ask) && command.length <= CARD_CHARS && command.lines().size <= CARD_LINES && command.asCodePointSequence().none(::hides)
     }
 
     /** [command] without the spaces and new lines after it. An odd space there stays: it is a part of the last word. */
@@ -179,8 +187,9 @@ object HomeModel {
      * (`chat_details.rs`): `\p{C}`, `\p{Zl}`, `\p{Zp}` and `\p{Default_Ignorable_Code_Point}`, but for a new line and a tab.
      * Here also what only looks like a space.
      */
-    private fun hides(point: Int): Boolean = point != '\n'.code && point != '\t'.code &&
-        (Character.getType(point).toByte() in HIDDEN_TYPES || IGNORABLE.any { point in it } || isOddSpace(point))
+    @OptIn(ExperimentalUnicodeApi::class)
+    private fun hides(point: CodePoint): Boolean = point.code != '\n'.code && point.code != '\t'.code &&
+        (point.category in HIDDEN_TYPES || IGNORABLE.any { point.code in it } || isOddSpace(point.code))
 
     /** The host gave us the whole text. */
     private fun showsAll(ask: ChatAsk): Boolean = !ask.cut && !ask.text.isNullOrBlank() && MASKED !in ask.text.orEmpty()
@@ -225,13 +234,13 @@ object HomeModel {
     }
 
     private val HIDDEN_TYPES = setOf(
-        Character.CONTROL,
-        Character.FORMAT,
-        Character.SURROGATE,
-        Character.PRIVATE_USE,
-        Character.UNASSIGNED,
-        Character.LINE_SEPARATOR,
-        Character.PARAGRAPH_SEPARATOR,
+        CharCategory.CONTROL,
+        CharCategory.FORMAT,
+        CharCategory.SURROGATE,
+        CharCategory.PRIVATE_USE,
+        CharCategory.UNASSIGNED,
+        CharCategory.LINE_SEPARATOR,
+        CharCategory.PARAGRAPH_SEPARATOR,
     )
 
     /** `Default_Ignorable_Code_Point` where the type of the character is a letter or a mark. */
@@ -262,8 +271,8 @@ object SearchModel {
         query: String,
         filter: SearchFilter?,
         nowMs: Long,
-        zone: ZoneId = ZoneId.systemDefault(),
-        locale: Locale = Locale.getDefault(),
+        zone: TimeZone = TimeZone.currentSystemDefault(),
+        locale: Locale = defaultLocale(),
     ): List<ChatRowUi> {
         val words = query.split(' ').filter { it.isNotBlank() }
         return chats
@@ -286,7 +295,7 @@ object SearchModel {
     }
 }
 
-private fun chatRow(chat: HomeChat, showPlace: Boolean, nowMs: Long, zone: ZoneId, locale: Locale): ChatRowUi = ChatRowUi(
+private fun chatRow(chat: HomeChat, showPlace: Boolean, nowMs: Long, zone: TimeZone, locale: Locale): ChatRowUi = ChatRowUi(
     id = chat.id,
     title = chat.titleOrFallback,
     status = chat.status,
@@ -295,7 +304,7 @@ private fun chatRow(chat: HomeChat, showPlace: Boolean, nowMs: Long, zone: ZoneI
     place = if (showPlace) chat.placeLabel else null,
     branch = chat.branch,
     // Under the heading "Yesterday" the hour says more. By project and in the search the design has the hour too.
-    time = rowTime(chat.updatedAt, nowMs, zone, locale, yesterday = { clockTime(it, locale) }).ifEmpty { null },
+    time = rowTime(chat.updatedAt, nowMs, zone, locale, yesterday = { it.clockTime(PhoneClock.hours24.value, locale) }).ifEmpty { null },
     agentName = chat.agentName,
     agentLogo = chat.agentLogo,
 )
@@ -307,25 +316,22 @@ private fun chatRow(chat: HomeChat, showPlace: Boolean, nowMs: Long, zone: ZoneI
 fun rowTime(
     at: Long,
     now: Long,
-    zone: ZoneId = ZoneId.systemDefault(),
-    locale: Locale = Locale.getDefault(),
-    yesterday: (ZonedDateTime) -> String = { "Yesterday" },
+    zone: TimeZone = TimeZone.currentSystemDefault(),
+    locale: Locale = defaultLocale(),
+    yesterday: (LocalDateTime) -> String = { "Yesterday" },
 ): String {
     if (at <= 0L) return ""
     val minutes = (now - at).coerceAtLeast(0L) / 60_000L
-    val time = Instant.ofEpochMilli(at).atZone(zone)
-    val today = localDate(now, zone)
-    val date = time.toLocalDate()
-    fun of(pattern: String) = DateTimeFormatter.ofPattern(pattern, locale).format(time)
+    val time = localTime(at, zone)
+    val today = localTime(now, zone).date
+    val date = time.date
     return when {
         minutes < 1 -> "now"
         minutes < 60 -> "${minutes}m"
         date == today -> "${minutes / 60}h"
-        date == today.minusDays(1) -> yesterday(time)
-        date > today.minusDays(7) -> of("EEE")
-        date.year == today.year -> of("d MMM")
-        else -> of("d MMM yyyy")
+        date == today.minus(1, DateTimeUnit.DAY) -> yesterday(time)
+        date > today.minus(7, DateTimeUnit.DAY) -> time.formatted("EEE", locale)
+        date.year == today.year -> time.formatted("d MMM", locale)
+        else -> time.formatted("d MMM yyyy", locale)
     }
 }
-
-private fun localDate(at: Long, zone: ZoneId): LocalDate = Instant.ofEpochMilli(at).atZone(zone).toLocalDate()

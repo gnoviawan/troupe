@@ -1,5 +1,6 @@
 package dev.usetroupe.android.ui
 
+import dev.usetroupe.android.fakes.mediaOf
 import org.junit.Assert.assertSame
 import dev.usetroupe.android.feature.projects.shell.SearchFilter
 import dev.usetroupe.android.feature.projects.shell.HomeView
@@ -403,7 +404,7 @@ class ViewModelsTest {
     fun onlyAChatOfAProjectInUseOffersOpenInGit() = runTest(main.dispatcher) {
         val projects = Fixtures.projects.copy(projects = Fixtures.projects.projects.map { if (it.id.value == "p-api") it.copy(archived = true) else it })
         val ws = FakeWorkspace(projects = projects)
-        val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), compute = main.dispatcher)
+        val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), compute = main.dispatcher, mediaLoader = mediaOf())
         backgroundScope.launch { vm.work.collect {} }
         val offered = listOf("c1", "c3", "c4").map { id ->
             vm.show(id)
@@ -725,7 +726,7 @@ class ViewModelsTest {
 
     @Test
     fun aChatThatHasItsMessagesIsReadyBeforeItsPageSlidesIn() = runTest(main.dispatcher) {
-        val vm = ChatViewModel(FakeSessions(FakeWorkspace()), InMemoryLastPlaceStore(), compute = main.dispatcher)
+        val vm = ChatViewModel(FakeSessions(FakeWorkspace()), InMemoryLastPlaceStore(), compute = main.dispatcher, mediaLoader = mediaOf())
         vm.showBeforePage("c1")
         assertEquals("c1", vm.transcript.value.chatId)
         assertEquals(ChatPhase.Ready, vm.transcript.value.phase)
@@ -737,7 +738,7 @@ class ViewModelsTest {
         val ws = FakeWorkspace().apply { live("c1") }
         val sessions = FakeSessions(ws)
         val places = InMemoryLastPlaceStore()
-        val vm = ChatViewModel(sessions, places, compute = main.dispatcher)
+        val vm = ChatViewModel(sessions, places, compute = main.dispatcher, mediaLoader = mediaOf(sessions))
         backgroundScope.launch { vm.transcript.collect {} }
         backgroundScope.launch { vm.composer.collect {} }
         vm.show("c1")
@@ -767,6 +768,7 @@ class ViewModelsTest {
             InMemoryLastPlaceStore(),
             compute = main.dispatcher,
             project = { model -> projected += model; WorkMapping.project(model) },
+            mediaLoader = mediaOf(),
         )
         backgroundScope.launch { vm.transcript.collect {} }
         backgroundScope.launch { vm.work.collect {} }
@@ -794,7 +796,7 @@ class ViewModelsTest {
     fun aSwitchThatLandsOnScreenMovesToTheNewSessionKeepingTheDraft() = runTest(main.dispatcher) {
         val ws = FakeWorkspace()
         val places = InMemoryLastPlaceStore()
-        val vm = ChatViewModel(FakeSessions(ws), places, compute = main.dispatcher)
+        val vm = ChatViewModel(FakeSessions(ws), places, compute = main.dispatcher, mediaLoader = mediaOf())
         backgroundScope.launch { vm.transcript.collect {} }
         backgroundScope.launch { vm.composer.collect {} }
         vm.show("c2")
@@ -815,7 +817,7 @@ class ViewModelsTest {
     @Test
     fun sendingToAStoppedChatReopensItFirst() = runTest(main.dispatcher) {
         val ws = FakeWorkspace()
-        val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), compute = main.dispatcher)
+        val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), compute = main.dispatcher, mediaLoader = mediaOf())
         backgroundScope.launch { vm.composer.collect {} }
         vm.show("c2")
         runCurrent()
@@ -828,7 +830,7 @@ class ViewModelsTest {
     @Test
     fun aPermissionAnswerGoesToTheHost() = runTest(main.dispatcher) {
         val ws = FakeWorkspace().apply { live("c1") }
-        val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), compute = main.dispatcher)
+        val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), compute = main.dispatcher, mediaLoader = mediaOf())
         backgroundScope.launch { vm.composer.collect {} }
         vm.show("c1")
         runCurrent()
@@ -840,7 +842,7 @@ class ViewModelsTest {
     @Test
     fun theChatHeaderSaysADropAfterASecondAndOfflineAfter30() = runTest(main.dispatcher) {
         val sessions = FakeSessions(FakeWorkspace())
-        val vm = ChatViewModel(sessions, InMemoryLastPlaceStore(), compute = main.dispatcher)
+        val vm = ChatViewModel(sessions, InMemoryLastPlaceStore(), compute = main.dispatcher, mediaLoader = mediaOf(sessions))
         backgroundScope.launch { vm.status.collect {} }
         runCurrent()
         sessions.setLink(LinkState.Reconnecting(1))
@@ -858,7 +860,7 @@ class ViewModelsTest {
     @Test
     fun aViewOnlyConnectionLocksTheComposer() = runTest(main.dispatcher) {
         val ws = FakeWorkspace().apply { live("c1") }
-        val vm = ChatViewModel(FakeSessions(ws, LinkState.Connected(write = false)), InMemoryLastPlaceStore(), compute = main.dispatcher)
+        val vm = ChatViewModel(FakeSessions(ws, LinkState.Connected(write = false)), InMemoryLastPlaceStore(), compute = main.dispatcher, mediaLoader = mediaOf())
         backgroundScope.launch { vm.composer.collect {} }
         vm.show("c1")
         runCurrent()
@@ -888,7 +890,7 @@ class ViewModelsTest {
     @Test
     fun theWorkSurfaceStopsASubagentOnTheHostAndMarksAnOpenedDiffSeen() = runTest(main.dispatcher) {
         val ws = runningSubagentChat()
-        val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), clock = { Fixtures.NOW }, compute = main.dispatcher)
+        val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), clock = { Fixtures.NOW }, compute = main.dispatcher, mediaLoader = mediaOf())
         backgroundScope.launch { vm.work.collect {} }
         vm.show(WorkFixtures.CHAT)
         runCurrent()
@@ -919,7 +921,7 @@ class ViewModelsTest {
     @Test
     fun aViewerCannotStopASubagent() = runTest(main.dispatcher) {
         val ws = runningSubagentChat()
-        val vm = ChatViewModel(FakeSessions(ws, LinkState.Connected(write = false)), InMemoryLastPlaceStore(), clock = { Fixtures.NOW }, compute = main.dispatcher)
+        val vm = ChatViewModel(FakeSessions(ws, LinkState.Connected(write = false)), InMemoryLastPlaceStore(), clock = { Fixtures.NOW }, compute = main.dispatcher, mediaLoader = mediaOf())
         backgroundScope.launch { vm.work.collect {} }
         vm.show(WorkFixtures.CHAT)
         runCurrent()
@@ -930,7 +932,7 @@ class ViewModelsTest {
     @Test
     fun aFailedStepRetriesTheTurnOrAsksTheAgentToFixIt() = runTest(main.dispatcher) {
         val ws = FakeWorkspace().apply { live(WorkFixtures.CHAT); transcript(WorkFixtures.CHAT, WorkFixtures.transcript()) }
-        val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), clock = { Fixtures.NOW }, compute = main.dispatcher)
+        val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), clock = { Fixtures.NOW }, compute = main.dispatcher, mediaLoader = mediaOf())
         backgroundScope.launch { vm.work.collect {} }
         vm.show(WorkFixtures.CHAT)
         runCurrent()
@@ -958,7 +960,7 @@ class ViewModelsTest {
             transcript(WorkFixtures.CHAT, WorkFixtures.transcript())
             background[WorkFixtures.CHAT] = snapshot
         }
-        val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), clock = { Fixtures.NOW }, compute = main.dispatcher)
+        val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), clock = { Fixtures.NOW }, compute = main.dispatcher, mediaLoader = mediaOf())
         backgroundScope.launch { vm.work.collect {} }
         vm.show(WorkFixtures.CHAT)
         runCurrent()
@@ -997,7 +999,7 @@ class ViewModelsTest {
     @Test
     fun theChangesListIsGitsUncommittedFilesThatThisChatTouched() = runTest(main.dispatcher) {
         val (ws, _) = gitChat()
-        val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), clock = { Fixtures.NOW }, compute = main.dispatcher)
+        val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), clock = { Fixtures.NOW }, compute = main.dispatcher, mediaLoader = mediaOf())
         backgroundScope.launch { vm.work.collect {} }
         vm.show(WorkFixtures.CHAT)
         runCurrent()
@@ -1013,7 +1015,7 @@ class ViewModelsTest {
     @Test
     fun discardAllRevertsEachListedFileInTheRepositoryRoot() = runTest(main.dispatcher) {
         val (ws, api) = gitChat()
-        val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), clock = { Fixtures.NOW }, compute = main.dispatcher)
+        val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), clock = { Fixtures.NOW }, compute = main.dispatcher, mediaLoader = mediaOf())
         backgroundScope.launch { vm.work.collect {} }
         vm.show(WorkFixtures.CHAT)
         runCurrent()
@@ -1035,7 +1037,7 @@ class ViewModelsTest {
     @Test
     fun aChangedFileRowOpensItsDiff() = runTest(main.dispatcher) {
         val ws = FakeWorkspace(files = FakeWorkspaceApi(isRepo = false)).apply { live(WorkFixtures.CHAT); transcript(WorkFixtures.CHAT, WorkFixtures.transcript()) }
-        val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), clock = { Fixtures.NOW }, compute = main.dispatcher)
+        val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), clock = { Fixtures.NOW }, compute = main.dispatcher, mediaLoader = mediaOf())
         val navs = mutableListOf<ChatNav>()
         backgroundScope.launch { vm.nav.collect { navs += it } }
         backgroundScope.launch { vm.work.collect {} }
@@ -1071,7 +1073,7 @@ class ViewModelsTest {
             live(WorkFixtures.CHAT)
             transcript(WorkFixtures.CHAT, WorkFixtures.transcript().let { it.copy(items = it.items + child) })
         }
-        val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), clock = { Fixtures.NOW }, compute = main.dispatcher)
+        val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), clock = { Fixtures.NOW }, compute = main.dispatcher, mediaLoader = mediaOf())
         val navs = mutableListOf<ChatNav>()
         backgroundScope.launch { vm.nav.collect { navs += it } }
         backgroundScope.launch { vm.work.collect {} }
@@ -1107,7 +1109,7 @@ class ViewModelsTest {
     @Test
     fun aSubagentTheChatNoLongerHoldsSaysSo() = runTest(main.dispatcher) {
         val ws = FakeWorkspace().apply { live(WorkFixtures.CHAT); transcript(WorkFixtures.CHAT, WorkFixtures.transcript()) }
-        val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), compute = main.dispatcher)
+        val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), compute = main.dispatcher, mediaLoader = mediaOf())
         vm.show(WorkFixtures.CHAT)
         runCurrent()
         val screen = vm.subagent("gone").first()
@@ -1116,7 +1118,7 @@ class ViewModelsTest {
 
     @Test
     fun theLightboxSavesAndSharesThroughTheApp() = runTest(main.dispatcher) {
-        val vm = ChatViewModel(FakeSessions(FakeWorkspace()), InMemoryLastPlaceStore(), compute = main.dispatcher)
+        val vm = ChatViewModel(FakeSessions(FakeWorkspace()), InMemoryLastPlaceStore(), compute = main.dispatcher, mediaLoader = mediaOf())
         val navs = mutableListOf<ChatNav>()
         backgroundScope.launch { vm.nav.collect { navs += it } }
         val image = replyMediaItem("https://example.com/a.png", "footer")
@@ -1129,7 +1131,7 @@ class ViewModelsTest {
     @Test
     fun steerPutsThePromptFirstAndStopsTheTurn() = runTest(main.dispatcher) {
         val ws = FakeWorkspace().apply { live("c1") }
-        val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), compute = main.dispatcher)
+        val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), compute = main.dispatcher, mediaLoader = mediaOf())
         backgroundScope.launch { vm.composer.collect {} }
         vm.show("c1")
         runCurrent()
@@ -1152,7 +1154,7 @@ class ViewModelsTest {
     @Test
     fun turnErrorDetailsStayOpenOnceToggled() = runTest(main.dispatcher) {
         val ws = FakeWorkspace().apply { live("c1") }
-        val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), compute = main.dispatcher)
+        val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), compute = main.dispatcher, mediaLoader = mediaOf())
         backgroundScope.launch { vm.composer.collect {} }
         vm.show("c1")
         runCurrent()
@@ -1183,7 +1185,7 @@ class ViewModelsTest {
     @Test
     fun anOpenChatListsEveryAgentOnTheHost() = runTest(main.dispatcher) {
         val ws = FakeWorkspace().apply { live("c1") }
-        val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), compute = main.dispatcher)
+        val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), compute = main.dispatcher, mediaLoader = mediaOf())
         backgroundScope.launch { vm.composer.collect {} }
         vm.show("c1")
         runCurrent()
@@ -1192,7 +1194,7 @@ class ViewModelsTest {
     }
 
     private fun TestScope.switchingChat(ws: FakeWorkspace): Pair<ChatViewModel, MutableList<ChatNav>> {
-        val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), compute = main.dispatcher)
+        val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), compute = main.dispatcher, mediaLoader = mediaOf())
         val navs = mutableListOf<ChatNav>()
         backgroundScope.launch { vm.composer.collect {} }
         backgroundScope.launch { vm.nav.collect { navs += it } }

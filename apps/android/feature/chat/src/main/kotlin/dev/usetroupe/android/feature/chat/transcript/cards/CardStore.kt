@@ -1,6 +1,6 @@
 package dev.usetroupe.android.feature.chat.transcript.cards
 
-import android.os.SystemClock
+import androidx.collection.LruCache
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -10,12 +10,13 @@ import dev.usetroupe.android.core.cards.CardAsk
 import dev.usetroupe.android.core.cards.CardCall
 import dev.usetroupe.android.core.cards.CardEdit
 import dev.usetroupe.android.core.cards.CardForm
+import dev.usetroupe.android.core.cards.CardOutcome
 import dev.usetroupe.android.core.cards.CardPage
 import dev.usetroupe.android.core.cards.CardReply
 import dev.usetroupe.android.core.cards.CardRun
-import dev.usetroupe.android.core.cards.CardOutcome
 import dev.usetroupe.android.core.cards.CardView
 import dev.usetroupe.android.core.cards.CardWorld
+import dev.usetroupe.android.core.model.platform.elapsedRealtime
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -30,19 +31,18 @@ import kotlinx.coroutines.withContext
 class CardStore(
     internal val compute: CoroutineDispatcher = Dispatchers.Default,
     internal val world: CardWorld = CardWorld.Device,
-    internal val clock: () -> Double = { SystemClock.elapsedRealtime() / 1000.0 },
+    internal val clock: () -> Double = { elapsedRealtime() / 1000.0 },
 ) {
-    private val cards = object : LinkedHashMap<String, CardState>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CardState>): Boolean = size > MAX_CARDS
-    }
-    private val drawn = object : LinkedHashMap<String, CardState>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CardState>): Boolean =
-            (size > MAX_PAGES).also { if (it) eldest.value.drawn = null }
+    private val cards = LruCache<String, CardState>(MAX_CARDS)
+    private val drawn = object : LruCache<String, CardState>(MAX_PAGES) {
+        override fun entryRemoved(evicted: Boolean, key: String, oldValue: CardState, newValue: CardState?) {
+            if (evicted) oldValue.drawn = null
+        }
     }
 
     internal fun card(key: String): CardState {
-        val card = cards.getOrPut(key) { CardState(key) }
-        drawn[key] = card
+        val card = cards[key] ?: CardState(key).also { cards.put(key, it) }
+        drawn.put(key, card)
         return card
     }
 

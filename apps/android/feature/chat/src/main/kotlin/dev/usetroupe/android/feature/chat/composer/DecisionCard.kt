@@ -1,6 +1,5 @@
 package dev.usetroupe.android.feature.chat.composer
 
-import android.os.SystemClock
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ScrollState
@@ -53,6 +52,7 @@ import dev.usetroupe.android.core.design.answer
 import dev.usetroupe.android.core.design.hairlineBottom
 import dev.usetroupe.android.core.design.softEnd
 import dev.usetroupe.android.core.design.visible
+import dev.usetroupe.android.core.model.platform.uptimeMillis
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
@@ -208,7 +208,7 @@ internal class ButtonsClock {
         private set
 
     fun start() {
-        if (!placed) since = SystemClock.uptimeMillis()
+        if (!placed) since = uptimeMillis()
         placed = true
     }
 
@@ -226,15 +226,15 @@ internal val LocalButtonsClock = staticCompositionLocalOf<ButtonsClock?> { null 
  */
 @Stable
 internal class AnswerGate(private val guardMs: Long, private val haptics: HapticFeedback, private val clock: ButtonsClock?) {
-    private var since = SystemClock.uptimeMillis()
+    private var since = uptimeMillis()
 
     /** What it answers has only now come into view. */
     fun restart() {
-        since = SystemClock.uptimeMillis()
+        since = uptimeMillis()
     }
 
     fun open(action: () -> Unit) {
-        if (permissionTapAllowed(maxOf(since, clock?.since ?: 0L), SystemClock.uptimeMillis(), guardMs)) action()
+        if (permissionTapAllowed(maxOf(since, clock?.since ?: 0L), uptimeMillis(), guardMs)) action()
     }
 
     fun answer(action: () -> Unit) = open {

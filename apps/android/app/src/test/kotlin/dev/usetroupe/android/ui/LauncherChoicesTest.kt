@@ -44,6 +44,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
+import okio.Path.Companion.toOkioPath
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -206,7 +207,7 @@ class LauncherChoicesTest {
     fun aWorktreeThatIsNotMadeWhileAnotherProjectIsShownGivesTheMessageBackToItsOwn() = runTest(main.dispatcher) {
         createReply = """{"success":false,"error":"Branch 'main' not found.","code":"BRANCH_NOT_FOUND"}"""
         creates = CompletableDeferred()
-        val store = FileDraftStore(temp.root, clock = { Fixtures.NOW }, io = main.dispatcher)
+        val store = FileDraftStore(temp.root.toOkioPath(), clock = { Fixtures.NOW }, io = main.dispatcher)
         val vm = launcher(drafts = DraftKeeper(store, backgroundScope))
         on(vm, LauncherEvent.UseNewWorktree, type, LauncherEvent.Launch)
         vm.open("p-api")

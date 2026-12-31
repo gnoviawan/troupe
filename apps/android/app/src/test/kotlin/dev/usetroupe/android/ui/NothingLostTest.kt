@@ -32,6 +32,7 @@ import dev.usetroupe.android.drafts.FileDraftStore
 import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.FakeWorkspace
 import dev.usetroupe.android.fakes.Fixtures
+import dev.usetroupe.android.fakes.mediaOf
 import dev.usetroupe.android.feature.chat.composer.AgentQuestion
 import dev.usetroupe.android.feature.chat.composer.ComposerDraft
 import dev.usetroupe.android.feature.chat.composer.ComposerEvent
@@ -57,6 +58,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import okio.Path.Companion.toOkioPath
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -96,7 +98,7 @@ class NothingLostTest {
         /** There is no computer yet. */
         away: Boolean = false,
         private val questionOf: (QuestionCard) -> AgentQuestion = ChatMapping::question,
-        val disk: Disk = Disk(FileDraftStore(temp.root, clock = { written++ }, io = main.dispatcher)),
+        val disk: Disk = Disk(FileDraftStore(temp.root.toOkioPath(), clock = { written++ }, io = main.dispatcher)),
     ) {
         /** What the connection sent by itself. */
         val resent = journal.toList()
@@ -107,7 +109,7 @@ class NothingLostTest {
         var chat = window()
             private set
 
-        private fun window() = ChatViewModel(sessions, InMemoryLastPlaceStore(), clock = { Fixtures.NOW }, compute = main.dispatcher, starts = launcher.starts, drafts = keeper, questionOf = questionOf)
+        private fun window() = ChatViewModel(sessions, InMemoryLastPlaceStore(), clock = { Fixtures.NOW }, compute = main.dispatcher, starts = launcher.starts, drafts = keeper, questionOf = questionOf, mediaLoader = mediaOf(sessions))
 
         init {
             keeper.follow(sessions.workspace)

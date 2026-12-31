@@ -2,7 +2,7 @@ package dev.usetroupe.android.feature.chat.transcript.media
 
 import androidx.compose.runtime.Immutable
 import dev.usetroupe.android.core.design.parseDataUrl
-import java.util.Locale
+import dev.usetroupe.android.core.model.platform.fixed
 
 /** What a markdown image destination renders as (`markdownMediaKind`, `chat-markdown-images.ts`). */
 enum class ReplyMediaKind { Image, Video, Audio }
@@ -13,7 +13,7 @@ data class ReplyMediaItem(val kind: ReplyMediaKind, val url: String, val alt: St
     /** What it is called where it cannot be shown: its alt text, else its file's name. */
     val name: String
         get() = alt.ifBlank { ComputerFile.of(url)?.name ?: if (parseDataUrl(url) == null) url.substringBefore('?').substringAfterLast('/') else "" }
-            .ifBlank { kind.name.lowercase(Locale.ROOT) }
+            .ifBlank { kind.name.lowercase() }
 }
 
 fun replyMediaItem(url: String, alt: String): ReplyMediaItem = ReplyMediaItem(replyMediaKind(url), url, alt)
@@ -67,7 +67,7 @@ fun replyMediaKind(url: String): ReplyMediaKind {
 internal fun linkedMediaKind(path: String): ReplyMediaKind? =
     extensionOf(path)?.let { EXTENSION_TYPES[it]?.kind }?.takeIf { it != ReplyMediaKind.Audio }
 
-internal fun hasMediaExtension(path: String): Boolean = path.substringAfterLast('/').substringAfterLast('.', "").lowercase(Locale.ROOT) in EXTENSION_TYPES
+internal fun hasMediaExtension(path: String): Boolean = path.substringAfterLast('/').substringAfterLast('.', "").lowercase() in EXTENSION_TYPES
 
 /** The mime of a data URL, or the one its extension implies; null when neither says. */
 fun mediaMime(url: String): String? = parseDataUrl(url)?.mime?.takeIf { it.isNotEmpty() } ?: extensionOf(url)?.let { EXTENSION_TYPES[it]?.mime }
@@ -85,7 +85,7 @@ private fun extensionOf(url: String): String? {
     val name = path.substringAfterLast('/').substringAfterLast('\\')
     val dot = name.lastIndexOf('.')
     if (dot <= 0) return null
-    return name.substring(dot + 1).lowercase(Locale.ROOT)
+    return name.substring(dot + 1).lowercase()
 }
 
 /** Whether this client can fetch the url at all: `https:`, `data:`, or a file [mediaAddress] found on the chat's computer. */
@@ -182,20 +182,17 @@ fun formatDuration(ms: Long): String {
     val total = (ms / 1000).coerceAtLeast(0)
     val hours = total / 3600
     val minutes = (total % 3600) / 60
-    val seconds = total % 60
-    return if (hours > 0) {
-        String.format(Locale.ROOT, "%d:%02d:%02d", hours, minutes, seconds)
-    } else {
-        String.format(Locale.ROOT, "%d:%02d", minutes, seconds)
-    }
+    fun two(part: Long) = part.toString().padStart(2, '0')
+    val seconds = two(total % 60)
+    return if (hours > 0) "$hours:${two(minutes)}:$seconds" else "$minutes:$seconds"
 }
 
 /** The PWA's `formatSize` (`lib/sftp-format.ts`): "512 B", "212.0 KB", "1.5 MB", "2.0 GB". */
 fun formatFileSize(bytes: Long): String = when {
     bytes < 1024 -> "$bytes B"
-    bytes < 1_048_576 -> String.format(Locale.ROOT, "%.1f KB", bytes / 1024.0)
-    bytes < 1_073_741_824 -> String.format(Locale.ROOT, "%.1f MB", bytes / 1_048_576.0)
-    else -> String.format(Locale.ROOT, "%.1f GB", bytes / 1_073_741_824.0)
+    bytes < 1_048_576 -> "${fixed(bytes / 1024.0, 1)} KB"
+    bytes < 1_073_741_824 -> "${fixed(bytes / 1_048_576.0, 1)} MB"
+    else -> "${fixed(bytes / 1_073_741_824.0, 1)} GB"
 }
 
 /**

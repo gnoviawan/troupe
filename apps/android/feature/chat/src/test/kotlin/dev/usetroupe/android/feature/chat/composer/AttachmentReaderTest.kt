@@ -38,6 +38,8 @@ class AttachmentReaderTest {
         return Uri.fromFile(file)
     }
 
+    private fun read(uri: Uri, fallbackName: String) = AttachmentReader.read(fallbackName) { PickedUri(resolver, uri) }
+
     private fun attached(event: AssistEvent): PendingAttachment.Image {
         assertTrue("expected an attachment, got $event", event is AssistEvent.Attach)
         val attachment = (event as AssistEvent.Attach).attachment
@@ -53,7 +55,7 @@ class AttachmentReaderTest {
 
     @Test
     fun `a JPEG from the photo picker attaches`() {
-        val image = attached(AttachmentReader.read(resolver, fixture("photo.jpg"), fallbackName = "photo.jpg"))
+        val image = attached(read(fixture("photo.jpg"), "photo.jpg"))
         assertEquals("photo.jpg", image.name)
         assertEquals("image/jpeg", image.mimeType)
         assertEquals(320 to 240, decodedSize(image))
@@ -61,7 +63,7 @@ class AttachmentReaderTest {
 
     @Test
     fun `a PNG from the file picker attaches`() {
-        val image = attached(AttachmentReader.read(resolver, fixture("screenshot.png"), fallbackName = "screenshot.png"))
+        val image = attached(read(fixture("screenshot.png"), "screenshot.png"))
         assertEquals(64 to 48, decodedSize(image))
     }
 
@@ -70,7 +72,7 @@ class AttachmentReaderTest {
         val file = File(folder.root, "camera.jpg")
         val bitmap = Bitmap.createBitmap(3000, 2000, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.rgb(40, 90, 160)) }
         file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it) }
-        val image = attached(AttachmentReader.read(resolver, Uri.fromFile(file), fallbackName = "photo.jpg"))
+        val image = attached(read(Uri.fromFile(file), "photo.jpg"))
         assertEquals("image/jpeg", image.mimeType)
         assertEquals(AttachmentReader.MAX_EDGE_PX to 1365, decodedSize(image))
     }
@@ -78,6 +80,6 @@ class AttachmentReaderTest {
     @Test
     fun `a file that is not an image is still refused as unreadable`() {
         val file = File(folder.root, "broken.jpg").apply { writeText("not a jpeg") }
-        assertEquals(AssistEvent.Refused("broken.jpg could not be read."), AttachmentReader.read(resolver, Uri.fromFile(file), fallbackName = "broken.jpg"))
+        assertEquals(AssistEvent.Refused("broken.jpg could not be read."), read(Uri.fromFile(file), "broken.jpg"))
     }
 }

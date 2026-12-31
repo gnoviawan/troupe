@@ -1,6 +1,5 @@
 package dev.usetroupe.android.feature.chat.transcript
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -60,6 +59,7 @@ import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.rememberMenuMotion
 import dev.usetroupe.android.core.design.sheet.OverPage
 import dev.usetroupe.android.core.design.troupeShadow
+import dev.usetroupe.android.feature.chat.BackHandler
 import dev.usetroupe.android.feature.chat.transcript.markdown.markdownPlainText
 import kotlinx.coroutines.delay
 

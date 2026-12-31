@@ -1,17 +1,18 @@
 package dev.usetroupe.android.ui
 
-import android.graphics.BitmapFactory
-import android.util.Base64
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import dev.usetroupe.android.core.data.workspace.LinkPreviewApi
 import dev.usetroupe.android.core.data.workspace.LinkPreviewData
+import dev.usetroupe.android.core.model.platform.decodeLooseBase64
 import dev.usetroupe.android.feature.chat.transcript.markdown.LinkPreview
 import dev.usetroupe.android.feature.chat.transcript.markdown.LinkPreviews
+import dev.usetroupe.android.platform.pictureOf
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
-import java.util.concurrent.ConcurrentHashMap
 
 /**
  * The transcript's link cards over the shown host's `POST /link/preview`, one request per URL per
@@ -20,23 +21,22 @@ import java.util.concurrent.ConcurrentHashMap
  * host each time, so a host switch asks the new host.
  */
 class HostLinkPreviews(private val api: () -> LinkPreviewApi?) : LinkPreviews {
-    private val settled = ConcurrentHashMap<String, Answer>()
-    private val inflight = ConcurrentHashMap<String, CompletableDeferred<LinkPreview?>>()
+    private val settled = MutableStateFlow(emptyMap<String, Answer>())
+    private val inflight = MutableStateFlow(emptyMap<String, CompletableDeferred<LinkPreview?>>())
 
     /** A cached answer; [preview] null is a settled "show the plain link". */
     private class Answer(val preview: LinkPreview?)
 
-    override fun peek(url: String): LinkPreview? = settled[url]?.preview
+    override fun peek(url: String): LinkPreview? = settled.value[url]?.preview
 
     override suspend fun load(url: String): LinkPreview? {
-        settled[url]?.let { return it.preview }
+        settled.value[url]?.let { return it.preview }
         val mine = CompletableDeferred<LinkPreview?>()
-        val running = inflight.putIfAbsent(url, mine)
+        val running = inflight.getAndUpdate { if (url in it) it else it + (url to mine) }[url]
         if (running != null) return running.await()
         val preview = runCatching { api()?.resolve(url)?.let { withContext(Dispatchers.Default) { it.toPreview() } } }.getOrNull()
-        if (settled.size >= MAX_ENTRIES) settled.keys.firstOrNull()?.let(settled::remove)
-        settled[url] = Answer(preview)
-        inflight.remove(url)
+        settled.update { (if (it.size >= MAX_ENTRIES) it - it.keys.first() else it) + (url to Answer(preview)) }
+        inflight.update { it - url }
         mine.complete(preview)
         return preview
     }
@@ -51,8 +51,7 @@ class HostLinkPreviews(private val api: () -> LinkPreviewApi?) : LinkPreviews {
             if (!uri.startsWith("data:")) return null
             val comma = uri.indexOf(',')
             if (comma < 0 || !uri.substring(0, comma).endsWith(";base64")) return null
-            val bytes = runCatching { Base64.decode(uri.substring(comma + 1), Base64.DEFAULT) }.getOrNull() ?: return null
-            return BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+            return decodeLooseBase64(uri.substring(comma + 1))?.let(::pictureOf)
         }
     }
 }

@@ -17,6 +17,7 @@ import dev.usetroupe.android.core.design.againWithPhoneClock
 import dev.usetroupe.android.core.model.ChatTurnEnd
 import dev.usetroupe.android.core.model.ProjectId
 import dev.usetroupe.android.core.model.SessionId
+import dev.usetroupe.android.core.model.platform.epochMillis
 import dev.usetroupe.android.feature.projects.shell.ChatFilter
 import dev.usetroupe.android.feature.projects.shell.ChatHold
 import dev.usetroupe.android.feature.projects.shell.DiffStat
@@ -119,7 +120,7 @@ class ShellViewModel(
     private val sessions: SessionPort,
     private val hosts: HostsPort,
     private val lastPlace: LastPlaceStore,
-    private val clock: () -> Long = System::currentTimeMillis,
+    private val clock: () -> Long = ::epochMillis,
     /** The new chats on their way ([LauncherViewModel.starts]): the chat's header until the host lists it. */
     starts: StateFlow<Map<String, ChatStart>> = MutableStateFlow(emptyMap()),
 ) : ViewModel() {
