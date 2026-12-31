@@ -91,10 +91,13 @@ pub enum Output {
         bytes: Vec<u8>,
     },
     Event(WebTerminalEventPayload),
-    /// The host refused the claim (a restarted host, a revoked claim). The
-    /// machine forgets the terminal.
+    /// The host refused the claim (a restarted host, a claim that was revoked
+    /// or replaced). The machine forgets the terminal; an attach from
+    /// `(log_epoch, last_seq)` goes on after what the app shows.
     Lost {
         terminal_id: String,
+        log_epoch: Option<String>,
+        last_seq: u64,
         error: TermError,
     },
     Reply {
@@ -118,6 +121,9 @@ struct Terminal {
     log_epoch: Option<String>,
     last_seq: u64,
     sync: Sync,
+    /// Output went missing after the replay of the attach on its way, so
+    /// another one follows its answer.
+    behind: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -459,6 +465,7 @@ impl TerminalClient {
                     log_epoch,
                     last_seq,
                     sync: Sync::Offline,
+                    behind: false,
                 };
                 self.terminals.insert(terminal_id.clone(), terminal);
                 if let Some(socket) = self.link.live() {
@@ -541,7 +548,13 @@ impl TerminalClient {
         let Some(t) = self.terminals.get_mut(terminal_id) else {
             return;
         };
+        // One at a time: each is answered with up to 256 KiB.
+        if t.sync == Sync::Attaching {
+            t.behind = true;
+            return;
+        }
         t.sync = Sync::Attaching;
+        t.behind = false;
         let mut payload =
             json!({ "terminalId": terminal_id, "claim": t.claim, "lastSeq": t.last_seq });
         if t.last_seq > 0
@@ -601,6 +614,8 @@ impl TerminalClient {
                     .collect();
                 t.log_epoch = Some(replay.log_epoch);
                 t.last_seq = replay.latest_seq;
+                // It holds whatever was missing until now.
+                t.behind = false;
                 if replay.gap {
                     log::info!("[client] terminal {} replay has a gap", replay.terminal_id);
                 }
@@ -710,17 +725,22 @@ impl TerminalClient {
                         return;
                     };
                     t.sync = Sync::Live;
+                    let behind = t.behind;
                     match serde_json::from_value::<TerminalAttachResult>(data) {
                         Ok(attached) => fx.push(Effect::Output(Output::Attached(attached))),
                         Err(e) => {
                             log::warn!("[client] unreadable attach reply for {terminal_id}: {e}")
                         }
                     }
+                    if behind {
+                        self.attach(socket, &terminal_id, fx);
+                    }
                 }
                 Err(error) => {
                     log::warn!("[client] attach {terminal_id} refused: {}", error.code);
-                    self.terminals.remove(&terminal_id);
-                    fx.push(Effect::Output(Output::Lost { terminal_id, error }));
+                    let t = self.terminals.remove(&terminal_id);
+                    let (log_epoch, last_seq) = t.map_or((None, 0), |t| (t.log_epoch, t.last_seq));
+                    fx.push(Effect::Output(Output::Lost { terminal_id, log_epoch, last_seq, error }));
                 }
             },
             Purpose::Call(call) => {
