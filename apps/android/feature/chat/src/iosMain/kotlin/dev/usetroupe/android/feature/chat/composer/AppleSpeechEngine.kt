@@ -8,6 +8,7 @@ import platform.AVFAudio.AVAudioPCMBuffer
 import platform.Foundation.NSError
 import platform.Foundation.NSLocale
 import platform.Foundation.NSURLErrorDomain
+import platform.Foundation.localeIdentifier
 import platform.Speech.SFSpeechAudioBufferRecognitionRequest
 import platform.Speech.SFSpeechRecognitionResult
 import platform.Speech.SFSpeechRecognitionTask
