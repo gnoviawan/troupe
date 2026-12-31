@@ -980,8 +980,8 @@ async fn a_linked_folder_lists_its_files_under_its_own_name() {
         // The file watch names files by the real folder of the project.
         (&linked, base.join("project"), "docs", real.join("docs")),
         (&linked, base.join("project/loop"), "docs", real.join("loop/docs")),
-        // In no project a link is what it leads to.
-        (&state, base.join("project"), "docs", real.join("docs")),
+        // A worktree can be in no project.
+        (&state, base.join("project/loop"), "docs", base.join("project/loop/docs")),
     ] {
         let uri = format!("/fs/ls?path={}", urlencoding(&asked.to_string_lossy()));
         let body: IpcBody<Vec<DirectoryEntryDto>> =
@@ -989,6 +989,12 @@ async fn a_linked_folder_lists_its_files_under_its_own_name() {
         let entry = &body.data.expect("entries")[0];
         assert_eq!((entry.name.as_str(), Path::new(&entry.path)), (first, shown.as_path()));
     }
+
+    // The link of the project leads somewhere else now: the old folder is not named any more.
+    fs::remove_file(base.join("project")).expect("unlink");
+    std::os::unix::fs::symlink(outside.path(), base.join("project")).expect("link");
+    let shown = linked.registry.path_in_project(&base.join("project/b.txt"));
+    assert_eq!(shown, Some(outside.path().canonicalize().expect("a folder").join("b.txt")));
 }
 
 /// Patch C: a directory with one unreadable entry (dangling symlink) still

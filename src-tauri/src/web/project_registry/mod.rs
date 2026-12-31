@@ -432,7 +432,7 @@ impl ProjectRegistry {
     pub fn path_in_project(&self, asked: &Path) -> Option<PathBuf> {
         self.ensure_roots_current();
         let cache = self.roots.read();
-        let mut found: Option<(usize, PathBuf)> = None;
+        let mut found: Option<(usize, String, PathBuf)> = None;
         for root in &cache.roots {
             let Some(real) = &root.canonical else {
                 continue;
@@ -445,12 +445,16 @@ impl ProjectRegistry {
                 };
                 // Of nested projects, the inner one.
                 let depth = spelling.components().count();
-                if found.as_ref().is_none_or(|(best, _)| depth > *best) {
-                    found = Some((depth, real.components().chain(below.components()).collect()));
+                if found.as_ref().is_none_or(|(best, ..)| depth > *best) {
+                    found = Some((depth, root.raw.clone(), below.to_path_buf()));
                 }
             }
         }
-        found.map(|(_, path)| path)
+        drop(cache);
+        let (_, raw, below) = found?;
+        // Resolved afresh: a project stored as a link can lead somewhere else by now.
+        let real = std::fs::canonicalize(raw).ok()?;
+        Some(real.components().chain(below.components()).collect())
     }
 
     /// Rebuild the cache first when a mutation landed after it was built (the

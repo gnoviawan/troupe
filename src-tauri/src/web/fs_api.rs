@@ -830,8 +830,12 @@ pub async fn ls(State(state): State<AppState>, Query(q): Query<PathQuery>) -> im
     // Named by the path that was asked for: by the folder a link leads to, `loop -> .` would list
     // itself as its own child.
     let asked: PathBuf = Path::new(&q.path).components().collect();
-    let shown = state.registry.path_in_project(&asked);
-    let entries = tokio::task::spawn_blocking(move || list_dir(&path, shown.as_deref().unwrap_or(&path)))
+    let shown = match state.registry.path_in_project(&asked) {
+        Some(shown) => shown,
+        None if asked.is_absolute() => asked,
+        None => path.clone(),
+    };
+    let entries = tokio::task::spawn_blocking(move || list_dir(&path, &shown))
         .await
         .map_err(|e| format!("ls task failed: {e}"));
     let body = match entries {
