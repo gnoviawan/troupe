@@ -40,6 +40,8 @@ pub struct ImportChatsUi {
     run: Option<u64>,
     /// The agent config the last listing read.
     listed_config: Option<String>,
+    /// The worktree the dialog opened on, as `(folder, branch)`; none for the project's folder.
+    worktree: Option<(String, String)>,
 }
 
 pub(crate) fn is_import_request(request: u64) -> bool {
@@ -47,6 +49,18 @@ pub(crate) fn is_import_request(request: u64) -> bool {
 }
 
 impl State {
+    /// The worktree a chat that ran in `cwd` belongs to, as `(folder, branch)`: the one the
+    /// dialog reads, when it is that folder. The host records it as for a new chat there, so
+    /// the chat names it. The branch is the listed one, which follows a rename.
+    pub(crate) fn import_worktree_of(&self, cwd: &str) -> Option<(String, String)> {
+        let key = model::workspace::normalize_path(cwd);
+        let (path, branch) = self.import_ui.worktree.clone().filter(|(path, _)| model::workspace::normalize_path(path) == key)?;
+        let project = self.project_by_id(&self.import_ui.chats.project_id);
+        let listed = project.and_then(|p| p.client.worktrees.as_ref()?.iter().find(|w| model::workspace::normalize_path(&w.path) == key));
+        let branch = listed.map_or(branch, |w| w.branch.clone());
+        Some((path, branch))
+    }
+
     /// The working copy an import reads: the active project's worktree pick, else its
     /// folder. None without an open project or folder.
     pub(crate) fn import_target(&self) -> Option<(String, String)> {
@@ -74,6 +88,10 @@ impl State {
         let Some((cwd, project)) = self.import_target() else { return };
         log::info!("[rail] chat import started for project {project}");
         self.overlays.open(IMPORT_CHATS);
+        self.import_ui.worktree = match self.launch_checkout(&project) {
+            Ok(crate::worktree_launch::Checkout::Existing { path, branch }) => Some((path, branch)),
+            _ => None,
+        };
         let token = self.import_ui.chats.open(&cwd, &project);
         self.import_list(token);
     }
@@ -171,6 +189,7 @@ impl State {
         let running = ui.run.take().is_some();
         ui.requests.clear();
         ui.listed_config = None;
+        ui.worktree = None;
         ui.chats.close();
         if running {
             self.acp_step(Event::StopImport);
