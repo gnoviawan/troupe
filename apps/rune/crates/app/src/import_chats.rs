@@ -44,21 +44,23 @@ pub struct ImportChatsUi {
     worktree: Option<(String, String)>,
 }
 
-impl ImportChatsUi {
-    /// The worktree a chat that ran in `cwd` belongs to: the one the dialog reads, when it is
-    /// that folder. The host records it as for a new chat there, so the chat names it.
-    pub(crate) fn worktree_of(&self, cwd: &str) -> Option<(&str, &str)> {
-        let (path, branch) = self.worktree.as_ref()?;
-        let same = model::workspace::normalize_path(path) == model::workspace::normalize_path(cwd);
-        same.then_some((path.as_str(), branch.as_str()))
-    }
-}
-
 pub(crate) fn is_import_request(request: u64) -> bool {
     (REQUEST_BASE..REQUEST_BASE + (1 << 32)).contains(&request)
 }
 
 impl State {
+    /// The worktree a chat that ran in `cwd` belongs to, as `(folder, branch)`: the one the
+    /// dialog reads, when it is that folder. The host records it as for a new chat there, so
+    /// the chat names it. The branch is the listed one, which follows a rename.
+    pub(crate) fn import_worktree_of(&self, cwd: &str) -> Option<(String, String)> {
+        let key = model::workspace::normalize_path(cwd);
+        let (path, branch) = self.import_ui.worktree.clone().filter(|(path, _)| model::workspace::normalize_path(path) == key)?;
+        let project = self.project_by_id(&self.import_ui.chats.project_id);
+        let listed = project.and_then(|p| p.client.worktrees.as_ref()?.iter().find(|w| model::workspace::normalize_path(&w.path) == key));
+        let branch = listed.map_or(branch, |w| w.branch.clone());
+        Some((path, branch))
+    }
+
     /// The working copy an import reads: the active project's worktree pick, else its
     /// folder. None without an open project or folder.
     pub(crate) fn import_target(&self) -> Option<(String, String)> {

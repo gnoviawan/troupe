@@ -397,8 +397,9 @@ fn an_agent_that_went_away_during_the_listing_can_be_tried_again() {
     assert_eq!(calls(&rt.state, WsRequestType::SpawnAgent).len(), spawns + 1, "a new agent starts");
 }
 
-/// Imports `s-1`, which ran in `cwd`, with the project's worktree `feat` picked.
-fn import_on_a_worktree(cwd: &str) -> Value {
+/// Imports `s-1`, which ran in `cwd`, with the project's worktree `feat` picked. Its branch is
+/// `renamed` by the time the import starts.
+fn import_on_a_worktree(cwd: &str, renamed: &str) -> Value {
     let mut s = ready_state();
     let folder = "/w/alpha/.termul/worktrees/feat";
     let project = s.session.projects.store.projects.iter_mut().find(|p| p.id == "p-a").expect("alpha");
@@ -418,19 +419,30 @@ fn import_on_a_worktree(cwd: &str) -> Value {
     answer(&mut rt, WsRequestType::SpawnAgent, json!({ "agentId": "agent-1", "capabilities": capabilities, "authMethods": [] }));
     answer(&mut rt, WsRequestType::ListSessions, json!({ "sessions": [{ "sessionId": "s-1", "title": "One", "cwd": cwd }] }));
     tap(&mut rt, "import-chat-s-1");
+    rt.update_if(|s, _| {
+        let project = s.session.projects.store.projects.iter_mut().find(|p| p.id == "p-a").expect("alpha");
+        project.client.worktrees.as_mut().expect("worktrees")[0].branch = renamed.into();
+        true
+    });
     tap(&mut rt, "import-chats-import");
     calls(&rt.state, WsRequestType::ImportAgentSession).pop().expect("the chat is imported").1
 }
 
 #[test]
 fn a_chat_of_a_worktree_is_imported_with_its_worktree() {
-    let import = import_on_a_worktree("/w/alpha/.termul/worktrees/feat");
+    let import = import_on_a_worktree("/w/alpha/.termul/worktrees/feat", "feat");
     assert_eq!(import["worktreePath"], "/w/alpha/.termul/worktrees/feat");
     assert_eq!(import["worktreeBranch"], "feat");
 }
 
 #[test]
+fn an_import_names_the_branch_the_worktree_has_now() {
+    let import = import_on_a_worktree("/w/alpha/.termul/worktrees/feat", "feat-login");
+    assert_eq!(import["worktreeBranch"], "feat-login");
+}
+
+#[test]
 fn a_chat_of_another_folder_does_not_get_the_worktree() {
-    let import = import_on_a_worktree("/w/alpha");
+    let import = import_on_a_worktree("/w/alpha", "feat");
     assert!(import.get("worktreePath").is_none(), "{import}");
 }

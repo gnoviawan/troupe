@@ -104,7 +104,7 @@ impl State {
                         payload[key] = value;
                     }
                 }
-                if let Some((path, branch)) = self.import_ui.worktree_of(cwd) {
+                if let Some((path, branch)) = self.import_worktree_of(cwd) {
                     payload["worktreePath"] = json!(path);
                     payload["worktreeBranch"] = json!(branch);
                 }

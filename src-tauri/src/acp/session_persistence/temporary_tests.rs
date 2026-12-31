@@ -46,3 +46,21 @@ async fn an_id_that_would_not_read_back_is_not_noted() {
     }
     assert!(!dir.path().join(TEMPORARY_SESSIONS_FILE).exists());
 }
+
+#[tokio::test]
+async fn an_id_noted_after_a_cut_off_write_survives_the_next_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join(TEMPORARY_SESSIONS_FILE), "prior\npart").unwrap();
+
+    let store = SessionPersistence::open(dir.path().to_path_buf())
+        .await
+        .unwrap();
+    store.note_temporary_session("next");
+    drop(store);
+
+    let restarted = SessionPersistence::open(dir.path().to_path_buf())
+        .await
+        .unwrap();
+    assert!(restarted.is_temporary_session("prior"));
+    assert!(restarted.is_temporary_session("next"));
+}

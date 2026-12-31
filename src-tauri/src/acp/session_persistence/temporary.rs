@@ -51,7 +51,9 @@ impl SessionPersistence {
         };
         let mut ids = read_ids(&text);
         ids.drain(..ids.len().saturating_sub(MAX_TEMPORARY_SESSIONS));
-        if text.lines().count() > ids.len() {
+        // A line a crash cut off has no end: the next id would join it.
+        let cut_off = !text.is_empty() && !text.ends_with('\n');
+        if cut_off || text.lines().count() > ids.len() {
             let compact: String = ids.iter().map(|id| format!("{id}\n")).collect();
             if let Err(error) = atomic_file::replace(&path, compact.as_bytes()) {
                 log::warn!("[acp-history] could not compact the temporary sessions: {error}");
