@@ -51,7 +51,7 @@ sealed interface MediaFailure {
     /** The computer is not connected, so it was not asked. It is as soon as it is back. */
     data object Away : MediaFailure
 
-    /** This phone's app has nothing yet that plays a video. */
+    /** This phone's app does not play anything yet ([playsMedia]). */
     data object NoPlayer : MediaFailure
 }
 
@@ -67,7 +67,7 @@ fun mediaFailureText(name: String, why: MediaFailure, plays: Boolean = false): S
     }
     MediaFailure.HostTooOld -> "Update Troupe on this computer to ${if (plays) "play" else "see"} $name"
     MediaFailure.Away -> "$name ${if (plays) "plays" else "shows"} here once this computer is connected"
-    MediaFailure.NoPlayer -> "The iPhone app can't play videos yet"
+    MediaFailure.NoPlayer -> "The iPhone app can't play $name yet"
     MediaFailure.Broken, MediaFailure.Unreadable, MediaFailure.Locked, MediaFailure.NoAnswer -> "$name couldn't be read"
 }
 

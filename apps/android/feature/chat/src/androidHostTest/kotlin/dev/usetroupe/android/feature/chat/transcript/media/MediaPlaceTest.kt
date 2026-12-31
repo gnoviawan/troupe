@@ -106,6 +106,7 @@ class MediaPlaceTest {
         assertEquals("Sales couldn't be read", mediaFailureText("Sales", MediaFailure.NoAnswer))
         assertEquals("Update Troupe on this computer to see Sales", mediaFailureText("Sales", MediaFailure.HostTooOld))
         assertEquals("Update Troupe on this computer to play Run", mediaFailureText("Run", MediaFailure.HostTooOld, plays = true))
+        assertEquals("The iPhone app can't play Run yet", mediaFailureText("Run", MediaFailure.NoPlayer, plays = true))
         assertEquals("Sales shows here once this computer is connected", mediaFailureText("Sales", MediaFailure.Away))
     }
 
