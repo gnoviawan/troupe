@@ -45,7 +45,7 @@ import kotlinx.coroutines.delay
 @Stable
 internal interface VideoPlayback {
     val playing: Boolean
-    val failure: MediaFailure?
+    val failed: Boolean
 
     /** Width over height, 0 until it is known. */
     val ratio: Float
@@ -72,6 +72,7 @@ internal expect fun videoPlayback(source: String): VideoPlayback
  */
 @Composable
 internal fun VideoPage(item: ReplyMediaItem, current: Boolean, start: Boolean) {
+    if (!playsMedia) return MediaFailedChip(item.name, MediaFailure.NoPlayer, plays = true)
     var wanted by remember(item.url) { mutableStateOf(start) }
     val loader = LocalMediaLoader.current
     var state by remember(item.url) { mutableStateOf<PlayState?>(null) }
@@ -122,7 +123,7 @@ private fun Playing(item: ReplyMediaItem, source: String, current: Boolean) {
             delay(200)
         }
     }
-    playback.failure?.let { return MediaFailedChip(item.name, it, plays = true) }
+    if (playback.failed) return MediaFailedChip(item.name, MediaFailure.Broken, plays = true)
     val colors = TroupeTheme.colors
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         playback.Picture(if (playback.ratio > 0f) Modifier.aspectRatio(playback.ratio) else Modifier.fillMaxSize())
