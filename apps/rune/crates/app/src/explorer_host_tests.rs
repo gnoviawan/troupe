@@ -633,3 +633,27 @@ fn the_hosts_system_decides_whether_names_fold_their_case() {
         assert_eq!(folds(os, root), want, "{os:?} {root}");
     }
 }
+
+/// People look for `.env` and `.github` in the tree. What git ignores is dimmed, so it is out of the way and still there.
+#[test]
+fn the_tree_lists_dotfiles_and_dims_what_git_ignores() {
+    let mut rt = listed_tree();
+    let names = [(".git", "directory", false), (".github", "directory", false), ("node_modules", "directory", true), (".env", "file", true), ("a.rs", "file", false)];
+    rt.update_if(|s, _tx| {
+        let root = s.active_project().and_then(|p| p.path.clone()).expect("the project has a folder");
+        let row = |(name, kind, ignored): (&str, &str, bool)| serde_json::json!({ "name": name, "path": format!("{root}/{name}"), "type": kind, "ignored": ignored });
+        let answer = serde_json::json!(names.map(row));
+        s.session.explorer.step(Tree::Listed { dir: root, result: Ok(Entry::parse_listing(&answer).expect("a listing")) });
+        true
+    });
+    for _ in 0..10 {
+        rt.frame(0.1);
+    }
+    let ink = |name: &str| {
+        let row = rt.elements().into_iter().find(|e| !e.exiting && e.text.as_deref() == Some(name)).unwrap_or_else(|| panic!("{name} is not listed"));
+        row.text_color.expect("a colour").a * row.opacity
+    };
+    for (name, _, ignored) in names {
+        assert_eq!(ink(name) < 0.9, ignored, "{name} dimmed: ink {}", ink(name));
+    }
+}

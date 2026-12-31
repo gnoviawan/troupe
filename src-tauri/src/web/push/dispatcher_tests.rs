@@ -112,6 +112,18 @@ fn subscribe_device(
     endpoint: &str,
     hide_content: bool,
 ) -> String {
+    subscribe_for_kinds(auth, device_id, access, endpoint, hide_content, serde_json::json!({}))
+}
+
+/// `extra` holds more fields of the request, such as `{"kinds": [...]}`.
+fn subscribe_for_kinds(
+    auth: &RemoteAuth,
+    device_id: &str,
+    access: Access,
+    endpoint: &str,
+    hide_content: bool,
+    extra: serde_json::Value,
+) -> String {
     let key = p256::SecretKey::generate();
     let p256dh = B64.encode(key.public_key().to_sec1_point(false).as_bytes());
     let auth_secret = B64.encode([7u8; 16]);
@@ -120,20 +132,19 @@ fn subscribe_device(
         access,
         approval: Approval::Approved,
     };
-    let payload: troupe_protocol::ws::PushSubscribePayload = serde_json::from_value(
-        serde_json::json!({
-            "subscription": {
-                "endpoint": endpoint,
-                "keys": {
-                    "p256dh": p256dh,
-                    "auth": auth_secret
-                }
-            },
-            "origin": "https://phone.example",
-            "hideContent": hide_content
-        }),
-    )
-    .unwrap();
+    let mut request = serde_json::json!({
+        "subscription": {
+            "endpoint": endpoint,
+            "keys": {
+                "p256dh": p256dh,
+                "auth": auth_secret
+            }
+        },
+        "origin": "https://phone.example",
+        "hideContent": hide_content
+    });
+    request.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+    let payload: troupe_protocol::ws::PushSubscribePayload = serde_json::from_value(request).unwrap();
     auth.push.lock().subscribe(auth, &principal, payload).unwrap()
 }
 
@@ -160,6 +171,7 @@ fn make_event(id: &str, kind: Kind, chat: Option<&str>, created: u64) -> Event {
         created,
         excluded_device: None,
         permission: None,
+        end: None,
     }
 }
 
@@ -220,6 +232,7 @@ async fn four_event_kinds_send_once_to_each_eligible_device() {
         created: 10_000,
         excluded_device: Some("new-admin".to_string()),
         permission: None,
+        end: None,
     });
 
     assert_eq!(dispatcher.process_due().await, 10);
@@ -583,6 +596,7 @@ async fn hide_content_payload_sent_equals_literal_json_without_chat_title() {
         created: 10_000,
         excluded_device: None,
         permission: None,
+        end: None,
     });
     assert_eq!(dispatcher.process_due().await, 1);
     let sent = sender.sent();
@@ -621,6 +635,7 @@ async fn oversized_visible_payload_stays_within_3072_bytes() {
         created: 10_000,
         excluded_device: None,
         permission: None,
+        end: None,
     });
     assert_eq!(dispatcher.process_due().await, 1);
     let sent = sender.sent();
@@ -910,6 +925,7 @@ async fn queued_jobs_never_carry_oversized_chat_title_and_short_payload_is_uncha
         created: 10_000,
         excluded_device: None,
         permission: None,
+        end: None,
     });
 
     // Short title via event conversion -> payload matches exact expected JSON.
@@ -979,6 +995,7 @@ async fn permission_pushes_carry_per_device_answer_actions_only_when_the_device_
         kind: Kind::PermissionNeeded,
         created: 10_000,
         excluded_device: None,
+        end: None,
         permission: Some(PermissionDetails {
             tool_title: Some("Run tests".to_string()),
             allow_once: Some("allow-1".to_string()),
@@ -1037,6 +1054,7 @@ async fn view_only_policy_sends_the_permission_push_without_answer_actions() {
         kind: Kind::PermissionNeeded,
         created: 10_000,
         excluded_device: None,
+        end: None,
         permission: Some(PermissionDetails {
             tool_title: Some("Run tests".to_string()),
             allow_once: Some("allow-1".to_string()),
@@ -1076,6 +1094,7 @@ async fn a_subscription_on_an_origin_this_host_does_not_serve_gets_no_answer_act
         kind: Kind::PermissionNeeded,
         created: 10_000,
         excluded_device: None,
+        end: None,
         permission: Some(PermissionDetails {
             tool_title: Some("Run tests".to_string()),
             allow_once: Some("allow-1".to_string()),
@@ -1112,6 +1131,7 @@ async fn a_host_ticket_push_has_no_answer_actions() {
         kind: Kind::PermissionNeeded,
         created: 10_000,
         excluded_device: None,
+        end: None,
         permission: Some(PermissionDetails {
             tool_title: Some("Open a page".to_string()),
             allow_once: Some("allow-1".to_string()),
@@ -1149,6 +1169,7 @@ async fn hidden_content_offers_reject_without_approve() {
         kind: Kind::PermissionNeeded,
         created: 10_000,
         excluded_device: None,
+        end: None,
         permission: Some(PermissionDetails {
             tool_title: Some("Run tests".to_string()),
             allow_once: Some("allow-1".to_string()),
@@ -1165,4 +1186,151 @@ async fn hidden_content_offers_reject_without_approve() {
         .verify_at(payload["answerToken"].as_str().unwrap(), 10_001)
         .unwrap();
     assert_eq!(claims.allow_option_id, None, "a Reject-only token cannot approve");
+}
+
+fn host_event(name: &str, payload: serde_json::Value) -> Event {
+    let mut event = super::events::agent_event(Some("chat-1"), name, &payload, None).unwrap();
+    event.created = 10_000;
+    event
+}
+
+fn turn(id: &str, stop_reason: &str) -> Event {
+    host_event(
+        crate::acp::events::EVENT_PROMPT_COMPLETE,
+        serde_json::json!({ "turnId": id, "stopReason": stop_reason }),
+    )
+}
+
+fn sent_event_ids(sender: &FakeSender, device_id: &str) -> Vec<String> {
+    sender
+        .sent()
+        .iter()
+        .filter(|request| request.device_id == device_id)
+        .map(|request| {
+            let payload: serde_json::Value = serde_json::from_slice(&request.payload).unwrap();
+            payload["eventId"].as_str().unwrap().to_string()
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_device_gets_only_the_kinds_of_push_it_asked_for() {
+    let dir = tempfile::tempdir().unwrap();
+    let auth = RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
+    for (device, request) in [
+        ("every-push", serde_json::json!({})),
+        ("failures", serde_json::json!({ "kinds": ["permission-needed", "turn-failed"] })),
+        ("newer-phone", serde_json::json!({ "kinds": ["a-later-word", "turn-finished"] })),
+        ("devices", serde_json::json!({ "kinds": ["device-paired"] })),
+        ("nothing", serde_json::json!({ "kinds": [] })),
+    ] {
+        add_device(&auth, device, Access::FullControl, Approval::Approved);
+        let endpoint = format!("https://8.8.8.8/{device}");
+        subscribe_for_kinds(&auth, device, Access::FullControl, &endpoint, true, request);
+    }
+    let sender = FakeSender::delivered();
+    let dispatcher = Dispatcher::with_parts(
+        auth,
+        sender.clone(),
+        FakeClock::new(10_000),
+        policy_unrestricted(),
+        DispatcherConfig::default(),
+    );
+    dispatcher.enqueue(turn("finished", "end_turn"));
+    dispatcher.enqueue(turn("error", "error"));
+    dispatcher.enqueue(turn("timeout", "timeout"));
+    dispatcher.enqueue(turn("crashed", "crashed"));
+    dispatcher.enqueue(host_event(
+        crate::acp::events::EVENT_PERMISSION_REQUEST,
+        serde_json::json!({ "requestId": "permission" }),
+    ));
+    dispatcher.enqueue(host_event(
+        crate::acp::events::EVENT_QUESTION_REQUEST,
+        serde_json::json!({ "questionId": "question" }),
+    ));
+    dispatcher.enqueue(make_event("paired", Kind::DevicePaired, None, 10_000));
+    dispatcher.enqueue(make_event("changes", Kind::DeviceChangesRequested, None, 10_000));
+    dispatcher.process_due().await;
+
+    assert_eq!(
+        sent_event_ids(&sender, "every-push"),
+        ["finished", "error", "timeout", "crashed", "permission", "question", "paired", "changes"]
+    );
+    assert_eq!(sent_event_ids(&sender, "failures"), ["error", "timeout", "crashed", "permission"]);
+    assert_eq!(sent_event_ids(&sender, "newer-phone"), ["finished"]);
+    assert_eq!(sent_event_ids(&sender, "devices"), ["paired"]);
+    assert_eq!(sent_event_ids(&sender, "nothing"), [""; 0]);
+}
+
+#[tokio::test]
+async fn a_push_file_loads_from_before_the_list_and_from_a_newer_computer() {
+    let dir = tempfile::tempdir().unwrap();
+    let auth = RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
+    for device in ["old", "newer"] {
+        add_device(&auth, device, Access::FullControl, Approval::Approved);
+    }
+    subscribe_device(&auth, "old", Access::FullControl, "https://8.8.8.8/old", true);
+    let old = serde_json::json!({
+        "id": "sub-old",
+        "deviceId": "old",
+        "endpoint": "https://8.8.8.8/old",
+        "p256dh": "BGsX0fLhLEJH-Lzm5WOkQPJ3A32BLeszoPShOUXYmMKWT-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU",
+        "auth": "AAAAAAAAAAAAAAAAAAAAAA",
+        "origin": "https://phone.example",
+        "hideContent": true,
+        "createdAt": 1
+    });
+    let mut newer = old.clone();
+    newer["id"] = "sub-newer".into();
+    newer["deviceId"] = "newer".into();
+    newer["endpoint"] = "https://8.8.8.8/newer".into();
+    newer["kinds"] = serde_json::json!(["turn-failed", "a-later-word"]);
+    newer["aLaterField"] = 1.into();
+    let file = serde_json::json!({
+        "version": 1,
+        "generation": auth.host().generation,
+        "subscriptions": [old, newer]
+    });
+    std::fs::write(dir.path().join("remote/push.json"), file.to_string()).unwrap();
+    let sender = FakeSender::delivered();
+    let dispatcher = Dispatcher::with_parts(
+        auth,
+        sender.clone(),
+        FakeClock::new(10_000),
+        policy_unrestricted(),
+        DispatcherConfig::default(),
+    );
+    dispatcher.enqueue(turn("finished", "end_turn"));
+    dispatcher.enqueue(turn("failed", "error"));
+    dispatcher.process_due().await;
+
+    assert_eq!(sent_event_ids(&sender, "old"), ["finished", "failed"]);
+    assert_eq!(sent_event_ids(&sender, "newer"), ["failed"]);
+}
+
+#[tokio::test]
+async fn an_unwanted_push_uses_none_of_the_devices_rate_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let auth = RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
+    add_device(&auth, "phone", Access::FullControl, Approval::Approved);
+    let subscribe = |kinds: serde_json::Value| {
+        subscribe_for_kinds(&auth, "phone", Access::FullControl, "https://8.8.8.8/p", true, kinds)
+    };
+    subscribe(serde_json::json!({}));
+    let sender = FakeSender::delivered();
+    let dispatcher = Dispatcher::with_parts(
+        Arc::clone(&auth),
+        sender.clone(),
+        FakeClock::new(10_000),
+        policy_unrestricted(),
+        DispatcherConfig { device_rate_limit: 1, ..DispatcherConfig::default() },
+    );
+    // The phone changes its list while this one waits in the queue.
+    dispatcher.enqueue(turn("queued", "end_turn"));
+    subscribe(serde_json::json!({ "kinds": ["turn-failed"] }));
+    dispatcher.enqueue(turn("finished", "end_turn"));
+    dispatcher.enqueue(turn("failed", "error"));
+    dispatcher.process_due().await;
+
+    assert_eq!(sent_event_ids(&sender, "phone"), ["failed"]);
 }

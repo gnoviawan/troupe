@@ -602,6 +602,18 @@ impl CodexAccountStore {
         self.account_dir(id)
     }
 
+    /// Every directory the Accounts of this host use, the shared one first.
+    pub fn config_dirs(&self) -> Result<Vec<PathBuf>, String> {
+        let snapshot = self.snapshot()?;
+        let own = snapshot
+            .profiles
+            .iter()
+            .filter_map(|row| self.config_dir(&row.id));
+        Ok(std::iter::once(self.shared_dir.clone())
+            .chain(own)
+            .collect())
+    }
+
     /// The directory of a non-built-in Account. The id is a Troupe-generated
     /// hex string; anything else never maps to a path.
     fn account_dir(&self, id: &str) -> Option<PathBuf> {

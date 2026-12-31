@@ -82,7 +82,7 @@ pub fn status_dot_fill(t: &Tokens, state: LiveState) -> Option<Color> {
 
 /// `ChatRowTrail variant="rail"`: the running spinner, the needs-you (amber) or finished (blue)
 /// dot, or the short age.
-pub fn rail_chat_trail(t: &Tokens, state: LiveState, age: &str) -> El {
+pub fn rail_chat_trail(t: &Tokens, state: LiveState, age: &str, open: bool) -> El {
     if state == LiveState::Running {
         return row()
             .shrink()
@@ -91,7 +91,8 @@ pub fn rail_chat_trail(t: &Tokens, state: LiveState, age: &str) -> El {
     }
     match status_dot_fill(t, state) {
         Some(fill) => dot_slot(fill, 6.0),
-        None => text(age.to_owned()).font(TEXT_XS).color(t.colors.muted_foreground).single_line(),
+        // The open row is brighter, so its age comes up a step to stay readable on it.
+        None => text(age.to_owned()).font(TEXT_XS).color(super::age_ink(t, open)).single_line(),
     }
 }
 

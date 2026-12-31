@@ -151,3 +151,13 @@ fn a_timestamp_with_a_wide_character_in_its_first_19_bytes_does_not_parse() {
     assert_eq!(chrono_like_parse("2026-11-29T12:00:0é"), None);
     assert_eq!(iso_ms(Some("年026-11-29T12:00:00Z")), None);
 }
+
+#[test]
+fn a_full_monthly_codex_window_shows_beside_the_session() {
+    let usage = json!({ "status": "ok", "windows": [
+        { "kind": "session", "percent": 20, "resetsAt": null },
+        { "kind": "weekly", "percent": 10, "resetsAt": null },
+        { "kind": "monthly", "percent": 95, "resetsAt": null }] });
+    let (main, other) = codex_chip_usage(Some(&usage)).unwrap();
+    assert_eq!((main.short.as_str(), other.unwrap().short.as_str()), ("5h", "Mo"));
+}

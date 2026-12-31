@@ -261,7 +261,7 @@ pub(crate) fn screen(s: &State, t: &'static Tokens, session_id: &str, phone: boo
         .key("thread-window")
         .w_full()
         .h_full()
-        .fill(c.background)
+        .fill(ui::glass::pane(c.background))
         .child(title_bar(t, &project, &title, caption))
         .child(
             el().key("thread-window-body")

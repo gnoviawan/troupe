@@ -395,7 +395,9 @@ export const createPaneSlice: StateCreator<WorkspaceState, [], [], PaneSliceStat
     if (projectId !== undefined && projectId !== state.activeProjectId && !parked) return
     const root = parked ? parked.root : state.root
     const node = findPaneById(root, splitId)
-    if (node?.type !== 'split') return
+    // A pane can close while a divider is dragged: sizes for another number of
+    // children are for a row that is gone.
+    if (node?.type !== 'split' || node.children.length !== sizes.length) return
 
     // Skip update if sizes haven't changed to avoid re-render loops
     if (

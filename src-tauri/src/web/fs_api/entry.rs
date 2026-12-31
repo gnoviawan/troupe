@@ -15,7 +15,16 @@ pub(super) fn resolve_entry_path(path: &Path) -> Result<PathBuf, Refused> {
     let plain: PathBuf = path.components().collect();
     match (plain.parent(), plain.file_name()) {
         (Some(folder), Some(name)) if !folder.as_os_str().is_empty() => {
-            Ok(resolve_request_path(folder)?.join(name))
+            let entry = resolve_request_path(folder)?.join(name);
+            // Only the folder was checked so far, and the name may not exist yet.
+            if crate::web::host_secrets::snapshot().covers(&entry) {
+                tracing::warn!("[Security] a file route refused a host credential path");
+                return Err((
+                    "this path holds a host credential and is not served".to_string(),
+                    "FORBIDDEN",
+                ));
+            }
+            Ok(entry)
         }
         _ => resolve_request_path(path),
     }
@@ -62,31 +71,35 @@ fn remove_link(path: &Path, _: &fs::FileType) -> io::Result<()> {
 /// Move the entry `from` to `to`, unless something else is there. `fs::rename` would replace it
 /// without a word. Between the check and the move is a short gap: a file made in it is replaced.
 pub(super) fn rename(from: &Path, to: &Path) -> io::Result<()> {
-    let moved = fs::symlink_metadata(from)?;
-    if let Ok(there) = fs::symlink_metadata(to) {
-        if !same_entry(from, &moved, to, &there) {
-            let name = to.file_name().unwrap_or(to.as_os_str()).to_string_lossy();
-            return Err(io::Error::new(
-                io::ErrorKind::AlreadyExists,
-                format!("\"{name}\" already exists"),
-            ));
-        }
+    fs::symlink_metadata(from)?;
+    let free = from == to || fs::symlink_metadata(to).is_err() || is_another_spelling(from, to)?;
+    if !free {
+        let name = to.file_name().unwrap_or(to.as_os_str()).to_string_lossy();
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            format!("\"{name}\" already exists"),
+        ));
     }
     fs::rename(from, to)
 }
 
-/// Whether both paths are one entry under two spellings, as `A.txt` and `a.txt` are on a disk
-/// that ignores case.
-#[cfg(unix)]
-fn same_entry(from: &Path, moved: &fs::Metadata, to: &Path, there: &fs::Metadata) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    from.parent() == to.parent() && moved.dev() == there.dev() && moved.ino() == there.ino()
-}
-
-#[cfg(not(unix))]
-fn same_entry(from: &Path, _: &fs::Metadata, to: &Path, _: &fs::Metadata) -> bool {
+/// Whether `to`, which can be opened, is only another spelling of `from`: on a disk that ignores
+/// case, `A.txt` opens `a.txt`. The folder then lists the old name alone. Where both names are
+/// listed they are two entries, also as two hard links of one file.
+fn is_another_spelling(from: &Path, to: &Path) -> io::Result<bool> {
+    let (Some(folder), Some(name)) = (to.parent(), to.file_name()) else {
+        return Ok(false);
+    };
     let folded = |path: &Path| path.to_string_lossy().to_lowercase();
-    folded(from) == folded(to)
+    if from.parent() != Some(folder) || folded(from) != folded(to) {
+        return Ok(false);
+    }
+    for entry in fs::read_dir(folder)? {
+        if entry?.file_name() == name {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 #[cfg(test)]

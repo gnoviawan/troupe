@@ -13,7 +13,9 @@ const { mockApi } = vi.hoisted(() => ({
 
 vi.mock('@/lib/api', () => ({ filesystemApi: mockApi }))
 vi.mock('@/lib/log-api', () => ({ logFrontendError: vi.fn() }))
+vi.mock('sonner', () => ({ toast: { error: vi.fn() } }))
 
+import { toast } from 'sonner'
 import { cancelAllAutoSaves } from '@/lib/editor-auto-save'
 import { logFrontendError } from '@/lib/log-api'
 import { type EditorFileState, useEditorStore } from '@/stores/editor-store'
@@ -278,6 +280,43 @@ describe('moving an open file with cut and paste', () => {
       ['/project/lib/.env', '/project/src/.env (copy)'],
       ['/project/lib/b.ts', '/project/src/b.ts']
     ])
+  })
+
+  it('keeps what it could not move on the clipboard and says why', async () => {
+    mockApi.renameFile.mockImplementation(async (from: string) =>
+      from.endsWith('a.ts')
+        ? { success: false, error: '"a.ts" already exists', code: 'ALREADY_EXISTS' }
+        : { success: true, data: undefined }
+    )
+
+    await cutAndPaste(['/project/src/a.ts', '/project/src/b.ts'], '/project/lib')
+
+    expect(useFileExplorerStore.getState().clipboard).toEqual({
+      type: 'cut',
+      paths: ['/project/src/a.ts']
+    })
+    expect(toast.error).toHaveBeenCalledWith('Could not move a.ts: "a.ts" already exists')
+  })
+
+  it('leaves the clipboard alone when something else was copied meanwhile', async () => {
+    const copied = { type: 'copy' as const, paths: ['/project/src/c.ts'] }
+    mockApi.renameFile.mockImplementation(async () => {
+      useFileExplorerStore.setState({ clipboard: copied })
+      return { success: false, error: 'no', code: 'RENAME_ERROR' }
+    })
+
+    await cutAndPaste(['/project/src/a.ts'], '/project/lib')
+
+    expect(useFileExplorerStore.getState().clipboard).toEqual(copied)
+  })
+
+  it('lists the root of a drive, not its current folder', async () => {
+    useFileExplorerStore.setState({ selectedPaths: new Set(['C:/a.ts']) })
+
+    await useFileExplorerStore.getState().duplicateSelected()
+
+    expect(mockApi.readDirectory).toHaveBeenCalledWith('C:/')
+    expect(copies()).toEqual([['C:/a.ts', 'C:/a (copy).ts']])
   })
 
   it('gives every duplicate a name of its own', async () => {

@@ -1,6 +1,12 @@
 import type { CodexAccountUsage } from '@shared/types/codex-accounts.types'
 import { describe, expect, it } from 'vitest'
-import { codexChipUsage, codexWindowLabel, primaryCodexWindow } from './codex-usage-format'
+import { codexDisplayLimit, windowName } from '@/components/chat/codex-account/use-codex-limit'
+import {
+  codexChipUsage,
+  codexLimitKind,
+  codexWindowLabel,
+  primaryCodexWindow
+} from './codex-usage-format'
 
 const usage = (windows: CodexAccountUsage['windows']): CodexAccountUsage => ({
   accountId: 'default',
@@ -47,5 +53,18 @@ describe('codex usage format', () => {
       { kind: 'weekly', percent: 12, resetsAt: null, windowDurationMins: 10080 }
     ])
     expect(codexChipUsage(read)?.other).toBeNull()
+  })
+
+  it('keeps a monthly window monthly in its label, its limit and on the chip', () => {
+    const read = usage([
+      { kind: 'session', percent: 20, resetsAt: null, windowDurationMins: 300 },
+      { kind: 'monthly', percent: 95, resetsAt: null, windowDurationMins: 43200 }
+    ])
+    const [, monthly] = read.windows
+    expect(codexWindowLabel(monthly)).toBe('Monthly')
+    expect(codexLimitKind(monthly)).toBe('monthly')
+    expect(codexChipUsage(read)?.other?.short).toBe('Mo')
+    const limit = codexDisplayLimit(null, read)
+    expect(limit && windowName(limit)).toBe('monthly')
   })
 })

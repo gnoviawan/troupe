@@ -7,6 +7,7 @@
 //! opens on Cancel so a stray Return destroys nothing. A finger on a phone's width gets the
 //! phone's card with 44 px buttons.
 
+use crate::glass::Float as _;
 use rune::{El, Shadow, col, row, text};
 use theme::Tokens;
 
@@ -153,7 +154,7 @@ impl Dialog {
             .w_full()
             .max_w(self.width)
             .radius(16.0)
-            .fill(c.card)
+            .float_fill(t, c.card)
             .border(1.0, c.border)
             .child(scrolled(t, content));
         if let Some(h) = fit {
@@ -376,7 +377,7 @@ impl ConfirmDialog {
             .description(self.message)
             .w_full()
             .radius(16.0)
-            .fill(c.popover)
+            .float_fill(t, c.popover)
             .child(scrolled(t, pad(words.key("content"), [20.0, 20.0, 16.0, 20.0])))
             .child(pad(col(), [0.0, 20.0, 20.0, 20.0]).w_full().child(footer.key("footer").w_full()));
         let card = match self.max_h.or_else(window_height) {

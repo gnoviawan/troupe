@@ -154,7 +154,7 @@ pub(super) fn framed<S: 'static>(t: &'static Tokens, src: &str, drawn: &str, liv
                 .role("region")
                 .label("Markdown table")
                 .w_full()
-                .fill(c.background)
+                .fill(crate::glass::well(t, c.background))
                 .child(super::stream_reveal(t, markdown(t, drawn.to_owned(), streaming, hooks), live).render(&super::markdown_style(t))),
         )
 }

@@ -1132,12 +1132,132 @@ fn check_usage_asks_the_host_and_shows_the_time() {
         json!("acp-registry:antigravity-acp")
     );
     assert!(words(&rt).iter().any(|w| w.contains("Reading usage")));
-    let checked = json!({ "accountId": "personal", "status": "ok", "checkedAt": 1_700_000_000_000.0, "message": "Google AI Pro", "windows": [] });
+    // The host's own envelope (`handle_check_antigravity_usage`).
+    let checked = json!({ "usage": { "accountId": "personal", "status": "ok", "checkedAt": 1_700_000_000_000.0, "message": "Google AI Pro",
+        "windows": [{ "kind": "model", "label": "Gemini Models", "modelId": "g", "percent": 37.0, "resetsAt": null }] } });
     reply(&mut rt, call, Ok(checked));
+    assert!(words(&rt).iter().any(|w| w == "37%"), "the meter shows: {:?}", words(&rt));
     assert!(
         words(&rt).iter().any(|w| w.starts_with("Checked ")),
         "{:?}",
         words(&rt)
     );
     assert!(words(&rt).iter().any(|w| w == "Google AI Pro"));
+}
+
+/// A Codex group with one signed-in account and this usage read.
+fn codex_with(usage: Value) -> Runtime<State> {
+    let mut rt = opened();
+    edit(&mut rt, |s| {
+        let g = s.account_group_mut(model::settings::accounts::Provider::Codex);
+        g.snapshot.as_mut().unwrap()["accounts"][0]["signedIn"] = json!(true);
+        g.usage.insert("default".into(), usage);
+    });
+    rt
+}
+
+#[test]
+fn a_codex_row_says_why_it_has_no_meters() {
+    let failed = json!({ "accountId": "default", "status": "error", "checkedAt": 1.0, "message": "Codex usage timed out", "windows": [] });
+    let rt = codex_with(failed);
+    assert!(words(&rt).iter().any(|w| w == "Codex usage timed out."), "{:?}", words(&rt));
+    let good = json!({ "accountId": "default", "status": "ok", "checkedAt": 1.0, "message": null, "windows": [
+        { "kind": "monthly", "percent": 12.0, "resetsAt": null, "windowDurationMins": 43_200 }] });
+    let rt = codex_with(good);
+    assert!(!present(&rt, "usage-problem"));
+    assert!(words(&rt).iter().any(|w| w == "Monthly"));
+}
+
+#[test]
+fn a_failed_usage_read_says_so_and_keeps_the_rows() {
+    let mut rt = opened();
+    edit(&mut rt, |s| s.accounts_usage(model::settings::accounts::Provider::Claude, true));
+    let (call, _) = last(&rt, WsRequestType::ListClaudeUsage);
+    reply(&mut rt, call, Err(refused("gone")));
+    assert!(words(&rt).iter().any(|w| w == "Usage could not be updated"));
+    assert!(present(&rt, "main-meter"));
+}
+
+#[test]
+fn a_running_codex_agent_moves_the_meter_and_a_slow_reply_does_not_undo_it() {
+    let window = |percent: f64, at: f64| json!({ "accountId": "default", "status": "ok", "checkedAt": at, "message": null, "planType": "plus", "windows": [
+        { "kind": "session", "percent": percent, "resetsAt": null, "windowDurationMins": 300 }] });
+    let mut rt = codex_with(window(40.0, 10.0));
+    let (slow, _) = last(&rt, WsRequestType::ListCodexUsage);
+    edit(&mut rt, |s| {
+        s.apply(Output::WatchDelta {
+            watch: WsWatchName::Agents,
+            scope: String::new(),
+            delta: json!({ "event": "codex_usage_update", "payload": { "usage": window(61.0, 20.0) } }),
+        });
+    });
+    assert!(words(&rt).iter().any(|w| w == "61%"), "{:?}", words(&rt));
+    reply(&mut rt, slow, Ok(json!({ "usage": [window(40.0, 15.0)] })));
+    assert!(words(&rt).iter().any(|w| w == "61%"));
+}
+
+#[test]
+fn use_ahead_of_the_window_is_marked_and_named() {
+    let iso = |minutes: i64| {
+        let at = chrono::DateTime::from_timestamp_millis(crate::ids::now_ms() as i64).unwrap() + chrono::TimeDelta::minutes(minutes);
+        at.to_rfc3339()
+    };
+    // Four of five hours left, and 60% is gone.
+    let fast = json!({ "accountId": "default", "status": "ok", "checkedAt": 1.0, "message": null, "windows": [
+        { "kind": "session", "percent": 60.0, "resetsAt": iso(241), "windowDurationMins": 300 }] });
+    let rt = codex_with(fast);
+    assert!(present(&rt, "pace"));
+    assert!(words(&rt).iter().any(|w| w.starts_with("ahead of pace · resets in 4h")), "{:?}", words(&rt));
+    let calm = json!({ "accountId": "default", "status": "ok", "checkedAt": 1.0, "message": null, "windows": [
+        { "kind": "session", "percent": 10.0, "resetsAt": iso(61), "windowDurationMins": 300 }] });
+    let rt = codex_with(calm);
+    assert!(words(&rt).iter().any(|w| w.starts_with("resets in 1h")), "{:?}", words(&rt));
+}
+
+#[test]
+fn a_spent_window_starts_again_at_its_reset() {
+    let spent = json!({ "accountId": "default", "status": "ok", "checkedAt": 1.0, "message": null, "windows": [
+        { "kind": "session", "percent": 100.0, "resetsAt": "2020-01-01T00:00:00Z", "windowDurationMins": 300 }] });
+    let mut rt = codex_with(spent);
+    assert!(words(&rt).iter().any(|w| w == "5-hour limit reached"));
+    edit(&mut rt, |s| {
+        let (settled, _) = s.accounts_tick(s.now, true);
+        assert!(settled, "the tick asks for a redraw");
+    });
+    assert!(words(&rt).iter().any(|w| w == "0%"), "{:?}", words(&rt));
+}
+
+#[test]
+fn the_page_tries_a_failed_first_list_and_usage_again() {
+    let mut rt = runtime_at((1280.0, 800.0));
+    edit(&mut rt, |s| s.open_settings(Some(PAGE)));
+    for (kind, wait) in [(WsRequestType::ListCodexAccounts, 5.5), (WsRequestType::ListClaudeUsage, 5.5)] {
+        let sent = calls(&rt, kind).len();
+        let (call, _) = last(&rt, kind);
+        reply(&mut rt, call, Err(refused("gone")));
+        edit(&mut rt, |s| {
+            s.accounts_tick(s.now + 1.0, true);
+        });
+        assert_eq!(calls(&rt, kind).len(), sent, "{kind:?} waits first");
+        edit(&mut rt, move |s| {
+            s.accounts_tick(s.now + wait, true);
+        });
+        assert_eq!(calls(&rt, kind).len(), sent + 1, "{kind:?} is asked again");
+    }
+}
+
+#[test]
+fn a_reply_from_before_an_account_was_added_keeps_its_reading() {
+    let mut rt = opened();
+    let (old, _) = last(&rt, WsRequestType::ListCodexUsage);
+    let read = |id: &str| json!({ "accountId": id, "status": "ok", "checkedAt": 5.0, "message": null, "windows": [] });
+    edit(&mut rt, |s| {
+        let g = s.account_group_mut(model::settings::accounts::Provider::Codex);
+        g.snapshot.as_mut().unwrap()["accounts"].as_array_mut().unwrap().push(json!({ "id": "new", "name": "New", "builtin": false, "signedIn": true }));
+        g.usage.insert("new".into(), read("new"));
+        g.usage.insert("gone".into(), read("gone"));
+    });
+    reply(&mut rt, old, Ok(json!({ "usage": [read("default")] })));
+    let held: Vec<String> = rt.state.account_group(model::settings::accounts::Provider::Codex).usage.keys().cloned().collect();
+    assert_eq!(held, ["default", "new"]);
 }

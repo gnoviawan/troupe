@@ -182,8 +182,9 @@ pub(super) fn tab_chrome<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, tab: &Tab, l
         _ => false,
     };
     let close_guarded = close_blocked(ctx, tab);
+    // The open tab is in the open Rail row's ink, on the same fill.
     let ink = if active {
-        c.secondary_foreground
+        crate::shell::row_ink(t, true)
     } else {
         c.muted_foreground
     };

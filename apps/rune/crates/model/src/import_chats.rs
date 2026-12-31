@@ -88,6 +88,9 @@ pub fn failure_text(message: Option<&str>) -> &'static str {
     if raw.contains("ACP_IMPORT_INCOMPLETE") {
         return "Part of this chat's history could not be read.";
     }
+    if raw.contains("ACP_IMPORT_STILL_LOADING") {
+        return "The agent is still loading this chat. Try again in a moment.";
+    }
     let lower = raw.to_lowercase();
     if lower.contains("timed out") || lower.contains("timeout") || lower.contains("no answer within") {
         return "The agent took too long to respond.";
@@ -270,7 +273,9 @@ impl ImportChats {
         let value = match result {
             Ok(value) => value,
             Err(message) => {
-                self.phase = Some(Phase::Error(message.strip_prefix("Error: ").unwrap_or(message).to_owned()));
+                // `error.message`: the text without the error's name.
+                let words = ["Error: ", "AcpTransportError: "].iter().find_map(|name| message.strip_prefix(name));
+                self.phase = Some(Phase::Error(words.unwrap_or(message).to_owned()));
                 return;
             }
         };

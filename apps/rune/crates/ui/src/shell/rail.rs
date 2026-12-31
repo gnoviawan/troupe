@@ -27,6 +27,14 @@ pub fn row_ink(t: &Tokens, open: bool) -> Color {
     }
 }
 
+/// The ink of a chat row's age: `muted-foreground`, brought up toward the name's ink on the open row,
+/// whose fill is brighter.
+#[must_use]
+pub fn age_ink(t: &Tokens, open: bool) -> Color {
+    let c = &t.colors;
+    if open { c.muted_foreground.mix(row_ink(t, true), 0.4) } else { c.muted_foreground }
+}
+
 fn label_text(t: &Tokens, label: &str) -> El {
     text(label.to_owned())
         .font(TEXT_XS_MEDIUM)
@@ -399,7 +407,7 @@ const MARK_BOX: f32 = 28.0;
 /// the main area. The phone drawer has none.
 pub fn rail_header(t: &Tokens, collapsed: bool, toggle: Option<El>, lights: f32) -> El {
     let line = if toggle.is_some() { 1.0 } else { 0.0 };
-    let bar = || row().key("rail-header").w_full().h(TOP_ROW).items_center().border_sides([0.0, 0.0, line, 0.0], t.colors.border);
+    let bar = || row().key("rail-header").w_full().h(TOP_ROW).items_center().border_sides([0.0, 0.0, line, 0.0], crate::glass::pane(t.colors.border));
     let toggle = match toggle {
         Some(toggle) if collapsed && lights <= 0.0 => {
             return bar()
