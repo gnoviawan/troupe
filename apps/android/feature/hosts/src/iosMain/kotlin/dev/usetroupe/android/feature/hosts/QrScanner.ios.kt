@@ -7,7 +7,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 
-/** The iPhone app does not scan yet, and offers it nowhere (`scanAvailable`). */
+internal actual val scansCodes = false
+
+/** The iPhone app does not scan yet, and offers it nowhere ([scansCodes]). */
 @Composable
 internal actual fun QrScannerPreview(modifier: Modifier, torchOn: Boolean, onCode: (String) -> Unit) = Box(modifier)
 
