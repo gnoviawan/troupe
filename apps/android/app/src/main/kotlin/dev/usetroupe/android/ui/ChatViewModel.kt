@@ -385,18 +385,18 @@ private data class Returned(val title: String, val message: String, val draft: C
 private class Projected(val inputs: ChatInputs, val projection: WorkProjection?)
 
 /**
- * The work projection of the newest model. Every update that leaves the model alone (a chat list,
- * prompt or picker change, the clock) reuses it, and the transcript and the work chrome share it.
- * It has no lock: only [ChatViewModel]'s one shared flow asks, off the main thread, one model after the other.
+ * What [read] makes of the newest model. Every update that leaves the model alone (a chat list,
+ * prompt or picker change, the clock) reuses it.
+ * It has no lock, so each one is asked from one place at a time: see where [ChatViewModel] makes them.
  */
-internal class ProjectionMemo(private val project: (TranscriptModel) -> WorkProjection) {
+internal class ModelMemo<T : Any>(private val read: (TranscriptModel) -> T) {
     private var model: TranscriptModel? = null
-    private var value: WorkProjection? = null
+    private var value: T? = null
 
-    fun of(model: TranscriptModel?): WorkProjection? {
+    fun of(model: TranscriptModel?): T? {
         if (model == null) return null
         if (model !== this.model) {
-            value = project(model)
+            value = read(model)
             this.model = model
         }
         return value
@@ -434,7 +434,13 @@ class ChatViewModel(
 ) : ViewModel() {
     private val outbox = drafts?.outbox
     private val window = outbox?.newWindow()
-    private val projections = ProjectionMemo(project)
+
+    /** Shared by the transcript and the work chrome. Only the one shared flow asks, on [compute], one model after the other. */
+    private val projections = ModelMemo(project)
+
+    /** What [gateInputs] reads of the model. Only the main thread asks: taps, the composer and an open restart question. */
+    private val subagentCalls = ModelMemo(WorkMapping::subagentCalls)
+
     private val chatId = MutableStateFlow<String?>(null)
     private val opening = MutableStateFlow<ChatMapping.Opening>(ChatMapping.Opening.Loading)
     private val modelSource = MutableStateFlow<StateFlow<TranscriptModel>?>(null)
@@ -1612,7 +1618,7 @@ class ChatViewModel(
         val prompt = ws.prompt(id).value
         val chat = ws.chats.value.firstOrNull { it.id == id }
         val live = ws.agentFor(id)
-        val subagents = model?.let { m -> WorkMapping.subagents(m, WorkMapping.subagentCalls(m), live != null, canControl = false, nowMs = clock()) }
+        val subagents = model?.let { m -> WorkMapping.subagents(m, subagentCalls.of(m).orEmpty(), live != null, canControl = false, nowMs = clock()) }
         val commands = WorkMapping.backgroundCommandsFor(live, ws.backgroundCommands(id), model?.backgroundCommands)?.commands
         return SwitchGateInputs(
             turnRunning = prompt.running || chat?.busy == true || model?.busy == true || model?.openTurn != null,
