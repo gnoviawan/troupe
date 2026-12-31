@@ -25,8 +25,11 @@ internal enum class FontFile { Inter, InterItalic, PaperMono }
 
 internal expect fun font(file: FontFile, weight: FontWeight, style: FontStyle, settings: FontVariation.Settings): Font
 
-/** Android adds room above and under a line that no browser and no iPhone adds. */
-internal expect val NoFontPadding: PlatformTextStyle?
+/**
+ * The `platformStyle` of every text style: Android adds room above and under a line that no browser and no
+ * iPhone adds. Common code cannot say `PlatformTextStyle(includeFontPadding = false)`.
+ */
+expect val NoFontPadding: PlatformTextStyle?
 
 private val UI_WEIGHTS = listOf(FontWeight.Normal, FontWeight.Medium, FontWeight.SemiBold, FontWeight.Bold)
 
