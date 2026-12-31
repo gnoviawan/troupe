@@ -762,9 +762,7 @@ impl WsClient {
         let Some(socket) = self.link.live() else {
             return;
         };
-        // The host knows a prompt by its turn, and a new chat or agent by what came of it, for good.
-        let can_lapse = |kind: &WsRequestType| !matches!(kind, WsRequestType::SendPrompt | WsRequestType::CreateSession | WsRequestType::SpawnAgent);
-        for call in self.ledger.lapsed(can_lapse) {
+        for call in self.ledger.lapsed(|kind| runs_twice_with_harm(*kind)) {
             log::warn!("[client] a request was not sent again: the host may have forgotten that it had it");
             let error = WsError {
                 code: WsErrorCode::OutcomeUnknown.as_str().into(),
@@ -1476,6 +1474,26 @@ fn prompt_command_id(kind: WsRequestType, payload: &Value, ledgered: bool) -> Op
         return None;
     }
     payload.get("turnId").and_then(Value::as_str).map(str::to_owned)
+}
+
+/// Whether a second run of the request does harm once the host has forgotten its command id. The
+/// host knows the others without the id, refuses the second run, or ends up the same after it.
+/// `lapse_tests.rs` holds the reason for each kind, and fails for one nobody decided on.
+pub(crate) fn runs_twice_with_harm(kind: WsRequestType) -> bool {
+    use WsRequestType::*;
+    match kind {
+        // The agent gets the input twice, or a later turn is stopped.
+        SteerPrompt | CancelPrompt => true,
+        // The devices that connected with the new link are thrown out again.
+        ListenersRotateToken => true,
+        // A second one is there.
+        AddClaudeAccount | AddCodexAccount | AddAntigravityAccount | SshDuplicateProfile => true,
+        // It starts once more, after the first one is done.
+        StartCodexAccountLogin | StartAntigravityAccountLogin | AuthenticateAgent | SshSessionOpen => true,
+        // By then another file can be at the path.
+        SftpUpload | SftpDownload | SftpDelete | SftpRename => true,
+        _ => false,
+    }
 }
 
 /// A `shared/cas` write or delete carries its `commandId` in the payload, where the host's store

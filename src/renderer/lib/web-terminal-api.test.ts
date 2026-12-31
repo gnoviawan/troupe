@@ -16,6 +16,8 @@ import { resolveTerminalWsUrl, WebTerminalClient } from './web-terminal-api'
 
 const mockLogFrontendError = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/log-api', () => ({ logFrontendError: mockLogFrontendError }))
+const mockToastError = vi.hoisted(() => vi.fn())
+vi.mock('sonner', () => ({ toast: { error: mockToastError } }))
 
 // Reconnect backoff carries ±25 % jitter; pin it to the neutral factor so the
 // nominal 500ms/1s/2s delays are exact. The jitter bounds are covered in
@@ -132,6 +134,10 @@ class FakeWebSocket {
     }
     if (req.type === 'write') {
       if (FakeWebSocket.holdWrite) return
+      if (writeReplyMode === 'in_progress') {
+        this.emit({ id: req.id, success: true, data: { receipt: 'in_progress' } })
+        return
+      }
       if (writeReplyMode === 'reject') {
         this.emitReply({
           id: req.id,
@@ -224,7 +230,7 @@ let holdAttachReply = false
 /** Test knob: how the fake answers `write` frames — 'ok' answers success,
  * 'reject' answers a definite host rejection (WRITE_FAILED). `holdWrite`
  * records the frame but never replies (lost reply). */
-let writeReplyMode: 'ok' | 'reject' = 'ok'
+let writeReplyMode: 'ok' | 'reject' | 'in_progress' = 'ok'
 
 /** Test knob: the spawn reply data (CAP-3 issuance carries the claim). */
 let spawnReplyData: Record<string, unknown> = mockSpawnedTerminal({
@@ -2412,6 +2418,109 @@ describe('Story 10: severClaim buffering + durable recovery failure logs', () =>
       clearTimeout(internals.reconnectTimer)
       internals.reconnectTimer = null
     }
+    client.dispose()
+  })
+
+  // A laptop closed while typed input was on its way, and opened again later: the
+  // host may have run it, and forgets its id after an hour.
+  it.each([
+    { minutes: 49, writes: ['git push\r', 'ls\r'], told: 0 },
+    { minutes: 51, writes: ['ls\r'], told: 1 }
+  ])('input that may have run goes out again after $minutes minutes only if the host still knows it', async ({
+    minutes,
+    writes,
+    told
+  }) => {
+    vi.useFakeTimers()
+    mockToastError.mockClear()
+    const { client, internals } = makeClient()
+    await client.connect()
+    await client.attach('t1', 'claim-t1')
+    internals.socket.close()
+    await client.write('t1', 'git push\r')
+    FakeWebSocket.holdWrite = true
+    await vi.advanceTimersByTimeAsync(600)
+    const first = findSentRequest(internals.socket, 'write') as { commandId?: string }
+
+    const woken = Date.now() + minutes * 60_000
+    const now = vi.spyOn(Date, 'now').mockReturnValue(woken)
+    internals.socket.close()
+    await vi.advanceTimersByTimeAsync(0)
+    // Typed after it, and never sent: it can't have run.
+    await client.write('t1', 'ls\r')
+    FakeWebSocket.holdWrite = false
+    await vi.advanceTimersByTimeAsync(5_000)
+    now.mockRestore()
+
+    const sent = internals.socket.sent
+      .map((raw) => JSON.parse(raw) as { type: string; commandId?: string; payload: unknown })
+      .filter((frame) => frame.type === 'write')
+    expect(sent.map((frame) => (frame.payload as { data: string }).data)).toEqual(writes)
+    expect(sent.some((frame) => frame.commandId === first.commandId)).toBe(told === 0)
+    expect(mockToastError).toHaveBeenCalledTimes(told)
+    if (told) {
+      expect(mockToastError).toHaveBeenCalledWith(
+        'Troupe was offline too long to know whether your last input arrived. Check the terminal before you type it again.'
+      )
+    }
+    expect(internals.inputBuffers.has('t1')).toBe(false)
+    expect(internals.unconfirmedChunks.has('t1')).toBe(false)
+    client.dispose()
+  })
+
+  it('the time counts from the first send, however often the input went out since', async () => {
+    vi.useFakeTimers()
+    mockToastError.mockClear()
+    const { client, internals } = makeClient()
+    await client.connect()
+    await client.attach('t1', 'claim-t1')
+    const start = Date.now()
+    const now = vi.spyOn(Date, 'now').mockReturnValue(start)
+    const writes = (): number =>
+      internals.socket.sent.filter((raw) => (JSON.parse(raw) as { type: string }).type === 'write')
+        .length
+    FakeWebSocket.holdWrite = true
+    internals.socket.close()
+    await client.write('t1', 'x')
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(writes()).toBe(1)
+    now.mockReturnValue(start + 30 * 60_000)
+    internals.socket.close()
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(writes()).toBe(1)
+    now.mockReturnValue(start + 51 * 60_000)
+    internals.socket.close()
+    await vi.advanceTimersByTimeAsync(5_000)
+    now.mockRestore()
+    expect(writes()).toBe(0)
+    expect(mockToastError).toHaveBeenCalledTimes(1)
+    client.dispose()
+  })
+
+  it('input the host still ran a while ago is asked about again: it remembers it from then on', async () => {
+    vi.useFakeTimers()
+    const { client, internals } = makeClient()
+    await client.connect()
+    await client.attach('t1', 'claim-t1')
+    internals.socket.close()
+    await client.write('t1', 'x')
+    const start = Date.now()
+    const now = vi.spyOn(Date, 'now').mockReturnValue(start)
+    writeReplyMode = 'in_progress'
+    await vi.advanceTimersByTimeAsync(600)
+    now.mockReturnValue(start + 45 * 60_000)
+    await vi.advanceTimersByTimeAsync(1_000)
+    now.mockReturnValue(start + 90 * 60_000)
+    writeReplyMode = 'ok'
+    await vi.advanceTimersByTimeAsync(1_000)
+    now.mockRestore()
+
+    const ids = internals.socket.sent
+      .map((raw) => JSON.parse(raw) as { type: string; commandId?: string })
+      .filter((frame) => frame.type === 'write')
+      .map((frame) => frame.commandId)
+    expect(ids).toHaveLength(3)
+    expect(new Set(ids).size).toBe(1)
     client.dispose()
   })
 

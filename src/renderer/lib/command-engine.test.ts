@@ -93,6 +93,64 @@ describe('command engine: awaited commands', () => {
     expect(ids[2]).toBe(ids[0])
   })
 
+  // The computer slept between the send and its lost reply. The host forgets an id
+  // after an hour, and would steer the agent a second time.
+  describe.each([
+    { kind: 'steer_prompt', minutes: 49, sends: 2 },
+    { kind: 'steer_prompt', minutes: 51, sends: 1 },
+    { kind: 'add_codex_account', minutes: 51, sends: 1 },
+    { kind: 'create_session', minutes: 24 * 60, sends: 2 }
+  ])('$kind after $minutes minutes', ({ kind, minutes, sends }) => {
+    it(`is sent ${sends === 1 ? 'only once' : 'again'}`, async () => {
+      const start = Date.now()
+      const now = vi.spyOn(Date, 'now').mockReturnValue(start)
+      let count = 0
+      const run = runCommand({
+        kind,
+        entityKey: 'a|s1',
+        delaysMs: NO_WAIT,
+        send: async () => {
+          count += 1
+          if (count > 1) return 'done'
+          now.mockReturnValue(start + minutes * 60_000)
+          throw drop()
+        }
+      })
+      const settled = await run.then(
+        ({ result }) => result,
+        (error: unknown) => error
+      )
+      now.mockRestore()
+      expect(count).toBe(sends)
+      if (sends === 2) return expect(settled).toBe('done')
+      expect(settled).toMatchObject({
+        code: 'outcome_unknown',
+        message:
+          'Troupe was offline too long to know whether this went through. Check before you try again.'
+      })
+    })
+  })
+
+  it('a command the host still ran a while ago is asked about again', async () => {
+    const start = Date.now()
+    const now = vi.spyOn(Date, 'now').mockReturnValue(start)
+    let count = 0
+    const run = await runCommand({
+      kind: 'steer_prompt',
+      entityKey: 'a|s1',
+      delaysMs: NO_WAIT,
+      send: async () => {
+        count += 1
+        now.mockReturnValue(start + count * 45 * 60_000)
+        if (count === 1) throw new AcpTransportError(COMMAND_IN_PROGRESS_CODE, 'still running')
+        if (count === 2) throw drop()
+        return 'done'
+      }
+    }).finally(() => now.mockRestore())
+    expect(run.result).toBe('done')
+    expect(count).toBe(3)
+  })
+
   it('a definite rejection ends the command; a retry mints a NEW id', async () => {
     const ids: string[] = []
     const failing = {

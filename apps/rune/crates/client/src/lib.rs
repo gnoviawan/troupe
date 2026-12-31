@@ -47,6 +47,8 @@ mod machine_tests;
 #[cfg(test)]
 mod host_pin_tests;
 #[cfg(test)]
+mod lapse_tests;
+#[cfg(test)]
 mod ledger_tests;
 #[cfg(test)]
 mod link_tests;
