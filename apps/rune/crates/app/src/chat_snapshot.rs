@@ -7,6 +7,7 @@
 //! resend ladder, and again when the link is live. Port of
 //! `installTransportRecovery` and `setReconnecting` in the React store.
 
+use model::log_ids::redact_session_id;
 use std::collections::BTreeMap;
 
 use client::link::Status;
@@ -44,7 +45,8 @@ impl State {
         if !self.session.chat.acp.sessions.contains_key(&session_id) {
             log::warn!(
                 "[chat] snapshot for {session_id} has no chat; {} events were not installed",
-                snapshot.events.len()
+                snapshot.events.len(),
+                session_id = redact_session_id(&session_id)
             );
             return;
         }
@@ -54,7 +56,8 @@ impl State {
         log::info!(
             "[chat] installed snapshot for {session_id}: {} events, watermark {}",
             snapshot.events.len(),
-            snapshot.watermark
+            snapshot.watermark,
+            session_id = redact_session_id(&session_id)
         );
         if !snapshot.events.is_empty() {
             self.snapshot_overtakes_reopen(&session_id);
@@ -73,7 +76,7 @@ impl State {
 
     /// A live-only host cannot replay what the client missed.
     pub(crate) fn session_degraded(&mut self, session_id: &str) {
-        log::warn!("[chat] session {session_id} recovered live-only; events while disconnected may be missing");
+        log::warn!("[chat] session {session_id} recovered live-only; events while disconnected may be missing", session_id = redact_session_id(&session_id));
         let Some(session) = self.session.chat.acp.sessions.get_mut(session_id) else {
             return;
         };
@@ -84,7 +87,7 @@ impl State {
 
     /// The host refused the session. The transcript stays; the chat says why.
     pub(crate) fn session_lost(&mut self, session_id: &str, error: &WsError) {
-        log::warn!("[chat] session {session_id} was refused: {}: {}", error.code, error.message);
+        log::warn!("[chat] session {session_id} was refused: {}: {}", error.code, error.message, session_id = redact_session_id(&session_id));
         let Some(session) = self.session.chat.acp.sessions.get_mut(session_id) else {
             return;
         };

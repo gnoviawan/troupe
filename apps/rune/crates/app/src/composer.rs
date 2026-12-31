@@ -3,6 +3,7 @@
 //! list (the agent's skills from `/skills`, the chat's commands from the model, the project's
 //! chats), turns menu picks into pills, and sends a chat's draft through `model::acp`.
 
+use model::log_ids::redact_session_id;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
@@ -972,11 +973,11 @@ impl State {
             return;
         };
         if self.session.composer.switch_sends.contains_key(session) {
-            log::info!("[composer] send to {session} ignored: its last message is still on the way to another agent");
+            log::info!("[composer] send to {session} ignored: its last message is still on the way to another agent", session = redact_session_id(&session));
             return;
         }
         if !self.session.chat.loaded.contains(session) {
-            log::warn!("[composer] send to {session} before its transcript loaded; kept the draft");
+            log::warn!("[composer] send to {session} before its transcript loaded; kept the draft", session = redact_session_id(&session));
             return;
         }
         let token_text = self
@@ -1021,7 +1022,7 @@ impl State {
             crate::chat_start_pick::StartSend::Restarted
             | crate::chat_start_pick::StartSend::Blocked => return,
         };
-        log::info!("[composer] send to {session}: {}", send_kind(&send));
+        log::info!("[composer] send to {session}: {}", send_kind(&send), session = redact_session_id(&session));
         let event = match send {
             Send::Text { text } => Event::SendPrompt(session.clone(), text),
             Send::Blocks { wire, display } => Event::SendPromptBlocks(
@@ -1069,7 +1070,7 @@ impl State {
             if let Some(to) = ends.remove(&session).flatten() {
                 self.switch_send_arrived(&session, &to);
             } else if let Some((_, sent)) = self.session.composer.switch_sends.remove(&session) {
-                log::info!("[composer] an agent switch failed; {session} keeps its message");
+                log::info!("[composer] an agent switch failed; {session} keeps its message", session = redact_session_id(&session));
                 self.unregister_sent_temps(&session, &sent);
                 if let Some(saved) = self.session.composer.saved.by_host.get_mut(&Host::Chat(session)) {
                     saved.returned = true;

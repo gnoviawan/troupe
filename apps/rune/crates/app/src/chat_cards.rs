@@ -1,6 +1,7 @@
 //! Cards in chat replies: the setting that draws an agent's `openui` fences as cards, and what
 //! the reader did in each one. Off until the reader turns it on; while off a fence is code.
 
+use model::log_ids::redact_session_id;
 use std::rc::Rc;
 
 use model::acp::Event;
@@ -79,7 +80,7 @@ impl State {
                     self.toast_error("The message was not sent", "Open the chat and try again.");
                     return;
                 };
-                log::info!("[chat] a card sends a message to {session}");
+                log::info!("[chat] a card sends a message to {session}", session = redact_session_id(&session));
                 // A stopped chat resumes first, as for the composer's own send.
                 self.start_auto_resume(session);
                 self.acp_step(Event::SendPrompt(session.to_owned(), words));

@@ -94,3 +94,24 @@ fn a_session_id_is_cut_to_its_first_eight_characters() {
         assert_eq!(redact_session_id(short), short);
     }
 }
+
+#[path = "../../../apps/rune/crates/model/src/log_scan.rs"]
+mod log_scan;
+
+/// Logs are shared for support. The scan reads the source, so a new line that names a whole
+/// session id fails here and not in somebody's report.
+#[test]
+fn no_log_line_of_the_host_names_a_whole_session_id() {
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let scan = log_scan::whole_ids(&source, &["session", "sid", "provisional_sid"]);
+    assert!(
+        scan.lines > 2_000,
+        "the log lines are found: {}",
+        scan.lines
+    );
+    assert_eq!(
+        scan.whole,
+        Vec::<String>::new(),
+        "pass these through redact_session_id"
+    );
+}

@@ -4,6 +4,7 @@
 //! a row's pin toggles it in the shared pinned list. Up and Down move the highlight, Return
 //! runs it, Escape or a press outside closes the palette.
 
+use model::log_ids::redact_session_id;
 use ui::ThinBar as _;
 use ui::overlay::FieldMenu as _;
 use ui::overlay::ModalSurface;
@@ -613,19 +614,19 @@ impl State {
     /// `executeCommand`: remember it, close the palette, then run it.
     pub(crate) fn run_command(&mut self, id: &str) -> Dispatch {
         if let Some((host, chat)) = id.strip_prefix(HOST_CHAT).and_then(|rest| rest.split_once('|')) {
-            log::info!("[palette] open chat {chat} on {host}");
+            log::info!("[palette] open chat {chat} on {host}", chat = redact_session_id(&chat));
             self.close(KEY);
             self.open_chat_on(host, chat);
             return Dispatch::Handled;
         }
         if let Some((host, chat)) = id.strip_prefix(SAVED_CHAT).and_then(|rest| rest.split_once('|')) {
-            log::info!("[palette] read saved chat {chat} from {host}");
+            log::info!("[palette] read saved chat {chat} from {host}", chat = redact_session_id(&chat));
             self.close(KEY);
             self.read_saved_chat(host, chat);
             return Dispatch::Handled;
         }
         if let Some(chat) = id.strip_prefix(CHAT).or_else(|| id.strip_prefix(QUICK_CHAT)) {
-            log::info!("[palette] open chat {chat}");
+            log::info!("[palette] open chat {chat}", chat = redact_session_id(&chat));
             self.close(KEY);
             self.open_chat(chat);
             return Dispatch::Handled;
