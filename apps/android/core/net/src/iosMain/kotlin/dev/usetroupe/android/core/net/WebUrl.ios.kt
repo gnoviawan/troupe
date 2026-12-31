@@ -1,41 +1,42 @@
 package dev.usetroupe.android.core.net
 
-import platform.Foundation.*
+import dev.usetroupe.android.core.model.platform.parseUri
 
+/**
+ * Not `NSURLComponents`: it gives the host with its codes read, so `evil.com%2F.good.com` came out as
+ * `evil.com/.good.com`. A zone (`%en0`) and a port that no socket has are refused, as OkHttp does.
+ */
 actual fun parseWebUrl(url: String): WebUrl? {
-    val components = NSURLComponents.componentsWithString(url) ?: return null
-    val scheme = components.scheme?.lowercase()
+    val uri = parseUri(url) ?: return null
+    val scheme = uri.scheme?.lowercase()
     if (scheme != "http" && scheme != "https") return null
-    if (components.host.isNullOrEmpty()) return null
-    components.scheme = scheme
-    return ComponentsWebUrl(components)
+    val host = uri.host?.lowercase() ?: return null
+    if ('%' in host || uri.port != -1 && uri.port !in 1..65_535) return null
+    val port = if (uri.port == -1 || uri.port == (if (scheme == "https") 443 else 80)) "" else ":${uri.port}"
+    return PlainWebUrl(
+        origin = "$scheme://$host$port",
+        host = host.removeSurrounding("[", "]"),
+        hasCredentials = uri.rawUserInfo.orEmpty() !in listOf("", ":"),
+        path = uri.rawPath.ifEmpty { "/" } + uri.rawQuery?.let { "?$it" }.orEmpty(),
+    )
 }
 
-private class ComponentsWebUrl(private val components: NSURLComponents) : WebUrl {
-    override val isHttps: Boolean get() = components.scheme == "https"
-
-    override val host: String get() = components.host.orEmpty().lowercase().removeSurrounding("[", "]")
-
-    override val hasCredentials: Boolean get() = !components.user.isNullOrEmpty() || !components.password.isNullOrEmpty()
+private class PlainWebUrl(
+    private val origin: String,
+    override val host: String,
+    override val hasCredentials: Boolean,
+    private val path: String,
+) : WebUrl {
+    override val isHttps: Boolean get() = origin.startsWith("https:")
 
     override fun withPath(segments: List<String>, query: List<Pair<String, String>>): WebUrl {
-        val copy = components.copy() as NSURLComponents
-        copy.percentEncodedPath = "/" + segments.joinToString("/") { percentEncode(it, ::isPathChar) }
-        copy.percentEncodedQuery = query.takeIf { it.isNotEmpty() }
-            ?.joinToString("&") { (name, value) -> percentEncode(name, ::isUnreserved) + "=" + percentEncode(value, ::isUnreserved) }
-        copy.fragment = null
-        return ComponentsWebUrl(copy)
+        val path = "/" + segments.joinToString("/") { percentEncode(it, ::isPathChar) }
+        val words = query.joinToString("&") { (name, value) -> percentEncode(name, ::isUnreserved) + "=" + percentEncode(value, ::isUnreserved) }
+        return PlainWebUrl(origin, host, hasCredentials, if (words.isEmpty()) path else "$path?$words")
     }
 
-    override fun toString(): String = components.string.orEmpty()
-}
-
-internal actual fun parseUri(raw: String): UriParts? {
-    val components = NSURLComponents.componentsWithString(raw) ?: return null
-    val user = components.user
-    val userInfo = if (user == null) null else components.password?.let { "$user:$it" } ?: user
-    val host = components.host?.let { if (':' in it && !it.startsWith('[')) "[$it]" else it }
-    return UriParts(components.scheme, userInfo, host, components.port?.intValue ?: -1)
+    /** Without the name and password, which no request may carry. */
+    override fun toString(): String = origin + path
 }
 
 private fun isUnreserved(c: Char): Boolean = c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c in "-._~"

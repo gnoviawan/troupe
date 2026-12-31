@@ -13,14 +13,6 @@ internal actual fun monotonicMillis(): Long = monotonicOrigin.elapsedNow().inWho
 
 internal actual fun randomUuid(): String = NSUUID().UUIDString.lowercase()
 
-internal actual fun parseUriParts(raw: String): UriParts? {
-    val components = NSURLComponents.componentsWithString(raw) ?: return null
-    val user = components.percentEncodedUser
-    val userInfo = if (user == null) null else components.percentEncodedPassword?.let { "$user:$it" } ?: user
-    val host = components.host?.let { if (':' in it && !it.startsWith('[')) "[$it]" else it }
-    return UriParts(components.scheme, userInfo, host, components.port?.intValue ?: -1)
-}
-
 // Not NSLog: Kotlin strings passed through its C varargs are not NSString objects, and the
 // `%@` formatter crashed the process on the first warning.
 internal actual fun platformWarn(tag: String, message: String, throwable: Throwable?) {
