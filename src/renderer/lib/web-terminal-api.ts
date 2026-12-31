@@ -936,13 +936,30 @@ export class WebTerminalClient {
       // the fresh claim and strand the terminal (valid lease held but
       // unattachable). Only clear when the tracker still holds the SAME
       // credential this attach presented.
-      const presentedClaim = tracker.claim
-      void this.request('attach', {
-        terminalId,
-        claim: tracker.claim,
-        lastSeq: tracker.lastSeq,
-        logEpoch: terminalCursorEpoch(tracker.lastSeq, tracker.logEpoch)
-      }).then((r) => {
+      let presentedClaim = tracker.claim
+      const reattach = () =>
+        this.request('attach', {
+          terminalId,
+          claim: tracker.claim,
+          lastSeq: tracker.lastSeq,
+          logEpoch: terminalCursorEpoch(tracker.lastSeq, tracker.logEpoch)
+        })
+      void reattach().then(async (r) => {
+        if (!r.success && r.code !== 'NETWORK_ERROR' && tracker.claim === presentedClaim) {
+          // Another window may have replaced the claim of a terminal that still
+          // runs: ask for a fresh one, once per reconnect.
+          const fresh = await this.requestFreshClaim(terminalId)
+          // Closed meanwhile, or the next reconnect takes over.
+          if (this.trackers.get(terminalId) !== tracker || tracker.exited) return
+          if (this.socket !== socket) return
+          if (!fresh.success) {
+            if (fresh.code === 'NETWORK_ERROR') r = fresh
+          } else if (tracker.claim === presentedClaim) {
+            presentedClaim = fresh.data
+            tracker.claim = fresh.data
+            r = await reattach()
+          }
+        }
         if (r.success) {
           tracker.disconnected = false
           // Story 10: mark the attach confirmed on THIS socket (writes can go
@@ -1013,6 +1030,32 @@ export class WebTerminalClient {
       })
     }
     resolve()
+  }
+
+  /**
+   * A fresh claim for a terminal whose claim the host refused, if it still runs.
+   * This never pushes out an attached window: the host then adds a claim and
+   * replaces the others only while nobody is attached (`lifecycle.rs`).
+   */
+  private async requestFreshClaim(terminalId: string): Promise<IpcResult<string>> {
+    const projectId = this.terminalProjects.get(terminalId)
+    if (!projectId) return failure('UNAUTHORIZED', 'The project of the terminal is not known')
+    const listed = await this.request<{ terminals?: PreservedTerminalEntry[] }>('list_preserved', {
+      projectId,
+      terminalId
+    })
+    if (!listed.success) return listed
+    const claim = listed.data?.terminals?.find((entry) => entry.id === terminalId)?.claim
+    void logFrontendError({
+      level: 'warn',
+      source: 'WebTerminalClient.requestFreshClaim',
+      message: `terminal claim refused after reconnect: terminal ${terminalId.slice(0, 8)} ${
+        claim ? 'still runs, attaching with a fresh claim' : 'is gone'
+      }`
+    })
+    return claim
+      ? { success: true, data: claim }
+      : failure('UNAUTHORIZED', 'The host does not run the terminal any more')
   }
 
   /**
