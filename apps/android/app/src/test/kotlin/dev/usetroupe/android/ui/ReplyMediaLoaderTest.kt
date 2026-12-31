@@ -375,7 +375,7 @@ class ReplyMediaLoaderTest {
 
         val parts = (loader.play(run.address).toList().last() as PlayState.InParts).parts
         assertEquals(1, host.asked.size)
-        for (at in 0L until 700_000L step 100_000) parts.read(at, 1)
+        for (at in 0L until 700_000L step 131_072) parts.read(at, 1)
         parts.close()
         assertTrue("the copy plays", loader.play(run.address).toList().last() is PlayState.Ready)
 
