@@ -11,7 +11,7 @@ import okio.Path
 
 /** A web that has nothing. */
 object NoWeb : WebMedia {
-    override suspend fun <T : Any> read(url: String, use: suspend (MediaSource) -> T?): T? = null
+    override suspend fun <T : Any> read(url: String, most: Long, use: suspend (MediaSource) -> T?): T? = null
 }
 
 object NoVideos : VideoReader {

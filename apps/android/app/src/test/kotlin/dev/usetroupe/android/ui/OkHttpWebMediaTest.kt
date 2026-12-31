@@ -43,7 +43,7 @@ class OkHttpWebMediaTest {
     @Test
     fun `an answer that comes after the reader left is closed`() = runBlocking {
         var read = false
-        val reader = launch(Dispatchers.Default) { web().read(PICTURE) { it.source.readUtf8().also { read = true } } }
+        val reader = launch(Dispatchers.Default) { web().read(PICTURE, 1024) { it.source.readUtf8().also { read = true } } }
         asked.await()
         reader.cancel()
         answer.countDown()
@@ -55,7 +55,7 @@ class OkHttpWebMediaTest {
     @Test
     fun `a body is lent and then closed`() = runBlocking {
         answer.countDown()
-        val words = web().read(PICTURE) {
+        val words = web().read(PICTURE, 1024) {
             assertEquals("open while it is read", 1, closed.count)
             "${it.mime} ${it.length} ${it.source.readUtf8()}"
         }
@@ -66,7 +66,7 @@ class OkHttpWebMediaTest {
     @Test
     fun `an answer that is no success is closed unread`() = runBlocking {
         answer.countDown()
-        assertNull(web(code = 404).read(PICTURE) { it.source.readUtf8() })
+        assertNull(web(code = 404).read(PICTURE, 1024) { it.source.readUtf8() })
         assertEquals(0, closed.count)
     }
 

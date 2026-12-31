@@ -28,6 +28,7 @@ import dev.usetroupe.android.feature.projects.shell.ShellEvent
 import dev.usetroupe.android.feature.projects.shell.ShellUiState
 import dev.usetroupe.android.feature.projects.shell.Tab
 import dev.usetroupe.android.feature.projects.shell.scope
+import dev.usetroupe.android.platform.SaveResult
 import dev.usetroupe.android.ui.ChatNav
 import dev.usetroupe.android.ui.LauncherNav
 import dev.usetroupe.android.ui.LauncherViewModel
@@ -163,8 +164,13 @@ private suspend fun CoroutineScope.onChatNav(app: NavScope, nav: ChatNav) {
         is ChatNav.OpenDiff -> app.nav.editTab(Tab.Chats) { BackStack.openDiff(it, ChatsRoute.Diff(nav.chatId, nav.path, nav.subagentId)) }
         is ChatNav.OpenFile -> app.nav.pushOn(Tab.Chats, FilesRoute.FileView(nav.path, nav.line))
         is ChatNav.SaveMedia -> launch {
-            val saved = app.phone.save(nav.item, app.vms.chat.mediaLoader)
-            app.phone.say(if (saved) "Saved to your device" else "Couldn't save this file")
+            app.phone.say(
+                when (app.phone.save(nav.item, app.vms.chat.mediaLoader)) {
+                    SaveResult.Saved -> "Saved to your device"
+                    SaveResult.Failed -> "Couldn't save this file"
+                    SaveResult.NotAllowed -> "Troupe may not add to your photos. Turn it on in the settings of this phone."
+                },
+            )
         }
         is ChatNav.ShareMedia -> launch {
             if (!app.phone.share(nav.item, app.vms.chat.mediaLoader)) app.phone.say("Couldn't share this file")

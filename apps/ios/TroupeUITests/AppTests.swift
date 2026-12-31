@@ -95,6 +95,26 @@ final class AppTests: XCTestCase {
             try need("Dark mode follows the phone.")
             rest(2)
             try picture("20-sent")
+        }
+        step("keep") {
+            if !part("What did I send?").exists { try press("Add dark mode to settings, ") }
+            try touch(app.descendants(matching: .any), "label BEGINSWITH %@", "Image")
+            try need("Save")
+            rest(1)
+            try picture("21-viewer")
+            try press("Save")
+            // The question of iOS stands on its first screen, not in the app.
+            try touch(XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons, "label == %@", "Allow") { try picture("22-may-add") }
+            try need("Saved to your device", within: 10)
+            try picture("23-saved")
+            try press("Share")
+            let sheet = app.otherElements["ActivityListView"]
+            guard sheet.waitForExistence(timeout: 15) else { throw Missing(words: "The share sheet") }
+            rest(1)
+            try picture("24-share")
+            sheet.buttons["Close"].firstMatch.tap()
+            rest(1)
+            try press("Close")
             try press("Back")
             try need("Search chats")
         }

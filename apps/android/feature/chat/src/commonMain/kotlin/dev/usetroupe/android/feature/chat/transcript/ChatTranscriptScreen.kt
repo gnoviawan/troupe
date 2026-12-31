@@ -49,7 +49,6 @@ import dev.usetroupe.android.feature.chat.transcript.media.AttachmentPreview
 import dev.usetroupe.android.feature.chat.transcript.media.AttachmentPreviewHost
 import dev.usetroupe.android.feature.chat.transcript.media.LocalAgentWorks
 import dev.usetroupe.android.feature.chat.transcript.media.LocalMediaPlace
-import dev.usetroupe.android.feature.chat.transcript.media.keepsMedia
 
 /**
  * The chat transcript (`AgentChatPanel` + `ChatTimelineStage` on the phone): the restore states,
@@ -163,8 +162,8 @@ fun ChatTranscriptScreen(
             AttachmentPreviewHost(
                 preview = preview,
                 onDismiss = { preview = null },
-                onSave = if (keepsMedia) { { item -> onEvent(TranscriptEvent.SaveMedia(item)) } } else null,
-                onShare = if (keepsMedia) { { item -> onEvent(TranscriptEvent.ShareMedia(item)) } } else null,
+                onSave = { item -> onEvent(TranscriptEvent.SaveMedia(item)) },
+                onShare = { item -> onEvent(TranscriptEvent.ShareMedia(item)) },
             )
 
             // Under the link question, which a link in one of them asks.

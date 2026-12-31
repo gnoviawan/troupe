@@ -11,9 +11,9 @@ import okio.Path.Companion.toPath
 import okio.buffer
 import okio.use
 
-/** [WebMedia] over `NSURLSession`: the body goes to a file first, of no more than [most] bytes, and is lent from there. */
-internal class UrlSessionWebMedia(private val most: Long = IMAGE_MAX_BYTES) : WebMedia {
-    override suspend fun <T : Any> read(url: String, use: suspend (MediaSource) -> T?): T? {
+/** [WebMedia] over `NSURLSession`: the body goes to a file first, and is lent from there. */
+internal class UrlSessionWebMedia : WebMedia {
+    override suspend fun <T : Any> read(url: String, most: Long, use: suspend (MediaSource) -> T?): T? {
         if (!url.startsWith("https://", ignoreCase = true)) return null
         val got = downloadFile(url, most) ?: return null
         val file = got.path.toPath()

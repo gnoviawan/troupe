@@ -224,13 +224,13 @@ class ReplyMediaLoader(
         shapes[key.url] = bitmap.width.toFloat() / bitmap.height
     }
 
-    private suspend fun fetchImage(url: String, onRatio: (Float) -> Unit): ByteArray? = lend(url) { image ->
+    private suspend fun fetchImage(url: String, onRatio: (Float) -> Unit): ByteArray? = lend(url, IMAGE_MAX_BYTES) { image ->
         if (image.length > IMAGE_MAX_BYTES) null else readCapped(image.source, IMAGE_MAX_BYTES) { head -> pictureRatio(head)?.let(onRatio) }
     }
 
     /** Lends the bytes of a `data:` or https url; null for any other. */
-    private suspend fun <T : Any> lend(url: String, use: suspend (MediaSource) -> T?): T? {
-        val data = parseDataUrl(url) ?: return httpsUrl(url)?.let { web.read(it, use) }
+    private suspend fun <T : Any> lend(url: String, most: Long, use: suspend (MediaSource) -> T?): T? {
+        val data = parseDataUrl(url) ?: return httpsUrl(url)?.let { web.read(it, most, use) }
         val bytes = data.bytes() ?: return null
         return use(MediaSource(data.mime.ifEmpty { null }, bytes.size.toLong(), Buffer().write(bytes)))
     }
@@ -295,7 +295,7 @@ class ReplyMediaLoader(
 
     /** Lends [use] the bytes behind [url] for save and share, and closes them; null when they cannot be had. */
     suspend fun <T : Any> read(url: String, use: suspend (MediaSource) -> T?): T? = withContext(ioDispatcher) {
-        val file = ComputerFile.of(url) ?: return@withContext lend(url, use)
+        val file = ComputerFile.of(url) ?: return@withContext lend(url, EXPORT_MAX_BYTES, use)
         val got = bytesOf(file) as? ComputerFiles.Answer.Got ?: return@withContext null
         val copy = try {
             disk.source(got.file).buffer()

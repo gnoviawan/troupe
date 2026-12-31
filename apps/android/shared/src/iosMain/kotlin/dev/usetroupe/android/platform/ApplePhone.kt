@@ -3,6 +3,8 @@ package dev.usetroupe.android.platform
 import dev.usetroupe.android.feature.chat.transcript.media.ReplyMediaItem
 import dev.usetroupe.android.ui.ReplyMediaLoader
 import dev.usetroupe.android.ui.SIGNED_IN
+import dev.usetroupe.android.ui.saveMedia
+import dev.usetroupe.android.ui.shareMedia
 import platform.AuthenticationServices.ASPresentationAnchor
 import platform.AuthenticationServices.ASWebAuthenticationPresentationContextProvidingProtocol
 import platform.AuthenticationServices.ASWebAuthenticationSession
@@ -45,10 +47,9 @@ internal class ApplePhone(
         controller.presentViewController(UIActivityViewController(listOf(text), applicationActivities = null), animated = true, completion = null)
     }
 
-    /** The viewer offers neither yet. */
-    override suspend fun share(item: ReplyMediaItem, loader: ReplyMediaLoader): Boolean = false
+    override suspend fun share(item: ReplyMediaItem, loader: ReplyMediaLoader): Boolean = shareMedia(controller, item, loader)
 
-    override suspend fun save(item: ReplyMediaItem, loader: ReplyMediaLoader): Boolean = false
+    override suspend fun save(item: ReplyMediaItem, loader: ReplyMediaLoader): SaveResult = saveMedia(item, loader)
 
     override fun say(line: String) = show(line)
 

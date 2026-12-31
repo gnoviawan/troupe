@@ -26,7 +26,7 @@ internal class OkHttpWebMedia(client: () -> OkHttpClient = { OkHttpClient() }) :
             .build()
     }
 
-    override suspend fun <T : Any> read(url: String, use: suspend (MediaSource) -> T?): T? = withContext(Dispatchers.IO) {
+    override suspend fun <T : Any> read(url: String, most: Long, use: suspend (MediaSource) -> T?): T? = withContext(Dispatchers.IO) {
         val request = try {
             Request.Builder().url(url).build()
         } catch (_: IllegalArgumentException) {
