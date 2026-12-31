@@ -222,3 +222,49 @@ fn an_unbound_shortcut_in_the_menu_shows_not_set_without_a_keycap() {
         "the row says Not set"
     );
 }
+
+/// Ctrl+K clears a line in a shell and opens the palette in the app: in a terminal the app's shortcut wins. A key the app
+/// has no use for goes to the shell.
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn in_a_terminal_an_app_shortcut_fires_and_every_other_ctrl_key_reaches_the_shell() {
+    let mut rt = crate::term_select::tests::shown(b"$ ");
+    rt.update_if(|s, _| {
+        s.session.terms.sessions.spawn(41, "p-a", None);
+        let shell = json!({ "id": "pty-1", "shell": "bash", "cwd": "/a", "pid": 10, "cols": 80, "rows": 24, "claim": "c" });
+        s.terminal_output(client::terminal::Output::Reply { call: 41, result: Ok(shell) });
+        true
+    });
+    let bound: Vec<String> = shortcuts::defaults(rt.state.shortcuts.platform).0.into_iter().map(|(_, s)| s.default_key).collect();
+    assert!(bound.contains(&"ctrl+k".to_owned()) && !bound.contains(&"ctrl+e".to_owned()), "{bound:?}");
+    let written = |s: &State| {
+        let data = |c: &client::terminal::Command| match c {
+            client::terminal::Command::Call { kind: troupe_protocol::terminal::WebTerminalRequestType::Write, payload, .. } => {
+                payload["data"].as_str().map(str::to_owned)
+            }
+            _ => None,
+        };
+        s.session.terms.sent.iter().filter_map(data).collect::<String>()
+    };
+    let (x, y) = rt.find("terminal-surface-pty-1").expect("the terminal");
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.1);
+    assert_eq!(rt.presented_focus_key(), Some("terminal-surface-pty-1"));
+    // As the window does it: the focused terminal hears the key first, and the app what it leaves.
+    let send = |rt: &mut rune::Runtime<State>, binding: &str| {
+        let before = written(&rt.state);
+        rt.key(press(binding));
+        if written(&rt.state) == before {
+            rt.update_if(|s, tx| super::on_key(s, &press(binding), tx));
+        }
+        rt.frame(0.1);
+    };
+    send(&mut rt, "ctrl+e");
+    assert_eq!(written(&rt.state), "\u{5}", "Ctrl+E goes to the shell");
+    assert!(rt.state.keys.fired.is_empty(), "and fires nothing: {:?}", rt.state.keys.fired);
+    send(&mut rt, "ctrl+k");
+    assert_eq!(rt.state.keys.fired.len(), 1, "Ctrl+K fires its shortcut");
+    assert!(rt.state.overlays.top().is_some(), "the palette is open");
+    assert_eq!(written(&rt.state), "\u{5}", "and the shell never sees it");
+}

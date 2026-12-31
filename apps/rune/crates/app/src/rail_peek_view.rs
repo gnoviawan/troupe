@@ -3,6 +3,7 @@
 //! chat peek beside the rail with the project row and its chats drawn expanded, and the project
 //! icon's card with the worktree, the uncommitted diff stat and a terminal crash.
 
+use ui::glass::Float as _;
 use model::chats::Chat;
 use model::projects::Project;
 use model::rail_peek::Target;
@@ -182,7 +183,7 @@ fn panel(t: &'static Tokens, key: &str, project: &Project) -> El {
         .padding(PANEL_PADDING)
         .gap(1.0)
         .radius(12.0)
-        .fill(c.popover)
+        .float_fill(t, c.popover)
         .border(0.5, c.popover_edge);
     // `RailHoverPanel`'s own elevation token, not a one-off black.
     ui::paint::shadows(panel, &t.shadows.rail_hover_panel_shadow)

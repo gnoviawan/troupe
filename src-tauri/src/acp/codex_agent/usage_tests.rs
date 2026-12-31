@@ -409,3 +409,52 @@ async fn a_sign_in_replaces_a_recent_signed_out_read() {
     assert_eq!(usage.len(), 1);
     assert_eq!(usage[0].status, CodexUsageStatus::Error);
 }
+
+fn quota(percent: u32, resets_at: &str) -> serde_json::Value {
+    serde_json::json!({ "pools": [{ "poolId": "codex", "meters": [
+        { "meterId": "primary", "usedPercent": percent, "window": "PT5H", "resetsAt": resets_at }
+    ] }] })
+}
+
+#[test]
+fn a_running_agent_updates_the_account_it_was_started_on() {
+    use super::super::CodexLaunchAuth;
+    let service = CodexAgentService::without_host_state();
+    let (agent, keyed) = (crate::acp::AgentId::new(), crate::acp::AgentId::new());
+    let at = "2026-10-13T12:00:00Z";
+    assert!(service.take_live_quota(&agent, &quota(10, at)).is_none());
+
+    service.note_live_agent(&agent, &CodexLaunchAuth::Account("ab12".into()));
+    service.note_live_agent(&keyed, &CodexLaunchAuth::Fixed);
+    let usage = service.take_live_quota(&agent, &quota(40, at)).unwrap();
+    assert_eq!(
+        (usage.account_id.as_str(), usage.status),
+        ("ab12", CodexUsageStatus::Ok)
+    );
+    assert_eq!(usage.windows[0].percent, 40.0);
+    assert!(service.take_live_quota(&keyed, &quota(90, at)).is_none());
+
+    // The same again, or an older reading of the same window, changes nothing.
+    assert!(service.take_live_quota(&agent, &quota(40, at)).is_none());
+    assert!(service
+        .take_live_quota(&agent, &quota(35, "2026-10-13T12:00:20Z"))
+        .is_none());
+    // After the reset the share starts again.
+    let next = service
+        .take_live_quota(&agent, &quota(2, "2026-10-13T17:00:00Z"))
+        .unwrap();
+    assert_eq!(next.windows[0].percent, 2.0);
+
+    // Reports in one millisecond still have an order.
+    let later = service.take_live_quota(&agent, &quota(3, "2026-10-13T17:00:00Z"));
+    assert!(later.unwrap().checked_at > next.checked_at);
+
+    // A window that names no reset takes what the agent says last.
+    let bare = |percent: u32| serde_json::json!({ "pools": [{ "poolId": "codex", "meters": [{ "meterId": "secondary", "usedPercent": percent, "window": "P7D" }] }] });
+    service.take_live_quota(&agent, &bare(90)).unwrap();
+    let restarted = service.take_live_quota(&agent, &bare(2)).unwrap();
+    assert_eq!(restarted.windows[0].percent, 2.0);
+
+    service.forget_live_agent(&agent);
+    assert!(service.take_live_quota(&agent, &quota(80, at)).is_none());
+}

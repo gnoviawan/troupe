@@ -434,3 +434,27 @@ fn a_tab_menus_kill_asks_first_unless_the_terminal_confirm_is_off() {
     ask(&mut rt);
     assert_eq!(kills(&rt), 2, "Don't ask again covers this too");
 }
+
+/// A terminal can be renamed to anything. Its Rename and Close must stay in reach.
+#[test]
+fn a_long_terminal_name_is_cut_and_its_buttons_stay_on_screen() {
+    let mut rt = drawer(&["pty-1"]);
+    let name = "the terminal that runs the development server and the watcher for the documentation site";
+    rt.update_if(|s, _| {
+        s.rename_terminal("pty-1", name);
+        true
+    });
+    for _ in 0..10 {
+        rt.frame(0.1);
+    }
+    let tab = rows(&rt.state).remove(0).tab;
+    let elements = rt.elements();
+    let find = |key: String| elements.iter().find(|e| e.key.as_deref() == Some(&key) && !e.exiting).unwrap_or_else(|| panic!("no {key}"));
+    let row = find(format!("drawer-terminal-{tab}"));
+    let words = elements.iter().find(|e| e.text.as_deref() == Some(name) && e.path.starts_with(&row.path)).expect("the name");
+    let (rename, close) = (find("drawer-terminal-rename-pty-1".into()).rect, find(format!("drawer-terminal-close-{tab}")).rect);
+    let drawer = find(crate::DRAWER.to_owned()).rect;
+    assert!(words.text_cut, "the name is cut");
+    assert!(words.rect[0] + words.rect[2] <= rename[0], "before Rename: {:?} {rename:?}", words.rect);
+    assert!(rename[2] >= 44.0 && close[2] >= 44.0 && close[0] + close[2] <= drawer[0] + drawer[2], "both whole, in the drawer: {rename:?} {close:?}");
+}
