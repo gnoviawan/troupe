@@ -1588,8 +1588,12 @@ export async function acpSendPromptBlocks(
   return getAcpTransport().sendPromptBlocks(agentId, sessionId, content, turnId, display)
 }
 
-export async function acpCancelPrompt(agentId: AgentId, sessionId: SessionId): Promise<void> {
-  await getAcpTransport().cancelPrompt(agentId, sessionId)
+export async function acpCancelPrompt(
+  agentId: AgentId,
+  sessionId: SessionId,
+  turnId?: string
+): Promise<void> {
+  await getAcpTransport().cancelPrompt(agentId, sessionId, turnId)
 }
 
 /**

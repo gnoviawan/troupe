@@ -641,6 +641,7 @@ impl State {
         fx.push(Effect::CancelPrompt {
             agent_id: agent_id.clone(),
             session_id: session_id.clone(),
+            turn_id: None,
         });
         fx.push(Effect::DisposeEphemeralSession {
             agent_id,
@@ -773,6 +774,7 @@ impl State {
         fx.push(Effect::CancelPrompt {
             agent_id: agent_id.clone(),
             session_id: session_id.clone(),
+            turn_id: None,
         });
         fx.push(Effect::DisposeEphemeralSession {
             agent_id,

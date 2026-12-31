@@ -2164,8 +2164,8 @@ export class WsAcpTransport implements AcpTransport {
     })
   }
 
-  async cancelPrompt(agentId: AgentId, sessionId: SessionId): Promise<void> {
-    await this.request('cancel_prompt', { agentId, sessionId })
+  async cancelPrompt(agentId: AgentId, sessionId: SessionId, turnId?: string): Promise<void> {
+    await this.request('cancel_prompt', { agentId, sessionId, ...(turnId ? { turnId } : {}) })
   }
 
   async steerPrompt(

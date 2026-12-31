@@ -181,6 +181,18 @@ export type BackgroundCommandList = {
   revision: number
 }
 
+/** `cancel_prompt` request payload. */
+export type CancelPromptPayload = {
+  agentId: string
+  sessionId: string
+  /**
+   * The turn to stop. When it is over, nothing is stopped. Without it, the
+   * host stops whatever the agent does in the chat by then: only an older
+   * client, or one that cannot tell which turn runs, leaves it out.
+   */
+  turnId?: string
+}
+
 /** Why a renderer lost its canvas mount. */
 export type CanvasLeaseLostReason = 'takenOver' | 'evicted'
 

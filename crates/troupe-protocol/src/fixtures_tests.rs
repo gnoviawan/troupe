@@ -103,6 +103,7 @@ fn every_ws_request_round_trips() {
                 drop(round_trip::<RecordAgentSwitchPayload>(&label, body));
             }
             WsRequestType::MarkChatRead => drop(round_trip::<ChatReadMark>(&label, body)),
+            WsRequestType::CancelPrompt => drop(round_trip::<CancelPromptPayload>(&label, body)),
             WsRequestType::SteerPrompt => drop(round_trip::<SteerPromptPayload>(&label, body)),
             WsRequestType::CanvasReply => drop(round_trip::<WsCanvasReplyPayload>(&label, body)),
             WsRequestType::PairingCreate => {

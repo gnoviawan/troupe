@@ -106,7 +106,8 @@
     "type": "cancel_prompt",
     "payload": {
       "agentId": "e57cf051-ca37-42f1-ba67-7be8bfeb93c0",
-      "sessionId": "sess-b9ac9edb"
+      "sessionId": "sess-b9ac9edb",
+      "turnId": "8f8f7a0e-5c39-4f5e-9d57-2f6b1f0f4c11"
     }
   },
   "canvas_mount": {

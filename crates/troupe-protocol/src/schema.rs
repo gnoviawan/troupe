@@ -155,6 +155,7 @@ pub fn protocol_schema() -> Value {
     add::<ws::PersistedSessionSummary>(g);
     add::<ws::UserPromptEvent>(g);
     add::<ws::UserSteerEvent>(g);
+    add::<ws::CancelPromptPayload>(g);
     add::<ws::SteerPromptPayload>(g);
     add::<ws::SteerOutcome>(g);
     add::<ws::SteerPromptReply>(g);

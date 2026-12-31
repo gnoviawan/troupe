@@ -623,6 +623,17 @@ export function noteOtherPromptTurn(sessionId: SessionId, turnId: string): void 
   if (activeWirePromptTurns.get(sessionId) !== turnId) otherPromptTurns.set(sessionId, turnId)
 }
 
+/**
+ * The turn a Stop is meant for: this client's own, or another device's that
+ * runs. A Stop can reach the host late, and must not end the turn after it.
+ * `undefined` when both are open, or no turn is known.
+ */
+export function turnToStop(sessionId: SessionId): string | undefined {
+  const own = activeWirePromptTurns.get(sessionId)
+  const other = otherPromptTurns.get(sessionId)
+  return own && other ? undefined : (own ?? other)
+}
+
 /** The open turn a chat goes back to when its own prompt did not start one. */
 export function otherOpenTurn(sessionId: SessionId): string | null {
   const turnId = otherPromptTurns.get(sessionId)

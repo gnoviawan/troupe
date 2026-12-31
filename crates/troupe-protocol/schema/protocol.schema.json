@@ -386,6 +386,23 @@
       "required": ["revision", "commands"],
       "type": "object"
     },
+    "CancelPromptPayload": {
+      "description": "`cancel_prompt` request payload.",
+      "properties": {
+        "agentId": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "turnId": {
+          "description": "The turn to stop. When it is over, nothing is stopped. Without it, the\nhost stops whatever the agent does in the chat by then: only an older\nclient, or one that cannot tell which turn runs, leaves it out.",
+          "type": "string"
+        }
+      },
+      "required": ["agentId", "sessionId"],
+      "type": "object"
+    },
     "CanvasLeaseLostReason": {
       "description": "Why a renderer lost its canvas mount.",
       "enum": ["takenOver", "evicted"],

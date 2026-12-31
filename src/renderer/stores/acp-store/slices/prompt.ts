@@ -115,7 +115,8 @@ import {
   rejectTerminalAssistCollector,
   sendNowCalls,
   setContinuedElsewhere,
-  terminalAssistCollectors
+  terminalAssistCollectors,
+  turnToStop
 } from '../shared-state'
 import type { AcpSession, AcpState, ChatMessage, TurnEndSetter } from '../types'
 import { reauthenticateOnDemand, withAuthRetry } from './agent'
@@ -982,8 +983,10 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
     // because a host that never saw the turn will never send its terminator.
     // A resend already in flight may still start the turn on the host after
     // this cancel: cancel again once it settles.
+    const turnId = turnToStop(sessionId)
+    const ownTurnId = activeWirePromptTurns.get(sessionId)
     const abandonedPending = abandonPendingPrompt(sessionId, () => {
-      void acpApi.cancelPrompt(session.agentId, sessionId).catch((err: unknown) => {
+      void acpApi.cancelPrompt(session.agentId, sessionId, ownTurnId).catch((err: unknown) => {
         void logFrontendError({
           level: 'warn',
           source: 'acp-store.promptReconcile',
@@ -992,7 +995,7 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
       })
     })
     try {
-      await acpApi.cancelPrompt(session.agentId, sessionId)
+      await acpApi.cancelPrompt(session.agentId, sessionId, turnId)
     } catch (err) {
       if (!abandonedPending) throw err
       void logFrontendError({
@@ -1100,7 +1103,8 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
           steered = true
           return
         }
-        if (steer === 'unavailable') await acpApi.cancelPrompt(session.agentId, sessionId)
+        if (steer === 'unavailable')
+          await acpApi.cancelPrompt(session.agentId, sessionId, turnToStop(sessionId))
         await waitForTurnClear(sessionId, get, useAcpStore.subscribe)
       }
       await runPromptTurn(

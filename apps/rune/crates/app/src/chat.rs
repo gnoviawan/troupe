@@ -16,7 +16,7 @@ use troupe_protocol::ws::{WsError, WsEvent, WsEventType};
 use model::acp::prompt::{DispatchOutcome, PromptSettled};
 
 use crate::State;
-use crate::sync::{Pending, Uuid};
+use crate::sync::Uuid;
 
 /// `AGENT_DEAD_MARKERS`: a refusal that means the agent process went away.
 const AGENT_DEAD: [&str; 2] = ["agent thread is no longer running", "agent thread dropped the reply"];
@@ -539,11 +539,7 @@ impl State {
                 Effect::SteerPrompt { agent_id, session_id, blocks, steer_id } => {
                     self.steer_prompt(agent_id, session_id, blocks, steer_id);
                 }
-                Effect::CancelPrompt { agent_id, session_id } => self.command(
-                    troupe_protocol::ws::WsRequestType::CancelPrompt,
-                    json!({ "agentId": agent_id, "sessionId": session_id }),
-                    Pending::Host("Could not stop the turn"),
-                ),
+                Effect::CancelPrompt { agent_id, session_id, turn_id } => self.stop_turn(&agent_id, &session_id, turn_id),
                 // The Import chats dialog's listings and runs answer the dialog.
                 effect @ (Effect::ActionResolved { request, .. } | Effect::ActionRejected { request: Some(request), .. })
                     if crate::import_chats::is_import_request(request) =>

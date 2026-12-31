@@ -738,7 +738,11 @@ export interface AcpTransport {
     turnId?: string,
     displayContent?: ContentBlock[]
   ): Promise<PromptDispatchResult>
-  cancelPrompt(agentId: AgentId, sessionId: SessionId): Promise<void>
+  /**
+   * Stop turn `turnId`; nothing happens when it is over. Without it, the host
+   * stops whatever the agent does in the chat when the request arrives.
+   */
+  cancelPrompt(agentId: AgentId, sessionId: SessionId, turnId?: string): Promise<void>
   /**
    * Send `content` into the session's running turn (`_session/steering`).
    * `injected`: the agent took it and the host records a `user_steer` event.

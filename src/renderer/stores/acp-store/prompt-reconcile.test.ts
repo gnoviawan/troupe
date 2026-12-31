@@ -811,11 +811,75 @@ describe('prompt pending-reconcile (AD-6)', () => {
     // The host may still start the turn from the in-flight resend: cancel again.
     resolveResend('end_turn')
     await flushTurnEnd()
-    expect(cancel).toHaveBeenCalledTimes(2)
+    const turn = sentTurnIds(send)[0]
+    expect(cancel.mock.calls).toEqual([
+      ['agent-1', 's1', turn],
+      ['agent-1', 's1', turn]
+    ] as never)
     // Cancelled: no recovery event can dispatch it again.
     resendPendingPrompts()
     expect(send).toHaveBeenCalledTimes(2)
     expect(useAcpStore.getState().sessions.s1.activeTurn).toBe(false)
+  })
+
+  // A Stop can reach the host late, when another turn runs.
+  describe('the turn a Stop names', () => {
+    const cancel = vi.fn(async () => {})
+    const theirs = { sessionId: 's1', turnId: 'theirs', agentId: 'agent-1' }
+    const start = () =>
+      useAcpStore
+        .getState()
+        ._onUserPrompt({ ...theirs, content: [{ type: 'text', text: 'theirs' }] } as never)
+    const stop = () => useAcpStore.getState().cancelPrompt('s1')
+    /** Sends a prompt that stays without an answer, and returns its turn. */
+    const sendMine = async () => {
+      const send = vi.fn(() => new Promise(() => {}))
+      _setAcpTransportForTests({
+        sendPrompt: send,
+        sendPromptBlocks: send,
+        cancelPrompt: cancel,
+        dispose: () => {}
+      } as unknown as AcpTransport)
+      void useAcpStore.getState().sendPrompt('s1', 'mine')
+      await vi.waitFor(() => expect(send).toHaveBeenCalled())
+      return sentTurnIds(send)[0]
+    }
+
+    beforeEach(() => {
+      cancel.mockClear()
+      seedSession('s1', 'agent-1', false)
+      _setAcpTransportForTests({
+        cancelPrompt: cancel,
+        dispose: () => {}
+      } as unknown as AcpTransport)
+    })
+
+    it('is the own one on screen', async () => {
+      const mine = await sendMine()
+      await stop()
+      expect(cancel.mock.calls).toEqual([['agent-1', 's1', mine]] as never)
+    })
+
+    it('is the one of another device on screen', async () => {
+      start()
+      await stop()
+      expect(cancel.mock.calls).toEqual([['agent-1', 's1', 'theirs']] as never)
+    })
+
+    it('is left out when both are open', async () => {
+      await sendMine()
+      start()
+      await stop()
+      expect(cancel.mock.calls).toEqual([['agent-1', 's1', undefined]] as never)
+    })
+
+    it('is left out when the agent works outside a turn', async () => {
+      useAcpStore.setState((s) => ({
+        sessions: { ...s.sessions, s1: { ...s.sessions.s1, agentWorking: true } }
+      }))
+      await stop()
+      expect(cancel.mock.calls).toEqual([['agent-1', 's1', undefined]] as never)
+    })
   })
 
   it('a late prompt_complete for the turn Stop abandoned is stale: it cannot end a newer open turn', async () => {

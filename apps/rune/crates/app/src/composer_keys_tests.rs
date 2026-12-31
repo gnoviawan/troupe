@@ -740,3 +740,93 @@ fn the_phone_adds_a_line_on_return_under_the_start_screen_strip() {
 
 #[path = "composer_keys_props_tests.rs"]
 mod props;
+
+/// The link drops, so that what is sent from now on waits for the next one.
+fn offline(rt: &mut Runtime<State>) {
+    rt.update_if(|s, _| {
+        s.apply(client::ws::Output::Status(client::link::Status::Reconnecting { tries: 1, delay_s: 1.0 }));
+        true
+    });
+    rt.frame(0.1);
+}
+
+/// The Stops that were sent, and whether each goes out again after a lost connection.
+fn stops(s: &State) -> Vec<(Value, bool)> {
+    let stop = |c: &Command| match c {
+        Command::Call { kind: WsRequestType::CancelPrompt, payload, ledgered, .. } => Some((payload["turnId"].clone(), *ledgered)),
+        _ => None,
+    };
+    s.session.sync.sent.iter().filter_map(stop).collect()
+}
+
+fn told(s: &State) -> Vec<String> {
+    s.toasts.visible().iter().map(|toast| toast.title.clone()).collect()
+}
+
+/// The turn ends while the link is down, and another device starts one. The Stop goes out on the
+/// next link, and the host leaves the new turn alone, as it isn't the one it names.
+#[test]
+fn a_stop_pressed_while_offline_names_the_turn_that_was_on_screen() {
+    let mut rt = desktop();
+    send(&mut rt, "first");
+    let turn = calls(&rt.state, WsRequestType::SendPrompt)[0]["turnId"].clone();
+    assert!(turn.is_string());
+    offline(&mut rt);
+    crate::tests::tap(&mut rt, FIELD);
+    press(&mut rt, Key::Escape);
+    assert_eq!(stops(&rt.state), [(turn.clone(), true)]);
+
+    rt.update_if(|s, _| {
+        s.apply(client::ws::Output::Status(client::link::Status::Live));
+        let end = json!({ "_onPromptComplete": [{ "agentId": "agent-1", "sessionId": "chat-1", "turnId": turn, "stopReason": "end_turn" }, null] });
+        s.acp_step(serde_json::from_value(end).expect("an event"));
+        let theirs = json!({ "_onUserPrompt": [{ "agentId": "agent-1", "sessionId": "chat-1", "turnId": "theirs", "content": [{ "type": "text", "text": "theirs" }] }, null] });
+        s.acp_step(serde_json::from_value(theirs).expect("an event"));
+        true
+    });
+    rt.frame(0.1);
+    assert_eq!(stops(&rt.state), [(turn, true)], "nothing stops the new turn");
+    assert!(told(&rt.state).is_empty(), "{:?}", told(&rt.state));
+}
+
+/// The agent works on its own: no turn to name.
+fn own_work(rt: &mut Runtime<State>) {
+    rt.update_if(|s, _| {
+        s.session.chat.acp.sessions.get_mut("chat-1").expect("the chat").agent_working = Some(true);
+        true
+    });
+    rt.frame(0.1);
+}
+
+/// It would stop whatever runs when it arrives, so it goes now or not at all.
+#[test]
+fn a_stop_that_names_no_turn_does_not_go_out_again() {
+    let mut rt = desktop();
+    own_work(&mut rt);
+    crate::tests::tap(&mut rt, FIELD);
+    press(&mut rt, Key::Escape);
+    assert_eq!(stops(&rt.state), [(Value::Null, false)]);
+    assert!(told(&rt.state).is_empty());
+
+    let lost = troupe_protocol::ws::WsError { code: "closed".into(), message: "The connection closed".into(), details: None };
+    rt.update_if(|s, _| {
+        let sent = s.session.sync.sent.iter().find_map(|c| match c {
+            Command::Call { call, kind: WsRequestType::CancelPrompt, .. } => Some(*call),
+            _ => None,
+        });
+        s.apply(client::ws::Output::Reply { call: sent.expect("a Stop"), result: Err(lost.clone()) });
+        true
+    });
+    assert_eq!(told(&rt.state), ["Could not stop the turn"]);
+}
+
+#[test]
+fn a_stop_that_names_no_turn_is_not_kept_for_the_next_link() {
+    let mut rt = desktop();
+    own_work(&mut rt);
+    offline(&mut rt);
+    crate::tests::tap(&mut rt, FIELD);
+    press(&mut rt, Key::Escape);
+    assert!(stops(&rt.state).is_empty(), "{:?}", stops(&rt.state));
+    assert_eq!(told(&rt.state), ["Could not stop the turn"]);
+}

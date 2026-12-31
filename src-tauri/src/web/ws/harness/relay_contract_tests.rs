@@ -140,6 +140,88 @@ async fn send_prompt_then_cancel_prompt_stay_ordered<W: Wire>() {
 }
 on_both_carriers!(send_prompt_then_cancel_prompt_stay_ordered);
 
+// ---- a late Stop -----------------------------------------------------------
+
+/// `turn-1` is over and `turn-2` runs until it is stopped or the sender fires.
+async fn after_the_first_turn<W: Wire>() -> (Host, W, tokio::sync::oneshot::Sender<()>) {
+    let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+    let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+    let host = Host::new(|acp, sessions| {
+        acp.install_test_agent_with_turns(
+            AgentId(AGENT.to_string()),
+            sessions,
+            vec![
+                FakeTurn::Stop(StopReason::EndTurn),
+                FakeTurn::Hold {
+                    release: release_rx,
+                    entered: entered_tx,
+                },
+            ],
+            false,
+        );
+    });
+    let mut wire = W::open(&host);
+    authenticate(&mut wire).await;
+    subscribe(&mut wire, "sub").await;
+    let first = request(&mut wire, "p1", "send_prompt", prompt_payload("turn-1")).await;
+    assert_eq!(first["ok"], true, "{first}");
+    send_request(&wire, "p2", "send_prompt", prompt_payload("turn-2"));
+    entered_rx.await.expect("the second turn runs");
+    (host, wire, release_tx)
+}
+
+/// The turns that ended, with their stop reasons.
+fn ended<W: Wire>(wire: &W) -> Vec<(String, String)> {
+    let text = |value: &Value| value.as_str().unwrap_or_default().to_string();
+    let end = |event: Value| {
+        let payload = &event["payload"];
+        (text(&payload["turnId"]), text(&payload["stopReason"]))
+    };
+    wire.events_of("prompt_complete")
+        .into_iter()
+        .map(end)
+        .collect()
+}
+
+fn stop_payload(turn_id: &str) -> Value {
+    json!({"agentId": AGENT, "sessionId": SESSION, "turnId": turn_id})
+}
+
+/// A Stop that comes after its turn is over is answered, and the turn that
+/// runs by then goes on. One that names the running turn ends it.
+async fn a_stop_ends_only_the_turn_it_names<W: Wire>() {
+    let (_host, mut wire, _release) = after_the_first_turn::<W>().await;
+    let first = ("turn-1".to_string(), "end_turn".to_string());
+
+    let late = request(&mut wire, "late", "cancel_prompt", stop_payload("turn-1")).await;
+    assert_eq!(late["ok"], true, "{late}");
+    wire.read_for(Duration::from_secs(1)).await;
+    assert_eq!(ended(&wire), [first.clone()], "the second turn goes on");
+
+    let stop = request(&mut wire, "stop", "cancel_prompt", stop_payload("turn-2")).await;
+    assert_eq!(stop["ok"], true, "{stop}");
+    wire.read_for(Duration::from_secs(1)).await;
+    let second = ("turn-2".to_string(), "cancelled".to_string());
+    assert_eq!(ended(&wire), [first, second]);
+}
+on_both_carriers!(a_stop_ends_only_the_turn_it_names);
+
+/// A client that names no turn stops what runs, as before. An empty name is none.
+async fn a_stop_without_a_turn_ends_what_runs<W: Wire>() {
+    for payload in [
+        json!({"agentId": AGENT, "sessionId": SESSION}),
+        stop_payload(""),
+    ] {
+        let (_host, mut wire, _release) = after_the_first_turn::<W>().await;
+        let stop = request(&mut wire, "stop", "cancel_prompt", payload).await;
+        assert_eq!(stop["ok"], true, "{stop}");
+        wire.read_for(Duration::from_secs(1)).await;
+        let second = ("turn-2".to_string(), "cancelled".to_string());
+        assert_eq!(ended(&wire).last(), Some(&second));
+    }
+}
+on_both_carriers!(a_stop_without_a_turn_ends_what_runs);
+
 // ---- lost reply ------------------------------------------------------------
 
 /// The turn's final reply is lost on delivery. The client reconnects and

@@ -110,3 +110,51 @@ async fn a_stop_on_the_same_connection_overtakes_the_prompt() {
     assert_eq!(mode.expect("the turn is tried").as_deref(), Some("default"));
     by_host.abort();
 }
+
+/// A late Stop for a turn that is over must not take back the prompt that is
+/// being made ready now.
+#[tokio::test]
+async fn a_stop_takes_back_only_the_prompt_it_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let (acp, relay) = chat_of_an_asking_member(dir.path()).await;
+    let (mut asked, prompts) = acp.install_agent_that_never_switches(AgentId(AGENT.into()), CHAT);
+    let registry = Arc::new(ProjectRegistry::new());
+    let (tx, mut rx) = test_outbound();
+    let mut conn = ConnState::authenticated(test_access());
+    let subscriptions = Arc::new(Subscriptions::default());
+    conn.subscriptions = Arc::clone(&subscriptions);
+    let env = test_env(&acp, &relay, &registry, &tx, &subscriptions);
+    let exec = KeyedExecutor::new(CancellationToken::new());
+
+    let frame = |id: &str, kind: &str, turn: &str| {
+        let payload = json!({ "agentId": AGENT, "sessionId": CHAT, "text": "Go", "turnId": turn });
+        json!({ "id": id, "type": kind, "payload": payload }).to_string()
+    };
+    let prompt = frame("prompt", "send_prompt", "turn-2");
+    assert!(dispatch_connection_text(&prompt, &mut conn, &env, &exec).await);
+    let wait = Duration::from_secs(5);
+    let mode = tokio::time::timeout(wait, asked.recv()).await;
+    assert_eq!(
+        mode.expect("the host sets the mode").as_deref(),
+        Some("default")
+    );
+
+    let late = frame("late", "cancel_prompt", "turn-1");
+    assert!(dispatch_connection_text(&late, &mut conn, &env, &exec).await);
+    let answer = tokio::time::timeout(Duration::from_millis(300), rx.recv()).await;
+    assert!(answer.is_err(), "the prompt is still being made ready");
+
+    let stop = frame("stop", "cancel_prompt", "turn-2");
+    assert!(dispatch_connection_text(&stop, &mut conn, &env, &exec).await);
+    for id in ["prompt", "late", "stop"] {
+        let reply = match tokio::time::timeout(wait, rx.recv()).await {
+            Ok(Some(Outbound::Reply(reply))) => reply,
+            _ => panic!("no reply to {id}"),
+        };
+        assert_eq!(reply.id, id);
+        let code = reply.err.map(|error| error.code);
+        let stopped = (id == "prompt").then(|| PromptTurnError::STOPPED_CODE.to_string());
+        assert_eq!(code, stopped, "{id}");
+    }
+    assert_eq!(*prompts.lock(), 0);
+}

@@ -1155,6 +1155,24 @@ describe('acp-store', () => {
       expect(useAcpStore.getState().messages['s1']).toEqual([])
     })
 
+    it('stops the running turn by its name when the agent does not steer after all', async () => {
+      steerable()
+      const theirs = { agentId: 'agent-1', sessionId: 's1', turnId: 'theirs' }
+      useAcpStore
+        .getState()
+        ._onUserPrompt({ ...theirs, content: [{ type: 'text', text: 'theirs' }] } as never)
+      ;(invoke as ReturnType<typeof vi.fn>).mockImplementation(async (cmd: string) => {
+        if (cmd === 'acp_steer_prompt') throw new AcpTransportError('unsupported', 'no steering')
+        if (cmd !== 'acp_cancel_prompt') return 'end_turn'
+        useAcpStore.getState()._onPromptComplete({ ...theirs, stopReason: 'cancelled' } as never)
+      })
+
+      await useAcpStore.getState().sendQueuedPromptNow('s1', 'q-steer')
+
+      expect(invoke).toHaveBeenCalledWith('acp_cancel_prompt', theirs)
+      expect(invoke).toHaveBeenCalledWith('acp_send_prompt', expect.anything())
+    })
+
     it('holds the queue while another steer is still out', async () => {
       steerable()
       useAcpStore.setState((s) => ({

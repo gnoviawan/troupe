@@ -300,3 +300,57 @@ fn a_lost_reply_for_a_wire_turn_this_client_no_longer_runs_waits_for_nothing() {
     assert!(chat.settle(lost()).is_empty());
     assert_eq!(chat.published(), None);
 }
+
+/// The turns the Stops among `effects` name.
+fn stopped(effects: &[Effect]) -> Vec<Option<&str>> {
+    let named = |effect| match effect {
+        &Effect::CancelPrompt { ref turn_id, .. } => Some(turn_id.as_deref()),
+        _ => None,
+    };
+    effects.iter().filter_map(named).collect()
+}
+
+fn theirs(turn: &str) -> Event {
+    let event = json!({ "_onUserPrompt": [{ "agentId": "agent-1", "sessionId": "s1", "turnId": turn, "content": [{ "type": "text", "text": turn }] }, null] });
+    serde_json::from_value(event).expect("an event")
+}
+
+/// It can reach the host late, when another turn runs.
+#[test]
+fn stop_names_the_turn_on_screen() {
+    let mut chat = Chat::new();
+    chat.apply(Event::SendPrompt("s1".into(), "hello".into()));
+    let own = chat.apply(Event::CancelPrompt("s1".into()));
+    assert_eq!(stopped(&own), [Some("id-1")]);
+
+    let mut chat = Chat::new();
+    chat.apply(theirs("theirs"));
+    let other = chat.apply(Event::CancelPrompt("s1".into()));
+    assert_eq!(stopped(&other), [Some("theirs")]);
+}
+
+#[test]
+fn stop_names_no_turn_when_it_cannot_tell_which_one_is_meant() {
+    let mut chat = Chat::new();
+    chat.apply(Event::SendPrompt("s1".into(), "hello".into()));
+    chat.apply(theirs("theirs"));
+    let both = chat.apply(Event::CancelPrompt("s1".into()));
+    assert_eq!(stopped(&both), [None], "one runs, and one is on its way");
+
+    let mut chat = Chat::new();
+    let session = chat.state.sessions.get_mut("s1").expect("a chat");
+    session.agent_working = Some(true);
+    let work = chat.apply(Event::CancelPrompt("s1".into()));
+    assert_eq!(stopped(&work), [None], "the agent works outside a turn");
+}
+
+#[test]
+fn a_stop_of_an_unconfirmed_prompt_names_it_both_times() {
+    let mut chat = Chat::new();
+    chat.send_lost();
+    chat.apply(Event::RecheckPromptCommand("s1".into()));
+    let first = chat.apply(Event::CancelPrompt("s1".into()));
+    assert_eq!(stopped(&first), [Some("id-1")]);
+    let again = chat.settle(DispatchOutcome::Answered(json!({ "receipt": "accepted" })));
+    assert_eq!(stopped(&again), [Some("id-1")]);
+}

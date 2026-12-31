@@ -338,6 +338,29 @@ describe.each([webCarrier(), channelCarrier()])('/ws contract over $name', (carr
     expect(seen).toEqual([{ n: 1 }, { n: 2 }, { n: 3 }])
   })
 
+  // Another turn can run by the time the Stop arrives: the host leaves it alone,
+  // as it is not the one the Stop names.
+  it('a Stop pressed while offline names the turn that was on screen', async () => {
+    await transport.connect()
+    await transport.subscribeSession?.('s1')
+    host.conns[0].endByHost(1012, 'host restart')
+
+    await transport.cancelPrompt('a1', 's1', 'turn-1')
+    const stops = host.framesOf('cancel_prompt')
+    expect(stops.map((frame) => frame.payload)).toEqual([
+      { agentId: 'a1', sessionId: 's1', turnId: 'turn-1' }
+    ])
+    expect(host.conns[0].received.map((frame) => frame.type)).not.toContain('cancel_prompt')
+  })
+
+  it('a Stop that names no turn has no turnId', async () => {
+    await transport.connect()
+    await transport.cancelPrompt('a1', 's1')
+    expect(host.framesOf('cancel_prompt').map((frame) => frame.payload)).toEqual([
+      { agentId: 'a1', sessionId: 's1' }
+    ])
+  })
+
   it('keeps send_prompt ahead of cancel_prompt on the wire', async () => {
     await transport.connect()
     await transport.subscribeSession?.('s1')

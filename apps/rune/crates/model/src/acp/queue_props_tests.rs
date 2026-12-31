@@ -88,6 +88,8 @@ struct World {
     refused: BTreeSet<String>,
     /// A refusal leaves the rest of the queue to the user.
     waits: bool,
+    /// The Stops the host got: the turn each named, and the ones that ran or were on their way.
+    stops: Vec<(Option<String>, Vec<String>)>,
 }
 
 impl World {
@@ -120,6 +122,7 @@ impl World {
             ran: BTreeMap::new(),
             refused: BTreeSet::new(),
             waits: false,
+            stops: Vec::new(),
         }
     }
 
@@ -131,6 +134,10 @@ impl World {
                 Effect::SteerPrompt { steer_id, blocks, .. } => self.steers.push((steer_id, blocks)),
                 Effect::RetryQueueAfter { generation, .. } => self.timers.push(generation),
                 Effect::EndTurn(end) => self.ends.push(end),
+                Effect::CancelPrompt { turn_id, .. } => {
+                    let open = self.running.iter().chain(self.prompts.iter().map(|(turn, _)| turn)).cloned().collect();
+                    self.stops.push((turn_id, open));
+                }
                 _ => {}
             }
         }
@@ -255,6 +262,11 @@ impl World {
     fn check(&self) -> Result<(), TestCaseError> {
         let busy = self.running.is_some() || !self.prompts.is_empty();
         prop_assert_eq!(self.state.sessions["s1"].turn_busy(), busy, "the chat is busy while a turn runs or a prompt is on its way");
+        for (named, open) in &self.stops {
+            // With two open, it can't tell which one is meant.
+            let meant = if let [turn] = &open[..] { Some(turn) } else { None };
+            prop_assert_eq!(named.as_ref(), meant, "the turn a Stop names, while {:?} are open", open);
+        }
         let text = |value: &Value| value.to_string();
         let book = &self.state.book;
         let queue: Vec<String> = self.state.prompt_queues.get("s1").into_iter().flatten().map(text).collect();

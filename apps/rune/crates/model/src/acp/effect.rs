@@ -62,10 +62,14 @@ pub enum Effect {
         blocks: Vec<Value>,
         steer_id: String,
     },
-    /// Send `session/cancel` for the session's turn or the agent's own work.
+    /// Send `session/cancel` for the session's turn or the agent's own work. `turn_id` names
+    /// the turn on screen: a Stop that comes late must not end another one. Without it, the
+    /// host stops whatever runs when it arrives.
     CancelPrompt {
         agent_id: String,
         session_id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        turn_id: Option<String>,
     },
     /// The action the user took failed; show this. `request` names the action when it
     /// carried an id (an open from history), so its caller can tell its own refusal.

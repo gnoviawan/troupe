@@ -280,6 +280,7 @@ impl State {
             return fx.push(Effect::CancelPrompt {
                 agent_id,
                 session_id,
+                turn_id: Some(turn_id.to_owned()),
             });
         }
         let Some(pending) = self
@@ -416,6 +417,14 @@ impl State {
         if let Some(turn_id) = turn_id {
             self.note_other_turn(session_id, turn_id);
         }
+    }
+
+    /// The turn a Stop is meant for: this client's own, or another device's that runs. `None`
+    /// when both are open, or no turn is known.
+    pub(crate) fn turn_to_stop(&self, session_id: &str) -> Option<String> {
+        let own = self.book.active_wire_turns.get(session_id);
+        let other = self.book.reconcile.others.get(session_id);
+        if own.is_some() && other.is_some() { None } else { own.or(other).cloned() }
     }
 
     /// The open turn a chat goes back to when its own prompt did not start one.

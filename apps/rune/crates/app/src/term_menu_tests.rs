@@ -359,6 +359,9 @@ fn closing_the_card_calls_its_run_off() {
     assert!(rt.state.close_terminal_assist());
     assert_eq!(disposed(&rt.state), ["tmp-1"], "the temporary session goes");
     assert!(ws_calls(&rt.state, WsRequestType::CancelPrompt).iter().any(|(_, p)| p["sessionId"] == "tmp-1"));
+    // Nothing else ever runs there, so the user never hears of a lost connection.
+    let again = |c: &WsCommand| matches!(c, WsCommand::Call { kind: WsRequestType::CancelPrompt, ledgered: true, .. });
+    assert!(rt.state.session.sync.sent.iter().any(again), "it goes out again after a lost connection");
     let (dispose, _) = ws_calls(&rt.state, WsRequestType::DisposeEphemeralSession).pop().expect("the dispose");
     reply(&mut rt.state, dispose, serde_json::Value::Null);
     assert!(rt.state.session.terms.assist.is_none(), "the cancelled answer reopens nothing");
