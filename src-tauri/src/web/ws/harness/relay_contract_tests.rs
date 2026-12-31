@@ -196,7 +196,7 @@ async fn a_stop_ends_only_the_turn_it_names<W: Wire>() {
     let late = request(&mut wire, "late", "cancel_prompt", stop_payload("turn-1")).await;
     assert_eq!(late["ok"], true, "{late}");
     wire.read_for(Duration::from_secs(1)).await;
-    assert_eq!(ended(&wire), [first.clone()], "the second turn goes on");
+    assert_eq!(ended(&wire), std::slice::from_ref(&first), "the second turn goes on");
 
     let stop = request(&mut wire, "stop", "cancel_prompt", stop_payload("turn-2")).await;
     assert_eq!(stop["ok"], true, "{stop}");
