@@ -8,9 +8,12 @@ import kotlin.math.abs
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.measureTime
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSProcessInfo
@@ -25,6 +28,12 @@ class SvgOnIphoneTest {
     private fun svg(body: String, root: String = "viewBox='0 0 32 32'") = "<svg xmlns='http://www.w3.org/2000/svg' $root>$body</svg>"
 
     private fun drawn(svg: String, dark: Boolean = true): PixelMap? = drawSvgFile(svg, 96, dark)?.toPixelMap()
+
+    /** Only against a file that never ends: what a file may ask for is counted ([SvgMeter]), and a Mac can be slow. */
+    private fun inTime(what: String, time: Duration) {
+        println("$time $what")
+        assertTrue(time < 5.seconds, "$what took $time")
+    }
 
     private fun assertColor(expected: Color, actual: Color, about: String) = assertTrue(
         maxOf(abs(expected.red - actual.red), abs(expected.green - actual.green), abs(expected.blue - actual.blue), abs(expected.alpha - actual.alpha)) < 0.02f,
@@ -116,13 +125,28 @@ class SvgOnIphoneTest {
             "layers within layers" to svg("<g opacity='.9'>".repeat(40) + rect + "</g>".repeat(40)),
             "a long transform" to svg("<g id='a' transform='${"rotate(1)".repeat(3_000)}'>$rect</g>" + "<use href='#a'/>".repeat(1_000)),
             "a transform read by a thousand copies" to svg("<g id='a' transform='${"rotate(1)".repeat(2_000)}'>$rect</g>" + "<use href='#a'/>".repeat(1_000)),
+            "a room read by a thousand copies" to svg("<svg id='a' viewBox='${"1 ".repeat(9_900)}'>$rect</svg>" + "<use href='#a'/>".repeat(1_000)),
             "words for points read by a thousand copies" to svg("<polygon id='a' points='${"x".repeat(19_000)}'/>" + "<use href='#a'/>".repeat(1_000) + rect),
             "a clip many times" to svg("<clipPath id='c'><path d='M0 0h32v32H0z'/></clipPath>" + "<g clip-path='url(#c)'>$rect</g>".repeat(500)),
         ).forEach { (what, file) ->
             var picture: PixelMap? = null
             val time = measureTime { picture = drawn(file) }
-            assertTrue(time.inWholeMilliseconds < 1_000, "$what took $time")
+            inTime(what, time)
             assertTrue(picture == null || picture!!.buffer.all { it == 0 }, "$what is not drawn")
+        }
+    }
+
+    /** As work and not as time: a Mac that is busy takes three times as long. */
+    @Test
+    fun aLongRowOfNumbersIsReadAFewTimesOnly() {
+        mapOf<String, (SvgMeter) -> Unit>(
+            "a transform" to { Matrix.read("rotate(1)".repeat(2_000), it) },
+            "a room or points" to { numbers("1 ".repeat(9_000), it) },
+            "a length" to { length("0".repeat(18_000), 1.0, 1.0, it) },
+        ).forEach { (what, read) ->
+            val meter = SvgMeter()
+            read(meter)
+            assertFailsWith<TooMuch>(what) { repeat(15) { read(meter) } }
         }
     }
 
@@ -151,7 +175,7 @@ class SvgOnIphoneTest {
         ).forEach { (what, file) ->
             var picture: PixelMap? = null
             val time = measureTime { picture = drawn(file) }
-            assertTrue(time.inWholeMilliseconds < 1_000, "$what took $time")
+            inTime(what, time)
             assertNull(picture, what)
         }
     }
@@ -202,7 +226,7 @@ class SvgOnIphoneTest {
         ).forEach { (what, body) ->
             var svg: Svg? = null
             val time = measureTime { svg = readSvg(svg(body)) }
-            assertTrue(time.inWholeMilliseconds < 1_000, "$what took $time")
+            inTime(what, time)
             assertNull(svg, what)
         }
     }
@@ -236,7 +260,7 @@ class SvgOnIphoneTest {
             "a rule that fits in every way but the last" to svg("<style>a ${"g ".repeat(20)}rect{fill:#000}</style>" + "<g>".repeat(40) + rect + "</g>".repeat(40)),
         ).forEach { (what, file) ->
             val time = measureTime { drawn(file) }
-            assertTrue(time.inWholeMilliseconds < 1_000, "$what took $time")
+            inTime(what, time)
         }
     }
 
