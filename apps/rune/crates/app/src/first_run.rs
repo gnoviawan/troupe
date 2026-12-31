@@ -10,6 +10,7 @@
 
 use client::Config;
 use client::http::{HttpError, HttpRequest, Method};
+use model::privacy::StepOutcome;
 use model::setup::{self, Answers, AuthGate, Decision, Facts, HostRead, Submit, Writes};
 use rune::{TextEdit, Waker};
 use serde_json::{Value, json};
@@ -69,6 +70,8 @@ pub struct Wizard {
     pub form_error: Option<String>,
     pub submitting: bool,
     pub advanced: bool,
+    /// The two telemetry questions, sent with the apply alone.
+    pub privacy: model::privacy::Answers,
     pub applied: Option<Applied>,
     /// The answers passed the dry run and the last card, "Open Troupe from your phone", shows
     /// (#2840 D15); it decides remote writes in place of the old switch.
@@ -212,14 +215,22 @@ impl State {
         page::send(self.first_run.inbox.clone(), self.first_run.waker.clone(), config, ask, request);
     }
 
+    /// Queues `result` as the reply to `ask`, as a finished request does; the next poll drains it.
+    #[cfg(test)]
+    pub(crate) fn first_run_queue_reply(&self, ask: Ask, result: Result<Value, HttpError>) {
+        self.first_run.inbox.lock().unwrap().push((ask, result));
+    }
+
     /// Ask `/health` again. The tool-strip QR uses this while remote policy is still unknown.
     pub(crate) fn request_health(&mut self) {
         self.first_run_send(Ask::Health, HttpRequest::get("/health"));
     }
 
-    /// Runs the replies that came back and the timers that fell due; the next wake.
-    pub(crate) fn first_run_tick(&mut self, now: f64) -> Option<f64> {
+    /// Runs the replies that came back and the timers that fell due: whether the page may have
+    /// changed, so it needs a redraw (#3349), and the next wake.
+    pub(crate) fn first_run_tick(&mut self, now: f64) -> (bool, Option<f64>) {
         let replies: Vec<Reply> = page::drain(&self.first_run.inbox);
+        let mut changed = !replies.is_empty();
         for (ask, result) in replies {
             self.first_run_replied(ask, result);
         }
@@ -234,7 +245,9 @@ impl State {
             if w.began == 0.0 {
                 w.began = now;
             }
-            w.slow = now - w.began >= RESTART_SLOW_S;
+            let slow = now - w.began >= RESTART_SLOW_S;
+            changed |= slow != w.slow;
+            w.slow = slow;
             w.poll_at = Some(now + RESTART_EVERY_S);
             let origin = setup::restart_origin(&applied.host, applied.port, &page::host());
             self.first_run_send(Ask::Restarted, HttpRequest::get(&origin));
@@ -261,11 +274,13 @@ impl State {
         {
             log::warn!("[first-run] the server refused this client's credentials; showing the token screen");
             self.first_run.auth = AuthGate::Unauthorized;
+            changed = true;
         }
-        self.policy_off_halted();
-        self.onboarding_latch();
-        self.onboarding_pick_created();
-        [self.first_run.retry_at, self.first_run.wizard.poll_at].into_iter().flatten().reduce(f64::min)
+        changed |= self.policy_off_halted();
+        changed |= self.onboarding_latch();
+        changed |= self.onboarding_pick_created();
+        let next = [self.first_run.retry_at, self.first_run.wizard.poll_at].into_iter().flatten().reduce(f64::min);
+        (changed, next)
     }
 
     /// A `#token=` the URL landed on mid-session (the router took it off the URL): keep it,
@@ -277,7 +292,7 @@ impl State {
             config.token = Some(token.clone());
         }
         if self.first_run.auth == AuthGate::Unauthorized {
-            self.first_run.token = TextEdit::new(&token);
+            self.first_run.token.replace_text(&token);
             self.submit_token();
         }
     }
@@ -329,6 +344,9 @@ impl State {
             Ok(body) => {
                 self.first_run.health_host_id =
                     body.get("hostId").and_then(Value::as_str).filter(|id| !id.is_empty()).map(str::to_owned);
+                if let Some(id) = self.first_run.health_host_id.as_deref().filter(|_| self.first_run_is_direct()) {
+                    crate::remote_hosts::note_page_host(id);
+                }
                 if body["status"] == json!("ok") {
                     self.first_run.remote_policy = match body.get("remotePolicy").and_then(Value::as_str) {
                         Some("off") => Some("off".into()),
@@ -469,6 +487,16 @@ impl State {
             )
     }
 
+    /// The saved computer the page was opened for. The address alone can name another one: every
+    /// computer on a relay has the relay's address. `None` on a page that its own computer serves.
+    fn opened_computer(&self, config: &Config) -> Option<String> {
+        if self.first_run_is_direct() {
+            return None;
+        }
+        let id = config.expected_host_id.as_ref().unwrap_or(&self.host_switcher.active_host_id);
+        self.remote_hosts.get(id, crate::ids::now_ms() as u64).map(|host| host.id)
+    }
+
     /// Starts the link with the token the gates settled on.
     pub(crate) fn first_run_connect(&mut self) {
         let (Some(config), Some(wake)) = (self.first_run.config.clone(), self.first_run.waker.clone()) else {
@@ -483,9 +511,10 @@ impl State {
         {
             self.first_run.connect_attempts += 1;
         }
-        self.session.terms.host = Some(crate::term_host::TermHost::connect(config.clone(), wake.clone()));
-        let race = self.route_race_config(&config);
-        self.connect(crate::Host::connect_with_race(config, wake, race));
+        // The last link's race may have moved it, and it decides which credentials HTTP carries.
+        self.session.server = config.base_url.clone();
+        let race = self.route_race_config_for(self.opened_computer(&config).as_deref(), &config);
+        self.connect_links(config, wake, race, true);
     }
 
     /// The token form's Continue (`handleSubmit`). The token is kept as the `#token=` link keeps
@@ -629,8 +658,9 @@ impl State {
         answers.allow_remote_writes = writes && answers.host == setup::ALL && !locked;
         self.first_run.wizard.submitting = true;
         self.first_run.wizard.form_error = None;
-        let body = Some(answers.to_request());
-        self.first_run_send(Ask::Apply, HttpRequest { method: Method::Post, path: "/setup/apply".into(), body, command_id: None });
+        let mut body = answers.to_request();
+        body["privacy"] = self.first_run.wizard.privacy.setup_body();
+        self.first_run_send(Ask::Apply, HttpRequest { method: Method::Post, path: "/setup/apply".into(), body: Some(body), command_id: None });
     }
 
     pub(crate) fn apply_replied(&mut self, result: Result<Value, HttpError>) {
@@ -694,14 +724,17 @@ impl State {
         }
     }
 
-    fn onboarding_latch(&mut self) {
+    /// Whether the decision latched now.
+    fn onboarding_latch(&mut self) -> bool {
         if self.first_run.latched.is_none() && self.session.status == client::link::Status::Live {
             let live = setup::decide(&self.onboarding_facts());
             if live != Decision::Pending {
                 log::info!("[onboarding] first run {}", if live == Decision::Show { "shows" } else { "skipped" });
                 self.first_run.latched = Some(live);
+                return true;
             }
         }
+        false
     }
 
     /// Whether the first-run onboarding replaces the shell.
@@ -712,8 +745,10 @@ impl State {
     pub(crate) fn onboarding_step(&mut self, step: usize) {
         self.first_run.step = step.min(setup::STEPS.len() - 1);
         log::info!("[onboarding] Step {} ({})", self.first_run.step + 1, setup::STEPS[self.first_run.step]);
-        if self.first_run.step == 1 {
-            self.onboarding_agents_opened();
+        match self.first_run.step {
+            setup::AGENTS_STEP => self.onboarding_agents_opened(),
+            setup::PRIVACY_STEP => self.privacy_step_opened(),
+            _ => {}
         }
     }
 
@@ -724,13 +759,16 @@ impl State {
     }
 
     /// A project the modal created shows up in the registry: it is the step's pick.
-    fn onboarding_pick_created(&mut self) {
-        let Some(known) = &self.first_run.known_projects else { return };
+    /// Whether one did now.
+    fn onboarding_pick_created(&mut self) -> bool {
+        let Some(known) = &self.first_run.known_projects else { return false };
         if let Some(new) = self.session.projects.store.projects.iter().find(|p| !known.contains(&p.id)) {
             log::info!("[onboarding] Project created");
             self.first_run.project = Some(new.id.clone());
             self.first_run.known_projects = None;
+            return true;
         }
+        false
     }
 
     /// The project step's Skip or Continue (`landOnboarding`): record completion, leave, land.
@@ -739,6 +777,7 @@ impl State {
             return;
         }
         self.first_run.landing = true;
+        self.leave_onboarding_step(StepOutcome::picked(project_id.is_some()));
         if self.onboarding_land_agent() {
             // `landOnboarding` awaits the pick's save before it leaves; Skip and Continue stay off.
             self.first_run.agents_step.land_after_save = Some(project_id);

@@ -67,7 +67,7 @@ fn test_state_shared_live() -> AppState {
 /// `AppState` with `allow_remote_writes: true` AND an explicit
 /// `project_root` boundary — for the remote-containment tests (a
 /// non-loopback peer admitted via the opt-in is confined to this root).
-fn test_state_remote_writes_with_root(root: &Path) -> AppState {
+pub(super) fn test_state_remote_writes_with_root(root: &Path) -> AppState {
     let mut state = test_state_with_root(root);
     state.allow_remote_writes = true;
     state
@@ -113,7 +113,7 @@ fn test_state_with_root(root: &Path) -> AppState {
 
 /// Deserialize an `IpcBody<T>` from a response body. Panics on failure
 /// (test-only).
-async fn body_as_json<T: serde::de::DeserializeOwned>(body: Body) -> T {
+pub(super) async fn body_as_json<T: serde::de::DeserializeOwned>(body: Body) -> T {
     let bytes = axum::body::to_bytes(body, usize::MAX)
         .await
         .expect("read body");
@@ -204,7 +204,7 @@ async fn post_json(
 
 /// POST JSON with an explicit peer address (Patch D: the localhost guard
 /// rejects non-loopback peers on `/fs/mkdir` + `/fs/write`).
-async fn post_json_from(
+pub(super) async fn post_json_from(
     state: AppState,
     uri: &str,
     body: &serde_json::Value,

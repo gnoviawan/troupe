@@ -119,6 +119,13 @@ export const PROJECT_SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     anchorId: rowId('project-color')
   },
   {
+    categoryId: 'general',
+    label: 'Project icon',
+    description: 'Upload a custom icon or reset to the default.',
+    keywords: ['icon', 'logo', 'image', 'avatar', 'upload'],
+    anchorId: rowId('project-icon')
+  },
+  {
     categoryId: 'env-vars',
     label: 'Environment variables',
     description: 'Secrets and config injected into your shell session.',

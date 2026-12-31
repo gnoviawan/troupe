@@ -2,8 +2,9 @@
 //! the window is connected to, This computer first. The shown computer keeps
 //! its full rows (chats, actions, drag). A parked computer lists its open
 //! projects, and pressing one shows that computer with the project open. An
-//! offline computer's section folds; open, it offers a Reconnect row and the
-//! chats saved on this device, read only.
+//! offline computer's section folds; open, it offers a Reconnect row (Pair again
+//! when this device holds no key there) and the chats saved on this device, read
+//! only.
 
 use client::link::Status;
 use model::projects::Project;
@@ -11,7 +12,7 @@ use model::remote_cache::{LOCAL_HOST_ID, LOCAL_HOST_LABEL};
 use rune::{El, col, el, icon, row, text};
 use theme::Tokens;
 use ui::shell;
-use ui::type_::sans;
+use ui::type_::{TEXT_XS, TEXT_XS_SEMIBOLD};
 
 use crate::State;
 use crate::rail_view::layout;
@@ -21,11 +22,12 @@ fn glyph(name: &str) -> &'static rune::Icon {
 }
 
 /// The words a computer's header shows after its name; none while it is live.
-pub(crate) fn status_words(status: &Status) -> Option<&'static str> {
-    match status {
+pub(crate) fn status_words(computer: &State) -> Option<&'static str> {
+    match computer.session.status {
         Status::Live => None,
         Status::Connecting => Some("connecting"),
         Status::Reconnecting { .. } => Some("reconnecting"),
+        _ if computer.active_host_needs_pairing() => Some("needs you"),
         Status::Halted { .. } | Status::HostOffline | Status::Stopped => Some("offline"),
     }
 }
@@ -71,7 +73,7 @@ pub(crate) fn sections(s: &State, t: &'static Tokens, shown_rows: El, collapsed:
                 out = out.child(shell::section_divider(t));
             }
         } else {
-            out = out.child(header(t, &id, &label, &state.session.status, folded));
+            out = out.child(header(t, &id, &label, status_words(state), folded));
             if folded {
                 continue;
             }
@@ -89,9 +91,8 @@ pub(crate) fn sections(s: &State, t: &'static Tokens, shown_rows: El, collapsed:
     out
 }
 
-fn header(t: &'static Tokens, id: &str, label: &str, status: &Status, folded: bool) -> El {
+fn header(t: &'static Tokens, id: &str, label: &str, words: Option<&'static str>, folded: bool) -> El {
     let c = &t.colors;
-    let words = status_words(status);
     let fold_id = id.to_owned();
     let dot = match words {
         None => el().size(6.0, 6.0).radius(3.0).fill(c.success),
@@ -112,6 +113,8 @@ fn header(t: &'static Tokens, id: &str, label: &str, status: &Status, folded: bo
         .items_center()
         .radius(6.0)
         .hover(c.row_hover)
+        .press(c.foreground.alpha(0.06))
+        .hover_group()
         .focusable(true)
         .focus_ring(2.0, 0.0, c.focus_ring)
         .child(
@@ -126,15 +129,16 @@ fn header(t: &'static Tokens, id: &str, label: &str, status: &Status, folded: bo
         )
         .child(
             text(label.to_owned())
-                .font(sans(12.0, 600.0, 16.0))
-                .color(c.secondary_foreground)
+                .font(TEXT_XS_SEMIBOLD)
+                .color(ui::shell::row_ink(t, false))
+                .group_color(ui::shell::row_ink(t, true))
                 .single_line(),
         )
         .child(row().grow(1.0));
     if let Some(words) = words {
         header = header.child(
             text(words.to_owned())
-                .font(sans(11.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(c.muted_foreground)
                 .single_line(),
         );
@@ -163,7 +167,7 @@ fn parked_row(t: &'static Tokens, host_id: &str, parked: &State, project: &Proje
     let host = host_id.to_owned();
     let id = project.id.clone();
     let lead = crate::project_icons::view(parked, t, project, 16.0);
-    shell::project_row(t, &project.name, lead, false, collapsed, None, None, |_: &mut State| {})
+    shell::project_row(t, &project.name, lead, false, collapsed, None, None, None, |_: &mut State| {})
         .key(format!("computer-{host_id}-project-{}", project.id))
         .on_press(move |s: &mut State| s.show_project_on(&host, &id))
 }
@@ -171,17 +175,30 @@ fn parked_row(t: &'static Tokens, host_id: &str, parked: &State, project: &Proje
 /// An offline computer's open section: Reconnect, then its saved chats.
 fn offline_rows(s: &State, t: &'static Tokens, host_id: &str, label: &str, parked: &State) -> El {
     let reconnecting = matches!(parked.session.status, Status::Connecting | Status::Reconnecting { .. });
+    let needs_pairing = parked.active_host_needs_pairing();
     let host = host_id.to_owned();
     let mut reconnect = shell::nav_row(
         t,
-        glyph("RefreshCw"),
-        if reconnecting { "Reconnecting…" } else { "Reconnect" },
+        glyph(if needs_pairing { "KeyRound" } else { "RefreshCw" }),
+        if reconnecting {
+            "Reconnecting…"
+        } else if needs_pairing {
+            model::remote_access::copy("devices.legacy.pairAgain")
+        } else {
+            "Reconnect"
+        },
         false,
         reconnecting,
     )
     .key(format!("computer-{host_id}-reconnect"));
     if !reconnecting {
-        reconnect = reconnect.on_press(move |s: &mut State| s.reconnect_parked(&host));
+        reconnect = reconnect.on_press(move |s: &mut State| {
+            if needs_pairing {
+                s.pair_again_host(&host);
+            } else {
+                s.reconnect_parked(&host);
+            }
+        });
     }
     let chats = s.offline_chats.host_chats(host_id);
     let mut rows = col()
@@ -195,7 +212,7 @@ fn offline_rows(s: &State, t: &'static Tokens, host_id: &str, label: &str, parke
         rows = rows.child(
             text("No chats saved on this device.")
                 .key(format!("computer-{host_id}-no-saved"))
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(t.colors.muted_foreground)
                 .px(8.0)
                 .py(6.0)

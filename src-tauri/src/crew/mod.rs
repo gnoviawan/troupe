@@ -12,14 +12,45 @@
 //! Every turn of that chat carries the member's role, and host-started
 //! turns wait while the member or the crew is paused ([`turns`]). A
 //! stopped crew chat reopens in its member's home, or in the parked folder
-//! of a member who was let go ([`reopen`]). The member's MCP server list is
-//! stored, not enforced.
+//! of a member who was let go ([`reopen`]). Chat lists keep a member's chat
+//! apart from quick chats ([`listing`]). The member's MCP server list is
+//! resolved on launch and saved on its chat for host reopens.
+//!
+//! A member's routines are automations in its scope
+//! (`crate::automation::routines`); [`routine_chat`] starts their turns
+//! and [`routine_watch`] sends their state to watchers. What members suggest
+//! by themselves is in [`initiative`].
+//!
+//! A group has a conversation but no agent: [`rooms`] keeps its transcript
+//! and has its members answer in their own home chats.
 
+pub mod approvals;
+pub mod asking;
+mod cannot_ask;
+mod chat_modes;
+pub(crate) mod child_asking;
+pub mod follow_up;
+pub mod requests;
 pub mod chat;
+pub mod draft;
+mod harmless;
+pub mod host_tools;
+mod secrets;
+mod tool_name;
 pub mod home;
+pub mod listing;
+pub mod initiative;
+mod let_go;
 mod load;
 pub mod model;
+pub mod memory;
+pub mod offers;
+pub mod post;
 pub mod reopen;
+pub mod rooms;
+pub mod routine_chat;
+pub mod routine_watch;
+pub mod rule_uses;
 pub mod store;
 pub mod turns;
 
@@ -29,14 +60,15 @@ use std::sync::{Arc, OnceLock};
 use serde_json::Value;
 
 pub use model::{
-    CrewError, CrewGroup, CrewMember, CrewState, Initiative, MemberBrain, MemberId, Notify,
+    CrewError, CrewGroup, CrewGroupEdit, CrewMember, CrewState, Initiative, MemberBrain, MemberId, Notify,
     PendingMove, RetainedChat,
 };
 pub use reopen::{reopen_cwd, reopen_home, CrewReopen};
 pub use store::{CrewStore, CrewView};
+pub(crate) use tool_name::word_parts;
 pub use turns::PausedTurn;
 
-use crate::web::watch::WatchKind;
+use crate::web::watch::{publish_chat_history, WatchKind};
 use crate::web::WsRelaySink;
 
 static INSTALLED: OnceLock<Arc<CrewStore>> = OnceLock::new();
@@ -63,12 +95,29 @@ pub fn install(data_dir: &Path, relay: Arc<WsRelaySink>) -> Arc<CrewStore> {
 }
 
 /// Send each change of `store` to every `crew` watcher of `relay`, as one
-/// delta carrying the whole view.
+/// delta carrying the whole view. A let-go also tells the `chat_history`
+/// watchers: the member's chat is listed differently from then on (see
+/// [`listing`]).
 pub fn attach_watch(store: &CrewStore, relay: Arc<WsRelaySink>) {
+    let request_relay = Arc::clone(&relay);
+    store.requests.on_change(move |requests| {
+        request_relay.watches().publish(WatchKind::Crew, "requests", || requests.clone());
+    });
+    let listed = parking_lot::Mutex::new(listing::let_go_chats(&store.view()));
     store.on_change(move |view| {
         relay
             .watches()
             .publish(WatchKind::Crew, "", || view_value(view));
+        let now = listing::let_go_chats(view);
+        let before = std::mem::replace(&mut *listed.lock(), now.clone());
+        let let_go: Vec<&str> = now.difference(&before).map(String::as_str).collect();
+        if !let_go.is_empty() {
+            log::info!(
+                "[crew] {} let-go chat(s) moved to the quick chats",
+                let_go.len()
+            );
+            publish_chat_history(&relay, &let_go);
+        }
     });
 }
 
@@ -91,15 +140,28 @@ pub(crate) fn test_member(id: &str) -> CrewMember {
 
 /// The process-wide store for tests that go through [`installed`], in a
 /// folder kept for the life of the test binary. Tests sharing it use
-/// their own member and chat ids.
+/// their own member and chat ids and leave them there, so it has no limit
+/// of members and groups.
 #[cfg(test)]
 pub(crate) fn installed_for_test() -> Arc<CrewStore> {
     Arc::clone(INSTALLED.get_or_init(|| {
         let dir = tempfile::tempdir().expect("a crew test folder").keep();
-        Arc::new(CrewStore::open(&dir))
+        let mut store = CrewStore::open(&dir);
+        store.max_members = usize::MAX;
+        store.max_groups = usize::MAX;
+        Arc::new(store)
     }))
 }
 
+#[cfg(test)]
+#[path = "ask_rules_tests.rs"]
+mod ask_rules_tests;
+#[cfg(test)]
+#[path = "ask_options_tests.rs"]
+mod ask_options_tests;
+#[cfg(test)]
+#[path = "reopen_order_tests.rs"]
+mod reopen_order_tests;
 #[cfg(test)]
 #[path = "watch_tests.rs"]
 mod watch_tests;

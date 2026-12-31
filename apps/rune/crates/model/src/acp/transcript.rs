@@ -86,12 +86,20 @@ pub struct CommandsUpdateEvent {
 #[serde(rename_all = "camelCase")]
 pub struct CompactionNotice {
     pub status: String,
+    #[serde(default)]
+    pub reason: Option<String>,
+    #[serde(default)]
+    pub error_message: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RetryNotice {
     pub attempt: f64,
+    #[serde(default)]
+    pub next_retry_at: Option<String>,
+    #[serde(default)]
+    pub error_message: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -255,8 +263,13 @@ fn append_block(blocks: &mut Vec<Value>, incoming: Value) {
     if is_text(&incoming)
         && let Some(last) = blocks.last_mut().filter(|last| is_text(last))
     {
-        let merged = format!("{}{}", text_of(last), text_of(&incoming));
-        last["text"] = json!(merged);
+        // Grow the text in place: rebuilding it per chunk copied the whole reply
+        // on every chunk (O(n²) over a long stream, #2951).
+        let addition = text_of(&incoming);
+        match last.get_mut("text") {
+            Some(Value::String(text)) => text.push_str(addition),
+            _ => last["text"] = json!(addition),
+        }
         return;
     }
     blocks.push(incoming);
@@ -308,15 +321,29 @@ fn next_notice(
     prev: Option<&OpencodeNotice>,
     event: &SessionInfoUpdateEvent,
 ) -> Option<OpencodeNotice> {
+    // `x || undefined`: an empty string is no value.
+    let text = |value: &Option<String>| value.clone().filter(|v| !v.is_empty());
     let mut compaction = prev.and_then(|notice| notice.compaction);
+    let mut compaction_reason = prev.and_then(|notice| notice.compaction_reason.clone());
+    let mut compaction_error = prev.and_then(|notice| notice.compaction_error.clone());
     let mut retry_attempt = prev.and_then(|notice| notice.retry_attempt);
+    let mut retry_at = prev.and_then(|notice| notice.retry_at);
+    let mut retry_error = prev.and_then(|notice| notice.retry_error.clone());
     let mut changed = false;
     if let Some(notice) = &event.compaction {
         changed = true;
         match notice.status.as_str() {
-            "completed" => compaction = None,
-            "started" => compaction = Some(Compaction::Started),
-            "failed" => compaction = Some(Compaction::Failed),
+            "completed" => {
+                compaction = None;
+                compaction_reason = None;
+                compaction_error = None;
+            }
+            status @ ("started" | "failed") => {
+                let failed = status == "failed";
+                compaction = Some(if failed { Compaction::Failed } else { Compaction::Started });
+                compaction_reason = text(&notice.reason);
+                compaction_error = if failed { text(&notice.error_message) } else { None };
+            }
             _ => {}
         }
     }
@@ -324,10 +351,20 @@ fn next_notice(
         Some(None) => {
             changed = true;
             retry_attempt = None;
+            retry_at = None;
+            retry_error = None;
         }
         Some(Some(retry)) => {
             changed = true;
             retry_attempt = Some(retry.attempt);
+            // `Date.parse`: a time that does not parse is no time.
+            retry_at = retry
+                .next_retry_at
+                .as_deref()
+                .filter(|at| !at.is_empty())
+                .and_then(super::date_parse)
+                .map(|ms| ms as f64);
+            retry_error = text(&retry.error_message);
         }
         None => {}
     }
@@ -337,9 +374,16 @@ fn next_notice(
     if compaction.is_none() && retry_attempt.is_none() {
         return None;
     }
+    // Optional fields are present only when known, so a plain notice keeps its shape.
+    let retrying = retry_attempt.is_some();
+    let compacting = compaction.is_some();
     Some(OpencodeNotice {
         compaction,
         retry_attempt,
+        retry_at: retry_at.filter(|_| retrying),
+        retry_error: retry_error.filter(|_| retrying),
+        compaction_reason: compaction_reason.filter(|_| compacting),
+        compaction_error: compaction_error.filter(|_| compacting),
     })
 }
 
@@ -363,6 +407,7 @@ impl State {
         if let Some(turn_id) = event.turn_id.as_deref()
             && self.book.handoff_only_turns.remove(turn_id)
         {
+            self.mark_handoff(&session_id);
             return;
         }
         let (guard, blocks) = split_read_only_guard(event.content.unwrap_or_default());
@@ -378,6 +423,7 @@ impl State {
             match strip_handoff_preamble(&text) {
                 None => {
                     if content.len() <= 1 {
+                        self.mark_handoff(&session_id);
                         return;
                     }
                     content.remove(0);
@@ -416,10 +462,18 @@ impl State {
                     .is_some_and(|id| user.id.starts_with("turn:") && user.id != *id);
                 !other_turn && user.blocks == content
             });
-        let mark_turn_active = !duplicate
-            && !session.turn_busy()
-            && session.replaying().is_none()
-            && session.status != SessionStatus::Closed;
+        // Replayed echoes are history, no proof that a turn runs.
+        let live = session.replaying().is_none() && session.status != SessionStatus::Closed;
+        let mark_turn_active = !duplicate && !session.turn_busy() && live;
+        let stopped = matches!(session.status, SessionStatus::Error | SessionStatus::Closed)
+            || self.agent_status.get(&session.agent_id).and_then(Value::as_str) == Some("error");
+        // A subagent's report comes from the host: nobody went on with the chat.
+        let goes_on = session.replaying().is_none() && !super::subagent_update::is_subagent_update(&content);
+        if goes_on {
+            self.book.restarts.set_continued(&session_id, !duplicate && stopped);
+        }
+        // The error is about an earlier prompt, and its Retry would now send this one.
+        let error_outdated = goes_on && !stopped && matches!(session.last_error, Some(Some(_)));
         let mut message = ChatMessage {
             id: turn_message_id.clone().unwrap_or_else(|| env.new_id("msg")),
             role: Role::User,
@@ -433,6 +487,12 @@ impl State {
             rest: Object::new(),
         };
         super::turn::keep_wire_skills(&mut message.rest, wire_skills);
+        if let Some(turn_id) = turn_id.as_deref() {
+            if live {
+                self.note_other_turn(&session_id, turn_id);
+            }
+        }
+        self.book.history.turn_began(&session_id, turn_id.as_deref());
         if duplicate {
             return;
         }
@@ -440,6 +500,11 @@ impl State {
             .entry(session_id.clone())
             .or_default()
             .push(message);
+        if error_outdated && let Some(session) = self.sessions.get_mut(&session_id) {
+            session.last_error = Some(None);
+            session.last_error_code = Some(None);
+            session.last_error_data = None;
+        }
         if mark_turn_active && let Some(session) = self.sessions.get_mut(&session_id) {
             session.active_turn = true;
             if turn_message_id.is_some() {
@@ -766,3 +831,7 @@ impl State {
         self.book.rebase_seq(watermark.max(payload.seq_floor()));
     }
 }
+
+#[cfg(test)]
+#[path = "transcript_tests.rs"]
+mod tests;

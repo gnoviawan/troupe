@@ -370,3 +370,29 @@ fn retry_asks_the_host_again_after_the_remote_becomes_github() {
     let context = s.session.github.cache.context("/w/alpha").data.expect("the context");
     assert_ne!(blocker(&context), Some(Blocker::NotGithub), "the remote resolves after Retry");
 }
+
+#[test]
+fn the_apps_poll_closes_the_overlay_of_a_closed_item_tab() {
+    let mut s = on_alpha();
+    s.github_tick();
+    answer_all(&mut s);
+    s.github_tick();
+    answer_all(&mut s);
+    let row = s.session.github.cache.list("/w/alpha").data.unwrap().items[0].clone();
+    s.github_open_item("/w/alpha", &row);
+    s.github_open_for(ITEM_MENU, &pr());
+    let mut rt = rune::Runtime::new(s, crate::view, (1280.0, 800.0), rune::Env::new(true, 1.0));
+    rt.frame(0.0);
+    crate::tests::polled(&mut rt);
+    assert!(rt.state.overlays.is_open(ITEM_MENU));
+    rt.update_if(|s, _| {
+        let found = model::workspace::leaves(s.session.workspace.root()).into_iter().find_map(|leaf| {
+            leaf.tabs.iter().find(|t| matches!(t, model::workspace::Tab::GithubItem { .. })).map(|t| (leaf.id.clone(), t.id().to_owned()))
+        });
+        let (pane, tab) = found.expect("the item tab is open");
+        s.session.workspace.step(model::workspace::Event::CloseTab(pane, tab));
+        true
+    });
+    crate::tests::polled(&mut rt);
+    assert!(!rt.state.overlays.is_open(ITEM_MENU));
+}

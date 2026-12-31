@@ -56,6 +56,8 @@ wire_enum! {
         DevicesReject = "devices.reject",
         // Change an approved device's access (view-only <-> full-control).
         DevicesSetAccess = "devices.set_access",
+        // Change whether an approved device may answer permission requests.
+        DeviceSetCanApprove = "device_set_can_approve",
         // An approved view-only Troupe Connect device asks to make changes and
         // gets a fresh six-digit code to show; the owner approves it with
         // `devices.approve`.
@@ -219,16 +221,97 @@ wire_enum! {
         // `VALIDATION_ERROR`, `not_found`, `CREW_READ_ONLY` or
         // `CREW_WRITE_FAILED`.
         CrewList = "crew_list",
+        CrewRequests = "crew_requests",
+        CrewRequestEdit = "crew_request_edit",
+        CrewRules = "crew_rules",
+        CrewRuleSetEnabled = "crew_rule_set_enabled",
+        CrewRuleDelete = "crew_rule_delete",
+        CrewRuleFromRequest = "crew_rule_from_request",
+        CrewAlwaysAsks = "crew_always_asks",
+        // A member's routines: `crew_routines` `{ memberId? }` → `{ routines }`,
+        // `runs` `{ memberId?, routineId?, limit?, before?, beforeRunId? }` →
+        // `{ runs }`, `seen` `{ routineId }` → `{ routine }`,
+        // `save` (create or change; a person's save approves) `{ memberId,
+        // routineId?, baseRevision?, name, message, when, missed?, enabled? }`,
+        // `approve` `{ routineId, revision, enabled }` and `set_enabled`
+        // `{ routineId, enabled }` → `{ routine }`, `run_now` `{ routineId,
+        // revision? }` → `{ run }`, `cancel_run` `{ runId }` → `{ cancelled }`, `delete`
+        // `{ routineId }` → `{}`, `ask` `{ memberId, text }` → `{ chatId }`.
+        // `VALIDATION_ERROR` (`err.details.issues`), `REVISION_CONFLICT`
+        // (`err.details.currentRevision`), `not_found`, `CREW_MEMBER_BUSY`,
+        // `CREW_ROUTINE_NOT_APPROVED` or `CREW_ROUTINES_UNAVAILABLE`.
+        CrewRoutines = "crew_routines",
+        CrewRoutineRuns = "crew_routine_runs",
+        CrewRoutineSave = "crew_routine_save",
+        CrewRoutineApprove = "crew_routine_approve",
+        CrewRoutineSetEnabled = "crew_routine_set_enabled",
+        CrewRoutineSeen = "crew_routine_seen",
+        CrewRoutineRunNow = "crew_routine_run_now",
+        CrewRoutineCancelRun = "crew_routine_cancel_run",
+        CrewRoutineDelete = "crew_routine_delete",
+        CrewRoutineAsk = "crew_routine_ask",
+        // What an event routine can watch. `checks` `{ memberId }` → `{ apps }`
+        // with the tools marked read-only; `sample` `{ memberId, serverId,
+        // tool, arguments, items?, key?, time? }` calls one of them once →
+        // `{ lists }`. Reads that need Write access: they start the app.
+        // Errors as `crew_routine_save`.
+        CrewAppChecks = "crew_app_checks",
+        CrewAppSample = "crew_app_sample",
+        // What members suggest by themselves: `crew_initiative` `{ memberId? }`
+        // → `{ members, ideas, offers? }`, `set` `{ memberId, baseRevision, level?,
+        // everyMs?, hours?, stopAtPercent?, maxLooksPerDay?, maxActsPerDay?,
+        // model? }` and `topic_unmute` `{ memberId, topic }` → `{ member }`,
+        // `look_save` `{ memberId, lookId?, baseRevision?, enabled?, source }`
+        // → `{ look }`, `look_delete` `{ lookId, revision }` → `{}`,
+        // `idea_start` `{ ideaId, text? }` → `{ chatId }`, `idea_answer`
+        // `{ ideaId, answer }` → `{ idea }`. Errors as `crew_routine_save`, and
+        // `CREW_IDEA_CLOSED` (`err.details.state`), `CREW_ACT_UNAVAILABLE`.
+        CrewInitiative = "crew_initiative",
+        CrewInitiativeSet = "crew_initiative_set",
+        CrewLookSave = "crew_look_save",
+        CrewLookDelete = "crew_look_delete",
+        CrewIdeaStart = "crew_idea_start",
+        CrewIdeaAnswer = "crew_idea_answer",
+        CrewTopicUnmute = "crew_topic_unmute",
+        // From the approval ledger, which keeps 7 days and 500 answered
+        // requests: `rule_offers` `{ memberId? }` → `{ offers }`,
+        // `rule_offer_answer` `{ offerId, answer: "accept" | "keep_asking" }` →
+        // `{ rule? }` (accept needs the approving right), `done_alone`
+        // `{ memberId?, since }` → `{ total, groups }`. An offer that is no
+        // longer open is `not_found`.
+        CrewRuleOffers = "crew_rule_offers",
+        CrewRuleOfferAnswer = "crew_rule_offer_answer",
+        CrewDoneAlone = "crew_done_alone",
         CrewMemberUpsert = "crew_member_upsert",
         CrewMemberLetGo = "crew_member_let_go",
         CrewGroupUpsert = "crew_group_upsert",
         CrewGroupDelete = "crew_group_delete",
+        // A group's conversation: `crew_group_messages` `{ groupId, before?,
+        // limit? }` → `{ entries, hasMore }`, `crew_group_send` `{ groupId,
+        // text, mentions }` → `{ entries }` (the message and its turns),
+        // `crew_turn_steps` `{ turnId }` → `{ steps }` (the tools it used),
+        // `crew_turn_stop` `{ turnId }` or `{ requestId }` → `{ stopped }`,
+        // `crew_turn_retry` and, after a reached hand-off limit,
+        // `crew_turn_continue` `{ turnId }` → `{ turn }`. `crew_handoffs`
+        // `{ memberId?, before?, limit? }` → `{ turns }`, newest first.
+        // `CREW_GROUP_NEEDS_MENTION`, `CREW_GROUP_ARCHIVED`,
+        // `CREW_TURN_STATE` or `CREW_ROOMS_UNAVAILABLE`.
+        CrewGroupMessages = "crew_group_messages",
+        CrewTurnSteps = "crew_turn_steps",
+        CrewGroupSend = "crew_group_send",
+        CrewTurnStop = "crew_turn_stop",
+        CrewTurnRetry = "crew_turn_retry",
+        CrewTurnContinue = "crew_turn_continue",
+        CrewHandoffs = "crew_handoffs",
         CrewSetPaused = "crew_set_paused",
         // `{ memberId }` → `{ memberId, chatId }`: the member's one home chat,
         // opened in its home folder on its brain when it has none. Every turn
         // of that chat carries the member's role; while the member or the
         // crew is paused, host-started turns are refused with `CREW_PAUSED`.
         CrewMemberOpenChat = "crew_member_open_chat",
+        CrewMemberMemory = "crew_member_memory",
+        CrewMemberMemoryAdd = "crew_member_memory_add",
+        CrewMemberMemoryRemove = "crew_member_memory_remove",
         // Claude Accounts (ADR-0004): list `{}` → `ClaudeAccountsSnapshot`; choose
         // the Default `{ accountId }` → `{}` or a Project Account `{ projectId,
         // accountId | null, expectedAccountId? }` → `{ applied }`, where
@@ -465,7 +548,8 @@ wire_enum! {
         BrowserScreencast = "browser_screencast",
         ChatActivity = "chat_activity",
         // The Crew view (host-wide, empty scope); state and every delta are
-        // the whole view.
+        // the whole view. Scope `requests` carries the approval requests and
+        // scope `routines` every member's routines.
         Crew = "crew",
     }
 }

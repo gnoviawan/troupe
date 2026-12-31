@@ -8,9 +8,10 @@ use std::sync::{Arc, OnceLock};
 use rune::{El, col, icon, row, text};
 use serde::Deserialize;
 use theme::Tokens;
+use ui::ThinBar as _;
 use ui::markdown::Hooks;
 use ui::overlay::{Dialog, DialogKind};
-use ui::type_::sans;
+use ui::type_::{TEXT_SM_SEMIBOLD, TEXT_XS, TEXT_XS_MEDIUM};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
@@ -115,8 +116,8 @@ pub(crate) fn build(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         .w_full()
         .items_end()
         .gap(8.0)
-        .child(text("Updated to version").font(sans(12.0, 500.0, 16.0)).color(c.muted_foreground))
-        .child(text(notes.version.clone()).font(sans(14.0, 600.0, 20.0)).color(c.foreground));
+        .child(text("Updated to version").font(TEXT_XS_MEDIUM).color(c.muted_foreground))
+        .child(text(notes.version.clone()).font(TEXT_SM_SEMIBOLD).color(c.foreground));
     let hooks = Hooks {
         on_link: std::rc::Rc::new(|s: &mut State, target, _tx| {
             if let ui::markdown::LinkTarget::Url(url) = target {
@@ -132,11 +133,11 @@ pub(crate) fn build(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
             .w_full()
             .max_h(320.0)
             .child(ui::markdown::prose(t, "notes", &markdown, false, &hooks))
-            .scroll(rune::ScrollSpec { stick_bottom: false })
+            .scroll(rune::ScrollSpec { stick_bottom: false }).thin_bar(t)
     } else {
         col().key("notes-empty").w_full().child(
             text("Release notes aren't available for this version.")
-                .font(sans(12.0, 400.0, 18.0))
+                .font(TEXT_XS)
                 .color(c.muted_foreground)
                 .wrap(),
         )
@@ -174,7 +175,7 @@ pub(crate) fn build(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
                 .key("release-notes")
                 .w_full()
                 .gap(6.0)
-                .child(text("Release Notes").font(sans(12.0, 500.0, 16.0)).color(c.muted_foreground))
+                .child(text("Release notes").font(TEXT_XS_MEDIUM).color(c.muted_foreground))
                 .child(notes_body),
         );
     let mut dialog = Dialog::new(MODAL, "What's New")

@@ -48,6 +48,20 @@ pub(crate) async fn open_host_chat(
     context: SessionCreationContext,
     log_tag: &'static str,
 ) -> Result<OpenedChat, OpenChatError> {
+    open_host_chat_resolving(acp, config, scope, cwd, |_| mcp_servers, context, log_tag).await
+}
+
+/// Resolve host-selected apps after spawning, so unsupported transports can
+/// be skipped using the agent's advertised capabilities before session/new.
+pub(crate) async fn open_host_chat_resolving(
+    acp: &AcpManager,
+    config: AgentConfig,
+    scope: SpawnScope,
+    cwd: String,
+    resolve_mcp: impl FnOnce(&AgentId) -> Vec<McpServer>,
+    context: SessionCreationContext,
+    log_tag: &'static str,
+) -> Result<OpenedChat, OpenChatError> {
     let agent_name = config.name.clone();
     let agent_id = acp
         .spawn_with_command_id(config, None, scope)
@@ -57,6 +71,7 @@ pub(crate) async fn open_host_chat(
             OpenChatError::Spawn(error)
         })?
         .agent_id;
+    let mcp_servers = resolve_mcp(&agent_id);
     match acp
         .new_session_with_context(&agent_id, cwd, mcp_servers, context)
         .await
@@ -134,6 +149,9 @@ pub(crate) fn is_busy(error: &PromptTurnError) -> bool {
     match error {
         PromptTurnError::Busy { .. } => true,
         PromptTurnError::Failed(reason) => reason.starts_with("ACP_TURN_IN_PROGRESS"),
-        PromptTurnError::NotOwned | PromptTurnError::Paused(_) => false,
+        PromptTurnError::NotOwned
+        | PromptTurnError::Paused(_)
+        | PromptTurnError::CannotAsk(_)
+        | PromptTurnError::Stopped => false,
     }
 }

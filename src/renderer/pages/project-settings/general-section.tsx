@@ -6,7 +6,8 @@ import { SettingsRow, settingsDescriptionId } from '@/components/settings/Settin
 import { Button } from '@/components/ui/button'
 import { PANEL_FIELD_CLASS } from '@/components/ui/panel-styles'
 import { cn } from '@/lib/utils'
-import type { ProjectColor } from '@/types/project'
+import type { Project, ProjectColor } from '@/types/project'
+import { ProjectIconField } from './icon-field'
 
 /** Sized like `SettingsSelect`: full width when narrow, 15rem in a row. */
 const FIELD_SIZE_CLASS = 'h-8 pointer-coarse:h-11 w-full px-2.5 @[35rem]:w-60'
@@ -15,6 +16,9 @@ interface GeneralSectionProps {
   name: string
   rootPath: string
   color: ProjectColor
+  /** The edited project's id and stored icon; without an id the Icon row is hidden. */
+  projectId?: string
+  icon?: Project['icon']
   onNameChange: (name: string) => void
   onRootPathChange: (path: string) => void
   onBrowseRootPath: () => void
@@ -25,6 +29,8 @@ export function GeneralSection({
   name,
   rootPath,
   color,
+  projectId,
+  icon,
   onNameChange,
   onRootPathChange,
   onBrowseRootPath,
@@ -32,7 +38,10 @@ export function GeneralSection({
 }: GeneralSectionProps): React.JSX.Element {
   return (
     <SettingsSection id="general">
-      <SettingsGroup title="Project" description="Name, folder on disk, and sidebar color.">
+      <SettingsGroup
+        title="Project"
+        description="Name, folder on disk, and how the sidebar marks it."
+      >
         <SettingsCard>
           <SettingsRow id={rowId('project-name')} htmlFor="project-name" label="Name">
             <input
@@ -86,6 +95,22 @@ export function GeneralSection({
               onValueChange={onColorChange}
             />
           </SettingsRow>
+          {projectId && (
+            <SettingsRow
+              id={rowId('project-icon')}
+              describes="project-icon"
+              label="Icon"
+              description="PNG, JPG, WebP, SVG or ICO, up to 1 MB. Shown on every device."
+            >
+              <ProjectIconField
+                projectId={projectId}
+                name={name}
+                color={color}
+                icon={icon}
+                errorId="project-icon-error"
+              />
+            </SettingsRow>
+          )}
         </SettingsCard>
       </SettingsGroup>
     </SettingsSection>

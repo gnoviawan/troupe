@@ -13,6 +13,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::McpServerConfig;
+use crate::automation::scope::Scope;
 use crate::web::mcp_registry::{ALIASES_KEY, STORE_KEY};
 use crate::web::store::WebStore;
 
@@ -194,11 +195,12 @@ pub fn attach_aliases(entries: &mut [McpServerEntry], list: &Value, aliases: &Va
     }
 }
 
-/// The host's one MCP server list, for every project, with its aliases. A
+/// The host's one MCP server list, for every project, with its aliases; in a
+/// crew member's scope only the member's own servers, in the member's order. A
 /// store with no list yet, a value without list shape, or a store that
 /// cannot be read yields no servers; unreadable aliases yield none.
 pub fn store_servers(store: Arc<WebStore>) -> ProjectMcpServers {
-    Arc::new(move |_project_id| {
+    Arc::new(move |project_id| {
         let (list, mut entries) = match store.peek(STORE_KEY) {
             Ok(Some(value)) => {
                 let entries = parse_registry(&value);
@@ -217,6 +219,19 @@ pub fn store_servers(store: Arc<WebStore>) -> ProjectMcpServers {
                 log::warn!("[Automation] MCP server aliases unreadable from the store: {error}");
             }
         }
-        entries
+        match Scope::member(project_id) {
+            Some(member) => {
+                let given = crate::crew::installed()
+                    .and_then(|crew| {
+                        Some(crew.state().member(member.as_str())?.mcp_servers.clone())
+                    })
+                    .unwrap_or_default();
+                agent_servers(Some(&given), &entries)
+                    .into_iter()
+                    .cloned()
+                    .collect()
+            }
+            None => entries,
+        }
     })
 }

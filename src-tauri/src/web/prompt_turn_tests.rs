@@ -9,6 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use agent_client_protocol::schema::v1::{ContentBlock, StopReason, TextContent};
 use tokio::sync::oneshot;
+use troupe_protocol::ws::{PromptOrigin, PromptOriginKind};
 
 use super::prompt_turn::*;
 use crate::acp::manager::FakeTurn;
@@ -119,6 +120,49 @@ fn stop_reasons(records: &[PersistedEventRecord]) -> Vec<String> {
 
 fn receipt(reply: &PromptReply) -> serde_json::Value {
     serde_json::to_value(reply).unwrap()
+}
+
+/// Only the host can mark a turn as its own: a client's turn that copies the
+/// text and the turn id of a routine carries no origin.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_record_says_what_the_host_sent_a_turn_for() {
+    let env = env(Vec::new(), false).await;
+    let origin = PromptOrigin {
+        kind: PromptOriginKind::Routine,
+        id: "routine-1".to_string(),
+    };
+    let sent = accept_turn_for(
+        &env.acp,
+        &env.relay,
+        request(Some("routine-run-1")),
+        Some(origin),
+    );
+    let Ok(PromptAdmission::Running(running)) = sent.await else {
+        panic!("the host's turn must run");
+    };
+    complete_prompt_turn(&env.acp, running).await.unwrap();
+
+    let mut typed = request(Some("routine-run-2"));
+    typed.record_content = vec![ContentBlock::Text(TextContent::new(
+        "Routine · Digest\n\nSum up.",
+    ))];
+    run_prompt_turn(&env.acp, &env.relay, typed)
+        .await
+        .expect("the client's turn runs");
+
+    let records = records(&env).await;
+    let prompts: Vec<_> = records
+        .iter()
+        .filter(|r| r.type_ == "user_prompt")
+        .collect();
+    let [sent, typed] = prompts.as_slice() else {
+        panic!("two prompts, got {}", prompts.len());
+    };
+    assert_eq!(
+        sent.payload["origin"],
+        serde_json::json!({"kind": "routine", "id": "routine-1"})
+    );
+    assert!(typed.payload.get("origin").is_none());
 }
 
 /// The reply to a dropped connection: the accepted turn keeps running (the
@@ -730,12 +774,13 @@ fn history_deltas(rx: &mut crate::web::ws::OutboundReceiver) -> Vec<serde_json::
     out
 }
 
-/// Issue #1727: the first prompt derives the chat title in the host index, so
-/// every `chat_history` watcher (another device's chat list) is told the
-/// session changed once that prompt is durable, and a refetch then reads the
-/// title. Later prompts leave the title alone and publish nothing.
+/// Issue #1727 and the Rail's Recent activity sort: every recorded prompt
+/// moves the index entry (the first one also titles it), so every
+/// `chat_history` watcher (another device's chat list) is told the session
+/// changed once that prompt is durable, and a refetch then reads the new
+/// title and activity time. One delta per prompt.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn first_prompt_title_publishes_one_chat_history_delta() {
+async fn every_prompt_publishes_one_chat_history_delta() {
     let env = env(Vec::new(), false).await;
     let (out, mut watch_rx) = crate::web::ws::outbound_channel(64, 15);
     env.relay
@@ -761,59 +806,78 @@ async fn first_prompt_title_publishes_one_chat_history_delta() {
         vec![serde_json::json!({"changed": [SESSION]})],
         "the titling prompt publishes one chat_history delta"
     );
-    assert_eq!(
-        env.persistence.metadata(SESSION).unwrap().title.as_deref(),
-        Some("hello")
-    );
+    let first = env.persistence.metadata(SESSION).unwrap();
+    assert_eq!(first.title.as_deref(), Some("hello"));
     complete_prompt_turn(&env.acp, running).await.unwrap();
+    // The writer stamps records in epoch ms: let the clock move on.
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    // Drop anything the first turn's end published, so only the next prompt counts.
+    env.persistence.flush_session(SESSION).await.unwrap();
+    let _ = history_deltas(&mut watch_rx);
 
-    run_prompt_turn(&env.acp, &env.relay, request(Some("t2")))
-        .await
-        .expect("second turn runs");
-    assert!(
-        history_deltas(&mut watch_rx).is_empty(),
-        "a prompt that does not change the title publishes nothing"
+    let PromptAdmission::Running(running) =
+        accept_prompt_turn(&env.acp, &env.relay, request(Some("t2")))
+            .await
+            .unwrap_or_else(|_| panic!("second prompt accepted"))
+    else {
+        panic!("second prompt must run");
+    };
+    assert_eq!(
+        history_deltas(&mut watch_rx),
+        vec![serde_json::json!({"changed": [SESSION]})],
+        "a later prompt publishes one chat_history delta too"
     );
+    let second = env.persistence.metadata(SESSION).unwrap();
+    assert!(
+        second.last_activity_at > first.last_activity_at,
+        "the refetch reads the newer activity time ({} > {})",
+        second.last_activity_at,
+        first.last_activity_at
+    );
+    assert_eq!(second.title.as_deref(), Some("hello"), "the title stays");
+    complete_prompt_turn(&env.acp, running).await.unwrap();
 }
 
-/// Issue #1727 review: a title an agent's `session_info_update` set before the
-/// first prompt's record was applied already published its own delta, so the
-/// prompt's check (title not derived from the prompt) publishes no second one.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_concurrent_agent_title_is_not_published_twice() {
-    use crate::web::sink::{AcpEvent, EventSink};
+fn user_turns_recorded() -> usize {
+    use crate::telemetry::catalog::TelemetryEvent;
+    crate::telemetry::RECORDED.with_borrow(|events| {
+        events.iter().filter(|event| **event == TelemetryEvent::FirstTurn).count()
+    })
+}
 
-    let env = env(Vec::new(), false).await;
-    let (out, mut watch_rx) = crate::web::ws::outbound_channel(64, 15);
-    env.relay
-        .watches()
-        .subscribe(crate::web::watch::WatchKind::ChatHistory, "", &out, || {
-            serde_json::json!([])
-        })
-        .expect("subscribe");
-    let _state = watch_rx.try_recv().expect("full-state frame");
-    let was_untitled = env.relay.index_title_unset(SESSION);
-    assert!(was_untitled);
+#[tokio::test]
+async fn an_accepted_user_turn_is_counted_once_even_when_its_caller_left() {
+    let (turn, _release, entered) = hold();
+    let (gate_tx, gate_rx) = oneshot::channel();
+    let env = env_with(|acp, sessions| {
+        acp.install_test_agent_with_gated_accept(
+            AgentId(AGENT.to_string()),
+            sessions,
+            vec![turn],
+            gate_rx,
+        );
+    })
+    .await;
 
-    env.relay.emit(&AcpEvent {
-        sid: Some(SESSION.to_string()),
-        type_: "acp:session_info_update",
-        payload: serde_json::json!({"agentId": AGENT, "sessionId": SESSION, "title": "Agent"}),
-    });
-    env.persistence.flush_session(SESSION).await.unwrap();
-    assert_eq!(
-        history_deltas(&mut watch_rx).len(),
-        1,
-        "the agent title's own delta"
-    );
-    assert_eq!(
-        env.persistence.metadata(SESSION).unwrap().title_source,
-        Some(crate::acp::session_persistence::TitleSource::AgentSupplied)
-    );
+    // The caller is dropped while the acceptance is still on its way.
+    tokio::select! {
+        _ = entered => {}
+        _ = accept_prompt_turn(&env.acp, &env.relay, request(Some("t1"))) => {
+            panic!("the acceptance is withheld")
+        }
+    }
+    assert_eq!(user_turns_recorded(), 0);
+    gate_tx.send(()).unwrap();
+    let counted = async {
+        while user_turns_recorded() == 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(5), counted)
+        .await
+        .expect("counted");
 
-    env.relay.notify_prompt_title(SESSION, was_untitled);
-    assert!(
-        history_deltas(&mut watch_rx).is_empty(),
-        "a title the prompt did not derive is not published again"
-    );
+    let resend = accept_prompt_turn(&env.acp, &env.relay, request(Some("t1"))).await;
+    assert!(matches!(resend, Ok(PromptAdmission::Receipt(_))));
+    assert_eq!(user_turns_recorded(), 1, "a resend is the same turn");
 }

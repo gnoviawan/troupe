@@ -10,7 +10,7 @@ use rune_kit::diff::{DiffState, DiffView};
 use theme::Tokens;
 use ui::git::glyph;
 use ui::overlay::{Menu, MenuItem};
-use ui::type_::{MICRO, mono, sans};
+use ui::type_::{MONO_XS, TEXT_BASE_MEDIUM, TEXT_SM_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM, TEXT_XS_RELAXED};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
@@ -34,22 +34,18 @@ pub fn history_section(s: &State, t: &'static Tokens, cwd: &str) -> El {
         .gap(6.0)
         .items_center()
         .child(icon(glyph(if open { "ChevronDown" } else { "ChevronRight" }), 12.0).color(c.muted_foreground))
-        .child(text("History").font(sans(MICRO, 500.0, 16.0)).color(c.secondary_foreground))
-        .child(text(label).font(sans(MICRO, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate().min_w(0.0))
+        .child(text("History").font(TEXT_XS_MEDIUM).color(c.secondary_foreground))
+        .child(text(label).font(TEXT_XS).color(c.muted_foreground).single_line().truncate().min_w(0.0))
         .on_press(|s: &mut State| s.session.history.section_closed = !s.session.history.section_closed);
     let view_cwd = cwd.to_owned();
-    let view_all = row()
+    let view_all = Button::new("View all")
+        .variant(ButtonVariant::Ghost)
+        .size(ButtonSize::Xs)
+        .rest_ink(c.secondary_foreground)
+        .trailing(icon(glyph("ExternalLink"), 12.0).color(c.secondary_foreground).group_color(c.ghost_hover_foreground))
+        .build(t)
         .key("git-history-view-all")
-        .role("button")
         .label("Open History in the main panel")
-        .h(24.0)
-        .px(7.0)
-        .gap(5.0)
-        .items_center()
-        .radius(6.0)
-        .hover(c.foreground.alpha(0.03))
-        .child(text("View all").font(sans(MICRO, 500.0, 16.0)).color(c.secondary_foreground))
-        .child(icon(glyph("ExternalLink"), 12.0).color(c.secondary_foreground))
         .on_press(move |s: &mut State| {
             s.session.workspace.step(model::workspace::Event::AddGitHistoryTab(view_cwd.clone(), None));
         });
@@ -66,7 +62,7 @@ pub fn history_section(s: &State, t: &'static Tokens, cwd: &str) -> El {
     }
     let mut list = col().w_full().px(6.0);
     match summary {
-        None => list = list.child(quiet(t, "Loading...")),
+        None => list = list.child(quiet(t, "Loading…")),
         Some((recent, _)) if recent.is_empty() => list = list.child(quiet(t, "No commits yet")),
         Some((recent, count)) => {
             let now = now_ms();
@@ -87,7 +83,7 @@ pub fn history_section(s: &State, t: &'static Tokens, cwd: &str) -> El {
                         .radius(6.0)
                         .hover(c.foreground.alpha(0.03))
                         .child(el().w(12.0))
-                        .child(text(format!("Show all {}", count_label(*count))).font(sans(MICRO, 500.0, 16.0)).color(c.muted_foreground))
+                        .child(text(format!("Show all {}", count_label(*count))).font(TEXT_XS_MEDIUM).color(c.muted_foreground))
                         .on_press(move |s: &mut State| {
                             s.session.workspace.step(model::workspace::Event::AddGitHistoryTab(cwd.clone(), None));
                         }),
@@ -100,7 +96,7 @@ pub fn history_section(s: &State, t: &'static Tokens, cwd: &str) -> El {
 }
 
 fn quiet(t: &Tokens, line: &str) -> El {
-    row().h(26.0).px(6.0).items_center().child(text(line.to_owned()).font(sans(MICRO, 400.0, 16.0)).color(t.colors.muted_foreground))
+    row().h(26.0).px(6.0).items_center().child(text(line.to_owned()).font(TEXT_XS).color(t.colors.muted_foreground))
 }
 
 /// The graph gutter of one row: the line above and below and the commit's dot.
@@ -137,7 +133,7 @@ pub(crate) fn ref_chip(t: &Tokens, raw: &str) -> El {
         .radius(4.0)
         .fill(ink.alpha(0.15))
         .child(icon(glyph(mark), 9.0).color(ink))
-        .child(text(label).font(sans(10.0, 500.0, 12.0)).color(ink).single_line().truncate())
+        .child(text(label).font(TEXT_XS_MEDIUM).color(ink).single_line().truncate())
 }
 
 fn recent_row(t: &Tokens, commit: &Commit, head: bool, above: bool, below: bool, now: f64) -> El {
@@ -154,7 +150,7 @@ fn recent_row(t: &Tokens, commit: &Commit, head: bool, above: bool, below: bool,
         .child(
             text(subject)
                 // HEAD reads by its ink and the filled dot, at the same weight as the rest.
-                .font(sans(MICRO, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(if head { c.foreground } else { c.secondary_foreground })
                 .single_line()
                 .truncate()
@@ -162,7 +158,7 @@ fn recent_row(t: &Tokens, commit: &Commit, head: bool, above: bool, below: bool,
                 .grow(1.0),
         );
     if commit.refs.is_empty() {
-        r = r.child(text(relative_time(&commit.date, now)).font(sans(MICRO, 400.0, 16.0)).color(c.muted_foreground));
+        r = r.child(text(relative_time(&commit.date, now)).font(TEXT_XS).color(c.muted_foreground));
     } else {
         r = r.child(row().gap(4.0).children(commit.refs.iter().take(2).map(|raw| ref_chip(t, raw))));
     }
@@ -190,7 +186,7 @@ fn history_tab(s: &State, t: &'static Tokens, id: &str, cwd: &str, layer: &mut V
     let count = if filtering { format!("{} of {all}", visible.len()) } else { format!("{all} {}", if all == 1 { "commit" } else { "commits" }) };
     let toolbar = toolbar(s, t, id, cwd, count, layer);
     let body = match s.session.history.log.get(cwd) {
-        None | Some(Read::Loading) => center_note(t, "Loading history..."),
+        None | Some(Read::Loading) => center_note(t, "Loading history…"),
         Some(Read::Failed(_)) => history_empty(t, true),
         Some(Read::Ready(commits)) if commits.is_empty() => history_empty(t, false),
         _ => {
@@ -262,11 +258,11 @@ fn history_tab(s: &State, t: &'static Tokens, id: &str, cwd: &str, layer: &mut V
 }
 
 fn head_cell(t: &Tokens, label: &str) -> El {
-    row().child(text(label.to_owned()).font(sans(MICRO, 500.0, 16.0)).color(t.colors.muted_foreground).single_line())
+    row().child(text(label.to_owned()).font(TEXT_XS_MEDIUM).color(t.colors.muted_foreground).single_line())
 }
 
 fn center_note(t: &Tokens, line: &str) -> El {
-    col().w_full().grow(1.0).center().child(text(line.to_owned()).font(sans(12.0, 400.0, 16.0)).color(t.colors.muted_foreground))
+    col().w_full().grow(1.0).center().child(text(line.to_owned()).font(TEXT_XS).color(t.colors.muted_foreground))
 }
 
 /// `HistoryEmptyState`: a failed read (not a Git folder) or a repository with no commits.
@@ -291,8 +287,8 @@ fn history_empty(t: &Tokens, failed: bool) -> El {
                     .a11y_hidden()
                     .child(icon(glyph("History"), 24.0).color(c.muted_foreground.alpha(0.5))),
             )
-            .child(text("No commit history").role("heading").font(sans(14.0, 500.0, 20.0)).color(c.foreground).mb(4.0))
-            .child(text(detail.to_owned()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).align(rune::Align::Center).wrap().max_w(260.0)),
+            .child(text("No commit history").role("heading").font(TEXT_SM_MEDIUM).color(c.foreground).mb(4.0))
+            .child(text(detail.to_owned()).font(TEXT_XS).color(c.muted_foreground).align(rune::Align::Center).wrap().max_w(260.0)),
     )
 }
 
@@ -356,7 +352,7 @@ fn commit_row(t: &Tokens, cwd: &str, commit: &Commit, selected: bool, graph_w: f
     for raw in commit.refs.iter().take(3) {
         message = message.child(ref_chip(t, raw));
     }
-    message = message.child(text(subject.clone()).font(sans(12.0, 400.0, 16.0)).color(c.foreground).single_line().truncate().min_w(0.0));
+    message = message.child(text(subject.clone()).font(TEXT_XS).color(c.foreground).single_line().truncate().min_w(0.0));
     let r = row()
         .key(crate::git_history_keys::row_key(&commit.hash))
         .role("option")
@@ -368,9 +364,9 @@ fn commit_row(t: &Tokens, cwd: &str, commit: &Commit, selected: bool, graph_w: f
         .items_center()
         .child(el().w(graph_w))
         .child(message)
-        .child(text(commit.author.clone()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate().w(160.0).pl(12.0))
-        .child(row().w(80.0).justify_end().help(commit.date.clone()).child(text(relative_time(&commit.date, now)).font(sans(MICRO, 400.0, 16.0)).color(c.muted_foreground)))
-        .child(text(commit.short_hash.clone()).font(mono(MICRO, 400.0, 16.0)).color(c.muted_foreground).w(80.0).pl(16.0))
+        .child(text(commit.author.clone()).font(TEXT_XS).color(c.muted_foreground).single_line().truncate().w(160.0).pl(12.0))
+        .child(row().w(80.0).justify_end().help(commit.date.clone()).child(text(relative_time(&commit.date, now)).font(TEXT_XS).color(c.muted_foreground)))
+        .child(text(commit.short_hash.clone()).font(MONO_XS).color(c.muted_foreground).w(80.0).pl(16.0))
         .focusable(false)
         .on_press(move |s: &mut State, tx: &mut rune::Tx| s.history_select(&cwd_owned, &hash, tx))
         .on_double_press(move |s: &mut State| s.history_open_first_file(&open_cwd, &open_hash));
@@ -391,7 +387,7 @@ fn toolbar(s: &State, t: &'static Tokens, tab_id: &str, cwd: &str, count: String
             .items_center()
             .radius(6.0)
             .border(1.0, c.border.alpha(0.6))
-            .child(text(label).font(sans(12.0, 400.0, 16.0)).color(c.foreground).single_line())
+            .child(text(label).font(TEXT_XS).color(c.foreground).single_line())
             .child(icon(glyph("ChevronDown"), 11.0).color(c.muted_foreground))
             .child(
                 el().key(key.to_owned())
@@ -409,8 +405,8 @@ fn toolbar(s: &State, t: &'static Tokens, tab_id: &str, cwd: &str, count: String
         .width(176.0)
         .open(s.overlays.is_open(SCOPE_MENU))
         .on_close(|s: &mut State| s.close(SCOPE_MENU))
-        .item(MenuItem::new("All branches").checked(scope == Scope::All).on_select(move |s: &mut State| s.set_history_scope(&all_cwd, Scope::All)))
-        .item(MenuItem::new("Current branch").checked(scope == Scope::Head).on_select(move |s: &mut State| s.set_history_scope(&head_cwd, Scope::Head)))
+        .item(MenuItem::new("All branches").picked(scope == Scope::All).on_select(move |s: &mut State| s.set_history_scope(&all_cwd, Scope::All)))
+        .item(MenuItem::new("Current branch").picked(scope == Scope::Head).on_select(move |s: &mut State| s.set_history_scope(&head_cwd, Scope::Head)))
         .build(t, layer, scope_trigger);
     let (edit_cwd, key_cwd, key_tab) = (cwd.to_owned(), cwd.to_owned(), tab_id.to_owned());
     let filter = ui::base::panel_styles::panel_field_h(t, &s.history_filters(cwd).query, "Filter by message, author or hash", false, 28.0)
@@ -433,14 +429,14 @@ fn toolbar(s: &State, t: &'static Tokens, tab_id: &str, cwd: &str, count: String
         .width(208.0)
         .open(s.overlays.is_open(AUTHOR_MENU))
         .on_close(|s: &mut State| s.close(AUTHOR_MENU))
-        .item(MenuItem::new("Any author").checked(current.is_none()).on_select(move |s: &mut State| {
+        .item(MenuItem::new("Any author").picked(current.is_none()).on_select(move |s: &mut State| {
             s.session.history.filters.entry(any_cwd.clone()).or_default().author = None;
             s.close(AUTHOR_MENU);
         }))
         .separator();
     for author in authors {
         let (pick, pick_cwd) = (author.clone(), cwd.to_owned());
-        author_menu = author_menu.item(MenuItem::new(author.clone()).checked(current.as_deref() == Some(author.as_str())).on_select(move |s: &mut State| {
+        author_menu = author_menu.item(MenuItem::new(author.clone()).picked(current.as_deref() == Some(author.as_str())).on_select(move |s: &mut State| {
             s.session.history.filters.entry(pick_cwd.clone()).or_default().author = Some(pick.clone());
             s.close(AUTHOR_MENU);
         }));
@@ -473,7 +469,7 @@ fn toolbar(s: &State, t: &'static Tokens, tab_id: &str, cwd: &str, count: String
         .child(filter)
         .child(author_menu)
         .child(row().grow(1.0))
-        .child(text(count).font(sans(MICRO, 400.0, 16.0)).color(c.muted_foreground))
+        .child(text(count).font(TEXT_XS).color(c.muted_foreground))
         .child(refresh)
         .child(details)
 }
@@ -495,7 +491,7 @@ fn detail_pane(s: &State, t: &'static Tokens, cwd: &str, commit: &Commit) -> El 
             .min_w(0.0)
             .help(label.to_owned())
             .child(icon(glyph(glyph_name), 14.0).color(c.muted_foreground))
-            .child(text(value).font(if mono_text { mono(12.0, 400.0, 16.0) } else { sans(12.0, 400.0, 16.0) }).color(c.foreground.alpha(0.8)).single_line().truncate().min_w(0.0))
+            .child(text(value).font(if mono_text { MONO_XS } else { TEXT_XS }).color(c.foreground.alpha(0.8)).single_line().truncate().min_w(0.0))
     };
     let author = match detail.map(|d| d.author_email.as_str()).filter(|e| !e.is_empty()) {
         Some(email) => format!("{} <{email}>", commit.author),
@@ -507,10 +503,11 @@ fn detail_pane(s: &State, t: &'static Tokens, cwd: &str, commit: &Commit) -> El 
     let first_file = detail.and_then(|d| d.files.first().cloned());
     let (open_cwd, open_hash) = (cwd.to_owned(), commit.hash.clone());
     let copy_hash = commit.hash.clone();
-    let copy = Button::new("Copy hash")
+    let (copy_label, copy_glyph) = s.copy_words(&commit.hash, "Copy hash");
+    let copy = Button::new(copy_label)
         .variant(ButtonVariant::Secondary)
         .size(ButtonSize::Sm)
-        .icon(glyph("Copy"))
+        .icon(copy_glyph)
         .build(t)
         .key("git-copy-hash")
         .on_press(move |s: &mut State, tx: &mut rune::Tx| s.history_copy_hash(&copy_hash, tx));
@@ -531,14 +528,14 @@ fn detail_pane(s: &State, t: &'static Tokens, cwd: &str, commit: &Commit) -> El 
         .gap(10.0)
         .padding(16.0)
         .child(row().w_full().gap(6.0).children(commit.refs.iter().map(|r| ref_chip(t, r))).child(row().grow(1.0)).child(close))
-        .child(text(if commit.subject.is_empty() { "(no message)".to_owned() } else { commit.subject.clone() }).font(sans(16.0, 500.0, 22.0)).color(c.foreground).wrap().w_full());
+        .child(text(if commit.subject.is_empty() { "(no message)".to_owned() } else { commit.subject.clone() }).font(TEXT_BASE_MEDIUM).color(c.foreground).wrap().w_full());
     if !body.is_empty() {
-        top = top.child(text(body).font(sans(12.0, 400.0, 19.5)).color(c.muted_foreground).wrap().w_full());
+        top = top.child(text(body).font(TEXT_XS_RELAXED).color(c.muted_foreground).wrap().w_full());
     }
     top = top
         .child(meta("Author", "User", author, false))
         .child(meta("Date", "Clock", commit_date(&commit.date, now_ms()), false))
-        .child(hash_row(t, commit, meta("Hash", "GitCommit", commit.hash.clone(), true)));
+        .child(hash_row(s, t, commit, meta("Hash", "GitCommit", commit.hash.clone(), true)));
     if !commit.parents.is_empty() {
         top = top.child(parents_row(t, cwd, commit));
     }
@@ -570,20 +567,20 @@ fn detail_pane(s: &State, t: &'static Tokens, cwd: &str, commit: &Commit) -> El 
                         .radius(6.0)
                         .hover(c.foreground.alpha(0.03))
                         .child(icon(glyph("File"), 14.0).color(c.project_blue))
-                        .child(text(name.to_owned()).font(sans(12.0, 400.0, 16.0)).color(c.foreground).single_line())
-                        .child(text(dir.to_owned()).font(sans(MICRO, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate().min_w(0.0).grow(1.0))
-                        .child(text(counts).font(sans(MICRO, 400.0, 16.0)).color(c.muted_foreground))
+                        .child(text(name.to_owned()).font(TEXT_XS).color(c.foreground).single_line())
+                        .child(text(dir.to_owned()).font(TEXT_XS).color(c.muted_foreground).single_line().truncate().min_w(0.0).grow(1.0))
+                        .child(text(counts).font(TEXT_XS).color(c.muted_foreground))
                         .child(ui::git::status_mark(t, &file.status))
                         .on_press(move |s: &mut State| s.open_commit_file(&cwd, &hash, &f)),
                 );
             }
         }
-        _ => files = files.child(center_note(t, "Loading...").py(24.0)),
+        _ => files = files.child(center_note(t, "Loading…").py(24.0)),
     }
     let content = col()
         .w_full()
         .child(top)
-        .child(row().w_full().h(36.0).px(16.0).items_center().border_sides([1.0, 0.0, 0.0, 0.0], c.border).child(text(files_label).font(sans(MICRO, 500.0, 16.0)).color(c.muted_foreground)))
+        .child(row().w_full().h(36.0).px(16.0).items_center().border_sides([1.0, 0.0, 0.0, 0.0], c.border).child(text(files_label).font(TEXT_XS_MEDIUM).color(c.muted_foreground)))
         .child(files);
     col()
         .key("git-commit-detail")
@@ -596,11 +593,12 @@ fn detail_pane(s: &State, t: &'static Tokens, cwd: &str, commit: &Commit) -> El 
 }
 
 /// The Hash row's full hash and its Copy full hash button.
-fn hash_row(t: &Tokens, commit: &Commit, hash: El) -> El {
+fn hash_row(s: &State, t: &Tokens, commit: &Commit, hash: El) -> El {
     let full = commit.hash.clone();
-    let copy = ui::base::panel_styles::quiet_icon_button(t, glyph("Copy"), "Copy full hash", 24.0, 12.0)
+    let (copy_help, copy_glyph) = s.copy_words(&commit.hash, "Copy full hash");
+    let copy = ui::base::panel_styles::quiet_icon_button(t, copy_glyph, "Copy full hash", 24.0, 12.0)
         .key("git-copy-full-hash")
-        .help("Copy full hash")
+        .help(copy_help)
         .on_press(move |s: &mut State, tx: &mut rune::Tx| s.history_copy_hash(&full, tx));
     row().w_full().gap(6.0).items_center().child(hash.min_w(0.0)).child(copy)
 }
@@ -615,7 +613,7 @@ fn parents_row(t: &Tokens, cwd: &str, commit: &Commit) -> El {
         .min_w(0.0)
         .help(label)
         .child(icon(glyph("GitMerge"), 14.0).color(c.muted_foreground))
-        .child(text(label).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line());
+        .child(text(label).font(TEXT_XS).color(c.muted_foreground).single_line());
     for parent in &commit.parents {
         let (pick_cwd, pick) = (cwd.to_owned(), parent.clone());
         r = r.child(
@@ -627,7 +625,7 @@ fn parents_row(t: &Tokens, cwd: &str, commit: &Commit) -> El {
                 .radius(4.0)
                 .focus_ring(2.0, 0.0, c.focus_ring)
                 .hover_group()
-                .child(text(parent[..parent.len().min(7)].to_owned()).font(mono(12.0, 400.0, 16.0)).color(c.foreground.alpha(0.8)).group_color(c.foreground))
+                .child(text(parent[..parent.len().min(7)].to_owned()).font(MONO_XS).color(c.foreground.alpha(0.8)).group_color(c.foreground))
                 .on_press(move |s: &mut State, tx: &mut rune::Tx| s.history_pick_commit(&pick_cwd, &pick, tx)),
         );
     }
@@ -649,8 +647,8 @@ fn commit_diff(s: &State, t: &'static Tokens, id: &str, path: &str, commit: &str
         .items_center()
         .border_sides([0.0, 0.0, 1.0, 0.0], c.border)
         .child(icon(glyph("FileDiff"), 13.0).color(c.muted_foreground))
-        .child(text(path.to_owned()).font(sans(12.0, 500.0, 16.0)).color(c.foreground).single_line().truncate().min_w(0.0).grow(1.0))
-        .child(text(commit[..commit.len().min(7)].to_owned()).font(mono(MICRO, 400.0, 16.0)).color(c.muted_foreground));
+        .child(text(path.to_owned()).font(TEXT_XS_MEDIUM).color(c.foreground).single_line().truncate().min_w(0.0).grow(1.0))
+        .child(text(commit[..commit.len().min(7)].to_owned()).font(MONO_XS).color(c.muted_foreground));
     let body = match s.session.history.diffs.get(id) {
         Some(Read::Ready((_, true))) => crate::git_diff_pane::empty(t, "This diff is too large to show.", None),
         Some(Read::Ready((patch, _))) if patch.trim().is_empty() => crate::git_diff_pane::empty(t, "No diff available", Some(crate::git_diff_pane::EMPTY_DETAIL)),
@@ -672,7 +670,7 @@ fn commit_diff(s: &State, t: &'static Tokens, id: &str, path: &str, commit: &str
                 s.session.history.diffs.remove(&retry);
             })
         }
-        _ => center_note(t, "Loading diff..."),
+        _ => center_note(t, "Loading diff…"),
     };
     col().key(format!("tab-body-{id}")).w_full().grow(1.0).min_h(0.0).child(header).child(body)
 }

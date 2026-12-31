@@ -23,6 +23,7 @@ use crate::acp::atomic_file;
 use crate::acp::config::SessionId;
 use crate::acp::orchestrator::run::{ChildRun, RunBody, RunCapture, RunEnd, RunId};
 use crate::acp::subagents::{SubagentAgent, SubagentWorkspace};
+use crate::acp::work_turn::WorkTurn;
 
 pub const FILE_NAME: &str = "subagent-runs.json";
 const SCHEMA_VERSION: u32 = 1;
@@ -68,6 +69,9 @@ pub(crate) struct LedgerEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) parent_run_id: Option<String>,
     pub(crate) depth: u8,
+    /// The chat turn the run works for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) work_turn: Option<String>,
     /// The child's ACP session (the child chat), reloaded on resume.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) child_session_id: Option<String>,
@@ -96,6 +100,32 @@ pub(crate) struct LedgerEntry {
     /// Continue prompts sent so far, one per host restart.
     #[serde(default)]
     pub(crate) resumes: u32,
+    /// The run ended and its parent chat was not told yet: saved with the
+    /// end, so the next boot sends the wake a crash dropped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) owed_wake: Option<OwedWake>,
+}
+
+/// The wake a parent chat is owed for one end of a run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct OwedWake {
+    /// The end it reports. A resumed run ends again, and that is another debt.
+    pub(crate) ended_at: u64,
+    /// The turn it was last sent in, saved before the prompt went out. The
+    /// next boot sends it under the same id, so a chat that already took the
+    /// turn does not run it again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) turn_id: Option<String>,
+}
+
+impl OwedWake {
+    pub(crate) fn new(ended_at: u64) -> Self {
+        Self {
+            ended_at,
+            turn_id: None,
+        }
+    }
 }
 
 impl LedgerEntry {
@@ -112,6 +142,7 @@ impl LedgerEntry {
             parent_session_id: run.parent_session_id.clone(),
             parent_run_id: run.parent_run.as_ref().map(|parent| parent.0.clone()),
             depth: run.depth,
+            work_turn: run.work.get(),
             child_session_id: run.session_id.as_ref().map(|session| session.0.clone()),
             child_cwd: run.child_cwd.clone(),
             agent: run.identity.clone(),
@@ -131,6 +162,7 @@ impl LedgerEntry {
             error,
             continued_boot: None,
             resumes: 0,
+            owed_wake: None,
         }
     }
 
@@ -169,6 +201,7 @@ impl LedgerEntry {
             parent_session_id: self.parent_session_id.clone(),
             parent_run: self.parent_run_id.clone().map(RunId),
             depth: self.depth,
+            work: WorkTurn::new(self.work_turn.clone()),
             identity: self.agent.clone(),
             profile_id: self.profile_id.clone(),
             execution_policy: None,
@@ -381,9 +414,9 @@ impl RunLedgerStore {
     }
 
     /// Put `entries` in the store, keeping the store-owned resume fields of
-    /// the entries they replace, prune, and snapshot. An entry of a deleted
-    /// chat is dropped instead. The caller commits the snapshot after
-    /// releasing its run lock.
+    /// the entries they replace, and the wake owed for the same end. Then
+    /// prune and snapshot. An entry of a deleted chat is dropped instead. The
+    /// caller commits the snapshot after releasing its run lock.
     pub(crate) fn stage_upserts(&self, entries: Vec<LedgerEntry>, now_ms: u64) -> LedgerWrite {
         let mut runs = self.runs.lock();
         for mut entry in entries {
@@ -394,6 +427,10 @@ impl RunLedgerStore {
             if let Some(previous) = runs.entries.get(&entry.run_id) {
                 entry.continued_boot = previous.continued_boot.clone();
                 entry.resumes = previous.resumes;
+                let same_end = |owed: &OwedWake| Some(owed.ended_at) == entry.ended_at;
+                if entry.owed_wake.is_none() {
+                    entry.owed_wake = previous.owed_wake.clone().filter(same_end);
+                }
             }
             runs.entries.insert(entry.run_id.clone(), entry);
         }
@@ -409,6 +446,29 @@ impl RunLedgerStore {
         let before = runs.entries.len();
         runs.entries.retain(|_, entry| entry.root_chat_id != root);
         (runs.entries.len() != before).then(|| self.snapshot(&mut runs))
+    }
+
+    /// Change the owed wakes `pick` names: to one sent in the turn `sent_in`,
+    /// or to none, as the parent chat knows the outcome. `None` when nothing
+    /// is owed for them.
+    pub(crate) fn stage_owed(
+        &self,
+        pick: impl Fn(&LedgerEntry, &OwedWake) -> bool,
+        sent_in: Option<&str>,
+    ) -> Option<LedgerWrite> {
+        let mut runs = self.runs.lock();
+        let mut changed = false;
+        for entry in runs.entries.values_mut() {
+            let Some(owed) = entry.owed_wake.clone().filter(|owed| pick(entry, owed)) else {
+                continue;
+            };
+            entry.owed_wake = sent_in.map(|turn_id| OwedWake {
+                turn_id: Some(turn_id.to_string()),
+                ..owed
+            });
+            changed = true;
+        }
+        changed.then(|| self.snapshot(&mut runs))
     }
 
     /// The generation of the newest snapshot on disk.
@@ -547,11 +607,11 @@ impl RunLedgerStore {
 
 /// Drop finished runs older than [`KEEP_FINISHED_MS`], keeping at least the
 /// newest [`KEEP_FINISHED_MIN`]. Running and interrupted runs are never
-/// dropped.
+/// dropped, nor is one whose parent chat was not told yet.
 pub(crate) fn prune(runs: &mut BTreeMap<String, LedgerEntry>, now_ms: u64) {
     let mut finished: Vec<(u64, String)> = runs
         .values()
-        .filter(|entry| entry.state.is_finished())
+        .filter(|entry| entry.state.is_finished() && entry.owed_wake.is_none())
         .map(|entry| {
             (
                 entry.ended_at.unwrap_or(entry.started_at),

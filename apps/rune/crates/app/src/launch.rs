@@ -47,6 +47,17 @@ pub struct Launch {
     /// The empty chat this launch starts again in its picked place (`sendFromChatStart`): the
     /// new chat takes its tab once it opens.
     pub replaces: Option<String>,
+    /// The agent's saved picks at the launcher's Send; None takes them once the chat opens.
+    pub saved: Option<SavedAtSend>,
+}
+
+/// A pick made after Send, in another chat of the agent, is not for the chat that was sent.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SavedAtSend {
+    /// Still being read, with this many picks waiting for it.
+    Queued(usize),
+    /// The record; None when it could not be read and nothing was picked.
+    Record(Option<Value>),
 }
 
 /// A launch's worktree, sent as `worktreePath` and `worktreeBranch` (`PrepareLaunchWorktreeResult`).
@@ -151,8 +162,10 @@ impl State {
                     _ => (false, None),
                 },
             };
+            let computer = self.host_switcher.active_host_id.clone();
             let draft = self.draft_mut(host);
             let source = crate::settings_troupe_connect::SourceDraft {
+                computer,
                 host: host.clone(),
                 edit: draft.edit.clone(),
                 attachments: draft.attachments.clone(),
@@ -207,6 +220,7 @@ impl State {
                 worktree: None,
                 handoff: None,
                 replaces: None,
+                saved: None,
             });
             log::info!(
                 "[launch] preparing GitHub repository {} before launch (seq={seq})",
@@ -266,7 +280,8 @@ impl State {
             json!({ "config": config, "projectId": project_id })
         };
         self.troupe_connect.launch_source_project_id = None;
-        let launch = Launch { project_id: project_id.clone(), config_id, cwd, send, pane, spawn, worktree_progress: None, worktree, handoff: None, replaces: None };
+        let saved = Some(self.saved_at_send(&config_id));
+        let launch = Launch { project_id: project_id.clone(), config_id, cwd, send, pane, spawn, worktree_progress: None, worktree, handoff: None, replaces: None, saved };
         self.session.composer.launch_chats = chats;
         // The project folder's warm session becomes the chat, as `AgentLauncher` claims it
         // before `launchChat`: starting another agent would leave the warm one idle.
@@ -420,10 +435,12 @@ impl State {
     pub(crate) fn launch_ended_saying(&mut self, error: Option<&str>) {
         let handed_off = self.troupe_connect_take_intent_launch_send();
         self.troupe_connect_clear_pending_launch();
+        let mut away = None;
         if let Some(old) = self.session.composer.launching.as_ref().and_then(|launch| launch.replaces.clone()) {
             self.session.composer.restart_shown.remove(&old);
             // A retried launch that ends with no host verdict leaves its chat failed again.
             self.restamp_retried_launch(&old, error);
+            away = self.launch_left_its_chat(&old).map(|own| (old, own));
         }
         self.session.composer.launching = None;
         self.session.composer.launch_chats = None;
@@ -442,6 +459,23 @@ impl State {
             (None, Some(error)) => self.toast_error(error, ""),
             _ => {}
         }
+        if let Some((old, own)) = away {
+            log::info!("[launch] back to the chat whose launch in another project ended");
+            // First the project: `show_chat` goes by the tree on screen, and the other
+            // project's can still be loading.
+            self.select_project(&own);
+            self.show_chat(&old);
+        }
+    }
+
+    /// The project of `old` when the launch that takes its place went to another one, which is
+    /// on screen now: `old` still holds the message in its own (`openAgentChatInOwnProject`).
+    fn launch_left_its_chat(&self, old: &str) -> Option<String> {
+        let launch = self.session.composer.launching.as_ref()?;
+        let own = self.session.chat.acp.session_project_id(old).filter(|own| *own != launch.project_id)?;
+        // Snapshots or a quick chat opened meanwhile leave the project active, and stay.
+        let in_front = self.route == crate::Route::Workspace && self.new_chat.quick.is_none();
+        (in_front && self.active_project().is_some_and(|p| p.id == launch.project_id)).then(|| own.to_owned())
     }
 
     pub(crate) fn launch_spawned(&mut self, result: Result<Option<Value>, WsError>) {
@@ -572,6 +606,8 @@ impl State {
 
     /// A launch's chat exists: the launcher's picks apply, its tab opens and the first prompt goes.
     fn open_launched_chat(&mut self, session_id: String, launch: Launch) {
+        // A Send from another computer used no launcher here: this one keeps its picks and draft.
+        let used_launcher = self.troupe_connect_take_intent_launch().is_none();
         let source_project = self
             .troupe_connect
             .launch_source_project_id
@@ -610,15 +646,17 @@ impl State {
         // The model and options the launcher shows: its own picks over the agent's saved record.
         // A saved-picks read still out holds them, and the first prompt, until it lands; React
         // would start on the launcher's displayed model instead (`launchPending`).
-        let pending = self.take_launcher_picks(&source_project, &launch.config_id);
+        let pending = if used_launcher { self.take_launcher_picks(&source_project, &launch.config_id) } else { None };
         let request = self.hold_launch(&session_id);
-        if matches!(self.session.chat.saved_picks.get(&launch.config_id), Some(crate::controls::SavedPicks::Reading(_))) {
-            log::info!("[launch] the launcher's picks wait for the agent's saved picks");
-            if let Some(hold) = self.session.composer.launch_holds.get_mut(&request) {
-                hold.awaiting = Some(crate::launcher_saved_picks::AwaitingSaved { config_id: launch.config_id.clone(), pending });
+        let saved = launch.saved.clone().unwrap_or_else(|| self.saved_at_send(&launch.config_id));
+        match saved {
+            SavedAtSend::Queued(queued) => {
+                log::info!("[launch] the launcher's picks wait for the agent's saved picks");
+                if let Some(hold) = self.session.composer.launch_holds.get_mut(&request) {
+                    hold.awaiting = Some(crate::launcher_saved_picks::AwaitingSaved { config_id: launch.config_id.clone(), pending, queued });
+                }
             }
-        } else {
-            self.apply_launch_picks(request, &launch.config_id, pending);
+            SavedAtSend::Record(saved) => self.apply_launch_picks(request, saved.as_ref(), pending),
         }
         if launch.quick() {
             self.session.composer.namespaces.insert(session_id.clone(), format!("config:{}", launch.config_id));
@@ -641,11 +679,12 @@ impl State {
             // project, as the web client's route to the new chat does.
             self.select_project(&launch.project_id);
         }
-        let host = Host::Launcher(source_project);
-        let draft = self.draft_mut(&host);
-        draft.edit.clear();
-        let sent = std::mem::take(&mut draft.attachments);
-        self.register_sent_temps(&session_id, &sent);
+        if used_launcher {
+            let draft = self.draft_mut(&Host::Launcher(source_project));
+            draft.edit.clear();
+            let sent = std::mem::take(&mut draft.attachments);
+            self.register_sent_temps(&session_id, &sent);
+        }
         if self.session.workspace.project() == Some(launch.project_id.as_str()) {
             self.session.workspace
                 .step(model::workspace::Event::AddAgentChatTab(session_id.clone(), launch.pane.clone()));
@@ -692,6 +731,10 @@ impl State {
                 Send::Blocks { wire, display } => Some(Send::Blocks { wire: swap(wire), display: display.as_deref().map(swap) }),
                 Send::Text { .. } => None,
             });
+        }
+        if self.troupe_connect.intent_launch.is_some() {
+            // A Send from another computer is in no launcher here.
+            return Ok(None);
         }
         let source_project = self
             .troupe_connect

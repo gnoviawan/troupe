@@ -10,7 +10,8 @@ use crate::web::project_registry::ProjectRegistry;
 
 /// The doc key a canvas opens under: the canonical doc path in its plain
 /// (verbatim-stripped) form. A document that does not exist yet is resolved
-/// through its nearest existing ancestor; the first save creates it.
+/// through its nearest existing ancestor, or to where its links lead; the
+/// first save creates it.
 ///
 /// `registry` is `None` only in test compositions without a project
 /// boundary, which skip the check.
@@ -29,7 +30,10 @@ pub fn resolve_doc_path(
         return Ok(doc_path);
     };
     let failed = |message: String| CanvasError::new(CODE_PATH_VALIDATION_FAILED, message);
+    // The first save follows a link to a file that does not exist yet, so the
+    // check is for the file it leads to.
     let resolved: PathBuf = crate::web::fs_api::resolve_request_path(Path::new(&doc_path))
+        .and_then(|path| crate::web::fs_api::resolve_write_destination(&path))
         .map_err(|(message, code)| failed(format!("{message} (code {code})")))?;
     let Some(root) = registry.canonical_root(project_id) else {
         return Err(failed(format!(
@@ -42,5 +46,9 @@ pub fn resolve_doc_path(
             resolved.display()
         )));
     }
-    Ok(strip_verbatim_prefix(&resolved.to_string_lossy()).into_owned())
+    // The key is a string, and a changed name would be another file.
+    let Some(key) = resolved.to_str() else {
+        return Err(failed("doc path is not valid UTF-8".to_string()));
+    };
+    Ok(strip_verbatim_prefix(key).into_owned())
 }

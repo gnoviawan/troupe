@@ -120,9 +120,7 @@ export const RailNavRow = forwardRef<HTMLButtonElement, RailNavRowProps>(functio
       <TooltipContent side="right" className="flex flex-col gap-0.5 px-2.5 py-1.5 text-xs">
         <span className="flex items-center gap-2 text-popover-foreground">
           {accessibleName}
-          {shortcut && (
-            <Kbd className="inline-flex h-4.5 shrink-0 items-center px-1">{shortcut}</Kbd>
-          )}
+          {shortcut && <Kbd keys={shortcut} />}
         </span>
         {hint && <span className="text-muted-foreground">{hint}</span>}
       </TooltipContent>

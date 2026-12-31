@@ -50,9 +50,14 @@ pub struct EditorHost {
     /// A failed bulk close's other saves still on the wire: React saves one at a time and
     /// stops at the first failure, so their answers toast nothing.
     pub(crate) quiet: BTreeSet<String>,
+    /// The writes on the wire, by path: a file closed meanwhile has none in its `Doc`.
+    pub(crate) writing: std::collections::BTreeMap<String, usize>,
     /// Every write sent: its path, text and precondition.
     #[cfg(test)]
     pub(crate) writes: Vec<(String, String, Option<String>)>,
+    /// Every file read sent.
+    #[cfg(test)]
+    pub(crate) reads: Vec<String>,
 }
 
 /// An explorer rename of `from`, which moves the files at or under it: it is sent once no
@@ -90,6 +95,11 @@ impl RenameHold {
 
 impl EditorHost {
     /// The open files of `project` whose save a rename holds.
+    /// How many saves wait for a rename, in any project.
+    pub(crate) fn held_saves(&self) -> usize {
+        self.renames.iter().map(|hold| hold.held.len()).sum()
+    }
+
     pub(crate) fn held_in(&self, project: &str) -> BTreeSet<String> {
         self.renames.iter().flat_map(|hold| hold.held.keys()).filter(|(p, _)| p == project).map(|(_, path)| path.clone()).collect()
     }
@@ -99,15 +109,53 @@ impl State {
     /// Opens `path` in the active pane (the explorer, a file link). `.figcraft` documents open
     /// in the project's singleton canvas tab instead of the text editor.
     pub fn open_file(&mut self, path: &str) {
+        self.try_open_file(path);
+    }
+
+    /// [`State::open_file`]; false when the file was turned down.
+    fn try_open_file(&mut self, path: &str) -> bool {
         if ui::canvas::is_canvas_doc_path(path) {
             self.open_canvas_for_active(path);
-            return;
+            return true;
         }
         if !self.admit_editor_file(path) {
-            return;
+            return false;
         }
+        self.show_workspace();
+        self.leave_quick_view("open-file");
         self.session.workspace.step(model::workspace::Event::AddEditorTab(path.to_owned(), None));
         self.sync_editors();
+        true
+    }
+
+    /// Opens `path` with the caret on `line`; a Markdown or SVG file opens as source so the line shows.
+    pub(crate) fn open_file_at(&mut self, path: &str, line: usize) {
+        if !self.try_open_file(path) {
+            return;
+        }
+        if ui::editor::is_markdown(path) || ui::editor::is_svg(path) {
+            self.session.editors.set_preview(path, false);
+            if let Some(file) = self.session.workspace.files.open.iter_mut().find(|f| f.file_path == path) {
+                file.view_mode = ViewMode::Code;
+            }
+        }
+        // Only a file that opens as text takes the caret (an image or a canvas has no doc).
+        if ui::viewers::viewer_for_path(path).is_none() && !ui::canvas::is_canvas_doc_path(path) {
+            self.session.editors.reveal_line(path, line);
+        }
+    }
+
+    /// The files on screen show the line they were opened at, or what Find selected.
+    pub(crate) fn revealed_line_tick(&mut self, tx: &mut rune::Tx) -> bool {
+        if !self.session.editors.panes.values().any(|pane| pane.show.is_some()) {
+            return false;
+        }
+        let on_screen: Vec<String> = model::workspace::leaves(self.session.workspace.root())
+            .iter()
+            .filter_map(|leaf| leaf.tabs.iter().find(|tab| Some(tab.id()) == leaf.active_tab_id.as_deref()))
+            .filter_map(|tab| if let Tab::Editor { file_path, .. } = tab { Some(file_path.clone()) } else { None })
+            .collect();
+        on_screen.iter().fold(false, |shown, path| self.session.editors.show_revealed(path, tx) || shown)
     }
 
     /// Mounts a file for every editor tab of the visible project and drops files whose tab
@@ -202,11 +250,17 @@ impl State {
         };
         let hold = self.session.editor_host.renames.remove(at);
         let visible = self.session.workspace.store.active_project_id.clone();
-        for ((project, path), held) in hold.held {
-            let path = match crate::explorer_host::under(&path, from) {
+        // Whoever asked for a save and speaks for it still does (`quiet`), under the new path.
+        let mut quiet = Vec::new();
+        for ((project, before), held) in hold.held {
+            let path = match crate::explorer_host::under(&before, from) {
                 Some(rest) if renamed => format!("{to}{rest}"),
-                _ => path,
+                _ => before.clone(),
             };
+            if self.session.editor_host.quiet.remove(&before) {
+                self.quit_quiet_moved(&before, &path);
+                quiet.push(path.clone());
+            }
             if project != visible || !self.session.editors.docs.docs.contains_key(&path) {
                 // Its project was left: the write goes as one already sent would have, even
                 // when the project on screen has the same file open.
@@ -220,6 +274,7 @@ impl State {
             self.session.editors.step(event);
         }
         self.run_editor_effects();
+        self.session.editor_host.quiet.extend(quiet);
     }
 
     /// A file closed in a project drops the saves a rename holds for it in that project: its
@@ -261,6 +316,8 @@ impl State {
         for effect in std::mem::take(&mut self.session.editors.effects) {
             match effect {
                 Effect::Read { path } => {
+                    #[cfg(test)]
+                    self.session.editor_host.reads.push(path.clone());
                     let url = format!("/fs/read?path={}", ui::composer::encode_query(&path));
                     match &mut self.session.host {
                         Some(host) => host.fetch(url, Fetch::FileRead(path)),
@@ -327,6 +384,7 @@ impl State {
                     let auto = self.auto_save_failed(&path);
                     let overwrite = self.session.editor_host.overwriting.remove(&path);
                     let closing = self.session.editor_host.closing.remove(&path);
+                    self.session.workspace.save_failed(&path);
                     let quiet = self.session.editor_host.quiet.contains(&path);
                     let bulk = match self.session.editor_host.bulk.take_if(|bulk| bulk.paths.contains(&path)) {
                         Some(bulk) => {
@@ -354,9 +412,14 @@ impl State {
                         self.toast_error(&message, "");
                     }
                 }
+                Effect::ReloadFailed { path, message } => {
+                    let name = path.rsplit(['/', '\\']).next().unwrap_or(&path).to_owned();
+                    self.toast_error(&format!("Could not reload {name}"), &message);
+                }
                 Effect::ExternalChange { path } => {
                     self.editor_images_forget(&path);
                     self.session.editor_host.closing.remove(&path);
+                    self.session.workspace.save_failed(&path);
                     // The bulk's other saves stay silent (React stops at the first failure), but
                     // the changed file itself always offers Overwrite and Reload.
                     self.session.editor_host.quiet.remove(&path);
@@ -405,8 +468,73 @@ impl State {
         let command_id = Some(self.session.workspace.ids().next_id());
         let request = HttpRequest { method: Method::Post, path: "/fs/write".into(), body: Some(body), command_id };
         if let Some(host) = &mut self.session.host {
+            *self.session.editor_host.writing.entry(path.clone()).or_default() += 1;
             host.request(request, Fetch::FileWrite { path, content });
         }
+    }
+
+    /// A new link took over, and what the old one still had to answer for files never comes.
+    /// A save may have landed or not (`NETWORK_ERROR`: the model reads the file back), a rename
+    /// counts as failed, and a file that was being read is read again.
+    pub(crate) fn file_calls_link_replaced(&mut self) {
+        self.session.editor_host.writing.clear();
+        let docs = self.session.editors.docs.docs.values();
+        let (mut saving, mut reading) = (Vec::new(), Vec::new());
+        for doc in docs {
+            if let Some(content) = &doc.saving {
+                saving.push((doc.path.clone(), content.clone()));
+            }
+            if doc.load == Load::Loading {
+                reading.push(doc.path.clone());
+            }
+        }
+        let mut renames = Vec::new();
+        let visible = &self.session.workspace.store.active_project_id;
+        let mut refused = Vec::new();
+        for hold in self.session.editor_host.renames.iter_mut().filter(|hold| hold.sent) {
+            // The rename may have gone through. An Overwrite would then bring the old file back;
+            // a plain save is refused there, and the user is asked again. A project that was left
+            // can't ask: the text stays with its workspace, unsaved.
+            hold.held.retain(|(project, path), held| {
+                let sent_as_is = project != visible || !self.session.editors.docs.docs.contains_key(path);
+                let refuse = sent_as_is && held.expected.is_none();
+                if refuse {
+                    refused.push(path.clone());
+                }
+                !refuse
+            });
+            for held in hold.held.values_mut() {
+                held.overwrite = false;
+            }
+            for doc in self.session.editors.docs.docs.values_mut().filter(|doc| crate::explorer_host::under(&doc.path, &hold.from).is_some()) {
+                doc.check_again();
+            }
+            renames.push((hold.from.clone(), hold.to.clone()));
+        }
+        if saving.len() + reading.len() + renames.len() > 0 {
+            log::warn!("[editor] a new link: {} saves, {} reads and {} renames had no answer yet", saving.len(), reading.len(), renames.len());
+        }
+        for path in refused {
+            log::warn!("[editor] an overwrite held by a rename was not sent: the rename may have gone through");
+            self.toast_error(&format!("Failed to save {}", path.rsplit(['/', '\\']).next().unwrap_or(&path)), "");
+        }
+        let lost = || HttpError::Network("the connection was replaced".to_owned());
+        for (path, content) in saving {
+            self.editor_fetched(Fetch::FileWrite { path, content }, Err(lost()));
+        }
+        for path in reading {
+            self.session.editors.effects.push(Effect::Read { path });
+        }
+        for (from, to) in renames {
+            self.explorer_fetched(Fetch::ExplorerOp(model::explorer::Op::Rename { from, to }), Err(lost()));
+        }
+        self.run_editor_effects();
+    }
+
+    /// Whether a rename in progress holds a save of the project on screen until it is answered.
+    pub(crate) fn rename_holds_a_save(&self) -> bool {
+        let active = &self.session.workspace.store.active_project_id;
+        self.session.editor_host.renames.iter().any(|hold| hold.held.keys().any(|(project, _)| project == active))
     }
 
     /// An answer to a read or write the editor asked for.
@@ -419,6 +547,12 @@ impl State {
                 self.session.editors.step(Event::Refreshed { path, result: read_body(result) });
             }
             Fetch::FileWrite { path, content } => {
+                if let Some(count) = self.session.editor_host.writing.get_mut(&path) {
+                    *count -= 1;
+                    if *count == 0 {
+                        self.session.editor_host.writing.remove(&path);
+                    }
+                }
                 let result = result.map(|_| ()).map_err(refusal);
                 self.session.editors.step(Event::Written { path, content, result });
             }
@@ -475,13 +609,20 @@ impl State {
         if !self.session.editors.docs.docs.contains_key(&path) {
             self.sync_editors();
         }
-        if self.session.editors.docs.docs.contains_key(&path) {
+        let conflict = self.session.editors.docs.docs.get(&path).is_some_and(|doc| doc.draft_conflict.is_some());
+        if conflict {
+            log::warn!("[editor] save and close: the file has an unresolved draft conflict");
+            self.session.editor_host.closing.remove(&path);
+            self.session.workspace.save_blocked(&path);
+            self.toasts.push(self.now, ToastKind::Warning, "Resolve the draft conflict first".to_owned(), None);
+        } else if self.session.editors.docs.docs.contains_key(&path) {
             self.session.editors.save(&path);
         } else if self.session.workspace.files.get(&path).is_none_or(|f| !f.is_dirty || f.draft_content.is_none()) {
             self.session.editor_host.closing.remove(&path);
             self.session.workspace.saved(&path);
         } else {
             self.session.editor_host.closing.remove(&path);
+            self.session.workspace.save_failed(&path);
             log::warn!("[editor] save and close: a draft has no open file to save it with");
             self.toast_error(DIALOG_SAVE_FAILED, "");
         }
@@ -607,7 +748,7 @@ pub(crate) fn on_ime(s: &mut State, ime: &rune::Ime, tx: &mut rune::Tx) -> bool 
     if s.browser_ime(ime, tx) {
         return true;
     }
-    s.session.editors.ime(ime)
+    s.session.editors.takes_ime(tx.focused()) && s.session.editors.ime(ime)
 }
 
 /// Milliseconds since the epoch: the clock file times and drafts are compared on.

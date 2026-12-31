@@ -76,9 +76,11 @@ impl PtyManager {
         });
 
         let pending_buf = Arc::new(Mutex::new(Vec::with_capacity(READ_BUF)));
+        let pending_ready = Arc::new(Condvar::new());
         let done_flag = Arc::new(AtomicBool::new(false));
 
         let flusher_pending = pending_buf.clone();
+        let flusher_ready = pending_ready.clone();
         let flusher_done = done_flag.clone();
         let flusher_id = id.clone();
         let flusher_broadcast = instance.broadcast_tx.clone();
@@ -88,6 +90,7 @@ impl PtyManager {
         let flusher_task = std::thread::spawn(move || {
             Self::flusher_loop(
                 flusher_pending,
+                flusher_ready,
                 flusher_done,
                 flusher_broadcast,
                 flusher_output_log,
@@ -110,6 +113,7 @@ impl PtyManager {
                 exit_code_tracker,
                 reader_id,
                 pending_buf,
+                pending_ready,
                 done_flag,
             );
         });

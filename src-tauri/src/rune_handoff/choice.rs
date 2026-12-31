@@ -42,6 +42,9 @@ pub struct UiChoice {
         skip_serializing_if = "Option::is_none"
     )]
     pub remote_default: Option<Client>,
+    /// Fields that a newer build wrote, kept on every write.
+    #[serde(flatten)]
+    pub other: serde_json::Map<String, serde_json::Value>,
 }
 
 /// `null` is no choice; an unknown client (from a newer build) reads as React, the safe one.
@@ -196,13 +199,14 @@ pub fn update_channel(data_dir: &Path) -> Channel {
     )
 }
 
-/// The channel the handoff fetches Rune from: the shell's setting, except that a nightly build
-/// always reads the nightly manifest (no stable release carries its version).
-pub fn handoff_channel(data_dir: &Path, shell: &Shell) -> Channel {
+/// The channel the handoff fetches Rune from. It follows the build, not the updater's setting:
+/// a stable build runs only the Rune of its own release, whose manifest also holds its kill
+/// switch, and no stable release carries a nightly build's version.
+pub fn handoff_channel(shell: &Shell) -> Channel {
     if is_nightly(&shell.version) {
         Channel::Nightly
     } else {
-        update_channel(data_dir)
+        Channel::Stable
     }
 }
 
@@ -220,13 +224,14 @@ pub fn parse_client(name: Option<&str>) -> Option<Client> {
 static CHOICE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Reads the choice, applies `change` and writes it whole when it changed, so a writer keeps
-/// the fields another one set meanwhile. Returns the choice as written.
+/// the fields another one set meanwhile. Returns the choice as written. A file that exists and
+/// cannot be read is an error and stays as it is: a write would drop the user's `client`.
 pub fn update_choice(
     data_dir: &Path,
     change: impl FnOnce(&mut UiChoice),
 ) -> std::io::Result<UiChoice> {
     let _guard = CHOICE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let before = read_choice(data_dir);
+    let before = try_read_choice(data_dir)?;
     let mut choice = before.clone();
     change(&mut choice);
     if choice != before {
@@ -252,10 +257,17 @@ pub fn rune_root(data_dir: &Path) -> PathBuf {
 
 /// The choice; a missing or unreadable file is no choice (the default).
 pub fn read_choice(data_dir: &Path) -> UiChoice {
-    fs::read(choice_path(data_dir))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default()
+    try_read_choice(data_dir).unwrap_or_default()
+}
+
+/// [`read_choice`] that tells a file it cannot read (Windows antivirus can hold it for a moment)
+/// from no file. Text that is no choice is none: writes are atomic, so there is nothing to keep.
+fn try_read_choice(data_dir: &Path) -> std::io::Result<UiChoice> {
+    match fs::read(choice_path(data_dir)) {
+        Ok(bytes) => Ok(serde_json::from_slice(&bytes).unwrap_or_default()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(UiChoice::default()),
+        Err(e) => Err(e),
+    }
 }
 
 /// Writes the whole choice through a temp file and a rename.

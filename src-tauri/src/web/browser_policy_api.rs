@@ -33,6 +33,7 @@ use serde_json::Value;
 use crate::acp::browser_policy::{
     AppPolicyView, BrowserPolicyService, CallerScope, PolicyRefusal, ProjectPolicyView,
 };
+use crate::web::auth::approving_off::{approving_off, approving_off_body, policy_op_asks_less};
 use crate::web::auth::BearerVerified;
 use crate::web::capabilities::WriteFlags;
 use crate::web::fs_api::{check_local_only, IpcBody};
@@ -155,6 +156,9 @@ async fn apply_app(
         Err(refused) => return refused,
     };
     match request {
+        Ok(Json(request)) if approving_off(&parts) && policy_op_asks_less(&request.op) => {
+            Json(approving_off_body())
+        }
         Ok(Json(request)) => body(
             service
                 .apply_app(&CallerScope::App, request.expected_revision, &request.op)
@@ -191,6 +195,9 @@ async fn apply_project(
         Err(refused) => return refused,
     };
     match request {
+        Ok(Json(request)) if approving_off(&parts) && policy_op_asks_less(&request.op) => {
+            Json(approving_off_body())
+        }
         Ok(Json(request)) => body(
             service
                 .apply_project(

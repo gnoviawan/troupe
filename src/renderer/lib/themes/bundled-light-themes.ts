@@ -21,7 +21,8 @@ export const BUNDLED_LIGHT_COLOR_THEMES: Record<string, ColorThemeDefinition> = 
         success: '#098658',
         warning: '#cd9731',
         error: '#cd3131',
-        info: '#0598bc',
+        // --connection is text on white and #f0f0f0: #0598bc was 2.96–3.37:1.
+        info: '#08708f',
         terminal: TERMUL_LIGHT_TERMINAL
       },
       overrides: TERMUL_LIGHT_SYNTAX,

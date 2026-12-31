@@ -34,6 +34,7 @@ mod ask;
 mod automation;
 mod canvas;
 mod comu;
+mod crew;
 mod mcp_install;
 mod read_chat;
 mod routes;
@@ -293,7 +294,8 @@ impl HostPlanServer {
         }
         let port = self.port();
         log::debug!(
-            "[host-mcp] registered agent {agent_id} on port {port} (provisional sid {provisional_sid})"
+            "[host-mcp] registered agent {agent_id} on port {port} (provisional sid {})",
+            crate::logging::redact_session_id(&provisional_sid)
         );
         (port, token, provisional_sid)
     }
@@ -684,7 +686,7 @@ impl HostPlanServer {
             None => {
                 log::warn!(
                     "[host-mcp] dropped call: session not yet bound (provisional {})",
-                    auth.provisional_sid
+                    crate::logging::redact_session_id(&auth.provisional_sid)
                 );
                 return FrameReply::err("session not ready");
             }
@@ -855,6 +857,7 @@ impl HostPlanServer {
                 self.automation_call(&real_session_id, req.automation_tool, req.automation_input)
                     .await
             }
+            FrameKind::Crew => crew::hand_off(&real_session_id, req.crew_hand_off).await,
             FrameKind::ReadChat => self.read_chat(&real_session_id, req.read_chat).await,
             FrameKind::StartChat => self.start_chat(&real_session_id, req.start_chat).await,
             FrameKind::SendToChat => self.send_to_chat(&real_session_id, req.send_to_chat).await,

@@ -312,12 +312,16 @@ fn responses(route: &ApiRoute, generator: &mut SchemaGenerator) -> Map<String, V
             "101": { "description": "Switching Protocols: the connection becomes a WebSocket." },
         }),
     });
+    let error_schema = route
+        .error_schema
+        .map(|schema| schema(generator).to_value())
+        .unwrap_or_else(error_body_schema);
     for (status, description) in route.errors {
         let previous = responses.insert(
             status.to_string(),
             json!({
                 "description": description,
-                "content": { "application/json": { "schema": error_body_schema() } },
+                "content": { "application/json": { "schema": error_schema.clone() } },
             }),
         );
         assert!(

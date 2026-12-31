@@ -71,6 +71,7 @@ vi.mock('@/lib/api', async (importActual) => {
 vi.mock('./use-model-catalog', () => ({
   loadPersistedCatalog: () => {},
   useOtherAgentCatalog: () => ({ catalog: null, error: null, retry: () => {} }),
+  useCatalogRefresh: () => ({ refresh: () => {}, refreshing: false }),
   useKnownCatalogs: (_cwd: string, ids: readonly string[]) =>
     ids.map((id) => knownCatalogs.current.get(id) ?? null)
 }))
@@ -286,6 +287,17 @@ describe('SelectorPanelV2 Edit flyout', () => {
     // Thinking and Context left the footer.
     expect(screen.queryByTestId('selector-option-effort')).toBeNull()
     expect(screen.queryByTestId('selector-option-context')).toBeNull()
+  })
+
+  it('scrolls a list of choices that is taller than the window', async () => {
+    render(<Panel {...props()} />)
+    const flyout = await openEdit()
+    const menu = within(flyout).getByRole('menu')
+    expect(menu).toHaveClass('min-h-0', 'overflow-y-auto')
+    expect(menu.parentElement).toHaveClass(
+      'flex',
+      'max-h-[var(--radix-popper-available-height,70vh)]'
+    )
   })
 
   it('labels Thinking and Context choices from the option data', async () => {
@@ -3083,4 +3095,25 @@ describe('SelectorPanelV2 favorites keep option snapshots', () => {
     fireEvent.click(favoritesList()[0]?.querySelector('[data-selector-row]') as HTMLElement)
     expect(onPickModel).toHaveBeenCalledWith('sonnet', undefined)
   })
+})
+
+it('keeps long lists bounded while preserving Edit, keyboard navigation and search', () => {
+  const values = Array.from({ length: 350 }, (_, i): [string, string] => [String(i), `Model ${i}`])
+  const modelOption = select('model', 'Model', '200', values)
+  const p = props({ modelOption, modelValue: '200' })
+  render(<Panel {...p} />)
+  const list = screen.getByTestId('selector-list')
+  expect(list.querySelectorAll('[data-row-key]').length).toBeLessThan(40)
+  expect(screen.getByTestId('selector-edit')).toHaveAccessibleName(/Model 200/)
+  const active = screen.getByRole('button', { name: 'Model 200' })
+  act(() => active.focus())
+  fireEvent.keyDown(active, { key: 'End' })
+  expect(document.activeElement).toHaveAccessibleName('Model 349')
+  fireEvent.keyDown(document.activeElement!, { key: 'ArrowUp' })
+  expect(document.activeElement).toHaveAccessibleName('Model 348')
+  fireEvent.keyDown(document.activeElement!, { key: 'Home' })
+  expect(document.activeElement).toHaveAccessibleName('Model 0')
+  fireEvent.change(screen.getByPlaceholderText('Search models…'), { target: { value: 'Model 92' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Model 92' }))
+  expect(p.onPickModel).toHaveBeenCalledWith('92', undefined)
 })

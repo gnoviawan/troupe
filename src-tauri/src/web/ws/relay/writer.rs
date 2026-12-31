@@ -170,9 +170,13 @@ where
                     send(sink, Message::Text(text.into()), stop).await?;
                 }
             }
-            Outbound::Watch(watch) => {
+            Outbound::Watch(mut watch) => {
+                let written = watch.take_written();
                 if let Some(text) = encode(&watch, || format!("{WS_WATCH_TYPE} frame")) {
                     send(sink, Message::Text(text.into()), stop).await?;
+                }
+                if let Some(written) = written {
+                    let _ = written.send(());
                 }
             }
             Outbound::Canvas(call) => {
@@ -202,3 +206,6 @@ where
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

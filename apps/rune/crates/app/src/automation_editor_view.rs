@@ -10,7 +10,7 @@ use theme::Tokens;
 use troupe_flow::canvas::{Canvas, FlowEvent, FlowState, Selection};
 use ui::automations::{glyph, state_pill};
 use ui::overlay::{ConfirmDialog, ConfirmVariant};
-use ui::type_::{TEXT_XS, sans};
+use ui::type_::{TEXT_SM_MEDIUM, TEXT_XS};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
@@ -89,7 +89,7 @@ pub fn editor(
                 .min_w(0.0)
                 .child(
                     text(a.name.clone())
-                        .font(sans(14.0, 500.0, 20.0))
+                        .font(TEXT_SM_MEDIUM)
                         .color(c.foreground)
                         .truncate(),
                 )
@@ -221,7 +221,7 @@ pub fn editor(
         .on_key(|s: &mut State, key: &rune::KeyEvent, _tx: &mut Tx| s.automation_editor_key(key))
         .w_full()
         .h_full()
-        .fill(c.background)
+        .fill(ui::glass::pane(c.background))
         .child(header);
     match (inspector, phone) {
         (Some(panel), false) => {
@@ -286,7 +286,7 @@ fn conflict_banner(
                 "Updated by {} while you edited",
                 by.unwrap_or("someone else")
             ))
-            .font(sans(14.0, 500.0, 20.0))
+            .font(TEXT_SM_MEDIUM)
             .color(c.warning),
         )
         .child(
@@ -461,8 +461,8 @@ pub fn dialogs(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
     };
     ConfirmDialog::new(
         DISCARD_CONFIRM,
-        "Discard unsaved changes",
-        format!("Close the editor and discard {changes}?"),
+        format!("Discard {changes}?"),
+        "Closing the editor loses them.",
     )
     .variant(ConfirmVariant::Danger)
     .confirm_label("Discard")

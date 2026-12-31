@@ -7,7 +7,7 @@ use theme::Tokens;
 use super::{TOOL_STRIP, TOP_ROW};
 use crate::CountBadge;
 use crate::skeleton::skeleton;
-use crate::type_::sans;
+use crate::type_::{TEXT_XS_MEDIUM, sans};
 
 /// The Troupe brand mark (`TermulMark`), its 569x507 artwork centred in a square box.
 pub static TROUPE_MARK: Icon = Icon {
@@ -26,7 +26,7 @@ pub fn top_row(t: &Tokens, start: Vec<El>, end: Vec<El>) -> El {
         .pl(8.0)
         .pr(6.0)
         .gap(4.0)
-        .border_sides([0.0, 0.0, 1.0, 0.0], t.colors.border)
+        .border_sides([0.0, 0.0, 1.0, 0.0], crate::glass::line(t, t.colors.border))
         .children(start)
         .child(el().grow(1.0).h_full().window_drag())
         .children(end)
@@ -48,7 +48,7 @@ pub fn panel_header(t: &Tokens, title: &str, actions: Vec<El>) -> El {
 /// [`panel_header`] with a count beside the title (`SidePanelHeader`'s `badge`, the Notes view).
 pub fn panel_header_badge(t: &Tokens, title: &str, badge: Option<El>, actions: Vec<El>) -> El {
     let heading = text(title.to_owned())
-        .font(sans(12.0, 500.0, 18.0))
+        .font(TEXT_XS_MEDIUM)
         .color(t.colors.foreground)
         .role("heading")
         .single_line()
@@ -61,7 +61,7 @@ pub fn panel_header_badge(t: &Tokens, title: &str, badge: Option<El>, actions: V
         .gap(6.0)
         .pl(12.0)
         .pr(8.0)
-        .border_sides([0.0, 0.0, 1.0, 0.0], t.colors.border)
+        .border_sides([0.0, 0.0, 1.0, 0.0], crate::glass::line(t, t.colors.border))
         .child(if badge.is_some() { heading } else { heading.grow(1.0).window_drag() });
     if let Some(badge) = badge {
         head = head.child(row().min_w(0.0).grow(1.0).items_center().window_drag().child(badge));

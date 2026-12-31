@@ -28,10 +28,69 @@ def chunk(text, sid="mock-1"):
         "update": {"sessionUpdate": "agent_message_chunk",
                    "content": {"type": "text", "text": text}}}})
 
+# MOCK_MODES="<start>;<id>,<id>": the mode every new process starts in, also
+# for a chat it resumes, and the modes it offers. MOCK_MODE_OPTION=1 offers
+# them as a config option, "both" as modes too, where a switch of the mode does
+# not update the option. MOCK_SET_MODE_FAIL=1 refuses every switch. With
+# MOCK_SET_MODE_STAY the agent takes a switch and stays where it is, and says
+# so by its "mode" or by its "option". While the file MOCK_SET_MODE_HOLD exists
+# a switch waits, after writing the file with ".seen" added; it is refused if
+# one with ".fail" added exists, and taken without effect if one with ".stay"
+# does. If one with ".late" does, a switch of the mode writes that ".seen" and is
+# answered after the next switch. MOCK_SET_MODE_AS="<id>=<id>" goes to the
+# second mode when asked for the first, and says so. MOCK_AUTO_APPROVE is the
+# value an option of that kind starts with. MOCK_EFFORT="<start>;<id>,<id>"
+# offers an effort option every new process starts at <start>, also for a chat
+# it resumes; MOCK_EFFORT_FAIL=1 refuses to set it. MOCK_MODEL does the same for
+# the model, after it in the list. While the file MOCK_AUTO_APPROVE_FAIL exists
+# no switch of auto_approve is taken. With MOCK_RESUME_RESETS=1 a resumed session
+# starts with the first mode and those values again, and while the file
+# MOCK_RESUME_FAIL exists it does not resume. With MOCK_RESUME_LATE=<n> it
+# answers resume number <n> a second after the next one, or refuses it when that
+# file exists by then, and with MOCK_LOAD_LATE=1 so each load. With
+# MOCK_REQUEST_LOG each request that opens or closes a session, or sets its mode
+# or an option, is added to that file, one per line.
+mode, _, offered = os.environ.get("MOCK_MODES", "").partition(";")
+start_mode, auto_approve = mode, os.environ.get("MOCK_AUTO_APPROVE")
+closes = []
+offered = [m for m in offered.split(",") if m]
+
+effort, _, efforts = os.environ.get("MOCK_EFFORT", "").partition(";")
+model, _, models = os.environ.get("MOCK_MODEL", "").partition(";")
+start_effort, start_model = effort, model
+
+def controls():
+    found = mode_controls()
+    for id, category, value, values in (
+            ("effort", "thought_level", effort, efforts), ("model", "model", model, models)):
+        if values:
+            found["configOptions"] = found.get("configOptions", []) + [{
+                "id": id, "name": id.title(), "category": category, "type": "select",
+                "currentValue": value, "options": [{"value": v, "name": v} for v in values.split(",")]}]
+    return found
+
+def mode_controls():
+    if not offered:
+        return {}
+    by_option = {"configOptions": [{
+        "id": "mode", "name": "Mode", "category": "mode", "type": "select",
+        "currentValue": mode, "options": [{"value": m, "name": m} for m in offered]}]}
+    by_mode = {"modes": {"currentModeId": mode,
+                         "availableModes": [{"id": m, "name": m} for m in offered]}}
+    if auto_approve is not None:
+        by_mode["configOptions"] = [{
+            "id": "auto_approve", "name": "Auto-approve", "type": "select",
+            "currentValue": auto_approve, "options": [{"value": v, "name": v} for v in ("true", "false")]}]
+    kind = os.environ.get("MOCK_MODE_OPTION")
+    return by_option if kind == "1" else dict(by_mode, **by_option) if kind == "both" else by_mode
+
 hung = None
+late = None
 auth = None
 client_caps = {}
 sessions = 0
+late_resumes = []
+until_late = int(os.environ.get("MOCK_RESUME_LATE", "0"))
 elicit_prompt = None
 for line in sys.stdin:
     line = line.strip()
@@ -39,6 +98,11 @@ for line in sys.stdin:
         continue
     msg = json.loads(line)
     method, rid = msg.get("method"), msg.get("id")
+    if "MOCK_REQUEST_LOG" in os.environ and method in (
+            "session/new", "session/load", "session/resume", "session/close",
+            "session/set_mode", "session/set_config_option"):
+        with open(os.environ["MOCK_REQUEST_LOG"], "a") as requests:
+            requests.write(json.dumps({"method": method, "params": msg["params"]}) + "\n")
     if method is None and rid == 950:
         # Codex device-code sign-in: accept waits for the login, then
         # completes the elicitation and resolves authenticate.
@@ -72,7 +136,59 @@ for line in sys.stdin:
         sessions += 1
         ids = os.environ.get("MOCK_SESSION_IDS")
         sid = str(uuid.uuid4()) if ids == "unique" else "mock-%d" % sessions if ids == "1" else "mock-1"
-        send({"jsonrpc": "2.0", "id": rid, "result": {"sessionId": sid}})
+        send({"jsonrpc": "2.0", "id": rid, "result": dict(controls(), sessionId=sid)})
+    elif method == "session/set_config_option" and msg["params"].get("configId") == "auto_approve":
+        if os.path.exists(os.environ.get("MOCK_AUTO_APPROVE_FAIL", "")):
+            send({"jsonrpc": "2.0", "id": rid,
+                  "error": {"code": -32603, "message": "mock auto-approve refused"}})
+        else:
+            auto_approve = msg["params"]["value"]
+            send({"jsonrpc": "2.0", "id": rid, "result": dict({"configOptions": []}, **controls())})
+    elif method == "session/set_config_option" and msg["params"].get("configId") == "model":
+        model = msg["params"]["value"]
+        send({"jsonrpc": "2.0", "id": rid, "result": controls()})
+    elif method == "session/set_config_option" and msg["params"].get("configId") == "effort":
+        if os.environ.get("MOCK_EFFORT_FAIL") == "1":
+            send({"jsonrpc": "2.0", "id": rid,
+                  "error": {"code": -32603, "message": "mock effort refused"}})
+        else:
+            time.sleep(float(os.environ.get("MOCK_EFFORT_DELAY", "0")))
+            effort = msg["params"]["value"]
+            send({"jsonrpc": "2.0", "id": rid, "result": controls()})
+    elif method in ("session/set_mode", "session/set_config_option"):
+        wanted = msg["params"].get("modeId") or msg["params"].get("value")
+        hold = os.environ.get("MOCK_SET_MODE_HOLD", "")
+        if hold and os.path.exists(hold):
+            open(hold + ".seen", "w").close()
+            while os.path.exists(hold):
+                time.sleep(0.02)
+        failed = os.environ.get("MOCK_SET_MODE_FAIL") == "1" or (hold and os.path.exists(hold + ".fail"))
+        if failed or wanted not in offered:
+            send({"jsonrpc": "2.0", "id": rid,
+                  "error": {"code": -32603, "message": "mock mode refused"}})
+        elif os.environ.get("MOCK_SET_MODE_STAY") or (hold and os.path.exists(hold + ".stay")):
+            says = {"mode": {"sessionUpdate": "current_mode_update", "currentModeId": mode},
+                    "option": dict(controls(), sessionUpdate="config_option_update")}
+            send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                "sessionId": msg["params"]["sessionId"],
+                "update": says[os.environ.get("MOCK_SET_MODE_STAY", "mode")]}})
+            send({"jsonrpc": "2.0", "id": rid, "result": {}})
+        elif method == "session/set_mode" and hold and os.path.exists(hold + ".late"):
+            mode, late = wanted, rid
+            open(hold + ".seen", "w").close()
+        else:
+            asked, _, taken = os.environ.get("MOCK_SET_MODE_AS", "").partition("=")
+            mode = taken if wanted == asked else wanted
+            if mode != wanted:
+                send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                    "sessionId": msg["params"]["sessionId"], "update": {
+                        "sessionUpdate": "current_mode_update", "currentModeId": mode}}})
+            send({"jsonrpc": "2.0", "id": rid,
+                  "result": {} if method == "session/set_mode" else controls()})
+            if late is not None:
+                time.sleep(0.2)
+                send({"jsonrpc": "2.0", "id": late, "result": {}})
+                late = None
     elif method == "session/prompt":
         text = msg["params"]["prompt"][0].get("text", "")
         if text == "ok":
@@ -93,13 +209,14 @@ for line in sys.stdin:
             # Ends the turn, then keeps working with no prompt open.
             send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
             time.sleep(0.3)
-            chunk("on my own")
+            chunk("on my own", msg["params"]["sessionId"])
         elif text == "background":
             # Claude Code's run_in_background: the call completes without
             # terminal_exit, which arrives after the turn ended.
             def tool(update):
                 send({"jsonrpc": "2.0", "method": "session/update", "params": {
-                    "sessionId": "mock-1", "update": dict(update, toolCallId="bg-1")}})
+                    "sessionId": msg["params"]["sessionId"],
+                    "update": dict(update, toolCallId="bg-1")}})
             tool({"sessionUpdate": "tool_call", "status": "pending", "title": "Terminal",
                   "kind": "execute", "_meta": {"terminal_info": {"terminal_id": "bg-1"}}})
             tool({"sessionUpdate": "tool_call_update",
@@ -114,7 +231,7 @@ for line in sys.stdin:
             # running, or a Claude Bash call waiting on its permission.
             status = "pending" if text == "ask-shell" else "in_progress"
             send({"jsonrpc": "2.0", "method": "session/update", "params": {
-                "sessionId": "mock-1", "update": {
+                "sessionId": msg["params"]["sessionId"], "update": {
                     "sessionUpdate": "tool_call", "toolCallId": "sh-1", "status": status,
                     "title": "npm run watch", "kind": "execute",
                     "rawInput": {"command": "npm run watch"},
@@ -255,6 +372,12 @@ for line in sys.stdin:
         elif text == "crash":
             chunk("partial")
             sys.exit(3)
+        elif text == "mode" or text.endswith("\nmode"):
+            chunk("mode=" + mode, msg["params"]["sessionId"])
+            send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+        elif text == "effort":
+            chunk("effort=" + effort, msg["params"]["sessionId"])
+            send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
         elif text == "pid":
             chunk("pid=%d" % os.getpid(), msg["params"]["sessionId"])
             send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
@@ -273,10 +396,40 @@ for line in sys.stdin:
             send({"jsonrpc": "2.0", "id": hung, "result": {"stopReason": "cancelled"}})
             hung = None
     elif method == "session/close":
+        time.sleep(float(os.environ.get("MOCK_CLOSE_DELAY", "0")))
+        # MOCK_CLOSE_HOLD=1: the first close waits, the second is refused, and
+        # the third answers both itself and the first.
+        closes.append(rid)
+        if os.environ.get("MOCK_CLOSE_HOLD") == "1" and len(closes) == 1:
+            continue
+        if os.environ.get("MOCK_CLOSE_HOLD") == "1" and len(closes) == 2:
+            send({"jsonrpc": "2.0", "id": rid,
+                  "error": {"code": -32603, "message": "mock close refused"}})
+            continue
+        if os.environ.get("MOCK_CLOSE_HOLD") == "1":
+            send({"jsonrpc": "2.0", "id": closes[0], "result": {}})
         send({"jsonrpc": "2.0", "id": rid, "result": {}})
-    elif method == "session/resume" and os.environ.get("MOCK_RESUME_OK") == "1":
+    elif (method == "session/resume" and os.environ.get("MOCK_RESUME_OK") == "1"
+          and not os.path.exists(os.environ.get("MOCK_RESUME_FAIL", ""))):
+        until_late -= 1
+        if until_late == 0:
+            late_resumes.append(rid)
+            continue
         time.sleep(float(os.environ.get("MOCK_RESUME_DELAY", "0")))
-        send({"jsonrpc": "2.0", "id": rid, "result": {}})
+        if os.environ.get("MOCK_RESUME_RESETS") == "1":
+            mode, auto_approve = start_mode, os.environ.get("MOCK_AUTO_APPROVE")
+            effort, model = start_effort, start_model
+        send({"jsonrpc": "2.0", "id": rid, "result": controls()})
+        if late_resumes:
+            time.sleep(1)
+            refused = {"error": {"code": -32603, "message": "mock resume refused"}}
+            if not os.path.exists(os.environ.get("MOCK_RESUME_FAIL", "")):
+                refused = {"result": controls()}
+            send(dict({"jsonrpc": "2.0", "id": late_resumes.pop()}, **refused))
+    elif method == "session/load" and os.environ.get("MOCK_LOAD_LATE") == "1":
+        late_resumes.append(rid)
+    elif method == "session/load" and os.environ.get("MOCK_LOAD_OK") == "1":
+        send({"jsonrpc": "2.0", "id": rid, "result": controls()})
     elif method in ("session/load", "session/resume"):
         send({"jsonrpc": "2.0", "id": rid,
               "error": {"code": -32603, "message": "reopen reached the agent"}})
@@ -308,10 +461,10 @@ pub(crate) fn find_python() -> Option<&'static str> {
 }
 
 /// Applies the 1 s idle window for the lifetime of the guard.
-struct IdleTimeoutGuard;
+pub(crate) struct IdleTimeoutGuard;
 
 impl IdleTimeoutGuard {
-    fn set(secs: u64) -> Self {
+    pub(crate) fn set(secs: u64) -> Self {
         set_turn_idle_timeout_override(Some(secs));
         Self
     }
@@ -905,6 +1058,37 @@ async fn cancel_during_oauth_lock_retry_backoff_ends_promptly_without_resending(
 
     // Turn claim was released cleanly so the next prompt runs.
     assert_eq!(h.run("ok", "t2").await.unwrap(), StopReason::EndTurn);
+    h.finish().await;
+}
+
+/// A cancel that names a turn never hits the one that runs after it, nor the
+/// approval that one waits for.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cancel_that_names_a_turn_leaves_every_other_turn_alone() {
+    let Some(mut h) = Harness::start().await else {
+        return;
+    };
+    let cancel = |turn: &str| {
+        let (acp, turn) = (h.acp.clone(), turn.to_string());
+        let (agent, session) = (h.agent_id.clone(), h.session_id.clone());
+        async move { acp.cancel_turn(&agent, session, turn).await }
+    };
+    assert_eq!(cancel("t1").await, Ok(false), "nothing runs");
+    let waiter = spawn_turn(&h, "ask", "t2").await;
+    wait_for_activity(&h, |a| a.pending_permissions == 1).await;
+
+    assert_eq!(cancel("t1").await, Ok(false));
+    let activity = h.acp.agent_activity(&h.agent_id).await.expect("probe");
+    assert_eq!(activity.active_turns, 1);
+    assert_eq!(activity.pending_permissions, 1);
+
+    assert_eq!(cancel("t2").await, Ok(true));
+    let outcome = tokio::time::timeout(RUN_TIMEOUT, waiter)
+        .await
+        .expect("cancelled turn resolves")
+        .expect("turn task joined");
+    assert_eq!(outcome, Ok(StopReason::Cancelled));
+    let _ = h.events_through_terminator().await;
     h.finish().await;
 }
 

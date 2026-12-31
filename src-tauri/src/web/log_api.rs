@@ -29,6 +29,9 @@ use parking_lot::Mutex;
 use serde::Deserialize;
 
 use crate::commands::{sanitize_log_field, MAX_FRONTEND_FIELD_LEN};
+use crate::telemetry::client::{self, ClientKind, Occurrence};
+use crate::telemetry::exception::{FrontendError, FrontendFrame};
+use crate::telemetry::program::ClientBuild;
 use crate::web::auth::BearerVerified;
 use crate::web::capabilities::{write_decision, WriteFlags};
 use crate::web::fs_api::{check_local_only, IpcBody};
@@ -36,7 +39,10 @@ use crate::web::ws::AppState;
 
 const FRONTEND_FIELDS: usize = 4;
 const MAX_UTF8_CHAR_BYTES: usize = 4;
-pub const MAX_BODY_BYTES: usize = FRONTEND_FIELDS * MAX_UTF8_CHAR_BYTES * MAX_FRONTEND_FIELD_LEN;
+/// Room for the renderer's parsed stack frames on top of the text fields.
+const MAX_FRAME_BYTES: usize = 64 * 1024;
+pub const MAX_BODY_BYTES: usize =
+    FRONTEND_FIELDS * MAX_UTF8_CHAR_BYTES * MAX_FRONTEND_FIELD_LEN + MAX_FRAME_BYTES;
 
 /// Process-wide: tunnelled peers share one loopback address, so a per-peer
 /// budget could not tell them apart.
@@ -98,6 +104,50 @@ pub struct FrontendErrorRequest {
     pub source: Option<String>,
     pub stack: Option<String>,
     pub component_stack: Option<String>,
+    #[serde(default)]
+    pub error_type: Option<String>,
+    #[serde(default)]
+    pub frames: Option<Vec<FrontendFrame>>,
+    /// `react-web`, `react-desktop`, `rune-web` or `rune-desktop`.
+    #[serde(default)]
+    pub client: Option<String>,
+    /// Where a panic struck, as `file:line:col`.
+    #[serde(default)]
+    pub location: Option<String>,
+    /// A UUID the client keeps for each error, so one sent again counts once.
+    #[serde(default)]
+    pub report_id: Option<String>,
+    /// How long ago the error happened.
+    #[serde(default)]
+    pub age_ms: Option<f64>,
+    /// The version of the app that failed, from an app that is no page of this host.
+    #[serde(default)]
+    pub version: Option<String>,
+    /// The operating system of that app, as Rust names it.
+    #[serde(default)]
+    pub os: Option<String>,
+    /// How long ago this host served the page that failed.
+    #[serde(default)]
+    pub page_age_ms: Option<f64>,
+}
+
+impl FrontendErrorRequest {
+    fn error(&self) -> FrontendError<'_> {
+        FrontendError {
+            client: self.client.as_deref().and_then(ClientKind::from_wire),
+            source: self.source.as_deref(),
+            error_type: self.error_type.as_deref(),
+            message: &self.message,
+            frames: self.frames.as_deref().unwrap_or_default(),
+            location: self.location.as_deref(),
+            stack: self.stack.as_deref(),
+            build: ClientBuild {
+                version: self.version.as_deref(),
+                os: self.os.as_deref(),
+                page_age_ms: self.page_age_ms,
+            },
+        }
+    }
 }
 
 async fn frontend_error(
@@ -134,6 +184,10 @@ async fn frontend_error(
         return (StatusCode::OK, Json(forbidden));
     }
 
+    client::record_frontend(
+        &req.error(),
+        Occurrence::parse(req.report_id.as_deref(), req.age_ms, chrono::Utc::now()),
+    );
     let context = sanitize_log_field(&req.source.unwrap_or_else(|| "renderer".to_string()));
     let message = sanitize_log_field(&req.message);
     let stack_part = req

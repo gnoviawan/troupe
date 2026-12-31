@@ -3,6 +3,7 @@
 //! actions (`explorer-header.tsx`), the row menu (`FileTreeContextMenu.tsx`) and the delete
 //! confirm.
 
+use crate::ThinBar as _;
 use crate::overlay::FieldMenu as _;
 use std::hash::{Hash, Hasher};
 
@@ -13,7 +14,7 @@ use theme::Tokens;
 
 use super::{Explorer, FileDrag, MenuAt};
 use crate::overlay::{ConfirmDialog, ConfirmVariant, Menu, MenuItem};
-use crate::type_::sans;
+use crate::type_::{MONO_XS, TEXT_XS, TEXT_XS_MEDIUM};
 
 type Get<S> = fn(&S) -> &Explorer;
 type Lens<S> = fn(&mut S) -> &mut Explorer;
@@ -129,7 +130,7 @@ fn body<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static Tokens, hooks
         .min_h(0.0)
         .focusable(true)
         .on_key(move |s: &mut S, key, tx| on_key(s, lens, key, tx))
-        .child(viewport)
+        .child(viewport.thin_bar(t))
 }
 
 fn tree_list<S: 'static>(x: &Explorer, get: Get<S>, lens: Lens<S>, t: &'static Tokens, hooks: Hooks<S>) -> El {
@@ -246,8 +247,8 @@ fn state(t: &Tokens, glyph_name: &str, ink: rune::Color, title: &str, line: &str
         .px(24.0)
         .py(40.0)
         .child(tile)
-        .child(text(title.to_owned()).font(sans(12.0, 500.0, 16.0)).color(c.foreground))
-        .child(text(line.to_owned()).font(sans(11.0, 400.0, 16.0)).color(c.muted_foreground).align(rune::Align::Center));
+        .child(text(title.to_owned()).font(TEXT_XS_MEDIUM).color(c.foreground))
+        .child(text(line.to_owned()).font(TEXT_XS).color(c.muted_foreground).align(rune::Align::Center));
     if let Some(action) = action {
         out = out.child(action.mt(4.0));
     }
@@ -266,7 +267,7 @@ fn loading(t: &Tokens) -> El {
                 .items_center()
                 .gap(6.0)
                 .pl(indent(depth) + 16.0)
-                .child(el().size(14.0, 14.0).radius(2.0).fill(bar))
+                .child(el().size(14.0, 14.0).radius(4.0).fill(bar))
                 .child(el().size(width, 8.0).radius(4.0).fill(bar)),
         );
     }
@@ -279,7 +280,7 @@ fn tree_style(t: &Tokens, k: &rune_kit::Kit) -> TreeStyle {
         .hover(c.foreground.alpha(0.03))
         .radius(6.0)
         .gap(6.0)
-        .label(sans(12.0, 400.0, 16.0), c.secondary_foreground, c.foreground)
+        .label(TEXT_XS, c.secondary_foreground, c.foreground)
         .chevron_colors(c.muted_foreground.alpha(0.7), c.muted_foreground.alpha(0.7));
     style.row_height = ROW;
     style.indent = 14.0;
@@ -317,7 +318,7 @@ fn entry_row<S: 'static>(x: &Explorer, lens: Lens<S>, t: &'static Tokens, entry:
             item = item.trailing(
                 text(mark.letter())
                     .key("git")
-                    .font(crate::type_::mono(crate::type_::MICRO, 400.0, 16.0))
+                    .font(MONO_XS)
                     .color(mark_color(t, mark))
                     .w(14.0)
                     .ml(4.0)
@@ -368,7 +369,7 @@ fn entry_row<S: 'static>(x: &Explorer, lens: Lens<S>, t: &'static Tokens, entry:
             x.menu = Some(MenuAt { path: menu_path.clone(), at });
         });
     if selection == Selection::Multi {
-        e = e.fill(c.foreground.alpha(0.06)).radius(6.0);
+        e = e.fill(c.foreground.alpha(0.1)).radius(6.0);
     }
     if !entry.dir {
         e = e.on_drag(move |s: &mut S, d: &mut Drag, _tx| {
@@ -418,11 +419,11 @@ fn detached_name<S: 'static>(x: &Explorer, lens: Lens<S>, t: &'static Tokens) ->
 fn name_row<S: 'static>(x: &Explorer, lens: Lens<S>, t: &'static Tokens, depth: u32, dir: bool, key: &str) -> El {
     let c = &t.colors;
     let (label, placeholder) = match &x.tree.inline {
-        Some(Inline::Rename { .. }) => ("New name", "New name..."),
-        Some(Inline::Create { kind: Kind::Folder, .. }) => ("New folder name", "Folder name..."),
-        _ => ("New file name", "File name..."),
+        Some(Inline::Rename { .. }) => ("New name", "New name…"),
+        Some(Inline::Create { kind: Kind::Folder, .. }) => ("New folder name", "Folder name…"),
+        _ => ("New file name", "File name…"),
     };
-    let field = text_input(&x.name, sans(12.0, 400.0, 16.0))
+    let field = text_input(&x.name, TEXT_XS)
         .key(NAME_KEY)
         .single_line()
         .align_y(rune::Align::Center)
@@ -479,7 +480,7 @@ pub fn header_actions<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static
         if disabled { b.opacity(0.5).focusable(false) } else { b }
     };
     let create = |kind: Kind| move |s: &mut S, tx: &mut Tx| act(s, lens, Event::StartCreate { parent: None, kind }, tx);
-    let mut out = vec![button("FilePlus", "New File"), button("FolderPlus", "New Folder"), button("ChevronsDownUp", "Collapse All")];
+    let mut out = vec![button("FilePlus", "New file"), button("FolderPlus", "New folder"), button("ChevronsDownUp", "Collapse all")];
     if !disabled {
         out[0] = std::mem::replace(&mut out[0], el()).on_press(create(Kind::File));
         out[1] = std::mem::replace(&mut out[1], el()).on_press(create(Kind::Folder));
@@ -511,15 +512,22 @@ pub fn layer<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static Tokens, 
     confirm(s, get, lens, t, layer);
 }
 
+/// The delete confirm's question: the model's sentence without the warning, which is the message.
+fn delete_question(targets: &[Entry]) -> String {
+    let words = model::explorer::delete_message(targets);
+    words.strip_suffix(" This cannot be undone.").unwrap_or(&words).to_owned()
+}
+
 /// The delete confirm, when open (the tree's and the phone's).
 pub fn confirm<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static Tokens, layer: &mut Vec<El>) {
     let x = get(s);
     let targets = &x.tree.deleting;
     if !targets.is_empty() {
-        ConfirmDialog::new(DELETE, model::explorer::delete_title(targets), model::explorer::delete_message(targets))
+        ConfirmDialog::new(DELETE, delete_question(targets), "This cannot be undone.")
             .variant(ConfirmVariant::Danger)
             .confirm_label("Delete")
             .loading(x.tree.busy)
+            .loading_label("Deleting…")
             .open(true)
             .on_cancel(move |s: &mut S| lens(s).step(Event::CancelDelete))
             .on_confirm(move |s: &mut S| lens(s).step(Event::ConfirmDelete))
@@ -540,11 +548,11 @@ fn row_menu<S: 'static>(tree: &model::explorer::Explorer, entry: &Entry, at: run
     if entry.dir {
         let (file_in, folder_in) = (path.clone(), path.clone());
         menu = menu
-            .item(MenuItem::new("New File").icon(glyph("FilePlus")).on_select_tx(move |s: &mut S, tx: &mut Tx| {
+            .item(MenuItem::new("New file").icon(glyph("FilePlus")).on_select_tx(move |s: &mut S, tx: &mut Tx| {
                 close(s);
                 act(s, lens, Event::StartCreate { parent: Some(file_in.clone()), kind: Kind::File }, tx);
             }))
-            .item(MenuItem::new("New Folder").icon(glyph("FolderPlus")).on_select_tx(move |s: &mut S, tx: &mut Tx| {
+            .item(MenuItem::new("New folder").icon(glyph("FolderPlus")).on_select_tx(move |s: &mut S, tx: &mut Tx| {
                 close(s);
                 act(s, lens, Event::StartCreate { parent: Some(folder_in.clone()), kind: Kind::Folder }, tx);
             }))
@@ -575,7 +583,7 @@ fn row_menu<S: 'static>(tree: &model::explorer::Explorer, entry: &Entry, at: run
             close(s);
             act(s, lens, Event::StartRename(renamed.clone()), tx);
         }))
-        .item(MenuItem::new("Copy Path").icon(glyph("Copy")).on_select_tx(move |s: &mut S, tx: &mut Tx| {
+        .item(MenuItem::new("Copy path").icon(glyph("Copy")).on_select_tx(move |s: &mut S, tx: &mut Tx| {
             close(s);
             tx.copy(copied.clone());
         }));
@@ -584,19 +592,19 @@ fn row_menu<S: 'static>(tree: &model::explorer::Explorer, entry: &Entry, at: run
         menu = menu.separator();
     }
     if entry.dir {
-        menu = menu.item(MenuItem::new("Open in Terminal").icon(glyph("Terminal")).on_select(move |s: &mut S| {
+        menu = menu.item(MenuItem::new("Open in terminal").icon(glyph("Terminal")).on_select(move |s: &mut S| {
             close(s);
             (hooks.open_terminal)(s, &terminal);
         }));
     }
     if let Some(open) = open_external {
-        menu = menu.item(MenuItem::new("Open with External App").icon(glyph("ExternalLink")).on_select(move |s: &mut S| {
+        menu = menu.item(MenuItem::new("Open with external app").icon(glyph("ExternalLink")).on_select(move |s: &mut S| {
             close(s);
             open(s, &external);
         }));
     }
     if let Some(reveal) = hooks.reveal {
-        menu = menu.item(MenuItem::new("Show in File Manager").icon(glyph("FolderOpen")).on_select(move |s: &mut S| {
+        menu = menu.item(MenuItem::new("Show in file manager").icon(glyph("FolderOpen")).on_select(move |s: &mut S| {
             close(s);
             reveal(s, &revealed);
         }));

@@ -79,6 +79,16 @@ fn carrying(secret: String) -> impl Strategy<Value = String> {
                 .prop_map(move |head| format!("{head}{s}; Path=/"))
         },
         {
+            let s = secret.clone();
+            select(&["--password", "--api-key", "-token", "--client-secret"][..])
+                .prop_map(move |flag| format!("{flag} {s}"))
+        },
+        {
+            let s = secret.clone();
+            select(&["-u ", "--user ", "--user="][..])
+                .prop_map(move |flag| format!("curl {flag}me:{s}"))
+        },
+        {
             // Token shapes need a long body (a `ghp_` token has 36 characters after it).
             let s = format!("{secret}{secret}");
             select(&["sk-", "ghp_", "github_pat_", "xoxb-", "sk_live_"][..])

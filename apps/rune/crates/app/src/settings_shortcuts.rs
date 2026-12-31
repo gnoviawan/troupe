@@ -5,7 +5,7 @@ use model::shortcuts::{Shortcut, format_key_for_display};
 use rune::{El, col, row, text};
 use theme::Tokens;
 use ui::settings::{Tone, card, group, toned_notice_with};
-use ui::type_::sans;
+use ui::type_::{TEXT_XS, TEXT_XS_MEDIUM};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
@@ -93,11 +93,11 @@ fn shortcut_row(s: &State, t: &Tokens, shortcut: &Shortcut) -> El {
     keys = if recording {
         keys.fill(c.background).border(1.0, if conflict.is_some() { c.destructive } else { c.ring })
     } else {
-        keys.hover(c.foreground.alpha(0.04))
+        keys.hover(c.row_hover).press(c.foreground.alpha(0.06))
     };
     if shown.is_empty() {
         let word = if recording { "Press keys…" } else { "Not set" };
-        keys = keys.child(text(word).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground));
+        keys = keys.child(text(word).font(TEXT_XS).color(c.muted_foreground));
     } else {
         let ink = if customized || pending.is_some() { c.foreground } else { c.secondary_foreground };
         for (i, part) in format_key_for_display(shown, platform).split('+').enumerate() {
@@ -113,7 +113,7 @@ fn shortcut_row(s: &State, t: &Tokens, shortcut: &Shortcut) -> El {
     });
     let mut line = row().key("line").w_full().min_h(24.0).gap(12.0).items_center().child(
         text(shortcut.label.clone())
-            .font(sans(12.0, 400.0, 16.0))
+            .font(TEXT_XS)
             .color(c.foreground)
             .single_line()
             .truncate()
@@ -126,7 +126,7 @@ fn shortcut_row(s: &State, t: &Tokens, shortcut: &Shortcut) -> El {
             .child(
                 text(format!("Default {}", format_key_for_display(&shortcut.default_key, platform)))
                     .key("default")
-                    .font(sans(12.0, 400.0, 16.0))
+                    .font(TEXT_XS)
                     .color(c.muted_foreground)
                     .single_line(),
             )
@@ -178,7 +178,7 @@ fn keycap(t: &Tokens, key: &str, part: &str, ink: rune::Color) -> El {
         .justify_center()
         .items_center()
         .border(1.0, t.colors.border)
-        .child(text(part.to_owned()).font(sans(12.0, 500.0, 16.0)).color(ink).single_line())
+        .child(text(part.to_owned()).font(TEXT_XS_MEDIUM).color(ink).single_line())
 }
 
 pub fn shortcuts(s: &State, t: &'static Tokens, coarse: bool) -> Vec<El> {
@@ -210,7 +210,6 @@ pub fn shortcuts(s: &State, t: &'static Tokens, coarse: bool) -> Vec<El> {
         .icon(theme::icons::named("RotateCcw").expect("bundled icon"))
         .build(t)
         .key("reset-shortcuts")
-        .h(32.0)
         .label("Reset all shortcuts")
         .on_press(|s: &mut State| s.overlays.open(RESET_SHORTCUTS));
     let mut out = vec![
@@ -274,7 +273,7 @@ fn no_match(s: &State, t: &Tokens) -> El {
         .gap(12.0)
         .px(16.0)
         .py(32.0)
-        .child(text(format!("No shortcuts match \"{query}\".")).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).wrap())
+        .child(text(format!("No shortcuts match \"{query}\".")).font(TEXT_XS).color(c.muted_foreground).wrap())
         .child(clear);
     card(t, "shortcuts-empty", vec![body])
 }

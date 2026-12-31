@@ -76,9 +76,18 @@ fn rig() -> Rig {
                 format!("command={} auth={} cookie={}", has("x-command-id"), has("authorization"), has("cookie"))
             }),
         )
+        .route(
+            "/fs/approving",
+            get(|request: axum::extract::Request| async move {
+                let off = request.extensions().get::<crate::web::auth::approving_off::ApprovingOff>().is_some();
+                if off { "off" } else { "on" }
+            }),
+        )
         .route("/fs/size", get(|| async { vec![b'x'; HTTP_INVOKE_MAX_RESPONSE_BYTES] }))
         .route("/fs/oversize", get(|| async { vec![b'x'; HTTP_INVOKE_MAX_RESPONSE_BYTES + 1] }))
         .route("/fs/echo-len", post(|body: axum::body::Bytes| async move { body.len().to_string() }))
+        .route("/mcp-servers/call", post(|| async { "called" }))
+        .route("/skills", get(|| async { "skill list" }))
         .route("/server/config", get(|| async { "host control" }));
     let router = maybe_gate_api(
         Some(auth),
@@ -94,6 +103,7 @@ fn device(rig: &Rig, id: &str) -> HttpBridgeOrigin {
     HttpBridgeOrigin {
         principal: Some(DevicePrincipal::Device { device_id: device.id, access: device.access, approval: device.approval }),
         proxied: false,
+        approving_off: false,
     }
 }
 
@@ -163,10 +173,75 @@ async fn a_bridged_request_without_a_principal_is_unauthorized_like_http_without
     let mut request = bridge_request("GET", "/fs/test", None);
     // A client-supplied credential header is never forwarded.
     request.headers.insert("authorization".into(), "Bearer legacy-bearer".into());
-    let reply = invoke(rig.router.clone(), HttpBridgeOrigin { principal: None, proxied: false }, peer(), request)
+    let reply = invoke(rig.router.clone(), HttpBridgeOrigin { principal: None, proxied: false, approving_off: false }, peer(), request)
         .await
         .unwrap();
     assert_eq!(reply.status, 401);
+}
+
+#[tokio::test]
+async fn a_view_only_device_lists_skills_but_cannot_write_under_them() {
+    let rig = rig();
+    let (status, body) = direct(&rig, "GET", "/skills?projectRoot=%2Fapp", &rig.viewer_token, "").await;
+    let reply = invoke(
+        rig.router.clone(),
+        device(&rig, "viewer"),
+        peer(),
+        bridge_request("GET", "/skills?projectRoot=%2Fapp", None),
+    )
+    .await
+    .unwrap();
+    assert_eq!((status, body.as_slice()), (StatusCode::OK, b"skill list".as_slice()));
+    assert_eq!((reply.status, body_of(&reply)), (200, b"skill list".to_vec()));
+
+    let reply = invoke(rig.router.clone(), device(&rig, "viewer"), peer(), bridge_request("POST", "/skills", Some(b"{}")))
+        .await
+        .unwrap();
+    assert_eq!(reply.status, 403);
+    assert_eq!(serde_json::from_slice::<serde_json::Value>(&body_of(&reply)).unwrap()["code"], "READ_ONLY");
+
+    let nobody = HttpBridgeOrigin { principal: None, proxied: false, approving_off: false };
+    let reply = invoke(rig.router.clone(), nobody, peer(), bridge_request("GET", "/skills", None))
+        .await
+        .unwrap();
+    assert_eq!(reply.status, 401);
+}
+
+/// `http.invoke` carries every method, so a write route added under `/skills`
+/// would open to the socket with it. The route table is fenced against the
+/// router (`openapi`), so it names every route this prefix reaches.
+#[test]
+fn the_skills_prefix_reaches_read_routes_only() {
+    let reached: Vec<(&str, &str)> = crate::web::openapi::ROUTES
+        .iter()
+        .filter(|route| route.path.starts_with("/skills"))
+        .filter(|route| http_invoke_path_allowed(&route.path.replace("{name}", "review")))
+        .map(|route| (route.method.as_str(), route.path))
+        .collect();
+    assert_eq!(reached, [("get", "/skills"), ("get", "/skills/{name}")]);
+}
+
+/// The other `/mcp-servers` routes start servers and hold sign-ins.
+#[test]
+fn a_card_tool_call_is_the_only_mcp_route_reached() {
+    let reached: Vec<(&str, &str)> = crate::web::openapi::ROUTES
+        .iter()
+        .filter(|route| route.path.starts_with("/mcp-servers"))
+        .filter(|route| http_invoke_path_allowed(route.path))
+        .map(|route| (route.method.as_str(), route.path))
+        .collect();
+    assert_eq!(reached, [("post", "/mcp-servers/call")]);
+}
+
+#[tokio::test]
+async fn a_view_only_device_cannot_call_a_card_tool() {
+    let rig = rig();
+    let call = || bridge_request("POST", "/mcp-servers/call", Some(b"{}"));
+    let reply = invoke(rig.router.clone(), device(&rig, "viewer"), peer(), call()).await.unwrap();
+    assert_eq!(reply.status, 403);
+    assert_eq!(serde_json::from_slice::<serde_json::Value>(&body_of(&reply)).unwrap()["code"], "READ_ONLY");
+    let reply = invoke(rig.router.clone(), device(&rig, "full"), peer(), call()).await.unwrap();
+    assert_eq!((reply.status, body_of(&reply)), (200, b"called".to_vec()));
 }
 
 #[tokio::test]
@@ -217,4 +292,19 @@ async fn request_and_response_bodies_are_capped() {
         .await
         .unwrap_err();
     assert_eq!(refusal.code, TOO_LARGE_CODE);
+}
+
+#[tokio::test]
+async fn a_bridged_request_carries_the_approving_marker_like_direct_http() {
+    let rig = rig();
+    rig.live.registry.write().set_can_approve(rig.live.dir(), "full", false).unwrap();
+    let (_, body) = direct(&rig, "GET", "/fs/approving", &rig.full_token, "").await;
+    assert_eq!(body, b"off");
+    for (approving_off, expected) in [(true, b"off".as_slice()), (false, b"on".as_slice())] {
+        let origin = HttpBridgeOrigin { approving_off, ..device(&rig, "full") };
+        let reply = invoke(rig.router.clone(), origin, peer(), bridge_request("GET", "/fs/approving", None))
+            .await
+            .unwrap();
+        assert_eq!(body_of(&reply), expected);
+    }
 }

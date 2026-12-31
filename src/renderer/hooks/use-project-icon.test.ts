@@ -1,16 +1,25 @@
 import { renderHook, waitFor } from '@testing-library/react'
+import { act } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { resetProjectCustomIconsForTest, setProjectCustomIcon } from '@/lib/project-custom-icons'
 import { mockProject } from '@/lib/test-utils/store'
 import { useProjectStore } from '@/stores/project-store'
-import { useProjectIcon } from './use-project-icon'
+import { customIconUpdate, useProjectIcon } from './use-project-icon'
 
-const { mockGetProjectIcon, mockLogFrontendError } = vi.hoisted(() => ({
+const { mockGetProjectIcon, mockLogFrontendError, mockPersistence } = vi.hoisted(() => ({
   mockGetProjectIcon: vi.fn(),
-  mockLogFrontendError: vi.fn()
+  mockLogFrontendError: vi.fn(),
+  mockPersistence: {
+    read: vi.fn(),
+    write: vi.fn(),
+    delete: vi.fn(),
+    watchShared: vi.fn()
+  }
 }))
 
 vi.mock('@/lib/api', () => ({
-  gitApi: { getProjectIcon: mockGetProjectIcon }
+  gitApi: { getProjectIcon: mockGetProjectIcon },
+  persistenceApi: mockPersistence
 }))
 vi.mock('@/lib/log-api', () => ({
   logFrontendError: mockLogFrontendError
@@ -45,6 +54,12 @@ function deferred<T>() {
 describe('useProjectIcon', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    resetProjectCustomIconsForTest()
+    // No custom icon stored on the host unless a test says so.
+    mockPersistence.read.mockResolvedValue({ success: false, code: 'FILE_NOT_FOUND', error: '' })
+    mockPersistence.write.mockResolvedValue({ success: true, data: undefined })
+    mockPersistence.delete.mockResolvedValue({ success: true, data: undefined })
+    mockPersistence.watchShared.mockReturnValue(() => undefined)
     seed([])
   })
 
@@ -178,5 +193,126 @@ describe('useProjectIcon', () => {
     }))
     await Promise.resolve()
     expect(mockGetProjectIcon).toHaveBeenCalledTimes(1)
+  })
+
+  it('never resolves over a custom icon stored on the device while the shared key is unread', async () => {
+    mockGetProjectIcon.mockResolvedValue(ICON)
+    mockPersistence.read.mockReturnValue(new Promise(() => undefined))
+    const custom = {
+      dataUri: 'data:image/png;base64,Q1VTVE9N',
+      mime: 'image/png',
+      source: 'custom' as const
+    }
+    seed([mockProject({ id: 'a', path: '/repo/a', icon: custom })])
+    renderHook(() => useProjectIcon())
+    await waitFor(() => expect(mockPersistence.read).toHaveBeenCalled())
+    await Promise.resolve()
+    expect(mockGetProjectIcon).not.toHaveBeenCalled()
+    expect(useProjectStore.getState().projects[0].icon).toEqual(custom)
+  })
+
+  it('mirrors the shared custom icon over a resolved one and stops resolving', async () => {
+    mockGetProjectIcon.mockResolvedValue(ICON)
+    mockPersistence.read.mockResolvedValue({
+      success: true,
+      data: { dataUri: 'data:image/png;base64,U0hBUkVE', mime: 'image/png', source: 'custom' }
+    })
+    seed([mockProject({ id: 'a', path: '/repo/a', icon: { ...ICON, fetchedAt: Date.now() } })])
+    renderHook(() => useProjectIcon())
+    await waitFor(() => {
+      const icon = useProjectStore.getState().projects[0].icon
+      expect(icon?.source).toBe('custom')
+      expect(icon?.dataUri).toBe('data:image/png;base64,U0hBUkVE')
+    })
+    expect(mockGetProjectIcon).not.toHaveBeenCalled()
+  })
+
+  it('drops a resolve that lands after a custom icon was set', async () => {
+    const pending = deferred<typeof ICON>()
+    mockGetProjectIcon.mockReturnValue(pending.promise)
+    seed([mockProject({ id: 'a', path: '/repo/a' })])
+    renderHook(() => useProjectIcon())
+    await waitFor(() => expect(mockGetProjectIcon).toHaveBeenCalledTimes(1))
+    const custom = {
+      dataUri: 'data:image/png;base64,TkVX',
+      mime: 'image/png',
+      source: 'custom' as const
+    }
+    await act(async () => {
+      expect(await setProjectCustomIcon('a', custom)).toBeNull()
+    })
+    await waitFor(() => expect(useProjectStore.getState().projects[0].icon?.source).toBe('custom'))
+    await act(async () => {
+      pending.resolve(ICON)
+      await pending.promise
+    })
+    expect(useProjectStore.getState().projects[0].icon?.dataUri).toBe(custom.dataUri)
+  })
+
+  it('Reset to default clears the custom icon and resolves the default again', async () => {
+    mockGetProjectIcon.mockResolvedValue(ICON)
+    mockPersistence.read.mockResolvedValue({
+      success: true,
+      data: { dataUri: 'data:image/png;base64,Q1VTVE9N', mime: 'image/png', source: 'custom' }
+    })
+    seed([mockProject({ id: 'a', path: '/repo/a' })])
+    renderHook(() => useProjectIcon())
+    await waitFor(() => expect(useProjectStore.getState().projects[0].icon?.source).toBe('custom'))
+    await act(async () => {
+      expect(await setProjectCustomIcon('a', null)).toBeNull()
+    })
+    expect(mockPersistence.delete).toHaveBeenCalledWith('project-icons/a')
+    await waitFor(() => {
+      const icon = useProjectStore.getState().projects[0].icon
+      expect(icon?.source).toBe('file')
+      expect(icon?.dataUri).toBe(ICON.dataUri)
+    })
+    expect(mockGetProjectIcon).toHaveBeenCalledWith('/repo/a')
+  })
+
+  it('applies a custom icon another device saves through the shared key watch', async () => {
+    const listeners = new Map<string, (change: { exists: boolean; data?: unknown }) => void>()
+    mockPersistence.watchShared.mockImplementation((key: string, listener) => {
+      listeners.set(key, listener)
+      return () => undefined
+    })
+    mockGetProjectIcon.mockResolvedValue(null)
+    seed([mockProject({ id: 'a', path: '/repo/a' })])
+    renderHook(() => useProjectIcon())
+    await waitFor(() => expect(listeners.has('project-icons/a')).toBe(true))
+    act(() => {
+      listeners.get('project-icons/a')?.({
+        exists: true,
+        data: { dataUri: 'data:image/png;base64,UkVNT1RF', mime: 'image/png', source: 'custom' }
+      })
+    })
+    await waitFor(() =>
+      expect(useProjectStore.getState().projects[0].icon?.dataUri).toBe(
+        'data:image/png;base64,UkVNT1RF'
+      )
+    )
+  })
+})
+
+describe('customIconUpdate', () => {
+  const custom = {
+    dataUri: 'data:image/png;base64,QQ==',
+    mime: 'image/png',
+    source: 'custom' as const
+  }
+
+  it('changes nothing while the key is unread', () => {
+    expect(customIconUpdate({ icon: custom }, undefined)).toBeNull()
+    expect(customIconUpdate({ icon: undefined }, undefined)).toBeNull()
+  })
+
+  it('stores a custom icon the project does not show yet', () => {
+    expect(customIconUpdate({ icon: ICON }, custom)).toBe(custom)
+    expect(customIconUpdate({ icon: custom }, custom)).toBeNull()
+  })
+
+  it('clears only a custom icon when the key is gone', () => {
+    expect(customIconUpdate({ icon: custom }, null)).toBe('clear')
+    expect(customIconUpdate({ icon: ICON }, null)).toBeNull()
   })
 })

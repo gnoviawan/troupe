@@ -40,7 +40,7 @@ import {
   parseReuseKey
 } from '../acp-reuse-keys'
 import { _resetComposerSessionsForTesting } from './composer-options'
-import { ephemeralSessionIds } from './ephemeral-ids'
+import { ephemeralSessionIds, stoppingAgentIds } from './ephemeral-ids'
 import {
   isReusableStatus,
   keepCreatedAt,
@@ -293,8 +293,13 @@ export function persistSession(
     continuedFrom: existingEntry?.continuedFrom,
     startedBy: existingEntry?.startedBy,
     // A local projection must keep `kind: quick`. Dropping it hides the chat
-    // from the Quick chats list until the next host refetch.
-    kind: session.kind ?? existingEntry?.kind
+    // from the Quick chats list until the next host refetch. A crew chat
+    // stays one: it is `quick` as a session and `crew` in the list. The row
+    // says which, and only before the first list what the host said on open.
+    kind:
+      existingEntry?.kind === 'crew' || (!existingEntry && session.crew)
+        ? 'crew'
+        : (session.kind ?? existingEntry?.kind)
   }
   const nextIndex = [entry, ...state.sessionIndex.filter((e) => e.id !== sessionId)]
   setIndex(nextIndex)
@@ -580,6 +585,18 @@ export const sessionReopenGenerations = new Map<SessionId, number>()
 export const handoffOnlyTurnIds = new Set<string>()
 
 /**
+ * Chats whose last prompt came from another device while they were stopped
+ * here. That prompt is not the one that failed, so a Retry sends nothing.
+ */
+export const chatsContinuedElsewhere = new Set<SessionId>()
+
+/** Runs for each new last prompt of a chat, and when its transcript goes. */
+export function setContinuedElsewhere(sessionId: SessionId, continued: boolean): void {
+  if (continued) chatsContinuedElsewhere.add(sessionId)
+  else chatsContinuedElsewhere.delete(sessionId)
+}
+
+/**
  * Wire `turnId` of the turn THIS client dispatched and has not yet closed, per
  * session. A terminator citing a different turn id is a stale one (a replay of
  * an earlier turn) and must not end the current turn.
@@ -594,6 +611,38 @@ export const activeWirePromptTurns = new Map<SessionId, string>()
  * `activeWirePromptTurns` delete so it stays bounded.
  */
 export const echoedWirePromptTurns = new Map<SessionId, string>()
+
+/**
+ * Per session, the `turnId` of another device's turn that runs. This client's
+ * own prompt can cover it until the host answers.
+ */
+export const otherPromptTurns = new Map<SessionId, string>()
+
+/** The host told of a prompt: unless this client sent it, another device's turn runs. */
+export function noteOtherPromptTurn(sessionId: SessionId, turnId: string): void {
+  if (activeWirePromptTurns.get(sessionId) !== turnId) otherPromptTurns.set(sessionId, turnId)
+}
+
+/** The open turn a chat goes back to when its own prompt did not start one. */
+export function otherOpenTurn(sessionId: SessionId): string | null {
+  const turnId = otherPromptTurns.get(sessionId)
+  return turnId === undefined ? null : `turn:${turnId}`
+}
+
+/**
+ * Per session, the `sendQueuedPromptNow` calls still out, which hold the
+ * queue, and whether one that settled wants it to go on.
+ */
+export const sendNowCalls = new Map<SessionId, { out: number; flush: boolean }>()
+
+/**
+ * Chats whose last "Send now" was refused: its prompt heads the queue. A late
+ * reply to another one leaves it there; the user's next "Send now" clears this.
+ */
+export const refusedSendNow = new Set<SessionId>()
+
+/** Wire `turnId`s the host refused: it never logged their prompts. */
+export const refusedPromptTurns = new Set<string>()
 
 /**
  * Queue resends for sessions whose prompt the host rejected as busy while this
@@ -632,6 +681,11 @@ export function claimPromptTurnEnd(turnId: string): boolean {
   return true
 }
 
+/** Whether the turn's `prompt_complete` already arrived here. */
+export function hasPromptTurnEnded(turnId: string): boolean {
+  return endedPromptTurnIds.has(turnId)
+}
+
 /** Test-only: reset command engine + journal + definite-rejection + turn-end tracking between tests. */
 export function _resetPromptReconcileForTesting(): void {
   __resetCommandEngineForTesting()
@@ -639,6 +693,10 @@ export function _resetPromptReconcileForTesting(): void {
   definiteSpawnRejections.clear()
   activeWirePromptTurns.clear()
   echoedWirePromptTurns.clear()
+  refusedPromptTurns.clear()
+  otherPromptTurns.clear()
+  sendNowCalls.clear()
+  refusedSendNow.clear()
   endedPromptTurnIds.clear()
 }
 
@@ -966,7 +1024,11 @@ export function ensureLiveAgent(
   }
 
   const existing = get().configToLiveAgent[reuseKey]
-  if (existing && isReusableStatus(get().agentStatus[existing])) {
+  if (
+    existing &&
+    isReusableStatus(get().agentStatus[existing]) &&
+    !stoppingAgentIds.has(existing)
+  ) {
     if (options.holder) holdAgent(existing, options.holder)
     return Promise.resolve(existing)
   }

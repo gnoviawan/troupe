@@ -318,6 +318,7 @@ async fn gated_call_without_capability_returns_err_and_does_not_send() {
         gate_close_session(&caps)?;
         send_command(&tx, |reply| AcpCommand::CloseSession {
             session_id: SessionId::new("s"),
+            only_idle: None,
             reply,
         })
         .await
@@ -339,6 +340,7 @@ async fn capable_call_enqueues_command() {
     let (reply_tx, _reply_rx) = oneshot::channel::<Result<(), String>>();
     tx.send(AcpCommand::CloseSession {
         session_id: SessionId::new("s"),
+        only_idle: None,
         reply: reply_tx,
     })
     .unwrap();
@@ -357,6 +359,7 @@ async fn send_command_errors_when_thread_gone() {
 
     let result: Result<(), String> = send_command(&tx, |reply| AcpCommand::CloseSession {
         session_id: SessionId::new("s"),
+        only_idle: None,
         reply,
     })
     .await;
@@ -395,27 +398,6 @@ async fn cancel_grace_forcibly_resolves_a_stuck_turn() {
         outcome,
         Ok(StopReason::Cancelled),
         "a stuck turn must be force-resolved as Cancelled after the grace window"
-    );
-}
-
-/// Shape test (like `cancel_grace_forcibly_resolves_a_stuck_turn`): mirrors
-/// the timeout-around-request pattern of the `LoadSession`/`ResumeSession`
-/// arms against a never-resolving future, using a short local bound so the
-/// is fast. The arms themselves need a live connection + sink fan-out and
-/// are not driven here; this covers the match shape plus the production
-/// timeout resolution below.
-#[tokio::test]
-async fn session_reopen_times_out_instead_of_hanging() {
-    const TEST_TIMEOUT: Duration = Duration::from_millis(50);
-    let request = std::future::pending::<Result<(), String>>();
-    let outcome = tokio::time::timeout(TEST_TIMEOUT, request).await;
-    let result: Result<(), String> = match outcome {
-        Ok(result) => result,
-        Err(_) => Err(format!("session/load timed out after {TEST_TIMEOUT:?}")),
-    };
-    assert!(
-        result.is_err_and(|e| e.contains("timed out")),
-        "a hung reopen must resolve to a timeout error"
     );
 }
 
@@ -609,6 +591,7 @@ async fn session_reopen_uses_legacy_models_and_marks_the_session_legacy() {
         Ok::<_, agent_client_protocol::Error>(WithLegacyModels {
             response: LoadSessionResponse::new(),
             legacy: Some(legacy_model_state()),
+            agent_elapsed: std::time::Duration::ZERO,
         })
     })
     .await
@@ -655,6 +638,7 @@ async fn session_reopen_config_model_option_wins_over_legacy_models() {
         Ok::<_, agent_client_protocol::Error>(WithLegacyModels {
             response: ResumeSessionResponse::new().config_options(vec![model_option]),
             legacy: Some(legacy_model_state()),
+            agent_elapsed: std::time::Duration::ZERO,
         })
     })
     .await
@@ -1212,7 +1196,11 @@ fn antigravity_gets_a_longer_initialize_budget_than_other_agents() {
     assert!(budget >= Duration::from_secs(90), "antigravity budget {budget:?}");
 
     let codex = sample_config("acp-registry:codex-acp", "codex", &[]);
-    assert_eq!(AgentRuntimeProfile::resolve(&codex).init_timeout, INIT_TIMEOUT);
+    let codex_budget = AgentRuntimeProfile::resolve(&codex).init_timeout;
+    assert!(codex_budget >= Duration::from_secs(60), "codex budget {codex_budget:?}");
+
+    let other = sample_config("acp-registry:gemini", "gemini", &[]);
+    assert_eq!(AgentRuntimeProfile::resolve(&other).init_timeout, INIT_TIMEOUT);
 }
 
 /// Antigravity's launcher removes its `%TEMP%\_MEI*` unpack folder 2.6-3.6s
@@ -1255,9 +1243,9 @@ fn initialize_timeout_env_var_overrides_every_agent() {
     assert_eq!(initialize_timeout(&codex), Duration::from_secs(45));
     assert_eq!(initialize_timeout(&antigravity), Duration::from_secs(45));
     std::env::set_var("TERMUL_ACP_INIT_TIMEOUT_SECS", "0");
-    assert_eq!(initialize_timeout(&codex), INIT_TIMEOUT);
+    assert_eq!(initialize_timeout(&codex), CODEX_INIT_TIMEOUT);
     std::env::set_var("TERMUL_ACP_INIT_TIMEOUT_SECS", "soon");
-    assert_eq!(initialize_timeout(&codex), INIT_TIMEOUT);
+    assert_eq!(initialize_timeout(&codex), CODEX_INIT_TIMEOUT);
 
     match preexisting {
         Some(v) => std::env::set_var("TERMUL_ACP_INIT_TIMEOUT_SECS", v),
@@ -1523,7 +1511,12 @@ async fn close_of_ephemeral_session_skips_finalize_without_error() {
 
     // Ephemeral close: never registered — finalize must be skipped, so no
     // error despite the unknown session id.
-    finalize_closed_session_if_durable(Some(&persistence), "sess-warm", true)
+    finalize_closed_session_if_durable(
+        Some(&persistence),
+        &AgentId("agent-1".to_string()),
+        "sess-warm",
+        true,
+    )
         .await
         .unwrap();
 
@@ -1536,14 +1529,24 @@ async fn close_of_ephemeral_session_skips_finalize_without_error() {
         })
         .await
         .unwrap();
-    finalize_closed_session_if_durable(Some(&persistence), "sess-durable", false)
+    finalize_closed_session_if_durable(
+        Some(&persistence),
+        &AgentId("agent-1".to_string()),
+        "sess-durable",
+        false,
+    )
         .await
         .unwrap();
 
     // …and the gate is load-bearing: with `was_ephemeral` false on a
     // never-registered id, the finalize error WOULD surface.
     let error =
-        finalize_closed_session_if_durable(Some(&persistence), "sess-never-registered", false)
+        finalize_closed_session_if_durable(
+            Some(&persistence),
+            &AgentId("agent-1".to_string()),
+            "sess-never-registered",
+            false,
+        )
             .await
             .unwrap_err();
     assert!(
@@ -1616,7 +1619,12 @@ async fn teardown_finalize_writer_stopped_is_not_a_persistence_failure() {
     // A real (non-benign) finalize failure surfaces the error — this is
     // the class that must stay on the error channel.
     let error =
-        finalize_closed_session_if_durable(Some(&persistence), "sess-never-registered", false)
+        finalize_closed_session_if_durable(
+            Some(&persistence),
+            &AgentId("agent-1".to_string()),
+            "sess-never-registered",
+            false,
+        )
             .await
             .unwrap_err();
     assert!(
@@ -2069,8 +2077,9 @@ async fn reopen_reservation_blocks_turns_without_suppressing_updates() {
     let state = Arc::new(Mutex::new(DriverState::new()));
     // Turn-before-reopen ordering: admission is refused while a turn lives.
     let handles = state.lock().try_begin_turn("sess-1").expect("turn starts");
-    assert!(
-        ReopenReservation::try_new(state.clone(), "sess-1".to_string()).is_none(),
+    assert_eq!(
+        ReopenReservation::try_new(state.clone(), "sess-1".to_string()).err(),
+        Some(crate::acp::session::ReopenRefused::TurnActive),
         "reopen reservation must be rejected while a turn is active"
     );
     let _ = state.lock().finish_turn("sess-1");
@@ -2489,7 +2498,7 @@ async fn resume_session_rejected_when_other_agent_owns_session_mid_turn() {
         "expected {ACP_SESSION_OWNED_BY_OTHER} prefix, got: {error}"
     );
     assert!(
-        error.contains("agent-original"),
+        error.contains("live agent agent-original with a turn in flight; stop that agent"),
         "the rejection names the owning agent: {error}"
     );
 }
@@ -3391,8 +3400,10 @@ async fn a_reopen_the_host_answered_keeps_the_live_token_and_plan_cache() {
         .plan_cached_for_test("sess-answered"));
 }
 
+/// No list at all means none of the user's servers. The agent still gets the
+/// host's own (#2881), so it holds a token beside the live agent's.
 #[tokio::test]
-async fn a_reopen_without_an_mcp_list_touches_no_tokens() {
+async fn a_reopen_without_an_mcp_list_still_gets_its_own_token() {
     let (manager, old_token) = manager_with_live_plan_token("sess-none-list");
     let agent = AgentId("agent-none-list".to_string());
     manager.install_test_agent_with_resume(agent.clone(), [].into_iter().collect());
@@ -3408,10 +3419,15 @@ async fn a_reopen_without_an_mcp_list_touches_no_tokens() {
         .await
         .expect("the fixture accepts session/resume");
 
-    assert_eq!(
-        manager.host_plan_server.tokens_bound_to("sess-none-list"),
-        vec![old_token]
-    );
+    let (_, new_token, _) = manager
+        .host_plan_server
+        .bound_credentials("agent-none-list", "sess-none-list")
+        .expect("the resuming agent holds a settled token");
+    let mut bound = manager.host_plan_server.tokens_bound_to("sess-none-list");
+    bound.sort();
+    let mut expected = vec![old_token, new_token];
+    expected.sort();
+    assert_eq!(bound, expected);
 }
 
 async fn resume_with_empty_user_list(manager: &AcpManager, agent: &AgentId, session_id: &str) {

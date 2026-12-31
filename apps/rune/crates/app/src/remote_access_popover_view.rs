@@ -4,52 +4,43 @@
 
 use model::device_changes::format_approval_code;
 use model::remote_access::{Lamp, copy};
-use rune::{Align, El, Side, col, el, row, text};
+use rune::{Align, El, Side, col, row, text};
 use theme::Tokens;
 use troupe_protocol::ws::DeviceAccess;
-use ui::paint::shadows;
-use ui::type_::{mono, sans};
+use ui::ThinBar as _;
+use ui::shell;
+use ui::type_::{TEXT_SM, TEXT_SM_SEMIBOLD, TEXT_XS, TEXT_XS_MEDIUM, mono};
 use ui::{Button, ButtonSize, ButtonVariant, CountBadge, Spinner};
 
 use crate::State;
 use crate::remote_access_popover::{BUTTON, JoinRequest, PopoverModel, ShareAction};
 use crate::settings_remote_access_view::lamp;
 
-/// The button's 8 px dot; a spinner while connecting (React `ButtonDot`).
-fn dot(t: &Tokens, lamp: Lamp) -> El {
+/// The status on the glyph's top-right corner: a spinner while connecting, a dot when this
+/// computer is shared or needs a look, nothing at rest. The 1.5 px ring in the rail colour
+/// keeps it apart from the glyph, as on the rail's chat icons.
+fn status_mark(t: &Tokens, lamp: Lamp) -> Option<El> {
     let c = &t.colors;
+    let mark = |size: f32| row().key("remote-button-status").absolute(23.0 - size / 2.0, 9.0 - size / 2.0).size(size, size).radius(size / 2.0).a11y_hidden();
     let fill = match lamp {
-        Lamp::Spinner => return Spinner::new().size(8.0).decorative().build(c.muted_foreground, false),
+        Lamp::Spinner => {
+            let spinner = Spinner::new().size(8.0).decorative().build(c.muted_foreground, false);
+            return Some(mark(10.0).center().fill(c.rail_ground).child(spinner));
+        }
         Lamp::Connection => c.connection,
         Lamp::Warning => c.warning,
-        Lamp::Muted | Lamp::None => c.muted_foreground.alpha(0.5),
+        Lamp::Muted | Lamp::None => return None,
     };
-    el().w(8.0).h(8.0).radius(4.0).fill(fill).a11y_hidden()
+    Some(mark(9.0).fill(fill).border(1.5, c.rail_ground))
 }
 
-/// The tool strip's labelled Remote button (React `RemoteButton`): the status dot over "Remote",
-/// as wide as the strip. Devices asking add their count; the name and tooltip read "Remote · 1 asking".
+/// The tool strip's Remote button: the strip's own icon button, with the status on the glyph's
+/// corner. Devices asking put their count there instead; the name and tooltip read
+/// "Remote · 1 asking".
 pub(crate) fn strip_button(s: &State, t: &'static Tokens) -> El {
-    let c = &t.colors;
-    let open = s.remote_popover.open;
     let (lamp, label, asking) = s.remote_button_state();
-    let ink = if open { c.foreground } else { c.muted_foreground };
-    let mut button = col()
+    let mut button = shell::tool_button(t, &theme::icons::REMOTE, &label, s.remote_popover.open, false, None)
         .key(BUTTON)
-        .role("button")
-        .label(label.clone())
-        .w(44.0)
-        .py(6.0)
-        .gap(4.0)
-        .items_center()
-        .radius(8.0)
-        .fill(if open { c.foreground.alpha(0.06) } else { rune::Color::TRANSPARENT })
-        .focusable(true)
-        .focus_ring(2.0, 0.0, c.focus_ring)
-        .hover(c.row_hover)
-        .help(label)
-        .child(dot(t, lamp))
-        .child(text(copy("remote.button")).font(sans(12.0, 400.0, 16.0)).color(ink).single_line().a11y_hidden())
         .on_press(|s: &mut State| s.toggle_remote_popover());
     if asking > 0 {
         button = button.child(
@@ -62,12 +53,14 @@ pub(crate) fn strip_button(s: &State, t: &'static Tokens) -> El {
                 .min_w(16.0)
                 .pin(None, Some(-3.0), Some(-4.0), None),
         );
+    } else if let Some(mark) = status_mark(t, lamp) {
+        button = button.child(mark);
     }
     button
 }
 
 fn heading(t: &Tokens, words: &str) -> El {
-    text(words.to_owned()).role("heading").font(sans(12.0, 500.0, 16.0)).color(t.colors.muted_foreground)
+    text(words.to_owned()).role("heading").font(TEXT_XS_MEDIUM).color(t.colors.muted_foreground)
 }
 
 fn header(t: &Tokens, m: &PopoverModel) -> El {
@@ -81,10 +74,10 @@ fn header(t: &Tokens, m: &PopoverModel) -> El {
         .items_center()
         .justify_between()
         .border_sides([0.0, 0.0, 0.5, 0.0], c.border)
-        .child(text(copy("popover.title")).key("remote-popover-title").role("heading").font(sans(14.0, 600.0, 20.0)).color(c.foreground));
+        .child(text(copy("popover.title")).key("remote-popover-title").role("heading").font(TEXT_SM_SEMIBOLD).color(c.foreground));
     if let Some(account) = &m.account {
         bar = bar.child(
-            text(account.clone()).key("remote-popover-account").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate(),
+            text(account.clone()).key("remote-popover-account").font(TEXT_XS).color(c.muted_foreground).single_line().truncate(),
         );
     }
     bar
@@ -96,13 +89,13 @@ fn request_line(t: &Tokens, r: &JoinRequest) -> El {
     let line = copy("request.line");
     let (before, rest) = line.split_once("{device}").unwrap_or((line, ""));
     let (middle, after) = rest.split_once("{code}").unwrap_or((rest, ""));
-    let plain = |words: &str| text(words.to_owned()).font(sans(14.0, 400.0, 20.0)).color(c.foreground);
+    let plain = |words: &str| text(words.to_owned()).font(TEXT_SM).color(c.foreground);
     row()
         .w_full()
         .items_center()
         .flex_wrap()
         .children((!before.is_empty()).then(|| plain(before)))
-        .child(text(r.name.clone()).font(sans(14.0, 600.0, 20.0)).color(c.foreground))
+        .child(text(r.name.clone()).font(TEXT_SM_SEMIBOLD).color(c.foreground))
         .child(plain(middle))
         .child(
             text(format_approval_code(&r.code))
@@ -149,7 +142,7 @@ fn request_card(s: &State, t: &'static Tokens, m: &PopoverModel, r: &JoinRequest
             text((*message).to_owned())
                 .key(format!("remote-request-error-{}", r.device_id))
                 .role("alert")
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(c.destructive)
                 .wrap(),
         );
@@ -168,14 +161,14 @@ fn share_section(s: &State, t: &'static Tokens, m: &PopoverModel) -> El {
         text(m.line.title.clone())
             .key("remote-share-status")
             .role("status")
-            .font(sans(14.0, 600.0, 20.0))
+            .font(TEXT_SM_SEMIBOLD)
             .color(c.foreground)
             .wrap()
             .min_w(0.0),
     );
     let mut words = col().grow(1.0).min_w(0.0).gap(2.0).child(title);
     if let Some(body) = &m.line.body {
-        words = words.child(text(body.clone()).key("remote-share-body").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).wrap());
+        words = words.child(text(body.clone()).key("remote-share-body").font(TEXT_XS).color(c.muted_foreground).wrap());
     }
     let mut status = row().w_full().gap(12.0).items_center().justify_between().child(words);
     if let Some(on) = m.share_switch {
@@ -243,19 +236,19 @@ pub(crate) fn overlay(s: &State, t: &'static Tokens, phone: bool, window_h: f32,
         .child(header(t, &m))
         .child(share_section(s, t, &m))
         .child(crate::remote_access_popover_open_view::open_section(s, t, &m, phone, &mut menus))
-        .child(footer(t));
+        .child(footer(t))
+        .thin_bar(t);
     let surface = col()
         .key("remote-popover")
         .role("dialog")
         .label(copy("popover.title"))
         .w(384.0)
         .child(body)
-        .radius(8.0)
-        .fill(t.colors.popover)
-        .border(1.0, t.colors.border)
         .focus_return(BUTTON);
-    let surface = ui::overlay::modal(shadows(surface, &t.shadows.elevation_md), true, |s: &mut State| s.close_remote_popover());
+    let surface = ui::overlay::modal(ui::overlay::popover_surface(t, surface, 12.0), true, |s: &mut State| s.close_remote_popover());
     // Radix's `sideOffset` of 4 beside the strip button.
-    layer.push(surface.anchored(BUTTON, Side::Left, Align::End, 4.0).anchored_round());
+    let surface = surface.anchored(BUTTON, Side::Left, Align::End, 4.0).anchored_round();
+    let corner = ui::overlay::OverlayMotion::Popper { anchor: rune::Vec2::new(1.0, 1.0) };
+    layer.push(ui::overlay::animate(surface, corner, t));
     layer.extend(menus);
 }

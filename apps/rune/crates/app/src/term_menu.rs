@@ -1,5 +1,5 @@
 //! The terminal pane's context menu (`ConnectedTerminal`'s `ContextMenuContent`): Copy, Paste,
-//! Select All, Explain with AI, Fix Command with AI and Restart Terminal. The two AI rows open
+//! Select All, Explain with AI, Fix command with AI and Restart terminal. The two AI rows open
 //! the inline assist card (`TerminalAssistPanel`) at the pane's bottom right; its suggested
 //! commands are inserted at the prompt for review, never run. The card's answer comes from a
 //! one-shot run of the selected agent (`assistTerminal`, `model::acp::oneshot`).
@@ -10,8 +10,9 @@ use model::workspace::{Event as WorkspaceEvent, Tab};
 use serde_json::Value;
 use rune::{El, PointerPress, Tx, col, icon, row, text};
 use theme::Tokens;
+use ui::ThinBar as _;
 use ui::overlay::{Menu, MenuItem};
-use ui::type_::{mono, sans};
+use ui::type_::{MONO_XS, TEXT_XS, TEXT_XS_MEDIUM};
 
 use crate::State;
 
@@ -102,12 +103,12 @@ pub fn build(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         .disabled(!selected))
         .item(item("Paste", |s, id, tx| s.terminal_paste_clipboard(id, tx)).shortcut(shortcut('V')))
         .separator()
-        .item(item("Select All", |s, id, _| s.terminal_select_all(id)).shortcut(shortcut('A')))
+        .item(item("Select all", |s, id, _| s.terminal_select_all(id)).shortcut(shortcut('A')))
         .separator()
         .item(item("Explain with AI", |s, id, _| s.terminal_assist(id, AssistKind::Explain)).disabled(!selected))
-        .item(item("Fix Command with AI", |s, id, _| s.terminal_assist(id, AssistKind::Fix)).disabled(!selected))
+        .item(item("Fix command with AI", |s, id, _| s.terminal_assist(id, AssistKind::Fix)).disabled(!selected))
         .separator()
-        .item(item("Restart Terminal", |s, id, _| s.restart_terminal(id)).icon(glyph("RefreshCcw")))
+        .item(item("Restart terminal", |s, id, _| s.restart_terminal(id)).icon(glyph("RefreshCcw")))
         .on_close(|s: &mut State| s.close(MENU));
     let _ = menu.build(t, layer, rune::el());
 }
@@ -128,27 +129,21 @@ pub fn assist_card(s: &State, t: &'static Tokens, id: &str) -> Option<El> {
         .items_center()
         .border_sides([0.0, 0.0, 1.0, 0.0], c.border.alpha(0.6))
         .child(icon(glyph("Sparkles"), 14.0).color(c.muted_foreground).a11y_hidden())
-        .child(text(title).font(sans(12.0, 500.0, 16.0)).color(c.foreground).grow(1.0))
+        .child(text(title).font(TEXT_XS_MEDIUM).color(c.foreground).grow(1.0))
         .child(
-            row()
+            ui::quiet_icon_button(t, glyph("X"), "Close terminal assist", 22.0, 14.0)
                 .key(format!("terminal-assist-close-{id}"))
-                .role("button")
-                .label("Close terminal assist")
-                .padding(4.0)
-                .radius(4.0)
-                .hover(c.accent)
-                .child(icon(glyph("X"), 14.0).color(c.muted_foreground))
                 .on_press(|s: &mut State| {
                     s.close_terminal_assist();
                 }),
         );
     let body = match &assist.status {
         AssistStatus::Loading => text("Asking the configured agent…")
-            .font(sans(12.0, 400.0, 16.0))
+            .font(TEXT_XS)
             .color(c.muted_foreground)
             .role("status"),
         AssistStatus::Error(message) => {
-            text(message.clone()).font(sans(12.0, 400.0, 16.0)).color(c.destructive).role("alert")
+            text(message.clone()).font(TEXT_XS).color(c.destructive).role("alert")
         }
         AssistStatus::Done(reply) => {
             let hooks = ui::markdown::Hooks {
@@ -166,22 +161,22 @@ pub fn assist_card(s: &State, t: &'static Tokens, id: &str) -> Option<El> {
     let mut card = col()
         .key(format!("terminal-assist-{id}"))
         .role("complementary")
-        .label(format!("Terminal AI assist — {title}"))
+        .label(format!("Terminal AI assist: {title}"))
         .w(420.0)
         .radius(8.0)
         .clip_rounded(8.0)
         .fill(c.card)
         .border(1.0, c.border.alpha(0.7))
         .child(header)
-        .child(col().w_full().max_h(288.0).px(12.0).py(8.0).child(body).scroll(rune::ScrollSpec { stick_bottom: false }));
+        .child(col().w_full().max_h(288.0).px(12.0).py(8.0).child(body).scroll(rune::ScrollSpec { stick_bottom: false }).thin_bar(t));
     let commands = match &assist.status {
         AssistStatus::Done(reply) => suggested_commands(reply),
         _ => Vec::new(),
     };
     if !commands.is_empty() {
         let mut list = col().w_full().px(12.0).py(8.0).gap(4.0).border_sides([1.0, 0.0, 0.0, 0.0], c.border.alpha(0.6)).child(
-            text("Suggested commands — inserted for review, never run")
-                .font(sans(12.0, 500.0, 16.0))
+            text("Suggested commands, inserted for review and never run")
+                .font(TEXT_XS_MEDIUM)
                 .color(c.muted_foreground),
         );
         for (i, command) in commands.into_iter().enumerate() {
@@ -196,8 +191,11 @@ pub fn assist_card(s: &State, t: &'static Tokens, id: &str) -> Option<El> {
                     .py(4.0)
                     .radius(4.0)
                     .border(1.0, c.border.alpha(0.6))
-                    .hover(c.accent)
-                    .child(text(command).font(mono(11.0, 400.0, 16.0)).color(c.foreground).truncate())
+                    .hover(c.foreground.alpha(ui::overlay::menu::MENU_HIGHLIGHT))
+                    .press(c.foreground.alpha(ui::overlay::menu::MENU_PICKED))
+                    .focusable(true)
+                    .focus_ring(2.0, 0.0, c.focus_ring)
+                    .child(text(command).font(MONO_XS).color(c.foreground).truncate())
                     .on_press(move |s: &mut State| s.insert_assist_command(&terminal, &insert)),
             );
         }
@@ -214,7 +212,7 @@ impl State {
         self.overlays.open(MENU);
     }
 
-    /// "Explain with AI" or "Fix Command with AI" (`runTerminalAssist`): the selected output
+    /// "Explain with AI" or "Fix command with AI" (`runTerminalAssist`): the selected output
     /// goes to the selected agent in a hidden one-shot session, with the terminal's folder and
     /// its last exit code; the card says so until the answer comes back.
     pub(crate) fn terminal_assist(&mut self, id: &str, kind: AssistKind) {
@@ -278,7 +276,7 @@ impl State {
         self.terminal_write(id, command);
     }
 
-    /// "Restart Terminal" (`restartTerminal`): a fresh shell takes the tab's place in its pane
+    /// "Restart terminal" (`restartTerminal`): a fresh shell takes the tab's place in its pane
     /// and keeps its name; the old PTY is killed once the tab moves to the new one.
     pub(crate) fn restart_terminal(&mut self, id: &str) {
         let pane = model::workspace::leaves(self.session.workspace.root())

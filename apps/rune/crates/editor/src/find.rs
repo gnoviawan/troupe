@@ -1,14 +1,15 @@
 //! Find and replace and go to line, as the React editor's find widget runs them
 //! (`editor/find/codemirror-find.tsx` over CodeMirror's `SearchQuery`): plain text or a
-//! regular expression, case-insensitive unless asked, optionally whole words only; empty
+//! regular expression (`search.rs`), case-insensitive unless asked, optionally whole words only; empty
 //! matches skipped; at most [`MATCH_LIMIT`] counted. Ranges are char offsets.
 
 use std::ops::Range;
 
-use regex_lite::{Regex, RegexBuilder};
 use ropey::Rope;
 
-use crate::Editor;
+use crate::lines::map_selection;
+use crate::search::{Cursor, Hit, Pattern, unquote};
+use crate::{Command, Editor, Selection, normalize};
 
 /// CodeMirror's select-all-matches cap; past it the count reads "1000+".
 pub const MATCH_LIMIT: usize = 1000;
@@ -19,6 +20,8 @@ pub struct Query {
     pub case_sensitive: bool,
     pub whole_word: bool,
     pub regex: bool,
+    /// What else is part of a word: [`crate::word_characters`] of the file's language.
+    pub words: &'static str,
 }
 
 /// The matches of a query, in document order.
@@ -30,71 +33,90 @@ pub struct Matches {
 }
 
 impl Query {
-    /// The compiled pattern, or None when the query is empty or its regex does not compile
-    /// (CodeMirror's `query.valid`).
-    fn pattern(&self) -> Option<Regex> {
-        if self.text.is_empty() {
-            return None;
-        }
-        let source = if self.regex { self.text.clone() } else { regex_lite::escape(&self.text) };
-        RegexBuilder::new(&source)
-            .case_insensitive(!self.case_sensitive)
-            .multi_line(true)
-            .build()
-            .ok()
-    }
-
+    /// Whether there is something to find: a text or a regular expression without mistakes.
     #[must_use]
     pub fn is_valid(&self) -> bool {
-        self.pattern().is_some()
+        Pattern::new(self).is_some()
     }
-}
-
-fn is_word(c: char) -> bool {
-    c.is_alphanumeric() || c == '_'
-}
-
-/// Every non-empty match of `query` in `text` as byte ranges, up to `limit` (None for all).
-/// One match: its byte range and its groups' (the whole match first).
-type Found = (Range<usize>, Vec<Option<Range<usize>>>);
-
-fn byte_matches(text: &str, query: &Query, limit: Option<usize>) -> (Vec<Found>, bool) {
-    let Some(pattern) = query.pattern() else {
-        return (Vec::new(), false);
-    };
-    let mut out = Vec::new();
-    for caps in pattern.captures_iter(text) {
-        let Some(whole) = caps.get(0) else { continue };
-        if whole.is_empty() {
-            continue;
-        }
-        if query.whole_word {
-            let before = text[..whole.start()].chars().next_back();
-            let after = text[whole.end()..].chars().next();
-            if before.is_some_and(is_word) || after.is_some_and(is_word) {
-                continue;
-            }
-        }
-        if limit.is_some_and(|l| out.len() == l) {
-            return (out, true);
-        }
-        let groups = caps.iter().map(|g| g.map(|g| g.range())).collect();
-        out.push((whole.range(), groups));
-    }
-    (out, false)
 }
 
 /// The matches of `query` in `text`, at most [`MATCH_LIMIT`].
 #[must_use]
 pub fn matches(text: &Rope, query: &Query) -> Matches {
-    let source = text.to_string();
-    let (found, capped) = byte_matches(&source, query, Some(MATCH_LIMIT));
-    Matches {
-        ranges: found
-            .into_iter()
-            .map(|(r, _)| text.byte_to_char(r.start)..text.byte_to_char(r.end))
-            .collect(),
-        capped,
+    let Some(find) = Find::new(text, query) else { return Matches::default() };
+    let mut ranges: Vec<_> = find.cursor(0, None).filter(|hit| !hit.range.is_empty()).take(MATCH_LIMIT + 1).map(|hit| find.chars(&hit)).collect();
+    let capped = ranges.len() > MATCH_LIMIT;
+    ranges.truncate(MATCH_LIMIT);
+    Matches { ranges, capped }
+}
+
+/// A query on a text (`StringQuery` and `RegExpQuery`).
+struct Find<'a> {
+    query: &'a Query,
+    pattern: Pattern,
+    rope: &'a Rope,
+    source: String,
+}
+
+impl<'a> Find<'a> {
+    fn new(rope: &'a Rope, query: &'a Query) -> Option<Self> {
+        Some(Self { query, pattern: Pattern::new(query)?, rope, source: rope.to_string() })
+    }
+
+    /// The matches from `from` to `to`, or to the end (bytes).
+    fn cursor(&self, from: usize, to: Option<usize>) -> Cursor<'_> {
+        Cursor::new(&self.pattern, self.query, self.rope, &self.source[..to.unwrap_or(self.source.len())], from)
+    }
+
+    fn chars(&self, hit: &Hit) -> Range<usize> {
+        self.rope.byte_to_char(hit.range.start)..self.rope.byte_to_char(hit.range.end)
+    }
+
+    /// `nextMatch`: the first match from `at.end` on, else the first of all.
+    fn next(&self, at: &Range<usize>) -> Option<Hit> {
+        let (start, end) = (self.rope.char_to_byte(at.start), self.rope.char_to_byte(at.end));
+        if self.query.regex {
+            return self.cursor(end, None).next().or_else(|| self.cursor(0, Some(start)).next());
+        }
+        let hit = self.cursor(end, None).overlapping().next().or_else(|| self.cursor(0, None).overlapping().next())?;
+        (hit.range != (start..end)).then_some(hit)
+    }
+
+    /// `prevMatch`: the last match before `at`, else the last of all.
+    fn previous(&self, at: usize) -> Option<Hit> {
+        let at = self.rope.char_to_byte(at);
+        let rest = if self.query.regex { at } else { 0 };
+        self.cursor(0, Some(at)).overlapping().last().or_else(|| self.cursor(rest, None).overlapping().last())
+    }
+
+    /// What `hit` is replaced with (`getReplacement`): for a regular expression `$&` is the
+    /// match, `$1` a group and `$$` a dollar.
+    fn replacement(&self, hit: &Hit, replacement: &str) -> String {
+        let text = unquote(replacement);
+        if !self.query.regex {
+            return normalize(&text);
+        }
+        let group = |i: usize| hit.groups.get(i).map(|g| g.clone().map_or("", |g| &self.source[g]));
+        let mut out = String::new();
+        let mut rest = text.as_str();
+        while let Some(at) = rest.find('$') {
+            out.push_str(&rest[..at]);
+            rest = &rest[at + 1..];
+            let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+            // The longest number that is a group's.
+            let numbered = (1..=digits).rev().find_map(|n| {
+                let i = rest[..n].parse().ok().filter(|i| *i > 0)?;
+                Some((n, group(i)?))
+            });
+            let (taken, with) = match rest.bytes().next() {
+                Some(b'$') => (1, "$"),
+                Some(b'&') => (1, group(0).unwrap_or_default()),
+                _ => numbered.unwrap_or((0, "$")),
+            };
+            out.push_str(with);
+            rest = &rest[taken..];
+        }
+        normalize(&(out + rest))
     }
 }
 
@@ -108,89 +130,53 @@ pub fn match_index(ranges: &[Range<usize>], range: &Range<usize>) -> usize {
         .map_or(0, |i| i + 1)
 }
 
-/// The first match at or after `from`, wrapping to the top (`findNext`); with `backward`, the
-/// last match before `from`, wrapping to the bottom (`findPrevious`).
+/// Find as you type (`matchFrom`): the first match from `from` on, else from the top.
 #[must_use]
-pub fn next_match(ranges: &[Range<usize>], from: usize, backward: bool) -> Option<Range<usize>> {
-    if backward {
-        ranges.iter().rev().find(|r| r.start < from).or(ranges.last()).cloned()
-    } else {
-        ranges.iter().find(|r| r.start >= from).or(ranges.first()).cloned()
-    }
+pub fn match_from(text: &Rope, query: &Query, from: usize) -> Option<Range<usize>> {
+    let find = Find::new(text, query)?;
+    let at = text.char_to_byte(from);
+    let hit = find.cursor(at, None).chain(find.cursor(0, Some(at))).find(|hit| !hit.range.is_empty())?;
+    Some(find.chars(&hit))
 }
 
-/// `replacement` for one match: CodeMirror's `$&` (the match), `$1`..`$9` (groups) and `$$`
-/// for a regex query, the literal text otherwise.
-fn expand(query: &Query, replacement: &str, source: &str, groups: &[Option<Range<usize>>]) -> String {
-    if !query.regex {
-        return replacement.to_owned();
-    }
-    let mut out = String::new();
-    let mut chars = replacement.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c != '$' {
-            out.push(c);
-            continue;
-        }
-        match chars.peek().copied() {
-            Some('$') => {
-                chars.next();
-                out.push('$');
-            }
-            Some('&') => {
-                chars.next();
-                out.push_str(groups[0].clone().map_or("", |r| &source[r]));
-            }
-            Some(d @ '1'..='9') => {
-                chars.next();
-                let i = d as usize - '0' as usize;
-                out.push_str(groups.get(i).cloned().flatten().map_or("", |r| &source[r]));
-            }
-            _ => out.push('$'),
-        }
-    }
-    out
+/// The match after the selection (`findNext`), or with `backward` the one before it
+/// (`findPrevious`).
+#[must_use]
+pub fn next_match(ed: &Editor, query: &Query, backward: bool) -> Option<Range<usize>> {
+    let sel = ed.selection().range();
+    let find = Find::new(ed.rope(), query)?;
+    let hit = if backward { find.previous(sel.start) } else { find.next(&(sel.end..sel.end)) }?;
+    Some(find.chars(&hit))
 }
 
 /// Replaces the match at the selection, if the selection is one, and selects the next match
 /// (`replaceNext`). Returns whether it replaced.
 pub fn replace_next(ed: &mut Editor, query: &Query, replacement: &str, now: f64) -> bool {
-    let source = ed.text();
-    let (found, _) = byte_matches(&source, query, None);
-    let rope = ed.rope();
     let sel = ed.selection().range();
-    let hit = found
-        .iter()
-        .find(|(r, _)| rope.byte_to_char(r.start) == sel.start && rope.byte_to_char(r.end) == sel.end);
-    let Some((_, groups)) = hit else {
-        if let Some(next) = next_match(&matches(ed.rope(), query).ranges, sel.start, false) {
-            ed.apply(crate::Command::Select(crate::Selection { anchor: next.start, head: next.end }), now);
-        }
-        return false;
-    };
-    let text = expand(query, replacement, &source, groups);
-    let at = sel.start;
-    ed.replace(sel, &text, now);
-    let after = at + text.chars().count();
-    if let Some(next) = next_match(&matches(ed.rope(), query).ranges, after, false) {
-        ed.apply(crate::Command::Select(crate::Selection { anchor: next.start, head: next.end }), now);
+    let Some(find) = Find::new(ed.rope(), query) else { return false };
+    let Some(hit) = find.next(&(sel.start..sel.start)) else { return false };
+    let at = find.chars(&hit);
+    let replaces = hit.precise && at == sel;
+    let next = if replaces || !hit.precise { find.next(&at).map(|hit| find.chars(&hit)) } else { Some(at.clone()) };
+    let changes = if replaces { vec![(at, find.replacement(&hit, replacement))] } else { Vec::new() };
+    let sel = next.map_or(ed.selection(), |next| Selection { anchor: next.start, head: next.end });
+    let sel = map_selection(&changes, sel, false);
+    if replaces {
+        ed.commit(&changes, sel, false, now);
+    } else {
+        ed.apply(Command::Select(sel), now);
     }
-    true
+    replaces
 }
 
 /// Replaces every match (not only the first [`MATCH_LIMIT`]) as one undo step. Returns how
 /// many it replaced.
 pub fn replace_all(ed: &mut Editor, query: &Query, replacement: &str, now: f64) -> usize {
-    let source = ed.text();
-    let (found, _) = byte_matches(&source, query, None);
-    let rope = ed.rope();
-    let edits: Vec<(Range<usize>, String)> = found
-        .iter()
-        .map(|(r, groups)| (rope.byte_to_char(r.start)..rope.byte_to_char(r.end), expand(query, replacement, &source, groups)))
-        .collect();
-    let n = edits.len();
-    ed.replace_many(edits, now);
-    n
+    let Some(find) = Find::new(ed.rope(), query) else { return 0 };
+    let changes: Vec<_> = find.cursor(0, None).filter(|hit| hit.precise).map(|hit| (find.chars(&hit), find.replacement(&hit, replacement))).collect();
+    let sel = map_selection(&changes, ed.selection(), false);
+    ed.commit(&changes, sel, false, now);
+    changes.len()
 }
 
 /// The offset a go-to-line entry names, or None when it names none. The grammar is

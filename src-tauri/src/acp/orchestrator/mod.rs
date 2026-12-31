@@ -6,6 +6,7 @@
 //!   (pure transitions).
 //! - [`engine`] owns the ledger and every side effect: spawn, announce,
 //!   supervise, settle, stop.
+//! - [`cascade`] stops the runs below a stopped run.
 //! - [`settings`] is the host-side truth for the feature gates and the
 //!   sub-agent profiles; [`profiles`] resolves and applies the profiles,
 //!   and [`agents`] lists the launchable agents.
@@ -23,6 +24,7 @@
 //! where the `AcpManager` is built.
 
 mod agents;
+mod cascade;
 mod durable;
 mod engine;
 mod ledger;
@@ -38,6 +40,9 @@ mod task_engine;
 mod tasks;
 mod wake;
 mod worktree;
+
+#[cfg(test)]
+mod work_turn_tests;
 
 #[cfg(test)]
 pub(crate) use engine::engine_with_installed;
@@ -58,6 +63,7 @@ pub use task_engine::TaskCreateError;
 #[allow(unused_imports)]
 pub use tasks::{TaskGraphError, TaskId, TaskSnapshot, TaskSpec, TaskState};
 pub use wake::WakeSink;
+pub(crate) use wake::WAKE_TURN_PREFIX;
 
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
@@ -110,6 +116,7 @@ pub fn install(
     let interrupted = engine.restore_runs();
     worktree::sweep(&engine.handle, project_roots, engine.resumable_worktrees());
     engine.resume_after_boot(interrupted);
+    engine.resend_owed_wakes();
     if INSTALLED.set(engine.clone()).is_err() {
         log::warn!("[orchestrator] an engine was already installed");
     }

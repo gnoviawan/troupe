@@ -11,6 +11,7 @@
 //! redacted with the host's own rules (`model::bug_report::redact`) before they reach the
 //! report, and nothing is sent without the user.
 
+use ui::ThinBar as _;
 use ui::overlay::FieldMenu as _;
 use std::path::Path;
 
@@ -22,7 +23,7 @@ use rune::{El, TextEdit, Tx, col, icon, row, text, text_input};
 use serde_json::{Value, json};
 use theme::Tokens;
 use ui::overlay::{Dialog, ToastKind};
-use ui::type_::{mono, sans};
+use ui::type_::{MONO_XS, TEXT_BASE, TEXT_SM, TEXT_XS, TEXT_XS_MEDIUM};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
@@ -211,6 +212,8 @@ impl State {
         b.preview_open = false;
         b.submitting = false;
         b.shots.clear();
+        // A tick belongs to the last report's screenshot, not to one staged in its place.
+        self.session.chat.copy_ticks.retain(|key, _| !key.starts_with(COPY_SHOT));
         b.drafting = false;
         let abandon = b.draft_request.take();
         let opened = b.opened;
@@ -229,8 +232,9 @@ impl State {
 
     /// Offers the crash the desktop read at launch, redacted with the host's own rules so the
     /// crash file and the application log never carry a secret or the user's home path into the
-    /// report. The prompt opens now and sends nothing: its Report a bug button only opens the
-    /// report dialog.
+    /// report. The prompt opens now and files nothing: its Report a bug button only opens the
+    /// report dialog. The crash also goes to the host once the prompt closes, for its error
+    /// reports (`client_reports`).
     pub fn offer_crash(&mut self, summary: String, log: Option<String>) {
         let summary = bug_report::redact::redact_text(&summary);
         if summary.trim().is_empty() {
@@ -241,6 +245,7 @@ impl State {
             summary.chars().count(),
             if log.is_some() { "attached" } else { "none" }
         );
+        self.report_crash_file(&summary, false);
         let log = log.map(|log| bug_report::redact::redact_text(&log));
         self.bug.crash = Some(Crash { summary, log });
         self.overlays.open(CRASH_KEY);
@@ -420,7 +425,7 @@ impl State {
                 self.now,
                 ui::overlay::ToastKind::Error,
                 "AI draft unavailable",
-                Some("The project working directory is not known yet — your text was kept."),
+                Some("The project working directory is not known yet. Your text was kept."),
             );
             return;
         };
@@ -456,12 +461,12 @@ impl State {
                 self.now,
                 ui::overlay::ToastKind::Error,
                 "AI draft unavailable",
-                Some("The agent could not draft a report — your text was kept."),
+                Some("The agent could not draft a report. Your text was kept."),
             );
             return;
         }
-        self.bug.title = TextEdit::new(title);
-        self.bug.description = TextEdit::new(body);
+        self.bug.title.replace_text(title);
+        self.bug.description.replace_text(body);
         self.bug.field_error = None;
         log::info!("[ReportBugDialog] bug report draft finished");
     }
@@ -509,20 +514,30 @@ impl State {
         }
     }
 
+    /// Unstages a screenshot. The ones after it move up a place, so no tick stays on a place.
+    pub(crate) fn remove_bug_shot(&mut self, index: usize) {
+        self.bug.shots.remove(index);
+        self.session.chat.copy_ticks.retain(|key, _| !key.starts_with(COPY_SHOT));
+    }
+
     /// Copies one staged screenshot as a PNG image.
     pub(crate) fn copy_bug_shot(&mut self, index: usize, tx: &mut Tx) {
         let Some(png) = self.bug.shots.get(index).map(|s| s.png.clone()) else {
             return;
         };
+        let (copied, opened) = (png.clone(), self.bug.opened);
         let Some(image) = ClipboardImage::from_png(png) else {
             self.bug_shot_rejected();
             return;
         };
-        tx.copy_rich_then(ClipboardContent::default().with_image(image), |s: &mut State, result, _| {
+        tx.copy_rich_then(ClipboardContent::default().with_image(image), move |s: &mut State, result, tx: &mut Tx| {
             match result {
                 Ok(()) => {
                     log::info!("[ReportBugDialog] copied a screenshot");
-                    s.toasts.push(s.now, ToastKind::Success, "Image copied — paste it into the GitHub issue", None);
+                    // The list can have changed while the clipboard answered.
+                    if s.bug.opened == opened && s.bug.shots.get(index).is_some_and(|shot| shot.png == copied) {
+                        s.mark_copied(&copy_shot_key(index), tx);
+                    }
                 }
                 Err(rune::CopyError::Superseded) => {}
                 Err(err) => {
@@ -551,7 +566,7 @@ impl State {
             self.now,
             ui::overlay::ToastKind::Error,
             "AI draft unavailable",
-            Some("The agent could not draft a report — your text was kept."),
+            Some("The agent could not draft a report. Your text was kept."),
         );
     }
 
@@ -690,14 +705,14 @@ impl State {
         let why = bug_report::fallback_cause(cause, reason.as_deref());
         let (title, detail) = if opened {
             (
-                "Report copied — prefilled issue opened",
+                "Report copied, prefilled issue opened",
                 format!("{why} Paste the copied report into the issue in your browser."),
             )
         } else {
             (
                 "Report copied to clipboard",
                 format!(
-                    "{why} The browser could not be opened — paste the report into a new GitHub issue."
+                    "{why} The browser could not be opened. Paste the report into a new GitHub issue."
                 ),
             )
         };
@@ -736,12 +751,12 @@ fn screenshots(s: &State, t: &'static Tokens, busy: bool) -> El {
                 .w_full()
                 .items_center()
                 .justify_between()
-                .child(text("Screenshots").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground))
+                .child(text("Screenshots").font(TEXT_XS).color(c.muted_foreground))
                 .child(add),
         )
         .child(
-            text("Screenshots stay on this device — nothing is uploaded. Copy each image and paste it into the GitHub issue.")
-                .font(sans(11.0, 400.0, 14.0))
+            text("Screenshots stay on this device. Nothing is uploaded. Copy each image and paste it into the GitHub issue.")
+                .font(TEXT_XS)
                 .color(c.muted_foreground)
                 .wrap()
                 .w_full(),
@@ -757,12 +772,12 @@ fn screenshots(s: &State, t: &'static Tokens, busy: bool) -> El {
                 .items_center()
                 .child(
                     text(name.clone())
-                        .font(sans(12.0, 400.0, 16.0))
+                        .font(TEXT_XS)
                         .color(c.foreground)
                         .grow(1.0),
                 )
                 .child(
-                    Button::new("Copy")
+                    Button::new(s.copy_words(&copy_shot_key(i), "Copy").0)
                         .variant(ButtonVariant::Ghost)
                         .size(ButtonSize::Sm)
                         .disabled(busy)
@@ -785,7 +800,7 @@ fn screenshots(s: &State, t: &'static Tokens, busy: bool) -> El {
                         .label(format!("Remove {name}"))
                         .on_press(move |s: &mut State| {
                             if !s.bug.submitting && !s.bug.drafting {
-                                s.bug.shots.remove(i);
+                                s.remove_bug_shot(i);
                             }
                         }),
                 ),
@@ -794,17 +809,24 @@ fn screenshots(s: &State, t: &'static Tokens, busy: bool) -> El {
     block
 }
 
+const COPY_SHOT: &str = "bug-shot-copy-";
+
+/// A staged screenshot's Copy button in [`State::mark_copied`].
+fn copy_shot_key(index: usize) -> String {
+    format!("{COPY_SHOT}{index}")
+}
+
 fn caption(t: &Tokens, words: &str) -> El {
     text(words.to_owned())
-        .font(sans(12.0, 500.0, 16.0))
+        .font(TEXT_XS_MEDIUM)
         .color(t.colors.foreground)
 }
 
 /// Most characters of the crash file the prompt previews; the full text goes in the report.
 const CRASH_PREVIEW_CHARS: usize = 4000;
 
-/// The crash prompt: what closed unexpectedly, with the report action. A prompt never sends
-/// anything; only the report dialog's Submit does, after the user sees its preview.
+/// The crash prompt: what closed unexpectedly, with the report action. The prompt never files a
+/// bug report; only the report dialog's Submit does, after the user sees its preview.
 fn crash_prompt(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
     let (true, Some(crash)) = (s.overlays.is_open(CRASH_KEY), &s.bug.crash) else {
         return;
@@ -828,7 +850,7 @@ fn crash_prompt(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         .on_press(|s: &mut State| s.report_crash());
     Dialog::new(CRASH_KEY, "Troupe closed unexpectedly")
         .title_icon(icon(glyph("Bug"), 16.0).key("crash-title-icon").color(c.muted_foreground).a11y_hidden())
-        .description("Troupe Rune closed unexpectedly on the last start. A report attaches the crash details and the application log; nothing is sent until you submit it.")
+        .description("Troupe Rune closed unexpectedly on the last start. A bug report attaches the crash details and the application log, and is filed only when you submit it.")
         .width(560.0)
         .child(
             col()
@@ -841,12 +863,12 @@ fn crash_prompt(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
                 .border(1.0, c.border)
                 .child(
                     text(preview)
-                        .font(mono(11.0, 400.0, 16.0))
+                        .font(MONO_XS)
                         .color(c.muted_foreground)
                         .wrap()
                         .w_full(),
                 )
-                .scroll(rune::ScrollSpec { stick_bottom: false }),
+                .scroll(rune::ScrollSpec { stick_bottom: false }).thin_bar(t),
         )
         .footer(dismiss)
         .footer(report)
@@ -864,7 +886,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
     let b = &s.bug;
     let busy = b.submitting || b.drafting;
     let input = |edit: &TextEdit, name: &str, placeholder: &str| {
-        text_input(edit, sans(if phone { 16.0 } else { 14.0 }, 400.0, 20.0))
+        text_input(edit, if phone || ui::pointer::coarse() { TEXT_BASE } else { TEXT_SM })
             .label(name.to_owned())
             .placeholder(placeholder.to_owned(), c.muted_foreground)
             .color(c.foreground)
@@ -906,7 +928,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
     let toggle = row()
         .key("bug-preview-toggle")
         .role("button")
-        .label("Preview — the exact markdown sent to GitHub")
+        .label("Preview: the exact markdown sent to GitHub")
         .w_full()
         .px(10.0)
         .py(6.0)
@@ -914,11 +936,12 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
         .items_center()
         .justify_between()
         .fill(c.secondary.alpha(0.3))
-        .hover(c.secondary.alpha(0.6))
+        .hover(c.foreground.alpha(ui::overlay::menu::MENU_HIGHLIGHT))
+        .press(c.foreground.alpha(ui::overlay::menu::MENU_PICKED))
         .border(1.0, c.border)
         .child(
-            text("Preview — the exact markdown sent to GitHub")
-                .font(sans(12.0, 400.0, 16.0))
+            text("Preview: the exact markdown sent to GitHub")
+                .font(TEXT_XS)
                 .color(c.muted_foreground),
         )
         .child(icon(glyph(chevron), 14.0).color(c.muted_foreground))
@@ -946,8 +969,8 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
     if b.preview_open {
         if b.collect == Collect::Unavailable {
             body = body.child(
-                text("Host diagnostics could not be collected — environment fields show as \"unavailable\". The report still works.")
-                    .font(sans(11.0, 400.0, 14.0))
+                text("Host diagnostics could not be collected, so environment fields show as \"unavailable\". The report still works.")
+                    .font(TEXT_XS)
                     .color(c.warning)
                     .wrap()
                     .w_full(),
@@ -967,26 +990,26 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
                 .border(1.0, c.border)
                 .child(
                     text(preview)
-                        .font(mono(11.0, 400.0, 16.0))
+                        .font(MONO_XS)
                         .color(c.muted_foreground)
                         .wrap()
                         .w_full(),
                 )
                 .scroll(rune::ScrollSpec {
                     stick_bottom: false,
-                }),
+                }).thin_bar(t),
         );
     }
     if let Some(problem) = b.field_error {
         body = body.child(
             text(problem)
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(c.destructive),
         );
     }
     let mut dialog = Dialog::new(KEY, "Report a bug")
         .title_icon(icon(glyph("Bug"), 16.0).key("bug-title-icon").color(c.muted_foreground).a11y_hidden())
-        .description("Describe what went wrong. The preview below is the exact markdown sent to GitHub — nothing is filed silently.")
+        .description("Describe what went wrong. The preview below is the exact markdown sent to GitHub. Nothing is filed silently.")
         .width(560.0)
         .child(body);
     if s.git_has_usable_agent() {
@@ -1033,6 +1056,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
         .footer(cancel)
         .footer(submit)
         .open(true)
+        .keep_typed(ui::overlay::typed([&b.title, &b.description]) || !b.shots.is_empty())
         .on_close(|s: &mut State| s.close_bug_report())
         .build(t, layer);
 }

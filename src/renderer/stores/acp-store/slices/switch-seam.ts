@@ -163,14 +163,14 @@ export async function olderInSourceBand(
  * next and whose namespaced id names the source; separators are never trimmed,
  * so they chain the hops for chats switched live and for reopened chains alike.
  * The page sits at the offset that puts the source's own separator on the
- * spliced one.
+ * spliced one. Empty when no band comes before; null when its log is unreadable.
  */
 export async function newestOfPreviousBand(
   switches: AgentSwitchRecord[],
   targetId: SessionId,
   bandSessionId: SessionId,
   count: number
-): Promise<ChatMessage[]> {
+): Promise<ChatMessage[] | null> {
   const visited = new Set<SessionId>([targetId, bandSessionId])
   let successor = bandSessionId
   for (;;) {
@@ -187,7 +187,7 @@ export async function newestOfPreviousBand(
         source: 'acp.loadOlderMessages',
         message: `Scroll-back for session ${targetId} stopped: switch source ${origin.sourceId} payload unavailable`
       })
-      return []
+      return null
     }
     const rows = renderableRows(payload)
     if (rows.length > 0) {

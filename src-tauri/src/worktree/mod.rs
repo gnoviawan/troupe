@@ -9,6 +9,7 @@ mod rename;
 mod types;
 mod util;
 
+pub(crate) use launch_registry::same_directory_path;
 pub use launch_registry::{take_launch_created, worktree_path_key};
 pub use manager::WorktreeManager;
 pub use types::{

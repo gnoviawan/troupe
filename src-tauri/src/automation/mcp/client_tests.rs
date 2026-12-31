@@ -7,7 +7,7 @@ use parking_lot::Mutex;
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ClientCapabilities, ContentBlock,
     InputRequiredResult, ListToolsResult, PaginatedRequestParams, ProtocolVersion,
-    ServerCapabilities, ServerConfig, Tool,
+    ServerCapabilities, ServerConfig, Tool, ToolAnnotations,
 };
 use rmcp::service::{
     serve_client, serve_server, ClientLifecycleMode, ClientServiceExt, RequestContext, RoleClient,
@@ -72,7 +72,8 @@ impl ServerHandler for TestServer {
                 "broken",
                 "Always fails",
                 object(json!({ "type": "object" })),
-            ),
+            )
+            .with_annotations(ToolAnnotations::new().read_only(true)),
             Tool::new(
                 "rejects",
                 "Errors at the protocol level",
@@ -147,6 +148,7 @@ async fn lists_tools_with_their_input_and_output_schemas() {
             description: Some("Current weather".into()),
             input_schema: input_schema(),
             output_schema: Some(output_schema()),
+            read_only: false,
         }
     );
     assert_eq!(
@@ -161,7 +163,7 @@ async fn a_call_returns_structured_content_and_sends_the_arguments() {
     let (client, seen) = connected(false).await;
     let mut arguments = Map::new();
     arguments.insert("city".into(), json!("Berlin"));
-    let outcome = call_on(&client, "weather", arguments.clone())
+    let outcome = call_on(&client, "weather", arguments.clone(), false)
         .await
         .unwrap();
     assert_eq!(outcome.tool.name, "weather");
@@ -183,7 +185,7 @@ async fn a_call_returns_structured_content_and_sends_the_arguments() {
 #[tokio::test]
 async fn input_required_is_reported_and_never_answered() {
     let (client, seen) = connected(true).await;
-    let outcome = call_on(&client, "confirm", Map::new()).await.unwrap();
+    let outcome = call_on(&client, "confirm", Map::new(), false).await.unwrap();
     assert_eq!(outcome.response, ToolResponse::InputRequired);
     assert_eq!(*seen.protocol.lock(), Some(ProtocolVersion::V_2026_07_28));
     let capabilities = seen.capabilities.lock().clone().unwrap_or_default();
@@ -195,14 +197,14 @@ async fn input_required_is_reported_and_never_answered() {
 #[tokio::test]
 async fn over_initialize_an_input_request_is_still_input_required() {
     let (client, _) = connected(false).await;
-    let outcome = call_on(&client, "confirm", Map::new()).await.unwrap();
+    let outcome = call_on(&client, "confirm", Map::new(), false).await.unwrap();
     assert_eq!(outcome.response, ToolResponse::InputRequired);
 }
 
 #[tokio::test]
 async fn tool_errors_and_protocol_errors_are_tool_errors_and_an_unlisted_tool_is_unknown() {
     let (client, _) = connected(false).await;
-    let broken = call_on(&client, "broken", Map::new()).await.unwrap();
+    let broken = call_on(&client, "broken", Map::new(), false).await.unwrap();
     assert_eq!(
         broken.response,
         ToolResponse::Complete {
@@ -211,7 +213,7 @@ async fn tool_errors_and_protocol_errors_are_tool_errors_and_an_unlisted_tool_is
             is_error: true,
         }
     );
-    let rejects = call_on(&client, "rejects", Map::new()).await.unwrap();
+    let rejects = call_on(&client, "rejects", Map::new(), false).await.unwrap();
     assert_eq!(
         rejects.response,
         ToolResponse::Complete {
@@ -221,9 +223,26 @@ async fn tool_errors_and_protocol_errors_are_tool_errors_and_an_unlisted_tool_is
         }
     );
     assert_eq!(
-        call_on(&client, "missing", Map::new()).await.unwrap_err(),
+        call_on(&client, "missing", Map::new(), false).await.unwrap_err(),
         McpFailure::UnknownTool
     );
+}
+
+#[tokio::test]
+async fn a_read_calls_only_a_tool_that_says_it_reads() {
+    let (client, seen) = connected(false).await;
+    for (tool, failure) in [
+        ("weather", McpFailure::NotReadOnly),
+        ("missing", McpFailure::UnknownTool),
+    ] {
+        assert_eq!(
+            call_on(&client, tool, Map::new(), true).await.unwrap_err(),
+            failure
+        );
+    }
+    assert!(seen.protocol.lock().is_none(), "no call reached the server");
+    let read = call_on(&client, "broken", Map::new(), true).await.unwrap();
+    assert!(read.tool.read_only);
 }
 
 #[test]

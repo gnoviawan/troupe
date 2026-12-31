@@ -110,8 +110,8 @@ fn the_phone_sheet_lists_the_servers_and_a_row_switches_one() {
         true
     });
     rt.frame(0.05);
-    tap(&mut rt, "composer-chat-chat-1-add");
-    tap(&mut rt, "add-connectors");
+    crate::tests::tap_settled(&mut rt, "composer-chat-chat-1-add");
+    crate::tests::tap_settled(&mut rt, "add-connectors");
     assert!(present(&rt, "connector-gh") && present(&rt, "connector-linear"), "the view lists both servers");
     tap(&mut rt, "connector-linear");
     assert_eq!(enabled(&rt.state, "linear"), Some(true), "the row switched Linear on");

@@ -14,6 +14,7 @@ pub mod antigravity_admin;
 pub mod antigravity_agent;
 pub mod antigravity_cli;
 pub mod antigravity_limit;
+pub mod approval_reach;
 pub mod archive;
 pub mod atomic_file;
 pub mod browser_policy;
@@ -61,6 +62,7 @@ pub(crate) mod subagents;
 pub mod terminal;
 pub mod thread_control;
 pub mod troupe_overlay;
+pub mod work_turn;
 pub mod worker_chats;
 
 // Re-exported for the renderer bridge and `lib.rs` wiring. `AcpManager`

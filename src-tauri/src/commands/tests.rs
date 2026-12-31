@@ -204,6 +204,19 @@ fn host_entry_to_desktop_model_keys_match_ws_entry_serialization() {
     assert_eq!(desktop["modelId"], ws["modelId"]);
     assert_eq!(desktop["modelName"], ws["modelName"]);
 
+    use crate::acp::session_persistence::SessionKind;
+    for (kind, name) in [
+        (SessionKind::Project, serde_json::json!(null)),
+        (SessionKind::Quick, serde_json::json!("quick")),
+        (SessionKind::Crew, serde_json::json!("crew")),
+    ] {
+        entry.kind = kind;
+        let ws = serde_json::to_value(&entry).unwrap();
+        let desktop = serde_json::to_value(host_entry_to_desktop(entry.clone())).unwrap();
+        assert_eq!(ws["kind"], name);
+        assert_eq!(desktop["kind"], name);
+    }
+
     entry.model_id = None;
     entry.model_name = None;
     let ws = serde_json::to_value(&entry).unwrap();
@@ -211,6 +224,39 @@ fn host_entry_to_desktop_model_keys_match_ws_entry_serialization() {
     for json in [&ws, &desktop] {
         assert!(json.get("modelId").is_none());
         assert!(json.get("modelName").is_none());
+    }
+}
+
+#[tokio::test]
+async fn the_desktop_list_and_the_opened_chat_say_a_members_chat_is_a_crew_chat() {
+    use tauri::Manager;
+    let dir = tempfile::tempdir().unwrap();
+    let sessions = crate::crew::listing::listing_tests::sessions_with_member_chat(
+        dir.path(),
+        "desktop-list-ana",
+        "chat-desktop-list-ana",
+    )
+    .await;
+    let app = tauri::test::mock_app();
+    app.manage(HostHistoryStore(Some(sessions)));
+    app.manage(crate::acp::ChatHistoryStore::open(dir.path().join("legacy")).unwrap());
+
+    let reply = acp_history_list(app.state(), app.state()).await.unwrap();
+
+    let rows = serde_json::to_value(reply.data.unwrap().sessions).unwrap();
+    assert_eq!(rows.as_array().map(Vec::len), Some(1));
+    assert_eq!(rows[0]["id"], "chat-desktop-list-ana");
+    assert_eq!(rows[0]["kind"], "crew");
+    assert_eq!(rows[0]["projectId"], "");
+
+    let chat = || "chat-desktop-list-ana".to_string();
+    let full = acp_history_get(chat(), app.state()).await.unwrap();
+    let tail = acp_history_get_tail(chat(), None, app.state());
+    let tail = tail.await.unwrap();
+    for opened in [full, tail] {
+        let opened = opened.data.flatten().expect("the opened chat");
+        assert_eq!(opened["metadata"]["kind"], "quick");
+        assert_eq!(opened["metadata"]["crew"], true);
     }
 }
 

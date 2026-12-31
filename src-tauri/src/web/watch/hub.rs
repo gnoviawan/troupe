@@ -31,6 +31,7 @@ use std::sync::Arc;
 use parking_lot::Mutex;
 use serde::Serialize;
 use serde_json::{json, Value};
+use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, warn};
 use uuid::Uuid;
@@ -119,7 +120,16 @@ impl WatchKind {
             | Self::Agents
             | Self::ChatActivity
             | Self::Ssh
-            | Self::Crew => scope.is_empty(),
+            => scope.is_empty(),
+            Self::Crew => {
+                matches!(
+                    scope,
+                    "" | "requests"
+                        | crate::crew::routine_watch::ROUTINES_SCOPE
+                        | crate::crew::initiative::INITIATIVE_SCOPE
+                        | crate::crew::rooms::watch::GROUPS_SCOPE
+                ) || crate::crew::rooms::watch::scope_group(scope).is_some()
+            }
             Self::Fs | Self::Store | Self::Terminals | Self::BrowserScreencast => {
                 !scope.trim().is_empty() && scope.len() <= MAX_SCOPE_BYTES
             }
@@ -138,7 +148,7 @@ pub struct WatchRevision {
 
 /// One `{"type":"watch", ...}` frame. Exactly one of `state` (with
 /// `reset: true`) and `delta` is set.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Serialize)]
 pub struct WatchFrame {
     #[serde(rename = "type")]
     type_: &'static str,
@@ -151,6 +161,10 @@ pub struct WatchFrame {
     state: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     delta: Option<Value>,
+    /// Fired by the write loop once the socket has written this frame
+    /// ([`WatchHub::publish_tracked`]).
+    #[serde(skip)]
+    written: Option<oneshot::Sender<()>>,
 }
 
 impl WatchFrame {
@@ -167,6 +181,7 @@ impl WatchFrame {
             reset: Some(true),
             state: Some(state),
             delta: None,
+            written: None,
         }
     }
 
@@ -183,6 +198,7 @@ impl WatchFrame {
             reset: None,
             state: None,
             delta: Some(delta),
+            written: None,
         }
     }
 
@@ -203,6 +219,12 @@ impl WatchFrame {
     pub fn delta_value(&self) -> Option<&Value> {
         self.delta.as_ref()
     }
+
+    /// The signal to fire once the socket has written this frame, if a
+    /// publisher waits for it.
+    pub(crate) fn take_written(&mut self) -> Option<oneshot::Sender<()>> {
+        self.written.take()
+    }
 }
 
 /// Why a subscription was not registered.
@@ -212,6 +234,8 @@ pub enum SubscribeError {
     QueueFull,
     /// The connection is closing.
     Closed,
+    /// The state could not be read now.
+    StateUnread,
 }
 
 struct Subscriber {
@@ -290,6 +314,18 @@ impl WatchHub {
         out: &OutboundSender,
         state: impl FnOnce() -> Value,
     ) -> Result<WatchRevision, SubscribeError> {
+        self.try_subscribe(kind, scope, out, || Some(state()))
+    }
+
+    /// [`Self::subscribe`] to a state that may not be readable now; `None`
+    /// from `state` is [`SubscribeError::StateUnread`].
+    pub(crate) fn try_subscribe(
+        &self,
+        kind: WatchKind,
+        scope: &str,
+        out: &OutboundSender,
+        state: impl FnOnce() -> Option<Value>,
+    ) -> Result<WatchRevision, SubscribeError> {
         // Subscriptions are made by request handlers, which run on a runtime;
         // without one no resync marker could ever be queued.
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
@@ -300,7 +336,7 @@ impl WatchHub {
             host_epoch: inner.host_epoch.clone(),
             n: 1,
         };
-        let frame = WatchFrame::state(kind, scope, revision.clone(), state());
+        let state = state();
         let key = (kind, scope.to_string());
         // The replaced subscription (if any) is released first: its pending
         // resync marker is cancelled before the fresh state frame is queued, so
@@ -308,6 +344,11 @@ impl WatchHub {
         if let Some(list) = inner.subscribers.get_mut(&key) {
             retain_not_on(list, out);
         }
+        let Some(state) = state else {
+            drop_empty(&mut inner, &key);
+            return Err(SubscribeError::StateUnread);
+        };
+        let frame = WatchFrame::state(kind, scope, revision.clone(), state);
         match out.try_enqueue(Outbound::Watch(frame)) {
             EnqueueOutcome::Enqueued => {}
             EnqueueOutcome::Full => {
@@ -381,23 +422,69 @@ impl WatchHub {
     /// is subscribed; a source that must read shared state builds its delta
     /// there so deltas follow the order of the publishes.
     pub fn publish(&self, kind: WatchKind, scope: &str, delta: impl FnOnce() -> Value) {
+        self.fan_out(kind, scope, || Some(delta()), false);
+    }
+
+    /// [`Self::publish`] of a delta that may not be readable now: then nothing
+    /// is sent, and the caller gets the error.
+    pub(crate) fn try_publish<E>(
+        &self,
+        kind: WatchKind,
+        scope: &str,
+        delta: impl FnOnce() -> Result<Value, E>,
+    ) -> Result<(), E> {
+        let mut failed = None;
+        let delta = || delta().map_err(|error| failed = Some(error)).ok();
+        self.fan_out(kind, scope, delta, false);
+        failed.map_or(Ok(()), Err)
+    }
+
+    /// [`Self::publish`], returning one receiver per subscriber that resolves
+    /// once that connection's socket has written the delta. A receiver whose
+    /// frame was never written (queue full, connection closing) resolves with
+    /// an error at once, so a caller waiting on all of them never waits on a
+    /// frame that will not be sent. Await them outside any lock.
+    pub fn publish_tracked(
+        &self,
+        kind: WatchKind,
+        scope: &str,
+        delta: impl FnOnce() -> Value,
+    ) -> Vec<oneshot::Receiver<()>> {
+        self.fan_out(kind, scope, || Some(delta()), true)
+    }
+
+    fn fan_out(
+        &self,
+        kind: WatchKind,
+        scope: &str,
+        delta: impl FnOnce() -> Option<Value>,
+        track: bool,
+    ) -> Vec<oneshot::Receiver<()>> {
+        let mut written = Vec::new();
         let mut inner = self.inner.lock();
         let host_epoch = inner.host_epoch.clone();
         let key = (kind, scope.to_string());
         let Some(list) = inner.subscribers.get_mut(&key) else {
-            return;
+            return written;
         };
         if list.is_empty() {
-            return;
+            return written;
         }
-        let delta = delta();
+        let Some(delta) = delta() else {
+            return written;
+        };
         list.retain_mut(|subscriber| {
             subscriber.n += 1;
             let revision = WatchRevision {
                 host_epoch: host_epoch.clone(),
                 n: subscriber.n,
             };
-            let frame = WatchFrame::delta(kind, scope, revision, delta.clone());
+            let mut frame = WatchFrame::delta(kind, scope, revision, delta.clone());
+            if track {
+                let (tx, rx) = oneshot::channel();
+                frame.written = Some(tx);
+                written.push(rx);
+            }
             match subscriber.out.try_enqueue(Outbound::Watch(frame)) {
                 EnqueueOutcome::Enqueued => true,
                 EnqueueOutcome::Closed => {
@@ -418,6 +505,7 @@ impl WatchHub {
         if list.is_empty() {
             inner.subscribers.remove(&key);
         }
+        written
     }
 }
 

@@ -29,6 +29,8 @@ pub struct TermView {
     pub cache: RefCell<RowCache>,
     /// Lines scrolled up into the scrollback.
     pub scrolled: usize,
+    /// Where the buffer ended when `scrolled` was last right ([`TermView::hold_lines`]).
+    end: (bool, usize, usize),
     /// The part of a line the wheel moved that has not scrolled a whole line yet.
     pub wheel: f32,
     pub selection: Option<crate::term_select::Held>,
@@ -43,7 +45,28 @@ pub struct TermView {
 
 impl TermView {
     pub(crate) fn new(cells: Cells) -> TermView {
-        TermView { cells, cache: RefCell::default(), scrolled: 0, wheel: 0.0, selection: None, find: None, hover: None, content: None, screen_reader: false }
+        TermView { cells, cache: RefCell::default(), scrolled: 0, end: (false, 0, 0), wheel: 0.0, selection: None, find: None, hover: None, content: None, screen_reader: false }
+    }
+
+    /// Keeps the lines being read in place while output comes in below them: `scrolled` counts
+    /// from the bottom, which moved (xterm.js holds its viewport the same way).
+    pub(crate) fn hold_lines(&mut self) {
+        let cells = self.cells.clone();
+        if let Ok(term) = cells.lock() {
+            self.hold_to(&term);
+        }
+    }
+
+    /// [`Self::hold_lines`] for a buffer already locked, which then can't move under the caller.
+    pub(crate) fn hold_to(&mut self, term: &troupe_term::Term) {
+        let start = term.screen_start();
+        let end = (term.alt_screen(), term.cols(), term.dropped() + start);
+        let same = (end.0, end.1) == (self.end.0, self.end.1);
+        if self.scrolled > 0 && same {
+            self.scrolled += end.2.saturating_sub(self.end.2);
+        }
+        self.scrolled = self.scrolled.min(start);
+        self.end = end;
     }
 }
 
@@ -84,7 +107,7 @@ pub struct TerminalUi {
     next_call: CallId,
     /// The terminal tabs the visible project showed last frame, to tell a closed tab from a
     /// project switch.
-    shown: Option<(String, BTreeSet<String>)>,
+    pub(crate) shown: Option<(String, BTreeSet<String>)>,
     metrics: Option<Metrics>,
     /// The terminal that took the last key or press: the Terminal Search shortcut's target.
     pub focused: Option<String>,
@@ -98,6 +121,8 @@ pub struct TerminalUi {
     pub assist: Option<crate::term_menu::Assist>,
     /// "Close Terminal"'s "Don't ask again" box.
     pub close_remember: bool,
+    /// The terminal whose Kill process waits for its confirm.
+    pub killing: Option<String>,
     /// Assist runs asked for so far, which numbers the next one's request.
     pub(crate) assist_seq: u64,
     /// Restarts waiting for their new PTY: the spawn call and the terminal it replaces.
@@ -105,9 +130,15 @@ pub struct TerminalUi {
     /// The tab name a spawn's terminal takes, by the spawn call: a respawned restored tab's
     /// saved name, a profile's name or a launched agent's.
     pub restored_names: BTreeMap<CallId, String>,
+    /// What a respawned restored tab printed before, by the spawn call and then by its new id:
+    /// the host doesn't have it when the terminal is attached again.
+    pub(crate) restored_text: BTreeMap<CallId, Vec<String>>,
+    pub(crate) starts_with: BTreeMap<String, Vec<String>>,
     /// The failure toast a spawn shows in place of "Couldn't open a terminal", by the spawn
     /// call: Launch Agent's and a terminal profile's, as `use-tab-openers.ts` words them.
     pub spawn_failures: BTreeMap<CallId, SpawnFailure>,
+    /// The kills of closed tabs that the host has not answered, by their call.
+    pub closing: BTreeMap<CallId, crate::term_kill::Closing>,
     /// Terminals whose tab closed here and whose focus the next poll hands on.
     pub closed_focus: Vec<String>,
     /// A terminal that just opened in the active pane's active tab and takes keyboard focus at
@@ -148,7 +179,7 @@ impl TerminalUi {
         self.next_call
     }
 
-    fn send(&mut self, command: Command) {
+    pub(crate) fn send(&mut self, command: Command) {
         #[cfg(test)]
         self.sent.push(command.clone());
         match &mut self.host {
@@ -167,7 +198,7 @@ impl TerminalUi {
         self.request(kind, payload, true)
     }
 
-    fn request(&mut self, kind: WebTerminalRequestType, payload: Value, ledgered: bool) -> CallId {
+    pub(crate) fn request(&mut self, kind: WebTerminalRequestType, payload: Value, ledgered: bool) -> CallId {
         let call = self.call();
         self.send(Command::Call { call, kind, payload, ledgered });
         call
@@ -185,7 +216,7 @@ impl State {
     /// A new terminal in the active working copy. `shell` is a detected shell
     /// path; `None` lets the host resolve the saved default.
     pub(crate) fn open_terminal(&mut self, pane: Option<String>, shell: Option<String>) {
-        self.leave_ssh_workspace_if_open();
+        self.show_workspace();
         // No working copy path: the spawn's own default folder, as `getDefaultCwdForProject`.
         let Ok(cwd) = self.working_copy_cwd("Opening a terminal") else { return };
         self.leave_quick_view("new-terminal");
@@ -270,12 +301,16 @@ impl State {
                     if self.session.terms.focused.as_ref() == Some(&id) {
                         self.session.terms.blink_from = now;
                     }
+                    if let Some(view) = self.session.terms.views.get_mut(&id) {
+                        view.hold_lines();
+                    }
                     self.command_editor_screen(&id);
                     self.notify_terminal_output(&id, now);
                     self.rail_terminal_output(&id, now);
                     self.github_sign_in_output(&id);
                     redrawn.push(id)
                 }
+                TermEvent::Attached(id, state) => self.terminal_state(&id, state),
                 TermEvent::Link(output) => self.terminal_output(output),
             }
         }
@@ -330,6 +365,7 @@ impl State {
                         self.session.terms.sessions.spawn_failed(call);
                         self.session.terms.restarts.remove(&call);
                         self.session.terms.restored_names.remove(&call);
+                        self.session.terms.restored_text.remove(&call);
                         self.session.terms.spawn_failures.remove(&call);
                         log::error!("[term] unreadable spawn reply: {e}");
                     }
@@ -338,6 +374,7 @@ impl State {
                     self.session.terms.sessions.spawn_failed(call);
                     self.session.terms.restarts.remove(&call);
                     self.session.terms.restored_names.remove(&call);
+                    self.session.terms.restored_text.remove(&call);
                     log::error!("[term] spawn failed: {} {}", e.code, e.message);
                     match self.session.terms.spawn_failures.remove(&call) {
                         _ if self.github_sign_in_spawn_failed(call) => {}
@@ -357,6 +394,7 @@ impl State {
                 }
             },
             Output::Reply { call, result } if self.session.terms.sessions.restoring.contains_key(&call) => self.terminal_restored(call, result),
+            Output::Reply { call, result } if self.session.terms.closing.contains_key(&call) => self.terminal_close_answered(call, result),
             Output::Reply { result: Err(e), .. } => log::warn!("[term] request failed: {} {}", e.code, e.message),
             Output::Status(status) => self.session.connection.note_terminal(&status, self.now),
             Output::Reply { .. } | Output::Data { .. } | Output::Replay { .. } => {}
@@ -383,6 +421,7 @@ impl State {
     fn terminal_spawned(&mut self, call: CallId, s: SpawnedTerminal) {
         let restarted = self.session.terms.restarts.remove(&call);
         let restored_name = self.session.terms.restored_names.remove(&call);
+        let restored_text = self.session.terms.restored_text.remove(&call);
         self.session.terms.spawn_failures.remove(&call);
         let spawned = Spawned { id: s.id.clone(), shell: s.shell, cwd: s.cwd, pid: s.pid, cols: s.cols, rows: s.rows, claim: s.claim.clone() };
         let Some((session, pane)) = self.session.terms.sessions.spawned(call, spawned) else { return };
@@ -406,6 +445,10 @@ impl State {
             self.session.terms.request(WebTerminalRequestType::Kill, json!({ "terminalId": s.id }), true);
             return;
         }
+        if let Some(lines) = restored_text {
+            log::info!("[term] {} shows {} lines of the terminal it replaces", s.id, lines.len());
+            self.session.terms.starts_with.insert(s.id.clone(), lines);
+        }
         self.terminal_attach(&s.id, &s.claim, cols, rows);
         self.snapshot_terminal_named(call, &s.id);
         match restarted {
@@ -424,7 +467,7 @@ impl State {
     }
 
     /// The active pane's active tab, when it is a terminal this client shows.
-    fn shown_active_terminal(&self) -> Option<String> {
+    pub(crate) fn shown_active_terminal(&self) -> Option<String> {
         let active = &self.session.workspace.tree().active_pane_id;
         model::workspace::leaves(self.session.workspace.root())
             .into_iter()
@@ -468,12 +511,13 @@ impl State {
 
     /// Opens the cells of a session this client now holds and attaches from the start, so the
     /// host replays what the PTY printed.
-    fn terminal_attach(&mut self, id: &str, claim: &str, cols: u16, rows: u16) {
+    pub(crate) fn terminal_attach(&mut self, id: &str, claim: &str, cols: u16, rows: u16) {
         let scrollback = terminal_scrollback(&self.settings);
         let screen_reader = self.settings.bool("terminalScreenReaderMode");
+        let history = self.session.terms.starts_with.get(id).cloned().unwrap_or_default();
         let cells = {
             let Some(host) = &mut self.session.terms.host else { return };
-            host.open(id, cols, rows, scrollback)
+            host.open(id, cols, rows, scrollback, history)
         };
         self.session.terms.views.insert(id.to_owned(), self.terminal_view(cells));
         log::info!("[term] {id} attached with {scrollback} lines of scrollback; screen reader {}", if screen_reader { "on" } else { "off" });
@@ -544,9 +588,13 @@ impl State {
         let cwd = saved.and_then(|l| model::persistence::terminal_layout::saved_cwd(l, id));
         let shell = saved.and_then(|l| model::persistence::terminal_layout::saved_shell(l, id));
         let name = saved.and_then(|l| model::persistence::terminal_layout::saved_name(l, id));
+        let text = self.saved_terminal_text(project, id);
         log::info!("[term] respawning restored tab {id}");
         if let Some(call) = self.spawn_terminal_with(Some(pane), cwd, shell) {
             self.session.terms.restarts.insert(call, id.to_owned());
+            if !text.is_empty() {
+                self.session.terms.restored_text.insert(call, text);
+            }
             if let Some(name) = name {
                 self.session.terms.restored_names.insert(call, name);
             }
@@ -579,56 +627,6 @@ impl State {
         }
     }
 
-    /// A closed terminal tab kills its PTY, when this client holds it. A tab that went because
-    /// the project switched is not closed: its session stays. A shown tab for a PTY this client
-    /// does not hold (a saved layout brought it back) asks the host whether it still runs.
-    pub(crate) fn reap_closed_tabs(&mut self) -> bool {
-        let Some(project) = self.session.workspace.project().map(str::to_owned) else { return false };
-        let now: BTreeSet<String> = model::workspace::leaves(self.session.workspace.root())
-            .into_iter()
-            .flat_map(|leaf| leaf.tabs.iter())
-            .filter_map(|tab| match tab {
-                Tab::Terminal { terminal_id, .. } => Some(terminal_id.clone()),
-                _ => None,
-            })
-            .collect();
-        let closed: Vec<String> = match &self.session.terms.shown {
-            Some((shown_project, before)) if *shown_project == project => before.difference(&now).cloned().collect(),
-            _ => Vec::new(),
-        };
-        // The user closed these here: the next layout write drops them.
-        if !closed.is_empty() {
-            self.session.terms.closed_focus.extend(closed.iter().cloned());
-            self.session.terms.layout_sync.entry(project.clone()).or_default().removed.extend(closed.iter().cloned());
-        }
-        // Not while a project switch is loading: the reply could not be acted on yet.
-        let settled = self.active_project().is_some_and(|p| p.id == project);
-        if self.session.terms.host.is_some() && settled {
-            for id in now.iter().filter(|id| self.session.terms.sessions.should_restore(id)).cloned().collect::<Vec<_>>() {
-                let call = self.session.terms.request(WebTerminalRequestType::ListPreserved, json!({ "projectId": project, "terminalId": id }), false);
-                self.session.terms.sessions.restore(call, &project, &id);
-                log::info!("[term] asking whether restored tab {id} still runs (call {call})");
-            }
-        }
-        self.session.terms.shown = Some((project, now));
-        for id in &closed {
-            self.command_editor_forget(id);
-            self.session.terms.views.remove(id);
-            self.session.terms.names.remove(id);
-            if let Some(host) = &mut self.session.terms.host {
-                host.forget(id);
-            }
-            if self.session.terms.sessions.close(id).is_none() {
-                log::info!("[term] tab closed for {id}, which this client does not hold; nothing to kill");
-                continue;
-            }
-            log::info!("[term] tab closed; killing {id}");
-            self.session.terms.request(WebTerminalRequestType::Kill, json!({ "terminalId": id }), true);
-            self.session.terms.send(Command::Detach { terminal_id: id.clone() });
-        }
-        !closed.is_empty()
-    }
-
     /// A tab's inline Rename committed (`renameTerminal`): the layout autosave carries it.
     pub(crate) fn rename_terminal(&mut self, id: &str, name: &str) {
         let name = name.trim();
@@ -654,29 +652,18 @@ impl State {
         }
         self.session.terms.focused = Some(id.to_owned());
         self.session.terms.blink_from = self.now;
-        // The platform modifier (⌘, or Ctrl elsewhere) with C copies a selection and with A
-        // selects everything, as React's clipboard keys do; ^C without a selection interrupts.
-        if !key.mods.alt && !key.mods.shift {
-            if key.is_command('c') && self.terminal_copy(id, tx) {
-                return true;
-            }
-            if key.is_command('v') {
-                self.terminal_paste_clipboard(id, tx);
-                return true;
-            }
-            if key.is_command('a') {
-                self.terminal_select_all(id);
-                return true;
-            }
-        }
         if let Some(chord) = crate::keys::chord(key, self.shortcuts.platform)
             && model::shortcuts::find_match(&self.shortcuts, &chord).is_some()
         {
             return false;
         }
+        if self.terminal_clipboard_key(id, key, tx) {
+            return true;
+        }
         let Some(view) = self.session.terms.views.get_mut(id) else { return false };
         let app_cursor = view.cells.lock().map(|t| t.modes().application_cursor_keys).unwrap_or(false);
         if key.mods.shift && matches!(key.key, rune::Key::PageUp | rune::Key::PageDown) {
+            view.hold_lines();
             let (rows, history) = view.cells.lock().map(|t| (t.rows(), t.screen_start())).unwrap_or((0, 0));
             let page = rows.saturating_sub(1).max(1);
             view.scrolled = if matches!(key.key, rune::Key::PageUp) {
@@ -705,6 +692,7 @@ impl State {
             return true;
         }
         let Some(view) = self.session.terms.views.get_mut(id) else { return false };
+        view.hold_lines();
         let history = view.cells.lock().map(|t| t.screen_start()).unwrap_or(0);
         view.scrolled = (view.scrolled as f32 + lines).clamp(0.0, history as f32) as usize;
         true
@@ -757,22 +745,36 @@ impl State {
     }
 
     fn terminal_fit(&mut self, id: &str, width: f32, height: f32) {
+        // A pane dragged or squeezed this small shows nothing useful, and a program that redraws
+        // for one row does not get its screen back.
+        if width.round() < MIN_FIT || height.round() < MIN_FIT {
+            return;
+        }
         let (cols, rows) = self.session.terms.metrics().fit(width, height);
         if !self.session.terms.sessions.resize(id, cols, rows) {
             return;
         }
-        if let Some(view) = self.session.terms.views.get(id)
-            && let Ok(mut term) = view.cells.lock()
-        {
-            term.resize(cols, rows);
+        if let Some(view) = self.session.terms.views.get_mut(id) {
+            if let Ok(mut term) = view.cells.lock() {
+                term.resize(cols, rows);
+            }
+            // The lines wrap at other places now, so what points into them is out of date.
+            view.selection = None;
+            view.hover = None;
+            if let Some(find) = &mut view.find {
+                find.set_stale();
+            }
         }
         log::info!("[term] resize {id} to {cols}x{rows}");
         self.session.terms.request(WebTerminalRequestType::Resize, json!({ "terminalId": id, "cols": cols, "rows": rows }), false);
     }
 }
 
+/// `MIN_FIT_WIDTH` and `MIN_FIT_HEIGHT` of `use-terminal-resize-v2.ts`.
+const MIN_FIT: f32 = 40.0;
+
 /// The `list_preserved` entry for `terminal_id` with a claim, if the reply holds one.
-fn preserved_entry(data: &Value, terminal_id: &str) -> Option<Spawned> {
+pub(crate) fn preserved_entry(data: &Value, terminal_id: &str) -> Option<Spawned> {
     let entry = data.get("terminals")?.as_array()?.iter().find(|e| e.get("id").and_then(Value::as_str) == Some(terminal_id))?;
     let text = |key: &str| entry.get(key).and_then(Value::as_str).map(str::to_owned);
     let number = |key: &str| entry.get(key).and_then(Value::as_u64);

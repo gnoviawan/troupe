@@ -4,11 +4,12 @@
 //! narrow layout: a title bar with Close and a scrolling strip of pages over the page. The
 //! page bodies are `settings_pages`.
 
+use ui::glass::Float as _;
 use rune::{El, Key, KeyEvent, TextEdit, Tx, col, el, icon, row, text};
 use theme::Tokens;
 use ui::overlay::{ConfirmDialog, ConfirmVariant};
 use ui::settings::pages::{self, APP_PAGES, Owner, PROJECT_PAGES, Page};
-use ui::type_::sans;
+use ui::type_::{TEXT_SM_SEMIBOLD, TEXT_XS, TEXT_XS_MEDIUM};
 
 use crate::State;
 use crate::project_settings::{LEAVE, PROJECT};
@@ -227,6 +228,11 @@ impl State {
         // Directly, without `forget`: keep an open terminal rename as the drawer does on blur.
         self.drawer_end_rename(true);
         self.close_drawer_raw();
+        // Settings covers the composers. One that has the focus, or had it when its computer
+        // was left and is drawn again now, would take the keys from it.
+        for draft in self.session.composer.drafts.values_mut() {
+            draft.edit.focused = false;
+        }
         if !self.overlays.is_open(APP) {
             // A close that skipped `forget` (Troupe Connect's switch) can leave one behind.
             self.fleet.settings_return = None;
@@ -253,6 +259,9 @@ impl State {
         }
         if self.settings_page().id == crate::settings_remote_access::PAGE {
             self.remote_access_opened();
+        }
+        if self.settings_page().id == model::privacy::PAGE {
+            self.privacy_page_opened();
         }
         if self.settings_page().id == model::settings::troupe_mcp::PAGE {
             self.troupe_mcp_opened();
@@ -357,7 +366,7 @@ fn rail_item(t: &Tokens, key: String, label: &str, glyph_name: &str, active: boo
         .child(icon(glyph(glyph_name), 14.0).color(ink).a11y_hidden())
         .child(
             text(label)
-                .font(sans(12.0, 500.0, 16.0))
+                .font(TEXT_XS_MEDIUM)
                 .color(ink)
                 .single_line()
                 .truncate()
@@ -366,7 +375,7 @@ fn rail_item(t: &Tokens, key: String, label: &str, glyph_name: &str, active: boo
     if active {
         r = r.fill(c.foreground.alpha(0.1));
     } else {
-        r = r.hover(c.foreground.alpha(0.04));
+        r = r.hover(c.row_hover).press(c.foreground.alpha(0.06));
     }
     r
 }
@@ -427,7 +436,7 @@ fn rail(s: &State, t: &'static Tokens, w: Window) -> El {
                         .px(8.0)
                         .pt(16.0)
                         .pb(4.0)
-                        .child(text(group).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground)),
+                        .child(text(group).font(TEXT_XS).color(c.muted_foreground)),
                 );
             }
             last_group = page.group;
@@ -455,15 +464,15 @@ fn rail(s: &State, t: &'static Tokens, w: Window) -> El {
                 .px(8.0)
                 .pt(8.0)
                 .pb(4.0)
-                .child(text(w.title()).font(sans(12.0, 500.0, 16.0)).color(c.foreground).truncate())
-                .child(text(subtitle).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).truncate()),
+                .child(text(w.title()).font(TEXT_XS_MEDIUM).color(c.foreground).truncate())
+                .child(text(subtitle).font(TEXT_XS).color(c.muted_foreground).truncate()),
         );
     }
     col()
         .key("settings-rail")
         .w(RAIL)
         .h_full()
-        .fill(c.sidebar_background)
+        .fill(ui::glass::well(t, c.sidebar_background))
         .items_stretch()
         .child(el().key("top").h(44.0))
         .child(back)
@@ -515,7 +524,7 @@ fn computer_picker(s: &State, t: &'static Tokens, compact: bool) -> Option<El> {
                 .px(8.0)
                 .pt(8.0)
                 .pb(4.0)
-                .child(text("Computer").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground)),
+                .child(text("Computer").font(TEXT_XS).color(c.muted_foreground)),
         )
         .children(rows);
     Some(list)
@@ -552,14 +561,14 @@ fn phone_bar(s: &State, t: &'static Tokens, w: Window) -> El {
                 .on_press(move |s: &mut State, tx: &mut Tx| s.pick_page_at_top(w, id, tx)),
         );
     }
-    let mut title = col().key("words").grow(1.0).min_w(0.0).py(8.0).child(text(w.title()).font(sans(14.0, 600.0, 20.0)).color(c.foreground).truncate());
+    let mut title = col().key("words").grow(1.0).min_w(0.0).py(8.0).child(text(w.title()).font(TEXT_SM_SEMIBOLD).color(c.foreground).truncate());
     if let Some(subtitle) = subtitle(s, w) {
-        title = title.child(text(subtitle).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).truncate());
+        title = title.child(text(subtitle).font(TEXT_XS).color(c.muted_foreground).truncate());
     }
     col()
         .key("settings-phone-bar")
         .w_full()
-        .fill(c.sidebar_background)
+        .fill(ui::glass::well(t, c.sidebar_background))
         .border_sides([0.0, 0.0, 1.0, 0.0], c.border)
         .child(
             row()
@@ -634,7 +643,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, (width, height): (f32, 
         .role("dialog")
         .label(w.title())
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .fill(c.background)
+        .float_fill(t, c.background)
         .items_stretch();
     let mut inner = Vec::new();
     let body = page_body(s, t, w, phone, width, &mut inner);
@@ -659,7 +668,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, (width, height): (f32, 
     layer.extend(inner);
     if w == Window::Project {
         let name = s.settings_project().map_or_else(|| "this project".to_owned(), |p| p.name.clone());
-        ConfirmDialog::new(LEAVE, "Unsaved changes", format!("You have unsaved changes in {name}. Leaving will discard them."))
+        ConfirmDialog::new(LEAVE, format!("Discard your changes to {name}?"), "Leaving loses them.")
             .variant(ConfirmVariant::Danger)
             .confirm_label("Leave")
             .cancel_label("Cancel")

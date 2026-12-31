@@ -10,9 +10,8 @@ use model::prefs::ClientFields;
 use model::projects::{Event as ProjectEvent, GroupUpdates, ProjectUpdates};
 use rune::{El, Tx, col, el, row, text};
 use theme::Tokens;
-use ui::overlay::{ConfirmDialog, ConfirmVariant, Dialog, DialogKind, Menu, MenuItem, at_anchor, at_point};
-use ui::type_::sans;
-use ui::{Button, ButtonVariant};
+use ui::overlay::{ConfirmDialog, ConfirmVariant, Menu, MenuItem, at_anchor, at_point};
+use ui::type_::TEXT_XS;
 
 use crate::State;
 use crate::rail::*;
@@ -81,10 +80,12 @@ fn project_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
     let mut moves = Menu::new(MOVE_MENU)
         .width(192.0)
         .open(s.overlays.is_open(MOVE_MENU))
+        // Resting on another row of the project menu closes it (one submenu at a time).
+        .on_close(|s: &mut State| s.close(MOVE_MENU))
         .item({
             let id = id.clone();
             MenuItem::new("No group (root)")
-                .checked(current.is_none())
+                .picked(current.is_none())
                 .on_select(move |s: &mut State| {
                     s.group_step(ProjectEvent::MoveProjectToGroup(id.clone(), None, None));
                     s.close(PROJECT_MENU);
@@ -94,7 +95,7 @@ fn project_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
         let (id, gid) = (id.clone(), group.id.clone());
         moves = moves.item(
             MenuItem::new(group.name.clone())
-                .checked(current.as_deref() == Some(&group.id))
+                .picked(current.as_deref() == Some(&group.id))
                 .on_select(move |s: &mut State| {
                     s.group_step(ProjectEvent::MoveProjectToGroup(
                         id.clone(),
@@ -149,14 +150,15 @@ fn project_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
     let shell_item = (!shells.is_empty()).then(|| {
         let mut detected = Menu::new(SHELL_MENU)
             .width(192.0)
-            .open(s.overlays.is_open(SHELL_MENU));
+            .open(s.overlays.is_open(SHELL_MENU))
+            .on_close(|s: &mut State| s.close(SHELL_MENU));
         for shell in shells {
             let path = shell.path.clone();
             let project_id = id.clone();
             let label = if shell.display_name.is_empty() { shell.name.clone() } else { shell.display_name.clone() };
             detected = detected.item(
                 MenuItem::new(label)
-                    .checked(current_shell.as_deref() == Some(shell.path.as_str()))
+                    .picked(current_shell.as_deref() == Some(shell.path.as_str()))
                     .on_select(move |s: &mut State| {
                         s.close(PROJECT_MENU);
                         s.projects_step(ProjectEvent::UpdateProject(
@@ -273,7 +275,8 @@ fn group_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
     // checkbox, and Import project picks a folder straight away.
     let mut add = Menu::new(GROUP_ADD_MENU)
         .width(192.0)
-        .open(s.overlays.is_open(GROUP_ADD_MENU));
+        .open(s.overlays.is_open(GROUP_ADD_MENU))
+        .on_close(|s: &mut State| s.close(GROUP_ADD_MENU));
     for project in s.session.projects.store.projects.iter().filter(|p| p.is_archived != Some(true)) {
         let project_id = project.id.clone();
         let target = gid.clone();
@@ -350,7 +353,7 @@ fn group_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
 /// A chat the user can rename (a host local alias): a project chat or a quick chat. An older
 /// (legacy no-project) chat is read-only.
 pub(crate) fn can_rename(chat: &Chat) -> bool {
-    chat.is_quick() || chat.project().is_some()
+    !model::acp::launch_failed::is_launch_placeholder(&chat.session_id) && (chat.is_quick() || chat.project().is_some())
 }
 
 /// The chat row's menu, opened from its "More actions" button (a dropdown under it) or a
@@ -395,7 +398,8 @@ fn chat_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
             s.open_chat_in_split(&split_id);
         }));
     }
-    if crate::thread_window::supported() {
+    // Another window asks the host for the chat, which doesn't know a failed launch.
+    if crate::thread_window::supported() && !model::acp::launch_failed::is_launch_placeholder(&chat.session_id) {
         let pop = id.clone();
         menu = menu.item(
             MenuItem::new("Open in new window").icon(glyph("PopOut")).on_select(move |s: &mut State| {
@@ -441,10 +445,22 @@ fn chat_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
                 },
             ));
         if arrange.placed && !arrange.pinned {
-            menu = menu.item(MenuItem::new("Reset position").icon(glyph("RotateCcw")).on_select(move |s: &mut State| {
-                s.close(CHAT_MENU);
-                s.reset_chat_position(&reset_p, &reset_c);
-            }));
+            menu = menu.item(MenuItem::new("Reset position").icon(glyph("RotateCcw")).disabled(arrange.sort_locked).on_select(
+                move |s: &mut State| {
+                    s.close(CHAT_MENU);
+                    s.reset_chat_position(&reset_p, &reset_c);
+                },
+            ));
+        }
+        if arrange.sort_locked {
+            menu = menu.custom(
+                text("Switch to Recent activity to reorder")
+                    .key("rail-chat-sort-hint")
+                    .font(TEXT_XS)
+                    .color(t.colors.muted_foreground)
+                    .px(8.0)
+                    .pb(6.0),
+            );
         }
         menu = menu.item(move_to_folder(
             s,
@@ -493,7 +509,7 @@ fn chat_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
                 .on_select_tx(move |s: &mut State, tx: &mut Tx| {
                     s.close(CHAT_MENU);
                     if let Some(cwd) = &copy_cwd {
-                        s.copy_path(cwd, tx);
+                        tx.copy(cwd.clone());
                     }
                 }),
         )
@@ -504,12 +520,6 @@ fn chat_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
                 .on_select_tx(move |s: &mut State, tx: &mut Tx| {
                     tx.copy(reference.clone());
                     s.close(CHAT_MENU);
-                    s.toasts.push(
-                        s.now,
-                        ui::overlay::ToastKind::Success,
-                        "Chat reference copied",
-                        Some(&id),
-                    );
                 }),
         )
         .item(
@@ -518,12 +528,6 @@ fn chat_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
                 .on_select_tx(move |s: &mut State, tx: &mut Tx| {
                     tx.copy(id_copy.clone());
                     s.close(CHAT_MENU);
-                    s.toasts.push(
-                        s.now,
-                        ui::overlay::ToastKind::Success,
-                        "Chat ID copied",
-                        Some(&id_copy),
-                    );
                 }),
         )
         .separator();
@@ -561,12 +565,13 @@ fn move_to_folder(
 ) -> MenuItem {
     let mut moves = Menu::new(CHAT_FOLDER_MOVE_MENU)
         .width(192.0)
-        .open(s.overlays.is_open(CHAT_FOLDER_MOVE_MENU));
+        .open(s.overlays.is_open(CHAT_FOLDER_MOVE_MENU))
+        .on_close(|s: &mut State| s.close(CHAT_FOLDER_MOVE_MENU));
     if !arrange.folders.is_empty() {
         let none = chat_id.to_owned();
         moves = moves.item(
             MenuItem::new("No folder")
-                .checked(arrange.folder_id.is_none())
+                .picked(arrange.folder_id.is_none())
                 .on_select(move |s: &mut State| {
                     s.close(CHAT_MENU);
                     s.file_chat(&none, None);
@@ -576,7 +581,7 @@ fn move_to_folder(
             let (chat, folder_id) = (chat_id.to_owned(), folder.clone());
             moves = moves.item(
                 MenuItem::new(name.clone())
-                    .checked(arrange.folder_id.as_deref() == Some(folder))
+                    .picked(arrange.folder_id.as_deref() == Some(folder))
                     .on_select(move |s: &mut State| {
                         s.close(CHAT_MENU);
                         s.file_chat(&chat, Some(&folder_id));
@@ -675,7 +680,7 @@ fn one_line(value: &str) -> String {
     value.replace('\r', "\\r").replace('\n', "\\n")
 }
 
-/// `ColorPickerPopover`: "Select Color" over nine 24 px swatches on a `card` panel, at the
+/// `ColorPickerPopover`: "Select color" over nine 24 px swatches on a `card` panel, at the
 /// context menu's point; the current colour wears a 2 px ring.
 fn colour_picker(s: &State, t: &Tokens, layer: &mut Vec<El>) {
     let Some(paint) = &s.rail.paint else {
@@ -703,12 +708,11 @@ fn colour_picker(s: &State, t: &Tokens, layer: &mut Vec<El>) {
         Paint::Chat(_) | Paint::Folder(_) => None,
     }
     .unwrap_or_else(|| "blue".to_owned());
+    // With a finger, 20 between them keeps the 44 point targets apart (`ColorPickerPopover`).
+    let finger = ui::pointer::coarse();
     let swatches = COLOURS.map(|colour| {
         let fill = ui::shell::project_color(t, colour);
         let mut dot = el()
-            .key(format!("swatch-{colour}"))
-            .role("button")
-            .label(colour)
             .size(24.0, 24.0)
             .radius(12.0)
             .fill(fill);
@@ -723,7 +727,8 @@ fn colour_picker(s: &State, t: &Tokens, layer: &mut Vec<El>) {
             );
         }
         let paint = paint.clone();
-        dot.on_press(move |s: &mut State| {
+        let reach = if finger { ui::pointer::TOUCH_TARGET } else { 24.0 };
+        ui::pointer::hit_area(dot, 24.0, 24.0, reach, reach).key(format!("swatch-{colour}")).role("button").label(colour).on_press(move |s: &mut State| {
             s.recolour(&paint, colour);
             s.close(COLOUR);
         })
@@ -731,24 +736,24 @@ fn colour_picker(s: &State, t: &Tokens, layer: &mut Vec<El>) {
     let panel = col()
         .key("colour-picker-panel")
         .role("dialog")
-        .label("Select Color")
+        .label("Select color")
         .padding(13.0)
-        .radius(8.0)
-        .fill(c.card)
-        .border(1.0, c.border)
         .child(
-            text("Select Color")
-                .font(sans(12.0, 400.0, 16.0))
+            text("Select color")
+                .font(TEXT_XS)
                 .color(c.muted_foreground)
                 .mb(8.0),
         )
-        .child(row().gap(8.0).children(swatches))
+        .child(row().flex_wrap().gap(if finger { 20.0 } else { 8.0 }).padding(if finger { 10.0 } else { 0.0 }).children(swatches))
         .modal_surface(true, |s: &mut State| s.close(COLOUR));
-    let panel = ui::paint::shadows(panel, &t.shadows.elevation_lg);
+    let panel = ui::overlay::popover_surface(t, panel, 12.0);
     match s.rail.at {
-        Some(at) => at_point(COLOUR, at, panel, layer),
+        Some(at) => at_point(COLOUR, at, ui::overlay::grow(panel, ui::overlay::Placement::BottomStart, t), layer),
         // Opened from the project row's "More actions" dropdown: under that button.
-        None => at_anchor(PROJECT_MENU_TRIGGER, ui::overlay::Placement::BottomEnd, 4.0, panel, layer),
+        None => {
+            let below = ui::overlay::Placement::BottomEnd;
+            at_anchor(PROJECT_MENU_TRIGGER, below, 4.0, ui::overlay::grow(panel, below, t), layer);
+        }
     }
 }
 
@@ -762,11 +767,8 @@ fn confirms(s: &State, t: &Tokens, layer: &mut Vec<El>) {
         let id = project.id.clone();
         ConfirmDialog::new(
             DELETE_PROJECT,
-            "Delete project",
-            format!(
-                "Delete \"{}\"? This action cannot be undone.",
-                project.name
-            ),
+            format!("Delete \"{}\"?", project.name),
+            "This cannot be undone.",
         )
         .variant(ConfirmVariant::Danger)
         .confirm_label("Delete")
@@ -793,18 +795,14 @@ fn confirms(s: &State, t: &Tokens, layer: &mut Vec<El>) {
                 .filter_map(|id| s.session.projects.store.projects.iter().find(|p| p.id == *id).map(|p| p.name.as_str()))
                 .collect();
             format!(
-                "Delete the group folder \"{}\" and {}? This action cannot be undone.",
-                group.name,
+                "This also deletes {}. This cannot be undone.",
                 group_projects_phrase(&names)
             )
         } else {
-            format!(
-                "Delete the group folder \"{}\"? Projects inside this group will be moved to the root folder list.",
-                group.name
-            )
+            "Projects inside this group move to the root folder list.".to_owned()
         };
         let id = group.id.clone();
-        ConfirmDialog::new(DELETE_GROUP, "Delete group folder", message)
+        ConfirmDialog::new(DELETE_GROUP, format!("Delete the group folder \"{}\"?", group.name), message)
             .variant(ConfirmVariant::Danger)
             .confirm_label("Delete")
             .open(true)
@@ -827,56 +825,17 @@ fn confirms(s: &State, t: &Tokens, layer: &mut Vec<El>) {
         let id = chat.session_id.clone();
         let scope = crate::rail_delete::delete_scope(chat, s.rail.delete_from_recents);
         let (title, message) = crate::rail_delete::delete_copy(chat, scope);
-        let cancel = Button::new("Cancel")
-            .variant(ButtonVariant::Outline)
-            .build(t)
-            .key("cancel")
-            .on_press(|s: &mut State| s.close(DELETE_CHAT));
-        let delete = Button::new("Delete")
-            .variant(ButtonVariant::Destructive)
-            .build(t)
-            .key("confirm")
-            .on_press(move |s: &mut State| {
+        ConfirmDialog::new(DELETE_CHAT, title, message)
+            .variant(ConfirmVariant::Danger)
+            .confirm_label("Delete")
+            .open(true)
+            .on_cancel(|s: &mut State| s.close(DELETE_CHAT))
+            .on_confirm(move |s: &mut State| {
                 s.close(DELETE_CHAT);
                 s.delete_chat(&id, scope);
-            });
-        Dialog::new(DELETE_CHAT, title)
-            .kind(DialogKind::Alert)
-            .description(message)
-            .footer(cancel)
-            .footer(delete)
-            .open(true)
-            .on_close(|s: &mut State| s.close(DELETE_CHAT))
+            })
             .build(t, layer);
     }
-}
-
-/// The Projects header's fold menu (`RailFoldMenu`): Collapse all, Expand all and Focus mode,
-/// on the shared sidebar layout; `None` before that record is read.
-pub fn fold_menu(s: &State, t: &Tokens, layer: &mut Vec<El>, trigger: El) -> Option<El> {
-    let focus = s.session.sidebar.shown()?.focus_mode;
-    let menu = Menu::new(crate::rail::FOLD_MENU)
-        .width(160.0)
-        .placement(ui::overlay::Placement::BottomEnd)
-        .open(s.overlays.is_open(crate::rail::FOLD_MENU))
-        .item(MenuItem::new("Collapse all").icon(glyph("ChevronsDownUp")).on_select(|s: &mut State| {
-            s.close(crate::rail::FOLD_MENU);
-            s.fold_all_projects(true);
-        }))
-        .item(MenuItem::new("Expand all").icon(glyph("Eye")).on_select(|s: &mut State| {
-            s.close(crate::rail::FOLD_MENU);
-            s.fold_all_projects(false);
-        }))
-        .separator()
-        .item(MenuItem::new("Focus mode").checked(focus).on_select(move |s: &mut State| {
-            s.close(crate::rail::FOLD_MENU);
-            s.set_focus_mode(!focus);
-        }));
-    Some(menu.on_close(|s: &mut State| s.close(crate::rail::FOLD_MENU)).build(
-        t,
-        layer,
-        trigger.on_press(|s: &mut State| s.overlays.open(crate::rail::FOLD_MENU)),
-    ))
 }
 
 /// The `+` in the Projects header and its menu (`AddProjectMenu`), anchored under it.
@@ -988,6 +947,10 @@ impl State {
 #[cfg(test)]
 #[path = "rail_menus_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "rail_submenus_tests.rs"]
+mod submenu_tests;
 
 impl State {
     /// A group's projects, in its order (empty when the group is gone).

@@ -12,6 +12,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use super::host_error::HostError;
 use super::types::{ChatMessage, Object, Role, SessionStatus};
 use super::{Effect, Env, State};
 
@@ -28,7 +29,13 @@ pub enum DispatchOutcome {
     Busy,
     /// A definite rejection with the error's message. `agent_dead` when the
     /// agent process went away, whose own crash event reports it.
-    Failed { message: String, agent_dead: bool },
+    /// `code` is the host's own name for the error, when it gave one.
+    Failed {
+        message: String,
+        agent_dead: bool,
+        #[serde(default)]
+        code: Option<String>,
+    },
     /// Nobody knows whether the host took the command: the socket dropped,
     /// timed out or halted before the reply (`isOutcomeUncertainError`).
     /// `outcome_unknown` when the host said so itself: it will not run the
@@ -57,6 +64,10 @@ pub struct PromptSettled {
 pub struct SendOptions {
     #[serde(default)]
     pub display_blocks: Option<Vec<Value>>,
+    /// A launch's first prompt (`leadsQueue`): it goes ahead of what was sent since the chat
+    /// opened.
+    #[serde(default)]
+    pub leads_queue: bool,
 }
 
 /// Who started a send, which decides how a failure is reported.
@@ -64,6 +75,8 @@ pub struct SendOptions {
 enum Caller {
     /// The composer: a failure rejects the action.
     User,
+    /// A launch, for the chat's first prompt: as the composer, but the queue doesn't hold it.
+    Launch,
     /// The queue flush after a turn: a failure is logged.
     QueueFlush,
     /// Send-now of a queued item: a failure puts it back at the front.
@@ -80,6 +93,8 @@ enum Caller {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Dispatch {
     caller: Caller,
+    /// The agent it went to.
+    agent_id: String,
     pub(crate) session_id: String,
     user_blocks: Vec<Value>,
     display_blocks: Option<Vec<Value>>,
@@ -127,8 +142,11 @@ impl State {
         env: &mut Env<'_>,
         fx: &mut Vec<Effect>,
     ) {
+        if options.leads_queue {
+            self.book.awaiting_launch.remove(session_id);
+        }
         let turn = Turn {
-            caller: Caller::User,
+            caller: if options.leads_queue { Caller::Launch } else { Caller::User },
             blocks,
             display: options.display_blocks,
             queued_origin: None,
@@ -212,7 +230,7 @@ impl State {
         };
         if let Some(message) = refused {
             return match turn.caller {
-                Caller::User | Caller::Resend => fx.push(Effect::rejected(message)),
+                Caller::User | Caller::Launch | Caller::Resend => fx.push(Effect::rejected(message)),
                 Caller::Switch(id) => self.on_switch_dispatched(id, Some(message), env, fx),
                 Caller::QueueFlush | Caller::SendNow => {}
             };
@@ -239,16 +257,17 @@ impl State {
             .is_some_and(|queue| !queue.is_empty());
         // A Retry's resend is never held here: it goes straight to the host, which
         // puts it at the back of its queue when the turn is busy (as React's does).
+        let awaiting_launch = self.book.awaiting_launch.contains(session_id);
         let hold = turn.queued_origin.is_none()
-            && turn.caller != Caller::Resend
-            && (queued_before || retry_armed);
+            && !matches!(turn.caller, Caller::Resend | Caller::Launch)
+            && (queued_before || retry_armed || awaiting_launch);
         // A Retry's resend never queues: its bubble is already on screen, and a
         // queued copy would paint a second one when it flushes (`!skipUserAppend`).
         if (busy || awaiting_agent || hold) && switch.is_none() && turn.caller != Caller::Resend {
             let drain = !busy && !awaiting_agent && !retry_armed;
             let item = match turn.queued_origin {
                 Some(origin) => Some((origin, true)),
-                None => Some((queue_item(&turn.blocks, turn.display.as_ref(), env), false)),
+                None => Some((queue_item(&turn.blocks, turn.display.as_ref(), env), turn.caller == Caller::Launch)),
             };
             if let Some((item, front)) = item {
                 let queue = self.prompt_queues.entry(session_id.to_owned()).or_default();
@@ -275,19 +294,17 @@ impl State {
         // A handoff takes over the trailing draft bubble its caller painted
         // (never a spliced record of the old agent), or shows none for a
         // summary-only handoff.
-        // A steered row joined a turn rather than opening one: never the one
-        // a resend takes over (it stays its own row).
-        let own_user = list.iter().rposition(|message| {
-            message.role == Role::User
-                && !message.id.starts_with(super::splice::SPLICE_PREFIX)
-                && message.rest.get("steered").and_then(Value::as_bool) != Some(true)
-        });
+        let own_user = list.iter().rposition(super::queries::own_prompt);
         // A Retry's resend takes over its own last bubble too, re-stamped to the
         // turn so the host's echo is matched and a busy host takes it off again.
         let takes_over = switch.is_some() || turn.caller == Caller::Resend;
         let user_message_id = match (takes_over, own_user) {
             (true, Some(at)) => {
-                list[at].id = format!("turn:{turn_id}");
+                let earlier = std::mem::replace(&mut list[at].id, format!("turn:{turn_id}"));
+                // The saved history can hold only the earlier attempt (`resentFrom`).
+                if earlier.starts_with("turn:") {
+                    list[at].rest.insert("resentFrom".to_owned(), json!(earlier));
+                }
                 if guard.is_some() {
                     list[at].read_only_guard.clone_from(&guard);
                 }
@@ -329,6 +346,7 @@ impl State {
         self.book
             .active_wire_turns
             .insert(session_id.to_owned(), turn_id.clone());
+        self.book.restarts.set_continued(session_id, false);
         fx.push(Effect::PersistSession {
             session_id: session_id.to_owned(),
         });
@@ -348,7 +366,7 @@ impl State {
                 turn.display.clone().filter(|display| match turn.caller {
                     Caller::SendNow | Caller::Resend => true,
                     Caller::Switch(_) => !display.is_empty(),
-                    Caller::User | Caller::QueueFlush => false,
+                    Caller::User | Caller::Launch | Caller::QueueFlush => false,
                 }),
             ),
         };
@@ -359,6 +377,7 @@ impl State {
             self.book.handoff_only_turns.insert(turn_id.clone());
         }
         let wire = (blocks.clone(), display_blocks.clone());
+        let sent_to = agent_id.clone();
         fx.push(Effect::DispatchPrompt {
             agent_id,
             session_id: session_id.to_owned(),
@@ -370,6 +389,7 @@ impl State {
             turn_id,
             Dispatch {
                 caller: turn.caller,
+                agent_id: sent_to,
                 session_id: session_id.to_owned(),
                 user_blocks: turn.blocks,
                 display_blocks: turn.display,
@@ -402,6 +422,7 @@ impl State {
             _ => None,
         };
         let mut failure = None;
+        let sent = matches!(settled.outcome, DispatchOutcome::Answered(_) | DispatchOutcome::Uncertain { .. });
         match settled.outcome {
             DispatchOutcome::Answered(result) => {
                 log_receipt(&settled.turn_id, &session_id, &result, fx);
@@ -432,23 +453,27 @@ impl State {
             DispatchOutcome::Failed {
                 message,
                 agent_dead,
+                code,
             } => {
                 let raw = message.clone();
+                let expired = !agent_dead && super::auth_retry::is_auth_retriable(&HostError::new(raw.clone(), code));
                 // `String(error)`, as the store keeps and shows it.
                 let message = format!("Error: {message}");
                 self.reset_busy_retry(&session_id);
                 self.fail_prompt_turn(&session_id, message.clone(), agent_dead);
+                let mut rejection = None;
                 match dispatch.caller {
                     Caller::Switch(_) => failure = Some(raw),
-                    Caller::User | Caller::Resend => fx.push(Effect::ActionRejected { message, request: None }),
+                    Caller::User | Caller::Launch | Caller::Resend => rejection = Some(Effect::ActionRejected { message, request: None }),
                     Caller::SendNow => {
+                        self.book.reconcile.send_now_refused.insert(session_id.clone());
                         if let Some(origin) = dispatch.queued_origin.clone() {
                             self.prompt_queues
                                 .entry(session_id.clone())
                                 .or_default()
                                 .insert(0, origin);
                         }
-                        fx.push(Effect::ActionRejected { message, request: None });
+                        rejection = Some(Effect::ActionRejected { message, request: None });
                     }
                     Caller::QueueFlush if !agent_dead => {
                         fx.push(Effect::warn(
@@ -457,7 +482,7 @@ impl State {
                                 "Queued prompt on session {session_id} failed to send: {message}"
                             ),
                         ));
-                        fx.push(Effect::Toast {
+                        rejection = Some(Effect::Toast {
                             level: "error".into(),
                             message: format!("Failed to send queued message: {message}"),
                             detail: None,
@@ -465,10 +490,20 @@ impl State {
                     }
                     Caller::QueueFlush => {}
                 }
+                if expired {
+                    self.reauthenticate_for_prompt(&dispatch.agent_id, &session_id, &settled.turn_id, rejection, fx);
+                } else {
+                    fx.extend(rejection);
+                }
             }
         }
-        if caller == Caller::SendNow {
+        // A steer still out holds the queue too: its reply lets it go (`steers_back`).
+        if caller == Caller::SendNow && !self.book.steers.contains_key(&session_id) {
             self.suppress_queue_flush.remove(&session_id);
+            if sent && !self.book.reconcile.send_now_refused.contains(&session_id) {
+                // Its turn can have ended before this reply, and that flush was held back.
+                self.flush_next_queued_prompt(&session_id, env, fx);
+            }
         }
         if let Some(id) = switch {
             self.on_switch_dispatched(id, failure, env, fx);
@@ -478,11 +513,15 @@ impl State {
     /// `failTurn`: a definite rejection ends the turn and shows its error,
     /// unless the agent went away, whose crash event reports it.
     pub(crate) fn fail_prompt_turn(&mut self, session_id: &str, message: String, agent_dead: bool) {
+        if let Some(turn_id) = self.book.active_wire_turns.get(session_id) {
+            self.book.reconcile.refused.insert(turn_id.clone());
+        }
         self.forget_prompt_turn(session_id);
         super::turn::finalize_streaming(self.messages.get_mut(session_id));
+        let other = self.other_open_turn(session_id).filter(|_| !agent_dead);
         if let Some(session) = self.sessions.get_mut(session_id) {
-            session.active_turn = false;
-            session.open_turn_id = None;
+            session.active_turn = other.is_some();
+            session.open_turn_id = other;
             if !agent_dead {
                 session.last_error = Some(Some(message));
             }
@@ -495,24 +534,17 @@ impl State {
         let session_id = dispatch.session_id.as_str();
         let restored = self.sessions.get(session_id).map(|session| {
             if session.open_turn_id.as_deref() == Some(dispatch.open_turn_id.as_str()) {
-                dispatch.previous_open_turn_id.clone()
+                dispatch.previous_open_turn_id.clone().or_else(|| self.other_open_turn(session_id))
             } else {
                 session.open_turn_id.clone()
             }
         });
         let item = match &dispatch.queued_origin {
-            Some(origin) => (origin.clone(), true),
-            None => (
-                queue_item(&dispatch.user_blocks, dispatch.display_blocks.as_ref(), env),
-                false,
-            ),
+            Some(origin) => origin.clone(),
+            None => queue_item(&dispatch.user_blocks, dispatch.display_blocks.as_ref(), env),
         };
-        let queue = self.prompt_queues.entry(session_id.to_owned()).or_default();
-        if item.1 {
-            queue.insert(0, item.0);
-        } else {
-            queue.push(item.0);
-        }
+        // What waits in the queue was sent after it.
+        self.prompt_queues.entry(session_id.to_owned()).or_default().insert(0, item);
         self.messages
             .entry(session_id.to_owned())
             .or_default()
@@ -603,7 +635,7 @@ impl State {
         env: &mut Env<'_>,
         fx: &mut Vec<Effect>,
     ) {
-        if self.suppress_queue_flush.contains_key(session_id) {
+        if self.suppress_queue_flush.contains_key(session_id) || self.book.awaiting_launch.contains(session_id) {
             return;
         }
         let Some(session) = self.sessions.get(session_id) else {
@@ -633,6 +665,20 @@ impl State {
             queued_origin: Some(next),
         };
         self.run_prompt_turn(session_id, turn, env, fx);
+    }
+
+    /// `queuedFileUris`: the files that the prompts still waiting in a session link to: held
+    /// steers, then its queue.
+    pub fn queued_file_uris(&self, session_id: &str) -> Vec<String> {
+        let held = self.book.parked_steers.get(session_id);
+        let queue = self.prompt_queues.get(session_id);
+        held.into_iter()
+            .chain(queue)
+            .flatten()
+            .flat_map(|item| item_blocks(item, "blocks"))
+            .filter(|block| block.get("type").and_then(Value::as_str) == Some("resource_link"))
+            .filter_map(|block| block.get("uri").and_then(Value::as_str).map(str::to_owned))
+            .collect()
     }
 
     pub(crate) fn remove_queued_prompt(&mut self, session_id: &str, queue_id: &Value) {
@@ -712,11 +758,18 @@ impl State {
             return fx.push(Effect::rejected(format!("unknown session {session_id}")));
         };
         if session.status == SessionStatus::Closed {
-            // A reopen in flight (a stopped chat's automatic resume) flushes the item.
+            // A reopen in flight (a stopped chat's automatic resume) flushes the item: it
+            // waits at the head.
             if self.book.history.opening(session_id) {
+                self.move_queued_prompt(session_id, queue_id, 0.0, fx);
                 return;
             }
             return fx.push(Effect::rejected("session is closed"));
+        }
+        if self.book.awaiting_launch.contains(session_id) {
+            // The launch's first prompt goes before it, and then it is next.
+            self.move_queued_prompt(session_id, queue_id, 0.0, fx);
+            return;
         }
         let busy = session.turn_busy();
         let agent_id = session.agent_id.clone();
@@ -726,6 +779,7 @@ impl State {
         }
         self.suppress_queue_flush
             .insert(session_id.to_owned(), json!(true));
+        self.book.reconcile.send_now_refused.remove(session_id);
         if steers {
             // The agent takes it into the running turn; the host's
             // `user_steer` draws the bubble.
@@ -737,9 +791,7 @@ impl State {
                 agent_id,
                 session_id: session_id.to_owned(),
             });
-            self.book
-                .send_now
-                .insert(session_id.to_owned(), SendNow { item });
+            self.hold_send_now(session_id, item);
             return;
         }
         self.send_now(session_id, item, env, fx);
@@ -757,6 +809,16 @@ impl State {
         if self.book.dispatches.len() == dispatches {
             // Queued again behind something else: nothing waits on an answer.
             self.suppress_queue_flush.remove(session_id);
+        }
+    }
+
+    /// `item` goes out once the running turn has cleared. Behind another one that waits for
+    /// that, it goes first in the queue, flushed at the turn end.
+    pub(super) fn hold_send_now(&mut self, session_id: &str, item: Value) {
+        if self.book.send_now.contains_key(session_id) {
+            self.prompt_queues.entry(session_id.to_owned()).or_default().insert(0, item);
+        } else {
+            self.book.send_now.insert(session_id.to_owned(), SendNow { item });
         }
     }
 

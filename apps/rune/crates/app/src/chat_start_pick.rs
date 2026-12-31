@@ -226,10 +226,8 @@ impl State {
                 cloned: model::connect::is_repo_registered(&r.full_name, &project_paths),
             })
             .collect();
-        let current_computer_label = cm
-            .host_status
-            .as_ref()
-            .map_or_else(|| "This computer".to_owned(), |h| h.display_name.clone());
+        let current_computer_label = self.shown_computer_label();
+        let current_computer = self.shown_host_id();
         let current_project_label = Some(p.name.clone());
         let (pick, _) = self.start_pick(session, &project);
 
@@ -242,6 +240,7 @@ impl State {
                 computers,
                 computer: cm.composer_target_host_id.clone(),
                 current_computer_label,
+                current_computer,
                 repos,
                 repo: cm.composer_target_repo.as_ref().map(|r| r.full_name.clone()),
                 current_project_label,
@@ -257,6 +256,7 @@ impl State {
             computers,
             computer: cm.composer_target_host_id.clone(),
             current_computer_label,
+            current_computer,
             repos,
             repo: cm.composer_target_repo.as_ref().map(|r| r.full_name.clone()),
             current_project_label,
@@ -436,8 +436,10 @@ impl State {
                 }
                 None => (false, None),
             };
+            let computer = self.host_switcher.active_host_id.clone();
             let draft = self.draft_mut(&chat_host);
             let source = crate::settings_troupe_connect::SourceDraft {
+                computer,
                 host: chat_host.clone(),
                 edit: draft.edit.clone(),
                 attachments: draft.attachments.clone(),
@@ -536,6 +538,7 @@ impl State {
                 worktree: None,
                 handoff: None,
                 replaces: Some(session.to_owned()),
+                saved: None,
             });
             log::info!(
                 "[chat-start] preparing GitHub repository {} for empty chat (seq={seq})",
@@ -552,10 +555,13 @@ impl State {
             return StartSend::Restarted;
         }
         let (cwd, worktree, new_base) = match self.start_target(session) {
-            Target::Stay => {
-                self.session.worktrees.start_picks.remove(session);
-                return StartSend::Normal(send);
-            }
+            Target::Stay => match self.empty_chat_moves(session) {
+                Some((cwd, worktree)) => (cwd, worktree, None),
+                None => {
+                    self.session.worktrees.start_picks.remove(session);
+                    return StartSend::Normal(send);
+                }
+            },
             Target::Blocked(why) => {
                 log::warn!("[chat-start] an empty chat's pick cannot apply");
                 self.toast_error(why, "");
@@ -614,7 +620,7 @@ impl State {
             }
         }
         self.troupe_connect.launch_source_project_id = Some(project.clone());
-        let launch = Launch { project_id: project, config_id, cwd, send, pane: None, spawn, worktree_progress: None, worktree, handoff: None, replaces: Some(session.to_owned()) };
+        let launch = Launch { project_id: project, config_id, cwd, send, pane: None, spawn, worktree_progress: None, worktree, handoff: None, replaces: Some(session.to_owned()), saved: None };
         log::info!(
             "[chat-start] an empty chat starts again ({})",
             if new_base.is_some() { "new worktree" } else { "moved to the picked folder" }
@@ -722,6 +728,31 @@ impl State {
         self.remember_new_chat_agent(&config_id);
     }
 
+    /// Where an empty chat starts again on the agent that was picked for it (`replaceEmptyChat`):
+    /// the place it runs in. It has nothing to hand over, so no switch is recorded and its
+    /// transcript opens without a separator. None without a picked agent, or with messages waiting.
+    fn empty_chat_moves(&self, session: &str) -> Option<(String, Option<LaunchWorktree>)> {
+        let armed = self.armed_config(session)?;
+        let acp = &self.session.chat.acp;
+        if acp.prompt_queues.get(session).is_some_and(|q| !q.is_empty()) {
+            return None;
+        }
+        self.session.composer.agents.iter().find(|agent| agent.id == armed)?;
+        let project = self.project_of(&crate::composer::Host::Chat(session.to_owned()))?;
+        let cwd = self.start_cwd(session)?;
+        let worktree = match self.here(session, &project) {
+            Here::Project => None,
+            Here::Worktree(id) => self.chat_worktrees(&project).into_iter().find(|w| w.id == id).map(|w| LaunchWorktree { path: w.path, branch: w.branch }),
+            // The worktrees aren't listed yet: the chat's own record names its one.
+            Here::Unknown => {
+                let recorded = |key: &str| acp.sessions.get(session)?.rest.get(key)?.as_str().filter(|v| !v.is_empty()).map(str::to_owned);
+                recorded("worktreePath").map(|path| LaunchWorktree { path, branch: recorded("worktreeBranch").unwrap_or_default() })
+            }
+        };
+        log::info!("[chat-start] an empty chat starts on the agent that was picked");
+        Some((cwd, worktree))
+    }
+
     /// The agent the restart starts: an armed switch's target when that agent is listed,
     /// otherwise the chat's own (`chatConfigId`).
     fn restart_config_id(&self, session: &str) -> Option<String> {
@@ -737,8 +768,10 @@ impl State {
     /// session does not fall back to the agent's saved record.
     fn shown_restart_picks(&self, session: &str, config_id: &str) -> Option<Value> {
         let sess = self.session.chat.acp.sessions.get(session)?;
-        let pending = sess.rest.get("switching").and_then(|sw| sw.get("pendingOptions")).filter(|p| p.is_object());
-        let (models, modes, options) = if self.armed_config(session).as_deref() == Some(config_id) {
+        let armed = self.armed_config(session);
+        // The picks are the armed agent's: not for the chat's own, when that agent is gone.
+        let pending = sess.rest.get("switching").and_then(|sw| sw.get("pendingOptions")).filter(|p| p.is_object() && armed.as_deref().is_none_or(|a| a == config_id));
+        let (models, modes, options) = if armed.as_deref() == Some(config_id) {
             let cache = self.session.chat.acp.agent_options_cache.get(config_id);
             (
                 cache.and_then(|c| c.get("models")).filter(|v| !v.is_null()).cloned(),
@@ -753,7 +786,7 @@ impl State {
             )
         };
         let (models, modes, options) = overlay_pending(models, modes, options, pending);
-        picks_of(models.as_ref(), modes.as_ref(), &options)
+        with_unlisted(picks_of(models.as_ref(), modes.as_ref(), &options), (lists(models.as_ref(), "availableModels"), lists(modes.as_ref(), "availableModes"), &options), pending)
     }
 }
 
@@ -793,30 +826,36 @@ fn overlay_pending(mut models: Option<Value>, mut modes: Option<Value>, mut opti
     (models, modes, options)
 }
 
-/// `optionsToPending`: the displayed model, mode and option values.
-fn picks_of(models: Option<&Value>, modes: Option<&Value>, options: &[Value]) -> Option<Value> {
-    let usable: Vec<Value> = options.iter().filter(|option| model::selector::is_usable_config_option(option)).cloned().collect();
-    let part = model::selector::partition_config_options(&usable);
-    let modes = modes.filter(|modes| modes.get("availableModes").and_then(Value::as_array).is_some_and(|list| !list.is_empty()));
-    let mut shown = Vec::new();
-    if let Some(model) = part.model.clone() {
-        shown.push(model);
-    }
-    if let Some(thought) = part.thought_level.clone() {
-        shown.push(thought);
-    }
-    shown.extend(model::selector::filter_duplicate_mode_config_options(part.rest, modes));
-    let mut config_values = serde_json::Map::new();
-    for option in &shown {
-        if let (Some(id), Some(stored)) = (option.get("id").and_then(Value::as_str), model::selector::stored_config_value(option)) {
-            config_values.insert(id.to_owned(), Value::String(stored));
+/// Whether an agent's `models` or `modes` name any: an empty list tells nothing about a pick.
+fn lists(of: Option<&Value>, key: &str) -> bool {
+    of.and_then(|v| v.get(key)).and_then(Value::as_array).is_some_and(|all| !all.is_empty())
+}
+
+/// `shown` with the pending picks this client has no list for: an agent it never ran has none, and
+/// its picks go to the new chat as they are, as a switch sends them.
+fn with_unlisted(shown: Option<Value>, (models, modes, options): (bool, bool, &[Value]), pending: Option<&Value>) -> Option<Value> {
+    let Some(pending) = pending else { return shown };
+    let mut picks = shown.unwrap_or_else(|| json!({ "modelId": null, "modeId": null, "configValues": {} }));
+    let model_option = options.iter().any(|o| o.get("category").and_then(Value::as_str) == Some(model::selector::MODEL_CATEGORY));
+    for (key, listed) in [("modelId", models || model_option), ("modeId", modes)] {
+        if !listed && picks[key].is_null() && let Some(id) = pending.get(key).and_then(Value::as_str).filter(|id| !id.is_empty()) {
+            picks[key] = json!(id);
         }
     }
-    let (model_option, _) = model::selector::resolve_model_option(part.model, models);
-    let model_id = model_option.as_ref().and_then(|option| option.get("currentValue")).and_then(Value::as_str).filter(|id| !id.is_empty());
-    let mode_id = modes.and_then(|modes| modes.get("currentModeId")).and_then(Value::as_str).filter(|id| !id.is_empty());
-    if model_id.is_none() && mode_id.is_none() && config_values.is_empty() {
+    for (id, value) in pending.get("configValues").and_then(Value::as_object).into_iter().flatten() {
+        if !options.iter().any(|o| o.get("id").and_then(Value::as_str) == Some(id)) {
+            picks["configValues"][id] = value.clone();
+        }
+    }
+    let any = !picks["modelId"].is_null() || !picks["modeId"].is_null() || picks["configValues"].as_object().is_some_and(|values| !values.is_empty());
+    any.then_some(picks)
+}
+
+/// The displayed model, mode and option values as saved picks.
+fn picks_of(models: Option<&Value>, modes: Option<&Value>, options: &[Value]) -> Option<Value> {
+    let picks = model::acp::shown_picks(models, modes, options);
+    if picks.model_id.is_none() && picks.mode_id.is_none() && picks.config_values.is_none() {
         return None;
     }
-    Some(json!({ "modelId": model_id, "modeId": mode_id, "configValues": config_values }))
+    Some(json!({ "modelId": picks.model_id, "modeId": picks.mode_id, "configValues": picks.config_values.unwrap_or_default() }))
 }

@@ -299,6 +299,8 @@ async fn refuses_methods_other_than_get_and_head() {
 // --- encodings and validators ---
 
 const WASM_ETAG: &str = "W/\"93a44bbb96c751218e4c00d479e4c14358122a389acca16205b1e4d0dc5f9476\"";
+/// Of the wasm with the two copies of [`precompressed`] beside it.
+const WASM_COPIES_ETAG: &str = "W/\"22ffbad393026c1fe983dc75dd07691387aac92676fe142f49d6b0d6287995dc\"";
 const APP_JS_ETAG: &str = "W/\"f2ed650f15f224fa0836d26fabb81f0e219e1e3515d41640040073b222ffcbfd\"";
 const APP_JS_2_ETAG: &str =
     "W/\"4cdd0811057b29ff58f03a0e805c72460db24973c1289cf991dee2e1467df743\"";
@@ -336,7 +338,7 @@ async fn sends_the_br_copy_to_a_browser() {
     assert_eq!(reply.header(header::CONTENT_ENCODING), Some("br"));
     assert_eq!(reply.content_type.as_deref(), Some("application/wasm"));
     assert_eq!(reply.header(header::VARY), Some("accept-encoding"));
-    assert_eq!(reply.header(header::ETAG), Some(WASM_ETAG));
+    assert_eq!(reply.header(header::ETAG), Some(WASM_COPIES_ETAG));
     assert_eq!(reply.cache_control.as_deref(), Some("private, no-cache"));
     assert_eq!(
         reply.header(header::X_CONTENT_TYPE_OPTIONS),
@@ -368,7 +370,7 @@ async fn sends_the_gzip_copy_when_br_is_not_wanted() {
             Some("application/wasm"),
             "{accept}"
         );
-        assert_eq!(reply.header(header::ETAG), Some(WASM_ETAG), "{accept}");
+        assert_eq!(reply.header(header::ETAG), Some(WASM_COPIES_ETAG), "{accept}");
     }
 }
 
@@ -399,7 +401,7 @@ async fn sends_the_plain_file_without_an_accepted_copy() {
             Some("accept-encoding"),
             "{accept}"
         );
-        assert_eq!(reply.header(header::ETAG), Some(WASM_ETAG), "{accept}");
+        assert_eq!(reply.header(header::ETAG), Some(WASM_COPIES_ETAG), "{accept}");
     }
     let reply = get(app(&f.react, Some(&f.rune)), "/rune/app_bg.wasm").await;
     assert_eq!(reply.body, WASM, "no Accept-Encoding");
@@ -484,10 +486,10 @@ async fn a_matching_tag_gets_304_whatever_the_encoding() {
             .expect("request")
     };
     for accept in ["br", "gzip", "identity"] {
-        let reply = send(served.clone(), conditional(accept, WASM_ETAG)).await;
+        let reply = send(served.clone(), conditional(accept, WASM_COPIES_ETAG)).await;
         assert_eq!(reply.status, StatusCode::NOT_MODIFIED, "{accept}");
         assert!(reply.body.is_empty(), "{accept}");
-        assert_eq!(reply.header(header::ETAG), Some(WASM_ETAG), "{accept}");
+        assert_eq!(reply.header(header::ETAG), Some(WASM_COPIES_ETAG), "{accept}");
         assert_eq!(
             reply.header(header::VARY),
             Some("accept-encoding"),
@@ -500,7 +502,8 @@ async fn a_matching_tag_gets_304_whatever_the_encoding() {
             "{accept}"
         );
     }
-    let reply = send(served.clone(), conditional("br", "W/\"stale\"")).await;
+    // The tag of the wasm alone: from before it had copies.
+    let reply = send(served.clone(), conditional("br", WASM_ETAG)).await;
     assert_eq!(reply.status, StatusCode::OK);
     assert_eq!(reply.body, br);
 }
@@ -543,7 +546,7 @@ async fn sends_the_embedded_br_copy() {
     assert_eq!(reply.body, b"embedded br");
     assert_eq!(reply.header(header::CONTENT_ENCODING), Some("br"));
     assert_eq!(reply.content_type.as_deref(), Some("application/wasm"));
-    assert_eq!(reply.header(header::ETAG), Some("W/\"fake\""));
+    assert_eq!(reply.header(header::ETAG), Some("W/\"feb17d36801ab78bb7e2b6558e89ad0c0745d43550575de9744539bae1199679\""));
     let reply = get_encoded(embedded_app(&f.react), "/rune/app_bg.wasm", "gzip").await;
     assert_eq!(reply.body, WASM);
     assert_eq!(reply.header(header::CONTENT_ENCODING), None);

@@ -244,6 +244,14 @@ pub(crate) fn tap(rt: &mut Runtime<State>, key: &str) {
     rt.frame(0.032);
 }
 
+/// [`tap`], then lets what it opened finish animating in (a sheet slides up, a menu scales in)
+/// before the next tap aims inside it.
+pub(crate) fn tap_settled(rt: &mut Runtime<State>, key: &str) {
+    tap(rt, key);
+    rt.settle_all();
+    rt.frame(0.048);
+}
+
 /// Runs the consent arming poll for the cards on screen, then again past the arming delay, as
 /// the app's poll does: the test runtime has no poll of its own.
 pub(crate) fn arm_consents(rt: &mut Runtime<State>) {
@@ -328,6 +336,20 @@ fn the_rail_collapses_to_its_icon_column_and_expands_again() {
     assert!(!present(&rt, "rail-resize"));
     tap(&mut rt, "rail-toggle");
     assert!(rt.state.layout.record.rail_expanded);
+}
+
+#[test]
+fn the_rail_scrolls_with_no_bar() {
+    let mut rt = runtime_at((1280.0, 360.0));
+    settle_from(&mut rt, 2.0);
+    let rail = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("rail-scroll")).expect("the rail").rect;
+    let bars = rt.elements().into_iter().filter(|e| e.key.as_deref() == Some("thumb") && e.rect[0] < rail[0] + rail[2]);
+    assert!(bars.into_iter().all(|e| e.fill.a == 0.0), "nothing drawn at the edge");
+    let top = |rt: &Runtime<State>| rt.find("rail-new-chat").map(|(_, y)| y);
+    let before = top(&rt);
+    rt.wheel(100.0, 200.0, -80.0);
+    settle_from(&mut rt, 4.0);
+    assert_ne!(top(&rt), before, "it still scrolls");
 }
 
 #[test]
@@ -437,6 +459,16 @@ fn windows_caption(rt: &mut Runtime<State>) {
     settle_from(rt, 0.05);
 }
 
+/// The app's whole poll, as a window runs it before a frame, then the frame.
+pub(crate) fn polled(rt: &mut Runtime<State>) {
+    let now = rt.state.now + 0.1;
+    rt.update_if(|s, tx| {
+        crate::poll(s, now, tx);
+        true
+    });
+    rt.frame(now);
+}
+
 /// Frames for a second from `start`, so layout springs come to rest.
 fn settle_from(rt: &mut Runtime<State>, start: f64) {
     for n in 0..20 {
@@ -472,6 +504,7 @@ fn under_caption(rt: &Runtime<State>) -> Vec<String> {
 fn windows_caption_buttons_sit_over_the_tool_strip_and_cover_no_control() {
     let mut rt = runtime();
     assert_eq!(rect(&rt, "tool-strip-explorer")[1], 6.0, "no caption: the strip starts at the top");
+    assert_eq!(rect(&rt, "tool-strip-changes")[1], 50.0, "the next view clears the top row's hairline");
     assert!(!present(&rt, "titlebar-band"));
     windows_caption(&mut rt);
     assert_eq!(rect(&rt, "tool-strip-explorer")[1], 50.0, "6 below the top row's 44");
@@ -559,6 +592,8 @@ fn a_closed_chat_that_cannot_resume_needs_you_on_its_tab_and_in_the_rail_alike()
     session.last_error = Some(Some(model::chat_activity::CODEX_SIGNED_OUT.into()));
     assert_eq!(crate::view::workspace_chat_tab(&s, "chat-1").status, ChatTabStatus::NeedsYou, "Codex signed out cannot resume by itself");
     assert!(s.chat_needs_you("chat-1", true), "the tab reads the shared chatNeedsYou");
+    s.rail.live.activity.apply(json!({ "sessionId": "chat-1", "unread": true })).unwrap();
+    assert_eq!(s.chat_live_state("chat-1"), model::chat_activity::LiveState::NeedsYou, "and so do its rows, over an unread turn");
     assert_eq!(
         s.needs_you_chats().get("chat-1").map(String::as_str),
         Some("p-a"),
@@ -628,4 +663,16 @@ fn a_hovered_toast_stack_holds_its_timers() {
     assert!(rt.state.toasts.contains(1), "the time it had left still runs at 13.914");
     rt.frame(0.2);
     assert!(!rt.state.toasts.contains(1), "leaving the stack starts its clock again: gone by 14.114");
+}
+
+#[test]
+fn the_rail_header_leaves_room_for_the_traffic_lights() {
+    let mut rt = runtime();
+    assert!(!present(&rt, "rail-traffic-lights"));
+    let mut insets = rune::ChromeInsets::default();
+    insets.leading = 82.0;
+    insets.height = 44.0;
+    rt.set_chrome_insets(insets);
+    settle_from(&mut rt, 0.05);
+    assert_eq!(rect(&rt, "rail-traffic-lights")[2], 86.0, "the lights and a gap of 4");
 }

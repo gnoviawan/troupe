@@ -6,9 +6,13 @@
 //! No tool approves, enables, runs or deletes an automation, or sets a
 //! secret: those are user actions in the Automations tab.
 
+use std::time::Duration;
+
 use rmcp::schemars;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+use crate::automation::mcp::LISTING_DEADLINE;
 
 /// The tool an `Automation` frame serves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -21,7 +25,15 @@ pub enum AutomationTool {
     Create,
     ApplyOps,
     Propose,
+    /// `crew_routine_propose`: answered for a crew member's chat, not for a
+    /// project.
+    ProposeRoutine,
 }
+
+/// How long after it was asked the host may still save a proposal. The caller
+/// waits longer than this, so what it was told failed is not saved later.
+pub(super) const PROPOSAL_SAVED_WITHIN: Duration =
+    Duration::from_secs(LISTING_DEADLINE.as_secs() + 5);
 
 impl AutomationTool {
     /// The MCP tool name, for logs.
@@ -35,6 +47,7 @@ impl AutomationTool {
             Self::Create => "automation_create",
             Self::ApplyOps => "automation_apply_ops",
             Self::Propose => "automation_propose",
+            Self::ProposeRoutine => "crew_routine_propose",
         }
     }
 }
@@ -66,6 +79,70 @@ pub struct AutomationApplyOpsInput {
     /// rename, set_isolation). See automation_guide for every field.
     #[schemars(schema_with = "ops_schema")]
     pub ops: Vec<Value>,
+}
+
+/// Input of `crew_routine_propose`.
+#[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
+pub struct RoutineProposeInput {
+    /// A short name for the routine, one line of at most 80 characters.
+    pub name: String,
+    /// What you are told each time the routine runs, as if the user wrote it
+    /// then.
+    pub message: String,
+    #[schemars(schema_with = "when_schema")]
+    pub when: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "missed_schema")]
+    pub missed: Option<String>,
+}
+
+/// A `RoutineWhen`, flat rather than a union, which some clients refuse.
+fn when_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({
+        "type": "object",
+        "description": "When it runs. {kind:\"cron\", expr, timezone}, {kind:\"every\", every_ms, anchor_ms}, {kind:\"at\", at}, or, to run when something new shows up in one of your apps, {kind:\"app_items\", server_id, tool, arguments, items, key, time, every_ms, active_hours}: Troupe calls the tool every every_ms and tells you about items it has not seen before.",
+        "properties": {
+            "kind": { "type": "string", "enum": ["cron", "every", "at", "app_items"] },
+            "expr": { "type": "string", "description": "cron: five fields, e.g. 0 8 * * 1-5" },
+            "timezone": { "type": "string", "description": "cron: the user's IANA timezone, e.g. Asia/Jakarta" },
+            "every_ms": { "type": "integer", "description": "every: milliseconds between runs. app_items: milliseconds between checks, 300000 (5 minutes) to 86400000 (24 hours)" },
+            "anchor_ms": { "type": "integer", "description": "every: epoch ms the runs are counted from" },
+            "at": { "type": "integer", "description": "at: epoch ms of the one run" },
+            "server_id": { "type": "string", "description": "app_items: the id or name of one of your MCP servers" },
+            "tool": { "type": "string", "description": "app_items: a tool of it that lists the newest items and is marked read-only" },
+            "arguments": {
+                "type": "array",
+                "description": "app_items: the tool's arguments; keep the list short, at most 200 items",
+                "items": {
+                    "type": "object",
+                    "properties": { "name": { "type": "string" }, "value": { "type": "string" } },
+                    "required": ["name", "value"]
+                }
+            },
+            "items": { "type": "string", "description": "app_items: where the list is in the tool's result, e.g. {{result.messages}}, or {{result}} when the result is the list" },
+            "key": { "type": "string", "description": "app_items: what tells items apart and never changes, e.g. {{item.id}}" },
+            "time": { "type": "string", "description": "app_items: when an item arrived, e.g. {{item.received_at}}. Give it whenever items have one: it keeps old items from looking new" },
+            "active_hours": {
+                "type": "object",
+                "description": "app_items: check only in these hours",
+                "properties": {
+                    "from": { "type": "string", "description": "HH:MM" },
+                    "to": { "type": "string", "description": "HH:MM" },
+                    "timezone": { "type": "string", "description": "the user's IANA timezone" }
+                },
+                "required": ["from", "to", "timezone"]
+            }
+        },
+        "required": ["kind"]
+    })
+}
+
+fn missed_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({
+        "type": "string",
+        "enum": ["run_once", "skip"],
+        "description": "What happens to a run the computer slept through: run_once (default) runs once when it wakes, skip leaves it out."
+    })
 }
 
 /// `ops` as an array of objects. A bare `Value` item schema is `{}`, which
@@ -115,6 +192,15 @@ pub const PROPOSE_DESCRIPTION: &str = "Finish authoring: ask the user to review 
 with no open issues. It shows up for review in the Automations tab, where the user reads its \
 run policy and approves it. This does not approve, enable or run it; you cannot. Refused with \
 the open `issues` while any remain.";
+
+pub const ROUTINE_PROPOSE_DESCRIPTION: &str = "Works only in the chat of a Troupe Crew member. \
+Propose one routine of yours: at each time in `when`, Troupe sends you `message` in this chat. \
+Use it when the user wants you to do something on a schedule, or when something new shows up in \
+one of your apps, such as a customer's email. For an app, first call the tool yourself to see \
+what its result looks like, then name the list and the item's id in `when` (kind app_items). \
+Each run then gives you `message` and the new items. The user turns it on; it does not run until \
+then. Returns JSON {routineId, revision, whenLabel, nextRuns}: tell the user what you \
+set up and that it waits for them. In any other chat it is refused with not_a_member_chat.";
 
 /// What `automation_propose` tells the agent once the user has been asked.
 #[must_use]
@@ -193,7 +279,7 @@ Ops, applied atomically in order:
 - {op:"rename", name}
 - {op:"set_isolation", isolation}
 
-Issue codes: duplicate_node_id, unknown_edge_endpoint, illegal_port, trigger_edge_count, cycle, unreachable, invalid_template, unknown_node_reference, non_ancestor_reference, secret_not_allowed, invalid_url, host_not_allowed, templated_host_without_allowlist, invalid_output_schema, agent_timeout_out_of_range, agent_max_attempts_out_of_range, mcp_servers_without_other (list other or set mcp_servers to null), missing_condition_operand, invalid_schedule, for_each_max_iterations_out_of_range, wait_duration_out_of_range, loop_body_not_closed, nested_for_each, loop_item_outside_body, merge_needs_two_inputs, approval_timeout_out_of_range, untrusted_agent_outbound_tool, outbound_agent_file_tool, unknown_agent (start that agent once in a chat, or pick one from automation_capabilities), agent_subagents_unsupported (only a Claude Agent node may list agents), mcp_timeout_out_of_range, invalid_mcp_arguments (a required tool argument is missing, an argument the tool does not take, or an empty or repeated name), unknown_mcp_server (an mcp_tool node's server_id or an id in an agent's mcp_servers; pick a server_id from automation_capabilities), mcp_tools_pending (the host is still listing that server's tools; call automation_get again in a moment), mcp_server_unavailable (the server did not list its tools; the user may need to sign in to it in the MCP settings), unknown_mcp_tool.
+Issue codes: duplicate_node_id, unknown_edge_endpoint, illegal_port, trigger_edge_count, cycle, unreachable, invalid_template, unknown_node_reference, non_ancestor_reference, secret_not_allowed, invalid_url, host_not_allowed, templated_host_without_allowlist, invalid_output_schema, agent_timeout_out_of_range, agent_max_attempts_out_of_range, mcp_servers_without_other (list other or set mcp_servers to null), missing_condition_operand, invalid_schedule, schedule_in_past (a Crew routine with no time left to run; pick a new time), for_each_max_iterations_out_of_range, wait_duration_out_of_range, loop_body_not_closed, nested_for_each, loop_item_outside_body, merge_needs_two_inputs, approval_timeout_out_of_range, chat_outside_crew (chat nodes exist only in the routines of Crew members, which are made in Crew), chat_timeout_out_of_range, node_not_allowed_in_routine, worktree_in_routine, untrusted_agent_outbound_tool, outbound_agent_file_tool, unknown_agent (start that agent once in a chat, or pick one from automation_capabilities), agent_subagents_unsupported (only a Claude Agent node may list agents), mcp_timeout_out_of_range, invalid_mcp_arguments (a required tool argument is missing, an argument the tool does not take, or an empty or repeated name), unknown_mcp_server (an mcp_tool node's server_id or an id in an agent's mcp_servers; pick a server_id from automation_capabilities), mcp_tools_pending (the host is still listing that server's tools; call automation_get again in a moment), mcp_server_unavailable (the server did not list its tools; the user may need to sign in to it in the MCP settings), unknown_mcp_tool; and, for the routines of Crew members that watch an app, event_outside_crew (only those start from an app), event_cadence_out_of_range, invalid_active_hours, mcp_tool_not_read_only (the app does not mark the tool as read-only, so it cannot be checked), app_check_failed and app_items_invalid (only while a person tries out an app's tool in Crew).
 
 ## Example
 

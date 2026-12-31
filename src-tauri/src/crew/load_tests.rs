@@ -48,6 +48,17 @@ fn a_corrupt_record_whose_backup_fails_is_read_only() {
     assert!(load_with(&path, &failing_backup).read_only.is_some());
 }
 
+#[test]
+fn the_logged_reason_of_a_broken_record_is_only_the_place() {
+    let error = serde_json::from_str::<Value>("{\n \"name\": secret }").unwrap_err();
+    let reason = not_json(&error);
+    assert!(
+        reason.starts_with("not valid JSON at line 2, column "),
+        "{reason}"
+    );
+    assert!(!reason.contains("secret"), "{reason}");
+}
+
 /// Review item 5: entries that break the upsert rules are dropped, the file
 /// as found is copied aside, and no path is built from a bad id.
 #[test]

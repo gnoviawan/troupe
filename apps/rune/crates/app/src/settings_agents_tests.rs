@@ -58,7 +58,7 @@ fn saved() -> Value {
 /// Settings → Agents with the configs read and the catalog in.
 fn opened() -> Runtime<State> {
     let mut s = crate::tests::loaded();
-    s.call(WsRequestType::StoreRead, json!({ "key": "shared/lww/acp/agents" }), crate::sync::Pending::ReadAgents);
+    s.call(WsRequestType::StoreRead, json!({ "key": "shared/lww/acp/agents" }), crate::sync::Pending::ReadAgents(None));
     let read = s
         .session.sync
         .sent
@@ -424,4 +424,47 @@ fn the_custom_agent_dialog_labels_its_json_field_and_keeps_its_footnote_inside()
         icon.rect,
         note.rect
     );
+}
+
+/// Update switches the host to the newer catalog. A read of the old catalog that was still on its way must not land after
+/// that and bring the old versions back.
+#[test]
+fn a_catalog_read_from_before_the_opt_in_does_not_replace_the_newer_catalog() {
+    let versioned = |version: &str| {
+        let mut catalog = catalog();
+        catalog["agents"][0]["version"] = json!(version);
+        catalog
+    };
+    let shown = |rt: &Runtime<State>| rt.state.session.composer.selector.acp_catalog.as_ref().expect("a catalog")["agents"][0]["version"].clone();
+    let mut rt = opened();
+    check(&mut rt, "1.1.0");
+    edit(&mut rt, |s| {
+        s.session.host = Some(crate::host::Host::quiet());
+        s.refresh_acp_catalog();
+    });
+    let (old, _) = calls(&rt, WsRequestType::ListAcpCatalog).pop().expect("a read of the old catalog");
+    tap(&mut rt, "update");
+    let (opt_in, _) = calls(&rt, WsRequestType::SetCatalogOptIn).pop().expect("the opt-in");
+    reply(&mut rt, opt_in, Ok(Value::Null));
+    let (new, _) = calls(&rt, WsRequestType::ListAcpCatalog).pop().expect("a read of the new catalog");
+    assert_ne!(new, old, "the opt-in reads the catalog again");
+    reply(&mut rt, new, Ok(versioned("1.1.0")));
+    assert_eq!(shown(&rt), "1.1.0");
+    reply(&mut rt, old, Ok(versioned("0.9.0")));
+    assert_eq!(shown(&rt), "1.1.0", "the late answer is dropped");
+}
+
+/// The catalog lists agents nobody set up here. A new chat starts only one the user configured, whatever was picked last.
+#[test]
+fn the_launcher_never_falls_back_to_an_agent_that_is_only_in_the_catalog() {
+    let mut s = crate::tests::loaded();
+    let launcher = Host::Launcher("p-a".into());
+    s.acp_catalog_fetched(Ok(catalog()));
+    s.last_agent_loaded(Some(json!({ "agentId": DROID, "mode": "acp" })));
+    s.agents_loaded(Some(json!([])));
+    assert_eq!(s.shown_agent_id(&launcher), None, "nothing is configured: no agent, though the catalog lists two");
+    s.agents_loaded(Some(json!([saved()[1]])));
+    assert_eq!(s.shown_agent_id(&launcher).as_deref(), Some("mine"), "the saved pick is not configured any more: the configured one");
+    s.agents_loaded(Some(saved()));
+    assert_eq!(s.shown_agent_id(&launcher).as_deref(), Some(DROID), "configured, the saved pick wins");
 }

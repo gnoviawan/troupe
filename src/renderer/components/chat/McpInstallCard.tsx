@@ -11,7 +11,6 @@ import { oauthFailureMessage } from '@/components/settings/McpServersSettings'
 import { Button } from '@/components/ui/button'
 import { logFrontendError } from '@/lib/log-api'
 import type { PendingMcpInstall } from '@/lib/mcp-install-request'
-import { isTauriContext } from '@/lib/tauri-runtime'
 import { cn } from '@/lib/utils'
 import { useAcpStore } from '@/stores/acp-store'
 import { useProjectStore } from '@/stores/project-store'
@@ -101,16 +100,6 @@ export function McpInstallCard({ install, projectId }: McpInstallCardProps): Rea
   const signIn = async (): Promise<void> => {
     const serverId = install.result?.serverId
     if (!serverId || oauthConnecting) return
-    const targetProjectId = projectId || activeProjectId || (isTauriContext() ? '' : null)
-    if (targetProjectId === null) {
-      void logFrontendError({
-        level: 'warn',
-        source: 'chat.McpInstallCard',
-        message: 'mcp install sign-in skipped: no active project id on web'
-      })
-      toast.error('Select a project or sign in from Settings.')
-      return
-    }
     try {
       if (Array.isArray(mcpServers) && !mcpServers.some((server) => server.id === serverId)) {
         await loadMcpServers?.()
@@ -125,7 +114,7 @@ export function McpInstallCard({ install, projectId }: McpInstallCardProps): Rea
         toast.error('Could not find the installed server yet. Open Settings to connect.')
         return
       }
-      const connected = await connect(targetProjectId, serverId)
+      const connected = await connect(projectId || activeProjectId, serverId)
       if (connected) toast.success(`Connected to ${install.name}`)
     } catch (error: unknown) {
       void logFrontendError({

@@ -16,6 +16,7 @@ import {
   buildCanvasEmbedUrl,
   type CanvasBridge,
   type CanvasBridgeEvent,
+  canvasEditorBase,
   canvasOriginOf,
   createCanvasBridge
 } from '../canvas-bridge'
@@ -87,6 +88,16 @@ describe('buildCanvasEmbedUrl', () => {
     const search = url.slice(url.indexOf('?') + 1)
     const keys = search.split('&').map((entry) => entry.split('=')[0])
     expect(keys).toEqual(['embed', 'ho', 'ms'])
+  })
+})
+
+describe('canvasEditorBase', () => {
+  it('is the connected computer, not the page origin (#3129)', () => {
+    expect(canvasEditorBase('', 'https://home.example/')).toBe('https://home.example')
+    expect(canvasEditorBase('http://127.0.0.1:5199', 'https://home.example')).toBe(
+      'http://127.0.0.1:5199'
+    )
+    expect(canvasEditorBase('', 'https://connect.example/v1/relay/host-1')).toBeNull()
   })
 })
 

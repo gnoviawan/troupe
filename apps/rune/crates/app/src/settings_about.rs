@@ -14,7 +14,7 @@ use rune::{El, Tx, col, icon, row, text};
 use theme::Tokens;
 use ui::overlay::{Menu, MenuItem, Placement};
 use ui::settings::{Tone, card, described, notice, setting, toned_notice};
-use ui::type_::{mono, sans};
+use ui::type_::{MONO_XS, TEXT_SM_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
@@ -49,6 +49,9 @@ pub struct LogActions {
     pub save_to_downloads: fn(&mut State, &mut Tx),
     pub reveal: fn(&mut State, &mut Tx),
 }
+
+/// The log's Copy button in [`State::mark_copied`].
+pub const COPY_LOG: &str = "copy-log-button";
 
 static LOG_ACTIONS: OnceLock<LogActions> = OnceLock::new();
 
@@ -129,12 +132,12 @@ fn version_card(t: &'static Tokens) -> El {
             row()
                 .gap(6.0)
                 .items_end()
-                .child(text("Troupe").font(sans(14.0, 500.0, 20.0)).color(c.foreground))
-                .child(text(version.clone()).key("app-version").font(mono(12.0, 400.0, 16.0)).color(c.secondary_foreground)),
+                .child(text("Troupe").font(TEXT_SM_MEDIUM).color(c.foreground))
+                .child(text(version.clone()).key("app-version").font(MONO_XS).color(c.secondary_foreground)),
         )
         .child(
             text("Automatic updates are not available in this build yet.")
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(c.muted_foreground)
                 .wrap(),
         );
@@ -177,7 +180,7 @@ fn logs(s: &State, t: &'static Tokens, web: bool, layer: &mut Vec<El>) -> El {
         Some(small(t, "Report", "report-bug-button").label("Report a bug").on_press(|s: &mut State| s.open_bug_report())),
     );
     let desktop = LOG_ACTIONS.get().copied().filter(|_| !web);
-    let copy = small(t, "Copy", "copy-log-button")
+    let copy = small(t, s.copy_words(COPY_LOG, "Copy").0, "copy-log-button")
         .label("Copy log contents")
         .on_press(move |s: &mut State, tx: &mut Tx| match desktop {
             Some(actions) => (actions.copy)(s, tx),
@@ -240,10 +243,10 @@ fn reset(t: &'static Tokens) -> El {
                 .grow(1.0)
                 .min_w(0.0)
                 .gap(2.0)
-                .child(text("Reset all settings").font(sans(12.0, 500.0, 16.0)).color(c.foreground))
+                .child(text("Reset all settings").font(TEXT_XS_MEDIUM).color(c.foreground))
                 .child(
                     text("Every setting goes back to its default, including keyboard shortcuts. Terminal profiles stay.")
-                        .font(sans(12.0, 400.0, 16.0))
+                        .font(TEXT_XS)
                         .color(c.muted_foreground)
                         .wrap(),
                 ),
@@ -293,6 +296,6 @@ pub(crate) fn restart_warning(t: &Tokens) -> El {
         t,
         "server-restart-notice",
         Tone::Warning,
-        "Saving these settings restarts the server. You're taken to the new address automatically — anyone else connected has to reload.",
+        "Saving these settings restarts the server. You're taken to the new address automatically. Anyone else connected has to reload.",
     )
 }

@@ -14,7 +14,7 @@ use super::dnd::{DropTarget, Geometry, zone_rect};
 use super::{NewTab, Request, Shells, Sizing, Workspace};
 use crate::overlay::{ConfirmDialog, ConfirmVariant, Menu, MenuItem};
 use crate::shell::TOP_ROW;
-use crate::type_::sans;
+use crate::type_::TEXT_SM;
 
 /// `minSize` of every panel, in percent.
 const MIN_SHARE: f64 = 10.0;
@@ -84,6 +84,8 @@ pub struct Slots<'a> {
     pub terminal_closing: &'a dyn Fn(&str) -> bool,
     /// Why a chat's Reload this chat is unavailable, or None when enabled.
     pub reload_blocked: &'a dyn Fn(&str) -> Option<String>,
+    /// The app can open a chat in a window of its own.
+    pub pop_out: bool,
     pub dark: bool,
     /// What the window's caption buttons take from its right edge, for the top-right pane's
     /// tab bar to end clear of (`crate::shell::controls_inset`); 0 for none.
@@ -109,6 +111,7 @@ pub(super) struct Ctx<'a, S> {
     pub(super) editor_slot: &'a dyn Fn(&str) -> crate::editor::EditorSlot,
     pub(super) terminal_closing: &'a dyn Fn(&str) -> bool,
     pub(super) reload_blocked: &'a dyn Fn(&str) -> Option<String>,
+    pub(super) pop_out: bool,
     pub(super) launcher: &'a dyn Fn() -> El,
     pub(super) new_tab: NewTab,
     pub(super) caption: f32,
@@ -184,6 +187,7 @@ pub fn view<S: 'static>(
         editor_slot: slots.editor_slot,
         terminal_closing: slots.terminal_closing,
         reload_blocked: slots.reload_blocked,
+        pop_out: slots.pop_out,
         launcher: slots.launcher,
         new_tab: slots.new_tab,
         caption: slots.caption,
@@ -206,8 +210,9 @@ pub fn view<S: 'static>(
 }
 
 thread_local! {
-    /// What each swap slot showed on its last build: see [`swapped`].
-    static SHOWN: std::cell::RefCell<std::collections::HashMap<&'static str, String>> =
+    /// What each swap slot showed on its last build, and the commit it last changed in: see
+    /// [`swapped`].
+    static SHOWN: std::cell::RefCell<std::collections::HashMap<&'static str, (String, u64)>> =
         std::cell::RefCell::new(std::collections::HashMap::new());
 }
 
@@ -238,8 +243,19 @@ fn shown(tree: &model::workspace::ProjectWorkspace, fullscreen: Option<&Leaf>) -
 
 /// Whether what `slot` shows now differs from its last build, remembering it. A view that swaps
 /// its body whole (a tab or panel switch) lands that one commit at once with `instant_changes`.
+///
+/// Rune can build the view more than once for one commit (a focus move or a layout read makes it
+/// build again) and only the last build goes to the screen, so every build of the commit that
+/// changed answers true.
 pub fn swapped(slot: &'static str, now: String) -> bool {
-    SHOWN.with(|shown| shown.borrow_mut().insert(slot, now.clone()).is_none_or(|before| before != now))
+    let commit = rune::commit_generation();
+    SHOWN.with_borrow_mut(|shown| match shown.get(slot) {
+        Some((before, changed)) if *before == now => *changed == commit,
+        _ => {
+            shown.insert(slot, (now, commit));
+            true
+        }
+    })
 }
 
 /// The leaf at `node`'s top-right corner: the last child of a row, the first of a column.
@@ -410,7 +426,7 @@ fn pane<S: 'static>(
         .grow(1.0)
         .w_full()
         .min_h(0.0)
-        .fill(t.colors.terminal_bg)
+        .fill(crate::glass::pane(t.colors.terminal_bg))
         .clip_rounded(0.0)
         // A tab switch swaps the body whole: Rune's default presence fade would cross-fade the
         // two bodies on every switch (a 100+ times a day action), so the swapped child mounts
@@ -470,7 +486,7 @@ fn placeholder<S: 'static>(ctx: &Ctx<'_, S>, tab: &Tab) -> El {
         .child(icon(glyph, 28.0).color(ctx.t.colors.muted_foreground))
         .child(
             text(label)
-                .font(sans(13.0, 400.0, 20.0))
+                .font(TEXT_SM)
                 .color(ctx.t.colors.muted_foreground),
         )
 }
@@ -513,7 +529,7 @@ fn tab_bar<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, leading: Vec<El>, layer: &
         .items_center()
         .pl(if has_leading { 0.0 } else { 6.0 })
         .pr(6.0)
-        .border_sides([0.0, 0.0, 1.0, 0.0], t.colors.border)
+        .border_sides([0.0, 0.0, 1.0, 0.0], crate::glass::line(t, t.colors.border))
         .children(leading)
         .children(leaf.tabs.iter().filter_map(|tab| chrome::chat_status_live(ctx, tab)))
         .child(
@@ -689,7 +705,7 @@ fn new_tab_menu<S: 'static>(ctx: &Ctx<'_, S>, pane: &str, layer: &mut Vec<El>) -
 }
 
 /// The aggregate bulk-close confirmation (`WorkspaceCloseDialogs`): one dialog covers the
-/// whole target list, with Save & Close / Don't Save when dirty editors are among it.
+/// whole target list, with Save and close / Don't Save when dirty editors are among it.
 fn bulk_close_dialog<S: 'static>(ctx: &Ctx<'_, S>, layer: &mut Vec<El>) {
     let Some(bulk) = ctx.ws.bulk_close.as_ref() else { return };
     let mut parts = Vec::new();
@@ -700,19 +716,21 @@ fn bulk_close_dialog<S: 'static>(ctx: &Ctx<'_, S>, layer: &mut Vec<El>) {
         parts.push(format!("{} file{} unsaved changes", bulk.dirty_paths.len(), if bulk.dirty_paths.len() == 1 { " has" } else { "s have" }));
     }
     let tabs = bulk.tabs.len();
-    let message = format!("Close {} tab{}? {}.", tabs, if tabs == 1 { "" } else { "s" }, parts.join("; "));
+    let title = format!("Close {tabs} tab{}?", if tabs == 1 { "" } else { "s" });
+    let message = format!("{}.", parts.join("; "));
     let dirty = !bulk.dirty_paths.is_empty();
     let lens = ctx.lens;
-    let mut dialog = ConfirmDialog::new("bulk-close-tabs", "Close Tabs", message)
-        .confirm_label(if dirty { "Save & Close" } else { "Close" })
+    let mut dialog = ConfirmDialog::new("bulk-close-tabs", title, message)
+        .confirm_label(if dirty { "Save and close" } else { "Close" })
         .cancel_label("Cancel")
         .variant(ConfirmVariant::Danger)
         .loading(bulk.saving)
+        .loading_label("Saving…")
         .open(true)
         .on_cancel(move |s: &mut S| lens(s).bulk_close_cancel())
         .on_confirm(move |s: &mut S| lens(s).bulk_close_confirm());
     if dirty {
-        dialog = dialog.secondary("Don't Save", move |s: &mut S| lens(s).bulk_close_discard());
+        dialog = dialog.secondary("Don't save", move |s: &mut S| lens(s).bulk_close_discard());
     }
     dialog.build(ctx.t, layer);
 }
@@ -725,8 +743,8 @@ fn unsaved_dialog<S: 'static>(ctx: &Ctx<'_, S>, layer: &mut Vec<El>) {
     let lens = ctx.lens;
     ConfirmDialog::new(
         "unsaved-changes",
-        "Unsaved Changes",
-        format!("Save changes to \"{}\" before closing?", chrome::file_name(path)),
+        format!("Save changes to \"{}\"?", chrome::file_name(path)),
+        "They are lost if you discard them.",
     )
     .confirm_label("Save")
     .cancel_label("Cancel")

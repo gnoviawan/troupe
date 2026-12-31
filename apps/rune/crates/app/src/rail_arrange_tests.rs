@@ -144,6 +144,16 @@ fn an_archived_chat_leaves_the_list_for_the_shelf_and_comes_back_on_unarchive() 
     confirm_layout_write(&mut rt);
     assert!(present(&rt, "rail-archived-list-p-a"));
     assert!(present(&rt, "rail-chat-chat-1"), "the archived row lists in the shelf");
+    rt.update_if(|s, _| {
+        // This fixture has no workspace, so the view over it holds the chat.
+        s.new_chat.quick = Some(crate::new_chat::QuickView::Chat("chat-1".into()));
+        true
+    });
+    rt.frame(1.0);
+    rt.frame(2.0);
+    assert_eq!(rt.state.rail_open_chat().as_deref(), Some("chat-1"));
+    let row = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("rail-chat-chat-1")).expect("the row");
+    assert_eq!(row.fill, rt.state.tokens().colors.rail_keycap_fill, "opened, the shelf's row is marked as any other");
     rt.state.archive_chat("chat-1", false);
     confirm_layout_write(&mut rt);
     assert_eq!(order(&rt), ["chat-0", "chat-1", "chat-2"]);
@@ -545,4 +555,64 @@ fn which_rows_can_move_matches_the_move_plans() {
         let plan = |step| model::sidebar_layout::plan_chat_move(&layout, "p-a", &chats, &chat.id, step).is_some();
         assert_eq!((arrange.can_move_up, arrange.can_move_down), (plan(-1), plan(1)), "{}", chat.id);
     }
+}
+
+/// Both ways to open the menu of a row in the peek know where they were pressed.
+#[test]
+fn a_peek_rows_own_buttons_open_the_menu_without_pin_and_move() {
+    use crate::rail_peek_view::tests::rest_on;
+    for by_button in [true, false] {
+        let mut rt = with_shared_layout(3);
+        rt.update_if(|s, _| {
+            s.layout.record.rail_expanded = false;
+            true
+        });
+        rt.frame(0.1);
+        rest_on(&mut rt, "rail-chat-chat-0", 5.0);
+        rt.frame(0.3);
+        let row = "rail-peek-chat-chat-1";
+        let (x, y) = rt.find(row).expect("a row of the peek");
+        rt.pointer_move(x, y);
+        rt.frame(0.1);
+        if by_button {
+            let more = rt.elements().into_iter().find(|e| {
+                let mine = e.rect[1] <= y && y <= e.rect[1] + e.rect[3];
+                mine && !e.exiting && e.label.as_deref().is_some_and(|l| l.starts_with("More actions for"))
+            });
+            let more = more.expect("the row's More button");
+            let (x, y) = (more.rect[0] + more.rect[2] / 2.0, more.rect[1] + more.rect[3] / 2.0);
+            rt.pointer_move(x, y);
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+        } else {
+            rt.secondary_down(x, y);
+            rt.secondary_up(x, y);
+        }
+        rt.frame(0.1);
+        rt.frame(0.1);
+        assert!(menu_has(&rt, "Reload this chat"), "the menu is open, by button: {by_button}");
+        assert!(!menu_has(&rt, "Pin") && !menu_has(&rt, "Move up"), "by button: {by_button}");
+    }
+}
+
+/// A launch that failed has a row, but the shared layout must not name it: no other client
+/// knows the chat.
+#[test]
+fn a_failed_launch_cannot_be_arranged_and_stays_out_of_the_layout() {
+    let mut rt = with_shared_layout(3);
+    let mut failed = rt.state.session.chats.get("chat-0").expect("a chat").clone();
+    failed.session_id = "launch-1".into();
+    rt.update_if(|s, _| {
+        s.session.chats.set_local(vec![failed.clone()]);
+        true
+    });
+    assert!(order(&rt).contains(&"launch-1".to_owned()), "it is listed");
+    assert!(rt.state.chat_arrange("p-a", "launch-1").is_none());
+    assert!(rt.state.chat_arrange("p-a", "chat-1").is_some());
+    let before = rt.state.session.sync.sent.len();
+    rt.state.move_chat("p-a", "chat-1", -1);
+    let written = format!("{:?}", &rt.state.session.sync.sent[before..]);
+    assert!(written.contains("chat-1") && !written.contains("launch-1"), "{written}");
+    let at = |id: &str| order(&rt).iter().position(|c| c == id);
+    assert!(at("chat-1") < at("chat-0"), "one step up passes the chat above, not the failed launch: {:?}", order(&rt));
 }

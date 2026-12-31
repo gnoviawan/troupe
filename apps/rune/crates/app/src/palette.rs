@@ -4,6 +4,8 @@
 //! a row's pin toggles it in the shared pinned list. Up and Down move the highlight, Return
 //! runs it, Escape or a press outside closes the palette.
 
+use ui::glass::Float as _;
+use ui::ThinBar as _;
 use ui::overlay::FieldMenu as _;
 use ui::overlay::ModalSurface;
 use model::settings::palette::{self, Category, ChatCard, Commands, Event, Heading, QuickChat, Row};
@@ -11,7 +13,7 @@ use model::shortcuts::format_key_for_display;
 use rune::{El, Key, KeyEvent, TextEdit, Tx, col, el, icon, row, text, text_input};
 use serde_json::Value;
 use theme::Tokens;
-use ui::type_::sans;
+use ui::type_::{TEXT_SM, TEXT_XS, TEXT_XS_MEDIUM};
 
 use crate::State;
 use crate::keys::Dispatch;
@@ -79,45 +81,46 @@ impl State {
 /// tab and SSH rows are desktop-app only (`isTauriContext()`).
 pub(crate) fn rows(s: &State, phone: bool) -> Vec<Row> {
     use Category::{Navigation, Projects, Tools, Workspace};
-    let mut out = vec![command("new-terminal", Workspace, "New Terminal", "Open a new shell in the active pane", &["shell", "console", "pty", "workspace"])];
+    let mut out = vec![command("new-terminal", Workspace, "New terminal", "Open a new shell in the active pane", &["shell", "console", "pty", "workspace"])];
     if let Some(profiles) = s.settings.get("terminalProfiles").as_array() {
         for p in profiles {
             let field = |k: &str| p.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
             let (id, name, shell) = (field("id"), field("name"), field("shell"));
             let args = p.get("args").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str);
             let line = std::iter::once(if shell.is_empty() { "Default shell" } else { shell.as_str() }).chain(args).collect::<Vec<_>>().join(" ");
-            let mut row = command(format!("terminal-profile-{id}"), Workspace, format!("New Terminal: {name}"), line, &["profile", "shell", "terminal"]);
+            let mut row = command(format!("terminal-profile-{id}"), Workspace, format!("New terminal: {name}"), line, &["profile", "shell", "terminal"]);
             row.keywords.extend([name, shell]);
             out.push(row);
         }
     }
     if phone {
-        out.push(command("new-project", Workspace, "New Project", "Create a new project workspace", &["project", "create", "new", "workspace", "folder"]));
+        out.push(command("new-project", Workspace, "New project", "Create a new project workspace", &["project", "create", "new", "workspace", "folder"]));
     }
     let mut chat = command("new-chat", Workspace, "New chat", "Start a new chat in the active pane", &["agent", "ai", "claude", "codex", "prompt", "chat", "new"]);
     chat.shortcut = s.shortcut_label("newTerminal");
     out.push(chat);
     out.push(command("new-quick-chat", Workspace, "New quick chat", "Start a chat that has no project", &["agent", "ai", "chat", "quick", "scratch", "no project", "new"]));
     out.push(command("launch-agent", Workspace, "Launch agent", "Open a CLI agent's TUI in the active pane", &["agent", "ai", "claude", "codex", "gemini", "cursor", "opencode", "cli"]));
-    out.push(command("save-snapshot", Workspace, "Save Workspace Snapshot", "Capture the current workspace layout", &["snapshot", "checkpoint", "layout", "save"]));
+    out.push(command("save-snapshot", Workspace, "Save workspace snapshot", "Capture the current workspace layout", &["snapshot", "checkpoint", "layout", "save"]));
     if !phone {
-        out.push(command("open-canvas", Workspace, "Open Canvas", "Open the project's .figcraft design document as a canvas tab", &["canvas", "figcraft", "design", "drawing", "vector"]));
+        out.push(command("open-canvas", Workspace, "Open canvas", "Open the project's .figcraft design document as a canvas tab", &["canvas", "figcraft", "design", "drawing", "vector"]));
     }
     if s.shortcuts.platform.desktop {
-        let mut browser = command("new-browser-tab", Workspace, "New Browser Tab", "Open a browser tab in the active pane", &["web", "url", "workspace"]);
+        let mut browser = command("new-browser-tab", Workspace, "New browser tab", "Open a browser tab in the active pane", &["web", "url", "workspace"]);
         browser.shortcut = s.shortcut_label("newBrowserTab");
         out.push(browser);
     }
-    out.push(command("open-project-settings", Navigation, "Project Settings", "Configure the active project workspace", &["settings", "project", "configure", "config"]));
-    out.push(command("open-app-preferences", Navigation, "App Preferences", "Open global application preferences", &["preferences", "prefs", "settings", "app", "global"]));
+    out.push(command("open-project-settings", Navigation, "Project settings", "Configure the active project workspace", &["settings", "project", "configure", "config"]));
+    out.push(command("open-app-preferences", Navigation, "App preferences", "Open global application preferences", &["preferences", "prefs", "settings", "app", "global"]));
     out.push(command(
         "open-comu-preferences",
         Navigation,
-        "Computer Use Settings",
+        "Computer Use settings",
         "Configure Troupe Comu allowed apps, cursor, and system permissions",
         &["comu", "computer use", "desktop", "permissions", "accessibility"],
     ));
-    for (index, p) in s.session.projects.store.projects.iter().enumerate() {
+    // An archived project can't be switched to (`switchTo` ignores it), so it isn't offered.
+    for (index, p) in s.session.projects.store.projects.iter().enumerate().filter(|(_, p)| p.is_archived != Some(true)) {
         let mut keywords = vec!["project".to_owned(), "switch".to_owned(), p.name.clone()];
         keywords.extend(p.path.clone().filter(|path| !path.is_empty()));
         out.push(Row {
@@ -130,11 +133,11 @@ pub(crate) fn rows(s: &State, phone: bool) -> Vec<Row> {
         });
     }
     if s.active_project().is_some() {
-        let mut history = command("open-command-history", Tools, "Command History", "Review and reuse recent terminal commands", &["history", "recent", "terminal", "commands", "shell"]);
+        let mut history = command("open-command-history", Tools, "Command history", "Review and reuse recent terminal commands", &["history", "recent", "terminal", "commands", "shell"]);
         history.shortcut = s.shortcut_label("commandHistory");
         out.push(history);
     }
-    let mut themes = command("change-color-theme", Tools, "Change Color Theme", "Preview and apply a UI color theme", &["theme", "color", "appearance", "palette", "dark", "dracula", "nord"]);
+    let mut themes = command("change-color-theme", Tools, "Change color theme", "Preview and apply a UI color theme", &["theme", "color", "appearance", "palette", "dark", "dracula", "nord"]);
     themes.shortcut = s.shortcut_label("colorThemePicker");
     out.push(themes);
     if !phone {
@@ -199,7 +202,6 @@ fn chat_rows(s: &State) -> Vec<(Heading, Row)> {
         .map(|p| {
             s.session.chats
                 .of_project(&p.id)
-                .filter(|c| !c.discovered)
                 .map(|c| ChatCard {
                     id: c.session_id.clone(),
                     title: if c.title.is_empty() { UNTITLED.to_owned() } else { c.title.clone() },
@@ -286,7 +288,7 @@ fn other_computer_rows(s: &State, query: &str) -> Vec<Row> {
             }));
             continue;
         }
-        let chats: Vec<&model::chats::Chat> = computer.session.chats.list().iter().filter(|c| !c.discovered).collect();
+        let chats: Vec<&model::chats::Chat> = computer.session.chats.list().iter().filter(|c| !c.discovered && !c.is_crew()).collect();
         let cards: Vec<ChatCard> = chats
             .iter()
             .map(|c| ChatCard {
@@ -346,9 +348,9 @@ fn item(s: &State, t: &'static Tokens, heading: Heading, r: &Row, index: usize, 
     if matches!(heading, Heading::Chats | Heading::QuickChats | Heading::OtherComputers) {
         return chat_item(s, t, r, index, lit);
     }
-    let mut words = col().min_w(0.0).shrink().child(text(r.label.clone()).font(sans(12.0, 500.0, 20.0)).color(c.foreground).truncate());
+    let mut words = col().min_w(0.0).shrink().child(text(r.label.clone()).font(TEXT_XS_MEDIUM).color(c.foreground).truncate());
     if let Some(d) = &r.description {
-        words = words.child(text(d.clone()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).truncate());
+        words = words.child(text(d.clone()).font(TEXT_XS).color(c.muted_foreground).truncate());
     }
     let left = row()
         .min_w(0.0)
@@ -375,6 +377,7 @@ fn item(s: &State, t: &'static Tokens, heading: Heading, r: &Row, index: usize, 
             .center()
             .radius(6.0)
             .hover(c.foreground.alpha(0.06))
+            .press(c.foreground.alpha(0.1))
             .opacity(if show_pin { 1.0 } else { 0.0 })
             .child(icon(pin_icon, 13.0).color(if pinned || lit { c.foreground } else { c.muted_foreground }))
             .on_press(move |s: &mut State| s.toggle_pinned(&pin_id)),
@@ -434,9 +437,9 @@ fn chat_item(s: &State, t: &'static Tokens, r: &Row, index: usize, lit: bool) ->
             }
         }
     };
-    let mut words = col().min_w(0.0).shrink().child(text(r.label.clone()).font(sans(12.0, 500.0, 20.0)).color(c.foreground).truncate());
+    let mut words = col().min_w(0.0).shrink().child(text(r.label.clone()).font(TEXT_XS_MEDIUM).color(c.foreground).truncate());
     if let Some(d) = &r.description {
-        words = words.child(text(d.clone()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).truncate());
+        words = words.child(text(d.clone()).font(TEXT_XS).color(c.muted_foreground).truncate());
     }
     let run_id = r.id.clone();
     let mut e = row()
@@ -471,7 +474,7 @@ fn hint(t: &Tokens, keys: &str, label: &str) -> El {
         .gap(6.0)
         .items_center()
         .child(ui::kbd(t, keys))
-        .child(text(label.to_owned()).font(sans(12.0, 400.0, 16.0)).color(t.colors.muted_foreground))
+        .child(text(label.to_owned()).font(TEXT_XS).color(t.colors.muted_foreground))
 }
 
 pub fn build(s: &State, t: &'static Tokens, phone: bool, window: (f32, f32), layer: &mut Vec<El>) {
@@ -488,7 +491,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, window: (f32, f32), lay
     } else {
         "Search commands, projects, settings…"
     };
-    let field = text_input(&s.palette.query, sans(14.0, 400.0, 20.0))
+    let field = text_input(&s.palette.query, TEXT_SM)
         .single_line()
         .align_y(rune::Align::Center)
         .key("palette-input")
@@ -516,21 +519,19 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, window: (f32, f32), lay
     if phone {
         let x = theme::icons::named("X").expect("bundled icon");
         band.push(
-            row()
+            ui::Button::icon_only(x, "Close command palette", ui::ButtonSize::IconLg)
+                .variant(ui::ButtonVariant::Ghost)
+                .rest_ink(c.muted_foreground)
+                .glyph(20.0)
+                .build(t)
                 .key("palette-close")
-                .role("button")
-                .label("Close command palette")
-                .size(44.0, 44.0)
-                .center()
-                .radius(8.0)
-                .child(icon(x, 20.0).color(c.muted_foreground))
                 .on_press(|s: &mut State| s.close(KEY)),
         );
     }
     let band = ui::base::panel_styles::focus_band(t, "palette-band", 49.0, 12.0, band);
     let mut list = col().key("palette-list").role("listbox").label("Commands").w_full().px(4.0).py(4.0).items_stretch();
     if shown.is_empty() {
-        list = list.child(row().key("empty").w_full().py(24.0).center().child(text("No commands found.").font(sans(14.0, 400.0, 20.0)).color(c.foreground)));
+        list = list.child(row().key("empty").w_full().py(24.0).center().child(text("No commands found.").font(TEXT_SM).color(c.foreground)));
     }
     let mut heading = None;
     let mut group = col();
@@ -545,7 +546,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, window: (f32, f32), lay
                 .role("group")
                 .label(h.label())
                 .items_stretch()
-                .child(row().px(10.0).pt(8.0).pb(4.0).child(text(h.label()).font(sans(12.0, 500.0, 16.0)).color(c.muted_foreground)));
+                .child(row().px(10.0).pt(8.0).pb(4.0).child(text(h.label()).font(TEXT_XS_MEDIUM).color(c.muted_foreground)));
         }
         group = group.child(item(s, t, *h, r, i, i == lit));
     }
@@ -559,10 +560,10 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, window: (f32, f32), lay
         .w_full()
         .radius(12.0)
         .clip_rounded(12.0)
-        .fill(c.popover)
+        .float_fill(t, c.popover)
         .border(1.0, c.border)
         .child(band)
-        .child(col().key("palette-scroll").w_full().max_h(window.1 * 0.52).child(list).scroll(rune::ScrollSpec { stick_bottom: false }));
+        .child(col().key("palette-scroll").w_full().max_h(window.1 * 0.52).child(list).scroll(rune::ScrollSpec { stick_bottom: false }).thin_bar(t));
     if !phone {
         card = card.max_w(576.0).child(
             row()
@@ -574,9 +575,9 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, window: (f32, f32), lay
                 .items_center()
                 .justify_end()
                 .border_sides([1.0, 0.0, 0.0, 0.0], c.border)
-                .child(hint(t, "↑↓", "Move"))
-                .child(hint(t, "↵", "Run"))
-                .child(hint(t, "Esc", "Close")),
+                .child(hint(t, "up+down", "Move"))
+                .child(hint(t, "enter", "Run"))
+                .child(hint(t, "esc", "Close")),
         );
     }
     let card = ui::paint::shadows(card, &t.shadows.elevation_2xl).modal_surface(true, |s: &mut State| s.close(KEY));

@@ -37,12 +37,7 @@
  * ESM-first. Strict-typed (no `any`).
  */
 
-import type {
-  ProjectBusyDetails,
-  ReliabilityTier,
-  WsErrorCode,
-  WsRequestType
-} from './generated/protocol'
+import type { ReliabilityTier, WsErrorCode, WsRequestType } from './generated/protocol'
 import { WsRequestTypeValues, WsWatchNameValues } from './generated/protocol'
 
 export type {
@@ -303,6 +298,7 @@ export const WS_COMMAND_CLASSES: Readonly<
   'devices.revoke': ['idempotent', null],
   'devices.approve': ['command', 'never'],
   'devices.set_access': ['idempotent', null],
+  device_set_can_approve: ['command', 'payload'],
   'devices.reject': ['idempotent', null],
   'devices.request_changes': ['command', 'never'],
   'devices.restore': ['idempotent', null],
@@ -348,13 +344,52 @@ export const WS_COMMAND_CLASSES: Readonly<
   subagent_settings_set: ['idempotent', null],
   get_chat_mcp_servers: ['read', null],
   set_chat_mcp_servers: ['idempotent', null],
+  crew_requests: ['read', null],
+  crew_rules: ['read', null],
+  crew_always_asks: ['read', null],
+  crew_request_edit: ['command', 'receipt-only'],
+  crew_rule_set_enabled: ['command', 'payload'],
+  crew_rule_delete: ['command', 'payload'],
+  crew_rule_from_request: ['command', 'payload'],
+  crew_routines: ['read', null],
+  crew_routine_runs: ['read', null],
+  crew_routine_save: ['command', 'payload'],
+  crew_routine_approve: ['command', 'payload'],
+  crew_routine_set_enabled: ['idempotent', null],
+  crew_routine_seen: ['idempotent', null],
+  crew_routine_run_now: ['command', 'payload'],
+  crew_routine_cancel_run: ['idempotent', null],
+  crew_routine_delete: ['idempotent', null],
+  crew_routine_ask: ['command', 'payload'],
+  crew_app_checks: ['read', null],
+  crew_app_sample: ['read', null],
+  crew_initiative: ['read', null],
+  crew_initiative_set: ['command', 'payload'],
+  crew_look_save: ['command', 'payload'],
+  crew_look_delete: ['idempotent', null],
+  crew_idea_start: ['command', 'payload'],
+  crew_idea_answer: ['idempotent', null],
+  crew_topic_unmute: ['idempotent', null],
+  crew_rule_offers: ['read', null],
+  crew_rule_offer_answer: ['command', 'payload'],
+  crew_done_alone: ['read', null],
   crew_list: ['read', null],
   crew_member_upsert: ['idempotent', null],
   crew_member_let_go: ['command', 'payload'],
   crew_group_upsert: ['idempotent', null],
   crew_group_delete: ['idempotent', null],
+  crew_group_messages: ['read', null],
+  crew_turn_steps: ['read', null],
+  crew_group_send: ['command', 'payload'],
+  crew_turn_stop: ['idempotent', null],
+  crew_turn_retry: ['command', 'payload'],
+  crew_turn_continue: ['command', 'payload'],
+  crew_handoffs: ['read', null],
   crew_set_paused: ['idempotent', null],
   crew_member_open_chat: ['idempotent', null],
+  crew_member_memory: ['read', null],
+  crew_member_memory_add: ['command', 'payload'],
+  crew_member_memory_remove: ['command', 'payload'],
   record_agent_switch: ['command', 'payload'],
   mark_chat_read: ['idempotent', null],
   watch: ['read', null],
@@ -590,6 +625,8 @@ export interface SessionSnapshotEvent {
   pendingQuestions?: unknown[]
   /** The session's still-pending elicitations, always present (see `SessionSubscribeReply`). */
   pendingElicitations?: unknown[]
+  /** The host's open browser and Computer Use requests; an older host leaves this out. */
+  pendingConsents?: unknown[]
 }
 
 /**
@@ -701,7 +738,7 @@ export type WsReply<T = unknown> =
       id: string
       ok: false
       payload?: never
-      err: { code: WsErrorCode; message: string; details?: ProjectBusyDetails }
+      err: { code: WsErrorCode; message: string; details?: unknown }
       visible_at?: unknown
     }
 
@@ -711,6 +748,6 @@ export type WsReply<T = unknown> =
 export interface WsError {
   code: WsErrorCode
   message: string
-  /** Structured context for the code (additive): set on `project_busy`. */
-  details?: ProjectBusyDetails
+  /** Structured context, shaped by `code`: a `ProjectBusyDetails` on `project_busy`. */
+  details?: unknown
 }

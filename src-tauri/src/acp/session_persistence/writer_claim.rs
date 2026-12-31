@@ -52,7 +52,23 @@ impl SessionPersistence {
         let mut metadata = self.metadata(session_id)?;
         metadata.status = PersistedSessionStatus::Active;
         metadata.last_activity_at = now_millis();
-        self.install_runtime(metadata)?;
+        // On disk before the writer takes an event: a start that finds the
+        // session active knows that it was not closed (see `recover`).
+        let installed = self
+            .persist_metadata(&metadata)
+            .and_then(|()| self.install_runtime(metadata));
+        if let Err(error) = installed {
+            // The catalog still has the session as it was, with any mark set
+            // meanwhile.
+            let restored = self.metadata(session_id).and_then(|metadata| self.persist_metadata(&metadata));
+            if let Err(error) = restored {
+                log::warn!(
+                    "[acp-history] session {} has no writer and stays active on disk: {error}",
+                    crate::logging::redact_session_id(session_id)
+                );
+            }
+            return Err(error);
+        }
         let runtime = self.runtime(session_id)?;
         *runtime.owner.lock() = owner.map(str::to_string);
         // The index refresh shows the reactivated status and doubles as the
@@ -67,7 +83,7 @@ impl SessionPersistence {
                     "[acp-history] session {} reopened writer failed its durability probe",
                     crate::logging::redact_session_id(session_id)
                 );
-                *runtime.unhealthy.lock() = Some(error.to_string());
+                super::writer::latch_unhealthy(&runtime.unhealthy, &error);
                 let _ = self
                     .finalize_locked(session_id, &runtime, PersistedSessionStatus::Error)
                     .await;
@@ -83,6 +99,19 @@ impl SessionPersistence {
     /// agent claimed since is left alone. The catalog then never shows the
     /// chat active with no agent holding its writer.
     pub async fn release_claim(&self, session_id: &str, agent: Option<&str>, claim: WriterClaim) {
+        self.release_claim_as(session_id, agent, claim, PersistedSessionStatus::Closed)
+            .await;
+    }
+
+    /// [`Self::release_claim`] with the status a finalized writer leaves: a
+    /// record made for a crashed chat must not turn the crash into a close.
+    pub async fn release_claim_as(
+        &self,
+        session_id: &str,
+        agent: Option<&str>,
+        claim: WriterClaim,
+        status: PersistedSessionStatus,
+    ) {
         let _guard = self.inner.registration_lock.lock().await;
         let Ok(runtime) = self.runtime(session_id) else {
             return;
@@ -100,15 +129,22 @@ impl SessionPersistence {
             "[acp-history] session {} reopen failed; closing the writer it took",
             crate::logging::redact_session_id(session_id)
         );
-        if let Err(error) = self
-            .finalize_locked(session_id, &runtime, PersistedSessionStatus::Closed)
-            .await
-        {
+        if let Err(error) = self.finalize_locked(session_id, &runtime, status).await {
             log::warn!(
                 "[acp-history] session {} closing a released writer failed: {error}",
                 crate::logging::redact_session_id(session_id)
             );
         }
+    }
+
+    /// Whether an agent other than `agent` reopened the chat and still holds
+    /// it: `agent` has only a copy left. The claim ends with the holder, whose
+    /// own close or teardown finalizes the writer.
+    pub(crate) fn held_by_another(&self, session_id: &str, agent: &str) -> bool {
+        self.runtime(session_id).is_ok_and(|runtime| {
+            let owner = runtime.owner.lock();
+            owner.as_deref().is_some_and(|owner| owner != agent)
+        })
     }
 
     /// [`Self::finalize_session`] from the teardown of agent `stopping`.
@@ -164,6 +200,7 @@ impl SessionPersistence {
                 .insert(session_id.to_string(), message);
         }
         self.inner.sessions.lock().remove(session_id);
+        self.persist_late_mark(session_id);
         result?;
         self.persist_index().await
     }

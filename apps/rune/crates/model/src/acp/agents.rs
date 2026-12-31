@@ -301,6 +301,7 @@ impl State {
         }
         for id in ended {
             self.forget_prompt_turn(&id);
+            self.set_other_turn(&id, None);
         }
     }
 

@@ -44,6 +44,7 @@ import {
   Clock01Icon,
   CodeIcon,
   Comment01Icon,
+  ComputerPhoneSyncIcon,
   ComputerTerminal01Icon,
   CopyIcon,
   CopyXIcon,
@@ -106,6 +107,7 @@ import {
   LockIcon,
   MapsIcon,
   Menu01Icon,
+  MessageBlockedIcon,
   MessageQuestionIcon,
   MessageSquareIcon,
   MessageSquarePlusIcon,
@@ -186,6 +188,21 @@ export interface TermulIconProps extends SVGProps<SVGSVGElement> {
 
 export type TermulIcon = ForwardRefExoticComponent<TermulIconProps & RefAttributes<SVGSVGElement>>
 
+/** Two pane edges and an arrow to each: the page fills the pane. */
+const FULL_WIDTH_ICON: IconSvgElement = [
+  [
+    'path',
+    {
+      d: 'M3 5V19M21 5V19M7 12H17M9.5 9.5L7 12L9.5 14.5M14.5 9.5L17 12L14.5 14.5',
+      stroke: 'currentColor',
+      strokeLinecap: 'round',
+      strokeLinejoin: 'round',
+      strokeWidth: '1.5',
+      key: '0'
+    }
+  ]
+]
+
 function hugeIcon(name: string, icon: IconSvgElement): TermulIcon {
   const Icon = forwardRef<SVGSVGElement, TermulIconProps>(function TermulIcon(
     { size = 24, strokeWidth, children: _children, ...props },
@@ -226,6 +243,7 @@ export const Minus = hugeIcon('Minus', MinusIcon)
 export const Check = hugeIcon('Check', CheckIcon)
 export const Eye = hugeIcon('Eye', EyeIcon)
 export const Grid3X3 = hugeIcon('Grid3X3', Grid3X3Icon)
+export const MessageOff = hugeIcon('MessageOff', MessageBlockedIcon)
 export const MessageSquare = hugeIcon('MessageSquare', MessageSquareIcon)
 export const Info = hugeIcon('Info', InformationCircleIcon)
 export const Sliders = hugeIcon('Sliders', SlidersHorizontalIcon)
@@ -286,6 +304,7 @@ export const Edit = hugeIcon('Edit', Edit01Icon)
 export const EyeOff = hugeIcon('EyeOff', EyeOffIcon)
 export const File = hugeIcon('File', File02Icon)
 export const FileCode = hugeIcon('FileCode', FileCodeIcon)
+export const FullWidth = hugeIcon('FullWidth', FULL_WIDTH_ICON)
 export const FileDiff = hugeIcon('FileDiff', FileDiffIcon)
 export const FileEdit = hugeIcon('FileEdit', FileEditIcon)
 // Agent permission modes (composer mode menu).
@@ -431,6 +450,8 @@ export const SearchList = hugeIcon('SearchList', SearchList01Icon)
 export const Canvas = hugeIcon('Canvas', CanvasIcon)
 export const CalendarClock = hugeIcon('CalendarClock', CalendarClockIcon)
 export const Note = hugeIcon('Note', Note01Icon)
+// Drawn by the Rune client only: its icon catalog is generated from this module.
+export const Remote = hugeIcon('Remote', ComputerPhoneSyncIcon)
 export const AtSign = hugeIcon('AtSign', AtIcon)
 export const Folder2 = hugeIcon('Folder2', Folder02Icon)
 export const QrCode = hugeIcon('QrCode', QrCodeIcon)

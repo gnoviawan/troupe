@@ -24,6 +24,8 @@ pub enum StartError {
     InvalidInput(&'static str),
     WorkspaceUnavailable(String),
     SpawnFailed(String),
+    /// The subagent that asked was told to stop.
+    CallerStopped,
 }
 
 impl std::fmt::Display for StartError {
@@ -45,6 +47,7 @@ impl std::fmt::Display for StartError {
             Self::InvalidInput(field) => write!(f, "invalid {field}"),
             Self::WorkspaceUnavailable(error) => f.write_str(error),
             Self::SpawnFailed(error) => write!(f, "could not start the subagent: {error}"),
+            Self::CallerStopped => f.write_str("you were stopped, so you can start no subagent"),
         }
     }
 }

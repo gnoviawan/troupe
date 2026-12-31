@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use theme::Tokens;
 use troupe_protocol::ws::{WsError, WsRequestType};
 use ui::overlay::Dialog;
-use ui::type_::{mono, sans};
+use ui::type_::{MONO_CODE, MONO_XS, TEXT_SM, TEXT_XS_MEDIUM, TEXT_XS_RELAXED};
 use ui::{Button, ButtonSize, ButtonVariant, Input};
 
 use crate::State;
@@ -314,7 +314,7 @@ impl State {
                 let status = reply.as_ref().and_then(|r| r.get("status")).and_then(Value::as_i64).unwrap_or_default();
                 if (200..400).contains(&status) {
                     self.agent_auth.browsers.remove(&agent_id);
-                    self.toasts.push(self.now, ui::overlay::ToastKind::Success, "Redirect delivered — finishing sign-in.", None);
+                    self.toasts.push(self.now, ui::overlay::ToastKind::Success, "Redirect delivered. Finishing sign-in.", None);
                     self.acp_step(Event::CompleteBrowserAuth(agent_id));
                 } else {
                     self.toasts.push(self.now, ui::overlay::ToastKind::Error, format!("The agent's sign-in listener returned HTTP {status}. Check the pasted address and try again."), None);
@@ -328,7 +328,13 @@ impl State {
     }
 }
 
-fn link_row(t: &'static Tokens, url: &str, copy_label: &'static str, copy_success: &'static str, open: bool) -> El {
+/// A copy button's key in [`State::mark_copied`], by what it copies: a prompt can take another's
+/// place, and its new link or code is not the one on the clipboard.
+fn copy_key(value: &str) -> String {
+    format!("agent-auth-copy {value}")
+}
+
+fn link_row(s: &State, t: &'static Tokens, url: &str, copy_label: &'static str, open: bool) -> El {
     let c = &t.colors;
     let (open_url, copy_url) = (url.to_owned(), url.to_owned());
     let mut row = row()
@@ -336,7 +342,7 @@ fn link_row(t: &'static Tokens, url: &str, copy_label: &'static str, copy_succes
         .w_full()
         .gap(8.0)
         .items_center()
-        .child(text(url.to_owned()).font(mono(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate().min_w(0.0).grow(1.0).px(8.0).py(6.0).radius(6.0).fill(c.muted.alpha(0.4)).border(1.0, c.border.alpha(0.6)));
+        .child(text(url.to_owned()).font(MONO_XS).color(c.muted_foreground).single_line().truncate().min_w(0.0).grow(1.0).px(8.0).py(8.0).radius(6.0).fill(c.card).border(0.5, c.border));
     if open {
         row = row.child(Button::new("Open").variant(ButtonVariant::Outline).size(ButtonSize::Sm).build(t).key("open").on_press(move |_: &mut State, tx: &mut Tx| {
             if tx.open_url(&open_url).is_err() {
@@ -344,9 +350,10 @@ fn link_row(t: &'static Tokens, url: &str, copy_label: &'static str, copy_succes
             }
         }));
     }
-    row.child(Button::new(copy_label).variant(ButtonVariant::Outline).size(ButtonSize::Sm).build(t).key("copy").on_press(move |s: &mut State, tx: &mut Tx| {
+    let (label, glyph) = s.copy_words(&copy_key(url), copy_label);
+    row.child(Button::new(label).icon(glyph).variant(ButtonVariant::Outline).size(ButtonSize::Sm).build(t).key("copy").on_press(move |s: &mut State, tx: &mut Tx| {
         tx.copy(copy_url.clone());
-        s.toasts.push(s.now, ui::overlay::ToastKind::Success, copy_success, None);
+        s.mark_copied(&copy_key(&copy_url), tx);
     }))
 }
 
@@ -372,9 +379,9 @@ fn browser_dialog(s: &State, t: &'static Tokens, agent_id: &str, prompt: &Value,
             }
         });
     let flags = s.agent_auth_browser_flags(agent_id, prompt);
-    let mut body = col().key("browser-body").w_full().gap(16.0).items_stretch().child(link_row(t, url, "Copy", "Sign-in URL copied", true));
+    let mut body = col().key("browser-body").w_full().gap(16.0).items_stretch().child(link_row(s, t, url, "Copy", true));
     if !flags.agent_opened {
-        body = body.child(col().key("redirect-field").gap(8.0).items_stretch().child(text("Paste the redirect address").font(sans(12.0, 500.0, 16.0)).color(c.foreground)).child(input).child(text("After signing in, your browser fails to load a localhost address — copy it from the address bar and paste it here. Only localhost/127.0.0.1 addresses are accepted.").font(sans(12.0, 400.0, 17.0)).color(c.muted_foreground).wrap()));
+        body = body.child(col().key("redirect-field").gap(8.0).items_stretch().child(text("Paste the redirect address").font(TEXT_XS_MEDIUM).color(c.foreground)).child(input).child(text("After signing in, your browser fails to load a localhost address. Copy it from the address bar and paste it here. Only localhost/127.0.0.1 addresses are accepted.").font(TEXT_XS_RELAXED).color(c.muted_foreground).wrap()));
     }
     let id = agent_id.to_owned();
     let id_complete = agent_id.to_owned();
@@ -404,23 +411,24 @@ fn elicitation_dialog(s: &State, t: &'static Tokens, agent_id: &str, prompt: &Va
     let mut body = col().key("elicitation-body").w_full().gap(16.0).items_stretch();
     if let Some((text_before, code)) = split_code(message) {
         let copy_code = code.clone();
+        let (code_label, code_glyph) = s.copy_words(&copy_key(&code), "Copy code");
         body = body
-            .child(text(text_before).font(sans(14.0, 400.0, 20.0)).color(c.foreground).wrap())
+            .child(text(text_before).font(TEXT_SM).color(c.foreground).wrap())
             .child(
                 row()
                     .key("code-row")
                     .gap(8.0)
                     .items_center()
-                    .child(text(code).font(mono(18.0, 600.0, 24.0)).color(c.foreground).grow(1.0).center().px(12.0).py(8.0).radius(6.0).fill(c.muted.alpha(0.4)).border(1.0, c.border.alpha(0.6)))
-                    .child(Button::new("Copy code").variant(ButtonVariant::Outline).size(ButtonSize::Sm).build(t).key("copy-code").on_press(move |s: &mut State, tx: &mut Tx| {
+                    .child(row().grow(1.0).min_w(0.0).center().px(12.0).py(8.0).radius(6.0).fill(c.card).border(0.5, c.border).child(text(code).font(MONO_CODE).color(c.foreground)))
+                    .child(Button::new(code_label).icon(code_glyph).variant(ButtonVariant::Outline).size(ButtonSize::Sm).build(t).key("copy-code").on_press(move |s: &mut State, tx: &mut Tx| {
                         tx.copy(copy_code.clone());
-                        s.toasts.push(s.now, ui::overlay::ToastKind::Success, "Code copied", None);
+                        s.mark_copied(&copy_key(&copy_code), tx);
                     })),
             );
     } else {
-        body = body.child(text(message.to_owned()).font(sans(14.0, 400.0, 20.0)).color(c.foreground).wrap());
+        body = body.child(text(message.to_owned()).font(TEXT_SM).color(c.foreground).wrap());
     }
-    body = body.child(link_row(t, url, "Copy link", "Link copied", false));
+    body = body.child(link_row(s, t, url, "Copy link", false));
     let id_open = agent_id.to_owned();
     let open_url = url.to_owned();
     let id_dismiss = agent_id.to_owned();

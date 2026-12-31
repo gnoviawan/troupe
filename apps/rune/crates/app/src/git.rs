@@ -31,6 +31,7 @@ pub const TAB_BRANCH_MENU: &str = "git-tab-branch-menu";
 pub const TAB_STASH_MENU: &str = "git-tab-stash-menu";
 pub const STASH_DIALOG: &str = "git-stash-dialog";
 pub const DISCARD_CONFIRM: &str = "git-discard-confirm";
+pub const DROP_STASH_CONFIRM: &str = "git-drop-stash-confirm";
 pub const AMEND_CONFIRM: &str = "git-amend-confirm";
 /// The phone commit box's "More actions" menu (Publish branch) before an upstream exists.
 pub const PUSH_MENU: &str = "git-push-menu";
@@ -52,8 +53,6 @@ enum Then {
     /// A stage or unstage of files (`runStage`, `runUnstage`): on success the selection of
     /// the surface it came from clears, as `use-git-actions` does after the write lands.
     Index { fail: &'static str, surface: Option<String> },
-    /// A chat's Changes panel's Discard all.
-    ChatDiscard { session: String, cwd: String, root: String },
     /// The diff read for this key ended.
     Diff(String),
     /// `handleExecuteSwitchBranch('stash')`: stash, then switch, then pop.
@@ -95,6 +94,8 @@ impl WorkingDiffView {
 
 #[derive(Default)]
 pub struct GitUi {
+    /// The window can't be seen, so the 30 s poll waits.
+    pub(crate) hidden: bool,
     pub cache: git::State,
     then: HashMap<TaskId, Then>,
     /// Calls made with no server link (a headless run or a test), oldest first.
@@ -145,6 +146,8 @@ pub struct GitUi {
     tab_reads: HashMap<String, f64>,
     /// The paths the discard confirm names.
     pub discard: Vec<String>,
+    /// The working copy and the stash the drop confirm names.
+    pub drop_stash: Option<(String, model::git::StashInfo)>,
     /// The branch the uncommitted-changes dialog switches to.
     pub pending_branch: Option<String>,
     pub new_branch: TextEdit,
@@ -503,8 +506,8 @@ impl State {
                     Some(error) => self.toast_error(&format!("Failed to commit: {error}"), ""),
                     None => {
                         let (summary, description, amend_on) = self.git_draft_mut(&cwd);
-                        *summary = TextEdit::default();
-                        *description = TextEdit::default();
+                        summary.clear();
+                        description.clear();
                         *amend_on = false;
                         let done = if amend { "Commit amended" } else { "Changes committed" };
                         self.git_toast(ToastKind::Success, done);
@@ -544,10 +547,6 @@ impl State {
                         }
                     }
                 }
-            }
-            Then::ChatDiscard { session, cwd, root } => {
-                self.git_write_done(write_root);
-                self.chat_discard_settled(session, cwd, root, failed);
             }
             Then::Diff(key) => {
                 self.session.git.reading.remove(&key);
@@ -629,7 +628,8 @@ impl State {
         let cwd = self.git_cwd()?;
         // The project takes its own folder's branch even while the panel shows a worktree.
         let folder = self.active_project().and_then(|p| p.path.clone()).filter(|p| !p.is_empty());
-        let fresh = matches!(&self.session.git.read, Some((read, at)) if *read == cwd && self.now - at < POLL_SECS);
+        let hidden = self.session.git.hidden;
+        let fresh = matches!(&self.session.git.read, Some((read, at)) if *read == cwd && (hidden || self.now - at < POLL_SECS));
         if !fresh {
             let first = self.session.git.read.as_ref().is_none_or(|(read, _)| *read != cwd);
             self.session.git.read = Some((cwd.clone(), self.now));
@@ -656,7 +656,8 @@ impl State {
         if let Some(folder) = folder {
             self.copy_branch(&folder);
         }
-        let next = self.session.git.read.as_ref().map(|(_, at)| at + POLL_SECS).into_iter().chain(tab_next).reduce(f64::min);
+        // Showing the window wakes the app, and a poll that was due then runs at once.
+        let next = self.session.git.read.as_ref().map(|(_, at)| at + POLL_SECS).into_iter().chain(tab_next).reduce(f64::min).filter(|_| !hidden);
         let trailing = self.session.git.due.iter().map(|(_, at)| at / 1000.0).reduce(f64::min);
         // A tracked refresh's timeout wakes the loop on time, so a stuck read frees its slot.
         let timeout = self.session.git.tracked_due.iter().map(|(_, at)| at / 1000.0).reduce(f64::min);
@@ -690,7 +691,7 @@ impl State {
         self.session.git.others.retain(|cwd, _| shown.contains(cwd));
         for cwd in &cwds {
             let read = self.session.git.tab_reads.get(cwd).copied();
-            if read.is_some_and(|at| self.now - at < POLL_SECS) {
+            if read.is_some_and(|at| self.session.git.hidden || self.now - at < POLL_SECS) {
                 continue;
             }
             self.session.git.tab_reads.insert(cwd.clone(), self.now);
@@ -728,6 +729,7 @@ impl State {
         }
         self.session.git.filter = TextEdit::default();
         self.session.git.discard.clear();
+        self.session.git.drop_stash = None;
         self.session.git.pending_branch = None;
         self.session.git.new_branch = TextEdit::default();
         self.session.git.stash_message = TextEdit::default();
@@ -738,7 +740,7 @@ impl State {
         self.session.git.dialog_cwd = None;
         self.session.git.amend_cwd = None;
         let menus = [BRANCH_MENU, STASH_MENU, TAB_BRANCH_MENU, TAB_STASH_MENU, PUSH_MENU];
-        for key in [AMEND_CONFIRM, DISCARD_CONFIRM, SWITCH_BRANCH, CREATE_BRANCH, STASH_DIALOG].into_iter().chain(menus) {
+        for key in [AMEND_CONFIRM, DISCARD_CONFIRM, DROP_STASH_CONFIRM, SWITCH_BRANCH, CREATE_BRANCH, STASH_DIALOG].into_iter().chain(menus) {
             self.overlays.close(key);
         }
         if self.session.git.cache.selected_file.is_some() {
@@ -887,14 +889,6 @@ impl State {
         log::info!("[git] unstage hunk write started");
         let root = cwd.clone();
         self.git_write(root, Event::UnstageHunk(cwd, path, hunk_patch), Then::Toast { ok: None, fail: "Failed to unstage hunk" });
-    }
-
-    /// Discards `paths` (relative to `root`) for a chat's Changes panel.
-    pub(crate) fn git_chat_discard(&mut self, session: String, cwd: String, root: String, paths: Vec<String>) {
-        if self.write_refused("git discard (chat changes)") {
-            return;
-        }
-        self.git_write(root.clone(), Event::DiscardFiles(root.clone(), paths), Then::ChatDiscard { session, cwd, root });
     }
 
     /// `requestDiscard`: the confirm names the paths.
@@ -1099,6 +1093,40 @@ impl State {
     }
 
     /// Apply, pop or drop stash `index`.
+    pub(crate) fn git_ask_drop_stash(&mut self, cwd: String, stash: model::git::StashInfo) {
+        if self.session.git.generating || self.write_refused("git stash drop") {
+            return;
+        }
+        self.overlays.close(STASH_MENU);
+        self.overlays.close(TAB_STASH_MENU);
+        self.session.git.drop_stash = Some((cwd, stash));
+        self.overlays.open(DROP_STASH_CONFIRM);
+    }
+
+    /// Drops the stash the confirm named. Git names a stash by its place in the list, so one that
+    /// moved while the question was open is not dropped: another would go in its place. The list
+    /// here can be old, so the host checks the stash's commit too.
+    pub(crate) fn git_confirm_drop_stash(&mut self) {
+        let asked = self.session.git.drop_stash.take();
+        self.close(DROP_STASH_CONFIRM);
+        let Some((cwd, stash)) = asked else { return };
+        if !self.session.git.cache.stashes(&cwd).contains(&stash) {
+            log::warn!("[git] stash {} moved while its drop was asked; nothing dropped", stash.index);
+            self.toast_error("The stashes changed", "Nothing was dropped. Open the list and try again.");
+            return;
+        }
+        log::info!("[git] stash drop confirmed");
+        let Some(hash) = stash.hash else {
+            // An older host lists no commits: the check above is all there is.
+            return self.git_stash(cwd, StashOp::Drop, stash.index);
+        };
+        if self.session.git.generating || self.write_refused("git stash drop") {
+            return;
+        }
+        let event = Event::StashDropExact(cwd.clone(), stash.index, hash);
+        self.git_write(cwd.clone(), event, Then::Stash { cwd, ok: format!("Stash@{{{}}} dropped", stash.index), fail: "Failed to drop stash" });
+    }
+
     pub(crate) fn git_stash(&mut self, cwd: String, op: StashOp, index: u32) {
         self.overlays.close(STASH_MENU);
         self.overlays.close(TAB_STASH_MENU);

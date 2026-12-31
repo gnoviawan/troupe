@@ -6,6 +6,7 @@
 //! The list lives at `projects/<id>/command-history` in this device's store, which the React
 //! client writes as its command editor submits (R8 brings that editor here).
 
+use ui::ThinBar as _;
 use ui::overlay::FieldMenu as _;
 use ui::overlay::ModalSurface;
 use std::collections::BTreeMap;
@@ -16,7 +17,7 @@ use serde_json::{Value, json};
 use theme::Tokens;
 use troupe_protocol::ws::{WsError, WsRequestType};
 use ui::overlay::{ConfirmDialog, ConfirmVariant, Select};
-use ui::type_::{mono, sans};
+use ui::type_::{MONO_SM, TEXT_SM, TEXT_SM_MEDIUM, TEXT_XS};
 
 use crate::State;
 use crate::sync::Pending;
@@ -217,8 +218,8 @@ fn kbd(t: &Tokens, key: &str, what: &str) -> El {
     row()
         .items_center()
         .gap(4.0)
-        .child(text(key.to_owned()).font(sans(12.0, 400.0, 16.0)).color(c.foreground).px(4.0).radius(4.0).fill(c.secondary))
-        .child(text(what.to_owned()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground))
+        .child(ui::base::kbd(t, key))
+        .child(text(what.to_owned()).font(TEXT_XS).color(c.muted_foreground))
 }
 
 /// The open modal and its confirm, pushed onto `layer`.
@@ -229,7 +230,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, height: f32, layer: &mu
     let c = &t.colors;
     let h = &s.session.terms.history;
     let mut filter_layer = Vec::new();
-    let filter = Select::new(FILTER, &["This Project", "All Projects"])
+    let filter = Select::new(FILTER, &["This project", "All projects"])
         .value(Some(usize::from(h.all_projects)))
         .label("Filter")
         .width(140.0)
@@ -256,15 +257,15 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, height: f32, layer: &mu
                 .gap(8.0)
                 .items_center()
                 .child(icon(glyph("History"), 18.0).color(c.muted_foreground).a11y_hidden())
-                .child(text("Command History").font(sans(14.0, 500.0, 20.0)).color(c.foreground).role("heading")),
+                .child(text("Command history").font(TEXT_SM_MEDIUM).color(c.foreground).role("heading")),
         )
         .child(filter);
-    let field = text_input(&h.query, sans(14.0, 400.0, 20.0))
+    let field = text_input(&h.query, TEXT_SM)
         .single_line()
         .align_y(rune::Align::Center)
         .key("command-history-search")
         .label("Search commands")
-        .placeholder("Search commands...".to_owned(), c.muted_foreground)
+        .placeholder("Search commands…".to_owned(), c.muted_foreground)
         .color(c.foreground)
         .w_full()
         .px(12.0)
@@ -301,7 +302,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, height: f32, layer: &mu
             .child(icon(glyph("History"), 32.0).color(c.muted_foreground.alpha(0.5)).a11y_hidden())
             .child(
                 text(if empty { "No command history yet" } else { "No matching commands" })
-                    .font(sans(14.0, 400.0, 20.0))
+                    .font(TEXT_SM)
                     .color(c.muted_foreground),
             )
     } else {
@@ -316,8 +317,9 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, height: f32, layer: &mu
                 .w_full()
                 .px(16.0)
                 .py(12.0)
-                .hover(c.foreground.alpha(0.03))
-                .child(text(e.command.clone()).font(mono(14.0, 400.0, 20.0)).color(c.foreground).w_full())
+                .hover(c.foreground.alpha(ui::overlay::menu::MENU_HIGHLIGHT))
+                .press(c.foreground.alpha(ui::overlay::menu::MENU_PICKED))
+                .child(text(e.command.clone()).font(MONO_SM).color(c.foreground).w_full())
                 .child(
                     row()
                         .mt(4.0)
@@ -325,12 +327,12 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, height: f32, layer: &mu
                         .items_center()
                         .child(
                             row().gap(4.0).items_center().child(icon(glyph("Terminal"), 12.0).color(c.muted_foreground)).child(
-                                text(e.terminal_name.clone()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground),
+                                text(e.terminal_name.clone()).font(TEXT_XS).color(c.muted_foreground),
                             ),
                         )
                         .child(
                             row().gap(4.0).items_center().child(icon(glyph("Clock"), 12.0).color(c.muted_foreground)).child(
-                                text(ago(e.timestamp, now)).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground),
+                                text(ago(e.timestamp, now)).font(TEXT_XS).color(c.muted_foreground),
                             ),
                         ),
                 )
@@ -341,25 +343,20 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, height: f32, layer: &mu
             list = list.child(item);
         }
         // React's list is a 50 dvh virtual list, as tall with one row as with many.
-        col().w_full().h(height * 0.5).child(list).scroll(rune::ScrollSpec { stick_bottom: false })
+        col().w_full().h(height * 0.5).child(list).scroll(rune::ScrollSpec { stick_bottom: false }).thin_bar(t)
     };
     let can_clear = !h.all_projects && !h.clearing && s.active_project().and_then(|p| h.loaded.get(&p.id)).is_some_and(|l| !l.is_empty());
-    let mut clear = row()
-        .key("command-history-clear-button")
-        .role("button")
-        .label(if h.clearing { "Clearing..." } else { "Clear History" })
-        .px(8.0)
-        .py(4.0)
-        .gap(4.0)
-        .items_center()
-        .radius(4.0)
-        .child(icon(glyph("Trash2"), 12.0).color(c.destructive))
-        .child(text(if h.clearing { "Clearing..." } else { "Clear History" }).font(sans(12.0, 400.0, 16.0)).color(c.destructive));
-    clear = if can_clear {
-        clear.hover(c.secondary.alpha(0.5)).on_press(|s: &mut State| s.overlays.open(CONFIRM))
-    } else {
-        clear.opacity(0.5).disabled(true)
-    };
+    let mut clear = ui::base::Button::new(if h.clearing { "Clearing…" } else { "Clear history" })
+        .variant(ui::base::ButtonVariant::Ghost)
+        .size(if ui::pointer::coarse() { ui::base::ButtonSize::Touch } else { ui::base::ButtonSize::Xs })
+        .icon(glyph("Trash2"))
+        .ink(c.destructive)
+        .disabled(!can_clear)
+        .build(t)
+        .key("command-history-clear-button");
+    if can_clear {
+        clear = clear.on_press(|s: &mut State| s.overlays.open(CONFIRM));
+    }
     let mut footer = row()
         .key("command-history-footer")
         .w_full()
@@ -377,7 +374,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, height: f32, layer: &mu
     let card = col()
         .key("command-history-panel")
         .role("dialog")
-        .label("Command History")
+        .label("Command history")
         .w_full()
         .max_w(672.0)
         .radius(12.0)
@@ -389,30 +386,20 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, height: f32, layer: &mu
         .child(body)
         .child(footer.child(clear))
         .modal_surface(true, |s: &mut State| s.close(KEY));
-    layer.push(
-        el().key("command-history-scrim").absolute(0.0, 0.0).w_full().h_full().fill(c.overlay.alpha(0.4)).backdrop_blur(4.0).a11y_hidden(),
-    );
-    layer.push(
-        col()
-            .key("command-history-layer")
-            .absolute(0.0, 0.0)
-            .w_full()
-            .h_full()
-            .items_center()
-            .px(16.0)
-            .pt((height * 0.1).max(16.0))
-            .child(ui::paint::shadows(card, &t.shadows.elevation_2xl)),
-    );
+    layer.push(ui::overlay::top_scrim("command-history-scrim", t));
+    let card = ui::paint::shadows(card, &t.shadows.elevation_2xl);
+    layer.push(ui::overlay::top_layer("command-history-layer", (height * 0.1).max(16.0), card, t));
     layer.extend(filter_layer);
     ConfirmDialog::new(
         CONFIRM,
-        "Clear Command History",
-        "Are you sure you want to clear the command history for this project? This action cannot be undone.",
+        "Clear this project's command history?",
+        "This cannot be undone.",
     )
     .confirm_label("Clear")
     .cancel_label("Cancel")
     .variant(ConfirmVariant::Danger)
     .loading(h.clearing)
+    .loading_label("Clearing…")
     .open(s.overlays.is_open(CONFIRM))
     .on_cancel(|s: &mut State| s.close(CONFIRM))
     .on_confirm(|s: &mut State| s.clear_command_history())

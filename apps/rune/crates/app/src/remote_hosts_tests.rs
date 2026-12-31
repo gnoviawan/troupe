@@ -246,6 +246,7 @@ fn resolve_web_base_url_selects_saved_host_route_and_blocks_mixed_content_on_htt
         super::resolve_web_base_url(
             "https://origin-a.example",
             "host-1",
+            None,
             &hosts,
             Some("https:"),
             1_700_000_000_000,
@@ -256,6 +257,7 @@ fn resolve_web_base_url_selects_saved_host_route_and_blocks_mixed_content_on_htt
         super::resolve_web_base_url(
             "https://origin-a.example",
             "local",
+            None,
             &hosts,
             Some("https:"),
             1_700_000_000_000,
@@ -266,6 +268,7 @@ fn resolve_web_base_url_selects_saved_host_route_and_blocks_mixed_content_on_htt
         super::resolve_web_base_url(
             "https://origin-a.example",
             "missing-host",
+            None,
             &hosts,
             Some("https:"),
             1_700_000_000_000,
@@ -282,6 +285,7 @@ fn resolve_web_base_url_selects_saved_host_route_and_blocks_mixed_content_on_htt
         super::resolve_web_base_url(
             "https://origin-a.example",
             "host-1",
+            None,
             &lan_only,
             Some("https:"),
             1_700_000_000_000,
@@ -296,10 +300,44 @@ fn resolve_web_base_url_selects_saved_host_route_and_blocks_mixed_content_on_htt
         super::resolve_web_base_url(
             "http://origin-a.local:8190",
             "host-1",
+            None,
             &lan_only,
             Some("http:"),
             1_700_000_000_000,
         ),
         super::WebBaseUrlResolution::Url("http://192.168.1.20:8080".into())
     );
+}
+
+/// A thread window's list is from when it opened; the main window may have removed a computer since.
+#[test]
+fn a_thread_window_leaves_the_saved_computers_to_the_main_window() {
+    let _lock = STORE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let root = std::env::temp_dir().join(format!("troupe-popout-hosts-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    crate::remote_hosts::store::override_file(Some(root.join("remote").join("client.json")));
+    let reply = client::ws::AuthenticatedReply { host: Some(auth_host()), routes: Some(vec![lan()]), ..Default::default() };
+    let now = crate::ids::now_ms() as u64;
+
+    let mut popped = State::default();
+    popped.route = crate::Route::ThreadWindow("s1".into());
+    popped.remote_authenticated(&reply);
+    assert!(popped.session.remote_host.is_some(), "the link knows its computer");
+    assert!(crate::remote_hosts::load().get("host-1", now).is_none(), "and writes none");
+
+    let mut main = State::default();
+    main.remote_authenticated(&reply);
+    assert!(crate::remote_hosts::load().get("host-1", now).is_some());
+    crate::remote_hosts::store::override_file(None);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A page served by a host talks to that host over its own address, whatever routes are saved.
+#[test]
+fn the_host_that_served_the_page_is_reached_over_the_page() {
+    let mut hosts = model::remote::SavedHosts::default();
+    hosts.upsert_host(&auth_host(), &[Route { url: "https://host-1.trycloudflare.com".into(), kind: RouteKind::Tunnel, source: RouteSource::Advertised }], 1_700_000_000_000).unwrap();
+    let reached = |page: Option<&str>| super::resolve_web_base_url("https://x.example", "host-1", page, &hosts, Some("https:"), 1_700_000_000_000);
+    assert_eq!(reached(Some("host-1")), super::WebBaseUrlResolution::Url("https://x.example".into()));
+    assert_eq!(reached(Some("host-2")), super::WebBaseUrlResolution::Url("https://host-1.trycloudflare.com".into()), "another host keeps its routes");
 }

@@ -5,7 +5,7 @@
 
 use model::settings::project::Shell;
 use model::shell_layout::{Event as LayoutEvent, Tab};
-use rune::{El, PointerPress, col, el};
+use rune::{Anim, El, PointerPress, Tx, col, el};
 use serde_json::json;
 use theme::Tokens;
 use theme::icons as i;
@@ -17,16 +17,23 @@ use crate::State;
 pub const SHELL_MENU: &str = "tool-strip-shells";
 
 /// `handleView`: a strip button opens its view, or hides the panel when that view is open.
-fn toggle_view(s: &mut State, tab: Tab) {
-    let Some(project) = s.active_project().map(|p| p.id.clone()) else {
+///
+/// `curves` are the shell's for a panel opening and closing.
+fn toggle_view(s: &mut State, tab: Tab, (opening, closing): (Anim, Anim), tx: &mut Tx) {
+    let Some(shown) = s.side_panel_tab() else {
         return;
     };
+    // With no project a quick chat has its Notes and no project view.
+    if s.active_project().is_none() && tab != Tab::Notes {
+        return;
+    }
     let visible = s.layout.record.side_panel_visible;
-    let open = visible && s.layout.tab(&project) == tab;
+    let open = visible && shown == tab;
     if !open {
-        s.layout_step(LayoutEvent::SetLastColumnTab(project, json!(tab)));
+        s.layout_step(LayoutEvent::SetLastColumnTab(s.notes_panel_key(), json!(tab)));
     }
     if open || !visible {
+        tx.motion_curve(if open { closing } else { opening });
         s.layout_step(LayoutEvent::SetSidePanelVisible(json!(!open)));
     }
 }
@@ -45,7 +52,7 @@ fn views_badge(s: &State, tab: Tab) -> Option<u64> {
             (count > 0).then_some(count)
         }
         Tab::Notes => {
-            let chat = crate::view::active_chat_session(s)?;
+            let chat = s.notes_chat()?;
             let count = s.notes_of(&chat).len() as u64;
             (count > 0).then_some(count)
         }
@@ -177,13 +184,14 @@ pub(crate) fn strip(s: &State, t: &'static Tokens, under_caption: bool) -> El {
     let project = s.active_project();
     let has_path = project.is_some_and(|p| p.path.is_some());
     let visible = s.layout.record.side_panel_visible;
-    let selected = project.map(|p| s.layout.tab(&p.id));
+    let selected = s.side_panel_tab();
     let glyph = |tab: Tab| match tab {
         Tab::Explorer => &i::FOLDER2,
         Tab::Changes => &i::GIT_BRANCH,
         Tab::Github => &i::GITHUB,
         Tab::Notes => &i::NOTE,
     };
+    let curves = (ui::motion::panel_layout(t, true), ui::motion::panel_layout(t, false));
     let views = Tab::ALL.map(|tab| {
         shell::tool_button_toned(
             t,
@@ -195,7 +203,7 @@ pub(crate) fn strip(s: &State, t: &'static Tokens, under_caption: bool) -> El {
             tab == Tab::Notes,
         )
         .key(format!("tool-strip-{}", tab.label().to_lowercase()))
-        .on_press(move |s: &mut State| toggle_view(s, tab))
+        .on_press(move |s: &mut State, tx: &mut Tx| toggle_view(s, tab, curves, tx))
     });
     let tabs = s.tabs_ready();
     let term_off = !tabs || s.session.terms.host.is_none();
@@ -204,24 +212,29 @@ pub(crate) fn strip(s: &State, t: &'static Tokens, under_caption: bool) -> El {
         s.shortcut_label("worktreeOpenTerminal").as_deref(),
         Some("Right-click for other shells"),
     );
+    // The strip's part of the window's top row, on the same hairline: room for the caption
+    // buttons, or else the first view.
+    let mut views = views.into_iter();
+    let top = col()
+        .w_full()
+        .h(TOP_ROW)
+        .mb(2.0)
+        .pt(6.0)
+        .items_center()
+        .border_sides([0.0, 0.0, 1.0, 0.0], ui::glass::pane(t.colors.border))
+        .children(if under_caption { None } else { views.next() });
     let strip = col()
         .key("tool-strip")
         .role("toolbar")
         .label("Tools")
         .w(TOOL_STRIP)
         .h_full()
-        .fill(t.colors.rail_ground)
+        .fill(ui::glass::pane(t.colors.rail_ground))
         .items_center()
-        .pt(if under_caption { 0.0 } else { 6.0 })
         .pb(8.0)
         .gap(4.0)
-        .border_sides([0.0, 0.0, 0.0, 1.0], t.colors.border)
-        .children(under_caption.then(|| {
-            el().w_full()
-                .h(TOP_ROW)
-                .mb(2.0)
-                .border_sides([0.0, 0.0, 1.0, 0.0], t.colors.border)
-        }))
+        .border_sides([0.0, 0.0, 0.0, 1.0], ui::glass::pane(t.colors.border))
+        .child(top)
         .children(views)
         .child(el().grow(1.0).w_full().window_drag())
         .child(

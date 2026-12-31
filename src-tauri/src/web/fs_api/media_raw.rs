@@ -273,5 +273,8 @@ fn status_for(code: MediaErrorCode) -> StatusCode {
 }
 
 #[cfg(test)]
+#[path = "media_raw_body_props_tests.rs"]
+mod body_props_tests;
+#[cfg(test)]
 #[path = "media_raw_tests.rs"]
 mod tests;

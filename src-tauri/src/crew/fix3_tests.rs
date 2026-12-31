@@ -104,7 +104,11 @@ fn landed_role_sync_failure_is_announced_even_for_role_only_edits() {
     store.on_change(move |view| {
         sink.lock().push(view.clone());
     });
-    sync_fault::during(&store.homes().root().join("ana"), || {
+    // ROLE.md is written below the home's real path (see `checked_home`),
+    // which differs from the root as given on macOS (/private/var) and
+    // Windows (\\?\ prefix), so the fault must name the real path.
+    let home = std::fs::canonicalize(store.homes().root().join("ana")).unwrap();
+    sync_fault::during(&home, || {
         assert_eq!(
             store
                 .upsert_member(member("ana"), Some("new".into()))
@@ -123,24 +127,68 @@ fn landed_role_sync_failure_is_announced_even_for_role_only_edits() {
 }
 
 #[test]
-fn full_pending_journal_refuses_removal_before_changing_member() {
+fn a_hire_whose_record_landed_unsynced_keeps_the_typed_role() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = CrewStore::open(dir.path());
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&seen);
+    store.on_change(move |view| {
+        sink.lock().push(view.clone());
+    });
+    let refused = sync_fault::during(dir.path(), || {
+        store.upsert_member(member("ana"), Some("Typed role.".into()))
+    });
+    assert_eq!(refused.unwrap_err().code(), "CREW_WRITE_FAILED");
+    assert!(store.state().member("ana").is_some());
+    assert_eq!(seen.lock().len(), 1);
+    assert_eq!(seen.lock()[0].roles["ana"], "Typed role.");
+    drop(store);
+    assert_eq!(
+        CrewStore::open(dir.path()).view().roles["ana"],
+        "Typed role."
+    );
+}
+
+#[test]
+fn a_member_without_a_home_gets_one_at_start_and_a_kept_role_stays() {
     let dir = tempfile::tempdir().unwrap();
     let store = CrewStore::open(dir.path());
     store.upsert_member(member("ana"), None).unwrap();
+    store
+        .upsert_member(member("ben"), Some("Kept.".into()))
+        .unwrap();
+    // As a crash between the record and the folder leaves it.
+    let home = store.homes().root().join("ana");
+    std::fs::remove_dir_all(&home).unwrap();
+    drop(store);
+
+    let store = CrewStore::open(dir.path());
+    assert!(home.join(ROLE_FILE).is_file());
+    assert!(home.join(crate::crew::home::MEMORY_FILE).is_file());
+    assert_eq!(store.view().roles["ben"], "Kept.");
+}
+
+/// A journal that is full of moves no boot can finish: their targets are no
+/// let-go names of these members.
+fn fill_the_journal(store: &CrewStore) {
     let mut state = store.state();
     state.pending_moves = (0..MAX_PENDING_MOVES)
         .map(|n| PendingMove {
             id: format!("m{n}"),
             from: format!("m{n}"),
-            to: format!(".let-go/m{n}-1700000000000"),
+            to: format!(".let-go/m{n}"),
         })
         .collect();
-    for pending in &state.pending_moves {
-        std::fs::create_dir_all(store.homes().root().join(&pending.from)).unwrap();
-        std::fs::create_dir_all(store.homes().root().join(&pending.to)).unwrap();
-    }
-    *store.state.lock() = state.clone();
     persist(&store.path, &state).unwrap();
+    *store.state.lock() = state;
+}
+
+#[test]
+fn full_pending_journal_refuses_removal_before_changing_member() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = CrewStore::open(dir.path());
+    store.upsert_member(member("ana"), None).unwrap();
+    fill_the_journal(&store);
     let error = store.let_go("ana").unwrap_err();
     assert!(matches!(
         error,
@@ -152,6 +200,45 @@ fn full_pending_journal_refuses_removal_before_changing_member() {
     assert_eq!(error.code(), "VALIDATION_ERROR");
     assert!(store.state().member("ana").is_some());
     assert_eq!(store.state().pending_moves.len(), MAX_PENDING_MOVES);
+
+    // Without a folder there is no move to note.
+    std::fs::remove_dir_all(store.homes().root().join("ana")).unwrap();
+    store.let_go("ana").unwrap();
+    assert!(store.state().member("ana").is_none());
+    assert_eq!(store.state().pending_moves.len(), MAX_PENDING_MOVES);
+}
+
+/// Something wrote to the home after it was parked. Both folders are kept,
+/// and the let-go ends.
+#[test]
+fn a_home_that_came_back_is_parked_beside_the_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = CrewStore::open(dir.path());
+    store.upsert_member(member("ana"), None).unwrap();
+    let first = store.homes().parked_dir("ana-1700000000000");
+    std::fs::create_dir_all(&first).unwrap();
+    std::fs::write(first.join("notes"), "first").unwrap();
+    let home = store.homes().root().join("ana");
+    std::fs::write(home.join("notes"), "second").unwrap();
+    let mut state = store.state();
+    state.members.clear();
+    state.pending_moves = vec![PendingMove {
+        id: "ana".into(),
+        from: "ana".into(),
+        to: ".let-go/ana-1700000000000".into(),
+    }];
+    persist(&store.path, &state).unwrap();
+    drop(store);
+
+    let store = CrewStore::open(dir.path());
+    assert!(store.state().pending_moves.is_empty());
+    assert!(!home.exists());
+    let second = store.homes().parked_dir("ana-1700000000000-1");
+    let notes = |folder: &Path| std::fs::read_to_string(folder.join("notes")).unwrap();
+    assert_eq!(notes(&first), "first");
+    assert_eq!(notes(&second), "second");
+    let id = MemberId::parse("ana").unwrap();
+    assert_eq!(store.let_go_at(&id), Some(1_700_000_000_000));
 }
 
 #[test]

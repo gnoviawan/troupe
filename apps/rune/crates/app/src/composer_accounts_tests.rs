@@ -81,6 +81,7 @@ pub(crate) fn claude_chat() -> Runtime<State> {
             config_id: CLAUDE.into(),
             cwd: "/work".into(),
             send: ui::composer::Send::Text { text: String::new() },
+            saved: None,
         };
         s.install_launched_chat(CHAT, "agent-1", &launch);
         // As `launch_created` records a launched chat.
@@ -100,18 +101,31 @@ pub(crate) fn claude_chat() -> Runtime<State> {
     rt
 }
 
+/// The chat's model chip, and the account in the panel it opens.
+const CHIP: &str = "composer-chat-chat-1-agent";
+const ACCOUNT: &str = "composer-chat-chat-1-account";
+
+/// Picks Work from the panel's account list.
+fn pick_work(rt: &mut Runtime<State>) {
+    crate::tests::tap(rt, CHIP);
+    crate::tests::tap(rt, ACCOUNT);
+    crate::tests::tap(rt, &format!("{ACCOUNT}-row-work"));
+}
+
 fn chip_label(rt: &Runtime<State>, key: &str) -> Option<String> {
     rt.elements().iter().find(|e| e.key.as_deref() == Some(key)).and_then(|e| e.label.clone())
 }
 
 #[test]
 fn a_claude_chat_shows_the_account_it_runs_with_its_five_hour_use() {
-    let rt = claude_chat();
-    let label = chip_label(&rt, "composer-chat-chat-1-account-claude").expect("the chat shows a Claude account chip");
+    let mut rt = claude_chat();
+    assert!(!rt.elements().iter().any(|e| e.key.as_deref().is_some_and(|k| k.starts_with(ACCOUNT))), "the toolbar has no chip of its own");
+    crate::tests::tap(&mut rt, CHIP);
+    let label = chip_label(&rt, ACCOUNT).expect("the model panel shows the chat's Claude account");
     assert_eq!(label, "Claude account: Personal, 5-hour 42% used. Change account");
-    let views = rt.state.account_chip_views(&Host::Chat(CHAT.into()), ui::composer::view::Place::Chat);
+    let view = rt.state.account_view(&Host::Chat(CHAT.into())).expect("an account");
     let rows: Vec<(Option<&str>, &str, bool, bool)> =
-        views[0].rows.iter().map(|r| (r.id.as_deref(), r.detail.as_str(), r.checked, r.disabled)).collect();
+        view.rows.iter().map(|r| (r.id.as_deref(), r.detail.as_str(), r.checked, r.disabled)).collect();
     assert_eq!(
         rows,
         [
@@ -127,9 +141,7 @@ fn a_claude_chat_shows_the_account_it_runs_with_its_five_hour_use() {
 #[test]
 fn picking_its_own_account_restarts_the_chat_on_an_agent_keyed_to_it() {
     let mut rt = claude_chat();
-    crate::tests::tap(&mut rt, "composer-chat-chat-1-account-claude");
-    assert!(crate::tests::present(&rt, "composer-chat-chat-1-account-claude-row-work"), "the chip opens its menu");
-    crate::tests::tap(&mut rt, "composer-chat-chat-1-account-claude-row-work");
+    pick_work(&mut rt);
     let (_, set) = calls(&rt.state, WsRequestType::SetChatClaudeAccount).pop().expect("the pick goes to the host");
     assert_eq!(set, json!({ "projectId": "p-a", "sessionId": CHAT, "accountId": "work", "expectedAccountId": "personal" }));
     answer(&mut rt, WsRequestType::SetChatClaudeAccount, json!({ "applied": true }));
@@ -153,8 +165,9 @@ fn picking_its_own_account_restarts_the_chat_on_an_agent_keyed_to_it() {
         if !calls(&rt.state, WsRequestType::SpawnAgent).is_empty() {
             break;
         }
-        answer(&mut rt, WsRequestType::GetSessionPayload, payload.clone());
+        answer(&mut rt, WsRequestType::GetSessionPayloadTail, payload.clone());
     }
+    assert!(calls(&rt.state, WsRequestType::ListAgents).is_empty(), "the agent it leaves may still have the chat, so nobody asks for it");
     let (_, spawn) = calls(&rt.state, WsRequestType::SpawnAgent).pop().expect("the reopen starts a fresh agent");
     assert_eq!(spawn["config"]["configId"], CLAUDE);
     assert_eq!(spawn["sessionId"], CHAT, "the agent belongs to the chat, so the host starts it on the chat's Account");
@@ -166,6 +179,36 @@ fn picking_its_own_account_restarts_the_chat_on_an_agent_keyed_to_it() {
     answer(&mut rt, resumed, json!({}));
     settle(&mut rt);
     assert!(rt.state.session.composer.account_chips.restarts.is_empty(), "the restart finished");
+}
+
+/// The model panel's account and its list do all the toolbar chip did.
+#[test]
+fn the_model_panel_picks_and_manages_the_chats_account() {
+    let mut rt = claude_chat();
+    crate::tests::tap(&mut rt, CHIP);
+    assert_eq!(chip_label(&rt, ACCOUNT).as_deref(), Some("Claude account: Personal, 5-hour 42% used. Change account"));
+    crate::tests::tap(&mut rt, ACCOUNT);
+    let work = format!("{ACCOUNT}-row-work");
+    assert!(crate::tests::present(&rt, &work), "the accounts take the models' place");
+    crate::tests::tap(&mut rt, &work);
+    let (_, set) = calls(&rt.state, WsRequestType::SetChatClaudeAccount).pop().expect("the pick goes to the host");
+    assert_eq!(set["accountId"], "work");
+    assert!(!crate::tests::present(&rt, &work), "and the models come back");
+
+    // Closing the panel leaves the list, so it opens on the models again.
+    let mut rt = claude_chat();
+    crate::tests::tap(&mut rt, CHIP);
+    crate::tests::tap(&mut rt, ACCOUNT);
+    let host = Host::Chat(CHAT.into());
+    let open = |rt: &mut Runtime<State>, open: bool| rt.update(|s, tx| s.selector_act(&host, ui::composer::selector::SelectorAct::Open(open), tx));
+    open(&mut rt, false);
+    open(&mut rt, true);
+    settle(&mut rt);
+    assert!(crate::tests::present(&rt, ACCOUNT));
+    crate::tests::tap(&mut rt, ACCOUNT);
+    crate::tests::tap(&mut rt, &format!("{ACCOUNT}-manage"));
+    assert!(rt.state.draft(&host).is_some_and(|d| !d.agent_open), "Manage accounts closes the panel");
+    assert!(rt.state.session.composer.account_chips.open.is_none());
 }
 
 #[test]
@@ -215,9 +258,9 @@ fn the_launcher_picks_the_projects_account_and_restarts_its_open_chats() {
         true
     });
     settle(&mut rt);
-    let views = rt.state.account_chip_views(&launcher, ui::composer::view::Place::Start);
-    assert_eq!(views[0].heading, "Account for this project");
-    assert_eq!((views[0].rows[0].title.as_str(), views[0].rows[0].detail.as_str()), ("Follow default", "Uses Personal"));
+    let view = rt.state.account_view(&launcher).expect("an account");
+    assert_eq!(view.heading, "Account for this project");
+    assert_eq!((view.rows[0].title.as_str(), view.rows[0].detail.as_str()), ("Follow default", "Uses Personal"));
     rt.update_if(|s, _| {
         s.account_chip_act(&launcher, "claude", ui::composer::account_chip::AccountAct::Choose(Some("work".into())));
         true
@@ -257,10 +300,10 @@ fn the_antigravity_chip_lists_each_accounts_tier() {
         json!({ "usage": [{ "accountId": "g1", "status": "ok", "planType": "Google AI Pro", "checkedAt": 0, "message": null,
             "windows": [{ "kind": "model", "label": "Gemini 3 Pro", "modelId": "g3", "percent": 40, "resetsAt": null }] }] }),
     );
-    let views = rt.state.account_chip_views(&launcher, ui::composer::view::Place::Start);
-    assert_eq!(views[0].provider, "antigravity");
-    assert_eq!(views[0].rows[1].detail, "Google AI Pro · Gemini 3 Pro 40%", "the tier and the most used model");
-    assert_eq!(views[0].readings.iter().map(|r| (r.short.as_str(), r.percent)).collect::<Vec<_>>(), [("Gemini 3 Pro", 40)]);
+    let view = rt.state.account_view(&launcher).expect("an account");
+    assert_eq!(view.provider, "antigravity");
+    assert_eq!(view.rows[1].detail, "Google AI Pro · Gemini 3 Pro 40%", "the tier and the most used model");
+    assert_eq!(view.readings.iter().map(|r| (r.short.as_str(), r.percent)).collect::<Vec<_>>(), [("Gemini 3 Pro", 40)]);
 }
 
 /// The reopen of a restarted chat, answered until it resumes on `agent`.
@@ -277,7 +320,10 @@ pub(crate) fn reopen(rt: &mut Runtime<State>, agent: &str) {
         if calls(&rt.state, WsRequestType::SpawnAgent).len() > spawns {
             break;
         }
-        answer(rt, WsRequestType::GetSessionPayload, payload.clone());
+        answer(rt, WsRequestType::GetSessionPayloadTail, payload.clone());
+        if calls(&rt.state, WsRequestType::ListAgents).last().is_some_and(|(call, _)| rt.state.session.sync.pending.contains_key(call)) {
+            answer(rt, WsRequestType::ListAgents, json!([]));
+        }
     }
     assert!(calls(&rt.state, WsRequestType::SpawnAgent).len() > spawns, "the reopen starts a fresh agent");
     answer(rt, WsRequestType::SpawnAgent, json!({ "agentId": agent, "capabilities": { "loadSession": true }, "authMethods": [] }));
@@ -313,9 +359,11 @@ fn the_chip_stays_disabled_until_the_restart_finished_and_refuses_a_second_pick(
     choose(&mut rt, &chat, "work");
     answer(&mut rt, WsRequestType::SetChatClaudeAccount, json!({ "applied": true }));
     assert_eq!(calls(&rt.state, WsRequestType::CloseSession).len(), 1, "the idle chat restarts");
-    assert!(switching(&rt, &chat), "the chip stays disabled through the restart");
-    let label = chip_label(&rt, "composer-chat-chat-1-account-claude").unwrap_or_default();
-    assert!(!label.is_empty());
+    assert!(switching(&rt, &chat), "the account stays disabled through the restart");
+    crate::tests::tap(&mut rt, CHIP);
+    assert!(rt.elements().iter().any(|e| e.key.as_deref() == Some(ACCOUNT) && e.label.as_deref().is_some_and(|l| l.ends_with("Changing account"))));
+    crate::tests::tap(&mut rt, ACCOUNT);
+    assert!(!rt.elements().iter().any(|e| e.key.as_deref().is_some_and(|k| k.ends_with("-account-list"))), "a press opens no list");
 
     // A second pick while the chat restarts is refused: the host never records it.
     choose(&mut rt, &chat, "personal");
@@ -426,7 +474,10 @@ fn a_chat_reopening_from_history_when_the_project_account_changes_restarts_once_
         if !calls(&rt.state, WsRequestType::SpawnAgent).is_empty() {
             break;
         }
-        answer(&mut rt, WsRequestType::GetSessionPayload, payload.clone());
+        answer(&mut rt, WsRequestType::GetSessionPayloadTail, payload.clone());
+        if calls(&rt.state, WsRequestType::ListAgents).last().is_some_and(|(call, _)| rt.state.session.sync.pending.contains_key(call)) {
+            answer(&mut rt, WsRequestType::ListAgents, json!([]));
+        }
     }
     answer(&mut rt, WsRequestType::SpawnAgent, json!({ "agentId": "agent-2", "capabilities": { "loadSession": true }, "authMethods": [] }));
     assert!(rt.state.session.chat.acp.history_opening(CHAT), "the chat is still opening");
@@ -508,10 +559,10 @@ fn a_close_that_outlives_the_restart_frees_the_chip_and_still_reopens_the_chat()
     });
     settle(&mut rt);
     assert!(!switching(&rt, &chat), "the chip is free once the restart stops waiting");
-    let payloads = calls(&rt.state, WsRequestType::GetSessionPayload).len();
+    let payloads = calls(&rt.state, WsRequestType::GetSessionPayloadTail).len();
     // The close lands late: the chat is not left closed, it reopens.
     answer(&mut rt, WsRequestType::CloseSession, json!({}));
-    assert!(calls(&rt.state, WsRequestType::GetSessionPayload).len() > payloads, "the closed chat opens again from its history");
+    assert!(calls(&rt.state, WsRequestType::GetSessionPayloadTail).len() > payloads, "the closed chat opens again from its history");
     reopen(&mut rt, "agent-2");
     assert!(rt.state.session.composer.account_chips.restarts.is_empty());
 }
@@ -569,8 +620,7 @@ fn an_older_account_list_does_not_undo_a_chat_pick_the_host_applied() {
         true
     });
     let (older, _) = calls(&rt.state, WsRequestType::ListClaudeAccounts).pop().expect("a list read");
-    crate::tests::tap(&mut rt, "composer-chat-chat-1-account-claude");
-    crate::tests::tap(&mut rt, "composer-chat-chat-1-account-claude-row-work");
+    pick_work(&mut rt);
     answer(&mut rt, WsRequestType::SetChatClaudeAccount, json!({ "applied": true }));
     assert!(rt.state.session.chat.acp.book.own_account_chats.contains(CHAT));
     rt.update_if(|s, _| {
@@ -621,4 +671,63 @@ fn a_project_settings_save_restarts_the_projects_open_chats() {
 fn a_project_settings_save_the_host_did_not_apply_restarts_nothing() {
     let rt = save_project_account(json!({ "applied": false }));
     assert!(calls(&rt.state, WsRequestType::CloseSession).is_empty(), "nothing restarts");
+}
+
+/// The project moves to Work while the chat's tab is closed; `before` sets the scene first.
+fn project_moves_with_the_chat_closed(before: impl Fn(&mut State)) -> Runtime<State> {
+    let mut rt = claude_chat();
+    rt.update_if(|s, _| {
+        s.session.workspace.close(&format!("chat-{CHAT}"));
+        s.sync_chats();
+        before(s);
+        true
+    });
+    settle(&mut rt);
+    rt.update_if(|s, _| {
+        s.apply_project_account(model::settings::accounts::Provider::Claude, "p-a");
+        true
+    });
+    settle(&mut rt);
+    rt
+}
+
+fn killed(rt: &Runtime<State>) -> Vec<Value> {
+    calls(&rt.state, WsRequestType::KillAgent).into_iter().map(|(_, p)| p["agentId"].clone()).collect()
+}
+
+/// A chat nobody has open must not come back by itself because the project's account changed. Its old agent stops, but only
+/// when it is idle, and never under another chat that uses it.
+#[test]
+fn a_project_account_change_stops_a_closed_chats_agent_and_does_not_reopen_the_chat() {
+    let not_reopened = |rt: &Runtime<State>, case: &str| {
+        assert!(calls(&rt.state, WsRequestType::CloseSession).is_empty(), "{case}: the chat does not restart");
+        assert!(calls(&rt.state, WsRequestType::GetSessionPayloadTail).is_empty(), "{case}: the chat is not read again");
+        assert!(calls(&rt.state, WsRequestType::SpawnAgent).is_empty(), "{case}: no new agent starts");
+    };
+    let rt = project_moves_with_the_chat_closed(|_| {});
+    assert_eq!(killed(&rt), ["agent-1"], "idle: its agent stops at once");
+    not_reopened(&rt, "idle");
+
+    let turn = |s: &mut State, on: bool| s.session.chat.acp.sessions.get_mut(CHAT).expect("the chat").active_turn = on;
+    let mut rt = project_moves_with_the_chat_closed(|s| turn(s, true));
+    assert!(killed(&rt).is_empty(), "busy: the reply goes on");
+    rt.update_if(|s, _| {
+        turn(s, false);
+        true
+    });
+    settle(&mut rt);
+    assert_eq!(killed(&rt), ["agent-1"], "busy: its agent stops when the reply ends");
+    not_reopened(&rt, "busy");
+
+    // Another chat of the project is open on the same agent: that one restarts, by itself.
+    let rt = project_moves_with_the_chat_closed(|s| {
+        s.install_new_chat("chat-2", "agent-1");
+        s.session.chat.acp.sessions.get_mut("chat-2").expect("the open chat").rest.insert("projectId".into(), json!("p-a"));
+        s.session.composer.namespaces.insert("chat-2".into(), format!("config:{CLAUDE}"));
+        s.session.workspace.step(model::workspace::Event::AddAgentChatTab("chat-2".into(), None));
+        s.sync_chats();
+    });
+    assert!(killed(&rt).is_empty(), "shared: the agent of an open chat goes on");
+    let closed: Vec<_> = calls(&rt.state, WsRequestType::CloseSession).into_iter().map(|(_, p)| p["sessionId"].clone()).collect();
+    assert_eq!(closed, ["chat-2"], "shared: only the open chat restarts");
 }

@@ -5,6 +5,7 @@
 use rune::{El, row, text};
 use theme::Tokens;
 
+use crate::base::diff_stat_counts::tabular;
 use crate::paint::PILL;
 use crate::type_::sans;
 
@@ -64,7 +65,7 @@ impl CountBadge {
             .fill(fill)
             .child(
                 text(label)
-                    .font(sans(self.size, 600.0, self.size).features("'cv02' 1, 'cv11' 1, 'ss01' 1, 'ss03' 1, 'tnum' 1"))
+                    .font(tabular(sans(self.size, 600.0, self.size)))
                     .color(ink),
             )
     }

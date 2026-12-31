@@ -21,7 +21,7 @@ use super::handoff::{build_handoff_summary, sanitize_wire_blocks};
 use super::host_error::HostError;
 use super::import::RequestId;
 use super::launcher_options::LauncherCaller;
-use super::reuse_key::{detached_reuse_key, parse_reuse_key};
+use super::reuse_key::{QUICK_CHAT_AGENT_CWD, detached_reuse_key, parse_reuse_key};
 use super::splice::{Band, splice_switch_transcript, with_switch_marker};
 use super::types::{Object, SessionStatus};
 use super::{Effect, Env, State, js};
@@ -34,6 +34,8 @@ const FAILURE: &str = "acp.switchAgent.failure";
 const SUCCESS: &str = "acp.switchAgent.success";
 const SPLICE: &str = "acp.switchAgent.splice";
 const ROLLBACK: &str = "acp.switchAgent.rollback";
+/// Why a send that went into a switch comes back; the chat's banner has the reason.
+const NOT_SWITCHED: &str = "the agent switch did not happen";
 
 /// What the composer hands the switch: the draft, and the wire and display
 /// blocks its submit seam built from it.
@@ -70,6 +72,8 @@ pub(crate) struct SwitchRun {
     old_config_id: Option<String>,
     old_agent_id: String,
     cwd: String,
+    /// The chat is a quick chat: the new session keeps its folder.
+    quick: bool,
     project_id: Option<String>,
     worktree_path: Option<String>,
     worktree_branch: Option<String>,
@@ -89,6 +93,8 @@ pub(crate) struct SwitchBook {
     runs: BTreeMap<SwitchId, SwitchRun>,
     /// Sessions whose switch runs (`inFlightAgentSwitches`).
     pub(crate) in_flight: BTreeSet<String>,
+    /// How the switches ended whose chat sent a message into them: with the new chat, or none.
+    ends: BTreeMap<String, Option<String>>,
     /// Per target, the source a live switch spliced into it and its marker
     /// (`liveSwitchSources`), which a later reinstall splices again.
     pub(crate) live_sources: BTreeMap<String, (String, Value)>,
@@ -159,18 +165,29 @@ impl State {
             return fx.push(Effect::rejected(format!("unknown session {session_id}")));
         };
         let resolve_null = |fx: &mut Vec<Effect>| {
-            if let Some(request) = request {
-                fx.push(Effect::ActionResolved {
+            fx.push(match request {
+                Some(request) => Effect::ActionResolved {
                     request,
                     value: Value::Null,
-                });
-            }
+                },
+                None => Effect::rejected(NOT_SWITCHED),
+            });
         };
         if self.book.switch.in_flight.contains(&session_id) {
             return resolve_null(fx);
         }
         let old_agent_id = old.agent_id.clone();
-        let cwd = js::string_of(old.rest.get("cwd"));
+        // A missing folder is empty, never the text "undefined" the host would
+        // read as a path outside every project.
+        let cwd = old
+            .rest
+            .get("cwd")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        // A quick chat keeps its host-owned folder: the new session is a quick
+        // chat in that folder, on an agent keyed like `startQuickChat`.
+        let quick = old.rest.get("kind").and_then(Value::as_str) == Some("quick");
         let project_id = optional_text(old.rest.get("projectId"));
         let worktree_path = optional_text(old.rest.get("worktreePath"));
         let worktree_branch = optional_text(old.rest.get("worktreeBranch"));
@@ -243,12 +260,6 @@ impl State {
             let summary = json!({ "type": "text", "text": handoff.summary_text });
             [vec![summary], sanitize_wire_blocks(&pending_wire)].concat()
         };
-        fx.push(Effect::DeletePersisted {
-            key: format!(
-                "chat-draft/{}/{session_id}",
-                project_id.as_deref().unwrap_or("undefined")
-            ),
-        });
         self.book.switch.in_flight.insert(session_id.clone());
         let book = &mut self.book.switch;
         book.seq += 1;
@@ -262,6 +273,7 @@ impl State {
                 old_config_id,
                 old_agent_id,
                 cwd: cwd.clone(),
+                quick,
                 project_id: project_id.clone(),
                 worktree_path,
                 worktree_branch,
@@ -275,11 +287,16 @@ impl State {
             },
         );
         let options = EnsureOptions {
-            project_id,
+            project_id: if quick { None } else { project_id },
             session_id: pending.account_chat_id,
             ..EnsureOptions::default()
         };
-        self.ensure_live_agent(&to_config_id, &cwd, options, Caller::Switch(id), fx);
+        let spawn_cwd = if quick {
+            QUICK_CHAT_AGENT_CWD
+        } else {
+            cwd.as_str()
+        };
+        self.ensure_live_agent(&to_config_id, spawn_cwd, options, Caller::Switch(id), fx);
     }
 
     /// `ensureLiveAgent` answered the switch.
@@ -303,18 +320,24 @@ impl State {
         if let Some(run) = self.book.switch.runs.get_mut(&id) {
             run.new_agent_id = Some(agent_id.clone());
         }
-        let request = CreateRequest(
-            agent_id,
-            run.cwd,
-            None,
-            run.project_id,
-            Some(CreateOptions {
+        let options = if run.quick {
+            CreateOptions {
+                kind: Some("quick".into()),
+                ..CreateOptions::default()
+            }
+        } else {
+            CreateOptions {
                 worktree_path: run.worktree_path,
                 worktree_branch: run.worktree_branch,
                 ..CreateOptions::default()
-            }),
-            0,
-        );
+            }
+        };
+        let project_id = if run.quick {
+            Some(String::new())
+        } else {
+            run.project_id
+        };
+        let request = CreateRequest(agent_id, run.cwd, None, project_id, Some(options), 0);
         self.create_session_for(request, CreateCaller::Switch(id), fx);
     }
 
@@ -336,6 +359,14 @@ impl State {
         if let Some(run) = self.book.switch.runs.get_mut(&id) {
             run.new_session_id = Some(new_session_id.clone());
         }
+        // The draft went along with the switch; before this a failure gives it back.
+        fx.push(Effect::DeletePersisted {
+            key: format!(
+                "chat-draft/{}/{}",
+                run.project_id.as_deref().unwrap_or("undefined"),
+                run.session_id
+            ),
+        });
         let armed = self
             .sessions
             .get(&run.session_id)
@@ -571,7 +602,12 @@ impl State {
         if let Some(old_config) = &run.old_config_id
             && run.new_agent_id.as_deref() != Some(run.old_agent_id.as_str())
         {
-            self.detach_old_agent_for_switch(old_config, &run.cwd, &run.old_agent_id);
+            let spawn_cwd = if run.quick {
+                QUICK_CHAT_AGENT_CWD
+            } else {
+                run.cwd.as_str()
+            };
+            self.detach_old_agent_for_switch(old_config, spawn_cwd, &run.old_agent_id);
         }
         self.append_ordered_agents(
             &run.session_id,
@@ -676,7 +712,24 @@ impl State {
                 request,
                 value: json!(new_session_id),
             });
+        } else {
+            if new_session_id.is_none() {
+                fx.push(Effect::rejected(NOT_SWITCHED));
+            }
+            self.book.switch.ends.insert(run.session_id, new_session_id);
         }
+    }
+
+    /// Whether `session_id`'s switch runs; a send that went into it is still undecided.
+    #[must_use]
+    pub fn switch_in_flight(&self, session_id: &str) -> bool {
+        self.book.switch.in_flight.contains(session_id)
+    }
+
+    /// The switches that ended, by the chat they left: the new chat, or none when the message
+    /// sent into it comes back.
+    pub fn take_switch_ends(&mut self) -> BTreeMap<String, Option<String>> {
+        std::mem::take(&mut self.book.switch.ends)
     }
 
     /// `detachOldAgentForSwitch`: every canonical key of the old process for

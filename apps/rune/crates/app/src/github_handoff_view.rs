@@ -1,13 +1,14 @@
 //! The item tab's Agent actions bar (`GithubHandoffBar.tsx`) with its Resolve comments picker
 //! (`ResolveCommentsDialog`), and its Linked chats list (`GithubLinkedChats.tsx`).
 
+use model::chat_activity::LiveState;
 use model::github::handoff::{self as ho, Action};
 use model::github::{ChecksResult, ItemDetail, ItemRef};
 use rune::{El, col, el, icon, row, text};
 use theme::Tokens;
 use ui::base::Spinner;
 use ui::git::glyph;
-use ui::type_::{mono, sans};
+use ui::type_::{MONO_XS, TEXT_SM, TEXT_SM_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM};
 use ui::overlay::Dialog;
 use ui::{Button, ButtonSize, ButtonVariant};
 
@@ -64,7 +65,7 @@ pub fn handoff_bar(s: &State, t: &'static Tokens, at: &ItemRef, data: &ItemDetai
         bar = bar.child(ui::base::write_gate::write_gate(t, gated, control));
     }
     col().w_full().min_w(0.0).gap(6.0).child(bar).children(
-        reasons.into_iter().map(|r| text(r.to_owned()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).wrap()),
+        reasons.into_iter().map(|r| text(r.to_owned()).font(TEXT_XS).color(c.muted_foreground).wrap()),
     )
 }
 
@@ -72,7 +73,7 @@ pub fn handoff_bar(s: &State, t: &'static Tokens, at: &ItemRef, data: &ItemDetai
 pub fn linked_chats(t: &'static Tokens, chats: &[LinkedChat], phone: bool, empty: Option<&str>) -> Option<El> {
     let c = &t.colors;
     if chats.is_empty() {
-        return empty.map(|line| text(line.to_owned()).font(sans(14.0, 400.0, 20.0)).color(c.muted_foreground).wrap());
+        return empty.map(|line| text(line.to_owned()).font(TEXT_SM).color(c.muted_foreground).wrap());
     }
     let mut list = col().w_full().radius(8.0).border(1.0, c.border).fill(c.card).clip_rounded(8.0);
     for (i, chat) in chats.iter().enumerate() {
@@ -89,12 +90,42 @@ pub fn linked_chats(t: &'static Tokens, chats: &[LinkedChat], phone: bool, empty
             .w_full()
             .min_w(0.0)
             .gap(6.0)
-            .child(text("Linked chats").font(sans(14.0, 500.0, 20.0)).color(c.foreground).role("heading"))
+            .child(text("Linked chats").font(TEXT_SM_MEDIUM).color(c.foreground).role("heading"))
             .child(list),
     )
 }
 
-/// One linked chat: its action, the reviewed commit for a Review, its title, whether it runs,
+/// The chat's state in words (`LinkedChatStatus`); none when idle.
+fn state_words(state: LiveState) -> Option<&'static str> {
+    match state {
+        LiveState::Running => Some("Running"),
+        LiveState::NeedsYou => Some("Needs you"),
+        LiveState::Done => Some("New activity"),
+        LiveState::Idle => None,
+    }
+}
+
+fn linked_state(t: &'static Tokens, state: LiveState) -> Option<El> {
+    let c = &t.colors;
+    let words = state_words(state)?;
+    let line = row().gap(4.0).items_center();
+    let dot = |color| el().size(6.0, 6.0).radius(3.0).fill(color).a11y_hidden();
+    Some(match state {
+        LiveState::NeedsYou => line
+            .px(6.0)
+            .py(2.0)
+            .radius(6.0)
+            .fill(c.warning.alpha(0.1))
+            .child(dot(c.warning))
+            .child(text(words).font(TEXT_XS_MEDIUM).color(c.warning)),
+        LiveState::Done => line.child(dot(c.primary)).child(text(words).font(TEXT_XS).color(c.muted_foreground)),
+        _ => line
+            .child(Spinner::new().size(12.0).decorative().build(c.primary, false))
+            .child(text(words).font(TEXT_XS).color(c.muted_foreground)),
+    })
+}
+
+/// One linked chat: its action, the reviewed commit for a Review, its title, its live state,
 /// then Open.
 fn linked_row(t: &'static Tokens, chat: &LinkedChat, phone: bool) -> El {
     let c = &t.colors;
@@ -103,7 +134,7 @@ fn linked_row(t: &'static Tokens, chat: &LinkedChat, phone: bool) -> El {
     let mut line = row()
         .key(format!("github-linked-{}", link.session_id))
         .role("button")
-        .label(format!("{} {title}", link.action.label()))
+        .label([Some(link.action.label()), Some(title.as_str()), state_words(chat.state)].into_iter().flatten().collect::<Vec<_>>().join(" "))
         .w_full()
         .min_w(0.0)
         .min_h(if phone { 44.0 } else { 40.0 })
@@ -113,31 +144,25 @@ fn linked_row(t: &'static Tokens, chat: &LinkedChat, phone: bool) -> El {
         .items_center()
         .hover(c.foreground.alpha(0.03))
         .child(icon(glyph("Bot"), 16.0).color(c.muted_foreground))
-        .child(text(link.action.label()).font(sans(14.0, 500.0, 20.0)).color(c.foreground).single_line());
+        .child(text(link.action.label()).font(TEXT_SM_MEDIUM).color(c.foreground).single_line());
     if let Some(sha) = &link.head_sha {
         let short: String = sha.chars().take(7).collect();
         line = line.child(
             el().px(4.0).radius(4.0).fill(c.muted).help(format!("Reviewed commit {sha}")).child(
-                text(short).font(mono(11.0, 400.0, 16.0)).color(c.muted_foreground).single_line(),
+                text(short).font(MONO_XS).color(c.muted_foreground).single_line(),
             ),
         );
     }
-    line = line.child(text(title).font(sans(14.0, 400.0, 20.0)).color(c.muted_foreground).single_line().truncate().grow(1.0).min_w(0.0));
-    if chat.running {
-        line = line.child(
-            row()
-                .gap(4.0)
-                .items_center()
-                .child(Spinner::new().size(12.0).decorative().build(c.primary, false))
-                .child(text("Running").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground)),
-        );
+    line = line.child(text(title).font(TEXT_SM).color(c.muted_foreground).single_line().truncate().grow(1.0).min_w(0.0));
+    if let Some(state) = linked_state(t, chat.state) {
+        line = line.child(state);
     }
     let session = link.session_id.clone();
     line.child(
         row()
             .gap(2.0)
             .items_center()
-            .child(text("Open").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground))
+            .child(text("Open").font(TEXT_XS).color(c.muted_foreground))
             .child(icon(glyph("ChevronRight"), 14.0).color(c.muted_foreground)),
     )
     .on_press(move |s: &mut State| s.open_chat(&session))
@@ -154,17 +179,17 @@ pub fn resolve_dialog(s: &State, t: &'static Tokens, at: &ItemRef, phone: bool, 
         let on = pick.selected.contains(&thread.id);
         let location = thread.line.map_or(thread.path.clone(), |line| format!("{}:{line}", thread.path));
         let mut head = row().w_full().min_w(0.0).gap(6.0).items_center().child(
-            text(location).font(mono(11.0, 400.0, 16.0)).color(c.foreground).single_line().truncate().min_w(0.0).help(thread.path.clone()),
+            text(location).font(MONO_XS).color(c.foreground).single_line().truncate().min_w(0.0).help(thread.path.clone()),
         );
         if thread.is_outdated {
             head = head.child(
-                el().px(6.0).radius(999.0).fill(c.muted).child(text("Outdated").font(sans(12.0, 500.0, 16.0)).color(c.muted_foreground)),
+                el().px(6.0).radius(999.0).fill(c.muted).child(text("Outdated").font(TEXT_XS_MEDIUM).color(c.muted_foreground)),
             );
         }
         let mut words = col().grow(1.0).min_w(0.0).gap(2.0).child(head);
         if let Some(first) = thread.comments.first() {
             let preview = format!("{}: {}", first.author, crate::github_logic::plain_preview(&first.body));
-            words = words.child(text(preview).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).wrap().max_lines(2));
+            words = words.child(text(preview).font(TEXT_XS).color(c.muted_foreground).wrap().max_lines(2));
         }
         let id = thread.id.clone();
         list = list.child(
@@ -173,6 +198,8 @@ pub fn resolve_dialog(s: &State, t: &'static Tokens, at: &ItemRef, phone: bool, 
                 .role("switch")
                 .label(format!("Hand off {}", thread.path))
                 .checked(on)
+                .focusable(true)
+                .focus_ring(2.0, 0.0, c.focus_ring)
                 .w_full()
                 .min_h(if phone { 44.0 } else { 0.0 })
                 .px(12.0)
@@ -183,7 +210,7 @@ pub fn resolve_dialog(s: &State, t: &'static Tokens, at: &ItemRef, phone: bool, 
                 .border(1.0, c.border)
                 .hover(c.foreground.alpha(0.03))
                 .child(words)
-                .child(ui::Switch::new(on).build(t).a11y_hidden())
+                .child(ui::Switch::new(on).decorative().build(t))
                 .on_press(move |s: &mut State| s.github_toggle_resolve(&id)),
         );
     }

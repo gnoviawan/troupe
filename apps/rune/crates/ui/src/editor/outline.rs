@@ -3,14 +3,16 @@
 //! narrow-pane tick strip. The document's text is the source of truth; the panel keeps only
 //! presentation state.
 
+use crate::glass::Float as _;
 use model::editor::outline::{self, Heading, Row};
 use rune::{Color, Cursor, Drag, El, Phase, ScrollSpec, col, el, icon, row, text};
 use theme::Tokens;
 
+use crate::ThinBar as _;
 use super::Editors;
 use super::outline_progress::{BAR_H, BAR_W};
 use super::view::Lens;
-use crate::type_::sans;
+use crate::type_::{LABEL_SECTION, TEXT_XS, TEXT_XS_MEDIUM};
 
 pub(super) const MIN_WIDTH: f32 = 180.0;
 pub(super) const MAX_WIDTH: f32 = 360.0;
@@ -53,10 +55,7 @@ fn jump<S: 'static>(lens: Lens<S>, path: String, line: usize) -> impl Fn(&mut S,
         let editors = lens(s);
         editors.focused = Some(path.clone());
         editors.reveal_line(&path, line + 1);
-        if let Some(doc) = editors.docs.docs.get(&path) {
-            let caret = doc.editor.rope().char_to_line(doc.editor.selection().head);
-            tx.scroll_into_view(super::view::caret_key(&path, caret));
-        }
+        editors.show_revealed(&path, tx);
     }
 }
 
@@ -68,38 +67,50 @@ pub(super) fn toggle<S: 'static>(
     phone: bool,
     open: bool,
 ) -> El {
+    let p = path.to_owned();
+    tool_toggle(t, &theme::icons::PANEL_RIGHT, "Outline", phone, open)
+        .key(format!("editor-outline-toggle-{path}"))
+        .help(if open { "Hide outline" } else { "Show outline" })
+        .on_press(move |s: &mut S| lens(s).toggle_toc(&p))
+}
+
+/// The toolbar's full-width toggle. It stays in the bar, dimmed, over the source view, so the
+/// Preview / Source switch beside it does not move under the pointer.
+pub(super) fn width_toggle<S: 'static>(
+    t: &'static Tokens,
+    path: &str,
+    full: bool,
+    preview: bool,
+    set: fn(&mut S, bool),
+) -> El {
+    let button = tool_toggle(t, &theme::icons::FULL_WIDTH, "Full width", false, full)
+        .key(format!("editor-full-width-{path}"))
+        .help(if full { "Use a boxed column" } else { "Use the full width" });
+    if preview {
+        button.on_press(move |s: &mut S| set(s, !full))
+    } else {
+        button.disabled(true).focusable(false).opacity(0.5)
+    }
+}
+
+/// An icon toggle at the end of the toolbar.
+fn tool_toggle(t: &'static Tokens, glyph: &'static rune::Icon, label: &'static str, phone: bool, on: bool) -> El {
     let c = &t.colors;
     let side = if phone { 44.0 } else { 28.0 };
-    let glyph = if phone { 16.0 } else { 14.0 };
-    let p = path.to_owned();
+    let size = if phone { 16.0 } else { 14.0 };
     row()
-        .key(format!("editor-outline-toggle-{path}"))
         .role("button")
-        .label("Outline")
-        .checked(open)
+        .label(label)
+        .checked(on)
         .w(side)
         .h(side)
         .center()
         .radius(8.0)
-        .fill(if open {
-            c.row_hover
-        } else {
-            Color::TRANSPARENT
-        })
+        .fill(if on { c.row_hover } else { Color::TRANSPARENT })
         .hover(c.secondary)
         .focusable(true)
         .focus_ring(2.0, 0.0, c.focus_ring)
-        .help(if open { "Hide outline" } else { "Show outline" })
-        .on_press(move |s: &mut S| lens(s).toggle_toc(&p))
-        .child(
-            icon(&theme::icons::PANEL_RIGHT, glyph)
-                .color(if open {
-                    c.foreground
-                } else {
-                    c.muted_foreground
-                })
-                .a11y_hidden(),
-        )
+        .child(icon(glyph, size).color(if on { c.foreground } else { c.muted_foreground }).a11y_hidden())
 }
 
 /// `OutlineDepthMenu`'s trigger: the depth label and a chevron; it opens the menu
@@ -125,7 +136,7 @@ fn depth_button<S: 'static>(t: &Tokens, lens: Lens<S>, path: &str, depth: u8, op
         .on_press(move |s: &mut S| lens(s).toggle_toc_menu(&p))
         .child(
             text(label)
-                .font(sans(12.0, 500.0, 16.0))
+                .font(TEXT_XS_MEDIUM)
                 .color(if open { c.foreground } else { c.muted_foreground }),
         )
         .child(
@@ -157,7 +168,6 @@ fn heading_row<S: 'static>(
     } else {
         c.muted_foreground
     };
-    let weight = if item.depth == 1 { 500.0 } else { 400.0 };
     let jump_path = path.to_owned();
     let toggle_path = path.to_owned();
     let toggle_key = key.clone();
@@ -218,7 +228,7 @@ fn heading_row<S: 'static>(
         .child(disclosure)
         .child(
             text(item.heading.text)
-                .font(sans(12.0, weight, 16.0))
+                .font(if item.depth == 1 { TEXT_XS_MEDIUM } else { TEXT_XS })
                 .color(ink)
                 .single_line()
                 .truncate()
@@ -234,7 +244,7 @@ fn heading_row<S: 'static>(
     if item.collapsed && item.hidden > 0 {
         e = e.child(
             text(item.hidden.to_string())
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(c.muted_foreground.alpha(0.6)),
         );
     }
@@ -284,18 +294,18 @@ fn empty(t: &Tokens, hidden: usize, depth: u8) -> El {
                     .border(1.0, c.border)
                     .child(
                         text("H")
-                            .font(sans(12.0, 500.0, 16.0))
+                            .font(TEXT_XS_MEDIUM)
                             .color(c.muted_foreground),
                     ),
             )
             .child(
                 text("No headings yet")
-                    .font(sans(12.0, 500.0, 16.0))
+                    .font(TEXT_XS_MEDIUM)
                     .color(c.foreground),
             )
             .child(
                 text("Start a line with # and it shows up here.")
-                    .font(sans(12.0, 400.0, 16.0))
+                    .font(TEXT_XS)
                     .color(c.muted_foreground)
                     .align(rune::Align::Center),
             )
@@ -320,12 +330,12 @@ fn empty(t: &Tokens, hidden: usize, depth: u8) -> El {
                 } else {
                     format!("{hidden} headings are hidden")
                 })
-                .font(sans(12.0, 500.0, 16.0))
+                .font(TEXT_XS_MEDIUM)
                 .color(c.foreground),
             )
             .child(
                 text(format!("They are H{} and deeper.", depth + 1))
-                    .font(sans(12.0, 400.0, 16.0))
+                    .font(TEXT_XS)
                     .color(c.muted_foreground),
             )
     }
@@ -385,7 +395,7 @@ pub(super) fn panel<S: 'static>(
         .pr(8.0)
         .child(
             text("On this page")
-                .font(sans(12.0, 500.0, 16.8))
+                .font(LABEL_SECTION)
                 .color(c.foreground)
                 .role("heading"),
         )
@@ -436,6 +446,7 @@ pub(super) fn panel<S: 'static>(
                     .border_sides([0.0, 0.0, 0.0, 1.0], c.border)
                     .children(list_rows),
             )
+            .thin_bar(t)
     };
     // `TableOfContents` shows the footer once the outline has loaded, has headings, and the
     // document scrolls; its percent follows the viewport's scroll (`use-scroll-progress.ts`).
@@ -466,7 +477,7 @@ pub(super) fn panel<S: 'static>(
                 .child(
                     text(progress.label.get().to_string())
                         .live_text(&progress.label)
-                        .font(sans(12.0, 400.0, 16.0))
+                        .font(TEXT_XS)
                         .color(c.muted_foreground),
                 ),
         )
@@ -488,7 +499,7 @@ pub(super) fn panel<S: 'static>(
                 .child(icon(&theme::icons::ARROW_UP, 12.0).color(c.muted_foreground).a11y_hidden())
                 .child(
                     text("Top")
-                        .font(sans(12.0, 400.0, 16.0))
+                        .font(TEXT_XS)
                         .color(c.muted_foreground),
                 ),
         );
@@ -587,7 +598,7 @@ pub(super) fn strip<S: 'static>(
                 .w(224.0)
                 .max_h(420.0)
                 .radius(12.0)
-                .fill(c.popover)
+                .float_fill(t, c.popover)
                 .border(1.0, c.border)
                 .padding(4.0)
                 .scroll(ScrollSpec {
@@ -601,7 +612,8 @@ pub(super) fn strip<S: 'static>(
                         .focus_group()
                         .w_full()
                         .children(list_rows),
-                ),
+                )
+                .thin_bar(t),
         );
     }
     strip

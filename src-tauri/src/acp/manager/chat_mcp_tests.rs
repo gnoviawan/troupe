@@ -436,6 +436,46 @@ async fn a_chat_without_a_saved_list_opens_as_before() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// The MCP servers `session/load` carried for a chat with no saved list, as
+/// every chat from before lists were saved has, when the caller sends none.
+async fn load_without_any_list(import_history: bool) -> Option<Vec<String>> {
+    let root = temp_dir(if import_history { "import" } else { "no-list" });
+    let persistence = open(&root).await;
+    register(&persistence, &root, CHAT).await;
+    let acp = manager(&persistence, Arc::new(Mutex::new(host_list())));
+    let agent = AgentId("agent-old-chat".to_string());
+    let mut loaded = install_loading_agent(&acp, &agent);
+    let chat = SessionId(CHAT.to_string());
+    let cwd = root.join("cwd").to_string_lossy().to_string();
+    if import_history {
+        acp.import_session_history(&agent, chat, cwd, Vec::new())
+            .await
+            .unwrap();
+    } else {
+        acp.load_session(&agent, chat, cwd, Vec::new(), None)
+            .await
+            .unwrap();
+    }
+    let sent = loaded.recv().await.unwrap();
+    persistence.shutdown().await.unwrap();
+    let _ = std::fs::remove_dir_all(&root);
+    sent.map(|servers| names(&servers))
+}
+
+#[tokio::test]
+async fn a_reopen_without_any_list_still_connects_the_hosts_own_server() {
+    assert_eq!(
+        load_without_any_list(false).await,
+        Some(vec!["troupe".to_string()]),
+        "without it the agent has no canvas tools (#2881)"
+    );
+}
+
+#[tokio::test]
+async fn a_history_import_connects_no_server() {
+    assert_eq!(load_without_any_list(true).await, None);
+}
+
 #[tokio::test]
 async fn a_list_that_only_partly_maps_adds_ids_and_drops_none() {
     let root = temp_dir("partial");
@@ -707,6 +747,7 @@ async fn a_reloaded_child_gets_its_inherited_servers() {
             dispatch_id: "termul-subagent:run-1".to_string(),
             depth: 1,
             auto_approve: false,
+            work: Default::default(),
         },
     )
     .await

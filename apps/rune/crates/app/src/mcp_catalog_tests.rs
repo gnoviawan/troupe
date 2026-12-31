@@ -4,8 +4,8 @@ use serde_json::{Value, json};
 
 use super::{CatalogFetch, CatalogStatus, overflow};
 use crate::State;
-use crate::tests::{present, runtime_at, tap};
-use model::settings::mcp_catalog::Search;
+use crate::tests::{loaded, present, runtime_at, runtime_with, tap};
+use model::settings::mcp_catalog::{Block, Search};
 
 fn edit(rt: &mut Runtime<State>, f: impl FnOnce(&mut State)) {
     rt.update_if(move |s, _| {
@@ -60,6 +60,20 @@ fn the_page_searches_the_catalog_and_reads_its_status() {
     }
     assert!(present(&rt, "mcp-catalog-sync"));
     assert_eq!(sent(&rt, "/mcp-catalog/search").len(), 1, "a catalog the rows match is not searched again");
+}
+
+#[test]
+fn install_waits_for_the_server_list_and_never_for_a_project() {
+    let mut s = loaded();
+    s.session.projects.store.projects.clear();
+    s.session.projects.store.active_project_id.clear();
+    let mut rt = runtime_with(s, (1280.0, 800.0));
+    edit(&mut rt, |s| s.open_settings(Some(crate::settings_mcp::PAGE)));
+    assert_eq!(rt.state.catalog_block(), Some(Block::Loading));
+    assert!(present(&rt, "install-block"));
+    edit(&mut rt, |s| s.session.chat.acp.mcp_servers_loaded = true);
+    assert_eq!(rt.state.catalog_block(), None);
+    assert!(!present(&rt, "install-block"));
 }
 
 #[test]
@@ -170,4 +184,31 @@ fn an_overflow_drops_what_went_in_before_the_caret() {
     assert_eq!(overflow("éé€", 7, 2), Some(4..7));
     assert_eq!(overflow("éé€", 4, 2), Some(2..4));
     assert_eq!(overflow("abcdef", 0, 4), Some(4..6));
+}
+
+/// The card that says when the catalog was synced arrives late and changes height. It sits under everything else, so the
+/// search box and the cards never move while someone aims at them.
+#[test]
+fn the_sync_card_arrives_without_moving_the_search_the_list_or_the_paging() {
+    let mut rt = opened();
+    let g = generation(&rt);
+    answer(&mut rt, CatalogFetch::Search { generation: g, query: String::new(), append: false }, Ok(page(&["a/one", "a/two"], Some("c2"), 3)));
+    let rect = |rt: &Runtime<State>, key: &str| {
+        rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting).unwrap_or_else(|| panic!("no {key}")).rect
+    };
+    let keys = ["catalog-search", "mcp-catalog-scroll", "paging"];
+    for _ in 0..30 {
+        rt.frame(0.05);
+    }
+    let before = keys.map(|key| rect(&rt, key));
+    answer(&mut rt, CatalogFetch::Status(1), Ok(status()));
+    for _ in 0..30 {
+        rt.frame(0.05);
+    }
+    let sync = rect(&rt, "catalog-source");
+    for (key, before) in keys.iter().zip(before) {
+        let now = rect(&rt, key);
+        assert_eq!(now, before, "{key} stays where it was");
+        assert!(now[1] + now[3] <= sync[1], "{key} is above the source card: {now:?} {sync:?}");
+    }
 }

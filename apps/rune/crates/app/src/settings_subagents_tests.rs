@@ -535,3 +535,20 @@ fn add_profile_brings_the_new_editor_into_view() {
     rt.update(|_, tx| focused = tx.focused().map(str::to_owned));
     assert_eq!(focused.as_deref(), Some("name-input"), "the caret is in the new profile's Name");
 }
+
+#[test]
+fn a_profiles_delete_asks_first() {
+    let mut rt = opened();
+    edit(&mut rt, |s| s.subagents_ui.menu = Some("codex-2".into()));
+    tap(&mut rt, &format!("{}-codex-2-item2", super::MENU));
+    assert_eq!(calls(&rt, WsRequestType::SubagentSettingsSet).len(), 0, "the menu row only asks");
+    assert!(present(&rt, "subagent-profile-delete-dialog"));
+    tap(&mut rt, "cancel");
+    assert_eq!(calls(&rt, WsRequestType::SubagentSettingsSet).len(), 0);
+    assert_eq!(rt.state.subagents_ui.deleting, None);
+
+    edit(&mut rt, |s| s.subagents_ui.menu = Some("codex-2".into()));
+    tap(&mut rt, &format!("{}-codex-2-item2", super::MENU));
+    tap(&mut rt, "confirm");
+    assert_eq!(calls(&rt, WsRequestType::SubagentSettingsSet).len(), 1);
+}

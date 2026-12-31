@@ -2,8 +2,8 @@
 //!
 //! A Troupe Connect host in end-to-end-encrypted-only mode refuses plaintext
 //! HTTP at the relay edge, so a client on that relay sends its workspace
-//! requests (files, git, worktrees, projects, search) inside the encrypted
-//! `/ws` channel instead. The host replays each one through its own HTTP
+//! requests (files, git, worktrees, projects, search, skills) inside the
+//! encrypted `/ws` channel instead. The host replays each one through its own HTTP
 //! router in-process, with the socket's authenticated device attached, so the
 //! route guards and the command ledger run exactly as for a direct request.
 
@@ -20,7 +20,12 @@ pub const HTTP_INVOKE_MAX_RESPONSE_BYTES: usize = 3 * 1024 * 1024;
 
 /// Route prefixes `http.invoke` serves: the workspace routes the web client
 /// calls over HTTP. Everything else (host control, auth, devices, server
-/// administration, agents, MCP, logs) is refused before dispatch.
+/// administration, agents, MCP, logs) is refused before dispatch, except the
+/// one MCP route a chat card needs: `/mcp-servers/call` asks before a tool that
+/// can change things, and refuses a device that may not approve.
+/// `/skills` holds only `GET` routes (`/skills` and `/skills/{name}`); a host
+/// test fails when a write route appears under it, or when another
+/// `/mcp-servers` route is reached.
 pub const HTTP_INVOKE_ROUTE_PREFIXES: &[&str] = &[
     "/fs/",
     "/git/",
@@ -29,6 +34,8 @@ pub const HTTP_INVOKE_ROUTE_PREFIXES: &[&str] = &[
     "/project/",
     "/search/",
     "/github/",
+    "/skills",
+    "/mcp-servers/call",
 ];
 
 /// Request headers `http.invoke` forwards; every other header is dropped.

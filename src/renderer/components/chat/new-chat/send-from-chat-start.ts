@@ -10,7 +10,7 @@ import { seedComposerDraft } from '@/components/chat/use-composer-draft'
 import type { ContentBlock, SessionId } from '@/lib/acp-api'
 import { moveSessionTempFiles } from '@/lib/attachment-temp-cleanup'
 import { logFrontendError } from '@/lib/log-api'
-import { openAgentChatInOwnProject } from '@/lib/open-agent-chat'
+import { showAgentChatInOwnProject } from '@/lib/open-agent-chat'
 import { serverAdmitsRemoteWrites } from '@/lib/tauri-runtime'
 import {
   handoffLaunchToComputer,
@@ -232,7 +232,7 @@ export function sendFromChatStart(args: {
             toast.error(err instanceof Error ? err.message : 'Failed to start the chat')
             const text = textOf(displayBlocks)
             if (text) seedComposerDraft(session.projectId, sessionId, text)
-            if (rolledBack && !sameProject) openAgentChatInOwnProject(sessionId, SOURCE)
+            if (rolledBack && !sameProject) showAgentChatInOwnProject(sessionId, SOURCE)
           }
         )
         return 'restarted'

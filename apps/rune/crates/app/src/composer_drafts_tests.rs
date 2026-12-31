@@ -97,6 +97,7 @@ fn quick_chat() -> (State, Host) {
         worktree: None,
         handoff: None,
         replaces: None,
+        saved: None,
     };
     assert!(launch.quick());
     s.install_launched_chat("quick-1", "agent-1", &launch);
@@ -733,4 +734,70 @@ fn an_unreadable_skills_list_is_asked_again_on_send() {
     s.draft_mut(&host).edit = field::edit_of(&ui::composer::parse_display(&format!("{token} go")));
     s.composer_send(&host);
     assert!(s.session.composer.skills_loading.contains(&root), "the send asks for the list again");
+}
+
+#[test]
+fn a_saved_draft_that_arrives_in_a_focused_composer_keeps_the_keyboard() {
+    use crate::composer_accounts_tests::{claude_chat, settle};
+    let mut rt = claude_chat();
+    let host = Host::Chat("chat-1".into());
+    // Without a host the field is disabled, and a disabled field takes no focus.
+    rt.update_if(|s, _| {
+        s.session.host = Some(crate::host::Host::quiet());
+        true
+    });
+    settle(&mut rt);
+    let field = format!("{}-field", host.key());
+    crate::tests::tap(&mut rt, &field);
+    let mut focused = None;
+    rt.update(|_, tx| focused = tx.focused().map(str::to_owned));
+    assert_eq!(focused.as_deref(), Some(field.as_str()), "the composer has the keyboard before the draft arrives");
+    rt.update_if(|s, _| s.restore_saved_text(&host, "saved"));
+    settle(&mut rt);
+    for ch in ["!", "?"] {
+        rt.key(rune::KeyEvent { key: rune::Key::Text(ch.into()), mods: rune::Mods::default() });
+    }
+    settle(&mut rt);
+    assert_eq!(text(&rt.state, &host), "saved!?");
+}
+
+/// A prompt typed for one project must not follow the user into another one, neither on screen nor in what is saved.
+#[test]
+fn a_launcher_prompt_stays_with_its_project_when_the_project_switches() {
+    let answer_reads = |s: &mut State| {
+        for (call, _, _) in calls(s, WsRequestType::StoreRead) {
+            if s.session.sync.pending.contains_key(&call) {
+                s.apply(Output::Reply { call, result: Ok(None) });
+            }
+        }
+    };
+    let mut s = crate::tests::showing_alpha();
+    s.open_new_chat(None, None, "test");
+    let mut rt = crate::tests::runtime_with(s, (1280.0, 800.0));
+    let (alpha, beta) = (Host::Launcher("p-a".into()), Host::Launcher("p-b".into()));
+    rt.update_if(|s, _| {
+        s.composer_drafts_tick();
+        answer_reads(s);
+        type_text(s, &alpha, "only for alpha");
+        s.composer_drafts_tick();
+        s.select_project("p-b");
+        s.open_new_chat(None, None, "test");
+        true
+    });
+    rt.frame(0.1);
+    assert!(rt.state.session.composer.attach.shown.borrow().contains(&beta), "beta's launcher is on screen");
+    rt.update_if(|s, _| {
+        s.composer_drafts_tick();
+        answer_reads(s);
+        s.now += 1.0;
+        s.composer_drafts_tick();
+        s.now += 1.0;
+        s.composer_drafts_tick();
+        true
+    });
+    rt.frame(0.1);
+    assert!(!rt.elements().iter().any(|e| e.text.as_deref().is_some_and(|t| t.contains("only for alpha"))), "beta's composer is empty");
+    assert_eq!((text(&rt.state, &alpha).as_str(), text(&rt.state, &beta).as_str()), ("only for alpha", ""));
+    let writes: Vec<(String, Value)> = calls(&rt.state, WsRequestType::StoreWrite).into_iter().map(|(_, k, v)| (k, v)).collect();
+    assert_eq!(writes, [(rt.state.device_key("last-launch-draft/p-a"), json!("only for alpha"))], "saved for alpha alone");
 }

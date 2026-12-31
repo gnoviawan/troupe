@@ -344,3 +344,111 @@ fn the_add_host_fields_centre_their_text() {
         assert!(above > 0.0 && (above - below).abs() <= 0.5, "{key}: {above} above the line, {below} below: {r:?} {c:?}");
     }
 }
+
+#[test]
+fn a_pasted_address_is_saved_in_its_parts() {
+    // (typed host, typed user, typed port) and the saved (host, user, port)
+    let cases = [
+        ("[::1]", "ops", None, ("::1", "ops", 22)),
+        ("[fe80::1]:2222", "ops", None, ("fe80::1", "ops", 2222)),
+        ("fe80::1", "ops", None, ("fe80::1", "ops", 22)),
+        (" admin@db.internal:2200 ", "", None, ("db.internal", "admin", 2200)),
+        ("admin@db.internal", "ops", None, ("db.internal", "ops", 22)),
+        ("db.internal:2200", "ops", Some("2022"), ("db.internal", "ops", 2022)),
+    ];
+    for (host, user, port, saved) in cases {
+        let mut s = showing_alpha();
+        s.ssh_edit_host(None);
+        s.ssh.form.auth = "agent".into();
+        s.ssh.form.host = TextEdit::new(host);
+        s.ssh.form.username = TextEdit::new(user);
+        if let Some(port) = port {
+            s.ssh.form.port.clear();
+            s.ssh.form.port.insert(port);
+        }
+        s.ssh_save_host(false);
+        let payload = sent(&s, WsRequestType::SshSaveProfile).pop().unwrap_or_else(|| panic!("{host}: {:?}", s.ssh.form.error));
+        let profile = &payload["profile"];
+        assert_eq!((profile["host"].as_str(), profile["username"].as_str(), profile["port"].as_u64()), (Some(saved.0), Some(saved.1), Some(saved.2)), "{host}");
+        assert_eq!(profile["name"], saved.0, "{host}: the address is its label");
+    }
+}
+
+/// Only typing makes a port the user's own: neither its value nor a save that failed does.
+#[test]
+fn a_port_typed_on_purpose_wins_and_one_from_an_address_does_not_stay() {
+    let mut rt = Runtime::new(showing_alpha(), crate::view, (1280.0, 800.0), rune::Env::new(true, 1.0));
+    rt.update_if(|s, _| {
+        s.ssh_edit_host(None);
+        s.ssh.form.auth = "agent".into();
+        s.ssh.form.host = TextEdit::new("ops@db.internal:2200");
+        true
+    });
+    rt.frame(0.1);
+    rt.update(|_, tx| tx.focus("ssh-form-port", false));
+    rt.frame(0.2);
+    for k in [Key::End, Key::Backspace, Key::Backspace, Key::Text("22".into())] {
+        press(&mut rt, k);
+    }
+    assert_eq!(rt.state.ssh.form.port.text, "22");
+    rt.state.ssh_save_host(false);
+    let port = |s: &State| sent(s, WsRequestType::SshSaveProfile).pop().map(|p| p["profile"]["port"].clone());
+    assert_eq!(port(&rt.state), Some(json!(22)), "typed, although it is the usual one");
+
+    let mut s = showing_alpha();
+    s.ssh_edit_host(None);
+    s.ssh.form.auth = "agent".into();
+    s.ssh.form.host = TextEdit::new("db.internal:2200");
+    s.ssh_save_host(false);
+    assert_eq!((s.ssh.form.port.text.as_str(), port(&s)), ("2200", None), "a user name is missing");
+    s.ssh.form.host = TextEdit::new("alice@other:3300");
+    s.ssh_save_host(false);
+    assert_eq!(port(&s), Some(json!(3300)));
+}
+
+#[test]
+fn the_rail_section_with_no_hosts_is_its_header_alone() {
+    let rt = hosts_workspace(Vec::new());
+    assert!(present(&rt, "rail-section-toggle-ssh"));
+    assert!(present(&rt, "rail-ssh-add"));
+    assert!(!present(&rt, "rail-section-ssh-list"));
+}
+
+#[test]
+fn the_rail_section_folds_its_hosts_on_a_chat_rows_measures() {
+    let mut rt = hosts_workspace(library());
+    let rect = |rt: &Runtime<State>, key: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting).unwrap_or_else(|| panic!("no {key}")).rect;
+    let (ssh, quick) = (rect(&rt, "rail-section-ssh"), rect(&rt, "rail-section-quick-chats"));
+    assert_eq!((ssh[0], ssh[2], ssh[3]), (quick[0], quick[2], quick[3]), "one header, one column");
+    assert_eq!(rect(&rt, "rail-ssh-lab")[3], 30.0);
+
+    tap(&mut rt, "rail-section-toggle-ssh");
+    rt.frame(1.0);
+    rt.frame(2.0);
+    assert!(!present(&rt, "rail-ssh-lab"));
+    assert!(present(&rt, "rail-section-count-ssh"), "folded, it says how many");
+    assert!(present(&rt, "rail-ssh-add"));
+
+    tap(&mut rt, "rail-section-toggle-ssh");
+    rt.frame(3.0);
+    assert!(present(&rt, "rail-ssh-lab"));
+}
+
+#[test]
+fn the_rail_marks_the_open_host_until_snapshots_covers_it() {
+    let mut rt = hosts_workspace(library());
+    let t = rt.state.tokens();
+    let ink = |rt: &Runtime<State>, id: &str| {
+        let row = format!("rail-ssh-{id}");
+        rt.elements().into_iter().find(|e| e.path.contains(&row) && e.text.as_deref() == Some(id)).expect("its name").text_color
+    };
+    assert_eq!(ink(&rt, "bastion"), Some(ui::shell::row_ink(t, true)));
+    assert_eq!(ink(&rt, "lab"), Some(ui::shell::row_ink(t, false)));
+    rt.update_if(|s, _| {
+        s.route = crate::Route::Snapshots;
+        true
+    });
+    rt.frame(1.0);
+    rt.frame(2.0);
+    assert_eq!(ink(&rt, "bastion"), Some(ui::shell::row_ink(t, false)));
+}

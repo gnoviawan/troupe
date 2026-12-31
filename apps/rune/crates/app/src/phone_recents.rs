@@ -12,7 +12,7 @@ use std::borrow::Cow;
 use theme::Tokens;
 use troupe_protocol::ws::WsRequestType;
 use ui::mobile::{self, TOUCH};
-use ui::type_::sans;
+use ui::type_::{TEXT_BASE, TEXT_TOUCH};
 
 use crate::phone::{RECENTS, glyph, sheet};
 use crate::{DRAWER, State, ids, rail, rail_menus};
@@ -64,7 +64,7 @@ pub(crate) fn row_view(s: &State, t: &'static Tokens, chat: &Chat, open: bool) -
     let at = chat.created_at;
     let time = phone_shell::created_label(at, ids::days(now), &ids::clock_time(at), &ids::short_date(at, now));
     let status = ui::shell::phone_chat_status(t, facts.state).map(|e| e.key("recent-status"));
-    let on_screen = crate::phone::header_chat(s).is_some_and(|id| chat.shows(&id));
+    let on_screen = crate::phone_header::header_chat(s).is_some_and(|id| chat.shows(&id));
     let mut line = row()
         .key(format!("recent-{}", chat.session_id))
         .w_full()
@@ -77,7 +77,7 @@ pub(crate) fn row_view(s: &State, t: &'static Tokens, chat: &Chat, open: bool) -
         .child(crate::rail_live_view::chat_icon(s, t, chat, c.background, 14.0, true))
         .child(
             focus_on_open(text(chat.label().to_owned()), on_screen)
-                .font(sans(16.0, 400.0, 24.0))
+                .font(TEXT_BASE)
                 .color(c.foreground)
                 .single_line()
                 .truncate()
@@ -90,7 +90,7 @@ pub(crate) fn row_view(s: &State, t: &'static Tokens, chat: &Chat, open: bool) -
         )
         .children(status);
     if !time.is_empty() {
-        line = line.child(text(time).font(sans(15.0, 400.0, 20.0)).color(c.muted_foreground));
+        line = line.child(text(time).font(TEXT_TOUCH).color(c.muted_foreground));
     }
     if on_screen {
         line = line.fill(c.secondary);
@@ -129,12 +129,10 @@ pub(crate) fn actions_sheet(s: &State, t: &'static Tokens, window: (f32, f32), l
         });
     }
     let reference = rail_menus::chat_reference(s, &chat);
-    let copied = id.clone();
     rows.push(mobile::sheet_row(t, glyph("Copy"), "Copy chat reference", false).key("recents-copy").on_press(
         move |s: &mut State, tx: &mut Tx| {
             tx.copy(reference.clone());
             s.close(RECENTS);
-            s.toasts.push(s.now, ui::overlay::ToastKind::Success, "Chat reference copied", Some(&copied));
         },
     ));
     if let Some((tab, _)) = open_chat_tabs(s).into_iter().find(|(_, session)| chat.shows(session)) {
@@ -161,7 +159,7 @@ pub(crate) fn actions_sheet(s: &State, t: &'static Tokens, window: (f32, f32), l
 fn rename_field(t: &Tokens, edit: &TextEdit, title: &str) -> El {
     let c = &t.colors;
     el().w_full().px(8.0).child(
-        text_input(edit, sans(16.0, 400.0, 24.0))
+        text_input(edit, TEXT_BASE)
             .single_line()
             .align_y(rune::Align::Center)
             .key(RENAME_FIELD)
@@ -225,7 +223,8 @@ impl State {
     /// opens; the drawer closes.
     pub(crate) fn recents_open(&mut self, row: &Chat, open: bool) {
         self.close(DRAWER);
-        if open && let Some((tab, _)) = open_chat_tabs(self).into_iter().find(|(_, s)| row.shows(s)) {
+        if open && let Some((tab, session)) = open_chat_tabs(self).into_iter().find(|(_, s)| row.shows(s)) {
+            self.chat_open_asked(&session);
             self.leave_quick_view("mobile-recents");
             self.route = crate::Route::Workspace;
             if let Some(leaf) = model::workspace::find_pane_containing_tab(self.session.workspace.root(), &tab) {

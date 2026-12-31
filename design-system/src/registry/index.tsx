@@ -1,16 +1,15 @@
 import * as C from '../previews/components'
+import * as Fb from '../previews/feedback'
 import * as F from '../previews/foundations'
-import * as M from '../previews/model-selector'
-import * as P from '../previews/patterns'
-import * as R from '../previews/status-rail'
-import * as S from '../previews/surfaces'
+import * as K from '../previews/kbd'
+import * as Mn from '../previews/menus'
+import * as O from '../previews/overlays'
 import * as T from '../previews/tokens'
 import type { CanvasEntry, CanvasSection } from './types'
 
 const THEMES = 'src/renderer/lib/themes'
 const INDEX_CSS = 'src/renderer/index.css'
 const UI = 'src/renderer/components/ui'
-const PICKER = 'src/renderer/components/chat/agent-model-selector'
 
 function tokens(id: string, name: string, list: readonly F.TokenSpec[], width = 480): CanvasEntry {
   return {
@@ -66,6 +65,7 @@ export const SECTIONS: CanvasSection[] = [
         id: 'color-chrome',
         title: 'Color: app chrome',
         entries: [
+          tokens('color.rail', 'Rail tokens', F.RAIL_TOKENS),
           tokens('color.sidebar', 'Sidebar tokens', F.SIDEBAR_TOKENS),
           tokens('color.project', 'Project tokens', F.PROJECT_TOKENS),
           tokens('color.status-bar', 'Status bar tokens', F.STATUS_BAR_TOKENS)
@@ -200,7 +200,7 @@ export const SECTIONS: CanvasSection[] = [
             name: 'Icon set',
             source: 'src/renderer/components/icons',
             width: 880,
-            height: 1248,
+            height: 1500,
             Preview: F.IconGrid
           }
         ]
@@ -210,7 +210,7 @@ export const SECTIONS: CanvasSection[] = [
   {
     id: 'components',
     title: 'Components',
-    description: 'Primitives from components/ui, mounted with mock props.',
+    description: 'Every primitive in components/ui, mounted with mock props.',
     groups: [
       {
         id: 'actions',
@@ -283,8 +283,16 @@ export const SECTIONS: CanvasSection[] = [
             name: 'Badges and counts',
             source: `${UI}/badge.tsx`,
             width: 520,
-            height: 184,
+            height: 140,
             Preview: C.Badges
+          },
+          {
+            id: 'kbd',
+            name: 'Kbd',
+            source: `${UI}/kbd.tsx`,
+            width: 520,
+            height: 312,
+            Preview: K.KbdPreview
           },
           {
             id: 'loading',
@@ -421,72 +429,9 @@ export const SECTIONS: CanvasSection[] = [
             width: 560,
             height: 432,
             Preview: C.MessagePreview
-          },
-          {
-            id: 'chat.status-rail',
-            name: 'Status rail in a chat',
-            source: 'src/renderer/components/chat/StatusChip.tsx',
-            width: 760,
-            height: 420,
-            Preview: R.StatusRailInChat
-          },
-          {
-            id: 'chat.status-rail.states',
-            name: 'Status rail segment states',
-            source: 'src/renderer/components/chat/StatusChip.tsx',
-            width: 320,
-            height: 200,
-            Preview: R.StatusRailStates
-          },
-          {
-            id: 'chat.model-selector.v1',
-            name: 'Model selector v1 (current)',
-            source: `${PICKER}/SelectorPanel.tsx`,
-            width: 720,
-            height: 520,
-            Preview: M.ModelSelectorV1
-          },
-          {
-            id: 'chat.model-selector.v2',
-            name: 'Model selector v2 (flag)',
-            source: `${PICKER}/SelectorPanelV2.tsx`,
-            width: 1120,
-            height: 680,
-            Preview: M.ModelSelectorV2
-          },
-          {
-            id: 'chat.model-selector.v2-rail',
-            name: 'Model selector v2 rail (flag)',
-            source: `${PICKER}/SelectorPanelV2.tsx`,
-            width: 1200,
-            height: 680,
-            Preview: M.ModelSelectorV2Rail
-          },
-          {
-            id: 'chat.model-selector.v2-many-agents',
-            name: 'Model selector v2, 14 agents (flag)',
-            source: `${PICKER}/SelectorPanelV2.tsx`,
-            width: 1200,
-            height: 680,
-            Preview: M.ModelSelectorV2ManyAgents
-          },
-          {
-            id: 'chat.model-selector.v2-composer',
-            name: 'Model selector v2 in the chat composer (flag)',
-            source: `${PICKER}/AgentModelSelector.tsx`,
-            width: 820,
-            height: 600,
-            Preview: M.ModelSelectorV2Composer
           }
         ]
-      }
-    ]
-  },
-  {
-    id: 'patterns',
-    title: 'Patterns',
-    description: 'Overlays, menus, feedback and forms composed from the primitives.',
-    groups: [
+      },
       {
         id: 'overlays',
         title: 'Overlays',
@@ -497,7 +442,7 @@ export const SECTIONS: CanvasSection[] = [
             source: `${UI}/dialog.tsx`,
             width: 480,
             height: 140,
-            Preview: P.DialogPreview
+            Preview: O.DialogPreview
           },
           {
             id: 'sheet',
@@ -505,15 +450,23 @@ export const SECTIONS: CanvasSection[] = [
             source: `${UI}/sheet.tsx`,
             width: 480,
             height: 116,
-            Preview: P.SheetPreview
+            Preview: O.SheetPreview
           },
           {
-            id: 'confirm-dialog',
-            name: 'ConfirmDialog',
-            source: 'src/renderer/components/ConfirmDialog.tsx',
+            id: 'mobile-sheet',
+            name: 'MobileSheet',
+            source: `${UI}/mobile-sheet.tsx`,
             width: 480,
-            height: 120,
-            Preview: P.ConfirmDialogPreview
+            height: 136,
+            Preview: O.MobileSheetPreview
+          },
+          {
+            id: 'image-gallery',
+            name: 'Image gallery lightbox',
+            source: `${UI}/image-gallery-lightbox.tsx`,
+            width: 480,
+            height: 148,
+            Preview: O.ImageGalleryPreview
           }
         ]
       },
@@ -527,7 +480,7 @@ export const SECTIONS: CanvasSection[] = [
             source: `${UI}/dropdown-menu.tsx`,
             width: 480,
             height: 180,
-            Preview: P.DropdownMenuPreview
+            Preview: Mn.DropdownMenuPreview
           },
           {
             id: 'command',
@@ -535,13 +488,21 @@ export const SECTIONS: CanvasSection[] = [
             source: `${UI}/command.tsx`,
             width: 520,
             height: 372,
-            Preview: P.CommandPreview
+            Preview: Mn.CommandPreview
+          },
+          {
+            id: 'animated-menu',
+            name: 'AnimatedMenuContent',
+            source: `${UI}/animated-menu-content.tsx`,
+            width: 480,
+            height: 156,
+            Preview: Mn.AnimatedMenuPreview
           }
         ]
       },
       {
         id: 'feedback',
-        title: 'Feedback and status',
+        title: 'Feedback',
         entries: [
           {
             id: 'toast',
@@ -549,89 +510,15 @@ export const SECTIONS: CanvasSection[] = [
             source: `${UI}/sonner.tsx`,
             width: 560,
             height: 216,
-            Preview: P.ToastPreview
+            Preview: Fb.ToastPreview
           },
           {
-            id: 'status',
-            name: 'Status',
-            source: 'src/renderer/components/sidebar/indicators.tsx',
-            width: 560,
-            height: 220,
-            Preview: P.StatusPreview
-          },
-          {
-            id: 'connection',
-            name: 'Connection states',
-            source: 'src/renderer/components/ssh/ssh-host-status.tsx',
+            id: 'progress',
+            name: 'ProgressBar',
+            source: `${UI}/progress-bar.tsx`,
             width: 520,
-            height: 348,
-            Preview: P.ConnectionStatesPreview
-          }
-        ]
-      },
-      {
-        id: 'forms',
-        title: 'Forms',
-        entries: [
-          {
-            id: 'form',
-            name: 'Settings form',
-            source: `${UI}/input.tsx`,
-            width: 480,
-            height: 532,
-            Preview: P.FormPreview
-          }
-        ]
-      }
-    ]
-  },
-  {
-    id: 'surfaces',
-    title: 'Product surfaces',
-    description:
-      'Small product parts with mock data. Store-bound surfaces (sidebar, palette, terminal, chat) are not mounted.',
-    groups: [
-      {
-        id: 'identity',
-        title: 'Identity',
-        entries: [
-          {
-            id: 'project-icon',
-            name: 'ProjectIcon',
-            source: 'src/renderer/components/ProjectIcon.tsx',
-            width: 480,
-            height: 220,
-            Preview: S.ProjectIcons
-          },
-          {
-            id: 'brand-mark',
-            name: 'TermulMark',
-            source: 'src/renderer/components/TermulMark.tsx',
-            width: 420,
-            height: 192,
-            Preview: S.BrandMark
-          }
-        ]
-      },
-      {
-        id: 'shell',
-        title: 'Shell',
-        entries: [
-          {
-            id: 'sidebar-rows',
-            name: 'Sidebar project rows',
-            source: 'src/renderer/components/sidebar/indicators.tsx',
-            width: 320,
-            height: 276,
-            Preview: S.SidebarRows
-          },
-          {
-            id: 'status-bar',
-            name: 'Status bar anatomy',
-            source: 'src/renderer/components/status-bar-hit.ts',
-            width: 680,
-            height: 272,
-            Preview: S.StatusBarAnatomy
+            height: 268,
+            Preview: Fb.ProgressPreview
           }
         ]
       }

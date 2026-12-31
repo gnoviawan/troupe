@@ -116,9 +116,13 @@ pub struct ApiRoute {
     /// The JSON request body.
     pub body: Option<SchemaFn>,
     pub reply: Reply,
-    /// `(status, description)` of refusals answered with a bare `{ error }`
-    /// body instead of the envelope.
+    /// `(status, description)` answered outside the envelope. They use the
+    /// bare `{ error }` shape unless `error_schema` overrides it.
     pub errors: &'static [(&'static str, &'static str)],
+    /// A route-specific schema shared by every entry in `errors` when the
+    /// default bare `{ error }` shape is too narrow (for example a non-error
+    /// 409 that uses the operation's normal reply shape).
+    pub error_schema: Option<SchemaFn>,
     pub security: Security,
 }
 
@@ -142,6 +146,7 @@ impl ApiRoute {
             body: None,
             reply: Reply::IpcEmpty,
             errors: &[],
+            error_schema: None,
             security: Security::Automatic,
         }
     }
@@ -189,6 +194,13 @@ impl ApiRoute {
 
     pub const fn errors(mut self, errors: &'static [(&'static str, &'static str)]) -> Self {
         self.errors = errors;
+        self
+    }
+
+    /// Document every entry in `errors` with this reply-side schema instead
+    /// of the default bare `{ error }` object.
+    pub const fn error_schema<T: JsonSchema>(mut self) -> Self {
+        self.error_schema = Some(reference::<T>);
         self
     }
 

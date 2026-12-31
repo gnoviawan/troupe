@@ -453,6 +453,7 @@ pub fn ws_requirement(request_type: &str) -> Requirement {
         | "devices.approve"
         | "devices.reject"
         | "devices.set_access"
+        | "device_set_can_approve"
         | "devices.restore"
         | "devices.forget"
         // A view-only device asks for itself; the handler checks it is an
@@ -494,7 +495,19 @@ pub fn ws_requirement(request_type: &str) -> Requirement {
         | "list_antigravity_usage"
         | "subagent_settings_get"
         | "get_chat_mcp_servers"
+        | "crew_requests"
+        | "crew_rules"
+        | "crew_always_asks"
+        | "crew_rule_offers"
+        | "crew_done_alone"
+        | "crew_routines"
+        | "crew_routine_runs"
+        | "crew_initiative"
         | "crew_list"
+        | "crew_group_messages"
+        | "crew_handoffs"
+        | "crew_member_memory"
+        | "crew_turn_steps"
         | "store_read"
         | "mark_chat_read" => Requirement::View,
         "store_write" | "store_delete" => Requirement::DeviceStore,
@@ -573,6 +586,8 @@ pub fn terminal_request_is_view(request_type: &str) -> bool {
     )
 }
 
+#[cfg(test)]
+mod peer_props_tests;
 #[cfg(test)]
 mod tests;
 

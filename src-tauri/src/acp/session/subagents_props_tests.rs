@@ -142,7 +142,7 @@ proptest! {
                     None
                 }
                 Op::Forget(chat) => {
-                    routes.forget_root(chat);
+                    drop(routes.forget_root(chat));
                     None
                 }
                 Op::Take(child) => Some(routes.take_open_calls(child)),

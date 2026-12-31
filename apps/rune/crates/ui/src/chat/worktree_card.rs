@@ -9,7 +9,8 @@ use rune::{El, col, icon, row, text};
 use theme::Tokens;
 use theme::icons::named;
 
-use crate::type_::{MICRO, mono, sans};
+use crate::ThinBar as _;
+use crate::type_::{MONO_XS_RELAXED, TEXT_XS, TEXT_XS_MEDIUM};
 
 fn glyph(name: &str) -> &'static rune::Icon {
     named(name).expect("bundled icon")
@@ -36,7 +37,7 @@ fn step(t: &Tokens, key: String, label: &str, detail: Option<&str>, state: Step)
         .child(mark)
         .min_w(0.0)
         // A long branch or path wraps inside the card rather than running past it.
-        .child(text(words).font(sans(12.0, 400.0, 16.0)).color(ink).wrap_anywhere().shrink().min_w(0.0))
+        .child(text(words).font(TEXT_XS).color(ink).wrap_anywhere().shrink().min_w(0.0))
 }
 
 /// The card for `card` with its log `lines`; `open` shows the detail, `toggle` flips it.
@@ -49,12 +50,12 @@ pub fn card<S: 'static>(
     toggle: impl Fn(&mut S) + 'static,
 ) -> El {
     let c = &t.colors;
-    let font = sans(12.0, 400.0, 16.0);
+    let font = TEXT_XS;
     let title = if card.running {
         crate::shimmer_text(t, card.title.clone(), font, false).min_w(0.0)
     } else {
         text(card.title.clone())
-            .font(sans(12.0, 500.0, 16.0))
+            .font(TEXT_XS_MEDIUM)
             .color(if card.failed { c.destructive } else { c.foreground })
             .single_line()
             .truncate()
@@ -69,7 +70,7 @@ pub fn card<S: 'static>(
         .child(icon(glyph("FolderGit2"), 13.0).color(if card.failed { c.destructive } else { c.muted_foreground }))
         .child(row().grow(1.0).min_w(0.0).child(title));
     if !card.trailing.is_empty() {
-        line = line.child(text(card.trailing.clone()).font(sans(MICRO, 400.0, 18.0)).color(c.muted_foreground));
+        line = line.child(text(card.trailing.clone()).font(TEXT_XS).color(c.muted_foreground));
     }
     // The whole row, chevron included, is the disclosure.
     let mut head = row()
@@ -114,7 +115,7 @@ pub fn card<S: 'static>(
         detail = detail.child(text(error.clone()).key(format!("{key}-error")).role("alert").font(font).color(c.destructive).wrap().w_full());
     }
     if !lines.is_empty() {
-        let log_font = mono(MICRO, 400.0, 19.5);
+        let log_font = MONO_XS_RELAXED;
         let mut log = col().w_full();
         if card.dropped > 0 {
             let s = if card.dropped == 1 { "" } else { "s" };
@@ -129,11 +130,12 @@ pub fn card<S: 'static>(
                 .w_full()
                 .max_h(160.0)
                 .radius(6.0)
-                .fill(c.background.alpha(0.6))
+                .fill(c.muted)
                 .px(8.0)
                 .py(6.0)
                 .scroll(rune::ScrollSpec { stick_bottom: card.running })
-                .child(log),
+                .child(log)
+                .thin_bar(t),
         );
     }
     body = body.child(detail);

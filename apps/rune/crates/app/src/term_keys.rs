@@ -9,6 +9,9 @@ use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
 
+/// The key bar's own key.
+pub(crate) const BAR: &str = "terminal-keys";
+
 /// `[visible label, bytes, spoken name]`, as React's `KEYS`.
 pub const KEYS: [(&str, &str, &str); 9] = [
     ("Esc", "\x1b", "Esc, escape"),
@@ -36,8 +39,6 @@ pub fn bar(s: &State, t: &'static Tokens, id: &str) -> El {
         .key("terminal-keys-toggle")
         .keyboard_focus_only()
         .preserve_focus_on_press(true)
-        .min_w(44.0)
-        .px(12.0)
         .expanded(expanded)
         .on_press(|s: &mut State| s.session.terms.keys_hidden = !s.session.terms.keys_hidden);
     let paste_id = id.to_owned();
@@ -49,10 +50,9 @@ pub fn bar(s: &State, t: &'static Tokens, id: &str) -> El {
         .key("terminal-keys-paste")
         .keyboard_focus_only()
         .preserve_focus_on_press(true)
-        .px(12.0)
         .on_press(move |s: &mut State, tx: &mut Tx| s.key_bar_paste(&paste_id, tx));
     let mut group = row()
-        .key("terminal-keys")
+        .key(BAR)
         .role("group")
         .label("Terminal keys")
         .w_full()

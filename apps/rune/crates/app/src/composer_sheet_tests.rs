@@ -71,3 +71,31 @@ fn the_phone_add_sheet_counts_the_servers_it_has() {
         "the Connectors row counts the one server instead of saying \"None added\": {texts:?}"
     );
 }
+
+#[test]
+fn a_sheet_rows_words_wrap_whole_on_the_smallest_phone() {
+    const TITLE: &str = "Continue in another agent";
+    const SUBTITLE: &str = "Hand this conversation to an agent on this computer";
+    fn view(_: &(), _: &mut rune::Cx<()>) -> rune::El {
+        let t = theme::tokens("termul", true);
+        rune::col().w(320.0).child(crate::composer_sheet::sheet_row(t, "row", rune::row().size(32.0, 32.0), TITLE, SUBTITLE, true))
+    }
+    let mut rt = rune::Runtime::new((), view, (320.0, 400.0), rune::Env::new(true, 1.0));
+    rt.frame(0.0);
+    let words = |words: &str| rt.elements().into_iter().find(|e| e.text.as_deref() == Some(words)).expect("drawn");
+    let (title, subtitle) = (words(TITLE), words(SUBTITLE));
+    assert!(!title.text_cut && !subtitle.text_cut, "nothing is cut");
+    assert!(subtitle.rect[3] > title.rect[3], "the subtitle takes a second line");
+}
+
+#[test]
+fn a_new_connection_asks_again_for_a_registry_the_old_one_never_answered() {
+    let (mut s, _) = chat();
+    assert!(s.session.chat.acp.mcp_read_pending && !s.session.chat.acp.mcp_servers_loaded);
+    s.session.sync.sent.clear();
+    s.begin();
+    let reads = s.session.sync.sent.iter().filter(|command| {
+        matches!(command, Command::Call { kind: WsRequestType::StoreRead, payload, .. } if payload["key"] == model::settings::mcp::KEY)
+    });
+    assert_eq!(reads.count(), 1);
+}

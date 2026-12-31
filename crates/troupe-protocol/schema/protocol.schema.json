@@ -834,6 +834,10 @@
         "approval": {
           "$ref": "#/$defs/DeviceApproval"
         },
+        "canApprove": {
+          "description": "Whether the device may answer permission requests now. The projection\nis the effective capability: owner-enabled, approved, non-revoked and\nfull-control. A view-only device is always false here even when its\nstored owner preference is on for a later upgrade.",
+          "type": "boolean"
+        },
         "changesRequested": {
           "description": "An approved view-only device that signed in through Troupe Connect and\nasks to make changes. The owner approves it with `devices.approve` and\nthe six-digit code shown on the device, or declines it with\n`devices.reject`, which keeps the device view-only.",
           "type": "boolean"
@@ -890,6 +894,20 @@
         }
       },
       "required": ["deviceId"],
+      "type": "object"
+    },
+    "DeviceSetCanApprovePayload": {
+      "additionalProperties": false,
+      "description": "`device_set_can_approve` request payload: change whether an approved\ndevice may answer permission requests. The reply is the updated\n[`DevicePublic`]. The request is ledgered and therefore needs a\n`command_id` on the outer frame.",
+      "properties": {
+        "canApprove": {
+          "type": "boolean"
+        },
+        "deviceId": {
+          "type": "string"
+        }
+      },
+      "required": ["deviceId", "canApprove"],
       "type": "object"
     },
     "DevicesApprovePayload": {
@@ -1299,6 +1317,11 @@
       "required": ["method", "path"],
       "type": "object"
     },
+    "ListedChatKind": {
+      "description": "What a listed chat with no project is: a quick chat, or a crew member's\nhome chat, which belongs to Crew and to no list of quick chats.",
+      "enum": ["quick", "crew"],
+      "type": "string"
+    },
     "McpCapabilities": {
       "additionalProperties": true,
       "description": "MCP transports the agent accepts.",
@@ -1365,8 +1388,7 @@
           "type": "boolean"
         },
         "kind": {
-          "const": "quick",
-          "type": "string"
+          "$ref": "#/$defs/ListedChatKind"
         },
         "lastActivityAt": {
           "format": "uint64",
@@ -1495,6 +1517,25 @@
         }
       },
       "type": "object"
+    },
+    "PromptOrigin": {
+      "description": "What a turn the host sent to a crew member's chat is for.",
+      "properties": {
+        "id": {
+          "description": "The id of the routine, the idea or the group; of a hand-off, that of\nits turn.",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/PromptOriginKind"
+        }
+      },
+      "required": ["kind", "id"],
+      "type": "object"
+    },
+    "PromptOriginKind": {
+      "description": "Why the host sent a turn to a crew member's chat.",
+      "enum": ["routine", "idea", "group", "handoff"],
+      "type": "string"
     },
     "PushConfigPayload": {
       "type": "object"
@@ -1722,6 +1763,11 @@
         "logEpoch": {
           "type": "string"
         },
+        "pendingConsents": {
+          "description": "The host's own browser and Computer Use requests still waiting. A host\nthat leaves this out doesn't list them.",
+          "items": true,
+          "type": "array"
+        },
         "pendingElicitations": {
           "items": true,
           "type": "array"
@@ -1764,6 +1810,11 @@
         },
         "logEpoch": {
           "type": "string"
+        },
+        "pendingConsents": {
+          "description": "The host's own browser and Computer Use requests still waiting. A host\nthat leaves this out doesn't list them.",
+          "items": true,
+          "type": "array"
         },
         "pendingElicitations": {
           "items": true,
@@ -2456,6 +2507,10 @@
         "content": {
           "items": true,
           "type": "array"
+        },
+        "origin": {
+          "$ref": "#/$defs/PromptOrigin",
+          "description": "Only on a turn the host sent for a routine, an idea, a group or a\nhand-off; never on one a person sent from the chat. Records of older\nhosts have none."
         },
         "sessionId": {
           "type": "string"
@@ -3175,8 +3230,7 @@
           "type": "string"
         },
         "details": {
-          "$ref": "#/$defs/ProjectBusyDetails",
-          "description": "Set on `project_busy`: the live entities bound to the project."
+          "description": "What else the client needs, shaped by `code`: `ProjectBusyDetails` on\n`project_busy`, `{currentRevision}` on `REVISION_CONFLICT`, `{issues}`\non `VALIDATION_ERROR`. Hosts add shapes, so any JSON is accepted."
         },
         "message": {
           "type": "string"
@@ -3420,6 +3474,7 @@
         "devices.approve",
         "devices.reject",
         "devices.set_access",
+        "device_set_can_approve",
         "devices.request_changes",
         "devices.restore",
         "devices.forget",
@@ -3469,12 +3524,51 @@
         "get_chat_mcp_servers",
         "set_chat_mcp_servers",
         "crew_list",
+        "crew_requests",
+        "crew_request_edit",
+        "crew_rules",
+        "crew_rule_set_enabled",
+        "crew_rule_delete",
+        "crew_rule_from_request",
+        "crew_always_asks",
+        "crew_routines",
+        "crew_routine_runs",
+        "crew_routine_save",
+        "crew_routine_approve",
+        "crew_routine_set_enabled",
+        "crew_routine_seen",
+        "crew_routine_run_now",
+        "crew_routine_cancel_run",
+        "crew_routine_delete",
+        "crew_routine_ask",
+        "crew_app_checks",
+        "crew_app_sample",
+        "crew_initiative",
+        "crew_initiative_set",
+        "crew_look_save",
+        "crew_look_delete",
+        "crew_idea_start",
+        "crew_idea_answer",
+        "crew_topic_unmute",
+        "crew_rule_offers",
+        "crew_rule_offer_answer",
+        "crew_done_alone",
         "crew_member_upsert",
         "crew_member_let_go",
         "crew_group_upsert",
         "crew_group_delete",
+        "crew_group_messages",
+        "crew_turn_steps",
+        "crew_group_send",
+        "crew_turn_stop",
+        "crew_turn_retry",
+        "crew_turn_continue",
+        "crew_handoffs",
         "crew_set_paused",
         "crew_member_open_chat",
+        "crew_member_memory",
+        "crew_member_memory_add",
+        "crew_member_memory_remove",
         "list_claude_accounts",
         "list_claude_usage",
         "set_default_claude_account",

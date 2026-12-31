@@ -8,7 +8,7 @@ use model::workspace::Tab;
 use rune::{El, Key, KeyEvent, TextEdit, Tx, col, icon, row, text, text_input};
 use theme::Tokens;
 use ui::mobile::{self, TOUCH};
-use ui::type_::sans;
+use ui::type_::{TEXT_BASE, TEXT_TOUCH};
 
 use crate::{DRAWER, State};
 
@@ -71,7 +71,7 @@ pub fn list(s: &State, t: &'static Tokens) -> El {
         // `my-auto … text-center text-sm`, at the phone's 15 px floor.
         return list.grow(1.0).center().child(
             text("No open terminals")
-                .font(sans(15.0, 400.0, 22.0))
+                .font(TEXT_TOUCH)
                 .color(c.muted_foreground)
                 .px(16.0)
                 .py(24.0),
@@ -104,7 +104,7 @@ fn terminal_row(s: &State, t: &'static Tokens, r: &TerminalRow, active: bool) ->
         .items_center()
         .radius(TOUCH / 2.0)
         .child(icon(glyph("TerminalSquare"), 16.0).color(c.foreground).a11y_hidden())
-        .child(text(shown.clone()).font(sans(16.0, 400.0, 24.0)).color(c.foreground).single_line().truncate().grow(1.0).min_w(0.0))
+        .child(text(shown.clone()).font(TEXT_BASE).color(c.foreground).single_line().truncate().grow(1.0).min_w(0.0))
         .on_press(move |s: &mut State| s.drawer_select_terminal(&pane, &tab));
     if active {
         select = select.fill(c.secondary).focus_selected(true).autofocus();
@@ -129,7 +129,7 @@ fn terminal_row(s: &State, t: &'static Tokens, r: &TerminalRow, active: bool) ->
 /// The inline rename field (`min-h-11 w-28 … text-base`): Return saves, Escape cancels.
 fn rename_field(t: &Tokens, edit: &TextEdit, spoken: &str) -> El {
     let c = &t.colors;
-    text_input(edit, sans(16.0, 400.0, 24.0))
+    text_input(edit, TEXT_BASE)
         .single_line()
         .align_y(rune::Align::Center)
         .key(RENAME_FIELD)

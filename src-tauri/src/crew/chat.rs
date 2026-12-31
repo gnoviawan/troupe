@@ -1,10 +1,14 @@
 //! A member's one home chat (`crew_member_open_chat`): opened in the
 //! member's home folder on the agent, model, mode and config options of its
 //! `brain`, with no project, and recorded on the member. Opening again
-//! answers the recorded chat while it is live or saved.
+//! answers the recorded chat while an agent owns it or its history holds a
+//! message or tool call. A chat with neither was opened and never used, so
+//! no agent can resume it: a new chat is opened and recorded instead. The
+//! unused chat is left as it is, bound to no member and in no chat list.
 //!
-//! The chat is a quick chat with no quick-chat folder, so every chat list
-//! shows it and deleting it never deletes the home folder.
+//! The chat is stored as a quick chat with no quick-chat folder, so deleting
+//! it never deletes the home folder. Chat lists show it apart from the quick
+//! chats (see [`super::listing`]).
 //!
 //! An open is bound to the hire it started for (the member's `createdAt`):
 //! when that member is let go while the agent starts, even if the same id
@@ -15,15 +19,16 @@
 
 use agent_client_protocol::schema::v1::SessionConfigOption;
 
+use super::asking::opening_ask_rules;
 use super::model::{CrewError, CrewMember, MemberId};
 use super::store::CrewStore;
-use crate::acp::chat_turn::{live_owner, open_host_chat, OpenChatError, OpenedChat};
+use crate::acp::chat_turn::{live_owner, open_host_chat_resolving, OpenChatError, OpenedChat};
 use crate::acp::claude_agent::LaunchChat;
 use crate::acp::config::{AgentConfig, AgentId, SessionId};
 use crate::acp::manager::SessionCreationContext;
 use crate::acp::orchestrator::SubagentProfile;
-use crate::acp::session_persistence::UNASSIGNED_PROJECT_ID;
-use crate::acp::{AcpManager, SpawnScope};
+use crate::acp::session_persistence::{SessionMetadata, UNASSIGNED_PROJECT_ID};
+use crate::acp::{AcpManager, SessionPersistenceError, SpawnScope};
 use crate::logging::redact_session_id;
 
 /// Resolves a `brain.agentId` to its launch config.
@@ -76,7 +81,7 @@ impl From<CrewError> for OpenMemberChatError {
     }
 }
 
-/// The member's home chat id: the recorded one while it is live or saved,
+/// The member's home chat id: the recorded one while it is live or used,
 /// else a new chat recorded on the member.
 pub async fn open_member_chat(
     acp: &AcpManager,
@@ -94,7 +99,8 @@ pub async fn open_member_chat(
     let member = view.state.member(member_id).cloned().ok_or_else(unknown)?;
     let hire = member.created_at;
     if let Some(chat) = member.chat_id.as_deref() {
-        if chat_exists(acp, chat).await {
+        if resumable(acp, chat).await {
+            save_member_apps(acp, &member, chat).await;
             return Ok(chat.to_string());
         }
         log::info!("[crew] the home chat of {id} is gone; opening a new one");
@@ -111,7 +117,7 @@ pub async fn open_member_chat(
             CrewError::Io(format!("the home of {id} could not be made ready: {error}"))
         })?;
     let cwd = crate::path_validation::strip_verbatim_prefix(&home.to_string_lossy()).into_owned();
-    let OpenedChat { agent_id, created } = open_host_chat(
+    let OpenedChat { agent_id, created } = open_host_chat_resolving(
         acp,
         config,
         SpawnScope {
@@ -119,10 +125,11 @@ pub async fn open_member_chat(
             chat: LaunchChat::None,
         },
         cwd,
-        crate::acp::thread_control::host_mcp_servers(UNASSIGNED_PROJECT_ID),
+        |agent| acp.mcp_servers_for_ids(&member.mcp_servers, Some(agent)),
         SessionCreationContext {
             project_id: Some(UNASSIGNED_PROJECT_ID.to_string()),
             home_chat: Some(home),
+            ask_rules: opening_ask_rules(&member),
             ..SessionCreationContext::default()
         },
         "crew",
@@ -133,6 +140,7 @@ pub async fn open_member_chat(
         OpenChatError::Session(error) => OpenMemberChatError::ChatDidNotOpen(error),
     })?;
     let chat = created.session_id;
+    save_member_apps(acp, &member, &chat.0).await;
     apply_brain(
         acp,
         &agent_id,
@@ -141,6 +149,16 @@ pub async fn open_member_chat(
         created.config_options.as_deref(),
     )
     .await;
+    store
+        .opened_chat(
+            acp,
+            &member,
+            &agent_id,
+            &chat,
+            created.modes,
+            created.config_options,
+        )
+        .await;
     name_chat(acp, &agent_id, &chat, &member).await;
     if let Err(error) = store.set_member_chat(&id, hire, Some(&chat.0)) {
         log::warn!(
@@ -151,11 +169,28 @@ pub async fn open_member_chat(
         store.remove_unowned_empty_home(&id);
         return Err(error.into());
     }
+    let current = store.state().member(member_id).cloned();
+    if let Some(current) = current {
+        save_member_apps(acp, &current, &chat.0).await;
+    }
     log::info!(
         "[crew] opened home chat {} of {id} on agent {agent_id}",
         redact_session_id(&chat.0)
     );
     Ok(chat.0)
+}
+
+/// Save ids only, including missing/disabled entries for a later reopen.
+/// History may be unavailable or gone; keep the successful open/upsert and
+/// retry from the member record on the next host reopen.
+pub async fn save_member_apps(
+    acp: &AcpManager,
+    member: &CrewMember,
+    chat: &str,
+) {
+    if acp.set_chat_mcp_server_ids(chat, Some(member.mcp_servers.clone())).await.is_err() {
+        log::warn!("[crew] could not save the member chat apps; retrying on host reopen");
+    }
 }
 
 /// Stop the agent of a chat no member took and delete the chat.
@@ -171,15 +206,46 @@ async fn discard(acp: &AcpManager, agent_id: &AgentId, chat: &SessionId) {
     let _ = acp.kill(agent_id).await;
 }
 
-/// Whether `chat` is live on an agent or saved in the history.
-async fn chat_exists(acp: &AcpManager, chat: &str) -> bool {
-    let saved = acp
-        .persistence()
-        .is_some_and(|persistence| persistence.metadata(chat).is_ok());
-    saved
-        || live_owner(acp, &SessionId(chat.to_string()))
-            .await
-            .is_some()
+/// Whether the recorded home chat can still be answered: an agent owns it,
+/// or its saved history holds a message or tool call an agent can resume.
+/// Reads only the in-memory catalog. A failed read keeps the chat, so a used
+/// chat is never replaced on a guess.
+async fn resumable(acp: &AcpManager, chat: &str) -> bool {
+    if live_owner(acp, &SessionId(chat.to_string()))
+        .await
+        .is_some()
+    {
+        return true;
+    }
+    let Some(persistence) = acp.persistence() else {
+        return false;
+    };
+    match persistence.metadata(chat) {
+        Ok(metadata) => {
+            let used = used(&metadata);
+            if !used {
+                log::info!(
+                    "[crew] home chat {} has no live agent and no message; leaving it unbound",
+                    redact_session_id(chat)
+                );
+            }
+            used
+        }
+        Err(SessionPersistenceError::SessionNotFound) => false,
+        Err(error) => {
+            log::warn!(
+                "[crew] home chat {} could not be read ({error}); keeping it",
+                redact_session_id(chat)
+            );
+            true
+        }
+    }
+}
+
+/// Whether a saved chat holds a message or tool call. A log recovered past
+/// its saved counts is not counted yet and counts as used.
+pub(super) fn used(metadata: &SessionMetadata) -> bool {
+    metadata.may_have_messages() || metadata.tool_count > 0
 }
 
 /// The member's model, mode and config options, each best-effort, the way a

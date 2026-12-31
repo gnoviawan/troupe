@@ -2,6 +2,7 @@
 //! the form view), and the OAuth paste-back (`McpOAuthPasteDialog.tsx`), which opens for a web
 //! sign-in once the host knows its link.
 
+use ui::ThinBar as _;
 use ui::overlay::FieldMenu as _;
 use model::acp::Event;
 use model::settings::mcp::{self as rules, Auth, Draft, Field, Kind, Local, Object, Remote, Row, Transport};
@@ -10,7 +11,7 @@ use serde_json::{Value, json};
 use theme::Tokens;
 use ui::overlay::{Dialog, Select};
 use ui::settings::{Tone, toned_notice};
-use ui::type_::{mono, sans};
+use ui::type_::{MONO_XS, TEXT_SM, TEXT_SM_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM};
 use ui::{Button, ButtonSize, ButtonVariant, Input};
 
 use crate::State;
@@ -21,6 +22,8 @@ pub const DIALOG: &str = "settings-mcp-dialog";
 pub const PASTE: &str = "settings-mcp-paste";
 const AUTH_SELECT: &str = "mcp-auth";
 const TRANSPORT_SELECT: &str = "mcp-transport";
+/// The paste dialog's copy button in [`State::mark_copied`].
+const COPY_LINK: &str = "mcp-sign-in-link";
 const COMMAND_STARTERS: [&str; 3] = ["npx -y", "uvx", "docker run -i --rm"];
 
 /// A name and value row of the form.
@@ -57,6 +60,9 @@ pub struct ServerDialog {
     /// Save was pressed on an invalid form: its errors show from then on.
     pub show_errors: bool,
     pub saving: bool,
+    /// The user typed before something filled the fields again: the JSON view, a command starter
+    /// or another sign-in method.
+    pub carried: bool,
     /// The JSON view, while it shows instead of the form.
     pub json: Option<crate::settings_mcp_json::JsonView>,
 }
@@ -78,8 +84,15 @@ impl ServerDialog {
             advanced,
             show_errors: false,
             saving: false,
+            carried: false,
             json: None,
         }
+    }
+
+    /// Whether the user typed in the form or the JSON.
+    pub(crate) fn typed(&self) -> bool {
+        let rows = self.headers.iter().chain(&self.env).flat_map(|r| [&r.name, &r.value]);
+        self.carried || ui::overlay::typed([&self.name, &self.url, &self.command].into_iter().chain(rows).chain(self.json.as_ref().map(|j| &j.text)))
     }
 
     /// The form as a draft; the transport follows the URL until the user picks one (`withUrl`).
@@ -213,8 +226,10 @@ impl State {
         }
     }
 
-    fn with_dialog(&mut self, f: impl FnOnce(&mut ServerDialog)) {
+    pub(crate) fn with_dialog(&mut self, f: impl FnOnce(&mut ServerDialog)) {
         if let Some(dialog) = &mut self.mcp_ui.dialog {
+            // The change can fill a field again, which reads as untouched ([`ServerDialog::typed`]).
+            dialog.carried = dialog.typed();
             f(dialog);
         }
     }
@@ -278,15 +293,15 @@ impl State {
 }
 
 fn label(t: &Tokens, words: &str) -> El {
-    text(words.to_owned()).font(sans(14.0, 500.0, 16.0)).color(t.colors.foreground)
+    text(words.to_owned()).font(TEXT_SM_MEDIUM).color(t.colors.foreground)
 }
 
 fn hint(t: &Tokens, words: &str) -> El {
-    text(words.to_owned()).font(sans(12.0, 400.0, 16.0)).color(t.colors.muted_foreground).wrap()
+    text(words.to_owned()).font(TEXT_XS).color(t.colors.muted_foreground).wrap()
 }
 
 fn field_error(t: &Tokens, errors: &[(Field, String)], field: Field) -> Option<El> {
-    errors.iter().find(|(f, _)| *f == field).map(|(_, m)| text(m.clone()).role("alert").font(sans(12.0, 400.0, 16.0)).color(t.colors.destructive).wrap())
+    errors.iter().find(|(f, _)| *f == field).map(|(_, m)| text(m.clone()).role("alert").font(TEXT_XS).color(t.colors.destructive).wrap())
 }
 
 fn block(key: &str, parts: Vec<Option<El>>) -> El {
@@ -313,11 +328,11 @@ fn kind_picker(t: &Tokens, kind: Kind, phone: bool) -> El {
             .padding(16.0)
             .radius(12.0)
             .items_stretch()
-            .child(text(title).font(sans(14.0, 500.0, 20.0)).color(c.foreground))
+            .child(text(title).font(TEXT_SM_MEDIUM).color(c.foreground))
             .child(hint(t, description))
-            .child(text(example).font(mono(12.0, 400.0, 16.0)).color(c.muted_foreground).wrap().mt(4.0))
+            .child(text(example).font(MONO_XS).color(c.muted_foreground).wrap().mt(4.0))
             .on_press(move |s: &mut State| s.with_dialog(|d| d.kind = value));
-        option = if chosen { option.fill(c.secondary).border(1.0, c.foreground.alpha(0.2)) } else { option.border(1.0, c.border).hover(c.foreground.alpha(0.03)) };
+        option = if chosen { option.fill(c.secondary).border(1.0, c.foreground.alpha(0.2)) } else { option.border(1.0, c.border).hover(c.foreground.alpha(0.03)).press(c.foreground.alpha(0.06)) };
         group = group.child(if phone { option } else { option.grow(1.0).min_w(0.0) });
     }
     group
@@ -362,7 +377,7 @@ fn rows(t: &Tokens, list: &[RowEdit], key: &str, noun: &str, placeholders: (&str
         });
         let mut line = col().key(format!("row-{i}")).w_full().gap(4.0).items_stretch().child(row().key("fields").w_full().gap(8.0).items_center().child(name).child(value).child(remove));
         if let Some(problem) = problem {
-            line = line.child(text(problem).font(sans(12.0, 400.0, 16.0)).color(c.warning));
+            line = line.child(text(problem).font(TEXT_XS).color(c.warning));
         }
         out = out.child(line);
     }
@@ -434,7 +449,7 @@ fn remote_fields(s: &State, t: &'static Tokens, d: &ServerDialog, errors: &[(Fie
         .gap(6.0)
         .items_center()
         .child(rune::icon(chevron, 14.0).color(c.secondary_foreground).a11y_hidden())
-        .child(text("Advanced").font(sans(14.0, 400.0, 20.0)).color(c.secondary_foreground))
+        .child(text("Advanced").font(TEXT_SM).color(c.secondary_foreground))
         .on_press(|s: &mut State| s.with_dialog(|d| d.advanced = !d.advanced));
     let mut advanced = col().key("advanced").w_full().items_stretch().border_sides([1.0, 0.0, 1.0, 0.0], c.border).child(trigger);
     if open {
@@ -553,11 +568,12 @@ pub fn server_dialog(s: &State, t: &'static Tokens, phone: bool, height: f32, la
     Dialog::new("mcp-server-dialog", if adding { "Add MCP server" } else { "Edit MCP server" })
         .description(if adding { "Where does this server run? The setup page or README usually tells you." } else { "Change how Troupe reaches this server." })
         .width(576.0)
-        .child(col().key("mcp-form-scroll").w_full().max_h((height * 0.9 - DIALOG_CHROME).max(160.0)).child(body).scroll(rune::ScrollSpec { stick_bottom: false }))
+        .child(col().key("mcp-form-scroll").w_full().max_h((height * 0.9 - DIALOG_CHROME).max(160.0)).child(body).scroll(rune::ScrollSpec { stick_bottom: false }).thin_bar(t))
         .footer(json_link)
         .footer(cancel)
         .footer(save)
         .open(true)
+        .keep_typed(d.typed())
         .on_close(|s: &mut State| s.close_mcp_dialog())
         .build(t, layer);
     layer.extend(menus);
@@ -572,20 +588,23 @@ pub fn paste_dialog(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
     let redirect = pending["redirectUri"].as_str().unwrap_or_default();
     let name = pending["serverName"].as_str().unwrap_or_default();
     let (open_url, copy_url) = (auth_url.clone(), auth_url.clone());
+    // By the link: another sign-in can take this one's place.
+    let copy_key = format!("{COPY_LINK} {auth_url}");
+    let (copy_label, copy_glyph) = s.copy_words(&copy_key, "Copy");
     let link = row()
         .key("link")
         .w_full()
         .gap(8.0)
         .items_center()
-        .child(text(auth_url).font(mono(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate().min_w(0.0).grow(1.0).px(8.0).py(6.0).radius(6.0).fill(c.muted.alpha(0.4)).border(1.0, c.border.alpha(0.6)))
+        .child(text(auth_url).font(MONO_XS).color(c.muted_foreground).single_line().truncate().min_w(0.0).grow(1.0).px(8.0).py(6.0).radius(6.0).fill(c.muted.alpha(0.4)).border(1.0, c.border.alpha(0.6)))
         .child(Button::new("Open").variant(ButtonVariant::Outline).size(ButtonSize::Sm).build(t).key("open").on_press(move |_: &mut State, tx: &mut Tx| {
             if let Err(e) = tx.open_url(&open_url) {
                 log::warn!("[settings.McpOAuthPasteDialog] the sign-in page did not open: {e}");
             }
         }))
-        .child(Button::new("Copy").variant(ButtonVariant::Outline).size(ButtonSize::Sm).build(t).key("copy").on_press(move |s: &mut State, tx: &mut Tx| {
+        .child(Button::new(copy_label).icon(copy_glyph).variant(ButtonVariant::Outline).size(ButtonSize::Sm).build(t).key("copy").on_press(move |s: &mut State, tx: &mut Tx| {
             tx.copy(copy_url.clone());
-            s.toasts.push(s.now, ui::overlay::ToastKind::Success, "Sign-in link copied", None);
+            s.mark_copied(&copy_key, tx);
         }));
     let final_error = paste.error.as_ref().is_some_and(|(_, f)| *f);
     let input = Input::new(&paste.address)
@@ -601,7 +620,7 @@ pub fn paste_dialog(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         .gap(16.0)
         .items_stretch()
         .child(link)
-        .child(block("address-field", vec![Some(text("Paste the redirect address").font(sans(12.0, 500.0, 16.0)).color(c.foreground)), Some(input), Some(hint(t, "A browser on the same machine as Troupe finishes by itself, and this dialog closes."))]));
+        .child(block("address-field", vec![Some(text("Paste the redirect address").font(TEXT_XS_MEDIUM).color(c.foreground)), Some(input), Some(hint(t, "A browser on the same machine as Troupe finishes by itself, and this dialog closes."))]));
     if let Some((message, _)) = &paste.error {
         body = body.child(toned_notice(t, "paste-error", Tone::Danger, message));
     }

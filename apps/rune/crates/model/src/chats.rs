@@ -81,6 +81,13 @@ impl Chat {
         self.kind.as_deref() == Some("quick")
     }
 
+    /// A crew member's home chat (`kind: "crew"`). It opens like a quick chat and belongs to
+    /// Crew, so no chat list, search or palette shows it.
+    #[must_use]
+    pub fn is_crew(&self) -> bool {
+        self.kind.as_deref() == Some("crew")
+    }
+
     /// The user chose this title (`titleSource: local_alias`), so it is never a placeholder.
     #[must_use]
     pub fn is_local_alias(&self) -> bool {
@@ -125,9 +132,15 @@ impl Chat {
 pub struct Chats {
     list: Vec<Chat>,
     pub is_loaded: bool,
+    /// See [`Chats::set_local`]; also in `list`.
+    local: Vec<Chat>,
     /// Moves on every write to `list` and never comes back to an old value, so equal
     /// revisions mean the same list.
     rev: u64,
+}
+
+fn newest_first(list: &mut [Chat]) {
+    list.sort_by(|a, b| b.last_activity_at.total_cmp(&a.last_activity_at).then_with(|| a.session_id.cmp(&b.session_id)));
 }
 
 fn next_rev() -> u64 {
@@ -137,7 +150,7 @@ fn next_rev() -> u64 {
 
 impl Default for Chats {
     fn default() -> Self {
-        Self { list: Vec::new(), is_loaded: false, rev: next_rev() }
+        Self { list: Vec::new(), local: Vec::new(), is_loaded: false, rev: next_rev() }
     }
 }
 
@@ -149,19 +162,34 @@ impl PartialEq for Chats {
 
 impl Chats {
     /// Replaces the list with a reply, ordered newest first (ties by id, so a
-    /// reload paints the same order).
+    /// reload paints the same order). The host lists a crew chat with no project, so that an
+    /// older client files it nowhere; here it gets back the sentinel its session has.
     pub fn replace(&mut self, mut list: Vec<Chat>) {
-        list.sort_by(|a, b| {
-            b.last_activity_at
-                .total_cmp(&a.last_activity_at)
-                .then_with(|| a.session_id.cmp(&b.session_id))
-        });
+        for chat in list.iter_mut().filter(|c| c.is_crew() && c.project().is_none()) {
+            chat.project_id = Some(UNASSIGNED_PROJECT.to_owned());
+        }
+        list.extend(self.local.iter().cloned());
+        newest_first(&mut list);
         // A reply equal to the list keeps the revision, so the rail's cache stamp holds.
         if self.list != list {
             self.list = list;
             self.rev = next_rev();
         }
         self.is_loaded = true;
+    }
+
+    /// The chats only this client has: launches that failed, which the host never listed. They
+    /// stay in the list whatever it answers, until they are no longer given here.
+    pub fn set_local(&mut self, local: Vec<Chat>) {
+        if self.local == local {
+            return;
+        }
+        let old = std::mem::replace(&mut self.local, local);
+        let local = self.local.clone();
+        let list = self.list_mut();
+        list.retain(|chat| !old.iter().any(|o| o.session_id == chat.session_id));
+        list.extend(local);
+        newest_first(list);
     }
 
     /// Every chat, newest first.
@@ -182,11 +210,13 @@ impl Chats {
         self.rev
     }
 
-    /// The project's chats, newest first.
+    /// The project's chats, newest first, without the ones another program started (an agent's
+    /// own command line, mirrored by older clients). The unassigned sentinel gives a quick chat's `@` menu
+    /// the other chats with no project; a crew chat has it too, and is not one of them.
     pub fn of_project<'a>(&'a self, project_id: &'a str) -> impl Iterator<Item = &'a Chat> + 'a {
         self.list
             .iter()
-            .filter(move |c| c.project_id.as_deref() == Some(project_id))
+            .filter(move |c| c.project_id.as_deref() == Some(project_id) && !c.discovered && !c.is_crew())
     }
 
     pub fn quick(&self) -> impl Iterator<Item = &Chat> {

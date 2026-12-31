@@ -7,6 +7,7 @@
 //! The text is virtualised over 32-line chunks (`docs/rune/decisions.md`, "Code editor"):
 //! a chunk is one virtual row, so typing inside a chunk never changes the row count.
 
+use crate::ThinBar as _;
 use crate::overlay::FieldMenu as _;
 use std::cell::Cell;
 use std::ops::Range;
@@ -18,7 +19,7 @@ use troupe_editor::{Command, line_len, wrap};
 
 use super::keys::Outcome;
 use super::{Editors, Field, HtmlMode};
-use crate::type_::{mono, sans};
+use crate::type_::{TEXT_SM, TEXT_XS, mono};
 
 /// Lines per virtual row.
 pub const CHUNK: usize = 32;
@@ -26,7 +27,7 @@ pub const CHUNK: usize = 32;
 pub const LINE: f32 = 20.8;
 const FONT: TextStyle = mono(13.0, 400.0, LINE);
 /// `.cm-line`'s left padding and `.cm-content`'s top padding.
-const PAD_LEFT: f32 = 6.0;
+pub(super) const PAD_LEFT: f32 = 6.0;
 const PAD_TOP: f32 = 4.0;
 
 thread_local! {
@@ -34,7 +35,7 @@ thread_local! {
 }
 
 /// The width of one character of the editor face.
-fn advance() -> f32 {
+pub(super) fn advance() -> f32 {
     ADVANCE.with(|a| {
         if a.get() == 0.0 {
             let (w, _) = rune::text::measure(&"0".repeat(100), &[], FONT, None);
@@ -79,12 +80,26 @@ pub struct PreviewHost<'a, S> {
     /// Show in File Manager on the unsupported-file view: Some only on the desktop while the
     /// host is this machine (`isTauriContext()`; the app hands it the explorer's `reveal`).
     pub reveal: Option<fn(&mut S, &str)>,
+    /// The document view fills the pane instead of the boxed column (`markdownFullWidth`).
+    pub full_width: bool,
+    /// The toolbar's full-width toggle. None hides it.
+    pub on_full_width: Option<fn(&mut S, bool)>,
+    /// A code block's Copy and its Copied tick. Without them Copy still writes the clipboard.
+    pub on_copy: Option<crate::markdown::OnCopy<S>>,
+    pub copied: Option<crate::markdown::Copied>,
+}
+
+impl<'a, S> PreviewHost<'a, S> {
+    /// The desktop layout with only the app's HTML preview pane.
+    pub fn new(html: &'a dyn Fn(&S, &str) -> El) -> Self {
+        Self { phone: false, html, diagrams: None, on_link: None, reveal: None, full_width: false, on_full_width: None, on_copy: None, copied: None }
+    }
 }
 
 /// One editor tab for `path`, or None while the app holds no such file; an HTML file's
 /// preview pane draws empty.
 pub fn view<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static Tokens, path: &str) -> Option<El> {
-    view_with(s, get, lens, t, path, &PreviewHost { phone: false, html: &|_, _| el(), diagrams: None, on_link: None, reveal: None })
+    view_with(s, get, lens, t, path, &PreviewHost::new(&|_, _| el()))
 }
 
 /// [`view`], with the app's HTML preview pane.
@@ -99,7 +114,7 @@ pub fn view_with<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static Toke
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .fill(c.background)
+        .fill(crate::glass::pane(c.background))
         .on_layout_tx(move |s: &mut S, [_, _, w, _], _tx| {
             if let Some(pane) = lens(s).panes.get_mut(&width_path) {
                 pane.width = w;
@@ -110,7 +125,7 @@ pub fn view_with<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static Toke
     }
     match &doc.load {
         model::editor::Load::Loading => {
-            return Some(body.child(col().grow(1.0).w_full().center().child(text("Loading...").font(sans(14.0, 400.0, 20.0)).color(c.muted_foreground))));
+            return Some(body.child(col().grow(1.0).w_full().center().child(text("Loading…").font(TEXT_SM).color(c.muted_foreground))));
         }
         model::editor::Load::Unavailable(why) => return Some(body.child(super::unavailable::unavailable::<S>(t, path, why, host.reveal))),
         model::editor::Load::Ready => {}
@@ -124,7 +139,8 @@ pub fn view_with<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static Toke
     };
     if pane.markdown {
         let stats = (!host.phone).then(|| model::editor::stats::format(pane.stats(doc)));
-        body = body.child(super::markdown::toolbar(t, lens, path, pane.preview, shell, editors.toc.open, stats));
+        let width = host.on_full_width.filter(|_| !host.phone).map(|set| super::outline::width_toggle(t, path, host.full_width, pane.preview, set));
+        body = body.child(super::markdown::toolbar(t, lens, path, pane.preview, shell, width, editors.toc.open, stats));
     } else if pane.svg {
         body = body.child(super::markdown::svg_toolbar(t, lens, path, pane.preview, shell));
     } else if pane.html {
@@ -139,7 +155,29 @@ pub fn view_with<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static Toke
     let lines = doc.editor.len_lines();
     let gutter = gutter_width(lines);
     let fold_gen = pane.fold_gen;
+    let page = super::document::Page::new(pane.surface, host.phone, host.full_width);
     let (keyed, measured, dragged_path) = (path.to_owned(), path.to_owned(), path.to_owned());
+    // Measures the surface for the page's column and the wrap width. A layout report comes once per element and then
+    // only when its box changes, so the key names what else the width depends on: switching the
+    // view or the column leaves the box alone.
+    let ruler = el()
+        .key(format!("editor-ruler-{path}-{preview}-{}-{}", page.narrow, page.measure.is_none()))
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .transition(rune::Transition::none())
+        .a11y_hidden()
+        .on_layout_tx(move |s: &mut S, [_, _, w, h], _tx| {
+            let text_w = if preview { page.text_width(w) } else { w - gutter };
+            let columns = (((text_w - PAD_LEFT - 2.0) / advance()).floor() as usize).max(1);
+            let editors = lens(s);
+            if let Some(pane) = editors.panes.get_mut(&measured) {
+                pane.columns = columns;
+                pane.surface = w;
+                pane.page = ((h / LINE) as usize).saturating_sub(1).max(1);
+            }
+            if let Some(doc) = editors.docs.docs.get_mut(&measured) {
+                doc.editor.set_wrap(columns);
+            }
+        });
     let viewport = if pane.svg && preview {
         let text = doc.editor.text();
         let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
@@ -162,23 +200,12 @@ pub fn view_with<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static Toke
         .focusable(true)
         .cursor(Cursor::Text)
         .on_key(move |s: &mut S, key, tx| on_key(s, lens, &keyed, key, tx))
-        .on_layout_tx(move |s: &mut S, [_, _, w, h], _tx| {
-            let text_w = if preview { w.min(super::markdown::MEASURE) - 2.0 * super::markdown::PAD_X } else { w - gutter };
-            let columns = (((text_w - PAD_LEFT - 2.0) / advance()).floor() as usize).max(1);
-            let editors = lens(s);
-            if let Some(pane) = editors.panes.get_mut(&measured) {
-                pane.columns = columns;
-                pane.page = ((h / LINE) as usize).saturating_sub(1).max(1);
-            }
-            if let Some(doc) = editors.docs.docs.get_mut(&measured) {
-                doc.editor.set_wrap(columns);
-            }
-        })
         .on_drag(move |s: &mut S, d: &mut Drag, _tx| {
             if d.phase == Phase::Down {
                 lens(s).focused = Some(dragged_path.clone());
             }
         })
+        .child(ruler)
         .child(viewport);
     if let Some(bar) = &pane.find {
         surface = surface.child(super::view_find::bar(t, lens, path, doc, bar));
@@ -252,16 +279,22 @@ fn code_viewport<S: 'static>(get: Get<S>, lens: Lens<S>, t: &'static Tokens, pat
         .scroll(ScrollSpec { stick_bottom: false })
         .on_scroll_offset(progress.hook(t.colors.muted_foreground))
         .child(text_rows)
+        .thin_bar(t)
 }
 
 fn on_key<S: 'static>(s: &mut S, lens: Lens<S>, path: &str, key: &rune::KeyEvent, tx: &mut Tx) -> bool {
     let editors = lens(s);
-    editors.focused = Some(path.to_owned());
-    let outcome = editors.key(path, key);
+    // A focused control inside the surface (Copy, Properties) sends its keys here first. It keeps
+    // them, so typing or Enter on it never edits the document; save and find still work.
+    let outcome = if tx.focused() == Some(surface_key(path).as_str()) {
+        editors.focused = Some(path.to_owned());
+        editors.key(path, key)
+    } else {
+        editors.field_chord(path, key)
+    };
     let reveal = editors.panes.get_mut(path).is_some_and(|p| std::mem::take(&mut p.reveal));
-    if reveal && let Some(doc) = editors.docs.docs.get(path) {
-        let line = doc.editor.rope().char_to_line(doc.editor.selection().head);
-        tx.scroll_into_view(caret_key(path, line));
+    if reveal {
+        show_caret(editors, path, false, tx);
     }
     match outcome {
         Outcome::Ignored => false,
@@ -288,6 +321,22 @@ fn on_key<S: 'static>(s: &mut S, lens: Lens<S>, path: &str, key: &rune::KeyEvent
 #[must_use]
 pub fn field_key(path: &str, which: Field) -> String {
     format!("editor-field-{which:?}-{path}")
+}
+
+/// Scrolls to the caret's line, which its virtual row may not have drawn yet: just into view, or
+/// (`jump`) to the middle of the code and the top of the document (`scrollToLine`,
+/// `scrollToBlock`).
+pub(super) fn show_caret(editors: &Editors, path: &str, jump: bool, tx: &mut Tx) {
+    let (Some(doc), Some(pane)) = (editors.docs.docs.get(path), editors.panes.get(path)) else { return };
+    let line = doc.editor.rope().char_to_line(doc.editor.selection().head);
+    let caret = caret_key(path, line);
+    if pane.preview {
+        // The caret's block shows as source while the document has the keyboard.
+        if jump { tx.scroll_key_to(caret, 0.0) } else { tx.scroll_into_view(caret) }
+        return;
+    }
+    let (view, row) = (format!("editor-viewport-{path}"), format!("{}:{}/{caret}", pane.fold_gen, line / CHUNK));
+    if jump { tx.scroll_center_in(view, row) } else { tx.scroll_into_view_in(view, row) }
 }
 
 pub(super) fn caret_key(path: &str, line: usize) -> String {
@@ -465,7 +514,8 @@ pub(super) fn line_row<S: 'static>(lines: &Lines, lens: Lens<S>, t: &'static Tok
         body = body.fill(c.foreground.alpha(0.03));
     }
     let line_spans = lines.spans.get(line - lines.range.start).cloned().unwrap_or_default();
-    let x_of = |col: usize, row: usize| PAD_LEFT + (col - starts[row]) as f32 * advance();
+    let width = |from: usize, to: usize| doc.editor.columns_between(line_start + from, line_start + to) as f32 * advance();
+    let x_of = |col: usize, row: usize| PAD_LEFT + width(starts[row], col);
     let row_of = |col: usize| starts.iter().rposition(|s| *s <= col).unwrap_or(0);
     // Match washes, then the selection, then the text, then the caret.
     let char_range = line_start..line_start + len;
@@ -499,7 +549,7 @@ pub(super) fn line_row<S: 'static>(lines: &Lines, lens: Lens<S>, t: &'static Tok
             let a = if r == r0 { from } else { starts[r] };
             let b = if r == r1 { to } else { starts.get(r + 1).copied().unwrap_or(len) };
             let extra = if r == r1 && past_end { advance() } else { 0.0 };
-            let w = (b - a) as f32 * advance() + extra;
+            let w = width(a, b) + extra;
             if w > 0.0 {
                 body = body.child(el().absolute(x_of(a, r), r as f32 * LINE).size(w, LINE).fill(colour));
             }
@@ -565,7 +615,7 @@ pub(super) fn line_row<S: 'static>(lines: &Lines, lens: Lens<S>, t: &'static Tok
     }
     let pressed = path.to_owned();
     let rows = starts.clone();
-    body = body.on_drag(move |s: &mut S, d: &mut Drag, _tx| press(s, lens, &pressed, line, &rows, d));
+    body = body.on_drag(move |s: &mut S, d: &mut Drag, tx| press(s, lens, &pressed, line, &rows, d, tx.mods().shift));
     let mut out = row().w_full().h(height);
     if let Some(gutter) = gutter {
         let number = text((line + 1).to_string())
@@ -619,7 +669,7 @@ pub(super) fn row_bytes(content: &str, starts: &[usize]) -> Vec<usize> {
 }
 
 /// A press or drag on `line`'s text at the pointer.
-fn press<S>(s: &mut S, lens: Lens<S>, path: &str, line: usize, starts: &[usize], d: &Drag) {
+fn press<S>(s: &mut S, lens: Lens<S>, path: &str, line: usize, starts: &[usize], d: &Drag, shift: bool) {
     let editors = lens(s);
     let Some(doc) = editors.docs.docs.get(path) else { return };
     let rope = doc.editor.rope();
@@ -641,13 +691,15 @@ fn press<S>(s: &mut S, lens: Lens<S>, path: &str, line: usize, starts: &[usize],
     let row = row.clamp(0, starts.len() as isize - 1) as usize;
     let len = line_len(rope, line);
     let row_end = starts.get(row + 1).map_or(len, |n| n.saturating_sub(1).max(starts[row]));
-    let col = starts[row] + (((d.x - PAD_LEFT) / advance()).round().max(0.0) as usize);
-    let at = rope.line_to_char(line) + col.min(row_end);
-    match d.phase {
-        Phase::Down => editors.press(path, at, false),
-        Phase::Move => editors.press(path, at, true),
-        Phase::Up => {}
-    }
+    let start = rope.line_to_char(line);
+    let spot = doc.editor.spot_at(start + starts[row], (d.x - PAD_LEFT) / advance(), start + row_end);
+    let command = match d.phase {
+        Phase::Down => Command::Press { spot, clicks: d.clicks, shift },
+        Phase::Move => Command::Drag(spot),
+        Phase::Up => return,
+    };
+    editors.focused = Some(path.to_owned());
+    editors.apply(path, command);
 }
 
 fn row_starts(editors: &Editors, path: &str, line: usize) -> Vec<usize> {
@@ -675,7 +727,7 @@ fn conflict_bar<S: 'static>(t: &'static Tokens, lens: Lens<S>, path: &str) -> El
         .py(8.0)
         .fill(c.warning.alpha(0.1))
         .border_sides([0.0, 0.0, 1.0, 0.0], c.warning.alpha(0.5))
-        .child(text("An unsaved draft differs from the newer file on disk.").font(sans(12.0, 400.0, 16.0)).color(c.warning))
+        .child(text("An unsaved draft differs from the newer file on disk.").font(TEXT_XS).color(c.warning))
         .child(
             row()
                 .gap(8.0)
@@ -715,19 +767,13 @@ pub(super) fn on_field_key<S: 'static>(s: &mut S, lens: Lens<S>, path: &str, whi
         (Key::Enter, Field::GoTo) => {
             if editors.go_to_line(path) {
                 tx.focus(surface_key(path), false);
-                if let Some(doc) = editors.docs.docs.get(path) {
-                    let line = doc.editor.rope().char_to_line(doc.editor.selection().head);
-                    tx.scroll_into_view(caret_key(path, line));
-                }
+                show_caret(editors, path, true, tx);
             }
             true
         }
         (Key::Enter, Field::Query) => {
             editors.find_step(path, !key.mods.shift);
-            if let Some(doc) = editors.docs.docs.get(path) {
-                let line = doc.editor.rope().char_to_line(doc.editor.selection().head);
-                tx.scroll_into_view(caret_key(path, line));
-            }
+            show_caret(editors, path, false, tx);
             true
         }
         (Key::Enter, Field::Replace) => {
@@ -742,7 +788,7 @@ pub(super) fn on_field_key<S: 'static>(s: &mut S, lens: Lens<S>, path: &str, whi
 pub(super) fn field<S: 'static>(t: &'static Tokens, lens: Lens<S>, path: &str, edit: &rune::TextEdit, which: Field, label: &str, width: f32) -> El {
     let c = &t.colors;
     let (edited, keyed) = (path.to_owned(), path.to_owned());
-    text_input(edit, sans(12.0, 400.0, 16.0))
+    text_input(edit, TEXT_XS)
         .key(field_key(path, which))
         .single_line()
         .align_y(rune::Align::Center)

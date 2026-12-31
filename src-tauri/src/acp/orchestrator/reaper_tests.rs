@@ -89,6 +89,7 @@ fn seed_run(engine: &OrchestratorEngine, body: impl FnOnce(&RunId) -> RunBody) -
             diff_stat: None,
         },
         base_commit: None,
+        work: Default::default(),
         body: body(&run),
         stop_origin: None,
         result: None,
@@ -160,6 +161,7 @@ async fn reaper_keeps_a_parent_with_a_start_in_flight() {
         crate::acp::orchestrator::run::Starting {
             root: CHAT.to_string(),
             parent_agent: AgentId(PARENT.to_string()),
+            parent_run: None,
             cancel: tokio_util::sync::CancellationToken::new(),
         },
     );

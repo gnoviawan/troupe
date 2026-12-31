@@ -6,7 +6,7 @@ use model::updater::{self, Action, CHANNELS, Card, Dot};
 use rune::{El, Tx, col, el, row, text};
 use theme::Tokens;
 use ui::settings::{Tone, card, described, segmented, setting, switch_row, toned_notice};
-use ui::type_::sans;
+use ui::type_::{TEXT_SM_MEDIUM, TEXT_XS};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
@@ -21,7 +21,7 @@ pub fn card_model(s: &State) -> Card {
     updater::card(&s.updater, s.update_channel(), checked.as_deref(), s.updates_managed())
 }
 
-fn action_button(t: &'static Tokens, b: &updater::Button) -> El {
+pub(crate) fn action_button(t: &'static Tokens, b: &updater::Button) -> El {
     let c = &t.colors;
     let busy = b.action == Action::Busy;
     let mut button = Button::new(b.label)
@@ -31,6 +31,10 @@ fn action_button(t: &'static Tokens, b: &updater::Button) -> El {
     if busy {
         button = button.leading(ui::base::Spinner::new().size(12.0).decorative().build(c.muted_foreground, false));
     }
+    if b.action == Action::OpenPage {
+        let external = theme::icons::named("ExternalLink").expect("bundled icon");
+        button = button.leading(rune::icon(external, 12.0).color(c.primary_foreground));
+    }
     let action = b.action;
     let el = button.build(t).key("check-updates-button").min_w(144.0);
     if busy {
@@ -39,8 +43,9 @@ fn action_button(t: &'static Tokens, b: &updater::Button) -> El {
     el.on_press(move |s: &mut State, tx: &mut Tx| match action {
         Action::Check => s.updater_check(false),
         Action::Download => s.updater_download(),
+        Action::OpenPage => s.updater_open_page(),
         Action::Install => s.updater_install_ask(),
-        Action::Retry(step) => s.updater_retry(step, tx),
+        Action::Retry(step) => s.updater_retry(step),
         Action::Busy => {}
     })
 }
@@ -82,13 +87,13 @@ pub fn version_card(s: &State, t: &'static Tokens, hooks: &UpdaterHooks) -> El {
     } else {
         c.muted_foreground
     };
-    status = status.child(text(m.line.clone()).font(sans(12.0, 400.0, 16.0)).color(ink).single_line());
+    status = status.child(text(m.line.clone()).font(TEXT_XS).color(ink).single_line());
     let title = row()
         .key("title")
         .gap(6.0)
         .items_end()
-        .child(text("Troupe").font(sans(14.0, 500.0, 20.0)).color(c.foreground))
-        .child(text(format!("v{}", (hooks.version)())).key("app-version").font(ui::type_::mono(12.0, 400.0, 16.0)).color(c.secondary_foreground));
+        .child(text("Troupe").font(TEXT_SM_MEDIUM).color(c.foreground))
+        .child(text(format!("v{}", (hooks.version)())).key("app-version").font(ui::type_::MONO_XS).color(c.secondary_foreground));
     let mut head = row()
         .key("version-row")
         .w_full()
@@ -114,11 +119,11 @@ pub fn version_card(s: &State, t: &'static Tokens, hooks: &UpdaterHooks) -> El {
         }
         for (i, line) in m.band.iter().enumerate() {
             let (font, ink) = if m.danger && i == 0 {
-                (sans(12.0, 400.0, 16.0), c.foreground)
+                (TEXT_XS, c.foreground)
             } else if m.danger {
-                (ui::type_::mono(12.0, 400.0, 16.0), c.muted_foreground)
+                (ui::type_::MONO_XS, c.muted_foreground)
             } else {
-                (sans(12.0, 400.0, 16.0), c.muted_foreground)
+                (TEXT_XS, c.muted_foreground)
             };
             band = band.child(text(line.clone()).font(font).color(ink).wrap().key(format!("band-{i}")));
         }

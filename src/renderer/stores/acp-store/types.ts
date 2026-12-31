@@ -115,6 +115,14 @@ export type SessionStatus = 'initializing' | 'active' | 'error' | 'closed'
 export interface OpenCodeSessionNotice {
   compaction: 'started' | 'failed' | null
   retryAttempt: number | null
+  /** Epoch ms of OpenCode's next retry (`nextRetryAt`), when it sent one that parses. */
+  retryAt?: number
+  /** The provider error that caused the retry. */
+  retryError?: string
+  /** `auto` or `manual`, while a compaction runs or after it failed. */
+  compactionReason?: string
+  /** Why the compaction failed. */
+  compactionError?: string
 }
 export type MessageRole = 'user' | 'agent' | 'thought'
 
@@ -191,6 +199,11 @@ export interface ChatMessage {
    * than on `timestamp`, which replay and echoes stamp with `Date.now()`.
    */
   sentHere?: true
+  /**
+   * The bubble's `turn:` id before a Retry sent its prompt again as a new turn.
+   * The saved history can hold only the earlier attempt.
+   */
+  resentFrom?: string
 }
 
 /**
@@ -305,6 +318,8 @@ export interface AcpSession {
    * later index projection cannot drop it. Absent on project chats.
    */
   kind?: 'quick'
+  /** The host said on open that the chat lists show this chat as a crew chat. */
+  crew?: true
   /**
    * Correlation id into `useWorktreeProgressStore` for the in-timeline
    * worktree-creation progress card. Set on the launch placeholder before the
@@ -364,6 +379,8 @@ export interface AcpSession {
     modeId?: string
     modelId?: string
     configValues: Record<string, string>
+    /** The agent that reported these: only its snapshots can be echoes. */
+    agentId?: AgentId
   }
   /**
    * Dedupe ledger for creation-default echo preservation: '__mode__' for
@@ -1037,10 +1054,10 @@ export interface AcpState {
    */
   loadMcpTools: (id: string) => Promise<void>
   /** Start the OAuth flow for an HTTP/SSE MCP server that returned `authRequired`,
-   * on behalf of `projectId` (the web host authorizes the URL against that
-   * project's MCP list). Opens the system browser, waits for the callback,
-   * stores the token. On web it also publishes `mcpOAuthPasteBack[id]` while
-   * the sign-in is pending. Resolves `true` once a token is stored, `false`
+   * on behalf of `projectId` (the web host checks the URL against its one MCP
+   * list). Opens the system browser, waits for the callback, stores the token.
+   * On web it also publishes `mcpOAuthPasteBack[id]` while the sign-in is
+   * pending. Resolves `true` once a token is stored, `false`
    * when the flow was cancelled ({@link AcpState.cancelMcpOAuth}) or the
    * server went away; throws on failure. */
   connectMcpOAuth: (projectId: string, id: string) => Promise<boolean>
@@ -1139,7 +1156,8 @@ export interface AcpState {
     valueId: string | boolean,
     opts?: OptionSetOptions
   ) => Promise<void>
-  setMode: (sessionId: SessionId, modeId: string) => Promise<void>
+  /** `persist: false`: the agent's saved picks stay as they are. */
+  setMode: (sessionId: SessionId, modeId: string, opts?: { persist?: boolean }) => Promise<void>
   setModel: (sessionId: SessionId, modelId: string, opts?: OptionSetOptions) => Promise<void>
   /**
    * Pick a model in the composer, then restore its option values: `values`

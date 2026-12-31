@@ -41,6 +41,7 @@ fn child_run(body: RunBody) -> ChildRun {
             diff_stat: None,
         },
         base_commit: Some("snap-oid".to_string()),
+        work: Default::default(),
         body,
         stop_origin: None,
         result: None,

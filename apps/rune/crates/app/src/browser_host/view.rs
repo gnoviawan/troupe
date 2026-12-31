@@ -12,11 +12,10 @@ use serde_json::Value;
 use theme::Tokens;
 use theme::icons as i;
 use ui::browser::{
-    CONTEXT_MENU, ContextAction, ContextMenuProps, KeyDisposition, PaneCallbacks, PaneSurfaceProps,
-    build_context_menu, input, surface,
+    CONTEXT_MENU, ContextAction, ContextMenuProps, DragBox, KeyDisposition, PaneCallbacks,
+    PaneSurfaceProps, build_context_menu, input, surface,
 };
-use ui::overlay::ToastKind;
-use ui::type_::sans;
+use ui::type_::{TEXT_BASE, TEXT_SM, TEXT_XS, TEXT_XS_MEDIUM};
 
 use super::now_u64;
 use crate::State;
@@ -186,8 +185,6 @@ impl State {
                     .filter(|u| !u.is_empty())
                 {
                     tx.copy(url);
-                    self.toasts
-                        .push(self.now, ToastKind::Info, "Page address copied", None);
                 }
             }
             ContextAction::FindInPage => self.browser_open_find(tab_id),
@@ -408,12 +405,12 @@ impl State {
                 .fill(c.secondary.alpha(0.5))
                 .child(
                     text(shown)
-                        .font(sans(12.0, 400.0, 18.0))
+                        .font(TEXT_XS)
                         .color(c.muted_foreground),
                 )
         } else {
             {
-                let input = text_input(&url_edit, sans(12.0, 400.0, 18.0))
+                let input = text_input(&url_edit, if ui::pointer::coarse() { TEXT_BASE } else { TEXT_XS })
                     .single_line()
                     .align_y(rune::Align::Center)
                     .key(format!("browser-url-input-{id}"))
@@ -543,7 +540,7 @@ impl State {
                     .child(el_dot(c.primary))
                     .child(
                         text("Agent driving".to_owned())
-                            .font(sans(12.0, 500.0, 16.0))
+                            .font(TEXT_XS_MEDIUM)
                             .color(c.primary),
                     ),
             );
@@ -630,7 +627,12 @@ impl State {
                     }
                 }
             };
-            Self::pane_surface(t, &id, &rt.pixels, touch_mode, read_only, fixed_size)
+            let drag_box = (rt.annotate_drag.is_some()
+                && tab_state.is_some_and(super::annotate_drag::draws_drag_box))
+            .then_some(&rt.drag_box);
+            Self::pane_surface(
+                t, &id, &rt.pixels, touch_mode, read_only, fixed_size, drag_box,
+            )
         } else {
             let note = if crashed {
                 "The browser page stopped unexpectedly. Press Reload to restore it."
@@ -656,7 +658,7 @@ impl State {
                     .child(icon(&i::GLOBE, 28.0).color(c.muted_foreground))
                     .child(
                         text(note.to_owned())
-                            .font(sans(13.0, 400.0, 20.0))
+                            .font(TEXT_SM)
                             .color(c.muted_foreground),
                     )
             }
@@ -703,6 +705,7 @@ impl State {
         touch_mode: bool,
         read_only: bool,
         fixed_size: Option<(u32, u32)>,
+        drag_box: Option<&DragBox>,
     ) -> El {
         surface(
             PaneSurfaceProps {
@@ -711,6 +714,7 @@ impl State {
                 touch_mode,
                 read_only,
                 fixed_size: fixed_size.map(|(w, h)| (w as f32, h as f32)),
+                drag_box,
             },
             t,
             PaneCallbacks {

@@ -19,6 +19,7 @@ use serde_json::Value;
 
 use crate::blit::{Blit, Target};
 use crate::engine::Engine;
+use crate::fonts;
 use crate::input;
 
 /// The effect marks editors take, from here up; below it a compositor wrapping this one may use
@@ -80,13 +81,12 @@ impl Handle {
         let dirty_repaint = Arc::new(AtomicBool::new(true));
         let cb_dirty = Arc::clone(&dirty_repaint);
         let cb_wake = wake.clone();
-        let engine = Engine::with_repaint(
-            mount_seq,
-            Some(Box::new(move || {
-                cb_dirty.store(true, Ordering::Release);
-                cb_wake();
-            })),
-        );
+        let repaint = move || {
+            cb_dirty.store(true, Ordering::Release);
+            cb_wake();
+        };
+        let engine = Engine::with_repaint(mount_seq, Some(Box::new(repaint.clone())));
+        fonts::find_installed(repaint);
         let mounted = Mounted {
             engine,
             wake: wake.clone(),
@@ -208,6 +208,8 @@ impl CanvasCompositor {
         }
         let key = f.device_key();
         if self.blit.as_ref().is_none_or(|(k, _)| *k != key) {
+            // Rune compiles only its own shaders ahead of time. An app's WGSL needs this compiler.
+            rune::gpu::register_wgsl_compiler();
             self.blit = Some((key, Blit::new(f.device, f.format, f.srgb_blend())));
         }
         let Some((_, blit)) = &self.blit else { return true };

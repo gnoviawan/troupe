@@ -407,6 +407,10 @@ fn ensure_remote_within_project_or_scaffolding_root<T>(
     crate::web::git_api::ensure_within_project_boundary::<T>(resolved, &state.registry)
 }
 
+fn link_error(error: std::io::Error) -> (String, &'static str) {
+    (format!("failed to resolve a link: {error}"), "READ_ERROR")
+}
+
 /// Where a write to `resolved` lands. `resolve_request_path` keeps a dangling
 /// symlink leaf as is, but the write follows it (`precondition::resolve_symlink`),
 /// so containment and credential checks must see the link's target.
@@ -419,8 +423,8 @@ fn ensure_remote_within_project_or_scaffolding_root<T>(
 /// A destination that is a host credential (`web::host_secrets`) is refused
 /// with `FORBIDDEN` for every peer, loopback included: a project link to an
 /// absent credential file must not let a write create it.
-fn resolve_write_destination(resolved: &Path) -> Result<PathBuf, (String, &'static str)> {
-    let target = precondition::resolve_symlink(resolved);
+pub(crate) fn resolve_write_destination(resolved: &Path) -> Result<PathBuf, (String, &'static str)> {
+    let target = precondition::resolve_symlink(resolved).map_err(link_error)?;
     if target.as_path() == resolved {
         return Ok(target);
     }
@@ -802,7 +806,7 @@ pub async fn write(
         "fs_write",
         fingerprint_of("fs_write", &[("path", &req.path)]),
         no_entity(),
-        precondition::write_effect(path, content, expected, has_command_id),
+        precondition::write_effect(destination, content, expected, has_command_id),
     )
     .await;
     (StatusCode::OK, Json(body))
@@ -1155,8 +1159,8 @@ pub async fn rename(
 }
 
 /// `POST /fs/copy` — copy a single file. `{ "from": "...", "to": "..." }`.
-/// `std::fs::copy` copies one file (not a directory) — directories fail with
-/// `COPY_ERROR`, matching the desktop `copyFile`. Both endpoints are resolved
+/// Copies one file (not a directory) — directories fail with `COPY_ERROR`,
+/// matching the desktop `copyFile`. Both endpoints are resolved
 /// via `resolve_request_path` (explicit `..` components are rejected; paths
 /// outside `project_root` are allowed, matching `ls`/`mkdir`). Loopback-guarded
 /// (mutation).
@@ -1185,7 +1189,11 @@ pub async fn copy(
     if let Some(outside) = ensure_remote_within_project_root::<()>(&from, peer, &state) {
         return (StatusCode::OK, Json(outside));
     }
-    let to = match resolve_request_path(Path::new(&req.to)) {
+    // A dangling link leaf is followed, so both the containment and the
+    // credential check are for the file it leads to, as in `write`.
+    let to = match resolve_request_path(Path::new(&req.to))
+        .and_then(|to| resolve_write_destination(&to))
+    {
         Ok(safe) => safe,
         Err((msg, code)) => {
             return (StatusCode::OK, Json(IpcBody::<()>::err(msg, code)));
@@ -1201,7 +1209,7 @@ pub async fn copy(
         fingerprint_of("fs_copy", &[("from", &req.from), ("to", &req.to)]),
         no_entity(),
         async move {
-            let result = tokio::task::spawn_blocking(move || fs::copy(&from, &to).map(|_| ()))
+            let result = tokio::task::spawn_blocking(move || precondition::copy_replacing(&from, &to))
                 .await
                 .map_err(|e| format!("copy task failed: {e}"));
             match result {
@@ -1224,7 +1232,7 @@ fn git_metadata_redirect(cwd: &Path) -> Result<Option<PathBuf>, (String, &'stati
         return Ok(None);
     };
     if meta.file_type().is_symlink() {
-        let target = precondition::resolve_symlink(&dot_git);
+        let target = precondition::resolve_symlink(&dot_git).map_err(link_error)?;
         return resolve_existing_ancestor(&target).map(Some);
     }
     if !meta.is_file() {
@@ -1428,5 +1436,7 @@ fn sort_directory_entries(entries: &mut [DirectoryEntryDto]) {
     });
 }
 
+#[cfg(all(test, unix))]
+mod containment_props_tests;
 #[cfg(test)]
 mod tests;

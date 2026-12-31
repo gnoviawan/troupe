@@ -38,7 +38,7 @@ fn view_with_diagrams(s: &Editors, _cx: &mut rune::Cx<Editors>) -> El {
     let t = theme::tokens("termul", true);
     let path = s.docs.docs.keys().next().cloned().unwrap_or_default();
     let pane = |_: &Editors, _: &str| rune::el();
-    let host = super::PreviewHost { phone: false, html: &pane, diagrams: Some(diagram_hooks()), on_link: None, reveal: None };
+    let host = super::PreviewHost { diagrams: Some(diagram_hooks()), ..super::PreviewHost::new(&pane) };
     super::view_with(s, |e| e, |e| e, t, &path, &host).unwrap_or_else(rune::el)
 }
 
@@ -47,7 +47,7 @@ fn view_phone(s: &Editors, _cx: &mut rune::Cx<Editors>) -> El {
     let t = theme::tokens("termul", true);
     let path = s.docs.docs.keys().next().cloned().unwrap_or_default();
     let pane = |_: &Editors, _: &str| rune::el();
-    let host = super::PreviewHost { phone: true, html: &pane, diagrams: None, on_link: None, reveal: None };
+    let host = super::PreviewHost { phone: true, ..super::PreviewHost::new(&pane) };
     super::view_with(s, |e| e, |e| e, t, &path, &host).unwrap_or_else(rune::el)
 }
 
@@ -289,7 +289,7 @@ fn html_view(s: &Editors, _cx: &mut rune::Cx<Editors>, phone: bool) -> El {
     let t = theme::tokens("termul", true);
     let path = s.docs.docs.keys().next().cloned().unwrap_or_default();
     let pane = |_: &Editors, p: &str| rune::el().key(format!("app-preview-{p}"));
-    let host = super::PreviewHost { phone, html: &pane, diagrams: None, on_link: None, reveal: None };
+    let host = super::PreviewHost { phone, ..super::PreviewHost::new(&pane) };
     super::view_with(s, |e| e, |e| e, t, &path, &host).unwrap_or_else(rune::el)
 }
 
@@ -607,4 +607,94 @@ fn the_view_mode_buttons_carry_reacts_titles() {
     // A source file's only mode is Source.
     let rs = open("/p/main.rs", "fn main() {}\n");
     assert_eq!(mode_help(&rs, "/p/main.rs", 0).as_deref(), Some("Switch to source mode"));
+}
+
+/// Where the heading `line` (from 0) stands, from the top of the document's viewport.
+fn stands_at(rt: &Runtime<Editors>, path: &str, line: usize) -> (f32, f32) {
+    let found = rt.elements();
+    let rect = |key: &str| found.iter().find(|e| !e.exiting && e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("{key}")).rect;
+    let view = rect(&super::view::surface_key(path));
+    (rect(&super::view::caret_key(path, line))[1] - view[1], view[3])
+}
+
+#[test]
+fn an_outline_click_shows_the_heading_with_its_section() {
+    let path = "/p/long.md";
+    let filler = "Text\n\n".repeat(200);
+    let mut rt = open(path, &format!("# Guide\n\n{filler}## Install\n\n{filler}"));
+    let install = 402;
+    for preview in [true, false] {
+        rt.update(|e, _| e.set_preview(path, preview));
+        rt.frame(0.05);
+        tap(&mut rt, &format!("toc-top-{path}"));
+        rt.frame(0.1);
+        tap(&mut rt, &format!("toc-row-{path}-2:Install:0"));
+        for n in 0..40 {
+            rt.frame(0.2 + f64::from(n) * 0.05);
+        }
+        let (at, height) = stands_at(&rt, path, install);
+        if preview {
+            assert!(at.abs() < 40.0, "on top of the document: {at}");
+        } else {
+            assert!((at - height / 2.0).abs() < 60.0, "in the middle of the source: {at} of {height}");
+        }
+    }
+}
+
+/// The rows far from the screen aren't drawn, and going there has to scroll all the same.
+#[test]
+fn the_keyboard_find_and_go_to_line_show_where_they_went() {
+    let path = "/p/long.rs";
+    let mut rt = open(path, &format!("{}needle\n{}", "let x = 1;\n".repeat(700), "let x = 1;\n".repeat(700)));
+    let shows = |rt: &mut Runtime<Editors>, at: f64, line: usize| {
+        for n in 0..10 {
+            rt.frame(at + f64::from(n) * 0.05);
+        }
+        let (y, height) = stands_at(rt, path, line);
+        assert!(y >= 0.0 && y <= height, "line {line} at {y} of {height}");
+    };
+    let key = |key: Key, mods: Mods| KeyEvent { key, mods };
+    rt.update(|_, tx| tx.focus(super::view::surface_key(path), false));
+    rt.frame(0.1);
+    rt.key(key(Key::End, Mods { ctrl: true, cmd: true, ..Mods::default() }));
+    shows(&mut rt, 1.0, 1400);
+    rt.update(|e, tx| {
+        e.key(path, &key(Key::Command('f'), Mods { cmd: true, ..Mods::default() }));
+        *e.field(path, super::Field::Query) = rune::TextEdit::new("needle".to_owned());
+        tx.focus(super::view::field_key(path, super::Field::Query), false);
+    });
+    rt.frame(2.0);
+    rt.key(key(Key::Enter, Mods::default()));
+    shows(&mut rt, 3.0, 700);
+    rt.update(|e, tx| {
+        e.key(path, &key(Key::Command('g'), Mods { ctrl: true, cmd: !cfg!(target_os = "macos"), ..Mods::default() }));
+        e.field(path, super::Field::GoTo).text = "3".into();
+        tx.focus(super::view::field_key(path, super::Field::GoTo), false);
+    });
+    rt.frame(4.0);
+    rt.key(key(Key::Enter, Mods::default()));
+    shows(&mut rt, 5.0, 2);
+}
+
+/// The outline marks where the reader is. After a click on a heading that is the clicked one, not the one before it.
+#[test]
+fn a_clicked_outline_heading_is_the_marked_one_at_once() {
+    let path = "/p/marks.md";
+    let mut rt = open(path, "# Guide\n\n## Install\n\nText\n\n## Usage\n\nText\n\n## Limits\n");
+    let rows = ["1:Guide:0", "2:Install:0", "2:Usage:0", "2:Limits:0"];
+    let marked = |rt: &Runtime<Editors>| -> Vec<&str> {
+        rows.into_iter().filter(|row| row_info(rt, &format!("toc-row-{path}-{row}")).is_some_and(|e| e.item_selected)).collect()
+    };
+    for preview in [true, false] {
+        rt.update(|e, _| e.set_preview(path, preview));
+        rt.frame(0.05);
+        rt.frame(0.1);
+        for row in ["2:Usage:0", "1:Guide:0", "2:Limits:0", "2:Install:0"] {
+            let (x, y) = rt.find(&format!("toc-row-{path}-{row}")).unwrap_or_else(|| panic!("no row {row}"));
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(0.016);
+            assert_eq!(marked(&rt), [row], "document view {preview}: the next frame marks the clicked row");
+        }
+    }
 }

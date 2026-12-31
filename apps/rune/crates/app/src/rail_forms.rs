@@ -6,7 +6,7 @@ use model::projects::{Event as ProjectEvent, ProjectUpdates};
 use rune::{El, Key, KeyEvent, TextEdit, Tx, col, text, text_input};
 use theme::Tokens;
 use ui::overlay::Modal;
-use ui::type_::sans;
+use ui::type_::{TEXT_SM, TEXT_XS, TEXT_XS_MEDIUM};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
@@ -18,7 +18,7 @@ pub const RENAME_FIELD: &str = "rail-rename-field";
 /// The modals' text field (`bg-secondary border rounded px-3 py-1.5 text-sm`).
 fn field(t: &Tokens, edit: &TextEdit, placeholder: &str, label: &str) -> El {
     let c = &t.colors;
-    text_input(edit, sans(14.0, 400.0, 20.0))
+    text_input(edit, TEXT_SM)
         .single_line()
         .align_y(rune::Align::Center)
         .label(label.to_owned())
@@ -36,7 +36,7 @@ fn field(t: &Tokens, edit: &TextEdit, placeholder: &str, label: &str) -> El {
 /// A field's caption (`block text-xs font-medium text-muted-foreground mb-1`).
 fn caption(t: &Tokens, label: &str) -> El {
     text(label.to_owned())
-        .font(sans(12.0, 500.0, 16.0))
+        .font(TEXT_XS_MEDIUM)
         .color(t.colors.muted_foreground)
         .mb(4.0)
 }
@@ -54,7 +54,7 @@ fn new_group(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
     let name = field(
         t,
         &s.rail.group_name,
-        "Enter group name...",
+        "Enter group name…",
         "Group folder name",
     )
     .key("group-name")
@@ -62,7 +62,7 @@ fn new_group(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
     .on_edit_menu(|s: &mut State| &mut s.rail.group_name)
     .on_submit(|s: &mut State, _tx: &mut Tx| s.create_group());
     let cancel = Button::new("Cancel")
-        .variant(ButtonVariant::Ghost)
+        .variant(ButtonVariant::Outline)
         .size(ButtonSize::Sm)
         .build(t)
         .key("cancel")
@@ -83,6 +83,7 @@ fn new_group(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         .footer(cancel)
         .footer(create)
         .open(true)
+        .keep_typed(ui::overlay::typed([&s.rail.group_name]))
         .on_close(|s: &mut State| s.close(NEW_GROUP))
         .build(t, layer);
 }
@@ -90,7 +91,7 @@ fn new_group(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
 /// The inline rename field a row shows in place of its name: Return saves, Escape cancels.
 pub fn rename_field(t: &Tokens, edit: &TextEdit) -> El {
     let c = &t.colors;
-    text_input(edit, sans(12.0, 400.0, 16.0))
+    text_input(edit, TEXT_XS)
         .single_line()
         .align_y(rune::Align::Center)
         .key(RENAME_FIELD)

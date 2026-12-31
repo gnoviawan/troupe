@@ -38,9 +38,10 @@ iana-time-zone = "0.1"
 sys-locale = "0.3"
 
 [dev-dependencies]
+proptest = "1"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = "0.3"
 wasm-bindgen-futures = "0.4"
 wasm-bindgen = { workspace = true }
-web-sys = { version = "0.3", features = ["Blob", "BlobPropertyBag", "ClipboardEvent", "CssStyleDeclaration", "DataTransfer", "DataTransferItem", "DataTransferItemList", "Document", "DomRect", "DragEvent", "Element", "Event", "EventTarget", "File", "FileList", "History", "HtmlAnchorElement", "HtmlElement", "HtmlInputElement", "HtmlIFrameElement", "Location", "MediaQueryList", "MessageEvent", "MouseEvent", "Navigator", "Node", "Notification", "NotificationOptions", "NotificationPermission", "Request", "RequestInit", "RequestMode", "Response", "Screen", "Storage", "Url", "Window"] }
+web-sys = { version = "0.3", features = ["AddEventListenerOptions", "Blob", "BlobPropertyBag", "CanvasRenderingContext2d", "ClipboardEvent", "CssStyleDeclaration", "DataTransfer", "DataTransferItem", "DataTransferItemList", "Document", "DomRect", "DragEvent", "Element", "Event", "EventTarget", "File", "FileList", "History", "HtmlAnchorElement", "HtmlCanvasElement", "HtmlElement", "HtmlImageElement", "HtmlInputElement", "HtmlIFrameElement", "KeyboardEvent", "Location", "MediaQueryList", "MessageEvent", "MessagePort", "MouseEvent", "Navigator", "Node", "Notification", "NotificationOptions", "NotificationPermission", "Performance", "PointerEvent", "PointerEventInit", "Request", "RequestInit", "RequestMode", "Response", "Screen", "Storage", "Url", "WheelEvent", "WheelEventInit", "Window"] }

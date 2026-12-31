@@ -1048,3 +1048,27 @@ async fn saving_a_layout_is_a_write_and_a_dry_run_is_a_read() {
         assert_eq!(status, expected, "{path}");
     }
 }
+
+#[tokio::test]
+async fn a_device_that_may_not_approve_cannot_approve_an_automation_or_answer_its_run() {
+    let service = service();
+    let app = router(&service);
+    let id = create(&app).await;
+    let device = app.clone().layer(axum::Extension(crate::web::auth::approving_off::ApprovingOff));
+    for (uri, body) in [
+        (format!("/api/automations/{id}/approve"), json!({ "revision": 1 })),
+        (
+            "/api/automation-runs/run-1/approval".to_string(),
+            json!({ "node_id": "gate", "approved": true }),
+        ),
+    ] {
+        let (status, reply) = send(device.clone(), Method::POST, &uri, Some(body)).await;
+        assert_eq!(status, 403, "{uri}");
+        assert_eq!(reply["code"], "APPROVE_NOT_ALLOWED", "{uri}");
+    }
+    let (_, stored) = send(app, Method::GET, &format!("/api/automations/{id}"), None).await;
+    assert_eq!(stored["data"]["approved_revision"], Value::Null, "nothing was approved");
+    // The rest of the page still works.
+    let (status, _) = send(device, Method::GET, "/api/automations?project_id=p1", None).await;
+    assert_eq!(status, 200);
+}

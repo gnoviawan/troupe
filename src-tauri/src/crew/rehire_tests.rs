@@ -138,3 +138,40 @@ fn parking_refuses_a_let_go_folder_that_is_a_link() {
         "the id waits for its move"
     );
 }
+
+#[test]
+fn only_a_let_go_that_happened_is_dated() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = CrewStore::open(dir.path());
+    for name in ["writer", "writer-2"] {
+        store.upsert_member(member(name), None).unwrap();
+    }
+    // Reopened, so that the record was there when it loaded.
+    let store = CrewStore::open(dir.path());
+    let started = now_ms();
+    let (result, ended) = store.let_go_dated("writer-2");
+    assert!(result.is_ok());
+    assert!(ended.is_some_and(|at| at >= started));
+
+    // Again: refused, but the first one did let the member go.
+    let (result, ended) = store.let_go_dated("writer-2");
+    assert_eq!(result.unwrap_err().code(), "not_found");
+    assert!(ended.is_some_and(|at| at >= started));
+    let (result, ended) = store.let_go_dated("nobody");
+    assert_eq!(result.unwrap_err().code(), "not_found");
+    assert_eq!(ended, None);
+    assert_eq!(store.let_go_at(&id("writer")), None, "still on the crew");
+
+    // A record of a newer Troupe: the let-go of `writer` is refused.
+    let path = dir.path().join(FILE_NAME);
+    let mut record: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    record["version"] = serde_json::json!(CREW_SCHEMA_VERSION + 1);
+    std::fs::write(&path, record.to_string()).unwrap();
+    let store = CrewStore::open(dir.path());
+    for name in ["writer", "writer-2"] {
+        let (result, ended) = store.let_go_dated(name);
+        assert_eq!(result.unwrap_err().code(), "CREW_READ_ONLY");
+        assert_eq!(ended, None, "{name}: nothing is certain when read-only");
+    }
+}

@@ -672,3 +672,37 @@ export const transcriptScenarios: Scenario[] = [
   ...planScenarios,
   ...updateScenarios
 ]
+
+/**
+ * #2951. Appended after every other ACP scenario (see `acp.ts`): a scenario's
+ * seq base follows its position, so a scenario added mid-list would renumber
+ * every scenario after it.
+ */
+export const opencodeNoticeScenarios: Scenario[] = [
+  {
+    // #2951: the retry time and error, and the compaction reason and failure.
+    name: 'session_info_notice_details',
+    initial: seeded({}, { sessionIndex: [{ id: S, title: 'Untitled Chat 1', projectId: 'p1' }] }),
+    steps: [
+      ev('_onSessionInfoUpdate', {
+        sessionId: S,
+        compaction: { status: 'started', messageId: 'm1', reason: 'auto' }
+      }),
+      ev('_onSessionInfoUpdate', {
+        sessionId: S,
+        compaction: { status: 'failed', messageId: 'm1', reason: 'auto', errorMessage: 'too large' }
+      }),
+      ev('_onSessionInfoUpdate', {
+        sessionId: S,
+        retry: {
+          attempt: 1,
+          nextRetryAt: '2026-10-02T12:00:05.000Z',
+          errorMessage: 'Rate limit exceeded'
+        }
+      }),
+      ev('_onSessionInfoUpdate', { sessionId: S, retry: { attempt: 2, nextRetryAt: 'soon' } }),
+      ev('_onSessionInfoUpdate', { sessionId: S, compaction: { status: 'completed' } }),
+      ev('_onSessionInfoUpdate', { sessionId: S, retry: null })
+    ]
+  }
+]

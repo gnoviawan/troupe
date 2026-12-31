@@ -2,6 +2,7 @@
 //! "Edit as JSON" on Edit, "Use the form" back, and Save from the JSON. The rules are
 //! `model::settings::mcp_json`.
 
+use ui::ThinBar as _;
 use ui::overlay::FieldMenu as _;
 use model::acp::Event;
 use model::settings::mcp::{self as rules, Object};
@@ -11,7 +12,7 @@ use serde_json::json;
 use theme::Tokens;
 use ui::overlay::Dialog;
 use ui::settings::{Tone, toned_notice};
-use ui::type_::{mono, sans};
+use ui::type_::{MONO_XS, TEXT_SM, TEXT_XS};
 use ui::{Button, ButtonSize, ButtonVariant, Textarea};
 
 use crate::State;
@@ -68,7 +69,7 @@ impl State {
         if let (Some(server), Some(enabled)) = (&mut editing, json_rules::json_enabled(&text)) {
             server.insert("enabled".into(), json!(enabled));
         }
-        *d = ServerDialog::of(&draft, editing);
+        *d = ServerDialog { carried: d.typed(), ..ServerDialog::of(&draft, editing) };
     }
 
     fn json_errors(&mut self, errors: Vec<String>) {
@@ -145,17 +146,17 @@ pub fn json_dialog(t: &'static Tokens, d: &ServerDialog, view: &JsonView, height
         .w_full()
         .gap(16.0)
         .items_stretch()
-        .child(col().key("json-field").gap(4.0).items_stretch().child(text("MCP JSON").font(sans(14.0, 400.0, 20.0)).color(c.foreground)).child(area));
+        .child(col().key("json-field").gap(4.0).items_stretch().child(text("MCP JSON").font(TEXT_SM).color(c.foreground)).child(area));
     if !view.errors.is_empty() {
         let mut list = col().key("json-errors").role("alert").gap(4.0).items_stretch();
         for (i, e) in view.errors.iter().enumerate() {
-            list = list.child(text(e.clone()).font(mono(12.0, 400.0, 16.0)).color(c.destructive).wrap().key(format!("error-{i}")));
+            list = list.child(text(e.clone()).font(MONO_XS).color(c.destructive).wrap().key(format!("error-{i}")));
         }
         body = body.child(list);
     }
     body = body.child(toned_notice(t, "secrets", Tone::Warning, "Environment values and headers are saved in app data. Use $VARIABLE references instead of real secrets."));
     if adding {
-        body = body.child(text("Only add servers from developers you trust. A server's tools can read and change things on your behalf, and Troupe can't check what they do.").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).wrap());
+        body = body.child(text("Only add servers from developers you trust. A server's tools can read and change things on your behalf, and Troupe can't check what they do.").font(TEXT_XS).color(c.muted_foreground).wrap());
     }
     let form = Button::new("Use the form").variant(ButtonVariant::Link).size(ButtonSize::Sm).disabled(d.saving).build(t).key("use-form").on_press(|s: &mut State| s.mcp_show_form());
     let cancel = Button::new("Cancel").variant(ButtonVariant::Outline).size(ButtonSize::Sm).disabled(d.saving).build(t).key("cancel").on_press(|s: &mut State| s.close_mcp_dialog());
@@ -168,11 +169,12 @@ pub fn json_dialog(t: &'static Tokens, d: &ServerDialog, view: &JsonView, height
     Dialog::new("mcp-server-dialog", if adding { "Add MCP servers" } else { "Edit MCP server" })
         .description(if adding { "Paste a Claude Desktop \"mcpServers\" config or a single server object." } else { "Edit this server as JSON. Unknown fields are dropped on save." })
         .width(576.0)
-        .child(col().key("mcp-form-scroll").w_full().max_h((height * 0.9 - DIALOG_CHROME).max(160.0)).child(body).scroll(rune::ScrollSpec { stick_bottom: false }))
+        .child(col().key("mcp-form-scroll").w_full().max_h((height * 0.9 - DIALOG_CHROME).max(160.0)).child(body).scroll(rune::ScrollSpec { stick_bottom: false }).thin_bar(t))
         .footer(form)
         .footer(cancel)
         .footer(save)
         .open(true)
+        .keep_typed(d.typed())
         .on_close(|s: &mut State| s.close_mcp_dialog())
         .build(t, layer);
 }

@@ -251,6 +251,23 @@ fn user_prompt_without_turn_id_falls_back_to_seq_id() {
     assert_eq!(payload.messages[0].seq, 3);
 }
 
+/// The origin is what the host recorded, never what the text looks like.
+#[test]
+fn user_prompt_replays_what_the_host_sent_it_for() {
+    let origin = json!({"kind": "routine", "id": "routine-1"});
+    let mut sent = user_prompt(1, Some("routine-run-1"), "Routine · Digest\n\nSum up.");
+    sent.payload["origin"] = origin.clone();
+    let typed = user_prompt(2, Some("turn-2"), "Routine · Digest\n\nSum up.");
+    let mut newer = user_prompt(3, Some("turn-3"), "From a newer host");
+    newer.payload["origin"] = json!({"kind": "not-known-yet", "id": "x"});
+    let payload = materialize_session_payload(&metadata(), &[sent, typed, newer]);
+    let messages = serde_json::to_value(&payload).unwrap()["messages"].clone();
+    assert_eq!(messages[0]["origin"], origin);
+    assert!(messages[1].get("origin").is_none());
+    assert_eq!(messages[2]["blocks"][0]["text"], "From a newer host");
+    assert!(messages[2].get("origin").is_none());
+}
+
 #[test]
 fn user_prompt_with_empty_turn_id_falls_back_to_seq_id() {
     let records = vec![user_prompt(5, Some(""), "empty turn id")];
@@ -802,13 +819,13 @@ fn tool_call_summaries_fold_latest_field_wins_with_first_seq() {
             json!({"toolCallId": "e2", "kind": "edit", "status": "completed",
                 "locations": [{"path": "/w/a.ts"}], "diffStat": {"added": 2, "removed": 0}}),
         ),
-        // READ_CALL: never a summary.
+        // READ_CALL: a card without a title, as recorded before titles were durable.
         tool_record(
             7,
             "tool_call",
             json!({"toolCallId": "r1", "kind": "read", "locations": [{"path": "/w/a.ts"}]}),
         ),
-        // LEGACY: an edit without summary fields yields nothing.
+        // LEGACY: an edit without a path still shows as an edit.
         tool_record(
             8,
             "tool_call",
@@ -841,18 +858,88 @@ fn tool_call_summaries_fold_latest_field_wins_with_first_seq() {
         json!([
             {"toolCallId": "e1", "kind": "edit", "status": "failed",
                 "locations": [{"path": "/w/a.ts"}], "diffStat": {"added": 3, "removed": 1},
-                "seq": 2, "timestamp": 102, "restoredSummary": true},
+                "seq": 2, "timestamp": 102, "restoredSummary": false},
             {"toolCallId": "e2", "kind": "edit", "status": "completed",
                 "locations": [{"path": "/w/a.ts"}], "diffStat": {"added": 2, "removed": 0},
-                "seq": 6, "timestamp": 106, "restoredSummary": true},
+                "seq": 6, "timestamp": 106, "restoredSummary": false},
+            {"toolCallId": "r1", "kind": "read", "locations": [{"path": "/w/a.ts"}],
+                "seq": 7, "timestamp": 107, "restoredSummary": false},
+            {"toolCallId": "old", "kind": "edit", "status": "completed",
+                "seq": 8, "timestamp": 108, "restoredSummary": false},
             {"toolCallId": "m1", "kind": "move",
                 "locations": [{"path": "/w/n.ts"}],
-                "seq": 10, "timestamp": 110, "restoredSummary": true},
+                "seq": 10, "timestamp": 110, "restoredSummary": false},
         ])
     );
-    // The message fold is untouched by the summaries.
+    // The message fold is untouched by the tool calls.
     let ids: Vec<&str> = payload.messages.iter().map(|m| m.id.as_str()).collect();
     assert_eq!(ids, vec!["turn:turn-1", "snapshot:agent:3"]);
+}
+
+/// The report behind this: a reopened chat kept its thoughts and replies and
+/// lost every tool call that was not a file change or a subagent.
+#[test]
+fn a_reopened_chat_keeps_its_own_tool_calls() {
+    let call = |seq: u64, id: &str, tool: Value| {
+        let mut tool = tool;
+        tool["toolCallId"] = json!(id);
+        tool_record(seq, "tool_call", tool)
+    };
+    let records = vec![
+        user_prompt(1, Some("turn-1"), "look around"),
+        call(2, "run", json!({"kind": "execute", "status": "completed", "title": "ls -la"})),
+        call(3, "legacy", json!({"kind": "execute", "status": "completed"})),
+        call(4, "unnamed", json!({"status": "completed"})),
+        call(5, "plan", json!({"kind": "other", "status": "completed", "planTool": true})),
+        call(6, "start", json!({"kind": "other", "status": "completed",
+            "title": "mcp__troupe__subagent_start"})),
+        call(7, "start-failed", json!({"kind": "other", "status": "failed",
+            "title": "mcp__troupe__subagent_start"})),
+        prompt_complete(8, "turn-1"),
+    ];
+    let calls = fold_tool_call_summaries(&records);
+    let shown: Vec<(&str, &str, Option<&str>)> = calls
+        .iter()
+        .map(|call| (call.tool_call_id.as_str(), call.kind.as_str(), call.title.as_deref()))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            ("run", "execute", Some("ls -la")),
+            ("legacy", "execute", None),
+            ("unnamed", "other", Some("Tool call")),
+            ("start-failed", "other", Some("mcp__troupe__subagent_start")),
+        ]
+    );
+    assert!(calls.iter().all(|call| !call.restored_summary));
+    // A file change keeps its summary whatever the call is named.
+    let calls = fold_tool_call_summaries(&[call(1, "edit", json!({"kind": "edit",
+        "status": "completed", "title": "subagent_start",
+        "locations": [{"path": "/w/a.ts"}]}))]);
+    assert_eq!(calls[0].locations[0].path, "/w/a.ts");
+    assert!(calls[0].restored_summary);
+}
+
+#[test]
+fn a_window_keeps_its_own_calls_and_the_files_changed_before_it() {
+    let mut calls = vec![
+        restored_call(1, "execute", Some("completed")),
+        restored_call(2, "edit", Some("completed")),
+        restored_call(3, "read", Some("completed")),
+        restored_call(4, "think", Some("completed")),
+        restored_call(5, "execute", Some("completed")),
+    ];
+    calls[1].locations = vec![MaterializedToolCallLocation {
+        path: "/w/a.ts".to_string(),
+    }];
+    calls[3].meta = Some(json!({ SUBAGENT_META_KEY: { "id": "a1" } }));
+    keep_window_calls(&mut calls, 5);
+    let kept: Vec<(u64, bool)> = calls
+        .iter()
+        .map(|call| (call.seq, call.restored_summary))
+        .collect();
+    assert_eq!(kept, [(2, true), (4, false), (5, false)]);
+    assert!(calls[0].title.is_none());
 }
 
 #[test]
@@ -889,7 +976,7 @@ fn subagent_dispatches_restore_as_cards_with_their_latest_record() {
             json!({"toolCallId": "d2", "_meta": {"termul/subagent": running,
                 "claudeCode": {"parentToolUseId": "d1"}}}),
         ),
-        // A call that only steers subagents is not a card.
+        // A call that only steers subagents is a plain card, not a dispatch.
         tool_record(
             6,
             "tool_call",
@@ -912,6 +999,8 @@ fn subagent_dispatches_restore_as_cards_with_their_latest_record() {
                 "_meta": {"termul/subagent": running,
                     "claudeCode": {"parentToolUseId": "d1"}},
                 "restoredSummary": false},
+            {"toolCallId": "w1", "kind": "other", "title": "Tool call",
+                "seq": 6, "timestamp": 106, "restoredSummary": false},
         ])
     );
 }
@@ -1031,7 +1120,7 @@ fn a_restored_subagent_keeps_only_its_newest_text_and_calls() {
         seq += 1;
         records.push(subagent_chunk(seq, "d1", "agent", text));
     }
-    // A call whose parent is not a restored dispatch stays out.
+    // A call whose parent is not a restored dispatch is a plain card.
     seq += 1;
     records.push(tool_record(
         seq,
@@ -1044,14 +1133,15 @@ fn a_restored_subagent_keeps_only_its_newest_text_and_calls() {
         .iter()
         .map(|call| call.tool_call_id.as_str())
         .collect();
-    assert_eq!(ids.len(), 2 + MAX_RESTORED_CHILD_CALLS);
+    assert_eq!(ids.len(), 3 + MAX_RESTORED_CHILD_CALLS);
     assert_eq!(
         ids[1], "c0",
         "an edit past the cap stays a file-change summary"
     );
     assert!(calls[1].restored_summary);
     assert_eq!(ids[2], "c5", "the oldest calls go first");
-    assert!(!ids.contains(&"stray"));
+    assert_eq!(ids.last(), Some(&"stray"));
+    assert!(calls.last().unwrap().meta.is_none());
     let messages = &calls[0].subagent_messages;
     assert_eq!(messages.len(), 1);
     assert_eq!(
@@ -1165,8 +1255,10 @@ fn tool_call_summaries_skip_malformed_fields_and_always_serialize() {
         record(3, "tool_call", json!({"toolCall": "not-an-object"})),
     ];
     let payload = materialize_session_payload(&metadata(), &records);
-    assert!(payload.tool_calls.is_empty());
-    // Absent summaries still serialize as `[]` (byte-identical shape on
+    assert_eq!(payload.tool_calls.len(), 1, "only the call with an id");
+    assert!(payload.tool_calls[0].locations.is_empty());
+    assert!(payload.tool_calls[0].diff_stat.is_none());
+    // Absent calls still serialize as `[]` (byte-identical shape on
     // both transports).
     let empty = serde_json::to_value(materialize_session_payload(&metadata(), &[])).unwrap();
     assert_eq!(empty["toolCalls"], json!([]));
@@ -1571,4 +1663,101 @@ fn controls_come_from_config_updates_when_the_log_has_no_session_created() {
     assert_eq!(payload["models"], models("opus"));
     assert!(!payload.contains_key("modes"));
     assert_eq!(payload["controlsSeq"], json!(6));
+}
+
+fn restored_call(seq: u64, kind: &str, status: Option<&str>) -> MaterializedToolCallSummary {
+    MaterializedToolCallSummary {
+        tool_call_id: format!("call-{seq}"),
+        kind: kind.to_string(),
+        status: status.map(str::to_string),
+        locations: Vec::new(),
+        diff_stat: None,
+        title: Some(format!("run {seq}")),
+        content: None,
+        subagent_messages: Vec::new(),
+        seq,
+        timestamp: seq,
+        meta: None,
+        restored_summary: false,
+    }
+}
+
+#[test]
+fn a_tail_keeps_the_tool_calls_a_client_keeps() {
+    let over = 3;
+    let mut calls: Vec<MaterializedToolCallSummary> = (0..CLIENT_LIVE_TOOL_CALLS + over)
+        .map(|seq| restored_call(seq as u64, "execute", Some("completed")))
+        .collect();
+    calls[0].meta = Some(json!({ SUBAGENT_META_KEY: { "id": "a1" } }));
+    calls[1].status = Some("in_progress".to_string());
+    calls[2].kind = "edit".to_string();
+    calls[2].locations = vec![MaterializedToolCallLocation {
+        path: "/w/a.ts".to_string(),
+    }];
+    let summary = MaterializedToolCallSummary {
+        restored_summary: true,
+        ..restored_call(9_000, "edit", Some("completed"))
+    };
+    calls.insert(3, summary.clone());
+
+    trim_to_client_bound(&mut calls);
+
+    let ids: Vec<&str> = calls
+        .iter()
+        .map(|call| call.tool_call_id.as_str())
+        .collect();
+    assert_eq!(
+        &ids[..5],
+        ["call-0", "call-1", "call-2", "call-9000", "call-5"],
+        "the dispatch, the running call, the edit and the summary stay; the oldest runs go"
+    );
+    assert_eq!(
+        calls.iter().filter(|call| !call.restored_summary).count(),
+        CLIENT_LIVE_TOOL_CALLS
+    );
+    assert_eq!(
+        calls.last().map(|call| call.seq),
+        Some((CLIENT_LIVE_TOOL_CALLS + over - 1) as u64)
+    );
+    let edit = &calls[2];
+    assert!(
+        edit.restored_summary && edit.title.is_none(),
+        "a dropped edit leaves its summary: {edit:?}"
+    );
+    assert_eq!(calls[3], summary);
+}
+
+#[test]
+fn a_tail_within_the_client_bound_is_untouched() {
+    let mut calls: Vec<MaterializedToolCallSummary> = (0..CLIENT_LIVE_TOOL_CALLS)
+        .map(|seq| restored_call(seq as u64, "execute", Some("completed")))
+        .collect();
+    let before = calls.clone();
+    trim_to_client_bound(&mut calls);
+    assert_eq!(calls, before);
+}
+
+#[test]
+fn append_block_joins_text_whatever_the_trailing_block_holds() {
+    let text = |value: Value| json!({"type": "text", "text": value, "annotations": {"a": 1}});
+    for (last, incoming, joined) in [
+        (text(json!("ab")), text(json!("cd")), json!("abcd")),
+        (text(json!("ab")), text(json!(null)), json!("ab")),
+        (text(json!(null)), text(json!("cd")), json!("cd")),
+        (text(json!(7)), text(json!("cd")), json!("cd")),
+        (json!({"type": "text"}), text(json!("cd")), json!("cd")),
+        (json!({"type": "text"}), json!({"type": "text"}), json!("")),
+    ] {
+        let mut expected = last.clone();
+        expected["text"] = joined;
+        let mut blocks = vec![last];
+        append_block(&mut blocks, &incoming);
+        assert_eq!(blocks, [expected]);
+    }
+
+    let image = json!({"type": "image", "data": "x"});
+    let mut blocks = vec![text(json!("ab"))];
+    append_block(&mut blocks, &image);
+    append_block(&mut blocks, &text(json!("cd")));
+    assert_eq!(blocks, [text(json!("ab")), image, text(json!("cd"))]);
 }

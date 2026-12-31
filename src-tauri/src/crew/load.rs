@@ -13,12 +13,13 @@
 //!   file copied to `crew.json.invalid-<ms>` first.
 
 use std::collections::BTreeSet;
+use std::fmt::Display;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use super::home::{is_parked_name, CrewHomes, LET_GO_DIR};
+use super::home::{is_parked_name, let_go_stamp, CrewHomes, LET_GO_DIR};
 use super::model::{
     newer_schema_reason, validate_group, validate_member, validate_member_fields, CrewState,
     MemberId, PendingMove, RetainedChat, CREW_SCHEMA_VERSION, MAX_GROUPS, MAX_MEMBERS,
@@ -31,6 +32,9 @@ pub(super) struct Loaded {
     pub state: CrewState,
     /// Why the record must never be written, when it must not.
     pub read_only: Option<String>,
+    /// The file was there and every entry of it loaded. Otherwise a member
+    /// who is not in `state` may still exist.
+    pub whole: bool,
 }
 
 impl Loaded {
@@ -38,6 +42,15 @@ impl Loaded {
         Self {
             state,
             read_only: None,
+            whole: true,
+        }
+    }
+
+    /// Writable, but not all that the crew was.
+    fn partial(state: CrewState) -> Self {
+        Self {
+            whole: false,
+            ..Self::writable(state)
         }
     }
 
@@ -46,6 +59,7 @@ impl Loaded {
         Self {
             state,
             read_only: Some(reason),
+            whole: false,
         }
     }
 }
@@ -61,7 +75,7 @@ pub(super) fn load_with(path: &Path, backup: Backup<'_>) -> Loaded {
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            return Loaded::writable(CrewState::default());
+            return Loaded::partial(CrewState::default());
         }
         Err(error) => {
             return Loaded::read_only(
@@ -72,14 +86,14 @@ pub(super) fn load_with(path: &Path, backup: Backup<'_>) -> Loaded {
     };
     let value: Value = match serde_json::from_slice(&bytes) {
         Ok(value) => value,
-        Err(error) => return corrupt(path, &bytes, &error.to_string(), backup),
+        Err(error) => return corrupt(path, &bytes, &not_json(&error), &error, backup),
     };
     let Some(version) = value
         .as_object()
         .and_then(|object| object.get("version"))
         .and_then(Value::as_u64)
     else {
-        return corrupt(path, &bytes, "it has no numeric version", backup);
+        return corrupt(path, &bytes, NO_VERSION, &NO_VERSION, backup);
     };
     if version > u64::from(CREW_SCHEMA_VERSION) {
         // Shown as far as it decodes; nothing from it is ever written.
@@ -90,7 +104,7 @@ pub(super) fn load_with(path: &Path, backup: Backup<'_>) -> Loaded {
     }
     let state = match serde_json::from_value::<CrewState>(value) {
         Ok(state) => state,
-        Err(error) => return corrupt(path, &bytes, &error.to_string(), backup),
+        Err(error) => return corrupt(path, &bytes, OTHER_SHAPE, &error, backup),
     };
     let (state, dropped) = sanitize(state);
     if dropped.is_empty() {
@@ -105,7 +119,7 @@ pub(super) fn load_with(path: &Path, backup: Backup<'_>) -> Loaded {
                 "[crew] {} invalid entries dropped; the original record was copied aside",
                 dropped.len()
             );
-            Loaded::writable(state)
+            Loaded::partial(state)
         }
         Err(error) => Loaded::read_only(
             state,
@@ -118,11 +132,32 @@ pub(super) fn load_with(path: &Path, backup: Backup<'_>) -> Loaded {
     }
 }
 
-fn corrupt(path: &Path, bytes: &[u8], why: &str, backup: Backup<'_>) -> Loaded {
+const NO_VERSION: &str = "it has no numeric version";
+const OTHER_SHAPE: &str = "its shape is not that of this schema";
+
+/// Where the JSON breaks, for the log.
+fn not_json(error: &serde_json::Error) -> String {
+    format!(
+        "not valid JSON at line {}, column {}",
+        error.line(),
+        error.column()
+    )
+}
+
+/// `logged` holds nothing of the file. `why` may quote it: it goes only to
+/// the user, whose record it is.
+fn corrupt(
+    path: &Path,
+    bytes: &[u8],
+    logged: &str,
+    why: &dyn Display,
+    backup: Backup<'_>,
+) -> Loaded {
+    log::warn!("[crew] the crew record is corrupt: {logged}");
     match backup(path, bytes, "corrupt") {
         Ok(_) => {
             log::warn!("[crew] the corrupt record was copied aside and an empty crew loaded");
-            Loaded::writable(CrewState::default())
+            Loaded::partial(CrewState::default())
         }
         Err(error) => Loaded::read_only(
             CrewState::default(),
@@ -215,7 +250,8 @@ pub(super) fn sanitize(state: CrewState) -> (CrewState, Vec<String>) {
         }
     }
     let mut next = CrewState {
-        version: state.version,
+        version: state.version.max(CREW_SCHEMA_VERSION),
+        rules: state.rules,
         members,
         groups: Vec::new(),
         paused_until: state.paused_until,
@@ -338,15 +374,32 @@ pub(super) fn settle_moves(moves: &mut Vec<PendingMove>, homes: &CrewHomes) -> b
                     true
                 }
             },
-            (true, true) => {
-                log::warn!(
-                    "[crew] both the home of {id} and {name} exist; both are kept and recovery remains pending"
-                );
-                true
-            }
+            (true, true) => park_beside(&id, name, homes),
         }
     });
     moves.len() != before
+}
+
+/// A home came back for `id` after the move to `name` landed, for example
+/// because a running agent still wrote there. Park it under a free name of the
+/// same let-go: `name` stays the folder the member's chat reopens in. Answers
+/// whether the move stays pending.
+fn park_beside(id: &MemberId, name: &str, homes: &CrewHomes) -> bool {
+    let at = let_go_stamp(id, name).unwrap_or_else(super::store::now_ms);
+    let moved = homes.plan_let_go(id, at).and_then(|free| match free {
+        Some(free) => homes.park(id, &free),
+        None => homes.sync_parked(),
+    });
+    match moved {
+        Ok(()) => {
+            log::info!("[crew] finished letting go of {id}: a second home was parked too");
+            false
+        }
+        Err(error) => {
+            log::warn!("[crew] could not move the second home of {id} yet: {error}");
+            true
+        }
+    }
 }
 
 #[cfg(test)]

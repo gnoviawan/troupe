@@ -9,7 +9,7 @@ fn credentials_and_revoke() {
     changed[0] = if changed[0] == b'A' { b'B' } else { b'A' };
     assert!(!Credential::verify(std::str::from_utf8(&changed).unwrap(), &credential.hash()));
     let mut registry = DeviceRegistry::load(dir.path()).unwrap();
-    registry.upsert(dir.path(), Device { id: "device-1".into(), name: "Phone".into(), platform: "web".into(), first_seen: 1, last_seen: 2, access: Access::ViewOnly, approval: Approval::Pending, public_spki: "secret-key".into(), credential_hash: credential.hash(), revoked: false, approval_code_hash: None, origin: crate::web::auth::registry::DeviceOrigin::Paired, legacy_device_id: None }).unwrap();
+    registry.upsert(dir.path(), Device { id: "device-1".into(), name: "Phone".into(), platform: "web".into(), first_seen: 1, last_seen: 2, access: Access::ViewOnly, approval: Approval::Pending, public_spki: "secret-key".into(), credential_hash: credential.hash(), revoked: false, can_approve: None, approval_code_hash: None, origin: crate::web::auth::registry::DeviceOrigin::Paired, legacy_device_id: None }).unwrap();
     registry.revoke(dir.path(), "device-1").unwrap();
     let loaded = DeviceRegistry::load(dir.path()).unwrap();
     assert!(loaded.devices[0].revoked);
@@ -42,6 +42,7 @@ fn stale_registry_generation_loads_empty() {
             public_spki: "public".into(),
             credential_hash: "hash".into(),
             revoked: false,
+            can_approve: None,
             approval_code_hash: None,
             origin: crate::web::auth::registry::DeviceOrigin::Paired,
             legacy_device_id: None,
@@ -73,6 +74,7 @@ fn previous_version_without_origin_loads_as_paired() {
         public_spki: "public".into(),
         credential_hash: "hash".into(),
         revoked: false,
+        can_approve: None,
         approval_code_hash: None,
         origin: DeviceOrigin::Paired,
         legacy_device_id: None,
@@ -102,6 +104,7 @@ fn compat_public_projection_requires_token_rotation() {
         public_spki: String::new(),
         credential_hash: "hash".into(),
         revoked: false,
+        can_approve: None,
         approval_code_hash: None,
         origin: DeviceOrigin::Compat,
         legacy_device_id: None,
@@ -153,4 +156,56 @@ fn a_first_seed_that_failed_is_redone_before_remote_auth_opens() {
     std::fs::remove_file(dir.path().join("remote")).unwrap();
     let auth = crate::web::auth::principal::RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
     assert!(auth.with_registry(|registry| registry.require_approval), "new devices still ask before they join");
+}
+
+#[test]
+fn registries_without_can_approve_migrate_to_unset_so_approving_follows_access() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut registry = DeviceRegistry::load(dir.path()).unwrap();
+    for (id, access, approval) in [
+        ("approved-full", Access::FullControl, Approval::Approved),
+        ("approved-view", Access::ViewOnly, Approval::Approved),
+        ("pending-full", Access::FullControl, Approval::Pending),
+        ("explicit-off", Access::FullControl, Approval::Approved),
+    ] {
+        registry.upsert(dir.path(), Device {
+            id: id.into(),
+            name: "Phone".into(),
+            platform: "web".into(),
+            first_seen: 1,
+            last_seen: 2,
+            access,
+            approval,
+            public_spki: "public".into(),
+            credential_hash: "hash".into(),
+            revoked: false,
+            can_approve: None,
+            approval_code_hash: None,
+            origin: DeviceOrigin::Paired,
+            legacy_device_id: None,
+        }).unwrap();
+    }
+    let path = dir.path().join("remote/devices.json");
+    let mut json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    for row in json["devices"].as_array_mut().unwrap() {
+        let explicit_off = row.get("id").and_then(|id| id.as_str()) == Some("explicit-off");
+        let object = row.as_object_mut().unwrap();
+        if explicit_off {
+            object.insert("canApprove".into(), false.into());
+        } else {
+            object.remove("canApprove");
+        }
+    }
+    std::fs::write(&path, serde_json::to_vec(&json).unwrap()).unwrap();
+
+    let loaded = DeviceRegistry::load(dir.path()).unwrap();
+    let device = |id: &str| loaded.devices.iter().find(|device| device.id == id).unwrap();
+    assert!(device("approved-full").can_approve.is_none());
+    assert!(device("approved-full").may_approve());
+    assert!(device("approved-view").can_approve.is_none());
+    assert!(!device("approved-view").may_approve());
+    assert!(device("pending-full").can_approve.is_none());
+    assert!(!device("pending-full").may_approve());
+    assert_eq!(device("explicit-off").can_approve, Some(false));
+    assert!(!device("explicit-off").may_approve(), "an explicit owner preference is never overwritten");
 }

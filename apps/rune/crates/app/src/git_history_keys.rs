@@ -64,11 +64,10 @@ impl State {
         }
     }
 
-    /// `copyHash`: the full hash on the clipboard, with a toast naming the short one.
+    /// `copyHash`: the full hash on the clipboard; the commit's copy buttons show the tick.
     pub(crate) fn history_copy_hash(&mut self, hash: &str, tx: &mut Tx) {
         tx.copy(hash.to_owned());
-        let short = &hash[..hash.len().min(7)];
-        self.toasts.push(self.now, ToastKind::Success, format!("Copied {short}"), None);
+        self.mark_copied(hash, tx);
     }
 
     /// `onSelectCommit`: a parent in the loaded log is selected; one outside it is not there

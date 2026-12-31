@@ -5,10 +5,11 @@ use rune::{El, Image, ScrollSpec, col, el, row, text};
 use theme::Tokens;
 use theme::icons as i;
 
+use crate::ThinBar as _;
 use super::pdf::{MAX_SCALE, MIN_SCALE, PdfDoc};
 use super::video::{Player, format_duration};
 use super::{Content, Load, Viewer, Viewers, Zoom};
-use crate::type_::sans;
+use crate::type_::TEXT_XS;
 use crate::{IconActionButton, IconActionSize};
 
 type Get<S> = fn(&S) -> &Viewers;
@@ -25,9 +26,9 @@ pub fn view<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static Tokens, p
     let viewers = get(s);
     let viewer = viewers.files.get(path)?;
     let c = &t.colors;
-    let body = col().key(format!("viewer-{path}")).w_full().grow(1.0).min_h(0.0).fill(c.background);
+    let body = col().key(format!("viewer-{path}")).w_full().grow(1.0).min_h(0.0).fill(crate::glass::pane(c.background));
     Some(match &viewer.load {
-        Load::Loading => body.child(col().grow(1.0).w_full().center().child(text("Loading...").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground))),
+        Load::Loading => body.child(col().grow(1.0).w_full().center().child(text("Loading…").font(TEXT_XS).color(c.muted_foreground))),
         Load::Unavailable(why) => body.child(crate::editor::unavailable::<S>(t, path, why, reveal)),
         Load::Ready { size, content: Content::Image(image) } => body.child(image_view(t, lens, path, viewer, image, *size)),
         Load::Ready { content: Content::Pdf(doc), .. } => body.child(pdf_view(get, lens, t, path, viewer, doc)),
@@ -63,7 +64,7 @@ fn footer(t: &Tokens, facts: &[Option<String>], controls: Vec<El>) -> El {
         .gap(12.0)
         .border_sides([1.0, 0.0, 0.0, 0.0], c.border)
         .fill(c.background)
-        .child(text(facts.join(" · ")).key("viewer-facts").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).min_w(0.0))
+        .child(text(facts.join(" · ")).key("viewer-facts").font(TEXT_XS).color(c.muted_foreground).min_w(0.0))
         .child(row().gap(4.0).items_center().children(controls))
 }
 
@@ -100,7 +101,8 @@ fn image_view<S: 'static>(t: &'static Tokens, lens: Lens<S>, path: &str, viewer:
                 v.area_h = h;
             }
         })
-        .child(col().w_full().min_h(viewer.area_h).padding(16.0).center().child(picture.fill(c.muted)));
+        .child(col().w_full().min_h(viewer.area_h).padding(16.0).center().child(picture.fill(c.muted)))
+        .thin_bar(t);
     let (out, inn, one, fit) = (path.to_owned(), path.to_owned(), path.to_owned(), path.to_owned());
     let controls = vec![
         icon_button::<S>(t, &i::ZOOM_OUT, "Zoom out", false, move |s| lens(s).zoom_by(&out, -1, scale)),
@@ -139,7 +141,7 @@ fn pdf_view<S: 'static>(get: Get<S>, lens: Lens<S>, t: &'static Tokens, path: &s
             text(doc.label.get().to_string())
                 .live_text(&doc.label)
                 .key("pdf-page-count")
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(c.muted_foreground),
         )
         .child(
@@ -147,7 +149,7 @@ fn pdf_view<S: 'static>(get: Get<S>, lens: Lens<S>, t: &'static Tokens, path: &s
                 .gap(4.0)
                 .items_center()
                 .child(icon_button::<S>(t, &i::ZOOM_OUT, "Zoom out", scale <= MIN_SCALE + 0.001, move |s| lens(s).zoom_by(&out, -1, scale)))
-                .child(text(format!("{}%", (scale * 100.0).round())).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).min_w(40.0))
+                .child(text(format!("{}%", (scale * 100.0).round())).font(TEXT_XS).color(c.muted_foreground).min_w(40.0))
                 .child(icon_button::<S>(t, &i::ZOOM_IN, "Zoom in", scale >= MAX_SCALE - 0.001, move |s| lens(s).zoom_by(&inn, 1, scale)))
                 .child(el().w(1.0).h(16.0).mx(2.0).fill(c.border))
                 .child(icon_button::<S>(t, &i::ARROW_RIGHT_LEFT, "Fit width", false, move |s| lens(s).set_zoom(&fitted, Zoom::Fit)).checked(viewer.zoom == Zoom::Fit)),
@@ -185,7 +187,8 @@ fn pdf_view<S: 'static>(get: Get<S>, lens: Lens<S>, t: &'static Tokens, path: &s
             let page = if at.max[1] > 0.0 && at.offset[1] >= at.max[1] - 1.0 { count } else { ((at.offset[1] - 16.0) / row_h).floor().max(0.0) as usize + 1 };
             label.set(format!("{} / {count}", page.min(count)));
         })
-        .child(pages.min_w((w0 * scale).round() + 32.0));
+        .child(pages.min_w((w0 * scale).round() + 32.0))
+        .thin_bar(t);
     col().w_full().grow(1.0).min_h(0.0).child(header).child(area)
 }
 

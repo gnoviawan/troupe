@@ -1,5 +1,6 @@
 use super::git_exec::{
-    drain_capped, empty_tree_for, run_git_capture, spawn_git, GitRunError, StdoutCap, EMPTY_TREE,
+    drain_capped, empty_tree_for, git_command, run_git_capture, spawn_git, GitRunError, StdoutCap,
+    EMPTY_TREE,
 };
 use super::GitTracker;
 // ---- stdout cap while draining ----
@@ -180,5 +181,83 @@ fn timeout_kills_the_process_the_git_launcher_started() {
     assert!(
         wait_for_exit(grandchild, EXIT_TIMEOUT),
         "grandchild {grandchild} survived the git timeout"
+    );
+}
+
+#[test]
+fn git_tracker_acts_on_cwd_when_git_dir_points_to_another_repo() {
+    let other_dir = tempfile::tempdir().expect("create other repo dir");
+    let target_dir = tempfile::tempdir().expect("create target repo dir");
+    let init_repo = |dir: &std::path::Path, branch: &str| {
+        for args in [
+            &["init", "-q"][..],
+            &["symbolic-ref", "HEAD", &format!("refs/heads/{branch}")],
+        ] {
+            let mut command = std::process::Command::new("git");
+            command.args(args).current_dir(dir);
+            for key in crate::worktree::git::REPOSITORY_LOCATION_ENV {
+                command.env_remove(key);
+            }
+            let output = command.output().expect("run git");
+            assert!(output.status.success(), "git {args:?} failed");
+        }
+    };
+    init_repo(other_dir.path(), "other-branch");
+    init_repo(target_dir.path(), "target-branch");
+
+    let git = git_command(".");
+    let removed: Vec<_> = git
+        .command
+        .get_envs()
+        .filter(|(_, value)| value.is_none())
+        .map(|(key, _)| key.to_string_lossy().into_owned())
+        .collect();
+    for key in crate::worktree::git::REPOSITORY_LOCATION_ENV {
+        assert!(
+            removed.iter().any(|k| k == key),
+            "{key} must be cleared, got {removed:?}"
+        );
+    }
+
+    let module = module_path!().split_once("::").expect("crate prefix").1;
+    let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
+        .args([
+            &format!("{module}::inherited_git_dir_probe"),
+            "--exact",
+            "--ignored",
+            "--nocapture",
+        ])
+        .env("TERMUL_TEST_INHERITED_GIT_DIR_TARGET", target_dir.path())
+        .env("GIT_DIR", other_dir.path().join(".git"))
+        .env("GIT_WORK_TREE", other_dir.path())
+        .output()
+        .expect("run inherited GIT_DIR probe");
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success(),
+        "probe failed: {stdout}\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let seen = stdout
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("git_tracker branch: "))
+        .unwrap_or_else(|| panic!("probe printed no branch: {stdout}"));
+    assert_eq!(seen, "target-branch");
+}
+
+#[test]
+#[ignore = "runs in a child process started by the test above"]
+fn inherited_git_dir_probe() {
+    let Some(target) = std::env::var_os("TERMUL_TEST_INHERITED_GIT_DIR_TARGET") else {
+        return;
+    };
+    let cwd = target.to_str().expect("UTF-8 temp path");
+    let output = GitTracker::run_git_command(cwd, &["symbolic-ref", "--short", "HEAD"])
+        .expect("git symbolic-ref should run");
+    assert!(output.status.success());
+    println!(
+        "\ngit_tracker branch: {}",
+        String::from_utf8_lossy(&output.stdout).trim()
     );
 }

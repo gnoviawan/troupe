@@ -294,3 +294,64 @@ async fn a_failed_reopen_closes_a_claimed_writer_whose_holder_already_stopped() 
     );
     let _ = fs::remove_dir_all(root);
 }
+
+#[test]
+fn a_full_disk_is_told_apart_from_other_write_failures() {
+    use crate::telemetry::catalog::WriterFailure;
+    let failure = |error| super::writer::writer_failure(&error);
+    #[cfg(not(windows))]
+    let disk_full_code = 28;
+    #[cfg(windows)]
+    let disk_full_code = 112;
+
+    assert_eq!(
+        failure(SessionPersistenceError::Io(io::Error::from(
+            io::ErrorKind::StorageFull
+        ))),
+        WriterFailure::DiskFull
+    );
+    assert_eq!(
+        failure(SessionPersistenceError::Io(io::Error::from_raw_os_error(
+            disk_full_code
+        ))),
+        WriterFailure::DiskFull
+    );
+    assert_eq!(
+        failure(SessionPersistenceError::Io(io::Error::from(
+            io::ErrorKind::PermissionDenied
+        ))),
+        WriterFailure::Io
+    );
+    assert_eq!(
+        failure(SessionPersistenceError::CorruptSession),
+        WriterFailure::Other
+    );
+}
+
+/// A reopen copies the session's metadata, and an event without a writer marks the session before
+/// the copy takes its place.
+#[tokio::test]
+async fn a_mark_set_during_a_reopen_is_kept() {
+    let root = temp_dir("mark");
+    let persistence = registered(&root).await;
+    persistence.finalize_session("session-1", PersistedSessionStatus::Closed).await.unwrap();
+    let copy = persistence.metadata("session-1").unwrap();
+    persistence.note_head_ahead_of_durable("session-1");
+    persistence.install_runtime(copy).unwrap();
+    assert!(persistence.metadata("session-1").unwrap().head_ahead_of_durable);
+    persistence.shutdown().await.unwrap();
+    let _ = fs::remove_dir_all(root);
+}
+
+/// The index is a cache: a chat that was deleted is gone when it can't be saved, and the caller
+/// has to hear so, as it tells others.
+#[tokio::test]
+async fn a_chat_is_deleted_also_when_the_index_cannot_be_saved() {
+    let root = temp_dir("delete-index");
+    let persistence = registered(&root).await;
+    let folder = root.join("store").join(persistence.metadata("session-1").unwrap().storage_key);
+    break_index(&root);
+    persistence.delete_session("session-1").await.unwrap();
+    assert!(persistence.list_sessions().is_empty() && !folder.exists());
+    let _ = fs::remove_dir_all(root);
+}

@@ -16,7 +16,7 @@
  */
 
 import type { ProjectSummary } from '@shared/types/web-projects.types'
-import { WS_ERROR_CODES } from '@shared/types/web-protocol.types'
+import { type ProjectBusyDetails, WS_ERROR_CODES } from '@shared/types/web-protocol.types'
 import { AcpTransportError, getAcpTransport } from '@/lib/acp-transport'
 import { logFrontendError } from '@/lib/log-api'
 import { randomUUID } from '@/lib/uuid'
@@ -56,11 +56,8 @@ function toBusyError(error: unknown, projectId: string): ProjectBusyError | null
   if (!(error instanceof AcpTransportError) || error.code !== WS_ERROR_CODES.PROJECT_BUSY) {
     return null
   }
-  return new ProjectBusyError(
-    projectId,
-    error.details?.sessions ?? [],
-    error.details?.terminals ?? []
-  )
+  const details = error.details as Partial<ProjectBusyDetails> | undefined
+  return new ProjectBusyError(projectId, details?.sessions ?? [], details?.terminals ?? [])
 }
 
 async function run<T>(operation: string, projectId: string, command: () => Promise<T>): Promise<T> {

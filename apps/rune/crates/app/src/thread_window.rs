@@ -1,6 +1,5 @@
 //! One chat in a window of its own (`#/popout/c/<id>`). The web client opens it with
-//! `window.open`. The desktop app has no second window, so it does not offer the action,
-//! the same way the React client hides it in Tauri.
+//! `window.open`, the desktop app as a second native window ([`native`]).
 
 use std::cell::{Cell, RefCell};
 
@@ -8,9 +7,14 @@ use model::thread_window::{self, ScreenArea};
 use rune::{El, col, el, icon, row, text};
 use theme::Tokens;
 use ui::overlay::ToastKind;
-use ui::type_::sans;
+use ui::type_::{TEXT_SM, TEXT_XS, TEXT_XS_MEDIUM};
 
+use crate::view::Caption;
 use crate::{Route, State};
+
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "thread_window_native.rs"]
+pub mod native;
 
 thread_local! {
     static FORCE: Cell<bool> = const { Cell::new(false) };
@@ -48,21 +52,25 @@ pub fn closed_for_test() -> bool {
     CLOSED.with(|cell| cell.get())
 }
 
-/// The browser can pop a chat out. The desktop app cannot.
+/// The browser can pop a chat out, and so can a shell that opens windows.
 pub fn supported() -> bool {
     if FORCE.with(|cell| cell.get()) {
         return true;
     }
-    cfg!(target_arch = "wasm32")
+    #[cfg(target_arch = "wasm32")]
+    return true;
+    #[cfg(not(target_arch = "wasm32"))]
+    native::supported()
 }
 
 fn glyph(name: &str) -> &'static rune::Icon {
     theme::icons::named(name).unwrap_or(&theme::icons::X)
 }
 
-/// The row button beside "More actions". None where a thread window cannot open.
+/// The row button beside "More actions". None where a thread window cannot open, and for a failed
+/// launch: the other window would ask the host, which doesn't know the chat.
 pub fn popout_button(t: &Tokens, session_id: &str, title: &str) -> Option<El> {
-    if !supported() {
+    if !supported() || model::acp::launch_failed::is_launch_placeholder(session_id) {
         return None;
     }
     let id = session_id.to_owned();
@@ -77,6 +85,7 @@ pub fn popout_button(t: &Tokens, session_id: &str, title: &str) -> Option<El> {
             .center()
             .radius(4.0)
             .hover(c.row_hover)
+            .press(c.foreground.alpha(0.06))
             .child(icon(glyph("PopOut"), 12.0).color(c.muted_foreground))
             .on_press(move |s: &mut State| s.pop_out_chat(&id)),
     )
@@ -89,12 +98,16 @@ impl State {
             log::warn!("[thread-window] open requested, unsupported in this shell");
             return;
         }
-        match open_window(session_id, false) {
+        match open_window(self, session_id, false) {
             OpenKind::Opened => {
                 log::info!("[thread-window] opened a window")
             }
             OpenKind::Focused => {
                 log::info!("[thread-window] focused the open window")
+            }
+            OpenKind::Failed => {
+                log::warn!("[thread-window] could not open a window");
+                self.toast_error("Could not open the chat in a new window", "");
             }
             OpenKind::Blocked => {
                 log::warn!("[thread-window] the browser blocked the window");
@@ -118,7 +131,7 @@ impl State {
             return;
         };
         self.toasts.dismiss(toast);
-        match open_window(&session, true) {
+        match open_window(self, &session, true) {
             OpenKind::Blocked => {
                 log::warn!("[thread-window] could not open a new tab after a blocked window")
             }
@@ -143,14 +156,19 @@ impl State {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
 enum OpenKind {
     Opened,
     #[allow(dead_code)]
     Focused,
+    #[allow(dead_code)]
     Blocked,
+    /// The desktop app has no route to the chat's computer, or no window to open.
+    #[allow(dead_code)]
+    Failed,
 }
 
-fn open_window(session_id: &str, tab: bool) -> OpenKind {
+fn open_window(s: &State, session_id: &str, tab: bool) -> OpenKind {
     let name = thread_window::window_name(session_id);
     let features = if tab {
         String::new()
@@ -173,12 +191,13 @@ fn open_window(session_id: &str, tab: bool) -> OpenKind {
     }
     #[cfg(target_arch = "wasm32")]
     {
+        let _ = s;
         return wasm::open(session_id, &name, &features, tab);
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
         let _ = (name, features);
-        OpenKind::Blocked
+        native::open(s, session_id)
     }
 }
 
@@ -203,7 +222,7 @@ fn default_features() -> String {
 }
 
 /// The thread window: a breadcrumb and the chat. No rail, tool strip or tabs.
-pub fn screen(s: &State, t: &'static Tokens, session_id: &str, phone: bool) -> El {
+pub(crate) fn screen(s: &State, t: &'static Tokens, session_id: &str, phone: bool, caption: Caption) -> El {
     // The next thread window opens where and as large as this one was.
     #[cfg(target_arch = "wasm32")]
     wasm::remember_bounds();
@@ -231,7 +250,7 @@ pub fn screen(s: &State, t: &'static Tokens, session_id: &str, phone: bool) -> E
             "It was deleted, or the link is out of date.",
             Some("Close window"),
             "thread-window-close",
-            |_s: &mut State| close_window(),
+            |s: &mut State| s.close_thread_window(),
         )
     } else if let Some(panel) = chat_panel(s, t, session_id, phone) {
         panel
@@ -242,8 +261,8 @@ pub fn screen(s: &State, t: &'static Tokens, session_id: &str, phone: bool) -> E
         .key("thread-window")
         .w_full()
         .h_full()
-        .fill(c.background)
-        .child(title_bar(t, &project, &title))
+        .fill(ui::glass::pane(c.background))
+        .child(title_bar(t, &project, &title, caption))
         .child(
             el().key("thread-window-body")
                 .w_full()
@@ -270,38 +289,43 @@ fn labels(s: &State, session_id: &str) -> (String, String) {
     (project, title)
 }
 
-fn title_bar(t: &Tokens, project: &str, title: &str) -> El {
+/// The breadcrumb. In a native window without a titlebar of its own it is the titlebar: it drags
+/// the window and keeps clear of the traffic lights or the caption buttons.
+fn title_bar(t: &Tokens, project: &str, title: &str, caption: Caption) -> El {
     let c = &t.colors;
-    row()
+    let native = caption.titlebar || caption.lights > 0.0;
+    let bar = row()
         .key("thread-window-title-bar")
         .role("navigation")
         .label("Breadcrumb")
         .w_full()
-        .h(40.0)
-        .px(12.0)
+        .h(if native { ui::shell::TOP_ROW } else { 40.0 })
+        .pl(caption.lights.max(12.0))
+        .pr(12.0 + caption.width)
         .gap(6.0)
         .items_center()
         .child(
             text(project.to_owned())
                 .key("thread-window-project")
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(c.muted_foreground)
                 .single_line(),
         )
         .child(
             text("/")
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(c.muted_foreground),
         )
         .child(
             text(title.to_owned())
                 .key("thread-window-title")
-                .font(sans(12.0, 500.0, 16.0))
+                .font(TEXT_XS_MEDIUM)
                 .color(c.foreground)
                 .single_line()
                 .grow(1.0)
                 .min_w(0.0),
-        )
+        );
+    if native { bar.window_drag() } else { bar }
 }
 
 fn message(
@@ -323,12 +347,12 @@ fn message(
         .gap(12.0)
         .child(
             text(title.to_owned())
-                .font(sans(14.0, 400.0, 20.0))
+                .font(TEXT_SM)
                 .color(c.foreground),
         )
         .child(
             text(detail.to_owned())
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(c.muted_foreground),
         );
     if let Some(label) = action {
@@ -358,11 +382,35 @@ fn chat_panel(s: &State, t: &'static Tokens, session_id: &str, phone: bool) -> O
     crate::chat_view::tab_body(s, t, &tab, place)
 }
 
-fn close_window() {
-    CLOSED.with(|cell| cell.set(true));
-    #[cfg(target_arch = "wasm32")]
-    if let Some(window) = web_sys::window() {
-        let _ = window.close();
+impl State {
+    /// Closes this thread window. The main window is left alone.
+    pub(crate) fn close_thread_window(&mut self) {
+        if !matches!(self.route, Route::ThreadWindow(_)) {
+            return;
+        }
+        CLOSED.with(|cell| cell.set(true));
+        log::info!("[thread-window] close");
+        #[cfg(target_arch = "wasm32")]
+        {
+            if let Some(window) = web_sys::window() {
+                let _ = window.close();
+            }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(window) = self.thread_window_handle() {
+            window.close();
+        }
+    }
+
+    /// A shortcut in a thread window: zoom, and Close Tab closes the window. The rest open or
+    /// move things only the main window shows.
+    pub(crate) fn thread_window_shortcut(&mut self, id: &str, tx: &mut rune::Tx) -> crate::keys::Dispatch {
+        match id {
+            "zoomIn" | "zoomOut" | "zoomReset" => self.zoom_shortcut(id, tx),
+            "closeTab" => self.close_thread_window(),
+            _ => log::info!("[thread-window] {id} does nothing here"),
+        }
+        crate::keys::Dispatch::Handled
     }
 }
 

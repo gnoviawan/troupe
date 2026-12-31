@@ -126,12 +126,12 @@ impl State {
         true
     }
 
-    /// The launcher's composer while its chat starts (`composerLocked`), or an empty chat's
-    /// while it starts again elsewhere: nothing writes into the draft the launch is sending.
+    /// The launcher's composer while its chat starts (`composerLocked`), an empty chat's while it
+    /// starts again elsewhere, or a chat's while its message goes to another agent: nothing writes into the draft the launch is sending.
     pub(crate) fn composer_locked(&self, host: &Host) -> bool {
         match host {
             Host::Launcher(_) => self.session.composer.launching.is_some(),
-            Host::Chat(session) => self.restart_pending(session),
+            Host::Chat(session) => self.restart_pending(session) || self.session.composer.switch_sends.contains_key(session),
         }
     }
 
@@ -162,7 +162,7 @@ impl State {
         }
         let key = "agents/last-selected";
         self.write(key, serde_json::json!({ "agentId": id, "mode": "acp" }), Pending::Write(key.to_owned()));
-        self.refocus_field_quietly(host, tx);
+        self.refocus_field(host, tx);
     }
 
     /// What the launcher's agent menu lists; a chat's menu lists its models.

@@ -108,7 +108,7 @@ pub fn copy_log(s: &mut State, tx: &mut Tx) {
     match logs::contents(&log_file()) {
         Ok(text) => {
             tx.copy(text);
-            s.toasts.push(s.now, ToastKind::Success, "Log contents copied", None);
+            s.mark_copied(troupe_app::COPY_LOG, tx);
         }
         Err(e) => s.toast_error("Could not copy the log", &e),
     }
@@ -316,7 +316,7 @@ pub fn tray(handle: AppHandle<State>) -> Option<Tray> {
         TrayEvent::Activate { token: Some(token) } => handle.activate(token),
         TrayEvent::Menu(id) if id == "tray-quit" => {
             log::info!("[tray] quit");
-            handle.quit();
+            handle.request_quit();
         }
         TrayEvent::Activate { token: None } | TrayEvent::Menu(_) => {
             log::info!("[tray] show");

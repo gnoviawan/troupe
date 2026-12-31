@@ -3,12 +3,13 @@
 //! phone breakpoint it is the phone variant: a 48 px header, stacked cards with their actions
 //! always shown, and dialogs whose buttons stack full width with the confirm on top.
 
+use ui::ThinBar as _;
 use ui::overlay::FieldMenu as _;
 use model::snapshots::Snapshot;
 use rune::{El, Tx, col, icon, row, text, text_input};
 use theme::Tokens;
-use ui::overlay::Modal;
-use ui::type_::{mono, sans};
+use ui::overlay::{ConfirmDialog, ConfirmVariant, Modal};
+use ui::type_::{MONO_XS, TEXT_BASE, TEXT_SM, TEXT_SM_SEMIBOLD, TEXT_XS_MEDIUM, TEXT_XS_SEMIBOLD, TITLE, TITLE_LG, sans};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
@@ -51,7 +52,7 @@ pub fn page(s: &State, t: &'static Tokens, phone: bool, caption: f32) -> El {
             .border_sides([0.0, 0.0, 1.0, 0.0], c.border)
             .child(
                 row().min_w(0.0).gap(8.0).items_center().child(dot).child(
-                    text("Workspace Snapshots").font(sans(14.0, 600.0, 20.0)).color(c.foreground).role("heading").single_line().truncate(),
+                    text("Workspace snapshots").font(TEXT_SM_SEMIBOLD).color(c.foreground).role("heading").single_line().truncate(),
                 ),
             );
         if !list.is_empty() {
@@ -64,9 +65,9 @@ pub fn page(s: &State, t: &'static Tokens, phone: bool, caption: f32) -> El {
             .items_center()
             .role("heading")
             .child(dot)
-            .child(text(project.map_or(String::new(), |p| p.name.clone())).font(sans(18.0, 600.0, 28.0)).color(c.foreground))
+            .child(text(project.map_or(String::new(), |p| p.name.clone())).font(TITLE_LG).color(c.foreground))
             .child(text("/").font(sans(18.0, 400.0, 28.0)).color(c.border).mx(4.0))
-            .child(text("Workspace Snapshots").font(sans(18.0, 400.0, 28.0)).color(c.secondary_foreground));
+            .child(text("Workspace snapshots").font(sans(18.0, 400.0, 28.0)).color(c.secondary_foreground));
         row()
             .key("snapshots-header")
             .w_full()
@@ -104,7 +105,7 @@ pub fn page(s: &State, t: &'static Tokens, phone: bool, caption: f32) -> El {
                 .min_h(0.0)
                 .fill(c.terminal_bg)
                 .child(col().w_full().padding(if phone { 8.0 } else { 24.0 }).items_center().child(cards))
-                .scroll(rune::ScrollSpec { stick_bottom: false }),
+                .scroll(rune::ScrollSpec { stick_bottom: false }).thin_bar(t),
         )
 }
 
@@ -120,7 +121,7 @@ fn empty(t: &Tokens, phone: bool) -> El {
         .child(text("No snapshots yet").font(sans(18.0, 500.0, 28.0)).color(c.foreground).role("heading").mb(8.0))
         .child(
             text("Create a snapshot to save your current workspace state")
-                .font(sans(14.0, 400.0, 20.0))
+                .font(TEXT_SM)
                 .color(c.muted_foreground)
                 .mb(16.0),
         )
@@ -160,7 +161,7 @@ fn tag(t: &Tokens, name: &str) -> El {
         (c.primary.alpha(0.1), c.primary, c.primary.alpha(0.3))
     };
     text(name.to_uppercase())
-        .font(sans(10.0, 700.0, 14.0))
+        .font(TEXT_XS_SEMIBOLD)
         .color(ink)
         .px(8.0)
         .py(2.0)
@@ -179,7 +180,7 @@ fn meta(s: &State, t: &Tokens, snapshot: &Snapshot, gap: f32) -> El {
             .gap(6.0)
             .items_center()
             .child(icon(glyph(name), 14.0).color(c.muted_foreground).a11y_hidden())
-            .child(text(label).font(mono(12.0, 400.0, 16.0)).color(c.muted_foreground))
+            .child(text(label).font(MONO_XS).color(c.muted_foreground))
     };
     row()
         .gap(gap)
@@ -189,17 +190,10 @@ fn meta(s: &State, t: &Tokens, snapshot: &Snapshot, gap: f32) -> El {
         .child(item("Grid3X3", format!("{} Panes", snapshot.pane_count)))
 }
 
-fn icon_button(t: &Tokens, name: &str, label: &str, key: String, shown: bool) -> El {
-    let c = &t.colors;
-    let ink = if shown { c.muted_foreground } else { c.muted_foreground.alpha(0.0) };
-    row()
-        .key(key)
-        .role("button")
-        .label(label.to_owned())
-        .padding(6.0)
-        .radius(4.0)
-        .hover(c.secondary)
-        .child(icon(glyph(name), 14.0).color(ink))
+/// A card's quiet icon action. It always shows, muted until hovered: a hover-only reveal
+/// leaves nothing to tap on a touch pointer and nothing to see on keyboard focus.
+fn icon_button(t: &Tokens, name: &str, label: &str, key: String) -> El {
+    ui::quiet_icon_button(t, glyph(name), label, 26.0, 14.0).key(key)
 }
 
 fn card(s: &State, t: &Tokens, snapshot: &Snapshot) -> El {
@@ -207,7 +201,7 @@ fn card(s: &State, t: &Tokens, snapshot: &Snapshot) -> El {
     let hovered = s.session.snapshots.hovered.as_deref() == Some(snapshot.id.as_str());
     let (restore_pick, delete_pick, hover_id) = (snapshot.clone(), snapshot.clone(), snapshot.id.clone());
     let mut name_row = row().gap(12.0).items_center().child(
-        text(snapshot.name.clone()).font(sans(16.0, 600.0, 24.0)).color(c.foreground).role("heading"),
+        text(snapshot.name.clone()).font(TITLE).color(c.foreground).role("heading"),
     );
     if let Some(name) = &snapshot.tag {
         name_row = name_row.child(tag(t, name));
@@ -215,9 +209,9 @@ fn card(s: &State, t: &Tokens, snapshot: &Snapshot) -> El {
     let actions = row()
         .gap(8.0)
         .items_center()
-        .child(icon_button(t, "Edit", "Rename", format!("rename-{}", snapshot.id), hovered))
+        .child(icon_button(t, "Edit", "Rename", format!("rename-{}", snapshot.id)))
         .child(
-            icon_button(t, "Trash2", "Delete", format!("delete-{}", snapshot.id), hovered)
+            icon_button(t, "Trash2", "Delete", format!("delete-{}", snapshot.id))
                 .on_press(move |s: &mut State| s.ask_delete(delete_pick.clone())),
         );
     let content = col()
@@ -227,7 +221,7 @@ fn card(s: &State, t: &Tokens, snapshot: &Snapshot) -> El {
         .child(row().w_full().items_center().justify_between().mb(4.0).child(name_row).child(actions))
         .child(
             text(snapshot.description.clone().unwrap_or_default())
-                .font(sans(14.0, 400.0, 20.0))
+                .font(TEXT_SM)
                 .color(c.muted_foreground)
                 .single_line()
                 .truncate()
@@ -235,20 +229,12 @@ fn card(s: &State, t: &Tokens, snapshot: &Snapshot) -> El {
                 .mb(12.0),
         )
         .child(meta(s, t, snapshot, 24.0));
-    let restore = row()
+    let restore = Button::new("Restore")
+        .variant(ButtonVariant::Outline)
+        .size(ButtonSize::Xs)
+        .icon(glyph("RotateCcw"))
+        .build(t)
         .key(format!("restore-{}", snapshot.id))
-        .role("button")
-        .label("Restore")
-        .gap(8.0)
-        .items_center()
-        .px(12.0)
-        .py(6.0)
-        .radius(4.0)
-        .fill(c.card)
-        .hover(c.secondary)
-        .border(1.0, c.border)
-        .child(icon(glyph("RotateCcw"), 14.0).color(c.foreground).a11y_hidden())
-        .child(text("Restore").font(sans(12.0, 500.0, 16.0)).color(c.foreground))
         .on_press(move |s: &mut State| s.ask_restore(restore_pick.clone()));
     row()
         .key(format!("snapshot-{}", snapshot.id))
@@ -285,7 +271,7 @@ fn phone_card(s: &State, t: &Tokens, snapshot: &Snapshot) -> El {
     let mut title = row().w_full().gap(8.0).items_center().mb(4.0);
     if renaming {
         title = title.child(
-            text_input(&s.session.snapshots.rename, sans(16.0, 400.0, 24.0))
+            text_input(&s.session.snapshots.rename, TEXT_BASE)
                 .single_line()
                 .align_y(rune::Align::Center)
                 .key(RENAME_FIELD)
@@ -305,7 +291,7 @@ fn phone_card(s: &State, t: &Tokens, snapshot: &Snapshot) -> El {
     } else {
         title = title.child(
             text(snapshot.name.clone())
-                .font(sans(16.0, 600.0, 24.0))
+                .font(TITLE)
                 .color(c.foreground)
                 .role("heading")
                 .single_line()
@@ -323,7 +309,7 @@ fn phone_card(s: &State, t: &Tokens, snapshot: &Snapshot) -> El {
         .child(title)
         .child(
             text(snapshot.description.clone().unwrap_or_default())
-                .font(sans(14.0, 400.0, 20.0))
+                .font(TEXT_SM)
                 .color(c.muted_foreground)
                 .single_line()
                 .truncate()
@@ -336,7 +322,6 @@ fn phone_card(s: &State, t: &Tokens, snapshot: &Snapshot) -> El {
             .variant(ButtonVariant::Ghost)
             .build(t)
             .key(key)
-            .w(44.0)
     };
     let mut actions = row().w_full().mt(12.0).gap(8.0).items_center().child(
         Button::new("Restore")
@@ -387,7 +372,7 @@ fn footer(modal: Modal, phone: bool, cancel: El, confirm: El) -> Modal {
 }
 
 fn caption(t: &Tokens, label: &str) -> El {
-    text(label.to_owned()).font(sans(12.0, 500.0, 16.0)).color(t.colors.muted_foreground).mb(4.0)
+    text(label.to_owned()).font(TEXT_XS_MEDIUM).color(t.colors.muted_foreground).mb(4.0)
 }
 
 pub fn dialogs(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
@@ -402,7 +387,7 @@ fn create(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
     }
     let c = &t.colors;
     let ui = &s.session.snapshots;
-    let field_font = sans(if phone { 16.0 } else { 14.0 }, 400.0, 20.0);
+    let field_font = if phone || ui::pointer::coarse() { TEXT_BASE } else { TEXT_SM };
     let name = text_input(&ui.name, field_font)
         .single_line()
         .align_y(rune::Align::Center)
@@ -423,7 +408,7 @@ fn create(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
     let description = text_input(&ui.description, field_font)
         .key("snapshot-description")
         .label("Description (optional)")
-        .placeholder("Describe the state of your workspace...".to_owned(), c.muted_foreground)
+        .placeholder("Describe the state of your workspace…".to_owned(), c.muted_foreground)
         .color(c.foreground)
         .w_full()
         .h(74.0)
@@ -436,12 +421,12 @@ fn create(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
         .on_edit_menu(|s: &mut State| &mut s.session.snapshots.description);
     let can_create = !ui.name.text.trim().is_empty() && !ui.creating;
     let cancel = Button::new("Cancel")
-        .variant(ButtonVariant::Ghost)
+        .variant(ButtonVariant::Outline)
         .size(ButtonSize::Sm)
         .build(t)
         .key("cancel")
         .on_press(|s: &mut State| s.close(CREATE));
-    let confirm = Button::new(if ui.creating { "Creating..." } else { "Create" })
+    let confirm = Button::new(if ui.creating { "Creating…" } else { "Create" })
         .size(ButtonSize::Sm)
         .disabled(!can_create)
         .build(t)
@@ -453,24 +438,9 @@ fn create(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
         .child(col().w_full().child(caption(t, "Description (optional)")).child(description));
     footer(modal, phone, cancel, confirm)
         .open(true)
+        .keep_typed(ui::overlay::typed([&ui.name, &ui.description]))
         .on_close(|s: &mut State| s.close(CREATE))
         .build(t, layer);
-}
-
-fn confirm_body(t: &Tokens, verb: &str, name: &str, rest: &str) -> El {
-    let c = &t.colors;
-    col()
-        .w_full()
-        .gap(16.0)
-        .child(
-            row()
-                .w_full()
-                .flex_wrap()
-                .child(text(format!("Are you sure you want to {verb} the snapshot ")).font(sans(14.0, 400.0, 20.0)).color(c.foreground))
-                .child(text(format!("\"{name}\"")).font(sans(14.0, 600.0, 20.0)).color(c.foreground))
-                .child(text("?").font(sans(14.0, 400.0, 20.0)).color(c.foreground)),
-        )
-        .child(text(rest.to_owned()).font(sans(14.0, 400.0, 20.0)).color(c.muted_foreground).wrap().w_full())
 }
 
 fn restore(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
@@ -478,83 +448,46 @@ fn restore(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
         return;
     };
     let c = &t.colors;
-    let busy = s.session.snapshots.restoring;
     let plural = if snapshot.pane_count == 1 { "" } else { "s" };
-    let rest = format!(
-        "This will close all current terminals and recreate {} terminal{plural} from the snapshot.",
-        snapshot.pane_count
-    );
-    let mut body = confirm_body(t, "restore", &snapshot.name, &rest);
+    let rest = format!("This closes all current terminals and recreates {} terminal{plural} from the snapshot.", snapshot.pane_count);
+    let mut dialog = ConfirmDialog::new(RESTORE, format!("Restore \"{}\"?", snapshot.name), rest)
+        .variant(ConfirmVariant::Danger)
+        .confirm_label("Restore")
+        .loading(s.session.snapshots.restoring)
+        .loading_label("Restoring…")
+        .phone(phone)
+        .open(true)
+        .on_cancel(|s: &mut State| s.close_snapshot_confirm(RESTORE))
+        .on_confirm(|s: &mut State| s.confirm_restore());
     if s.has_running_terminals() {
-        body = body.child(
+        dialog = dialog.extra(
             row()
                 .key("restore-warning")
                 .w_full()
                 .gap(8.0)
                 .padding(12.0)
-                .radius(4.0)
+                .radius(8.0)
                 .fill(c.warning.alpha(0.1))
                 .border(1.0, c.warning.alpha(0.5))
                 .child(icon(glyph("AlertTriangle"), 16.0).color(c.warning).mt(2.0).a11y_hidden())
-                .child(
-                    text("Warning: You have terminals with running processes. Restoring will terminate these processes.")
-                        .font(sans(14.0, 400.0, 20.0))
-                        .color(c.warning)
-                        .wrap()
-                        .grow(1.0)
-                        .min_w(0.0),
-                ),
+                .child(text("Some terminals have running processes. Restoring terminates them.").font(TEXT_SM).color(c.warning).wrap().grow(1.0).min_w(0.0)),
         );
     }
-    let cancel = Button::new("Cancel")
-        .variant(ButtonVariant::Ghost)
-        .size(ButtonSize::Sm)
-        .disabled(busy)
-        .build(t)
-        .key("cancel")
-        .autofocus()
-        .on_press(|s: &mut State| s.close_snapshot_confirm(RESTORE));
-    let confirm = Button::new(if busy { "Restoring..." } else { "Restore" })
-        .size(ButtonSize::Sm)
-        .icon(glyph("RotateCcw"))
-        .disabled(busy)
-        .build(t)
-        .key("confirm-restore")
-        .on_press(|s: &mut State| s.confirm_restore());
-    let modal = Modal::new(RESTORE, "Restore Snapshot").width(480.0).child(body);
-    footer(modal, phone, cancel, confirm)
-        .open(true)
-        .on_close(|s: &mut State| s.close_snapshot_confirm(RESTORE))
-        .build(t, layer);
+    dialog.build(t, layer);
 }
 
 fn delete(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
     let Some(snapshot) = s.session.snapshots.delete.as_ref().filter(|_| s.overlays.is_open(DELETE)) else {
         return;
     };
-    let c = &t.colors;
-    let busy = s.session.snapshots.deleting;
-    let body = confirm_body(t, "delete", &snapshot.name, "This action cannot be undone.");
-    let cancel = Button::new("Cancel")
-        .variant(ButtonVariant::Ghost)
-        .size(ButtonSize::Sm)
-        .disabled(busy)
-        .build(t)
-        .key("cancel")
-        .autofocus()
-        .on_press(|s: &mut State| s.close_snapshot_confirm(DELETE));
-    let confirm = Button::new(if busy { "Deleting..." } else { "Delete" })
-        .size(ButtonSize::Sm)
-        .icon(glyph("Trash2"))
-        .fill(c.destructive_fill)
-        .ink(c.destructive_foreground)
-        .disabled(busy)
-        .build(t)
-        .key("confirm-delete")
-        .on_press(|s: &mut State| s.confirm_delete());
-    let modal = Modal::new(DELETE, "Delete Snapshot").width(480.0).child(body);
-    footer(modal, phone, cancel, confirm)
+    ConfirmDialog::new(DELETE, format!("Delete \"{}\"?", snapshot.name), "This cannot be undone.")
+        .variant(ConfirmVariant::Danger)
+        .confirm_label("Delete")
+        .loading(s.session.snapshots.deleting)
+        .loading_label("Deleting…")
+        .phone(phone)
         .open(true)
-        .on_close(|s: &mut State| s.close_snapshot_confirm(DELETE))
+        .on_cancel(|s: &mut State| s.close_snapshot_confirm(DELETE))
+        .on_confirm(|s: &mut State| s.confirm_delete())
         .build(t, layer);
 }

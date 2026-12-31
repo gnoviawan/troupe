@@ -202,7 +202,7 @@ fn save_to_notes_takes_the_shown_text_and_marks_a_lone_code_block_as_code() {
 }
 
 #[test]
-fn a_quick_chat_offers_no_save_to_notes() {
+fn a_quick_chat_offers_save_to_notes_in_its_sheet() {
     let mut rt = noted_chat();
     assert!(rt.state.keeps_notes(CHAT), "a project chat keeps notes");
     rt.update_if(|s, _| {
@@ -212,36 +212,52 @@ fn a_quick_chat_offers_no_save_to_notes() {
         true
     });
     settle(&mut rt);
-    assert!(!rt.state.keeps_notes(CHAT), "a quick chat has no project");
-    assert!(!present(&rt, "message-sheet-save-note"), "no Save to Notes in its sheet");
+    assert!(rt.state.keeps_notes(CHAT), "a quick chat keeps notes too");
+    assert!(present(&rt, "message-sheet-save-note"), "Save to Notes in its sheet");
     rt.update_if(|s, _| {
         s.session.chat.acp.sessions.get_mut(CHAT).expect("the chat").rest.remove("projectId");
+        s.session.chat.acp.session_index.clear();
         true
     });
+    assert!(rt.state.session.chats.get(CHAT).is_none_or(|c| c.project().is_none()), "the chat list names no project");
     assert!(!rt.state.keeps_notes(CHAT), "nor without any project id");
 }
 
+/// A `session_created` stub has an empty project id until its chat's metadata arrives.
 #[test]
-fn the_floating_bar_has_no_save_to_notes_in_a_quick_chat() {
+fn a_project_chat_whose_live_record_names_no_project_still_saves_to_notes() {
     let mut rt = noted_chat();
-    assert!(present(&rt, "chat-selection-save-note"), "a project chat's bar offers it");
     rt.update_if(|s, _| {
-        let session = s.session.chat.acp.sessions.get_mut(CHAT).expect("the chat");
-        session.rest.insert("projectId".into(), json!(model::chats::UNASSIGNED_PROJECT));
+        s.session.chat.acp.sessions.get_mut(CHAT).expect("the chat").rest.insert("projectId".into(), json!(""));
         true
     });
     settle(&mut rt);
-    assert!(present(&rt, "chat-selection-add"), "Add to context stays");
-    assert!(!present(&rt, "chat-selection-save-note"), "no Save to Notes chip");
-    assert!(!rt.update_if(|s, tx| s.save_selection_note(tx)), "the shortcut path saves nothing either");
-    assert_eq!(excerpts(&rt.state), ["newer", "older"]);
+    click_chip(&mut rt, "chat-selection-save-note");
+    assert_eq!(excerpts(&rt.state), ["Dragged", "newer", "older"]);
+    assert_eq!(rt.state.layout.tab("p-a"), model::shell_layout::Tab::Notes, "its project's Notes panel opens");
+}
+
+#[test]
+fn the_floating_bar_chips_light_up_under_the_pointer() {
+    let mut rt = noted_chat();
+    for key in ["chat-selection-add", "chat-selection-save-note"] {
+        let fill = |rt: &Runtime<State>| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).expect("the chip").effective_fill;
+        rt.pointer_move(1.0, 1.0);
+        settle(&mut rt);
+        let rest = fill(&rt);
+        let (x, y) = rt.find(key).expect("the chip shows");
+        rt.pointer_move(x, y);
+        settle(&mut rt);
+        let hovered = fill(&rt);
+        assert!(hovered.is_some() && hovered != rest, "{key} washes under the pointer: {rest:?} -> {hovered:?}");
+    }
 }
 
 /// A mouse click on a floating bar chip, as a reader makes it: the pointer moves there, a
 /// frame passes, then it presses and lets go with frames between.
 fn click_chip(rt: &mut Runtime<State>, key: &str) {
     // The app's per-frame poll runs between the selection and the click, as it does live.
-    rt.update_if(|s, _| s.chat_changes_tick().0);
+    rt.update_if(|s, _| s.selection_tick().0);
     assert!(rt.state.session.chat.selection.held.is_some(), "the poll keeps a selection of a chat on screen");
     let (x, y) = rt.find(key).unwrap_or_else(|| panic!("{key} shows"));
     rt.pointer_move(x, y);
@@ -348,10 +364,9 @@ fn the_bar_acts_on_a_chat_in_a_pane_that_is_not_the_active_one() {
     assert_eq!(crate::view::active_chat_session(&rt.state).as_deref(), Some(CHAT), "its pane becomes the active one, the composer having the keyboard");
 }
 
-#[test]
-fn add_to_context_works_in_a_quick_chat() {
-    // A quick chat shows outside the pane workspace, so no pane's tab is it.
-    let mut rt = drag_selected_chat_with(|rt| {
+/// The chat as the quick chat view shows it: outside the pane workspace, so no pane's tab is it.
+fn quick_selected_chat() -> Runtime<State> {
+    drag_selected_chat_with(|rt| {
         rt.update_if(|s, _| {
             s.session.chat.acp.sessions.get_mut(CHAT).expect("the chat").rest.insert("projectId".into(), json!(model::chats::UNASSIGNED_PROJECT));
             s.new_chat.quick = Some(crate::new_chat::QuickView::Chat(CHAT.into()));
@@ -360,15 +375,45 @@ fn add_to_context_works_in_a_quick_chat() {
         });
         settle(rt);
         assert_ne!(crate::view::active_chat_session(&rt.state).as_deref(), Some(CHAT), "no pane holds the quick chat");
+    })
+}
+
+#[test]
+fn save_to_notes_in_a_quick_chat_opens_its_notes_beside_it() {
+    let mut rt = quick_selected_chat();
+    assert!(!present(&rt, "side-panel"));
+    click_chip(&mut rt, "chat-selection-save-note");
+    assert_eq!(excerpts(&rt.state), ["First paragraph of the reply.\n\nSecond p"]);
+    assert!(present(&rt, "side-panel") && present(&rt, &format!("notes-list-{CHAT}")), "the panel lists the quick chat's notes");
+    assert!(present(&rt, "quick-chat-main"), "and the quick chat stays");
+    tap(&mut rt, "tool-strip-notes");
+    assert!(!present(&rt, "side-panel"), "the strip's Notes hides it");
+}
+
+#[test]
+fn a_quick_chat_has_its_notes_panel_with_no_project() {
+    let mut rt = quick_selected_chat();
+    rt.update_if(|s, _| {
+        s.session.projects.store.active_project_id = String::new();
+        true
     });
-    assert!(!present(&rt, "chat-selection-save-note"), "a quick chat keeps no notes");
+    settle(&mut rt);
+    tap(&mut rt, "tool-strip-notes");
+    settle(&mut rt);
+    assert!(present(&rt, &format!("notes-list-{CHAT}")), "Notes opens");
+    assert_eq!(rt.state.side_panel_tab(), Some(model::shell_layout::Tab::Notes));
+}
+
+#[test]
+fn add_to_context_works_in_a_quick_chat() {
+    let mut rt = quick_selected_chat();
     click_chip(&mut rt, "chat-selection-add");
     assert!(draft_text(&mut rt).starts_with("First paragraph of the reply. Second p"), "Add to context put the pill in the composer");
 }
 
 /// Cmd+L (Ctrl+L elsewhere), with Shift for Save to Notes, through the app's key handler.
 fn selection_key(rt: &mut Runtime<State>, shift: bool) -> bool {
-    rt.update_if(|s, _| s.chat_changes_tick().0);
+    rt.update_if(|s, _| s.selection_tick().0);
     let mac = rt.state.shortcuts.platform.mac;
     let mods = rune::Mods { cmd: true, ctrl: !mac, shift, ..rune::Mods::default() };
     let mut handled = false;
@@ -385,6 +430,9 @@ fn the_shortcuts_act_on_a_chat_in_a_pane_that_is_not_the_active_one() {
     let mut rt = drag_selected_chat_with(split_beside);
     assert!(selection_key(&mut rt, true), "Cmd/Ctrl+Shift+L is taken");
     assert_eq!(excerpts(&rt.state), ["First paragraph of the reply.\n\nSecond p"], "and saved the selection");
+    settle(&mut rt);
+    assert_eq!(crate::view::active_chat_session(&rt.state).as_deref(), Some(CHAT), "its pane is the active one now");
+    assert!(present(&rt, &format!("notes-list-{CHAT}")), "so its notes show");
     let mut rt = drag_selected_chat_with(split_beside);
     assert!(selection_key(&mut rt, false), "Cmd/Ctrl+L is taken");
     assert!(draft_text(&mut rt).starts_with("First paragraph of the reply. Second p"), "and added the selection");
@@ -443,7 +491,7 @@ fn dragging_save_to_notes_from_an_inactive_pane_drops_into_that_chats_notes() {
 /// press and the release. The bar keeps the text selection on press, so that leave lets go
 /// of nothing and the release still acts.
 fn click_chip_with_live_leave(rt: &mut Runtime<State>, key: &str) {
-    rt.update_if(|s, _| s.chat_changes_tick().0);
+    rt.update_if(|s, _| s.selection_tick().0);
     let (x, y) = rt.find(key).unwrap_or_else(|| panic!("{key} shows"));
     rt.pointer_move(x, y);
     rt.frame(1.0 / 60.0);
@@ -472,4 +520,43 @@ fn a_press_on_the_bar_keeps_the_selection_so_add_to_context_lands() {
     let mut rt = drag_selected_chat();
     click_chip_with_live_leave(&mut rt, "chat-selection-add");
     assert!(draft_text(&mut rt).starts_with("First paragraph of the reply. Second p"), "the context pill is in the composer");
+}
+
+/// Another chat comes on screen while a message is in select mode.
+#[test]
+fn select_mode_ends_when_its_chat_leaves_the_screen() {
+    let mut rt = claude_chat();
+    settle(&mut rt);
+    assert_eq!(rt.state.drawn_chats(), [CHAT]);
+    rt.update(|s, tx| s.start_message_select(&MessageSheet { session: CHAT.into(), ..sheet(false) }, tx));
+    settle(&mut rt);
+    crate::tests::polled(&mut rt);
+    assert_eq!(rt.state.session.chat.reader.selecting(), Some("m1"), "it stays while its chat shows");
+    rt.update_if(|s, _| {
+        let pane = s.session.workspace.tree().active_pane_id.clone();
+        s.session.workspace.step(model::workspace::Event::AddAgentChatTab("other".into(), Some(pane)));
+        true
+    });
+    settle(&mut rt);
+    assert_eq!(rt.state.drawn_chats(), ["other"]);
+    crate::tests::polled(&mut rt);
+    assert_eq!(rt.state.session.chat.reader.selecting(), None);
+    assert!(!rt.state.overlays.is_open(MESSAGE_SELECT), "and takes no Back press");
+}
+
+/// The bar floats over the reply it was made from: the selected text must never show through it, also under the pointer.
+#[test]
+fn the_floating_bar_hides_the_text_under_it_also_while_hovered() {
+    let mut rt = noted_chat();
+    let bar = |rt: &Runtime<State>| rt.elements().into_iter().find(|e| e.key.as_deref() == Some("chat-selection-actions")).expect("the bar");
+    let edge = bar(&rt).rect;
+    let chip = |key: &str| rt.find(key).unwrap_or_else(|| panic!("{key} shows"));
+    let places = [("its edge", (edge[0] + 2.5, edge[1] + edge[3] / 2.0)), ("Add", chip("chat-selection-add")), ("Save", chip("chat-selection-save-note"))];
+    for (place, (x, y)) in places {
+        rt.pointer_move(x, y);
+        settle(&mut rt);
+        let bar = bar(&rt);
+        let solid = bar.effective_fill.expect("the bar has a ground").a * bar.opacity * bar.layer_opacity;
+        assert!(solid > 0.999, "solid with the pointer on {place}, not {solid}");
+    }
 }

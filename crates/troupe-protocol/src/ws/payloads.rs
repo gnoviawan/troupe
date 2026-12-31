@@ -145,6 +145,10 @@ pub struct SessionSubscribeReply {
     /// MCP install approvals still waiting. The hand-written type lacks it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_mcp_installs: Option<Vec<Value>>,
+    /// The host's own browser and Computer Use requests still waiting. A host
+    /// that leaves this out doesn't list them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_consents: Option<Vec<Value>>,
     /// The session's Computer Use activity and Stop latch: `{ active, stopped, seq }`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comu_state: Option<Value>,
@@ -168,6 +172,10 @@ pub struct SessionSnapshotEvent {
     /// MCP install approvals still waiting. The hand-written type lacks it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_mcp_installs: Option<Vec<Value>>,
+    /// The host's own browser and Computer Use requests still waiting. A host
+    /// that leaves this out doesn't list them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_consents: Option<Vec<Value>>,
     /// The session's Computer Use activity and Stop latch: `{ active, stopped, seq }`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comu_state: Option<Value>,
@@ -204,10 +212,14 @@ wire_enum! {
     }
 }
 
-literal!(
-    /// `kind` of a chat that has no project.
-    QuickKind = str "quick"
-);
+wire_enum! {
+    /// What a listed chat with no project is: a quick chat, or a crew member's
+    /// home chat, which belongs to Crew and to no list of quick chats.
+    pub enum ListedChatKind {
+        Quick = "quick",
+        Crew = "crew",
+    }
+}
 
 /// One entry of `list_persisted_sessions`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -258,7 +270,27 @@ pub struct PersistedSessionSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub started_by: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub kind: Option<QuickKind>,
+    pub kind: Option<ListedChatKind>,
+}
+
+wire_enum! {
+    /// Why the host sent a turn to a crew member's chat.
+    pub enum PromptOriginKind {
+        Routine = "routine",
+        Idea = "idea",
+        Group = "group",
+        Handoff = "handoff",
+    }
+}
+
+/// What a turn the host sent to a crew member's chat is for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PromptOrigin {
+    pub kind: PromptOriginKind,
+    /// The id of the routine, the idea or the group; of a hand-off, that of
+    /// its turn.
+    pub id: String,
 }
 
 /// The payload of a `user_prompt` event: the user input the host recorded.
@@ -270,6 +302,11 @@ pub struct UserPromptEvent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn_id: Option<String>,
     pub content: Vec<Value>,
+    /// Only on a turn the host sent for a routine, an idea, a group or a
+    /// hand-off; never on one a person sent from the chat. Records of older
+    /// hosts have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<PromptOrigin>,
 }
 
 /// The payload of a `user_steer` event: user input the agent took into its
@@ -706,6 +743,12 @@ pub struct DevicePublic {
     pub compat: bool,
     #[serde(default, skip_serializing_if = "bool_is_false")]
     pub requires_token_rotation: bool,
+    /// Whether the device may answer permission requests now. The projection
+    /// is the effective capability: owner-enabled, approved, non-revoked and
+    /// full-control. A view-only device is always false here even when its
+    /// stored owner preference is on for a later upgrade.
+    #[serde(default, skip_serializing_if = "bool_is_false")]
+    pub can_approve: bool,
     /// An approved view-only device that signed in through Troupe Connect and
     /// asks to make changes. The owner approves it with `devices.approve` and
     /// the six-digit code shown on the device, or declines it with
@@ -778,6 +821,17 @@ impl std::fmt::Debug for DevicesApprovePayload {
 pub struct DevicesSetAccessPayload {
     pub device_id: String,
     pub access: DeviceAccess,
+}
+
+/// `device_set_can_approve` request payload: change whether an approved
+/// device may answer permission requests. The reply is the updated
+/// [`DevicePublic`]. The request is ledgered and therefore needs a
+/// `command_id` on the outer frame.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DeviceSetCanApprovePayload {
+    pub device_id: String,
+    pub can_approve: bool,
 }
 
 /// `devices.request_changes` request payload: no fields. An approved view-only

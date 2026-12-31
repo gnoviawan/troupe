@@ -97,6 +97,22 @@ async fn frontend_error_succeeds_on_loopback() {
     assert!(body.success, "log should succeed: {:?}", body.error);
 }
 
+#[test]
+fn a_report_keeps_what_the_client_says_about_its_build() {
+    let request: FrontendErrorRequest = serde_json::from_value(serde_json::json!({
+        "message": "boom", "version": "0.8.0", "os": "macos", "pageAgeMs": 5.0,
+    }))
+    .unwrap();
+    assert_eq!(
+        request.error().build,
+        ClientBuild {
+            version: Some("0.8.0"),
+            os: Some("macos"),
+            page_age_ms: Some(5.0),
+        }
+    );
+}
+
 #[tokio::test]
 async fn frontend_error_refused_from_non_loopback() {
     let req = serde_json::json!({
@@ -108,35 +124,6 @@ async fn frontend_error_refused_from_non_loopback() {
     let body: IpcBody<()> = body_as_json(resp.into_body()).await;
     assert!(!body.success, "non-loopback must be refused");
     assert_eq!(body.code.as_deref(), Some("FORBIDDEN"));
-}
-
-#[tokio::test]
-async fn frontend_error_warn_level_succeeds() {
-    let req = serde_json::json!({
-        "level": "warn",
-        "message": "warning test",
-    });
-    let peer = SocketAddr::from(([127, 0, 0, 1], 54321));
-    let resp = post_json(test_state(), &req, peer).await;
-    assert_eq!(resp.status(), StatusCode::OK);
-    let body: IpcBody<()> = body_as_json(resp.into_body()).await;
-    assert!(body.success);
-}
-
-#[tokio::test]
-async fn frontend_error_info_level_succeeds() {
-    // Story 8 (web honesty): the info level is the destination for
-    // benign noise (idle reconnect churn, idempotent not-found races);
-    // it must be accepted and not fall through to the error branch.
-    let req = serde_json::json!({
-        "level": "info",
-        "message": "benign noise test",
-    });
-    let peer = SocketAddr::from(([127, 0, 0, 1], 54321));
-    let resp = post_json(test_state(), &req, peer).await;
-    assert_eq!(resp.status(), StatusCode::OK);
-    let body: IpcBody<()> = body_as_json(resp.into_body()).await;
-    assert!(body.success, "info level should log: {:?}", body.error);
 }
 
 #[derive(Clone, Default)]
@@ -253,4 +240,42 @@ fn line_budget_drops_past_its_window_quota_until_the_window_resets() {
         ]
     );
     assert_eq!(next_window, Ok(()));
+}
+
+/// The answer is the same for every level, so the log says whether the level counts: noise that
+/// a client reports as `info` must not stand there as an error. An unknown level is one.
+#[tokio::test]
+async fn a_frontend_line_is_logged_at_its_own_level() {
+    let captured = Captured::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(captured.clone())
+        .with_ansi(false)
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+    // See `frontend_error_from_an_authenticated_remote_peer_reaches_the_log`.
+    let _second_dispatcher = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+    let peer = SocketAddr::from(([127, 0, 0, 1], 54321));
+    for (level, logged_as) in [
+        (Some("info"), "INFO"),
+        (Some("warn"), "WARN"),
+        (Some("error"), "ERROR"),
+        (Some("loud"), "ERROR"),
+        (None, "ERROR"),
+    ] {
+        let mut request = serde_json::json!({ "message": "a line from the page" });
+        if let Some(level) = level {
+            request["level"] = level.into();
+        }
+        captured.0.lock().clear();
+        let resp = post_json(test_state(), &request, peer).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body: IpcBody<()> = body_as_json(resp.into_body()).await;
+        assert!(body.success, "{level:?}: {:?}", body.error);
+        let log = String::from_utf8(captured.0.lock().clone()).expect("utf-8 log");
+        let line = log
+            .lines()
+            .find(|line| line.contains("a line from the page"))
+            .unwrap_or_else(|| panic!("{level:?} is not in the log: {log}"));
+        assert!(line.contains(logged_as), "{level:?}: {line}");
+    }
 }

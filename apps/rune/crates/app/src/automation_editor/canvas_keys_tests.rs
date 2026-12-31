@@ -261,3 +261,26 @@ fn the_phone_editor_keeps_add_fit_undo_redo_and_delete() {
         assert!(!present(&rt, key), "{key} is desktop-only");
     }
 }
+
+/// The control that had the keyboard can go away: the add menu closes on a pick, and Undo turns off after the last step.
+/// The undo keys must still reach the editor then, without a click on the canvas first.
+#[test]
+fn undo_and_redo_keys_work_after_the_focused_control_goes_away() {
+    let mut rt = runtime();
+    tap(&mut rt, "automation-add-step");
+    tap(&mut rt, "automation-add-wait");
+    step(&mut rt);
+    assert!(!present(&rt, "automation-add-menu"), "the pick closes the menu");
+    assert_eq!(pending(&rt), 1, "the step is added");
+    press(&mut rt, Key::Command('z'), cmd(false));
+    assert_eq!(pending(&rt), 0, "Mod+Z undoes right after the pick");
+    press(&mut rt, Key::Command('z'), cmd(true));
+    assert_eq!(pending(&rt), 1, "Shift+Mod+Z redoes");
+
+    tap(&mut rt, "automation-undo");
+    step(&mut rt);
+    let undo = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("automation-undo")).expect("Undo");
+    assert!(undo.disabled && pending(&rt) == 0, "nothing is left to undo, so Undo turns off under the focus");
+    press(&mut rt, Key::Command('y'), cmd(false));
+    assert_eq!(pending(&rt), 1, "Mod+Y redoes all the same");
+}

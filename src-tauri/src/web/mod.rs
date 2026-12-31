@@ -57,6 +57,7 @@ pub mod html_preview_api;
 pub mod install_api;
 pub mod keepalive;
 pub mod log_api;
+pub mod mcp_call_api;
 pub mod mcp_catalog_api;
 #[cfg(test)]
 pub(crate) mod log_capture;
@@ -88,10 +89,12 @@ pub mod project_icon_api;
 pub mod project_secrets_api;
 pub mod project_registry;
 pub mod release_notes_api;
+pub mod telemetry_api;
 #[cfg(test)]
 mod release_notes_api_tests;
 pub mod projects_api;
 pub mod prompt_turn;
+pub mod starting_turns;
 #[cfg(test)]
 mod oauth_redirect_base_tests;
 #[cfg(test)]
@@ -199,7 +202,9 @@ fn oauth_redirect_base(addr: SocketAddr) -> String {
 /// and must NOT kill the desktop's live agents — see [`serve_router`].
 ///
 /// Remote access controls ([`listeners_api`]) are attached to every standalone
-/// server without starting a listener; they stop before the agents do.
+/// server without starting a listener; they stop before the agents do. A
+/// server the desktop app did not launch also keeps its Troupe Connect address
+/// up ([`listeners_api::connect_tunnel`]).
 #[allow(clippy::too_many_arguments)]
 pub async fn serve(
     acp: Arc<AcpManager>,
@@ -215,7 +220,7 @@ pub async fn serve(
     acp_install: Option<Arc<crate::acp::install::AcpInstallService>>,
     store: Arc<WebStore>,
     web_auth: Option<Arc<auth::WebAuth>>,
-    _remote_listeners: bool,
+    desktop_host: bool,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let remote_policy = host_policy::load_at_startup();
     if remote_policy.forces_view_only() && cfg.allow_remote_writes {
@@ -245,7 +250,7 @@ pub async fn serve(
         }
         cfg.allow_remote_writes = saved && !remote_policy.forces_view_only();
     }
-    {
+    let connect_tunnel_keeper = {
         let listeners = Arc::new(listeners_api::Listeners::new(listeners_api::ListenerParts {
             acp: Arc::clone(&acp),
             pty: Arc::clone(&pty),
@@ -260,8 +265,12 @@ pub async fn serve(
             rune_client: cfg.rune_client.clone(),
         }));
         ws_relay.set_listeners(Some(Arc::clone(&listeners)));
+        let keeper = (!desktop_host).then(|| {
+            listeners_api::connect_tunnel::spawn(&listeners, listeners_api::connect_tunnel::CHECK_EVERY)
+        });
         ws_relay.set_pairing_route_provider(Some(listeners));
-    }
+        keeper
+    };
     let listeners_relay = Arc::clone(&ws_relay);
     // Idle agent reaper (standalone server; the desktop starts its own from
     // `lib.rs` — see the module doc for why this is NOT in `serve_router`).
@@ -291,7 +300,7 @@ pub async fn serve(
 
     // The automation engine, like the reaper, belongs to this process and
     // not to `serve_router`. Its data lives in the locked state dir.
-    let automation_engine = {
+    let (automations, automation_engine) = {
         let roots_registry = registry.clone();
         let project_roots: crate::automation::engine::ProjectRoots =
             Arc::new(move |project_id| roots_registry.canonical_root(project_id));
@@ -301,9 +310,16 @@ pub async fn serve(
             acp.clone(),
             project_roots,
             mcp_servers,
+            Some(crate::crew::routine_chat::HostMemberChats::new(
+                acp.clone(),
+                ws_relay.clone(),
+            )),
         ) {
             Ok(service) => {
                 let service = Arc::new(service);
+                if let Some(crew) = crate::crew::installed() {
+                    crate::crew::routine_watch::delete_orphans(&service, &crew);
+                }
                 let engine = service
                     .engine()
                     .start(&tokio::runtime::Handle::current());
@@ -311,15 +327,20 @@ pub async fn serve(
                     service.subscribe(),
                     ws_relay.clone(),
                 ));
-                crate::automation::service::install(service);
-                Some(engine)
+                tokio::spawn(crate::crew::routine_watch::forward_changes(
+                    service.subscribe(),
+                    Arc::downgrade(&service),
+                    ws_relay.clone(),
+                ));
+                (Some(service), Some(engine))
             }
             Err(e) => {
                 error!("automations unavailable: {e}");
-                None
+                (None, None)
             }
         }
     };
+    crate::crew::rooms::start_queue(automations, &tokio::runtime::Handle::current());
 
     let host_allow = if web_auth.is_some() {
         host_allow::HostAllowList::any()
@@ -389,6 +410,9 @@ pub async fn serve(
     let serve_result = handle.await;
 
     // The remote listeners drain their sockets before the agents stop.
+    if let Some(keeper) = connect_tunnel_keeper {
+        keeper.abort();
+    }
     if let Some(listeners) = listeners_relay.listeners() {
         listeners.stop_all().await;
         listeners_relay.set_listeners(None);
@@ -417,6 +441,9 @@ pub async fn serve(
         let e: Box<dyn std::error::Error + Send + Sync> = e.into();
         log::error!("[troupe-server] ACP kill_all failed during shutdown: {e}");
         cleanup_errors.push(e);
+    }
+    if let Some(crew) = crate::crew::installed() {
+        crew.save_rule_uses();
     }
     if let Err(e) = acp.shutdown_persistence().await {
         let e: Box<dyn std::error::Error + Send + Sync> = e.into();
@@ -558,6 +585,7 @@ pub async fn serve_router(
     // pages (and nothing else) from this own port (`perimeter::Policy`).
     let preview_port = crate::html_preview::ServingPort::claim(addr.port());
     info!("ACP web server listening on http://{}", addr);
+    crate::telemetry::app_ready();
 
     // Only warn when NEITHER the on-disk `dist-web/` (dev) NOR the embedded
     // bundle (release binary) can serve the UI — a shipped binary embeds the UI
@@ -606,7 +634,7 @@ pub async fn serve_router(
         )
         .with_cloudflared_tunnel_active(cloudflared_tunnel_active);
     let route_dir = connections.remote_auth_dir().cloned().or_else(|| web_auth.as_ref().and_then(|a| a.challenge_dir.get().cloned())).unwrap_or_default();
-    let advertised_routes = auth::routes::ListenerRoutes::new(&route_dir, addr);
+    let advertised_routes = auth::routes::ListenerRoutes::new(&route_dir, addr, cfg.allowed_origins.clone());
     ws_relay.set_push_state_dir(route_dir.clone());
     let push_dispatcher = push::lifecycle::PushDispatcherLease::start(&route_dir);
     let connect_daemon = crate::remote::connect_relay::ConnectDaemonLease::start(

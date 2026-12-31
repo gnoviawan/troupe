@@ -168,6 +168,7 @@ impl State {
             .launching_session_ids
             .get(session_id)
             .is_some_and(js::truthy)
+            || self.book.awaiting_launch.contains(session_id)
         {
             Some("the chat is still starting up — wait for it to open before switching")
         } else if self
@@ -282,6 +283,11 @@ impl State {
             "switching".into(),
             json!({ "toConfigId": to_config_id, "status": "pending" }),
         );
+        // A quick chat is not warmed: the host refuses a temporary session in
+        // the quick-chat folder, so the armed composer shows the options cache.
+        if session.rest.get("kind").and_then(Value::as_str) == Some("quick") {
+            return Ok(true);
+        }
         // The TypeScript warm-up throws on a chat with no folder, after the
         // switch armed; the caller sees the arm fail.
         let Some(cwd) = session.rest.get("cwd").and_then(Value::as_str) else {
@@ -499,7 +505,7 @@ pub fn agent_wide_values(values: Map<String, Value>, options: &[Value]) -> Map<S
 
 /// `scopedValues`: the values of options that follow the model (neither the
 /// model nor a mode); an option the list lacks is dropped.
-fn scoped_values(values: &Map<String, Value>, options: &[Value]) -> Map<String, Value> {
+pub(super) fn scoped_values(values: &Map<String, Value>, options: &[Value]) -> Map<String, Value> {
     values
         .iter()
         .filter(|(id, _)| {

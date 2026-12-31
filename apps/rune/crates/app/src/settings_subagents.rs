@@ -14,7 +14,7 @@ use troupe_protocol::ws::{WsError, WsRequestType};
 use ui::base::Switch;
 use ui::overlay::{Menu, MenuItem};
 use ui::settings::{Stepper, card, described, group, notice, segmented, setting, stepper, switch_row};
-use ui::type_::{mono, sans};
+use ui::type_::{MONO_SM, TEXT_SM, TEXT_XS, TEXT_XS_RELAXED};
 use ui::{Button, ButtonSize, ButtonVariant, Input, Textarea};
 
 use crate::State;
@@ -22,6 +22,8 @@ use crate::sync::Pending;
 
 pub const PAGE: &str = "subagents";
 const MENU: &str = "subagent-profile-menu";
+/// The confirm before a profile goes.
+pub const DELETE_CONFIRM: &str = "subagent-profile-delete";
 
 /// One change, turned into the host's input against the newest view when it is sent.
 #[derive(Clone, Debug, PartialEq)]
@@ -68,6 +70,8 @@ pub struct SubagentsUi {
     rereading: bool,
     pub expanded: Option<String>,
     pub menu: Option<String>,
+    /// The profile the delete confirm names.
+    pub deleting: Option<String>,
     /// The profile whose model chip's panel is open.
     pub model_menu: Option<String>,
     /// The open profile panel's state (one panel is open at a time) and its search field.
@@ -108,6 +112,18 @@ impl State {
     /// The page opened: read the settings.
     pub(crate) fn subagents_opened(&mut self) {
         self.call(WsRequestType::SubagentSettingsGet, json!({}), Pending::Subagents(SubagentCall::Read));
+    }
+
+    /// The delete confirm's yes.
+    fn subagents_confirm_delete(&mut self) {
+        let asked = self.subagents_ui.deleting.take();
+        self.close(DELETE_CONFIRM);
+        let Some(id) = asked else { return };
+        if self.subagents_ui.expanded.as_ref() == Some(&id) {
+            self.subagents_ui.expanded = None;
+        }
+        log::info!("[subagents] profile delete confirmed");
+        self.subagents_change(Change::Delete(id));
     }
 
     pub(crate) fn subagents_change(&mut self, change: Change) {
@@ -267,12 +283,12 @@ fn field_row(t: &Tokens, key: &str, label: &str, body: Vec<El>) -> El {
         .w_full()
         .gap(6.0)
         .items_stretch()
-        .child(text(label.to_owned()).font(sans(14.0, 400.0, 20.0)).color(t.colors.foreground))
+        .child(text(label.to_owned()).font(TEXT_SM).color(t.colors.foreground))
         .child(col().key("body").w_full().gap(4.0).items_stretch().children(body))
 }
 
 fn hint(t: &Tokens, words: &str, error: bool) -> El {
-    text(words.to_owned()).font(sans(12.0, 400.0, 16.0)).color(if error { t.colors.destructive } else { t.colors.muted_foreground }).wrap()
+    text(words.to_owned()).font(TEXT_XS).color(if error { t.colors.destructive } else { t.colors.muted_foreground }).wrap()
 }
 
 /// `ProfileRow`.
@@ -283,8 +299,8 @@ fn profile_row(s: &State, t: &'static Tokens, p: &Object, all: &[Object], layer:
     let installed = p.get("agentName").is_some_and(|n| !n.is_null());
     let skips = rules::skips_prompts(&rules::stored(p));
     let expanded = s.subagents_ui.expanded.as_deref() == Some(id.as_str());
-    let mut words = col().key("words").min_w(0.0).grow(1.0).child(text(id.clone()).font(mono(14.0, 400.0, 20.0)).color(c.foreground).single_line().truncate()).child(
-        text(rules::subtitle(p, &agent_name)).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate(),
+    let mut words = col().key("words").min_w(0.0).grow(1.0).child(text(id.clone()).font(MONO_SM).color(c.foreground).single_line().truncate()).child(
+        text(rules::subtitle(p, &agent_name)).font(TEXT_XS).color(c.muted_foreground).single_line().truncate(),
     );
     if skips {
         words = words.label(format!("{id}, runs without asking for approval."));
@@ -301,12 +317,13 @@ fn profile_row(s: &State, t: &'static Tokens, p: &Object, all: &[Object], layer:
         .items_center()
         .radius(6.0)
         .hover(c.foreground.alpha(0.03))
+        .press(c.foreground.alpha(0.06))
         .child(crate::agent_icons::view(s, t, &crate::agent_icons::agent_ref_data(s, p["agentId"].as_str().unwrap_or_default(), Some(&agent_name)), 28.0))
         .child(words)
         .on_press(move |s: &mut State| s.subagents_toggle(&toggle_id));
     let mut tools = row().key("tools").gap(8.0).items_center();
     if installed {
-        tools = tools.child(crate::settings_subagent_picker::profile_chip(s, t, p, all, layer));
+        tools = tools.child(crate::settings_subagent_picker::profile_chip(s, t, p, all));
     }
     if skips {
         tools = tools.child(rune::icon(glyph("ShieldAlert"), 13.0).color(c.warning).key("shield").a11y_hidden());
@@ -320,10 +337,8 @@ fn profile_row(s: &State, t: &'static Tokens, p: &Object, all: &[Object], layer:
     let trigger = ui::quiet_icon_button(t, glyph("MoreHorizontal"), format!("Actions for {id}"), 28.0, 14.0).key("actions").on_press(move |s: &mut State| s.subagents_ui.menu = Some(menu_id.clone()));
     let delete = MenuItem::new("Delete").icon(glyph("Trash2")).destructive().disabled(!deletable).on_select(move |s: &mut State| {
         s.subagents_ui.menu = None;
-        if s.subagents_ui.expanded.as_deref() == Some(del.as_str()) {
-            s.subagents_ui.expanded = None;
-        }
-        s.subagents_change(Change::Delete(del.clone()));
+        s.subagents_ui.deleting = Some(del.clone());
+        s.overlays.open(DELETE_CONFIRM);
     });
     let mut menu = Menu::new(menu_key)
         .width(208.0)
@@ -384,7 +399,7 @@ fn details(s: &State, t: &'static Tokens, p: &Object, all: &[Object], agent_name
         .child(field_row(t, "name", "Name", vec![name, hint(t, error.unwrap_or("The calling agent passes this name to start the profile."), error.is_some())]));
     if installed {
         let lock = rules::agent_lock_reason(p, all).unwrap_or("Pick another agent from the tabs of the model picker.");
-        body = body.child(field_row(t, "agent", "Agent", vec![text(agent_name.to_owned()).font(sans(14.0, 400.0, 20.0)).color(c.foreground), hint(t, lock, false)]));
+        body = body.child(field_row(t, "agent", "Agent", vec![text(agent_name.to_owned()).font(TEXT_SM).color(c.foreground), hint(t, lock, false)]));
         body = body.child(field_row(t, "mode-row", "Mode", crate::settings_subagent_picker::mode_field(s, t, p, agent_name, layer)));
     }
     let allow = p.get("approvals").and_then(Value::as_str) == Some("allowAll");
@@ -404,7 +419,7 @@ fn details(s: &State, t: &'static Tokens, p: &Object, all: &[Object], agent_name
                 .gap(6.0)
                 .items_start()
                 .child(rune::icon(glyph("AlertTriangle"), 14.0).color(c.warning).a11y_hidden())
-                .child(text("Troupe answers every permission prompt with Allow, except mode switches. Runs stay in their own worktree.").font(sans(12.0, 400.0, 19.5)).color(c.warning).wrap().grow(1.0).min_w(0.0)),
+                .child(text("Troupe answers every permission prompt with Allow, except mode switches. Runs stay in their own worktree.").font(TEXT_XS_RELAXED).color(c.warning).wrap().grow(1.0).min_w(0.0)),
         );
     }
     body = body.child(field_row(t, "approvals-row", "Approvals", approvals));
@@ -421,6 +436,15 @@ pub fn page(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> Vec<El> {
     let Some(view) = s.subagents_view() else {
         return vec![group(t, "subagents", "Sub-agents", vec![], vec![notice(t, "loading", "Loading sub-agent settings…")])];
     };
+    if let Some(id) = ui.deleting.as_ref().filter(|_| s.overlays.is_open(DELETE_CONFIRM)) {
+        ui::overlay::ConfirmDialog::new(DELETE_CONFIRM, format!("Delete the profile \"{id}\"?"), "Agents can no longer start it. This cannot be undone.")
+            .variant(ui::overlay::ConfirmVariant::Danger)
+            .confirm_label("Delete")
+            .open(true)
+            .on_cancel(|s: &mut State| s.close(DELETE_CONFIRM))
+            .on_confirm(|s: &mut State| s.subagents_confirm_delete())
+            .build(t, layer);
+    }
     let enabled = view["enabled"].as_bool().unwrap_or(false);
     let running = view["maxRunning"].as_i64().unwrap_or(rules::RUNNING.0);
     let depth = view["maxDepth"].as_i64().unwrap_or(rules::DEPTH.0);
@@ -474,7 +498,7 @@ pub fn page(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> Vec<El> {
     } else {
         profiles.iter().map(|p| profile_row(s, t, p, &profiles, layer)).collect()
     };
-    let foot = text(rules::footnote(&profiles)).font(sans(12.0, 400.0, 16.0)).color(t.colors.muted_foreground).wrap().key("footnote");
+    let foot = text(rules::footnote(&profiles)).font(TEXT_XS).color(t.colors.muted_foreground).wrap().key("footnote");
     vec![
         described(t, "general", "General", "Concurrency and nesting limits for sub-agents.", vec![], vec![general]),
         described(

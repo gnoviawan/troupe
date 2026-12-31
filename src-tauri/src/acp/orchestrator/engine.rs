@@ -24,7 +24,9 @@ use crate::acp::orchestrator::sinks::{RerouteFilter, RunWatcher};
 use crate::acp::orchestrator::tasks::TaskGraph;
 use crate::acp::orchestrator::wake::WakeRegistry;
 use crate::acp::subagents::{SubagentAgent, SubagentWorkspace, SubagentWorkspaceMode};
+use crate::acp::work_turn::WorkTurn;
 use crate::automation::agents::{self, AgentRegistry};
+use crate::crew::child_asking::ask_first;
 use crate::web::{EventSink, WsRelaySink};
 
 /// How long `start` may take end to end; every step below it has its own
@@ -135,6 +137,21 @@ impl OrchestratorEngine {
         entry.session().cloned()
     }
 
+    /// Whether `session` is that of a run that asks first in its work.
+    pub(crate) fn child_asks_first(&self, session: &str) -> bool {
+        let work: Vec<WorkTurn> = {
+            let ledger = self.ledger.lock();
+            let runs = ledger.runs.values();
+            let of_session = runs.filter(|entry| {
+                let id = entry.session_id.as_ref();
+                id.is_some_and(|id| id.0 == session)
+            });
+            of_session.map(|entry| entry.work.clone()).collect()
+        };
+        // Looked up without the lock: it reads the store of the groups.
+        work.iter().any(|work| work.asking().is_some())
+    }
+
     /// The caller session's workspace root, from the caller agent's
     /// authoritative session roots.
     async fn caller_cwd(&self, caller: &CallerRef) -> Result<String, StartError> {
@@ -160,7 +177,19 @@ impl OrchestratorEngine {
             .clone()
     }
 
-    fn checks(&self, caller: &CallerRef, req: &StartRequest) -> Result<StartChecks, StartError> {
+    /// The chat turn `caller` works for: its run's, or its chat's own.
+    pub(super) fn work_of(&self, caller: &CallerRef) -> WorkTurn {
+        let ledger = self.ledger.lock();
+        let run = ledger.run_with_session(caller).map(|run| run.work.clone());
+        drop(ledger);
+        run.unwrap_or_else(|| WorkTurn::of_chat(&caller.session.0))
+    }
+
+    pub(super) fn checks(
+        &self,
+        caller: &CallerRef,
+        req: &StartRequest,
+    ) -> Result<StartChecks, StartError> {
         let settings = self.settings.get();
         if !settings.enabled {
             return Err(StartError::Disabled);
@@ -221,6 +250,7 @@ impl OrchestratorEngine {
             parent_run,
             parent_agent,
             depth,
+            work: self.work_of(caller),
             config,
             model,
             profile,
@@ -256,21 +286,23 @@ impl OrchestratorEngine {
         req: StartRequest,
         abandoned: tokio_util::sync::CancellationToken,
     ) -> Result<RunSummary, StartError> {
-        self.start_with_id_until(caller, req, abandoned, None).await
+        let checks = self.checks(&caller, &req)?;
+        let reservation = self.reserve(&checks, &abandoned)?;
+        self.start_reserved(caller, req, checks, reservation, abandoned)
+            .await
     }
 
-    /// [`start_until`](Self::start_until), optionally using a pre-minted run id.
-    /// The task graph uses this so a start failure after the announce still
-    /// settles the task that launched it.
-    pub(super) async fn start_with_id_until(
+    /// Complete a start whose capacity slot is already held by `reservation`.
+    /// The task graph reserves capacity and transitions the task to `Running`
+    /// atomically before launching the child here.
+    pub(super) async fn start_reserved(
         self: &Arc<Self>,
         caller: CallerRef,
         req: StartRequest,
+        checks: StartChecks,
+        reservation: Reservation,
         abandoned: tokio_util::sync::CancellationToken,
-        run_id: Option<RunId>,
     ) -> Result<RunSummary, StartError> {
-        let checks = self.checks(&caller, &req)?;
-        let reservation = self.reserve(&checks, &abandoned, run_id)?;
         let run = Arc::new(reservation.run.clone());
         let cancel = reservation.cancel.clone();
         let progress: Arc<Mutex<StartProgress>> = Arc::default();
@@ -309,9 +341,53 @@ impl OrchestratorEngine {
                 RunEnd::Failed(bounded(&error.to_string(), 512))
             };
             self.abort_start(&run, &progress, end).await;
+        } else {
+            crate::telemetry::count(crate::telemetry::heartbeat::Tick::SubagentStarted);
         }
         drop(reservation);
         outcome
+    }
+
+    fn reserve_with(
+        self: &Arc<Self>,
+        checks: &StartChecks,
+        abandoned: &tokio_util::sync::CancellationToken,
+        claim_slot: impl FnOnce(&RunId) -> bool,
+    ) -> Result<Option<Reservation>, StartError> {
+        let mut ledger = self.ledger.lock();
+        let parent = checks.parent_run.as_ref();
+        if parent.is_some_and(|parent| ledger.is_stopped(parent)) {
+            return Err(StartError::CallerStopped);
+        }
+        let max = checks.settings.max_running;
+        if ledger.occupied_of_root(&checks.root) >= max as usize {
+            return Err(StartError::Capacity { max });
+        }
+        let run = loop {
+            let candidate = RunId::mint();
+            if !ledger.runs.contains_key(&candidate) && !ledger.starting.contains_key(&candidate) {
+                break candidate;
+            }
+        };
+        if !claim_slot(&run) {
+            return Ok(None);
+        }
+        let cancel = abandoned.child_token();
+        ledger.starting.insert(
+            run.clone(),
+            Starting {
+                root: checks.root.clone(),
+                parent_agent: checks.parent_agent.clone(),
+                parent_run: checks.parent_run.clone(),
+                cancel: cancel.clone(),
+            },
+        );
+        ledger.touch_parent(&checks.parent_agent);
+        Ok(Some(Reservation {
+            engine: self.clone(),
+            run,
+            cancel,
+        }))
     }
 
     /// Take a capacity slot for a new run of the checked chat: the check
@@ -321,45 +397,27 @@ impl OrchestratorEngine {
         self: &Arc<Self>,
         checks: &StartChecks,
         abandoned: &tokio_util::sync::CancellationToken,
-        requested: Option<RunId>,
     ) -> Result<Reservation, StartError> {
-        let mut ledger = self.ledger.lock();
-        let max = checks.settings.max_running;
-        if ledger.occupied_of_root(&checks.root) >= max as usize {
-            return Err(StartError::Capacity { max });
-        }
-        let run = match requested {
-            Some(run) => {
-                if ledger.runs.contains_key(&run) || ledger.starting.contains_key(&run) {
-                    return Err(StartError::SpawnFailed(
-                        "the pre-minted subagent run id collided".to_string(),
-                    ));
-                }
-                run
-            }
-            None => loop {
-                let candidate = RunId::mint();
-                if !ledger.runs.contains_key(&candidate)
-                    && !ledger.starting.contains_key(&candidate)
-                {
-                    break candidate;
-                }
-            },
-        };
-        let cancel = abandoned.child_token();
-        ledger.starting.insert(
-            run.clone(),
-            Starting {
-                root: checks.root.clone(),
-                parent_agent: checks.parent_agent.clone(),
-                cancel: cancel.clone(),
-            },
-        );
-        ledger.touch_parent(&checks.parent_agent);
-        Ok(Reservation {
-            engine: self.clone(),
-            run,
-            cancel,
+        self.reserve_with(checks, abandoned, |_| true)?
+            .ok_or_else(|| StartError::SpawnFailed("failed to claim capacity slot".to_string()))
+    }
+
+    /// Atomically take a capacity slot and mark `task_id` `Running` under the
+    /// `ledger -> task_graphs` lock order, so an excess or concurrently ended
+    /// task is never observable as `Running`. Returns `Ok(None)` when the task
+    /// is no longer `Queued`.
+    pub(super) fn reserve_for_task(
+        self: &Arc<Self>,
+        root: &str,
+        task_id: &crate::acp::orchestrator::tasks::TaskId,
+        checks: &StartChecks,
+        abandoned: &tokio_util::sync::CancellationToken,
+    ) -> Result<Option<Reservation>, StartError> {
+        self.reserve_with(checks, abandoned, |run| {
+            self.task_graphs
+                .lock()
+                .get_mut(root)
+                .is_some_and(|graph| graph.mark_running(task_id, run.clone()))
         })
     }
 
@@ -376,6 +434,7 @@ impl OrchestratorEngine {
             parent_run,
             parent_agent,
             depth,
+            work,
             config,
             model,
             profile,
@@ -480,6 +539,7 @@ impl OrchestratorEngine {
             parent_session_id: caller.session.0.clone(),
             parent_run,
             depth,
+            work: work.clone(),
             identity: SubagentAgent {
                 name: agent_name.clone(),
                 config_id,
@@ -520,6 +580,7 @@ impl OrchestratorEngine {
             dispatch_id: run.dispatch_id(),
             depth,
             auto_approve: profile.approvals == SubagentApprovals::AllowAll,
+            work: work.clone(),
         };
         let inherited = self
             .manager
@@ -566,6 +627,10 @@ impl OrchestratorEngine {
         .await;
         if let Some(entry) = self.ledger.lock().runs.get_mut(&run) {
             entry.model = model;
+        }
+        if work.asking().is_some() {
+            let asks = ask_first(&self.manager, &child_agent, &session);
+            asks.await.map_err(StartError::SpawnFailed)?;
         }
 
         // Announce: from here on, failures settle through the card path,
@@ -702,7 +767,7 @@ impl OrchestratorEngine {
 
     fn settled(&self, root: &str, summary: RunSummary) -> WaitOutcome {
         if summary.state.is_terminal() {
-            self.wake.acknowledge(root, &summary.run);
+            self.outcome_read(root, &summary);
         }
         WaitOutcome::Settled(Box::new(summary))
     }
@@ -742,7 +807,7 @@ impl OrchestratorEngine {
         };
         for summary in &summaries {
             if summary.state.is_terminal() {
-                self.wake.acknowledge(&root, &summary.run);
+                self.outcome_read(&root, summary);
             }
         }
         Ok(summaries)
@@ -789,19 +854,20 @@ impl OrchestratorEngine {
 
     /// [`update_settings`](Self::update_settings) with an edit that may
     /// refuse; a refusal leaves the settings unchanged.
-    pub fn try_update_settings(
+    pub fn try_update_settings<E: From<String>>(
         &self,
-        edit: impl FnOnce(&mut OrchestratorSettings) -> Result<(), String>,
-    ) -> Result<OrchestratorSettings, String> {
+        edit: impl FnOnce(&mut OrchestratorSettings) -> Result<(), E>,
+    ) -> Result<OrchestratorSettings, E> {
         self.settings.try_update(edit)
     }
 }
 
-struct StartChecks {
+pub(super) struct StartChecks {
     root: String,
     parent_run: Option<RunId>,
     parent_agent: AgentId,
     depth: u8,
+    pub(super) work: WorkTurn,
     config: AgentConfig,
     /// The start's model, else the profile's.
     model: Option<String>,
@@ -821,7 +887,7 @@ impl crate::acp::manager::ParentActivitySource for OrchestratorEngine {
 
 #[cfg(test)]
 #[path = "engine_tests.rs"]
-mod engine_tests;
+pub(super) mod engine_tests;
 
 #[cfg(test)]
 pub(crate) use engine_tests::engine_with_installed;

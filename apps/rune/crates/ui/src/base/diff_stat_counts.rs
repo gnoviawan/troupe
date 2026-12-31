@@ -1,8 +1,17 @@
 //! `DiffStatCounts` (`components/ui/diff-stat-counts.tsx`): `+N` in success ink and `−M`
-//! (U+2212) in destructive ink, one space apart, as one run of text. The caller owns the font.
+//! (U+2212) in destructive ink, one space apart, as one run of text. The caller owns the font;
+//! its figures are tabular (`tabular-nums`), so counts that change keep their width.
 
 use rune::{El, Span, TextStyle, rich};
 use theme::Tokens;
+
+/// [`theme::INTER_FEATURES`] with tabular figures (`'tnum' 1`).
+pub const INTER_TNUM_FEATURES: &str = theme::INTER_TNUM_FEATURES;
+
+/// `font` with tabular figures, keeping Inter's stylistic sets.
+pub const fn tabular(font: TextStyle) -> TextStyle {
+    font.features(INTER_TNUM_FEATURES)
+}
 
 /// The text and its two coloured ranges; None when `omit_zero` leaves nothing to show.
 pub fn diff_stat_counts(
@@ -29,5 +38,9 @@ pub fn diff_stat_counts(
         s.push_str(&format!("\u{2212}{removed}"));
         spans.push(Span::new(start, s.len()).color(t.colors.destructive));
     }
-    (!s.is_empty()).then(|| rich(s, spans).font(font))
+    (!s.is_empty()).then(|| rich(s, spans).font(tabular(font)))
 }
+
+#[cfg(test)]
+#[path = "diff_stat_counts_tests.rs"]
+mod tests;

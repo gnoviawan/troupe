@@ -8,7 +8,7 @@ use model::workspace::Tab;
 use rune::{El, col, el, icon, row, text};
 use theme::Tokens;
 use ui::mobile::{self, TOUCH};
-use ui::type_::sans;
+use ui::type_::{TEXT_BASE, TEXT_TOUCH};
 
 use crate::{DRAWER, State};
 
@@ -111,7 +111,7 @@ pub fn list(s: &State, t: &'static Tokens) -> El {
         return list.grow(1.0).center().child(
             text("No open editors")
                 .key("drawer-editors-empty")
-                .font(sans(15.0, 400.0, 22.0))
+                .font(TEXT_TOUCH)
                 .color(c.muted_foreground)
                 .px(16.0)
                 .py(24.0),
@@ -157,7 +157,7 @@ fn editor_row(s: &State, t: &'static Tokens, r: &EditorRow, active: bool, dup: b
         .items_center()
         .radius(TOUCH / 2.0)
         .child(row_icon(t, &r.tab))
-        .child(text(name.clone()).font(sans(16.0, 400.0, 24.0)).color(c.foreground).single_line().truncate().grow(1.0).min_w(0.0))
+        .child(text(name.clone()).font(TEXT_BASE).color(c.foreground).single_line().truncate().grow(1.0).min_w(0.0))
         .on_press(move |s: &mut State| s.drawer_select_tab(&pane, &tab));
     if dirty {
         select = select.child(el().key(format!("drawer-editor-dirty-{suffix}")).size(6.0, 6.0).radius(3.0).fill(c.primary_fill).a11y_hidden());

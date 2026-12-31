@@ -26,16 +26,20 @@ pub mod editor;
 pub mod explorer;
 pub mod git;
 pub mod github;
+pub mod glass;
 pub mod glow;
 pub mod mobile;
 pub mod overlay;
 pub mod markdown;
+pub mod motion;
 pub mod paint;
+pub mod pointer;
 pub mod settings;
 pub mod shell;
 pub mod terminal;
 pub mod type_;
 pub mod viewers;
+pub mod window;
 pub mod workspace;
 pub mod zoom;
 
@@ -45,5 +49,7 @@ pub use zoom::Zoom;
 
 #[cfg(test)]
 mod flex_wrap_tests;
+#[cfg(test)]
+mod paint_tests;
 #[cfg(test)]
 mod test_image;

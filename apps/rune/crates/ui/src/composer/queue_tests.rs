@@ -1,6 +1,6 @@
 use rune::{Key, KeyEvent, Mods};
 
-use super::queue::{drag_target, key_target, row_pitch};
+use super::queue::{drag_target, key_target, row_height};
 use super::view::phone_newline;
 
 fn key(key: Key, mods: Mods) -> KeyEvent {
@@ -21,15 +21,15 @@ fn arrows_on_a_handle_move_one_place_and_stop_at_the_ends() {
 
 #[test]
 fn a_handle_drag_lands_on_the_row_under_the_pointer() {
-    let pitch = row_pitch(false);
-    assert_eq!(pitch, 30.0);
+    let pitch = row_height(false);
+    assert_eq!(pitch, 36.0);
     assert_eq!(drag_target(0, 0.0, 3, false), 0);
     assert_eq!(drag_target(0, pitch * 0.4, 3, false), 0, "less than half a row stays");
     assert_eq!(drag_target(0, pitch * 0.6, 3, false), 1, "past the next row's middle");
     assert_eq!(drag_target(2, -pitch * 2.0, 3, false), 0);
     assert_eq!(drag_target(1, pitch * 9.0, 3, false), 2, "clamped to the last place");
     assert_eq!(drag_target(1, -pitch * 9.0, 3, false), 0, "clamped to the first place");
-    assert_eq!(drag_target(0, row_pitch(true), 3, true), 1, "phone rows are taller");
+    assert_eq!(drag_target(0, row_height(true), 3, true), 1, "phone rows are taller");
     assert_eq!(drag_target(0, 20.0, 3, false), 1, "20 points pass a desktop row's middle");
     assert_eq!(drag_target(0, 20.0, 3, true), 0, "but not a phone row's");
 }

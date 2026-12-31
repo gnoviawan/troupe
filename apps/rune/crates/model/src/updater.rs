@@ -22,6 +22,11 @@ pub const SHELL_STABLE_MANIFEST: &str = "https://github.com/gnoviawan/troupe/rel
 /// The shell's nightly feed: `UpdateChannel::Nightly.manifest_url()` in `src-tauri`, the
 /// signed channel endpoint the classic updater checks on Nightly.
 pub const SHELL_NIGHTLY_MANIFEST: &str = "https://github.com/gnoviawan/troupe/releases/download/nightly/nightly.json";
+/// The newest stable release at GitHub, asked when a stable feed isn't published
+/// (`UPSTREAM_LATEST_RELEASE_URL`).
+pub const LATEST_RELEASE: &str = "https://api.github.com/repos/gnoviawan/troupe/releases/latest";
+/// Where the releases are: no other page is ever opened for an update.
+pub const RELEASES_PAGE: &str = "https://github.com/gnoviawan/troupe/releases/";
 /// The shell's updater settings in the data dir, and its channel key.
 pub const SHELL_PREFERENCES_FILE: &str = "updater-preferences.json";
 pub const SHELL_CHANNEL_KEY: &str = "updater.updateChannel";
@@ -129,6 +134,8 @@ pub enum Phase {
     Checking,
     UpToDate,
     Available { version: String },
+    /// A newer release without an update feed: the user installs it from its `page`.
+    Manual { version: String, page: String },
     Downloading { version: String, percent: u8 },
     /// Downloaded, verified and unpacked; Install and restart switches to it.
     Ready { version: String },
@@ -145,6 +152,8 @@ pub struct Updater {
     pub from_menu: bool,
     /// The version the last check found, for Try again after a failed download or install.
     pub found: Option<String>,
+    /// The release page to open on the next poll, which has the window.
+    pub open_page: Option<String>,
     /// What the update toasts show for which version (`updater_toast`).
     pub toasts: crate::updater_toast::ToastTrack,
 }
@@ -162,6 +171,8 @@ pub enum Dot {
 pub enum Action {
     Check,
     Download,
+    /// Opens the release page of a version Troupe can't install itself.
+    OpenPage,
     Install,
     /// Try again: the failed step again.
     Retry(Step),
@@ -246,10 +257,17 @@ pub fn card(updater: &Updater, channel: Channel, checked: Option<&str>, managed:
             progress: Some(*percent),
             ..base
         },
-        Phase::Available { version } if managed => Card {
+        Phase::Available { version } | Phase::Manual { version, .. } if managed => Card {
             dot: Some(Dot::Primary),
             line: format!("Version {version} is available."),
             band: vec![AUR_UPDATE_HINT.to_owned(), AUR_UPDATE_COMMAND.to_owned()],
+            ..base
+        },
+        Phase::Manual { version, .. } => Card {
+            dot: Some(Dot::Primary),
+            line: format!("Version {version} is available."),
+            button: button("Open download page", Action::OpenPage, true),
+            band: vec!["Automatic update is not available. Download and install it from the release page.".to_owned()],
             ..base
         },
         Phase::Available { version } => Card {
@@ -286,7 +304,7 @@ pub fn menu_answer(phase: &Phase, channel: Channel) -> Option<(&'static str, Str
         Phase::UpToDate => Some(("Troupe is up to date", format!("You have the newest {} build.", channel.row().label))),
         // A found update is answered by the update toast and its Download button
         // (`updater_toast`), not by a line that points to Settings.
-        Phase::Available { .. } => None,
+        Phase::Available { .. } | Phase::Manual { .. } => None,
         Phase::Failed { step, .. } => Some((error_status(*step), error_copy(*step).to_owned())),
         _ => None,
     }

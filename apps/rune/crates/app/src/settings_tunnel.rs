@@ -297,10 +297,10 @@ impl State {
         if tag == AboutFetch::TunnelStatus && !t.dirty {
             let mode = &data["tunnelMode"];
             t.mode = match mode["mode"].as_str() { Some("named") => 1, Some("external") => 2, Some("managed") => MANAGED, _ => 0 };
-            t.id = TextEdit::new(mode["tunnelId"].as_str().unwrap_or_default());
-            t.credentials = TextEdit::new(mode["credentialsFile"].as_str().unwrap_or_default());
-            t.hostname = TextEdit::new(mode["hostname"].as_str().unwrap_or_default());
-            t.url = TextEdit::new(mode["url"].as_str().unwrap_or_default());
+            t.id.replace_text(mode["tunnelId"].as_str().unwrap_or_default());
+            t.credentials.replace_text(mode["credentialsFile"].as_str().unwrap_or_default());
+            t.hostname.replace_text(mode["hostname"].as_str().unwrap_or_default());
+            t.url.replace_text(mode["url"].as_str().unwrap_or_default());
         }
         if saving { t.dirty = false; t.success = true; log::info!("[TunnelAddress] tunnel address saved"); }
         if saving {

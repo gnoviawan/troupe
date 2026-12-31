@@ -39,12 +39,26 @@ fn rows_are_trimmed_after_their_last_written_cell_and_joined_by_newlines() {
 fn a_double_click_selects_a_word_and_a_triple_click_its_wrapped_line() {
     let mut t = Term::new(8, 3);
     t.advance(b"ls (src/main.rs)");
-    let at = screen_point(&t, 0, 5);
-    assert_eq!(word_at(t.lines(), at), (screen_point(&t, 0, 4), screen_point(&t, 0, 8)));
-    let word = Selection::new(screen_point(&t, 1, 2), Unit::Word);
-    assert_eq!(word.text(t.lines()), "main.rs");
+    // The path goes on in the next row, and so does its word, from either row.
+    for at in [screen_point(&t, 0, 5), screen_point(&t, 1, 2)] {
+        assert_eq!(word_at(t.lines(), at), (screen_point(&t, 0, 4), screen_point(&t, 1, 7)));
+        assert_eq!(Selection::new(at, Unit::Word).text(t.lines()), "src/main.rs");
+    }
     let line = Selection::new(screen_point(&t, 1, 0), Unit::Line);
     assert_eq!(line.text(t.lines()), "ls (src/main.rs)");
+}
+
+#[test]
+fn a_double_click_on_a_blank_or_a_separator() {
+    let mut t = Term::new(12, 3);
+    t.advance("中  ls (a,b)".as_bytes());
+    let word = |col: usize| {
+        let (start, end) = word_at(t.lines(), screen_point(&t, 0, col));
+        (start.col, end.col)
+    };
+    assert_eq!((word(2), word(3)), ((2, 4), (2, 4)), "the blanks between two words");
+    // As in xterm.js, a separator goes with the words that touch it.
+    assert_eq!((word(7), word(9), word(11)), ((7, 9), (8, 11), (10, 12)));
 }
 
 #[test]

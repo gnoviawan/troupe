@@ -13,6 +13,12 @@ fn temp_dir(label: &str) -> PathBuf {
     path
 }
 
+/// The pid a refused host can read. Windows locks are mandatory, so a rival
+/// cannot read the sidecar there and `has_other_links` never lets it be written.
+fn readable_holder_pid() -> Option<u32> {
+    cfg!(unix).then(std::process::id)
+}
+
 #[test]
 fn second_acquire_of_a_held_dir_is_busy_until_the_first_is_dropped() {
     let root = temp_dir("dir-busy");
@@ -29,7 +35,7 @@ fn second_acquire_of_a_held_dir_is_busy_until_the_first_is_dropped() {
     assert!(
         message.contains(&canonical.display().to_string())
             && message.contains("another Troupe host")
-            && message.contains(&format!("by pid {}", std::process::id())),
+            && readable_holder_pid().is_none_or(|pid| message.contains(&format!("by pid {pid}"))),
         "message must name the path, the rival and its pid: {message}"
     );
 
@@ -173,7 +179,7 @@ fn recorded_pid_is_readable_by_a_rival_and_never_leaves_stale_digits() {
     let mut second = DataLocks::new();
     match second.lock_dir(&dir).unwrap_err() {
         DataLockError::Busy { holder_pid, .. } => {
-            assert_eq!(holder_pid, Some(std::process::id()));
+            assert_eq!(holder_pid, readable_holder_pid());
         }
         other => panic!("expected Busy, got {other:?}"),
     }

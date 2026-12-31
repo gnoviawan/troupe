@@ -413,6 +413,13 @@ export type DevicePublic = {
   access: DeviceAccess
   approval: DeviceApproval
   /**
+   * Whether the device may answer permission requests now. The projection
+   * is the effective capability: owner-enabled, approved, non-revoked and
+   * full-control. A view-only device is always false here even when its
+   * stored owner preference is on for a later upgrade.
+   */
+  canApprove?: boolean
+  /**
    * An approved view-only device that signed in through Troupe Connect and
    * asks to make changes. The owner approves it with `devices.approve` and
    * the six-digit code shown on the device, or declines it with
@@ -432,6 +439,17 @@ export type DevicePublic = {
 
 /** `device.revoked` event payload. */
 export type DeviceRevokedEvent = {
+  deviceId: string
+}
+
+/**
+ * `device_set_can_approve` request payload: change whether an approved
+ * device may answer permission requests. The reply is the updated
+ * [`DevicePublic`]. The request is ledgered and therefore needs a
+ * `command_id` on the outer frame.
+ */
+export type DeviceSetCanApprovePayload = {
+  canApprove: boolean
   deviceId: string
 }
 
@@ -629,6 +647,14 @@ export type HttpInvokeRequest = {
   path: string
 }
 
+/**
+ * What a listed chat with no project is: a quick chat, or a crew member's
+ * home chat, which belongs to Crew and to no list of quick chats.
+ */
+export type ListedChatKind = 'quick' | 'crew'
+
+export const ListedChatKindValues = ['quick', 'crew'] as const
+
 /** MCP transports the agent accepts. */
 export type McpCapabilities = {
   acp?: boolean
@@ -663,7 +689,7 @@ export type PersistedSessionSummary = {
   createdAt: number
   cwd: string
   discovered?: boolean
-  kind?: 'quick'
+  kind?: ListedChatKind
   lastActivityAt: number
   lastSeq: number
   /** The session log's epoch. The hand-written type lacks it. */
@@ -708,6 +734,21 @@ export type PromptCapabilities = {
   image?: boolean
   [key: string]: unknown
 }
+
+/** What a turn the host sent to a crew member's chat is for. */
+export type PromptOrigin = {
+  /**
+   * The id of the routine, the idea or the group; of a hand-off, that of
+   * its turn.
+   */
+  id: string
+  kind: PromptOriginKind
+}
+
+/** Why the host sent a turn to a crew member's chat. */
+export type PromptOriginKind = 'routine' | 'idea' | 'group' | 'handoff'
+
+export const PromptOriginKindValues = ['routine', 'idea', 'group', 'handoff'] as const
 
 export type PushConfigPayload = Record<string, never>
 
@@ -817,6 +858,11 @@ export type SessionSnapshotEvent = {
   events: Array<WsEvent>
   headSeq: number
   logEpoch: string
+  /**
+   * The host's own browser and Computer Use requests still waiting. A host
+   * that leaves this out doesn't list them.
+   */
+  pendingConsents?: Array<unknown>
   pendingElicitations?: Array<unknown>
   /** MCP install approvals still waiting. The hand-written type lacks it. */
   pendingMcpInstalls?: Array<unknown>
@@ -835,6 +881,11 @@ export type SessionSubscribeReply = {
   comuState?: unknown
   headSeq: number
   logEpoch: string
+  /**
+   * The host's own browser and Computer Use requests still waiting. A host
+   * that leaves this out doesn't list them.
+   */
+  pendingConsents?: Array<unknown>
   pendingElicitations?: Array<unknown>
   /** MCP install approvals still waiting. The hand-written type lacks it. */
   pendingMcpInstalls?: Array<unknown>
@@ -1127,6 +1178,12 @@ export type UpdateProjectPayload = {
 export type UserPromptEvent = {
   agentId: string
   content: Array<unknown>
+  /**
+   * Only on a turn the host sent for a routine, an idea, a group or a
+   * hand-off; never on one a person sent from the chat. Records of older
+   * hosts have none.
+   */
+  origin?: PromptOrigin
   sessionId: string
   turnId?: string
 }
@@ -1461,8 +1518,12 @@ export type WsError = {
    * store and install handlers.
    */
   code: string
-  /** Set on `project_busy`: the live entities bound to the project. */
-  details?: ProjectBusyDetails
+  /**
+   * What else the client needs, shaped by `code`: `ProjectBusyDetails` on
+   * `project_busy`, `{currentRevision}` on `REVISION_CONFLICT`, `{issues}`
+   * on `VALIDATION_ERROR`. Hosts add shapes, so any JSON is accepted.
+   */
+  details?: unknown
   message: string
 }
 
@@ -1735,6 +1796,7 @@ export type WsRequestType =
   | 'devices.approve'
   | 'devices.reject'
   | 'devices.set_access'
+  | 'device_set_can_approve'
   | 'devices.request_changes'
   | 'devices.restore'
   | 'devices.forget'
@@ -1784,12 +1846,51 @@ export type WsRequestType =
   | 'get_chat_mcp_servers'
   | 'set_chat_mcp_servers'
   | 'crew_list'
+  | 'crew_requests'
+  | 'crew_request_edit'
+  | 'crew_rules'
+  | 'crew_rule_set_enabled'
+  | 'crew_rule_delete'
+  | 'crew_rule_from_request'
+  | 'crew_always_asks'
+  | 'crew_routines'
+  | 'crew_routine_runs'
+  | 'crew_routine_save'
+  | 'crew_routine_approve'
+  | 'crew_routine_set_enabled'
+  | 'crew_routine_seen'
+  | 'crew_routine_run_now'
+  | 'crew_routine_cancel_run'
+  | 'crew_routine_delete'
+  | 'crew_routine_ask'
+  | 'crew_app_checks'
+  | 'crew_app_sample'
+  | 'crew_initiative'
+  | 'crew_initiative_set'
+  | 'crew_look_save'
+  | 'crew_look_delete'
+  | 'crew_idea_start'
+  | 'crew_idea_answer'
+  | 'crew_topic_unmute'
+  | 'crew_rule_offers'
+  | 'crew_rule_offer_answer'
+  | 'crew_done_alone'
   | 'crew_member_upsert'
   | 'crew_member_let_go'
   | 'crew_group_upsert'
   | 'crew_group_delete'
+  | 'crew_group_messages'
+  | 'crew_turn_steps'
+  | 'crew_group_send'
+  | 'crew_turn_stop'
+  | 'crew_turn_retry'
+  | 'crew_turn_continue'
+  | 'crew_handoffs'
   | 'crew_set_paused'
   | 'crew_member_open_chat'
+  | 'crew_member_memory'
+  | 'crew_member_memory_add'
+  | 'crew_member_memory_remove'
   | 'list_claude_accounts'
   | 'list_claude_usage'
   | 'set_default_claude_account'
@@ -1899,6 +2000,7 @@ export const WsRequestTypeValues = [
   'devices.approve',
   'devices.reject',
   'devices.set_access',
+  'device_set_can_approve',
   'devices.request_changes',
   'devices.restore',
   'devices.forget',
@@ -1948,12 +2050,51 @@ export const WsRequestTypeValues = [
   'get_chat_mcp_servers',
   'set_chat_mcp_servers',
   'crew_list',
+  'crew_requests',
+  'crew_request_edit',
+  'crew_rules',
+  'crew_rule_set_enabled',
+  'crew_rule_delete',
+  'crew_rule_from_request',
+  'crew_always_asks',
+  'crew_routines',
+  'crew_routine_runs',
+  'crew_routine_save',
+  'crew_routine_approve',
+  'crew_routine_set_enabled',
+  'crew_routine_seen',
+  'crew_routine_run_now',
+  'crew_routine_cancel_run',
+  'crew_routine_delete',
+  'crew_routine_ask',
+  'crew_app_checks',
+  'crew_app_sample',
+  'crew_initiative',
+  'crew_initiative_set',
+  'crew_look_save',
+  'crew_look_delete',
+  'crew_idea_start',
+  'crew_idea_answer',
+  'crew_topic_unmute',
+  'crew_rule_offers',
+  'crew_rule_offer_answer',
+  'crew_done_alone',
   'crew_member_upsert',
   'crew_member_let_go',
   'crew_group_upsert',
   'crew_group_delete',
+  'crew_group_messages',
+  'crew_turn_steps',
+  'crew_group_send',
+  'crew_turn_stop',
+  'crew_turn_retry',
+  'crew_turn_continue',
+  'crew_handoffs',
   'crew_set_paused',
   'crew_member_open_chat',
+  'crew_member_memory',
+  'crew_member_memory_add',
+  'crew_member_memory_remove',
   'list_claude_accounts',
   'list_claude_usage',
   'set_default_claude_account',
