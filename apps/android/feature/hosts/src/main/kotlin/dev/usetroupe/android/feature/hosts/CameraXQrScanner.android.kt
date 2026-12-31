@@ -2,11 +2,7 @@ package dev.usetroupe.android.feature.hosts
 
 import android.Manifest
 import android.annotation.SuppressLint
-import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
-import android.provider.Settings
 import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -163,14 +159,6 @@ fun rememberCameraPermissionPrompt(onResult: (Boolean) -> Unit): () -> Unit {
         current(granted)
     }
     return remember(launcher) { { launcher.launch(Manifest.permission.CAMERA) } }
-}
-
-fun openAppSettings(context: Context) {
-    val intent = Intent(
-        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-        Uri.fromParts("package", context.packageName, null),
-    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    context.startActivity(intent)
 }
 
 private const val TAG = "TroupeHostsScan"
