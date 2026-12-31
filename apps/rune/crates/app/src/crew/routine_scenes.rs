@@ -24,6 +24,11 @@ pub(super) fn today(ms: i64) -> i64 {
     crate::ids::day_start(crate::ids::now_ms()) as i64 + ms
 }
 
+/// `ms` ago, but never yesterday: just after midnight the scene would have a line for another day in it.
+pub(super) fn earlier_today(ms: i64) -> i64 {
+    (crate::ids::now_ms() as i64 - ms).max(today(0))
+}
+
 pub(super) fn routine(id: &str, member: &str, name: &str, cron: &str, next: i64) -> Value {
     json!({
         "id": id, "memberId": member, "name": name, "revision": 1, "enabled": true, "proposed": false,

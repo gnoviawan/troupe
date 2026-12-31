@@ -47,22 +47,8 @@ pub fn now_ms() -> f64 {
     js_sys::Date::now()
 }
 
-#[cfg(all(not(target_arch = "wasm32"), not(test)))]
-pub fn now_ms() -> f64 {
-    wall_ms()
-}
-
-/// Every test run begins at noon. "Twelve minutes ago" is yesterday just after midnight, and a
-/// scene then has another line in it.
-#[cfg(all(not(target_arch = "wasm32"), test))]
-pub fn now_ms() -> f64 {
-    static TO_NOON: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
-    let now = wall_ms();
-    now + TO_NOON.get_or_init(|| day_start(now) + 12.0 * 3_600_000.0 - now)
-}
-
 #[cfg(not(target_arch = "wasm32"))]
-fn wall_ms() -> f64 {
+pub fn now_ms() -> f64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0.0, |d| d.as_millis() as f64)

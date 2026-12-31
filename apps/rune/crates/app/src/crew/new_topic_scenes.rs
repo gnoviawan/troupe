@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use super::code_scenes::group_tab;
 use super::room_scenes::{message, show, turn};
-use super::routine_scenes::today;
+use super::routine_scenes::{earlier_today, today};
 use super::via_scenes::chat_tab;
 use crate::State;
 use crate::composer::Host;
@@ -75,10 +75,6 @@ fn chat(s: &mut State, topics: &[(&[Said], i64)], is_long: bool) {
     s.crew.member_chat = MemberChat::Open { member_id: "raka".into(), chat_id: CHAT.into() };
 }
 
-fn earlier_today() -> i64 {
-    crate::ids::now_ms() as i64 - 12 * MINUTE
-}
-
 fn write(s: &mut State, words: &str) {
     let draft = s.draft_mut(&Host::Chat(CHAT.into()));
     draft.new_topic = true;
@@ -87,7 +83,7 @@ fn write(s: &mut State, words: &str) {
 
 /// `--scene crew-topic`: the next message in Raka's chat begins a new topic, and it is half written.
 pub fn chat_scene(s: &mut State) {
-    chat(s, &[(&PHOTO, earlier_today())], false);
+    chat(s, &[(&PHOTO, earlier_today(12 * MINUTE))], false);
     write(s, NEXT);
 }
 
@@ -104,7 +100,7 @@ pub fn code_chat_scene(s: &mut State) {
 
 /// `--scene crew-topic-waits`: Raka still answers, so Send is Stop and the strip says what helps.
 pub fn waits_scene(s: &mut State) {
-    chat(s, &[(&PHOTO[..3], earlier_today())], false);
+    chat(s, &[(&PHOTO[..3], earlier_today(12 * MINUTE))], false);
     let raka = json!({"id": CHAT, "agentId": "assistant", "status": "active", "title": null, "activeTurn": true, "openTurnId": "turn:u2"});
     s.session.chat.acp.sessions.insert(CHAT.into(), serde_json::from_value(raka).expect("scene session"));
     write(s, NEXT);
@@ -142,7 +138,7 @@ pub fn code_reply_scene(s: &mut State) {
 
 /// `--scene crew-topic-add`: "New topic" in the "+" of the box.
 pub fn add_scene(s: &mut State) {
-    chat(s, &[(&PHOTO, earlier_today())], false);
+    chat(s, &[(&PHOTO, earlier_today(12 * MINUTE))], false);
     let host = Host::Chat(CHAT.into());
     s.draft_mut(&host).add_open = true;
     s.open_add_sheet(&host);
@@ -156,7 +152,7 @@ pub fn code_add_scene(s: &mut State) {
 /// `--scene crew-topics`: three topics in Raka's chat, the last one of now.
 pub fn topics_scene(s: &mut State) {
     let yesterday = today(-9 * 60 * MINUTE);
-    chat(s, &[(&PHOTO, yesterday), (&BEANS, yesterday + 95 * MINUTE), (&RAIN, earlier_today())], false);
+    chat(s, &[(&PHOTO, yesterday), (&BEANS, yesterday + 95 * MINUTE), (&RAIN, earlier_today(12 * MINUTE))], false);
 }
 
 /// `--scene crew-topics-light`.
@@ -173,7 +169,7 @@ pub fn code_topics_scene(s: &mut State) {
 /// `--scene crew-topic-new`: the topic just began, and nobody answered yet.
 pub fn new_scene(s: &mut State) {
     let now = crate::ids::now_ms() as i64;
-    chat(s, &[(&PHOTO, earlier_today()), (&BEANS[..1], now - 4_000)], false);
+    chat(s, &[(&PHOTO, earlier_today(12 * MINUTE)), (&BEANS[..1], now - 4_000)], false);
     let raka = json!({"id": CHAT, "agentId": "assistant", "status": "active", "title": null, "activeTurn": true, "openTurnId": "turn:u0"});
     s.session.chat.acp.sessions.insert(CHAT.into(), serde_json::from_value(raka).expect("scene session"));
 }
