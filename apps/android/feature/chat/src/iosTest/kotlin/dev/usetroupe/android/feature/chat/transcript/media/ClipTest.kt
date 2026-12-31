@@ -10,6 +10,7 @@ import okio.Buffer
 import okio.FileSystem
 import okio.Path.Companion.toPath
 import platform.AVFoundation.*
+import platform.CoreMedia.CMTimeGetSeconds
 import platform.Foundation.NSDate
 import platform.Foundation.NSRunLoop
 import platform.Foundation.NSTemporaryDirectory
@@ -44,6 +45,18 @@ class ClipTest {
 
     private fun file(name: String, bytes: ByteArray): String = (folder / name).also { FileSystem.SYSTEM.write(it) { write(bytes) } }.toString()
 
+    private val clips = mutableListOf<Clip>()
+
+    private fun sound(path: String, mime: String? = null): AudioPlayer = ClipAudio(Clip.of(PlayState.Ready(path, mime)).also { clips += it }, events)
+
+    /** Null when AVFoundation can make nothing of it. */
+    private fun lengthOf(asset: AVURLAsset): Double? {
+        var read = false
+        asset.loadValuesAsynchronouslyForKeys(listOf("duration")) { read = true }
+        assertTrue(until { read })
+        return if (asset.statusOfValueForKey("duration", error = null) == AVKeyValueStatusLoaded) CMTimeGetSeconds(asset.duration) else null
+    }
+
     private fun until(seconds: Int = 20, there: () -> Boolean): Boolean {
         repeat(seconds * 20) {
             if (there()) return true
@@ -53,9 +66,16 @@ class ClipTest {
     }
 
     @Test
+    fun aFileWhoseNameSaysNothingIsKnownByItsType() {
+        val path = file("4712.audio", wav(0.5))
+        assertEquals(0.5, lengthOf(assetOf(path, "audio/wav")))
+        println("without its type it lasts ${lengthOf(assetOf(path))}")
+    }
+
+    @Test
     fun aSoundWhoseNameSaysNothingPlaysByItsType() {
-        val player = assertNotNull(audioPlayer(PlayState.Ready(file("4711.audio", wav(0.5)), "audio/wav"), events))
-        assertTrue(until { "end" in said }, "it said $said")
+        val player = sound(file("4711.audio", wav(0.5)), "audio/wav")
+        assertTrue(until { "end" in said }, "it said $said, ${clips.map { it.player.currentItem?.error }}")
         assertEquals(listOf("start 500", "end"), said)
         player.release()
     }
@@ -70,13 +90,13 @@ class ClipTest {
 
     @Test
     fun aSecondSoundPausesTheFirst() {
-        val first = assertNotNull(audioPlayer(PlayState.Ready(file("a.wav", wav(30.0))), events))
-        assertTrue(until { "start 30000" in said }, "it said $said")
+        val first = sound(file("a.wav", wav(30.0)))
+        assertTrue(until { "start 30000" in said }, "it said $said, ${clips.map { it.player.currentItem?.error }}")
         assertNotNull(first.seek)(20_000)
         assertTrue(until { first.positionMs > 20_000 }, "it is at ${first.positionMs}")
 
-        val second = assertNotNull(audioPlayer(PlayState.Ready(file("b.wav", wav(31.0))), events))
-        assertTrue(until { "start 31000" in said }, "it said $said")
+        val second = sound(file("b.wav", wav(31.0)))
+        assertTrue(until { "start 31000" in said }, "it said $said, ${clips.map { it.player.currentItem?.error }}")
         assertEquals(listOf("start 30000", "pause", "start 31000"), said)
         first.release()
         second.release()
@@ -101,14 +121,17 @@ class ClipTest {
                 closed = true
             }
         }
+        val served = PartsToPlayer(parts)
+        assertEquals(60.0, lengthOf(served.asset))
         val clip = Clip.of(PlayState.InParts(parts))
         clip.play()
-        assertTrue(until { clip.positionMs > 0 }, "failed with ${clip.failure} after $asked")
+        assertTrue(until { clip.positionMs > 0 }, "failed with ${clip.player.currentItem?.error} after $asked")
         assertEquals(60_000, clip.durationMs)
         clip.seek(50_000)
         assertTrue(until { clip.positionMs in 50_001..59_000 })
         assertNull(clip.failure)
         clip.release()
+        served.close()
         assertTrue(until { closed })
     }
 

@@ -13,7 +13,7 @@ private const val LOOK_MS = 100L
 
 internal actual fun audioPlayer(of: PlayState.Playable, events: AudioEvents): AudioPlayer? = ClipAudio(Clip.of(of), events)
 
-private class ClipAudio(private val clip: Clip, private val events: AudioEvents) : AudioPlayer {
+internal class ClipAudio(private val clip: Clip, private val events: AudioEvents) : AudioPlayer {
     private val scope = MainScope()
     private var watch: Job? = null
     private var told = false
