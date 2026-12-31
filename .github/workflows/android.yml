@@ -13,7 +13,7 @@ run-name: ${{ inputs.tasks && format('Quick check of {0}', inputs.tasks) || '' }
 on:
   pull_request:
     types: [opened, synchronize, reopened]
-    branches: [feat/android, dev]
+    branches: [feat/android, feat/ios, dev]
     paths:
       - '.github/workflows/android.yml'
       - 'apps/android/**'

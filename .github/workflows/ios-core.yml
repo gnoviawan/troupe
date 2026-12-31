@@ -11,7 +11,7 @@ name: iOS core
 on:
   pull_request:
     types: [opened, synchronize, reopened]
-    branches: [feat/android]
+    branches: [feat/android, feat/ios]
     paths:
       - '.github/workflows/ios-core.yml'
       - 'apps/android/core/model/**'
@@ -23,7 +23,7 @@ on:
       - 'apps/android/gradle/**'
       - 'crates/troupe-protocol/fixtures/**'
   push:
-    branches: [feat/android]
+    branches: [feat/android, feat/ios]
     paths:
       - '.github/workflows/ios-core.yml'
       - 'apps/android/core/model/**'
@@ -68,7 +68,7 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
-          cache-read-only: ${{ github.ref != 'refs/heads/feat/android' }}
+          cache-read-only: ${{ github.ref != 'refs/heads/feat/android' && github.ref != 'refs/heads/feat/ios' }}
 
       - name: Select the newest stable Xcode
         run: |
