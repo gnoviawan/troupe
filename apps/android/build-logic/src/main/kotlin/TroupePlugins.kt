@@ -1,7 +1,6 @@
 import com.android.build.api.dsl.ApplicationExtension
 import com.android.build.api.dsl.CommonExtension
 import com.android.build.api.dsl.KotlinMultiplatformAndroidLibraryTarget
-import com.android.build.api.dsl.LibraryExtension
 import com.android.build.api.dsl.TestExtension
 import com.android.build.api.variant.TestAndroidComponentsExtension
 import org.gradle.api.JavaVersion
@@ -12,7 +11,6 @@ import org.gradle.api.artifacts.VersionCatalogsExtension
 import org.gradle.api.provider.Provider
 import org.gradle.kotlin.dsl.configure
 import org.gradle.kotlin.dsl.dependencies
-import org.gradle.kotlin.dsl.findByType
 import org.gradle.kotlin.dsl.getByType
 import org.jetbrains.kotlin.compose.compiler.gradle.ComposeCompilerGradlePluginExtension
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
@@ -44,11 +42,7 @@ private fun Project.lib(alias: String): Provider<MinimalExternalModuleDependency
 private fun Project.troupeNamespace(): String =
     TroupeBuild.NAMESPACE_ROOT + path.replace(":", ".").replace("-", "")
 
-private fun Project.android(block: CommonExtension.() -> Unit) {
-    val android: CommonExtension =
-        extensions.findByType<ApplicationExtension>() ?: extensions.getByType<LibraryExtension>()
-    android.block()
-}
+private fun Project.android(block: ApplicationExtension.() -> Unit) = extensions.getByType<ApplicationExtension>().block()
 
 private fun CommonExtension.configureAndroidCommon() {
     compileSdk {
@@ -192,25 +186,7 @@ class TroupeKmpFeaturePlugin : Plugin<Project> {
     }
 }
 
-/** `troupe.android.library`: an Android library without Compose, the base of `troupe.android.feature`. */
-class TroupeAndroidLibraryPlugin : Plugin<Project> {
-    override fun apply(target: Project): Unit = with(target) {
-        pluginManager.apply("com.android.library")
-        pluginManager.apply("org.jetbrains.kotlin.plugin.serialization")
-        extensions.configure<LibraryExtension> {
-            configureAndroidCommon()
-            namespace = troupeNamespace()
-        }
-        configureKotlinAndroid()
-        dependencies {
-            add("implementation", lib("kotlinx-coroutines-android"))
-            add("testImplementation", lib("junit"))
-            add("testImplementation", lib("kotlinx-coroutines-test"))
-        }
-    }
-}
-
-/** `troupe.android.compose`: Compose on top of an Android library or application module. */
+/** `troupe.android.compose`: Compose on top of the `:app` module. */
 class TroupeAndroidComposePlugin : Plugin<Project> {
     override fun apply(target: Project): Unit = with(target) {
         pluginManager.apply("org.jetbrains.kotlin.plugin.compose")
@@ -223,20 +199,6 @@ class TroupeAndroidComposePlugin : Plugin<Project> {
             add("implementation", lib("compose-material3"))
             add("implementation", lib("compose-ui-tooling-preview"))
             add("debugImplementation", lib("compose-ui-tooling"))
-        }
-    }
-}
-
-/** `troupe.android.feature`: a Compose library that sees the core modules. */
-class TroupeAndroidFeaturePlugin : Plugin<Project> {
-    override fun apply(target: Project): Unit = with(target) {
-        pluginManager.apply("troupe.android.library")
-        pluginManager.apply("troupe.android.compose")
-        dependencies {
-            add("implementation", project(":core:model"))
-            add("implementation", project(":core:data"))
-            add("implementation", project(":core:design"))
-            add("implementation", lib("androidx-lifecycle-runtime-compose"))
         }
     }
 }

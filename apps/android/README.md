@@ -17,7 +17,7 @@ The module list in `settings.gradle.kts` is fixed. Add code inside an existing m
 | `:core:design` | `TroupeTheme`, tokens, fonts, shared composables (Compose Multiplatform: Android and iOS) | `troupe.kmp.compose` + `troupe.kmp.screenshots` |
 | `:feature:hosts` | Sign-in, host picker, pairing | `troupe.kmp.feature` |
 | `:feature:projects` | Project switcher and chat list | `troupe.kmp.feature` |
-| `:feature:chat` | Transcript and composer | `troupe.android.feature` |
+| `:feature:chat` | Transcript and composer | `troupe.kmp.feature` |
 | `:feature:settings` | Settings | `troupe.kmp.feature` |
 | `:baselineprofile` | Baseline profile generator (device only) | `troupe.android.benchmark` |
 | `:macrobenchmark` | Startup and frame-time benchmarks (device only) | `troupe.android.benchmark` |

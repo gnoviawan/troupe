@@ -126,9 +126,7 @@ baselineprofile-gradle-plugin = { module = "androidx.benchmark:benchmark-baselin
 
 [plugins]
 troupe-android-application = { id = "troupe.android.application" }
-troupe-android-library = { id = "troupe.android.library" }
 troupe-android-compose = { id = "troupe.android.compose" }
-troupe-android-feature = { id = "troupe.android.feature" }
 troupe-android-screenshots = { id = "troupe.android.screenshots" }
 troupe-kmp-library = { id = "troupe.kmp.library" }
 troupe-kmp-android-library = { id = "troupe.kmp.android.library" }

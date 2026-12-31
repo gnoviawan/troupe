@@ -41,17 +41,9 @@ gradlePlugin {
             id = "troupe.kmp.screenshots"
             implementationClass = "TroupeKmpScreenshotsPlugin"
         }
-        register("androidLibrary") {
-            id = "troupe.android.library"
-            implementationClass = "TroupeAndroidLibraryPlugin"
-        }
         register("androidCompose") {
             id = "troupe.android.compose"
             implementationClass = "TroupeAndroidComposePlugin"
-        }
-        register("androidFeature") {
-            id = "troupe.android.feature"
-            implementationClass = "TroupeAndroidFeaturePlugin"
         }
         register("androidApplication") {
             id = "troupe.android.application"

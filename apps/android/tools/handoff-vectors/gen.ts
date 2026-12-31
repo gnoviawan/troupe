@@ -1,5 +1,5 @@
 /**
- * Regenerates feature/chat/src/test/resources/handoff/vectors.json from the PWA's own
+ * Regenerates feature/chat/src/androidHostTest/resources/handoff/vectors.json from the PWA's own
  * handoff builder, so the Kotlin port is checked against the real TypeScript output.
  *
  *   bun apps/android/tools/handoff-vectors/gen.ts          # rewrite vectors.json
@@ -15,7 +15,7 @@ import type { ContentBlock, ToolCall } from '../../../../src/renderer/lib/acp-ap
 import { isPlanToolCall } from '../../../../src/renderer/lib/plan-session'
 import type { ChatMessage } from '../../../../src/renderer/stores/acp-store'
 
-const OUT = join(import.meta.dir, '../../feature/chat/src/test/resources/handoff/vectors.json')
+const OUT = join(import.meta.dir, '../../feature/chat/src/androidHostTest/resources/handoff/vectors.json')
 
 type Block = Record<string, unknown> & { type: string }
 
