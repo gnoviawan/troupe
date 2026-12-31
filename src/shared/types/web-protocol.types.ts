@@ -265,6 +265,7 @@ export const WS_COMMAND_CLASSES: Readonly<
   claude_account_login: ['idempotent', null],
   list_codex_accounts: ['read', null],
   list_codex_usage: ['read', null],
+  list_token_usage: ['read', null],
   set_default_codex_account: ['idempotent', null],
   set_project_codex_account: ['idempotent', null],
   set_chat_codex_account: ['idempotent', null],

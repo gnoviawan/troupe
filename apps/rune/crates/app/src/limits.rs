@@ -95,7 +95,7 @@ pub struct LimitsUi {
     /// A Codex or Antigravity at-limit switch in progress, with the continue it set aside:
     /// the host's continue is dropped once the restart ran, the saved one shows again when it
     /// did not.
-    saved: BTreeMap<String, (Provider, Option<Resume>)>,
+    pub(crate) saved: BTreeMap<String, (Provider, Option<Resume>)>,
     /// The switch notice being sent now.
     pub(crate) notice_send: Option<NoticeSend>,
     /// Switch notices on their way to the host, by chat and turn.
@@ -530,6 +530,11 @@ impl State {
             }
             LimitAction::ResumeCancelled => {
                 ui.resume.remove(&session);
+                // The host dropped the schedule a switch set aside, so a switch that fails has
+                // nothing to show again (#3590).
+                if let Some((_, saved)) = ui.saved.get_mut(&session) {
+                    *saved = None;
+                }
                 ui.cancelling.remove(&session);
             }
             LimitAction::Failed(reason) => {
@@ -604,11 +609,44 @@ impl State {
         }
     }
 
-    /// Follows waiting on their agent, and Codex/Antigravity continues a newer turn replaced.
-    /// Returns when to look again.
-    pub(crate) fn limits_tick(&mut self, now: f64) -> Option<f64> {
-        let waiting: Vec<(String, PendingFollow)> = self.session.composer.limits.follows.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+    /// Drops the limits whose window has reset. A Codex rejection names no reset, so it takes
+    /// the one of the window it names while that is known. Returns whether one went, and when
+    /// the next resets.
+    fn limits_reset(&mut self, now: f64) -> (bool, Option<f64>) {
+        let now_ms = crate::ids::now_ms();
+        let limited: Vec<String> = self.session.chat.acp.session_usage.iter().filter(|(_, u)| u.rate_limit.is_some()).map(|(id, _)| id.clone()).collect();
         let mut wake: Option<f64> = None;
+        let mut passed = false;
+        for session in limited {
+            let shown = self.limit_ctx(&session).map(|c| (c.provider, c.limit.resets_at));
+            let Some(limit) = self.session.chat.acp.session_usage.get_mut(&session).map(|u| &mut u.rate_limit) else { continue };
+            let Some(read) = limit.as_ref().and_then(RateLimit::from_value) else { continue };
+            if read.passed(now_ms) {
+                log::info!("[limits] a chat's usage window reset; its limit is dropped");
+                *limit = None;
+                passed = true;
+                continue;
+            }
+            let mut at = read.resets_at;
+            if at.is_none()
+                && let Some((Provider::Codex, Some(reset))) = shown
+                && let Some(limit) = limit.as_mut()
+            {
+                limit["resetsAt"] = json!(reset);
+                at = Some(reset);
+            }
+            let due = at.map(|at| now + (at * 1000.0 - now_ms) / 1000.0);
+            wake = due.into_iter().chain(wake).reduce(f64::min);
+        }
+        (passed, wake)
+    }
+
+    /// Limits whose window reset, follows waiting on their agent, and Codex/Antigravity
+    /// continues a newer turn replaced. Returns whether a limit went, and when to look again.
+    pub(crate) fn limits_tick(&mut self, now: f64) -> (bool, Option<f64>) {
+        let (passed, reset) = self.limits_reset(now);
+        let waiting: Vec<(String, PendingFollow)> = self.session.composer.limits.follows.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        let mut wake = reset;
         for (session, follow) in waiting {
             let config = chip::config_for(follow.provider);
             match self.session.chat.acp.follow_limit_agent(&session, follow.from_agent.as_deref(), &follow.new_agent, config) {
@@ -654,6 +692,6 @@ impl State {
             let due = (now + 1.0).floor();
             wake = Some(wake.map_or(due, |w: f64| w.min(due)));
         }
-        wake
+        (passed, wake)
     }
 }

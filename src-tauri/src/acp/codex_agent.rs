@@ -170,6 +170,8 @@ pub struct CodexAgentService {
     usage_cache: UsageCache,
     usage_probe: Arc<dyn usage::CodexUsageProbe>,
     usage_inflight: usage::UsageInflight,
+    /// The Account of each running agent that has one.
+    live_agents: parking_lot::Mutex<HashMap<crate::acp::AgentId, String>>,
 }
 
 impl CodexAgentService {
@@ -207,6 +209,7 @@ impl CodexAgentService {
             usage_cache: Arc::new(parking_lot::Mutex::new(HashMap::new())),
             usage_probe: Arc::new(usage::SystemCodexUsageProbe),
             usage_inflight: usage::UsageInflight::default(),
+            live_agents: parking_lot::Mutex::default(),
         }
     }
 

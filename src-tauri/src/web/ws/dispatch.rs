@@ -308,6 +308,7 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
         // Codex Accounts. New names; the Claude handlers above are unchanged.
         "list_codex_accounts" => handle_list_codex_accounts(id, acp).await,
         "list_codex_usage" => handle_list_codex_usage(id, &req.payload, acp).await,
+        "list_token_usage" => handle_list_token_usage(id, &req.payload, acp).await,
         "set_default_codex_account" => handle_set_default_codex_account(id, &req.payload, acp).await,
         "set_project_codex_account" => handle_set_project_codex_account(id, &req.payload, acp).await,
         "set_chat_codex_account" => handle_set_chat_codex_account(id, &req.payload, acp).await,

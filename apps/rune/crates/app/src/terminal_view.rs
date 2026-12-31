@@ -1,6 +1,7 @@
 //! A terminal tab's body: the theme's terminal surface with React's padding, the screen, and
 //! a line under it once the process has exited or the host has lost it.
 
+use ui::glass::Float as _;
 use ui::overlay::FieldMenu as _;
 use model::terminal::Status;
 use model::workspace::Tab;
@@ -161,7 +162,7 @@ fn find_bar(t: &'static Tokens, id: &str, find: &Find) -> El {
         .px(4.0)
         .py(4.0)
         .radius(6.0)
-        .fill(c.popover)
+        .float_fill(t, c.popover)
         .border(1.0, c.border)
         .child(field)
         .child(text(count).font(MONO_XS).color(c.muted_foreground).min_w(64.0).px(4.0))

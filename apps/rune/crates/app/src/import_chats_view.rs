@@ -163,6 +163,16 @@ fn select_all(s: &State, t: &Tokens, m: Metrics, total: usize, agent_name: &str)
         .child(text(format!("{total} in this folder")).font(m.font()).color(c.muted_foreground))
 }
 
+/// "Try again" under a listing that did not come: it lists again.
+fn retry_button(t: &Tokens, m: Metrics) -> El {
+    Button::new("Try again")
+        .variant(ButtonVariant::Outline)
+        .size(if m.phone { ButtonSize::Touch } else { ButtonSize::Xs })
+        .build(t)
+        .key("import-chats-retry")
+        .on_press(|s: &mut State| s.import_retry())
+}
+
 fn body(s: &State, t: &Tokens, m: Metrics, agent_name: &str) -> El {
     let c = &t.colors;
     let chats = &s.import_ui.chats;
@@ -178,23 +188,18 @@ fn body(s: &State, t: &Tokens, m: Metrics, agent_name: &str) -> El {
         Some(Phase::Unsupported) => {
             muted(t, m, "import-chats-unsupported", "This agent cannot list and load its chats, so there is nothing to import.")
         }
-        Some(Phase::Unavailable) => {
-            muted(t, m, "import-chats-unavailable", "The agent could not start. Check its configuration and try again.")
-        }
+        Some(Phase::Unavailable) => col()
+            .gap(8.0)
+            .items_start()
+            .child(muted(t, m, "import-chats-unavailable", "The agent could not start. Check its configuration and try again."))
+            .child(retry_button(t, m)),
         Some(Phase::Error(message)) => col()
             .key("import-chats-error")
             .py(16.0)
             .gap(8.0)
             .items_start()
             .child(text(message.clone()).role("alert").font(m.font()).color(c.destructive).wrap())
-            .child(
-                Button::new("Try again")
-                    .variant(ButtonVariant::Outline)
-                    .size(if m.phone { ButtonSize::Touch } else { ButtonSize::Xs })
-                    .build(t)
-                    .key("import-chats-retry")
-                    .on_press(|s: &mut State| s.import_retry()),
-            ),
+            .child(retry_button(t, m)),
         Some(Phase::Ready { sessions, .. }) if sessions.is_empty() => muted(
             t,
             m,

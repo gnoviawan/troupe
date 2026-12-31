@@ -8,7 +8,7 @@ import type { ClaudeRateLimit } from '@shared/types/claude-accounts.types'
 import type { CodexUsageWindow } from '@shared/types/codex-accounts.types'
 import { useEffect } from 'react'
 import { codexAccountsApi } from '@/lib/codex-accounts-api'
-import { codexResetSeconds, primaryCodexWindow } from '@/lib/codex-usage-format'
+import { codexLimitKind, codexResetSeconds, primaryCodexWindow } from '@/lib/codex-usage-format'
 import { logFrontendError } from '@/lib/log-api'
 import { type AcpState, useAcpStore } from '@/stores/acp-store'
 import { withRateLimit } from '@/stores/acp-store/rate-limit'
@@ -49,7 +49,7 @@ async function stampProbeLimits(): Promise<void> {
     const limit: ClaudeRateLimit = {
       status: 'rejected',
       resetsAt: codexResetSeconds(window),
-      kind: window.kind === 'weekly' ? 'seven_day' : 'five_hour',
+      kind: codexLimitKind(window),
       percent: 100,
       overageInUse: false
     }
