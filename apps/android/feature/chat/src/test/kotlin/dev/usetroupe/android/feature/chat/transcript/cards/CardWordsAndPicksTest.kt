@@ -4,9 +4,9 @@ import dev.usetroupe.android.core.cards.CardElement
 import dev.usetroupe.android.core.cards.CardValue
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.feature.chat.transcript.markdown.MdAlign
-import java.time.DayOfWeek
-import java.time.LocalDate
-import java.time.YearMonth
+import kotlinx.datetime.DayOfWeek
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.YearMonth
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -48,17 +48,17 @@ class CardWordsAndPicksTest {
 
     @Test
     fun `a month starts on the first day of the reader's week`() {
-        val sunday = weeksOf(YearMonth.of(2026, 12), DayOfWeek.SUNDAY)
-        assertEquals(listOf(null, null) + (1..5).map { LocalDate.of(2026, 12, it) }, sunday.first())
-        val monday = weeksOf(YearMonth.of(2026, 12), DayOfWeek.MONDAY)
-        assertEquals(LocalDate.of(2026, 12, 6), monday.first().last())
-        assertEquals((1..31).map { LocalDate.of(2026, 12, it) }, monday.flatten().filterNotNull())
+        val sunday = weeksOf(YearMonth(2026, 12), DayOfWeek.SUNDAY)
+        assertEquals(listOf(null, null) + (1..5).map { LocalDate(2026, 12, it) }, sunday.first())
+        val monday = weeksOf(YearMonth(2026, 12), DayOfWeek.MONDAY)
+        assertEquals(LocalDate(2026, 12, 6), monday.first().last())
+        assertEquals((1..31).map { LocalDate(2026, 12, it) }, monday.flatten().filterNotNull())
         assertTrue(monday.all { it.size == 7 })
     }
 
     @Test
     fun `only a whole date is a day`() {
-        assertEquals(LocalDate.of(2026, 2, 28), dayOf(" 2026-02-28 "))
+        assertEquals(LocalDate(2026, 2, 28), dayOf(" 2026-02-28 "))
         assertNull(dayOf("2026-02-30"))
         assertNull(dayOf("next week"))
     }

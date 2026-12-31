@@ -1,6 +1,5 @@
 package dev.usetroupe.android.feature.chat.composer
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
@@ -63,6 +62,7 @@ import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeSpinner
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.troupeShadow
+import dev.usetroupe.android.feature.chat.BackHandler
 import dev.usetroupe.android.feature.chat.transcript.media.AttachmentCard
 import dev.usetroupe.android.feature.chat.transcript.media.LocalMediaPlace
 import dev.usetroupe.android.feature.chat.transcript.media.MediaImageState

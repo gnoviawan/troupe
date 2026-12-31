@@ -1,9 +1,5 @@
 package dev.usetroupe.android.feature.chat.files
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,7 +23,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -55,6 +51,7 @@ import dev.usetroupe.android.core.design.hairlineTop
 import dev.usetroupe.android.core.design.sheet.ConfirmSheet
 import dev.usetroupe.android.core.design.sheet.SheetRow
 import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
+import dev.usetroupe.android.feature.chat.BackHandler
 import dev.usetroupe.android.feature.chat.transcript.markdown.AgentProse
 import dev.usetroupe.android.feature.chat.transcript.markdown.LocalMarkdownActions
 import dev.usetroupe.android.feature.chat.transcript.markdown.MarkdownActions
@@ -185,10 +182,10 @@ private fun gitSpoken(git: FileGitStrip): String = listOfNotNull(
 /** The chat's reply renderer, so a README reads the same here as in a chat. */
 @Composable
 private fun MarkdownPreview(markdown: String, onEvent: (FileViewEvent) -> Unit) {
-    val context = LocalContext.current
-    val actions = remember(onEvent, context) {
+    val clipboard = LocalClipboardManager.current
+    val actions = remember(onEvent, clipboard) {
         MarkdownActions(
-            onCopy = { copyText(context, it) },
+            onCopy = { clipboard.setText(AnnotatedString(it)) },
             onExternalLink = { onEvent(FileViewEvent.OpenUrl(it)) },
             onFilePath = { path, line -> onEvent(FileViewEvent.OpenLink(path, line)) },
         )
@@ -204,11 +201,6 @@ private fun MarkdownPreview(markdown: String, onEvent: (FileViewEvent) -> Unit) 
             AgentProse(markdown = markdown, streaming = false, filePathLinks = true)
         }
     }
-}
-
-private fun copyText(context: Context, text: String) {
-    val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return
-    clipboard.setPrimaryClip(ClipData.newPlainText("Troupe", text))
 }
 
 /** Edit (the one primary) and Mention in chat, and why the file cannot be changed here. */

@@ -3,10 +3,8 @@ package dev.usetroupe.android.feature.chat.composer
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.imeAnimationTarget
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -34,6 +32,7 @@ import androidx.compose.ui.util.lerp
 import dev.usetroupe.android.core.design.TroupeMotion
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.sheet.PageScrims
+import dev.usetroupe.android.feature.chat.keyboardGoal
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.first
@@ -160,13 +159,12 @@ internal class Keyboard(val bottom: () -> Int, val target: () -> Int) {
 }
 
 /** @param open the composer is open from the start, without its keyboard */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun rememberComposerOpening(open: Boolean = false): ComposerOpening {
     // One holder for the life of the page: another text size or theme leaves the card as it is.
     val density by rememberUpdatedState(LocalDensity.current)
     val now by rememberUpdatedState(WindowInsets.ime)
-    val goal by rememberUpdatedState(WindowInsets.imeAnimationTarget)
+    val goal by rememberUpdatedState(keyboardGoal())
     val focus by rememberUpdatedState(LocalFocusManager.current)
     val controller by rememberUpdatedState(LocalSoftwareKeyboardController.current)
     val motion by rememberUpdatedState(TroupeTheme.motion)

@@ -2,6 +2,7 @@ package dev.usetroupe.android.feature.chat.transcript.media
 
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.compositionLocalOf
+import okio.Buffer
 
 /** The computer and the folder a chat works in: where a path its agent writes leads. */
 @Immutable
@@ -87,20 +88,20 @@ internal fun localMediaPath(url: String, folder: String?): String? {
 private fun decoded(url: String): String {
     val bare = if (hasMediaExtension(url)) url else url.substringBefore('#').substringBefore('?').takeIf(::hasMediaExtension) ?: url
     if ('%' !in bare) return bare
-    val out = java.io.ByteArrayOutputStream(bare.length)
+    val out = Buffer()
     var i = 0
     while (i < bare.length) {
         val code = if (bare[i] == '%' && i + 2 < bare.length) bare.substring(i + 1, i + 3).takeIf { it.all(::isHex) }?.toInt(16) else null
         if (code != null && code != '/'.code) {
-            out.write(code)
+            out.writeByte(code)
             i += 3
         } else {
             val end = if (bare[i].isHighSurrogate() && i + 1 < bare.length) i + 2 else i + 1
-            out.write(bare.substring(i, end).toByteArray())
+            out.writeUtf8(bare.substring(i, end))
             i = end
         }
     }
-    return out.toString("UTF-8")
+    return out.readUtf8()
 }
 
 private fun isHex(c: Char): Boolean = c in '0'..'9' || c in 'a'..'f' || c in 'A'..'F'

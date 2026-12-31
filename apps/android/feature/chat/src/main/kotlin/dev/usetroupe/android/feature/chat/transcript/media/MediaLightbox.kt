@@ -1,6 +1,5 @@
 package dev.usetroupe.android.feature.chat.transcript.media
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
@@ -80,6 +79,7 @@ import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.rememberMenuMotion
 import dev.usetroupe.android.core.design.sheet.coversPage
+import dev.usetroupe.android.feature.chat.BackHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 

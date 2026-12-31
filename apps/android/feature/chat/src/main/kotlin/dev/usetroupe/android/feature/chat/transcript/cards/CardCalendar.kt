@@ -20,7 +20,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -41,14 +40,20 @@ import dev.usetroupe.android.core.design.TroupeIconButton
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeTheme
-import java.time.DayOfWeek
-import java.time.LocalDate
-import java.time.YearMonth
-import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
-import java.time.format.TextStyle
-import java.time.temporal.WeekFields
-import java.util.Locale
+import dev.usetroupe.android.core.model.platform.DateStyle
+import dev.usetroupe.android.core.model.platform.Locale
+import dev.usetroupe.android.core.model.platform.epochMillis
+import dev.usetroupe.android.core.model.platform.firstDayOfWeek
+import dev.usetroupe.android.core.model.platform.formatted
+import dev.usetroupe.android.core.model.platform.localTime
+import dev.usetroupe.android.feature.chat.phoneLocale
+import kotlinx.datetime.DayOfWeek
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.YearMonth
+import kotlinx.datetime.isoDayNumber
+import kotlinx.datetime.minusMonth
+import kotlinx.datetime.plusMonth
+import kotlinx.datetime.yearMonth
 
 /** `2026-12-24`, or null for anything else. */
 internal fun dayOf(written: String): LocalDate? = runCatching { LocalDate.parse(written.trim()) }.getOrNull()
@@ -82,10 +87,10 @@ internal fun DayField(
     onOpen: (Boolean) -> Unit,
     onPick: (LocalDate) -> Unit,
 ) {
-    val locale = LocalConfiguration.current.locales[0]
+    val locale = phoneLocale()
     Labelled(label, problem) {
         OpenerField(
-            words = held?.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale)),
+            words = held?.formatted(DateStyle.Medium, locale),
             hint = hint,
             label = label,
             wrong = problem != null,
@@ -93,7 +98,7 @@ internal fun DayField(
         ) { Icon(TroupeIcons.Calendar, contentDescription = null, tint = TroupeTheme.colors.mutedForeground, modifier = Modifier.size(16.dp)) }
     }
     CardSheet(open = open, title = label.ifEmpty { hint }, onClose = { onOpen(false) }) {
-        val today = remember { dayOf(CardText.today()) ?: LocalDate.now() }
+        val today = remember { dayOf(CardText.today()) ?: localTime(epochMillis()).date }
         MonthOfDays(held, today, first, last, locale) {
             onPick(it)
             onOpen(false)
@@ -103,8 +108,8 @@ internal fun DayField(
 
 /** The weeks of [month], from [first] day of the week on; null before its first day and after its last. */
 internal fun weeksOf(month: YearMonth, first: DayOfWeek): List<List<LocalDate?>> {
-    val before = (month.atDay(1).dayOfWeek.value - first.value + 7) % 7
-    val days = List<LocalDate?>(before) { null } + (1..month.lengthOfMonth()).map(month::atDay)
+    val before = (month.firstDay.dayOfWeek.isoDayNumber - first.isoDayNumber + 7) % 7
+    val days = List<LocalDate?>(before) { null } + month.days
     return days.chunked(7).map { week -> week + List(7 - week.size) { null } }
 }
 
@@ -113,11 +118,11 @@ private fun MonthOfDays(held: LocalDate?, today: LocalDate, first: LocalDate?, l
     val colors = TroupeTheme.colors
     val type = TroupeTheme.typography
     val inRange = { day: LocalDate -> (first == null || day >= first) && (last == null || day <= last) }
-    var month by remember { mutableStateOf(YearMonth.from(held ?: today.let { if (first != null && it < first) first else if (last != null && it > last) last else it })) }
-    val starts = remember(locale) { WeekFields.of(locale).firstDayOfWeek }
+    var month by remember { mutableStateOf((held ?: today.let { if (first != null && it < first) first else if (last != null && it > last) last else it }).yearMonth) }
+    val starts = remember(locale) { firstDayOfWeek(locale) }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         CardWords(
-            month.format(DateTimeFormatter.ofPattern("LLLL yyyy", locale)),
+            month.firstDay.formatted("LLLL yyyy", locale),
             type.sheetTitle,
             modifier = Modifier.weight(1f).semantics {
                 heading()
@@ -127,23 +132,25 @@ private fun MonthOfDays(held: LocalDate?, today: LocalDate, first: LocalDate?, l
         TroupeIconButton(
             TroupeIcons.ChevronLeft,
             "Month before",
-            onClick = { month = month.minusMonths(1) },
+            onClick = { month = month.minusMonth() },
             size = 48.dp,
-            enabled = first == null || month > YearMonth.from(first),
+            enabled = first == null || month > first.yearMonth,
         )
         TroupeIconButton(
             TroupeIcons.ChevronRight,
             "Month after",
-            onClick = { month = month.plusMonths(1) },
+            onClick = { month = month.plusMonth() },
             size = 48.dp,
-            enabled = last == null || month < YearMonth.from(last),
+            enabled = last == null || month < last.yearMonth,
         )
     }
+    val weeks = weeksOf(month, starts)
     Column(Modifier.fillMaxWidth().selectableGroup()) {
         Row(Modifier.fillMaxWidth().clearAndSetSemantics {}, horizontalArrangement = Arrangement.SpaceBetween) {
-            repeat(7) {
+            // The second week of a month is always whole.
+            weeks[1].forEach { day ->
                 CardWords(
-                    starts.plus(it.toLong()).getDisplayName(TextStyle.NARROW, locale),
+                    day?.formatted("EEEEE", locale).orEmpty(),
                     type.caption.copy(textAlign = TextAlign.Center),
                     colors.mutedForeground,
                     Modifier.weight(1f),
@@ -151,7 +158,6 @@ private fun MonthOfDays(held: LocalDate?, today: LocalDate, first: LocalDate?, l
             }
         }
         // Always six weeks tall, so the sheet does not jump from month to month.
-        val weeks = weeksOf(month, starts)
         (weeks + List(6 - weeks.size) { List<LocalDate?>(7) { null } }).forEach { week ->
             Row(Modifier.fillMaxWidth().height(48.dp)) {
                 week.forEach { day ->
@@ -167,7 +173,7 @@ private fun MonthOfDays(held: LocalDate?, today: LocalDate, first: LocalDate?, l
 @Composable
 private fun Day(day: LocalDate, picked: Boolean, today: Boolean, enabled: Boolean, locale: Locale, onPick: (LocalDate) -> Unit) {
     val colors = TroupeTheme.colors
-    val spoken = remember(day, locale) { day.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL).withLocale(locale)) }
+    val spoken = remember(day, locale) { day.formatted(DateStyle.Full, locale) }
     Box(
         Modifier
             .size(44.dp)
@@ -179,7 +185,7 @@ private fun Day(day: LocalDate, picked: Boolean, today: Boolean, enabled: Boolea
         contentAlignment = Alignment.Center,
     ) {
         CardWords(
-            "${day.dayOfMonth}",
+            "${day.day}",
             TroupeTheme.typography.body.copy(fontFeatureSettings = INTER_NUMERIC_FEATURES),
             if (enabled) colors.foreground else colors.disabledForeground,
             Modifier.clearAndSetSemantics {},

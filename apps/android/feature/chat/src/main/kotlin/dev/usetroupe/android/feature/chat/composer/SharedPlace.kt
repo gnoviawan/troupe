@@ -1,10 +1,10 @@
 package dev.usetroupe.android.feature.chat.composer
 
-import android.os.SystemClock
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.remember
+import dev.usetroupe.android.core.model.platform.uptimeMillis
 
 /** The buttons of the composer that stand in for each other in one place. */
 internal enum class ComposerTool { Add, CancelDictation, Dictate, Use, Send, Queue, Steer, Stop }
@@ -22,12 +22,12 @@ internal class SharedPlace {
     /** [next] stands here now. Null is nothing to press: what comes after it still waits for the one before. */
     fun holds(next: ComposerTool?) {
         if (next == tool) return
-        if (tool != null) since = SystemClock.uptimeMillis()
+        if (tool != null) since = uptimeMillis()
         tool = next
     }
 
     fun tap(action: () -> Unit) {
-        if (permissionTapAllowed(since, SystemClock.uptimeMillis())) action()
+        if (permissionTapAllowed(since, uptimeMillis())) action()
     }
 }
 
