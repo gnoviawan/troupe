@@ -590,3 +590,24 @@ fn a_stored_credential_counts_only_for_the_host_it_was_enrolled_with() {
     );
     assert!(!auth.has_stored_credential_for("this-host"));
 }
+
+/// Someone may link `client.json` elsewhere, such as into a synced folder. A link made while a save is on its way must not
+/// be replaced by the new file, and what it leads to is not written either (#2617).
+#[cfg(unix)]
+#[test]
+fn a_link_made_at_the_client_file_during_a_save_is_kept() {
+    let dir = std::env::temp_dir().join(format!("troupe-client-link-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (file, elsewhere) = (dir.join("client.json"), dir.join("elsewhere"));
+    std::fs::write(&elsewhere, b"untouched").unwrap();
+    // The file was read, and is about to be written.
+    let saved = native_file::update(&file, |_| std::os::unix::fs::symlink(&elsewhere, &file).unwrap());
+    let kept = std::fs::symlink_metadata(&file).unwrap().file_type().is_symlink();
+    let bytes = std::fs::read(&elsewhere).unwrap();
+    let left = std::fs::read_dir(&dir).unwrap().count();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(saved.is_err(), "the save says that it failed");
+    assert!(kept, "the link is still there");
+    assert_eq!(bytes, b"untouched");
+    assert_eq!(left, 2, "and no half-written file is left behind");
+}
