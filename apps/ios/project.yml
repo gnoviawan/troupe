@@ -103,8 +103,8 @@ schemes:
     run:
       config: Debug
     test:
-      # The walk is filmed, and only a Release build moves as it does for people.
-      config: Release
+      # A Release framework takes three quarters of an hour to link.
+      config: Debug
       targets: [TroupeUITests]
     archive:
       config: Release

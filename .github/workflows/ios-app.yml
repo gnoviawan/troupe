@@ -1,11 +1,13 @@
 name: iOS app
 
-# The parts of the iPhone app that need a Mac. Simulator only: no signing, no Apple secrets.
+# The iPhone app. Simulator only: no signing, no Apple secrets. A pull request builds Debug, since a Release
+# framework takes three quarters of an hour to link; that one is for a manual run here and for TestFlight.
+# Compile: every shared module for a phone and for the simulator, on Linux.
 # Design system: :core:design's tests on an iPhone simulator, the shared ones and those of the
 # iPhone's own drawing of logos and pictures.
-# Simulator: the app as a Release build, and apps/ios/TroupeUITests walking through it. The artifact
-# `ios-evidence` has the film of the walk and its pictures, dark and light.
-# Phone: the same app linked for a device, unsigned, and its size (`ios-app-size`).
+# Simulator: apps/ios/TroupeUITests walking through the app. The artifact `ios-evidence` has the film of the
+# walk and its pictures, dark and light.
+# Phone: on a manual run, the app linked for a device, unsigned, and its size (`ios-app-size`).
 
 on:
   pull_request:
@@ -16,6 +18,7 @@ on:
       - 'apps/ios/**'
       - '!apps/ios/testflight/**'
       - 'apps/android/core/**'
+      - 'apps/android/feature/**'
       - 'apps/android/shared/**'
       - 'apps/android/build-logic/**'
       - 'apps/android/gradle/**'
@@ -27,6 +30,7 @@ on:
       - 'apps/ios/**'
       - '!apps/ios/testflight/**'
       - 'apps/android/core/**'
+      - 'apps/android/feature/**'
       - 'apps/android/shared/**'
       - 'apps/android/build-logic/**'
       - 'apps/android/gradle/**'
@@ -65,15 +69,6 @@ jobs:
         working-directory: apps/android
         run: ./gradlew :core:design:iosSimulatorArm64Test --device "$UDID"
 
-      # The tests above run on the simulator's target only.
-      - name: Compile the shared modules for a phone
-        if: ${{ !cancelled() }}
-        working-directory: apps/android
-        run: >
-          ./gradlew --continue
-          :core:model:compileKotlinIosArm64 :core:net:compileKotlinIosArm64 :core:terminal:compileKotlinIosArm64
-          :core:cards:compileKotlinIosArm64 :core:data:compileKotlinIosArm64 :core:design:compileKotlinIosArm64
-
       - name: Upload test results
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
@@ -81,6 +76,33 @@ jobs:
           name: ios-design-tests
           path: apps/android/core/design/build/test-results/
           if-no-files-found: error
+
+  compile:
+    name: Compile the shared modules for an iPhone
+    if: ${{ !inputs.walk }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/feat/ios' }}
+
+      # :shared depends on all of them.
+      - name: Compile
+        working-directory: apps/android
+        run: ./gradlew :shared:compileKotlinIosArm64 :shared:compileKotlinIosSimulatorArm64
 
   simulator:
     name: Build for the simulator and walk through it
@@ -97,8 +119,12 @@ jobs:
 
       - name: Set up the Mac
         uses: ./apps/ios/ci/setup
-        with:
-          simulator: 'true'
+
+      # A Mac runner has 7 GB, and the compiler lives in Gradle's process.
+      - name: Give Gradle the memory
+        run: |
+          mkdir -p ~/.gradle
+          echo "org.gradle.jvmargs=-Xmx5g -XX:+UseParallelGC -Dfile.encoding=UTF-8" >> ~/.gradle/gradle.properties
 
       - name: Build
         working-directory: apps/ios
@@ -107,9 +133,16 @@ jobs:
           brew install xcodegen ffmpeg
           xcodegen generate
           mkdir -p "$OUT"
-          xcodebuild build-for-testing -project Troupe.xcodeproj -scheme Troupe \
-            -destination "id=$UDID" -derivedDataPath "$DERIVED" 2>&1 | tee "$RUNNER_TEMP/build.log" \
+          xcodebuild build-for-testing -project Troupe.xcodeproj -scheme Troupe -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$DERIVED" 2>&1 | tee "$RUNNER_TEMP/build.log" \
             | grep -E "error:|^e: |warning: .*(kt|swift)|What went wrong|FAILED|SUCCEEDED" || { tail -80 "$RUNNER_TEMP/build.log"; exit 1; }
+
+      # Not before the build, which needs the memory.
+      - name: Boot a simulator
+        run: |
+          set -euo pipefail
+          udid=$(python3 apps/ios/ci/boot_simulator.py)
+          echo "UDID=$udid" >> "$GITHUB_ENV"
 
       - name: Walk
         run: apps/ios/ci/walk.sh
@@ -123,9 +156,9 @@ jobs:
 
   device:
     name: Build unsigned for a phone
-    if: ${{ !inputs.walk }}
+    if: ${{ github.event_name == 'workflow_dispatch' && !inputs.walk }}
     runs-on: macos-15
-    timeout-minutes: 60
+    timeout-minutes: 100
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -134,6 +167,11 @@ jobs:
 
       - name: Set up the Mac
         uses: ./apps/ios/ci/setup
+
+      - name: Give Gradle the memory
+        run: |
+          mkdir -p ~/.gradle
+          echo "org.gradle.jvmargs=-Xmx5g -XX:+UseParallelGC -Dfile.encoding=UTF-8" >> ~/.gradle/gradle.properties
 
       - name: Build
         working-directory: apps/ios
