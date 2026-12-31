@@ -28,6 +28,9 @@ import platform.UniformTypeIdentifiers.UTType
 /** More than a screen has. The phone draws no larger one of an SVG anyway. */
 private const val DRAWN_PX = 2048
 
+/** What Photos takes as it is. */
+private val PhotoTypes = setOf("image/png", "image/jpeg", "image/gif", "image/webp", "image/heic", "image/heif", "image/tiff")
+
 /** The file of a share stays until the next one, for an app that is slow to take it. */
 private val shared: Path get() = FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "share"
 
@@ -37,7 +40,7 @@ internal suspend fun saveMedia(item: ReplyMediaItem, loader: ReplyMediaLoader): 
     val folder = FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "save-${NSUUID().UUIDString}"
     try {
         val file = loader.export(item, folder, ::extensionOf) ?: return SaveResult.Failed
-        val path = if (file.mime == "image/svg+xml") drawn(file.path) ?: return SaveResult.Failed else file.path
+        val path = if (item.kind == ReplyMediaKind.Image && file.mime !in PhotoTypes) drawn(file.path) ?: return SaveResult.Failed else file.path
         return if (addToPhotos(path, item.kind)) SaveResult.Saved else SaveResult.Failed
     } finally {
         FileSystem.SYSTEM.deleteRecursively(folder, mustExist = false)
@@ -67,9 +70,9 @@ private suspend fun addToPhotos(file: Path, kind: ReplyMediaKind): Boolean = sus
     )
 }
 
-/** The drawing [svg] as a picture beside it: the photo library takes no drawings. */
-private suspend fun drawn(svg: Path): Path? = withContext(ioDispatcher) {
-    val picture = decodePicture(FileSystem.SYSTEM.read(svg) { readByteArray() }, DRAWN_PX) ?: return@withContext null
+/** [other] as a PNG beside it: the photo library takes no drawings, nor every kind of picture. */
+private suspend fun drawn(other: Path): Path? = withContext(ioDispatcher) {
+    val picture = decodePicture(FileSystem.SYSTEM.read(other) { readByteArray() }, DRAWN_PX) ?: return@withContext null
     val png = Image.makeFromBitmap(picture.asSkiaBitmap()).encodeToData(EncodedImageFormat.PNG)?.bytes ?: return@withContext null
-    (svg.parent!! / "${svg.name.substringBeforeLast('.')}.png").also { FileSystem.SYSTEM.write(it) { write(png) } }
+    (other.parent!! / "${other.name.substringBeforeLast('.')}.png").also { FileSystem.SYSTEM.write(it) { write(png) } }
 }

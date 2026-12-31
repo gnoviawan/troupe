@@ -19,8 +19,11 @@ import platform.ImageIO.CGImageSourceCreateWithURL
 import platform.ImageIO.CGImageSourceRef
 import platform.ImageIO.kCGImageDestinationLossyCompressionQuality
 
-/** More than any phone takes. Unpacking this many takes 800 MB when the format cannot make it small on the way. */
-private const val MOST_PIXELS = 200_000_000L
+/**
+ * What a picture may take unpacked, since most formats cannot be made small on the way: 100 megapixels, or 50 of
+ * 16 bits. The longest panorama and the finest photo of an iPhone take 250 MB.
+ */
+private const val MOST_BYTES = 400_000_000L
 
 /**
  * A picture in a file, in any format the phone reads, HEIC too. ImageIO takes of the file what it needs and
@@ -41,12 +44,12 @@ class PictureFile private constructor(private val url: NSURL, says: PictureWords
     companion object {
         /** Null when the phone knows no picture in it, or one too large to unpack. */
         fun at(url: NSURL): PictureFile? = url.asPicture(::pictureWords)
-            ?.takeIf { it.size.width.toLong() * it.size.height <= MOST_PIXELS }
+            ?.takeIf { it.fits }
             ?.let { PictureFile(url, it) }
     }
 }
 
-private fun <T> NSURL.asPicture(read: (CGImageSourceRef) -> T?): T? {
+internal fun <T> NSURL.asPicture(read: (CGImageSourceRef) -> T?): T? {
     val address = CFBridgingRetain(this)
     val source: CGImageSourceRef? = CGImageSourceCreateWithURL(address?.reinterpret(), null)
     CFRelease(address)
@@ -72,3 +75,5 @@ private fun CGImageRef.toJpeg(quality: Int): ByteArray? {
     CFRelease(file)
     return bytes
 }
+
+internal val PictureWords.fits: Boolean get() = size.width.toLong() * size.height * (if (depth > 8) 8 else 4) <= MOST_BYTES
