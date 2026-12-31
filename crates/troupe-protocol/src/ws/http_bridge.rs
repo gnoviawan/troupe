@@ -12,20 +12,22 @@ use std::collections::BTreeMap;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// The request body cap, in bytes before base64 (1 MiB, the `/fs/write` and
-/// `/fs/read` file cap).
-pub const HTTP_INVOKE_MAX_REQUEST_BYTES: usize = 1024 * 1024;
+/// The request body cap, in bytes before base64: the whole JSON body, where each newline and quote
+/// of a file takes a byte more. The same limit as for a direct request, so a file saves over the
+/// relay when it saves directly. The host's budget for one channel has to fit it
+/// (`CHANNEL_IN_BUDGET_BYTES`).
+pub const HTTP_INVOKE_MAX_REQUEST_BYTES: usize = 2 * 1024 * 1024;
 /// The response body cap, in bytes before base64.
 pub const HTTP_INVOKE_MAX_RESPONSE_BYTES: usize = 3 * 1024 * 1024;
 
 /// Route prefixes `http.invoke` serves: the workspace routes the web client
 /// calls over HTTP. Everything else (host control, auth, devices, server
-/// administration, agents, MCP, logs) is refused before dispatch, except the
-/// one MCP route a chat card needs: `/mcp-servers/call` asks before a tool that
-/// can change things, and refuses a device that may not approve.
-/// `/skills` holds only `GET` routes (`/skills` and `/skills/{name}`); a host
-/// test fails when a write route appears under it, or when another
-/// `/mcp-servers` route is reached.
+/// administration, agents, logs) is refused before dispatch.
+/// `/skills` holds only `GET` routes (`/skills` and `/skills/{name}`), and the
+/// `/mcp-servers` routes are named one by one, so a new route under either
+/// stays closed or fails a host test. A route that is reached keeps its own
+/// guards: of the `/mcp-servers` ones, a view-only device may use only
+/// `/mcp-servers/oauth/status`.
 pub const HTTP_INVOKE_ROUTE_PREFIXES: &[&str] = &[
     "/fs/",
     "/git/",
@@ -36,6 +38,12 @@ pub const HTTP_INVOKE_ROUTE_PREFIXES: &[&str] = &[
     "/github/",
     "/skills",
     "/mcp-servers/call",
+    "/mcp-servers/probe",
+    "/mcp-servers/icons",
+    "/mcp-servers/oauth/start",
+    "/mcp-servers/oauth/complete",
+    "/mcp-servers/oauth/status",
+    "/mcp-servers/oauth/disconnect",
 ];
 
 /// Request headers `http.invoke` forwards; every other header is dropped.

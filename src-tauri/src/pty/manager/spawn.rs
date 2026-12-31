@@ -147,7 +147,9 @@ impl PtyManager {
             };
 
             // Create terminal instance
-            let writer = Arc::new(AsyncMutex::new(Some(writer)));
+            let writer = QueuedWriter::start(&id, writer)
+                .map_err(|e| format!("Failed to start the PTY writer: {e}"))?;
+            let writer = Arc::new(AsyncMutex::new(Some(Box::new(writer) as Box<dyn Write + Send>)));
             let instance = Arc::new(TerminalInstance {
                 id: id.clone(),
                 project_id: options.project_id.clone(),
@@ -315,7 +317,9 @@ impl PtyManager {
                 .take_writer()
                 .map_err(|e| format!("Failed to get PTY writer: {}", e))?;
 
-            let writer = Arc::new(AsyncMutex::new(Some(writer)));
+            let writer = QueuedWriter::start(&id, writer)
+                .map_err(|e| format!("Failed to start the PTY writer: {e}"))?;
+            let writer = Arc::new(AsyncMutex::new(Some(Box::new(writer) as Box<dyn Write + Send>)));
             let session_gate = Arc::new(SessionGate::new(writer.clone()));
             if let crate::pty::session_protocol::inject::InjectionPlan::Inject(injection) =
                 &session_integration
@@ -635,13 +639,15 @@ impl PtyManager {
 
             // The Tauri frontend channel may be None for detached terminals.
             let for_channel = channel_ref.map(|ch| (ch, data.clone()));
-            publish(
-                data,
-                &broadcast_tx,
-                &output_log,
-                &output_log_bytes,
-                &next_output_seq,
-            );
+            for piece in data.chunks(MAX_CHUNK) {
+                publish(
+                    piece.to_vec(),
+                    &broadcast_tx,
+                    &output_log,
+                    &output_log_bytes,
+                    &next_output_seq,
+                );
+            }
             if let Some((ch, data)) = for_channel {
                 if let Err(e) = ch.send(Response::new(data)) {
                     log::error!("[PTY {}] Failed to send data via channel: {}", id, e);

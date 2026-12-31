@@ -13,6 +13,7 @@ use theme::icons as i;
 use crate::ThinBar as _;
 use super::background::Command;
 use super::tool_call::{Actions, Shown, readable_output};
+use crate::base::diff_stat_counts::tabular;
 use crate::type_::{MONO_XS, TEXT_XS, mono, sans};
 
 type Object = model::acp::types::Object;
@@ -21,8 +22,6 @@ type Object = model::acp::types::Object;
 pub const HEADER_H: f32 = 40.0;
 /// The card's corner radius (`rounded-xl`).
 pub const RADIUS: f32 = 12.0;
-/// Inter's figures set to equal widths (`tabular-nums`), so a ticking time does not shift its row.
-const TABULAR: &str = "'cv02' 1, 'cv11' 1, 'ss01' 1, 'ss03' 1, 'tnum' 1";
 /// The output's tallest height before it scrolls, as every result block does.
 const OUTPUT_MAX_H: f32 = 288.0;
 
@@ -57,7 +56,7 @@ fn lines(t: &Tokens, key: &str, printed: &str) -> El {
     let font = mono(12.0, 400.0, 19.2);
     let mut out = col().key(format!("{key}-output")).w_full().min_w(0.0).gap(2.0).px(12.0).py(10.0);
     // The hairline above the output (`shadow-[0_-0.5px_0_var(--border)]`).
-    out = out.fill(c.background).border_sides([0.5, 0.0, 0.0, 0.0], c.border);
+    out = out.fill(crate::glass::well(t, c.background)).border_sides([0.5, 0.0, 0.0, 0.0], c.border);
     for (n, line) in printed.lines().enumerate() {
         let ink = if n == 0 && line.starts_with("$ ") { c.muted_foreground } else { c.foreground };
         out = out.child(text(if line.is_empty() { " " } else { line }.to_owned()).font(font).color(ink).wrap());
@@ -86,7 +85,7 @@ pub fn card<S: 'static>(t: &'static Tokens, key: &str, tool: &Object, bg: &Comma
     // A command with no start stamp has no elapsed time to show (the clock skips it too).
     if bg.started_ms > 0.0 {
         let elapsed = super::background::elapsed(bg.ended_ms.unwrap_or(shown.now) - bg.started_ms);
-        head = head.child(text(elapsed).key(format!("{key}-elapsed")).font(TEXT_XS.features(TABULAR)).color(c.muted_foreground).single_line());
+        head = head.child(text(elapsed).key(format!("{key}-elapsed")).font(tabular(TEXT_XS)).color(c.muted_foreground).single_line());
     }
     if has_detail {
         let turned = if shown.open { std::f32::consts::PI } else { 0.0 };

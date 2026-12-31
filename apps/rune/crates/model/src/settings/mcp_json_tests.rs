@@ -60,3 +60,21 @@ fn edit_refuses_the_wrapper_and_a_blank_form_starts_empty() {
     draft.local.command_line = "npx".into();
     assert!(!is_blank_draft(&draft));
 }
+
+/// Servers write their headers both ways in their docs. Both import the same, and a shape that is neither names the field
+/// to fix.
+#[test]
+fn headers_import_from_a_map_or_from_pairs_and_a_wrong_shape_names_them() {
+    let import = |headers: &str| parse_import(&format!(r#"{{"mcpServers": {{"docs": {{"url": "https://docs.test/mcp", "headers": {headers}}}}}}}"#));
+    let expected = json!([{ "name": "Authorization", "value": "Bearer x" }, { "name": "X-Team", "value": "7" }]);
+    for headers in [r#"{"Authorization": "Bearer x", "X-Team": 7}"#, r#"[{"name": "Authorization", "value": "Bearer x"}, {"name": "X-Team", "value": "7"}]"#] {
+        let read = import(headers);
+        assert_eq!(read.errors, Vec::<String>::new(), "{headers}");
+        assert_eq!(read.servers[0]["headers"], expected, "{headers}");
+    }
+    for headers in [r#""Authorization: Bearer x""#, r#"["Authorization"]"#, r#"[{"name": "Authorization"}]"#] {
+        let read = import(headers);
+        assert!(read.servers.is_empty(), "{headers}");
+        assert_eq!(read.errors, ["docs: headers must be an object map or name/value pairs"], "{headers}");
+    }
+}

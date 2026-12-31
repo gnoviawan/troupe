@@ -499,7 +499,12 @@ impl ClaudeAgentService {
         if sent.is_err() {
             return Err(ended(NO_LINK_LOGIN));
         }
-        verdict.await.unwrap_or_else(|_| Err(ended(NO_LINK_LOGIN)))
+        verdict
+            .await
+            .unwrap_or_else(|_| Err(ended(NO_LINK_LOGIN)))?;
+        // A usage read from before the login says signed out.
+        self.usage.forget(id);
+        Ok(())
     }
 }
 

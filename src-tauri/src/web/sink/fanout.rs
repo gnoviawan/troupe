@@ -443,7 +443,8 @@ impl WsRelaySink {
                 if let Some(turn_id) = &terminated_turn {
                     if !self.turn_watermark.mark_seen(sid, turn_id) {
                         warn!(
-                            "[sessions] dropped duplicate prompt_complete for an already-terminated turn (session {sid})"
+                            "[sessions] dropped duplicate prompt_complete for an already-terminated turn (session {})",
+                            crate::logging::redact_session_id(sid)
                         );
                         return;
                     }

@@ -346,3 +346,29 @@ fn a_failed_launch_opened_again_reads_no_history_and_cannot_be_reloaded() {
     assert_eq!(rt.state.session.chat.acp.reload_blocked_reason(&id), Some("This chat cannot be reloaded."));
     assert!(rt.state.can_retry_failed_launch(&id));
 }
+
+/// The user picked an agent, so its name and icon show from the moment of Send, before any agent runs, and stay on a chat
+/// whose launch failed. The first agent of the list would be the wrong one.
+#[test]
+fn a_launch_shows_the_agent_it_starts_before_that_agent_runs_and_after_it_failed() {
+    let mut s = ready();
+    s.agents_loaded(Some(json!([
+        { "id": "cfg-a", "name": "A", "command": "a", "icon": "bundled:a" },
+        { "id": "cfg-b", "name": "B", "command": "b", "icon": "bundled:b" },
+    ])));
+    s.session.composer.picked = Some("cfg-b".into());
+    let shown = |s: &State, host: &Host| {
+        let data = crate::agent_icons::shown_data(s, host).expect("an agent");
+        (s.shown_agent_name(host), data.agent_id, data.icon)
+    };
+    let picked = (Some("B".to_owned()), Some("cfg-b".to_owned()), Some("bundled:b".to_owned()));
+    s.open_new_chat(None, None, "test");
+    let launcher = Host::Launcher("p-a".into());
+    s.draft_mut(&launcher).edit.insert("go");
+    s.composer_send(&launcher);
+    assert!(s.session.composer.launching.is_some(), "the launch runs, with no agent yet");
+    assert_eq!(shown(&s, &launcher), picked, "while it starts");
+    s.launch_spawned(Err(refused("boom", "failed")));
+    let failed = Host::Chat(failed_id(&s));
+    assert_eq!(shown(&s, &failed), picked, "on the chat that failed");
+}

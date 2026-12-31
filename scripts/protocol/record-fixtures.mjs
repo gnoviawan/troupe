@@ -642,6 +642,7 @@ async function recordWs() {
 
   await ws.request('list_codex_accounts', {})
   await ws.request('list_codex_usage', {})
+  await ws.request('list_token_usage', {})
   const codex = await ws.request(
     'add_codex_account',
     { name: 'Fixture' },

@@ -354,3 +354,38 @@ fn paginated_history_page_never_overwrites_cached_full_transcript() {
         .expect("full fallback read must cache the complete transcript");
     assert_eq!(fallback_cached.messages, expected_messages);
 }
+
+/// The host has what happened while a chat was closed; a copy kept here would not. Every open reads the host, also when
+/// this client read the same chat a moment ago.
+#[test]
+fn every_open_of_a_chat_reads_the_host_again() {
+    let mut s = crate::tests::loaded();
+    let tails = |s: &State| {
+        s.session.sync
+            .sent
+            .iter()
+            .filter_map(|c| match c {
+                Command::Call { call, kind: WsRequestType::GetSessionPayloadTail, .. } => Some(*call),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let shown = |s: &State| s.session.chat.acp.messages["chat-1"].iter().map(|m| m.id.clone()).collect::<Vec<_>>();
+    let mut history = Vec::new();
+    for open in 1..=2 {
+        s.reopen_chat_on_new_agent("chat-1");
+        s.flush_chat();
+        assert_eq!(tails(&s).len(), open, "open {open} asks the host");
+        history.push(json!({ "id": format!("m{open}"), "role": "user", "seq": open, "timestamp": open, "streaming": false,
+            "blocks": [{ "type": "text", "text": "hi" }] }));
+        let payload = json!({ "metadata": { "id": "chat-1", "agentId": "agent-1", "title": "Chat", "status": "closed", "lastSeq": open },
+            "messages": history, "toolCalls": [], "switches": [] });
+        let call = *tails(&s).last().expect("the read");
+        s.apply(client::ws::Output::Reply { call, result: Ok(Some(payload)) });
+        for _ in 0..4 {
+            s.flush_chat();
+        }
+        assert_eq!(shown(&s).len(), open, "open {open} shows what the host has now: {:?}", shown(&s));
+        assert!(!s.session.chat.acp.history_opening("chat-1"), "open {open} is over");
+    }
+}

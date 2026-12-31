@@ -722,7 +722,7 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, layer: &mut Vec<El>) -
         return None;
     };
     let c = &t.colors;
-    let wrap = |body: El| col().key(format!("tab-body-{id}")).w_full().grow(1.0).min_h(0.0).fill(c.background).child(body);
+    let wrap = |body: El| col().key(format!("tab-body-{id}")).w_full().grow(1.0).min_h(0.0).fill(ui::glass::pane(c.background)).child(body);
     // `GitPanel cwd={tab.cwd}`: the tab's own working copy, which a worktree tab sets apart
     // from the project's root.
     if cwd.is_empty() {

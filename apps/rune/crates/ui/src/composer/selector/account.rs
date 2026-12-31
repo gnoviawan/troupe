@@ -14,6 +14,7 @@ use super::rows::{ROW_PX, Scale, divider, move_focus};
 use super::{SelectorAct, SelectorHooks};
 use crate::Spinner;
 use crate::base::button::GHOST_PRESS;
+use crate::base::diff_stat_counts::tabular;
 use crate::composer::account_chip::{AccountAct, AccountChipView, AccountRow, ChipDot, dot, main_reading};
 
 /// The key of the button that opens the list.
@@ -74,7 +75,7 @@ pub(super) fn account_button<S: 'static>(t: &'static Tokens, key: &str, view: &A
         (None, Some(r)) => Some((format!("{} {}%", r.short, r.percent), reading_ink(t, r.tone))),
         (None, None) => None,
     };
-    let reading = reading.map(|(words, ink)| text(words).key("reading").font(scale.words().features("'tnum' 1")).color(ink).single_line());
+    let reading = reading.map(|(words, ink)| text(words).key("reading").font(tabular(scale.words())).color(ink).single_line());
     // While the account changes the button does nothing but still holds focus: a pick in the list
     // sends focus back to it. Its name says why.
     let inert = disabled || view.switching;

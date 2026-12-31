@@ -3707,7 +3707,7 @@ describe('AgentLauncher worktree isolation', () => {
 
     // copyIncludeFiles ran after create
     await waitFor(() => expect(mockWorktreeCopyInclude).toHaveBeenCalledTimes(1))
-    expect(mockWorktreeCopyInclude).toHaveBeenCalledWith('/work', expect.any(String))
+    expect(mockWorktreeCopyInclude).toHaveBeenCalledWith('/work', expect.any(String), [])
 
     // finalizeChatLaunch received cwd = the worktree path (not /work)
     await waitFor(() => expect(mockFinalizeChatLaunch).toHaveBeenCalledTimes(1))

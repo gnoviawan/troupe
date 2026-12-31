@@ -54,9 +54,11 @@ export const denseRowSize = pickerRowHeight
 
 /**
  * A flyout's width: as wide as its longest choice but never under 180px. The
- * `panel` surface gives it the panel's radius, edge and shadow.
+ * `panel` surface gives it the panel's radius, edge and shadow. It is never taller
+ * than the window has room for; a longer list scrolls in it.
  */
-const FLYOUT_SURFACE = 'min-w-45 max-w-64'
+const FLYOUT_SURFACE =
+  'flex max-h-[var(--radix-popper-available-height,70vh)] min-w-45 max-w-64 flex-col'
 
 export interface OptionChoice {
   value: string
@@ -165,7 +167,8 @@ export function ChoiceList({
       role="menu"
       aria-label={label}
       className={cn(
-        'flex flex-col',
+        // `*:shrink-0`: a list too long for its frame scrolls, its rows keep their height.
+        'scroller-thin flex min-h-0 flex-col overflow-y-auto overscroll-contain *:shrink-0',
         PICKER_ROW.text,
         touch ? PICKER_SURFACE.paddingTouch : PICKER_SURFACE.padding
       )}

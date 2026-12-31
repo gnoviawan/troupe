@@ -499,3 +499,32 @@ fn a_queued_prompt_lines_up_with_the_field() {
     let number = rt.elements().iter().filter(|e| e.path.contains("c-queue")).map(|e| (e.key.clone(), e.text.clone(), e.rect)).collect::<Vec<_>>();
     assert_eq!(queued[0], 36.0, "{number:?}");
 }
+
+/// In a narrow pane the hint of an empty composer stays on one line and ends in an ellipsis; wrapped, it would make the
+/// empty box several lines tall.
+#[test]
+fn an_empty_composers_hint_stays_on_one_line_in_a_narrow_pane() {
+    for place in [Place::Chat, Place::Phone] {
+        let empty = |width: f32| draw(App { place, narrow: true, width: Some(width), ..App::default() });
+        let (wide, narrow) = (empty(700.0), empty(150.0));
+        assert_eq!(rect(&narrow, "c-field")[3], rect(&wide, "c-field")[3], "{place:?}: the empty field is as tall as with room");
+        let hint = narrow.elements().into_iter().find(|e| e.text.as_deref() == Some(PLACEHOLDER) && e.role != "textbox").expect("the hint");
+        assert!(hint.text_cut, "{place:?}: the hint is cut");
+    }
+}
+
+/// The space around the text looks like part of the field, so a press there starts typing.
+#[test]
+fn a_press_beside_the_text_focuses_the_field() {
+    let mut rt = draw(draft("one line"));
+    let (row, field) = (rect(&rt, "c-row"), rect(&rt, "c-field"));
+    let x = if field[0] - row[0] > 1.0 { row[0] + (field[0] - row[0]) / 2.0 } else { row[0] + row[2] / 2.0 };
+    let y = if field[0] - row[0] > 1.0 { row[1] + row[3] / 2.0 } else { row[1] + (field[1] - row[1]) / 2.0 };
+    assert!(x < field[0] || y < field[1], "the press is outside the field: {row:?} {field:?}");
+    assert!(!rt.elements().iter().any(|e| e.focused), "nothing has the focus yet");
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.1);
+    let focused = rt.elements().into_iter().find(|e| e.focused).and_then(|e| e.key);
+    assert_eq!(focused.as_deref(), Some("c-field"));
+}

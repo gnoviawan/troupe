@@ -68,9 +68,10 @@ pub(crate) fn hash_of(value: &impl Hash) -> u64 {
     h.finish()
 }
 
-/// The tokens' identity: each theme is one `'static` set.
+/// The look's identity: each theme is one `'static` set, drawn solid or on glass. The set's
+/// alignment leaves the lowest bit free for that.
 pub(crate) fn tokens_id(t: &'static Tokens) -> usize {
-    std::ptr::from_ref(t) as usize
+    std::ptr::from_ref(t) as usize | usize::from(crate::glass::on())
 }
 
 /// How many cached subtrees decided to build again on this thread, for tests: a reuse that a
