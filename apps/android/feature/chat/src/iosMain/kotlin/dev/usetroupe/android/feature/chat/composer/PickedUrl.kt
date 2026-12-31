@@ -16,6 +16,11 @@ import platform.Foundation.fileHandleForReadingFromURL
 import platform.UniformTypeIdentifiers.UTType
 import platform.UniformTypeIdentifiers.UTTypeImage
 import platform.UniformTypeIdentifiers.conformsToType
+import platform.darwin.DISPATCH_QUEUE_PRIORITY_DEFAULT
+import platform.darwin.DISPATCH_TIME_NOW
+import platform.darwin.dispatch_after
+import platform.darwin.dispatch_get_global_queue
+import platform.darwin.dispatch_time
 import platform.posix.memcpy
 
 /** What a file is when the phone's word for it is of no use here: the [AttachmentReader] then goes by its name. */
@@ -25,7 +30,7 @@ private const val SOME_BYTES = "application/octet-stream"
  * A picked file as the [AttachmentReader] reads it. Its name, size and kind are there at once; a file in a cloud
  * comes to the phone when it is opened, so one that is refused for those is never fetched.
  */
-internal class PickedUrl(private val url: NSURL, name: String? = null) : PickedFile {
+internal class PickedUrl(private val url: NSURL, name: String? = null, private val fetch: FileFetch = Coordinated) : PickedFile {
     private val says: Map<Any?, *> = url.resourceValuesForKeys(listOf(NSURLContentTypeKey, NSURLFileSizeKey), error = null).orEmpty()
 
     override val name: String? = name ?: url.lastPathComponent
@@ -59,17 +64,32 @@ internal class PickedUrl(private val url: NSURL, name: String? = null) : PickedF
         }
     }
 
-    /** Blocks until the file is on the phone. Where iOS has nobody to ask for that, the file is there or it is not. */
     private fun <T> open(read: (NSURL) -> T?): T? {
-        var asked = false
         var got: T? = null
-        NSFileCoordinator().coordinateReadingItemAtURL(url, options = 0u, error = null) { at ->
-            asked = true
-            got = at?.let(read)
-        }
-        return if (asked) got else read(url)
+        fetch.open(url) { got = read(it) }
+        return got
     }
 }
+
+internal fun interface FileFetch {
+    /** Lends [use] the file at [url] once it is on the phone, and blocks until then. It is not called for one that does not come. */
+    fun open(url: NSURL, use: (NSURL) -> Unit)
+}
+
+/** iOS fetches a file from its cloud for this, which may take a while or never end. */
+private object Coordinated : FileFetch {
+    override fun open(url: NSURL, use: (NSURL) -> Unit) {
+        val coordinator = NSFileCoordinator()
+        var there = false
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, FETCH_NANOS), dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT.toLong(), 0u)) { if (!there) coordinator.cancel() }
+        coordinator.coordinateReadingItemAtURL(url, options = 0u, error = null) { at ->
+            there = true
+            at?.let(use)
+        }
+    }
+}
+
+private const val FETCH_NANOS = 60_000_000_000L
 
 private fun NSData.toByteArray(): ByteArray {
     val bytes = ByteArray(length.toInt())

@@ -31,9 +31,10 @@ class PickedUrlTest {
     @AfterTest
     fun clean() = FileSystem.SYSTEM.deleteRecursively(folder)
 
+    /** Without iOS's coordinator of files, which does not answer a process that is no app. The walk picks with it. */
     private fun read(name: String, bytes: ByteArray): AssistEvent {
         FileSystem.SYSTEM.write(folder / name) { write(bytes) }
-        return AttachmentReader.read { PickedUrl(NSURL.fileURLWithPath((folder / name).toString())) }
+        return AttachmentReader.read { PickedUrl(NSURL.fileURLWithPath((folder / name).toString()), fetch = { url, use -> use(url) }) }
     }
 
     private fun picture(width: Int, height: Int, format: EncodedImageFormat): ByteArray {
