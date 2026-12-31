@@ -31,6 +31,11 @@ on:
       - 'apps/android/build-logic/**'
       - 'apps/android/gradle/**'
   workflow_dispatch:
+    inputs:
+      walk:
+        description: 'Only build for the simulator and film the walk: one Mac job in place of three.'
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -42,6 +47,7 @@ concurrency:
 jobs:
   design:
     name: Design system tests on the iOS simulator
+    if: ${{ !inputs.walk }}
     runs-on: macos-15
     timeout-minutes: 45
     steps:
@@ -117,6 +123,7 @@ jobs:
 
   device:
     name: Build unsigned for a phone
+    if: ${{ !inputs.walk }}
     runs-on: macos-15
     timeout-minutes: 60
     steps:

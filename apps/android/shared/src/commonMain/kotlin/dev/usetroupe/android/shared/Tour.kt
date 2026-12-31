@@ -35,7 +35,6 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import dev.usetroupe.android.core.design.AgentLogo
 import dev.usetroupe.android.core.design.AgentLogoSpec
 import dev.usetroupe.android.core.design.ButtonRow
@@ -51,7 +50,6 @@ import dev.usetroupe.android.core.design.RaisedCard
 import dev.usetroupe.android.core.design.RowMark
 import dev.usetroupe.android.core.design.RowWeight
 import dev.usetroupe.android.core.design.SectionLabel
-import dev.usetroupe.android.core.design.SheetWindow
 import dev.usetroupe.android.core.design.TroupeButton
 import dev.usetroupe.android.core.design.TroupeButtonSize
 import dev.usetroupe.android.core.design.TroupeButtonVariant
@@ -63,6 +61,7 @@ import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.sheet.SheetLayer
 import dev.usetroupe.android.core.design.sheet.SheetRow
 import dev.usetroupe.android.core.design.sheet.SheetSearchField
+import dev.usetroupe.android.core.design.sheet.SheetWindow
 import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
 import kotlinx.coroutines.delay
 
@@ -268,7 +267,7 @@ private fun SheetInAWindow(visible: Boolean, onDismiss: () -> Unit) {
         open = visible
     }
     if (!open) return
-    Dialog(onDismissRequest = onDismiss, properties = SheetWindow) {
+    SheetWindow(onDismiss) {
         TroupeMobileSheet(visible, onDismiss, title = "Dictation language", bodyPadding = PaddingValues(0.dp), bodySpacing = 0.dp) {
             listOf("English", "Bahasa Indonesia", "Deutsch").forEach { SheetRow(it, selected = it == "English", onClick = onDismiss) }
         }
