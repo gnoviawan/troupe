@@ -15,6 +15,7 @@ use rune::{Cursor, Drag, El, Image, Key, KeyEvent, Mods, Phase, SurfaceFit, col,
 use theme::Tokens;
 use theme::icons as i;
 
+use crate::base::diff_stat_counts::tabular;
 use crate::base::{Button, ButtonSize, ButtonVariant};
 use crate::overlay::Close;
 use crate::paint::shadows;
@@ -279,7 +280,7 @@ fn pill<S: 'static>(t: &'static Tokens, viewer: &Lightbox, phone: bool, shut: &C
     let c = &t.colors;
     let lens = actions.lens;
     let zoom = &viewer.zoom;
-    let figures = |size: f32| sans(size, 500.0, 16.0).features("'tnum' 1");
+    let figures = |size: f32| tabular(sans(size, 500.0, 16.0));
     let mut bar = row().key("image-lightbox-controls").role("toolbar").label("Image controls").items_center().gap(2.0).padding(2.0);
     if let (Some(position), Some(counter)) = (viewer.position(), viewer.counter()) {
         bar = bar
