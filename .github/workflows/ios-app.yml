@@ -41,10 +41,10 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: 'walk: build for the simulator and film the walks, one Mac job in place of three. screens: the same with a picture of every main screen in place of the walks. computer: check what the walk asks of its computer, without a Mac.'
+        description: 'walk: build for the simulator and film the walks, one Mac job in place of three. screens: the same with a picture of every main screen in place of the walks. device: only the build for a phone and its size. computer: check what the walk asks of its computer, without a Mac.'
         default: all
         type: choice
-        options: [all, walk, screens, computer]
+        options: [all, walk, screens, device, computer]
       configuration:
         description: 'What the walk runs. The times and the film of Release are those people get.'
         default: Debug
@@ -73,7 +73,8 @@ jobs:
     name: Design system tests on the iOS simulator
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.only == 'all' }}
     runs-on: macos-15
-    timeout-minutes: 45
+    # Linking the tests of :feature:chat alone took 13 minutes.
+    timeout-minutes: 75
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -173,7 +174,7 @@ jobs:
   simulator:
     name: Build for the simulator and walk through it
     needs: [computer, compile]
-    if: ${{ !cancelled() && inputs.only != 'computer' && needs.computer.result == 'success' && needs.compile.result != 'failure' }}
+    if: ${{ !cancelled() && !contains(fromJSON('["device", "computer"]'), inputs.only) && needs.computer.result == 'success' && needs.compile.result != 'failure' }}
     runs-on: macos-15
     timeout-minutes: 100
     env:
@@ -285,7 +286,7 @@ jobs:
 
   device:
     name: Build unsigned for a phone
-    if: ${{ inputs.only == 'all' }}
+    if: ${{ inputs.only == 'all' || inputs.only == 'device' }}
     runs-on: macos-15
     timeout-minutes: 100
     steps:
@@ -312,6 +313,9 @@ jobs:
           xcodebuild build -project Troupe.xcodeproj -scheme Troupe -configuration Release \
             -destination generic/platform=iOS -derivedDataPath build/xcode CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$RUNNER_TEMP/build.log" \
             | grep -E "error:|^e: |What went wrong|FAILED|SUCCEEDED" || { tail -80 "$RUNNER_TEMP/build.log"; exit 1; }
+
+      - name: Privacy file
+        run: python3 apps/ios/ci/privacy.py apps/ios/build/xcode/Build/Products/Release-iphoneos/Troupe.app
 
       - name: Size
         working-directory: apps/ios/build/xcode/Build/Products/Release-iphoneos
