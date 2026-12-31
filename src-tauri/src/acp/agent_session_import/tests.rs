@@ -24,6 +24,7 @@ def chunk(sid, kind, text):
 
 reopened = []
 loads = {}
+created = 0
 for line in sys.stdin:
     msg = json.loads(line)
     method, rid = msg.get("method"), msg.get("id")
@@ -78,6 +79,13 @@ for line in sys.stdin:
             chunk(sid, "agent_message_chunk", "welcome")
         reopened.append(sid)
         send({"jsonrpc": "2.0", "id": rid, "result": {}})
+    elif method == "session/new":
+        created += 1
+        send({"jsonrpc": "2.0", "id": rid, "result": {"sessionId": "made-%d" % created}})
+    elif method == "session/list":
+        made = ["made-%d" % (n + 1) for n in range(created)]
+        send({"jsonrpc": "2.0", "id": rid, "result": {"sessions": [
+            {"sessionId": sid, "cwd": params.get("cwd", "/")} for sid in ["cc-ok"] + made]}})
     elif method == "session/resume":
         if sid not in reopened:
             send({"jsonrpc": "2.0", "id": rid,
@@ -148,6 +156,8 @@ impl Harness {
             title: Some("Build fix".to_string()),
             updated_at: Some(1_700_000_000_000),
             project_id: Some("project-1".to_string()),
+            worktree_path: None,
+            worktree_branch: None,
         }
     }
 
@@ -597,4 +607,79 @@ async fn a_session_registered_meanwhile_is_not_taken_over() {
     assert_eq!(kept.title.as_deref(), Some("Theirs"));
     let _ = persistence.delete_session("cc-race").await;
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_chat_imported_from_a_worktree_names_its_worktree() {
+    let Some(h) = Harness::start().await else {
+        return;
+    };
+    let folder = h.dir.to_string_lossy().to_string();
+    let mut request = h.request("cc-ok");
+    request.worktree_path = Some(folder.clone());
+    request.worktree_branch = Some("feat".to_string());
+    let metadata = import_agent_session(&h.acp, &h.persistence, request)
+        .await
+        .expect("import");
+    assert_eq!(metadata.worktree_path.as_deref(), Some(folder.as_str()));
+    assert_eq!(metadata.worktree_branch.as_deref(), Some("feat"));
+    assert!(
+        h.persistence.worktree_branch_guard("cc-ok").is_err(),
+        "the import did not create the worktree: it never renames its branch"
+    );
+    h.finish().await;
+}
+
+/// The agent lists the sessions Troupe opened for itself, such as the one that
+/// wrote a commit message. The user never had those chats.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_listing_leaves_out_the_sessions_troupe_opened_for_itself() {
+    let Some(h) = Harness::start().await else {
+        return;
+    };
+    let folder = h.dir.to_string_lossy().to_string();
+    let open = |ephemeral: bool| {
+        h.acp.new_session_with_context(
+            &h.agent_id,
+            folder.clone(),
+            Vec::new(),
+            crate::acp::manager::SessionCreationContext {
+                ephemeral,
+                ..Default::default()
+            },
+        )
+    };
+    let listed = || async {
+        let listed = h
+            .acp
+            .list_sessions(&h.agent_id, Some(folder.clone()), None)
+            .await
+            .expect("list");
+        let ids = listed
+            .sessions
+            .iter()
+            .map(|info| info.session_id.0.to_string());
+        ids.collect::<Vec<_>>()
+    };
+    let own = open(true).await.expect("a session for Troupe").session_id;
+    let chat = open(false).await.expect("a chat").session_id;
+    assert_eq!(listed().await, ["cc-ok", chat.0.as_str()]);
+
+    h.acp
+        .dispose_ephemeral_session(&h.agent_id, own.clone())
+        .await
+        .expect("dispose");
+    assert_eq!(
+        listed().await,
+        ["cc-ok", chat.0.as_str()],
+        "nor once it is over"
+    );
+
+    let warm = open(true).await.expect("a warmed-up chat").session_id;
+    h.acp
+        .promote_session(&h.agent_id, warm.clone())
+        .await
+        .expect("promote");
+    assert_eq!(listed().await, ["cc-ok", chat.0.as_str(), warm.0.as_str()]);
+    h.finish().await;
 }

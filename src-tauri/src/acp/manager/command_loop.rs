@@ -294,6 +294,9 @@ pub(super) async fn run_command_loop(
                                     crate::acp::session_persistence::snapshot_from_model_state,
                                 ),
                             };
+                            if let (true, Some(persistence)) = (ephemeral, &req_persistence) {
+                                persistence.note_temporary_session(&session_id.0);
+                            }
                             if !ephemeral {
                                 if let Some(persistence) = req_persistence {
                                     let registered =

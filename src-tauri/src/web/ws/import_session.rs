@@ -19,6 +19,10 @@ pub(super) struct ImportAgentSessionPayload {
     updated_at: Option<u64>,
     #[serde(default)]
     project_id: Option<String>,
+    #[serde(default)]
+    worktree_path: Option<String>,
+    #[serde(default)]
+    worktree_branch: Option<String>,
 }
 
 pub(super) async fn handle_import_agent_session(
@@ -57,6 +61,8 @@ pub(super) async fn handle_import_agent_session(
             title: parsed.title,
             updated_at: parsed.updated_at,
             project_id: parsed.project_id,
+            worktree_path: parsed.worktree_path,
+            worktree_branch: parsed.worktree_branch,
         },
         || relay.forget_session(&session_id),
     )
