@@ -1,7 +1,5 @@
 package dev.usetroupe.android.core.net
 
-import java.net.URI
-import java.net.URISyntaxException
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
@@ -22,10 +20,4 @@ private class OkHttpWebUrl(private val url: HttpUrl) : WebUrl {
     }
 
     override fun toString(): String = url.toString()
-}
-
-internal actual fun parseUri(raw: String): UriParts? = try {
-    URI(raw).let { UriParts(it.scheme, it.userInfo, it.host, it.port) }
-} catch (_: URISyntaxException) {
-    null
 }

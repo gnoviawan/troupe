@@ -78,6 +78,44 @@ class RoutePlanTest {
     }
 
     @Test
+    fun anAddressThatReadsAsTwoComputersIsNoRoute() {
+        for (raw in listOf(
+            "https://evil.com%2F.good.com",
+            "https://evil.com%5C.good.com",
+            "https://evil.com%3F.good.com",
+            "https://evil.com%23.good.com",
+            "https://evil.com%40good.com",
+            "https://evil.com%00.good.com",
+            "https://evil.com\\.good.com",
+            "https://evil.com\\@good.com",
+            "https://ev\til.com",
+            "https://ev\nil.com",
+            "https://good.com/\tx",
+            "https://name@good.com",
+            "https://@good.com",
+            "https://na%40me@good.com",
+            "https://name@evil.com@good.com",
+            "https://bücher.example",
+            "https://good.com:80a",
+            "https://good.com:2147483648",
+            "http://[::1",
+            "http://[fe80::1%25/en0]:7681",
+        )) {
+            assertNull(RoutePlanner.normalizeUrl(raw), raw)
+        }
+    }
+
+    @Test
+    fun aPlainAddressKeepsItsComputerAndPort() {
+        assertEquals("https://good.com", RoutePlanner.normalizeUrl("\thttps://good.com:443\n"))
+        assertEquals("https://good.com", RoutePlanner.normalizeUrl("https://good.com:"))
+        assertEquals("https://good.com.:8443", RoutePlanner.normalizeUrl("https://Good.com.:8443/x"))
+        assertEquals("http://my-box:1", RoutePlanner.normalizeUrl("http://my-box:1"))
+        assertEquals("http://[::1]:7681", RoutePlanner.normalizeUrl("ws://[::1]:7681/ws"))
+        assertEquals("http://[fe80::1%en0]:7681", RoutePlanner.normalizeUrl("http://[fe80::1%en0]:7681"))
+    }
+
+    @Test
     fun routesMapToSocketRoutes() {
         val bearer = RelayBearer("tcs_token", "https://connect.usetroupe.dev")
 

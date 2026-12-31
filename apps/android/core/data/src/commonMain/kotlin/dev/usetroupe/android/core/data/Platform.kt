@@ -9,12 +9,6 @@ internal expect fun monotonicMillis(): Long
 /** A random version 4 UUID in its lowercase 36-character form. */
 internal expect fun randomUuid(): String
 
-/** The parts of a URI reference that route normalization reads. [port] is -1 when absent. */
-internal class UriParts(val scheme: String?, val rawUserInfo: String?, val host: String?, val port: Int)
-
-/** Parses [raw] as a URI reference (`java.net.URI` on Android); null when it is not one. */
-internal expect fun parseUriParts(raw: String): UriParts?
-
 /** Writes a warning to the platform log under [tag]. */
 internal expect fun platformWarn(tag: String, message: String, throwable: Throwable?)
 
