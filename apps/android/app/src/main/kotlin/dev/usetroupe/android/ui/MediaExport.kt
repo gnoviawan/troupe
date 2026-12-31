@@ -17,6 +17,8 @@ import dev.usetroupe.android.feature.chat.transcript.media.ComputerFile
 import dev.usetroupe.android.feature.chat.transcript.media.ReplyMediaItem
 import dev.usetroupe.android.feature.chat.transcript.media.ReplyMediaKind
 import dev.usetroupe.android.feature.chat.transcript.media.mediaMime
+import java.io.InputStream
+import java.io.OutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -62,7 +64,7 @@ private suspend fun insertIntoMediaStore(context: Context, item: ReplyMediaItem,
             null
         } ?: return false
         val copied = try {
-            resolver.openOutputStream(uri)?.use { copyCapped(src.stream, it, EXPORT_MAX_BYTES) } == true
+            resolver.openOutputStream(uri)?.use { copyCapped(src.source.inputStream(), it) } == true
         } catch (_: IOException) {
             false
         }
@@ -110,7 +112,7 @@ private suspend fun writeShareFile(context: Context, item: ReplyMediaItem, loade
         val mime = exportMime(item, src.mime)
         val file = File(dir, exportFileName(item, mime))
         val copied = try {
-            file.outputStream().use { copyCapped(src.stream, it, EXPORT_MAX_BYTES) }
+            file.outputStream().use { copyCapped(src.source.inputStream(), it) }
         } catch (_: IOException) {
             false
         }
@@ -149,4 +151,22 @@ private fun exportFileName(item: ReplyMediaItem, mime: String): String {
     val stem = own.orEmpty().substringBeforeLast('.').replace(Regex("[^A-Za-z0-9._-]"), "_").take(64)
     val name = stem.trim('.', '_').ifEmpty { "troupe-${System.currentTimeMillis()}" }
     return "$name.$ext"
+}
+
+/** Copies [input] into [out]; false once it passes [EXPORT_MAX_BYTES] or the read fails. */
+private fun copyCapped(input: InputStream, out: OutputStream): Boolean {
+    val buffer = ByteArray(64 * 1024)
+    var total = 0L
+    return try {
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            total += read
+            if (total > EXPORT_MAX_BYTES) return false
+            out.write(buffer, 0, read)
+        }
+        true
+    } catch (_: IOException) {
+        false
+    }
 }

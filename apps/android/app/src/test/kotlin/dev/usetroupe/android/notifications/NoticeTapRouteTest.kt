@@ -70,7 +70,7 @@ class NoticeTapRouteTest {
             home = HomeViewModel(sessions, shell.state, shell.projectChanges, shell.failures, shell.seen, clock = { Fixtures.NOW }, compute = Dispatchers.Main.immediate),
             chat = ChatViewModel(sessions, lastPlace, clock = { Fixtures.NOW }, compute = Dispatchers.Main.immediate, starts = launcher.starts),
             launcher = launcher,
-            connectors = ConnectorsViewModel(sessions),
+            connectors = ConnectorsViewModel(sessions) { _, _, _ -> null },
             settings = SettingsViewModel(InMemoryConnectionSettings(), hosts, sessions, InMemoryAppearanceSettings(), AboutThisPhone("Pixel 9", "0.1.0")) { "" },
             files = FilesViewModel(sessions, clock = { Fixtures.NOW }),
             github = GithubViewModel(sessions, clock = { Fixtures.NOW }),

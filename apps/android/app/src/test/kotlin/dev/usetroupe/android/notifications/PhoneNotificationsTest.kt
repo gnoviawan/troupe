@@ -55,8 +55,8 @@ class PhoneNotificationsTest {
             saved.saveCredential(HOST_A, "secret", deviceId = null, access = access)
         }
         val push = phoneNotifications(
-            phone = phone,
             saved = saved,
+            board = AndroidNoticeBoard(phone),
             settings = InMemoryPushSettings(NotificationChoices(needsYou = true, rejectButton = true)),
             transport = FakeTransport(),
             // The request still waits: the app takes a notification away when the computer says that nothing does.
@@ -65,6 +65,8 @@ class PhoneNotificationsTest {
             sessions = FakeSessions(FakeWorkspace()),
             foreground = MutableStateFlow(false),
             scope = scope,
+            canAskToUnlock = true,
+            keepAwake = { KeepAwake(phone) },
         )
         push.onMessage(
             HOST_A,

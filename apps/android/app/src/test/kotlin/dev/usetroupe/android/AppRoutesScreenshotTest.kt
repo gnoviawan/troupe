@@ -117,7 +117,7 @@ class AppRoutesScreenshotTest {
             home = HomeViewModel(sessions, shell.state, shell.projectChanges, shell.failures, shell.seen, clock = { Fixtures.NOW }, compute = Dispatchers.Main.immediate),
             chat = ChatViewModel(sessions, places, clock = { Fixtures.NOW }, compute = Dispatchers.Main.immediate, starts = launcher.starts, drafts = drafts),
             launcher = launcher,
-            connectors = ConnectorsViewModel(sessions),
+            connectors = ConnectorsViewModel(sessions) { _, _, _ -> null },
             settings = SettingsViewModel(
                 InMemoryConnectionSettings(),
                 hosts,

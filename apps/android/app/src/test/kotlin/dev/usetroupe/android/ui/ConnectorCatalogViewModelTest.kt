@@ -55,7 +55,7 @@ class ConnectorCatalogViewModelTest {
 
     private fun TestScope.open() {
         sessions = FakeSessions(studio.on(Fixtures.HOST_A, backgroundScope))
-        shared = ConnectorsViewModel(sessions)
+        shared = ConnectorsViewModel(sessions) { _, _, _ -> null }
         vm = ConnectorCatalogViewModel(sessions.workspace, computer, shared)
         vm.onOpened()
         backgroundScope.launch { vm.whileShown() }

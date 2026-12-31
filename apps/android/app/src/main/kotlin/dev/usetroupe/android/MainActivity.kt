@@ -45,11 +45,15 @@ import dev.usetroupe.android.ui.GithubViewModel
 import dev.usetroupe.android.ui.HomeViewModel
 import dev.usetroupe.android.ui.HostsViewModel
 import dev.usetroupe.android.ui.LauncherViewModel
+import dev.usetroupe.android.ui.LoopbackCallback
 import dev.usetroupe.android.ui.NotificationsViewModel
+import dev.usetroupe.android.ui.OkHttpWebMedia
+import dev.usetroupe.android.ui.RetrieverVideoReader
 import dev.usetroupe.android.ui.SettingsViewModel
 import dev.usetroupe.android.ui.ShellMapping
 import dev.usetroupe.android.ui.ShellViewModel
 import dev.usetroupe.android.ui.TerminalViewModel
+import dev.usetroupe.android.ui.replyMediaLoader
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -93,7 +97,7 @@ class MainActivity : ComponentActivity() {
                     )
                 }
                 val computerName = remember { combine(c.hosts.hosts, c.sessions.activeHostId) { hosts, id -> hosts?.firstOrNull { it.hostId == id }?.name } }
-                val connectorsVm = viewModel { ConnectorsViewModel(c.sessions) }
+                val connectorsVm = viewModel { ConnectorsViewModel(c.sessions, LoopbackCallback()) }
                 LaunchedEffect(connectorsVm, dark) { connectorsVm.follow(dark) }
                 LaunchedEffect(connectorsVm) { followSignIns(connectorsVm) }
                 val launcherVm = viewModel {
@@ -120,7 +124,7 @@ class MainActivity : ComponentActivity() {
                             computerName = computerName,
                             connectors = connectorsVm,
                             modelUses = c.modelUses,
-                            media = c.media,
+                            media = c.media ?: replyMediaLoader(c.sessions, OkHttpWebMedia, RetrieverVideoReader),
                         )
                     },
                     launcher = launcherVm,

@@ -26,6 +26,7 @@ import dev.usetroupe.android.core.net.crypto.SoftwareDeviceSigner
 import dev.usetroupe.android.core.net.ws.DeviceIdentity
 import dev.usetroupe.android.core.net.ws.FrameSocket
 import dev.usetroupe.android.core.net.ws.HostConnection
+import dev.usetroupe.android.core.net.ws.OkHttpSocketFactory
 import dev.usetroupe.android.core.net.ws.SocketFactory
 import dev.usetroupe.android.core.net.ws.SocketListener
 import dev.usetroupe.android.fakes.FakeSignIn
@@ -218,7 +219,8 @@ class FirstPairingTest {
             enrollments = enrollments,
             manager = manager,
             hostKeys = keys,
-            http = http,
+            http = OkHttpTransport(http),
+            sockets = OkHttpSocketFactory(http),
             scope = appScope,
             beforeRemove = { left += it },
         )

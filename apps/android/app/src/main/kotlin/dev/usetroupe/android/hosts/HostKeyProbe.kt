@@ -5,13 +5,11 @@ import dev.usetroupe.android.core.model.SessionEvent
 import dev.usetroupe.android.core.model.WsCodec
 import dev.usetroupe.android.core.model.WsEvent
 import dev.usetroupe.android.core.model.WsEventBatch
+import dev.usetroupe.android.core.net.ws.DisconnectReason
+import dev.usetroupe.android.core.net.ws.SocketFactory
+import dev.usetroupe.android.core.net.ws.SocketListener
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeoutOrNull
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.Response
-import okhttp3.WebSocket
-import okhttp3.WebSocketListener
 
 /**
  * Reads the key a host signs its `authChallenge` with, for a direct pairing link to a host this
@@ -24,22 +22,22 @@ import okhttp3.WebSocketListener
  * (`challenge.rs` `payload()`: `version`, `hostId`, `publicSpki`, `nonce`, `expiresAt`, `carrier`;
  * fixture `crates/troupe-protocol/fixtures/handwritten.json`), then closes.
  */
-class HostKeyProbe(private val http: OkHttpClient, private val timeoutMs: Long = 5_000) {
+class HostKeyProbe(private val sockets: SocketFactory, private val timeoutMs: Long = 5_000) {
     suspend fun challenge(baseUrl: String): AuthChallenge? {
         val url = baseUrl.trimEnd('/').replaceFirst(Regex("^http", RegexOption.IGNORE_CASE), "ws") + "/ws"
         val result = CompletableDeferred<AuthChallenge?>()
-        val socket = runCatching {
-            http.newWebSocket(Request.Builder().url(url).build(), Listener(result))
-        }.getOrElse { return null }
+        val socket = runCatching { sockets.open(url, emptyMap(), Listener(result)) }.getOrElse { return null }
         return try {
             withTimeoutOrNull(timeoutMs) { result.await() }
         } finally {
-            socket.close(NORMAL_CLOSURE, null)
+            socket.close(NORMAL_CLOSURE, "")
         }
     }
 
-    private class Listener(private val result: CompletableDeferred<AuthChallenge?>) : WebSocketListener() {
-        override fun onMessage(webSocket: WebSocket, text: String) {
+    private class Listener(private val result: CompletableDeferred<AuthChallenge?>) : SocketListener {
+        override fun onOpen() = Unit
+
+        override fun onText(text: String) {
             val frame = runCatching { WsCodec.decodeServerFrame(text) }.getOrNull() ?: return
             val events = when (frame) {
                 is WsEvent -> listOf(frame)
@@ -50,11 +48,11 @@ class HostKeyProbe(private val http: OkHttpClient, private val timeoutMs: Long =
                 ?.let(result::complete)
         }
 
-        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+        override fun onFailure(reason: DisconnectReason) {
             result.complete(null)
         }
 
-        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+        override fun onClosed(code: Int, reason: String) {
             result.complete(null)
         }
     }

@@ -54,7 +54,7 @@ class ReplyMediaLoaderTest {
     private val host = FakeMediaHost()
     private var now = 0L
     private val loader by lazy {
-        ReplyMediaLoader(ComputerFiles(File(disk.root, "media").toOkioPath(), nanos = { now.also { now += 3_000_000_000L } }) { host.api })
+        ReplyMediaLoader(ComputerFiles(File(disk.root, "media").toOkioPath(), nanos = { now.also { now += 3_000_000_000L } }) { host.api }, videoReader = RetrieverVideoReader)
     }
     private val sales = ComputerFile("host-a", "/work/alpha/sales.png")
 
@@ -201,7 +201,7 @@ class ReplyMediaLoaderTest {
     }
 
     private fun linked(link: Flow<Reach>) =
-        ReplyMediaLoader(ComputerFiles(File(disk.root, "media").toOkioPath(), nanos = { now.also { now += 3_000_000_000L } }) { host.api }, reach = { link })
+        ReplyMediaLoader(ComputerFiles(File(disk.root, "media").toOkioPath(), nanos = { now.also { now += 3_000_000_000L } }) { host.api }, reach = { link }, videoReader = RetrieverVideoReader)
 
     @Test
     fun `a connection that is made again at once is not called away`() = runTest {
@@ -280,7 +280,7 @@ class ReplyMediaLoaderTest {
         val asked = host.asked.size
         var looks = 0
         val link = flow { emit(if (looks++ == 0) Reach.Here else Reach.Away) }
-        linked(link).open(sales.address)!!.use { assertArrayEquals(picture, it.stream.readBytes()) }
+        linked(link).open(sales.address)!!.use { assertArrayEquals(picture, it.source.readByteArray()) }
         assertEquals(asked, host.asked.size)
     }
 
@@ -424,7 +424,7 @@ class ReplyMediaLoaderTest {
         host.files[sales.path] = picture
         loader.open(sales.address)!!.use {
             assertEquals("image/png", it.mime)
-            assertArrayEquals(picture, it.stream.readBytes())
+            assertArrayEquals(picture, it.source.readByteArray())
         }
         assertNull(loader.open(ComputerFile("host-a", "/work/none.png").address))
     }

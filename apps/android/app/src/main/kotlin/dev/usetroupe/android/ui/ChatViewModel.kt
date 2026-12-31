@@ -125,6 +125,7 @@ import dev.usetroupe.android.session.HostWorkspace
 import dev.usetroupe.android.session.LinkState
 import dev.usetroupe.android.session.SessionPort
 import dev.usetroupe.android.session.SubagentStopResult
+import kotlin.concurrent.Volatile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -389,17 +390,14 @@ private class Projected(val inputs: ChatInputs, val projection: WorkProjection?)
  * prompt or picker change, the clock) reuses it, and the transcript and the work chrome share it.
  */
 internal class ProjectionMemo(private val project: (TranscriptModel) -> WorkProjection) {
-    private var model: TranscriptModel? = null
-    private var value: WorkProjection? = null
+    @Volatile
+    private var last: Pair<TranscriptModel, WorkProjection>? = null
 
-    @Synchronized
+    /** One flow asks at a time. Two that overlap when the screen comes back do the same work twice, and no more. */
     fun of(model: TranscriptModel?): WorkProjection? {
         if (model == null) return null
-        if (model !== this.model) {
-            value = project(model)
-            this.model = model
-        }
-        return value
+        last?.let { (known, projection) -> if (known === model) return projection }
+        return project(model).also { last = model to it }
     }
 }
 
