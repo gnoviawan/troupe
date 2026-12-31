@@ -37,7 +37,7 @@ if [ -e "$walk/ready" ]; then
 fi
 wait "$test"
 result=$?
-[ -e "$walk/walked" ] || [ "$SCREENS" = YES ] || { echo "::error::Nobody walked through the app"; result=1; }
+[ -e "$walk/$([ "$SCREENS" = YES ] && echo pictured || echo walked)" ] || { echo "::error::Nobody walked through the app"; result=1; }
 grep -E "Test Case|TEST EXECUTE|error:|measured" "$OUT/app.log"
 
 cp "$walk"/*.png "$walk"/*.txt "$OUT/" 2>/dev/null
