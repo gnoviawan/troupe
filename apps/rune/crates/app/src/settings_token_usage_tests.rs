@@ -91,6 +91,9 @@ fn reading_empty_and_failed_each_say_what_they_are() {
 #[test]
 fn a_quarter_fits_a_phone() {
     let mut rt = page(Some(Ok(history(2))), (390.0, 844.0));
+    // By its own control, which has to be on the screen.
+    let ranges = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("token-range")).expect("the ranges").rect;
+    assert!(ranges[0] >= 0.0 && ranges[0] + ranges[2] <= 390.0, "{ranges:?}");
     rt.update_if(|s, _| {
         s.accounts_ui.token_use.range = 2;
         true

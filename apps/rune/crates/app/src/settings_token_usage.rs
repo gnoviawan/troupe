@@ -91,7 +91,9 @@ pub(crate) fn section(s: &State, t: &'static Tokens) -> El {
         }
         None => loading(t),
     };
-    ui::settings::section(t, "token-use", heading, Layout::Split, vec![range], vec![body])
+    // Beside the stacked heading of a narrow page the ranges have no room: they lead the card.
+    let (beside, above) = if ui::settings::split() { (vec![range], None) } else { (Vec::new(), Some(row().child(range))) };
+    ui::settings::section(t, "token-use", heading, Layout::Split, beside, above.into_iter().chain([body]).collect())
 }
 
 fn filled(s: &State, t: &'static Tokens, history: &History, range: &Range) -> El {

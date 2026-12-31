@@ -807,7 +807,7 @@ fn bar_at(t: &Tokens, m: &Meter, elapsed: Option<f64>) -> El {
         UsageTone::Warning => c.warning,
         UsageTone::Critical => c.destructive,
     };
-    row()
+    let track = row()
         .key("bar")
         .role("progressbar")
         .label(format!("{} usage", m.label))
@@ -822,17 +822,20 @@ fn bar_at(t: &Tokens, m: &Meter, elapsed: Option<f64>) -> El {
                 .h_full()
                 .radius(2.0)
                 .fill(ink),
-        )
-        .children(elapsed.map(|e| {
-            row()
-                .key("pace")
-                .w_full()
-                .pin(Some(-2.0), Some(0.0), None, Some(0.0))
-                .a11y_hidden()
-                .child(rune::el().w_frac(e as f32 * 0.995))
-                // A gap in the card's own fill on both sides keeps the mark apart from the bar.
-                .child(rune::el().w(4.0).h(8.0).px(1.0).fill(c.card).child(rune::el().w(2.0).h(8.0).radius(1.0).fill(c.muted_foreground)))
-        }))
+        );
+    let Some(elapsed) = elapsed else {
+        return track;
+    };
+    // The mark stands 2 px over and under the track, in the space around it.
+    let mark = row()
+        .key("pace")
+        .w_full()
+        .pin(Some(0.0), Some(0.0), None, Some(0.0))
+        .a11y_hidden()
+        .child(rune::el().w_frac(elapsed as f32 * 0.995))
+        // A gap in the card's own fill on both sides keeps it apart from the bar.
+        .child(rune::el().w(4.0).h(8.0).px(1.0).fill(c.card).child(rune::el().w(2.0).h(8.0).radius(1.0).fill(c.muted_foreground)));
+    row().w_full().h(8.0).my(-2.0).items_center().child(track).child(mark)
 }
 
 /// `MainMeter` and the Codex and Antigravity meters: label, percent, reset, bar.
