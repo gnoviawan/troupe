@@ -14,7 +14,9 @@ actual fun fixed(value: Double, places: Int): String {
         raiseOnUnderflow = false,
         raiseOnDivideByZero = false,
     )
-    val digits = NSDecimalNumber(string = value.toString()).decimalNumberByRoundingAccordingToBehavior(halfUp).stringValue
-    if (places == 0) return digits
-    return digits.substringBefore('.') + "." + digits.substringAfter('.', "").padEnd(places, '0')
+    val digits = NSDecimalNumber(string = value.toString().removePrefix("-")).decimalNumberByRoundingAccordingToBehavior(halfUp).stringValue
+    // Java keeps the sign of what it rounds to nothing.
+    val sign = if (value.toString().startsWith('-')) "-" else ""
+    if (places == 0) return sign + digits
+    return sign + digits.substringBefore('.') + "." + digits.substringAfter('.', "").padEnd(places, '0')
 }

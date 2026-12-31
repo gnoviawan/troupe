@@ -38,7 +38,7 @@ class CodesTest {
 
     @Test
     fun writesAFixedNumberOfPlaces() {
-        val written = mapOf(0.0 to "0.0", 0.25 to "0.3", 0.35 to "0.4", 1.0 to "1.0", 9.96 to "10.0", 1023.94921875 to "1023.9", 1.0E10 to "10000000000.0")
+        val written = mapOf(0.0 to "0.0", 0.25 to "0.3", 0.35 to "0.4", 1.0 to "1.0", 9.96 to "10.0", 1023.94921875 to "1023.9", 1.0E10 to "10000000000.0", -0.04 to "-0.0", -0.25 to "-0.3", -0.0 to "-0.0", -12.5 to "-12.5")
         for ((value, words) in written) assertEquals(words, fixed(value, 1))
         assertEquals("1.01", fixed(1.005, 2))
         assertEquals("3", fixed(2.5, 0))
@@ -58,6 +58,7 @@ class CodesTest {
         assertEquals("t", firstCharacter("troupe"))
         assertEquals("🚀", firstCharacter("🚀 launch"))
         assertEquals("e\u0301", firstCharacter("e\u0301clair"))
+        assertEquals("👍", firstCharacter("👍"))
     }
 
     @Test
