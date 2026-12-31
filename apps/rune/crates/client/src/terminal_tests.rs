@@ -2,7 +2,9 @@
 
 use rune_core::machine::Attempt;
 use serde_json::{Value, json};
+use troupe_protocol::terminal::WebTerminalRequestType;
 
+use crate::ledger_tests::pass_minutes;
 use crate::machine::{Effect, Event, Machine, SocketEvent};
 use crate::reconnect_tests::config;
 use crate::terminal::{Command, Output, TerminalClient};
@@ -126,6 +128,92 @@ fn a_late_refusal_for_a_replaced_attach_leaves_the_new_one_alone() {
     );
 }
 
+impl Host {
+    fn call(&mut self, call: u64, kind: WebTerminalRequestType, payload: Value) -> Vec<Output> {
+        self.step(Event::Command(Command::Call { call, kind, payload, ledgered: true }))
+    }
+
+    /// The socket dies with `minutes` until the next one is up. What of `kind` goes out on it, and the replies.
+    fn come_back_after(&mut self, minutes: u64, kind: &str) -> (usize, Vec<Output>) {
+        let before = self.sent.iter().filter(|frame| frame["type"] == kind).count();
+        let mut out = self.step(Event::Socket(SocketEvent::Closed { socket: self.socket.unwrap(), code: Some(1006) }));
+        pass_minutes(minutes);
+        self.now += 10.0;
+        out.extend(self.step(Event::Tick));
+        out.extend(self.step(Event::Socket(SocketEvent::Opened(self.socket.unwrap()))));
+        let id = self.request("authenticate")["id"].clone();
+        out.extend(self.frame(json!({ "id": id, "success": true, "data": {} })));
+        out.retain(|output| matches!(output, Output::Reply { .. }));
+        (self.sent.iter().filter(|frame| frame["type"] == kind).count() - before, out)
+    }
+}
+
+/// A laptop closed right after Return, and opened again an hour later: the host ran the command,
+/// the reply never came, and the host has forgotten the id. Sent again, the command would run twice.
+#[test]
+fn a_command_typed_an_hour_ago_does_not_run_a_second_time() {
+    let mut host = Host::new();
+    host.connect();
+    host.attach();
+    host.call(7, WebTerminalRequestType::Write, json!({ "terminalId": "term-1", "data": "git push\r" }));
+
+    let (again, replies) = host.come_back_after(61, "write");
+
+    assert_eq!(again, 0);
+    let [Output::Reply { call: 7, result: Err(error) }] = &replies[..] else { panic!("{replies:?}") };
+    assert_eq!(error.code, "OUTCOME_UNKNOWN");
+    assert!(error.message.contains("Check the terminal"), "{}", error.message);
+}
+
+#[test]
+fn a_reconnect_within_the_hosts_memory_sends_the_write_again() {
+    let mut host = Host::new();
+    host.connect();
+    host.attach();
+    host.call(7, WebTerminalRequestType::Write, json!({ "terminalId": "term-1", "data": "ls\r" }));
+    let first = host.request("write")["commandId"].clone();
+    assert_eq!(host.come_back_after(30, "write"), (1, vec![]));
+    assert_eq!(host.request("write")["commandId"], first);
+    // Lost once more. The time counts from the first send, as the host's does.
+    let (again, replies) = host.come_back_after(21, "write");
+    assert_eq!((again, replies.len()), (0, 1));
+}
+
+/// What was typed while the socket was down never reached the host, so it can't have run.
+#[test]
+fn input_that_was_never_sent_goes_out_however_long_it_took() {
+    let mut host = Host::new();
+    host.connect();
+    host.attach();
+    host.step(Event::Socket(SocketEvent::Closed { socket: host.socket.unwrap(), code: Some(1006) }));
+    assert!(host.call(7, WebTerminalRequestType::Write, json!({ "terminalId": "term-1", "data": "ls\r" })).is_empty());
+    host.now += 10.0;
+    host.step(Event::Tick);
+    assert_eq!(host.come_back_after(24 * 60, "write"), (1, vec![]));
+}
+
+/// Closing a terminal twice does no harm, and a refusal would bring its tab back.
+#[test]
+fn a_terminal_closed_before_a_long_break_is_still_closed() {
+    let mut host = Host::new();
+    host.connect();
+    host.call(7, WebTerminalRequestType::Kill, json!({ "terminalId": "term-1" }));
+    assert_eq!(host.come_back_after(24 * 60, "kill"), (1, vec![]));
+}
+
+/// The host says that the first run still goes on: it remembers the command from then on.
+#[test]
+fn a_command_that_still_ran_a_while_ago_is_asked_about_again() {
+    let mut host = Host::new();
+    host.connect();
+    host.attach();
+    host.call(7, WebTerminalRequestType::Write, json!({ "terminalId": "term-1", "data": "x" }));
+    pass_minutes(45);
+    let id = host.request("write")["id"].clone();
+    host.frame(json!({ "id": id, "success": true, "data": { "receipt": "in_progress" } }));
+    assert_eq!(host.come_back_after(45, "write"), (1, vec![]));
+}
+
 #[test]
 fn a_refusal_for_the_current_attach_loses_the_terminal() {
     let mut host = Host::new();
@@ -135,6 +223,48 @@ fn a_refusal_for_the_current_attach_loses_the_terminal() {
     let out = host.frame(json!({ "id": id, "success": false, "error": "no", "code": "FORBIDDEN" }));
 
     assert!(matches!(&out[..], [Output::Lost { terminal_id, .. }] if terminal_id == "term-1"));
+}
+
+/// The app attaches a lost terminal again from where its output stands, or the text would show twice.
+#[test]
+fn a_lost_terminal_says_where_its_output_stands() {
+    let mut host = Host::new();
+    host.connect();
+    let id = host.attach();
+    host.frame(json!({
+        "type": "replay", "terminalId": "term-1", "chunks": [], "gap": false, "reset": false, "logEpoch": "e1", "latestSeq": 4,
+        "snapshot": { "cwd": null, "gitBranch": null, "gitStatus": null, "exitCode": null, "exited": false }
+    }));
+    host.frame(json!({ "id": id, "success": true, "data": {} }));
+    host.frame(data(5));
+    host.frame(data(7));
+    let id = host.request("attach")["id"].clone();
+    let out = host.frame(json!({ "id": id, "success": false, "error": "no", "code": "UNAUTHORIZED" }));
+    assert!(matches!(&out[..], [Output::Lost { log_epoch: Some(epoch), last_seq: 5, .. }] if epoch == "e1"), "{out:?}");
+}
+
+/// A busy terminal on a slow connection: each chunk after a hole asked for the whole recent output again, which made the
+/// connection slower still.
+#[test]
+fn output_after_a_hole_asks_for_what_is_missing_once() {
+    let mut host = Host::new();
+    host.connect();
+    let id = host.attach();
+    host.frame(json!({ "id": id, "success": true, "data": {} }));
+    host.frame(data(1));
+    let attaches = |host: &Host| host.sent.iter().filter(|r| r["type"] == "attach").count();
+    let before = attaches(&host);
+    for seq in 3..=20 {
+        assert_eq!(host.frame(data(seq)), vec![], "chunk 2 is missing");
+    }
+    assert_eq!(attaches(&host) - before, 1, "one request is on its way already");
+    let id = host.request("attach")["id"].clone();
+    host.frame(json!({
+        "type": "replay", "terminalId": "term-1", "chunks": [], "gap": false, "reset": false, "logEpoch": "e1", "latestSeq": 20,
+        "snapshot": { "cwd": null, "gitBranch": null, "gitStatus": null, "exitCode": null, "exited": false }
+    }));
+    host.frame(json!({ "id": id, "success": true, "data": {} }));
+    assert_eq!(attaches(&host) - before, 1, "its answer held all of them");
 }
 
 #[test]

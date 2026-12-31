@@ -1424,3 +1424,160 @@ fn a_terminals_output_is_still_there_after_a_visit_to_another_project() {
     all.push("printed meanwhile".into());
     assert_eq!(s.terminal_texts()["pty-1"], all, "every line, the ones scrolled away too");
 }
+
+fn asks(s: &crate::State) -> Vec<u64> {
+    let preserved = |c: &client::terminal::Command| match c {
+        client::terminal::Command::Call { call, kind: troupe_protocol::terminal::WebTerminalRequestType::ListPreserved, .. } => Some(*call),
+        _ => None,
+    };
+    s.session.terms.sent.iter().filter_map(preserved).collect()
+}
+
+/// The host refuses the claim of `pty-1`, whose output stands at chunk 7. Then the app polls.
+fn refuse(rt: &mut rune::Runtime<crate::State>, code: &str) {
+    let error = client::terminal::TermError { code: code.into(), message: "Unauthorized".into() };
+    let lost = client::terminal::Output::Lost { terminal_id: "pty-1".into(), log_epoch: Some("e1".into()), last_seq: 7, error };
+    rt.update_if(|s, _| {
+        s.terminal_output(lost);
+        true
+    });
+    crate::tests::polled(rt);
+}
+
+/// The host answers the last ask: `pty-1` still runs, with a fresh `claim`, or it is gone. Then the app polls.
+fn answer_ask(rt: &mut rune::Runtime<crate::State>, claim: Option<&str>) {
+    let running = claim.map(|claim| json!({ "id": "pty-1", "shell": "bash", "cwd": "/a", "pid": 10, "cols": 40, "rows": 20, "claim": claim }));
+    let call = *asks(&rt.state).last().expect("an ask");
+    let result = Ok(json!({ "projectId": "p-a", "terminals": running.into_iter().collect::<Vec<_>>() }));
+    rt.update_if(|s, _| {
+        s.terminal_output(client::terminal::Output::Reply { call, result });
+        true
+    });
+    crate::tests::polled(rt);
+}
+
+fn says_disconnected(rt: &rune::Runtime<crate::State>) -> bool {
+    rt.elements().iter().any(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.starts_with("Disconnected from this terminal")))
+}
+
+/// `pty-1` on screen, held by this window.
+fn holding() -> rune::Runtime<crate::State> {
+    let mut rt = crate::term_select::tests::shown(b"before");
+    rt.update_if(|s, _| {
+        spawned(s, 41, "pty-1");
+        s.session.terms.sent.clear();
+        true
+    });
+    rt
+}
+
+/// Another window with the same tabs took over the claims while this one was offline. The terminal still runs, so the window
+/// gets it back when the user looks at it, and its output goes on where it stopped.
+#[test]
+fn a_terminal_whose_claim_another_window_replaced_comes_back_when_it_is_shown() {
+    let mut rt = holding();
+    refuse(&mut rt, "UNAUTHORIZED");
+    crate::tests::polled(&mut rt);
+    assert_eq!(asks(&rt.state).len(), 1, "the host is asked once");
+    assert!(!says_disconnected(&rt), "it isn't known to be lost");
+    answer_ask(&mut rt, Some("c2"));
+    let attached = client::terminal::Command::Attach { terminal_id: "pty-1".into(), claim: "c2".into(), log_epoch: Some("e1".into()), last_seq: 7 };
+    assert_eq!(rt.state.session.terms.sent.last(), Some(&attached));
+    let live = |rt: &rune::Runtime<crate::State>| rt.state.session.terms.sessions.get("pty-1").map(|s| s.status.clone()) == Some(model::terminal::Status::Live);
+    assert!(live(&rt), "it takes keys again");
+
+    // The other window was faster: this one waits until the user types into the terminal.
+    refuse(&mut rt, "UNAUTHORIZED");
+    crate::tests::polled(&mut rt);
+    assert_eq!(asks(&rt.state).len(), 1, "no loop");
+    assert!(says_disconnected(&rt));
+    rt.update_if(|_, tx| {
+        tx.focus("terminal-surface-pty-1", false);
+        true
+    });
+    rt.frame(rt.state.now + 0.05);
+    rt.key(rune::KeyEvent { key: rune::Key::Text("l".into()), mods: rune::Mods::default() });
+    rt.frame(rt.state.now + 0.1);
+    crate::tests::polled(&mut rt);
+    assert_eq!(asks(&rt.state).len(), 2, "the user wants it here");
+    answer_ask(&mut rt, None);
+    assert!(says_disconnected(&rt), "the host doesn't run it any more");
+    crate::tests::polled(&mut rt);
+    assert_eq!(asks(&rt.state).len(), 2, "and isn't asked again");
+}
+
+/// Asking can take the terminal from another window that is offline just now. So nothing is asked for a tab nobody looks at.
+#[test]
+fn a_refused_terminal_behind_another_tab_waits_until_it_is_shown() {
+    let mut rt = holding();
+    let (pane, tab) = tab_of(&rt.state, "pty-1");
+    rt.update_if(|s, _| {
+        s.session.workspace.step(model::workspace::Event::AddEditorTab("/a/x.rs".into(), None));
+        true
+    });
+    refuse(&mut rt, "UNAUTHORIZED");
+    assert!(asks(&rt.state).is_empty(), "another tab is in front");
+    rt.update_if(|s, _| {
+        s.session.workspace.select(&pane, &tab);
+        s.notify.visible = false;
+        true
+    });
+    crate::tests::polled(&mut rt);
+    assert!(asks(&rt.state).is_empty(), "the window is hidden");
+    rt.state.notify.visible = true;
+    crate::tests::polled(&mut rt);
+    assert_eq!(asks(&rt.state).len(), 1);
+
+    // The link breaks before the answer: the question stays open.
+    let call = asks(&rt.state)[0];
+    let error = client::terminal::TermError { code: "NETWORK_ERROR".into(), message: "closed".into() };
+    rt.update_if(|s, _| {
+        s.terminal_output(client::terminal::Output::Reply { call, result: Err(error) });
+        true
+    });
+    crate::tests::polled(&mut rt);
+    assert_eq!(asks(&rt.state).len(), 2);
+}
+
+/// A press on the terminal is as good as a key.
+#[test]
+fn a_press_on_a_terminal_that_another_window_took_asks_for_it_again() {
+    let mut rt = holding();
+    refuse(&mut rt, "UNAUTHORIZED");
+    answer_ask(&mut rt, Some("c2"));
+    refuse(&mut rt, "UNAUTHORIZED");
+    assert_eq!(asks(&rt.state).len(), 1);
+    crate::tests::tap(&mut rt, "terminal-pty-1");
+    crate::tests::polled(&mut rt);
+    assert_eq!(asks(&rt.state).len(), 2);
+}
+
+/// A phone shows one pane of a split, and a fullscreen pane covers the others.
+#[test]
+fn a_refused_terminal_in_a_pane_out_of_sight_is_not_asked_for() {
+    for (width, fullscreen, asked) in [(1280.0, false, 1), (1280.0, true, 0), (390.0, false, 0)] {
+        let mut rt = crate::tests::runtime_with(holding().state, (width, 844.0));
+        rt.update_if(|s, _| {
+            let pane = tab_of(s, "pty-1").0;
+            let file = model::workspace::Tab::Editor { id: "edit-/a/x.rs".into(), file_path: "/a/x.rs".into() };
+            s.session.workspace.step(model::workspace::Event::SplitPane(pane, model::workspace::Direction::Horizontal, file, None, None));
+            let active = s.session.workspace.tree().active_pane_id.clone();
+            if fullscreen {
+                s.session.workspace.toggle_fullscreen(&active);
+            }
+            true
+        });
+        rt.frame(0.2);
+        refuse(&mut rt, "UNAUTHORIZED");
+        assert_eq!(asks(&rt.state).len(), asked, "{width} wide, fullscreen {fullscreen}");
+    }
+}
+
+/// A refusal for another reason, as for a device that may only look, is no replaced claim.
+#[test]
+fn a_terminal_refused_for_another_reason_is_lost_at_once() {
+    let mut rt = holding();
+    refuse(&mut rt, "FORBIDDEN");
+    assert!(asks(&rt.state).is_empty());
+    assert!(says_disconnected(&rt));
+}

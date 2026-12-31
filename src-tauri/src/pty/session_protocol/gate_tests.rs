@@ -898,3 +898,37 @@ fn process_exit_clears_prompt_and_phase_together() {
     assert!(snapshot.prompt.is_none());
     assert_eq!(snapshot.phase, super::gate::SessionPhase::Raw);
 }
+
+/// Takes the first write and is full after it, as the queue of a program that doesn't read.
+struct FullAfterOne(Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl Write for FullAfterOne {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        let mut taken = self.0.lock().unwrap();
+        if !taken.is_empty() {
+            return Err(std::io::ErrorKind::WouldBlock.into());
+        }
+        taken.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// A draft without its Enter would wait in the shell, and run with the next one.
+#[tokio::test]
+async fn a_submit_is_taken_whole_or_refused_whole() {
+    let taken = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let writer: Box<dyn Write + Send> = Box::new(FullAfterOne(taken.clone()));
+    let gate = trusted_gate(Arc::new(AsyncMutex::new(Some(writer))));
+    assert_eq!(gate.submit("echo one", true).await, SessionRpcResult::Accepted);
+    let first = taken.lock().unwrap().clone();
+    assert!(first.ends_with(b"echo one\r"), "{first:?}");
+
+    gate.mark_trusted_prompt(8, "/repo".into());
+    assert_eq!(gate.submit("echo two", true).await, SessionRpcResult::PreWrite);
+    assert_eq!(*taken.lock().unwrap(), first);
+    assert!(gate.trusted_at_prompt(), "nothing was sent, so the shell still waits at its prompt");
+}
