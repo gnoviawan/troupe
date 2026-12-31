@@ -45,6 +45,7 @@ private class SvgWriter(private val root: SvgTag, private val meter: SvgMeter) {
         val height: Double,
         val fill: Server? = null,
         val stroke: Server? = null,
+        val hasLine: Boolean = false,
         val line: Double = 1.0,
         val miter: Double = 4.0,
         val depth: Int = 1,
@@ -64,6 +65,7 @@ private class SvgWriter(private val root: SvgTag, private val meter: SvgMeter) {
             height,
             server(says["fill"], fill),
             server(says["stroke"], stroke),
+            says["stroke"]?.trim()?.takeIf { it != "inherit" }?.let { it != "none" } ?: hasLine,
             says["stroke-width"]?.let { size("stroke-width", it) } ?: line,
             says["stroke-miterlimit"]?.let { size("stroke-miterlimit", it) } ?: miter,
             depth + 1,
@@ -238,7 +240,7 @@ private class SvgWriter(private val root: SvgTag, private val meter: SvgMeter) {
         val scale = if (says["preserveAspectRatio"]?.let(::fills) == true) scales.max() else scales.min()
         val plain = SvgTag(tag.name, says - PLACES - SIZE - "transform" - "viewBox")
         val inner = around.inside(plain, Matrix.moved(x, y) * Matrix.scaled(scale) * Matrix.moved(-box[0], -box[1]))
-        val place = with(inner) { Place(lettering, matrix, box[2], box[3], fill, stroke, line, miter, depth) }
+        val place = with(inner) { Place(lettering, matrix, box[2], box[3], fill, stroke, hasLine, line, miter, depth) }
         val room = mapOf("x" to "$x", "y" to "$y", "width" to "$width", "height" to "$height", "viewBox" to box.joinToString(" "))
         tag("svg", plain.attributes + room, place) { tag.children.forEach { write(it, place) } }
     }
@@ -279,7 +281,8 @@ private class SvgWriter(private val root: SvgTag, private val meter: SvgMeter) {
      * from the picture, nor may what fills it.
      */
     private fun drawn(box: Box, place: Place) {
-        near(place.matrix.of(box.wider(abs(place.line) * largest(1.0, place.miter))), place.matrix.scale)
+        val line = if (place.hasLine && !inClip) abs(place.line) * largest(1.0, place.miter) else 0.0
+        near(place.matrix.of(box.wider(line)), place.matrix.scale)
         for (server in listOfNotNull(place.fill, place.stroke)) use(server, place)
     }
 
