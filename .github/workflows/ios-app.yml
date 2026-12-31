@@ -3,7 +3,7 @@ name: iOS app
 # The iPhone app. Simulator only: no signing, no Apple secrets. A pull request builds Debug, since a Release
 # framework takes three quarters of an hour to link; that one is for a manual run here and for TestFlight.
 # Design system: :core:design's tests on an iPhone simulator, the shared ones and those of the
-# iPhone's own drawing of logos and pictures.
+# iPhone's own drawing of logos and pictures. Then :feature:chat's, for what an iPhone brings to a chat.
 # Computer: the troupe-server of the walk and what the walk asks of it, on Linux and before the Mac.
 # Simulator: apps/ios/TroupeUITests walking through the parts of the design system and through the real app,
 # which pairs with a real troupe-server on the same Mac. The artifact `ios-evidence` has the films of both
@@ -89,12 +89,19 @@ jobs:
         working-directory: apps/android
         run: ./gradlew :core:design:iosSimulatorArm64Test --device "$UDID"
 
+      - name: ':feature:chat tests'
+        if: ${{ !cancelled() && env.UDID != '' }}
+        working-directory: apps/android
+        run: ./gradlew :feature:chat:iosSimulatorArm64Test --device "$UDID"
+
       - name: Upload test results
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
         with:
           name: ios-design-tests
-          path: apps/android/core/design/build/test-results/
+          path: |
+            apps/android/core/design/build/test-results/
+            apps/android/feature/chat/build/test-results/
           if-no-files-found: error
 
   compile:

@@ -25,7 +25,9 @@ internal interface PickedFile {
 
 internal interface PickedPicture {
     val longEdge: Int
-    val upright: Boolean
+
+    /** It stands upright, and says nothing of itself that the phone knows a person may not mean to send. */
+    val plain: Boolean
 
     /** It again, upright and at most [maxEdge] on its long edge. */
     fun jpeg(maxEdge: Int, quality: Int): ByteArray?
@@ -43,7 +45,7 @@ internal object AttachmentReader {
 
     const val JPEG_QUALITY = 85
 
-    /** An image at most this big, within [MAX_EDGE_PX] and upright, goes as it is. */
+    /** An image at most this big, within [MAX_EDGE_PX] and [PickedPicture.plain], goes as it is. */
     private const val PASSTHROUGH_BYTES = 1L * 1024 * 1024
 
     private val PASSTHROUGH_MIME = setOf("image/png", "image/jpeg", "image/webp", "image/gif")
@@ -75,7 +77,7 @@ internal object AttachmentReader {
     private fun readImage(file: PickedFile, name: String, mime: String): AssistEvent {
         val picture = file.picture(jpeg = mime == "image/jpeg") ?: return unreadable(name)
         val size = file.size
-        val small = size != null && size <= PASSTHROUGH_BYTES && picture.longEdge <= MAX_EDGE_PX && picture.upright && mime in PASSTHROUGH_MIME
+        val small = size != null && size <= PASSTHROUGH_BYTES && picture.longEdge <= MAX_EDGE_PX && picture.plain && mime in PASSTHROUGH_MIME
         val (bytes, sentMime, sentName) = if (small) {
             val raw = file.start(PASSTHROUGH_BYTES + 1) ?: return unreadable(name)
             Triple(raw, mime, name)
@@ -87,9 +89,6 @@ internal object AttachmentReader {
         return AssistEvent.Attach(PendingAttachment.Image(randomUuid(), sentName, sentMime, Base64.encode(bytes)))
     }
 }
-
-/** The phone's own pickers can be asked for a photo or a file. */
-internal expect val PicksFiles: Boolean
 
 /** Opens a picker of the phone, or its camera. What was picked comes back as [AssistEvent.Attach] or [AssistEvent.Refused]. */
 @Composable

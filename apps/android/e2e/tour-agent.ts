@@ -3,7 +3,7 @@
  * `tests/e2e/fake-longrun-agent.ts`, but plays the chats of `tour-world.ts`: a prompt `[TOUR:<id>]`
  * runs the steps of that chat. The person's own words go to the host as `displayContent`, so the
  * marker is not in the picture. A chat started on the phone has no marker: it plays the chat whose first
- * words it repeats, and any other prompt gets one short reply.
+ * words it repeats, and any other prompt gets one short reply, which names the files that came with it.
  *
  * Env TOUR_AGENT: claude, codex or gemini, whose models it lists.
  */
@@ -319,6 +319,18 @@ async function play(sessionId: string, steps: Step[]): Promise<void> {
   end(sessionId, 'end_turn')
 }
 
+/** What came with a prompt besides its words. The first bytes tell a picture from one that only says it is. */
+function enclosed(prompt: Json): string[] {
+  return ((prompt ?? []) as Fields[]).flatMap((block) => {
+    if (block.type === 'image') {
+      const bytes = Buffer.from(String(block.data), 'base64')
+      return `${block.mimeType} of ${Math.ceil(bytes.length / 1024)} KB that begins with ${bytes.toString('hex', 0, 3)}`
+    }
+    const file = block.type === 'resource' ? (block.resource as Fields) : undefined
+    return file ? `${file.mimeType} that says "${String(file.text).slice(0, 40).trim()}"` : []
+  })
+}
+
 function end(sessionId: string, stopReason: string): void {
   if (!turns.has(sessionId)) return
   respond(turns.get(sessionId), { stopReason })
@@ -364,7 +376,14 @@ function handle({ id, method, params, result, error }: Message): void {
       const marked = CHATS[/\[TOUR:(\w+)\]/.exec(text)?.[1] ?? '']
       const chat = marked ?? [ASKED, ...Object.values(CHATS)].find(({ you }) => text.includes(you))
       turns.set(sessionId, id)
-      const steps = chat?.steps ?? [{ say: 'Done. The change is small and the tests pass.' }]
+      const came = enclosed(p.prompt)
+      const steps = chat?.steps ?? [
+        {
+          say: came.length
+            ? `You sent ${came.join(' and ')}.`
+            : 'Done. The change is small and the tests pass.'
+        }
+      ]
       play(sessionId, steps).catch((failure) => {
         update(sessionId, {
           sessionUpdate: 'agent_message_chunk',

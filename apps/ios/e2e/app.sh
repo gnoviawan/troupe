@@ -17,6 +17,14 @@ xcrun simctl ui "$UDID" appearance dark
 # Else the first keyboard shows a lesson about sliding over the letters in place of its keys.
 xcrun simctl spawn "$UDID" defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true
 
+# A photo in the format of the phone's own camera, larger than what the app sends, and a file on the phone.
+sips -s format heic -z 3024 4032 "$ios/Troupe/Assets.xcassets/AppIcon.appiconset/AppIcon.png" --out "$walk/photo.heic" >/dev/null
+xcrun simctl addmedia "$UDID" "$walk/photo.heic"
+xcrun simctl launch "$UDID" com.apple.DocumentsApp >/dev/null && sleep 5
+files="$(xcrun simctl get_app_container "$UDID" com.apple.DocumentsApp group.com.apple.FileProvider.LocalStorage)/File Provider Storage"
+mkdir -p "$files" && echo "Dark mode follows the phone." >"$files/walk-notes.md"
+xcrun simctl terminate "$UDID" com.apple.DocumentsApp
+
 tests=(-only-testing:TroupeUITests/AppTests/testLaunch -only-testing:TroupeUITests/AppTests/testWalk)
 [ "$SCREENS" = NO ] || tests=(-only-testing:TroupeUITests/AppTests/testScreens)
 TEST_RUNNER_WALK_DIR="$walk" TEST_RUNNER_COMPUTER="$COMPUTER" TEST_RUNNER_SCREENS="$SCREENS" xcodebuild test-without-building -project "$ios/Troupe.xcodeproj" -scheme Troupe -configuration "${CONFIGURATION:-Debug}" \

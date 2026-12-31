@@ -16,8 +16,9 @@ import org.jetbrains.skia.ImageInfo
 import platform.CoreFoundation.CFDataCreate
 import platform.CoreFoundation.CFDictionaryAddValue
 import platform.CoreFoundation.CFDictionaryCreateMutable
+import platform.CoreFoundation.CFDictionaryRef
 import platform.CoreFoundation.CFRelease
-import platform.CoreFoundation.kCFBooleanTrue
+import platform.CoreFoundation.CFStringRef
 import platform.CoreFoundation.kCFTypeDictionaryKeyCallBacks
 import platform.CoreFoundation.kCFTypeDictionaryValueCallBacks
 import platform.CoreGraphics.CGBitmapContextCreate
@@ -48,32 +49,47 @@ import platform.ImageIO.kCGImageSourceThumbnailMaxPixelSize
 /** A drawing runs to its end here, with up to six layers ([skiaSvg]): 25 MB at this size, 100 MB at twice that. */
 internal actual val mostSvgPx = 1024
 
-internal actual fun pictureSize(head: ByteArray): IntSize? = head.asPicture(read = ::statedSize) ?: head.asPicture(whole = false, ::statedSize)
+internal actual fun pictureSize(head: ByteArray): IntSize? = (head.asPicture(read = ::pictureWords) ?: head.asPicture(whole = false, ::pictureWords))?.size
 
-private fun statedSize(source: CGImageSourceRef): IntSize? {
+/** What a picture says of itself before it is unpacked. [size] is as it stands upright, [orientation] how it lies in the file. */
+internal class PictureWords(val size: IntSize, val orientation: Int, val hasPlace: Boolean)
+
+internal fun pictureWords(source: CGImageSourceRef): PictureWords? {
     val says = CGImageSourceCopyPropertiesAtIndex(source, 0u, null)?.let { CFBridgingRelease(it) as? Map<*, *> } ?: return null
     fun number(name: String) = (says[name] as? NSNumber)?.intValue ?: 0
     val width = number("PixelWidth")
     val height = number("PixelHeight")
-    return when {
-        width <= 0 || height <= 0 -> null
-        // A camera held upright writes a picture that lies on its side and says so.
-        number("Orientation") >= 5 -> IntSize(height, width)
-        else -> IntSize(width, height)
-    }
+    if (width <= 0 || height <= 0) return null
+    // A camera held upright writes a picture that lies on its side and says so.
+    val orientation = number("Orientation")
+    return PictureWords(if (orientation >= 5) IntSize(height, width) else IntSize(width, height), orientation, hasPlace = "{GPS}" in says)
 }
 
 /** ImageIO reads what the phone's own photos are in, HEIC too, and makes them small while it unpacks them. */
 actual fun decodeSampledImage(bytes: ByteArray, maxPx: Int): ImageBitmap? = bytes.asPicture { source ->
-    val options = CFDictionaryCreateMutable(null, 3, kCFTypeDictionaryKeyCallBacks.ptr, kCFTypeDictionaryValueCallBacks.ptr)
-    val longEdge = CFBridgingRetain(NSNumber(int = maxPx))
-    CFDictionaryAddValue(options, kCGImageSourceCreateThumbnailFromImageAlways, kCFBooleanTrue)
-    CFDictionaryAddValue(options, kCGImageSourceCreateThumbnailWithTransform, kCFBooleanTrue)
-    CFDictionaryAddValue(options, kCGImageSourceThumbnailMaxPixelSize, longEdge)
-    val image = CGImageSourceCreateThumbnailAtIndex(source, 0u, options)
-    CFRelease(longEdge)
-    CFRelease(options)
-    image?.let { drawn -> bitmapOf(drawn).also { CGImageRelease(drawn) } }
+    source.smallImage(maxPx)?.let { drawn -> bitmapOf(drawn).also { CGImageRelease(drawn) } }
+}
+
+/** The picture upright and at most [maxPx] on its long edge. Whoever asks releases it. */
+internal fun CGImageSourceRef.smallImage(maxPx: Int): CGImageRef? = withOptions(
+    kCGImageSourceCreateThumbnailFromImageAlways to NSNumber(bool = true),
+    kCGImageSourceCreateThumbnailWithTransform to NSNumber(bool = true),
+    kCGImageSourceThumbnailMaxPixelSize to NSNumber(int = maxPx),
+) { options -> CGImageSourceCreateThumbnailAtIndex(this, 0u, options) }
+
+/** [use] with these [pairs] as Core Foundation takes them. */
+internal fun <T> withOptions(vararg pairs: Pair<CFStringRef?, NSNumber>, use: (CFDictionaryRef?) -> T): T {
+    val options = CFDictionaryCreateMutable(null, pairs.size.toLong(), kCFTypeDictionaryKeyCallBacks.ptr, kCFTypeDictionaryValueCallBacks.ptr)
+    for ((name, value) in pairs) {
+        val kept = CFBridgingRetain(value)
+        CFDictionaryAddValue(options, name, kept)
+        CFRelease(kept)
+    }
+    return try {
+        use(options)
+    } finally {
+        CFRelease(options)
+    }
 }
 
 /** @param whole false for the start of a file, which ImageIO reads another way */

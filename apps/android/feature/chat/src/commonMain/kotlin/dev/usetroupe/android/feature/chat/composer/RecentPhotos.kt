@@ -12,6 +12,9 @@ sealed interface RecentPhotos {
     @Immutable
     data class NeedsAccess(val blocked: Boolean = false) : RecentPhotos
 
+    /** The phone's own picker is the only way to its photos. */
+    data object OnlyPicker : RecentPhotos
+
     data object Loading : RecentPhotos
 
     /** [partial]: Android 14's "Select photos" access, so the row offers to pick more. */

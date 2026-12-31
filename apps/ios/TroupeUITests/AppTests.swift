@@ -70,6 +70,34 @@ final class AppTests: XCTestCase {
             rest(2)
             try picture("11-home-again")
         }
+        step("attach") {
+            try press("Add dark mode to settings, ")
+            try need("at sunset too", within: 20)
+            try press("Add to chat")
+            try need("Files on this phone")
+            rest(1)
+            try picture("16-add")
+            try press("Photos")
+            // The photo of the walk is the only one taken this year.
+            try touch(app.images, "label CONTAINS %@", String(Calendar.current.component(.year, from: Date())), within: 20) { try picture("17-photos") }
+            rest(2)
+            try press("Add to chat")
+            try press("Files on this phone")
+            try pickFile("walk-notes")
+            rest(2)
+            try press("Message")
+            app.typeText("What did I send?")
+            rest(0.5)
+            try picture("19-attached")
+            try press("Send message")
+            // What the agent on the computer got: a JPEG by its first bytes, and the words of the file.
+            try need("that begins with ffd8ff", within: 30)
+            try need("Dark mode follows the phone.")
+            rest(2)
+            try picture("20-sent")
+            try press("Back")
+            try need("Search chats")
+        }
         step("light") {
             try press("Settings")
             try need("This phone")
@@ -254,6 +282,25 @@ final class AppTests: XCTestCase {
         rest(0.3)
         let named = app.windows.firstMatch.descendants(matching: .any).matching(NSPredicate(format: "label == %@", words)).firstMatch
         (named.exists ? named : part(words)).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    }
+
+    /// Touches the first of [kind] that fits, on a page of the system. Its place and not the element, as in `press`.
+    private func touch(_ kind: XCUIElementQuery, _ fits: String, _ words: String, within seconds: TimeInterval = 6, seen: () throws -> Void = {}) throws {
+        let one = kind.matching(NSPredicate(format: fits, words)).firstMatch
+        guard one.waitForExistence(timeout: seconds) else { throw Missing(words: words) }
+        rest(1)
+        try seen()
+        one.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    }
+
+    /// In the system's document picker, which opens on the files used last or on the place looked at last.
+    private func pickFile(_ name: String) throws {
+        let file = app.cells.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch
+        if !file.waitForExistence(timeout: 10) {
+            try touch(app.buttons, "label == %@", "Browse")
+            if !file.waitForExistence(timeout: 3) { try touch(app.cells, "label CONTAINS %@", "On My iPhone") }
+        }
+        try touch(app.cells, "label BEGINSWITH %@", name) { try picture("18-files") }
     }
 
     /// Scrolls down to it.
