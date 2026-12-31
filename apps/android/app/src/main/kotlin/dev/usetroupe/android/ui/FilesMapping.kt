@@ -25,7 +25,6 @@ import dev.usetroupe.android.feature.projects.files.Tick
 import dev.usetroupe.android.feature.projects.shell.rowTime
 import kotlin.time.Instant
 import kotlinx.datetime.TimeZone
-import kotlinx.datetime.toJavaZoneId
 
 /**
  * The project checkout the Files tab shows: the active project's folder on the active host.
@@ -336,7 +335,7 @@ object FilesMapping {
 
     /** Git's strict ISO 8601 date as every list says a time; empty when it cannot be read. */
     fun gitTime(isoDate: String, nowMs: Long, zone: TimeZone = TimeZone.currentSystemDefault(), locale: Locale = defaultLocale()): String =
-        runCatching { Instant.parse(isoDate).toEpochMilliseconds() }.getOrNull()?.let { rowTime(it, nowMs, zone.toJavaZoneId(), locale) }.orEmpty()
+        runCatching { Instant.parse(isoDate).toEpochMilliseconds() }.getOrNull()?.let { rowTime(it, nowMs, zone, locale) }.orEmpty()
 
     /**
      * `%D` with `--decorate=full` (`commands.rs:733-786`) as short labels, and whether HEAD is
