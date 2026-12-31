@@ -137,6 +137,11 @@ pub(super) fn option_flyout<S: 'static>(
                     .pb(8.0),
             )
             .child(list);
+        // React's `max-h-[70dvh]`: the scrim stays in reach over a long list.
+        let sheet = match crate::overlay::window_height() {
+            Some(h) => sheet.max_h(h * 0.7),
+            None => sheet,
+        };
         let close = hooks.act.clone();
         // The sheet is modal (`Sheet`): a press on its scrim only closes it.
         let dismiss = move |s: &mut S| close(s, SelectorAct::ToggleFlyout(None), &mut Tx::default());
@@ -196,7 +201,15 @@ fn choice_list<S: 'static>(t: &'static Tokens, menu: &ChoiceMenu<'_>, disabled: 
             true
         })
     };
-    let mut out = col().key(menu.key.clone()).role("menu").label(menu.label.to_owned()).w_full();
+    // Its frame is never taller than the window has room for; a longer list scrolls in it.
+    let mut out = col()
+        .key(menu.key.clone())
+        .role("menu")
+        .label(menu.label.to_owned())
+        .w_full()
+        .shrink()
+        .min_h(0.0)
+        .scroll(rune::ScrollSpec { stick_bottom: false });
     out = if touch {
         out.px(12.0).pb(12.0)
     } else {

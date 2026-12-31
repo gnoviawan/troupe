@@ -294,7 +294,8 @@ impl HostPlanServer {
         }
         let port = self.port();
         log::debug!(
-            "[host-mcp] registered agent {agent_id} on port {port} (provisional sid {provisional_sid})"
+            "[host-mcp] registered agent {agent_id} on port {port} (provisional sid {})",
+            crate::logging::redact_session_id(&provisional_sid)
         );
         (port, token, provisional_sid)
     }
@@ -685,7 +686,7 @@ impl HostPlanServer {
             None => {
                 log::warn!(
                     "[host-mcp] dropped call: session not yet bound (provisional {})",
-                    auth.provisional_sid
+                    crate::logging::redact_session_id(&auth.provisional_sid)
                 );
                 return FrameReply::err("session not ready");
             }
