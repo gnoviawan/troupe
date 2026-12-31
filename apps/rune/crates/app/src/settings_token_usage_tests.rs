@@ -152,8 +152,14 @@ fn usage_surfaces_png() {
             true
         });
     };
-    for (name, size) in [("desktop", (1280.0, 2400.0)), ("phone", (390.0, 2400.0))] {
+    for (name, size) in [("desktop", (1280.0, 2400.0)), ("phone", (390.0, 2400.0)), ("light", (1280.0, 2400.0))] {
         let mut rt = page(Some(Ok(busy())), size);
+        if name == "light" {
+            rt.update_if(|s, _| {
+                s.apply_theme("termul-light");
+                true
+            });
+        }
         accounts(&mut rt);
         save(&mut rt, "claude-accounts", &format!("{name}-claude"));
         save(&mut rt, "codex-accounts", &format!("{name}-codex"));

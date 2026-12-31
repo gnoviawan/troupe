@@ -50,7 +50,7 @@ fn a_chat_near_its_limit_warns_until_dismissed() {
     tap(&mut rt, &format!("{DOCK}-dismiss"));
     settle(&mut rt);
     assert!(!present(&rt, DOCK), "Dismiss hides it for this window");
-    set_limit(&mut rt, json!({ "status": "allowed_warning", "percent": 90, "kind": "five_hour", "resetsAt": 99 }));
+    set_limit(&mut rt, json!({ "status": "allowed_warning", "percent": 90, "kind": "five_hour", "resetsAt": 4_000_000_000.0 }));
     assert!(present(&rt, DOCK), "a new window shows it again");
 }
 

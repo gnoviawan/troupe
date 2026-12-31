@@ -77,7 +77,7 @@ pub(crate) fn section(s: &State, t: &'static Tokens) -> El {
     });
     let heading = Heading {
         title: "Token use",
-        description: "What Claude Code and Codex used on the computer that runs Troupe, counted from their own chat files.",
+        description: "From the chat files of Claude Code and Codex.",
         ..Heading::default()
     };
     let body = match &use_.history {
