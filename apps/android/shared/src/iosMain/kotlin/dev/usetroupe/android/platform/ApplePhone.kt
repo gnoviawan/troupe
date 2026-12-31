@@ -5,6 +5,10 @@ import dev.usetroupe.android.ui.ReplyMediaLoader
 import dev.usetroupe.android.ui.SIGNED_IN
 import dev.usetroupe.android.ui.saveMedia
 import dev.usetroupe.android.ui.shareMedia
+import platform.AVFoundation.AVAuthorizationStatusAuthorized
+import platform.AVFoundation.AVCaptureDevice
+import platform.AVFoundation.AVMediaTypeVideo
+import platform.AVFoundation.authorizationStatusForMediaType
 import platform.AuthenticationServices.ASPresentationAnchor
 import platform.AuthenticationServices.ASWebAuthenticationPresentationContextProvidingProtocol
 import platform.AuthenticationServices.ASWebAuthenticationSession
@@ -53,8 +57,8 @@ internal class ApplePhone(
 
     override fun say(line: String) = show(line)
 
-    /** Nothing here uses it yet. */
-    override val cameraAllowed = false
+    override val cameraAllowed: Boolean
+        get() = AVCaptureDevice.authorizationStatusForMediaType(AVMediaTypeVideo) == AVAuthorizationStatusAuthorized
 
     override fun openAppSettings() = openUrl(UIApplicationOpenSettingsURLString)
 

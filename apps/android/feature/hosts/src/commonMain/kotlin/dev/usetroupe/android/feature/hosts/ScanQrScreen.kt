@@ -118,6 +118,7 @@ private fun ScanSheet(state: ScanQrUiState, onEvent: (ScanQrEvent) -> Unit, modi
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         when {
+            !state.cameraAvailable -> SheetLine(TroupeIcons.Camera, ConnectCopy.CAMERA_UNAVAILABLE)
             state.permission == CameraPermission.Denied || state.permission == CameraPermission.PermanentlyDenied -> {
                 SheetLine(TroupeIcons.Camera, ConnectCopy.CAMERA_OFF)
                 GateButton(text = ConnectCopy.OPEN_SETTINGS, onClick = { onEvent(ScanQrEvent.OpenSettings) })
@@ -126,7 +127,6 @@ private fun ScanSheet(state: ScanQrUiState, onEvent: (ScanQrEvent) -> Unit, modi
                 SheetLine(TroupeIcons.Camera, ConnectCopy.CAMERA_RATIONALE)
                 GateButton(text = ConnectCopy.ALLOW_CAMERA, onClick = { onEvent(ScanQrEvent.RequestPermission) })
             }
-            !state.cameraAvailable -> SheetLine(TroupeIcons.Camera, ConnectCopy.CAMERA_UNAVAILABLE)
             state.connecting -> Row(
                 Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics { liveRegion = LiveRegionMode.Polite },
                 verticalAlignment = Alignment.CenterVertically,

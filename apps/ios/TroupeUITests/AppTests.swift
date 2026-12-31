@@ -157,6 +157,13 @@ final class AppTests: XCTestCase {
 
         try press("Pair with a code instead")
         rest(1)
+        // A simulator has no camera, so the page has to say that and lead on.
+        try press("Scan a QR code instead")
+        try need("This phone has no camera")
+        rest(1)
+        try picture("3-no-camera")
+        try press("Enter a code instead")
+        rest(1)
         try press("Paste a link or code")
         try app.typeText(XCTUnwrap(control("/pair")["link"] as? String))
         rest(1)

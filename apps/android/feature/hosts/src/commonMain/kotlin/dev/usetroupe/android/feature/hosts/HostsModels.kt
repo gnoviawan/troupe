@@ -126,8 +126,8 @@ data class AddHostUiState(
     val tab: AddComputerTab = AddComputerTab.Screen,
     /** The GitHub login, or null when not signed in (then only the Link tab applies). */
     val login: String? = null,
-    /** Without it the Scan button is left out. */
-    val scanAvailable: Boolean = scansCodes,
+    /** False on a phone with no camera: the Scan button is left out. */
+    val scanAvailable: Boolean = true,
     /** Signed in: the fleet is polled, so the Screen tab says it is watching for the computer. */
     val watching: Boolean = true,
 )
@@ -156,8 +156,6 @@ data class PairingCodeUiState(
     val submitting: Boolean = false,
     val error: String? = null,
     val addressError: String? = null,
-    /** Without it nothing offers to scan instead. */
-    val scanAvailable: Boolean = scansCodes,
 )
 
 sealed interface PairingCodeEvent {
