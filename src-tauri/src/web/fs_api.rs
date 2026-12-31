@@ -1394,14 +1394,13 @@ fn list_dir(path: &Path) -> std::io::Result<Vec<DirectoryEntryDto>> {
             Err(_) => continue,
         };
         let name = entry.file_name().to_string_lossy().into_owned();
-        // `entry.metadata()` follows symlinks and can fail on a dangling
-        // symlink or an ACL-denied target. Fall back to `fs::symlink_metadata`
-        // (which does NOT follow the link) so we still report a type when
-        // possible; if that also fails, `entry_dto` records conservative
-        // defaults.
-        let metadata = entry
-            .metadata()
-            .or_else(|_| fs::symlink_metadata(entry.path()))
+        // A link has the type of what it leads to, as in `/fs/info`: a linked
+        // folder opens like one. `DirEntry::metadata` does not follow links,
+        // `fs::metadata` does, and fails on a dangling link or an ACL-denied
+        // target. Then the link itself still gives a type; if that also
+        // fails, `entry_dto` records conservative defaults.
+        let metadata = fs::metadata(entry.path())
+            .or_else(|_| entry.metadata())
             .ok();
         entries.push(entry_dto(&parent_buf, name, metadata.as_ref()));
     }

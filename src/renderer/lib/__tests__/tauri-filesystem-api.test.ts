@@ -162,6 +162,29 @@ describe('tauriFilesystemApi', () => {
   })
 
   describe('readDirectory', () => {
+    it('lists a linked folder as a folder', async () => {
+      const link = { isDirectory: false, isFile: false, isSymlink: true }
+      vi.mocked(readDir).mockResolvedValue([
+        { name: 'folder', ...link },
+        { name: 'file', ...link },
+        { name: 'dangling', ...link }
+      ])
+      vi.mocked(stat).mockImplementation(async (path) => {
+        if (String(path).endsWith('dangling')) throw new Error('not found')
+        return makeFileInfo({ isDirectory: String(path).endsWith('folder') })
+      })
+
+      const result = await tauriFilesystemApi.readDirectory('/test')
+
+      expect(result.success).toBe(true)
+      if (!result.success) return
+      expect(result.data.map((entry) => [entry.name, entry.type])).toEqual([
+        ['folder', 'directory'],
+        ['dangling', 'file'],
+        ['file', 'file']
+      ])
+    })
+
     it('should successfully read directory entries with folders-first sorting', async () => {
       const mockEntries: DirEntry[] = [
         {

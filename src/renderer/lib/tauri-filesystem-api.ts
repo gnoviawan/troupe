@@ -237,15 +237,17 @@ export function createTauriFilesystemApi(): FilesystemApi {
             const fullPath = `${normalizedDirPath.replace(/\/+$/, '')}/${name}`
             let size = 0
             let modified = Date.now()
+            let isDir = entry.isDirectory ?? false
             try {
               const info = await stat(fullPath)
+              // `stat` follows a link, the entry does not: a linked folder opens like one.
+              if (entry.isSymlink) isDir = info.isDirectory
               size = info.size
               modified = info.mtime?.getTime() ?? Date.now()
             } catch {
               // Ignore stat errors, use defaults
             }
 
-            const isDir = entry.isDirectory ?? false
             return {
               name,
               path: fullPath,

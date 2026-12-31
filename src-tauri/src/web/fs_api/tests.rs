@@ -926,6 +926,27 @@ async fn write_allowed_from_loopback_ipv6() {
     assert!(target.exists(), "file written");
 }
 
+/// A linked folder is a folder in the listing too, or the tree cannot open it.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_link_is_listed_as_what_it_leads_to() {
+    let root = TempDir::new("ls-links");
+    let at = |name: &str| root.path().join(name);
+    fs::create_dir(at("real")).expect("mkdir");
+    fs::write(at("file.txt"), "x").expect("write");
+    for (target, link) in [("real", "to-folder"), ("file.txt", "to-file"), ("gone", "dangling")] {
+        std::os::unix::fs::symlink(target, at(link)).expect("link");
+    }
+    let listed = list_dir(root.path()).expect("a listing");
+    let kind = |name: &str| {
+        let entry = listed.iter().find(|entry| entry.name == name);
+        entry.expect("listed").r#type.to_string()
+    };
+    assert_eq!(kind("to-folder"), "directory");
+    assert_eq!(kind("to-file"), "file");
+    assert_eq!(kind("dangling"), "file");
+}
+
 /// Patch C: a directory with one unreadable entry (dangling symlink) still
 /// returns success with the readable entries — the whole listing does not
 /// fail. `entry.metadata()` follows the link and fails on a dangling
