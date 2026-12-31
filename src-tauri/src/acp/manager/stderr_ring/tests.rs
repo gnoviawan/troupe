@@ -259,6 +259,28 @@ fn a_secret_is_masked_right_after_a_letter_digit_or_escaped_line_break() {
     }
 }
 
+/// JSON inside JSON, as in a logged request or a Debug print: its quotes are `\"`.
+#[test]
+fn a_secret_in_escaped_quotes_is_masked_whole() {
+    for (line, masked) in [
+        (r#"psql --password \"one two\" -h db"#, r"psql --password [redacted] -h db"),
+        (r#"curl -u \"me:one two\" -v"#, r#"curl -u \"me:[redacted]\" -v"#),
+        (r#"curl -u me:\"one two\" -v"#, r"curl -u me:[redacted] -v"),
+        (r#"{\"password\": \"one two\", \"a\": 1}"#, r#"{\"password\": [redacted], \"a\": 1}"#),
+        // The password is `one" two`.
+        (r#"{\"password\": \"one\\\" two\", \"a\": 1}"#, r#"{\"password\": [redacted], \"a\": 1}"#),
+        (r#"{\"api_key\":\"one\",\"a\":1}"#, r#"{\"api_key\":[redacted],\"a\":1}"#),
+        (r#"{\"max_tokens\": 4096, \"a\": \"b c\"}"#, r#"{\"max_tokens\": 4096, \"a\": \"b c\"}"#),
+        (r#"curl -u \"me:\" -v"#, r#"curl -u \"me:\" -v"#),
+        // Text right behind the closing quote belongs to the password.
+        (r#"tool --password=\"\"hunter2 -v"#, "tool --password=[redacted] -v"),
+        (r#"tool --password=\"one\"two -v"#, "tool --password=[redacted] -v"),
+        (r#"{\"Cookie\": \"id=one; id=two\"}"#, r#"{\"Cookie\": [redacted]"#),
+    ] {
+        assert_eq!(redact_line(line), masked);
+    }
+}
+
 /// A password of quote characters alone is still a password; an empty one has nothing to mask.
 #[test]
 fn a_password_of_quotes_is_masked_and_an_empty_one_is_not() {
