@@ -667,7 +667,7 @@ pub(super) fn init_repo(tag: &str) -> std::path::PathBuf {
     dir
 }
 
-fn porcelain(cwd: &std::path::Path, path: &str) -> String {
+pub(super) fn porcelain(cwd: &std::path::Path, path: &str) -> String {
     let out = git(cwd, &["status", "--porcelain", "--", path]);
     String::from_utf8_lossy(&out.stdout).to_string()
 }

@@ -24,10 +24,10 @@ pub(crate) fn config() -> Config {
 }
 
 pub(crate) struct Host {
-    client: WsClient,
+    pub(crate) client: WsClient,
     now: f64,
     socket: Option<Attempt>,
-    sent: Vec<Value>,
+    pub(crate) sent: Vec<Value>,
 }
 
 impl Host {
@@ -78,7 +78,7 @@ impl Host {
             .unwrap_or_else(|| panic!("no {kind} sent"))
     }
 
-    fn requests(&self, kind: &str) -> Vec<Value> {
+    pub(crate) fn requests(&self, kind: &str) -> Vec<Value> {
         self.sent
             .iter()
             .filter(|r| r["type"] == kind)
@@ -86,7 +86,7 @@ impl Host {
             .collect()
     }
 
-    fn reply(&mut self, kind: &str, payload: Value) -> Vec<Output> {
+    pub(crate) fn reply(&mut self, kind: &str, payload: Value) -> Vec<Output> {
         let id = self.request(kind)["id"].clone();
         self.frame(json!({ "id": id, "ok": true, "payload": payload }))
     }
@@ -108,7 +108,7 @@ impl Host {
     }
 
     /// The live socket dies; the backoff runs out and a new one authenticates.
-    fn reconnect(&mut self) -> Vec<Output> {
+    pub(crate) fn reconnect(&mut self) -> Vec<Output> {
         let socket = self.socket.unwrap();
         let mut out = self.step(Event::Socket(SocketEvent::Closed {
             socket,
@@ -122,7 +122,7 @@ impl Host {
         out
     }
 
-    fn follow(&mut self) {
+    pub(crate) fn follow(&mut self) {
         self.connect();
         self.command(Command::Subscribe {
             session_id: "s1".into(),
@@ -133,7 +133,7 @@ impl Host {
     }
 }
 
-fn chunk(seq: u64) -> Value {
+pub(crate) fn chunk(seq: u64) -> Value {
     json!({ "sid": "s1", "seq": seq, "type": "message_chunk", "payload": { "content": { "type": "text", "text": format!("w{seq} ") } } })
 }
 

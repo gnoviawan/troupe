@@ -148,3 +148,32 @@ fn a_burst_is_sent_in_batches_not_per_write() {
     );
     flusher.finish();
 }
+
+/// A program that prints faster than the flusher runs fills one batch with more than the log
+/// keeps. A client that attaches then still sees the end of the output, all of what fits.
+#[test]
+fn the_end_of_a_large_batch_stays_in_the_log() {
+    let output: Vec<u8> = (0..SCROLLBACK_CAP * 3).map(|n| (n % 251) as u8).collect();
+    let log = Arc::new(RwLock::new(std::collections::VecDeque::new()));
+    let (tx, mut live) = tokio::sync::broadcast::channel(1024);
+    PtyManager::flusher_loop(
+        Arc::new(Mutex::new(output.clone())),
+        Arc::new(Condvar::new()),
+        Arc::new(AtomicBool::new(true)),
+        Arc::new(tx),
+        log.clone(),
+        Arc::new(AtomicUsize::new(0)),
+        Arc::new(AtomicU64::new(0)),
+        None,
+        "flusher-test".to_string(),
+    );
+    let kept: Vec<u8> = log.read().iter().flat_map(|chunk| chunk.data.clone()).collect();
+    assert!(output.ends_with(&kept), "the log is the end of the output");
+    assert!(kept.len() <= SCROLLBACK_CAP, "no more than the limit");
+    assert!(kept.len() > SCROLLBACK_CAP - MAX_CHUNK, "and not much less: {}", kept.len());
+    let mut sent = Vec::new();
+    while let Ok(chunk) = live.try_recv() {
+        sent.extend(chunk.data);
+    }
+    assert!(sent == output, "a client that was there got everything");
+}

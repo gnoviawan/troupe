@@ -131,3 +131,20 @@ export const reconcileScenarios: Scenario[] = [
     steps: [send, complete('end_turn', 'id-7')]
   }
 ]
+
+/** Last in `acp.ts`: a scenario's place sets the numbers of all after it. */
+export const otherDeviceScenarios: Scenario[] = [
+  {
+    name: 'a_failed_turn_of_another_device_leaves_the_prompt_waiting',
+    context: { dispatch: [lost] },
+    initial: seeded(idle),
+    steps: [
+      send,
+      echo('t9'),
+      ev('_onAgentError', { agentId: AGENT, sessionId: S, message: 'boom' }),
+      complete('error', 't9'),
+      echo(),
+      complete('end_turn')
+    ]
+  }
+]
