@@ -39,7 +39,7 @@ static BEARER: LazyLock<Regex> = LazyLock::new(|| {
 /// value is a secret. In JSON inside JSON the quotes are `\"`, here and in the flags below. Groups: the prefix to keep, the name, the value.
 static NAMED_SECRET: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r#"(?i)((?:\\?["'])?([A-Za-z0-9_.-]*(?:api[_-]?key|token|secret|passw(?:or)?d|authorization|credential)[A-Za-z0-9_.-]*)(?:\\?["'])?\s*[:=]\s*)(\\"(?:[^"\\]|\\\\(?:\\.|[^\\])|\\[^"\\])*\\"|"(?:[^"\\]|\\.)*"|'[^']*'|\S+)"#,
+        r#"(?i)((?:\\?["'])?([A-Za-z0-9_.-]*(?:api[_-]?key|token|secret|passw(?:or)?d|authorization|credential)[A-Za-z0-9_.-]*)(?:\\?["'])?\s*[:=]\s*)(\\"(?:[^"\\]|\\\\(?:\\.|[^\\])|\\[^"\\])*\\"[^\s"'\\,;}\])]*|"(?:[^"\\]|\\.)*"|'[^']*'|\S+)"#,
     )
     .expect("valid named secret pattern")
 });
@@ -71,7 +71,7 @@ static URL_PASSWORD: LazyLock<Regex> = LazyLock::new(|| {
 /// `Cookie:` / `Set-Cookie:` header values, masked to the end of the line
 /// because one header carries several `name=value` pairs.
 static COOKIE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?i)((?:set-)?cookie["']?\s*[:=]\s*)[^\r\n]+"#).expect("valid cookie pattern")
+    Regex::new(r#"(?i)((?:set-)?cookie(?:\\?["'])?\s*[:=]\s*)[^\r\n]+"#).expect("valid cookie pattern")
 });
 
 /// Well-known credential shapes that appear without a name in front of them. Group: what stands before a short

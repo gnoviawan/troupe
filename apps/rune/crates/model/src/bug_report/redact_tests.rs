@@ -221,6 +221,10 @@ fn a_secret_in_escaped_quotes_is_masked_whole() {
         (r#"{\"api_key\":\"one\",\"a\":1}"#, r#"{\"api_key\":[redacted],\"a\":1}"#),
         (r#"{\"max_tokens\": 4096, \"a\": \"b c\"}"#, r#"{\"max_tokens\": 4096, \"a\": \"b c\"}"#),
         (r#"curl -u \"me:\" -v"#, r#"curl -u \"me:\" -v"#),
+        // Text right behind the closing quote belongs to the password.
+        (r#"tool --password=\"\"hunter2 -v"#, "tool --password=[redacted] -v"),
+        (r#"tool --password=\"one\"two -v"#, "tool --password=[redacted] -v"),
+        (r#"{\"Cookie\": \"id=one; id=two\"}"#, r#"{\"Cookie\": [redacted]"#),
     ] {
         assert_eq!(redact_line(line), masked);
     }
