@@ -95,7 +95,8 @@ pub fn replace_node(root: &PaneNode, target_id: &str, replacement: &PaneNode) ->
 }
 
 /// Remove a node; a split left with one child becomes that child, and the
-/// survivors' sizes scale back up to the split's former total.
+/// survivors' sizes scale back up to the split's former total. A child that
+/// became a split of this direction joins its parent's group.
 pub fn remove_node(root: &PaneNode, target_id: &str) -> Option<PaneNode> {
     if root.id() == target_id {
         return None;
@@ -119,12 +120,25 @@ pub fn remove_node(root: &PaneNode, target_id: &str) -> Option<PaneNode> {
                 .collect();
             let surviving_total = sum(&sizes, 0.0);
             let total_original = sum(&split.sizes, 0.0);
+            let mut children = Vec::new();
+            let mut joined = Vec::new();
+            for ((node, _), size) in surviving.into_iter().zip(&sizes) {
+                let size = (size / surviving_total) * total_original;
+                match node {
+                    PaneNode::Split(inner) if inner.direction == split.direction => {
+                        let inner_total = sum(&inner.sizes, 0.0);
+                        joined.extend(inner.sizes.iter().map(|part| size * (part / inner_total)));
+                        children.extend(inner.children);
+                    }
+                    other => {
+                        children.push(other);
+                        joined.push(size);
+                    }
+                }
+            }
             Some(PaneNode::Split(Split {
-                children: surviving.into_iter().map(|(node, _)| node).collect(),
-                sizes: sizes
-                    .iter()
-                    .map(|size| (size / surviving_total) * total_original)
-                    .collect(),
+                children,
+                sizes: joined,
                 ..split.clone()
             }))
         }
@@ -334,8 +348,8 @@ pub fn sibling_focus(root: &PaneNode, pane_id: &str, fallback: &str) -> String {
 }
 
 /// Close `tab_id` in `pane_id`; an emptied pane collapses into its sibling
-/// (focus moves there) unless it is the only pane. `None` when the tab is not
-/// in that pane.
+/// (which takes the focus if the pane had it) unless it is the only pane.
+/// `None` when the tab is not in that pane.
 pub fn close_tab_in_workspace(
     workspace: &ProjectWorkspace,
     pane_id: &str,
@@ -368,7 +382,12 @@ pub fn close_tab_in_workspace(
     let removed = removed?;
     let emptied = find_leaf(&root, pane_id).is_some_and(|leaf| leaf.tabs.is_empty());
     if emptied && leaves(&root).len() > 1 {
-        let active_pane_id = sibling_focus(&root, pane_id, &workspace.active_pane_id);
+        let active = &workspace.active_pane_id;
+        let active_pane_id = if active != pane_id && find_leaf(&root, active).is_some() {
+            active.clone()
+        } else {
+            sibling_focus(&root, pane_id, active)
+        };
         root = remove_node(&root, pane_id).unwrap_or_else(|| create_leaf(ids, Vec::new(), None));
         let fullscreen_pane_id =
             resolve_fullscreen_pane_id(&root, workspace.fullscreen_pane_id.as_deref());

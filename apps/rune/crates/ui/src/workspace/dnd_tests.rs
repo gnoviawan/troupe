@@ -325,3 +325,47 @@ fn the_record_round_trips_unchanged_when_nothing_moves() {
         written
     );
 }
+
+/// The divider between two panes moves those two. After a pane below them closed, panes that now stand in one row must
+/// behave as one row, or the divider also moves the pane further on.
+#[test]
+fn a_divider_moves_only_its_neighbours_after_a_pane_below_them_closed() {
+    let mut rt = seeded();
+    rt.state.ws.step(Event::AddEditorTab("/p/c.md".into(), None));
+    rt.invalidate();
+    settle(&mut rt);
+    // git | c.md | a.md in a row, with b.md under the first two.
+    let drop_on = |rt: &mut Runtime<S>, tab: &str, pane: &str, at: (f32, f32)| {
+        let from = rt.find(tab).unwrap_or_else(|| panic!("no {tab}"));
+        let [x, y, w, h] = rect(rt, &format!("pane-content-{pane}"));
+        drag(rt, from, (x + w * at.0, y + h * at.1), |_| {});
+        rt.settle_all();
+        rt.frame(0.5);
+        let tab = tab.strip_prefix("tab-").expect("a tab key");
+        store::find_pane_containing_tab(rt.state.ws.root(), tab).expect("the dropped tab").id.clone()
+    };
+    let git = drop_on(&mut rt, "tab-git-/p", "left", (0.05, 0.5));
+    drop_on(&mut rt, "tab-edit-/p/b.md", &git, (0.5, 0.95));
+    let middle = drop_on(&mut rt, "tab-edit-/p/c.md", &git, (0.95, 0.5));
+    let width = |rt: &Runtime<S>, pane: &str| rect(rt, &format!("pane-content-{pane}"))[2];
+    let open = [&git, &middle, "left"].map(|pane| width(&rt, pane));
+    tap(&mut rt, "tab-close-edit-/p/b.md");
+    rt.settle_all();
+    rt.frame(1.0);
+    let before = [&git, &middle, "left"].map(|pane| width(&rt, pane));
+    assert!(open.iter().zip(before).all(|(open, before)| (open - before).abs() < 1.5), "the close itself moves nothing: {open:?}, {before:?}");
+
+    // The divider at the right edge of the middle pane.
+    let [x, _, w, _] = rect(&rt, &format!("pane-content-{middle}"));
+    let handle = rt
+        .elements()
+        .into_iter()
+        .filter(|e| !e.exiting && e.key.as_deref().is_some_and(|key| key.starts_with("resize-")))
+        .map(|e| (e.rect[0] + e.rect[2] / 2.0, e.rect[1] + e.rect[3] / 2.0))
+        .find(|(at, _)| (at - (x + w)).abs() < 4.0)
+        .expect("the divider");
+    drag(&mut rt, handle, (handle.0 + 60.0, handle.1), |_| {});
+    let after = [&git, &middle, "left"].map(|pane| width(&rt, pane));
+    let moved: Vec<f32> = after.iter().zip(before).map(|(after, before)| (after - before).round()).collect();
+    assert_eq!(moved, [0.0, 60.0, -60.0], "{before:?} became {after:?}");
+}
