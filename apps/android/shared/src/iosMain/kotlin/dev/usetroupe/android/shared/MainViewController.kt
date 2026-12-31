@@ -21,7 +21,6 @@ import platform.UIKit.UIViewAutoresizingFlexibleWidth
 import platform.UIKit.UIViewController
 import platform.UIKit.addChildViewController
 import platform.UIKit.didMoveToParentViewController
-import platform.UIKit.setNeedsStatusBarAppearanceUpdate
 
 /** The whole app, for the window that `apps/ios` opens. */
 fun MainViewController(): UIViewController = AppController()
