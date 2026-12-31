@@ -71,6 +71,8 @@ function applyRosterDelta(state: AcpState, delta: AgentsWatchDelta): void {
     publishComuPolicyChange(delta.payload)
     return
   }
+  // Live Codex limits, which only the Rune client shows. This client polls them.
+  if (delta?.event === 'codex_usage_update') return
   if (delta?.event === 'automation_changed') {
     publishAutomationChange(delta.payload)
     return
