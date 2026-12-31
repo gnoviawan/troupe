@@ -19,6 +19,7 @@ import platform.Foundation.NSURLSessionConfiguration
 import platform.Foundation.NSURLSessionTask
 import platform.Foundation.NSURLSessionTaskDelegateProtocol
 import platform.Foundation.NSUUID
+import platform.Foundation.downloadTaskWithRequest
 import platform.darwin.NSObject
 
 /** [WebMedia] over `NSURLSession`: the body goes to a file first and is lent from there. Its redirects may not leave https. */
@@ -31,7 +32,7 @@ internal class UrlSessionWebMedia : WebMedia {
 
     override suspend fun <T : Any> read(url: String, use: suspend (MediaSource) -> T?): T? {
         val address = NSURL.URLWithString(url)?.takeIf { it.scheme?.lowercase() == "https" } ?: return null
-        val got = suspendCancellableCoroutine { fetch(address, it) } ?: return null
+        val got = suspendCancellableCoroutine<Got?> { fetch(address, it) } ?: return null
         return withContext(ioDispatcher) {
             try {
                 FileSystem.SYSTEM.source(got.file).buffer().use { use(MediaSource(got.mime, got.length, it)) }
