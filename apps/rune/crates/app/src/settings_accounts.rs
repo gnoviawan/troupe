@@ -889,7 +889,10 @@ fn meter(t: &Tokens, key: String, m: &Meter, now: f64) -> El {
         .gap(6.0)
         .items_stretch()
         .child(line)
-        .child(bar_at(t, m, m.elapsed(now)))
+        .child(match m.elapsed(now) {
+            Some(elapsed) => bar_at(t, m, Some(elapsed)).help(format!("{}% used, {}% of the time has passed", m.percent.round(), (elapsed * 100.0).round())),
+            None => bar_at(t, m, None),
+        })
 }
 
 /// The ⋯ menu (`ClaudeAccountActions` and its Codex and Antigravity twins).

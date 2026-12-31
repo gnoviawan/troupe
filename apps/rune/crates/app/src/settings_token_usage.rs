@@ -2,14 +2,15 @@
 //! transcripts on the host. The sums are `model::settings::token_usage`.
 
 use model::settings::accounts::Provider;
-use model::settings::token_usage::{History, RANGES, Range, Tokens as Count};
+use model::settings::token_usage::{History, Model, PERIODS, Period, Range, Tokens as Count};
 use rune::{El, col, el, row, text};
 use serde_json::{Value, json};
 use theme::Tokens;
 use troupe_protocol::ws::{WsError, WsRequestType};
 use ui::composer::controls::token_count;
-use ui::settings::{Heading, Layout, card, segmented};
-use ui::type_::{TEXT_XS, TEXT_XS_MEDIUM, sans};
+use ui::base::diff_stat_counts::tabular;
+use ui::settings::{Heading, Layout, card, empty_state, segmented};
+use ui::type_::{TEXT_XS, TEXT_XS_MEDIUM, floored, sans};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
@@ -21,16 +22,22 @@ const CHART: f32 = 96.0;
 const MODELS: usize = 5;
 const DAY_MS: f64 = 86_400_000.0;
 
-#[derive(Default)]
 pub(crate) struct TokenUse {
     history: Option<History>,
-    /// An index into `RANGES`; 0 is a week.
+    /// An index into `PERIODS`.
     range: usize,
-    /// The day the reader picked, in days before today.
-    day: Option<usize>,
+    /// The bar the reader picked, counted back from today's.
+    picked: Option<usize>,
     all_models: bool,
     loading: bool,
     failed: bool,
+}
+
+impl Default for TokenUse {
+    fn default() -> Self {
+        // A month: long enough to show a habit, short enough to press a day.
+        Self { history: None, range: 1, picked: None, all_models: false, loading: false, failed: false }
+    }
 }
 
 impl State {
@@ -44,7 +51,7 @@ impl State {
         let offset = crate::ids::utc_offset_minutes(crate::ids::now_ms());
         self.call(
             WsRequestType::ListTokenUsage,
-            json!({ "days": RANGES[RANGES.len() - 1], "utcOffsetMinutes": offset }),
+            json!({ "days": PERIODS[PERIODS.len() - 1].days, "utcOffsetMinutes": offset }),
             Pending::Accounts(AccountsCall::TokenUse),
         );
     }
@@ -66,42 +73,45 @@ impl State {
 
 pub(crate) fn section(s: &State, t: &'static Tokens) -> El {
     let use_ = &s.accounts_ui.token_use;
-    let labels = RANGES.map(|days| format!("{days} days"));
-    let options: Vec<(&str, Option<usize>)> = labels.iter().map(|l| (l.as_str(), None)).collect();
-    let range = segmented(t, "token-range", "Days shown", &options, use_.range, false, |i, option| {
+    let period = PERIODS[use_.range];
+    let options = PERIODS.map(|p| (p.label, None));
+    let ranges = segmented(t, "token-range", "Period", &options, use_.range, false, |i, option| {
         option.on_press(move |s: &mut State| {
             let use_ = &mut s.accounts_ui.token_use;
             use_.range = i;
-            use_.day = None;
+            use_.picked = None;
         })
     });
-    let heading = Heading {
-        title: "Token use",
-        description: "From the chat files of Claude Code and Codex.",
-        ..Heading::default()
-    };
+    let heading = Heading { title: "Token use", description: "Counted from the chat files of Claude Code and Codex.", ..Heading::default() };
     let body = match &use_.history {
         Some(history) => {
-            let range = history.range(RANGES[use_.range]);
-            if range.models.is_empty() { message(t, &format!("No tokens used in the last {} days.", range.days.len()), None) } else { filled(s, t, history, &range) }
+            let range = history.range(period);
+            if range.models.is_empty() {
+                let title = format!("No tokens used in the last {}", period.label);
+                empty_state(t, "token-empty", "History", &title, "Use shows here after a chat with Claude Code or Codex.", None)
+            } else {
+                filled(s, t, history, period, &range)
+            }
         }
         None if use_.failed => {
-            let retry = Button::new("Try again").variant(ButtonVariant::Outline).size(ButtonSize::Xs).build(t).key("token-retry").on_press(State::token_usage_read);
-            message(t, "Token use could not be read.", Some(retry))
+            let size = if ui::pointer::coarse() { ButtonSize::Touch } else { ButtonSize::Xs };
+            let retry = Button::new("Try again").variant(ButtonVariant::Outline).size(size).build(t).key("token-retry").on_press(State::token_usage_read);
+            empty_state(t, "token-failed", "AlertCircle", "Could not read token use", "Troupe reads the chat files on the computer it runs on.", Some(retry))
         }
         None => loading(t),
     };
     // Beside the stacked heading of a narrow page the ranges have no room: they lead the card.
-    let (beside, above) = if ui::settings::split() { (vec![range], None) } else { (Vec::new(), Some(row().child(range))) };
+    let (beside, above) = if ui::settings::split() { (vec![ranges], None) } else { (Vec::new(), Some(row().child(ranges))) };
     ui::settings::section(t, "token-use", heading, Layout::Split, beside, above.into_iter().chain([body]).collect())
 }
 
-fn filled(s: &State, t: &'static Tokens, history: &History, range: &Range) -> El {
+fn filled(s: &State, t: &'static Tokens, history: &History, period: Period, range: &Range) -> El {
     let use_ = &s.accounts_ui.token_use;
-    let days = range.days.len();
-    let shown = use_.day.filter(|ago| *ago < days);
-    let count = shown.map_or(range.total, |ago| range.days[days - 1 - ago]);
-    let when = shown.map_or_else(|| format!("tokens in the last {days} days"), |ago| format!("tokens on {}", day_name(ago)));
+    let bars = range.bars.len();
+    let picked = use_.picked.filter(|back| *back < bars).map(|back| bars - 1 - back);
+    // The figure and the models answer for the same days: the picked bar, or the whole period.
+    let count = picked.map_or(range.total, |i| range.bars[i]);
+    let when = picked.map_or_else(|| format!("tokens in the last {}", period.label), |i| spoken(period, bars - 1 - i));
     let mut rows = vec![
         col()
             .key("token-chart-card")
@@ -110,15 +120,17 @@ fn filled(s: &State, t: &'static Tokens, history: &History, range: &Range) -> El
             .gap(16.0)
             .items_stretch()
             .child(figure(t, count, &when))
-            .child(chart(t, range, shown)),
+            .child(chart(t, period, range, picked)),
     ];
     let listed = if use_.all_models { range.models.len() } else { MODELS };
-    rows.extend(range.models.iter().take(listed).map(|(agent, model, tokens)| model_row(s, t, *agent, model, *tokens)));
+    // The order stays the period's, so a press on a bar changes numbers and moves no row.
+    rows.extend(range.models.iter().take(listed).map(|m| model_row(s, t, m, picked.map_or(m.total, |i| m.bars[i]))));
     let mut out = col().key("token-use-body").w_full().gap(8.0).items_stretch().child(card(t, "token-card", rows));
     if range.models.len() > MODELS {
         let all = use_.all_models;
         let words = if all { "Show fewer models".to_owned() } else { format!("Show all {} models", range.models.len()) };
-        let toggle = Button::new(words).variant(ButtonVariant::Ghost).size(ButtonSize::Xs).build(t).key("token-models").on_press(move |s: &mut State| s.accounts_ui.token_use.all_models = !all);
+        let size = if ui::pointer::coarse() { ButtonSize::Touch } else { ButtonSize::Xs };
+        let toggle = Button::new(words).variant(ButtonVariant::Ghost).size(size).build(t).key("token-models").on_press(move |s: &mut State| s.accounts_ui.token_use.all_models = !all);
         out = out.child(row().child(toggle));
     }
     let note = match (use_.failed, history.unread_files) {
@@ -127,45 +139,52 @@ fn filled(s: &State, t: &'static Tokens, history: &History, range: &Range) -> El
         (_, 1) => Some("1 chat file could not be read, so the count is low.".to_owned()),
         (_, n) => Some(format!("{n} chat files could not be read, so the count is low.")),
     };
-    out.children(note.map(|n| text(n).key("token-note").font(TEXT_XS).color(t.colors.muted_foreground).wrap()))
+    out.children(note.map(|n| text(n).key("token-note").font(floored(TEXT_XS)).color(t.colors.muted_foreground).wrap()))
 }
 
 /// The number, what it counts, and what it is made of.
 fn figure(t: &Tokens, count: Count, when: &str) -> El {
     let c = &t.colors;
     let parts = format!("{} input · {} output · {} cached", token_count(count.input), token_count(count.output), token_count(count.cached));
+    let quiet = |words: String| text(words).font(tabular(floored(TEXT_XS))).color(c.muted_foreground).wrap();
     col()
         .key("token-figure")
-        .gap(2.0)
-        .child(
-            row()
-                .gap(6.0)
-                .items_end()
-                .flex_wrap()
-                .child(text(token_count(count.total())).font(ui::base::diff_stat_counts::tabular(sans(24.0, 500.0, 32.0))).color(c.foreground).key("token-total"))
-                .child(text(when.to_owned()).font(TEXT_XS).color(c.muted_foreground).pb(6.0)),
-        )
-        .child(text(parts).font(ui::base::diff_stat_counts::tabular(TEXT_XS)).color(c.muted_foreground).wrap().key("token-parts"))
+        .child(text(token_count(count.total())).font(tabular(sans(24.0, 500.0, 32.0))).color(c.foreground).key("token-total").help(exact(count.total())))
+        .child(quiet(when.to_owned()).key("token-when"))
+        .child(quiet(parts).key("token-parts"))
 }
 
-/// One bar a day. A press shows that day in the figure, and a second one the whole range.
-fn chart(t: &Tokens, range: &Range, shown: Option<usize>) -> El {
+/// Every digit, with commas.
+fn exact(n: f64) -> String {
+    let digits = format!("{n:.0}");
+    let mut out = String::new();
+    for (i, d) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(d);
+    }
+    out + " tokens"
+}
+
+/// A press on a bar shows its days in the figure and the models, and a second one the period.
+fn chart(t: &Tokens, period: Period, range: &Range, picked: Option<usize>) -> El {
     let c = &t.colors;
-    let days = range.days.len();
-    let most = range.days.iter().map(Count::total).fold(0.0, f64::max).max(1.0);
-    let gap = if days > 31 { 1.0 } else { 3.0 };
-    let bars = range.days.iter().enumerate().map(|(i, day)| {
-        let ago = days - 1 - i;
-        let total = day.total();
-        let picked = shown == Some(ago);
-        let ink = if picked { c.foreground } else { c.muted_foreground.alpha(if shown.is_some() { 0.35 } else { 0.7 }) };
-        // Any use at all is a visible bar; a day without use is the bare line.
+    let bars = range.bars.len();
+    let most = range.bars.iter().map(Count::total).fold(0.0, f64::max).max(1.0);
+    let columns = range.bars.iter().enumerate().map(|(i, count)| {
+        let back = bars - 1 - i;
+        let total = count.total();
+        let on = picked == Some(i);
+        let ink = if on { c.foreground } else { c.muted_foreground.alpha(if picked.is_some() { 0.35 } else { 0.7 }) };
+        // Any use at all is a visible bar; days without use are the bare line.
         let height = if total > 0.0 { ((total / most) as f32 * CHART).max(2.0) } else { 0.0 };
         col()
-            .key(format!("token-day-{ago}"))
+            .key(format!("token-bar-{back}"))
             .role("button")
-            .label(format!("{}: {} tokens", day_name(ago), token_count(total)))
-            .help(format!("{} · {}", day_name(ago), token_count(total)))
+            .label(format!("{}: {} tokens", dates(period, back), token_count(total)))
+            .checked(on)
+            .help(format!("{} · {}", dates(period, back), token_count(total)))
             .grow(1.0)
             .min_w(0.0)
             .h_full()
@@ -174,50 +193,37 @@ fn chart(t: &Tokens, range: &Range, shown: Option<usize>) -> El {
             .radius(2.0)
             .hover(c.foreground.alpha(0.06))
             .press(c.foreground.alpha(0.1))
-            .child(el().h(height).radius(if days > 31 { 1.0 } else { 2.0 }).fill(ink))
-            .on_press(move |s: &mut State| s.accounts_ui.token_use.day = (!picked).then_some(ago))
+            .child(el().h(height).radius(2.0).fill(ink))
+            .on_press(move |s: &mut State| s.accounts_ui.token_use.picked = (!on).then_some(back))
     });
-    let end = |words: String| text(words).font(TEXT_XS).color(c.muted_foreground);
+    let end = |words: String| text(words).font(floored(TEXT_XS)).color(c.muted_foreground);
     col()
         .key("token-chart")
         .role("group")
-        .label("Tokens per day")
+        .label(if period.step == 1 { "Tokens per day" } else { "Tokens per week" })
         .w_full()
         .gap(6.0)
         .items_stretch()
-        .child(row().w_full().h(CHART).gap(gap).items_stretch().border_sides([0.0, 0.0, 0.5, 0.0], c.border).children(bars))
-        .child(row().w_full().justify_between().child(end(day_name(days - 1))).child(end("Today".into())))
+        .child(row().w_full().h(CHART).gap(3.0).items_stretch().border_sides([0.0, 0.0, 0.5, 0.0], c.border).children(columns))
+        .child(row().w_full().justify_between().child(end(day_name(period.days - 1))).child(end("Today".into())))
 }
 
-fn model_row(s: &State, t: &'static Tokens, agent: Provider, model: &str, tokens: f64) -> El {
+fn model_row(s: &State, t: &'static Tokens, m: &Model, tokens: f64) -> El {
     let c = &t.colors;
+    // An en dash for a model the picked days did not use.
+    let (words, ink) = if tokens > 0.0 { (token_count(tokens), c.foreground) } else { ("–".to_owned(), c.muted_foreground) };
     row()
-        .key(format!("token-model-{}-{model}", agent.id()))
+        .key(format!("token-model-{}-{}", m.agent.id(), m.name))
         .role("group")
-        .label(format!("{model}, {}: {} tokens", agent.heading(), token_count(tokens)))
+        .label(format!("{}, {}: {} tokens", m.name, m.agent.heading(), token_count(tokens)))
         .w_full()
         .min_h(if ui::pointer::coarse() { 44.0 } else { 36.0 })
         .px(16.0)
         .gap(8.0)
         .items_center()
-        .child(crate::agent_icons::view(s, t, &provider_data(agent), 14.0))
-        .child(text(model.to_owned()).font(TEXT_XS).color(c.foreground).single_line().truncate().min_w(0.0).grow(1.0))
-        .child(text(token_count(tokens)).font(ui::base::diff_stat_counts::tabular(TEXT_XS_MEDIUM)).color(c.foreground))
-}
-
-/// A card the height of the chart that says why there is none.
-fn message(t: &Tokens, words: &str, action: Option<El>) -> El {
-    let c = &t.colors;
-    let body = col()
-        .key("token-message")
-        .w_full()
-        .min_h(CHART)
-        .padding(16.0)
-        .gap(10.0)
-        .center()
-        .child(text(words.to_owned()).font(TEXT_XS).color(c.muted_foreground).wrap())
-        .children(action);
-    card(t, "token-card", vec![body])
+        .child(crate::agent_icons::view(s, t, &provider_data(m.agent), 14.0))
+        .child(text(m.name.clone()).font(floored(TEXT_XS)).color(c.foreground).single_line().truncate().min_w(0.0).grow(1.0))
+        .child(text(words).font(tabular(floored(TEXT_XS_MEDIUM))).color(ink))
 }
 
 /// The chart's own shape while the first read runs, so nothing moves when it lands.
@@ -231,19 +237,35 @@ fn loading(t: &Tokens) -> El {
         .padding(16.0)
         .gap(16.0)
         .items_stretch()
-        .child(col().gap(6.0).child(block(120.0, 28.0)).child(block(220.0, 12.0)))
+        .child(col().gap(8.0).child(block(96.0, 24.0)).child(block(148.0, 12.0)).child(block(220.0, 12.0)))
         .child(ui::base::skeleton::skeleton(t).w_full().h(CHART + 22.0));
     card(t, "token-card", vec![body])
 }
 
-/// "Dec 12", or "today".
+/// "Dec 12".
 fn day_name(ago: usize) -> String {
-    if ago == 0 {
-        return "today".to_owned();
-    }
     let now = crate::ids::now_ms();
     // Noon, so a clock change never lands on the day beside it.
     crate::ids::short_date(crate::ids::day_start(now) + DAY_MS / 2.0 - ago as f64 * DAY_MS, now)
+}
+
+/// The days of the bar `back` bars before the last: "Today", "Dec 12", or "Dec 6 – Dec 12".
+fn dates(period: Period, back: usize) -> String {
+    match (period.step, back) {
+        (1, 0) => "Today".to_owned(),
+        (1, _) => day_name(back),
+        (step, 0) => format!("{} – today", day_name(step - 1)),
+        (step, _) => format!("{} – {}", day_name(back * step + step - 1), day_name(back * step)),
+    }
+}
+
+/// What the figure counts while a bar is picked.
+fn spoken(period: Period, back: usize) -> String {
+    match (period.step, back) {
+        (1, 0) => "tokens today".to_owned(),
+        (1, _) => format!("tokens on {}", day_name(back)),
+        _ => format!("tokens, {}", dates(period, back)),
+    }
 }
 
 #[cfg(test)]

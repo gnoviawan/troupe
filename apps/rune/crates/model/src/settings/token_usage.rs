@@ -9,8 +9,21 @@ use serde_json::Value;
 use super::account_chip::iso_ms;
 use super::accounts::Provider;
 
-/// The ranges the page offers, in days. The last is what the host is asked for.
-pub const RANGES: [usize; 3] = [7, 30, 90];
+/// A range the page offers: its days, and how many of them one bar holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Period {
+    pub label: &'static str,
+    pub days: usize,
+    pub step: usize,
+}
+
+/// Every range is a whole number of bars. The last is what the host is asked for. A quarter in
+/// days would be bars too thin to read or to press, so it goes by the week.
+pub const PERIODS: [Period; 3] = [
+    Period { label: "7 days", days: 7, step: 1 },
+    Period { label: "30 days", days: 30, step: 1 },
+    Period { label: "12 weeks", days: 84, step: 7 },
+];
 
 const DAY_MS: f64 = 86_400_000.0;
 
@@ -53,14 +66,24 @@ pub struct History {
     pub unread_files: usize,
 }
 
+/// One model's tokens in a range.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Model {
+    pub agent: Provider,
+    pub name: String,
+    pub total: f64,
+    /// Its tokens in each bar.
+    pub bars: Vec<f64>,
+}
+
 /// One range of a history.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Range {
-    /// One entry a day, the oldest first and today last.
-    pub days: Vec<Tokens>,
+    /// The oldest first; the last one ends today.
+    pub bars: Vec<Tokens>,
     pub total: Tokens,
     /// The models by their tokens, the most first.
-    pub models: Vec<(Provider, String, f64)>,
+    pub models: Vec<Model>,
 }
 
 fn day_ms(v: &Value) -> Option<f64> {
@@ -93,18 +116,22 @@ impl History {
         })
     }
 
-    /// The last `days` days.
+    /// The days of `period`, ending today.
     #[must_use]
-    pub fn range(&self, days: usize) -> Range {
-        let mut out = Range { days: vec![Tokens::default(); days], total: Tokens::default(), models: Vec::new() };
-        let mut models: BTreeMap<(&str, &str), (Provider, f64)> = BTreeMap::new();
-        for r in self.rows.iter().filter(|r| r.ago < days) {
-            out.days[days - 1 - r.ago].add(r.tokens);
+    pub fn range(&self, period: Period) -> Range {
+        let bars = period.days / period.step;
+        let mut out = Range { bars: vec![Tokens::default(); bars], total: Tokens::default(), models: Vec::new() };
+        let mut models: BTreeMap<(&str, &str), Model> = BTreeMap::new();
+        for r in self.rows.iter().filter(|r| r.ago < period.days) {
+            let bar = bars - 1 - r.ago / period.step;
+            out.bars[bar].add(r.tokens);
             out.total.add(r.tokens);
-            models.entry((r.agent.id(), &r.model)).or_insert((r.agent, 0.0)).1 += r.tokens.total();
+            let model = models.entry((r.agent.id(), &r.model)).or_insert_with(|| Model { agent: r.agent, name: r.model.clone(), total: 0.0, bars: vec![0.0; bars] });
+            model.total += r.tokens.total();
+            model.bars[bar] += r.tokens.total();
         }
-        out.models = models.into_iter().map(|((_, model), (agent, tokens))| (agent, model.to_owned(), tokens)).collect();
-        out.models.sort_by(|a, b| b.2.total_cmp(&a.2));
+        out.models = models.into_values().collect();
+        out.models.sort_by(|a, b| b.total.total_cmp(&a.total));
         out
     }
 }
