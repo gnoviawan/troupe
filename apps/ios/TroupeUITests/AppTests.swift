@@ -10,9 +10,10 @@ final class AppTests: XCTestCase {
     private let folder = ProcessInfo.processInfo.environment["WALK_DIR"].map { URL(fileURLWithPath: $0) }
     private let computer = ProcessInfo.processInfo.environment["COMPUTER"]
     private var filming = false
+    private var missed: [String] = []
 
     override func setUpWithError() throws {
-        continueAfterFailure = false
+        continueAfterFailure = true
         try XCTSkipIf(computer == nil, "There is no computer to connect to")
     }
 
@@ -28,85 +29,103 @@ final class AppTests: XCTestCase {
         try seeded()
 
         app.launch()
-        see("Pair with a code instead", "Welcome did not come up", within: 60)
+        try need("Pair with a code instead", within: 60)
         rest(1)
         startFilm()
         rest(1)
         try picture("1-welcome")
+        try pair()
+        step("home") {
+            try need("Clean up the build cache, ", within: 30)
+            rest(2)
+            try picture("5-home")
+            app.swipeUp(velocity: .slow)
+            rest(1)
+            try picture("6-home-down")
+            app.swipeDown(velocity: .fast)
+            rest(1)
+        }
+        step("chat") {
+            try press("Add dark mode to settings, ")
+            try need("Settings has a theme switch", within: 20)
+            rest(2)
+            try picture("7-chat")
+            try press("Message")
+            rest(1)
+            try picture("8-typing")
+            app.typeText("How does it follow the phone?")
+            rest(0.5)
+            try press("Send message")
+            try need("has three places", within: 30)
+            try picture("9-answering")
+            try need("at sunset too", within: 60)
+            rest(2)
+            try picture("10-answered")
+            swipeBack()
+            try need("Search chats")
+            rest(2)
+            try picture("11-home-again")
+        }
+        step("light") {
+            try press("Settings")
+            try need("This phone")
+            rest(1)
+            try picture("12-settings")
+            _ = find("Appearance")
+            try press("Appearance")
+            try need("Same as the phone")
+            rest(1)
+            try press("Light")
+            rest(1.5)
+            try picture("13-settings-light")
+            try press("Back")
+            try need("Search chats")
+            rest(1.5)
+            try picture("14-home-light")
+        }
+        step("chat-light") {
+            try press("Add dark mode to settings, ")
+            try need("Settings has a theme switch", within: 20)
+            rest(2)
+            try picture("15-chat-light")
+            rest(1)
+        }
+        XCTAssertEqual(missed, [])
+    }
 
-        tap("I run my own server")
-        see("Allow plain LAN connections", "Settings did not open")
+    private func pair() throws {
+        try press("I run my own server")
+        try need("Allow plain LAN connections")
         rest(1)
-        tap("Allow plain LAN connections")
+        try press("Allow plain LAN connections")
         rest(1)
         try picture("2-plain-lan")
-        tap("Back")
+        try press("Back")
         rest(1)
 
-        tap("Pair with a code instead")
-        see("Paste a link or code", "The pairing page did not open")
+        try press("Pair with a code instead")
         rest(1)
-        tap("Paste a link or code")
-        let link = try XCTUnwrap(control("/pair")["link"] as? String)
-        app.typeText(link)
+        try press("Paste a link or code")
+        try app.typeText(XCTUnwrap(control("/pair")["link"] as? String))
         rest(1)
         try picture("3-pair")
-        tap("Connect")
-        see("is connected", "The computer did not connect", within: 60)
+        try press("Connect")
+        try need("is connected", within: 60)
         rest(1.5)
         try picture("4-connected")
+        try press("Open chats")
+    }
 
-        tap("Open chats")
-        see("Clean up the build cache, ", "Home did not show the chats", within: 30)
-        rest(2)
-        try picture("5-home")
-        app.swipeUp(velocity: .slow)
-        rest(1)
-        try picture("6-home-down")
-        app.swipeDown(velocity: .fast)
-        rest(1)
-
-        tap("Add dark mode to settings, ")
-        see("Settings has a theme switch", "The chat did not open", within: 20)
-        rest(2)
-        try picture("7-chat")
-
-        tap("Message")
-        rest(1)
-        try picture("8-typing")
-        app.typeText("How does it follow the phone?")
-        rest(0.5)
-        tap("Send message")
-        see("has three places", "The answer did not begin", within: 30)
-        try picture("9-answering")
-        see("at sunset too", "The answer did not end", within: 60)
-        rest(2)
-        try picture("10-answered")
-
-        swipeBack()
-        see("Search chats", "The swipe from the edge did not lead to Home")
-        rest(2)
-        try picture("11-home-again")
-
-        tap("Settings")
-        see("This phone", "Settings did not open")
-        rest(1)
-        try picture("12-settings")
-        find("Appearance").tap()
-        see("Same as the phone", "The themes did not open")
-        rest(1)
-        tap("Light")
-        rest(1.5)
-        try picture("13-settings-light")
-        tap("Back")
-        see("Search chats", "Back did not lead to Home")
-        rest(1.5)
-        try picture("14-home-light")
-        tap("Add dark mode to settings, ")
-        see("at sunset too", "The chat did not open again", within: 20)
-        rest(2)
-        try picture("15-chat-light")
-        rest(1)
+    /// A part of the walk. One that fails leaves its picture and what was on the screen, and the walk goes on from Home.
+    private func step(_ name: String, _ walk: () throws -> Void) {
+        do {
+            try walk()
+        } catch {
+            missed.append("\(name): \(error)")
+            keepFailure(name)
+            app.launch()
+            try? home()
+        }
     }
 
     /// After testWalk, by name, which has paired: every main screen, dark and light. The pictures have the names of
@@ -115,7 +134,6 @@ final class AppTests: XCTestCase {
         app.launch()
         try settings("Appearance")
         try press("System")
-        var missed: [String] = []
         for theme in ["dark", "light"] {
             XCUIDevice.shared.appearance = theme == "dark" ? .dark : .light
             for (name, open) in screens {
@@ -124,9 +142,9 @@ final class AppTests: XCTestCase {
                     try open()
                     rest(1.5)
                     try picture("\(name)-\(theme)")
-                } catch let missing as Missing {
-                    missed.append("\(name)-\(theme): no \(missing.words)")
-                    try picture("\(name)-\(theme)-missed")
+                } catch {
+                    missed.append("\(name)-\(theme): \(error)")
+                    keepFailure("\(name)-\(theme)")
                 }
             }
         }
@@ -168,11 +186,8 @@ final class AppTests: XCTestCase {
 
     /// Here and not at the end of the walk: a walk that fails is worth seeing too, and the app is still open.
     override func tearDown() {
+        if testRun?.hasSucceeded == false { keepFailure("end") }
         guard filming, let folder else { return }
-        if testRun?.hasSucceeded == false {
-            try? picture("failed")
-            try? app.debugDescription.write(to: folder.appendingPathComponent("failed.txt"), atomically: true, encoding: .utf8)
-        }
         FileManager.default.createFile(atPath: folder.appendingPathComponent("walked").path, contents: nil)
         wait(for: "filmed")
     }
@@ -214,14 +229,21 @@ final class AppTests: XCTestCase {
         app.windows.firstMatch.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch
     }
 
-    private func see(_ words: String, _ otherwise: String, within seconds: TimeInterval = 10) {
-        XCTAssertTrue(part(words).waitForExistence(timeout: seconds), otherwise)
+    private struct Missing: Error {
+        let words: String
     }
 
-    /// What is called [words], or else what says them.
-    private func tap(_ words: String) {
+    private func need(_ words: String, within seconds: TimeInterval = 15) throws {
+        guard part(words).waitForExistence(timeout: seconds) else { throw Missing(words: words) }
+    }
+
+    /// Puts a finger on what is called [words], or else on what says them. Its place and not the element, since
+    /// words inside of a field or a button take no touch of their own.
+    private func press(_ words: String) throws {
+        try need(words)
+        rest(0.3)
         let named = app.windows.firstMatch.descendants(matching: .any).matching(NSPredicate(format: "label == %@", words)).firstMatch
-        (named.exists ? named : part(words)).tap()
+        (named.exists ? named : part(words)).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
     }
 
     /// Scrolls down to it.
@@ -239,20 +261,6 @@ final class AppTests: XCTestCase {
     }
 
     // MARK: A screen for its picture
-
-    private struct Missing: Error {
-        let words: String
-    }
-
-    private func need(_ words: String) throws {
-        guard part(words).waitForExistence(timeout: 15) else { throw Missing(words: words) }
-    }
-
-    private func press(_ words: String) throws {
-        try need(words)
-        rest(0.3)
-        tap(words)
-    }
 
     /// Home, once the app has its computer. A cold start can come back on the chat that was open last.
     private func home() throws {
@@ -294,6 +302,13 @@ final class AppTests: XCTestCase {
         let shot = XCUIScreen.main.screenshot()
         guard let folder else { return }
         try shot.pngRepresentation.write(to: folder.appendingPathComponent("\(name).png"))
+    }
+
+    /// `failed-<name>`: the screen, and every element on it.
+    private func keepFailure(_ name: String) {
+        try? picture("failed-\(name)")
+        guard let folder else { return }
+        try? app.debugDescription.write(to: folder.appendingPathComponent("failed-\(name).txt"), atomically: true, encoding: .utf8)
     }
 
     private func startFilm() {
