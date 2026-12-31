@@ -11,6 +11,7 @@ import dev.usetroupe.android.fakes.FakeWorkspace
 import dev.usetroupe.android.fakes.Fixtures
 import dev.usetroupe.android.fakes.Fixtures.HOST_A
 import dev.usetroupe.android.fakes.Fixtures.HOST_B
+import dev.usetroupe.android.fakes.QuietPhone
 import dev.usetroupe.android.nav.AppViewModels
 import dev.usetroupe.android.nav.InMemoryLastPlaceStore
 import dev.usetroupe.android.nav.LastPlace
@@ -86,7 +87,7 @@ class NoticeTapRouteTest {
                         slowDisk?.await()
                         last
                     },
-                    onOpenUrl = {},
+                    phone = QuietPhone,
                     onExit = {},
                     noticeTaps = taps,
                     onShowing = { chatId ->

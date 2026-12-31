@@ -1,14 +1,10 @@
 package dev.usetroupe.android.nav
 
-import android.Manifest
-import android.content.pm.PackageManager
 import androidx.compose.foundation.background
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.usetroupe.android.core.design.PageLoading
 import dev.usetroupe.android.core.design.TroupeTheme
@@ -19,9 +15,9 @@ import dev.usetroupe.android.feature.hosts.PairingCodeScreen
 import dev.usetroupe.android.feature.hosts.ScanQrEvent
 import dev.usetroupe.android.feature.hosts.ScanQrScreen
 import dev.usetroupe.android.feature.hosts.WelcomeScreen
-import dev.usetroupe.android.feature.hosts.openAppSettings
 import dev.usetroupe.android.feature.hosts.rememberCameraPermissionPrompt
 import dev.usetroupe.android.feature.projects.shell.ShellEvent
+import dev.usetroupe.android.platform.Phone
 import dev.usetroupe.android.ui.HostsNav
 import dev.usetroupe.android.ui.HostsViewModel
 import kotlinx.coroutines.CoroutineScope
@@ -102,7 +98,7 @@ internal fun HostsPage(app: NavScope, route: HostsRoute) {
             val state by hosts.code.collectAsStateWithLifecycle()
             PairingCodeScreen(state, hosts::onPairingCode)
         }
-        HostsRoute.ScanQr -> ScanPane(hosts, app.scanPreview)
+        HostsRoute.ScanQr -> ScanPane(hosts, app.phone, app.scanPreview)
         HostsRoute.Computers -> ComputersPage(app)
         is HostsRoute.Computer -> ComputerPage(app, route.hostId)
         HostsRoute.Devices -> DevicesPage(app)
@@ -132,22 +128,19 @@ internal fun CoroutineScope.collectHosts(app: NavScope) {
 }
 
 @Composable
-private fun ScanPane(hosts: HostsViewModel, preview: (@Composable (Modifier, Boolean, (String) -> Unit) -> Unit)?) {
-    val context = LocalContext.current
+private fun ScanPane(hosts: HostsViewModel, phone: Phone, preview: (@Composable (Modifier, Boolean, (String) -> Unit) -> Unit)?) {
     val state by hosts.scan.collectAsStateWithLifecycle()
     val prompt = rememberCameraPermissionPrompt { granted ->
         hosts.onScan(if (granted) ScanQrEvent.PermissionGranted else ScanQrEvent.PermissionDenied)
     }
     LaunchedEffect(Unit) {
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
-            hosts.onScan(ScanQrEvent.PermissionGranted)
-        }
+        if (phone.cameraAllowed) hosts.onScan(ScanQrEvent.PermissionGranted)
     }
     val onEvent: (ScanQrEvent) -> Unit = { event ->
         hosts.onScan(event)
         when (event) {
             ScanQrEvent.RequestPermission -> prompt()
-            ScanQrEvent.OpenSettings -> openAppSettings(context)
+            ScanQrEvent.OpenSettings -> phone.openAppSettings()
             else -> Unit
         }
     }

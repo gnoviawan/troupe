@@ -24,6 +24,7 @@ import dev.usetroupe.android.fakes.FakeMediaHost
 import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.FakeWorkspace
 import dev.usetroupe.android.fakes.Fixtures
+import dev.usetroupe.android.fakes.QuietPhone
 import dev.usetroupe.android.fakes.WorkFixtures
 import dev.usetroupe.android.feature.chat.transcript.media.LocalMediaLoader
 import dev.usetroupe.android.feature.chat.work.WorkEvent
@@ -71,7 +72,7 @@ class AgentPictureTest {
         composeRule.setContent {
             TroupeTheme(dark = true, reducedMotion = true) {
                 CompositionLocalProvider(LocalMediaLoader provides app.vms.chat.mediaLoader) {
-                    TroupeApp(vms = app.vms, lastChat = { app.places.load().chatId }, onOpenUrl = {}, onExit = {})
+                    TroupeApp(vms = app.vms, lastChat = { app.places.load().chatId }, phone = QuietPhone, onExit = {})
                 }
             }
         }

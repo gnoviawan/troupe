@@ -40,6 +40,7 @@ import dev.usetroupe.android.fakes.FakeSignIn
 import dev.usetroupe.android.fakes.FakeWorkspace
 import dev.usetroupe.android.fakes.FakeWorkspaceApi
 import dev.usetroupe.android.fakes.Fixtures
+import dev.usetroupe.android.fakes.QuietPhone
 import dev.usetroupe.android.fakes.WorkFixtures
 import dev.usetroupe.android.feature.chat.composer.ComposerDraft
 import dev.usetroupe.android.feature.chat.composer.ComposerEvent
@@ -140,7 +141,7 @@ class AppRoutesScreenshotTest {
     private fun show(app: App, name: String, dark: Boolean = true, before: () -> Unit = {}) {
         composeRule.setContent {
             TroupeTheme(dark = dark, reducedMotion = true) {
-                TroupeApp(vms = app.vms, lastChat = { app.places.load().chatId }, onOpenUrl = {}, onExit = {})
+                TroupeApp(vms = app.vms, lastChat = { app.places.load().chatId }, phone = QuietPhone, onExit = {})
             }
         }
         composeRule.waitForIdle()
@@ -162,7 +163,7 @@ class AppRoutesScreenshotTest {
         val restoration = StateRestorationTester(composeRule)
         restoration.setContent {
             TroupeTheme(dark = true, reducedMotion = true) {
-                TroupeApp(vms = app.vms, lastChat = { app.places.load().chatId }, onOpenUrl = {}, onExit = {})
+                TroupeApp(vms = app.vms, lastChat = { app.places.load().chatId }, phone = QuietPhone, onExit = {})
             }
         }
         composeRule.waitForIdle()

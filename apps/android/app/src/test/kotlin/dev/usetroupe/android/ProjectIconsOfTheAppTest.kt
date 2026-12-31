@@ -30,6 +30,7 @@ import dev.usetroupe.android.fakes.FakeHostsPort
 import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.FakeWorkspace
 import dev.usetroupe.android.fakes.Fixtures
+import dev.usetroupe.android.fakes.QuietPhone
 import dev.usetroupe.android.nav.TroupeApp
 import dev.usetroupe.android.ui.HostProjectLooks
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -70,7 +71,7 @@ class ProjectIconsOfTheAppTest {
         val studio = computer(Fixtures.HOST_A, orange)
         val app = AppRoutesScreenshotTest.App(FakeHostsPort(saved = listOf(Fixtures.host(Fixtures.HOST_A, "Studio")), signedIn = true), FakeSessions(studio))
         composeRule.setContent {
-            TroupeTheme(dark = true, reducedMotion = true) { TroupeApp(vms = app.vms, lastChat = { null }, onOpenUrl = {}, onExit = {}) }
+            TroupeTheme(dark = true, reducedMotion = true) { TroupeApp(vms = app.vms, lastChat = { null }, phone = QuietPhone, onExit = {}) }
         }
         composeRule.waitForIdle()
         composeRule.onNode(hasContentDescription("Studio", substring = true) and hasContentDescription("Change", substring = true) and hasClickAction()).performClick()

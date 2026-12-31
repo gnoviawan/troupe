@@ -1,7 +1,7 @@
 package dev.usetroupe.android
 
-import android.app.Application
 import dev.usetroupe.android.bench.BenchGraph
+import dev.usetroupe.android.platform.PhoneServices
 
 /**
  * The `benchmark*` and `nonMinified*` build types only: an in-app host with a fixed large
@@ -9,4 +9,4 @@ import dev.usetroupe.android.bench.BenchGraph
  * or release.
  */
 @Suppress("UNUSED_PARAMETER")
-internal fun createAppGraph(app: Application): AppGraph = BenchGraph()
+internal fun createAppGraph(phone: PhoneServices): AppGraph = BenchGraph()

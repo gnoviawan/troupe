@@ -14,6 +14,7 @@ import dev.usetroupe.android.fakes.FakeHostsPort
 import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.FakeWorkspace
 import dev.usetroupe.android.fakes.Fixtures
+import dev.usetroupe.android.fakes.QuietPhone
 import dev.usetroupe.android.feature.projects.shell.ShellEvent
 import dev.usetroupe.android.nav.TroupeApp
 import kotlinx.coroutines.CoroutineScope
@@ -40,7 +41,7 @@ class PageAfterRotationTest {
         val app = AppRoutesScreenshotTest.App(FakeHostsPort(saved = listOf(Fixtures.host(Fixtures.HOST_A, "Studio")), signedIn = true), FakeSessions(ws))
         restoration.setContent {
             TroupeTheme(dark = true, reducedMotion = true) {
-                TroupeApp(vms = app.vms, lastChat = { app.places.load().chatId }, onOpenUrl = {}, onExit = {})
+                TroupeApp(vms = app.vms, lastChat = { app.places.load().chatId }, phone = QuietPhone, onExit = {})
             }
         }
         composeRule.waitForIdle()

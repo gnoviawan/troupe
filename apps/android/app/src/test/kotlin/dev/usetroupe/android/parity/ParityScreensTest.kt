@@ -14,6 +14,7 @@ import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.fakes.FakeHostsPort
 import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.FakeSignIn
+import dev.usetroupe.android.fakes.QuietPhone
 import dev.usetroupe.android.feature.projects.shell.ShellEvent
 import dev.usetroupe.android.nav.AppViewModels
 import dev.usetroupe.android.nav.InMemoryLastPlaceStore
@@ -93,7 +94,7 @@ class ParityScreensTest {
     private fun capture(name: String, app: App, dark: Boolean = true, reach: () -> Unit = {}) {
         composeRule.setContent {
             TroupeTheme(dark = dark, reducedMotion = true) {
-                TroupeApp(vms = app.vms, lastChat = { app.places.load().chatId }, onOpenUrl = {}, onExit = {})
+                TroupeApp(vms = app.vms, lastChat = { app.places.load().chatId }, phone = QuietPhone, onExit = {})
             }
         }
         composeRule.waitForIdle()

@@ -2,6 +2,7 @@ package dev.usetroupe.android.nav
 
 import android.content.ClipDescription
 import android.content.ClipboardManager
+import dev.usetroupe.android.platform.copyText
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
