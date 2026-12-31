@@ -15,8 +15,8 @@ const MONTHS: [&str; 12] = [
 fn local(ms: i64) -> Option<(Minute, usize)> {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        use chrono::{Datelike, Local, TimeZone, Timelike};
-        let at = Local.timestamp_millis_opt(ms).single()?;
+        use chrono::{Datelike, TimeZone, Timelike};
+        let at = crate::ids::local_zone().timestamp_millis_opt(ms).single()?;
         let minute = Minute {
             year: i64::from(at.year()),
             month: at.month() as u8,
@@ -52,8 +52,8 @@ pub(super) fn minute(ms: i64) -> Minute {
 pub(super) fn moment_ms(at: Minute) -> Option<i64> {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        use chrono::{Local, TimeZone};
-        Local
+        use chrono::TimeZone;
+        crate::ids::local_zone()
             .with_ymd_and_hms(
                 i32::try_from(at.year).ok()?,
                 u32::from(at.month),

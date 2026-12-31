@@ -556,9 +556,10 @@ pub(super) fn choice_option(t: &Tokens, phone: bool, name: &str, on: bool) -> El
 fn day_month(ms: u64, now: u64) -> Option<String> {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        use chrono::{Datelike, Local, TimeZone};
-        let at = Local.timestamp_millis_opt(i64::try_from(ms).ok()?).single()?;
-        let today = Local.timestamp_millis_opt(i64::try_from(now).ok()?).single()?;
+        use chrono::{Datelike, TimeZone};
+        let zone = crate::ids::local_zone();
+        let at = zone.timestamp_millis_opt(i64::try_from(ms).ok()?).single()?;
+        let today = zone.timestamp_millis_opt(i64::try_from(now).ok()?).single()?;
         Some(at.format(if at.year() == today.year() { "%-d %b" } else { "%-d %b %Y" }).to_string())
     }
     #[cfg(target_arch = "wasm32")]

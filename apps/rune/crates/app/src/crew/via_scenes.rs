@@ -20,10 +20,10 @@ pub(super) fn chat(s: &mut State, rows: &[(&str, &str, &str, bool)]) {
     s.crew.enter(CrewPage::Member { id: "raka".into() });
     s.crew.member_chat = MemberChat::Open { member_id: "raka".into(), chat_id: "crew-raka".into() };
     s.session.chat.loaded.insert("crew-raka".into());
-    let began = super::routine_scenes::earlier_today(15 * 60_000);
+    let now = crate::ids::now_ms() as i64;
     let messages = rows.iter().zip(1..).map(|((id, role, words, from_phone), n)| {
         let blocks = json!([{"type": "text", "text": words}]);
-        let mut row = json!({"id": id, "role": role, "blocks": blocks, "streaming": false, "timestamp": began + n * 60_000});
+        let mut row = json!({"id": id, "role": role, "blocks": blocks, "streaming": false, "timestamp": now - 900_000 + n * 60_000});
         if *from_phone {
             row["via"] = json!("telegram");
         }
