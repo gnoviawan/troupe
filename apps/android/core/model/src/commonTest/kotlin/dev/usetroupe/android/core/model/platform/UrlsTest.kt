@@ -45,14 +45,30 @@ class UrlsTest {
             "HTTPS://Studio.local" to ("Studio.local" to -1),
             "https://my-box:443/" to ("my-box" to 443),
             "https://name:secret@box.example.com" to ("box.example.com" to -1),
-            "https://my_box:8188" to (null to -1),
+            "https://a.:80" to ("a." to 80),
+            "https://123" to ("123" to -1),
             "/only/a/path" to (null to -1),
+            "http://192.168.1:80" to (null to -1),
+            "http://300.1.1.1" to (null to -1),
+            "http://1.2.3.4." to (null to -1),
+            "http://a..b" to (null to -1),
+            "http://box-.local" to (null to -1),
+            "http://box.1a" to (null to -1),
+            "http://%41bc:80" to (null to -1),
         )
         for ((text, expected) in hosts) {
             val uri = assertNotNull(parseUri(text), text)
             assertEquals(expected.first, uri.host, text)
-            if (uri.host != null) assertEquals(expected.second, uri.port, text)
+            assertEquals(expected.second, uri.port, text)
         }
+    }
+
+    @Test
+    fun readsTheUserAsItIsWritten() {
+        assertEquals("na%40me:sec%3Aret", parseUri("https://na%40me:sec%3Aret@box.example.com")?.rawUserInfo)
+        assertEquals("name", parseUri("https://name@box.example.com")?.rawUserInfo)
+        assertNull(parseUri("https://box.example.com")?.rawUserInfo)
+        assertNull(parseUri("https://name@a..b")?.rawUserInfo)
     }
 
     @Test

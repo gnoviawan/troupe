@@ -42,4 +42,10 @@ class SameAsJavaTest {
         val java = runCatching { Base64.getMimeDecoder().decode(text) }.getOrNull()
         if (java != null) assertContentEquals(java, decodeLooseBase64(text), text)
     }
+
+    /** Android's `java.net.URI` takes the `_`; this one is the JDK's. On iOS it is right too, see `IosTest`. */
+    @Test
+    fun anUnderscoreIsNoHostOnTheJdk() {
+        assertEquals(null, parseUri("http://my_box:8188")?.host)
+    }
 }
