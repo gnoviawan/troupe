@@ -100,6 +100,11 @@ impl State {
             .collect()
     }
 
+    /// Whether a quick chat, its launcher or the SSH workspace is shown over the project's panes.
+    pub(crate) fn rail_covered(&self) -> bool {
+        self.new_chat.quick.is_some() || (self.ssh.model.workspace_open && self.ssh_available())
+    }
+
     /// The chat whose row the rail marks open: the quick chat shown over the workspace, none
     /// under its launcher, else the active pane's chat. The panes keep their chats under a quick
     /// chat, so [`crate::view::active_chat_session`] alone would mark one that is not on screen.

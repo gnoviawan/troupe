@@ -70,7 +70,8 @@ pub(super) fn group_row(s: &State, t: &'static Tokens, group: &Group, folded: bo
         e.child(
             text(group.name.clone())
                 .font(TEXT_XS_MEDIUM)
-                .color(c.foreground)
+                .color(shell::row_ink(t, false))
+                .group_color(c.foreground)
                 .single_line()
                 .truncate()
                 .min_w(0.0)
@@ -222,7 +223,8 @@ pub(super) fn project_rows(
                 t,
                 &project.name,
                 lead,
-                is_active,
+                // Under a quick chat or the SSH workspace the project is not on screen.
+                is_active && !s.rail_covered(),
                 collapsed,
                 trailing,
                 worktree,

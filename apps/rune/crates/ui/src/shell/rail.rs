@@ -14,10 +14,20 @@ const ROW: f32 = 30.0;
 /// The collapsed row's square fill spans x = 13..43 of the 56 px rail.
 const COLLAPSED_ROW_INSET: f32 = (COLLAPSED_RAIL - ROW) / 2.0;
 
+/// The ink of a rail row's name at rest: halfway between `secondary-foreground` and
+/// `muted-foreground`, so a list of rows stays quiet. `foreground` is for the row that is open and
+/// the one under the pointer.
+#[must_use]
+pub fn row_ink(t: &Tokens, open: bool) -> Color {
+    let c = &t.colors;
+    if open { c.foreground } else { c.secondary_foreground.mix(c.muted_foreground, 0.5) }
+}
+
 fn label_text(t: &Tokens, label: &str) -> El {
     text(label.to_owned())
         .font(TEXT_XS_MEDIUM)
-        .color(t.colors.secondary_foreground)
+        .color(t.colors.muted_foreground)
+        .group_color(t.colors.foreground)
         .single_line()
         .truncate()
         .min_w(0.0)
@@ -56,7 +66,7 @@ fn row_shell(t: &Tokens, label: &str, collapsed: bool, disabled: bool) -> El {
 }
 
 /// A navigation row (New chat, Search, Canvas, Automations): a 14 px muted glyph and a 12 px
-/// medium label; icon-only on the collapsed rail.
+/// medium label in the same ink, both `foreground` under the pointer; icon-only on the collapsed rail.
 pub fn nav_row(
     t: &Tokens,
     glyph: &'static Icon,
@@ -192,7 +202,7 @@ pub const ROW_ACTIONS_CLEAR: f32 = 48.0;
 const ROW_ACTIONS_FADE: f32 = 20.0;
 
 /// A project row: `lead` (the 16 px project icon, or the icon toggle that turns into its chats
-/// chevron on hover) and name, then
+/// chevron on hover) and name ([`row_ink`]: `foreground` while it is `active`), then
 /// `trailing` (the row's actions). The collapsed rail shows the lead alone, plain whether or
 /// not it is `active`. A press on the picked worktree's branch runs `on_branch` (the
 /// worktree switcher).
@@ -206,7 +216,7 @@ pub fn project_row<S: 'static>(
     t: &Tokens,
     name: &str,
     lead: El,
-    _active: bool,
+    active: bool,
     collapsed: bool,
     trailing: Option<El>,
     worktree: Option<&str>,
@@ -235,7 +245,7 @@ pub fn project_row<S: 'static>(
         return e;
     }
     let e = match actions {
-        None => e.children(name_parts(t, name, worktree, Some(on_branch), true, false)),
+        None => e.children(name_parts(t, name, active, worktree, Some(on_branch), true, false)),
         Some(shown) => {
             // The name as it rests (cut with "…"), and the same name faded out before the
             // actions, crossfaded by the row's hover. The faded copy is drawn only.
@@ -257,7 +267,7 @@ pub fn project_row<S: 'static>(
                         .gap(8.0)
                         .items_center()
                         .clip_fade_x_edges(0.0, ROW_ACTIONS_FADE)
-                        .children(name_parts(t, name, worktree, None::<fn(&mut S)>, false, true)),
+                        .children(name_parts(t, name, active, worktree, None::<fn(&mut S)>, false, true)),
                 );
             e.child(
                 row()
@@ -268,7 +278,7 @@ pub fn project_row<S: 'static>(
                     .items_center()
                     .child(
                         rest.group_opacity(if shown { 0.0 } else { 1.0 }, 0.0)
-                            .children(name_parts(t, name, worktree, Some(on_branch), true, true)),
+                            .children(name_parts(t, name, active, worktree, Some(on_branch), true, true)),
                     )
                     .child(faded),
             )
@@ -286,9 +296,11 @@ pub fn project_row<S: 'static>(
 /// plain, content-sized text or it collapses to 0. `cut`: end a long text with "…"; otherwise
 /// it runs on for a fade to clip. A branch with no `on_branch` is drawn only. `lit`: the name
 /// turns to the foreground ink while the row is hovered (`group-hover:text-foreground`).
+#[allow(clippy::too_many_arguments)]
 fn name_parts<S: 'static, F: Fn(&mut S) + 'static>(
     t: &Tokens,
     name: &str,
+    active: bool,
     worktree: Option<&str>,
     on_branch: Option<F>,
     cut: bool,
@@ -301,7 +313,7 @@ fn name_parts<S: 'static, F: Fn(&mut S) + 'static>(
         if cut { e.truncate() } else { e }
     };
     let Some(branch) = worktree else {
-        let name = ink(text(name.to_owned()).font(TEXT_XS_MEDIUM).color(c.secondary_foreground));
+        let name = ink(text(name.to_owned()).font(TEXT_XS_MEDIUM).color(row_ink(t, active)));
         return vec![line(name).grow(1.0)];
     };
     let mut pick = row()
@@ -316,7 +328,7 @@ fn name_parts<S: 'static, F: Fn(&mut S) + 'static>(
         pick = pick.role("button").label(format!("Worktree: {branch}. Switch worktree")).on_press(on_branch);
     }
     vec![
-        line(ink(text(name.to_owned()).font(TEXT_XS_MEDIUM).color(c.secondary_foreground))),
+        line(ink(text(name.to_owned()).font(TEXT_XS_MEDIUM).color(row_ink(t, active)))),
         pick,
     ]
 }
