@@ -726,6 +726,79 @@ fn an_included_file_never_leaves_the_worktree_through_its_name() {
     assert_eq!(skipped, [(".env", "already-present")]);
 }
 
+/// A folder the project shares with its worktrees must arrive as a link. A file copied into it
+/// first would make a real folder with only that file, and the link would never come.
+#[test]
+fn a_shared_folder_is_linked_before_the_included_files_are_copied() {
+    let project = tempfile::tempdir().unwrap();
+    let worktree = tempfile::tempdir().unwrap();
+    for folder in ["shared/deep", "own"] {
+        std::fs::create_dir_all(project.path().join(folder)).unwrap();
+        std::fs::write(project.path().join(folder).join(".env"), folder).unwrap();
+    }
+    // Git checked this one out: it stays a folder of its own, and still gets its file.
+    std::fs::create_dir(worktree.path().join("own")).unwrap();
+    std::fs::write(project.path().join(".worktree-include"), "**/.env\n").unwrap();
+    let dirs = ["shared", "own", "missing"].map(String::from);
+    let result = WorktreeManager::link_and_copy_include_files(
+        project.path().to_str().unwrap(),
+        worktree.path().to_str().unwrap(),
+        &dirs,
+    )
+    .expect("a copy");
+    let real = |path: std::path::PathBuf| path.canonicalize().unwrap();
+    assert_eq!(real(worktree.path().join("shared")), real(project.path().join("shared")));
+    let read = |file: &str| std::fs::read_to_string(worktree.path().join(file)).ok();
+    assert_eq!(read("shared/deep/.env").as_deref(), Some("shared/deep"), "reached through the link");
+    assert_eq!(read("own/.env").as_deref(), Some("own"));
+    assert_ne!(real(worktree.path().join("own")), real(project.path().join("own")));
+    let skipped: Vec<_> = result.skipped.iter().map(|s| (&s.path, &s.reason)).collect();
+    assert_eq!((result.copied, skipped), (1, vec![]));
+}
+
+/// The project's other worktrees can lie inside it. Their files are theirs and don't belong in a
+/// new one. A submodule has a `.git` file as they do, but its files are the project's.
+#[test]
+fn the_files_of_the_projects_other_worktrees_are_not_copied() {
+    if !git_available() {
+        eprintln!("skipped: git not available on PATH");
+        return;
+    }
+    let project = tempfile::tempdir().unwrap();
+    let p = project.path();
+    let run = |args: &[&str]| {
+        let out = quiet_command("git").args(args).current_dir(p).output().unwrap();
+        assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    };
+    run(&["init", "--quiet"]);
+    run(&["config", "user.email", "t@t.test"]);
+    run(&["config", "user.name", "t"]);
+    run(&["config", "commit.gpgsign", "false"]);
+    run(&["commit", "--quiet", "--allow-empty", "-m", "init"]);
+    run(&["worktree", "add", "--quiet", "-b", "feature-x", ".worktrees/feature-x"]);
+    run(&["worktree", "add", "--quiet", "--detach", ".worktrees/loose"]);
+    run(&["worktree", "add", "--quiet", "-b", "new", ".worktrees/new"]);
+    std::fs::create_dir_all(p.join("vendor/lib")).unwrap();
+    std::fs::write(p.join("vendor/lib/.git"), "gitdir: ../../.git/modules/lib\n").unwrap();
+    for folder in ["config", "vendor/lib", ".worktrees/feature-x", ".worktrees/loose"] {
+        std::fs::create_dir_all(p.join(folder)).unwrap();
+        std::fs::write(p.join(folder).join(".env"), folder).unwrap();
+    }
+    std::fs::write(p.join(".worktree-include"), "**/.env\n").unwrap();
+    let new = p.join(".worktrees/new");
+    let result = WorktreeManager::copy_worktree_include_files(
+        p.to_str().unwrap(),
+        new.to_str().unwrap(),
+    )
+    .expect("a copy");
+    assert!(!new.join(".worktrees").exists(), "no other worktree's files");
+    for folder in ["config", "vendor/lib"] {
+        let copy = std::fs::read_to_string(new.join(folder).join(".env")).ok();
+        assert_eq!(copy.as_deref(), Some(folder));
+    }
+    assert_eq!((result.copied, result.skipped.len()), (2, 0));
+}
+
 #[test]
 fn test_copy_worktree_include_files_skips_already_present() {
     let project = tempfile::tempdir().unwrap();
