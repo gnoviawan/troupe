@@ -133,11 +133,13 @@ describe('deriveAgentConfig', () => {
 
   it('accepts the bare executable the registry ships for Windows', () => {
     const archive = 'https://e.com/windows-x64/cli_windows_x64.exe'
-    const res = deriveAgentConfig(
-      agent({ binary: { 'windows-x86_64': { cmd: './cli_windows_x64.exe', archive } } }),
-      'windows-x86_64'
-    )
-    expect(res).toMatchObject({ kind: 'needs-install', archiveUrl: archive })
+    for (const cmd of ['./cli_windows_x64.exe', ' ./cli_windows_x64.exe ']) {
+      const res = deriveAgentConfig(
+        agent({ binary: { 'windows-x86_64': { cmd, archive } } }),
+        'windows-x86_64'
+      )
+      expect(res).toMatchObject({ kind: 'needs-install', archiveUrl: archive })
+    }
   })
 
   it('rejects downloads the installer cannot use', () => {

@@ -324,7 +324,8 @@ function supportedArchiveUrl(archive: string | undefined, cmd: string): string |
   const path = archive.split(/[?#]/)[0]
   if (/\.(zip|tar\.gz|tgz)$/i.test(path)) return archive
   const fileName = path.slice(path.lastIndexOf('/') + 1)
-  const isExecutable = ['', './', '.\\'].some((prefix) => cmd === prefix + fileName)
+  const program = cmd?.trim()
+  const isExecutable = ['', './', '.\\'].some((prefix) => program === prefix + fileName)
   return fileName !== '' && isExecutable ? archive : undefined
 }
 
