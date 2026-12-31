@@ -26,5 +26,5 @@ internal interface AudioEvents {
     fun onError()
 }
 
-/** [source] is a file or an address the phone's player opens, [mime] what a file says it is. Null when it does not, and then [events] had its error. */
-internal expect fun audioPlayer(source: String, mime: String?, events: AudioEvents): AudioPlayer?
+/** Null when the phone's player does not open it, and then [events] had its error. */
+internal expect fun audioPlayer(of: PlayState.Playable, events: AudioEvents): AudioPlayer?

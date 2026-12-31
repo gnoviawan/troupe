@@ -2,10 +2,13 @@ package dev.usetroupe.android.feature.chat.transcript.media
 
 import dev.usetroupe.android.feature.chat.PhoneSound
 import kotlinx.cinterop.useContents
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import platform.AVFoundation.*
 import platform.CoreMedia.CMTimeGetSeconds
 import platform.CoreMedia.CMTimeMake
 import platform.Foundation.NSNotificationCenter
+import platform.Foundation.NSNumber
 import platform.Foundation.NSOperationQueue
 import platform.Foundation.NSURL
 
@@ -16,7 +19,7 @@ private const val NEAR_MS = 250L
  * One sound or video in an `AVPlayer`. iOS reports by key-value observing, which Kotlin cannot receive, so whoever
  * plays it looks at it from time to time. For the main thread.
  */
-internal class Clip(asset: AVURLAsset) {
+internal class Clip private constructor(asset: AVURLAsset, private val bytes: PartsToPlayer?) {
     var onEnd: () -> Unit = {}
     private val item = AVPlayerItem.playerItemWithAsset(asset)
     val player: AVPlayer = AVPlayer.playerWithPlayerItem(item)
@@ -81,6 +84,14 @@ internal class Clip(asset: AVURLAsset) {
         pause()
         NSNotificationCenter.defaultCenter.removeObserver(listener)
         player.replaceCurrentItemWithPlayerItem(null)
+        bytes?.close()
+    }
+
+    companion object {
+        fun of(playable: PlayState.Playable): Clip = when (playable) {
+            is PlayState.Ready -> Clip(assetOf(playable.source, playable.mime), null)
+            is PlayState.InParts -> PartsToPlayer(playable.parts).let { Clip(it.asset, it) }
+        }
     }
 }
 
@@ -90,9 +101,22 @@ private fun Double.toMillis(): Long = if (isFinite()) (this * 1000).toLong().coe
 internal fun failureOf(domain: String?, code: Long?): MediaFailure =
     if (domain == AVFoundationErrorDomain && (code == AVErrorFileFormatNotRecognized || code == AVErrorDecoderNotFound)) MediaFailure.NoPlayer else MediaFailure.Broken
 
-/** [source] is a path or an address. AVFoundation goes by a file's ending, unless it is told its [mime]. */
-fun assetOf(source: String, mime: String? = null): AVURLAsset? {
-    val url = (if (source.startsWith("/")) NSURL.fileURLWithPath(source) else NSURL.URLWithString(source)) ?: return null
-    val kind = mime?.takeIf { it in AVURLAsset.audiovisualMIMETypes() }?.let { mapOf<Any?, Any>(AVURLAssetOverrideMIMETypeKey to it) }
-    return AVURLAsset.URLAssetWithURL(url, options = kind)
+/**
+ * The file at [path]. AVFoundation goes by its ending, unless it is told its [mime]. It never gets an address of the
+ * web: it follows a redirect to anywhere, also to plain http at home. Those come through [asAsset].
+ */
+fun assetOf(path: String, mime: String? = null): AVURLAsset =
+    AVURLAsset.URLAssetWithURL(NSURL.fileURLWithPath(path), Alone + mime?.takeIf { it in AVURLAsset.audiovisualMIMETypes() }?.let { mapOf(AVURLAssetOverrideMIMETypeKey to it) }.orEmpty())
+
+/** A video can name other files as parts of itself. None of them is read. */
+internal val Alone: Map<Any?, Any> = mapOf(AVURLAssetReferenceRestrictionsKey to NSNumber(unsignedInteger = AVAssetReferenceRestrictionForbidAll))
+
+/** Lends [use] these bytes as AVFoundation reads them, and closes them. */
+suspend fun <T> MediaParts.asAsset(use: suspend (AVURLAsset) -> T): T = withContext(Dispatchers.Main) {
+    val bytes = PartsToPlayer(this@asAsset)
+    try {
+        use(bytes.asset)
+    } finally {
+        bytes.close()
+    }
 }

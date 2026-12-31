@@ -2,12 +2,19 @@ package dev.usetroupe.android.ui
 
 import androidx.compose.ui.graphics.ImageBitmap
 import dev.usetroupe.android.core.design.bitmapOf
+import dev.usetroupe.android.core.net.WebFile
+import dev.usetroupe.android.core.net.WebRange
+import dev.usetroupe.android.core.net.WebRanges
 import dev.usetroupe.android.core.net.downloadFile
+import dev.usetroupe.android.feature.chat.transcript.media.MediaParts
 import dev.usetroupe.android.feature.chat.transcript.media.TILE_IMAGE_PX
 import dev.usetroupe.android.feature.chat.transcript.media.VideoInfo
+import dev.usetroupe.android.feature.chat.transcript.media.asAsset
 import dev.usetroupe.android.feature.chat.transcript.media.assetOf
 import dev.usetroupe.android.platform.ioDispatcher
 import kotlin.coroutines.resume
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import okio.FileSystem
@@ -37,17 +44,70 @@ internal class UrlSessionWebMedia : WebMedia {
             FileSystem.SYSTEM.delete(file, mustExist = false)
         }
     }
+
+    override suspend fun open(url: String): MediaParts? {
+        if (!url.startsWith("https://", ignoreCase = true)) return null
+        val name = url.substringBefore('#').substringBefore('?').substringAfterLast('/')
+        val ranges = WebRanges(url)
+        return when (val start = ranges.read(0, FIRST_BYTES)) {
+            is WebRange.Part -> WebParts(name, ranges, start)
+            WebRange.OnlyWhole -> downloadFile(url, EXPORT_MAX_BYTES)?.let { WebCopy(name, it) }
+            WebRange.None -> null
+        }.also { if (it !is WebParts) ranges.close() }
+    }
+}
+
+/** Enough for how long most videos are and how they are packed. */
+private const val FIRST_BYTES = 128 * 1024
+private const val READS = 3
+
+private class WebParts(override val name: String, private val ranges: WebRanges, start: WebRange.Part) : MediaParts {
+    override val size = start.size
+    override val mime = start.mime
+    private val first = start.bytes
+
+    override suspend fun read(offset: Long, most: Int): ByteArray? {
+        if (offset < first.size) return first.copyOfRange(offset.toInt(), minOf(first.size.toLong(), offset + most).toInt())
+        repeat(READS) { tries ->
+            if (tries > 0) delay(1.seconds)
+            val part = ranges.read(offset, most) as? WebRange.Part
+            // Another size is another file.
+            if (part != null) return part.bytes.takeIf { part.size == size }
+        }
+        return null
+    }
+
+    override suspend fun close() = ranges.close()
+}
+
+/** From a server that knows no parts. */
+private class WebCopy(override val name: String, file: WebFile) : MediaParts {
+    override val size = file.size
+    override val mime = file.mime
+    private val path = file.path.toPath()
+
+    override suspend fun read(offset: Long, most: Int): ByteArray? = withContext(ioDispatcher) {
+        try {
+            FileSystem.SYSTEM.openReadOnly(path).use { open ->
+                open.source(offset).buffer().use { it.readByteArray(minOf(most.toLong(), size - offset)) }
+            }
+        } catch (_: IOException) {
+            null
+        }
+    }
+
+    override suspend fun close() = FileSystem.SYSTEM.delete(path, mustExist = false)
 }
 
 /** [VideoReader] over AVFoundation, which reads of an address only what it needs. */
-internal object AssetVideoReader : VideoReader {
-    override suspend fun ofFile(path: Path): VideoInfo? = assetOf(path.toString())?.let { look(it) }
+internal class AssetVideoReader(private val web: WebMedia) : VideoReader {
+    override suspend fun ofFile(path: Path): VideoInfo? = look(assetOf(path.toString()))
 
     override suspend fun ofBytes(bytes: ByteArray, mime: String): VideoInfo? = withContext(ioDispatcher) {
         val file = FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "look-${NSUUID().UUIDString}"
         try {
             FileSystem.SYSTEM.write(file) { write(bytes) }
-            assetOf(file.toString(), mime)?.let { look(it) }
+            look(assetOf(file.toString(), mime))
         } catch (_: IOException) {
             null
         } finally {
@@ -55,7 +115,7 @@ internal object AssetVideoReader : VideoReader {
         }
     }
 
-    override suspend fun ofAddress(url: String): VideoInfo? = assetOf(url)?.let { look(it) }
+    override suspend fun ofAddress(url: String): VideoInfo? = web.open(url)?.asAsset { look(it) }
 
     private suspend fun look(asset: AVURLAsset): VideoInfo? {
         val length = lengthOf(asset)
@@ -79,5 +139,7 @@ internal object AssetVideoReader : VideoReader {
         }
     }
 
-    private const val LENGTH = "duration"
+    private companion object {
+        const val LENGTH = "duration"
+    }
 }

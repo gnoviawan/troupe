@@ -71,6 +71,7 @@ import dev.usetroupe.android.feature.chat.transcript.markdown.MediaAltChip
 import dev.usetroupe.android.feature.chat.transcript.markdown.cardSurface
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okio.FileSystem
@@ -294,12 +295,12 @@ internal fun PlayGlyph(size: Dp, color: Color, modifier: Modifier = Modifier) {
 private enum class AudioPhase { Idle, Preparing, Playing, Paused, Failed }
 
 /**
- * One clip's [AudioPlayer]. https plays straight from the url; a `data:audio` payload is written
+ * One clip's [AudioPlayer]. https plays as the [loader] says; a `data:audio` payload is written
  * to the cache first because a player can't read a data URL. [release] frees the player and
  * the file; the row calls it when it leaves the screen.
  */
 @Stable
-private class AudioPlayback(private val url: String, private val scope: CoroutineScope) : AudioEvents {
+private class AudioPlayback(private val url: String, private val loader: MediaLoader, private val scope: CoroutineScope) : AudioEvents {
     var phase by mutableStateOf(AudioPhase.Idle)
         private set
     var positionMs by mutableLongStateOf(0L)
@@ -357,12 +358,15 @@ private class AudioPlayback(private val url: String, private val scope: Coroutin
         phase = AudioPhase.Preparing
         scope.launch {
             val source = source()
-            if (released) return@launch
+            if (released) {
+                (source as? PlayState.InParts)?.parts?.close()
+                return@launch
+            }
             if (source == null) {
                 phase = AudioPhase.Failed
                 return@launch
             }
-            player = audioPlayer(source, parseDataUrl(url)?.mime, this@AudioPlayback)
+            player = audioPlayer(source, this@AudioPlayback)
         }
     }
 
@@ -386,14 +390,18 @@ private class AudioPlayback(private val url: String, private val scope: Coroutin
         phase = AudioPhase.Failed
     }
 
-    private suspend fun source(): String? {
-        val data = parseDataUrl(url) ?: return url.trim().takeIf { it.startsWith("https://", ignoreCase = true) }
+    private suspend fun source(): PlayState.Playable? {
+        val data = parseDataUrl(url)
+        if (data == null) {
+            val address = url.trim().takeIf { it.startsWith("https://", ignoreCase = true) } ?: return null
+            return loader.play(address).first { it !is PlayState.Loading } as? PlayState.Playable
+        }
         return withContext(ioDispatcher) {
             val bytes = data.bytes() ?: return@withContext null
             try {
                 tempFile.parent?.let(FileSystem.SYSTEM::createDirectories)
                 FileSystem.SYSTEM.write(tempFile) { write(bytes) }
-                tempFile.toString()
+                PlayState.Ready(tempFile.toString(), data.mime)
             } catch (_: IOException) {
                 null
             }
@@ -415,7 +423,8 @@ private class AudioPlayback(private val url: String, private val scope: Coroutin
 internal fun AudioRow(item: ReplyMediaItem) {
     val colors = TroupeTheme.colors
     val scope = rememberCoroutineScope()
-    val playback = remember(item.url) { AudioPlayback(item.url, scope) }
+    val loader = LocalMediaLoader.current
+    val playback = remember(item.url, loader) { AudioPlayback(item.url, loader, scope) }
     DisposableEffect(playback) { onDispose { playback.release() } }
     val info = rememberVideoInfo(item.url)
     val phase = playback.phase

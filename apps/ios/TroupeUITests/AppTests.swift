@@ -171,9 +171,11 @@ final class AppTests: XCTestCase {
             try says("Playing", sound)
             rest(1)
             try picture("32-sound")
-            drag(sound, from: 0.3, to: 0.75)
+            // The waves are the middle of the row. From here the 20 seconds end soon, and from the start they do not.
+            drag(sound, from: 0.3, to: 0.7)
             rest(0.5)
             try picture("33-sound-further")
+            try says("Paused", sound, within: 9)
 
             try press("Video: The switch")
             try need("Pause", within: 20)
@@ -181,10 +183,17 @@ final class AppTests: XCTestCase {
             guard place.waitForExistence(timeout: 20) else { throw Missing(words: "Position") }
             rest(1)
             try picture("34-film")
-            drag(place, from: 0.1, to: 0.8)
-            rest(1)
-            try picture("35-film-further")
             try press("Pause")
+            try need("Play")
+            drag(place, from: 0.1, to: 0.8)
+            try need("0:16 / 0:20", within: 3)
+            rest(1)
+            // The film counts its own seconds, so the picture shows where the player is.
+            try picture("35-film-further")
+            // Its last four seconds, and not all twenty.
+            try press("Play")
+            try need("Pause")
+            try need("0:20 / 0:20", within: 9)
             try need("Play")
             try press("Close")
             try press("Back")

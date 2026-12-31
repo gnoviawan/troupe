@@ -13,14 +13,10 @@ import androidx.compose.ui.viewinterop.UIKitView
 import dev.usetroupe.android.core.design.LayerView
 import platform.AVFoundation.AVPlayerLayer
 
-internal actual fun videoPlayback(of: PlayState.Playable): VideoPlayback = when (of) {
-    is PlayState.Ready -> assetOf(of.source, of.mime)?.let { ClipVideo(Clip(it)) } ?: NoVideo
-    is PlayState.InParts -> PartsToPlayer(of.parts).let { ClipVideo(Clip(it.asset), it) }
-}
+internal actual fun videoPlayback(of: PlayState.Playable): VideoPlayback = ClipVideo(Clip.of(of))
 
-/** @param bytes where the clip has them from, when not from a file or a server */
 @Stable
-private class ClipVideo(private val clip: Clip, private val bytes: PartsToPlayer? = null) : VideoPlayback {
+private class ClipVideo(private val clip: Clip) : VideoPlayback {
     override var playing by mutableStateOf(false)
         private set
     override var failure by mutableStateOf<MediaFailure?>(null)
@@ -68,10 +64,7 @@ private class ClipVideo(private val clip: Clip, private val bytes: PartsToPlayer
         positionMs = ms
     }
 
-    override fun release() {
-        clip.release()
-        bytes?.close()
-    }
+    override fun release() = clip.release()
 
     /** The bar and the button lie over it. */
     @Composable
@@ -80,24 +73,4 @@ private class ClipVideo(private val clip: Clip, private val bytes: PartsToPlayer
         modifier = modifier,
         properties = UIKitInteropProperties(isInteractive = false, isNativeAccessibilityEnabled = false),
     )
-}
-
-/** An address that is none. */
-private object NoVideo : VideoPlayback {
-    override val playing = false
-    override val failure = MediaFailure.Broken
-    override val ratio = 0f
-    override val positionMs = 0L
-    override val durationMs = 0L
-
-    override fun play() = Unit
-
-    override fun pause() = Unit
-
-    override fun syncPosition() = Unit
-
-    override fun release() = Unit
-
-    @Composable
-    override fun Picture(modifier: Modifier) = Unit
 }

@@ -1,5 +1,6 @@
 package dev.usetroupe.android.ui
 
+import dev.usetroupe.android.feature.chat.transcript.media.MediaParts
 import dev.usetroupe.android.feature.chat.transcript.media.VideoInfo
 import okio.Buffer
 import okio.BufferedSource
@@ -16,6 +17,9 @@ interface WebMedia {
      * Of a body longer than [most] bytes nobody has a use, so a phone that fetches it first stops there.
      */
     suspend fun <T : Any> read(url: String, most: Long, use: suspend (MediaSource) -> T?): T?
+
+    /** The file behind an https [url] for a player that reads it where it is, on the same terms. Null when it cannot be had. */
+    suspend fun open(url: String): MediaParts? = null
 }
 
 /** A body to read from: its declared mime and length (-1 when unknown). Whoever lends it closes it. */

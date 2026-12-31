@@ -62,7 +62,7 @@ internal class ApplePhoneServices : PhoneServices {
     override fun keepAwake(): AutoCloseable = BackgroundTime()
 
     override val webMedia by lazy { UrlSessionWebMedia() }
-    override val videoReader = AssetVideoReader
+    override val videoReader by lazy { AssetVideoReader(webMedia) }
     override val signInCallback by lazy { LoopbackCallback() }
 
     override fun dictationLanguageName(picked: String?): String? =

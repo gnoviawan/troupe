@@ -5,21 +5,15 @@ import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import platform.AVFoundation.AVURLAsset
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSOperationQueue
 import platform.UIKit.UIApplicationDidEnterBackgroundNotification
 
 private const val LOOK_MS = 100L
 
-internal actual fun audioPlayer(source: String, mime: String?, events: AudioEvents): AudioPlayer? {
-    val asset = assetOf(source, mime)
-    if (asset == null) events.onError()
-    return asset?.let { ClipAudio(it, events) }
-}
+internal actual fun audioPlayer(of: PlayState.Playable, events: AudioEvents): AudioPlayer? = ClipAudio(Clip.of(of), events)
 
-private class ClipAudio(asset: AVURLAsset, private val events: AudioEvents) : AudioPlayer {
-    private val clip = Clip(asset).also { it.onEnd = ::ended }
+private class ClipAudio(private val clip: Clip, private val events: AudioEvents) : AudioPlayer {
     private val scope = MainScope()
     private var watch: Job? = null
     private var told = false
@@ -28,6 +22,7 @@ private class ClipAudio(asset: AVURLAsset, private val events: AudioEvents) : Au
     }
 
     init {
+        clip.onEnd = ::ended
         play()
     }
 

@@ -322,7 +322,7 @@ async function play(sessionId: string, steps: Step[]): Promise<void> {
   end(sessionId, 'end_turn')
 }
 
-/** A film of 20 seconds in the chat's folder and five seconds of a tone in the reply itself, for a phone to play. */
+/** A film of 20 seconds in the chat's folder and 20 of a tone in the reply itself, for a phone to play. */
 async function filmed(sessionId: string): Promise<string> {
   const film = '-f lavfi -i testsrc2=size=1280x720:rate=30:duration=20 -f lavfi -i sine=330:duration=20'
   const args = `-nostdin -y -v error ${film} -b:v 4M -pix_fmt yuv420p switch.mp4`.split(' ')
@@ -332,8 +332,8 @@ async function filmed(sessionId: string): Promise<string> {
       .on('close', done)
   )
   if (code !== 0) throw new Error(`ffmpeg ended with ${code}`)
-  const rate = 8_000
-  const samples = Buffer.from({ length: rate * 5 }, (_, i) =>
+  const rate = 4_000
+  const samples = Buffer.from({ length: rate * 20 }, (_, i) =>
     Math.round(128 + 60 * Math.sin((i * 2 * Math.PI * 440) / rate))
   )
   const head = Buffer.alloc(44)

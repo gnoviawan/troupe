@@ -54,7 +54,7 @@ class ClipTest {
 
     @Test
     fun aSoundWhoseNameSaysNothingPlaysByItsType() {
-        val player = assertNotNull(audioPlayer(file("4711.audio", wav(0.5)), "audio/wav", events))
+        val player = assertNotNull(audioPlayer(PlayState.Ready(file("4711.audio", wav(0.5)), "audio/wav"), events))
         assertTrue(until { "end" in said }, "it said $said")
         assertEquals(listOf("start 500", "end"), said)
         player.release()
@@ -62,7 +62,7 @@ class ClipTest {
 
     @Test
     fun aSoundThatIsNoneSaysSo() {
-        val player = assertNotNull(audioPlayer(file("none.audio", ByteArray(500) { it.toByte() }), "audio/wav", events))
+        val player = assertNotNull(audioPlayer(PlayState.Ready(file("none.audio", ByteArray(500) { it.toByte() }), "audio/wav"), events))
         assertTrue(until { said.isNotEmpty() })
         assertEquals(listOf("error"), said)
         player.release()
@@ -70,12 +70,12 @@ class ClipTest {
 
     @Test
     fun aSecondSoundPausesTheFirst() {
-        val first = assertNotNull(audioPlayer(file("a.wav", wav(30.0)), null, events))
+        val first = assertNotNull(audioPlayer(PlayState.Ready(file("a.wav", wav(30.0))), events))
         assertTrue(until { "start 30000" in said }, "it said $said")
         assertNotNull(first.seek)(20_000)
         assertTrue(until { first.positionMs > 20_000 }, "it is at ${first.positionMs}")
 
-        val second = assertNotNull(audioPlayer(file("b.wav", wav(31.0)), null, events))
+        val second = assertNotNull(audioPlayer(PlayState.Ready(file("b.wav", wav(31.0))), events))
         assertTrue(until { "start 31000" in said }, "it said $said")
         assertEquals(listOf("start 30000", "pause", "start 31000"), said)
         first.release()
@@ -88,22 +88,20 @@ class ClipTest {
         val bytes = wav(60.0)
         val asked = mutableListOf<Long>()
         var closed = false
-        val player = PartsToPlayer(
-            object : MediaParts {
-                override val name = "a clip of 60 s.wav"
-                override val size = bytes.size.toLong()
+        val parts = object : MediaParts {
+            override val name = "a clip of 60 s.wav"
+            override val size = bytes.size.toLong()
 
-                override suspend fun read(offset: Long, most: Int): ByteArray {
-                    asked += offset
-                    return bytes.copyOfRange(offset.toInt(), minOf(bytes.size, offset.toInt() + most))
-                }
+            override suspend fun read(offset: Long, most: Int): ByteArray {
+                asked += offset
+                return bytes.copyOfRange(offset.toInt(), minOf(bytes.size, offset.toInt() + most))
+            }
 
-                override suspend fun close() {
-                    closed = true
-                }
-            },
-        )
-        val clip = Clip(player.asset)
+            override suspend fun close() {
+                closed = true
+            }
+        }
+        val clip = Clip.of(PlayState.InParts(parts))
         clip.play()
         assertTrue(until { clip.positionMs > 0 }, "failed with ${clip.failure} after $asked")
         assertEquals(60_000, clip.durationMs)
@@ -111,7 +109,6 @@ class ClipTest {
         assertTrue(until { clip.positionMs in 50_001..59_000 })
         assertNull(clip.failure)
         clip.release()
-        player.close()
         assertTrue(until { closed })
     }
 

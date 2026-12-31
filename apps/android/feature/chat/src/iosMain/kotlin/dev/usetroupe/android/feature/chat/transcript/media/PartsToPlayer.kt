@@ -20,7 +20,8 @@ import platform.UniformTypeIdentifiers.UTType
 import platform.darwin.NSObject
 import platform.darwin.dispatch_get_main_queue
 
-private const val STEP_BYTES = 128 * 1024
+/** What is asked for at once. A computer sends no more than its own step. */
+private const val STEP_BYTES = 512 * 1024
 
 /** Answers AVFoundation's requests for the bytes of a video that no server has. The [asset] does not keep it. */
 internal class PartsToPlayer(private val parts: MediaParts) : NSObject(), AVAssetResourceLoaderDelegateProtocol {
@@ -29,7 +30,7 @@ internal class PartsToPlayer(private val parts: MediaParts) : NSObject(), AVAsse
     private val ending = parts.name.substringAfterLast('.', "").filter(Char::isLetterOrDigit)
 
     /** A scheme iOS does not know, else it asks for the address itself. */
-    val asset = AVURLAsset.URLAssetWithURL(NSURL(string = "troupe-parts://computer/video.$ending"), options = null).also {
+    val asset = AVURLAsset.URLAssetWithURL(NSURL(string = "troupe-parts://computer/video.$ending"), options = Alone).also {
         it.resourceLoader.setDelegate(this, queue = dispatch_get_main_queue())
     }
 
@@ -37,7 +38,7 @@ internal class PartsToPlayer(private val parts: MediaParts) : NSObject(), AVAsse
     override fun resourceLoader(resourceLoader: AVAssetResourceLoader, shouldWaitForLoadingOfRequestedResource: AVAssetResourceLoadingRequest): Boolean {
         val request = shouldWaitForLoadingOfRequestedResource
         request.contentInformationRequest?.let {
-            it.contentType = UTType.typeWithFilenameExtension(ending)?.identifier
+            it.contentType = kind()
             it.contentLength = parts.size
             it.byteRangeAccessSupported = true
         }
@@ -46,6 +47,12 @@ internal class PartsToPlayer(private val parts: MediaParts) : NSObject(), AVAsse
             reads -= request
         }
         return true
+    }
+
+    /** A server often says only that it is some file. */
+    private fun kind(): String? {
+        val said = parts.mime?.takeIf { it.startsWith("video/") || it.startsWith("audio/") }?.let(UTType::typeWithMIMEType)
+        return (said?.takeUnless { it.dynamic } ?: UTType.typeWithFilenameExtension(ending))?.identifier
     }
 
     private suspend fun answer(wanted: AVAssetResourceLoadingDataRequest?): Boolean {

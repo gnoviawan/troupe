@@ -12,6 +12,7 @@ import dev.usetroupe.android.fakes.mediaOf
 import dev.usetroupe.android.feature.chat.transcript.media.ComputerFile
 import dev.usetroupe.android.feature.chat.transcript.media.MediaFailure
 import dev.usetroupe.android.feature.chat.transcript.media.MediaImageState
+import dev.usetroupe.android.feature.chat.transcript.media.MediaParts
 import dev.usetroupe.android.feature.chat.transcript.media.PlayState
 import dev.usetroupe.android.feature.chat.transcript.media.mediaFailureText
 import dev.usetroupe.android.feature.hosts.ReconnectEscalation
@@ -381,6 +382,29 @@ class ReplyMediaLoaderTest {
 
         val none = ComputerFile("host-a", "/work/alpha/none.mp4")
         assertEquals(PlayState.Failed(MediaFailure.NotFound), loader.play(none.address).toList().last())
+    }
+
+    /** A player of its own would follow a redirect to anywhere. */
+    @Test
+    fun `a phone that plays in parts never hands over an address`() = runTest {
+        val film = object : MediaParts {
+            override val name = "film.mp4"
+            override val size = 10L
+
+            override suspend fun read(offset: Long, most: Int) = ByteArray(0)
+
+            override suspend fun close() = Unit
+        }
+        val web = object : WebMedia by NoWeb {
+            override suspend fun open(url: String) = film.takeIf { url == "https://example.com/film.mp4" }
+        }
+        fun playing(inParts: Boolean) = ReplyMediaLoader(ComputerFiles(File(disk.root, "media").toOkioPath()) { host.api }, web = web, videoReader = NoVideos, inParts = inParts)
+
+        assertEquals(film, (playing(inParts = true).play(" https://example.com/film.mp4").toList().last() as PlayState.InParts).parts)
+        for (url in listOf("https://example.com/gone.mp4", "http://example.com/film.mp4")) {
+            assertEquals(PlayState.Failed(MediaFailure.Unreadable), playing(inParts = true).play(url).toList().last())
+        }
+        assertEquals(PlayState.Ready("https://example.com/film.mp4"), playing(inParts = false).play("https://example.com/film.mp4").toList().last())
     }
 
     /** Plays [video], so that the phone has its bytes; they say that it takes [ms]. */

@@ -16,10 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
 import java.io.IOException
 
-internal actual fun videoPlayback(of: PlayState.Playable): VideoPlayback = when (of) {
-    is PlayState.Ready -> MediaPlayerVideo(of.source)
-    is PlayState.InParts -> error("This phone gets its videos whole")
-}
+internal actual fun videoPlayback(of: PlayState.Playable): VideoPlayback = MediaPlayerVideo(of.source())
 
 @Stable
 private class MediaPlayerVideo(source: String) : VideoPlayback {

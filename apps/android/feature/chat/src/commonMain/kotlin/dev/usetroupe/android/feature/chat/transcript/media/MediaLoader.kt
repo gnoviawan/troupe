@@ -117,6 +117,9 @@ interface MediaParts {
     val name: String
     val size: Long
 
+    /** What a server says it is, for one from the web. */
+    val mime: String? get() = null
+
     /** Up to [most] bytes from [offset], and none past the end. It waits while the file cannot be had, and is null when it never can. */
     suspend fun read(offset: Long, most: Int): ByteArray?
 
