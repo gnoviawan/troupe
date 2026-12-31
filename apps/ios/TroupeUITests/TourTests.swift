@@ -13,6 +13,7 @@ final class TourTests: XCTestCase {
     }
 
     func testTour() throws {
+        app.launchArguments = ["-tour"]
         app.launch()
         XCTAssertTrue(part("Open the sheet").waitForExistence(timeout: 60), "The first page did not come up")
         rest(2)
@@ -99,13 +100,18 @@ final class TourTests: XCTestCase {
     private func window() throws {
         let page = app.windows.firstMatch
         let button = part("Sheet in a window")
-        for _ in 0 ..< 6 where !button.exists || button.frame.maxY > page.frame.height - 60 { page.swipeUp(velocity: .slow) }
+        // No swipe: a list that was thrown glides on for seconds after it seems still, and a touch then only stops it.
+        for _ in 0 ..< 6 where !button.exists || button.frame.maxY > page.frame.height - 60 {
+            drag(from: page.frame.height * 0.8, to: page.frame.height * 0.4)
+        }
+        rest(1)
         button.tap()
-        let row = part("Bahasa Indonesia")
+        // The dialog can stand in a window of its own.
+        let row = part("Bahasa Indonesia", in: app)
         XCTAssertTrue(row.waitForExistence(timeout: 5), "The sheet in a window did not open")
         rest(1)
         try picture("window-1-open")
-        XCTAssertLessThanOrEqual(part("Deutsch").frame.maxY, page.frame.height - 34, "Its last row stands under the home indicator")
+        XCTAssertLessThanOrEqual(part("Deutsch", in: app).frame.maxY, page.frame.height - 34, "Its last row stands under the home indicator")
         swipeBack()
         XCTAssertTrue(row.waitForNonExistence(timeout: 5), "The swipe from the edge did not close the sheet in a window")
         rest(1)
@@ -129,8 +135,8 @@ final class TourTests: XCTestCase {
     }
 
     /// Whatever says [words], first. Compose joins the words of a row into one label.
-    private func part(_ words: String) -> XCUIElement {
-        app.windows.firstMatch.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch
+    private func part(_ words: String, in place: XCUIElement? = nil) -> XCUIElement {
+        (place ?? app.windows.firstMatch).descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch
     }
 
     private func pull(from y: CGFloat, by distance: CGFloat) {
