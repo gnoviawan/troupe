@@ -111,7 +111,7 @@ class EveryPageTest {
     private fun walk(theme: String) {
         // The first moment of a cold start, before the app knows where it starts.
         val headerless = setOf(HostsRoute.Loading::class.java)
-        assertEquals("a screen that is not walked", emptySet<Class<*>>(), Route.screens.map { it.type }.toSet() - (roots + pages).map { it::class.java }.toSet() - headerless)
+        assertEquals("a screen that is not walked", emptySet<Class<*>>(), Route.screens.map { it.type.java }.toSet() - (roots + pages).map { it::class.java }.toSet() - headerless)
         val app = app()
         var route by mutableStateOf<Route>(roots.first())
         composeRule.setContent {
