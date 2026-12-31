@@ -1,5 +1,7 @@
 package dev.usetroupe.android.core.model.platform
 
+import java.math.BigDecimal
+import java.math.RoundingMode
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.security.MessageDigest
@@ -14,6 +16,10 @@ import kotlin.test.assertEquals
 class SameAsJavaTest {
     private val random = Random(12)
     private val letters = listOf("a", "Z", "7", " ", "+", "%", "%4", "%41", "%C3%A9", "%C3", "%FF", "%zz", "/", "=", "&", "-", "_", "*", "~", "é", "語", "🚀")
+    // No `_`: a name with one is right on Android and wrong on this JDK.
+    private val addressParts = listOf("a", "Z", "7", "box", "1", "80", ":", ":", "/", "/", "?", "#", "@", "@", ".", ".", "-", "[", "]", "[::1]", "%41", "%", "%4", "+", ";", "&=", "|", " ", "é", "🚀", "\u00A0", "\u0085", "\u2028", "1.2.3.4", "2147483648")
+    private val ipv6Parts = listOf("1", "ab", "FFFF", "12345", "g", ":", ":", ":", ":", "::", "1:2:3", "1:2:3:4:5:6:7", "1.2.3.4", "300.1.1.1", ".", "%en0", "%")
+    private val ipv4Parts = listOf("1", "0", "25", "256", "001", ".", ".", ".", ".", "a", "-", ":", "80")
     private val base64 = "ABCxyz019+/=-_ \n".toList()
 
     private fun <T> written(from: List<T>): String = List(random.nextInt(12)) { from.random(random) }.joinToString("")
@@ -41,6 +47,34 @@ class SameAsJavaTest {
         // Java refuses padding that is too short or stands alone; the app never tells such a picture from a broken one.
         val java = runCatching { Base64.getMimeDecoder().decode(text) }.getOrNull()
         if (java != null) assertContentEquals(java, decodeLooseBase64(text), text)
+    }
+
+    @Test
+    fun addresses() = repeat(200_000) {
+        val text = listOf("", "https:", "https://", "//", "x").random(random) + written(addressParts)
+        assertEquals(parseUri(text).parts(), readUri(text).parts(), text)
+    }
+
+    /** Each on its own, for what random parts seldom make. */
+    @Test
+    fun hosts() = repeat(200_000) {
+        val host = if (random.nextBoolean()) "[" + written(ipv6Parts) + "]" else written(ipv4Parts)
+        assertEquals(parseUri("https://$host").parts(), readUri("https://$host").parts(), host)
+    }
+
+    private fun UriParts?.parts() = this?.run { listOf(scheme, rawUserInfo, host, port, rawPath, rawQuery, rawFragment) }
+
+    @Test
+    fun numbers() = repeat(100_000) {
+        val places = random.nextInt(4)
+        val value = random.nextInt(-2_000_000, 2_000_000) / listOf(1.0, 8.0, 100.0, 1000.0).random(random)
+        assertEquals(String.format(java.util.Locale.ROOT, "%.${places}f", value), roundDigits(value.toString(), places), "$value")
+
+        val any = Double.fromBits(random.nextLong() and Long.MAX_VALUE)
+        if (any.isFinite()) {
+            val java = BigDecimal(any.toString()).setScale(places, RoundingMode.HALF_UP).toPlainString()
+            assertEquals(java, roundDigits(any.toString(), places), "$any")
+        }
     }
 
     /** Android's `java.net.URI` takes the `_`; this one is the JDK's. On iOS it is right too, see `IosTest`. */

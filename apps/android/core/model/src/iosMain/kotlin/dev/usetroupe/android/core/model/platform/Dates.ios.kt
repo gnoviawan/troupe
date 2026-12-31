@@ -48,8 +48,13 @@ private fun formatter(locale: Locale, shape: NSDateFormatter.() -> Unit) = NSDat
     this.locale = NSLocale(localeIdentifier = locale.identifier.substringBefore('@') + "@calendar=gregorian;numbers=latn")
     calendar = gregorian()
     timeZone = utc
+    // `java.time` counts back before 1582 without the old calendar.
+    gregorianStartDate = NSDate.distantPast
     shape()
 }
 
-private fun NSDateFormatter.write(time: LocalDateTime): String =
-    stringFromDate(NSDate.dateWithTimeIntervalSince1970(time.toInstant(TimeZone.UTC).epochSeconds.toDouble()))
+private fun NSDateFormatter.write(time: LocalDateTime): String {
+    // Half a millisecond more, or the double can fall just below the one that is meant.
+    val seconds = time.toInstant(TimeZone.UTC).epochSeconds + (time.nanosecond / 1_000_000 + 0.5) / 1000
+    return stringFromDate(NSDate.dateWithTimeIntervalSince1970(seconds))
+}
