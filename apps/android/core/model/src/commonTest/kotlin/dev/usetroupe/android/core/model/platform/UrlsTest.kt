@@ -57,7 +57,7 @@ class UrlsTest {
 
     @Test
     fun refusesWhatIsNoAddress() {
-        for (text in listOf("https://a b", "https://box/{id}", "https://box/a|b", "https://[::1", "https://box/%zz", "https://box\\x", ":no-scheme")) {
+        for (text in listOf("https://a b", "https://box/{id}", "https://box/a|b", "https://[::1", "https://box/%zz", "https://box\\x", ":no-scheme", "1st:part")) {
             assertNull(parseUri(text), text)
         }
     }
