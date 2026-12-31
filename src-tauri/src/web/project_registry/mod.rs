@@ -432,7 +432,7 @@ impl ProjectRegistry {
     pub fn path_in_project(&self, asked: &Path) -> Option<PathBuf> {
         self.ensure_roots_current();
         let cache = self.roots.read();
-        let mut found: Option<(usize, String, PathBuf)> = None;
+        let mut found: Option<(usize, PathBuf, PathBuf)> = None;
         for root in &cache.roots {
             let Some(real) = &root.canonical else {
                 continue;
@@ -446,14 +446,15 @@ impl ProjectRegistry {
                 // Of nested projects, the inner one.
                 let depth = spelling.components().count();
                 if found.as_ref().is_none_or(|(best, ..)| depth > *best) {
-                    found = Some((depth, root.raw.clone(), below.to_path_buf()));
+                    found = Some((depth, spelling.to_path_buf(), below.to_path_buf()));
                 }
             }
         }
         drop(cache);
-        let (_, raw, below) = found?;
-        // Resolved afresh: a project stored as a link can lead somewhere else by now.
-        let real = std::fs::canonicalize(raw).ok()?;
+        let (_, spelling, below) = found?;
+        // Resolved afresh: a project stored as a link can lead somewhere else by now. A path in
+        // the folder it led to before stays there.
+        let real = std::fs::canonicalize(spelling).ok()?;
         Some(real.components().chain(below.components()).collect())
     }
 
