@@ -89,7 +89,7 @@ final class AppTests: XCTestCase {
         }
         step("chat-light") {
             try press("Add dark mode to settings, ")
-            try need("Settings has a theme switch", within: 20)
+            try need("at sunset too", within: 20)
             rest(2)
             try picture("15-chat-light")
             rest(1)
@@ -132,24 +132,30 @@ final class AppTests: XCTestCase {
         }
     }
 
-    /// After testWalk, by name, which has paired: every main screen, dark and light. The pictures have the names of
-    /// those that the `tour-*` flows of apps/android/e2e take of the same data, so the two can lie side by side.
-    func testWalkedScreens() throws {
+    /// Every main screen, dark and light, for a run by hand (SCREENS). The pictures have the names of those that the
+    /// `tour-*` flows of apps/android/e2e take of the same data, so the two can lie side by side.
+    func testScreens() throws {
+        try XCTSkipIf(ProcessInfo.processInfo.environment["SCREENS"] != "YES", "Not asked for")
+        try control("/tour/seed?stage=full")
+        try seeded()
         app.launch()
+        try need("Pair with a code instead", within: 60)
+        try pair()
         try settings("Appearance")
         try press("System")
-        for theme in ["dark", "light"] {
-            XCUIDevice.shared.appearance = theme == "dark" ? .dark : .light
-            for (name, open) in screens {
-                app.launch()
-                do {
-                    try open()
-                    rest(1.5)
-                    try picture("\(name)-\(theme)")
-                } catch {
-                    missed.append("\(name)-\(theme): \(error)")
-                    keepFailure("\(name)-\(theme)")
-                }
+        for (name, open) in screens {
+            XCUIDevice.shared.appearance = .dark
+            app.launch()
+            do {
+                try open()
+                rest(1.5)
+                try picture("\(name)-dark")
+                XCUIDevice.shared.appearance = .light
+                rest(1.5)
+                try picture("\(name)-light")
+            } catch {
+                missed.append("\(name): \(error)")
+                keepFailure(name)
             }
         }
         XCTAssertEqual(missed, [])
@@ -169,9 +175,9 @@ final class AppTests: XCTestCase {
             ("c-limit", { try self.chat("Billing webhook retries", says: "The timeout starts a retry"); try self.need("Other agent") }),
             ("d-short", { try self.chat("Clean up the build cache", says: "I will remove both"); try self.need("Allow once") }),
             ("d-question", { try self.chat("Pick the footer for signup", says: "There are two because"); try self.need("Which footer should I keep?") }),
-            ("d-long", { try self.chat("Check every link on the landing page", says: "There are 46 pages"); try self.need("Allow once") }),
-            ("d-plan", { try self.chat("Plan the upload limit", says: "The route has no user"); try self.need("Start with this plan?") }),
-            ("d-form", { try self.chat("Give the login test a database", says: "It waits 200 ms"); try self.need("Database name") }),
+            ("d-long", { try self.extra("links"); try self.chat("Check every link on the landing page", says: "There are 46 pages"); try self.need("Allow once") }),
+            ("d-plan", { try self.extra("plan"); try self.chat("Plan the upload limit", says: "The route has no user"); try self.need("Start with this plan?") }),
+            ("d-form", { try self.extra("form"); try self.chat("Give the login test a database", says: "It waits 200 ms"); try self.need("Database name") }),
             ("c1-open", { try self.home(); try self.press("Start a task"); try self.need(", change") }),
             ("p-add", { try self.home(); try self.press("Start a task"); try self.press("Add to chat"); try self.need("Troupe tools") }),
             ("t-files", { try self.project("troupe-web"); try self.press("Files"); try self.need("in the commit") }),
@@ -183,8 +189,8 @@ final class AppTests: XCTestCase {
             ("s-accounts", { try self.settings("Accounts and usage"); try self.need("Add an account") }),
             ("s-subs", { try self.settings("Subagents"); try self.need("Working at once") }),
             ("s-conns", { try self.settings("Connectors"); try self.need("Linear") }),
-            ("s-devices", { try self.settings("Devices"); try self.need("Full control") }),
-            ("s-pcs", { try self.settings("is connected"); try self.need("Add a computer") }),
+            ("s-devices", { try self.settings("Devices"); try self.need("Who can open this computer") }),
+            ("s-pcs", { try self.settings("Studio"); try self.need("Add a computer") }),
         ]
     }
 
@@ -237,7 +243,7 @@ final class AppTests: XCTestCase {
         let words: String
     }
 
-    private func need(_ words: String, within seconds: TimeInterval = 15) throws {
+    private func need(_ words: String, within seconds: TimeInterval = 6) throws {
         guard part(words).waitForExistence(timeout: seconds) else { throw Missing(words: words) }
     }
 
@@ -269,10 +275,16 @@ final class AppTests: XCTestCase {
     /// Home, once the app has its computer. A cold start can come back on the chat that was open last.
     private func home() throws {
         let chat = part("Chat menu")
-        for _ in 0 ..< 60 where !part("Search chats").exists && !chat.exists { rest(0.5) }
+        for _ in 0 ..< 40 where !part("Search chats").exists && !chat.exists { rest(0.5) }
         if chat.exists { try press("Back") }
         try need("Clean up the build cache, ")
         rest(1)
+    }
+
+    /// One more chat on the computer, which Home is drawn without.
+    private func extra(_ id: String) throws {
+        try control("/tour/chat?id=\(id)")
+        try seeded()
     }
 
     private func chat(_ title: String, says words: String) throws {

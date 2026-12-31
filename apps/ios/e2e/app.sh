@@ -2,8 +2,9 @@
 # The real app on a booted simulator against a real troupe-server on this Mac: how fast it starts, then a
 # filmed walk (AppTests).
 # Env: UDID, OUT (where the evidence goes), DERIVED (what build-for-testing used), TROUPE_SERVER_BIN,
-# CONFIGURATION (Debug, or Release).
+# CONFIGURATION (Debug, or Release), SCREENS (YES for a picture of every main screen in place of the walk).
 set -uo pipefail
+SCREENS="${SCREENS:-NO}"
 ios="$(cd "$(dirname "$0")/.." && pwd)"
 walk="$(mktemp -d)"
 mkdir -p "$OUT"
@@ -16,8 +17,10 @@ xcrun simctl ui "$UDID" appearance dark
 # Else the first keyboard shows a lesson about sliding over the letters in place of its keys.
 xcrun simctl spawn "$UDID" defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true
 
-TEST_RUNNER_WALK_DIR="$walk" TEST_RUNNER_COMPUTER="$COMPUTER" xcodebuild test-without-building -project "$ios/Troupe.xcodeproj" -scheme Troupe -configuration "${CONFIGURATION:-Debug}" \
-  -only-testing:TroupeUITests/AppTests \
+tests=(-only-testing:TroupeUITests/AppTests/testLaunch -only-testing:TroupeUITests/AppTests/testWalk)
+[ "$SCREENS" = NO ] || tests=(-only-testing:TroupeUITests/AppTests/testScreens)
+TEST_RUNNER_WALK_DIR="$walk" TEST_RUNNER_COMPUTER="$COMPUTER" TEST_RUNNER_SCREENS="$SCREENS" xcodebuild test-without-building -project "$ios/Troupe.xcodeproj" -scheme Troupe -configuration "${CONFIGURATION:-Debug}" \
+  "${tests[@]}" \
   -destination "id=$UDID" -derivedDataPath "$DERIVED" -resultBundlePath "$OUT/app.xcresult" >"$OUT/app.log" 2>&1 &
 test=$!
 
@@ -34,7 +37,7 @@ if [ -e "$walk/ready" ]; then
 fi
 wait "$test"
 result=$?
-[ -e "$walk/walked" ] || { echo "::error::Nobody walked through the app"; result=1; }
+[ -e "$walk/walked" ] || [ "$SCREENS" = YES ] || { echo "::error::Nobody walked through the app"; result=1; }
 grep -E "Test Case|TEST EXECUTE|error:|measured" "$OUT/app.log"
 
 cp "$walk"/*.png "$walk"/*.txt "$OUT/" 2>/dev/null
@@ -44,5 +47,4 @@ if [ -s "$walk/app.mp4" ]; then
   ffmpeg -nostdin -y -v error -i "$walk/app.mp4" -vf "fps=30,scale=590:-2" -c:v libx264 -crf 25 -pix_fmt yuv420p -movflags +faststart "$OUT/app.mp4" ||
     cp "$walk/app.mp4" "$OUT/app.mp4"
 fi
-if [ "$result" -eq 0 ]; then rm -rf "$OUT/app.xcresult"; fi
 exit "$result"

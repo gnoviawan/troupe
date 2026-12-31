@@ -67,6 +67,7 @@ import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeSpinner
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.raised
+import dev.usetroupe.android.core.design.backClosesTyping
 import dev.usetroupe.android.feature.chat.transcript.media.AttachmentPreviewHost
 import dev.usetroupe.android.feature.chat.transcript.media.LocalMediaPlace
 import dev.usetroupe.android.feature.chat.transcript.media.at
@@ -166,11 +167,12 @@ internal fun Composer(
 }
 
 /**
- * Back closes the open composer. It stands where the composer is, also while a card takes the composer's
+ * Back closes the open composer ([backClosesTyping]). It stands where the composer is, also while a card takes the composer's
  * place: the last one to come takes Back first, and this one may never come after a sheet over it.
  */
 @Composable
-internal fun ClosesOnBack(opening: ComposerOpening, shown: Boolean = true) = SystemBackHandler(enabled = shown && opening.isOpen) { opening.close() }
+internal fun ClosesOnBack(opening: ComposerOpening, shown: Boolean = true) =
+    SystemBackHandler(enabled = backClosesTyping && shown && opening.isOpen) { opening.close() }
 
 /** Dictation, a pick from the `+` sheet and a refused file go on in the open card, so they open it. A draft that comes back does not. */
 @Composable

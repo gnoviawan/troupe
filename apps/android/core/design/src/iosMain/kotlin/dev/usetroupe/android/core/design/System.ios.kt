@@ -14,6 +14,8 @@ import platform.UIKit.UIAccessibilityIsReduceMotionEnabled
 import platform.UIKit.UIAccessibilityIsVoiceOverRunning
 import platform.UIKit.UIAccessibilityReduceMotionStatusDidChangeNotification
 
+actual val backClosesTyping = false
+
 @Composable
 actual fun SystemBackHandler(enabled: Boolean, onBack: () -> Unit) =
     NavigationBackHandler(rememberNavigationEventState(NavigationEventInfo.None), isBackEnabled = enabled, onBackCompleted = onBack)

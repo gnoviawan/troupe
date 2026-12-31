@@ -41,10 +41,10 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: 'walk: build for the simulator and film the walks, one Mac job in place of three. computer: check what the walk asks of its computer, without a Mac.'
+        description: 'walk: build for the simulator and film the walks, one Mac job in place of three. screens: the same with a picture of every main screen in place of the walks. computer: check what the walk asks of its computer, without a Mac.'
         default: all
         type: choice
-        options: [all, walk, computer]
+        options: [all, walk, screens, computer]
       configuration:
         description: 'What the walk runs. The times and the film of Release are those people get.'
         default: Debug
@@ -181,6 +181,7 @@ jobs:
     timeout-minutes: 100
     env:
       CONFIGURATION: ${{ inputs.configuration || 'Debug' }}
+      SCREENS: ${{ inputs.only == 'screens' && 'YES' || 'NO' }}
       OUT: ${{ github.workspace }}/apps/ios/build/evidence
       DERIVED: ${{ github.workspace }}/apps/ios/build/xcode
       SHARED_IS_BUILT: ${{ inputs.framework_from != '' && 'YES' || 'NO' }}
@@ -289,7 +290,7 @@ jobs:
         run: apps/ios/e2e/app.sh
 
       - name: Walk through the design system
-        if: ${{ !cancelled() && env.UDID != '' && env.CONFIGURATION == 'Debug' }}
+        if: ${{ !cancelled() && env.UDID != '' && env.CONFIGURATION == 'Debug' && env.SCREENS == 'NO' }}
         run: apps/ios/ci/walk.sh
 
       - name: Upload evidence
@@ -297,7 +298,10 @@ jobs:
         uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
         with:
           name: ios-evidence
-          path: apps/ios/build/evidence/
+          # Xcode's own record is half a gigabyte of films.
+          path: |
+            apps/ios/build/evidence/
+            !apps/ios/build/evidence/*.xcresult/**
 
   device:
     name: Build unsigned for a phone
