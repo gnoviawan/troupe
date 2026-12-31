@@ -450,7 +450,7 @@ pub fn step(state: &mut State, event: Event, ids: &mut dyn Ids) -> Out {
             tabs::add_automations_tab(state, &project_id, target.as_deref(), fx);
         }
         Event::RemapAgentChatSession(from, to, target) => {
-            tabs::remap_agent_chat_session(state, &from, &to, target.as_deref(), fx);
+            tabs::remap_agent_chat_session(state, &from, &to, target.as_deref(), ids, fx);
         }
         Event::RemoveTab(tab_id) => tabs::remove_tab(state, &tab_id, ids),
         Event::RenameEditorTab(from, to) => tabs::rename_editor_tab(state, &from, &to, ids),

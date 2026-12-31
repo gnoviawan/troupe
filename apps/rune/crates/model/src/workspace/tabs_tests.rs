@@ -176,3 +176,41 @@ fn a_divider_released_after_its_row_changed_keeps_the_rows_own_sizes() {
     step(&mut state, Event::UpdatePaneSizes("s1".into(), vec![20.0, 80.0], None), &mut NoIds);
     assert_eq!(sizes(&state), [20.0, 80.0]);
 }
+
+fn chat(session: &str) -> Tab {
+    Tab::AgentChat { id: format!("chat-{session}"), session_id: session.to_owned(), mount_key: Some(format!("chat-{session}")) }
+}
+
+/// A chat went on under another session, which is open in a second pane already. It must not show in both: closing one would
+/// leave the user with a copy, and a close from outside would take the wrong one.
+#[test]
+fn a_chat_that_goes_on_as_one_open_in_another_pane_is_shown_once() {
+    let old = || leaf("pane-a", vec![editor("a"), chat("old")], "edit-a");
+    let remap = |right: PaneNode, fullscreen: Option<&str>| {
+        let mut state = two_pane_state(vec![old(), right], "pane-b");
+        state.tree.fullscreen_pane_id = fullscreen.map(str::to_owned);
+        step(&mut state, Event::RemapAgentChatSession("old".into(), "new".into(), None), &mut NoIds);
+        state.tree
+    };
+    // The tab of the old session stays, with what the user typed in it.
+    let moved = Tab::AgentChat { id: "chat-new".into(), session_id: "new".into(), mount_key: Some("chat-old".into()) };
+
+    let tree = remap(leaf("pane-b", vec![chat("new"), editor("b")], "chat-new"), None);
+    let panes = leaves(&tree.root);
+    assert_eq!(panes[0].tabs, [editor("a"), moved.clone()]);
+    assert_eq!((&panes[1].tabs, panes[1].active_tab_id.as_deref()), (&vec![editor("b")], Some("edit-b")));
+
+    // A pane that held nothing else closes, and fullscreen ends with it.
+    let tree = remap(leaf("pane-b", vec![chat("new")], "chat-new"), Some("pane-b"));
+    let panes = leaves(&tree.root);
+    assert_eq!(panes.len(), 1);
+    assert_eq!(panes[0].tabs, [editor("a"), moved]);
+    assert_eq!((tree.active_pane_id.as_str(), tree.fullscreen_pane_id), ("pane-a", None));
+
+    // Both in one pane: the one in front stays in front.
+    let both = leaf("pane-a", vec![chat("new"), editor("a"), chat("old")], "chat-new");
+    let mut state = two_pane_state(vec![both, leaf("pane-b", vec![editor("b")], "edit-b")], "pane-a");
+    step(&mut state, Event::RemapAgentChatSession("old".into(), "new".into(), None), &mut NoIds);
+    let panes = leaves(&state.tree.root);
+    assert_eq!((panes[0].tabs.len(), panes[0].active_tab_id.as_deref()), (2, Some("chat-new")));
+}

@@ -6,7 +6,7 @@
         "src/renderer/stores/workspace-store/slices/pane.ts": "9ad01147e73704bb8419999dc96c49630c4fe584",
         "src/renderer/stores/workspace-store/slices/projects.ts": "e1bfbf9a8bd00e4f0ab182d7c993ef25a9c97215",
         "src/renderer/stores/workspace-store/slices/sync.ts": "12a374844a2220726c2d7629841e7c161f7fffa8",
-        "src/renderer/stores/workspace-store/slices/tabs.ts": "8bbb39a1610902154155dbd71926e176b7f3fad8",
+        "src/renderer/stores/workspace-store/slices/tabs.ts": "d312e6132c67d48e593fe608080c83d131d05fc1",
         "src/renderer/lib/diff-tab-identity.ts": "0747a66f3e793b31939459bd57f2870ded43dff9",
         "src/renderer/lib/working-copy.ts": "8082eeb15148d033bd421c2e360de8937438ab4e"
       },

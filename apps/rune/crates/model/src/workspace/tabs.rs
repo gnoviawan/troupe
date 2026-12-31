@@ -378,6 +378,7 @@ pub fn remap_agent_chat_session(
     from: &str,
     to: &str,
     target: Option<&str>,
+    ids_source: &mut dyn Ids,
     fx: &mut Vec<Effect>,
 ) {
     if from == to {
@@ -390,6 +391,10 @@ pub fn remap_agent_chat_session(
         add_agent_chat_tab(state, to, target, fx);
         return;
     };
+    // Open in another pane too, the chat would show twice.
+    if let Some(other) = pane_of_tab(&state.tree.root, &to_id).filter(|other| *other != pane_id) {
+        close_tab(state, &other, &to_id, ids_source);
+    }
     state.tree.root = update_leaf(&state.tree.root, &pane_id, &mut |leaf| Leaf {
         id: leaf.id.clone(),
         // Drop a destination tab first so the remapped source, which keeps

@@ -924,6 +924,55 @@ describe('workspace-store agent-chat mountKey (remap mount continuity)', () => {
     expect(leaf.activeTabId).toBe('chat-s-real')
   })
 
+  it('shows a chat once that goes on as one open in another pane', () => {
+    const chat = (session: string, mountKey = `chat-${session}`) =>
+      ({ type: 'agent-chat', id: `chat-${session}`, sessionId: session, mountKey }) as const
+    const remap = (right: WorkspaceTab[], fullscreenPaneId: string | null) => {
+      const left = [createEditorTab('edit-/a'), chat('old')]
+      useWorkspaceStore.setState({
+        root: {
+          type: 'split',
+          id: 'row',
+          direction: 'horizontal',
+          children: [
+            { type: 'leaf', id: 'a', tabs: left, activeTabId: 'edit-/a' },
+            { type: 'leaf', id: 'b', tabs: right, activeTabId: 'chat-new' }
+          ],
+          sizes: [50, 50]
+        },
+        activePaneId: 'b',
+        fullscreenPaneId
+      })
+      useWorkspaceStore.getState().remapAgentChatSession('old', 'new')
+      return useWorkspaceStore.getState()
+    }
+    // The tab of the old session stays, with what the user typed in it.
+    const kept = [createEditorTab('edit-/a'), chat('new', 'chat-old')]
+
+    const both = getLeavesFromNode(remap([chat('new'), createEditorTab('edit-/b')], null).root)
+    expect(both.map((leaf) => leaf.tabs)).toEqual([kept, [createEditorTab('edit-/b')]])
+    expect(both[1].activeTabId).toBe('edit-/b')
+
+    // A pane that held nothing else closes, and fullscreen ends with it.
+    const state = remap([chat('new')], 'b')
+    expect(getLeavesFromNode(state.root).map((leaf) => leaf.tabs)).toEqual([kept])
+    expect(state).toMatchObject({ activePaneId: 'a', fullscreenPaneId: null })
+
+    // Both in one pane: the one in front stays in front.
+    useWorkspaceStore.setState({
+      root: {
+        type: 'leaf',
+        id: 'a',
+        tabs: [chat('new'), createEditorTab('edit-/a'), chat('old')],
+        activeTabId: 'chat-new'
+      }
+    })
+    useWorkspaceStore.getState().remapAgentChatSession('old', 'new')
+    const leaf = useWorkspaceStore.getState().root as LeafNode
+    expect(leaf.tabs).toHaveLength(2)
+    expect(leaf.activeTabId).toBe('chat-new')
+  })
+
   it('a mountKey-less tab remaps with mountKey equal to the pre-swap id', () => {
     useWorkspaceStore.setState(() => {
       const root: LeafNode = {

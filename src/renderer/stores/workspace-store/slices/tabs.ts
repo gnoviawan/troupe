@@ -445,13 +445,15 @@ export const createTabsSlice: StateCreator<WorkspaceState, [], [], TabsSliceStat
     }
     const fromId = agentChatTabId(fromSessionId)
     const toId = agentChatTabId(toSessionId)
-    const { root, agentLauncherPaneId } = get()
-    const pane = findPaneContainingTab(root, fromId)
+    const pane = findPaneContainingTab(get().root, fromId)
     if (!pane) {
       get().addAgentChatTab(toSessionId, targetPaneId)
       return
     }
-    const { fullscreenPaneId } = get()
+    // Open in another pane too, the chat would show twice.
+    const other = findPaneContainingTab(get().root, toId)
+    const closed = other && other.id !== pane.id ? closeTabInWorkspace(get(), other.id, toId) : null
+    const { root, agentLauncherPaneId, fullscreenPaneId } = closed?.workspace ?? get()
     const nextRoot = updateLeaf(root, pane.id, (leaf) => {
       const tabs = leaf.tabs
         // Drop a pre-existing destination tab before the swap so the
@@ -475,6 +477,7 @@ export const createTabsSlice: StateCreator<WorkspaceState, [], [], TabsSliceStat
     })
     set({
       root: nextRoot,
+      fullscreenPaneId,
       activePaneId: resolveActivePaneId(fullscreenPaneId, pane.id),
       agentLauncherPaneId: agentLauncherPaneId === pane.id ? null : agentLauncherPaneId
     })

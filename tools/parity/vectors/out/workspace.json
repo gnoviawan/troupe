@@ -9233,58 +9233,34 @@
         "activeTabId": "term-1"
        },
        {
-        "type": "split",
-        "id": "s2",
-        "direction": "vertical",
-        "children": [
+        "type": "leaf",
+        "id": "b",
+        "tabs": [
          {
-          "type": "leaf",
-          "id": "b",
-          "tabs": [
-           {
-            "type": "editor",
-            "id": "edit-/b.ts",
-            "filePath": "/b.ts"
-           },
-           {
-            "type": "agent-chat",
-            "id": "chat-s9",
-            "sessionId": "s9",
-            "mountKey": "chat-s10"
-           },
-           {
-            "type": "agent-chat",
-            "id": "chat-s11",
-            "sessionId": "s11",
-            "mountKey": "chat-s11"
-           },
-           {
-            "type": "agent-chat",
-            "id": "chat-s13",
-            "sessionId": "s13",
-            "mountKey": "chat-s13"
-           }
-          ],
-          "activeTabId": "chat-s13"
+          "type": "editor",
+          "id": "edit-/b.ts",
+          "filePath": "/b.ts"
          },
          {
-          "type": "leaf",
-          "id": "c",
-          "tabs": [
-           {
-            "type": "agent-chat",
-            "id": "chat-s9",
-            "sessionId": "s9",
-            "mountKey": "chat-s9"
-           }
-          ],
-          "activeTabId": "chat-s9"
+          "type": "agent-chat",
+          "id": "chat-s9",
+          "sessionId": "s9",
+          "mountKey": "chat-s10"
+         },
+         {
+          "type": "agent-chat",
+          "id": "chat-s11",
+          "sessionId": "s11",
+          "mountKey": "chat-s11"
+         },
+         {
+          "type": "agent-chat",
+          "id": "chat-s13",
+          "sessionId": "s13",
+          "mountKey": "chat-s13"
          }
         ],
-        "sizes": [
-         40,
-         60
-        ]
+        "activeTabId": "chat-s13"
        }
       ],
       "sizes": [
