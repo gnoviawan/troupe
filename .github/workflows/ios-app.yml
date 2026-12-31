@@ -48,9 +48,15 @@ on:
         default: Debug
         type: choice
         options: [Debug, Release]
+      framework_from:
+        description: 'The number of an earlier run whose Kotlin framework to take, for a change outside of apps/android.'
+        default: ''
+        type: string
 
 permissions:
   contents: read
+  # For framework_from.
+  actions: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -119,6 +125,7 @@ jobs:
       CONFIGURATION: ${{ inputs.configuration || 'Debug' }}
       OUT: ${{ github.workspace }}/apps/ios/build/evidence
       DERIVED: ${{ github.workspace }}/apps/ios/build/xcode
+      SHARED_IS_BUILT: ${{ inputs.framework_from != '' && 'YES' || 'NO' }}
       TROUPE_SERVER_BIN: ${{ github.workspace }}/apps/ios/build/server/troupe-server
       # The newest release whose server speaks the app's version of the protocol. Building it here would take half an hour.
       SERVER_TAG: v0.8.0
@@ -131,6 +138,21 @@ jobs:
 
       - name: Set up the Mac
         uses: ./apps/ios/ci/setup
+
+      # A Mac runner has 7 GB, and the compiler lives in Gradle's process.
+      - name: Give Gradle the memory
+        run: |
+          mkdir -p ~/.gradle "$OUT"
+          echo "org.gradle.jvmargs=-Xmx5g -XX:+UseParallelGC -Dfile.encoding=UTF-8 -Xlog:gc:file=$OUT/gc.log" >> ~/.gradle/gradle.properties
+
+      - name: Take the framework of an earlier run
+        if: ${{ inputs.framework_from != '' }}
+        uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
+        with:
+          name: ios-framework
+          run-id: ${{ inputs.framework_from }}
+          github-token: ${{ github.token }}
+          path: apps/android/shared/build
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
@@ -149,6 +171,9 @@ jobs:
           tar -xzf "$RUNNER_TEMP/$name" -C "$RUNNER_TEMP"
           find "$RUNNER_TEMP" -name troupe-server -type f -exec cp {} "$TROUPE_SERVER_BIN" \;
           "$TROUPE_SERVER_BIN" --version
+          # The server would find the runner's own gh before the fake one of the test.
+          brew unlink gh
+          if type gh; then exit 1; fi
 
       - name: Build
         working-directory: apps/ios
@@ -156,10 +181,22 @@ jobs:
           set -o pipefail
           brew install xcodegen ffmpeg
           xcodegen generate
-          mkdir -p "$OUT"
+          (while sleep 30; do date -u +%T; sysctl -n vm.swapusage; ps -Aceo rss,%cpu,comm -m | head -4; done) >"$OUT/memory.log" &
           xcodebuild build-for-testing -project Troupe.xcodeproj -scheme Troupe -configuration "$CONFIGURATION" \
-            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$DERIVED" 2>&1 | tee "$OUT/build.log" \
-            | grep -E "error:|^e: |warning: .*(kt|swift)|What went wrong|FAILED|SUCCEEDED" || { tail -80 "$OUT/build.log"; exit 1; }
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$DERIVED" \
+            SHARED_IS_BUILT="$SHARED_IS_BUILT" 2>&1 \
+            | perl -MPOSIX=strftime -ne '$| = 1; print strftime("%T ", gmtime), $_' | tee "$OUT/build.log" \
+            | grep -E "error:| e: |warning: .*(kt|swift)|What went wrong|FAILED|SUCCEEDED" || { tail -80 "$OUT/build.log"; exit 1; }
+
+      - name: Keep the framework
+        if: ${{ inputs.framework_from == '' }}
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: ios-framework
+          path: |
+            apps/android/shared/build/xcode-frameworks/
+            apps/android/shared/build/compose-resources/
+          retention-days: 3
 
       # Not before the build, which needs the memory.
       - name: Boot a simulator

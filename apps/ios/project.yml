@@ -49,7 +49,10 @@ targets:
         script: |
           set -e
           cd "$SRCROOT/../android"
-          ./gradlew :shared:embedAndSignAppleFrameworkForXcode :shared:iosComposeResources
+          # CI can bring what an earlier run built.
+          if [ "$SHARED_IS_BUILT" != YES ]; then
+            ./gradlew :shared:embedAndSignAppleFrameworkForXcode :shared:iosComposeResources
+          fi
           ditto shared/build/compose-resources "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/compose-resources"
     info:
       path: Troupe/Info.plist

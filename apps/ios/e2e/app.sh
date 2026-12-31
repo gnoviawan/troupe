@@ -3,14 +3,13 @@
 # filmed walk (AppTests). The computer, its chats and its agents are those of the Android suite
 # (apps/android/e2e/server-fixture.ts).
 # Env: UDID, OUT (where the evidence goes), DERIVED (what build-for-testing used), TROUPE_SERVER_BIN,
-# CONFIGURATION (Debug or Release).
+# CONFIGURATION (Debug, or Release).
 set -uo pipefail
 ios="$(cd "$(dirname "$0")/.." && pwd)"
 walk="$(mktemp -d)"
 mkdir -p "$OUT/server"
 
-# A login shell on a Mac puts its own folders first, and the server would find the real gh there.
-export ZDOTDIR="$walk"
+# The server looks for gh in Homebrew's folder too, and the fixture ends when it finds the real one: `brew unlink gh` first.
 E2E_PUBLIC_BASE=http://127.0.0.1:8188 E2E_OUT="$OUT/server" bun "$ios/../android/e2e/server-fixture.ts" >"$OUT/server/fixture.log" 2>&1 &
 server=$!
 trap 'kill "$server" 2>/dev/null' EXIT
@@ -24,7 +23,7 @@ xcrun simctl ui "$UDID" appearance dark
 # Else the first keyboard shows a lesson about sliding over the letters in place of its keys.
 xcrun simctl spawn "$UDID" defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true
 
-TEST_RUNNER_WALK_DIR="$walk" TEST_RUNNER_COMPUTER=http://127.0.0.1:8190 xcodebuild test-without-building -project "$ios/Troupe.xcodeproj" -scheme Troupe -configuration "$CONFIGURATION" \
+TEST_RUNNER_WALK_DIR="$walk" TEST_RUNNER_COMPUTER=http://127.0.0.1:8190 xcodebuild test-without-building -project "$ios/Troupe.xcodeproj" -scheme Troupe -configuration "${CONFIGURATION:-Debug}" \
   -only-testing:TroupeUITests/AppTests \
   -destination "id=$UDID" -derivedDataPath "$DERIVED" -resultBundlePath "$OUT/app.xcresult" >"$OUT/app.log" 2>&1 &
 test=$!
