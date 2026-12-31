@@ -246,15 +246,18 @@ fn in_a_terminal_an_app_shortcut_fires_and_every_other_ctrl_key_reaches_the_shel
         };
         s.session.terms.sent.iter().filter_map(data).collect::<String>()
     };
-    // As the window does it: the focused terminal sees the key first, and the app what the terminal leaves.
+    let (x, y) = rt.find("terminal-surface-pty-1").expect("the terminal");
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.1);
+    assert_eq!(rt.presented_focus_key(), Some("terminal-surface-pty-1"));
+    // As the window does it: the focused terminal hears the key first, and the app what it leaves.
     let send = |rt: &mut rune::Runtime<State>, binding: &str| {
-        rt.update_if(|s, tx| {
-            let ev = press(binding);
-            if !s.terminal_key("pty-1", &ev, tx) {
-                super::on_key(s, &ev, tx);
-            }
-            true
-        });
+        let before = written(&rt.state);
+        rt.key(press(binding));
+        if written(&rt.state) == before {
+            rt.update_if(|s, tx| super::on_key(s, &press(binding), tx));
+        }
         rt.frame(0.1);
     };
     send(&mut rt, "ctrl+e");

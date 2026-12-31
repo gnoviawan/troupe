@@ -450,7 +450,9 @@ mod drawn {
         ]);
         let (rt, _) = draw(json!({ "toolCallId": "x", "kind": "other", "title": "Look", "status": "completed", "content": items }), None, None, true);
         let shown = texts(&rt);
-        assert!(shown.contains(&"readable words".to_owned()), "{shown:?}");
+        for words in ["readable words", "words one level down"] {
+            assert!(shown.contains(&words.to_owned()), "{words}: {shown:?}");
+        }
         for word in ["hologram", "[", "AAAA", "BBBB", "content"] {
             assert!(!shown.iter().any(|t| t.contains(word)), "{word} shows: {shown:?}");
         }
