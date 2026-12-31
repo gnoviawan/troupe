@@ -46,6 +46,8 @@ private class Download(private val most: Long, private val answer: CancellableCo
         didReceiveResponse: NSURLResponse,
         completionHandler: (NSURLSessionResponseDisposition) -> Unit,
     ) {
+        // An answer of many parts comes here once for each of them, and is no file.
+        if (file != null) return completionHandler(NSURLSessionResponseCancel)
         if ((didReceiveResponse as? NSHTTPURLResponse)?.statusCode in 200L..299L) file = fopen(path, "wb")
         mime = didReceiveResponse.MIMEType
         completionHandler(if (file == null) NSURLSessionResponseCancel else NSURLSessionResponseAllow)
