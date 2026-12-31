@@ -73,7 +73,8 @@ jobs:
     name: Design system tests on the iOS simulator
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.only == 'all' }}
     runs-on: macos-15
-    timeout-minutes: 45
+    # Linking the tests of :feature:chat alone took 13 minutes.
+    timeout-minutes: 75
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
