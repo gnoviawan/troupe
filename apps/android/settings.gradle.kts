@@ -33,6 +33,8 @@ include(
     ":core:cards",
     ":core:data",
     ":core:design",
+    // The screens and the start of the iPhone app, as the framework that apps/ios links.
+    ":shared",
     ":feature:hosts",
     ":feature:projects",
     ":feature:chat",

@@ -54,8 +54,9 @@ private class SvgWriter(private val root: SvgTag, private val meter: SvgMeter) {
     /** In the place of [tag], once its own words count. */
     private fun Place.inside(tag: SvgTag, move: Matrix = Matrix.Same): Place {
         if (depth > MAX_DEPTH) throw TooMuch()
+        meter.read(tag)
         val says = tag.attributes
-        val matrix = matrix * (says["transform"]?.let(Matrix::read) ?: Matrix.Same) * move
+        val matrix = matrix * (says["transform"]?.let(::matrix) ?: Matrix.Same) * move
         // Also where nothing is drawn: a number that Skia cannot hold here is none in what is within either.
         if (!(matrix.scale <= (if (gradients == null) MOST_SCALE else MOST_MOVE) && largest(abs(matrix.e), abs(matrix.f)) <= MOST_MOVE)) throw TooMuch()
         return Place(
@@ -89,7 +90,10 @@ private class SvgWriter(private val root: SvgTag, private val meter: SvgMeter) {
             else -> sqrt((width * width + height * height) / 2)
         },
         lettering.size.toDouble(),
+        meter,
     )
+
+    private fun matrix(transform: String): Matrix? = Matrix.read(transform, meter)
 
     fun written(): String {
         val attributes = root.attributes
@@ -115,7 +119,7 @@ private class SvgWriter(private val root: SvgTag, private val meter: SvgMeter) {
         return out.toString()
     }
 
-    private fun box(attributes: Map<String, String>): List<Double>? = attributes["viewBox"]?.let(::numbers)?.takeIf { it.size == 4 && it[2] > 0 && it[3] > 0 }
+    private fun box(attributes: Map<String, String>): List<Double>? = attributes["viewBox"]?.let { numbers(it, meter) }?.takeIf { it.size == 4 && it[2] > 0 && it[3] > 0 }
 
     /** One that enlarges the longer side too, or the sides unlike each other. */
     private fun fills(ratio: String) = "none" in ratio || "slice" in ratio
@@ -153,7 +157,7 @@ private class SvgWriter(private val root: SvgTag, private val meter: SvgMeter) {
             } else {
                 whole.attributes.forEach { (key, value) -> if (key in OF_SERVER) say(key, value) }
             }
-            val turned = whole.attributes["patternTransform"]?.takeIf { tag.name == "pattern" }?.let(Matrix::read) ?: Matrix.Same
+            val turned = whole.attributes["patternTransform"]?.takeIf { tag.name == "pattern" }?.let(::matrix) ?: Matrix.Same
             if (turned !== Matrix.Same) say("patternTransform", turned.written())
             put("><g fill=\"${if (inClip) "#fff" else "#000"}\" fill-opacity=\"1\" fill-rule=\"nonzero\" stroke=\"none\" visibility=\"visible\">")
             val start = Place(Lettering(meter), turned, if (ofBox) 1.0 else page.width, if (ofBox) 1.0 else page.height)
@@ -198,6 +202,7 @@ private class SvgWriter(private val root: SvgTag, private val meter: SvgMeter) {
 
     /** Counts its depth in what is written, so through copies too, and one of itself comes to an end. */
     private fun write(tag: SvgTag, around: Place) {
+        meter.read(tag)
         when (KINDS[tag.name] ?: return) {
             Kind.Shape -> shape(tag, around)
             Kind.Group -> around.inside(tag).let { place -> tag("g", tag.attributes, place) { tag.children.forEach { write(it, place) } } }
@@ -213,7 +218,7 @@ private class SvgWriter(private val root: SvgTag, private val meter: SvgMeter) {
                 val move = Matrix.moved(around.size("x", tag.attributes["x"] ?: "0") ?: 0.0, around.size("y", tag.attributes["y"] ?: "0") ?: 0.0)
                 val group = SvgTag("g", tag.attributes - PLACES - SIZE)
                 val place = around.inside(group, move)
-                val moved = (group.attributes["transform"]?.let(Matrix::read) ?: Matrix.Same) * move
+                val moved = (group.attributes["transform"]?.let(::matrix) ?: Matrix.Same) * move
                 tag("g", group.attributes + ("transform" to moved.written()), place) {
                     if (target.name == "symbol") {
                         drawing(target, target.attributes - PLACES + tag.attributes.filterKeys { it in SIZE }, place)
@@ -251,7 +256,7 @@ private class SvgWriter(private val root: SvgTag, private val meter: SvgMeter) {
         val box = when (tag.name) {
             "path" -> return outline(tag, tag.attributes["d"] ?: return, around)
             "polyline", "polygon" -> {
-                val points = numbers(tag.attributes["points"] ?: return)
+                val points = numbers(tag.attributes["points"] ?: return, meter)
                 if (points.size < 4) return
                 val path = points.chunked(2).filter { it.size == 2 }.joinToString("L", "M", if (tag.name == "polygon") "Z" else "") { "${it[0]} ${it[1]}" }
                 return outline(tag, path, around)
@@ -334,7 +339,7 @@ private class SvgWriter(private val root: SvgTag, private val meter: SvgMeter) {
             if (key !in OF_SHAPE || (inClip && key in OF_PAINT)) continue
             // Numbers are written as they were read, so what is drawn is what was looked at.
             when (key) {
-                "transform" -> Matrix.read(value)?.let { say(key, it.written()) }
+                "transform" -> matrix(value)?.let { say(key, it.written()) }
                 in ACROSS, in DOWN, in OTHER_SIZES -> place.size(key, value)?.let { say(key, "$it") }
                 "clip-path" -> say("mask", value)
                 "clip-rule" -> if (inClip) say("fill-rule", value)
@@ -350,6 +355,9 @@ private class SvgWriter(private val root: SvgTag, private val meter: SvgMeter) {
         put(said.replace("&", "&amp;").replace("<", "&lt;").replace("\"", "&quot;"))
         put("\"")
     }
+
+    /** Behind copies the same words are read again and again. */
+    private fun SvgMeter.read(tag: SvgTag) = spend(tag.attributes.values.sumOf { it.length })
 
     private fun named(value: String): String? = REFERENCE.find(value)?.groupValues?.get(1)
 
@@ -372,9 +380,6 @@ private class SvgWriter(private val root: SvgTag, private val meter: SvgMeter) {
 
         /** Each holds four bytes for each pixel. */
         const val MOST_LAYERS = 6
-
-        /** Skia sorts the edges of a path in each line of pixels, so its time grows with the square of the length. */
-        const val MOST_VALUE = 20_000
         const val MOST_COPIES = 8
 
         /** In pictures: how far from its corner a shape may lie, how large a unit may get, how far tags may move each other. */
