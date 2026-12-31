@@ -14,7 +14,7 @@ The module list in `settings.gradle.kts` is fixed. Add code inside an existing m
 | `:core:terminal` | Terminal emulator (VT parser and cell buffer, checked against Rune's recorded xterm screens) and the `/terminal/ws` client with `TerminalSession` screen snapshots (Kotlin Multiplatform, no UI) | `troupe.kmp.library` |
 | `:core:cards` | The engine for cards in replies: reads an OpenUI Lang program, works it out with the reader's state and says what to draw and what to ask of the app ([README](core/cards/README.md); Kotlin Multiplatform, no UI) | `troupe.kmp.library` |
 | `:core:data` | Session manager, repositories, Room cache, secrets (Kotlin Multiplatform: Room on framework SQLite, Keystore and DataStore on Android; bundled SQLite, Keychain and DataStore on iOS) | `troupe.kmp.android.library` |
-| `:core:design` | `TroupeTheme`, tokens, fonts, shared composables | `troupe.android.library` + `troupe.android.compose` |
+| `:core:design` | `TroupeTheme`, tokens, fonts, shared composables (Compose Multiplatform: Android and iOS) | `troupe.kmp.compose` + `troupe.kmp.screenshots` |
 | `:feature:hosts` | Sign-in, host picker, pairing | `troupe.android.feature` |
 | `:feature:projects` | Project switcher and chat list | `troupe.android.feature` |
 | `:feature:chat` | Transcript and composer | `troupe.android.feature` |

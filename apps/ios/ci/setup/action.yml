@@ -1,0 +1,53 @@
+name: Set up a Mac for the iPhone app
+description: The runner's JDK 17, Gradle with the shared cache, the newest Xcode and, when asked for, a booted iPhone simulator.
+
+inputs:
+  simulator:
+    description: Boot an iPhone simulator and put its id into $UDID.
+    default: 'false'
+
+runs:
+  using: composite
+  steps:
+    - name: Use the runner's JDK 17
+      # Already on the macOS image, so no job depends on a JDK download.
+      shell: bash
+      run: |
+        set -euo pipefail
+        "$JAVA_HOME_17_arm64/bin/java" -version
+        echo "JAVA_HOME=$JAVA_HOME_17_arm64" >> "$GITHUB_ENV"
+        echo "$JAVA_HOME_17_arm64/bin" >> "$GITHUB_PATH"
+
+    - name: Setup Gradle
+      uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      with:
+        cache-read-only: ${{ github.ref != 'refs/heads/feat/ios' }}
+
+    - name: Select the newest stable Xcode
+      shell: bash
+      run: |
+        version=$(ls -d /Applications/Xcode_*.app | grep -iv beta | sed -E 's#.*/Xcode_([0-9.]+)\.app#\1#' \
+          | sort -t. -k1,1n -k2,2n -k3,3n | tail -1)
+        sudo xcode-select -s "/Applications/Xcode_${version}.app"
+        # The CryptoKit provider's klib links the Swift runtime from /Applications/Xcode.app.
+        sudo ln -sfn "/Applications/Xcode_${version}.app" /Applications/Xcode.app
+        xcodebuild -version
+
+    - name: Boot a simulator
+      if: inputs.simulator == 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        udid=$(python3 apps/ios/ci/boot_simulator.py)
+        echo "UDID=$udid" >> "$GITHUB_ENV"
+
+    # The wrapper download from the macOS runners drops now and then; retry it on its own.
+    - name: Fetch the Gradle distribution
+      shell: bash
+      working-directory: apps/android
+      run: |
+        for attempt in 1 2 3; do
+          ./gradlew --version && exit 0
+          sleep 30
+        done
+        exit 1

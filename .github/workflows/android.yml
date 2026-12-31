@@ -127,7 +127,8 @@ jobs:
           cache-read-only: ${{ github.ref != 'refs/heads/feat/android' }}
 
       - name: Assemble debug APK
-        run: ./gradlew assembleDebug
+        # A multiplatform module compiles here for every build type, so here it writes its Compose reports.
+        run: ./gradlew assembleDebug -Ptroupe.composeReports=true
 
       - name: Upload debug APK
         uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
@@ -206,11 +207,15 @@ jobs:
           path: apps/android/app/build/outputs/apk/staging/app-staging.apk
           if-no-files-found: error
 
+      # As one file: the shared modules' names have a colon, which an artifact may not.
+      - name: Pack Compose reports
+        run: find . -type d -path '*/build/compose_compiler' -print0 | tar -czf "$RUNNER_TEMP/compose-reports.tgz" --null -T -
+
       - name: Upload Compose reports
         uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
         with:
           name: compose-reports
-          path: apps/android/**/build/compose_compiler/
+          path: ${{ runner.temp }}/compose-reports.tgz
           if-no-files-found: error
 
       - name: Unit and screenshot tests

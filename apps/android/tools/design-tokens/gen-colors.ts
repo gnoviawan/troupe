@@ -21,7 +21,7 @@ const HERE = dirname(new URL(import.meta.url).pathname)
 const TSV = join(HERE, 'runtime-theme.tsv')
 const OUT = join(
   HERE,
-  '../../core/design/src/main/kotlin/dev/usetroupe/android/core/design/TroupeColors.kt'
+  '../../core/design/src/commonMain/kotlin/dev/usetroupe/android/core/design/TroupeColors.kt'
 )
 
 type Appearance = 'dark' | 'light'

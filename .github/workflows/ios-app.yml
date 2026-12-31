@@ -1,0 +1,72 @@
+name: iOS app
+
+# The parts of the iPhone app that need a Mac. Simulator only: no signing, no Apple secrets.
+# Design system: :core:design's tests on an iPhone simulator, the shared ones and those of the
+# iPhone's own drawing of logos and pictures.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches: [feat/ios]
+    paths:
+      - '.github/workflows/ios-app.yml'
+      - 'apps/ios/**'
+      - '!apps/ios/testflight/**'
+      - 'apps/android/core/**'
+      - 'apps/android/build-logic/**'
+      - 'apps/android/gradle/**'
+  # Only these runs save the Gradle cache that the pull requests read.
+  push:
+    branches: [feat/ios]
+    paths:
+      - '.github/workflows/ios-app.yml'
+      - 'apps/ios/**'
+      - '!apps/ios/testflight/**'
+      - 'apps/android/core/**'
+      - 'apps/android/build-logic/**'
+      - 'apps/android/gradle/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/feat/ios' }}
+
+jobs:
+  design:
+    name: Design system tests on the iOS simulator
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Set up the Mac
+        uses: ./apps/ios/ci/setup
+        with:
+          simulator: 'true'
+
+      - name: ':core:design tests'
+        working-directory: apps/android
+        run: ./gradlew :core:design:iosSimulatorArm64Test --device "$UDID"
+
+      # The tests above run on the simulator's target only.
+      - name: Compile the shared modules for a phone
+        if: ${{ !cancelled() }}
+        working-directory: apps/android
+        run: >
+          ./gradlew --continue
+          :core:model:compileKotlinIosArm64 :core:net:compileKotlinIosArm64 :core:terminal:compileKotlinIosArm64
+          :core:cards:compileKotlinIosArm64 :core:data:compileKotlinIosArm64 :core:design:compileKotlinIosArm64
+
+      - name: Upload test results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: ios-design-tests
+          path: apps/android/core/design/build/test-results/
+          if-no-files-found: error

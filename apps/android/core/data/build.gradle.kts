@@ -1,5 +1,6 @@
 plugins {
     alias(libs.plugins.troupe.kmp.android.library)
+    alias(libs.plugins.troupe.kmp.room)
 }
 
 kotlin {
@@ -52,6 +53,7 @@ ksp {
 
 dependencies {
     add("kspAndroid", libs.androidx.room.compiler)
+    add("kspIosArm64", libs.androidx.room.compiler)
     add("kspIosSimulatorArm64", libs.androidx.room.compiler)
     // The migration test builds a v1 database from a test-only @Database.
     add("kspAndroidHostTest", libs.androidx.room.compiler)
