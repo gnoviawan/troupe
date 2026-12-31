@@ -95,6 +95,14 @@ async fn queue(tx: mpsc::UnboundedSender<ShellCmd>, pieces: &[&str]) -> usize {
     pieces.len()
 }
 
+/// The writer task: what is left when it ends is dropped, which ends the queue too.
+async fn run(program: &Program, commands: &mut mpsc::UnboundedReceiver<ShellCmd>) -> bool {
+    let ended = write_until_closed(program, commands).await;
+    commands.close();
+    while commands.try_recv().is_ok() {}
+    ended
+}
+
 /// A remote program that doesn't read must not keep its connection open after the tab closed.
 #[tokio::test(start_paused = true)]
 async fn a_close_ends_the_wait_for_input_nobody_reads() {
@@ -105,12 +113,7 @@ async fn a_close_ends_the_wait_for_input_nobody_reads() {
         tokio::time::sleep(Duration::from_secs(5)).await;
         let _ = tx.send(ShellCmd::Close);
     };
-    let run = async {
-        let ended = write_until_closed(&program, &mut rx).await;
-        rx.close();
-        while rx.try_recv().is_ok() {}
-        ended
-    };
+    let run = run(&program, &mut rx);
     let ended = tokio::time::timeout(Duration::from_secs(60), async {
         tokio::join!(run, queue(tx.clone(), &["one", "two"]), close)
     });
@@ -128,7 +131,7 @@ async fn a_close_lets_the_input_before_it_go_out() {
         let _ = tx.send(ShellCmd::Close);
     };
     let started = Instant::now();
-    let run = write_until_closed(&program, &mut rx);
+    let run = run(&program, &mut rx);
     let ended = tokio::join!(run, queue(tx.clone(), &["one", "two", "three"]), close);
     assert_eq!(ended, (true, 3, ()));
     assert_eq!(program.got(), ["one", "two", "three"]);
@@ -142,12 +145,7 @@ async fn many_slow_pieces_do_not_hold_a_close_up() {
     let program = Program::new(Some(CLOSE_TIMEOUT * 2 / 3));
     let _ = tx.send(ShellCmd::Close);
     let started = Instant::now();
-    let run = async {
-        let ended = write_until_closed(&program, &mut rx).await;
-        rx.close();
-        while rx.try_recv().is_ok() {}
-        ended
-    };
+    let run = run(&program, &mut rx);
     let ended = tokio::join!(run, queue(tx.clone(), &["one", "two", "three"]));
     assert_eq!((ended, program.got()), ((true, 1), vec!["one".to_string()]));
     assert_eq!(started.elapsed(), CLOSE_TIMEOUT);
@@ -162,7 +160,7 @@ async fn the_last_resize_during_a_send_follows_it_and_a_broken_send_ends_all() {
         let _ = tx.send(ShellCmd::Resize(80, 24));
         let _ = tx.send(ShellCmd::Resize(100, 30));
     };
-    let run = write_until_closed(&program, &mut rx);
+    let run = run(&program, &mut rx);
     let ended = tokio::join!(run, queue(tx.clone(), &["one", "broken", "two"]), resize);
     assert_eq!(ended, (false, 1, ()), "the connection broke");
     assert_eq!(program.got(), ["one", "100x30"]);
