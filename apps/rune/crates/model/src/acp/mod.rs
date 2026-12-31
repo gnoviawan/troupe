@@ -124,6 +124,8 @@ mod spawn_env;
 mod splice;
 #[cfg(test)]
 mod queue_props_tests;
+#[cfg(test)]
+mod reload_props_tests;
 pub mod steer;
 #[cfg(test)]
 mod steer_tests;
