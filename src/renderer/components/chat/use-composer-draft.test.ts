@@ -1,6 +1,5 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { joinShownDrafts } from '@/lib/composer-drafts'
 import { seedComposerDraft, useComposerDraft } from './use-composer-draft'
 
 const persistence = vi.hoisted(() => ({
@@ -17,46 +16,6 @@ beforeEach(() => {
   persistence.write.mockResolvedValue({ success: true })
   persistence.writeDebounced.mockResolvedValue({ success: true })
   persistence.delete.mockResolvedValue({ success: true })
-})
-
-describe('two chats on screen that become one', () => {
-  const composer = (sessionId: string) =>
-    renderHook((props) => useComposerDraft({ projectId: 'p1', seedNonce: undefined, ...props }), {
-      initialProps: { sessionId }
-    })
-  const typed = async (sessionId: string, text: string) => {
-    const hook = composer(sessionId)
-    await waitFor(() => expect(hook.result.current[2]).toBe(true))
-    act(() => hook.result.current[1](text))
-    return hook
-  }
-
-  it('keep the unsent text of both, in a new composer and in one that stays', async () => {
-    const left = await typed('old', 'half a message')
-    const right = await typed('new', 'and another')
-    joinShownDrafts('old', 'new')
-    right.unmount()
-    left.rerender({ sessionId: 'new' })
-    await waitFor(() => expect(left.result.current[0]).toBe('half a message\n\nand another'))
-    left.unmount()
-
-    const again = await typed('old', 'half a message')
-    joinShownDrafts('old', 'new')
-    again.unmount()
-    const fresh = composer('new')
-    await waitFor(() => expect(fresh.result.current[0]).toBe('half a message'))
-    fresh.unmount()
-  })
-
-  it('leave the text of the one alone when the other has none', async () => {
-    const left = await typed('old', '')
-    const right = await typed('new', 'and another')
-    persistence.write.mockClear()
-    joinShownDrafts('old', 'new')
-    expect(persistence.write).not.toHaveBeenCalled()
-    left.unmount()
-    right.unmount()
-  })
 })
 
 describe('seedComposerDraft', () => {

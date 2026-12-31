@@ -3,7 +3,6 @@
  */
 
 import type { StateCreator } from 'zustand'
-import { joinShownDrafts } from '@/lib/composer-drafts'
 import { commitDiffTabId, diffTabIdentity } from '@/lib/diff-tab-identity'
 import { logFrontendError } from '@/lib/log-api'
 import { isChatRouteCurrent, navigateToChatSession } from '@/lib/router-navigate'
@@ -446,20 +445,13 @@ export const createTabsSlice: StateCreator<WorkspaceState, [], [], TabsSliceStat
     }
     const fromId = agentChatTabId(fromSessionId)
     const toId = agentChatTabId(toSessionId)
-    const pane = findPaneContainingTab(get().root, fromId)
+    const { root, agentLauncherPaneId } = get()
+    const pane = findPaneContainingTab(root, fromId)
     if (!pane) {
       get().addAgentChatTab(toSessionId, targetPaneId)
       return
     }
-    // Open in another pane too, the chat would show twice.
-    const other = findPaneContainingTab(get().root, toId)
-    const twice = other && other.id !== pane.id ? other : null
-    // The user looks at the one that closes: the other takes its place on screen.
-    const viewed = twice !== null && twice.id === get().activePaneId && twice.activeTabId === toId
-    if (twice) joinShownDrafts(fromSessionId, toSessionId)
-    const closed = twice && closeTabInWorkspace(get(), twice.id, toId)
-    const { root, agentLauncherPaneId, ...after } = closed?.workspace ?? get()
-    const fullscreenPaneId = viewed ? null : after.fullscreenPaneId
+    const { fullscreenPaneId } = get()
     const nextRoot = updateLeaf(root, pane.id, (leaf) => {
       const tabs = leaf.tabs
         // Drop a pre-existing destination tab before the swap so the
@@ -478,12 +470,11 @@ export const createTabsSlice: StateCreator<WorkspaceState, [], [], TabsSliceStat
       return {
         ...leaf,
         tabs,
-        activeTabId: viewed || leaf.activeTabId === fromId ? toId : leaf.activeTabId
+        activeTabId: leaf.activeTabId === fromId ? toId : leaf.activeTabId
       }
     })
     set({
       root: nextRoot,
-      fullscreenPaneId,
       activePaneId: resolveActivePaneId(fullscreenPaneId, pane.id),
       agentLauncherPaneId: agentLauncherPaneId === pane.id ? null : agentLauncherPaneId
     })
