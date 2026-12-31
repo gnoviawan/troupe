@@ -22,7 +22,6 @@ import dev.usetroupe.android.core.design.RowMark
 import dev.usetroupe.android.core.design.RowWeight
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeTheme
-import java.util.Locale
 
 /**
  * One chat. Its state hangs in the gutter, its agent, where it runs and what happens stand under the title.
@@ -122,7 +121,7 @@ internal fun AgentGlyph(logo: AgentLogoSpec?, name: String?, size: Dp) {
 @Composable
 private fun AgentPlaceholder(name: String?, size: Dp) {
     val colors = TroupeTheme.colors
-    val letter = name?.trim()?.take(1)?.uppercase(Locale.ROOT).orEmpty()
+    val letter = name?.trim()?.take(1)?.uppercase().orEmpty()
     if (letter.isEmpty()) {
         Icon(TroupeIcons.Bot, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(size))
     } else {

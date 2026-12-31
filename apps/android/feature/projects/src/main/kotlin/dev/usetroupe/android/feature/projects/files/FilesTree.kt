@@ -1,6 +1,5 @@
 package dev.usetroupe.android.feature.projects.files
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -57,6 +56,7 @@ import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.TroupeTouch
 import dev.usetroupe.android.core.design.pressFill
+import dev.usetroupe.android.feature.projects.BackHandler
 import dev.usetroupe.android.feature.projects.shell.MORE_ACTIONS_LABEL
 
 /**

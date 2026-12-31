@@ -1,10 +1,11 @@
 package dev.usetroupe.android.feature.projects.shell
 
 import dev.usetroupe.android.core.design.AgentLogoSpec
-import java.time.LocalDateTime
-import java.time.ZoneId
-import java.time.ZoneOffset
-import java.util.Locale
+import dev.usetroupe.android.core.model.platform.Locale
+import dev.usetroupe.android.core.model.platform.localeOf
+import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toInstant
 
 /**
  * The redesign mockup's story, as shell states for previews and screenshot tests: computers Studio
@@ -12,14 +13,14 @@ import java.util.Locale
  * The clock, zone and locale are fixed so every capture is the same.
  */
 object ShellSamples {
-    val zone: ZoneId = ZoneOffset.UTC
-    val locale: Locale = Locale.US
+    val zone: TimeZone = TimeZone.UTC
+    val locale: Locale = localeOf("en-US")
 
     /** 09:41 on 19 Dec 2026, the mockup's clock. */
     val now: Long = at(9, 41)
 
     private fun at(hour: Int, minute: Int): Long =
-        LocalDateTime.of(2026, 12, 19, hour, minute).atZone(zone).toInstant().toEpochMilli()
+        LocalDateTime(2026, 12, 19, hour, minute).toInstant(zone).toEpochMilliseconds()
 
     private val claude = AgentLogoSpec(templateId = "claude-acp")
     private val codex = AgentLogoSpec(templateId = "codex-acp")

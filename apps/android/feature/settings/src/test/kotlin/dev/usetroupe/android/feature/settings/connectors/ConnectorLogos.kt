@@ -1,12 +1,12 @@
 package dev.usetroupe.android.feature.settings.connectors
 
-import java.util.Base64
+import kotlin.io.encoding.Base64
 
 /** Logos as the computer sends them. */
 internal object ConnectorLogos {
     private fun svg(shape: String): String {
         val text = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor">$shape</svg>"""
-        return "data:image/svg+xml;base64," + Base64.getEncoder().encodeToString(text.toByteArray())
+        return "data:image/svg+xml;base64," + Base64.encode(text.encodeToByteArray())
     }
 
     val linear = svg("""<path d="M2 14 10 22A10 10 0 0 1 2 14ZM2 10 14 22 17 21 3 7ZM5 4.500 19.500 19A10 10 0 0 0 5 4.500Z"/>""")

@@ -9,9 +9,9 @@ import dev.usetroupe.android.core.model.ChatStep
 import dev.usetroupe.android.core.model.PermissionOption
 import dev.usetroupe.android.core.model.PermissionOptionKind
 import dev.usetroupe.android.core.model.ToolKind
-import java.time.Instant
-import java.time.ZoneOffset
-import java.util.Locale
+import dev.usetroupe.android.core.model.platform.localeOf
+import kotlin.time.Instant
+import kotlinx.datetime.TimeZone
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -385,7 +385,7 @@ class HomeModelTest {
 
     @Test
     fun rowTimesGetCoarserWithAge() {
-        fun time(at: String) = rowTime(Instant.parse(at).toEpochMilli(), now, ZoneOffset.UTC, Locale.UK)
+        fun time(at: String) = rowTime(Instant.parse(at).toEpochMilliseconds(), now, TimeZone.UTC, localeOf("en-GB"))
         assertEquals("now", time("2026-12-20T14:40:30Z"))
         assertEquals("a clock that runs ahead", "now", time("2026-12-20T14:45:00Z"))
         assertEquals("5m", time("2026-12-20T14:36:00Z"))
@@ -394,6 +394,6 @@ class HomeModelTest {
         assertEquals("Tue", time("2026-12-15T09:00:00Z"))
         assertEquals("13 Dec", time("2026-12-13T09:00:00Z"))
         assertEquals("1 Dec 2025", time("2025-12-01T12:00:00Z"))
-        assertEquals("", rowTime(0L, now, ZoneOffset.UTC, Locale.UK))
+        assertEquals("", rowTime(0L, now, TimeZone.UTC, localeOf("en-GB")))
     }
 }

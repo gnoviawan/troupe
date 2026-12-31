@@ -36,8 +36,8 @@ wiring unit maps the session layer onto them and executes the events.
   string. Never edit a string without changing the PWA.
 - Pure logic lives in `HostsLogic.kt` and is unit-tested (`HostsLogicTest`): pairing-link parsing,
   address validation, the approval code, relative ages, host ordering, status lines.
-- The camera is behind two seams so nothing in a test opens one: `QrScanner` (ML Kit) and the
-  `preview` composable slot of `ScanQrScreen`.
+- The camera is behind the `preview` composable slot of `ScanQrScreen`, so nothing in a test opens one.
+- What only Android can do stands in the files that end in `.android.kt`.
 - Screenshots: `HostsScreensScreenshotTest` captures every screen and state at 412×915 dp; run
   `./gradlew :feature:hosts:testDebugUnitTest -Proborazzi.test.record=true`.
 

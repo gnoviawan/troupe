@@ -1,6 +1,8 @@
 package dev.usetroupe.android.feature.projects.terminal
 
 import dev.usetroupe.android.core.terminal.TerminalKey
+import kotlin.text.unicode.ExperimentalUnicodeApi
+import kotlin.text.unicode.codePointAt
 
 /** The extra-keys row above the keyboard (`e-session`), in its two rows, with the TalkBack labels. */
 internal enum class ExtraKey(val label: String) {
@@ -71,6 +73,7 @@ internal object TerminalKeys {
      * Typed [text] from the IME or a hardware key. The sticky [modifiers], plus Ctrl or Alt held
      * on a hardware keyboard, apply to the first character; a line break is Enter.
      */
+    @OptIn(ExperimentalUnicodeApi::class)
     fun typed(
         text: String,
         modifiers: StickyModifiers,
@@ -83,8 +86,7 @@ internal object TerminalKeys {
         val events = ArrayList<TerminalSessionEvent>(2)
         var rest = text
         if (ctrl || alt) {
-            val first = text.codePointAt(0)
-            val width = Character.charCount(first)
+            val width = text.codePointAt(0).size
             if (width == 1 && text[0] != '\n') {
                 events += modified(text[0], ctrl, alt)
                 rest = text.substring(1)
