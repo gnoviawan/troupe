@@ -17,6 +17,7 @@ import dev.usetroupe.android.fakes.FakeHostsPort
 import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.FakeWorkspace
 import dev.usetroupe.android.fakes.Fixtures
+import dev.usetroupe.android.fakes.QuietPhone
 import dev.usetroupe.android.feature.chat.work.WorkEvent
 import dev.usetroupe.android.feature.projects.files.FilesEvent
 import dev.usetroupe.android.feature.projects.files.FilesSegment
@@ -43,7 +44,7 @@ class ProjectOfTheAppTest {
         val app = AppRoutesScreenshotTest.App(FakeHostsPort(saved = listOf(Fixtures.host(Fixtures.HOST_A, "Studio")), signedIn = true), FakeSessions(ws), place)
         restoration.setContent {
             TroupeTheme(dark = true, reducedMotion = true) {
-                TroupeApp(vms = app.vms, lastChat = { app.places.load().chatId }, onOpenUrl = {}, onExit = {})
+                TroupeApp(vms = app.vms, lastChat = { app.places.load().chatId }, phone = QuietPhone, onExit = {})
             }
         }
         composeRule.waitForIdle()

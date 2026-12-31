@@ -1,7 +1,5 @@
 package dev.usetroupe.android.nav
 
-import android.content.ClipboardManager
-import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -53,7 +51,7 @@ internal fun ConnectorPage(app: NavScope, id: String) {
             onBack = app.nav::pop,
             onEdit = { app.nav.push(SettingsRoute.ConnectorAddress(id)) },
             onAskForAccess = { askForAccess(app) },
-            onPaste = { app.context.pastedText() },
+            onPaste = { app.phone.pastedText() },
             onEvent = { event ->
                 pages.onEvent(event)
                 if (event is ConnectorsEvent.Remove) app.nav.pop()
@@ -135,7 +133,3 @@ internal fun ConnectorLinkPage(app: NavScope) {
     FormEndsWithPage(app, pages, SettingsRoute.ConnectorLink, id = null)
     AddLinkScreen(state.computer, form, onBack = app.nav::pop, onAskForAccess = { askForAccess(app) }, onEvent = pages::onForm)
 }
-
-/** The text in the clipboard. Read only on a tap: the system tells the person that it was. */
-private fun Context.pastedText(): String? =
-    getSystemService(ClipboardManager::class.java)?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()?.takeIf { it.isNotBlank() }

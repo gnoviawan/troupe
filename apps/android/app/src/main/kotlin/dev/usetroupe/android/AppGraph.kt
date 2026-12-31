@@ -1,6 +1,5 @@
 package dev.usetroupe.android
 
-import android.os.Build
 import dev.usetroupe.android.connect.SignInPort
 import dev.usetroupe.android.core.data.domain.OfflineChats
 import dev.usetroupe.android.core.data.session.AppearanceSettings
@@ -24,7 +23,7 @@ import dev.usetroupe.android.ui.ReplyMediaLoader
 import kotlinx.coroutines.flow.Flow
 
 /**
- * What [MainActivity] builds its screen models from. [AppContainer] is the shipped graph; the
+ * What [dev.usetroupe.android.nav.AppRoot] builds the screen models from. [AppContainer] is the shipped graph; the
  * benchmark build types swap in an in-app host instead (`createAppGraph` in `src/liveHost` and
  * `src/fakeHost`, picked per build type in `app/build.gradle.kts`).
  */
@@ -34,7 +33,7 @@ interface AppGraph {
     val signIn: SignInPort
     val settings: ConnectionSettings
 
-    /** Connect sign-in pages to open in a Custom Tab. */
+    /** Connect sign-in pages to open. */
     val signInUrls: Flow<String>
     val appState: LastPlaceStore
 
@@ -67,9 +66,6 @@ interface AppGraph {
 
     /** The models chats last ran with, and what they were set to. */
     val modelUses: ModelUsesStore get() = InMemoryModelUsesStore()
-
-    /** The name this phone gives a computer when it pairs (connect-relay §1.3), at most 80 characters. */
-    val deviceName: String get() = (Build.MODEL ?: "Android").take(80)
 }
 
 /** The benchmark graphs keep the default dark theme. */

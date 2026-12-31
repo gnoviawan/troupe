@@ -1,6 +1,6 @@
 package dev.usetroupe.android
 
-import android.app.Application
+import dev.usetroupe.android.platform.PhoneServices
 
 /** Every shipped build type: the real host connections. */
-internal fun createAppGraph(app: Application): AppGraph = AppContainer(app)
+internal fun createAppGraph(phone: PhoneServices): AppGraph = AppContainer(phone)

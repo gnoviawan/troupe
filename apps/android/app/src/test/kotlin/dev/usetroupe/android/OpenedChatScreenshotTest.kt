@@ -18,6 +18,7 @@ import dev.usetroupe.android.fakes.FakeHostsPort
 import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.FakeWorkspace
 import dev.usetroupe.android.fakes.Fixtures
+import dev.usetroupe.android.fakes.QuietPhone
 import dev.usetroupe.android.fakes.ScriptedHost
 import dev.usetroupe.android.feature.chat.composer.ContextMeter
 import dev.usetroupe.android.feature.chat.composer.ReportedCost
@@ -78,7 +79,7 @@ class OpenedChatScreenshotTest {
         )
         composeRule.setContent {
             TroupeTheme(dark = true, reducedMotion = true) {
-                TroupeApp(vms = app.vms, lastChat = { app.places.load().chatId }, onOpenUrl = {}, onExit = {})
+                TroupeApp(vms = app.vms, lastChat = { app.places.load().chatId }, phone = QuietPhone, onExit = {})
             }
         }
         composeRule.waitForIdle()

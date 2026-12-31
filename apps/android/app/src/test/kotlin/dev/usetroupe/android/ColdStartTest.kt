@@ -13,6 +13,7 @@ import dev.usetroupe.android.fakes.FakeHostsPort
 import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.FakeWorkspace
 import dev.usetroupe.android.fakes.Fixtures
+import dev.usetroupe.android.fakes.QuietPhone
 import dev.usetroupe.android.feature.projects.shell.ShellEvent
 import dev.usetroupe.android.nav.LastPlace
 import dev.usetroupe.android.nav.TroupeApp
@@ -67,7 +68,7 @@ class ColdStartTest {
             val app = app
             key(app) {
                 TroupeTheme(dark = true, reducedMotion = true) {
-                    TroupeApp(vms = app.vms, lastChat = ::lastChat, onOpenUrl = {}, onExit = {})
+                    TroupeApp(vms = app.vms, lastChat = ::lastChat, phone = QuietPhone, onExit = {})
                 }
             }
         }

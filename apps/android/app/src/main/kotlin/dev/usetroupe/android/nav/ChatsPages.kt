@@ -1,6 +1,5 @@
 package dev.usetroupe.android.nav
 
-import android.widget.Toast
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -33,8 +32,6 @@ import dev.usetroupe.android.ui.ChatNav
 import dev.usetroupe.android.ui.LauncherNav
 import dev.usetroupe.android.ui.LauncherViewModel
 import dev.usetroupe.android.ui.ShellNav
-import dev.usetroupe.android.ui.saveMedia
-import dev.usetroupe.android.ui.shareMedia
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -166,11 +163,11 @@ private suspend fun CoroutineScope.onChatNav(app: NavScope, nav: ChatNav) {
         is ChatNav.OpenDiff -> app.nav.editTab(Tab.Chats) { BackStack.openDiff(it, ChatsRoute.Diff(nav.chatId, nav.path, nav.subagentId)) }
         is ChatNav.OpenFile -> app.nav.pushOn(Tab.Chats, FilesRoute.FileView(nav.path, nav.line))
         is ChatNav.SaveMedia -> launch {
-            val saved = saveMedia(app.context, nav.item, app.vms.chat.mediaLoader)
-            Toast.makeText(app.context, if (saved) "Saved to your device" else "Couldn't save this file", Toast.LENGTH_SHORT).show()
+            val saved = app.phone.save(nav.item, app.vms.chat.mediaLoader)
+            app.phone.say(if (saved) "Saved to your device" else "Couldn't save this file")
         }
         is ChatNav.ShareMedia -> launch {
-            if (!shareMedia(app.context, nav.item, app.vms.chat.mediaLoader)) Toast.makeText(app.context, "Couldn't share this file", Toast.LENGTH_SHORT).show()
+            if (!app.phone.share(nav.item, app.vms.chat.mediaLoader)) app.phone.say("Couldn't share this file")
         }
         ChatNav.OpenGit -> app.vms.shell.openGit()
         ChatNav.Agents -> app.nav.push(SettingsRoute.Agents)
