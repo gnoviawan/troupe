@@ -1,0 +1,45 @@
+@@@ T1|a project value that refers to PATH keeps the old one|src-tauri/src/pty/manager/resolve.rs|a_terminal_gets_the_refreshed_path_unless_the_project_fixes_its_own
+        let skip_fresh_path = custom_sets_path && !custom_refs_path;
+=>
+        let skip_fresh_path = custom_sets_path;
+@@@ T2|a copy of PATH beside a fixed one is taken for the terminal's|src-tauri/src/pty/manager/resolve.rs|a_terminal_gets_the_refreshed_path_unless_the_project_fixes_its_own
+        let skip_fresh_path = custom_sets_path && !custom_refs_path;
+=>
+        let skip_fresh_path = custom_sets_path || custom_refs_path;
+@@@ T3|a login shell runs also for a fixed PATH|src-tauri/src/pty/manager/resolve.rs|a_terminal_gets_the_refreshed_path_unless_the_project_fixes_its_own
+        let skip_fresh_path = custom_sets_path && !custom_refs_path;
+=>
+        let skip_fresh_path = false && custom_sets_path && !custom_refs_path;
+@@@ T4|the PATH is refreshed only when the project refers to it|src-tauri/src/pty/manager/resolve.rs|a_terminal_gets_the_refreshed_path_unless_the_project_fixes_its_own
+        let skip_fresh_path = custom_sets_path && !custom_refs_path;
+=>
+        let skip_fresh_path = !custom_refs_path;
+@@@ T5|the merge preview checks no branch name|src-tauri/src/worktree/merge.rs|merge_preview_rejects_a_branch_that_looks_like_a_git_option
+    ) -> Result<MergePreview, WorktreeError> {
+        ensure_valid_branch_name(target_branch, worktree_path)?;
+=>
+    ) -> Result<MergePreview, WorktreeError> {
+@@@ T6|the merge itself checks no branch name|src-tauri/src/worktree/merge.rs|merge_execute_rejects_a_branch_that_looks_like_a_git_option
+    ) -> Result<String, WorktreeError> {
+        ensure_valid_branch_name(target_branch, worktree_path)?;
+        let (stdout, _) = run_git(&["merge", "--", target_branch], Some(worktree_path))
+=>
+    ) -> Result<String, WorktreeError> {
+        let (stdout, _) = run_git(&["merge", target_branch], Some(worktree_path))
+@@@ T7|an agent that finished starting after the end stays|src-tauri/src/acp/manager/mod.rs|an_agent_that_is_still_starting_when_the_host_ends_does_not_stay
+            let mut agents = self.agents.lock();
+            if self.process_shutdown.load(Ordering::Acquire) {
+=>
+            let mut agents = self.agents.lock();
+            if false && self.process_shutdown.load(Ordering::Acquire) {
+@@@ T8|the end is not noted, so a start after it goes ahead|src-tauri/src/acp/manager/mod.rs|an_agent_that_is_still_starting_when_the_host_ends_does_not_stay
+            self.process_shutdown.store(true, Ordering::Release);
+            if let Some(persistence) = &self.persistence {
+=>
+            if let Some(persistence) = &self.persistence {
+@@@ T9|a start after the end still runs the agent|src-tauri/src/acp/manager/mod.rs|an_agent_that_is_still_starting_when_the_host_ends_does_not_stay
+        if self.process_shutdown.load(Ordering::Acquire) {
+            log::warn!("[acp] spawn refused at admission: process is shutting down");
+=>
+        if false && self.process_shutdown.load(Ordering::Acquire) {
+            log::warn!("[acp] spawn refused at admission: process is shutting down");
