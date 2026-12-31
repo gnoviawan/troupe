@@ -71,7 +71,7 @@ fn start_failure_codes_name_the_unsafe_url_refusal() {
     assert_eq!(start_error_code(&registration), "OAUTH_REGISTRATION_FAILED");
 }
 
-const REDIRECT: &str = "http://127.0.0.1:8080/oauth/callback";
+pub(crate) const REDIRECT: &str = "http://127.0.0.1:8080/oauth/callback";
 
 async fn pending_flow(created_at: Instant) -> mcp_oauth::PendingOAuthFlow {
     let manager = rmcp::transport::auth::AuthorizationManager::new("https://mcp.example.com/mcp")
@@ -210,7 +210,7 @@ async fn direct_callback_skips_the_redirect_match() {
     assert_eq!(claimed.iss, None);
 }
 
-fn test_state() -> AppState {
+pub(crate) fn test_state() -> AppState {
     use crate::acp::AcpManager;
     use crate::web::sink::WsRelaySink;
     use std::sync::Arc;
@@ -403,7 +403,7 @@ async fn complete_is_refused_to_a_remote_peer_and_in_shared_live_mode() {
 /// against a local authorization server. `oauth_start` itself refuses the
 /// loopback authorization URL such a server produces, so the test builds the
 /// session directly. Returns the flow's state and the URL's PKCE challenge.
-async fn start_local_flow(state: &AppState, server_url: &str) -> (String, String) {
+pub(crate) async fn start_local_flow(state: &AppState, server_url: &str) -> (String, String) {
     use rmcp::transport::auth::{AuthorizationManager, AuthorizationRequest};
     let mut manager = AuthorizationManager::new(server_url).await.unwrap();
     let resolution = manager.resolve_metadata().await.unwrap();

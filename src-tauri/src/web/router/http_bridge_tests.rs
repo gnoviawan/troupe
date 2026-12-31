@@ -26,6 +26,9 @@ use crate::web::auth::{
 };
 use crate::web::capabilities::WriteFlags;
 
+#[path = "http_bridge_connector_tests.rs"]
+mod connectors;
+
 const PEER: &str = "192.0.2.1:8080";
 
 fn peer() -> SocketAddr {
@@ -54,11 +57,6 @@ fn rig() -> Rig {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("file");
     std::fs::write(&file, "before").unwrap();
-    let auth = Arc::new(WebAuth::new(WebAuthToken::new("legacy-bearer").unwrap()));
-    let live = RemoteAuth::shared(dir.path().into()).unwrap();
-    let full_token = session(&auth, dir.path(), "full");
-    let viewer_token = session(&auth, dir.path(), "viewer");
-    live.approve("viewer", Access::ViewOnly).unwrap();
     let (read, write) = (file.clone(), file.clone());
     let routes = Router::new()
         .route(
@@ -89,10 +87,21 @@ fn rig() -> Rig {
         .route("/mcp-servers/call", post(|| async { "called" }))
         .route("/skills", get(|| async { "skill list" }))
         .route("/server/config", get(|| async { "host control" }));
+    gated(dir, WriteFlags { allow_remote_writes: true, shared_live_writes_denied: false }, routes)
+}
+
+/// `routes` behind the auth gate, with a full-control and a view-only device.
+fn gated(dir: tempfile::TempDir, flags: WriteFlags, routes: Router) -> Rig {
+    let file = dir.path().join("file");
+    let auth = Arc::new(WebAuth::new(WebAuthToken::new("legacy-bearer").unwrap()));
+    let live = RemoteAuth::shared(dir.path().into()).unwrap();
+    let full_token = session(&auth, dir.path(), "full");
+    let viewer_token = session(&auth, dir.path(), "viewer");
+    live.approve("viewer", Access::ViewOnly).unwrap();
     let router = maybe_gate_api(
         Some(auth),
         None,
-        WriteFlags { allow_remote_writes: true, shared_live_writes_denied: false },
+        flags,
         routes.layer(axum::extract::DefaultBodyLimit::max(4 * 1024 * 1024)),
     );
     Rig { _dir: dir, file, live, router, full_token, viewer_token }
@@ -121,6 +130,7 @@ async fn direct(rig: &Rig, method: &str, path: &str, token: &str, body: &str) ->
         .method(method)
         .uri(path)
         .header("authorization", format!("Bearer {token}"))
+        .header("content-type", "application/json")
         .body(Body::from(body.to_string()))
         .unwrap();
     request.extensions_mut().insert(ConnectInfo(peer()));
@@ -221,16 +231,29 @@ fn the_skills_prefix_reaches_read_routes_only() {
     assert_eq!(reached, [("get", "/skills"), ("get", "/skills/{name}")]);
 }
 
-/// The other `/mcp-servers` routes start servers and hold sign-ins.
+/// Every `/mcp-servers` route starts a server, calls out to the internet or
+/// holds a sign-in, so a new one is opened to the socket on purpose or not at
+/// all.
 #[test]
-fn a_card_tool_call_is_the_only_mcp_route_reached() {
+fn the_socket_reaches_these_mcp_routes_and_no_other() {
     let reached: Vec<(&str, &str)> = crate::web::openapi::ROUTES
         .iter()
-        .filter(|route| route.path.starts_with("/mcp-servers"))
+        .filter(|route| route.path.starts_with("/mcp-") || route.path.starts_with("/oauth"))
         .filter(|route| http_invoke_path_allowed(route.path))
         .map(|route| (route.method.as_str(), route.path))
         .collect();
-    assert_eq!(reached, [("post", "/mcp-servers/call")]);
+    assert_eq!(
+        reached,
+        [
+            ("post", "/mcp-servers/probe"),
+            ("post", "/mcp-servers/call"),
+            ("post", "/mcp-servers/icons"),
+            ("post", "/mcp-servers/oauth/start"),
+            ("post", "/mcp-servers/oauth/status"),
+            ("post", "/mcp-servers/oauth/disconnect"),
+            ("post", "/mcp-servers/oauth/complete"),
+        ]
+    );
 }
 
 #[tokio::test]
@@ -258,7 +281,7 @@ async fn only_allow_listed_headers_reach_the_route() {
 #[tokio::test]
 async fn control_and_auth_routes_are_refused_before_dispatch() {
     let rig = rig();
-    for path in ["/server/config", "/api/auth/session", "/connect/link", "/fs/../server/config"] {
+    for path in ["/server/config", "/api/auth/session", "/connect/link", "/oauth/callback?code=c&state=s", "/fs/../server/config"] {
         let refusal = invoke(rig.router.clone(), device(&rig, "full"), peer(), bridge_request("GET", path, None))
             .await
             .unwrap_err();

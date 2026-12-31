@@ -2,10 +2,10 @@
 //!
 //! A client whose route is an end-to-end-encrypted-only Troupe Connect relay
 //! cannot send plaintext HTTP, so it sends its file, git, worktree, project,
-//! search and skill requests here; the encrypted channel carries them. The request
-//! is replayed through this host's own router (`web::router::http_bridge`)
-//! with the socket's principal and effective peer attached, so the outcome is
-//! the one the same device would get over HTTP.
+//! search, skill and connector requests here; the encrypted channel carries
+//! them. The request is replayed through this host's own router
+//! (`web::router::http_bridge`) with the socket's principal and effective peer
+//! attached, so the outcome is the one the same device would get over HTTP.
 
 use std::net::SocketAddr;
 
