@@ -243,23 +243,11 @@ impl WorktreeManager {
                 }
                 let dest = worktree_root.join(&rel_str);
 
-                // Defense 2: path-escape — the destination parent MUST
-                // canonicalize to a real path inside the worktree. Reject
-                // (skip) when canonicalization fails; never fall back to the
-                // non-canonical parent, which could write outside the worktree.
-                let dest_parent_real = match dest.parent().map(std::path::Path::canonicalize) {
-                    Some(Ok(p)) => p,
-                    _ => {
-                        log::warn!("[worktree-include] skip path-escape '{}'", rel_str);
-                        result.skipped.push(IncludeSkipReason {
-                            path: rel_str.clone(),
-                            reason: "path-escape".to_string(),
-                        });
-                        continue;
-                    }
-                };
-                let dest_real = dest_parent_real.join(dest.file_name().unwrap_or_default());
-                if !dest_real.starts_with(&worktree_real) {
+                // Defense 2: path-escape — the copy must land inside the worktree. The
+                // folder may not be there yet (an ignored one never is in a new worktree):
+                // then its nearest folder that is has to be inside. Never fall back to a
+                // path that cannot be resolved, which could write outside the worktree.
+                if !dest.parent().is_some_and(|parent| leads_inside(parent, &worktree_real)) {
                     log::warn!("[worktree-include] skip path-escape '{}'", rel_str);
                     result.skipped.push(IncludeSkipReason {
                         path: rel_str.clone(),
@@ -310,4 +298,14 @@ impl WorktreeManager {
         );
         Ok(result)
     }
+}
+
+/// Whether `folder`, or the nearest folder above it that exists, resolves to a place inside
+/// `root`. A link that leads nowhere counts as there, and does not.
+fn leads_inside(folder: &std::path::Path, root: &std::path::Path) -> bool {
+    folder
+        .ancestors()
+        .find(|path| std::fs::symlink_metadata(path).is_ok())
+        .and_then(|path| path.canonicalize().ok())
+        .is_some_and(|real| real.starts_with(root))
 }
