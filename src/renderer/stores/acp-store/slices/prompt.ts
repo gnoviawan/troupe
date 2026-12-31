@@ -108,6 +108,7 @@ import {
   PROMOTE_SLOW_WARNING_MS,
   persistComposerOptions,
   persistSession,
+  pressStop,
   refusedPromptTurns,
   refusedSendNow,
   rejectBugReportCollector,
@@ -983,7 +984,7 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
     // because a host that never saw the turn will never send its terminator.
     // A resend already in flight may still start the turn on the host after
     // this cancel: cancel again once it settles.
-    const turnId = turnToStop(sessionId)
+    const { turnId, answered } = pressStop(sessionId)
     const ownTurnId = activeWirePromptTurns.get(sessionId)
     const abandonedPending = abandonPendingPrompt(sessionId, () => {
       void acpApi.cancelPrompt(session.agentId, sessionId, ownTurnId).catch((err: unknown) => {
@@ -1003,6 +1004,8 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
         source: 'acp-store.promptReconcile',
         message: `Cancel of unconfirmed prompt on session ${sessionId} could not reach the host: ${String(err)}`
       })
+    } finally {
+      answered()
     }
     if (abandonedPending) {
       scheduleTurnEnd(set, sessionId, 'cancelled', session.openTurnId)

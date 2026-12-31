@@ -22,7 +22,7 @@ impl State {
         let mut payload = json!({ "agentId": agent_id, "sessionId": session_id });
         if let Some(turn_id) = turn_id {
             payload["turnId"] = json!(turn_id);
-            return self.command(WsRequestType::CancelPrompt, payload, failed);
+            return self.command(WsRequestType::CancelPrompt, payload, Pending::Stop(session_id.to_owned(), turn_id));
         }
         if self.session.chat.acp.is_oneshot_session(session_id) {
             // Nothing else ever runs in it.
@@ -33,6 +33,15 @@ impl State {
             return self.toast_error(STOP_FAILED, "");
         }
         self.call(WsRequestType::CancelPrompt, payload, failed);
+    }
+
+    /// From now on, another Stop of the same turn means everything (`State::cancel_prompt`).
+    pub(crate) fn stop_answered(&mut self, session_id: String, turn_id: String, result: Result<Option<Value>, WsError>) {
+        if let Err(e) = result {
+            log::warn!("[chat] a stop in {session_id} failed: {}: {}", e.code, e.message);
+            self.toast_error(STOP_FAILED, &e.message);
+        }
+        self.acp_step(Event::StopAnswered(session_id, turn_id));
     }
 
     pub(crate) fn steer_prompt(&mut self, agent_id: String, session_id: String, blocks: Vec<Value>, steer_id: String) {

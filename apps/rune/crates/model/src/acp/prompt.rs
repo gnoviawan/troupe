@@ -850,7 +850,7 @@ impl State {
     /// `cancelPrompt`: stop the turn, or the agent's own work outside one.
     /// A prompt still waiting to be confirmed is abandoned, and its turn
     /// ends here: a host that never saw it sends no terminator.
-    pub(crate) fn cancel_prompt(&mut self, session_id: &str, fx: &mut Vec<Effect>) {
+    pub(crate) fn cancel_prompt(&mut self, session_id: &str, env: &Env<'_>, fx: &mut Vec<Effect>) {
         let Some(session) = self.sessions.get(session_id) else {
             return;
         };
@@ -866,8 +866,8 @@ impl State {
             }
             return;
         }
-        let cancel = cancel(self.turn_to_stop(session_id));
         let open_turn_id = session.open_turn_id.clone();
+        let cancel = cancel(self.press_stop(session_id, env.now, fx));
         let abandoned = self.abandon_pending_prompt(session_id, &agent_id);
         fx.push(cancel);
         if abandoned {

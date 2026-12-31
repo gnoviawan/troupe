@@ -666,6 +666,19 @@ describe('mobile composer: Send, Queue and Stop (AC9)', () => {
     expect(onCancel).not.toHaveBeenCalled()
   })
 
+  it('counts a held Escape as one press', () => {
+    const onCancel = vi.fn()
+    renderBar({ onSend: vi.fn(), onCancel, busy: true })
+    const field = screen.getByRole('textbox')
+
+    fireEvent.keyDown(field, { key: 'Escape' })
+    fireEvent.keyDown(field, { key: 'Escape', repeat: true })
+    fireEvent.keyDown(field, { key: 'Escape', repeat: true })
+    expect(onCancel).toHaveBeenCalledTimes(1)
+    fireEvent.keyDown(field, { key: 'Escape' })
+    expect(onCancel).toHaveBeenCalledTimes(2)
+  })
+
   it('cancels the turn when busy with an empty draft', () => {
     const onSend = vi.fn()
     const onCancel = vi.fn()

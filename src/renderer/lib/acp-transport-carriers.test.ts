@@ -353,6 +353,16 @@ describe.each([webCarrier(), channelCarrier()])('/ws contract over $name', (carr
     expect(host.conns[0].received.map((frame) => frame.type)).not.toContain('cancel_prompt')
   })
 
+  // It would stop whatever runs by the time the connection is back.
+  it('a Stop that names no turn is refused while offline, and never goes out', async () => {
+    await transport.connect()
+    host.conns[0].endByHost(1012, 'host restart')
+
+    await expect(transport.cancelPrompt('a1', 's1')).rejects.toMatchObject({ code: 'closed' })
+    await transport.connect()
+    expect(host.framesOf('cancel_prompt')).toEqual([])
+  })
+
   it('a Stop that names no turn has no turnId', async () => {
     await transport.connect()
     await transport.cancelPrompt('a1', 's1')

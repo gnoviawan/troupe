@@ -830,3 +830,44 @@ fn a_stop_that_names_no_turn_is_not_kept_for_the_next_link() {
     assert!(stops(&rt.state).is_empty(), "{:?}", stops(&rt.state));
     assert_eq!(told(&rt.state), ["Could not stop the turn"]);
 }
+
+/// The host can run another turn than the one on screen: the Stop by name was answered, and
+/// nothing stopped. Pressed again, it ends whatever runs.
+#[test]
+fn a_second_stop_after_the_answer_names_no_turn() {
+    let mut rt = desktop();
+    send(&mut rt, "first");
+    let turn = calls(&rt.state, WsRequestType::SendPrompt)[0]["turnId"].clone();
+    crate::tests::tap(&mut rt, FIELD);
+    press(&mut rt, Key::Escape);
+    rt.update_if(|s, _| {
+        let sent = s.session.sync.sent.iter().find_map(|c| match c {
+            Command::Call { call, kind: WsRequestType::CancelPrompt, .. } => Some(*call),
+            _ => None,
+        });
+        s.apply(client::ws::Output::Reply { call: sent.expect("a Stop"), result: Ok(Some(json!({}))) });
+        true
+    });
+    assert!(rt.state.chat_busy("chat-1"), "the turn is still open here");
+    press(&mut rt, Key::Escape);
+    assert_eq!(stops(&rt.state), [(turn, true), (Value::Null, false)]);
+    assert!(told(&rt.state).is_empty(), "{:?}", told(&rt.state));
+}
+
+#[test]
+fn a_refused_stop_says_so() {
+    let mut rt = desktop();
+    send(&mut rt, "first");
+    crate::tests::tap(&mut rt, FIELD);
+    press(&mut rt, Key::Escape);
+    let refused = troupe_protocol::ws::WsError { code: "agent_crashed".into(), message: "The agent is gone".into(), details: None };
+    rt.update_if(|s, _| {
+        let sent = s.session.sync.sent.iter().find_map(|c| match c {
+            Command::Call { call, kind: WsRequestType::CancelPrompt, .. } => Some(*call),
+            _ => None,
+        });
+        s.apply(client::ws::Output::Reply { call: sent.expect("a Stop"), result: Err(refused.clone()) });
+        true
+    });
+    assert_eq!(told(&rt.state), ["Could not stop the turn"]);
+}

@@ -873,6 +873,69 @@ describe('prompt pending-reconcile (AD-6)', () => {
       expect(cancel.mock.calls).toEqual([['agent-1', 's1', undefined]] as never)
     })
 
+    // The host can run another turn than this client thinks: the first Stop then
+    // does nothing.
+    const named = () => (cancel.mock.calls as unknown[][]).map((call) => call[2])
+
+    it.each([
+      true,
+      false
+    ])('is left out when Stop is pressed again after the answer (own turn: %s)', async (own) => {
+      const turn = own ? await sendMine() : 'theirs'
+      if (!own) start()
+      await stop()
+      await stop()
+      await stop()
+      expect(named()).toEqual([turn, undefined, undefined])
+    })
+
+    it('stays in a double click, and is left out a second after the first press', async () => {
+      const at = Date.now()
+      const now = vi.spyOn(Date, 'now').mockReturnValue(at)
+      cancel.mockImplementation(() => new Promise(() => {}))
+      start()
+      void stop()
+      now.mockReturnValue(at + 999)
+      void stop()
+      now.mockReturnValue(at + 1_000)
+      void stop()
+      now.mockRestore()
+      cancel.mockImplementation(async () => {})
+      expect(named()).toEqual(['theirs', 'theirs', undefined])
+    })
+
+    it('counts a refused Stop as answered', async () => {
+      cancel.mockRejectedValueOnce(drop())
+      start()
+      await expect(stop()).rejects.toThrow()
+      await stop()
+      expect(named()).toEqual(['theirs', undefined])
+    })
+
+    it('is there again for the next turn, also when the answer comes late', async () => {
+      let answer = () => {}
+      cancel.mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            answer = resolve
+          })
+      )
+      start()
+      const first = stop()
+      useAcpStore.getState()._onUserPrompt({
+        ...theirs,
+        turnId: 'next',
+        content: [{ type: 'text', text: 'n' }]
+      } as never)
+      cancel.mockImplementationOnce(() => new Promise(() => {}))
+      void stop()
+      answer()
+      await first
+      await stop()
+      await stop()
+      expect(named()).toEqual(['theirs', 'next', 'next', undefined])
+    })
+
     it('is left out when the agent works outside a turn', async () => {
       useAcpStore.setState((s) => ({
         sessions: { ...s.sessions, s1: { ...s.sessions.s1, agentWorking: true } }

@@ -22,6 +22,7 @@ impl Ids for Counter {
 struct Chat {
     state: State,
     ids: Counter,
+    now: f64,
 }
 
 impl Chat {
@@ -46,12 +47,13 @@ impl Chat {
         Self {
             state,
             ids: Counter(0),
+            now: 1_000.0,
         }
     }
 
     fn apply(&mut self, event: Event) -> Vec<Effect> {
         let mut env = Env {
-            now: 1_000.0,
+            now: self.now,
             ids: &mut self.ids,
             server_history: false,
         };
@@ -353,4 +355,54 @@ fn a_stop_of_an_unconfirmed_prompt_names_it_both_times() {
     assert_eq!(stopped(&first), [Some("id-1")]);
     let again = chat.settle(DispatchOutcome::Answered(json!({ "receipt": "accepted" })));
     assert_eq!(stopped(&again), [Some("id-1")]);
+}
+
+/// The turn that the user's next Stop names.
+fn press(chat: &mut Chat) -> Option<String> {
+    let effects = chat.apply(Event::CancelPrompt("s1".into()));
+    let [turn] = stopped(&effects)[..] else { panic!("one Stop: {effects:?}") };
+    turn.map(str::to_owned)
+}
+
+fn answered(chat: &mut Chat, turn: &str) {
+    chat.apply(Event::StopAnswered("s1".into(), turn.into()));
+}
+
+/// The host can run another turn than this client thinks: a Stop by name then does nothing.
+#[test]
+fn a_second_stop_of_the_same_turn_ends_whatever_runs() {
+    for own in [true, false] {
+        let mut chat = Chat::new();
+        chat.apply(if own { Event::SendPrompt("s1".into(), "hello".into()) } else { theirs("theirs") });
+        let turn = if own { "id-1" } else { "theirs" };
+        assert_eq!(press(&mut chat).as_deref(), Some(turn));
+        answered(&mut chat, turn);
+        assert_eq!(press(&mut chat), None);
+        assert_eq!(press(&mut chat), None, "and each one after it");
+    }
+}
+
+#[test]
+fn a_stop_without_an_answer_counts_after_a_second() {
+    let mut chat = Chat::new();
+    chat.apply(theirs("theirs"));
+    assert_eq!(press(&mut chat).as_deref(), Some("theirs"));
+    chat.now += 999.0;
+    assert_eq!(press(&mut chat).as_deref(), Some("theirs"), "a double click");
+    chat.now += 1.0;
+    assert_eq!(press(&mut chat), None, "the time counts from the first press");
+}
+
+#[test]
+fn the_first_stop_of_the_next_turn_names_it() {
+    let mut chat = Chat::new();
+    chat.apply(theirs("one"));
+    press(&mut chat);
+    chat.apply(theirs("two"));
+    chat.now += 5_000.0;
+    assert_eq!(press(&mut chat).as_deref(), Some("two"));
+    answered(&mut chat, "one");
+    assert_eq!(press(&mut chat).as_deref(), Some("two"), "the late answer was for the turn before");
+    answered(&mut chat, "two");
+    assert_eq!(press(&mut chat), None);
 }

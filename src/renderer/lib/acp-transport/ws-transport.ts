@@ -2165,6 +2165,10 @@ export class WsAcpTransport implements AcpTransport {
   }
 
   async cancelPrompt(agentId: AgentId, sessionId: SessionId, turnId?: string): Promise<void> {
+    // It would stop whatever runs once the connection is back.
+    if (!turnId && this.socket?.readyState !== WebSocket.OPEN) {
+      throw new AcpTransportError('closed', 'WebSocket not open')
+    }
     await this.request('cancel_prompt', { agentId, sessionId, ...(turnId ? { turnId } : {}) })
   }
 
