@@ -118,7 +118,7 @@ final class AppTests: XCTestCase {
             try press("Back")
             try need("Search chats")
         }
-        step("voice") {
+        step("voice-page") {
             try press("Add dark mode to settings, ")
             try need("at sunset too", within: 20)
             try press("Dictate")
@@ -127,7 +127,8 @@ final class AppTests: XCTestCase {
             try touch(phone, "label == %@", "Allow") { try picture("25-may-listen") }
             rest(1)
             try touch(phone, "label == %@", "Allow") { try picture("26-may-write") }
-            // Whether it hears anything is up to the Mac, which may have no microphone. It says one or the other.
+            // This proves the questions and the page, and not that a word is understood: the Mac has nobody who
+            // speaks. That is for a real iPhone.
             try need("Cancel dictation")
             rest(2)
             try picture("27-dictating")
@@ -187,6 +188,22 @@ final class AppTests: XCTestCase {
             try need("Play")
             try press("Close")
             try press("Back")
+            try need("Search chats")
+        }
+        step("draft") {
+            try press("Add dark mode to settings, ")
+            try press("Message")
+            app.typeText("And at dawn")
+            rest(0.5)
+            swipeBack()
+            try need("Search chats")
+            rest(1)
+            try press("Add dark mode to settings, ")
+            let draft = app.textViews.matching(NSPredicate(format: "value CONTAINS %@", "And at dawn")).firstMatch
+            guard draft.waitForExistence(timeout: 10) else { throw Missing(words: "the draft") }
+            rest(1)
+            try picture("11-draft-kept")
+            swipeBack()
             try need("Search chats")
         }
         step("light") {
@@ -284,6 +301,7 @@ final class AppTests: XCTestCase {
                 keepFailure(name)
             }
         }
+        leave("pictured")
         XCTAssertEqual(missed, [])
     }
 
@@ -323,8 +341,8 @@ final class AppTests: XCTestCase {
     /// Here and not at the end of the walk: a walk that fails is worth seeing too, and the app is still open.
     override func tearDown() {
         if testRun?.hasSucceeded == false { keepFailure("end") }
-        guard filming, let folder else { return }
-        FileManager.default.createFile(atPath: folder.appendingPathComponent("walked").path, contents: nil)
+        guard filming else { return }
+        leave("walked")
         wait(for: "filmed")
     }
 
@@ -482,10 +500,16 @@ final class AppTests: XCTestCase {
         try? app.debugDescription.write(to: folder.appendingPathComponent("failed-\(name).txt"), atomically: true, encoding: .utf8)
     }
 
-    private func startFilm() {
+    /// Tells e2e/app.sh how far this is.
+    private func leave(_ name: String) {
         guard let folder else { return }
+        FileManager.default.createFile(atPath: folder.appendingPathComponent(name).path, contents: nil)
+    }
+
+    private func startFilm() {
+        guard folder != nil else { return }
         filming = true
-        FileManager.default.createFile(atPath: folder.appendingPathComponent("ready").path, contents: nil)
+        leave("ready")
         wait(for: "filming")
     }
 

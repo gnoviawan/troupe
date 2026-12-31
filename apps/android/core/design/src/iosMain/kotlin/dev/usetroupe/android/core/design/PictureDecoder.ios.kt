@@ -51,8 +51,8 @@ internal actual val mostSvgPx = 1024
 
 internal actual fun pictureSize(head: ByteArray): IntSize? = (head.asPicture(read = ::pictureWords) ?: head.asPicture(whole = false, ::pictureWords))?.size
 
-/** What a picture says of itself before it is unpacked. [size] is as it stands upright, [orientation] how it lies in the file. */
-internal class PictureWords(val size: IntSize, val orientation: Int, val hasPlace: Boolean)
+/** What a picture says of itself before it is unpacked. [size] is as it stands upright, [orientation] how it lies in the file, [depth] the bits of a colour. */
+internal class PictureWords(val size: IntSize, val orientation: Int, val hasPlace: Boolean, val depth: Int)
 
 internal fun pictureWords(source: CGImageSourceRef): PictureWords? {
     val says = CGImageSourceCopyPropertiesAtIndex(source, 0u, null)?.let { CFBridgingRelease(it) as? Map<*, *> } ?: return null
@@ -62,7 +62,7 @@ internal fun pictureWords(source: CGImageSourceRef): PictureWords? {
     if (width <= 0 || height <= 0) return null
     // A camera held upright writes a picture that lies on its side and says so.
     val orientation = number("Orientation")
-    return PictureWords(if (orientation >= 5) IntSize(height, width) else IntSize(width, height), orientation, hasPlace = "{GPS}" in says)
+    return PictureWords(if (orientation >= 5) IntSize(height, width) else IntSize(width, height), orientation, hasPlace = "{GPS}" in says, depth = number("Depth"))
 }
 
 /** ImageIO reads what the phone's own photos are in, HEIC too, and makes them small while it unpacks them. */

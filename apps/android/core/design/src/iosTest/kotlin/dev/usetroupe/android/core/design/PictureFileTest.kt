@@ -104,4 +104,21 @@ class PictureFileTest {
         val large = Base64.decode("UklGRhgAAABXRUJQVlA4TAwAAAAv////H6hZ/wvQ/wA=")
         assertNull(PictureFile.at(save("large.webp", large)))
     }
+
+    @Test
+    fun aPictureCountsByWhatItTakesUnpacked() {
+        fun fits(width: Int, height: Int, depth: Int) = PictureWords(IntSize(width, height), orientation = 1, hasPlace = false, depth).fits
+        assertTrue(fits(8064, 6048, 8), "the finest photo of an iPhone")
+        assertTrue(fits(8064, 6048, 10), "and one with more colours")
+        assertTrue(fits(16_382, 3_628, 8), "a panorama")
+        assertFalse(fits(12_000, 9_000, 8))
+        assertFalse(fits(8_000, 8_000, 16))
+    }
+
+    @Test
+    fun aPictureSaysHowDeepItsColoursAre() {
+        // One black dot of 16 bits a colour.
+        val deep = Base64.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABEAIAAADA54+dAAAAC0lEQVR42mNgAAMAAAcAASEi2xMAAAAASUVORK5CYII=")
+        assertEquals(listOf(16, 8), listOf(save("deep.png", deep), png(4, 4)).map { it.asPicture(::pictureWords)?.depth })
+    }
 }
