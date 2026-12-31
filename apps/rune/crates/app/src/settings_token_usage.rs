@@ -165,7 +165,6 @@ fn chart(t: &Tokens, range: &Range, shown: Option<usize>) -> El {
             .label(format!("{}: {} tokens", day_name(ago), token_count(total)))
             .help(format!("{} · {}", day_name(ago), token_count(total)))
             .grow(1.0)
-            .basis(0.0)
             .min_w(0.0)
             .h_full()
             .justify_end()

@@ -831,7 +831,7 @@ fn bar_at(t: &Tokens, m: &Meter, elapsed: Option<f64>) -> El {
                 .a11y_hidden()
                 .child(rune::el().w_frac(e as f32 * 0.995))
                 // A gap in the card's own fill on both sides keeps the mark apart from the bar.
-                .child(rune::el().w(4.0).h(8.0).shrink_0().px(1.0).fill(c.card).child(rune::el().w(2.0).h(8.0).radius(1.0).fill(c.muted_foreground)))
+                .child(rune::el().w(4.0).h(8.0).px(1.0).fill(c.card).child(rune::el().w(2.0).h(8.0).radius(1.0).fill(c.muted_foreground)))
         }))
 }
 
