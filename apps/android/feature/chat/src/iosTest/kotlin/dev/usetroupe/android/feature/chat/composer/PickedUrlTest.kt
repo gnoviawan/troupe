@@ -8,11 +8,18 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlinx.cinterop.ObjCObjectVar
+import kotlinx.cinterop.alloc
+import kotlinx.cinterop.memScoped
+import kotlinx.cinterop.ptr
+import kotlinx.cinterop.value
 import okio.FileSystem
 import okio.Path.Companion.toPath
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
+import platform.Foundation.NSError
+import platform.Foundation.NSFileCoordinator
 import platform.Foundation.NSTemporaryDirectory
 import platform.Foundation.NSURL
 import platform.Foundation.NSUUID
@@ -72,5 +79,16 @@ class PickedUrlTest {
         assertEquals(AssistEvent.Refused("broken.jpg could not be read."), read("broken.jpg", "not a jpeg".encodeToByteArray()))
         val gone = PickedUrl(NSURL.fileURLWithPath((folder / "gone.txt").toString()))
         assertEquals(AssistEvent.Refused("gone.txt could not be read."), AttachmentReader.read { gone })
+    }
+
+    /** For the log: whether a test process has a file coordinator at all. */
+    @Test
+    fun whatTheCoordinatorSays() = memScoped {
+        val file = folder / "said.txt"
+        FileSystem.SYSTEM.write(file) { writeUtf8("said") }
+        val error = alloc<ObjCObjectVar<NSError?>>()
+        var called = false
+        NSFileCoordinator().coordinateReadingItemAtURL(NSURL.fileURLWithPath(file.toString()), options = 0u, error = error.ptr) { called = true }
+        println("the coordinator called: $called, and said ${error.value}")
     }
 }
