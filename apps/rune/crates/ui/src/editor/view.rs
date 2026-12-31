@@ -114,7 +114,7 @@ pub fn view_with<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static Toke
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .fill(c.background)
+        .fill(crate::glass::pane(c.background))
         .on_layout_tx(move |s: &mut S, [_, _, w, _], _tx| {
             if let Some(pane) = lens(s).panes.get_mut(&width_path) {
                 pane.width = w;

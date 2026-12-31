@@ -1,6 +1,7 @@
-use std::{collections::HashMap, path::Path, time::Instant};
+use std::{collections::{BTreeSet, HashMap}, path::Path, time::Instant};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine};
 use serde::{Deserialize, Serialize};
+use troupe_protocol::ws::PushKind;
 use crate::web::auth::{persistence, principal::{DevicePrincipal, RemoteAuth, state_refusal}, registry::{Approval, DeviceRegistry}};
 
 const MAX_STORAGE_BYTES: usize = 1024 * 1024;
@@ -13,6 +14,13 @@ pub struct Subscription {
     pub auth: String, pub origin: String, pub hide_content: bool, pub created_at: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<u64>,
+    /// The only pushes this device asked for; `None` is every push.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kinds: Option<BTreeSet<PushKind>>,
+}
+impl Subscription {
+    #[must_use]
+    pub fn wants(&self, kind: PushKind) -> bool { self.kinds.as_ref().is_none_or(|kinds| kinds.contains(&kind)) }
 }
 #[derive(Serialize, Deserialize)]
 pub struct Stored { pub version: u32, pub generation: u64, pub subscriptions: Vec<Subscription> }
@@ -32,7 +40,7 @@ impl Stored {
         let mut ids = std::collections::HashSet::new();
         for record in &mut stored.subscriptions {
             if record.id.is_empty() || record.device_id.is_empty() || !ids.insert(record.id.clone()) { return Err("PUSH_STORAGE"); }
-            let payload = troupe_protocol::ws::PushSubscribePayload { subscription: troupe_protocol::ws::PushSubscription { endpoint: record.endpoint.clone(), keys: troupe_protocol::ws::PushKeys { p256dh: record.p256dh.clone(), auth: record.auth.clone() }, expiration_time: None }, origin: record.origin.clone(), hide_content: record.hide_content };
+            let payload = troupe_protocol::ws::PushSubscribePayload { subscription: troupe_protocol::ws::PushSubscription { endpoint: record.endpoint.clone(), keys: troupe_protocol::ws::PushKeys { p256dh: record.p256dh.clone(), auth: record.auth.clone() }, expiration_time: None }, origin: record.origin.clone(), hide_content: record.hide_content, kinds: None };
             record.endpoint = validate_canonical(&payload).map_err(|_| "PUSH_STORAGE")?;
         }
         if stored.generation != generation { stored.subscriptions.clear(); stored.generation = generation; }
@@ -141,10 +149,14 @@ impl Subscriptions {
         if existing.is_none() && stored.subscriptions.iter().filter(|s| s.device_id == device_id).count() >= 4 { return Err("PUSH_LIMIT"); }
         let id = existing.map(|i| stored.subscriptions[i].id.clone()).unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
         let created_at = existing.map(|i| stored.subscriptions[i].created_at).unwrap_or_else(now);
-        let record = Subscription { id: id.clone(), device_id, endpoint, p256dh: payload.subscription.keys.p256dh, auth: payload.subscription.keys.auth, origin: payload.origin, hide_content: payload.hide_content, created_at, expires_at: payload.subscription.expiration_time };
+        let asked = payload.kinds.as_ref().map(BTreeSet::len);
+        let record = Subscription { id: id.clone(), device_id, endpoint, p256dh: payload.subscription.keys.p256dh, auth: payload.subscription.keys.auth, origin: payload.origin, hide_content: payload.hide_content, created_at, expires_at: payload.subscription.expiration_time, kinds: payload.kinds };
         if let Some(i) = existing { stored.subscriptions[i] = record; } else { stored.subscriptions.push(record); }
         stored.save(&auth.storage_dir)?;
-        log::info!("Remote push subscription stored");
+        match asked {
+            Some(kinds) => log::info!("Remote push subscription stored for {kinds} kinds of push"),
+            None => log::info!("Remote push subscription stored for every push"),
+        }
         Ok(id)
     }
     pub fn unsubscribe(&mut self, auth: &RemoteAuth, principal: &DevicePrincipal, id: &str) -> Result<()> {

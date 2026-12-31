@@ -59,6 +59,10 @@ pub struct ImportAgentSessionRequest {
     /// Time of the last activity, in ms since the epoch.
     pub updated_at: Option<u64>,
     pub project_id: Option<String>,
+    /// The worktree `cwd` is, as for a new chat there. None for the project's
+    /// own folder.
+    pub worktree_path: Option<String>,
+    pub worktree_branch: Option<String>,
 }
 
 #[derive(Debug)]
@@ -167,12 +171,20 @@ where
             .map(|id| id.trim().to_string())
             .filter(|id| !id.is_empty()),
         cwd: PathBuf::from(&cwd),
+        worktree_path: present(request.worktree_path),
+        worktree_branch: present(request.worktree_branch),
         ..Default::default()
     };
-    persistence
-        .register_imported_session(registration, created_at, request.title)
+    let registered = persistence
+        .register_unfinished_import(registration, created_at, request.title)
         .await
         .map_err(|error| ImportAgentSessionError::Registration(error.to_string()))?;
+    if !registered {
+        // Another flow registered it since the check above. It is not the
+        // import's to fill, or to delete when the import fails.
+        log::info!("[acp-import] skipped session_id={log_id}: registered meanwhile");
+        return Err(ImportAgentSessionError::AlreadyKnown);
+    }
 
     match load_and_close(
         acp,
@@ -202,6 +214,11 @@ where
             Err(error)
         }
     }
+}
+
+/// `text`, unless it is blank.
+fn present(text: Option<String>) -> Option<String> {
+    text.filter(|text| !text.trim().is_empty())
 }
 
 async fn load_and_close(
@@ -261,6 +278,9 @@ async fn load_and_close(
     if metadata.message_count == 0 && metadata.tool_count == 0 {
         return Err(ImportAgentSessionError::Empty);
     }
+    persistence
+        .finish_import(session_id)
+        .map_err(|error| ImportAgentSessionError::Persistence(error.to_string()))?;
     Ok(metadata)
 }
 

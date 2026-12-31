@@ -1005,6 +1005,49 @@ describe('prompt pending-reconcile (AD-6)', () => {
       else await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2))
     })
 
+    it('stays open when that turn fails, and runs to its own end', async () => {
+      seedSession('s1', 'agent-1', false)
+      let accept = () => {}
+      const send = installTransport(async () => {
+        await new Promise<void>((resolve) => {
+          accept = resolve
+        })
+        return { receipt: 'accepted' }
+      })
+      const sending = useAcpStore.getState().sendPrompt('s1', 'mine')
+      await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1))
+      start()
+      useAcpStore
+        .getState()
+        ._onAgentError({ agentId: 'agent-1', sessionId: 's1', message: 'boom' } as never)
+      useAcpStore.getState()._onPromptComplete({ ...theirs, stopReason: 'error' } as never)
+      await flushTurnEnd()
+      expect(session().activeTurn).toBe(true)
+      expect(session().lastError).toBe('boom')
+
+      const own = { ...theirs, turnId: sentTurnIds(send)[0] }
+      useAcpStore
+        .getState()
+        ._onUserPrompt({ ...own, content: [{ type: 'text', text: 'mine' }] } as never)
+      accept()
+      await sending
+      expect(session().activeTurn).toBe(true)
+      useAcpStore.getState()._onPromptComplete({ ...own, stopReason: 'end_turn' } as never)
+      await vi.waitFor(() => expect(session().activeTurn).toBe(false))
+    })
+
+    it('is over when it fails itself', async () => {
+      seedSession('s1', 'agent-1', false)
+      installTransport(async () => ({ receipt: 'accepted' }))
+      await useAcpStore.getState().sendPrompt('s1', 'mine')
+      expect(session().activeTurn).toBe(true)
+      useAcpStore
+        .getState()
+        ._onAgentError({ agentId: 'agent-1', sessionId: 's1', message: 'boom' } as never)
+      expect(session().activeTurn).toBe(false)
+      expect(session().openTurnId).toBeNull()
+    })
+
     it('is idle after a refusal once that turn has ended', async () => {
       seedSession('s1', 'agent-1', false)
       installTransport(async () => {

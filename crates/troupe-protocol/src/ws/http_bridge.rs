@@ -20,12 +20,12 @@ pub const HTTP_INVOKE_MAX_RESPONSE_BYTES: usize = 3 * 1024 * 1024;
 
 /// Route prefixes `http.invoke` serves: the workspace routes the web client
 /// calls over HTTP. Everything else (host control, auth, devices, server
-/// administration, agents, MCP, logs) is refused before dispatch, except the
-/// one MCP route a chat card needs: `/mcp-servers/call` asks before a tool that
-/// can change things, and refuses a device that may not approve.
-/// `/skills` holds only `GET` routes (`/skills` and `/skills/{name}`); a host
-/// test fails when a write route appears under it, or when another
-/// `/mcp-servers` route is reached.
+/// administration, agents, logs) is refused before dispatch.
+/// `/skills` holds only `GET` routes (`/skills` and `/skills/{name}`), and the
+/// `/mcp-servers` routes are named one by one, so a new route under either
+/// stays closed or fails a host test. A route that is reached keeps its own
+/// guards: of the `/mcp-servers` ones, a view-only device may use only
+/// `/mcp-servers/oauth/status`.
 pub const HTTP_INVOKE_ROUTE_PREFIXES: &[&str] = &[
     "/fs/",
     "/git/",
@@ -36,6 +36,12 @@ pub const HTTP_INVOKE_ROUTE_PREFIXES: &[&str] = &[
     "/github/",
     "/skills",
     "/mcp-servers/call",
+    "/mcp-servers/probe",
+    "/mcp-servers/icons",
+    "/mcp-servers/oauth/start",
+    "/mcp-servers/oauth/complete",
+    "/mcp-servers/oauth/status",
+    "/mcp-servers/oauth/disconnect",
 ];
 
 /// Request headers `http.invoke` forwards; every other header is dropped.

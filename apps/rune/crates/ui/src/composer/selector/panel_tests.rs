@@ -628,6 +628,20 @@ fn reaches_the_end(rt: &mut Runtime<S>, list: &str, last: &str) -> bool {
     shown(rt)
 }
 
+/// An agent can offer more options than fit: the last one must be reachable, not cut off under the panel's edge.
+#[test]
+fn a_long_list_of_options_scrolls_to_its_last_one() {
+    let mut rt = window(Sample::MoreOptions, (900.0, 600.0), 900.0);
+    rt.state.change = |spec| {
+        spec.rest_sections = (0..40)
+            .map(|n| model::selector::ChoiceSection::Toggle { id: format!("o{n}"), option_id: format!("o{n}"), label: format!("Option {n}"), checked: false })
+            .collect();
+    };
+    rt.invalidate();
+    settle(&mut rt);
+    assert!(reaches_the_end(&mut rt, "chat-options", "chat-opt-o39"));
+}
+
 /// An option can have more choices than the window has room for: the last one must be reachable (#608).
 #[test]
 fn a_long_list_of_choices_scrolls_to_its_last_one() {

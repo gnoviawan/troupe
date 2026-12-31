@@ -76,7 +76,7 @@ export interface RemovedCodexAccount {
 /** One usage window of an Account (about 5 hours, or weekly). */
 export interface CodexUsageWindow {
   /** `session` (about 5 hours) or `weekly`. */
-  kind: 'session' | 'weekly'
+  kind: 'session' | 'weekly' | 'monthly'
   /** Percent used, 0–100. */
   percent: number
   /** ISO-8601 reset time; `null` when Codex did not send one. */

@@ -82,6 +82,7 @@ pub(crate) use gates::{
 };
 mod handover;
 mod history;
+mod import_load;
 mod import_session_history;
 mod late_record;
 mod launch;
@@ -99,6 +100,7 @@ mod project_binding;
 mod prompt_suggestions;
 #[cfg(test)]
 mod prompt_suggestions_tests;
+mod quota;
 mod reopen;
 mod reopen_gate;
 #[cfg(test)]
@@ -1247,11 +1249,15 @@ impl AcpManager {
         sinks: Vec<Arc<dyn EventSink>>,
         sessions: SubagentSessions,
     ) -> Result<SpawnOutcome, String> {
-        let (host_auth_ready, _, _, _) = self
+        let (host_auth_ready, _, codex, _) = self
             .prepare_spawn_config(&mut config, project_id, chat)
             .await?;
-        self.spawn_with_sinks(config, host_auth_ready, sinks, None, sessions)
-            .await
+        let outcome = self
+            .spawn_with_sinks(config, host_auth_ready, sinks, None, sessions)
+            .await?;
+        // It spends the same Account's limits as a chat's own agent.
+        self.codex_agent.note_live_agent(&outcome.agent_id, &codex);
+        Ok(outcome)
     }
 
     /// Launch-arg normalization, the persisted Factory key, and the managed
@@ -1468,6 +1474,7 @@ impl AcpManager {
         let thread_stderr_ring = stderr_ring.clone();
         let thread_persistence = self.persistence.clone();
         let thread_host_plan_server = self.host_plan_server.clone();
+        let thread_codex_agent = self.codex_agent.clone();
         let thread_mcp_registry = self.mcp_registry.get().cloned().unwrap_or_else(|| Arc::new(|project| {
             crate::automation::service::installed().map(|service| service.engine().mcp().servers(project)).unwrap_or_default()
         }));
@@ -1478,6 +1485,7 @@ impl AcpManager {
                 run_agent(
                     thread_config,
                     sinks,
+                    thread_codex_agent,
                     thread_host_plan_server,
                     thread_mcp_registry,
                     thread_agent_id,
@@ -2521,6 +2529,7 @@ impl AcpManager {
     /// List sessions on the given agent. Gated on the agent's
     /// `sessionCapabilities.list`. Pass `cwd` to filter by working directory;
     /// pass `cursor` for pagination (opaque token from a prior response).
+    /// Sessions Troupe opened for itself are left out.
     pub async fn list_sessions(
         &self,
         agent_id: &AgentId,
@@ -2530,7 +2539,14 @@ impl AcpManager {
         let caps = self.capabilities(agent_id)?;
         gate_list_sessions(&caps)?;
         let tx = self.command_tx(agent_id)?;
-        send_command(&tx, |reply| AcpCommand::ListSessions { cwd, cursor, reply }).await
+        let mut listed: ListSessionsResponse =
+            send_command(&tx, |reply| AcpCommand::ListSessions { cwd, cursor, reply }).await?;
+        if let Some(persistence) = &self.persistence {
+            listed
+                .sessions
+                .retain(|info| !persistence.is_temporary_session(&info.session_id.0));
+        }
+        Ok(listed)
     }
 
     /// Register a prompt turn with the driver without awaiting the long agent

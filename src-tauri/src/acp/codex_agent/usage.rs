@@ -14,11 +14,13 @@ use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 
-use super::CodexAgentService;
+use super::{CodexAgentService, CodexLaunchAuth};
 use crate::acp::codex_accounts::usage::{
-    usage_from_verdict, verdict_from_rpc_error, CodexAccountUsage, CodexUsageStatus, ProbeVerdict,
+    usage_from_verdict, verdict_from_rpc_error, windows_from_quota, CodexAccountUsage,
+    CodexUsageStatus, CodexUsageWindow, ProbeVerdict,
 };
 use crate::acp::codex_accounts::CodexAccountStore;
+use crate::acp::AgentId;
 
 /// A cached read is reused for this long.
 const USAGE_MAX_AGE: Duration = Duration::from_secs(5 * 60);
@@ -177,7 +179,100 @@ impl CodexAgentService {
     }
 }
 
+/// Two reports of one window can name reset times a little apart.
+const SAME_RESET_SECS: i64 = 60;
+
+/// Whether `a` and `b` are known to be readings of the same window before the
+/// same reset. Two readings that name no reset are not: the window can have
+/// started again between them.
+fn same_window(a: &CodexUsageWindow, b: &CodexUsageWindow) -> bool {
+    let at = |w: &CodexUsageWindow| {
+        w.resets_at
+            .as_deref()
+            .and_then(|text| chrono::DateTime::parse_from_rfc3339(text).ok())
+            .map(|time| time.timestamp())
+    };
+    a.kind == b.kind
+        && match (at(a), at(b)) {
+            (Some(a), Some(b)) => (a - b).abs() <= SAME_RESET_SECS,
+            _ => false,
+        }
+}
+
 impl super::CodexAgentService {
+    /// Note the Account a running agent was started on, so its quota reports
+    /// count for that Account. An agent on an API key or a project's own home
+    /// has none.
+    pub(crate) fn note_live_agent(&self, agent_id: &AgentId, auth: &CodexLaunchAuth) {
+        let mut agents = self.live_agents.lock();
+        match auth {
+            CodexLaunchAuth::Account(account_id) => {
+                agents.insert(agent_id.clone(), account_id.clone());
+            }
+            _ => {
+                agents.remove(agent_id);
+            }
+        }
+    }
+
+    pub(crate) fn forget_live_agent(&self, agent_id: &AgentId) {
+        self.live_agents.lock().remove(agent_id);
+    }
+
+    /// Take the quota a running agent reported. Returns the Account's usage
+    /// when it changed. An agent can repeat a limit it read before another
+    /// agent used more, so a lower share of the same window is not taken.
+    pub(crate) fn take_live_quota(
+        &self,
+        agent_id: &AgentId,
+        params: &serde_json::Value,
+    ) -> Option<CodexAccountUsage> {
+        let account_id = self.live_agents.lock().get(agent_id).cloned()?;
+        let mut cache = self.usage_cache.lock();
+        let previous = cache.get(&account_id).map(|entry| &entry.usage);
+        let plan = previous.and_then(|usage| usage.plan_type.as_deref());
+        let windows = windows_from_quota(params, plan);
+        if windows.is_empty() {
+            return None;
+        }
+        // Read under the lock and never before the read it replaces: clients keep
+        // the newest of two reports by this time.
+        let now = chrono::Utc::now()
+            .timestamp_millis()
+            .max(previous.map_or(0, |usage| usage.checked_at + 1));
+        let known = previous.map_or(&[][..], |usage| usage.windows.as_slice());
+        let windows: Vec<CodexUsageWindow> = windows
+            .into_iter()
+            .map(|window| {
+                known
+                    .iter()
+                    .find(|old| same_window(old, &window) && old.percent >= window.percent)
+                    .cloned()
+                    .unwrap_or(window)
+            })
+            .collect();
+        if windows == known {
+            return None;
+        }
+        let usage = CodexAccountUsage {
+            account_id: account_id.clone(),
+            status: CodexUsageStatus::Ok,
+            plan_type: previous.and_then(|usage| usage.plan_type.clone()),
+            windows,
+            checked_at: now,
+            message: None,
+        };
+        cache.insert(
+            account_id,
+            CachedUsage {
+                usage: usage.clone(),
+                attempted_at: now,
+            },
+        );
+        log::info!("[codex-accounts] a running agent reported new plan limits");
+        Some(usage)
+    }
+
     /// The fullest plan window of the Account a one-shot of this agent runs on,
     /// in percent, and when it was read (epoch ms); `None` when it cannot be
     /// read.

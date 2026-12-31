@@ -211,6 +211,9 @@ pub const EVENT_USAGE_UPDATE: &str = "acp:usage_update";
 /// resume.
 pub const EVENT_CLAUDE_LIMIT_ACTION: &str = "acp:claude_limit_action";
 pub const EVENT_CODEX_LIMIT_ACTION: &str = "acp:codex_limit_action";
+/// Event name: a running Codex agent reported new plan limits. Agent-level
+/// (`sid = None`); the payload is `{ usage: CodexAccountUsage }`.
+pub const EVENT_CODEX_USAGE_UPDATE: &str = "acp:codex_usage_update";
 pub const EVENT_ANTIGRAVITY_LIMIT_ACTION: &str = "acp:antigravity_limit_action";
 /// The agent started or stopped working in a session outside a prompt turn
 /// (live only, never persisted: see `session::unprompted`).

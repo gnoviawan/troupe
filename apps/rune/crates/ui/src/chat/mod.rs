@@ -1018,6 +1018,9 @@ pub fn transcript_on<S: 'static>(
     let session = session_id.to_owned();
     let measured = session.clone();
     let laid_out = session.clone();
+    // The painted fades need a solid ground; on glass the rows themselves fade out.
+    let glass = crate::glass::on();
+    let edge = move |viewport: El| if glass { viewport.scroll_edge_fade(LIST_PADDING_Y) } else { viewport };
     let frame = el()
         .key(format!("chat-transcript-{session_id}"))
         .w_full()
@@ -1029,7 +1032,7 @@ pub fn transcript_on<S: 'static>(
             }
         })
         .child(
-            col()
+            edge(col())
                 .key(scroll_key(session_id))
                 .role("log")
                 .label("Messages")
@@ -1058,8 +1061,8 @@ pub fn transcript_on<S: 'static>(
                 .child(col().w_full().pt(LIST_PADDING_Y).pb(LIST_PADDING_Y).child(list))
                 .thin_bar(t),
         )
-        .child(fade(true))
-        .child(fade(false))
+        .children((!glass).then(|| fade(true)))
+        .children((!glass).then(|| fade(false)))
         .children(strip);
     let frame = if away { frame.child(latest::scroll_to_latest::<S>(t, session_id, new)) } else { frame };
     match older_status::older_banner_kind(acp_state, session_id) {

@@ -24,10 +24,10 @@ pub(crate) fn config() -> Config {
 }
 
 pub(crate) struct Host {
-    client: WsClient,
+    pub(crate) client: WsClient,
     now: f64,
     socket: Option<Attempt>,
-    sent: Vec<Value>,
+    pub(crate) sent: Vec<Value>,
 }
 
 impl Host {
@@ -78,7 +78,7 @@ impl Host {
             .unwrap_or_else(|| panic!("no {kind} sent"))
     }
 
-    fn requests(&self, kind: &str) -> Vec<Value> {
+    pub(crate) fn requests(&self, kind: &str) -> Vec<Value> {
         self.sent
             .iter()
             .filter(|r| r["type"] == kind)
@@ -86,7 +86,7 @@ impl Host {
             .collect()
     }
 
-    fn reply(&mut self, kind: &str, payload: Value) -> Vec<Output> {
+    pub(crate) fn reply(&mut self, kind: &str, payload: Value) -> Vec<Output> {
         let id = self.request(kind)["id"].clone();
         self.frame(json!({ "id": id, "ok": true, "payload": payload }))
     }
@@ -108,7 +108,7 @@ impl Host {
     }
 
     /// The live socket dies; the backoff runs out and a new one authenticates.
-    fn reconnect(&mut self) -> Vec<Output> {
+    pub(crate) fn reconnect(&mut self) -> Vec<Output> {
         let socket = self.socket.unwrap();
         let mut out = self.step(Event::Socket(SocketEvent::Closed {
             socket,
@@ -122,7 +122,7 @@ impl Host {
         out
     }
 
-    fn follow(&mut self) {
+    pub(crate) fn follow(&mut self) {
         self.connect();
         self.command(Command::Subscribe {
             session_id: "s1".into(),
@@ -133,7 +133,7 @@ impl Host {
     }
 }
 
-fn chunk(seq: u64) -> Value {
+pub(crate) fn chunk(seq: u64) -> Value {
     json!({ "sid": "s1", "seq": seq, "type": "message_chunk", "payload": { "content": { "type": "text", "text": format!("w{seq} ") } } })
 }
 
@@ -994,4 +994,27 @@ fn a_usage_check_waits_for_the_host_as_long_as_the_host_works_on_it() {
     assert_eq!(host.requests("check_antigravity_usage").len(), 1, "one check, not a second one while the first runs");
     let out = host.reply("check_antigravity_usage", json!({ "status": "ok" }));
     assert_eq!(out, vec![Output::Reply { call: 9, result: Ok(Some(json!({ "status": "ok" }))) }], "the late answer still counts");
+}
+
+/// The app asks for its chats as soon as it starts. Before the host has let the client in, the question would be refused
+/// and the list would look empty, so it waits for the handshake.
+#[test]
+fn the_chat_list_is_asked_for_only_after_the_host_let_the_client_in() {
+    let mut host = Host::new();
+    host.command(Command::Call {
+        call: 1,
+        kind: troupe_protocol::ws::WsRequestType::ListPersistedSessions,
+        payload: json!({}),
+        ledgered: false,
+    });
+    host.step(Event::Start);
+    assert!(host.sent.is_empty(), "no socket yet: {:?}", host.sent);
+    host.step(Event::Socket(SocketEvent::Opened(host.socket.unwrap())));
+    host.step(Event::Tick);
+    assert_eq!(host.requests("authenticate").len(), 1);
+    assert_eq!(host.sent.len(), 1, "only the handshake goes out: {:?}", host.sent);
+    host.reply("authenticate", json!({ "historyMode": "server", "protocolVersion": 7 }));
+    assert_eq!(host.requests("list_persisted_sessions").len(), 1, "then the list is asked for");
+    let out = host.reply("list_persisted_sessions", json!([]));
+    assert_eq!(out, vec![Output::Reply { call: 1, result: Ok(Some(json!([]))) }]);
 }

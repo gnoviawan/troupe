@@ -30,7 +30,7 @@ pub use logins::LinkCodeError;
 
 use cli::{claude_cli_command, SystemClaudeRuntimeProbe};
 pub(crate) use usage::ClaudeUsageProbe;
-use usage::{SystemClaudeUsageProbe, UsageCache};
+use usage::{SystemClaudeUsageProbe, UsageBook};
 
 /// Extract the major version from Node's canonical `vMAJOR.MINOR.PATCH` output.
 pub fn parse_node_major(output: &str) -> Option<u64> {
@@ -473,7 +473,7 @@ pub struct ClaudeAgentService {
     // Not named `accounts`: CodeQL treats that word as secret data.
     profile_store: Option<Arc<ClaudeAccountStore>>,
     usage_probe: Arc<dyn ClaudeUsageProbe>,
-    usage_cache: UsageCache,
+    usage: Arc<UsageBook>,
     /// The running sign-in of each Account.
     logins: Arc<logins::Logins>,
 }
@@ -539,7 +539,7 @@ impl ClaudeAgentService {
             install_root,
             runtime_probe,
             profile_store: None,
-            usage_cache: UsageCache::default(),
+            usage: Arc::default(),
             logins: Arc::default(),
         }
     }

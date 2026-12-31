@@ -126,3 +126,25 @@ fn a_dismissed_warning_for_one_window_does_not_hide_another() {
     let weekly = limit(json!({ "status": "allowed_warning", "kind": "seven_day" }));
     assert_ne!(dismiss_key("c", &session), dismiss_key("c", &weekly));
 }
+
+#[test]
+fn a_warning_without_a_share_names_none() {
+    let near = limit(json!({ "status": "allowed_warning", "kind": "seven_day" }));
+    assert_eq!(warning_title(Provider::Claude, "Work", &near), "Work is close to its weekly limit.");
+}
+
+#[test]
+fn a_limit_is_shown_until_its_window_resets() {
+    let live = json!({ "status": "rejected", "kind": "five_hour", "resetsAt": 100.0 });
+    for provider in [Provider::Claude, Provider::Codex, Provider::Antigravity] {
+        assert!(display_limit(provider, Some(&live), None, 99_999.0).is_some());
+        assert_eq!(display_limit(provider, Some(&live), None, 100_000.0), None);
+    }
+}
+
+#[test]
+fn a_monthly_codex_window_warns_by_its_name() {
+    let usage = json!({ "status": "ok", "windows": [{ "kind": "monthly", "percent": 90, "resetsAt": null }] });
+    let shown = display_limit(Provider::Codex, None, Some(&usage), 0.0).expect("a warning");
+    assert_eq!(warning_title(Provider::Codex, "Work", &shown), "Work has used 90% of its monthly limit.");
+}

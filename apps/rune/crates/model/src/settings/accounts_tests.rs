@@ -61,3 +61,36 @@ fn remove_and_default_words() {
     assert_eq!(moving_text(1, Some("Work")), "1 project moves to the default account (Work)");
     assert_eq!(moving_text(2, None), "2 projects move to the default account");
 }
+
+#[test]
+fn a_meter_has_the_tone_of_the_percent_it_shows() {
+    let usage = json!({ "status": "ok", "windows": [{ "kind": "session", "percent": 79.6, "resetsAt": null }] });
+    let row = claude_primary(Some(&usage)).unwrap();
+    let (chip, _) = super::super::account_chip::five_hour_usage(Some(&usage), None, 0.0).unwrap();
+    assert_eq!((row.percent as i64, usage_tone(row.percent)), (chip.percent, chip.tone));
+}
+
+#[test]
+fn a_window_whose_reset_passed_starts_again() {
+    let mut usage = json!({ "status": "ok", "windows": [
+        { "kind": "session", "percent": 100, "resetsAt": "2026-01-01T00:00:00Z" },
+        { "kind": "weekly_all", "percent": 40, "resetsAt": "2026-01-05T00:00:00Z" }] });
+    let at = next_reset(&usage).unwrap();
+    assert!(!settle_windows(&mut usage, at - 1.0));
+    assert!(settle_windows(&mut usage, at));
+    let shown: Vec<f64> = claude_all(Some(&usage)).iter().map(|m| m.percent).collect();
+    assert_eq!(shown, [0.0, 40.0]);
+    assert_eq!(next_reset(&usage), Some(at + 4.0 * 86_400_000.0));
+}
+
+#[test]
+fn pace_compares_use_with_the_time_that_passed() {
+    let meter = |percent: f64| Meter { label: String::new(), percent, resets_at: Some("2026-01-01T05:00:00Z".into()), length_mins: Some(300.0) };
+    let start = next_reset(&json!({ "windows": [{ "resetsAt": "2026-01-01T00:00:00Z" }] })).unwrap();
+    let hours = |h: f64| start + h * 3_600_000.0;
+    assert_eq!(meter(0.0).elapsed(hours(2.5)), Some(0.5));
+    assert!(meter(56.0).ahead_of_pace(hours(2.5)));
+    assert!(!meter(54.0).ahead_of_pace(hours(2.5)));
+    assert!(!meter(20.0).ahead_of_pace(hours(0.25)), "too early to say");
+    assert!(!Meter { length_mins: None, ..meter(99.0) }.ahead_of_pace(hours(1.0)));
+}

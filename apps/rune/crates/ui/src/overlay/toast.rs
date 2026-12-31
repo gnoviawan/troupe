@@ -7,6 +7,7 @@
 //! ([`Toasts::build_stacked`]). Like sonner, a toast's clock stops while the pointer rests on
 //! the stack and while the page or window is hidden.
 
+use crate::glass::Float as _;
 use rune::{El, Transition, col, el, icon, row, text};
 use theme::Tokens;
 
@@ -402,8 +403,8 @@ impl Toasts {
                 .gap(6.0)
                 .items_center()
                 .radius(8.0)
-                .fill(c.card)
-                .border(1.0, c.border)
+                .float_fill(t, c.card)
+                .border(1.0, crate::glass::line(t, c.border))
                 // A spreading pile slides its toasts to their places rather than jumping.
                 .frame_motion(super::layout_curve(t));
             card = super::animate(card, super::OverlayMotion::Toast, t);

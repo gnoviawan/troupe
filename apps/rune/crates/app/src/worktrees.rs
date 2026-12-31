@@ -295,6 +295,31 @@ impl State {
         self.reconcile_worktrees_at(project, root);
     }
 
+    /// The host renamed a worktree's branch, for this client or another: the listed worktree
+    /// has the new name now, not at the next listing.
+    pub(crate) fn worktree_branch_renamed(&mut self, renamed: &Value) {
+        let (Some(path), Some(branch)) = (renamed["worktreePath"].as_str(), renamed["newBranch"].as_str()) else {
+            return;
+        };
+        let key = model::workspace::normalize_path(path);
+        let mut updates = Vec::new();
+        for project in &self.session.projects.store.projects {
+            let mut worktrees = project.client.worktrees.clone().unwrap_or_default();
+            let mut changed = false;
+            for worktree in worktrees.iter_mut().filter(|w| w.branch != branch && model::workspace::normalize_path(&w.path) == key) {
+                worktree.branch = branch.to_owned();
+                changed = true;
+            }
+            if changed {
+                updates.push((project.id.clone(), worktrees));
+            }
+        }
+        for (project, worktrees) in updates {
+            log::info!("[worktree] a worktree branch of project {project} was renamed");
+            self.update_client(&project, ClientFields { worktrees: Some(worktrees), ..ClientFields::default() });
+        }
+    }
+
     /// `reconcileWorktreeOwnerOf`: after a branch switch in `cwd`, re-list the worktrees of the
     /// project that lists it, so its chip and chats show the new branch now.
     pub(crate) fn reconcile_worktree_owner_of(&mut self, cwd: &str) {
