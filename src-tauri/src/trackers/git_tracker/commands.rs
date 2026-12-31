@@ -241,19 +241,26 @@ pub(super) fn build_diff_args(path: &str, is_untracked: bool, staged: bool) -> V
 
 /// The folder that the paths of `git status` and `git diff` start at: the top of the work tree,
 /// which is above `cwd` when a project is a folder inside a repository. A path that a client
-/// read there only names its file from here. `cwd` itself when it is the top, or when git
-/// cannot tell.
+/// read there only names its file from here. `cwd` itself when git cannot tell.
 pub fn git_path_base(cwd: &str) -> String {
+    git_known_path_base(cwd).unwrap_or_else(|| cwd.to_string())
+}
+
+/// [`git_path_base`], or `None` when git cannot tell: `cwd` is in no work tree, or git didn't
+/// answer. `cwd` itself when it is the top.
+pub fn git_known_path_base(cwd: &str) -> Option<String> {
     let args = ["rev-parse", "--show-prefix", "--show-toplevel"];
-    let output = GitTracker::run_git_command(cwd, &args).filter(|o| o.status.success());
-    let stdout = output.map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
-    match stdout.as_deref().and_then(|text| text.split_once('\n')) {
-        Some((prefix, top)) if !prefix.is_empty() && !top.trim_end().is_empty() => {
-            let top = super::git_path_on_host(cwd, top.trim_end_matches(['\n', '\r']));
-            top.to_string_lossy().into_owned()
-        }
-        _ => cwd.to_string(),
+    let output = GitTracker::run_git_command(cwd, &args).filter(|o| o.status.success())?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let (prefix, top) = stdout.split_once('\n')?;
+    if top.trim_end().is_empty() {
+        return None;
     }
+    if prefix.trim_end().is_empty() {
+        return Some(cwd.to_string());
+    }
+    let top = super::git_path_on_host(cwd, top.trim_end_matches(['\n', '\r']));
+    Some(top.to_string_lossy().into_owned())
 }
 
 pub fn git_get_diff(cwd: &str, path: &str, staged: bool) -> Result<String, String> {

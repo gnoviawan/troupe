@@ -336,6 +336,42 @@ async fn a_remote_client_changes_only_its_project_inside_a_larger_repository() {
     let _ = std::fs::remove_dir_all(&repo);
 }
 
+/// The checks and git's command each look for the top of the repository. Were a failed first look
+/// taken for "no larger repository", the second could act on a file above the project.
+#[tokio::test]
+async fn a_failed_look_for_the_repository_refuses_the_request() {
+    if git_missing() {
+        return;
+    }
+    let plain = tempfile::tempdir().expect("temp dir");
+    let folder = plain.path().to_str().expect("utf-8");
+    let (_, body) = path_base::<()>(folder, "GIT_DISCARD_ERROR").await.expect_err("refused");
+    assert_eq!(body.0.code.as_deref(), Some("GIT_DISCARD_ERROR"));
+    let repo = init_repo("subfolder-look");
+    let top = repo.to_str().expect("utf-8");
+    let found = path_base::<()>(top, "x").await.map_err(|_| "refused");
+    assert_eq!(found.as_deref(), Ok(top), "a second look finds the same");
+    let _ = std::fs::remove_dir_all(&repo);
+}
+
+/// The projects are kept as canonical folders; the folder of a request can be spelled otherwise,
+/// as every one is on Windows.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_remote_client_may_change_its_project_under_another_spelling() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let real = dir.path().canonicalize().expect("a folder").join("real");
+    std::fs::create_dir(&real).expect("mkdir");
+    let other = dir.path().join("other");
+    std::os::unix::fs::symlink(&real, &other).expect("a link");
+    let state = test_state(&real);
+    let remote = SocketAddr::from(([192, 168, 1, 50], 40000));
+    let spelled = other.to_str().expect("utf-8");
+    assert!(outside_project_refusal::<()>(spelled, "gone.txt", remote, &state).is_none());
+    let above = dir.path().to_str().expect("utf-8");
+    assert!(outside_project_refusal::<()>(above, "above.txt", remote, &state).is_some());
+}
+
 /// The credential check looks at the same file as git does.
 #[tokio::test]
 async fn a_credential_in_the_project_is_not_shown_or_staged() {

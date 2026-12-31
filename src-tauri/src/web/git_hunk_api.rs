@@ -123,7 +123,10 @@ async fn run_hunk_write(
         Ok(s) => s,
         Err((st, body)) => return (st, body),
     };
-    let cwd = path_base(&cwd).await;
+    let cwd = match path_base::<()>(&cwd, op.fallback_code()).await {
+        Ok(base) => base,
+        Err(refused) => return refused,
+    };
     if let Some(refused) = outside_project_refusal(&cwd, &req.path, peer, state) {
         return refused;
     }
