@@ -59,11 +59,15 @@ internal class PickedUrl(private val url: NSURL, name: String? = null) : PickedF
         }
     }
 
-    /** Blocks until the file is on the phone. */
+    /** Blocks until the file is on the phone. Where iOS has nobody to ask for that, the file is there or it is not. */
     private fun <T> open(read: (NSURL) -> T?): T? {
+        var asked = false
         var got: T? = null
-        NSFileCoordinator().coordinateReadingItemAtURL(url, options = 0u, error = null) { at -> got = at?.let(read) }
-        return got
+        NSFileCoordinator().coordinateReadingItemAtURL(url, options = 0u, error = null) { at ->
+            asked = true
+            got = at?.let(read)
+        }
+        return if (asked) got else read(url)
     }
 }
 
