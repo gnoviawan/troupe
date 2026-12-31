@@ -257,7 +257,8 @@ fn chat_row(ix: &RailIndex, t: &'static Tokens, chat: &Chat, open: bool, peek: b
             text(chat.label().to_owned())
                 .key("rail-chat-title")
                 .font(TEXT_XS)
-                .color(c.secondary_foreground)
+                .color(ui::shell::row_ink(t, open))
+                .group_color(ui::shell::row_ink(t, true))
                 .single_line()
                 .truncate_fade_width(2.0)
                 .min_w(0.0)
@@ -555,6 +556,7 @@ pub(crate) fn archived_shelf(ix: &RailIndex, t: &'static Tokens, project_id: &st
         .on_press(move |s: &mut State| s.toggle_archived_shelf(&id));
     let mut shelf = rune::col().key(format!("rail-archived-{project_id}")).w_full().gap(1.0).child(toggle);
     if open {
+        let on_screen = ix.s.rail_open_chat();
         shelf = shelf.child(
             rune::col()
                 .key(format!("rail-archived-list-{project_id}"))
@@ -563,7 +565,7 @@ pub(crate) fn archived_shelf(ix: &RailIndex, t: &'static Tokens, project_id: &st
                 .w_full()
                 .gap(1.0)
                 .opacity(0.7)
-                .children(archived.iter().map(|chat| chat_row(ix, t, chat, false, false))),
+                .children(archived.iter().map(|chat| chat_row(ix, t, chat, on_screen.as_deref().is_some_and(|id| chat.shows(id)), false))),
         );
     }
     Some(shelf)

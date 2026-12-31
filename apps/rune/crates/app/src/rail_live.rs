@@ -100,12 +100,23 @@ impl State {
             .collect()
     }
 
+    /// Whether a page (Snapshots) or the SSH workspace stands in the main area, over every chat.
+    fn main_area_taken(&self) -> bool {
+        self.route != crate::Route::Workspace || (self.ssh.model.workspace_open && self.ssh_available())
+    }
+
+    /// Whether the project's panes are out of sight: under a quick chat or its launcher, a page or
+    /// the SSH workspace.
+    pub(crate) fn rail_covered(&self) -> bool {
+        self.new_chat.quick.is_some() || self.main_area_taken()
+    }
+
     /// The chat whose row the rail marks open: the quick chat shown over the workspace, none
     /// under its launcher, else the active pane's chat. The panes keep their chats under a quick
     /// chat, so [`crate::view::active_chat_session`] alone would mark one that is not on screen.
-    /// None under the SSH workspace, whose host is the marked row.
+    /// None under a page or the SSH workspace, which show no chat.
     pub(crate) fn rail_open_chat(&self) -> Option<String> {
-        if self.ssh.model.workspace_open && self.ssh_available() {
+        if self.main_area_taken() {
             return None;
         }
         match &self.new_chat.quick {

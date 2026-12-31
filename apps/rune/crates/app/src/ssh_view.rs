@@ -78,7 +78,8 @@ pub fn rail_section(s: &State, t: &'static Tokens, still: bool) -> Option<El> {
 fn rail_host(s: &State, t: &'static Tokens, profile: &Profile) -> El {
     let c = &t.colors;
     let (id, menu_id) = (profile.id.clone(), profile.id.clone());
-    let active = s.ssh.model.active_profile_id() == Some(profile.id.as_str());
+    // Snapshots stands over the SSH workspace too.
+    let active = s.route == crate::Route::Workspace && s.ssh.model.active_profile_id() == Some(profile.id.as_str());
     let line = row()
         .key(format!("rail-ssh-{}", profile.id))
         .role("button")
@@ -92,10 +93,11 @@ fn rail_host(s: &State, t: &'static Tokens, profile: &Profile) -> El {
         .radius(8.0)
         .fill(if active { c.rail_keycap_fill } else { rune::Color::TRANSPARENT })
         .hover(if active { c.rail_keycap_fill } else { c.row_hover })
+        .hover_group()
         .focusable(true)
         .focus_ring(2.0, 0.0, c.focus_ring)
         .child(icon(glyph("Server"), 14.0).color(c.muted_foreground).a11y_hidden())
-        .child(text(profile.name.clone()).font(TEXT_XS).color(c.secondary_foreground).single_line().truncate_fade_width(2.0).min_w(0.0).grow(1.0))
+        .child(text(profile.name.clone()).font(TEXT_XS).color(ui::shell::row_ink(t, active)).group_color(ui::shell::row_ink(t, true)).single_line().truncate_fade_width(2.0).min_w(0.0).grow(1.0))
         .children(host_status(s, &profile.id).map(|status| dot(status_color(t, status))))
         .on_press(move |s: &mut State| s.ssh.model.select_profile(Some(&id)))
         .on_secondary_press(move |s: &mut State, at: PointerPress, _tx: &mut Tx| s.ssh_open_host_menu(&menu_id, Some(at), true));
