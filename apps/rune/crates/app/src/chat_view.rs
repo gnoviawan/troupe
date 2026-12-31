@@ -52,7 +52,7 @@ pub(crate) fn lenses() -> Lenses<State> {
         note_flash: |s: &State, _| s.session.chat.notes.flash.clone(),
         note_marks: |s: &State, session_id| {
             let messages = s.session.chat.acp.messages.get(session_id).map_or(&[][..], Vec::as_slice);
-            model::notes::note_marks(s.notes_of(session_id), messages, s.session.chat.acp.history_complete(session_id))
+            model::notes::note_marks(&s.notes_of(session_id), messages, s.session.chat.acp.history_complete(session_id))
         },
         message_sheet: |s: &mut State, _, sheet| s.open_message_sheet(sheet),
         keeps_notes: |s: &State, session_id| s.keeps_notes(session_id),
@@ -446,7 +446,7 @@ impl State {
         };
         // `retryWireBlocks` reads the mentioned canvas layers again; Retry runs once they are back.
         let Some(canvas) = self.retry_canvas(session_id, false, &display) else { return };
-        let wire = ui::composer::retry_wire_blocks_with_notes(&display, &framed, self.notes_of(session_id), canvas.as_ref());
+        let wire = ui::composer::retry_wire_blocks_with_notes(&display, &framed, &self.notes_of(session_id), canvas.as_ref());
         if wire.is_empty() {
             self.toast_error("Nothing left to retry", "The prompt only mentioned a note that was deleted.");
             return;

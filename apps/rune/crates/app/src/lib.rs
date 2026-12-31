@@ -384,6 +384,8 @@ mod new_project;
 mod new_project_tests;
 mod new_project_view;
 mod notes;
+#[cfg(test)]
+mod notes_switch_tests;
 mod notes_view;
 mod notify;
 #[cfg(test)]

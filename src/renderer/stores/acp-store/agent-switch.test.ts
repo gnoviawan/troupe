@@ -142,6 +142,7 @@ vi.mock('@/lib/api', async (importActual) => {
 })
 
 import { invoke } from '@tauri-apps/api/core'
+import { renderHook } from '@testing-library/react'
 import {
   _clearPayloadCacheForTesting,
   type AgentSwitchRecord,
@@ -180,6 +181,8 @@ import {
   useAcpStore
 } from '@/stores/acp-store'
 import { switchAccepted } from '@/stores/acp-store/switch-accepted'
+import { useThreadNotes } from '@/stores/conversation-notes'
+import { _resetThreadNotesForTesting, useThreadNotesStore } from '@/stores/thread-notes-store'
 import { applyOptionValues, spliceSwitchTranscript } from './helpers'
 import {
   activeWirePromptTurns,
@@ -316,6 +319,40 @@ describe('switchAgent (story 3)', () => {
       throw new Error(`unexpected invoke command: ${command}`)
     })
   }
+
+  it.each([
+    false,
+    true
+  ])('notes from before the switch show in the new chat (quick chat: %s)', async (quick) => {
+    mockHappyPathInvoke()
+    if (quick) {
+      useAcpStore.setState((s) => ({
+        sessions: {
+          ...s.sessions,
+          's-old': { ...s.sessions['s-old'], projectId: '__unassigned__', kind: 'quick' }
+        },
+        sessionIndex: s.sessionIndex.map((e) => ({ ...e, projectId: '__unassigned__' }))
+      }))
+    }
+    _resetThreadNotesForTesting()
+    const store = useThreadNotesStore.getState()
+    store.addFreeformNote('s-old', 'before')
+    // The new chat is on screen while its first message is still on the way.
+    const answer = vi.mocked(invoke).getMockImplementation()
+    let onScreen: string[] = []
+    vi.mocked(invoke).mockImplementation(async (command: string, ...args) => {
+      if (command === 'acp_send_prompt') {
+        const { result } = renderHook(() => useThreadNotes('s-new'))
+        onScreen = result.current.map((note) => note.comment)
+      }
+      return answer?.(command, ...args)
+    })
+    await useAcpStore.getState().switchAgent('s-old', 'cfg-new', { pendingText: 'go on' })
+    expect(onScreen).toEqual(['before'])
+    store.addFreeformNote('s-new', 'after')
+    const { result } = renderHook(() => useThreadNotes('s-new'))
+    expect(result.current.map((note) => note.comment)).toEqual(['after', 'before'])
+  })
 
   it('QUICK_CHAT: a quick chat switches in its own folder, as a quick chat, with no warm-up', async () => {
     mockHappyPathInvoke()

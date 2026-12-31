@@ -121,7 +121,7 @@ mod setup_error;
 #[cfg(test)]
 mod setup_error_tests;
 mod spawn_env;
-mod splice;
+pub(crate) mod splice;
 #[cfg(test)]
 mod queue_props_tests;
 pub mod steer;
