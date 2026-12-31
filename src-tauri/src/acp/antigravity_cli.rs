@@ -16,7 +16,9 @@ use crate::acp::config::runtime_resolution_path;
 /// First CLI version whose `agy acp` subcommand exists (release 1.5.0:
 /// "Added acp to agy --help").
 const AGY_ACP_MINOR_FLOOR: (u64, u64) = (1, 5);
-const VERSION_TIMEOUT: Duration = Duration::from_secs(2);
+/// The binary is over 300 MB: `agy --version` took 7 s from a cold disk cache
+/// and 0.4 s after that.
+const VERSION_TIMEOUT: Duration = Duration::from_secs(10);
 const VERSION_MAX_BYTES: usize = 4_096;
 
 fn parse_version_token(token: &str) -> Option<(u64, u64, u64)> {
