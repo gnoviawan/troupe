@@ -8,6 +8,9 @@ kotlin {
     sourceSets.commonMain.dependencies {
         // Payload types expose JsonElement, so consumers compile against kotlinx-serialization-json.
         api(libs.kotlinx.serialization.json)
+        // The common stand-ins for java.time, java.io and java.security: the screens use them directly.
+        api(libs.kotlinx.datetime)
+        api(libs.okio)
     }
 }
 
