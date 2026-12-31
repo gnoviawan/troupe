@@ -114,6 +114,9 @@ class SvgOnIphoneTest {
             "a long path" to svg("<path stroke='#000' stroke-width='20' d='M0 0${"L1 32L32 1".repeat(4_000)}'/>"),
             "many selectors for many declarations" to svg("<style>${"a,".repeat(20_000)}a{${"x:y;".repeat(4_000)}}</style>$rect"),
             "layers within layers" to svg("<g opacity='.9'>".repeat(40) + rect + "</g>".repeat(40)),
+            "a long transform" to svg("<g id='a' transform='${"rotate(1)".repeat(3_000)}'>$rect</g>" + "<use href='#a'/>".repeat(1_000)),
+            "a transform read by a thousand copies" to svg("<g id='a' transform='${"rotate(1)".repeat(2_000)}'>$rect</g>" + "<use href='#a'/>".repeat(1_000)),
+            "words for points read by a thousand copies" to svg("<polygon id='a' points='${"x".repeat(19_000)}'/>" + "<use href='#a'/>".repeat(1_000) + rect),
             "a clip many times" to svg("<clipPath id='c'><path d='M0 0h32v32H0z'/></clipPath>" + "<g clip-path='url(#c)'>$rect</g>".repeat(500)),
         ).forEach { (what, file) ->
             var picture: PixelMap? = null
@@ -171,10 +174,16 @@ class SvgOnIphoneTest {
             // The app ends while it draws: the note stays.
             files.createFileAtPath("$folder/${during.single()}", contents = null, attributes = null)
             SvgNotes.ofApp = SvgNotes(folder)
-            assertNull(readSvg(one), "the one that was left")
+            assertNotNull(readSvg(one)?.draw(96, 96), "the app can end at any time, so once is no proof")
+            assertEquals(during, notes(), "but it stays noted")
+
+            SvgNotes.ofApp.during(one) { during = notes() }
+            during.forEach { files.createFileAtPath("$folder/$it", contents = null, attributes = null) }
+            SvgNotes.ofApp = SvgNotes(folder)
+            assertNull(readSvg(one), "the second time it is given up")
             assertNotNull(readSvg(one, bundled = true)?.draw(96, 96), "a file of the app itself")
             assertNotNull(readSvg(other)?.draw(96, 96), "another one")
-            assertEquals(during, notes(), "it stays noted, and nothing else does")
+            assertEquals(during.sorted(), notes().sorted(), "it stays noted, and nothing else does")
         } finally {
             SvgNotes.ofApp = before
             files.removeItemAtPath(folder, null)

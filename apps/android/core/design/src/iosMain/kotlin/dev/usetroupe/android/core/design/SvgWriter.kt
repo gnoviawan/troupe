@@ -54,6 +54,7 @@ private class SvgWriter(private val root: SvgTag, private val meter: SvgMeter) {
     /** In the place of [tag], once its own words count. */
     private fun Place.inside(tag: SvgTag, move: Matrix = Matrix.Same): Place {
         if (depth > MAX_DEPTH) throw TooMuch()
+        meter.read(tag)
         val says = tag.attributes
         val matrix = matrix * (says["transform"]?.let(Matrix::read) ?: Matrix.Same) * move
         // Also where nothing is drawn: a number that Skia cannot hold here is none in what is within either.
@@ -198,6 +199,7 @@ private class SvgWriter(private val root: SvgTag, private val meter: SvgMeter) {
 
     /** Counts its depth in what is written, so through copies too, and one of itself comes to an end. */
     private fun write(tag: SvgTag, around: Place) {
+        meter.read(tag)
         when (KINDS[tag.name] ?: return) {
             Kind.Shape -> shape(tag, around)
             Kind.Group -> around.inside(tag).let { place -> tag("g", tag.attributes, place) { tag.children.forEach { write(it, place) } } }
@@ -351,6 +353,9 @@ private class SvgWriter(private val root: SvgTag, private val meter: SvgMeter) {
         put("\"")
     }
 
+    /** Behind copies the same words are read again and again. */
+    private fun SvgMeter.read(tag: SvgTag) = spend(tag.attributes.values.sumOf { it.length })
+
     private fun named(value: String): String? = REFERENCE.find(value)?.groupValues?.get(1)
 
     private fun put(text: String) {
@@ -372,9 +377,6 @@ private class SvgWriter(private val root: SvgTag, private val meter: SvgMeter) {
 
         /** Each holds four bytes for each pixel. */
         const val MOST_LAYERS = 6
-
-        /** Skia sorts the edges of a path in each line of pixels, so its time grows with the square of the length. */
-        const val MOST_VALUE = 20_000
         const val MOST_COPIES = 8
 
         /** In pictures: how far from its corner a shape may lie, how large a unit may get, how far tags may move each other. */
