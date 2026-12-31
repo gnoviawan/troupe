@@ -12,14 +12,14 @@ import dev.usetroupe.android.terminal.NotesCodec
 import dev.usetroupe.android.terminal.ProjectNotes
 import dev.usetroupe.android.terminal.SavedTerminal
 import dev.usetroupe.android.terminal.Snapshot
-import java.time.ZoneOffset
 import java.util.Locale
+import kotlinx.datetime.TimeZone
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
 class TerminalMappingTest {
-    private val utc = ZoneOffset.UTC
+    private val utc = TimeZone.UTC
 
     /** 2026-12-20 12:00 UTC. */
     private val now = 1_797_768_000_000L

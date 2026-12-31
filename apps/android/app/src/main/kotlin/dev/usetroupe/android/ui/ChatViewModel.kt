@@ -68,6 +68,7 @@ import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.BackgroundCommandState
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.TurnId
+import dev.usetroupe.android.core.model.platform.epochMillis
 import dev.usetroupe.android.drafts.DraftKeeper
 import dev.usetroupe.android.drafts.DraftKey
 import dev.usetroupe.android.drafts.DraftStay
@@ -413,7 +414,7 @@ internal class ProjectionMemo(private val project: (TranscriptModel) -> WorkProj
 class ChatViewModel(
     private val sessions: SessionPort,
     private val lastPlace: LastPlaceStore,
-    private val clock: () -> Long = System::currentTimeMillis,
+    private val clock: () -> Long = ::epochMillis,
     private val compute: CoroutineDispatcher = Dispatchers.Default,
     /** The new chats on their way ([LauncherViewModel.starts]); each shows here under its own id. */
     private val starts: StateFlow<Map<String, ChatStart>> = MutableStateFlow(emptyMap()),

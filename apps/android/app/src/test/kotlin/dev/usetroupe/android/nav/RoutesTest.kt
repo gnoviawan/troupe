@@ -90,8 +90,8 @@ class RoutesTest {
             .flatMap { it.java.declaredClasses.toList() }
             .filter { Route::class.java.isAssignableFrom(it) && !it.isInterface }
         assertTrue(screens.size >= 25)
-        assertEquals(emptyList<Class<*>>(), screens - Route.screens.map { it.type }.toSet())
-        assertEquals("a screen without a line in the list above", emptySet<Class<*>>(), Route.screens.map { it.type }.toSet() - saved.map { it.route::class.java }.toSet())
+        assertEquals(emptyList<Class<*>>(), screens - Route.screens.map { it.type.java }.toSet())
+        assertEquals("a screen without a line in the list above", emptySet<Class<*>>(), Route.screens.map { it.type.java }.toSet() - saved.map { it.route::class.java }.toSet())
         val names = Route.screens.map { it.name }
         assertEquals("one name, one screen", names.distinct(), names)
     }

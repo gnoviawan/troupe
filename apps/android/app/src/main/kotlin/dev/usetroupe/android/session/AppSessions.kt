@@ -9,6 +9,7 @@ import dev.usetroupe.android.core.data.session.HostSessionManager
 import dev.usetroupe.android.core.data.session.HostStatus
 import dev.usetroupe.android.core.data.session.requestChanges
 import dev.usetroupe.android.core.model.SessionId
+import dev.usetroupe.android.core.model.platform.epochMillis
 import dev.usetroupe.android.feature.hosts.DeviceChangesBannerUi
 import dev.usetroupe.android.ui.HandoffMapping
 import dev.usetroupe.android.ui.ShownLink
@@ -69,7 +70,7 @@ class AppSessions(
     private val projectIcons: ProjectIconStore? = null,
     private val signIns: SignInAgents = SignInAgents(),
     private val scope: CoroutineScope,
-    clock: () -> Long = System::currentTimeMillis,
+    clock: () -> Long = ::epochMillis,
 ) : SessionPort {
     private val workspaces = LinkedHashMap<String, Pair<DomainWorkspace, CoroutineScope>>()
 

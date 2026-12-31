@@ -15,9 +15,9 @@ import dev.usetroupe.android.core.model.PushPayload
 import dev.usetroupe.android.core.model.PushSubscription
 import dev.usetroupe.android.core.model.SessionEvent
 import dev.usetroupe.android.core.model.SessionId
+import dev.usetroupe.android.core.model.platform.nameUuid
 import dev.usetroupe.android.hosts.HostsPort
 import dev.usetroupe.android.session.SessionPort
-import java.util.UUID
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -265,7 +265,7 @@ class PushNotifications(
         val (place, requestId) = key
         if (place.chatId == null || requestId == null) return done()
         // The same press twice is one command for the host.
-        val command = CommandId(UUID.nameUUIDFromBytes("$requestId/reject".encodeToByteArray()).toString())
+        val command = CommandId(nameUuid("$requestId/reject".encodeToByteArray()))
         scope.launch {
             try {
                 val outcome = withTimeoutOrNull(ANSWER_MS) {

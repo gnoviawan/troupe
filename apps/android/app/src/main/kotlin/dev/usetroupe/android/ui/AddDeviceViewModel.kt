@@ -1,6 +1,5 @@
 package dev.usetroupe.android.ui
 
-import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.usetroupe.android.core.data.domain.ComputerDevice
@@ -8,6 +7,7 @@ import dev.usetroupe.android.core.data.domain.DevicesApi
 import dev.usetroupe.android.core.data.domain.DevicesState
 import dev.usetroupe.android.core.data.domain.PairingResult
 import dev.usetroupe.android.core.model.DeviceId
+import dev.usetroupe.android.core.model.platform.elapsedRealtime
 import dev.usetroupe.android.feature.hosts.AddDeviceStage
 import dev.usetroupe.android.feature.hosts.AddDeviceUiState
 import dev.usetroupe.android.feature.hosts.DevicesCopy
@@ -36,7 +36,7 @@ class AddDeviceViewModel(
     private val sessions: SessionPort,
     hosts: HostsPort,
     /** Goes on while the phone sleeps, as the computer's clock does. */
-    private val elapsed: () -> Long = SystemClock::elapsedRealtime,
+    private val elapsed: () -> Long = ::elapsedRealtime,
 ) : ViewModel() {
     private val stage = MutableStateFlow<AddDeviceStage>(AddDeviceStage.Making)
     private var hostId: String? = null

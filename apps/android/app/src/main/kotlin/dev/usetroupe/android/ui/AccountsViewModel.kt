@@ -9,6 +9,8 @@ import dev.usetroupe.android.core.data.domain.SignInState
 import dev.usetroupe.android.core.model.AccountId
 import dev.usetroupe.android.core.model.AccountProvider
 import dev.usetroupe.android.core.model.CommandId
+import dev.usetroupe.android.core.model.platform.epochMillis
+import dev.usetroupe.android.core.model.platform.randomUuid
 import dev.usetroupe.android.feature.settings.SettingsComputer
 import dev.usetroupe.android.feature.settings.accounts.AccountQuestion
 import dev.usetroupe.android.feature.settings.accounts.AccountSheet
@@ -18,7 +20,6 @@ import dev.usetroupe.android.feature.settings.accounts.AccountsList
 import dev.usetroupe.android.feature.settings.accounts.AccountsUiState
 import dev.usetroupe.android.feature.settings.accounts.SettingsAccount
 import dev.usetroupe.android.session.HostWorkspace
-import java.util.UUID
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -39,7 +40,7 @@ import kotlinx.coroutines.launch
 class AccountsViewModel(
     private val workspace: StateFlow<HostWorkspace?>,
     private val computer: StateFlow<SettingsComputer?>,
-    private val clock: () -> Long = System::currentTimeMillis,
+    private val clock: () -> Long = ::epochMillis,
 ) : ViewModel() {
     /** @param visit counts the pages opened, so an answer to an older one says nothing on this one */
     private data class Local(
@@ -166,7 +167,7 @@ class AccountsViewModel(
         val accounts = ws.accounts ?: return
         val visit = local.value.visit
         val adding = local.value.unanswered?.takeIf { it.provider == sheet.provider && it.name == name }
-            ?: Adding(sheet.provider, name, CommandId(UUID.randomUUID().toString()))
+            ?: Adding(sheet.provider, name, CommandId(randomUuid()))
         editAdd { it.copy(saving = true, error = null) }
         viewModelScope.launch {
             val result = accounts.add(sheet.provider, name, adding.command)

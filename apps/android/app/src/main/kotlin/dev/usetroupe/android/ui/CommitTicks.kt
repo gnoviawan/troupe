@@ -19,7 +19,7 @@ data class ChosenTick(val change: FileChange, val tick: Tick)
  * ticked without them or the computer's index. The ticks live on the phone until Commit.
  */
 object CommitTicks {
-    fun changes(entries: List<GitStatusEntry>): List<FileChange> = entries.groupBy { it.path }.toSortedMap().map { (path, of) ->
+    fun changes(entries: List<GitStatusEntry>): List<FileChange> = entries.groupBy { it.path }.entries.sortedBy { it.key }.map { (path, of) ->
         FileChange(path, of.firstOrNull { it.staged }?.status, of.firstOrNull { !it.staged }?.status)
     }
 

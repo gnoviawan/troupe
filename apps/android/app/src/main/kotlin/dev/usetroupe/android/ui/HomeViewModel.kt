@@ -10,6 +10,7 @@ import dev.usetroupe.android.core.model.ChatDetail
 import dev.usetroupe.android.core.model.ChatTurnEnd
 import dev.usetroupe.android.core.model.PermissionOptionKind
 import dev.usetroupe.android.core.model.SessionId
+import dev.usetroupe.android.core.model.platform.epochMillis
 import dev.usetroupe.android.feature.projects.shell.ChatFilter
 import dev.usetroupe.android.feature.projects.shell.DiffStat
 import dev.usetroupe.android.feature.projects.shell.HomeAnswer
@@ -72,7 +73,7 @@ class HomeViewModel(
     projectChanges: Flow<Map<String, DiffStat>>,
     private val failures: KnownFailures,
     private val seen: SeenComputers,
-    private val clock: () -> Long = System::currentTimeMillis,
+    private val clock: () -> Long = ::epochMillis,
     /** A list of 500 chats is laid out off the main thread. */
     compute: CoroutineContext = Dispatchers.Default,
 ) : ViewModel() {

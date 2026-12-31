@@ -1,5 +1,6 @@
 package dev.usetroupe.android.connect
 
+import dev.usetroupe.android.core.model.platform.epochMillis
 import dev.usetroupe.android.core.net.connect.ConnectError
 import dev.usetroupe.android.core.net.connect.ConnectResult
 import kotlinx.coroutines.CoroutineScope
@@ -63,7 +64,7 @@ class SignInCoordinator(
     private val gateway: ConnectGateway,
     private val sink: SignInSink,
     private val scope: CoroutineScope,
-    private val clock: () -> Long = System::currentTimeMillis,
+    private val clock: () -> Long = ::epochMillis,
     private val intervalMs: Long = POLL_INTERVAL_MS,
     private val deadlineMs: Long = DEADLINE_MS,
 ) : SignInPort {
