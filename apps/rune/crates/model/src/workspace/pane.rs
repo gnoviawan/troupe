@@ -410,7 +410,10 @@ pub fn update_pane_sizes(
         },
         None => &state.tree.root,
     };
-    let Some(node) = find_split(root, split_id) else {
+    // A pane can close while a divider is dragged: sizes for another number of
+    // children are for a row that is gone.
+    let Some(node) = find_split(root, split_id).filter(|node| node.children.len() == sizes.len())
+    else {
         return;
     };
     let unchanged = node.sizes.len() == sizes.len()
