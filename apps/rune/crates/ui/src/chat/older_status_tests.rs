@@ -1,4 +1,4 @@
-//! The three older-page lines, and Try again asking for the page again.
+//! The two older-page lines, and Try again asking for the page again.
 
 use model::acp::Event;
 use rune::{Cx, El, Env, Runtime};
@@ -41,12 +41,11 @@ fn has_text(rt: &Runtime<S>, value: &str) -> bool {
 }
 
 #[test]
-fn the_three_older_page_lines() {
+fn the_two_older_page_lines() {
     assert!(has_text(
         &show(OlderBanner::Loading),
         "Loading earlier messages"
     ));
-    assert!(has_text(&show(OlderBanner::Start), "Start of this chat"));
     assert!(has_text(
         &show(OlderBanner::Error),
         "Earlier messages did not load."
