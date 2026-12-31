@@ -15,6 +15,15 @@ const RENEW_AFTER_DAYS = 30
 const POLL = 60_000
 const WAIT = 60 * 60_000
 
+// Apple's external states of a build that outside testers have or will get.
+const WITH_OUTSIDERS = [
+  'WAITING_FOR_BETA_REVIEW',
+  'IN_BETA_REVIEW',
+  'BETA_APPROVED',
+  'READY_FOR_BETA_TESTING',
+  'IN_BETA_TESTING'
+]
+
 const SECRETS = {
   ASC_KEY_ID: 'the Key ID of the App Store Connect API key',
   ASC_ISSUER_ID: 'the Issuer ID shown above the list of team keys',
@@ -33,8 +42,11 @@ export function connect(io) {
   )
 }
 
-/** Says which pieces of Apple's setup are there. Returns the app record, or null when not ready. */
-export async function check(io) {
+/**
+ * Says which pieces of Apple's setup are there. Returns the app record, or null when not ready.
+ * It only reads, unless `registerBundleId` asks it to fill in a missing bundle id.
+ */
+export async function check(io, { registerBundleId = false } = {}) {
   let ready = true
   const ok = (text) => io.say(`- OK: ${text}`)
   const missing = (text) => {
@@ -81,6 +93,8 @@ export async function check(io) {
   const known = await apple.get('/v1/bundleIds', { 'filter[identifier]': BUNDLE_ID, limit: 200 })
   if (known.data.some((id) => id.attributes.identifier === BUNDLE_ID)) {
     ok(`the bundle id ${BUNDLE_ID} is registered.`)
+  } else if (!registerBundleId) {
+    missing(`the bundle id ${BUNDLE_ID}. Run mode=release once, which registers it.`)
   } else {
     try {
       await apple.post('/v1/bundleIds', {
@@ -152,6 +166,10 @@ async function groupsOf(apple, app) {
   return data
 }
 
+function isTeamGroup(group) {
+  return group.attributes.isInternalGroup && group.attributes.name === INTERNAL_GROUP
+}
+
 function isNightlyGroup(group) {
   return !group.attributes.isInternalGroup && group.attributes.name === EXTERNAL_GROUP
 }
@@ -207,7 +225,7 @@ export async function commitOfBuild(version, io) {
 
 /** Decides whether tonight needs an upload. */
 export async function plan(io) {
-  const app = await check(io)
+  const app = await check(io, { registerBundleId: true })
   if (!app) throw new Problem('Not ready to upload. The list above says what is missing.')
 
   const buildNumber = `${io.env.GITHUB_RUN_NUMBER}.${io.env.GITHUB_RUN_ATTEMPT}`
@@ -250,54 +268,56 @@ export async function distribute(io) {
   const version =
     io.env.BUILD_NUMBER || (await newestBuilds(apple, app)).find(isUsable)?.attributes.version
   if (!version) throw new Problem('TestFlight has no working build.')
-  const { build, detail } = await waitForBuild(apple, app, version, io)
+  const deadline = io.now() + WAIT
+  const internal = await waitForBuild(apple, app, version, 'internalBuildState', deadline, io)
+  const { build } = internal
   io.say(`- OK: Apple has processed build ${version}.`)
 
   await describeBuild(apple, app, build, io)
-  if (detail.attributes.internalBuildState === 'MISSING_EXPORT_COMPLIANCE') {
+  if (internal.state === 'MISSING_EXPORT_COMPLIANCE') {
     throw new Problem(
       `Build ${version} waits for the encryption answer. Set ITSAppUsesNonExemptEncryption in the app's Info.plist; for this build, answer it in TestFlight.`
     )
   }
 
   const groups = await groupsOf(apple, app)
-  const { data: joined } = await apple.get('/v1/betaGroups', {
-    'filter[builds]': build.id,
-    limit: 200
-  })
-  const joinedIds = new Set(joined.map((group) => group.id))
-  const add = async (group) => {
-    const seesAll = group.attributes.isInternalGroup && group.attributes.hasAccessToAllBuilds
-    if (!seesAll && !joinedIds.has(group.id)) {
-      await apple.post(`/v1/builds/${build.id}/relationships/betaGroups`, {
-        data: [{ type: 'betaGroups', id: group.id }]
-      })
-    }
-    io.say(`- OK: build ${version} is in the group "${group.attributes.name}".`)
-  }
-
-  const internal = groups.filter((group) => group.attributes.isInternalGroup)
-  if (internal.length === 0) internal.push(await createInternalGroup(apple, app))
-  const team = internal.find((group) => group.attributes.name === INTERNAL_GROUP)
-  if (team) await inviteOwner(apple, team, io)
-  for (const group of internal) await add(group)
+  await addToGroup(apple, build, groups.find(isTeamGroup) ?? (await createTeam(apple, app, io)), io)
 
   const nightly = groups.find(isNightlyGroup)
   if (!nightly) {
     io.say(`- NOTE: no external group named "${EXTERNAL_GROUP}", so no outside testers.`)
     return
   }
-  if (await submitForReview(apple, app, detail, build, io)) await add(nightly)
+  const external = await waitForBuild(apple, app, version, 'externalBuildState', deadline, io)
+  if (await submitForReview(apple, app, external, io)) {
+    await addToGroup(apple, build, nightly, io)
+  }
   const { publicLinkEnabled, publicLink } = nightly.attributes
   io.say(
     publicLinkEnabled
       ? `- OK: public link ${publicLink}`
       : `- NOTE: the group "${EXTERNAL_GROUP}" has no public link. Switch it on in TestFlight.`
   )
+  await failOnRejection(apple, app)
 }
 
-async function waitForBuild(apple, app, version, io) {
-  const deadline = io.now() + WAIT
+async function addToGroup(apple, build, group, io) {
+  const { name, isInternalGroup, hasAccessToAllBuilds } = group.attributes
+  const { data: joined } = await apple.get('/v1/betaGroups', {
+    'filter[builds]': build.id,
+    limit: 200
+  })
+  const seesAll = isInternalGroup && hasAccessToAllBuilds
+  if (!seesAll && !joined.some((other) => other.id === group.id)) {
+    await apple.post(`/v1/builds/${build.id}/relationships/betaGroups`, {
+      data: [{ type: 'betaGroups', id: group.id }]
+    })
+  }
+  io.say(`- OK: build ${build.attributes.version} is in the group "${name}".`)
+}
+
+/** Waits until Apple has processed the build and `stateName`, one of its two TestFlight states. */
+async function waitForBuild(apple, app, version, stateName, deadline, io) {
   for (;;) {
     const { data, included = [] } = await apple.get('/v1/builds', {
       'filter[app]': app.id,
@@ -311,7 +331,10 @@ async function waitForBuild(apple, app, version, io) {
     const state = build?.attributes.processingState
     if (state === 'VALID') {
       const detail = included.find((item) => item.type === 'buildBetaDetails')
-      if (detail && detail.attributes.internalBuildState !== 'PROCESSING') return { build, detail }
+      const testState = detail?.attributes[stateName]
+      if (testState && testState !== 'PROCESSING') {
+        return { build, detailId: detail.id, state: testState }
+      }
     }
     const refusal = await uploadErrors(apple, app, version)
     if (refusal || state === 'FAILED' || state === 'INVALID') {
@@ -374,8 +397,9 @@ async function describeBuild(apple, app, build, io) {
   io.say(`- OK: "What to Test" is written for build ${version}.`)
 }
 
-async function createInternalGroup(apple, app) {
-  const { data } = await apple.post('/v1/betaGroups', {
+/** Makes the team's group and invites the Account Holder, once. Later its testers are yours. */
+async function createTeam(apple, app, io) {
+  const { data: team } = await apple.post('/v1/betaGroups', {
     data: {
       type: 'betaGroups',
       // Not every build at once: testers hear about a build after its text is written.
@@ -383,14 +407,7 @@ async function createInternalGroup(apple, app) {
       relationships: { app: { data: { type: 'apps', id: app.id } } }
     }
   })
-  return data
-}
-
-/** Invites the Account Holder while the team's group is empty, so a failed invitation is retried. */
-async function inviteOwner(apple, team, io) {
   try {
-    const { data: testers } = await apple.get(`/v1/betaGroups/${team.id}/betaTesters`, { limit: 1 })
-    if (testers.length) return
     const { data } = await apple.get('/v1/users', { 'filter[roles]': 'ACCOUNT_HOLDER', limit: 1 })
     const { username, firstName, lastName } = data[0].attributes
     await apple.post('/v1/betaTesters', {
@@ -400,13 +417,14 @@ async function inviteOwner(apple, team, io) {
         relationships: { betaGroups: { data: [{ type: 'betaGroups', id: team.id }] } }
       }
     })
-    io.say(`- OK: invited the Account Holder to the group "${INTERNAL_GROUP}".`)
+    io.say(`- OK: made the group "${INTERNAL_GROUP}" and invited the Account Holder.`)
   } catch (error) {
     if (!(error instanceof AppleError)) throw error
     io.say(
-      `- NOTE: could not make sure that the group "${INTERNAL_GROUP}" has testers. Look in TestFlight. ${error.message}`
+      `- NOTE: made the group "${INTERNAL_GROUP}", but its testers must be added by hand in TestFlight. ${error.message}`
     )
   }
+  return team
 }
 
 /** The names of the fields Apple's review needs and that are still empty. */
@@ -430,20 +448,23 @@ async function reviewGaps(apple, app) {
 }
 
 /** Returns whether the build may be in the external group. */
-async function submitForReview(apple, app, detail, build, io) {
-  const state = detail.attributes.externalBuildState
+async function submitForReview(apple, app, { build, detailId, state }, io) {
+  if (WITH_OUTSIDERS.includes(state)) {
+    io.say(`- OK: Apple's review for outside testers: ${state}.`)
+    return true
+  }
   if (state !== 'READY_FOR_BETA_SUBMISSION') {
-    const refused = ['BETA_REJECTED', 'PROCESSING_EXCEPTION', 'EXPIRED', 'NOT_APPLICABLE']
-    io.say(`- ${refused.includes(state) ? 'NOTE' : 'OK'}: Apple's review for outsiders: ${state}.`)
-    return !refused.includes(state)
+    throw new Problem(
+      `Outside testers cannot get build ${build.attributes.version}: ${state}. TestFlight in App Store Connect says why.`
+    )
   }
   const gaps = await reviewGaps(apple, app)
   if (gaps.length) {
     io.say(`- NOTE: not sent to Apple's review for outsiders. Still needed: ${gaps.join(', ')}.`)
     return false
   }
-  await apple.patch(`/v1/buildBetaDetails/${detail.id}`, {
-    data: { type: 'buildBetaDetails', id: detail.id, attributes: { autoNotifyEnabled: true } }
+  await apple.patch(`/v1/buildBetaDetails/${detailId}`, {
+    data: { type: 'buildBetaDetails', id: detailId, attributes: { autoNotifyEnabled: true } }
   })
   try {
     await apple.post('/v1/betaAppReviewSubmissions', {
@@ -460,6 +481,30 @@ async function submitForReview(apple, app, detail, build, io) {
   }
   io.say("- OK: sent to Apple's review for outside testers.")
   return true
+}
+
+/**
+ * Apple's answer often comes after the next build is up, so this looks at all builds: a rejected
+ * one that is newer than every approved one fails the run.
+ */
+async function failOnRejection(apple, app) {
+  const newest = async (state) => {
+    const { data } = await apple.get('/v1/builds', {
+      'filter[app]': app.id,
+      'filter[preReleaseVersion.platform]': 'IOS',
+      'filter[betaAppReviewSubmission.betaReviewState]': state,
+      sort: '-uploadedDate',
+      limit: 1
+    })
+    return data[0]?.attributes.version
+  }
+  const rejected = await newest('REJECTED')
+  if (!rejected) return
+  const approved = await newest('APPROVED')
+  if (approved && compareBuildNumbers(approved, rejected) > 0) return
+  throw new Problem(
+    `Apple's review rejected build ${rejected} for outside testers. App Store Connect, App Review says why.`
+  )
 }
 
 async function main(command) {

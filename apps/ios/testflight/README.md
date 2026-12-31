@@ -9,9 +9,9 @@
    - `ASC_KEY_ID`: the Key ID.
    - `ASC_ISSUER_ID`: the Issuer ID above the list of keys.
    - `ASC_KEY_P8`: the whole text of the downloaded `.p8` file.
-3. Run the check. It registers the bundle id `dev.usetroupe.ios` if it is missing.
+3. Run a release once. It registers the bundle id `dev.usetroupe.ios` and stops, because the app record is still missing.
 4. In App Store Connect, open Apps, +, New App. Choose iOS, the bundle id `dev.usetroupe.ios`, the SKU `dev.usetroupe.ios` and full access. Apple has no API for this step.
-5. Run the check again. It is green when nothing is missing.
+5. Run the check. It only reads, and it is green when nothing is missing.
 
 `APPLE_TEAM_ID` is already a repository secret.
 
@@ -28,15 +28,15 @@ GitHub runs `schedule` only from the default branch, so a timer outside GitHub s
 ## What a release does
 
 1. **Plan.** It uploads when files in `apps/ios` or `apps/android` changed since the last build, or when that build is 30 days old. TestFlight builds stop working after 90 days.
-2. **Archive.** It builds the app without a signature and without Apple keys. An automatic signature here would make a new development certificate on every fresh runner.
-3. **Upload.** `xcodebuild -exportArchive` signs with the team's cloud-managed distribution certificate and uploads. Apple keeps that certificate, so no run makes, stores or revokes one.
-4. **Distribute.** It waits for Apple, writes "What to Test" from the commits, and adds the build to every internal group. Without an internal group it makes `Team`. It invites the Account Holder while `Team` is empty. This step runs every night and only does what is not done yet.
+2. **Archive.** It builds the app without a signature and without Apple keys. An automatic signature here would make a new development certificate on every fresh runner. It stops when `Info.plist` has no `ITSAppUsesNonExemptEncryption`, or when an entitlement uses a build setting it does not know.
+3. **Upload.** `xcodebuild -exportArchive` signs with the team's cloud-managed distribution certificate. Apple keeps that certificate, so no run makes, stores or revokes one. The first export stays on the runner. A second one uploads the same archive, only when the entitlements in the first match what the project declares.
+4. **Distribute.** It waits for Apple, writes "What to Test" from the commits, and adds the build to the internal group `Team`. The first time it makes that group and invites the Account Holder. After that its testers are yours to manage. This step runs every night and only does what is not done yet.
 
 The build number is `<run number>.<attempt>` of the workflow, so it always goes up and leads back to the run and its commit. Renaming the workflow file restarts the run number, and the plan step then stops with an error.
 
 ## Testers outside the team
 
-Make an external group named `Nightly` in TestFlight and create its public link there. The workflow then sends builds to Apple's review and adds them to the group. It never switches the public link on or off.
+Make an external group named `Nightly` in TestFlight and create its public link there. The workflow then sends builds to Apple's review and adds them to the group. It never switches the public link on or off. When Apple rejects a build, the runs are red until a newer build is approved.
 
 Apple asks for this first, in TestFlight, Test Information:
 

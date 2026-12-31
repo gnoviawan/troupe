@@ -61,17 +61,20 @@ function group(id, attributes) {
 const refuse = (status, code, detail = '') => ({ status, body: { errors: [{ code, detail }] } })
 
 /** An App Store Connect made of answers. `answers` replaces the ones of a finished setup. */
-function world({ answers = {}, env = {}, builds = [], groups = [], runs = {} } = {}) {
+function world(setup = {}) {
+  const { answers = {}, env = {}, builds = [], groups = [], runs = {}, reviews = {} } = setup
+  // The external state of each poll; the last one stays.
+  const external = [...(setup.external ?? ['READY_FOR_BETA_SUBMISSION'])]
   const requests = []
   const said = []
-  const detail = {
+  const detail = () => ({
     type: 'buildBetaDetails',
     id: 'detail1',
     attributes: {
       internalBuildState: 'READY_FOR_BETA_TESTING',
-      externalBuildState: 'READY_FOR_BETA_SUBMISSION'
+      externalBuildState: external.length > 1 ? external.shift() : external[0]
     }
-  }
+  })
   const table = {
     'GET /v1/apps': { data: [APP] },
     'GET /v1/users': {
@@ -79,19 +82,20 @@ function world({ answers = {}, env = {}, builds = [], groups = [], runs = {} } =
     },
     'GET /v1/bundleIds': { data: [{ attributes: { identifier: 'dev.usetroupe.ios' } }] },
     'GET /v1/betaGroups': (query) => ({ data: query.has('filter[app]') ? groups : [] }),
-    'GET /v1/builds': (query) => ({
-      data: builds.filter((b) =>
-        [null, b.attributes.version].includes(query.get('filter[version]'))
-      ),
-      included: [detail]
-    }),
+    'GET /v1/builds': (query) => {
+      const review = query.get('filter[betaAppReviewSubmission.betaReviewState]')
+      if (review) return { data: reviews[review] ? [build(reviews[review])] : [] }
+      const version = query.get('filter[version]')
+      return {
+        data: builds.filter((b) => [null, b.attributes.version].includes(version)),
+        included: query.has('include') ? [detail()] : []
+      }
+    },
     'GET /v1/apps/app1/buildUploads': { data: [] },
     'GET /v1/betaBuildLocalizations': { data: [] },
     'POST /v1/betaBuildLocalizations': {},
     'POST /v1/betaGroups': { data: group('made', { name: 'Team', isInternalGroup: true }) },
     'POST /v1/betaTesters': {},
-    'GET /v1/betaGroups/made/betaTesters': { data: [] },
-    'GET /v1/betaGroups/g1/betaTesters': { data: [{ id: 't1' }] },
     'PATCH /v1/buildBetaDetails/detail1': {},
     'POST /v1/betaAppReviewSubmissions': {},
     'GET /v1/apps/app1/betaAppReviewDetail': {
@@ -260,14 +264,21 @@ test('check reports a weak key and a missing app record together', async () => {
   assert.match(text(), /MISSING: the app record\. Only a person can make it/)
 })
 
-test('check registers the bundle id, also when Apple lists only longer ones', async () => {
-  const { io, sent, text } = world({
-    answers: {
-      'GET /v1/bundleIds': { data: [{ attributes: { identifier: 'dev.usetroupe.ios.widget' } }] },
-      'POST /v1/bundleIds': {}
-    }
-  })
-  assert.equal((await check(io)).id, 'app1')
+const noBundleId = {
+  'GET /v1/bundleIds': { data: [{ attributes: { identifier: 'dev.usetroupe.ios.widget' } }] },
+  'POST /v1/bundleIds': {}
+}
+
+test('check only reads: a missing bundle id is named, not registered', async () => {
+  const { io, sent, text } = world({ answers: noBundleId })
+  assert.equal(await check(io), null)
+  assert.deepEqual(sent('POST /v1/bundleIds'), [])
+  assert.match(text(), /MISSING: the bundle id dev\.usetroupe\.ios\. Run mode=release once/)
+})
+
+test('a release registers the bundle id, also when Apple lists only longer ones', async () => {
+  const { io, sent, text } = world({ answers: noBundleId })
+  assert.equal((await plan(io)).upload, true)
   assert.deepEqual(sent('POST /v1/bundleIds')[0].data.attributes, {
     identifier: 'dev.usetroupe.ios',
     name: 'Troupe iOS',
@@ -321,12 +332,15 @@ test('plan stops when the setup is not ready', async () => {
   await assert.rejects(plan(io), /Not ready to upload/)
 })
 
-test('distribute writes the text, then gives the build to the team', async () => {
+test('distribute writes the text, then gives the build to the group Team only', async () => {
   const { io, sent, text } = world({
     env: { BUILD_NUMBER: '42.1' },
     builds: [build('42.1', { daysOld: 0 }), build('40.1')],
     runs: { 42: SCRIPTS_ONLY, 40: FIRST },
-    groups: [group('g1', { name: 'Friends', isInternalGroup: true })]
+    groups: [
+      group('g0', { name: 'Friends', isInternalGroup: true }),
+      group('g1', { name: 'Team', isInternalGroup: true })
+    ]
   })
   await distribute(io)
   assert.deepEqual(sent('POST /v1/betaBuildLocalizations')[0].data.attributes, {
@@ -384,30 +398,23 @@ test('the first distribute makes the team group and invites the Account Holder',
   assert.ok(!text().includes('owner@example.test'))
 })
 
-test('an invitation that failed is tried again the next night', async () => {
-  const team = group('g1', { name: 'Team', isInternalGroup: true })
-  const { io, sent, text } = world({
-    builds: [build('40.1')],
-    groups: [team],
-    answers: {
-      'GET /v1/betaGroups/g1/betaTesters': { data: [] },
-      'POST /v1/betaTesters': refuse(503, 'BUSY')
-    }
-  })
-  await distribute(io)
-  await distribute(io)
-  assert.equal(sent('POST /v1/betaTesters').length, 2)
-  assert.match(text(), /NOTE: could not make sure that the group "Team" has testers/)
-  assert.equal(sent('POST /v1/builds/build-40.1/relationships/betaGroups').length, 2)
-})
-
-test('a list of testers that Apple cannot give does not hold back the build', async () => {
+test('an existing Team without testers is left alone', async () => {
   const { io, sent } = world({
     builds: [build('40.1')],
-    groups: [group('g1', { name: 'Team', isInternalGroup: true })],
-    answers: { 'GET /v1/betaGroups/g1/betaTesters': refuse(503, 'BUSY') }
+    groups: [group('g1', { name: 'Team', isInternalGroup: true })]
   })
   await distribute(io)
+  assert.deepEqual(sent('POST /v1/betaTesters'), [])
+  assert.deepEqual(sent('GET /v1/users'), [])
+})
+
+test('a failed invitation does not hold back the build', async () => {
+  const { io, sent, text } = world({
+    builds: [build('40.1')],
+    answers: { 'POST /v1/betaTesters': refuse(503, 'BUSY') }
+  })
+  await distribute(io)
+  assert.match(text(), /its testers must be added by hand in TestFlight/)
   assert.equal(sent('POST /v1/builds/build-40.1/relationships/betaGroups').length, 1)
 })
 
@@ -509,6 +516,41 @@ test('with a group "Nightly" the build goes to review and to outside testers', a
     ['g1', 'g2']
   )
   assert.match(text(), /public link https:\/\/testflight\.example\/join\/abc/)
+})
+
+test('the build is sent to review only after Apple has processed it for outsiders', async () => {
+  const { io, sent } = world({
+    ...outsiders,
+    external: ['PROCESSING', 'PROCESSING', 'PROCESSING', 'READY_FOR_BETA_SUBMISSION']
+  })
+  await distribute(io)
+  assert.equal(io.now() - NOW, 2 * 60_000)
+  assert.equal(sent('POST /v1/betaAppReviewSubmissions').length, 1)
+})
+
+test('a build in review is not sent again', async () => {
+  const { io, sent } = world({ ...outsiders, external: ['IN_BETA_REVIEW'] })
+  await distribute(io)
+  assert.deepEqual(sent('POST /v1/betaAppReviewSubmissions'), [])
+  assert.equal(sent('POST /v1/builds/build-40.1/relationships/betaGroups').length, 2)
+})
+
+for (const state of ['BETA_REJECTED', 'PROCESSING_EXCEPTION', 'MISSING_EXPORT_COMPLIANCE']) {
+  test(`the run fails on ${state}, after the team has the build`, async () => {
+    const { io, sent } = world({ ...outsiders, external: [state] })
+    await assert.rejects(distribute(io), new RegExp(`cannot get build 40\\.1: ${state}`))
+    assert.deepEqual(
+      sent('POST /v1/builds/build-40.1/relationships/betaGroups').map((body) => body.data[0].id),
+      ['g1']
+    )
+  })
+}
+
+test('a rejection of an older build fails the run until a newer build is approved', async () => {
+  const rejected = world({ ...outsiders, reviews: { REJECTED: '39.1', APPROVED: '38.1' } })
+  await assert.rejects(distribute(rejected.io), /review rejected build 39\.1/)
+  assert.equal(rejected.sent('POST /v1/betaAppReviewSubmissions').length, 1)
+  await distribute(world({ ...outsiders, reviews: { REJECTED: '9.1', APPROVED: '39.1' } }).io)
 })
 
 test('without the review contact the build is not sent, and the gaps are named', async () => {

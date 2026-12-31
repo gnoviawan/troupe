@@ -159,13 +159,13 @@ jobs:
           BUILD_NUMBER: ${{ needs.plan.outputs.build-number || format('{0}.{1}', github.run_number, github.run_attempt) }}
         run: |
           apps/ios/testflight/archive.sh "$BUILD_NUMBER" "$RUNNER_TEMP/archive"
-          tar -czf "$RUNNER_TEMP/Troupe.xcarchive.tar.gz" -C "$RUNNER_TEMP/archive" Troupe.xcarchive
+          tar -czf "$RUNNER_TEMP/archive.tar.gz" -C "$RUNNER_TEMP/archive" Troupe.xcarchive declared.json
 
       - name: Keep the archive for the upload
         uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
         with:
           name: ios-archive
-          path: ${{ runner.temp }}/Troupe.xcarchive.tar.gz
+          path: ${{ runner.temp }}/archive.tar.gz
           compression-level: 0
           retention-days: 3
 
@@ -203,8 +203,9 @@ jobs:
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
-          tar -xzf "$RUNNER_TEMP/Troupe.xcarchive.tar.gz" -C "$RUNNER_TEMP"
-          apps/ios/testflight/upload.sh "$RUNNER_TEMP/Troupe.xcarchive" "$RUNNER_TEMP/testflight"
+          mkdir "$RUNNER_TEMP/archive"
+          tar -xzf "$RUNNER_TEMP/archive.tar.gz" -C "$RUNNER_TEMP/archive"
+          apps/ios/testflight/upload.sh "$RUNNER_TEMP/archive" "$RUNNER_TEMP/testflight"
 
       - name: Delete the key
         if: ${{ always() }}
