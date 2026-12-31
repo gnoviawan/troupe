@@ -1141,7 +1141,7 @@ Every OAuth request carries a required `projectId` string. An empty string means
 `POST /mcp-servers/probe` takes one server definition, `{type?, name, command?, args?, env?, url?, headers?}` as stored in the list, connects to it for at most 10 s and replies `{status, tools, error?, wwwAuthenticateHeader?, serverInfo?}`. `status` is `connected`, `disconnected` or `authRequired`. An unreachable server is still a successful reply.
 
 - The definition need not be on the host's list, so a stdio probe runs any command it names. That is what a device with full control can do already: it can open a terminal, and it can write the MCP server list whose commands the host starts. The route takes the same write guard, and nothing is parsed or started for a device it refuses.
-- `error` never holds the server's URL, its OAuth token, or its env and header values of 8 characters or more. They are cut out also when the server repeats them. `troupe-server` keeps the MCP client's own transport logs off for the same reason. Tool names, descriptions and schemas are the server's own text and pass through as they are.
+- `error` never holds the server's URL, nor its OAuth token, env values or header values of 8 bytes or more. They are cut out also when the server repeats them. Shorter ones can appear. `troupe-server` keeps the MCP client's own transport logs off for the same reason. Tool names, descriptions and schemas are the server's own text and pass through as they are.
 
 #### MCP tool calls for chat cards
 
