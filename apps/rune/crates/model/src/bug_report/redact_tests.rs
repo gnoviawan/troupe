@@ -158,10 +158,19 @@ fn a_secret_is_masked_right_after_a_letter_digit_or_escaped_line_break() {
             assert!(masked.contains(MASK) && !masked.contains("secret"), "{before}{flag}: {masked}");
         }
     }
-    // Right after an ordinary letter too, when it looks random.
-    for shape in ["Bearer hunter2-Secret-0123", "sk-hunter2-Secret-0123456789", "sk_live_hunter2Secret0123456789"] {
+    // Right after an ordinary letter too, except for a flag. A short `sk-` needs a digit there.
+    for shape in shapes {
         let masked = redact_line(&format!("a{shape}"));
-        assert!(masked.contains(MASK) && !masked.contains("Secret"), "a{shape}: {masked}");
+        assert!(masked.contains(MASK), "a{shape}: {masked}");
+        assert!(!masked.contains("hunter2-secret") && !masked.contains("hunter2secret"), "a{shape}: {masked}");
+    }
+    // Anywhere else a short `sk-` needs no digit.
+    for before in ["", " ", "日", "é", "1", "_", "\\n"] {
+        assert_eq!(redact_line(&format!("{before}sk-hiddenhiddenhiddenhidden")), format!("{before}[redacted]"));
+    }
+    // A word that ends like a prefix doesn't hide the key behind it.
+    for key in ["sk-hiddenhiddenhiddenhidden", "ghp_hiddenhiddenhiddenhidden", "xoxb-hiddenhiddenhidden"] {
+        assert_eq!(redact_line(&format!("task-{key}")), "task-[redacted]");
     }
     // A word that ends like a prefix is no secret.
     for plain in ["task-force-for-the-new-release", "the disk-usage-analysis-tool failed", "a 1-token limit", "non-user me:you"] {
@@ -197,6 +206,20 @@ fn the_masks_are_the_hosts() {
     let ours = patterns(include_str!("redact.rs"));
     assert!(host.len() >= 7, "the host's patterns are found: {host:?}");
     assert_eq!(ours, host);
+}
+
+/// A password of quote characters alone is still a password; an empty one has nothing to mask.
+#[test]
+fn a_password_of_quotes_is_masked_and_an_empty_one_is_not() {
+    for (line, masked) in [
+        (r#"curl -u "bob:''" x"#, r#"curl -u "bob:[redacted]" x"#),
+        (r#"curl -u 'bob:"' x"#, "curl -u 'bob:[redacted]' x"),
+        ("curl -u bob: x", "curl -u bob: x"),
+        (r#"curl -u "bob:" x"#, r#"curl -u "bob:" x"#),
+        ("curl -u bob:'' x", "curl -u bob:'' x"),
+    ] {
+        assert_eq!(redact_line(line), masked);
+    }
 }
 
 /// A password with a space or an escaped quote in it is masked to its end.

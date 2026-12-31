@@ -29,9 +29,8 @@ const MASK: &str = "[redacted]";
 
 /// `Bearer <token>` / `Basic <token>` authorization values.
 ///
-/// Here and below a secret counts wherever it can start: after a letter of a script written without spaces,
-/// a digit, `_` or an escaped line break, not only after a space (#3209). After an ASCII letter a short prefix
-/// can be the end of a word (`task-`), so there only what looks random counts ([`starts_a_secret`]).
+/// Here and below a secret counts wherever it can start: after a letter, a digit, `_` or an escaped line break,
+/// not only after a space (#3209).
 static BEARER: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)(bearer|basic)\s+([A-Za-z0-9._~+/=-]{8,})").expect("valid bearer pattern")
 });
@@ -75,25 +74,26 @@ static COOKIE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?i)((?:set-)?cookie["']?\s*[:=]\s*)[^\r\n]+"#).expect("valid cookie pattern")
 });
 
-/// Well-known credential shapes that appear without a name in front of them.
+/// Well-known credential shapes that appear without a name in front of them. Group: what stands before a short
+/// `sk-`, which after an ASCII letter can be the end of a word ([`GLUED_KEY`]).
 static TOKEN_SHAPE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(sk-[A-Za-z0-9_-]{16,}|[rs]k_(?:live|test)_[A-Za-z0-9]{16,})|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AIza[A-Za-z0-9_-]{30,}|AKIA[A-Z0-9]{16}|ya29\.[A-Za-z0-9_-]{20,}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}",
+        r"(^|[^A-Za-z]|\\[nrt])sk-[A-Za-z0-9_-]{16,}|[rs]k_(?:live|test)_[A-Za-z0-9]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AIza[A-Za-z0-9_-]{30,}|AKIA[A-Z0-9]{16}|ya29\.[A-Za-z0-9_-]{20,}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}",
     )
     .expect("valid token shape pattern")
+});
+
+/// An `sk-` right after an ASCII letter. It is a key if a digit follows, as in nearly every key, and else the end
+/// of a word, as in `task-force-for-the-release`. It runs after [`TOKEN_SHAPE`], so a word can't hide a key in it.
+static GLUED_KEY: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"sk-[A-Za-z0-9_-]{16,}").expect("valid glued key pattern")
 });
 
 /// Mask everything in `line` that looks like a key, token, cookie or bearer
 /// value. `pub(crate)` so the diagnostics collector applies the same mask to
 /// log tails before they leave the host.
 pub(crate) fn redact_line(line: &str) -> String {
-    let masked = BEARER.replace_all(line, |caps: &Captures| {
-        if starts_a_secret(line, caps, &caps[2]) {
-            format!("{} {MASK}", &caps[1])
-        } else {
-            caps[0].to_string()
-        }
-    });
+    let masked = BEARER.replace_all(line, format!("${{1}} {MASK}"));
     let masked = COOKIE.replace_all(&masked, format!("${{1}}{MASK}"));
     let masked = URL_PASSWORD.replace_all(&masked, format!("${{1}}{MASK}@"));
     let mask_named = |caps: &Captures| {
@@ -108,40 +108,31 @@ pub(crate) fn redact_line(line: &str) -> String {
     let masked = USER_FLAG.replace_all(&masked, |caps: &Captures| {
         format!("{}{}", &caps[1], mask_user_password(&caps[2]))
     });
-    let shapes = |caps: &Captures| match caps.get(1) {
-        Some(short) if !starts_a_secret(&masked, caps, short.as_str()) => caps[0].to_string(),
-        _ => MASK.to_string(),
-    };
-    TOKEN_SHAPE.replace_all(&masked, shapes).into_owned()
-}
-
-/// Whether the match `caps` in `text` is a secret and not the end of a longer word: no ASCII letter stands
-/// before it (the `n` of an escaped line break is none), or `value` has upper case, lower case and digits, as a
-/// random key has and `task-force-for-the-release` has not.
-fn starts_a_secret(text: &str, caps: &Captures, value: &str) -> bool {
-    let before = &text[..caps.get(0).map_or(0, |found| found.start())];
-    let in_a_word = before.ends_with(|c: char| c.is_ascii_alphabetic())
-        && !["\\n", "\\r", "\\t"].iter().any(|escaped| before.ends_with(escaped));
-    let has = |kind: fn(&u8) -> bool| value.bytes().any(|byte| kind(&byte));
-    !in_a_word
-        || (has(u8::is_ascii_uppercase) && has(u8::is_ascii_lowercase) && has(u8::is_ascii_digit))
+    let masked = TOKEN_SHAPE.replace_all(&masked, format!("${{1}}{MASK}"));
+    let masked = GLUED_KEY.replace_all(&masked, |caps: &Captures| {
+        if caps[0].bytes().any(|byte| byte.is_ascii_digit()) {
+            MASK.to_string()
+        } else {
+            caps[0].to_string()
+        }
+    });
+    masked.into_owned()
 }
 
 /// `word`, the value of a `-u` flag, with the password of `user:password`
 /// masked. The `1000:1000` of a container command is masked too, because a
 /// password can be all digits.
 fn mask_user_password(word: &str) -> String {
-    let quotes = ['"', '\''];
     let Some((user, password)) = word.split_once(':') else {
         return word.to_string();
     };
-    if password.trim_matches(quotes).is_empty() {
+    let open = user.chars().next().filter(|c| matches!(c, '"' | '\''));
+    let close = open.filter(|quote| password.ends_with(*quote));
+    // Inside the quotes of the whole word, further quotes are part of the password.
+    let typed = close.map_or(password, |_| &password[..password.len() - 1]);
+    if typed.is_empty() || (open.is_none() && matches!(typed, "''" | "\"\"")) {
         return word.to_string();
     }
-    let close = match user.chars().next() {
-        Some(quote) if quotes.contains(&quote) => word.ends_with(quote).then_some(quote),
-        _ => None,
-    };
     format!("{user}:{MASK}{}", close.map(String::from).unwrap_or_default())
 }
 
