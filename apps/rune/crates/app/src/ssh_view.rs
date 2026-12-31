@@ -78,7 +78,8 @@ pub fn rail_section(s: &State, t: &'static Tokens, still: bool) -> Option<El> {
 fn rail_host(s: &State, t: &'static Tokens, profile: &Profile) -> El {
     let c = &t.colors;
     let (id, menu_id) = (profile.id.clone(), profile.id.clone());
-    let active = s.ssh.model.active_profile_id() == Some(profile.id.as_str());
+    // Snapshots stands over the SSH workspace too.
+    let active = s.route == crate::Route::Workspace && s.ssh.model.active_profile_id() == Some(profile.id.as_str());
     let line = row()
         .key(format!("rail-ssh-{}", profile.id))
         .role("button")

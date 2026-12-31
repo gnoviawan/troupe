@@ -144,6 +144,16 @@ fn an_archived_chat_leaves_the_list_for_the_shelf_and_comes_back_on_unarchive() 
     confirm_layout_write(&mut rt);
     assert!(present(&rt, "rail-archived-list-p-a"));
     assert!(present(&rt, "rail-chat-chat-1"), "the archived row lists in the shelf");
+    rt.update_if(|s, _| {
+        // This fixture has no workspace, so the view over it holds the chat.
+        s.new_chat.quick = Some(crate::new_chat::QuickView::Chat("chat-1".into()));
+        true
+    });
+    rt.frame(1.0);
+    rt.frame(2.0);
+    assert_eq!(rt.state.rail_open_chat().as_deref(), Some("chat-1"));
+    let row = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("rail-chat-chat-1")).expect("the row");
+    assert_eq!(row.fill, rt.state.tokens().colors.rail_keycap_fill, "opened, the shelf's row is marked as any other");
     rt.state.archive_chat("chat-1", false);
     confirm_layout_write(&mut rt);
     assert_eq!(order(&rt), ["chat-0", "chat-1", "chat-2"]);
