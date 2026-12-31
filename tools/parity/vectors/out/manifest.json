@@ -170,7 +170,7 @@
     "git-routes": {
       "sources": {
         "src/renderer/lib/git-api.ts": "a359c581abb4405f9bb9e71035999d72670afe6a",
-        "src/renderer/lib/web-server-api.ts": "c86562bd8fc104aed22b6cab5e2ea9cbbd9eafad",
+        "src/renderer/lib/web-server-api.ts": "3ea28748386a047a9c8ae4219a8621e6bc464ff5",
         "src/renderer/lib/ipc/http.ts": "86eb89f1a0d984c5e71c6ca1ac46b17b088b1e3c"
       },
       "vectors": [
