@@ -186,12 +186,13 @@ fn chat(session: &str) -> Tab {
 #[test]
 fn a_chat_that_goes_on_as_one_open_in_another_pane_is_shown_once() {
     let old = || leaf("pane-a", vec![editor("a"), chat("old")], "edit-a");
-    let remap = |right: PaneNode, fullscreen: Option<&str>| {
-        let mut state = two_pane_state(vec![old(), right], "pane-b");
+    let remap_from = |active: &str, right: PaneNode, fullscreen: Option<&str>| {
+        let mut state = two_pane_state(vec![old(), right], active);
         state.tree.fullscreen_pane_id = fullscreen.map(str::to_owned);
         step(&mut state, Event::RemapAgentChatSession("old".into(), "new".into(), None), &mut NoIds);
         state.tree
     };
+    let remap = |right, fullscreen| remap_from("pane-b", right, fullscreen);
     // The tab of the old session stays, with what the user typed in it.
     let moved = Tab::AgentChat { id: "chat-new".into(), session_id: "new".into(), mount_key: Some("chat-old".into()) };
 
@@ -199,6 +200,17 @@ fn a_chat_that_goes_on_as_one_open_in_another_pane_is_shown_once() {
     let panes = leaves(&tree.root);
     assert_eq!(panes[0].tabs, [editor("a"), moved.clone()]);
     assert_eq!((&panes[1].tabs, panes[1].active_tab_id.as_deref()), (&vec![editor("b")], Some("edit-b")));
+    assert_eq!(panes[0].active_tab_id.as_deref(), Some("chat-new"), "the user looked at it, and still does");
+
+    // The same in fullscreen, whose pane has another tab left.
+    let tree = remap(leaf("pane-b", vec![chat("new"), editor("b")], "chat-new"), Some("pane-b"));
+    assert_eq!((tree.active_pane_id.as_str(), &tree.fullscreen_pane_id), ("pane-a", &None));
+
+    // Another tab in front, or another pane in use: what the user sees stays.
+    for (active, front) in [("pane-b", "edit-b"), ("pane-a", "chat-new")] {
+        let tree = remap_from(active, leaf("pane-b", vec![chat("new"), editor("b")], front), None);
+        assert_eq!(leaves(&tree.root)[0].active_tab_id.as_deref(), Some("edit-a"), "{active} {front}");
+    }
 
     // A pane that held nothing else closes, and fullscreen ends with it.
     let tree = remap(leaf("pane-b", vec![chat("new")], "chat-new"), Some("pane-b"));

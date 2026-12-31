@@ -1,4 +1,6 @@
+import { PersistenceKeys } from '@shared/types/persistence.types'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { draftSeeds, noteShownDraft } from '@/lib/composer-drafts'
 import { setRouterNavigate } from '@/lib/router-navigate'
 import type { LeafNode, SplitNode } from '@/types/workspace.types'
 import type { WorkspaceState, WorkspaceTab } from './workspace-store'
@@ -927,7 +929,11 @@ describe('workspace-store agent-chat mountKey (remap mount continuity)', () => {
   it('shows a chat once that goes on as one open in another pane', () => {
     const chat = (session: string, mountKey = `chat-${session}`) =>
       ({ type: 'agent-chat', id: `chat-${session}`, sessionId: session, mountKey }) as const
-    const remap = (right: WorkspaceTab[], fullscreenPaneId: string | null) => {
+    const remap = (
+      right: WorkspaceTab[],
+      fullscreenPaneId: string | null,
+      { front = 'chat-new', active = 'b' } = {}
+    ) => {
       const left = [createEditorTab('edit-/a'), chat('old')]
       useWorkspaceStore.setState({
         root: {
@@ -936,11 +942,11 @@ describe('workspace-store agent-chat mountKey (remap mount continuity)', () => {
           direction: 'horizontal',
           children: [
             { type: 'leaf', id: 'a', tabs: left, activeTabId: 'edit-/a' },
-            { type: 'leaf', id: 'b', tabs: right, activeTabId: 'chat-new' }
+            { type: 'leaf', id: 'b', tabs: right, activeTabId: front }
           ],
           sizes: [50, 50]
         },
-        activePaneId: 'b',
+        activePaneId: active,
         fullscreenPaneId
       })
       useWorkspaceStore.getState().remapAgentChatSession('old', 'new')
@@ -952,9 +958,22 @@ describe('workspace-store agent-chat mountKey (remap mount continuity)', () => {
     const both = getLeavesFromNode(remap([chat('new'), createEditorTab('edit-/b')], null).root)
     expect(both.map((leaf) => leaf.tabs)).toEqual([kept, [createEditorTab('edit-/b')]])
     expect(both[1].activeTabId).toBe('edit-/b')
+    // The user looked at it, and still does, also out of fullscreen.
+    expect(both[0].activeTabId).toBe('chat-new')
+    const pair = [chat('new'), createEditorTab('edit-/b')]
+    expect(remap(pair, 'b')).toMatchObject({ activePaneId: 'a', fullscreenPaneId: null })
+    // Another tab in front, or another pane in use: what the user sees stays.
+    for (const other of [{ front: 'edit-/b' }, { active: 'a' }]) {
+      expect(getLeavesFromNode(remap(pair, null, other).root)[0].activeTabId).toBe('edit-/a')
+    }
 
-    // A pane that held nothing else closes, and fullscreen ends with it.
+    // A pane that held nothing else closes, and fullscreen ends with it. The composers are drawn
+    // anew then, so the unsent text is handed over.
+    const forget = noteShownDraft('p1', 'old', 'half a message')
     const state = remap([chat('new')], 'b')
+    forget()
+    expect(draftSeeds.get(PersistenceKeys.chatDraft('p1', 'new'))).toBe('half a message')
+    draftSeeds.clear()
     expect(getLeavesFromNode(state.root).map((leaf) => leaf.tabs)).toEqual([kept])
     expect(state).toMatchObject({ activePaneId: 'a', fullscreenPaneId: null })
 

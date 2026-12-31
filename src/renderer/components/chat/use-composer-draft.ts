@@ -1,21 +1,10 @@
 import { PersistenceKeys } from '@shared/types/persistence.types'
 import { type Dispatch, type SetStateAction, useEffect, useRef, useState } from 'react'
 import { persistenceApi } from '@/lib/api'
+import { draftSeeds, noteShownDraft, seedComposerDraft } from '@/lib/composer-drafts'
 import { isLaunchPlaceholderSessionId } from '@/stores/acp-store/live-turn'
 
-/** Drafts handed to a chat before its composer mounts, by draft key (see {@link seedComposerDraft}). */
-const draftSeeds = new Map<string, string>()
-
-/**
- * Put an editable, unsent draft into a chat's composer (a GitHub Start card).
- * It is persisted like a typed draft, and also held in memory so a composer
- * that mounts or re-keys before the write lands still opens with it.
- */
-export function seedComposerDraft(projectId: string, sessionId: string, text: string): void {
-  const key = PersistenceKeys.chatDraft(projectId, sessionId)
-  draftSeeds.set(key, text)
-  void persistenceApi.write(key, text).catch(() => {})
-}
+export { seedComposerDraft }
 
 interface UseComposerDraftArgs {
   projectId: string | null | undefined
@@ -156,6 +145,11 @@ export function useComposerDraft({
     }, 400)
     return () => clearTimeout(handle)
   }, [value, draftKey, seedNonce, canPersistDraft])
+
+  useEffect(() => {
+    if (seedNonce !== undefined || projectId == null || sessionId == null) return
+    return noteShownDraft(String(projectId), String(sessionId), value)
+  }, [value, projectId, sessionId, seedNonce])
 
   // Flush the latest draft on unmount only (AskUserQuestion replaces the
   // composer). Keep a ref so we do not defeat the debounce on every keystroke.
