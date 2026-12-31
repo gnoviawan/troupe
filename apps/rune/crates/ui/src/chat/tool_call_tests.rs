@@ -155,7 +155,7 @@ mod drawn {
             mcp_image: None,
             ring: s.ring,
         };
-        let actions = Actions { toggle: Box::new(|s: &mut S| s.open = !s.open), expand_diff: Rc::new(|_, _| {}), open_file: s.opens_files.then(|| -> super::super::tool_call::OpenFile<S> { Rc::new(|_, _, _| {}) }), open_image: None };
+        let actions = Actions { toggle: Box::new(|s: &mut S| s.open = !s.open), expand_diff: Rc::new(|_, _| {}), open_file: s.opens_files.then(|| -> super::super::tool_call::OpenFile<S> { Rc::new(|_, _, _| {}) }) };
         card(theme::tokens("termul", true), "tool-x", &s.tool, shown, actions)
     }
 

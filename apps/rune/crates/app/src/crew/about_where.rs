@@ -183,7 +183,11 @@ fn more(s: &State, t: &'static Tokens, id: &str, name: &str, items: Vec<(MenuIte
                 match does.clone() {
                     Does::Pick(pick_for) => s.browse_folder(pick_for, tx),
                     Does::Show(path) => explorer_host::reveal(s, &path),
-                    Does::Copy(path) => s.copy_path(&path, tx),
+                    // The menu closes, so no button is left to show the tick.
+                    Does::Copy(path) => {
+                        tx.copy(path.clone());
+                        s.toasts.push(s.now, ui::overlay::ToastKind::Success, "Path copied", Some(&path));
+                    }
                     Does::TakeFolder(member, id) => s.take_folder_away(&member, &id),
                     Does::TakeProject(member, id) => s.take_project_away(&member, &id),
                 }

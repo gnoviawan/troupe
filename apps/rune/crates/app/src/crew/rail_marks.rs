@@ -148,7 +148,7 @@ impl Marks {
         } else if self.working {
             self.spinner(t, 12.0)
         } else if self.unread {
-            ui::shell::rail_chat_trail(t, LiveState::Done, "").key(format!("{}-unread", self.key))
+            ui::shell::rail_chat_trail(t, LiveState::Done, "", false).key(format!("{}-unread", self.key))
         } else if self.fresh {
             words("New", if phone { 15.0 } else { 12.0 }, "new")
         } else {

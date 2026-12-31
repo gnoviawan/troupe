@@ -185,20 +185,25 @@ struct Place {
     open: Option<El>,
 }
 
-fn place(t: &'static Tokens, p: Place, phone: bool) -> El {
+fn place(s: &State, t: &'static Tokens, p: Place, phone: bool) -> El {
     let mut said = words(t, &p.name, &p.detail, phone);
     if let Some(path) = &p.path {
         said = said.help(path.clone());
     }
     // A phone has nowhere to paste a computer's path.
     let copy = p.path.filter(|_| !phone).map(|path| {
-        Button::icon_only(&i::COPY, format!("Copy the path of {}", p.name), ButtonSize::IconXs)
+        let key = format!("{}-copy", p.key);
+        let (help, glyph) = s.copy_words(&key, "Copy path");
+        Button::icon_only(glyph, format!("Copy the path of {}", p.name), ButtonSize::IconXs)
             .variant(ButtonVariant::Ghost)
             .rest_ink(t.colors.muted_foreground)
             .build(t)
-            .key(format!("{}-copy", p.key))
-            .help("Copy path")
-            .on_press(move |s: &mut State, tx: &mut rune::Tx| s.copy_path(&path, tx))
+            .key(key.clone())
+            .help(help)
+            .on_press(move |s: &mut State, tx: &mut rune::Tx| {
+                tx.copy(path.clone());
+                s.mark_copied(&key, tx);
+            })
     });
     shell(p.key, phone)
         .child(icon(p.glyph, 16.0).color(t.colors.muted_foreground).a11y_hidden())
@@ -242,6 +247,7 @@ pub(super) fn home_row(s: &State, t: &'static Tokens, m: &CrewMemberView, phone:
     let inside = home.as_deref().and_then(|home| s.crew_ui.folder.of(home));
     let key = "crew-about-open-home";
     place(
+        s,
         t,
         Place {
             key: "crew-about-work-home".into(),
@@ -273,6 +279,7 @@ fn works_card(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool) ->
         };
         let open = path.clone().map(|path| project_open(s, t, &project_id, path, phone));
         rows.push(place(
+            s,
             t,
             Place {
                 key: format!("crew-about-work-{project_id}"),

@@ -116,7 +116,7 @@ pub(super) fn subscribe_device(
 }
 
 /// `extra` holds more fields of the request, such as `{"kinds": [...]}`.
-fn subscribe_for_kinds(
+pub(super) fn subscribe_for_kinds(
     auth: &RemoteAuth,
     device_id: &str,
     access: Access,

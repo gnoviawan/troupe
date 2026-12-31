@@ -11,7 +11,8 @@ use crate::web::auth::principal::RemoteAuth;
 
 const PHONES: [&str; 2] = ["iPhone", "Android"];
 
-/// Whether a push for `event` goes to a phone.
+/// Whether a push for `event` goes to a phone, which may have asked for some
+/// kinds only.
 pub(crate) fn gets(event: &Event) -> bool {
     let Some(dir) = event
         .state_dir
@@ -37,6 +38,7 @@ pub(crate) fn gets(event: &Event) -> bool {
     subscriptions.iter().any(|one| {
         let excluded = event.excluded_device.as_deref();
         is_phone(&one.device_id)
+            && one.wants(event.push_kind())
             && device_is_eligible(
                 &registry,
                 &host.id,
