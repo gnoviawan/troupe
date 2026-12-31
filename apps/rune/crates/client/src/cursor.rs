@@ -84,3 +84,7 @@ impl Held {
         }
     }
 }
+
+#[cfg(kani)]
+#[path = "cursor_proofs.rs"]
+mod proofs;
