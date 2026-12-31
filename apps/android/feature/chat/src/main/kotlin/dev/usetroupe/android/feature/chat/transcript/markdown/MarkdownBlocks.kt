@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.model.platform.uptimeMillis
 import dev.usetroupe.android.feature.chat.ContentMemo
 import dev.usetroupe.android.feature.chat.transcript.cards.LocalCardHooks
 import dev.usetroupe.android.feature.chat.transcript.cards.ReplyCard
@@ -100,10 +101,10 @@ internal fun rememberThrottledText(text: String, streaming: Boolean, intervalMs:
             shown = text
             return@LaunchedEffect
         }
-        val wait = intervalMs - (System.nanoTime() / 1_000_000L - lastCommit)
+        val wait = intervalMs - (uptimeMillis() - lastCommit)
         if (wait > 0) delay(wait)
         shown = text
-        lastCommit = System.nanoTime() / 1_000_000L
+        lastCommit = uptimeMillis()
     }
     return if (streaming) shown else text
 }

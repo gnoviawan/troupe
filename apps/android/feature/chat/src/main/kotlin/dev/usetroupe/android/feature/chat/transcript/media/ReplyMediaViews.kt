@@ -1,8 +1,5 @@
 package dev.usetroupe.android.feature.chat.transcript.media
 
-import android.content.Context
-import android.media.AudioAttributes
-import android.media.MediaPlayer
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -50,7 +47,6 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -69,16 +65,17 @@ import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.keycap
 import dev.usetroupe.android.core.design.parseDataUrl
+import dev.usetroupe.android.feature.chat.ioDispatcher
 import dev.usetroupe.android.feature.chat.transcript.LocalTranscriptPlace
 import dev.usetroupe.android.feature.chat.transcript.markdown.MediaAltChip
 import dev.usetroupe.android.feature.chat.transcript.markdown.cardSurface
-import java.io.File
-import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okio.FileSystem
+import okio.IOException
+import okio.SYSTEM
 
 private val MediaShape = RoundedCornerShape(16.dp)
 private val GridHeight = 204.dp
@@ -297,12 +294,12 @@ internal fun PlayGlyph(size: Dp, color: Color, modifier: Modifier = Modifier) {
 private enum class AudioPhase { Idle, Preparing, Playing, Paused, Failed }
 
 /**
- * One clip's [MediaPlayer]. https plays straight from the url; a `data:audio` payload is written
- * to the cache first because MediaPlayer can't read a data URL. [release] frees the player and
+ * One clip's [AudioPlayer]. https plays straight from the url; a `data:audio` payload is written
+ * to the cache first because a player can't read a data URL. [release] frees the player and
  * the file; the row calls it when it leaves the screen.
  */
 @Stable
-private class AudioPlayback(private val context: Context, private val url: String, private val scope: CoroutineScope) {
+private class AudioPlayback(private val url: String, private val scope: CoroutineScope) : AudioEvents {
     var phase by mutableStateOf(AudioPhase.Idle)
         private set
     var positionMs by mutableLongStateOf(0L)
@@ -310,9 +307,9 @@ private class AudioPlayback(private val context: Context, private val url: Strin
     var durationMs by mutableStateOf<Long?>(null)
         private set
 
-    private var player: MediaPlayer? = null
+    private var player: AudioPlayer? = null
     private var released = false
-    private val tempFile = File(File(context.cacheDir, "reply-audio"), "${url.hashCode().toUInt()}.audio")
+    private val tempFile = FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "reply-audio" / "${url.hashCode().toUInt()}.audio"
 
     fun toggle() {
         when (phase) {
@@ -324,20 +321,24 @@ private class AudioPlayback(private val context: Context, private val url: Strin
                 phase = AudioPhase.Paused
             }
             AudioPhase.Paused -> {
-                player?.start()
+                player?.play()
                 phase = AudioPhase.Playing
             }
         }
     }
 
     fun syncPosition() {
-        player?.let { positionMs = it.currentPosition.toLong() }
+        player?.let { positionMs = it.positionMs }
     }
 
     fun release() {
         released = true
         releasePlayer()
-        tempFile.delete()
+        try {
+            FileSystem.SYSTEM.delete(tempFile)
+        } catch (_: IOException) {
+            // The phone empties this folder by itself.
+        }
     }
 
     private fun prepare() {
@@ -350,44 +351,33 @@ private class AudioPlayback(private val context: Context, private val url: Strin
                 phase = AudioPhase.Failed
                 return@launch
             }
-            val mp = MediaPlayer()
-            player = mp
-            mp.setAudioAttributes(
-                AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build(),
-            )
-            mp.setOnPreparedListener { p ->
-                durationMs = p.duration.toLong().takeIf { it > 0 }
-                p.start()
-                phase = AudioPhase.Playing
-            }
-            mp.setOnCompletionListener { p ->
-                p.seekTo(0)
-                positionMs = 0
-                phase = AudioPhase.Paused
-            }
-            mp.setOnErrorListener { _, _, _ ->
-                releasePlayer()
-                phase = AudioPhase.Failed
-                true
-            }
-            try {
-                mp.setDataSource(source)
-                mp.prepareAsync()
-            } catch (_: Exception) {
-                releasePlayer()
-                phase = AudioPhase.Failed
-            }
+            player = audioPlayer(source, this@AudioPlayback)
         }
+    }
+
+    override fun onStart(durationMs: Long?) {
+        this.durationMs = durationMs
+        phase = AudioPhase.Playing
+    }
+
+    override fun onEnd() {
+        positionMs = 0
+        phase = AudioPhase.Paused
+    }
+
+    override fun onError() {
+        releasePlayer()
+        phase = AudioPhase.Failed
     }
 
     private suspend fun source(): String? {
         val data = parseDataUrl(url) ?: return url.trim().takeIf { it.startsWith("https://", ignoreCase = true) }
-        return withContext(Dispatchers.IO) {
+        return withContext(ioDispatcher) {
             val bytes = data.bytes() ?: return@withContext null
             try {
-                tempFile.parentFile?.mkdirs()
-                tempFile.writeBytes(bytes)
-                tempFile.absolutePath
+                tempFile.parent?.let(FileSystem.SYSTEM::createDirectories)
+                FileSystem.SYSTEM.write(tempFile) { write(bytes) }
+                tempFile.toString()
             } catch (_: IOException) {
                 null
             }
@@ -408,9 +398,8 @@ private class AudioPlayback(private val context: Context, private val url: Strin
 @Composable
 internal fun AudioRow(item: ReplyMediaItem) {
     val colors = TroupeTheme.colors
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val playback = remember(item.url) { AudioPlayback(context.applicationContext, item.url, scope) }
+    val playback = remember(item.url) { AudioPlayback(item.url, scope) }
     DisposableEffect(playback) { onDispose { playback.release() } }
     val info = rememberVideoInfo(item.url)
     val phase = playback.phase

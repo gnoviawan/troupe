@@ -1,6 +1,5 @@
 package dev.usetroupe.android.feature.chat.transcript.cards
 
-import android.os.SystemClock
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -47,6 +46,7 @@ import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeSpinner
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.visible
+import dev.usetroupe.android.core.model.platform.uptimeMillis
 import dev.usetroupe.android.feature.chat.composer.ComposerButton
 import dev.usetroupe.android.feature.chat.composer.ComposerButtonStyle
 import dev.usetroupe.android.feature.chat.composer.permissionTapAllowed
@@ -124,7 +124,7 @@ private fun ToolApproval(call: CardCall, waits: () -> Boolean, onDecide: (CardCa
     val colors = TroupeTheme.colors
     val type = TroupeTheme.typography
     val args = remember(call) { argsToCheck(call) }
-    var shownAt by remember(call) { mutableLongStateOf(SystemClock.uptimeMillis()) }
+    var shownAt by remember(call) { mutableLongStateOf(uptimeMillis()) }
     val here = remember { BringIntoViewRequester() }
     var size by remember { mutableStateOf(IntSize.Zero) }
     val fade = with(LocalDensity.current) { EdgeFadeHeight.toPx() }
@@ -135,11 +135,11 @@ private fun ToolApproval(call: CardCall, waits: () -> Boolean, onDecide: (CardCa
         try {
             here.bringIntoView(Rect(Offset.Zero, Size(size.width.toFloat(), size.height + fade)))
         } finally {
-            shownAt = SystemClock.uptimeMillis()
+            shownAt = uptimeMillis()
         }
     }
     fun decide(allow: Boolean) {
-        if (permissionTapAllowed(shownAt, SystemClock.uptimeMillis())) onDecide(call, allow)
+        if (permissionTapAllowed(shownAt, uptimeMillis())) onDecide(call, allow)
     }
     Column(
         Modifier

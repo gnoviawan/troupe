@@ -1,6 +1,5 @@
 package dev.usetroupe.android.feature.chat.transcript.cards
 
-import android.os.SystemClock
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
@@ -12,13 +11,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import dev.usetroupe.android.core.model.platform.uptimeMillis
 
 /**
  * Whether the reader is at work in a card, for the list the card is in. A list that follows its end
  * would else pull a card that grows under a finger, or a field the keyboard opens for, out from
  * under them.
  */
-internal class CardReading(private val clock: () -> Long = SystemClock::uptimeMillis) {
+internal class CardReading(private val clock: () -> Long = ::uptimeMillis) {
     private var typedIn: Any? = null
     private var touchedAt = -TOUCH_MS
     private var wantsAnswer = false
