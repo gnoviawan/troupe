@@ -26,7 +26,7 @@ import platform.darwin.NSObject
 internal class UrlSessionWebMedia : WebMedia {
     private val session = NSURLSession.sessionWithConfiguration(
         NSURLSessionConfiguration.ephemeralSessionConfiguration.apply { timeoutIntervalForRequest = 20.0 },
-        delegate = StaysOnHttps,
+        delegate = StaysOnHttps(),
         delegateQueue = null,
     )
 
@@ -65,7 +65,8 @@ internal class UrlSessionWebMedia : WebMedia {
     }
 }
 
-private object StaysOnHttps : NSObject(), NSURLSessionTaskDelegateProtocol {
+/** Not an object: Kotlin/Native 2.5.0 cannot link one that is an Objective-C class. */
+private class StaysOnHttps : NSObject(), NSURLSessionTaskDelegateProtocol {
     override fun URLSession(
         session: NSURLSession,
         task: NSURLSessionTask,

@@ -22,6 +22,12 @@ on:
     paths:
       - '.github/workflows/ios-e2e.yml'
   workflow_dispatch:
+    inputs:
+      configuration:
+        description: 'Release takes three quarters of an hour to link; its times and its film are those people get.'
+        default: Debug
+        type: choice
+        options: [Debug, Release]
 
 permissions:
   contents: read
@@ -39,8 +45,9 @@ jobs:
   app:
     name: The app against a real computer
     runs-on: macos-15
-    timeout-minutes: 75
+    timeout-minutes: 100
     env:
+      CONFIGURATION: ${{ inputs.configuration || 'Debug' }}
       OUT: ${{ github.workspace }}/apps/ios/build/evidence
       DERIVED: ${{ github.workspace }}/apps/ios/build/xcode
       TROUPE_SERVER_BIN: ${{ github.workspace }}/apps/ios/build/server/troupe-server
@@ -80,9 +87,9 @@ jobs:
           brew install xcodegen ffmpeg
           xcodegen generate
           mkdir -p "$OUT"
-          xcodebuild build-for-testing -project Troupe.xcodeproj -scheme Troupe \
-            -destination "id=$UDID" -derivedDataPath "$DERIVED" 2>&1 | tee "$RUNNER_TEMP/build.log" \
-            | grep -E "error:|^e: |warning: .*(kt|swift)|What went wrong|FAILED|SUCCEEDED" || { tail -80 "$RUNNER_TEMP/build.log"; exit 1; }
+          xcodebuild build-for-testing -project Troupe.xcodeproj -scheme Troupe -configuration "$CONFIGURATION" \
+            -destination "id=$UDID" -derivedDataPath "$DERIVED" 2>&1 | tee "$OUT/build.log" \
+            | grep -E "error:|^e: |warning: .*(kt|swift)|What went wrong|FAILED|SUCCEEDED" || { tail -80 "$OUT/build.log"; exit 1; }
 
       - name: Walk
         run: apps/ios/e2e/app.sh

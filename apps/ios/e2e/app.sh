@@ -2,7 +2,8 @@
 # The real app on a booted simulator against a real troupe-server on this Mac: how fast it starts, then a
 # filmed walk (AppTests). The computer, its chats and its agents are those of the Android suite
 # (apps/android/e2e/server-fixture.ts).
-# Env: UDID, OUT (where the evidence goes), DERIVED (what build-for-testing used), TROUPE_SERVER_BIN.
+# Env: UDID, OUT (where the evidence goes), DERIVED (what build-for-testing used), TROUPE_SERVER_BIN,
+# CONFIGURATION (Debug or Release).
 set -uo pipefail
 ios="$(cd "$(dirname "$0")/.." && pwd)"
 walk="$(mktemp -d)"
@@ -23,7 +24,7 @@ xcrun simctl ui "$UDID" appearance dark
 # Else the first keyboard shows a lesson about sliding over the letters in place of its keys.
 xcrun simctl spawn "$UDID" defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true
 
-TEST_RUNNER_WALK_DIR="$walk" TEST_RUNNER_COMPUTER=http://127.0.0.1:8190 xcodebuild test-without-building -project "$ios/Troupe.xcodeproj" -scheme Troupe \
+TEST_RUNNER_WALK_DIR="$walk" TEST_RUNNER_COMPUTER=http://127.0.0.1:8190 xcodebuild test-without-building -project "$ios/Troupe.xcodeproj" -scheme Troupe -configuration "$CONFIGURATION" \
   -only-testing:TroupeUITests/AppTests \
   -destination "id=$UDID" -derivedDataPath "$DERIVED" -resultBundlePath "$OUT/app.xcresult" >"$OUT/app.log" 2>&1 &
 test=$!
