@@ -344,6 +344,11 @@
     "type": "list_codex_usage",
     "payload": {}
   },
+  "list_token_usage": {
+    "id": "req-142",
+    "type": "list_token_usage",
+    "payload": {}
+  },
   "list_persisted_sessions": {
     "id": "req-38",
     "type": "list_persisted_sessions",

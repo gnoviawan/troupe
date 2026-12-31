@@ -4,6 +4,7 @@
 //! a row's pin toggles it in the shared pinned list. Up and Down move the highlight, Return
 //! runs it, Escape or a press outside closes the palette.
 
+use ui::glass::Float as _;
 use ui::ThinBar as _;
 use ui::overlay::FieldMenu as _;
 use ui::overlay::ModalSurface;
@@ -559,7 +560,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, window: (f32, f32), lay
         .w_full()
         .radius(12.0)
         .clip_rounded(12.0)
-        .fill(c.popover)
+        .float_fill(t, c.popover)
         .border(1.0, c.border)
         .child(band)
         .child(col().key("palette-scroll").w_full().max_h(window.1 * 0.52).child(list).scroll(rune::ScrollSpec { stick_bottom: false }).thin_bar(t));

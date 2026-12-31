@@ -204,3 +204,36 @@ fn diagram_svg_is_a_self_contained_document() {
     assert!(super::diagram_svg(t, "this is not a diagram").is_none(), "an unknown diagram type renders nothing");
 }
 
+/// The reply between two tall blocks, in a scrolled column, as a chat shows it.
+fn scrolled(s: &S, _cx: &mut Cx<S>) -> El {
+    let filler = |key: &'static str| rune::el().key(key).w_full().h(500.0).min_h(500.0);
+    let reply = prose(theme::tokens("termul", true), "reply", REPLY, false, &hooks(s));
+    let page = col().key("page").w_full().h_full().scroll(rune::ScrollSpec { stick_bottom: false });
+    page.child(filler("above")).child(reply).child(filler("below"))
+}
+
+/// Over a diagram the wheel means zoom. If the page moved too, the diagram would slide away from under the pointer.
+#[test]
+fn a_wheel_turn_over_a_diagram_zooms_it_and_the_page_stays() {
+    let mut rt = Runtime::new(S::default(), scrolled, (760.0, 700.0), Env::new(true, 1.0));
+    settle(&mut rt);
+    // Off the diagram the same turn scrolls: the page can move.
+    rt.pointer_move(380.0, 100.0);
+    rt.wheel(380.0, 100.0, -300.0);
+    settle(&mut rt);
+    let top = find(&rt, "above").rect[1];
+    assert!(top < -100.0, "the page scrolls: {top}");
+    let stage = find(&rt, "diagram-stage-").visible;
+    assert!(stage[3] > 40.0, "the diagram is on screen: {stage:?}");
+    let (x, y) = (stage[0] + stage[2] / 2.0, stage[1] + 20.0);
+    for turn in [-120.0, 120.0, 120.0] {
+        let before = rt.state.views.values().next().copied().unwrap_or_default().zoom;
+        rt.pointer_move(x, y);
+        // As a window sends it, so what is under the pointer hears it first; and not the end of the turn before.
+        rt.wheel_began();
+        rt.wheel_event(rune::WheelEvent::new(0.0, turn).at(x, y));
+        settle(&mut rt);
+        assert_ne!(only_view(&rt).zoom, before, "a turn of {turn} zooms");
+        assert_eq!(find(&rt, "above").rect[1], top, "a turn of {turn} leaves the page where it was");
+    }
+}

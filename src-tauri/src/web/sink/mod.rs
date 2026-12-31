@@ -33,6 +33,7 @@ use crate::acp::session_persistence::{SessionPersistence, SessionPersistenceErro
 use crate::web::prompt_turn::TurnOrigin;
 
 mod activity;
+mod details;
 mod fanout;
 mod ring_replay;
 mod session_log;
@@ -216,6 +217,10 @@ pub struct WsRelaySink {
     /// What every chat list shows for each chat, derived from the events
     /// this relay numbers and served to every `chat_activity` watcher.
     chat_activity: crate::web::chat_activity::ChatActivities,
+    /// What each chat asks and does, served to every `chat_details` watcher.
+    chat_details: crate::web::chat_details::ChatDetailsTable,
+    /// Tells the `chat_details` watchers what changed, at their pace.
+    details_pacer: details::DetailsPacer,
     /// The SSH manager behind the host-local `/ws` SSH requests. Only
     /// `troupe-server --desktop` attaches one; the Tauri app keeps its own
     /// behind its commands.
@@ -307,6 +312,8 @@ impl WsRelaySink {
             presence: Arc::new(crate::web::presence::PresenceRegistry::new()),
             chat_reads: crate::web::chat_reads::ChatReads::default(),
             chat_activity: crate::web::chat_activity::ChatActivities::default(),
+            chat_details: crate::web::chat_details::ChatDetailsTable::default(),
+            details_pacer: details::DetailsPacer::default(),
             ssh: Mutex::new(None),
             listeners: Mutex::new(None),
             pairing_route_provider: Mutex::new(None),

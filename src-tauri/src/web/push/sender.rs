@@ -95,6 +95,17 @@ pub fn classify(status: u16, retry_after: Option<&str>) -> Outcome {
     }
 }
 
+pub fn build_request(client: &reqwest::Client, url: &reqwest::Url, public_key: &[u8], auth: &[u8],
+    payload: &[u8], vapid: &VapidKey, ttl: u32) -> Result<reqwest::Request, Error> {
+    let body = crypto::encrypt(payload, public_key, auth)?;
+    Ok(client.post(url.clone()).header("TTL", ttl.min(300).to_string())
+        // Without it a phone in deep sleep gets the message only when it wakes (RFC 8030 §5.3).
+        .header("Urgency", "high")
+        .header("Content-Encoding", "aes128gcm")
+        .header("Content-Type", "application/octet-stream")
+        .header("Authorization", vapid.authorization(url)?).body(body).build()?)
+}
+
 pub async fn send(endpoint: &str, public_key: &[u8], auth: &[u8], payload: &[u8],
     vapid: &VapidKey, ttl: u32) -> Result<Outcome, Error> {
     let url = validate_endpoint(endpoint)?;
@@ -109,11 +120,7 @@ pub async fn send(endpoint: &str, public_key: &[u8], auth: &[u8], payload: &[u8]
     let client = reqwest::Client::builder().no_proxy()
         .redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_secs(20))
         .resolve_to_addrs(host, &addresses).build()?;
-    let body = crypto::encrypt(payload, public_key, auth)?;
-    let response = client.post(url.clone()).header("TTL", ttl.min(300).to_string())
-        .header("Content-Encoding", "aes128gcm")
-        .header("Content-Type", "application/octet-stream")
-        .header("Authorization", vapid.authorization(&url)?).body(body).send().await?;
+    let response = client.execute(build_request(&client, &url, public_key, auth, payload, vapid, ttl)?).await?;
     let status = response.status().as_u16();
     tracing::info!(status, "push service response");
     Ok(classify(status, response.headers().get("retry-after").and_then(|v| v.to_str().ok())))

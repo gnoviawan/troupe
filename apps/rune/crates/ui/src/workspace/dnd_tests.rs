@@ -369,3 +369,34 @@ fn a_divider_moves_only_its_neighbours_after_a_pane_below_them_closed() {
     let moved: Vec<f32> = after.iter().zip(before).map(|(after, before)| (after - before).round()).collect();
     assert_eq!(moved, [0.0, 60.0, -60.0], "{before:?} became {after:?}");
 }
+
+/// Tabs sort by dragging: the half of a tab the pointer is over says on which side the dragged one lands.
+#[test]
+fn a_tab_dropped_on_another_tab_of_its_bar_lands_on_the_side_of_the_pointer() {
+    const A: &str = "edit-/p/a.md";
+    const B: &str = "edit-/p/b.md";
+    const GIT: &str = "git-/p";
+    let order = |rt: &Runtime<S>| -> Vec<String> {
+        store::leaves(rt.state.ws.root())[0].tabs.iter().map(|t| t.id().to_owned()).collect()
+    };
+    let cases: [(&str, &str, f32, [&str; 3]); 8] = [
+        (A, B, 0.8, [B, A, GIT]),
+        (A, GIT, 0.8, [B, GIT, A]),
+        (A, GIT, 0.2, [B, A, GIT]),
+        (GIT, A, 0.2, [GIT, A, B]),
+        (GIT, A, 0.8, [A, GIT, B]),
+        (B, A, 0.2, [B, A, GIT]),
+        (A, B, 0.2, [A, B, GIT]),
+        (B, B, 0.8, [A, B, GIT]),
+    ];
+    for (tab, over, part, expected) in cases {
+        let mut rt = seeded();
+        assert_eq!(order(&rt), [A, B, GIT]);
+        let [x, y, w, h] = rect(&rt, &format!("tab-{tab}"));
+        let from = (x + w * 0.3, y + h * 0.5);
+        let [x, y, w, h] = rect(&rt, &format!("tab-{over}"));
+        drag(&mut rt, from, (x + w * part, y + h * 0.5), |_| {});
+        assert_eq!(order(&rt), expected, "{tab} dropped at {part} of {over}");
+        assert_eq!(store::leaves(rt.state.ws.root()).len(), 1, "no split");
+    }
+}

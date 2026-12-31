@@ -221,7 +221,7 @@ pub fn editor(
         .on_key(|s: &mut State, key: &rune::KeyEvent, _tx: &mut Tx| s.automation_editor_key(key))
         .w_full()
         .h_full()
-        .fill(c.background)
+        .fill(ui::glass::pane(c.background))
         .child(header);
     match (inspector, phone) {
         (Some(panel), false) => {

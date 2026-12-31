@@ -162,7 +162,7 @@ pub(crate) fn run_view(s: &State, t: &'static Tokens, run: &Run, phone: bool) ->
         .key("automation-run")
         .w_full()
         .h_full()
-        .fill(c.background)
+        .fill(ui::glass::pane(c.background))
         .child(header);
     if !notes.is_empty() {
         page = page.child(

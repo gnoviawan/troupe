@@ -1,6 +1,6 @@
 use super::{
     codex_plan_limit_kind, usage_from_rate_limits, usage_from_verdict, verdict_from_rpc_error,
-    CodexUsageStatus,
+    windows_from_quota, CodexUsageStatus,
 };
 use serde_json::json;
 
@@ -160,4 +160,57 @@ fn plan_limit_kinds_are_read_from_adapter_errors_and_not_from_other_limits() {
         codex_plan_limit_kind(&json!({ "errorKind": "overloaded" })),
         None
     );
+}
+
+fn kinds(result: &serde_json::Value) -> Vec<String> {
+    usage_from_rate_limits("default", result, 1)
+        .windows
+        .into_iter()
+        .map(|window| window.kind)
+        .collect()
+}
+
+#[test]
+fn a_window_of_a_month_is_monthly_and_not_weekly() {
+    let window = |mins: serde_json::Value| json!({ "rateLimits": { "planType": "plus", "primary": { "usedPercent": 5, "windowDurationMins": mins } } });
+    assert_eq!(kinds(&window(json!(300))), ["session"]);
+    assert_eq!(kinds(&window(json!(10_080))), ["weekly"]);
+    assert_eq!(kinds(&window(json!(43_200))), ["monthly"]);
+    assert_eq!(kinds(&window(json!(null))), ["session"]);
+    let free = json!({ "rateLimits": { "planType": "free", "primary": { "usedPercent": 5 } } });
+    assert_eq!(kinds(&free), ["monthly"]);
+}
+
+#[test]
+fn a_quota_status_gives_the_windows_of_the_plan_only() {
+    // As `@agentclientprotocol/codex-acp` 2.18.0 writes it.
+    let params = json!({ "pools": [
+        { "poolId": "codex", "state": "available", "meters": [
+            { "meterId": "primary", "usedPercent": 42, "window": "PT5H", "label": "5h limit", "resetsAt": "2026-10-13T12:00:00.000Z" },
+            { "meterId": "secondary", "usedPercent": 130, "window": "P7D", "label": "Weekly limit" }
+        ] },
+        { "poolId": "gpt-mini", "meters": [{ "meterId": "primary", "usedPercent": 99, "window": "PT5H" }] },
+        { "poolId": "credits", "meters": [{ "meterId": "balance", "unit": "credits", "remaining": 3 }] }
+    ] });
+    let windows = windows_from_quota(&params, Some("plus"));
+    let read: Vec<(&str, f64, Option<i64>)> = windows
+        .iter()
+        .map(|w| (w.kind.as_str(), w.percent, w.window_duration_mins))
+        .collect();
+    assert_eq!(
+        read,
+        [
+            ("session", 42.0, Some(300)),
+            ("weekly", 100.0, Some(10_080))
+        ]
+    );
+    assert_eq!(
+        windows[0].resets_at.as_deref(),
+        Some("2026-10-13T12:00:00.000Z")
+    );
+    let bare = json!({ "pools": [{ "poolId": "codex", "meters": [{ "meterId": "primary", "usedPercent": 5 }] }] });
+    assert_eq!(windows_from_quota(&bare, Some("free"))[0].kind, "monthly");
+    assert_eq!(windows_from_quota(&bare, None)[0].kind, "session");
+    assert!(windows_from_quota(&json!({ "pools": [] }), Some("plus")).is_empty());
+    assert!(windows_from_quota(&json!({ "pools": "later" }), Some("plus")).is_empty());
 }

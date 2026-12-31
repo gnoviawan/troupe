@@ -53,6 +53,7 @@ mod reach_tests;
 #[path = "exit_tests.rs"]
 mod exit_tests;
 
+use crate::glass::Float as _;
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -309,7 +310,11 @@ fn popover_shadow(t: &Tokens) -> Vec<rune::Shadow> {
 
 /// The popover surface at `radius`, with a 0.5 edge: every menu, picker and popover.
 pub fn popover_surface(t: &Tokens, e: El, radius: f32) -> El {
-    shadows(e.radius(radius).fill(t.colors.popover).border(0.5, t.colors.popover_edge), &popover_shadow(t))
+    let e = e.radius(radius).float_fill(t, t.colors.popover).border(0.5, crate::glass::line(t, t.colors.popover_edge));
+    if crate::glass::on() {
+        return crate::glass::lit(t, e);
+    }
+    shadows(e, &popover_shadow(t))
 }
 
 /// Every tooltip: a small popover, 28 high on one line.

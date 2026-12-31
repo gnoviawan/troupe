@@ -643,7 +643,7 @@ fn code_card<S: 'static>(
                 .child(icon_action_group(t, false, buttons)),
         )
         .child(el().h(8.0))
-        .child(col().key(code_key(index, language)).w_full().radius(6.0).fill(c.background).border(1.0, c.border).clip_rounded(6.0).child(code))
+        .child(col().key(code_key(index, language)).w_full().radius(6.0).fill(crate::glass::well(t, c.background)).border(1.0, c.border).clip_rounded(6.0).child(code))
 }
 
 /// The key of a code block's inset panel: its place and its language, so a text selection

@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { WatchClient, WatchHandlers } from '@/lib/acp-transport/watch-client'
 import { onAutomationChanged } from '@/lib/automation-api'
 import { onBrowserPolicyChanged, onBrowserPolicyResync } from '@/lib/browser-policy-api'
+import { logFrontendError } from '@/lib/log-api'
 import { attachAgentRosterWatch } from './agent-roster-watch'
 import type { AcpState } from './types'
 
@@ -122,6 +123,15 @@ describe('attachAgentRosterWatch', () => {
     ])
     expect(state._onAgentSpawned).not.toHaveBeenCalled()
     expect(state._onAgentDisconnected).not.toHaveBeenCalled()
+  })
+
+  it('leaves a codex_usage_update delta alone without a warning', () => {
+    // Only the Rune client shows live Codex limits. This client polls them.
+    vi.mocked(logFrontendError).mockClear()
+    setup()
+      .handlers()
+      .onDelta?.({ event: 'codex_usage_update', payload: { usage: { accountId: 'default' } } })
+    expect(logFrontendError).not.toHaveBeenCalled()
   })
 
   it('asks policy views to re-read whenever the agents watch resyncs', () => {

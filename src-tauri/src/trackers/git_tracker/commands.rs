@@ -239,6 +239,13 @@ pub(super) fn build_diff_args(path: &str, is_untracked: bool, staged: bool) -> V
     }
 }
 
+/// `git status` of one file. It reads the file, through its filters when it has some, so a large
+/// one gets the time of a diff.
+fn one_path_status(cwd: &str, path: &str) -> Option<std::process::Output> {
+    let args = ["status", "--porcelain", "--", path];
+    GitTracker::run_git_command_literal(cwd, &args, GIT_READ_TIMEOUT_MS)
+}
+
 pub fn git_get_diff(cwd: &str, path: &str, staged: bool) -> Result<String, String> {
     if is_git_ignored(cwd, path)? {
         return Ok(String::new());
@@ -255,7 +262,7 @@ pub fn git_get_diff(cwd: &str, path: &str, staged: bool) -> Result<String, Strin
 
     // First check if file is untracked (but not ignored)
     let status_output =
-        GitTracker::run_git_command_literal(cwd, &["status", "--porcelain", "--", path])
+        one_path_status(cwd, path)
         .ok_or_else(|| "Failed to run git status".to_string())?;
 
     let status_str = String::from_utf8_lossy(&status_output.stdout);
@@ -263,7 +270,7 @@ pub fn git_get_diff(cwd: &str, path: &str, staged: bool) -> Result<String, Strin
 
     let args = build_diff_args(path, is_untracked, staged);
 
-    let output = GitTracker::run_git_command_literal(cwd, &args)
+    let output = GitTracker::run_git_command_literal(cwd, &args, GIT_READ_TIMEOUT_MS)
         .ok_or_else(|| "Failed to run git diff".to_string())?;
 
     // git diff returns 1 if there are differences, which is "success" for us
@@ -335,7 +342,7 @@ pub(super) fn is_safe_relative_path(path: &str) -> bool {
 /// Run a git command that takes a path a client sent, with literal
 /// pathspecs; its stderr is the error.
 fn git_path_command_result(cwd: &str, args: &[&str], failure_context: &str) -> Result<(), String> {
-    let output = GitTracker::run_git_command_literal(cwd, args)
+    let output = GitTracker::run_git_command_literal(cwd, args, GIT_WRITE_TIMEOUT_MS)
         .ok_or_else(|| format!("Failed to run {failure_context}"))?;
     if output.status.success() {
         Ok(())
@@ -488,7 +495,7 @@ fn run_git_with_input(
 /// stage/unstage where the patch is a single-hunk fragment built by the
 /// renderer from the displayed diff.
 fn run_git_apply(cwd: &str, args: &[&str], patch: &str) -> Result<(), String> {
-    let output = run_git_with_input(cwd, args, patch.as_bytes(), GIT_COMMAND_TIMEOUT_MS)?;
+    let output = run_git_with_input(cwd, args, patch.as_bytes(), GIT_WRITE_TIMEOUT_MS)?;
     if output.status.success() {
         Ok(())
     } else {
@@ -543,7 +550,7 @@ fn delete_untracked_path(cwd: &str, path: &str) -> Result<(), String> {
 /// which preserves any staged content. A clean/unknown path is a no-op.
 pub fn git_discard_file(cwd: &str, path: &str) -> Result<(), String> {
     let status_output =
-        GitTracker::run_git_command_literal(cwd, &["status", "--porcelain", "--", path])
+        one_path_status(cwd, path)
         .ok_or_else(|| "Failed to run git status".to_string())?;
     let status_str = String::from_utf8_lossy(&status_output.stdout);
     let status_line = status_str.lines().next().unwrap_or("");

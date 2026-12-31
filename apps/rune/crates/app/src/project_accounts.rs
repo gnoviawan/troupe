@@ -198,7 +198,7 @@ fn compact_usage(t: &Tokens, usage: Option<&Value>, signed_out: bool) -> El {
         let color = if signed_out { c.warning } else { c.muted_foreground };
         return text(words).key("usage").font(TEXT_XS).color(color);
     };
-    let meter = model::settings::accounts::Meter { label: label.clone(), percent, resets_at: None };
+    let meter = model::settings::accounts::Meter { label: label.clone(), percent, resets_at: None, length_mins: None };
     col()
         .key("usage")
         .w(168.0)

@@ -624,7 +624,8 @@ impl<'de> de::Deserialize<'de> for IsArray {
     }
 }
 
-/// How [`SessionPersistence::bounded_tail`] answered.
+/// How [`SessionPersistence::bounded_tail`] answered. The caller sets
+/// `progress` from its session cache on every payload.
 pub(crate) enum BoundedTail {
     /// The message window's payload; `commands`/`controls` still come from
     /// the session caches, as on the window path before #2251.

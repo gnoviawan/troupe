@@ -383,11 +383,20 @@ pub fn filter(
 /// `options` are (label, count); `wire(i, el)` adds each option's press.
 pub fn segmented(t: &Tokens, key: &str, label: &str, options: &[(&str, Option<usize>)], chosen: usize, toolbar: bool, wire: impl Fn(usize, El) -> El) -> El {
     let c = &t.colors;
+    let coarse = crate::pointer::coarse();
+    let font = crate::type_::floored(TEXT_XS_MEDIUM);
     let mut out = row()
         .key(key.to_owned())
         .role("radiogroup")
         .label(label.to_owned())
-        .h(if toolbar { 32.0 } else { 28.0 })
+        // Each option is its own target, so under a finger the well is as tall as one.
+        .h(if coarse {
+            crate::pointer::TOUCH_TARGET + 4.0
+        } else if toolbar {
+            32.0
+        } else {
+            28.0
+        })
         .padding(2.0)
         .gap(2.0)
         .items_center()
@@ -396,9 +405,9 @@ pub fn segmented(t: &Tokens, key: &str, label: &str, options: &[(&str, Option<us
         .border(0.5, c.border);
     for (i, (name, count)) in options.iter().enumerate() {
         let on = i == chosen;
-        let mut words = row().gap(6.0).items_center().child(text(*name).font(TEXT_XS_MEDIUM).color(if on { c.foreground } else { c.muted_foreground }));
+        let mut words = row().gap(6.0).items_center().child(text(*name).font(font).color(if on { c.foreground } else { c.muted_foreground }));
         if let Some(n) = count {
-            words = words.child(text(n.to_string()).font(TEXT_XS_MEDIUM).color(c.muted_foreground));
+            words = words.child(text(n.to_string()).font(font).color(c.muted_foreground));
         }
         let name_label = match count {
             Some(n) => format!("{name} {n}"),

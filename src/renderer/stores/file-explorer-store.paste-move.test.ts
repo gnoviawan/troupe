@@ -13,7 +13,9 @@ const { mockApi } = vi.hoisted(() => ({
 
 vi.mock('@/lib/api', () => ({ filesystemApi: mockApi }))
 vi.mock('@/lib/log-api', () => ({ logFrontendError: vi.fn() }))
+vi.mock('sonner', () => ({ toast: { error: vi.fn() } }))
 
+import { toast } from 'sonner'
 import { cancelAllAutoSaves } from '@/lib/editor-auto-save'
 import { logFrontendError } from '@/lib/log-api'
 import { type EditorFileState, useEditorStore } from '@/stores/editor-store'
@@ -252,5 +254,87 @@ describe('moving an open file with cut and paste', () => {
 
     expect(mockApi.copyFile).toHaveBeenCalledWith('/project/src/a.ts', '/project/lib/a.ts')
     expect([...useEditorStore.getState().openFiles.keys()]).toEqual(['/project/src/a.ts'])
+  })
+
+  const copies = (): unknown[] => mockApi.copyFile.mock.calls
+  const listed = (...names: string[]): void => {
+    mockApi.readDirectory.mockResolvedValue({
+      success: true,
+      data: names.map((name) => ({ name, path: `/project/src/${name}`, type: 'file' }))
+    })
+  }
+
+  it('never copies a file onto another one or onto itself', async () => {
+    listed('a.ts', 'A (copy).ts', '.env')
+    useFileExplorerStore.setState({
+      clipboard: {
+        type: 'copy',
+        paths: ['/project/src/a.ts', '/project/lib/.env', '/project/lib/b.ts']
+      }
+    })
+
+    await useFileExplorerStore.getState().paste('/project/src')
+
+    expect(copies()).toEqual([
+      ['/project/src/a.ts', '/project/src/a (copy 2).ts'],
+      ['/project/lib/.env', '/project/src/.env (copy)'],
+      ['/project/lib/b.ts', '/project/src/b.ts']
+    ])
+  })
+
+  it('keeps what it could not move on the clipboard and says why', async () => {
+    mockApi.renameFile.mockImplementation(async (from: string) =>
+      from.endsWith('a.ts')
+        ? { success: false, error: '"a.ts" already exists', code: 'ALREADY_EXISTS' }
+        : { success: true, data: undefined }
+    )
+
+    await cutAndPaste(['/project/src/a.ts', '/project/src/b.ts'], '/project/lib')
+
+    expect(useFileExplorerStore.getState().clipboard).toEqual({
+      type: 'cut',
+      paths: ['/project/src/a.ts']
+    })
+    expect(toast.error).toHaveBeenCalledWith('Could not move a.ts: "a.ts" already exists')
+  })
+
+  it('leaves the clipboard alone when something else was copied meanwhile', async () => {
+    const copied = { type: 'copy' as const, paths: ['/project/src/c.ts'] }
+    mockApi.renameFile.mockImplementation(async () => {
+      useFileExplorerStore.setState({ clipboard: copied })
+      return { success: false, error: 'no', code: 'RENAME_ERROR' }
+    })
+
+    await cutAndPaste(['/project/src/a.ts'], '/project/lib')
+
+    expect(useFileExplorerStore.getState().clipboard).toEqual(copied)
+  })
+
+  it('lists the root of a drive, not its current folder', async () => {
+    useFileExplorerStore.setState({ selectedPaths: new Set(['C:/a.ts']) })
+
+    await useFileExplorerStore.getState().duplicateSelected()
+
+    expect(mockApi.readDirectory).toHaveBeenCalledWith('C:/')
+    expect(copies()).toEqual([['C:/a.ts', 'C:/a (copy).ts']])
+  })
+
+  it('gives every duplicate a name of its own', async () => {
+    listed('a.ts', 'a (copy).ts')
+    useFileExplorerStore.setState({ selectedPaths: new Set(['/project/src/a.ts']) })
+
+    await useFileExplorerStore.getState().duplicateSelected()
+
+    expect(copies()).toEqual([['/project/src/a.ts', '/project/src/a (copy 2).ts']])
+  })
+
+  it('copies nothing into a folder it cannot read', async () => {
+    mockApi.readDirectory.mockResolvedValue({ success: false, error: 'no', code: 'READ_ERROR' })
+    useFileExplorerStore.setState({ clipboard: { type: 'copy', paths: ['/project/src/a.ts'] } })
+
+    await useFileExplorerStore.getState().paste('/project/lib')
+
+    expect(copies()).toEqual([])
+    expect(logFrontendError).toHaveBeenCalled()
   })
 })
