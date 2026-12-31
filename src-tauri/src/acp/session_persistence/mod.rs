@@ -724,6 +724,18 @@ impl SessionPersistence {
         created_at: u64,
         title: Option<String>,
     ) -> Result<SessionMetadata> {
+        self.register_imported(registration, created_at, title, false)
+            .await
+    }
+
+    /// `unfinished` marks the session until [`Self::finish_import`].
+    async fn register_imported(
+        &self,
+        registration: SessionRegistration,
+        created_at: u64,
+        title: Option<String>,
+        unfinished: bool,
+    ) -> Result<SessionMetadata> {
         if registration.cwd.as_os_str().is_empty() {
             return Err(SessionPersistenceError::Io(io::Error::other(
                 "imported session cwd is empty",
@@ -775,6 +787,10 @@ impl SessionPersistence {
             started_by: None,
             mcp_server_ids: None,
         };
+        if unfinished {
+            // Before the metadata, without which a start skips the folder.
+            imported::mark_unfinished(&self.session_dir(&metadata.storage_key)?)?;
+        }
         self.persist_metadata(&metadata)?;
         if let Err(error) = self.install_runtime(metadata.clone()) {
             // Same transactional unwind as `register_session`: the directory
@@ -2396,6 +2412,16 @@ impl SessionPersistence {
                 continue;
             }
             let dir = entry.path();
+            if imported::is_unfinished(&dir) {
+                if let Err(error) = imported::discard_unfinished(&dir) {
+                    skipped += 1;
+                    log::warn!(
+                        "[acp-history] recover() could not remove an unfinished import \
+                         storage_key={storage_key} error={error}"
+                    );
+                }
+                continue;
+            }
             let metadata_path = dir.join(METADATA_FILE);
             let bytes = match fs::read(&metadata_path) {
                 Ok(bytes) => bytes,

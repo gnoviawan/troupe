@@ -170,7 +170,7 @@ where
         ..Default::default()
     };
     persistence
-        .register_imported_session(registration, created_at, request.title)
+        .register_unfinished_import(registration, created_at, request.title)
         .await
         .map_err(|error| ImportAgentSessionError::Registration(error.to_string()))?;
 
@@ -261,6 +261,9 @@ async fn load_and_close(
     if metadata.message_count == 0 && metadata.tool_count == 0 {
         return Err(ImportAgentSessionError::Empty);
     }
+    persistence
+        .finish_import(session_id)
+        .map_err(|error| ImportAgentSessionError::Persistence(error.to_string()))?;
     Ok(metadata)
 }
 

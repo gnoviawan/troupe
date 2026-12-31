@@ -2,6 +2,7 @@ use super::*;
 
 use std::collections::BTreeMap;
 
+use super::import_load::{KeptRequest, ReopenLimit};
 use super::import_steps::finish_history_import;
 use super::option_restore::{publish_approval_options, recorded_options};
 
@@ -9,6 +10,7 @@ use crate::acp::legacy_models::{
     advertises_model_config_option, resolve_models, send_legacy_set_model, send_with_legacy_models,
 };
 use agent_client_protocol::schema::v1::PromptResponse;
+use futures::future::Either;
 
 use crate::acp::provider_errors::is_oauth_refresh_lock_error;
 use crate::acp::session::{cancel_permissions, ClosingReservation, PendingElicitation};
@@ -497,7 +499,7 @@ pub(super) async fn run_command_loop(
                     }
                 };
                 spawn_request(&cx, slot, async move {
-                    let _mark = mark;
+                    let mark = mark;
                     // The reservation acquired by the command loop is held for
                     // the whole reopen; the RAII guard releases it on every
                     // outcome (success, agent error, timeout, early return).
@@ -565,10 +567,15 @@ pub(super) async fn run_command_loop(
                             writer_claim,
                         )
                         .await;
-                        send_reply(
-                            &task_slot,
-                            Err(format!("ACP_REOPEN_TURN_ACTIVE: session {}", session_id.0)),
-                        );
+                        let still_loading = req_state.lock().is_abandoned_import(&session_id.0);
+                        let refused = if still_loading {
+                            "ACP_IMPORT_STILL_LOADING: the agent has not finished an \
+                             earlier load of this session"
+                                .to_string()
+                        } else {
+                            format!("ACP_REOPEN_TURN_ACTIVE: session {}", session_id.0)
+                        };
+                        send_reply(&task_slot, Err(refused));
                         return;
                     };
                     // Until the agent answers, nobody knows what it holds to.
@@ -576,6 +583,13 @@ pub(super) async fn run_command_loop(
                     // Bounded like session/new: a wedged agent must not park the
                     // renderer's reconnect forever (the reply sender would be
                     // held indefinitely).
+                    let reopen_timeout = session_reopen_timeout();
+                    let limit = if import_history {
+                        ReopenLimit::importing(reopen_timeout, &req_state, &session_id.0)
+                    } else {
+                        ReopenLimit::Total(reopen_timeout)
+                    };
+                    let import_request = KeptRequest::new();
                     let mut result = run_session_reopen_with_recovery(
                         ReopenRequest {
                             op: "session/load",
@@ -586,6 +600,7 @@ pub(super) async fn run_command_loop(
                         },
                         &req_cx,
                         &req_state,
+                        limit,
                         |target_cwd, target_dirs| {
                             let mut request = LoadSessionRequest::new(&session_id, target_cwd)
                                 .additional_directories(target_dirs);
@@ -596,10 +611,55 @@ pub(super) async fn run_command_loop(
                                 request = request.meta(meta);
                             }
                             let answer = send_with_legacy_models(&req_cx, request);
-                            reopen_reservation.unless_closed(answer)
+                            let answer = reopen_reservation.unless_closed(answer);
+                            // Only an import outlives its limit.
+                            if import_history {
+                                Either::Left(import_request.wait_for(answer))
+                            } else {
+                                Either::Right(answer)
+                            }
                         },
                     )
                     .await;
+                    if let Some(late) = import_request.take() {
+                        // The import gave up, the agent did not. Tell the caller
+                        // now, and keep the window until the agent is through.
+                        req_state.lock().abandon_import(&session_id.0);
+                        req_state.lock().lose_ask_rules(&session_id.0);
+                        release_failed_claim(
+                            req_persistence.as_ref(),
+                            &session_id.0,
+                            &req_agent_id.0,
+                            writer_claim,
+                        )
+                        .await;
+                        drop(mark);
+                        send_reply(&task_slot, result);
+                        let answered = ReopenLimit::late(&req_state, &session_id.0).run(late).await;
+                        let chat = crate::logging::redact_session_id(&session_id.0);
+                        let agent_refused = matches!(answered, Ok(Err(_)));
+                        match answered {
+                            Ok(Ok(_)) => log::info!(
+                                "[acp-import] session {chat}: the late load ended, closing it"
+                            ),
+                            Ok(Err(error)) => {
+                                log::info!("[acp-import] session {chat}: the late load failed: {error}");
+                            }
+                            Err(waited) => log::warn!(
+                                "[acp-import] session {chat}: no answer to the load after {waited:.0?}"
+                            ),
+                        }
+                        // The agent may hold the session now, and no chat uses it.
+                        if supports_session_close && !agent_refused {
+                            let request = CloseSessionRequest::new(&session_id);
+                            let request = req_cx.send_request(request).block_task();
+                            if let Err(error) = answer_in_time("session/close", request).await {
+                                log::warn!("[acp-import] session {chat}: {error}");
+                            }
+                        }
+                        return;
+                    }
+                    drop(import_request);
                     if let Ok(outcome) = &result {
                         req_state.lock().set_ask_rules(&session_id.0, ask_rules);
                         if let Some(id) =
@@ -819,6 +879,7 @@ pub(super) async fn run_command_loop(
                         },
                         &req_cx,
                         &req_state,
+                        ReopenLimit::Total(session_reopen_timeout()),
                         |target_cwd, target_dirs| {
                             let mut request = ResumeSessionRequest::new(&session_id, target_cwd)
                                 .additional_directories(target_dirs);

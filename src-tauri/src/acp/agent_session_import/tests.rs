@@ -9,7 +9,7 @@ use crate::web::WsRelaySink;
 /// chats of the Claude Code CLI. `cc-ok` replays a two-turn chat with a tool
 /// call, `cc-empty` replays nothing and `cc-fail` fails the load.
 const MOCK_AGENT: &str = r#"
-import json, sys
+import json, sys, time
 
 def send(obj):
     sys.stdout.write(json.dumps(obj) + "\n")
@@ -23,6 +23,7 @@ def chunk(sid, kind, text):
     update(sid, {"sessionUpdate": kind, "content": {"type": "text", "text": text}})
 
 reopened = []
+loads = {}
 for line in sys.stdin:
     msg = json.loads(line)
     method, rid = msg.get("method"), msg.get("id")
@@ -39,6 +40,23 @@ for line in sys.stdin:
             send({"jsonrpc": "2.0", "id": rid,
                   "error": {"code": -32603, "message": "cannot read the transcript"}})
             continue
+        loads[sid] = loads.get(sid, 0) + 1
+        if sid == "cc-slow" and loads[sid] == 1:
+            # Answers late, after the import gave up on it.
+            time.sleep(2.5)
+        if sid == "cc-slow":
+            chunk(sid, "user_message_chunk", "question")
+            chunk(sid, "agent_message_chunk", "answer")
+        if sid == "cc-long":
+            # Longer than the limit in all, but never silent for that long.
+            for word in range(6):
+                chunk(sid, "user_message_chunk", "question %d" % word)
+                chunk(sid, "agent_message_chunk", "answer")
+                time.sleep(0.4)
+        if sid == "cc-stall":
+            chunk(sid, "user_message_chunk", "first question")
+            chunk(sid, "agent_message_chunk", "half an ans")
+            time.sleep(3)
         if sid == "cc-ok":
             chunk(sid, "user_message_chunk", "fix the build")
             chunk(sid, "agent_thought_chunk", "thinking")
@@ -388,4 +406,121 @@ fn a_live_session_of_another_flow_keeps_its_relay_state() {
     let error = ImportAgentSessionError::Live("ACP_IMPORT_SESSION_LIVE: held".to_string());
     assert!(!error.registered_session());
     assert!(ImportAgentSessionError::Agent("load failed".to_string()).registered_session());
+}
+
+/// Sets the reopen limit to one second while it lives. The harness holds
+/// `TIMEOUT_TEST_LOCK`, so no other test sees it.
+struct ShortReopenLimit;
+
+impl ShortReopenLimit {
+    fn set() -> Self {
+        crate::acp::manager::set_session_reopen_timeout_override(Some(1));
+        Self
+    }
+}
+
+impl Drop for ShortReopenLimit {
+    fn drop(&mut self) {
+        crate::acp::manager::set_session_reopen_timeout_override(None);
+    }
+}
+
+/// The agent replays the history of a load it answers too late. A retry must
+/// not take that history for its own, or the chat shows every message twice.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_retry_after_a_timeout_never_records_the_history_twice() {
+    let Some(h) = Harness::start().await else {
+        return;
+    };
+    let _limit = ShortReopenLimit::set();
+    let first = h.import("cc-slow").await;
+    assert!(
+        matches!(&first, Err(ImportAgentSessionError::Agent(message)) if message.contains("timed out")),
+        "{first:?}"
+    );
+
+    let while_loading = h.import("cc-slow").await;
+    assert!(
+        matches!(&while_loading, Err(ImportAgentSessionError::Agent(message))
+            if message.starts_with("ACP_IMPORT_STILL_LOADING")),
+        "{while_loading:?}"
+    );
+    assert!(h.persistence.list_sessions().is_empty());
+
+    let mut again = while_loading;
+    for _ in 0..50 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        again = h.import("cc-slow").await;
+        if again.is_ok() {
+            break;
+        }
+    }
+    let metadata = again.expect("the import works once the agent is through");
+    assert_eq!(metadata.message_count, 2, "one question, one answer");
+    h.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_long_history_that_keeps_coming_is_imported_whole() {
+    let Some(h) = Harness::start().await else {
+        return;
+    };
+    let _limit = ShortReopenLimit::set();
+    let metadata = h.import("cc-long").await.expect("import");
+    assert_eq!(metadata.message_count, 12);
+    h.finish().await;
+}
+
+fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+/// A host that dies during an import leaves half a chat on disk. The next start
+/// drops it, so the chat can be imported again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_start_after_a_crash_drops_the_unfinished_import_only() {
+    let Some(h) = Harness::start().await else {
+        return;
+    };
+    h.import("cc-ok").await.expect("a finished import");
+    let (acp, store, request) = (h.acp.clone(), h.persistence.clone(), h.request("cc-stall"));
+    let running = tokio::spawn(async move { import_agent_session(&acp, &store, request).await });
+    while h.persistence.metadata("cc-stall").is_err() {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    // What a host that is killed now leaves on disk.
+    let root = h.dir.join("after-crash");
+    copy_dir(&h.dir.join("sessions"), &root);
+    let restarted = SessionPersistence::open(root.clone()).await.unwrap();
+
+    assert!(restarted.metadata("cc-stall").is_err());
+    let listed: Vec<String> = restarted
+        .list_sessions()
+        .into_iter()
+        .map(|entry| entry.session_id)
+        .collect();
+    assert_eq!(listed, ["cc-ok"], "a finished import stays");
+    assert_eq!(restarted.metadata("cc-ok").unwrap().message_count, 6);
+    let folders = std::fs::read_dir(&root)
+        .unwrap()
+        .filter(|entry| entry.as_ref().unwrap().path().is_dir())
+        .count();
+    assert_eq!(folders, 1, "nothing of the unfinished import is left");
+
+    running
+        .await
+        .unwrap()
+        .expect("the running import is not disturbed");
+    h.finish().await;
 }
