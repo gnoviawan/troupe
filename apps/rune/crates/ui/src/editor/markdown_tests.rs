@@ -675,3 +675,26 @@ fn the_keyboard_find_and_go_to_line_show_where_they_went() {
     rt.key(key(Key::Enter, Mods::default()));
     shows(&mut rt, 5.0, 2);
 }
+
+/// The outline marks where the reader is. After a click on a heading that is the clicked one, not the one before it.
+#[test]
+fn a_clicked_outline_heading_is_the_marked_one_at_once() {
+    let path = "/p/marks.md";
+    let mut rt = open(path, "# Guide\n\n## Install\n\nText\n\n## Usage\n\nText\n\n## Limits\n");
+    let rows = ["1:Guide:0", "2:Install:0", "2:Usage:0", "2:Limits:0"];
+    let marked = |rt: &Runtime<Editors>| -> Vec<&str> {
+        rows.into_iter().filter(|row| row_info(rt, &format!("toc-row-{path}-{row}")).is_some_and(|e| e.item_selected)).collect()
+    };
+    for preview in [true, false] {
+        rt.update(|e, _| e.set_preview(path, preview));
+        rt.frame(0.05);
+        rt.frame(0.1);
+        for row in ["2:Usage:0", "1:Guide:0", "2:Limits:0", "2:Install:0"] {
+            let (x, y) = rt.find(&format!("toc-row-{path}-{row}")).unwrap_or_else(|| panic!("no row {row}"));
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(0.016);
+            assert_eq!(marked(&rt), [row], "document view {preview}: the next frame marks the clicked row");
+        }
+    }
+}

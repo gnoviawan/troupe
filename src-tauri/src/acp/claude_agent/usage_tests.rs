@@ -24,12 +24,22 @@ impl ClaudeRuntimeProbe for SignedIn {
 struct FakeProbe {
     calls: parking_lot::Mutex<Vec<Option<PathBuf>>>,
     fail_for: Option<PathBuf>,
+    /// What every probe answers instead, once set.
+    answer: parking_lot::Mutex<Option<Result<String, String>>>,
+    /// Holds each probe until the test lets it go.
+    gate: Option<tokio::sync::Semaphore>,
 }
 
 #[async_trait::async_trait]
 impl ClaudeUsageProbe for FakeProbe {
     async fn probe(&self, config_dir: Option<&Path>) -> Result<String, String> {
         self.calls.lock().push(config_dir.map(Path::to_path_buf));
+        if let Some(gate) = &self.gate {
+            gate.acquire().await.unwrap().forget();
+        }
+        if let Some(answer) = self.answer.lock().clone() {
+            return answer;
+        }
         if config_dir.is_some() && config_dir.map(Path::to_path_buf) == self.fail_for {
             return Err("Claude usage timed out".to_string());
         }
@@ -48,6 +58,10 @@ struct Host {
 }
 
 fn host(fail_work: bool) -> (Host, String) {
+    host_with(fail_work, None)
+}
+
+fn host_with(fail_work: bool, gate: Option<tokio::sync::Semaphore>) -> (Host, String) {
     let root = tempfile::tempdir().unwrap();
     let state = root.path().join("state");
     let accounts = Arc::new(ClaudeAccountStore::new(&state, root.path().join("shared")));
@@ -55,6 +69,8 @@ fn host(fail_work: bool) -> (Host, String) {
     let probe = Arc::new(FakeProbe {
         calls: parking_lot::Mutex::new(Vec::new()),
         fail_for: fail_work.then(|| accounts.config_dir(&work.id).unwrap()),
+        answer: parking_lot::Mutex::default(),
+        gate,
     });
     let mut service = ClaudeAgentService::with_adapters(
         Arc::new(InMemoryClaudeCredentialStore::default()),
@@ -117,4 +133,79 @@ async fn api_key_mode_reports_no_plan_limits_without_probing() {
         .all(|u| u.status == ClaudeUsageStatus::Unavailable));
     assert!(h.probe.calls.lock().is_empty());
     drop(h.root);
+}
+
+/// Moves an Account's last read back, as if `minutes` had passed.
+fn age(service: &ClaudeAgentService, id: &str, minutes: i64) {
+    let mut entries = service.usage.entries.lock();
+    let read = entries.get_mut(id).unwrap().last.as_mut().unwrap();
+    read.attempted_at -= minutes * 60_000;
+    read.usage.checked_at -= minutes * 60_000;
+}
+
+#[tokio::test]
+async fn a_failed_read_keeps_the_last_good_one_and_waits_before_the_next() {
+    let (h, _) = host(false);
+    h.service.accounts_usage(false).await.unwrap();
+    age(&h.service, "default", 6);
+    *h.probe.answer.lock() = Some(Err("Claude usage timed out".to_string()));
+    let calls = h.probe.calls.lock().len();
+
+    let usage = h.service.accounts_usage(false).await.unwrap();
+    assert_eq!(usage[0].status, ClaudeUsageStatus::Ok);
+    assert_eq!(usage[0].windows[0].percent, 10.0);
+    assert_eq!(h.probe.calls.lock().len(), calls + 1);
+
+    h.service.accounts_usage(false).await.unwrap();
+    assert_eq!(h.probe.calls.lock().len(), calls + 1);
+}
+
+#[tokio::test]
+async fn callers_at_the_same_time_share_one_probe() {
+    let (h, _) = host_with(false, Some(tokio::sync::Semaphore::new(0)));
+    let release = async {
+        tokio::task::yield_now().await;
+        h.probe.gate.as_ref().unwrap().add_permits(8);
+    };
+    let (a, b, ()) = tokio::join!(
+        h.service.accounts_usage(false),
+        h.service.accounts_usage(true),
+        release
+    );
+    assert_eq!(a.unwrap(), b.unwrap());
+    assert_eq!(h.probe.calls.lock().len(), 2, "one for each account");
+}
+
+const SIGNED_OUT: &str = r#"{"subscription_type":null,"rate_limits_available":false}"#;
+
+#[tokio::test]
+async fn a_signed_out_read_is_dropped_once_the_login_shows() {
+    let (h, work) = host(false);
+    *h.probe.answer.lock() = Some(Ok(SIGNED_OUT.to_string()));
+    let before = h.service.accounts_usage(false).await.unwrap();
+    assert_eq!(before[1].status, ClaudeUsageStatus::SignedOut);
+    *h.probe.answer.lock() = None;
+
+    // `SignedIn` confirms every login. The read is seconds old, which a forced
+    // read would reuse.
+    h.service.accounts_snapshot().await.unwrap();
+    let after = h.service.accounts_usage(true).await.unwrap();
+    let read = after.iter().find(|u| u.account_id == work).unwrap();
+    assert_eq!(read.status, ClaudeUsageStatus::Ok);
+}
+
+#[tokio::test]
+async fn a_probe_from_before_the_sign_in_does_not_come_back() {
+    let (h, _) = host_with(false, Some(tokio::sync::Semaphore::new(0)));
+    *h.probe.answer.lock() = Some(Ok(SIGNED_OUT.to_string()));
+    let sign_in = async {
+        tokio::task::yield_now().await;
+        h.service.usage.forget("default");
+        h.probe.gate.as_ref().unwrap().add_permits(8);
+    };
+    let (early, ()) = tokio::join!(h.service.accounts_usage(false), sign_in);
+    assert_eq!(early.unwrap()[0].status, ClaudeUsageStatus::SignedOut);
+    *h.probe.answer.lock() = None;
+    let late = h.service.accounts_usage(false).await.unwrap();
+    assert_eq!(late[0].status, ClaudeUsageStatus::Ok);
 }

@@ -88,6 +88,9 @@ pub fn failure_text(message: Option<&str>) -> &'static str {
     if raw.contains("ACP_IMPORT_INCOMPLETE") {
         return "Part of this chat's history could not be read.";
     }
+    if raw.contains("ACP_IMPORT_STILL_LOADING") {
+        return "The agent is still loading this chat. Try again in a moment.";
+    }
     let lower = raw.to_lowercase();
     if lower.contains("timed out") || lower.contains("timeout") || lower.contains("no answer within") {
         return "The agent took too long to respond.";

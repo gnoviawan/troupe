@@ -147,7 +147,7 @@ fn help(t: &Tokens, description: &str) -> El {
 fn stacked(t: &Tokens, key: &str, heading: Heading<'_>, actions: Vec<El>, content: Vec<El>) -> El {
     let mut head = row().key("head").w_full().min_h(28.0).items_center().justify_between().gap(12.0);
     if !heading.title.is_empty() || !heading.description.is_empty() {
-        let mut words = col().key("words").min_w(0.0).gap(4.0);
+        let mut words = col().key("words").min_w(0.0).shrink().gap(4.0);
         if !heading.title.is_empty() {
             words = words.child(title_line(t, heading));
         }

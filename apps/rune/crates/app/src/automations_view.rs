@@ -158,7 +158,7 @@ fn panel(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> El 
         .key("automations")
         .w_full()
         .h_full()
-        .fill(c.background)
+        .fill(ui::glass::pane(c.background))
         .child(aside)
         .child(
             scroll(

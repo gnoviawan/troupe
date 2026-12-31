@@ -56,7 +56,7 @@ fn lines(t: &Tokens, key: &str, printed: &str) -> El {
     let font = mono(12.0, 400.0, 19.2);
     let mut out = col().key(format!("{key}-output")).w_full().min_w(0.0).gap(2.0).px(12.0).py(10.0);
     // The hairline above the output (`shadow-[0_-0.5px_0_var(--border)]`).
-    out = out.fill(c.background).border_sides([0.5, 0.0, 0.0, 0.0], c.border);
+    out = out.fill(crate::glass::well(t, c.background)).border_sides([0.5, 0.0, 0.0, 0.0], c.border);
     for (n, line) in printed.lines().enumerate() {
         let ink = if n == 0 && line.starts_with("$ ") { c.muted_foreground } else { c.foreground };
         out = out.child(text(if line.is_empty() { " " } else { line }.to_owned()).font(font).color(ink).wrap());

@@ -108,7 +108,7 @@ pub(super) fn preview<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static
         .child(row().w_full().justify_center().child(page))
         .child(tail)
         .thin_bar(t);
-    col().w_full().grow(1.0).min_h(0.0).fill(c.background).child(viewport)
+    col().w_full().grow(1.0).min_h(0.0).fill(crate::glass::pane(c.background)).child(viewport)
 }
 
 /// Lines in source, as the code editor draws them without its gutter, `gap` below what is above.

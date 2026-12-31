@@ -133,6 +133,7 @@ mod drawn {
         background: Option<Command>,
         seen: Rc<std::cell::RefCell<Vec<String>>>,
         ring: Option<u64>,
+        opens_files: bool,
     }
 
     fn view(s: &S, _cx: &mut Cx<S>) -> El {
@@ -154,13 +155,13 @@ mod drawn {
             clips: None,
             ring: s.ring,
         };
-        let actions = Actions { toggle: Box::new(|s: &mut S| s.open = !s.open), expand_diff: Rc::new(|_, _| {}), open_file: None, open_image: None };
+        let actions = Actions { toggle: Box::new(|s: &mut S| s.open = !s.open), expand_diff: Rc::new(|_, _| {}), open_file: s.opens_files.then(|| -> super::super::tool_call::OpenFile<S> { Rc::new(|_, _, _| {}) }), open_image: None };
         card(theme::tokens("termul", true), "tool-x", &s.tool, shown, actions)
     }
 
     fn draw(tool: Value, duration_ms: Option<f64>, background: Option<Command>, open: bool) -> (Runtime<S>, Rc<std::cell::RefCell<Vec<String>>>) {
         let seen = Rc::new(std::cell::RefCell::new(Vec::new()));
-        let s = S { tool: serde_json::from_value(tool).unwrap(), open, duration_ms, background, seen: seen.clone(), ring: None };
+        let s = S { tool: serde_json::from_value(tool).unwrap(), open, duration_ms, background, seen: seen.clone(), ring: None, opens_files: false };
         let mut rt = Runtime::new(s, view, (360.0, 400.0), Env::new(true, 1.0));
         rt.frame(1.0 / 60.0);
         (rt, seen)
@@ -350,7 +351,7 @@ mod drawn {
     fn ringed(still: bool) -> Runtime<S> {
         crate::base::shimmer_text::sync_reduced_motion(still);
         let tool = json!({ "toolCallId": "x", "kind": "execute", "status": "in_progress", "rawInput": { "command": "bun run dev" } });
-        let s = S { tool: serde_json::from_value(tool).unwrap(), open: false, duration_ms: None, background: None, seen: Rc::default(), ring: Some(7) };
+        let s = S { tool: serde_json::from_value(tool).unwrap(), open: false, duration_ms: None, background: None, seen: Rc::default(), ring: Some(7), opens_files: false };
         let mut rt = Runtime::new(s, view, (360.0, 400.0), Env::new(true, 1.0));
         rt.frame(0.0);
         rt
@@ -411,5 +412,49 @@ mod drawn {
         rt.frame(1.0);
         assert!(ring_opacity(&rt).expect("the ring") > 0.99, "and level for the hold");
         crate::base::shimmer_text::sync_reduced_motion(false);
+    }
+    /// Open file is the one control at the row's end: what comes and goes before it (the time, the alert, the chevron)
+    /// must not move it from there.
+    #[test]
+    fn open_file_is_the_last_thing_on_a_tool_row() {
+        let tool = json!({ "toolCallId": "x", "kind": "read", "status": "failed", "rawInput": { "path": "/w/a.rs" }, "locations": [{ "path": "/w/a.rs" }],
+            "content": [{ "type": "content", "content": { "type": "text", "text": "no such file" } }] });
+        let (mut rt, _) = draw(tool, Some(2_449.0), None, false);
+        rt.state.opens_files = true;
+        rt.invalidate();
+        rt.frame(0.1);
+        let elements = rt.elements();
+        let open = elements.iter().find(|e| e.key.as_deref() == Some("tool-x-open")).expect("Open file").rect;
+        let row = elements.iter().find(|e| e.key.as_deref() == Some("tool-x-toggle")).expect("the row");
+        let time = elements.iter().find(|e| e.key.as_deref() == Some("tool-x-elapsed")).expect("the time").rect;
+        assert!(row.rect[0] + row.rect[2] <= time[0] + 0.5 && time[0] + time[2] <= open[0] + 0.5, "the time, then Open file: {time:?} {open:?}");
+        // The alert and the chevron have no key: everything else on the line ends before Open file starts.
+        let line = |e: &rune::ElementInfo| e.rect[1] < open[1] + open[3] && e.rect[1] + e.rect[3] > open[1] && e.rect[2] > 0.0 && e.rect[2] < 100.0;
+        let after: Vec<_> = elements.iter().filter(|e| line(e) && e.rect[0] >= open[0] + open[2] - 0.5).map(|e| (&e.path, e.rect)).collect();
+        assert!(after.is_empty(), "after Open file: {after:?}");
+        let middle = |e: &rune::ElementInfo| e.rect[0] + e.rect[2] / 2.0;
+        let between = elements.iter().filter(|e| line(e) && middle(e) > time[0] + time[2] && middle(e) < open[0]).count();
+        assert_eq!(between, 2, "the alert and the chevron stand between the time and Open file");
+    }
+
+    /// Agents send kinds of results this app does not know yet. What reads as text shows; a bare "[resource]" would only
+    /// puzzle the reader.
+    #[test]
+    fn a_result_of_an_unknown_kind_shows_its_text_or_nothing() {
+        let items = json!([
+            { "type": "hologram", "text": "readable words" },
+            { "type": "hologram", "message": { "text": "words one level down" } },
+            { "type": "hologram", "blob": "AAAA" },
+            { "type": "content" },
+            { "blob": "BBBB" },
+        ]);
+        let (rt, _) = draw(json!({ "toolCallId": "x", "kind": "other", "title": "Look", "status": "completed", "content": items }), None, None, true);
+        let shown = texts(&rt);
+        for words in ["readable words", "words one level down"] {
+            assert!(shown.contains(&words.to_owned()), "{words}: {shown:?}");
+        }
+        for word in ["hologram", "[", "AAAA", "BBBB", "content"] {
+            assert!(!shown.iter().any(|t| t.contains(word)), "{word} shows: {shown:?}");
+        }
     }
 }

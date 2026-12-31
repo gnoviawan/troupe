@@ -986,6 +986,11 @@ impl State {
             } => self.acp_step(model::acp::Event::AgentsWatchState(state)),
             Output::WatchDelta {
                 watch: WsWatchName::Agents,
+                mut delta,
+                ..
+            } if delta["event"] == "codex_usage_update" => self.codex_usage_pushed(delta["payload"].take()),
+            Output::WatchDelta {
+                watch: WsWatchName::Agents,
                 delta,
                 ..
             } => self.acp_step(model::acp::Event::AgentsWatchDelta(delta)),

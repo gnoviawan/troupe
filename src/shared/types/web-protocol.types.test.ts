@@ -96,8 +96,8 @@ describe('web-protocol.types — event/request type registries (AC2)', () => {
     expect(WS_REQUEST_TYPES).toContain('get_session_payload')
   })
 
-  it('exports exactly 202 request types, including Crew approvals, routines, group chats, hand-offs, initiative and per-device approve', () => {
-    expect(WS_REQUEST_TYPES).toHaveLength(202)
+  it('exports exactly 203 request types, including Crew approvals, routines, group chats, hand-offs, initiative and per-device approve', () => {
+    expect(WS_REQUEST_TYPES).toHaveLength(203)
     const expected = [
       'connect.status',
       'connect.link',
@@ -275,6 +275,7 @@ describe('web-protocol.types — event/request type registries (AC2)', () => {
       'claude_account_login',
       'list_codex_accounts',
       'list_codex_usage',
+      'list_token_usage',
       'set_default_codex_account',
       'set_project_codex_account',
       'set_chat_codex_account',

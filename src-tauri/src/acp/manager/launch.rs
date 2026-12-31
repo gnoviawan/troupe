@@ -89,6 +89,7 @@ impl AcpManager {
         let mut launches = self.launches.lock();
         launches.retain(|id, _| agents.contains_key(id));
         if agents.contains_key(agent_id) {
+            self.codex_agent.note_live_agent(agent_id, &launch.codex);
             launches.insert(agent_id.clone(), launch);
         }
     }

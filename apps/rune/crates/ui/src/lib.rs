@@ -26,6 +26,7 @@ pub mod editor;
 pub mod explorer;
 pub mod git;
 pub mod github;
+pub mod glass;
 pub mod glow;
 pub mod mobile;
 pub mod overlay;
