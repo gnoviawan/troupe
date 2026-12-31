@@ -7,6 +7,7 @@ pub mod da_filter;
 pub mod env_expand;
 pub mod env_refresh;
 pub mod manager;
+pub mod queued_writer;
 pub mod session_protocol;
 
 #[cfg(target_os = "windows")]

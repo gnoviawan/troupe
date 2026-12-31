@@ -147,7 +147,9 @@ impl PtyManager {
             };
 
             // Create terminal instance
-            let writer = Arc::new(AsyncMutex::new(Some(writer)));
+            let writer = QueuedWriter::start(&id, writer)
+                .map_err(|e| format!("Failed to start the PTY writer: {e}"))?;
+            let writer = Arc::new(AsyncMutex::new(Some(Box::new(writer) as Box<dyn Write + Send>)));
             let instance = Arc::new(TerminalInstance {
                 id: id.clone(),
                 project_id: options.project_id.clone(),
@@ -315,7 +317,9 @@ impl PtyManager {
                 .take_writer()
                 .map_err(|e| format!("Failed to get PTY writer: {}", e))?;
 
-            let writer = Arc::new(AsyncMutex::new(Some(writer)));
+            let writer = QueuedWriter::start(&id, writer)
+                .map_err(|e| format!("Failed to start the PTY writer: {e}"))?;
+            let writer = Arc::new(AsyncMutex::new(Some(Box::new(writer) as Box<dyn Write + Send>)));
             let session_gate = Arc::new(SessionGate::new(writer.clone()));
             if let crate::pty::session_protocol::inject::InjectionPlan::Inject(injection) =
                 &session_integration

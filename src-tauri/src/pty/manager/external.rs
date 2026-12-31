@@ -44,7 +44,9 @@ impl PtyManager {
             rows,
         } = terminal;
 
-        let writer = Arc::new(AsyncMutex::new(Some(writer)));
+        let writer = QueuedWriter::start(&id, writer)
+            .map_err(|e| format!("Failed to start the PTY writer: {e}"))?;
+        let writer = Arc::new(AsyncMutex::new(Some(Box::new(writer) as Box<dyn Write + Send>)));
         let instance = Arc::new(TerminalInstance {
             id: id.clone(),
             project_id: None,
