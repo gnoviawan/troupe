@@ -178,6 +178,19 @@ enum WsLedgerKind {
     Raw(String),
 }
 
+impl WsLedgerKind {
+    /// Nobody decided on a name that this client's schema does not have, so it counts as harm.
+    fn runs_twice_with_harm(&self) -> bool {
+        match self {
+            Self::Typed(kind) => runs_twice_with_harm(*kind),
+            Self::Raw(name) => {
+                let known = WsRequestType::ALL.iter().find(|kind| kind.as_str() == name);
+                known.is_none_or(|kind| runs_twice_with_harm(*kind))
+            }
+        }
+    }
+}
+
 /// CAP-3 lifecycle frames: id-less, unanswered, read by the host's watchdog only.
 pub const BACKGROUND_FRAME: &str = r#"{"type":"background"}"#;
 pub const FOREGROUND_FRAME: &str = r#"{"type":"foreground"}"#;
@@ -816,10 +829,15 @@ impl WsClient {
         let Some(socket) = self.link.live() else {
             return;
         };
-        for call in self.ledger.lapsed(|kind| runs_twice_with_harm(*kind)) {
+        for (call, given_up) in self.ledger.lapsed(WsLedgerKind::runs_twice_with_harm) {
             log::warn!("[client] a request was not sent again: the host may have forgotten that it had it");
+            // Who sends by name knows `closed` as "it may have happened".
+            let code = match given_up.kind {
+                WsLedgerKind::Typed(_) => WsErrorCode::OutcomeUnknown.as_str(),
+                WsLedgerKind::Raw(_) => "closed",
+            };
             let error = WsError {
-                code: WsErrorCode::OutcomeUnknown.as_str().into(),
+                code: code.into(),
                 message: "Troupe was offline too long to know whether this went through. Check before you try again.".into(),
                 details: None,
             };
@@ -1566,6 +1584,17 @@ pub(crate) fn runs_twice_with_harm(kind: WsRequestType) -> bool {
         StartCodexAccountLogin | StartAntigravityAccountLogin | AuthenticateAgent | SshSessionOpen => true,
         // By then another file can be at the path.
         SftpUpload | SftpDownload | SftpDelete | SftpRename => true,
+        // A teammate does it twice, or is asked twice.
+        CrewRoutineRunNow | CrewRoutineAsk | CrewIdeaStart | CrewMemberMemoryTidy => true,
+        // A second one is there, or one that somebody removed since is back.
+        CrewRoutineSave | CrewLookSave | CrewSkillWrite | CrewSkillGive | CrewMemberMemoryAdd => true,
+        // What somebody decided since is taken back: what a teammate may do alone, what it reaches,
+        // whether it works at all.
+        CrewRuleSetEnabled | CrewRoutineApprove | CrewRoutineSetEnabled | CrewAddressForget => true,
+        CrewFolderAdd | CrewFolderRemove | DeviceSetCanApprove | CrewSetPaused | CrewTopicUnmute => true,
+        CrewMemberUpsert | CrewMemberLetGo | CrewGroupUpsert | CrewSkillSet | CrewSkillUndo => true,
+        CrewMemberMemoryRemove | CrewMemberMemoryEverywhere | CrewRememberedSet => true,
+        CrewMessengerConnect | CrewMessengerSet | CrewMessengerDisconnect => true,
         _ => false,
     }
 }

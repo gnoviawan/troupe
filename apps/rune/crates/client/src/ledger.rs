@@ -179,13 +179,13 @@ impl<K: Clone> Ledger<K> {
 
     /// Takes out the ledgered requests that `can_lapse` and that the host can have run and forgotten
     /// since. One that never went out stays, as it can't have run.
-    pub fn lapsed(&mut self, can_lapse: impl Fn(&K) -> bool) -> Vec<CallId> {
+    pub fn lapsed(&mut self, can_lapse: impl Fn(&K) -> bool) -> Vec<(CallId, Call<K>)> {
         let now = wall_ms();
         let old = |c: &Call<K>| c.known_at.is_some_and(|at| now.saturating_sub(at) > RESEND_WINDOW_MS);
-        let lapsed: Vec<CallId> =
-            self.calls.iter().filter(|(_, c)| c.state == CallState::Queued && can_lapse(&c.kind) && old(c)).map(|(id, _)| *id).collect();
-        self.calls.retain(|id, _| !lapsed.contains(id));
-        lapsed
+        let is_lapsed = |c: &Call<K>| c.state == CallState::Queued && can_lapse(&c.kind) && old(c);
+        let (lapsed, kept): (BTreeMap<_, _>, BTreeMap<_, _>) = std::mem::take(&mut self.calls).into_iter().partition(|(_, c)| is_lapsed(c));
+        self.calls = kept;
+        lapsed.into_iter().collect()
     }
 
     /// The socket died. Ledgered requests wait for the next one; the
