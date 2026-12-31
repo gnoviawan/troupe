@@ -1,29 +1,22 @@
 #!/usr/bin/env bash
 # The real app on a booted simulator against a real troupe-server on this Mac: how fast it starts, then a
-# filmed walk (AppTests). The computer, its chats and its agents are those of the Android suite
-# (apps/android/e2e/server-fixture.ts).
+# filmed walk (AppTests).
 # Env: UDID, OUT (where the evidence goes), DERIVED (what build-for-testing used), TROUPE_SERVER_BIN,
 # CONFIGURATION (Debug, or Release).
 set -uo pipefail
 ios="$(cd "$(dirname "$0")/.." && pwd)"
 walk="$(mktemp -d)"
-mkdir -p "$OUT/server"
-
-# The server looks for gh in Homebrew's folder too, and the fixture ends when it finds the real one: `brew unlink gh` first.
-E2E_PUBLIC_BASE=http://127.0.0.1:8188 E2E_OUT="$OUT/server" bun "$ios/../android/e2e/server-fixture.ts" >"$OUT/server/fixture.log" 2>&1 &
-server=$!
-trap 'kill "$server" 2>/dev/null' EXIT
-for _ in $(seq 1 180); do
-  [ -f "$OUT/server/fixture-ready" ] || { kill -0 "$server" 2>/dev/null && sleep 1; }
-done
-[ -f "$OUT/server/fixture-ready" ] || { echo "::error::The server did not start"; cat "$OUT/server/fixture.log"; exit 1; }
+mkdir -p "$OUT"
+# shellcheck source=computer.sh
+source "$ios/e2e/computer.sh"
+start_computer "$OUT/server"
 
 xcrun simctl status_bar "$UDID" override --time 9:41 --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3
 xcrun simctl ui "$UDID" appearance dark
 # Else the first keyboard shows a lesson about sliding over the letters in place of its keys.
 xcrun simctl spawn "$UDID" defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true
 
-TEST_RUNNER_WALK_DIR="$walk" TEST_RUNNER_COMPUTER=http://127.0.0.1:8190 xcodebuild test-without-building -project "$ios/Troupe.xcodeproj" -scheme Troupe -configuration "${CONFIGURATION:-Debug}" \
+TEST_RUNNER_WALK_DIR="$walk" TEST_RUNNER_COMPUTER="$COMPUTER" xcodebuild test-without-building -project "$ios/Troupe.xcodeproj" -scheme Troupe -configuration "${CONFIGURATION:-Debug}" \
   -only-testing:TroupeUITests/AppTests \
   -destination "id=$UDID" -derivedDataPath "$DERIVED" -resultBundlePath "$OUT/app.xcresult" >"$OUT/app.log" 2>&1 &
 test=$!

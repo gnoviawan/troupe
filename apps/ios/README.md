@@ -25,6 +25,6 @@ iPhone gives the shared app. Opened with the argument `-tour` it shows the parts
   agents of the Android suite (`apps/android/e2e/server-fixture.ts`). It also measures a cold start.
 - `ci/walk.sh`, the parts of the design system.
 
-A run by hand can walk only (`-f walk=true`), build Release (`-f configuration=Release`), take the Kotlin
+A run by hand can walk only (`-f only=walk`), build Release (`-f configuration=Release`), take the Kotlin
 framework of an earlier run (`-f framework_from=<run>`), which saves most of the time when nothing in
 `apps/android` changed, and links the app for a phone.
