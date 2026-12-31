@@ -287,6 +287,9 @@ fn surface(t: &Tokens, spec: &Spec, inert: bool, card: El) -> El {
         return card.radius(RADIUS).fill(c.card).border(0.5, c.border);
     }
     let card = card.radius(RADIUS).float_fill(t, c.popover).focus_ring_for(format!("{}-field", spec.key), 1.0, -1.0, c.focus_ring);
+    if !spec.busy && crate::glass::on() {
+        return crate::glass::lit(t, card);
+    }
     if !spec.busy {
         return shadows(card, &t.shadows.shadow_control);
     }

@@ -58,3 +58,33 @@ fn a_cached_chat_row_builds_again_when_glass_turns_on() {
     with(Glass { on: true, desktop: false, opacity: 1.0 }, || assert_ne!(crate::markdown::probe::tokens_id(t), solid));
     assert_eq!(crate::markdown::probe::tokens_id(t), solid);
 }
+
+#[test]
+fn neutrals_turn_to_ink_that_looks_the_same_on_the_theme_s_ground() {
+    let encode = rune::color::extended_srgb_encode;
+    for t in dark() {
+        assert!(std::ptr::eq(tokens(t), t), "{}: the theme's own without glass", t.id);
+        with(Glass { on: true, desktop: false, opacity: 1.0 }, || {
+            let glass = tokens(t);
+            let ink = glass.colors.rail_keycap_fill;
+            assert!(ink.a < 0.5, "{}: {}", t.id, ink.a);
+            let over = |c: fn(Color) -> f32| encode(c(ink)) * ink.a + encode(c(t.colors.background)) * (1.0 - ink.a);
+            let mean = (over(|c| c.r) + over(|c| c.g) + over(|c| c.b)) / 3.0;
+            let solid = t.colors.rail_keycap_fill;
+            let was = (encode(solid.r) + encode(solid.g) + encode(solid.b)) / 3.0;
+            assert!((mean - was).abs() < 0.01, "{}: {mean} was {was}", t.id);
+            assert_eq!(glass.colors.background, t.colors.background, "{}: never translucent", t.id);
+        });
+    }
+}
+
+#[test]
+fn the_card_thickens_as_the_window_thins() {
+    let t = theme::tokens("termul", true);
+    let at = |opacity| {
+        sync(Glass { on: true, desktop: true, opacity });
+        card(t).a
+    };
+    assert!(at(0.15) > at(0.5) && at(0.5) > at(0.85));
+    sync(Glass::default());
+}

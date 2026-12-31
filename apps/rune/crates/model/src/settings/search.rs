@@ -18,7 +18,7 @@ pub struct Entry {
     pub runtime: Runtime,
 }
 
-/// Which runtimes draw a row (`DESKTOP_ONLY_ANCHORS`, `WEB_ONLY_ANCHORS`).
+/// Which runtimes draw a row (`DESKTOP_ONLY_ANCHORS`, `WEB_ONLY_ANCHORS`, the translucent rail).
 /// An entry whose row this client does not draw yet is `Unported`, so search never offers a
 /// result that leads nowhere.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,6 +26,8 @@ pub enum Runtime {
     Any,
     Desktop,
     Web,
+    /// The macOS desktop only. The translucent sidebar row is hidden on Windows, Linux and the web.
+    Macos,
     /// A row this client does not draw yet. Paired devices stay here until that screen lands.
     Unported,
 }

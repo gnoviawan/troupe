@@ -143,52 +143,6 @@ fn background_sync(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<E
     )
 }
 
-/// The Glass switch and its opacity. Light themes and the phone layout stay solid, so there the
-/// controls keep their values and say why they are off.
-fn glass_rows(s: &State, t: &'static Tokens, phone: bool) -> [El; 2] {
-    use ui::glass::{OPACITY_MAX, OPACITY_MIN};
-    let on = s.glass_setting();
-    let usable = t.dark && !phone;
-    let desktop = cfg!(any(target_os = "macos", target_os = "windows")) && !cfg!(target_arch = "wasm32");
-    let about = if phone {
-        "Not available on this screen size."
-    } else if !t.dark {
-        "Available with a dark theme."
-    } else if desktop {
-        "Show the blurred desktop through the window, and frost menus and dialogs."
-    } else {
-        "Frost menus, dialogs and the composer. The window itself stays solid here."
-    };
-    let toggle = ui::settings::switch_row_with(t, "glass", "Glass", about, on, !usable, move |e| {
-        e.on_press(move |s: &mut State| s.set_setting(crate::glass::ON, json!(!on)))
-    });
-    let opacity = s.glass_opacity();
-    let track = rune_kit::Slider::new("glass-opacity-slider", opacity as f32)
-        .range(OPACITY_MIN as f32..=OPACITY_MAX as f32)
-        .step(1.0)
-        .keyboard_step(5.0)
-        .label("Glass opacity")
-        .hide_label()
-        .value_text(format!("{opacity:.0}%"))
-        .width(160.0)
-        .control_size(if ui::pointer::coarse() { rune_kit::ControlSize::ExtraLarge } else { rune_kit::ControlSize::Small })
-        .disabled(!(usable && on && desktop))
-        .on_change(|s: &mut State, at: f32, done| {
-            let at = f64::from(at).round();
-            if done {
-                s.glass.drag = None;
-                s.set_setting(crate::glass::OPACITY, json!(at));
-            } else {
-                s.glass.drag = Some(at);
-            }
-        })
-        .build(theme::kit(&t.family, t.dark));
-    let value = text(format!("{opacity:.0}%")).font(TEXT_XS_MEDIUM).color(t.colors.foreground).single_line().a11y_hidden();
-    let control = row().gap(12.0).items_center().child(track).child(row().w(36.0).justify_end().child(value));
-    let about = if desktop { "How much of the desktop the window covers." } else { "Applies to the macOS and Windows apps." };
-    [toggle, setting(t, "glass-opacity", "Glass opacity", about, Some(control))]
-}
-
 fn preferences(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> Vec<El> {
     let theme_name = s.tokens().name.clone();
     let change = Button::new("Change theme")
@@ -236,7 +190,23 @@ fn preferences(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) 
             Some(zoom_stepper),
         ),
     ];
-    appearance_rows.extend(glass_rows(s, t, phone));
+    if cfg!(target_os = "macos") {
+        let on = s.settings.get("translucentRail") == &Value::Bool(true);
+        appearance_rows.push(switch_row(
+            t,
+            "translucent-rail",
+            "Translucent sidebar",
+            "Show the desktop through the project sidebar, like Finder. Chats, terminals and editors stay solid.",
+            on,
+            move |e| {
+                e.on_press(move |s: &mut State| {
+                    let enabled = !on;
+                    log::info!("[settings] translucent sidebar {}", if enabled { "enabled" } else { "disabled" });
+                    s.set_setting("translucentRail", json!(enabled));
+                })
+            },
+        ));
+    }
     let appearance = described(
         t,
         "appearance",

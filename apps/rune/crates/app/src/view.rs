@@ -175,6 +175,7 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
     s.session.chat.motion.observe(cx.is_reduced_motion());
     s.rail.drag.desktop.set(!phone);
     s.glass_sync(cx, phone);
+    let t = ui::glass::tokens(t);
     let mut root = row().key(ROOT).w_full().h_full().fill(t.colors.background);
     if let Some(screen) = crate::first_run_view::screen(s, t, phone, layer) {
         // Onboarding's project step opens the new project modal over its screen.
@@ -226,8 +227,12 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
         s.sync_card_pages(cx, true);
         return root.child(banded(not_found(t, path), caption));
     }
+    let glass_rail = !phone && glass_rail(s);
     if ui::glass::on() {
         root = glass_root(t);
+    } else if glass_rail {
+        // The root fill would hide the desktop behind the sidebar. The shell row paints it.
+        root = row().key(ROOT).w_full().h_full();
     }
     let root = if phone {
         let main = if s.route == Route::Snapshots { crate::snapshots_view::page(s, t, true, 0.0) } else { crate::screen_swap::land_phone(s, workspace_main(s, t, layer)) };
@@ -236,7 +241,7 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
         if !s.layout.record.rail_expanded {
             hide_traffic_lights(cx);
         }
-        root.children(desktop_frame(s, t, cx, caption, layer))
+        root.children(desktop_frame(s, t, cx, caption, glass_rail, layer))
     };
     crate::rail_menus::build(s, t, layer);
     crate::import_chats_view::build(s, t, phone, layer);
@@ -407,6 +412,12 @@ fn editor_body(s: &State, t: &'static Tokens, tab: &model::workspace::Tab, phone
         .or_else(|| ui::editor::view_with(s, editors, editors_mut, t, file_path, &host))
 }
 
+/// The macOS translucent sidebar is on, without Glass, which covers it. The window is
+/// transparent; only this rail lets the desktop through.
+fn glass_rail(s: &State) -> bool {
+    cfg!(target_os = "macos") && !ui::glass::on() && s.settings.get("translucentRail") == &Value::Bool(true)
+}
+
 /// The window's ground under glass: the system's material, the theme's tint over it, and the wash
 /// the rail, the tool strip and the gaps round the card share.
 fn glass_root(t: &Tokens) -> El {
@@ -418,7 +429,9 @@ fn glass_root(t: &Tokens) -> El {
     if cfg!(target_os = "macos") && ui::glass::look().desktop {
         root = root.system_material(rune::SystemMaterial::Popover);
     }
-    root.child(layer("glass-tint", ui::glass::window(t))).child(layer("glass-wash", ui::glass::wash(t)))
+    let [top, bottom] = ui::glass::wash(t);
+    let wash = layer("glass-wash", rune::Color::TRANSPARENT).linear_gradient(180.0, [(0.0, top), (1.0, bottom)]);
+    root.child(layer("glass-tint", ui::glass::window(t))).child(wash)
 }
 
 /// The desktop shell. `caption.width` is the caption buttons' width: the side panel's header ends
@@ -428,13 +441,14 @@ fn desktop_frame(
     t: &'static Tokens,
     cx: &Cx<State>,
     caption: Caption,
+    glass_rail: bool,
     layer: &mut Vec<El>,
 ) -> Vec<El> {
     let glass = ui::glass::on();
     let (lights, caption) = (caption.lights, caption.width);
     let expanded = s.layout.record.rail_expanded;
     let side = s.layout.record.side_panel_visible && s.side_panel_tab().is_some();
-    let mut parts = vec![rail(s, t, !expanded, cx.is_reduced_motion(), s.width(Edge::Rail) as f32, lights, layer)];
+    let mut parts = vec![rail(s, t, !expanded, cx.is_reduced_motion(), s.width(Edge::Rail) as f32, glass_rail, lights, layer)];
     // The rail's divider (`main`'s `border-l`). A Rune border takes no layout space and the
     // main area's fills would cover it, so the row keeps a 1 pt strip for it, as CSS does,
     // whichever screen the main area shows (workspace, snapshots, SSH, a quick chat).
@@ -445,6 +459,9 @@ fn desktop_frame(
         .min_w(0.0);
     if !glass {
         shell_row = shell_row.pl(DIVIDER).border_sides([0.0, 0.0, 0.0, DIVIDER], t.colors.border);
+    }
+    if glass_rail {
+        shell_row = shell_row.fill(t.colors.background);
     }
     let mut panes = vec![main_area(s, t, cx, if side { 0.0 } else { caption }, layer)];
     if side {
@@ -468,8 +485,8 @@ fn glass_card(t: &Tokens, panes: Vec<El>) -> El {
         .min_w(0.0)
         .radius(CARD_RADIUS)
         .fill(ui::glass::card(t))
-        .border(1.0, t.colors.foreground.alpha(0.06))
         .child(inside);
+    let card = ui::glass::lit(t, card);
     el().key("glass-card-gap").grow(1.0).h_full().min_w(0.0).py(CARD_GAP).child(card)
 }
 
@@ -521,12 +538,22 @@ fn rail(
     collapsed: bool,
     still: bool,
     width: f32,
+    glass: bool,
     lights: f32,
     layer: &mut Vec<El>,
 ) -> El {
     let width = if collapsed { COLLAPSED_RAIL } else { width };
-    let nav = col().key("shell-rail").role("navigation").label("Projects").w(width).h_full().clip_rounded(0.0);
-    let mut nav = nav.fill(ui::glass::pane(t.colors.rail_ground)).child(crate::rail_view::body(s, t, collapsed, still, Some(rail_toggle(t, !collapsed)), lights, layer));
+    let mut nav = col().key("shell-rail").role("navigation").label("Projects").w(width).h_full().clip_rounded(0.0);
+    // Popover is the behind-window material this Rune pin draws. A 60% rail-ground tint keeps
+    // the rows readable and the rail apart from the main area.
+    nav = if glass {
+        nav.system_material(rune::SystemMaterial::Popover).child(
+            el().key("rail-tint").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).fill(t.colors.rail_ground.alpha(0.6)).a11y_hidden(),
+        )
+    } else {
+        nav.fill(ui::glass::pane(t.colors.rail_ground))
+    };
+    let mut nav = nav.child(crate::rail_view::body(s, t, collapsed, still, Some(rail_toggle(t, !collapsed)), lights, layer));
     if !collapsed {
         nav = nav.child(
             shell::resize_handle(t, "Resize projects rail")

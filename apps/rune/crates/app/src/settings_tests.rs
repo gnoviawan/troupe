@@ -113,7 +113,7 @@ fn open_links_in_writes_link_open_mode() {
         present(&rt, "link-open-mode"),
         "the desktop preferences page draws the row"
     );
-    assert!(!present(&rt, "translucent-rail"), "Glass replaced it");
+    assert!(!present(&rt, "translucent-rail") || cfg!(target_os = "macos"));
     tap(&mut rt, "select-link-open-mode-trigger");
     tap(&mut rt, "option1");
     assert_eq!(

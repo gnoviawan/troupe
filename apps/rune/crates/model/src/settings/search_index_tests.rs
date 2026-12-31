@@ -64,14 +64,10 @@ fn ours(index: &[Entry]) -> Vec<(String, String, String, Vec<String>)> {
 #[test]
 fn the_app_index_is_reacts() {
     // React's Remote access page (#2852) is in: every row, Remote access included, matches.
-    // Glass is Rune's alone (#4118): its two rows stand where React keeps "Translucent sidebar".
-    let mut react = react_entries("app-preferences/search-index.ts", "APP_PREF_SEARCH_INDEX: SettingsSearchEntry[] = [");
-    let mut rune = ours(&APP);
-    let replaced = react.iter().position(|e| e.1 == "Translucent sidebar").expect("React's row");
-    react.remove(replaced);
-    let glass: Vec<_> = rune.drain(replaced..replaced + 2).map(|e| e.1).collect();
-    assert_eq!(glass, ["Glass", "Glass opacity"]);
-    assert_eq!(rune, react);
+    // Glass is Rune's alone (#4118), so its rows are the only ones React lacks.
+    let (glass, shared): (Vec<_>, Vec<_>) = ours(&APP).into_iter().partition(|e| e.1.starts_with("Glass"));
+    assert_eq!(glass.iter().map(|e| (e.0.as_str(), e.1.as_str())).collect::<Vec<_>>(), [("experimental", "Glass"), ("experimental", "Glass opacity")]);
+    assert_eq!(shared, react_entries("app-preferences/search-index.ts", "APP_PREF_SEARCH_INDEX: SettingsSearchEntry[] = ["));
 }
 
 #[test]
@@ -90,7 +86,7 @@ fn each_runtime_lists_only_the_rows_it_draws() {
     for only_web in ["Server", "Who can connect", "Server version"] {
         assert!(web.contains(&only_web) && !desktop.contains(&only_web), "{only_web}");
     }
-    // The terminal renderer is not drawn.
+    // The terminal renderer is not drawn. The translucent sidebar is macOS desktop only.
     assert!(!desktop.contains(&"Renderer") && !web.contains(&"Renderer"));
     // Remote access draws every row on both clients (`settings_remote_access_view.rs`, #2840):
     // Tunnel address, Connect another device and Paired devices left About.
@@ -116,10 +112,13 @@ fn each_runtime_lists_only_the_rows_it_draws() {
         assert!(!APP.iter().any(|e| e.label == gone), "{gone} left the index");
     }
     assert!(APP.iter().all(|e| e.page != "troupe-connect"), "the old page id is only an alias");
-    assert!(!APP.iter().any(|e| e.label == "Translucent sidebar"), "Glass replaced it");
-    assert!(desktop.contains(&"Glass") && web.contains(&"Glass"));
+    assert!(!web.contains(&"Translucent sidebar"));
+    assert!(super::listed(false, true).iter().any(|e| e.label == "Translucent sidebar"));
+    assert!(!super::listed(false, false).iter().any(|e| e.label == "Translucent sidebar"));
+    assert_eq!(cfg!(target_os = "macos"), desktop.contains(&"Translucent sidebar"));
     let drawn = APP.iter().filter(|e| e.runtime != Runtime::Unported).count();
-    assert_eq!(desktop.len() + web.iter().filter(|l| !desktop.contains(l)).count(), drawn);
+    let hidden_here = usize::from(!cfg!(target_os = "macos"));
+    assert_eq!(desktop.len() + web.iter().filter(|l| !desktop.contains(l)).count(), drawn - hidden_here);
     assert_eq!(project().len(), PROJECT.len());
 }
 

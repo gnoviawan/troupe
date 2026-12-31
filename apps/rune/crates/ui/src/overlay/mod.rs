@@ -311,6 +311,9 @@ fn popover_shadow(t: &Tokens) -> Vec<rune::Shadow> {
 /// The popover surface at `radius`, with a 0.5 edge: every menu, picker and popover.
 pub fn popover_surface(t: &Tokens, e: El, radius: f32) -> El {
     let e = e.radius(radius).float_fill(t, t.colors.popover).border(0.5, crate::glass::line(t, t.colors.popover_edge));
+    if crate::glass::on() {
+        return crate::glass::lit(t, e);
+    }
     shadows(e, &popover_shadow(t))
 }
 

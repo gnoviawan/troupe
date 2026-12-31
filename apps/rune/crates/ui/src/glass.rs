@@ -6,8 +6,9 @@
 //! menu and card would otherwise carry it.
 
 use std::cell::Cell;
+use std::sync::OnceLock;
 
-use rune::{BackdropBlur, Color, El};
+use rune::{BackdropBlur, Color, El, Shadow};
 use theme::Tokens;
 
 /// The window tint's range and default, in percent.
@@ -61,14 +62,68 @@ pub fn window(t: &Tokens) -> Color {
     if look.on && look.desktop { t.colors.background.alpha(look.opacity) } else { t.colors.background }
 }
 
-/// The wash that lifts the rail, the tool strip and the gaps round the card off the card.
-pub fn wash(t: &Tokens) -> Color {
-    t.colors.foreground.alpha(0.05)
+/// The wash that lifts the rail, the tool strip and the gaps round the card off the card, from
+/// the top of the window to its bottom.
+pub fn wash(t: &Tokens) -> [Color; 2] {
+    [0.075, 0.03].map(|a| t.colors.foreground.alpha(a))
 }
 
-/// The inset card's own fill: a shade deeper than the washed window round it.
+/// The inset card's own fill: a shade deeper than the washed window round it. It thickens as the
+/// window thins, so what is read stays readable while the chrome round it clears.
 pub fn card(t: &Tokens) -> Color {
-    t.colors.background.mix(Color::BLACK, 0.5).alpha(0.4)
+    t.colors.background.mix(Color::BLACK, 0.5).alpha(0.4 + 0.4 * (1.0 - look().opacity))
+}
+
+/// `solid` as the least of `ink` that looks the same over `ground`, so glass shows through it.
+fn as_ink(solid: Color, ink: Color, ground: Color) -> Color {
+    let encode = rune::color::extended_srgb_encode;
+    let sum = |c: Color| encode(c.r) + encode(c.g) + encode(c.b);
+    let (from, to) = (sum(ground), sum(ink));
+    ink.alpha(((sum(solid) - from) / (to - from)).clamp(0.0, 1.0))
+}
+
+/// `t` as it paints on glass: its neutral controls and edges turn from solid greys into
+/// translucent ink, and quiet text comes up a step, since the ground behind it varies.
+///
+/// `border`, `muted`, `secondary` and `card` stay solid: call sites set their alpha themselves,
+/// or cover scrolled content with them.
+pub fn tokens(t: &'static Tokens) -> &'static Tokens {
+    static ALL: OnceLock<Vec<Tokens>> = OnceLock::new();
+    if !on() {
+        return t;
+    }
+    ALL.get_or_init(|| theme::all().iter().map(on_glass).collect()).iter().find(|g| g.id == t.id).unwrap_or(t)
+}
+
+fn on_glass(t: &Tokens) -> Tokens {
+    let mut out = t.clone();
+    let (ink, ground) = (t.colors.foreground, t.colors.background);
+    let c = &mut out.colors;
+    for neutral in [
+        &mut c.control_fill,
+        &mut c.control_fill_hover,
+        &mut c.keycap_fill,
+        &mut c.rail_keycap,
+        &mut c.rail_keycap_fill,
+        &mut c.rail_fill,
+        &mut c.rail_edge,
+        &mut c.rail_segment_active,
+        &mut c.rail_segment_hover,
+        &mut c.popover_edge,
+        &mut c.field_border,
+        &mut c.input,
+    ] {
+        *neutral = as_ink(*neutral, ink, ground);
+    }
+    c.muted_foreground = c.muted_foreground.mix(ink, 0.25);
+    c.disabled_foreground = c.disabled_foreground.mix(ink, 0.12);
+    out
+}
+
+/// The edge light falls on: a soft drop shadow and a hairline that is brighter along the top.
+pub fn lit(t: &Tokens, e: El) -> El {
+    let ink = t.colors.foreground;
+    e.border_gradient(1.0, ink.alpha(0.18), ink.alpha(0.05)).box_shadow(Shadow { y: 8.0, blur: 28.0, color: Color::BLACK.alpha(0.28), ..Shadow::default() })
 }
 
 /// A hairline on glass, `solid` otherwise.

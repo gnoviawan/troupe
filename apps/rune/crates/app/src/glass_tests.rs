@@ -18,13 +18,17 @@ fn set(rt: &mut Runtime<State>, key: &'static str, value: Value) {
 }
 
 #[test]
-fn an_unset_switch_follows_the_translucent_sidebar_it_replaced() {
+fn it_is_an_experiment_that_the_translucent_sidebar_does_not_turn_on() {
     let mut rt = desktop();
     assert!(!rt.state.glass_setting(), "off on a fresh install");
     set(&mut rt, "translucentRail", json!(true));
-    assert!(rt.state.glass_setting());
-    set(&mut rt, super::ON, json!(false));
-    assert!(!rt.state.glass_setting(), "the switch's own value wins");
+    assert!(!rt.state.glass_setting());
+    rt.update_if(|s, _| {
+        s.open_settings(None);
+        true
+    });
+    rt.frame(0.5);
+    assert!(!present(&rt, "glass-switch"), "not among the Preferences");
 }
 
 #[test]
@@ -41,7 +45,11 @@ fn a_bad_opacity_reads_as_one_in_range() {
 fn the_switch_puts_the_workspace_in_a_card_and_takes_it_out() {
     let mut rt = desktop();
     assert!(!present(&rt, "glass-card"));
-    tap(&mut rt, "rail-settings");
+    rt.update_if(|s, _| {
+        s.open_settings(Some("experimental"));
+        true
+    });
+    rt.frame(0.5);
     tap(&mut rt, "glass-switch");
     assert_eq!(rt.state.settings.get("glass"), &json!(true));
     rt.frame(0.5);
