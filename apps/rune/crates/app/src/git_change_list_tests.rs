@@ -238,3 +238,49 @@ fn a_retry_after_a_partial_unstage_sends_only_the_rows_still_staged() {
     tap(&mut rt, "git-unstage-t.rs");
     assert_eq!(settle_unstage(&mut rt, "", after), ["t.rs"], "the row that already left the section is not sent again");
 }
+
+/// The words of the empty Changes list after `/git/status` failed with `error`, or found nothing.
+fn empty_list(error: Option<&str>) -> Vec<String> {
+    let mut rt = crate::tests::runtime_at((1280.0, 800.0));
+    for call in 7..=10 {
+        rt.state.apply(read_reply(call, Value::Null));
+    }
+    rt.state.now = 1.0;
+    rt.state.git_tick();
+    while !rt.state.session.git.unsent.is_empty() {
+        for (task, route) in std::mem::take(&mut rt.state.session.git.unsent) {
+            let reply = match (route.path.as_str(), error) {
+                ("/git/status", Some(message)) => {
+                    Err(client::http::HttpError::Refused { status: 500, code: "GIT_FAILED".into(), message: message.into() })
+                }
+                ("/git/status", None) => Ok(json!([])),
+                (path, _) => Ok(host(path)),
+            };
+            rt.state.git_replied(task, reply);
+        }
+    }
+    rt.invalidate();
+    rt.frame(0.05);
+    tap(&mut rt, "tool-strip-changes");
+    rt.frame(1.0);
+    assert!(present(&rt, "side-panel-changes"), "the Changes panel is open");
+    rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).collect()
+}
+
+/// "No changes" is an answer people act on. When the status could not be read, the list must say that instead.
+#[test]
+fn a_failed_status_read_does_not_look_like_a_clean_tree() {
+    const CLEAN: &str = "No changes detected";
+    const NO_REPO: &str = "This folder is not a git repository.";
+    let failed = "Couldn't read changes: index file is corrupt";
+    for (error, expected) in [
+        (None, CLEAN),
+        (Some("index file is corrupt"), failed),
+        (Some("fatal: not a git repository (or any of the parent directories)"), NO_REPO),
+    ] {
+        let shown = empty_list(error);
+        for line in [CLEAN, NO_REPO, failed] {
+            assert_eq!(shown.iter().any(|t| t == line), line == expected, "{error:?}: {line:?} in {shown:?}");
+        }
+    }
+}

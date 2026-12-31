@@ -22,7 +22,7 @@ use tungstenite::protocol::WebSocketConfig;
 use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{Message, WebSocket};
 
-use crate::http::{COMMAND_ID_HEADER, HttpError, HttpRequest, Method, RawWindow, parse_body, raw_body, raw_window};
+use crate::http::{COMMAND_ID_HEADER, HTTP_BUDGET_MS, HttpError, HttpRequest, Method, RawWindow, parse_body, raw_body, raw_window};
 use crate::machine::{Config, Effect, Event, Machine, SocketEvent};
 
 /// How long a socket thread blocks on a read before it checks for frames to
@@ -332,6 +332,17 @@ pub fn http_send_raw(
     headers: &[(String, String)],
     body: Option<&str>,
 ) -> Result<(u16, Vec<u8>), String> {
+    send_raw_within(url, method, headers, body, Duration::from_millis(HTTP_BUDGET_MS))
+}
+
+/// [`http_send_raw`], given up after `budget`.
+fn send_raw_within(
+    url: &str,
+    method: Method,
+    headers: &[(String, String)],
+    body: Option<&str>,
+    budget: Duration,
+) -> Result<(u16, Vec<u8>), String> {
     let network = |e: ureq::Error| e.to_string();
     let agent = http_agent();
     let mut response = match method {
@@ -343,7 +354,7 @@ pub fn http_send_raw(
             };
             builder = builder
                 .config()
-                .timeout_global(Some(Duration::from_secs(30)))
+                .timeout_global(Some(budget))
                 .build()
                 .header("Accept", "application/json");
             for (name, value) in headers {
@@ -359,7 +370,7 @@ pub fn http_send_raw(
             };
             builder = builder
                 .config()
-                .timeout_global(Some(Duration::from_secs(30)))
+                .timeout_global(Some(budget))
                 .build()
                 .header("Accept", "application/json");
             for (name, value) in headers {
@@ -388,7 +399,8 @@ pub fn http_send_with(
     extra: &[(String, String)],
 ) -> Result<Value, HttpError> {
     request.check_transport(&config.base_url)?;
-    with_session(config, extra, |session| send_once(config, request, extra, session.as_deref()))
+    let budget = Duration::from_millis(request.budget_ms());
+    with_session(config, extra, |session| send_once(config, request, extra, session.as_deref(), budget))
 }
 
 /// The bearer a request carries: the legacy token, else the device session (`crate::session`).
@@ -441,14 +453,16 @@ fn with_session<R>(
     ))
 }
 
+/// One attempt, given up after `budget`.
 fn send_once(
     config: &Config,
     request: &HttpRequest,
     extra: &[(String, String)],
     session: Option<&str>,
+    budget: Duration,
 ) -> Result<Value, HttpError> {
     let agent = http_agent();
-    let budget = Some(Duration::from_millis(request.budget_ms()));
+    let budget = Some(budget);
     let url = format!("{}{}", config.base_url.trim_end_matches('/'), request.path);
     let bearer = bearer_header(config, session);
     let network = |e: ureq::Error| HttpError::Network(e.to_string());

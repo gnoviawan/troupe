@@ -479,3 +479,39 @@ fn escape_closes_the_row_menu_and_keeps_the_switcher() {
     assert!(rt.state.session.worktrees.switcher.menu.is_none());
     assert!(rt.state.session.worktrees.switcher.open.is_some(), "the switcher stays open");
 }
+
+/// The folder each terminal asked for so far opens in.
+fn terminal_folders(rt: &Runtime<State>) -> Vec<String> {
+    use client::terminal::Command;
+    use troupe_protocol::terminal::WebTerminalRequestType;
+    let folder = |c: &Command| match c {
+        Command::Call { kind: WebTerminalRequestType::Spawn, payload, .. } => Some(payload["cwd"].as_str().unwrap_or("none").to_owned()),
+        _ => None,
+    };
+    rt.state.session.terms.sent.iter().filter_map(folder).collect()
+}
+
+/// A command typed in the wrong checkout changes the wrong files. A new terminal starts where the user works: in the
+/// picked worktree, or in the one whose row was pressed.
+#[test]
+fn a_new_terminal_starts_in_the_working_copy_it_was_asked_for() {
+    let mut rt = desktop();
+    rt.on_key = Some(|s, ev, tx| crate::keys::on_key(s, ev, tx));
+    let new_terminal = |rt: &mut Runtime<State>| {
+        let mac = crate::keys::platform().mac;
+        let mods = Mods { ctrl: !mac, cmd: true, shift: true, alt: true, ..Mods::default() };
+        rt.key(KeyEvent { key: Key::Command('t'), mods });
+        frame(rt);
+    };
+    new_terminal(&mut rt);
+    assert_eq!(terminal_folders(&rt), ["/w/alpha"], "nothing is picked: the project's folder");
+    open(&mut rt);
+    tap(&mut rt, "option-2");
+    assert_eq!(pick(&rt).as_deref(), Some(ONE));
+    new_terminal(&mut rt);
+    assert_eq!(terminal_folders(&rt).last().map(String::as_str), Some(ONE), "the picked worktree");
+    open(&mut rt);
+    tap(&mut rt, "worktree-terminal-1");
+    assert_eq!(terminal_folders(&rt).last().map(String::as_str), Some(TWO), "the pressed row's worktree, not the picked one");
+    assert_eq!(terminal_folders(&rt).len(), 3, "one terminal each");
+}
