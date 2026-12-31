@@ -551,6 +551,22 @@ describe('tauriFilesystemApi', () => {
       expect(vi.mocked(rename)).not.toHaveBeenCalled()
     })
 
+    it('counts a link that leads nowhere and a name in another case as entries', async () => {
+      const file = { isDirectory: false, isFile: true, isSymlink: false }
+      vi.mocked(readDir).mockResolvedValue([
+        { name: 'a.txt', ...file },
+        { name: 'A.txt', ...file },
+        { name: 'dangling', isDirectory: false, isFile: false, isSymlink: true }
+      ])
+
+      for (const taken of ['/test/A.txt', '/test/dangling']) {
+        const result = await tauriFilesystemApi.renameFile('/test/a.txt', taken)
+        expect(result.success).toBe(false)
+      }
+      expect(vi.mocked(rename)).not.toHaveBeenCalled()
+      expect(vi.mocked(readDir)).toHaveBeenCalledWith('/test/')
+    })
+
     it('lets a name change its case where both spellings are one file', async () => {
       vi.mocked(exists).mockResolvedValue(true)
 

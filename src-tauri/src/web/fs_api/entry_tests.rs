@@ -101,6 +101,31 @@ fn a_rename_never_replaces_another_entry() {
     assert_eq!(fs::read_to_string(at("c.txt")).expect("moved"), "a");
 }
 
+/// Two hard links of one file are two names, and the system's rename would do nothing at all.
+#[cfg(unix)]
+#[test]
+fn a_rename_onto_another_link_of_the_same_file_is_refused() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let at = |name: &str| dir.path().join(name);
+    fs::write(at("a.txt"), "a").expect("a file");
+    fs::hard_link(at("a.txt"), at("b.txt")).expect("a hard link");
+    let refused = move_to(&at("a.txt"), &at("b.txt")).expect_err("the name is in use");
+    assert_eq!(refused.kind(), std::io::ErrorKind::AlreadyExists);
+    assert!(at("a.txt").exists() && at("b.txt").exists());
+    move_to(&at("a.txt"), &at("c.txt")).expect("a free name");
+}
+
+/// Nothing is moved to the place of a host credential, also while it isn't there.
+#[test]
+fn a_rename_onto_an_absent_host_credential_is_refused() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let folder = dir.path().canonicalize().expect("a folder");
+    crate::web::host_secrets::protect(&folder.join("host.token"));
+    let refused = resolve_entry_path(&folder.join("host.token")).expect_err("refused");
+    assert_eq!(refused.1, "FORBIDDEN");
+    resolve_entry_path(&folder.join("other")).expect("its neighbour is free");
+}
+
 /// A name may still change only its case, also on a disk where both spellings are one file.
 #[test]
 fn a_name_can_change_its_case() {

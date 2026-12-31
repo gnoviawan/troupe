@@ -13,7 +13,9 @@ const { mockApi } = vi.hoisted(() => ({
 
 vi.mock('@/lib/api', () => ({ filesystemApi: mockApi }))
 vi.mock('@/lib/log-api', () => ({ logFrontendError: vi.fn() }))
+vi.mock('sonner', () => ({ toast: { error: vi.fn() } }))
 
+import { toast } from 'sonner'
 import { cancelAllAutoSaves } from '@/lib/editor-auto-save'
 import { logFrontendError } from '@/lib/log-api'
 import { type EditorFileState, useEditorStore } from '@/stores/editor-store'
@@ -278,6 +280,22 @@ describe('moving an open file with cut and paste', () => {
       ['/project/lib/.env', '/project/src/.env (copy)'],
       ['/project/lib/b.ts', '/project/src/b.ts']
     ])
+  })
+
+  it('keeps what it could not move on the clipboard and says why', async () => {
+    mockApi.renameFile.mockImplementation(async (from: string) =>
+      from.endsWith('a.ts')
+        ? { success: false, error: '"a.ts" already exists', code: 'ALREADY_EXISTS' }
+        : { success: true, data: undefined }
+    )
+
+    await cutAndPaste(['/project/src/a.ts', '/project/src/b.ts'], '/project/lib')
+
+    expect(useFileExplorerStore.getState().clipboard).toEqual({
+      type: 'cut',
+      paths: ['/project/src/a.ts']
+    })
+    expect(toast.error).toHaveBeenCalledWith('Could not move a.ts: "a.ts" already exists')
   })
 
   it('gives every duplicate a name of its own', async () => {

@@ -15,7 +15,16 @@ pub(super) fn resolve_entry_path(path: &Path) -> Result<PathBuf, Refused> {
     let plain: PathBuf = path.components().collect();
     match (plain.parent(), plain.file_name()) {
         (Some(folder), Some(name)) if !folder.as_os_str().is_empty() => {
-            Ok(resolve_request_path(folder)?.join(name))
+            let entry = resolve_request_path(folder)?.join(name);
+            // Only the folder was checked so far, and the name may not exist yet.
+            if crate::web::host_secrets::snapshot().covers(&entry) {
+                tracing::warn!("[Security] a file route refused a host credential path");
+                return Err((
+                    "this path holds a host credential and is not served".to_string(),
+                    "FORBIDDEN",
+                ));
+            }
+            Ok(entry)
         }
         _ => resolve_request_path(path),
     }
@@ -76,11 +85,14 @@ pub(super) fn rename(from: &Path, to: &Path) -> io::Result<()> {
 }
 
 /// Whether both paths are one entry under two spellings, as `A.txt` and `a.txt` are on a disk
-/// that ignores case.
+/// that ignores case. Two hard links of one file are two entries.
 #[cfg(unix)]
 fn same_entry(from: &Path, moved: &fs::Metadata, to: &Path, there: &fs::Metadata) -> bool {
     use std::os::unix::fs::MetadataExt;
-    from.parent() == to.parent() && moved.dev() == there.dev() && moved.ino() == there.ino()
+    let folded = |path: &Path| path.to_string_lossy().to_lowercase();
+    from.parent() == to.parent()
+        && (moved.dev(), moved.ino()) == (there.dev(), there.ino())
+        && (moved.nlink() == 1 || moved.is_dir() || folded(from) == folded(to))
 }
 
 #[cfg(not(unix))]

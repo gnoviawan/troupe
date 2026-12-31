@@ -114,6 +114,20 @@ async function searchWithRipgrep(
 
 const activeWatchers = new Map<string, () => void>()
 
+/**
+ * Whether a rename of `oldPath` to `newPath` would land on another entry: the native rename
+ * replaces it without a word. The folder's list tells `a.txt` from `A.txt`, and has a link that
+ * leads nowhere, which `exists` does not see. `exists` in turn sees another spelling of a name on a
+ * disk that ignores case, where the new case of the same name is no other file.
+ */
+async function isTaken(oldPath: string, newPath: string): Promise<boolean> {
+  if (oldPath === newPath) return false
+  const cut = Math.max(newPath.lastIndexOf('/'), newPath.lastIndexOf('\\'))
+  const entries = await readDir(newPath.slice(0, cut + 1)).catch(() => [])
+  if (entries.some((entry) => entry.name === newPath.slice(cut + 1))) return true
+  return oldPath.toLowerCase() !== newPath.toLowerCase() && (await exists(newPath))
+}
+
 function shouldIgnore(name: string): boolean {
   return ALWAYS_IGNORE.includes(name)
 }
@@ -756,10 +770,7 @@ export function createTauriFilesystemApi(): FilesystemApi {
         return webServerFilesystem.renameFile(oldPath, newPath)
       }
       try {
-        // The native rename replaces a file that is already there without a word. A new case of
-        // the same name is no other file where the disk ignores case.
-        const recased = oldPath.toLowerCase() === newPath.toLowerCase()
-        if (!recased && (await exists(newPath))) {
+        if (await isTaken(oldPath, newPath)) {
           const name = newPath.split(/[\\/]/).pop() ?? newPath
           return { success: false, error: `"${name}" already exists`, code: 'ALREADY_EXISTS' }
         }

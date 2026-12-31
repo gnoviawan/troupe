@@ -1,4 +1,5 @@
 import type { DirectoryEntry, FileSearchResult } from '@shared/types/filesystem.types'
+import { toast } from 'sonner'
 import { create } from 'zustand'
 import { useShallow } from 'zustand/shallow'
 import { filesystemApi } from '@/lib/api'
@@ -61,6 +62,7 @@ async function freeCopyName(dir: string, name: string, duplicate: boolean): Prom
 }
 
 function logCopyWithoutListing(source: string, name: string): void {
+  toast.error(`Could not copy ${name}: its new folder could not be read`)
   void logFrontendError({
     level: 'error',
     source,
@@ -718,6 +720,7 @@ export const useFileExplorerStore = create<FileExplorerState>((set, get) => ({
       ? normalizedDest
       : normalizedDest.substring(0, normalizedDest.lastIndexOf('/'))
 
+    const notMoved: string[] = []
     for (const srcPath of clipboard.paths) {
       const normalizedSrc = normalizePath(srcPath)
       const fileName = normalizedSrc.substring(normalizedSrc.lastIndexOf('/') + 1)
@@ -742,13 +745,15 @@ export const useFileExplorerStore = create<FileExplorerState>((set, get) => ({
             source: 'file-explorer-store.paste',
             message: `paste move failed for ${basename(normalizedSrc)}: ${renameResult.code ?? 'UNKNOWN_ERROR'}`
           })
+          notMoved.push(srcPath)
+          toast.error(`Could not move ${fileName}: ${renameResult.error}`)
         }
       }
     }
 
-    // Clear clipboard after cut operation
+    // What could not be moved stays cut, for another folder.
     if (clipboard.type === 'cut') {
-      set({ clipboard: null })
+      set({ clipboard: notMoved.length > 0 ? { type: 'cut', paths: notMoved } : null })
     }
 
     await refreshDirectory(targetDir)
