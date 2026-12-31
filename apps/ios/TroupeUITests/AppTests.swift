@@ -185,7 +185,7 @@ final class AppTests: XCTestCase {
             try picture("34-film")
             try press("Pause")
             try need("Play")
-            drag(place, from: 0.1, to: 0.8)
+            drag(place, from: 0.1, to: 0.82)
             try need("0:16 / 0:20", within: 3)
             rest(1)
             // The film counts its own seconds, so the picture shows where the player is.
