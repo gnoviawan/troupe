@@ -56,6 +56,10 @@ class UrlsTest {
             "http://box.1a" to (null to -1),
             "http://%41bc:80" to (null to -1),
             "http://bücher.example:80" to (null to -1),
+            "https://evil.com%2F.good.com" to (null to -1),
+            "https://evil.com%5C.good.com" to (null to -1),
+            "https://name@evil.com@good.com" to (null to -1),
+            "https://good.com.:8443/x" to ("good.com." to 8443),
             "http://box:2147483647" to ("box" to 2147483647),
             "http://box:2147483648" to (null to -1),
             "http://box:" to ("box" to -1),
@@ -98,7 +102,7 @@ class UrlsTest {
 
     @Test
     fun refusesWhatIsNoAddress() {
-        for (text in listOf("https://a b", "https://box/{id}", "https://box/a|b", "https://[::1", "https://box/%zz", "https://box\\x", ":no-scheme", "1st:part", "https:", "https://", "https://[1:2]", "https://[::99999999999.1.1.1]", "https://box/\u00A0", "a#b#c")) {
+        for (text in listOf("https://a b", "https://box/{id}", "https://box/a|b", "https://[::1", "https://box/%zz", "https://box\\x", "https://evil.com\\@good.com", "https://ev\til.com", "https://ev\nil.com", "https://box/a\tb", ":no-scheme", "1st:part", "https:", "https://", "https://[1:2]", "https://[::99999999999.1.1.1]", "https://box/\u00A0", "a#b#c")) {
             assertNull(parseUri(text), text)
         }
     }
