@@ -14,6 +14,23 @@ fn move_to(from: &Path, to: &Path) -> std::io::Result<()> {
     )
 }
 
+/// A folder with something in it goes only when the client asked for all of it.
+#[test]
+fn a_full_folder_needs_to_be_deleted_with_its_files() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let at = |name: &str| dir.path().join(name);
+    fs::create_dir(at("full")).expect("a folder");
+    fs::write(at("full/file"), "x").expect("a file");
+    fs::create_dir(at("empty")).expect("a folder");
+    fs::write(at("file"), "x").expect("a file");
+    delete(&at("full"), false).expect_err("there is a file in it");
+    assert!(at("full/file").exists());
+    for (name, recursive) in [("full", true), ("empty", false), ("file", false)] {
+        delete(&at(name), recursive).expect(name);
+        assert!(!at(name).exists(), "{name}");
+    }
+}
+
 /// Deleting `CLAUDE.md` where it is a link to `AGENTS.md` must not delete `AGENTS.md`.
 #[cfg(unix)]
 #[test]
