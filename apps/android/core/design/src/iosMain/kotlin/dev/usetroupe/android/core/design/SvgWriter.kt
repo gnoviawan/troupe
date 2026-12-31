@@ -221,7 +221,7 @@ private class SvgWriter(private val root: SvgTag, private val meter: SvgMeter) {
         const val MASK_WORK = 15_000
 
         /** Each holds four bytes for each pixel. */
-        const val MOST_LAYERS = 8
+        const val MOST_LAYERS = 6
 
         /** Skia sorts the edges of a path in each line of pixels, so its time grows with the square of the length. */
         const val MOST_VALUE = 20_000
