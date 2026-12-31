@@ -13,6 +13,6 @@ fun interface SignInCallback {
 }
 
 /** The value of [name] in a query string, decoded. */
-internal fun queryOf(query: String, name: String): String? = query.split('&')
+fun queryOf(query: String, name: String): String? = query.split('&')
     .firstOrNull { it.substringBefore('=') == name }
     ?.let { runCatching { urlDecode(it.substringAfter('=', "")) }.getOrNull() }
