@@ -1,17 +1,5 @@
 package dev.usetroupe.android.feature.chat.composer
 
-import android.Manifest
-import android.app.Activity
-import android.content.Context
-import android.content.ContextWrapper
-import android.content.Intent
-import android.content.pm.PackageManager
-import android.net.Uri
-import android.os.SystemClock
-import android.provider.Settings
-import android.speech.SpeechRecognizer
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -42,9 +30,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -54,7 +40,6 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import dev.usetroupe.android.core.data.session.DictationSettings
@@ -62,6 +47,7 @@ import dev.usetroupe.android.core.data.session.InMemoryDictationSettings
 import dev.usetroupe.android.core.design.TroupeHairline
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.model.platform.elapsedRealtime
 import kotlinx.coroutines.delay
 
 /** How many bars the waveform draws. */
@@ -157,37 +143,24 @@ fun voiceBars(levels: List<Float>): List<Float> {
 }
 
 /**
- * Dictation on the phone's [SpeechRecognizer], asking for the microphone on first use.
+ * Dictation on the phone's speech recognizer, asking for the microphone on first use.
  * [vocabulary] is read when a session opens: the names this chat is likely to mention.
  */
 @Composable
 fun rememberVoiceInput(vocabulary: () -> List<String> = { emptyList() }): VoiceInput {
-    val context = LocalContext.current
+    val phone = rememberDictationPhone()
     val settings = LocalDictationSettings.current
     val scope = rememberCoroutineScope()
-    val microphone = remember(context) { ContextMicrophone(context) }
-    val voice = remember(context, settings) {
-        DictationController(
-            engine = if (SpeechRecognizer.isRecognitionAvailable(context)) AndroidSpeechEngine(context) else null,
-            microphone = microphone,
-            settings = settings,
-            phone = { phoneLanguages(context) },
-            scope = scope,
-            clock = SystemClock::elapsedRealtime,
-        )
+    val voice = remember(phone, settings) {
+        DictationController(phone.engine(), phone.microphone, settings, phone::languages, scope, ::elapsedRealtime)
     }
     SideEffect { voice.vocabulary = vocabulary }
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission(), voice::onMicrophone)
-    microphone.request = { permission.launch(Manifest.permission.RECORD_AUDIO) }
+    phone.OnMicrophone(voice::onMicrophone)
     DisposableEffect(voice) { onDispose(voice::release) }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { voice.pause() }
     val running = (voice.phase as? VoicePhase.Listening)?.let { it.problem == null } == true
-    val view = LocalView.current
     // Talking touches nothing, so the screen would time out and end the dictation.
-    DisposableEffect(view, running) {
-        view.keepScreenOn = running
-        onDispose { view.keepScreenOn = false }
-    }
+    KeepScreenOn(running)
     LaunchedEffect(running) {
         while (running) {
             voice.tick()
@@ -195,33 +168,6 @@ fun rememberVoiceInput(vocabulary: () -> List<String> = { emptyList() }): VoiceI
         }
     }
     return voice
-}
-
-private class ContextMicrophone(private val context: Context) : Microphone {
-    var request: () -> Unit = {}
-
-    override val granted: Boolean
-        get() = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-
-    override fun ask() = request()
-
-    override fun askAgain() {
-        val activity = context.findActivity()
-        if (activity == null || activity.shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)) {
-            request()
-        } else {
-            context.startActivity(
-                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-            )
-        }
-    }
-}
-
-private tailrec fun Context.findActivity(): Activity? = when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.findActivity()
-    else -> null
 }
 
 /** What was heard so far in the draft's place, the newest line in view; the words that may still change are muted. */

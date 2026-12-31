@@ -1,5 +1,6 @@
 package dev.usetroupe.android.feature.chat.composer
 
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -22,6 +23,20 @@ internal interface Microphone {
 
     /** Asks after a refusal, in the system settings when the phone no longer shows the dialog. */
     fun askAgain()
+}
+
+/** What dictation needs of the phone. */
+internal interface DictationPhone {
+    val microphone: Microphone
+
+    /** A new one for each [DictationController]; null when the phone has no speech recognizer. */
+    fun engine(): SpeechEngine?
+
+    fun languages(): PhoneLanguages
+
+    /** Place it for as long as [microphone] may ask: the answer goes to [onAnswer]. */
+    @Composable
+    fun OnMicrophone(onAnswer: (granted: Boolean) -> Unit)
 }
 
 /** How long the first session waits to hear which languages the recognizer knows. */
