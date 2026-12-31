@@ -148,6 +148,11 @@ class TroupeKmpAndroidLibraryPlugin : Plugin<Project> {
     }
 }
 
+/** `troupe.kmp.room`: Room's processor, for the module that holds the database (`:core:data`). */
+class TroupeKmpRoomPlugin : Plugin<Project> {
+    override fun apply(target: Project) = target.pluginManager.apply("com.google.devtools.ksp")
+}
+
 /**
  * `troupe.kmp.compose`: `troupe.kmp.android.library` with Compose Multiplatform, for screens and parts that
  * Android and the iPhone draw from the same code (`:core:design`). On Android the `org.jetbrains.compose`
