@@ -308,8 +308,22 @@ impl State {
         self.session.chat.pending_arm.retain(|session, _| tabs.contains(session));
         if self.session.host.is_some() {
             let tabs = std::mem::take(&mut self.session.chat.open_tabs);
+            self.follow_switched_chats(&tabs);
             self.restore_shown_chats(&tabs);
             self.session.chat.open_tabs = tabs;
+        }
+    }
+
+    /// Goes on with each open chat another window switched to another agent. A chat's own window is registered
+    /// under its session, so it stays on the chat it was opened for.
+    fn follow_switched_chats(&mut self, tabs: &[String]) {
+        if matches!(self.route, crate::Route::ThreadWindow(_)) {
+            return;
+        }
+        for session in tabs {
+            if self.session.chat.acp.switched_elsewhere(session) {
+                self.acp_step(Event::FollowAgentSwitch(session.clone()));
+            }
         }
     }
 

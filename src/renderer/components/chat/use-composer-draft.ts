@@ -1,6 +1,7 @@
 import { PersistenceKeys } from '@shared/types/persistence.types'
 import { type Dispatch, type SetStateAction, useEffect, useRef, useState } from 'react'
 import { persistenceApi } from '@/lib/api'
+import { useAcpStore } from '@/stores/acp-store'
 import { isLaunchPlaceholderSessionId } from '@/stores/acp-store/live-turn'
 
 /** Drafts handed to a chat before its composer mounts, by draft key (see {@link seedComposerDraft}). */
@@ -83,8 +84,9 @@ export function useComposerDraft({
       setHydrated(true)
       return
     }
-    // The launch placeholder on screen became this session in place (#1941):
-    // the text typed while it started is the new session's draft. Keep it and
+    // The launch placeholder on screen became this session in place (#1941),
+    // or the chat went on as it after an agent switch in another window: the
+    // text typed there is the new session's draft. Keep it and
     // store it under the session's key, so a reload or a remount finds it; a
     // read of the new key would find nothing.
     const carried = draftValueRef.current
@@ -93,7 +95,8 @@ export function useComposerDraft({
       previous &&
       previous.key !== draftKey &&
       previous.sessionId != null &&
-      isLaunchPlaceholderSessionId(String(previous.sessionId))
+      (isLaunchPlaceholderSessionId(String(previous.sessionId)) ||
+        useAcpStore.getState().agentSwitches[String(previous.sessionId)]?.length)
     ) {
       hydratedRef.current = true
       setHydrated(true)

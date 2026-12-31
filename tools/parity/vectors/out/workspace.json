@@ -9008,13 +9008,7 @@
      ]
     },
     "ids": [],
-    "effects": [
-     {
-      "kind": "navigateToChat",
-      "sessionId": "s12",
-      "replaceIfOn": "s10"
-     }
-    ],
+    "effects": [],
     "state": {
      "activeProjectId": "",
      "parkedTrees": {},
@@ -9205,13 +9199,7 @@
      ]
     },
     "ids": [],
-    "effects": [
-     {
-      "kind": "navigateToChat",
-      "sessionId": "s9",
-      "replaceIfOn": "s12"
-     }
-    ],
+    "effects": [],
     "state": {
      "activeProjectId": "",
      "parkedTrees": {},

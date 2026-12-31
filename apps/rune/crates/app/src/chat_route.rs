@@ -219,6 +219,15 @@ impl State {
         self.chat_route_write(write);
     }
 
+    /// The quick chat `from` goes on as `to`: its history entry changes in place, so Back doesn't stop at the chat that ended.
+    pub(crate) fn chat_route_follows(&mut self, from: &str, to: &str) {
+        self.session.chat_route.quick = quick_chat(self);
+        let hash = self.target_hash();
+        if chat_route::session_of(&hash).as_deref() == Some(from) {
+            self.chat_route_write(chat_route::navigate(&hash, to, Some(from)));
+        }
+    }
+
     /// `clearChatRoute`, from the project store's `ClearChatRoute`. A route still waiting for
     /// its chat is dropped: the user picked a project first.
     pub(crate) fn chat_route_clear(&mut self) {

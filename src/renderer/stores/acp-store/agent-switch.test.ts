@@ -158,6 +158,7 @@ import {
 } from '@/lib/acp-transport'
 import { logFrontendError } from '@/lib/log-api'
 import { mockAcpSession } from '@/lib/test-utils/acp'
+import { quickAddDrafts } from '@/lib/thread-notes/quick-add-drafts'
 import { detachedReuseKey } from '@/stores/acp-reuse-keys'
 import {
   _addEphemeralSessionIdForTesting,
@@ -180,6 +181,7 @@ import {
   useAcpStore
 } from '@/stores/acp-store'
 import { switchAccepted } from '@/stores/acp-store/switch-accepted'
+import { switchedElsewhere } from './followed-switches'
 import { applyOptionValues, spliceSwitchTranscript } from './helpers'
 import {
   activeWirePromptTurns,
@@ -2363,6 +2365,36 @@ describe('switchAgent (story 3)', () => {
     // The source session stayed standalone — its own slices intact for the
     // reopen chain walk; it did not spawn a fresh transcript of its own.
     expect(state.sessions['s-new']?.agentId).toBe('agent-new')
+  })
+
+  it('is not taken for a switch made in another window when the host tells of it', async () => {
+    mockHappyPathInvoke()
+    const answer = vi.mocked(invoke).getMockImplementation()
+    let elsewhere: boolean | null = null
+    vi.mocked(invoke).mockImplementation(async (command: string, ...args) => {
+      if (command === 'acp_record_agent_switch') {
+        useAcpStore.getState()._onAgentSwitch({
+          agentId: 'agent-old',
+          sessionId: 's-old',
+          fromConfigId: 'cfg-old',
+          toConfigId: 'cfg-new',
+          newSessionId: 's-new',
+          summaryText: ''
+        })
+        elsewhere = switchedElsewhere(useAcpStore.getState(), 's-old')
+      }
+      return answer?.(command, ...args)
+    })
+    await useAcpStore.getState().switchAgent('s-old', 'cfg-new', { pendingText: 'go on' })
+    expect(elsewhere).toBe(false)
+  })
+
+  it('takes a half-typed note along to the new chat', async () => {
+    mockHappyPathInvoke()
+    quickAddDrafts.set('s-old', 'half a note')
+    await useAcpStore.getState().switchAgent('s-old', 'cfg-new', { pendingText: 'go on' })
+    expect([...quickAddDrafts]).toEqual([['s-new', 'half a note']])
+    quickAddDrafts.clear()
   })
 
   describe('live-switch band after reinstall, recovery, and live events', () => {
