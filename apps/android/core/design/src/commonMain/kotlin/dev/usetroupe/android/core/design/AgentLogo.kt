@@ -51,6 +51,11 @@ internal class AgentLogoCatalog(
     private val bundled: Map<String, String>,
     private val seed: Map<String, AgentLogoOverride>,
 ) {
+    private val files = bundled.values.toSet() + seed.values.mapNotNull { it.icon?.trim() }
+
+    /** Whether nothing from outside has a part in it. */
+    fun isBundled(spec: AgentLogoSpec): Boolean = resolve(spec)?.let { (svg, _) -> svg in files } ?: true
+
     /** The SVG text and brand to draw, or null for the placeholder. */
     fun resolve(spec: AgentLogoSpec): Pair<String, AgentBrand?>? {
         val id = spec.templateId?.takeIf { it.isNotBlank() }
@@ -180,7 +185,7 @@ fun AgentLogo(
     val ink = tint.copy(alpha = 1f)
     val px = with(LocalDensity.current) { size.roundToPx() }
     val key = LogoKey(spec, dark, ink, px)
-    val logo = rememberLogo(key) {
+    val logo = rememberLogo(key, isBundled = { AgentLogoCatalog.get(assets).isBundled(spec) }) {
         val read = key.copy(px = 0)
         (readLogos[read] ?: readLogo(assets, spec, dark, ink).also { readLogos.put(read, it) }).picture(px)
     }
@@ -197,9 +202,12 @@ internal data class LogoKey(val spec: AgentLogoSpec, val dark: Boolean, val ink:
 /** The pixels of a logo; without an [image] there is none, or it cannot be read. */
 internal class LogoPicture(val image: ImageBitmap?, val tinted: Boolean)
 
-/** What [draw] gives, or null as long as the phone is still drawing. All calls of [draw] come from one place, one after the other. */
+/**
+ * What [draw] gives, or null as long as the phone is still drawing. All calls for logos that are bundled come one
+ * after the other, and so do all for the others.
+ */
 @Composable
-internal expect fun rememberLogo(key: LogoKey, draw: () -> LogoPicture): LogoPicture?
+internal expect fun rememberLogo(key: LogoKey, isBundled: () -> Boolean, draw: () -> LogoPicture): LogoPicture?
 
 /** A logo ready to draw; [svg] is null when there is none or it cannot be read. */
 private class ReadLogo(private val svg: Svg?, private val tinted: Boolean) {
@@ -222,6 +230,7 @@ private class ReadLogo(private val svg: Svg?, private val tinted: Boolean) {
 private val readLogos = LruCache<LogoKey, ReadLogo>(64)
 
 private fun readLogo(assets: Assets, spec: AgentLogoSpec, dark: Boolean, ink: Color): ReadLogo {
-    val (text, brand) = AgentLogoCatalog.get(assets).resolve(spec) ?: return ReadLogo(null, tinted = false)
-    return ReadLogo(readSvg(paint(text, brand, dark, ink)), tinted = brand == null && text.contains(CURRENT_COLOR, ignoreCase = true))
+    val catalog = AgentLogoCatalog.get(assets)
+    val (text, brand) = catalog.resolve(spec) ?: return ReadLogo(null, tinted = false)
+    return ReadLogo(readSvg(paint(text, brand, dark, ink), catalog.isBundled(spec)), tinted = brand == null && text.contains(CURRENT_COLOR, ignoreCase = true))
 }

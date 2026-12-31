@@ -24,7 +24,7 @@ internal actual class Svg(private val svg: SVG) {
     }.getOrNull()
 }
 
-internal actual fun readSvg(svg: String): Svg? = runCatching { Svg(SVG.getFromString(svg)) }.getOrNull()
+internal actual fun readSvg(svg: String, bundled: Boolean): Svg? = runCatching { Svg(SVG.getFromString(svg)) }.getOrNull()
 
 /** Fills the room it gets. AndroidSVG draws one with a width and a height at that many pixels, in the corner. */
 internal fun SVG.scalable(): SVG = apply {
