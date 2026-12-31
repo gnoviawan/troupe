@@ -48,6 +48,7 @@ pub(super) fn group_row(s: &State, t: &'static Tokens, group: &Group, folded: bo
         .radius(8.0)
         .hover(c.row_hover)
         .press(c.foreground.alpha(0.06))
+        .hover_group()
         // Focusable, so Shift+F10 and the Menu key open its menu.
         .focusable(true)
         .focus_ring(2.0, 0.0, c.focus_ring)

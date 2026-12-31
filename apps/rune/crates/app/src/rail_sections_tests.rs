@@ -395,4 +395,18 @@ fn only_the_open_chat_and_its_project_are_in_the_full_ink() {
     assert_eq!(ink(&rt, "rail-chat-q1", "Quick q1"), full);
     assert_eq!(ink(&rt, "rail-chat-chat-0", "Title chat-0"), rest);
     assert_eq!(ink(&rt, "project-item-p-a", "alpha"), rest, "the quick chat covers the project");
+
+    rt.update_if(|s, _| {
+        s.open_chat("chat-0");
+        true
+    });
+    settle(&mut rt);
+    assert_eq!(ink(&rt, "rail-chat-chat-0", "Title chat-0"), full);
+    rt.update_if(|s, _| {
+        s.route = crate::Route::Snapshots;
+        true
+    });
+    settle(&mut rt);
+    assert_eq!(ink(&rt, "rail-chat-chat-0", "Title chat-0"), rest, "Snapshots shows no chat");
+    assert_eq!(ink(&rt, "project-item-p-a", "alpha"), rest);
 }
