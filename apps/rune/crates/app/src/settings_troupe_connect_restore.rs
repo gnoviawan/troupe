@@ -277,7 +277,6 @@ impl State {
         };
         self.toasts.dismiss(toast);
         self.troupe_connect.pending_copy = Some(text);
-        self.toasts.push(self.now, ui::overlay::ToastKind::Success, "Prompt copied", None);
     }
 
     /// Forgets that a cross-computer intent started the current launch: the launch ends or its

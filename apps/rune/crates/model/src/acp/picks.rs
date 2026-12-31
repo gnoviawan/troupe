@@ -182,6 +182,7 @@ impl State {
             pick,
             is_model,
             run,
+            retried: false,
         });
     }
 

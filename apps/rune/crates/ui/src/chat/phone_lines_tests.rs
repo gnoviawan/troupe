@@ -77,3 +77,28 @@ fn thinking_opens_at_the_phones_text_size() {
         assert_eq!(size(&rt, "th1"), text, "at {width}");
     }
 }
+
+/// What a run changed is the number people look for: on a narrow screen its words are cut and the line counts stay.
+#[test]
+fn a_narrow_run_line_cuts_its_words_before_its_line_counts() {
+    let call = |id: &str, kind: &str, seq: f64| {
+        obj(json!({ "toolCallId": id, "kind": kind, "title": format!("{kind} it"), "status": "completed", "seq": seq, "timestamp": seq * 1000.0,
+            "content": if kind == "edit" { json!([{ "type": "diff", "path": "/w/a.rs", "oldText": "a\n", "newText": "b\nc\nd\n" }]) } else { json!([]) } }))
+    };
+    let tools = ["read", "edit", "execute", "search", "fetch"].iter().enumerate().map(|(n, kind)| call(&format!("t{n}"), kind, 3.0 + n as f64)).collect();
+    let later = vec![message("n1", "agent", 2.0), message("done", "agent", 20.0), message("u2", "user", 50.0)];
+    let mut rt = run_as(chat(tools, later), phone, 240.0);
+    press(&mut rt, HEADER);
+    let toggle = at(&rt, "run-t0-toggle");
+    // The turn's own line has counts too: these are the ones on the run's line.
+    let on_line = |e: &rune::ElementInfo| e.rect[1] >= toggle.rect[1] && e.rect[1] < toggle.rect[1] + toggle.rect[3];
+    let text = |end: &str| {
+        let ends = |e: &rune::ElementInfo| e.text.as_deref().is_some_and(|t| t.ends_with(end));
+        rt.elements().into_iter().find(|e| on_line(e) && ends(e)).unwrap_or_else(|| panic!("no {end} on the line"))
+    };
+    let (words, added, removed) = (text(toggle.label.as_deref().expect("a name")), text("+3"), text("\u{2212}1"));
+    assert!(words.text_cut, "the words are cut: {:?}", words.text);
+    assert!(!added.text_cut && !removed.text_cut, "the counts are whole");
+    assert!(words.rect[0] + words.rect[2] <= added.rect[0], "and clear of the words: {:?} {:?}", words.rect, added.rect);
+    assert!(removed.rect[0] + removed.rect[2] <= toggle.rect[0] + toggle.rect[2] + 0.5, "and inside the line: {:?} {:?}", removed.rect, toggle.rect);
+}

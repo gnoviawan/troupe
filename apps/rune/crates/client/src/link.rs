@@ -128,6 +128,11 @@ pub enum LinkEvent {
     Visibility {
         hidden: bool,
     },
+    /// The page shows again after `away_s` seconds, by the wall clock: a timer may have stood
+    /// still while the device slept.
+    Returned {
+        away_s: f64,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -153,6 +158,10 @@ pub enum LinkEffect {
     Down,
     Status(Status),
 }
+
+/// A page away for longer than this no longer trusts a socket it can't probe
+/// (`VISIBILITY_STALE_THRESHOLD_MS`).
+pub const AWAY_S: f64 = 30.0;
 
 /// How a live socket is judged alive.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -350,6 +359,14 @@ impl LinkMachine {
             (Link::Halted { .. }, LinkEvent::Redial) => self.open(0, now, true),
             (_, LinkEvent::Tick) => self.tick(now, previous),
             (_, LinkEvent::Visibility { hidden }) => self.visibility(hidden, now),
+            // The network can have dropped the socket without a word, and there is no probe to
+            // ask with. A heartbeat link asks (`visibility`).
+            (Link::Live { .. }, LinkEvent::Returned { away_s })
+                if self.liveness == Liveness::CloseOnly && away_s > AWAY_S =>
+            {
+                log::info!("[client] the page was away for {away_s:.0}s; replacing the socket");
+                self.fail(now)
+            }
             _ => Effects::none(),
         }
     }

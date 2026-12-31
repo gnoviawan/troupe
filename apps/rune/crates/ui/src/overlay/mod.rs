@@ -43,6 +43,8 @@ pub mod toast;
 #[cfg(test)]
 mod menu_tests;
 #[cfg(test)]
+mod shell_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 #[path = "reach_tests.rs"]
@@ -51,6 +53,7 @@ mod reach_tests;
 #[path = "exit_tests.rs"]
 mod exit_tests;
 
+use crate::glass::Float as _;
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -130,6 +133,13 @@ impl ModalSurface for El {
 /// count again. The view calls it once before it builds, and again where it needs the answer.
 pub fn take_modal_built() -> bool {
     MODAL_BUILT.with(|m| m.replace(false))
+}
+
+/// Whether the user typed in any of `edits` since the form filled them in: a new field starts at
+/// the first revision, also with a text. For [`Dialog::keep_typed`].
+pub fn typed<'a>(edits: impl IntoIterator<Item = &'a rune::TextEdit>) -> bool {
+    let fresh = rune::TextEdit::new("").content_revision();
+    edits.into_iter().any(|e| e.content_revision() != fresh)
 }
 
 /// The full-window wash under a modal (`bg-overlay/{alpha}`); presses on it reach the modal's
@@ -287,18 +297,10 @@ pub(crate) fn window_height() -> Option<f32> {
     rune::memo::layout_size("overlay-root").map(|[_, h]| h).filter(|h| *h > 0.0)
 }
 
-/// The full-window layer a centred modal sits in, 16 px in from every edge. With the window's
-/// height `fit` known, a card taller than the window scrolls in the layer instead of running off
-/// screen (its most is the window less 32); one that fits stays centred. The layer carries the
+/// The full-window layer a centred modal sits in, 16 px in from every edge. It carries the
 /// dialog's motion ([`animate`]); its middle is the card's.
-pub(crate) fn centred_layer(t: &Tokens, key: String, card: El, fit: Option<f32>) -> El {
-    let layer = animate(rune::col().key(key).absolute(0.0, 0.0).w_full().h_full(), OverlayMotion::Dialog, t);
-    match fit {
-        Some(h) => layer
-            .scroll(rune::ScrollSpec { stick_bottom: false })
-            .child(rune::col().key("fit").w_full().min_h(h).padding(16.0).center().child(card)),
-        None => layer.padding(16.0).center().child(card),
-    }
+pub(crate) fn centred_layer(t: &Tokens, key: String, card: El) -> El {
+    animate(rune::col().key(key).absolute(0.0, 0.0).w_full().h_full().padding(16.0).center().child(card), OverlayMotion::Dialog, t)
 }
 
 /// The theme's popover shadow without the 1px line some themes put in it: a popover draws its edge.
@@ -306,9 +308,13 @@ fn popover_shadow(t: &Tokens) -> Vec<rune::Shadow> {
     t.shadows.elevation_md.iter().filter(|s| s.blur > 0.0).copied().collect()
 }
 
-/// The popover surface at `radius`, with a 0.5 edge.
-pub(crate) fn popover_surface(t: &Tokens, e: El, radius: f32) -> El {
-    shadows(e.radius(radius).fill(t.colors.popover).border(0.5, t.colors.popover_edge), &popover_shadow(t))
+/// The popover surface at `radius`, with a 0.5 edge: every menu, picker and popover.
+pub fn popover_surface(t: &Tokens, e: El, radius: f32) -> El {
+    let e = e.radius(radius).float_fill(t, t.colors.popover).border(0.5, crate::glass::line(t, t.colors.popover_edge));
+    if crate::glass::on() {
+        return crate::glass::lit(t, e);
+    }
+    shadows(e, &popover_shadow(t))
 }
 
 /// Every tooltip: a small popover, 28 high on one line.
@@ -328,7 +334,7 @@ pub fn help_look(t: &Tokens) -> HelpLook {
 /// presses outside) and on its own buttons (✕, Cancel).
 #[derive(Clone)]
 pub(crate) struct Close {
-    modal: Rc<dyn Fn(El) -> El>,
+    modal: Rc<dyn Fn(El, bool) -> El>,
     press: Rc<dyn Fn(El) -> El>,
 }
 
@@ -336,14 +342,19 @@ impl Close {
     pub(crate) fn new<S: 'static>(f: impl Fn(&mut S) + Clone + 'static) -> Close {
         let dismiss = f.clone();
         Close {
-            modal: Rc::new(move |e: El| modal(e, true, dismiss.clone())),
+            modal: Rc::new(move |e: El, outside: bool| modal(e, outside, dismiss.clone())),
             press: Rc::new(move |e: El| e.on_press(f.clone())),
         }
     }
 
     /// `e` as the modal surface this request closes.
     pub(crate) fn surface(&self, e: El) -> El {
-        (self.modal)(e)
+        (self.modal)(e, true)
+    }
+
+    /// [`surface`](Self::surface), where a press outside closes it only when `outside`.
+    pub(crate) fn surface_outside(&self, e: El, outside: bool) -> El {
+        (self.modal)(e, outside)
     }
 
     pub(crate) fn press(&self, e: El) -> El {

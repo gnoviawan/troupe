@@ -135,8 +135,8 @@ pub(crate) enum Pending {
     /// A session payload the model's history read asked for (`get_session_payload`, or its tail).
     /// This reply is never retried as another full read.
     Payload(Box<model::acp::Effect>),
-    /// The agent configs (`acp/agents`).
-    ReadAgents,
+    /// The agent configs (`acp/agents`), with the history open that waits for them.
+    ReadAgents(Option<u64>),
     /// Troupe's agent-logo/name/brand overlay (`get_acp_agent_overlay`).
     ReadAgentOverlay,
     /// The launcher's last agent (`agents/last-selected`).
@@ -218,6 +218,10 @@ pub(crate) enum Pending {
     LimitResume(Box<crate::limits::ResumeCall>),
     /// A project's GitHub chat links read or write.
     GithubLinks(crate::github_handoff::LinksCall),
+    /// The folder a project's Files sheet showed last.
+    PhoneFolder(String, u64),
+    /// It was stored.
+    PhoneFolderWritten(String),
     /// Web Push VAPID configuration read (`push.config`).
     PushConfig(u64),
     /// Web Push subscription registration (`push.subscribe`).
@@ -405,7 +409,8 @@ impl State {
             self.session.chat.follows.link_replaced(old.config(), host.config());
         }
         let mut project_loading = false;
-        if self.session.host.is_some() {
+        let replaced = self.session.host.is_some();
+        if replaced {
             let lost = |pending: &Pending| {
                 matches!(pending, Pending::ReadShared(_) | Pending::ReadWorkspace(_) | Pending::ReadTerminals { .. })
             };
@@ -421,6 +426,9 @@ impl State {
         self.follow_chats_again();
         self.settle_orphaned_calls(orphaned);
         self.reread_lost_writes();
+        if replaced {
+            self.file_calls_link_replaced();
+        }
         if project_loading {
             // Its record was being read on the old link.
             self.show_active_project();
@@ -430,7 +438,7 @@ impl State {
     }
 
     /// The plain store calls whose owner sends nothing more until their reply: a draft, a note
-    /// record, a terminal layout, or a settings, prefs or workspace record. Without a reply,
+    /// record, a terminal layout, the phone's Files folder, or a settings, prefs or workspace record. Without a reply,
     /// what the user changes later is never saved.
     fn store_calls_waited_on(&self) -> Vec<CallId> {
         let waited_on = |pending: &Pending| {
@@ -446,6 +454,8 @@ impl State {
                     | Pending::WriteTerminalLayout(_)
                     | Pending::RefreshTerminalLayout(_)
                     | Pending::RereadTerminalLayout(_)
+                    | Pending::PhoneFolder(..)
+                    | Pending::PhoneFolderWritten(_)
             )
         };
         self.session.sync.pending.iter().filter(|(_, pending)| waited_on(pending)).map(|(call, _)| *call).collect()
@@ -604,7 +614,7 @@ impl State {
             self.call(
                 WsRequestType::StoreRead,
                 json!({ "key": Shared::AcpAgents.host_key() }),
-                Pending::ReadAgents,
+                Pending::ReadAgents(None),
             );
             self.call(
                 WsRequestType::GetAcpAgentOverlay,
@@ -943,6 +953,7 @@ impl State {
                     self.unread_reconnected();
                     self.reread_lost_writes();
                     self.sidebar_reconnected();
+                    self.prefs_save_owed();
                 }
             }
             Output::WatchState {
@@ -973,6 +984,11 @@ impl State {
                 state,
                 ..
             } => self.acp_step(model::acp::Event::AgentsWatchState(state)),
+            Output::WatchDelta {
+                watch: WsWatchName::Agents,
+                mut delta,
+                ..
+            } if delta["event"] == "codex_usage_update" => self.codex_usage_pushed(delta["payload"].take()),
             Output::WatchDelta {
                 watch: WsWatchName::Agents,
                 delta,
@@ -1133,6 +1149,7 @@ impl State {
                 let recovered = self.session.sidebar.prefs_unread && !unread;
                 self.session.sidebar.prefs_unread = unread;
                 if recovered && self.session.projects.store.is_loaded {
+                    self.prefs_fill_projects(record.as_ref());
                     // A new link read the prefs an earlier one could not: their groups and order
                     // join the store before anything imports it.
                     self.sidebar_merge_recovered(record.as_ref());
@@ -1141,6 +1158,7 @@ impl State {
                 self.session.sync.prefs = Read::Read(());
                 self.release_held();
                 self.hydrate_project_secrets();
+                self.prefs_save_owed();
             }
             Pending::RereadPrefs => self.sidebar_prefs_reread(result),
             Pending::ReadRecentCommands => match result {
@@ -1263,7 +1281,8 @@ impl State {
                     }
                 }
             },
-            Pending::ReadAgents => match result {
+            Pending::ReadAgents(open) => {
+                match result {
                 Ok(reply) => {
                     let revision = reply
                         .as_ref()
@@ -1282,7 +1301,11 @@ impl State {
                     log::warn!("[app] reading the agent configs failed: {}", e.code);
                     self.agents_read_lost(&e);
                 }
-            },
+            }
+                if let Some(open) = open {
+                    self.acp_step(model::acp::Event::AgentConfigsRead(open));
+                }
+            }
             Pending::ReadLastAgent => match result {
                 Ok(reply) => {
                     self.last_agent_loaded(stored_value(reply));
@@ -1353,6 +1376,8 @@ impl State {
             Pending::AccountChip(call) => self.account_chip_answered(*call, result),
             Pending::LimitResume(call) => self.limit_resume_answered(*call, result),
             Pending::GithubLinks(call) => self.github_links_replied(call, result),
+            Pending::PhoneFolder(project, read) => self.phone_folder_read(&project, read, result),
+            Pending::PhoneFolderWritten(project) => self.phone_folder_written(&project, result),
             Pending::PushConfig(generation) => self.push_config_replied(generation, result),
             Pending::PushSubscribe(generation) => self.push_subscribe_replied(generation, result),
             Pending::PushUnsubscribe(generation) => {
@@ -1436,6 +1461,7 @@ impl State {
                     );
                     self.projects_step(ProjectEvent::PrefsWriteFailed(signature));
                 }
+                self.prefs_saved(result.is_ok());
                 self.prefs_write_settled(drops, result.is_ok(), generation);
             }
             Pending::ProjectCommand(command, resent) => {
@@ -1537,13 +1563,17 @@ impl State {
     }
 
     pub fn projects_step(&mut self, event: ProjectEvent) {
-        if self.session.sidebar.prefs_unread && matches!(event, ProjectEvent::ReorderProjects(_) | ProjectEvent::MoveProjectToGroup(..)) {
-            self.session.sidebar.reordered_unread = true;
-        }
         let active = self.session.projects.store.active_project_id.clone();
         // What the step changed, not how the store differs from the record, makes an edit.
         let arrangement = crate::sidebar_sync::store_arrangement(&self.session.projects.store).1;
+        let ids = |s: &Self| s.session.projects.store.projects.iter().map(|p| p.id.clone()).collect::<Vec<_>>();
+        let before = if self.session.sidebar.prefs_unread && self.session.projects.store.is_loaded { ids(self) } else { Vec::new() };
         let out = projects::step(&mut self.session.projects, event, &mut Uuid);
+        // A move into a group, or a project that came or went, keeps the others' order.
+        let mut kept = ids(self).into_iter().filter(|id| before.contains(id)).peekable();
+        if kept.peek().is_some() && !before.iter().filter(|id| self.session.projects.store.projects.iter().any(|p| p.id == **id)).cloned().eq(kept) {
+            self.session.sidebar.reordered_unread = true;
+        }
         self.run(out.effects);
         if self.session.projects.store.active_project_id != active {
             // `useAcpAgents` runs again on a project switch.
@@ -1600,6 +1630,7 @@ impl State {
         self.flush_drafts();
         self.note_open_folders();
         self.flush_pages();
+        self.flush_terminal_layout();
         if self.session.workspace.has_tree(&project_id) {
             self.activate_workspace(&project_id, None);
             return;
@@ -1694,7 +1725,7 @@ impl State {
                     self.rename_terminal(&terminal_id, &name)
                 }
                 ui::workspace::Request::KillTerminal { terminal_id } => {
-                    self.kill_terminal_process(&terminal_id)
+                    self.ask_kill_terminal(terminal_id)
                 }
                 ui::workspace::Request::ReloadChat { session_id } => self.reload_chat(&session_id),
                 ui::workspace::Request::PopOutChat { session_id } => self.pop_out_chat(&session_id),
@@ -1720,6 +1751,15 @@ impl State {
             *at = 0.0;
         }
         self.persist_workspace();
+    }
+
+    /// Writes the workspace record now, also when only a browser page moved (the app is quitting).
+    pub(crate) fn flush_workspace_record(&mut self) {
+        self.persist_workspace();
+        if let Some((_, at)) = &mut self.session.sync.pages_due {
+            *at = f64::NEG_INFINITY;
+            self.persist_workspace();
+        }
     }
 
     pub(crate) fn persist_workspace(&mut self) {
@@ -1962,7 +2002,7 @@ impl State {
                     );
                 }
                 Effect::WritePrefs { record, signature, drop_secrets } => {
-                    self.commit_project_prefs(record, signature, drop_secrets);
+                    self.prefs_save(record, signature, drop_secrets);
                 }
                 Effect::UpdateProjectOnHost { project_id, patch } => {
                     let moves = patch.path.is_some();

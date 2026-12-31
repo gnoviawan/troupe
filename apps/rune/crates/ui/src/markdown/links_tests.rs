@@ -10,6 +10,7 @@ fn bare_paths_are_found_and_prose_slashes_are_not() {
     assert_eq!(found("see ./a/b.rs:12:3, then"), ["./a/b.rs:12:3"]);
     assert_eq!(found("(src/lib/x.ts)"), ["src/lib/x.ts"]);
     assert_eq!(found("and/or 2.5/3.0 text/text"), Vec::<&str>::new());
+    assert_eq!(found("2.5/3.0#L4 and src/a.rs#L4"), ["src/a.rs#L4"], "a line alone does not make a path");
     assert_eq!(found("https://example.com/a/b.html"), Vec::<&str>::new());
     assert_eq!(found("C:\\repo\\main.rs done"), ["C:\\repo\\main.rs"]);
 }
@@ -31,6 +32,9 @@ fn links_classify_as_files_urls_or_fragments() {
     assert_eq!(classify("file:///tmp/x.txt"), LinkTarget::File("/tmp/x.txt".into()));
     assert_eq!(classify("https://reactrouter.com/x"), LinkTarget::Url("https://reactrouter.com/x".into()));
     assert_eq!(classify("#usage"), LinkTarget::Fragment("usage".into()));
+    for link in ["tel:123", "file://server/share/x.txt", "//host/x.ts"] {
+        assert_eq!(classify(link), LinkTarget::Url(link.into()));
+    }
 }
 
 /// A multi-byte character where a drive letter's `:/` would sit is not sliced through: a

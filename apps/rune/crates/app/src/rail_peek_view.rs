@@ -3,6 +3,7 @@
 //! chat peek beside the rail with the project row and its chats drawn expanded, and the project
 //! icon's card with the worktree, the uncommitted diff stat and a terminal crash.
 
+use ui::glass::Float as _;
 use model::chats::Chat;
 use model::projects::Project;
 use model::rail_peek::Target;
@@ -44,7 +45,7 @@ fn square(t: &'static Tokens) -> El {
 /// then "···" when some do not fit. Resting on the list opens the chat peek.
 pub(crate) fn collapsed_chats(ix: &RailIndex, t: &'static Tokens, project: &Project, chats: &[&Chat], still: bool) -> El {
     let s = ix.s;
-    let open = crate::view::active_chat_session(s);
+    let open = s.rail_open_chat();
     let pinned = open.as_deref().and_then(|id| chats.iter().position(|c| c.shows(id)));
     let all = s.chats_shown_all(&project.id);
     let hidden = hidden_count(chats.len(), pinned);
@@ -79,7 +80,7 @@ pub(crate) fn collapsed_chats(ix: &RailIndex, t: &'static Tokens, project: &Proj
 /// the list's Show more key, which the expanded list shares. No peek opens from it.
 pub(crate) fn collapsed_quick_chats(ix: &RailIndex, t: &'static Tokens, key: &'static str, chats: &[&Chat], still: bool) -> El {
     let s = ix.s;
-    let open = crate::view::active_chat_session(s);
+    let open = s.rail_open_chat();
     let pinned = open.as_deref().and_then(|id| chats.iter().position(|c| c.shows(id)));
     let all = s.rail.shown_all.contains(key);
     let hidden = hidden_count(chats.len(), pinned);
@@ -121,7 +122,7 @@ fn chat_icon_row(ix: &RailIndex, t: &'static Tokens, chat: &Chat, open: bool, st
     };
     let mut boxed = el()
         .size(14.0, 14.0)
-        .child(crate::rail_live_view::chat_icon_in(ix, t, chat, surface, 12.0, true));
+        .child(crate::rail_live_view::chat_icon_in(ix, t, chat, surface, 14.0, true));
     if let Some(dot) = shell::chat_status_dot(t, facts.state, still) {
         boxed = boxed.child(dot);
     }
@@ -182,7 +183,7 @@ fn panel(t: &'static Tokens, key: &str, project: &Project) -> El {
         .padding(PANEL_PADDING)
         .gap(1.0)
         .radius(12.0)
-        .fill(c.popover)
+        .float_fill(t, c.popover)
         .border(0.5, c.popover_edge);
     // `RailHoverPanel`'s own elevation token, not a one-off black.
     ui::paint::shadows(panel, &t.shadows.rail_hover_panel_shadow)
@@ -306,4 +307,4 @@ pub(crate) fn layer(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
 
 #[cfg(test)]
 #[path = "rail_peek_view_tests.rs"]
-mod tests;
+pub(crate) mod tests;

@@ -229,6 +229,8 @@ fn the_next_send_runs_the_switch_and_the_tab_follows_the_new_session() {
     let id = switches[0]["id"].as_str().expect("marker id").to_owned();
     rt.frame(0.3);
     assert!(crate::tests::present(&rt, &format!("{id}-toggle")), "the transcript draws the separator {id}");
+    answer(&mut rt, WsRequestType::SendPrompt, json!({ "receipt": "accepted" }));
+    assert!(rt.state.session.composer.switch_sends.is_empty() && typed(&rt).is_empty(), "nothing comes back");
 }
 
 fn payload(id: &str, config: &str, switches: Value) -> Value {
@@ -275,6 +277,8 @@ fn a_reopened_switched_chat_opens_its_continuation_with_the_whole_transcript() {
     settle(&mut rt);
     assert_eq!(reads(&rt.state, tail), [json!("old"), json!("new")], "then opens it");
     answer(&mut rt, tail, payload("new", "gemini", json!([])));
+    settle(&mut rt);
+    answer(&mut rt, WsRequestType::ListAgents, json!([]));
     settle(&mut rt);
     let spawns = calls(&rt.state, WsRequestType::SpawnAgent);
     assert_eq!(spawns.last().map(|(_, p)| p["config"]["configId"].clone()), Some(json!("gemini")), "on the agent it ended with");
@@ -424,4 +428,348 @@ fn an_armed_switchs_fast_mode_and_context_follow_the_picks_it_holds() {
     assert_eq!(held(&rt, "context"), "1m");
     let model::selector::ChoiceSection::Radio { value, .. } = shown(&rt, "context") else { panic!("Context is a choice") };
     assert_eq!(value.as_deref(), Some("1m"), "the held window is marked at once");
+}
+
+/// The names the slash menu offers while `/` stands alone in the composer.
+fn slash_names(rt: &mut Runtime<State>) -> Vec<String> {
+    rt.update_if(|s, _| {
+        s.draft_mut(&host()).edit = rune::TextEdit::new("/");
+        s.composer_changed(&host());
+        true
+    });
+    let view = rt.state.menu_view(&host());
+    view.map(|v| ui::composer::menu::flat(&v.sections).iter().map(|item| item.label.clone()).collect()).unwrap_or_default()
+}
+
+#[test]
+fn the_slash_menu_offers_the_commands_of_the_agent_the_message_goes_to() {
+    let mut rt = claude_chat();
+    let offer = |rt: &mut Runtime<State>, chat: &str, name: &str| {
+        rt.state.session.chat.acp.commands.insert(chat.into(), vec![json!({ "name": name, "description": "" })]);
+    };
+    offer(&mut rt, CHAT, "compact");
+    let has = |names: &[String], name: &str| names.iter().any(|n| n.contains(name));
+    assert!(has(&slash_names(&mut rt), "compact"));
+    act(&mut rt, SwitchAct::Agent("gemini".into()));
+    answer(&mut rt, WsRequestType::SpawnAgent, json!({ "agentId": "agent-2", "capabilities": {}, "authMethods": [] }));
+    assert!(!has(&slash_names(&mut rt), "compact"), "Claude's command is no use to Gemini");
+    answer(&mut rt, WsRequestType::CreateSession, json!({ "sessionId": "warm-1" }));
+    assert!(!has(&slash_names(&mut rt), "compact"));
+    offer(&mut rt, "warm-1", "memory");
+    let names = slash_names(&mut rt);
+    assert!(has(&names, "memory") && !has(&names, "compact"), "{names:?}");
+    act(&mut rt, SwitchAct::Cancel);
+    assert!(has(&slash_names(&mut rt), "compact"), "back on Claude");
+}
+
+fn send(rt: &mut Runtime<State>, text: &str) {
+    rt.update_if(|s, _| {
+        s.draft_mut(&host()).edit.insert(text);
+        s.composer_send(&host());
+        true
+    });
+    rt.frame(0.1);
+}
+
+fn typed(rt: &Runtime<State>) -> String {
+    rt.state.draft(&host()).map(|draft| draft.edit.text.clone()).unwrap_or_default()
+}
+
+/// Refuses every call of `kind` that is out.
+fn refuse(rt: &mut Runtime<State>, kind: WsRequestType) {
+    let (call, _) = calls(&rt.state, kind).pop().unwrap_or_else(|| panic!("no {kind:?} sent"));
+    rt.update_if(|s, _| {
+        let error = WsError { code: "failed".into(), message: "no".into(), details: None };
+        s.apply(Output::Reply { call, result: Err(error) });
+        true
+    });
+    rt.frame(0.2);
+}
+
+#[test]
+fn a_message_for_a_switch_that_is_refused_stays_in_the_composer() {
+    let mut rt = armed_to_gemini();
+    // Another device was faster.
+    let theirs = json!({ "agentId": "agent-1", "sessionId": CHAT, "turnId": "theirs", "content": [{ "type": "text", "text": "hi" }] });
+    event(&mut rt, json!({ "_onUserPrompt": [theirs, null] }));
+    send(&mut rt, "carry on");
+    assert_eq!(typed(&rt), "carry on");
+    assert!(calls(&rt.state, WsRequestType::SendPrompt).is_empty());
+}
+
+/// Gemini armed with no warm session to take over: the switch has to make its own. The composer
+/// holds "carry on" and a file, and sends them.
+fn sending_into_a_switch() -> (Runtime<State>, ui::composer::Attachment) {
+    let mut rt = armed_to_gemini();
+    if !calls(&rt.state, WsRequestType::CreateSession).is_empty() {
+        refuse(&mut rt, WsRequestType::CreateSession);
+    }
+    let file = ui::composer::Attachment::FileRef {
+        id: "one.txt".into(),
+        name: "one.txt".into(),
+        mime_type: "text/plain".into(),
+        path: "/work/one.txt".into(),
+        preview_url: None,
+        app_owned_temp: true,
+    };
+    rt.update_if(|s, _| {
+        s.draft_mut(&host()).attachments.push(file.clone());
+        true
+    });
+    send(&mut rt, "carry on");
+    (rt, file)
+}
+
+/// Clicks the field and types, as the user would.
+fn type_a_letter(rt: &mut Runtime<State>) {
+    rt.state.session.host = Some(crate::host::Host::quiet());
+    rt.update_if(|_, _| true);
+    rt.frame(rt.state.now + 0.3);
+    crate::tests::tap(rt, "composer-chat-chat-1-field");
+    rt.key(rune::KeyEvent { key: rune::Key::Text("x".into()), mods: rune::Mods::default() });
+    rt.frame(rt.state.now + 0.6);
+}
+
+#[test]
+fn a_message_for_a_switch_stays_in_the_composer_until_the_switch_fails_and_after() {
+    let (mut rt, file) = sending_into_a_switch();
+    let holds = |rt: &Runtime<State>, what: &str| {
+        let draft = rt.state.draft(&host()).expect("a draft");
+        assert_eq!((draft.edit.text.as_str(), &draft.attachments), ("carry on", &vec![file.clone()]), "{what}");
+    };
+    holds(&rt, "while the new agent starts");
+    let temps = |rt: &Runtime<State>| rt.state.session.composer.attach.session_temps.get(CHAT).map_or(0, |paths| paths.len());
+    assert_eq!(temps(&rt), 1, "a chat deleted meanwhile takes its files along");
+    // Whatever writes into a composer leaves this one alone.
+    let queued = json!({ "id": "q-1", "blocks": [{ "type": "text", "text": "later" }] });
+    rt.update_if(|s, _| {
+        s.session.chat.acp.prompt_queues.insert(CHAT.into(), vec![queued.as_object().expect("a prompt").clone().into()]);
+        let earlier = json!({ "id": "m-1", "role": "user", "blocks": [{ "type": "text", "text": "an earlier one" }], "streaming": false, "timestamp": 1.0 });
+        s.session.chat.acp.messages.insert(CHAT.into(), vec![serde_json::from_value(earlier).expect("a message")]);
+        true
+    });
+    rt.frame(0.3);
+    type_a_letter(&mut rt);
+    rt.update_if(|s, tx| {
+        s.composer_queue(&host(), ui::composer::queue::QueueAct::Edit("q-1".into()), tx);
+        s.composer_history_key(&host(), &rune::KeyEvent { key: rune::Key::Up, mods: rune::Mods::default() }, tx);
+        true
+    });
+    holds(&rt, "after keys, a recalled prompt and Edit on a queued one");
+    rt.update_if(|s, tx| {
+        s.seed_composer(CHAT, "an earlier one", tx);
+        true
+    });
+    holds(&rt, "after Edit on an earlier message");
+    assert_eq!(rt.state.session.chat.acp.prompt_queues[CHAT].len(), 1, "the queued prompt is still queued");
+    rt.update_if(|s, _| {
+        s.session.chat.acp.prompt_queues.clear();
+        true
+    });
+    refuse(&mut rt, WsRequestType::CreateSession);
+    // The switch is not over: the agent that was started for it is stopped first.
+    send(&mut rt, "");
+    assert!(calls(&rt.state, WsRequestType::SendPrompt).is_empty(), "the old agent does not get it meanwhile");
+    answer(&mut rt, WsRequestType::KillAgent, Value::Null);
+    holds(&rt, "after the switch failed");
+    type_a_letter(&mut rt);
+    assert_ne!(typed(&rt), "carry on", "it can be edited again");
+    rt.state.draft_mut(&host()).edit = rune::TextEdit::new("carry on");
+    assert_eq!(temps(&rt), 0, "the file is the draft's again");
+    assert!(!rt.state.composer_locked(&host()));
+    send(&mut rt, "");
+    let sent = calls(&rt.state, WsRequestType::SendPrompt);
+    assert_eq!(sent.len(), 1, "it can be sent again, to the agent the chat still has");
+    assert_eq!(typed(&rt), "");
+}
+
+#[test]
+fn a_message_whose_switch_worked_leaves_the_old_chats_composer() {
+    let (mut rt, _) = sending_into_a_switch();
+    answer(&mut rt, WsRequestType::CreateSession, json!({ "sessionId": "chat-2" }));
+    answer(&mut rt, WsRequestType::RecordAgentSwitch, Value::Null);
+    answer(&mut rt, WsRequestType::SendPrompt, json!({ "receipt": "accepted" }));
+    let draft = rt.state.draft(&host()).expect("a draft");
+    assert!(draft.edit.text.is_empty() && draft.attachments.is_empty());
+    assert!(!rt.state.composer_locked(&host()));
+}
+
+/// [`sending_into_a_switch`] with a file that is on this disk.
+fn sending_a_real_file(name: &str) -> (Runtime<State>, std::path::PathBuf) {
+    let path = std::path::PathBuf::from(crate::composer_attach::write_temp(b"x", name).expect("a file"));
+    let (mut rt, file) = sending_into_a_switch();
+    let ui::composer::Attachment::FileRef { id, name, mime_type, .. } = file else { panic!("a file") };
+    let real = ui::composer::Attachment::FileRef { id, name, mime_type, path: path.display().to_string(), preview_url: None, app_owned_temp: true };
+    rt.update_if(|s, _| {
+        s.draft_mut(&host()).attachments = vec![real.clone()];
+        s.session.composer.switch_sends.insert(CHAT.into(), ("carry on".into(), vec![real.clone()]));
+        s.session.composer.attach.session_temps.clear();
+        s.register_sent_temps(CHAT, std::slice::from_ref(&real));
+        true
+    });
+    (rt, path)
+}
+
+#[test]
+fn a_files_message_survives_the_old_chat_closing_during_the_switch_but_not_its_deletion() {
+    let (mut rt, path) = sending_a_real_file("closed");
+    rt.state.run_agent_command(model::acp::Effect::DeleteSessionTempFiles { session_id: CHAT.into(), deleted: false, queued: Vec::new() });
+    assert!(path.exists(), "the switch can still fail, and the message come back");
+    delete_the_chat(&mut rt);
+    assert!(!path.exists(), "nothing comes back to a deleted chat");
+}
+
+/// The composer of an edited message takes its files along when its chat leaves the screen.
+#[test]
+fn the_new_chat_keeps_the_files_of_an_edited_message() {
+    let (mut rt, path) = sending_a_real_file("edited");
+    rt.state.composer_draft_seeded(&host());
+    rt.state.run_agent_command(model::acp::Effect::RemapChatTab { from: CHAT.into(), to: "chat-2".into() });
+    rt.state.composer_unmount_seeded(&host());
+    assert!(path.exists());
+    let temps = &rt.state.session.composer.attach.session_temps;
+    assert_eq!(temps.get("chat-2").map(|paths| paths.len()), Some(1), "it goes with the new chat");
+    let _ = std::fs::remove_file(path);
+}
+
+fn delete_the_chat(rt: &mut Runtime<State>) {
+    event(rt, json!({ "deleteHistorySession": CHAT }));
+    answer(rt, WsRequestType::DeleteSession, Value::Null);
+}
+
+/// The tab of an edited message's chat closes while the switch runs.
+fn closing_the_tab_of_an_edited_message(name: &str) -> (Runtime<State>, std::path::PathBuf) {
+    let (mut rt, path) = sending_a_real_file(name);
+    rt.state.composer_draft_seeded(&host());
+    rt.state.composer_drafts_tick();
+    remove_the_tab(&mut rt);
+    rt.state.composer_drafts_tick();
+    (rt, path)
+}
+
+fn remove_the_tab(rt: &mut Runtime<State>) {
+    let tabs = |s: &State| -> Vec<String> {
+        let leaves = model::workspace::leaves(s.session.workspace.root());
+        leaves.iter().flat_map(|l| &l.tabs).filter(|t| matches!(t, model::workspace::Tab::AgentChat { session_id, .. } if session_id == CHAT)).map(|t| t.id().to_owned()).collect()
+    };
+    rt.update_if(|s, _| {
+        for tab in tabs(s) {
+            s.session.workspace.step(model::workspace::Event::RemoveTab(tab));
+        }
+        s.sync_chats();
+        true
+    });
+    rt.frame(rt.state.now + 0.3);
+    assert!(tabs(&rt.state).is_empty() && !rt.state.session.chat.acp.book.open_chat_tabs.contains(CHAT));
+}
+
+/// Once it was sent again or thrown away, the next text is a draft like any other: closing the
+/// chat ends the state that kept it out of storage.
+#[test]
+fn what_is_written_after_a_message_that_came_back_is_an_ordinary_draft() {
+    for resend in [true, false] {
+        let (mut rt, path) = sending_a_real_file("again");
+        rt.state.composer_draft_seeded(&host());
+        refuse(&mut rt, WsRequestType::CreateSession);
+        answer(&mut rt, WsRequestType::KillAgent, Value::Null);
+        let kept = |rt: &Runtime<State>| rt.state.session.composer.saved.by_host.get(&host()).is_some_and(|s| s.returned);
+        assert!(kept(&rt), "it came back");
+        if resend {
+            send(&mut rt, "carry on");
+            assert_eq!(calls(&rt.state, WsRequestType::SendPrompt).len(), 1);
+        } else {
+            rt.state.draft_mut(&host()).attachments.clear();
+            rt.state.draft_mut(&host()).edit.clear();
+            rt.state.composer_changed(&host());
+        }
+        rt.state.draft_mut(&host()).edit = rune::TextEdit::new("something else");
+        rt.state.composer_changed(&host());
+        assert!(!kept(&rt), "resend {resend}");
+        rt.state.composer_unmount_seeded(&host());
+        assert!(!rt.state.session.composer.saved.by_host.get(&host()).is_some_and(|s| s.seeded), "resend {resend}: drafts are saved again");
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+/// The new chat closes, or is deleted, before the host confirms its first message.
+#[test]
+fn the_files_go_when_the_new_chat_is_over_before_the_switch_is() {
+    for deleted in [false, true] {
+        let (mut rt, path) = sending_a_real_file("new-closed");
+        answer(&mut rt, WsRequestType::CreateSession, json!({ "sessionId": "chat-2" }));
+        answer(&mut rt, WsRequestType::RecordAgentSwitch, Value::Null);
+        assert!(path.exists() && rt.state.session.chat.acp.sessions.contains_key("chat-2"));
+        if deleted {
+            rt.state.session.chat.acp.sessions.remove("chat-2");
+        } else {
+            rt.state.session.chat.acp.sessions.get_mut("chat-2").expect("the new chat").status = model::acp::types::SessionStatus::Closed;
+        }
+        // A message that waits in the new chat has a file too, and the queue outlives a close.
+        let waiting = crate::composer_attach::write_temp(b"y", "waiting").expect("a file");
+        let link = json!({ "id": "q1", "blocks": [{ "type": "resource_link", "uri": ui::composer::file_url(&waiting) }] });
+        rt.state.session.chat.acp.prompt_queues.insert("chat-2".into(), vec![serde_json::from_value(link).expect("a queued message")]);
+        rt.state.session.composer.attach.session_temps.entry("chat-2".into()).or_default().insert(waiting.clone());
+        rt.state.switch_send_arrived(CHAT, "chat-2");
+        assert!(!path.exists(), "deleted {deleted}");
+        let left = rt.state.session.composer.attach.session_temps.get("chat-2").cloned().unwrap_or_default();
+        assert_eq!(left.into_iter().collect::<Vec<_>>(), [waiting.clone()], "deleted {deleted}");
+        assert!(std::path::Path::new(&waiting).exists());
+        let _ = std::fs::remove_file(waiting);
+    }
+}
+
+/// The tab closes and the switch fails before the app looks at its composers again.
+#[test]
+fn an_edited_message_survives_its_tab_closing_as_the_switch_fails() {
+    let (mut rt, path) = sending_a_real_file("same-poll");
+    rt.state.composer_draft_seeded(&host());
+    rt.state.composer_drafts_tick();
+    refuse(&mut rt, WsRequestType::CreateSession);
+    remove_the_tab(&mut rt);
+    answer(&mut rt, WsRequestType::KillAgent, Value::Null);
+    assert!(rt.state.session.composer.switch_sends.is_empty(), "the switch is over");
+    // The restores and the drafts each see the chat leave, and it can open and close again.
+    for _ in 0..2 {
+        rt.state.composer_unmount_seeded(&host());
+        rt.state.composer_drafts_tick();
+        assert_eq!(typed(&rt), "carry on");
+        assert!(path.exists());
+        rt.state.session.composer.saved.mounted.insert(host());
+    }
+    let resent = rt.state.draft(&host()).expect("a draft").attachments.clone();
+    rt.state.draft_mut(&host()).edit.clear();
+    rt.state.draft_mut(&host()).attachments.clear();
+    rt.state.composer_unmount_seeded(&host());
+    assert!(rt.state.draft(&host()).is_none(), "without the message, closing starts afresh");
+
+    // Edit on another message replaces the one that came back.
+    rt.state.session.composer.saved.by_host.entry(host()).or_default().returned = true;
+    rt.state.composer_draft_seeded(&host());
+    rt.state.draft_mut(&host()).attachments = resent;
+    rt.state.composer_unmount_seeded(&host());
+    assert!(!path.exists(), "a new edit that was never sent goes with its chat");
+}
+
+#[test]
+fn an_edited_message_outlives_its_tab_until_the_switch_is_over() {
+    let (mut rt, path) = closing_the_tab_of_an_edited_message("tab-fails");
+    refuse(&mut rt, WsRequestType::CreateSession);
+    answer(&mut rt, WsRequestType::KillAgent, Value::Null);
+    assert!(rt.state.session.composer.switch_sends.is_empty(), "the switch is over");
+    assert_eq!(typed(&rt), "carry on");
+    assert!(path.exists());
+    delete_the_chat(&mut rt);
+    assert!(!path.exists() && rt.state.draft(&host()).is_none(), "a deleted chat keeps nothing");
+
+    let (mut rt, path) = closing_the_tab_of_an_edited_message("tab-works");
+    answer(&mut rt, WsRequestType::CreateSession, json!({ "sessionId": "chat-2" }));
+    answer(&mut rt, WsRequestType::RecordAgentSwitch, Value::Null);
+    // The old session closes, and its transcript with the link to the new chat goes.
+    event(&mut rt, json!({ "_onSessionClosed": { "agentId": "agent-1", "sessionId": CHAT } }));
+    rt.state.session.chat.acp.book.open_chat_tabs.remove(CHAT);
+    answer(&mut rt, WsRequestType::SendPrompt, json!({ "receipt": "accepted" }));
+    assert!(rt.state.session.composer.switch_sends.is_empty());
+    assert!(path.exists() && rt.state.draft(&host()).is_none(), "the old draft goes, the file stays");
+    assert!(rt.state.session.composer.attach.session_temps.get("chat-2").is_some_and(|paths| paths.len() == 1), "it goes with the new chat");
+    let _ = std::fs::remove_file(path);
 }

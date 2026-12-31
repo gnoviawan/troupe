@@ -317,6 +317,7 @@ pub fn start() {
         families: theme::FAMILIES,
         scenes: registry::SETTERS,
         setup: Some(|s: &mut State, wake| {
+            theme::apply_inter_features();
             history::install(wake.clone());
             s.icons = ui::agent_icon::AgentIcons::new(wake);
         }),

@@ -26,18 +26,18 @@ pub(crate) fn delete_scope(chat: &model::chats::Chat, recents: bool) -> DeleteSc
     }
 }
 
-/// The confirm's title and message per scope, in React's words (`ChatDeleteConfirmDialog`,
+/// The confirm's question and what follows from a yes, per scope (`ChatDeleteConfirmDialog`,
 /// `QuickChatsGroup`, `OlderChatsGroup`).
-pub(crate) fn delete_copy(chat: &model::chats::Chat, scope: DeleteScope) -> (&'static str, String) {
+pub(crate) fn delete_copy(chat: &model::chats::Chat, scope: DeleteScope) -> (String, &'static str) {
     match scope {
-        DeleteScope::Conversation => ("Delete chat", format!("Delete “{}”? This action cannot be undone.", chat.label())),
+        DeleteScope::Conversation => (format!("Delete “{}”?", chat.label()), "This cannot be undone."),
         // `deleteTarget.title || UNTITLED_HOST_TITLE`.
         DeleteScope::Quick | DeleteScope::Older => {
             let title = if chat.title.is_empty() { model::chats::UNTITLED_HOST_TITLE } else { chat.title.as_str() };
             if scope == DeleteScope::Quick {
-                ("Delete quick chat", format!("Delete “{title}”? Files the agent created in this chat’s folder are deleted too."))
+                (format!("Delete “{title}”?"), "Files the agent created in this chat’s folder are deleted too.")
             } else {
-                ("Delete older chat", format!("Delete “{title}”? This removes the chat record. Files in the original folder are kept."))
+                (format!("Delete “{title}”?"), "This removes the chat record. Files in the original folder are kept.")
             }
         }
     }
@@ -61,6 +61,10 @@ impl State {
             DeleteScope::Conversation => self.session.chat.acp.conversation_delete_ids(session_id),
             DeleteScope::Quick | DeleteScope::Older => vec![session_id.to_owned()],
         };
+        // A Retry that is still starting would send the deleted message.
+        if self.session.composer.launching.as_ref().and_then(|l| l.replaces.as_ref()).is_some_and(|old| ids.contains(old)) {
+            self.cancel_launch("rail.delete");
+        }
         log::info!("[rail] deleting a chat of {} session(s)", ids.len());
         for id in &ids {
             *self.rail.deleting.entry(id.clone()).or_default() += 1;

@@ -166,14 +166,15 @@ fn a_double_click_opens_the_rows_first_file() {
 }
 
 #[test]
-fn cmd_c_copies_the_full_hash_with_a_toast() {
+fn cmd_c_copies_the_full_hash_and_the_button_says_so() {
     let clipboard = rune::clipboard::memory();
     let (mut rt, _) = history();
     rt.use_clipboard(&clipboard);
     tap(&mut rt, &row_key(B));
     key(&mut rt, Key::Command('c'), cmd());
     assert_eq!(clipboard.text().as_deref().map(String::as_str), Some(B));
-    assert!(toasts(&rt).contains(&"Copied bbbbbbb".to_owned()), "{:?}", toasts(&rt));
+    assert_eq!(rt.state.copy_words(B, "Copy hash").0, "Copied", "the button shows it");
+    assert!(toasts(&rt).is_empty(), "{:?}", toasts(&rt));
 }
 
 #[test]
@@ -223,7 +224,8 @@ fn the_detail_copies_the_hash_from_either_button() {
     clipboard.set_text("");
     tap(&mut rt, "git-copy-full-hash");
     assert_eq!(clipboard.text().as_deref().map(String::as_str), Some(B));
-    assert!(toasts(&rt).contains(&"Copied bbbbbbb".to_owned()), "{:?}", toasts(&rt));
+    assert_eq!(rt.state.copy_words(B, "Copy hash").0, "Copied", "the button shows it");
+    assert!(toasts(&rt).is_empty(), "{:?}", toasts(&rt));
 }
 
 #[test]
@@ -309,4 +311,34 @@ fn a_click_keeps_the_details_hidden_after_escape() {
     tap(&mut rt, &row_key(B));
     assert!(rt.state.history_filters(CWD).detail_hidden, "a click does not reopen the pane");
     assert!(!present(&rt, "git-commit-detail"));
+}
+
+#[test]
+fn retry_reads_a_commits_failed_diff_again() {
+    let (mut rt, _) = history();
+    let diff_read = |rt: &Runtime<State>| {
+        rt.state.session.history.unsent.iter().find_map(|(_, tag)| match tag {
+            HistoryFetch::FileDiff { tab } => Some(tab.clone()),
+            _ => None,
+        })
+    };
+    rt.update_if(|s, _| {
+        let file = crate::git_history::CommitFile { path: "src/lib.rs".into(), old_path: None, status: "M".into(), added: Some(1), removed: Some(0) };
+        s.open_commit_file(CWD, A, &file);
+        s.history_tick();
+        true
+    });
+    let tab = diff_read(&rt).expect("the patch is read");
+    rt.update_if(|s, _| {
+        s.session.history.unsent.clear();
+        s.session.history.diffs.insert(tab.clone(), crate::git_history::Read::Failed("bad object".into()));
+        true
+    });
+    frames(&mut rt);
+    crate::tests::tap(&mut rt, &format!("diff-retry-{tab}"));
+    rt.update_if(|s, _| {
+        s.history_tick();
+        true
+    });
+    assert_eq!(diff_read(&rt), Some(tab));
 }

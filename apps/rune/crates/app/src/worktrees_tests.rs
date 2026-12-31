@@ -405,3 +405,20 @@ fn a_name_filled_from_the_branch_keeps_the_keyboard() {
     typed(&mut rt, "ed");
     assert_eq!(rt.state.session.worktrees.dialog.as_ref().map(|d| d.name.text.as_str()), Some("fixed"));
 }
+
+/// `git init` in a folder Troupe took for no repository: there is no commit yet, so no branch.
+#[test]
+fn a_listing_that_works_marks_the_project_as_a_repository() {
+    let mut s = loaded();
+    let flag = |s: &State| s.project_by_id("p-b").and_then(|p| p.client.is_git_repo);
+    let mut list = |s: &mut State, at: f64, result: Result<Value, HttpError>| {
+        s.select_project("p-b");
+        s.worktree_reconcile_tick(at);
+        let request = s.session.worktrees.list_reads["p-b"];
+        s.worktree_replied(WorktreeFetch::List { project: "p-b".into(), root: "/w/beta".into(), request }, result);
+    };
+    list(&mut s, 10.0, Err(HttpError::Refused { status: 400, code: "NOT_A_GIT_REPO".into(), message: "no".into() }));
+    assert_eq!(flag(&s), Some(false));
+    list(&mut s, 80.0, Ok(json!([{ "name": "beta", "branch": "main", "path": "/w/beta" }])));
+    assert_eq!(flag(&s), Some(true));
+}

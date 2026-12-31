@@ -289,6 +289,17 @@ describe('SelectorPanelV2 Edit flyout', () => {
     expect(screen.queryByTestId('selector-option-context')).toBeNull()
   })
 
+  it('scrolls a list of choices that is taller than the window', async () => {
+    render(<Panel {...props()} />)
+    const flyout = await openEdit()
+    const menu = within(flyout).getByRole('menu')
+    expect(menu).toHaveClass('min-h-0', 'overflow-y-auto')
+    expect(menu.parentElement).toHaveClass(
+      'flex',
+      'max-h-[var(--radix-popper-available-height,70vh)]'
+    )
+  })
+
   it('labels Thinking and Context choices from the option data', async () => {
     const { rerender } = render(<Panel {...props()} />)
     const flyout = await openEdit()

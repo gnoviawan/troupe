@@ -31,6 +31,7 @@ impl State {
     fn finish_close(&mut self, session_id: &str, fx: &mut Vec<Effect>) {
         fx.push(Effect::DeleteSessionTempFiles {
             session_id: session_id.to_owned(),
+            deleted: false,
             queued: Vec::new(),
         });
         if let Some(session) = self.sessions.get_mut(session_id) {
@@ -74,6 +75,9 @@ impl State {
         self.book
             .host_reports
             .retain(|(reported, _), _| *reported != session_id);
+        if super::launch_failed::is_launch_placeholder(&session_id) {
+            return self.finish_delete(&session_id, fx);
+        }
         let live = self.sessions.get(&session_id);
         let indexed = self
             .session_index
@@ -128,6 +132,7 @@ impl State {
         });
         fx.push(Effect::DeleteSessionTempFiles {
             session_id: session_id.to_owned(),
+            deleted: true,
             queued: Vec::new(),
         });
     }

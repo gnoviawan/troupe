@@ -162,8 +162,9 @@ fn devices_ask(rt: &mut Runtime<State>, devices: &[(&str, &str, &str)]) {
 fn not_set_up_a_grey_remote_button_and_set_up_starts_the_flow() {
     let mut rt = strip(|_| {});
     assert_eq!(button_label(&rt), "Remote");
-    assert_eq!(words_in(&rt, BUTTON), ["Remote"]);
+    assert!(words_in(&rt, BUTTON).is_empty(), "an icon button, as its neighbours are");
     assert_eq!(rt.state.remote_button_state().0, Lamp::Muted);
+    assert!(!present(&rt, "remote-button-status"), "nothing marks it at rest");
 
     tap(&mut rt, BUTTON);
     redraw(&mut rt);
@@ -337,10 +338,10 @@ fn remove_asks_first_cancel_keeps_the_computer_and_remove_deletes_it_from_this_d
     home_menu(&mut rt, 2);
     assert!(!rt.state.remote_popover.open, "the popover gives way to the confirm");
     assert!(present(&rt, "host-remove-dialog"));
-    assert!(shows(&rt, "Remove host"));
+    assert!(shows(&rt, "Remove this host?"));
     assert!(shows(
         &rt,
-        "Remove \"HOME\" from this device? This deletes its saved record, cached chats, and device credential on this device only. Other hosts are not affected."
+        "This deletes the saved record of \"HOME\", cached chats, and device credential on this device only. Other hosts are not affected."
     ));
     tap(&mut rt, "cancel");
     redraw(&mut rt);
@@ -365,7 +366,8 @@ fn a_device_asking_the_button_counts_it_and_allow_full_control_lets_it_in() {
     devices_ask(&mut rt, &[("dev-phone", "Safari on iPhone", "482913")]);
     assert_eq!(button_label(&rt), "Remote · 1 asking");
     assert_eq!(rt.state.remote_button_state().0, Lamp::Warning);
-    assert_eq!(words_in(&rt, BUTTON), ["Remote", "1"], "the count sits on the button");
+    assert_eq!(words_in(&rt, BUTTON), ["1"], "the count sits on the button");
+    assert!(!present(&rt, "remote-button-status"), "the count takes the corner");
 
     tap(&mut rt, BUTTON);
     redraw(&mut rt);

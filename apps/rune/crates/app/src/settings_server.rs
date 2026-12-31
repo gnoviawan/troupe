@@ -16,7 +16,6 @@ use model::setup::{self, Answers};
 use rune::{El, TextEdit, Tx, col, row, text};
 use serde_json::{Value, json};
 use theme::Tokens;
-use ui::overlay::ToastKind;
 use ui::settings::{card, group, setting};
 use ui::type_::{TEXT_XS, TEXT_XS_MEDIUM};
 use ui::{Button, ButtonSize, ButtonVariant};
@@ -292,7 +291,7 @@ impl State {
         self.tunnel_tick(|due| tx.wake_at(due));
         if let Some(log) = self.about.copy_text.take() {
             tx.copy(log);
-            self.toasts.push(self.now, ToastKind::Success, "Log contents copied", None);
+            self.mark_copied(crate::settings_about::COPY_LOG, tx);
             return true;
         }
         false

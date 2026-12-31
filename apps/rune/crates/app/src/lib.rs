@@ -312,6 +312,7 @@ mod github_item_view;
 mod github_logic;
 #[cfg(test)]
 mod github_tests;
+mod glass;
 mod github_view;
 #[cfg(test)]
 mod handlers_tests;
@@ -391,6 +392,8 @@ mod offline_chat_cache;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod offline_chat_cache_tests;
 mod push;
+mod quit;
+pub use quit::{FLUSH_SECS as QUIT_FLUSH_SECS, QuitStep};
 mod push_deep_link;
 mod push_move;
 mod push_platform;
@@ -419,6 +422,9 @@ mod poll_idle_tests;
 mod pointer_cursor_tests;
 mod privacy;
 mod privacy_notice;
+mod prefs_save;
+#[cfg(test)]
+mod prefs_save_tests;
 mod project_secrets;
 mod project_accounts;
 #[cfg(test)]
@@ -469,6 +475,7 @@ mod settings_about_tests;
 mod settings_computers_tests;
 mod settings_accounts;
 mod settings_accounts_dialogs;
+mod settings_token_usage;
 #[cfg(target_arch = "wasm32")]
 mod settings_agent_icon_web;
 mod settings_agents;
@@ -587,12 +594,18 @@ mod sync_unread_tests;
 #[cfg(test)]
 mod sync_unread_props_tests;
 mod term_close;
+mod term_history;
 mod term_host;
 mod term_input;
 mod term_keys;
+mod term_kill;
 mod term_layout;
 mod term_menu;
+mod term_paste;
+#[cfg(target_arch = "wasm32")]
+mod term_paste_web;
 mod term_select;
+mod term_state;
 mod connection;
 mod link_open;
 mod tool_strip;
@@ -649,7 +662,7 @@ pub use host::Host;
 pub use model::notify as notifications;
 pub use notify::{Notifier, set_notifier};
 pub use push::{DeepLink, ValidatedPush, build_deep_link, parse_deep_link, parse_push_payload};
-pub use settings_about::{LogActions, set_build_version, set_log_actions, set_switch_back};
+pub use settings_about::{COPY_LOG, LogActions, set_build_version, set_log_actions, set_switch_back};
 pub use crash_screen::set_recovered_hook as set_panic_recovered_hook;
 pub use updater::{ShellHooks, UpdaterHooks, set_updater, updater_available};
 pub use view::view;
@@ -738,6 +751,8 @@ pub struct State {
     pub(crate) popout_blocked: std::collections::BTreeMap<u64, String>,
     pub shortcuts: shortcuts::State,
     pub toasts: Toasts,
+    /// Whether the app is quitting (`quit`).
+    pub(crate) quit: quit::Quit,
     /// The frame clock (seconds) `poll` last saw: toasts expire on it.
     pub now: f64,
     pub rail: rail::RailUi,
@@ -748,6 +763,8 @@ pub struct State {
     pub phone: phone::PhoneUi,
     /// `settings/app` `uiZoomLevel`.
     pub zoom: ui::Zoom,
+    /// The Glass look's slider drag and what the window was asked for.
+    pub glass: glass::GlassUi,
     /// Agent logos, their overlay catalog and async raster cache.
     pub agent_icons: ui::agent_icon::AgentIcons,
     /// The quick chat view and a New chat waiting for its project to show.
@@ -837,6 +854,7 @@ impl Default for State {
                 remote_hosts::resolve_web_base_url(
                     "",
                     &host_switcher.active_host_id,
+                    remote_hosts::page_host_id().as_deref(),
                     &remote_hosts,
                     remote_hosts::page_protocol().as_deref(),
                     now,
@@ -891,6 +909,7 @@ impl Default for State {
                 worktrees: worktrees::WorktreesUi::default(),
                 busy: project_busy::BusyUi::default(),
                 secrets: project_secrets::Gate::default(),
+                prefs_save: prefs_save::PrefsSave::default(),
                 project_ui: project_settings::ProjectSettingsUi::default(),
                 snapshots: snapshots::SnapshotsUi::default(),
                 sidebar: sidebar_sync::SidebarSync::default(),
@@ -917,6 +936,7 @@ impl Default for State {
             popout_blocked: std::collections::BTreeMap::new(),
             shortcuts: shortcuts::State::new(keys::platform()),
             toasts: Toasts::default(),
+            quit: quit::Quit::default(),
             now: 0.0,
             rail: rail::RailUi::default(),
             new_project: new_project::NewProjectUi::default(),
@@ -925,6 +945,7 @@ impl Default for State {
             keys: keys::KeysUi::default(),
             phone: phone::PhoneUi::default(),
             zoom: ui::Zoom::DEFAULT,
+            glass: glass::GlassUi::default(),
             agent_icons: ui::agent_icon::AgentIcons::default(),
             new_chat: new_chat::NewChatUi::default(),
             settings: model::settings::State::default(),
@@ -1107,6 +1128,7 @@ pub(crate) fn reload_for_host(
 }
 
 fn setup(state: &mut State, wake: Waker) {
+    theme::apply_inter_features();
     let launch = LAUNCH.get();
     let config = launch.and_then(|l| l.config.clone());
     setup_with_config(state, wake, config);
@@ -1134,7 +1156,10 @@ fn setup_with_config(state: &mut State, wake: Waker, config: Option<Config>) {
     ui::markdown::wake_on_web_diagrams(wake.clone());
     state.formulas.set_waker(wake.clone());
     #[cfg(target_arch = "wasm32")]
-    composer_attach_web::install_drop(wake.clone());
+    {
+        composer_attach_web::install_drop(wake.clone());
+        term_paste_web::install(wake.clone());
+    }
     if let Some(config) = config {
         // The web client asks `/health` first: a server in setup mode or one that refuses its
         // token shows a first-run screen before the link starts.
@@ -1197,6 +1222,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         changed |= state.close_top();
     }
     changed |= state.pump(now);
+    state.failed_launch_rows_tick();
     let (parked_changed, next_parked) = state.tick_parked(now);
     changed |= parked_changed;
     changed |= state.host_switcher_tick();
@@ -1204,6 +1230,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let next_worktrees = state.worktree_reconcile_tick(now);
     let next_prefs = state.sidebar_prefs_tick(now);
     let next_import = state.sidebar_import_tick(now);
+    let next_prefs_save = state.prefs_save_tick(now);
     changed |= state.pump_viewers();
     state.sync_terminal_close_setting();
     changed |= state.pump_terminals(now);
@@ -1244,6 +1271,8 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     state.note_composer_focus(tx.focused());
     state.notes_tick();
     changed |= state.poll_note_jump(tx);
+    state.phone_folder_tick();
+    changed |= state.message_select_tick();
     state.settings_rescroll_tick(tx);
     let focused = tx.focused().map(str::to_owned);
     // The text field menu holds the keyboard while it is open: an inline rename or create
@@ -1291,11 +1320,13 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     state.sync_drafts(now);
     // A tab closed this frame (Discard, Don't Save) drops its file before auto save looks.
     state.sync_editors();
+    changed |= state.revealed_line_tick(tx);
     state.auto_save_tick(now);
     state.drop_unshown_launcher_reads();
     let next_saved_draft = state.composer_drafts_tick();
     let next_explorer = state.sync_explorer();
     let next_fs = state.sync_fs_watch();
+    state.session.git.hidden = !tx.window_visible();
     let next_git = state.git_tick();
     // After `pump`, which hands over the answers whose next steps run here.
     let next_card_call = state.card_calls_tick(now, tx);
@@ -1306,6 +1337,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= tables_changed;
     changed |= state.github_reap_owner();
     let next_github = state.github_tick();
+    state.mcp_open_sign_in(tx);
     let next_mcp = state.mcp_tick(now);
     let next_catalog = state.catalog_tick(now);
     let next_troupe_mcp = state.troupe_mcp_tick(now);
@@ -1318,10 +1350,12 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= remote_access_changed;
     let (add_computer_changed, next_add_computer) = state.add_computer_tick(now);
     changed |= add_computer_changed;
-    let next_accounts = state.accounts_tick(now);
+    let (usage_settled, next_accounts) = state.accounts_tick(now, tx.window_visible());
+    changed |= usage_settled;
     let next_codex_auth = state.codex_auth_tick(now);
     let next_chips = state.account_chips_tick(now);
-    let next_limits = state.limits_tick(now);
+    let (limit_passed, next_limits) = state.limits_tick(now);
+    changed |= limit_passed;
     let (target_ended, next_target) = state.settings_target_tick(now);
     changed |= target_ended;
     let (clock_changed, next_clock) = state.subagent_clock_tick(now, tx.window_visible());
@@ -1381,6 +1415,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         next_worktrees,
         next_prefs,
         next_import,
+        next_prefs_save,
         state.toasts.next_expiry(),
         next_retry,
         state.next_icon_retry(),
@@ -1440,6 +1475,12 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     state.session.workspace.reveal_active_tabs(tx);
     state.persist_workspace();
     if let Some(due) = state.pages_wake() {
+        tx.wake_at(due);
+    }
+    // After every save of this poll.
+    let (quit_changed, next_quit) = state.quit_tick(now, tx);
+    changed |= quit_changed;
+    if let Some(due) = next_quit {
         tx.wake_at(due);
     }
     // Last among the host work: requests held for the `/ws` sign-in this poll start their clock.

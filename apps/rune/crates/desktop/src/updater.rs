@@ -35,6 +35,8 @@ use crate::switch_back::{Classic, Pending};
 #[path = "updater_shell.rs"]
 mod shell;
 pub use shell::*;
+#[path = "updater_release.rs"]
+mod release;
 #[path = "updater_reminder.rs"]
 pub mod reminder;
 
@@ -112,6 +114,14 @@ struct Found {
     version: String,
     asset: Option<Asset>,
     source: Source,
+}
+
+/// A check's answer when there is a newer version.
+enum Newer {
+    /// Troupe downloads and installs it.
+    InApp(Found),
+    /// It has no update feed, so the user gets it from its release page.
+    Manual { version: String, page: String },
 }
 
 /// Bumped when the channel changes, so a check or download already running cannot install
@@ -368,23 +378,30 @@ pub fn compare(manifest: &troupe_update::Manifest, platform: &str, current: &str
 
 /// What a check on `channel` finds in `mode`: the newer version, its archive when known, and
 /// where its Rune manifest is.
-fn find(mode: &Mode, channel: Channel) -> anyhow::Result<Option<Found>> {
+fn find(mode: &Mode, channel: Channel) -> anyhow::Result<Option<Newer>> {
     let env = |name: &str| std::env::var(name).ok();
     let platform = troupe_update::platform_key().ok_or_else(|| anyhow::anyhow!("no Rune build for this computer"))?;
     let current = current_version();
     match mode {
         Mode::Classic { .. } => {
             let feed = channel.shell_manifest().ok_or_else(|| anyhow::anyhow!("update checks are off"))?;
-            let feed = shell::read_feed(&Source::pick_with(SHELL_MANIFEST_ENV, feed, env))?;
+            let source = Source::pick_with(SHELL_MANIFEST_ENV, feed, env);
             // The shell installs its feed's version only when newer than its own.
             let shell_current = shell::shell_version(env, &current);
-            Ok(shell_offer(&feed, &shell_current)?.map(|version| Found { source: rune_source(channel, &version, env), version, asset: None }))
+            let feed = match shell::read_feed(&source) {
+                Err(e) if release::applies(channel, &source, &e) => return release::ask(&shell_current, None, e),
+                feed => feed?,
+            };
+            Ok(shell_offer(&feed, &shell_current)?.map(|version| Newer::InApp(Found { source: rune_source(channel, &version, env), version, asset: None })))
         }
         Mode::Standalone { .. } => {
             let url = channel.manifest().ok_or_else(|| anyhow::anyhow!("update checks are off"))?;
             let source = Source::pick(url, env);
-            let manifest = read_manifest(&source)?;
-            Ok(compare(&manifest, platform, &current)?.map(|asset| Found { version: manifest.version, asset: Some(asset), source }))
+            let manifest = match read_manifest(&source) {
+                Err(e) if release::applies(channel, &source, &e) => return release::ask(&current, Some(platform), e),
+                manifest => manifest?,
+            };
+            Ok(compare(&manifest, platform, &current)?.map(|asset| Newer::InApp(Found { version: manifest.version, asset: Some(asset), source })))
         }
     }
 }
@@ -399,7 +416,12 @@ fn check(channel: Channel) {
             return;
         }
         match result {
-            Ok(Some(found)) => {
+            Ok(Some(Newer::Manual { version, page })) => {
+                log::info!("[updater] {version} is available from its release page only");
+                lock(&FOUND).take();
+                report(Phase::Manual { version, page });
+            }
+            Ok(Some(Newer::InApp(found))) => {
                 let version = found.version.clone();
                 log::info!("[updater] {version} is available");
                 *lock(&FOUND) = Some(found);
@@ -599,7 +621,7 @@ fn install_now(s: &mut State, tx: &mut Tx) {
         Ok(relaunch) => {
             log::info!("[updater] installed; restarting");
             *lock(&PENDING) = Some(relaunch);
-            tx.quit();
+            crate::quit::after_saves(s, tx);
         }
         Err(e) => {
             let message = redact(&format!("{e:#}"));

@@ -813,3 +813,34 @@ fn a_large_output_is_bounded_scrolls_and_copies_whole() {
     crate::tests::tap(&mut rt, "automation-output-copy");
     assert!(rt.state.toasts.visible().iter().any(|t| t.title == "Output copied"));
 }
+
+/// Leaving the Automations tab drops what it was still loading. A slow answer to that old read must not show later, not
+/// even when the tab is open again and waits for a fresh one.
+#[test]
+fn an_answer_to_a_read_of_a_tab_that_was_closed_is_dropped() {
+    let mut s = on_alpha();
+    let old = std::mem::take(&mut s.session.automations.unsent);
+    let is_list = |tag: &AutoFetch| matches!(tag, AutoFetch::List { .. });
+    let list = |calls: &[(AutoFetch, client::http::HttpRequest)]| calls.iter().map(|(tag, _)| tag.clone()).find(|t| is_list(t)).expect("a list read");
+    let old = list(&old);
+    let tab = model::workspace::leaves(s.session.workspace.root())
+        .into_iter()
+        .flat_map(|leaf| leaf.tabs.iter())
+        .find(|tab| matches!(tab, model::workspace::Tab::Automations { .. }))
+        .map(|tab| tab.id().to_owned())
+        .expect("the Automations tab");
+    s.session.workspace.close(&tab);
+    s.automations_tick(2.0);
+    let stale = || Ok(json!([automation("a9", "Stale")]));
+    s.automation_replied(old.clone(), stale());
+    assert!(s.session.automations.list.data.is_none(), "closed: nothing is kept");
+
+    s.open_automations();
+    s.automations_tick(3.0);
+    let fresh = list(&std::mem::take(&mut s.session.automations.unsent));
+    s.automation_replied(old.clone(), stale());
+    assert!(s.session.automations.list.data.is_none(), "open again: the old answer is not the one it waits for");
+    s.automation_replied(fresh, Ok(json!([automation("a1", "Digest")])));
+    s.automation_replied(old, stale());
+    assert_eq!(s.session.automations.selected(), Some("a1"), "nor does it replace the fresh one");
+}

@@ -5,12 +5,14 @@
 //! A release snapshot is tens of thousands of rows. Parsing it at startup
 //! keeps that whole catalog resident even when nobody opens it, so the
 //! service stays unloaded until the first status, search, icon, or install
-//! request. Sync still runs immediately and writes its cache to disk.
+//! request, and unloads again once it is idle (see `idle`). Sync still runs
+//! immediately and writes its cache to disk.
 
 mod consent;
 mod convert;
 mod form;
 pub(crate) mod icon;
+mod idle;
 mod import;
 mod launch_check;
 mod plan;
@@ -33,7 +35,7 @@ mod snapshot_tests;
 #[cfg(test)]
 mod sync_tests;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -59,6 +61,7 @@ pub use snapshot::{McpCatalogSource, RegistryStatus};
 pub use sync::{McpCatalogSync, SyncPhase};
 
 use icon::IconCache;
+use idle::{IdleState, IdleWatch};
 use snapshot::LoadedCatalog;
 use sync::{Registry, SyncHost};
 
@@ -93,6 +96,7 @@ pub struct McpCatalogService {
     /// the catalog the service was built with.
     snapshot: McpCatalogSource,
     catalog: Arc<RwLock<Option<Arc<LoadedCatalog>>>>,
+    idle: Arc<IdleState>,
     plans: PlanStore,
 }
 
@@ -122,10 +126,29 @@ impl From<SearchError> for McpCatalogError {
 }
 
 fn load_for_use(dir: Option<PathBuf>) -> LoadedCatalog {
-    let base = snapshot::load_embedded();
-    let cache = dir
-        .as_deref()
-        .and_then(|dir| sync::read_cache(dir, &base.source));
+    load_from(
+        dir.as_deref(),
+        snapshot::embedded_source(),
+        snapshot::load_embedded,
+    )
+}
+
+/// `load_snapshot` parses the rows of the snapshot that `snapshot` describes.
+fn load_from(
+    dir: Option<&Path>,
+    snapshot: McpCatalogSource,
+    load_snapshot: impl FnOnce() -> LoadedCatalog,
+) -> LoadedCatalog {
+    let cache = dir.and_then(|dir| sync::read_cache(dir, &snapshot));
+    // A full cache replaces every snapshot row, so leave those unparsed.
+    let base = if cache.as_ref().is_some_and(|cache| cache.full) {
+        LoadedCatalog {
+            items: Vec::new(),
+            source: snapshot,
+        }
+    } else {
+        load_snapshot()
+    };
     fold_cache(base, cache)
 }
 
@@ -168,6 +191,10 @@ fn publish(
     *cursor.lock() = Some(loaded.source.clone());
     *catalog.write() = Some(Arc::clone(&loaded));
     loaded
+}
+
+fn totals(catalog: &LoadedCatalog) -> (McpCatalogSource, usize) {
+    (catalog.source.clone(), catalog.items.len())
 }
 
 fn default_loader() -> CatalogLoader {
@@ -217,6 +244,7 @@ impl McpCatalogService {
                 .as_ref()
                 .map_or_else(snapshot::embedded_source, |catalog| catalog.source.clone()),
             catalog: Arc::new(RwLock::new(catalog.map(Arc::new))),
+            idle: Arc::new(IdleState::new()),
             plans: PlanStore::new(ttl),
         }
     }
@@ -347,24 +375,36 @@ impl McpCatalogService {
         self.catalog.read().clone()
     }
 
+    /// The catalog for a request. Counts as use, so it restarts the idle window.
     async fn ensure_loaded(&self) -> Arc<LoadedCatalog> {
+        self.idle.touch();
         if let Some(catalog) = self.loaded() {
             return catalog;
         }
-        let gate = Arc::clone(&self.load_gate);
         let loader = Arc::clone(&self.loader);
-        let catalog = Arc::clone(&self.catalog);
         let cursor = Arc::clone(&self.sync_cursor);
-        let state_dir = Arc::clone(&self.state_dir);
+        let watch = IdleWatch {
+            state: Arc::clone(&self.idle),
+            load_gate: Arc::clone(&self.load_gate),
+            catalog: Arc::clone(&self.catalog),
+            state_dir: Arc::clone(&self.state_dir),
+            snapshot: self.snapshot.clone(),
+        };
+        let runtime = tokio::runtime::Handle::current();
         match tokio::task::spawn_blocking(move || {
-            let _gate = gate.lock();
-            if let Some(existing) = catalog.read().clone() {
+            let _gate = watch.load_gate.lock();
+            if let Some(existing) = watch.catalog.read().clone() {
                 return existing;
             }
             // Read the accepted dir under the same gate as apply_cached_catalog
             // so a cache is not skipped when attach races the first load.
-            let dir = state_dir.lock().clone();
-            publish(&catalog, &cursor, loader(dir))
+            let dir = watch.state_dir.lock().clone();
+            let loaded = publish(&watch.catalog, &cursor, loader(dir));
+            watch.state.note_rows(loaded.items.len());
+            watch.state.touch();
+            // Here, not after the await: a cancelled request still loads.
+            runtime.spawn(watch.clone().run());
+            loaded
         })
         .await
         {
@@ -398,13 +438,30 @@ impl McpCatalogService {
         self.sync_status()
     }
 
+    /// Does not count as use, and loads only when nothing else knows the size:
+    /// before the first load, and after a sync that ran while unloaded.
     pub async fn status(&self) -> McpCatalogStatus {
-        let catalog = self.ensure_loaded().await;
+        let (source, servers) = match self.known_totals() {
+            Some(known) => known,
+            None => {
+                let catalog = self.ensure_loaded().await;
+                totals(&catalog)
+            }
+        };
         McpCatalogStatus {
-            source: catalog.source.clone(),
-            servers: catalog.items.len(),
+            source,
+            servers,
             sync: self.sync_status(),
         }
+    }
+
+    fn known_totals(&self) -> Option<(McpCatalogSource, usize)> {
+        if let Some(catalog) = self.loaded() {
+            return Some(totals(&catalog));
+        }
+        let unloaded = self.idle.unloaded()?;
+        let current = self.sync_cursor.lock().as_ref() == Some(&unloaded.0);
+        current.then_some(unloaded)
     }
 
     pub async fn set_sync(&self, enabled: bool) -> Result<McpCatalogStatus, McpCatalogError> {

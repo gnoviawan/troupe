@@ -424,6 +424,10 @@ impl State {
     /// One not connected yet connects. A link that gave up, or that started before the computer
     /// allowed this device, connects again.
     fn show_opened(&mut self, now: f64) -> bool {
+        // The last saves are on their way over the shown computer's link, which a switch replaces.
+        if matches!(self.quit, crate::quit::Quit::Leaving { .. }) {
+            return false;
+        }
         let Some(host_id) = self.troupe_connect.show_next.take() else { return false };
         let keys = &self.troupe_connect.remote_device_auth;
         let granted = keys.as_ref().is_some_and(|keys| keys.has_connect_grant(&host_id));
@@ -557,7 +561,7 @@ impl State {
 
     /// The part of `poll` a computer that is not shown still needs: its links,
     /// their reconnects and the timers that retry or expire host calls.
-    fn background_tick(&mut self, now: f64) -> (bool, Option<f64>) {
+    pub(crate) fn background_tick(&mut self, now: f64) -> (bool, Option<f64>) {
         self.now = now;
         let mut changed = self.pump(now);
         // The turn ends this pump deferred, as `poll`'s `chat_tick` runs them.
@@ -569,7 +573,9 @@ impl State {
         let (gave_up, next_arm) = self.expire_pending_arms(now);
         let (lifecycle, next_lifecycle) = self.lifecycle_tick(now);
         changed |= connection | retried | waited | gave_up | lifecycle;
-        let next = [next_connection, next_retry, next_wait, next_arm, next_lifecycle]
+        let next_prefs = self.sidebar_prefs_tick(now);
+        let next_prefs_save = self.prefs_save_tick(now);
+        let next = [next_connection, next_retry, next_wait, next_arm, next_lifecycle, next_prefs, next_prefs_save]
             .into_iter()
             .flatten()
             .reduce(f64::min);

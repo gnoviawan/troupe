@@ -14,6 +14,8 @@ use crate::State;
 
 /// The dialog's key.
 pub const KEY: &str = "close-terminal";
+/// The confirm before a tab menu's Kill process.
+pub const KILL: &str = "kill-terminal";
 
 /// The "Don't ask again" box.
 fn remember(t: &Tokens, checked: bool, phone: bool) -> El {
@@ -33,8 +35,22 @@ fn remember(t: &Tokens, checked: bool, phone: bool) -> El {
         .on_press(|s: &mut State| s.session.terms.close_remember = !s.session.terms.close_remember)
 }
 
+/// Kill process ends what runs and keeps the tab, so its question is not Close's.
+fn kill_confirm(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
+    let Some(id) = s.session.terms.killing.as_ref().filter(|_| s.overlays.is_open(KILL)) else { return };
+    let name = s.session.terms.names.get(id).map_or("this terminal", String::as_str);
+    ConfirmDialog::new(KILL, format!("Kill the process in \"{name}\"?"), "Unsaved work in it is lost. The tab stays open.")
+        .variant(ConfirmVariant::Danger)
+        .confirm_label("Kill process")
+        .open(true)
+        .on_cancel(|s: &mut State| s.close(KILL))
+        .on_confirm(|s: &mut State| s.confirm_kill_terminal())
+        .build(t, layer);
+}
+
 /// The open confirm, pushed onto `layer`.
 pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
+    kill_confirm(s, t, layer);
     let Some(tab) = s.session.workspace.confirm_terminal.as_deref() else { return };
     let terminal = model::workspace::leaves(s.session.workspace.root())
         .into_iter()
@@ -46,8 +62,8 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
     let name = terminal.and_then(|id| s.session.terms.names.get(&id).cloned()).unwrap_or_else(|| "this terminal".to_owned());
     ConfirmDialog::new(
         KEY,
-        "Close Terminal",
-        format!("Are you sure you want to close \"{name}\"? Any running processes will be terminated."),
+        format!("Close \"{name}\"?"),
+        "Any running processes are terminated.",
     )
     .variant(ConfirmVariant::Danger)
     .confirm_label("Close")
@@ -60,6 +76,24 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
 }
 
 impl State {
+    /// A tab menu's Kill process: asks first, unless the user turned the terminal confirm off.
+    pub(crate) fn ask_kill_terminal(&mut self, id: String) {
+        if !self.session.workspace.confirm_terminal_close {
+            self.kill_terminal_process(&id);
+            return;
+        }
+        self.session.terms.killing = Some(id);
+        self.overlays.open(KILL);
+    }
+
+    pub(crate) fn confirm_kill_terminal(&mut self) {
+        let asked = self.session.terms.killing.take();
+        self.close(KILL);
+        if let Some(id) = asked {
+            self.kill_terminal_process(&id);
+        }
+    }
+
     /// Keeps the workspace's terminal confirm in step with `confirmTerminalClose` (on unless
     /// the record says `false`, as its default is `true`).
     pub(crate) fn sync_terminal_close_setting(&mut self) {

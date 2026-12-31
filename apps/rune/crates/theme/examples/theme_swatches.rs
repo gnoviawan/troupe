@@ -88,6 +88,7 @@ macro_rules! scenes {
 }
 
 fn main() {
+    theme::apply_inter_features();
     let spec = AppSpec {
         fonts: theme::FONTS,
         families: theme::FAMILIES,

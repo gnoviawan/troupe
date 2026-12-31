@@ -177,3 +177,31 @@ fn a_separated_row_draws_a_line_along_its_top() {
     assert_eq!(line.rect[1] - grid[1], 3.0 * m.cell_h, "at the top of row 3");
     assert_eq!(line.fill, theme::tokens("termul", true).colors.border, "in the border colour");
 }
+
+/// The pixels of `icon` alone in the terminal, drawn with the app's own fonts.
+fn painted(icon: &str) -> Vec<u8> {
+    let (w, h) = (200, 60);
+    let mut term = Term::new(8, 2);
+    // An icon reaches past its cell, where the cursor would cover it: the cursor waits on the next line.
+    term.advance(format!("{icon}\r\n").as_bytes());
+    let state = S { term, cache: RefCell::default(), screen_reader: false };
+    let text = rune::text::TextSystem::for_window(theme::FONTS, theme::FAMILIES);
+    let mut rt = Runtime::with_text(state, view, (w as f32, h as f32), Env::new(true, 1.0), text);
+    rt.frame(0.0);
+    let scene = rune::render::cpu_boot::Scene::new(&rt.instances, &rt.text.atlas, &rt.images, (w, h), rt.clear_color()).srgb_blend(true);
+    let mut px = vec![0u8; (w * h * 4) as usize];
+    rune::render::cpu_boot::paint(&scene, &mut rune::render::cpu_boot::Target::new(&mut px, w, h), 1).expect("the CPU canvas draws it");
+    px
+}
+
+/// Shell prompts draw branches, folders and arrows with icon characters. They must show as icons, not as the box that
+/// stands for a missing character (U+F8FE is in no font of the app).
+#[test]
+fn prompt_icons_draw_as_icons_and_not_as_missing_characters() {
+    let missing = painted("\u{f8fe}");
+    for icon in ["\u{e0a0}", "\u{e0b0}", "\u{f07b}", "\u{f09b}"] {
+        let drawn = painted(icon);
+        assert!(drawn != painted(" "), "{icon:?} draws something");
+        assert!(drawn != missing, "{icon:?} is an icon");
+    }
+}

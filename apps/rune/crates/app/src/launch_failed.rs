@@ -4,6 +4,7 @@
 //! the agent again from the recorded config, picks and first turn. The failure and the
 //! placeholder's fields are the model's (`model::acp::launch_failed`); the launch is this file's.
 
+use model::chats::{Chat, UNTITLED_HOST_TITLE};
 use model::acp::Event;
 use model::acp::launch_failed::{FailedLaunch, RetryRecord};
 use model::acp::types::SessionStatus;
@@ -38,6 +39,40 @@ impl State {
         launch.handoff.is_none()
             && self.troupe_connect.intent_launch.is_none()
             && launch.replaces.as_ref().is_none_or(|old| self.is_retried_launch(old))
+    }
+
+    /// Failed launches have a row in the chat lists while they exist, so one whose tab was closed
+    /// is still in reach. The host doesn't know them.
+    pub(crate) fn failed_launch_rows_tick(&mut self) {
+        let acp = &self.session.chat.acp;
+        let rows = acp.sessions.iter().filter(|(id, _)| model::acp::launch_failed::is_launch_placeholder(id) && (acp.is_failed_launch(id) || self.is_retried_launch(id)));
+        let rows = rows
+            .map(|(id, session)| {
+                let text = |key: &str| session.rest.get(key).and_then(Value::as_str).map(str::to_owned);
+                let prompt = acp.messages.get(id).and_then(|all| all.iter().flat_map(|m| &m.blocks).find_map(|b| b.get("text").and_then(Value::as_str)));
+                let title = session.title.clone().or_else(|| prompt.and_then(|p| p.lines().map(str::trim).find(|l| !l.is_empty())).map(|l| l.chars().take(80).collect()));
+                let created_at = session.rest.get("createdAt").and_then(Value::as_f64).unwrap_or_default();
+                Chat {
+                    session_id: id.clone(),
+                    project_id: text("projectId"),
+                    title: title.unwrap_or_else(|| UNTITLED_HOST_TITLE.to_owned()),
+                    last_activity_at: created_at,
+                    cwd: text("cwd"),
+                    created_at,
+                    kind: text("kind"),
+                    discovered: false,
+                    model_name: None,
+                    model_id: None,
+                    worktree_path: text("worktreePath"),
+                    worktree_branch: text("worktreeBranch"),
+                    started_by: None,
+                    continued_from: None,
+                    title_source: None,
+                    absorbed: Vec::new(),
+                }
+            })
+            .collect();
+        self.session.chats.set_local(rows);
     }
 
     /// Whether `session_id` is a failed chat a Retry is starting again.
@@ -225,6 +260,7 @@ impl State {
         }
         self.session.chat.loaded.remove(&old);
         self.session.chat.requested.remove(&old);
+        self.session.chat.acp.move_prompt_queue(&old, &session_id);
         self.acp_step(Event::DiscardLaunchPlaceholder(old.clone()));
         self.session.composer.replaced.insert(old.clone(), session_id.clone());
         if let Some(picks) = self.session.composer.restart_shown.remove(&old) {

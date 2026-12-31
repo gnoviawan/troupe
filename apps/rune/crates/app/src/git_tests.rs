@@ -691,6 +691,8 @@ fn a_stash_row_opens_its_apply_pop_and_drop_submenu() {
     // Apply, Pop, the separator, Drop.
     crate::tests::tap(&mut rt, "git-stash-menu-1-item3");
     assert!(!rt.state.overlays.is_open(STASH_MENU), "an action closes the menu");
+    assert!(rt.state.session.git.unsent.is_empty(), "Drop asks first");
+    crate::tests::tap(&mut rt, "confirm");
     let (_, route) = rt.state.session.git.unsent.first().cloned().expect("a stash write");
     assert_eq!(route.path, "/git/stash-drop");
     assert_eq!(route.body.unwrap()["index"], 1);
@@ -848,4 +850,87 @@ fn the_branch_switch_and_stash_dialogs_are_sentence_case() {
     s.overlays.open(STASH_DIALOG);
     let rt = runtime_with(s, (1280.0, 800.0));
     assert!(says(&rt, "Stash changes"), "the stash dialog title");
+}
+
+#[test]
+fn a_file_in_the_phones_git_sheet_can_be_shown_inline_or_split() {
+    let mut s = on_alpha();
+    answer_all(&mut s, host);
+    s.open_git_sheet(Some("/w/alpha".into()));
+    s.git_step(model::git::Event::SetSelectedFile(Some("src/a.rs".into())));
+    s.session.git.selected_cwd = Some("/w/alpha".into());
+    answer_all(&mut s, host);
+    assert!(s.sheet_diff().is_some());
+    let rt = crate::tests::runtime_with(s, (390.0, 844.0));
+    let track = rt.elements().into_iter().filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("diff-mode-"))).filter_map(|e| e.label);
+    let track: Vec<String> = track.collect();
+    assert!(track.iter().any(|l| l == "Inline") && track.iter().any(|l| l == "Split"), "{track:?}");
+}
+
+#[test]
+fn on_a_short_phone_the_git_sheet_scrolls_to_commit() {
+    let mut s = on_alpha();
+    answer_all(&mut s, host);
+    s.open_git_sheet(Some("/w/alpha".into()));
+    answer_all(&mut s, host);
+    let mut rt = crate::tests::runtime_with(s, (390.0, 400.0));
+    for n in 1..12 {
+        rt.wheel(195.0, 300.0, -400.0);
+        rt.frame(0.1 * f64::from(n));
+    }
+    let (commit, _) = rt.presented("git-commit").expect("the commit button");
+    assert!(commit[1] >= 0.0 && commit[1] + commit[3] <= 400.5, "{commit:?}");
+    assert!(commit[3] >= 40.0, "the whole button: {commit:?}");
+}
+
+#[test]
+fn a_hidden_window_polls_no_git_and_catches_up_when_it_shows() {
+    let mut s = on_alpha();
+    answer_all(&mut s, host);
+    s.session.git.hidden = true;
+    s.now = 100.0;
+    assert_eq!(s.git_tick(), None, "nothing to wake for");
+    assert!(sent(&mut s).is_empty());
+    s.session.git.hidden = false;
+    assert!(s.git_tick().is_some());
+    assert!(sent(&mut s).iter().any(|path| path == "/git/status"), "the poll was due");
+}
+
+#[test]
+fn the_apps_poll_tells_git_whether_the_window_shows() {
+    let mut rt = crate::tests::runtime_at((1280.0, 800.0));
+    for visible in [false, true] {
+        rt.set_live_visible(visible);
+        crate::tests::polled(&mut rt);
+        assert_eq!(rt.state.session.git.hidden, !visible);
+    }
+}
+
+#[test]
+fn a_stash_drop_asks_first_and_never_takes_another_stash() {
+    let mut s = on_alpha();
+    answer_all(&mut s, |path| if path.starts_with("/git/stash-list") { json!([{ "index": 0, "name": "stash@{0}", "message": "WIP on main: first", "hash": "abc" }]) } else { host(path) });
+    let stash = |index: u32, message: &str| model::git::StashInfo { index, name: format!("stash@{{{index}}}"), message: message.into(), hash: None };
+    let listed = s.session.git.cache.stashes("/w/alpha").first().cloned();
+    let first = listed.expect("alpha has a stash");
+    let drops = |s: &State| s.session.git.unsent.iter().filter(|(_, r)| r.path == "/git/stash-drop").count();
+    s.session.git.unsent.clear();
+
+    s.git_ask_drop_stash("/w/alpha".into(), first.clone());
+    assert!(s.overlays.is_open(DROP_STASH_CONFIRM));
+    assert_eq!(drops(&s), 0, "the menu alone drops nothing");
+    s.close(DROP_STASH_CONFIRM);
+    s.git_confirm_drop_stash();
+    assert_eq!(drops(&s), 0, "a cancelled question has nothing left to confirm");
+
+    s.git_ask_drop_stash("/w/alpha".into(), stash(first.index, "another stash took this place"));
+    s.git_confirm_drop_stash();
+    assert_eq!(drops(&s), 0, "a stash that moved is not dropped");
+
+    s.git_ask_drop_stash("/w/alpha".into(), first);
+    s.git_confirm_drop_stash();
+    assert_eq!(drops(&s), 1);
+    let sent = s.session.git.unsent.iter().find(|(_, r)| r.path == "/git/stash-drop").and_then(|(_, r)| r.body.clone()).unwrap();
+    assert_eq!(sent, json!({ "cwd": "/w/alpha", "index": 0, "expectedHash": "abc" }), "the host checks the commit too");
+    assert!(!s.overlays.is_open(DROP_STASH_CONFIRM));
 }

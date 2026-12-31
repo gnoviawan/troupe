@@ -10,9 +10,8 @@ use model::prefs::ClientFields;
 use model::projects::{Event as ProjectEvent, GroupUpdates, ProjectUpdates};
 use rune::{El, Tx, col, el, row, text};
 use theme::Tokens;
-use ui::overlay::{ConfirmDialog, ConfirmVariant, Dialog, DialogKind, Menu, MenuItem, at_anchor, at_point};
+use ui::overlay::{ConfirmDialog, ConfirmVariant, Menu, MenuItem, at_anchor, at_point};
 use ui::type_::TEXT_XS;
-use ui::{Button, ButtonVariant};
 
 use crate::State;
 use crate::rail::*;
@@ -354,7 +353,7 @@ fn group_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
 /// A chat the user can rename (a host local alias): a project chat or a quick chat. An older
 /// (legacy no-project) chat is read-only.
 pub(crate) fn can_rename(chat: &Chat) -> bool {
-    chat.is_quick() || chat.project().is_some()
+    !model::acp::launch_failed::is_launch_placeholder(&chat.session_id) && (chat.is_quick() || chat.project().is_some())
 }
 
 /// The chat row's menu, opened from its "More actions" button (a dropdown under it) or a
@@ -399,7 +398,8 @@ fn chat_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
             s.open_chat_in_split(&split_id);
         }));
     }
-    if crate::thread_window::supported() {
+    // Another window asks the host for the chat, which doesn't know a failed launch.
+    if crate::thread_window::supported() && !model::acp::launch_failed::is_launch_placeholder(&chat.session_id) {
         let pop = id.clone();
         menu = menu.item(
             MenuItem::new("Open in new window").icon(glyph("PopOut")).on_select(move |s: &mut State| {
@@ -509,7 +509,7 @@ fn chat_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
                 .on_select_tx(move |s: &mut State, tx: &mut Tx| {
                     s.close(CHAT_MENU);
                     if let Some(cwd) = &copy_cwd {
-                        s.copy_path(cwd, tx);
+                        tx.copy(cwd.clone());
                     }
                 }),
         )
@@ -520,12 +520,6 @@ fn chat_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
                 .on_select_tx(move |s: &mut State, tx: &mut Tx| {
                     tx.copy(reference.clone());
                     s.close(CHAT_MENU);
-                    s.toasts.push(
-                        s.now,
-                        ui::overlay::ToastKind::Success,
-                        "Chat reference copied",
-                        Some(&id),
-                    );
                 }),
         )
         .item(
@@ -534,12 +528,6 @@ fn chat_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
                 .on_select_tx(move |s: &mut State, tx: &mut Tx| {
                     tx.copy(id_copy.clone());
                     s.close(CHAT_MENU);
-                    s.toasts.push(
-                        s.now,
-                        ui::overlay::ToastKind::Success,
-                        "Chat ID copied",
-                        Some(&id_copy),
-                    );
                 }),
         )
         .separator();
@@ -692,7 +680,7 @@ fn one_line(value: &str) -> String {
     value.replace('\r', "\\r").replace('\n', "\\n")
 }
 
-/// `ColorPickerPopover`: "Select Color" over nine 24 px swatches on a `card` panel, at the
+/// `ColorPickerPopover`: "Select color" over nine 24 px swatches on a `card` panel, at the
 /// context menu's point; the current colour wears a 2 px ring.
 fn colour_picker(s: &State, t: &Tokens, layer: &mut Vec<El>) {
     let Some(paint) = &s.rail.paint else {
@@ -720,12 +708,11 @@ fn colour_picker(s: &State, t: &Tokens, layer: &mut Vec<El>) {
         Paint::Chat(_) | Paint::Folder(_) => None,
     }
     .unwrap_or_else(|| "blue".to_owned());
+    // With a finger, 20 between them keeps the 44 point targets apart (`ColorPickerPopover`).
+    let finger = ui::pointer::coarse();
     let swatches = COLOURS.map(|colour| {
         let fill = ui::shell::project_color(t, colour);
         let mut dot = el()
-            .key(format!("swatch-{colour}"))
-            .role("button")
-            .label(colour)
             .size(24.0, 24.0)
             .radius(12.0)
             .fill(fill);
@@ -740,7 +727,8 @@ fn colour_picker(s: &State, t: &Tokens, layer: &mut Vec<El>) {
             );
         }
         let paint = paint.clone();
-        dot.on_press(move |s: &mut State| {
+        let reach = if finger { ui::pointer::TOUCH_TARGET } else { 24.0 };
+        ui::pointer::hit_area(dot, 24.0, 24.0, reach, reach).key(format!("swatch-{colour}")).role("button").label(colour).on_press(move |s: &mut State| {
             s.recolour(&paint, colour);
             s.close(COLOUR);
         })
@@ -748,20 +736,17 @@ fn colour_picker(s: &State, t: &Tokens, layer: &mut Vec<El>) {
     let panel = col()
         .key("colour-picker-panel")
         .role("dialog")
-        .label("Select Color")
+        .label("Select color")
         .padding(13.0)
-        .radius(8.0)
-        .fill(c.card)
-        .border(1.0, c.border)
         .child(
-            text("Select Color")
+            text("Select color")
                 .font(TEXT_XS)
                 .color(c.muted_foreground)
                 .mb(8.0),
         )
-        .child(row().gap(8.0).children(swatches))
+        .child(row().flex_wrap().gap(if finger { 20.0 } else { 8.0 }).padding(if finger { 10.0 } else { 0.0 }).children(swatches))
         .modal_surface(true, |s: &mut State| s.close(COLOUR));
-    let panel = ui::paint::shadows(panel, &t.shadows.elevation_lg);
+    let panel = ui::overlay::popover_surface(t, panel, 12.0);
     match s.rail.at {
         Some(at) => at_point(COLOUR, at, ui::overlay::grow(panel, ui::overlay::Placement::BottomStart, t), layer),
         // Opened from the project row's "More actions" dropdown: under that button.
@@ -782,11 +767,8 @@ fn confirms(s: &State, t: &Tokens, layer: &mut Vec<El>) {
         let id = project.id.clone();
         ConfirmDialog::new(
             DELETE_PROJECT,
-            "Delete project",
-            format!(
-                "Delete \"{}\"? This action cannot be undone.",
-                project.name
-            ),
+            format!("Delete \"{}\"?", project.name),
+            "This cannot be undone.",
         )
         .variant(ConfirmVariant::Danger)
         .confirm_label("Delete")
@@ -813,18 +795,14 @@ fn confirms(s: &State, t: &Tokens, layer: &mut Vec<El>) {
                 .filter_map(|id| s.session.projects.store.projects.iter().find(|p| p.id == *id).map(|p| p.name.as_str()))
                 .collect();
             format!(
-                "Delete the group folder \"{}\" and {}? This action cannot be undone.",
-                group.name,
+                "This also deletes {}. This cannot be undone.",
                 group_projects_phrase(&names)
             )
         } else {
-            format!(
-                "Delete the group folder \"{}\"? Projects inside this group will be moved to the root folder list.",
-                group.name
-            )
+            "Projects inside this group move to the root folder list.".to_owned()
         };
         let id = group.id.clone();
-        ConfirmDialog::new(DELETE_GROUP, "Delete group folder", message)
+        ConfirmDialog::new(DELETE_GROUP, format!("Delete the group folder \"{}\"?", group.name), message)
             .variant(ConfirmVariant::Danger)
             .confirm_label("Delete")
             .open(true)
@@ -847,26 +825,15 @@ fn confirms(s: &State, t: &Tokens, layer: &mut Vec<El>) {
         let id = chat.session_id.clone();
         let scope = crate::rail_delete::delete_scope(chat, s.rail.delete_from_recents);
         let (title, message) = crate::rail_delete::delete_copy(chat, scope);
-        let cancel = Button::new("Cancel")
-            .variant(ButtonVariant::Outline)
-            .build(t)
-            .key("cancel")
-            .on_press(|s: &mut State| s.close(DELETE_CHAT));
-        let delete = Button::new("Delete")
-            .variant(ButtonVariant::Destructive)
-            .build(t)
-            .key("confirm")
-            .on_press(move |s: &mut State| {
+        ConfirmDialog::new(DELETE_CHAT, title, message)
+            .variant(ConfirmVariant::Danger)
+            .confirm_label("Delete")
+            .open(true)
+            .on_cancel(|s: &mut State| s.close(DELETE_CHAT))
+            .on_confirm(move |s: &mut State| {
                 s.close(DELETE_CHAT);
                 s.delete_chat(&id, scope);
-            });
-        Dialog::new(DELETE_CHAT, title)
-            .kind(DialogKind::Alert)
-            .description(message)
-            .footer(cancel)
-            .footer(delete)
-            .open(true)
-            .on_close(|s: &mut State| s.close(DELETE_CHAT))
+            })
             .build(t, layer);
     }
 }

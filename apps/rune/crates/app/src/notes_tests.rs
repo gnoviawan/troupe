@@ -273,3 +273,15 @@ fn the_edit_field_asks_for_the_note_in_reacts_words() {
     assert_eq!(crate::notes_view::edit_placeholder(NoteKind::Excerpt), "Add your note…");
     assert_eq!(crate::notes_view::edit_placeholder(NoteKind::Freeform), "Write a note…");
 }
+
+#[test]
+fn a_press_on_a_link_in_a_note_on_screen_asks_first() {
+    let mut rt = notes_panel(340.0);
+    rt.update_if(|s, _| {
+        s.session.chat.notes.by_chat.get_mut(CHAT).expect("a note")[0].comment = "see [the docs](https://example.com/docs)".into();
+        true
+    });
+    rt.frame(0.1);
+    crate::tests::tap(&mut rt, "https://example.com/docs");
+    assert_eq!(rt.state.session.chat.link_confirm.as_deref(), Some("https://example.com/docs"));
+}

@@ -1,23 +1,33 @@
-//! `Dialog` and `AlertDialog` (`components/ui/dialog.tsx`, `alert-dialog.tsx`) and
-//! `ConfirmDialog` (`components/ConfirmDialog.tsx`): modal panels centred in the window over a
-//! scrim. `ConfirmDialog` has `default` and `danger` variants, never `destructive`; a danger
-//! confirm opens on Cancel so a stray Return destroys nothing.
+//! Every centred dialog, in one shell: `card` at a 16 px radius with 24 px of padding, a 16/24
+//! title over a 14/20 line, the buttons at the end, and a 60 % blurred scrim. [`Dialog`] is a
+//! form or detail, [`DialogKind::Alert`] the same without the ✕, [`ConfirmDialog`] a yes or no,
+//! and [`super::Modal`] another name for `Dialog`. React still draws these as three looks.
+//!
+//! `ConfirmDialog` has `default` and `danger` variants, never `destructive`; a danger confirm
+//! opens on Cancel so a stray Return destroys nothing. A finger on a phone's width gets the
+//! phone's card with 44 px buttons.
 
-use rune::{El, Shadow, col, icon, row, text};
+use crate::glass::Float as _;
+use rune::{El, Shadow, col, row, text};
 use theme::Tokens;
 
-use super::{Close, OverlayMotion, animate, centred_layer, scrim_animated, window_height};
-use crate::paint::{clipped, shadows};
+use super::{Close, centred_layer, scrim_animated, window_height};
+use crate::ThinBar as _;
+use crate::paint::{pad, shadows};
 use crate::type_::{TEXT_SM, sans};
 use crate::{Button, ButtonSize, ButtonVariant};
 
+/// Every dialog's title, 16/24.
+const DIALOG_TITLE: rune::TextStyle = sans(16.0, 600.0, 24.0);
+/// How far the wash under a dialog dims the window.
+const SCRIM: f32 = 0.6;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum DialogKind {
-    /// A form or detail: `bg-card`, a ✕ in the corner, scrim at 90 %.
+    /// A form or detail, with a ✕ in the corner.
     #[default]
     Dialog,
-    /// A confirm inside chat or the phone shell (`alertdialog`): `bg-background`, no ✕, scrim
-    /// at 80 %, the title on a 28 px line.
+    /// A question its buttons answer (`alertdialog`): no ✕.
     Alert,
 }
 
@@ -35,6 +45,7 @@ pub struct Dialog {
     open: bool,
     width: f32,
     max_h: Option<f32>,
+    typed: bool,
     close: Option<Close>,
 }
 
@@ -52,6 +63,7 @@ impl Dialog {
             open: false,
             width: 512.0,
             max_h: None,
+            typed: false,
             close: None,
         }
     }
@@ -87,14 +99,20 @@ impl Dialog {
         self.width = w;
         self
     }
-    /// The window's height, so a panel taller than the window (less 16 px each side) scrolls
-    /// instead of running off screen. Unset, the overlay root's last laid-out height is used.
+    /// The window's height, so the content of a panel taller than the window (less 16 px each side)
+    /// scrolls instead of running off screen. Unset, the overlay root's last laid-out height is used.
     pub fn max_height(mut self, window_h: f32) -> Self {
         self.max_h = Some(window_h);
         self
     }
     pub fn open(mut self, o: bool) -> Self {
         self.open = o;
+        self
+    }
+    /// The form holds something the user typed ([`super::typed`]): a press outside does nothing,
+    /// so a slip of the pointer loses no work. Escape, the ✕ and Cancel still close it.
+    pub fn keep_typed(mut self, typed: bool) -> Self {
+        self.typed = typed;
         self
     }
     /// Escape, a press outside and the ✕ call `f`.
@@ -107,25 +125,27 @@ impl Dialog {
         let (Some(close), true) = (self.close, self.open) else { return };
         let c = &t.colors;
         let alert = self.kind == DialogKind::Alert;
-        let (wash, fill, title_line, tracking, gap, role) = if alert {
-            (0.8, c.background, 28.0, 0.0, 8.0, "alertdialog")
-        } else {
-            (0.9, c.card, 18.0, -0.45, 6.0, "dialog")
-        };
-        let title = text(self.title.clone()).key("title").font(sans(18.0, 600.0, title_line).tracking(tracking)).color(c.foreground).wrap();
+        let role = if alert { "alertdialog" } else { "dialog" };
+        let title = text(self.title.clone()).key("title").role("heading").font(DIALOG_TITLE).color(c.foreground).wrap();
+        // The title clears the ✕ in the corner.
+        let clear = if alert { 0.0 } else { 32.0 };
         let title = if let Some(glyph) = self.title_icon {
             row().key("title-row").items_center().gap(8.0).child(glyph).child(title)
         } else {
             title
         };
-        let mut header = col().key("header").w_full().gap(gap);
+        let mut header = col().key("header").w_full().gap(6.0);
         if let Some(eyebrow) = self.eyebrow {
-            header = header.child(row().key("eyebrow").w_full().pr(32.0).child(eyebrow));
+            header = header.child(row().key("eyebrow").w_full().pr(clear).child(eyebrow));
         }
-        header = header.child(title);
+        header = header.child(row().key("heading").w_full().pr(clear).child(title));
         if let Some(d) = &self.description {
             header = header.child(text(d.clone()).key("description").font(TEXT_SM).color(c.muted_foreground).wrap());
         }
+        let fit = self.max_h.or_else(window_height);
+        // A Rune border takes no room: 24 px of padding plus the 1 px border.
+        let below = if self.footer.is_empty() { 25.0 } else { 16.0 };
+        let content = pad(col(), [25.0, 25.0, below, 25.0]).key("content").gap(16.0).child(header).children(self.body);
         let mut panel = col()
             .key(format!("{}-dialog", self.key))
             .role(role)
@@ -133,27 +153,38 @@ impl Dialog {
             .description(self.description.unwrap_or_default())
             .w_full()
             .max_w(self.width)
-            // A Rune border takes no room: 24 px of padding plus the 1 px border.
-            .padding(25.0)
-            .gap(16.0)
             .radius(16.0)
-            .fill(fill)
+            .float_fill(t, c.card)
             .border(1.0, c.border)
-            .child(header)
-            .children(self.body);
+            .child(scrolled(t, content));
+        if let Some(h) = fit {
+            panel = panel.max_h(h - 32.0);
+        }
         if !self.footer.is_empty() {
-            panel = panel.child(row().key("footer").w_full().justify_end().gap(8.0).children(self.footer));
+            panel = panel.child(pad(row(), [0.0, 25.0, 25.0, 25.0]).key("footer").w_full().justify_end().gap(8.0).children(self.footer));
         }
         if !alert {
-            // A 32 px ghost ✕ whose glyph keeps the old 16 px spot (17 in from the top and the
-            // right edge), so the title clears it as before.
-            let button = close.press(super::close_button(t, "Close", 32.0));
-            panel = panel.child(row().key("corner").absolute(0.0, 9.0).w_full().pr(9.0).justify_end().child(button));
+            // A 28 px ghost ✕, its 16 px glyph 17 in from the top and the right edge. Its hit box
+            // is 40 with a mouse and 44 for a finger ([`super::close_button`]).
+            let button = close.press(super::close_button(t, "Close", 28.0));
+            panel = panel.child(row().key("corner").absolute(0.0, 11.0).w_full().pr(11.0).justify_end().child(button));
         }
-        let panel = close.surface(shadows(panel, &t.shadows.elevation_lg));
-        layer.push(scrim_animated(t, format!("{}-scrim", self.key), c.overlay.alpha(wash)));
-        layer.push(centred_layer(t, format!("{}-layer", self.key), panel, self.max_h.or_else(window_height)));
+        let panel = close.surface_outside(shadows(panel, &t.shadows.elevation_lg), !self.typed);
+        layer.push(scrim_animated(t, format!("{}-scrim", self.key), c.overlay.alpha(SCRIM)).backdrop_blur(4.0));
+        layer.push(centred_layer(t, format!("{}-layer", self.key), panel));
     }
+}
+
+/// A dialog's content, which scrolls when the card meets the window's height: the buttons under
+/// it stay on screen. The scroll is inside the card because Rune's modal stack makes everything
+/// around the top modal inert, a scrolling layer too.
+fn scrolled(t: &Tokens, content: El) -> El {
+    content.w_full().shrink().min_h(0.0).scroll(rune::ScrollSpec { stick_bottom: false }).thin_bar(t)
+}
+
+/// A finger on a window as narrow as a phone's, where a confirm takes the phone's card.
+fn on_phone() -> bool {
+    crate::pointer::coarse() && rune::memo::layout_size("overlay-root").is_some_and(|[w, _]| w > 0.0 && w <= crate::shell::PHONE_MAX_WIDTH)
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -174,6 +205,7 @@ pub struct ConfirmDialog {
     cancel_label: String,
     variant: ConfirmVariant,
     loading: bool,
+    loading_label: String,
     open: bool,
     cancel: Option<Close>,
     confirm: Option<Close>,
@@ -193,6 +225,7 @@ impl ConfirmDialog {
             cancel_label: "Cancel".into(),
             variant: ConfirmVariant::Default,
             loading: false,
+            loading_label: "Working…".into(),
             open: false,
             cancel: None,
             confirm: None,
@@ -215,7 +248,8 @@ impl ConfirmDialog {
     }
     /// The phone shell's alert (`alert-dialog` on the mobile shell, Wonder "P6 Phone Stop
     /// Confirm"): a 16-radius card 32 points in from the sides, the title over the message, and
-    /// Cancel and the confirm side by side as 44-point buttons.
+    /// Cancel and the confirm side by side as 44-point buttons (a third action stacks them, the
+    /// confirm on top). A finger on a phone's width turns it on by itself.
     pub fn phone(mut self, on: bool) -> Self {
         self.phone = on;
         self
@@ -237,7 +271,13 @@ impl ConfirmDialog {
         self.cancel_label = l.into();
         self
     }
-    /// The action is running: both buttons are disabled and the confirm reads "Loading...".
+    /// What the confirm reads while the action runs, such as "Deleting…".
+    pub fn loading_label(mut self, l: impl Into<String>) -> Self {
+        self.loading_label = l.into();
+        self
+    }
+    /// The action is running: the buttons are disabled and the confirm reads its
+    /// [`loading_label`](Self::loading_label).
     pub fn loading(mut self, l: bool) -> Self {
         self.loading = l;
         self
@@ -257,40 +297,17 @@ impl ConfirmDialog {
     }
 
     pub fn build(mut self, t: &Tokens, layer: &mut Vec<El>) {
-        if self.phone && self.open {
+        if self.open && (self.phone || on_phone()) {
             let (Some(cancel), Some(confirm)) = (self.cancel.take(), self.confirm.take()) else { return };
             return self.build_phone(t, cancel, confirm, layer);
         }
         let (Some(cancel), Some(confirm), true) = (self.cancel, self.confirm, self.open) else { return };
         let c = &t.colors;
         let danger = self.variant == ConfirmVariant::Danger;
-        let mut lead = row().key("body").w_full().items_start().gap(16.0).padding(24.0);
-        if danger {
-            let warn = theme::icons::named("AlertTriangle").expect("bundled icon");
-            lead = lead.child(
-                row()
-                    .key("mark")
-                    .size(40.0, 40.0)
-                    .radius(crate::paint::PILL)
-                    .fill(c.destructive.alpha(0.1))
-                    .center()
-                    .a11y_hidden()
-                    .child(icon(warn, 20.0).color(c.destructive)),
-            );
-        }
-        lead = lead.child(
-            col()
-                .grow(1.0)
-                .shrink()
-                .gap(4.0)
-                .child(text(self.title.clone()).key("title").font(sans(14.0, 600.0, 20.0)).color(c.foreground).wrap())
-                .child(text(self.message.clone()).key("message").font(TEXT_SM).color(c.muted_foreground).wrap())
-                .children(self.extra.map(|extra| extra.mt(16.0))),
-        );
         let disabled = self.loading;
         let mut cancel_button = Button::new(self.cancel_label).variant(ButtonVariant::Outline).size(ButtonSize::Sm).disabled(disabled).build(t).key("cancel");
         let confirm_variant = if danger { ButtonVariant::Destructive } else { ButtonVariant::Default };
-        let label = if self.loading { "Loading...".to_owned() } else { self.confirm_label };
+        let label = if self.loading { self.loading_label } else { self.confirm_label };
         let mut confirm_button = Button::new(label).variant(confirm_variant).size(ButtonSize::Sm).disabled(disabled).build(t).key("confirm");
         if !disabled {
             cancel_button = cancel.press(cancel_button);
@@ -301,41 +318,22 @@ impl ConfirmDialog {
                 confirm_button = confirm_button.autofocus();
             }
         }
-        let footer = row()
-            .key("footer")
-            .w_full()
-            .px(24.0)
-            .pt(13.0)
-            .pb(12.0)
-            .justify_end()
-            .gap(8.0)
-            .fill(c.secondary.alpha(0.5))
-            .border_sides([1.0, 0.0, 0.0, 0.0], c.border)
-            .child(cancel_button)
-            .children(self.secondary.map(|(label, action)| {
-                let button = Button::new(label)
-                    .variant(ButtonVariant::Ghost)
-                    .size(ButtonSize::Sm)
-                    .ink(c.destructive)
-                    .disabled(disabled)
-                    .build(t)
-                    .key("secondary");
-                if disabled { button } else { action.press(button) }
-            }))
-            .child(confirm_button);
-        let card = col()
-            .key(format!("{}-dialog", self.key))
-            .role("alertdialog")
-            .label(self.title)
-            .description(self.message)
-            .w_full()
-            .max_w(400.0)
-            .fill(c.card)
-            .border(1.0, c.border);
-        let card = clipped(card, 8.0, col().padding(1.0).child(lead).child(footer));
-        let card = cancel.surface(shadows(card, &t.shadows.elevation_lg));
-        layer.push(scrim_animated(t, format!("{}-scrim", self.key), c.overlay.alpha(0.6)).backdrop_blur(4.0));
-        layer.push(centred_layer(t, format!("{}-layer", self.key), card, self.max_h.or_else(window_height)));
+        let secondary_button = self.secondary.map(|(label, action)| {
+            let button = Button::new(label).variant(ButtonVariant::Ghost).size(ButtonSize::Sm).ink(c.destructive).disabled(disabled).build(t).key("secondary");
+            if disabled { button } else { action.press(button) }
+        });
+        Dialog {
+            kind: DialogKind::Alert,
+            description: Some(self.message),
+            body: self.extra.into_iter().collect(),
+            footer: [Some(cancel_button), secondary_button, Some(confirm_button)].into_iter().flatten().collect(),
+            open: true,
+            width: 400.0,
+            max_h: self.max_h,
+            close: Some(cancel),
+            ..Dialog::new(self.key, self.title)
+        }
+        .build(t, layer);
     }
 
     /// [`ConfirmDialog::phone`]'s card.
@@ -348,8 +346,8 @@ impl ConfirmDialog {
             if ring { shadows(b, &[Shadow { spread: 0.5, color: c.popover_edge, ..Shadow::default() }]) } else { b }
         };
         let mut cancel_button = button(self.cancel_label, "cancel", c.muted, c.foreground, true);
-        let label = if self.loading { "Loading...".to_owned() } else { self.confirm_label };
-        let (fill, ink) = if danger { (c.destructive, c.primary_foreground) } else { (c.primary_fill, c.primary_foreground) };
+        let label = if self.loading { self.loading_label } else { self.confirm_label };
+        let (fill, ink) = if danger { (c.destructive_fill, c.destructive_foreground) } else { (c.primary_fill, c.primary_foreground) };
         let mut confirm_button = button(label, "confirm", fill, ink, false);
         if !disabled {
             cancel_button = cancel.press(cancel_button).autofocus();
@@ -358,6 +356,15 @@ impl ConfirmDialog {
             cancel_button = cancel_button.opacity(0.5);
             confirm_button = confirm_button.opacity(0.5);
         }
+        let secondary_button = self.secondary.map(|(label, action)| {
+            let b = button(label, "secondary", rune::Color::TRANSPARENT, c.destructive, false);
+            if disabled { b.opacity(0.5) } else { action.press(b) }
+        });
+        let footer = match secondary_button {
+            // Three labels do not fit side by side: one over the other, the confirm on top.
+            Some(secondary) => col().gap(8.0).items_stretch().children([confirm_button, secondary, cancel_button].map(|b| b.grow(0.0).min_h(44.0).w_full())),
+            None => row().gap(8.0).child(cancel_button).child(confirm_button),
+        };
         let words = col()
             .gap(6.0)
             .child(text(self.title.clone()).key("title").font(sans(17.0, 500.0, 25.5)).color(c.foreground).wrap())
@@ -369,16 +376,19 @@ impl ConfirmDialog {
             .label(self.title)
             .description(self.message)
             .w_full()
-            .padding(20.0)
-            .gap(16.0)
             .radius(16.0)
-            .fill(c.popover)
-            .child(words)
-            .child(row().key("footer").w_full().gap(8.0).child(cancel_button).child(confirm_button));
+            .float_fill(t, c.popover)
+            .child(scrolled(t, pad(words.key("content"), [20.0, 20.0, 16.0, 20.0])))
+            .child(pad(col(), [0.0, 20.0, 20.0, 20.0]).w_full().child(footer.key("footer").w_full()));
+        let card = match self.max_h.or_else(window_height) {
+            Some(h) => card.max_h(h - 32.0),
+            None => card,
+        };
         let card = shadows(card, &[Shadow { spread: 0.5, color: c.popover_edge, ..Shadow::default() }, Shadow { y: 12.0, blur: 32.0, color: rune::Color::BLACK.alpha(0.6), ..Shadow::default() }]);
         let card = cancel.surface(card);
-        layer.push(scrim_animated(t, format!("{}-scrim", self.key), c.overlay.alpha(0.6)).backdrop_blur(4.0));
-        let place = col().key(format!("{}-layer", self.key)).absolute(0.0, 0.0).w_full().h_full().px(32.0).center().child(card);
-        layer.push(animate(place, OverlayMotion::Dialog, t));
+        layer.push(scrim_animated(t, format!("{}-scrim", self.key), c.overlay.alpha(SCRIM)).backdrop_blur(4.0));
+        // The layer's 16 and 16 more: 32 in from the sides.
+        let card = row().w_full().px(16.0).child(card);
+        layer.push(centred_layer(t, format!("{}-layer", self.key), card));
     }
 }

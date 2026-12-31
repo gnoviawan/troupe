@@ -14,6 +14,33 @@ fn text(edit: &TextEdit) -> String {
     edit.text.trim().to_owned()
 }
 
+/// A pasted `user@host:port` in its parts, an IPv6 address without its brackets
+/// (`splitAddress`). A bare IPv6 address has more than one colon, so no port is read from it.
+fn split_address(typed: &str) -> (Option<String>, String, Option<String>) {
+    let typed = typed.trim();
+    let (user, host) = match typed.rsplit_once('@') {
+        Some((user, host)) if !user.is_empty() => (Some(user.to_owned()), host),
+        _ => (None, typed),
+    };
+    let is_port = |p: &str| (1..=5).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit());
+    if let Some((inside, rest)) = host.strip_prefix('[').and_then(|h| h.split_once(']')).filter(|(inside, _)| !inside.is_empty()) {
+        match rest.strip_prefix(':') {
+            _ if rest.is_empty() => return (user, inside.to_owned(), None),
+            Some(port) if is_port(port) => return (user, inside.to_owned(), Some(port.to_owned())),
+            _ => {}
+        }
+    } else if let Some((name, port)) = host.split_once(':').filter(|(name, port)| !name.is_empty() && is_port(port)) {
+        return (user, name.to_owned(), Some(port.to_owned()));
+    }
+    (user, host.to_owned(), None)
+}
+
+/// Whether the user changed `edit` since the form filled it in: a new field starts at the first
+/// revision, also with a text.
+fn typed_in(edit: &TextEdit) -> bool {
+    edit.content_revision() != TextEdit::new("").content_revision()
+}
+
 impl State {
     pub(crate) fn ssh_edit_host(&mut self, profile_id: Option<&str>) {
         let profile = profile_id.and_then(|id| self.ssh.model.profile(id).cloned());
@@ -49,6 +76,17 @@ impl State {
     /// Saves the editor's host. `connect` opens a session once the save is stored.
     pub(crate) fn ssh_save_host(&mut self, connect: bool) {
         let form = &mut self.ssh.form;
+        form.tidied = form.typed();
+        let (user, host, port) = split_address(&form.host.text);
+        if host != form.host.text {
+            form.host = TextEdit::new(&host);
+        }
+        if let Some(user) = user.filter(|_| form.username.text.trim().is_empty()) {
+            form.username = TextEdit::new(&user);
+        }
+        if let Some(port) = port.filter(|_| !typed_in(&form.port)) {
+            form.port = TextEdit::new(&port);
+        }
         let (host, username) = (text(&form.host), text(&form.username));
         let Ok(port) = text(&form.port)
             .parse::<u16>()

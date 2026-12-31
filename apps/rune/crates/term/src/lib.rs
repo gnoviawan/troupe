@@ -85,6 +85,11 @@ impl Term {
         self.emu.lines()
     }
 
+    /// The lines of the normal buffer, also while a full-screen program covers it.
+    pub fn normal_lines(&self) -> &VecDeque<Line> {
+        &self.emu.normal.lines
+    }
+
     /// The index in [`Term::lines`] of the screen's top row.
     pub fn screen_start(&self) -> usize {
         self.emu.buf().base(self.emu.rows)

@@ -187,12 +187,14 @@ impl State {
         let deferred = self.session.chat.deferred.len();
         // An old turn's end must not send a queued prompt into the middle of the fold.
         let held = self.session.chat.acp.suppress_queue_flush.insert(session_id.to_owned(), Value::Bool(true));
+        self.session.chat.acp.begin_log_fold(session_id);
         for event in &mut events {
             if event.sid.is_none() {
                 event.sid = Some(session_id.to_owned());
             }
             self.chat_event(event.clone());
         }
+        self.session.chat.acp.drop_hidden_turns(session_id, |id| id.starts_with(SPLICE));
         // Historical terminators schedule a turn end per record. Running each
         // one would flush the prompt queue once per old turn.
         self.session.chat.deferred.truncate(deferred);

@@ -972,3 +972,49 @@ fn a_shared_cas_write_carries_its_command_id_in_the_payload_as_react_sends_it() 
     });
     assert_eq!(host.request("store_write")["payload"], json!({ "key": "device/dev-1/x", "value": value }));
 }
+
+/// A usage check opens a real account and can take minutes. The host gives it 180 s, so the client must not
+/// report a failure, or ask for a second check, before the host answers.
+#[test]
+fn a_usage_check_waits_for_the_host_as_long_as_the_host_works_on_it() {
+    let mut host = Host::new();
+    host.connect();
+    host.command(Command::Call {
+        call: 9,
+        kind: troupe_protocol::ws::WsRequestType::CheckAntigravityUsage,
+        payload: json!({ "accountId": "personal" }),
+        ledgered: true,
+    });
+    for _ in 0..19 {
+        host.now += 10.0;
+        let mut out = host.frame(json!({ "type": "heartbeat" }));
+        out.extend(host.step(Event::Tick));
+        assert!(!out.iter().any(|o| matches!(o, Output::Reply { .. })), "no answer of its own at {} s: {out:?}", host.now);
+    }
+    assert_eq!(host.requests("check_antigravity_usage").len(), 1, "one check, not a second one while the first runs");
+    let out = host.reply("check_antigravity_usage", json!({ "status": "ok" }));
+    assert_eq!(out, vec![Output::Reply { call: 9, result: Ok(Some(json!({ "status": "ok" }))) }], "the late answer still counts");
+}
+
+/// The app asks for its chats as soon as it starts. Before the host has let the client in, the question would be refused
+/// and the list would look empty, so it waits for the handshake.
+#[test]
+fn the_chat_list_is_asked_for_only_after_the_host_let_the_client_in() {
+    let mut host = Host::new();
+    host.command(Command::Call {
+        call: 1,
+        kind: troupe_protocol::ws::WsRequestType::ListPersistedSessions,
+        payload: json!({}),
+        ledgered: false,
+    });
+    host.step(Event::Start);
+    assert!(host.sent.is_empty(), "no socket yet: {:?}", host.sent);
+    host.step(Event::Socket(SocketEvent::Opened(host.socket.unwrap())));
+    host.step(Event::Tick);
+    assert_eq!(host.requests("authenticate").len(), 1);
+    assert_eq!(host.sent.len(), 1, "only the handshake goes out: {:?}", host.sent);
+    host.reply("authenticate", json!({ "historyMode": "server", "protocolVersion": 7 }));
+    assert_eq!(host.requests("list_persisted_sessions").len(), 1, "then the list is asked for");
+    let out = host.reply("list_persisted_sessions", json!([]));
+    assert_eq!(out, vec![Output::Reply { call: 1, result: Ok(Some(json!([]))) }]);
+}

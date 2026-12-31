@@ -64,7 +64,10 @@ fn ours(index: &[Entry]) -> Vec<(String, String, String, Vec<String>)> {
 #[test]
 fn the_app_index_is_reacts() {
     // React's Remote access page (#2852) is in: every row, Remote access included, matches.
-    assert_eq!(ours(&APP), react_entries("app-preferences/search-index.ts", "APP_PREF_SEARCH_INDEX: SettingsSearchEntry[] = ["));
+    // Glass is Rune's alone (#4118), so its rows are the only ones React lacks.
+    let (glass, shared): (Vec<_>, Vec<_>) = ours(&APP).into_iter().partition(|e| e.1.starts_with("Glass"));
+    assert_eq!(glass.iter().map(|e| (e.0.as_str(), e.1.as_str())).collect::<Vec<_>>(), [("experimental", "Glass"), ("experimental", "Glass opacity")]);
+    assert_eq!(shared, react_entries("app-preferences/search-index.ts", "APP_PREF_SEARCH_INDEX: SettingsSearchEntry[] = ["));
 }
 
 #[test]

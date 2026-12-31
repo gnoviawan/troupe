@@ -114,6 +114,7 @@ import {
   rejectCommitMessageCollector,
   rejectTerminalAssistCollector,
   sendNowCalls,
+  setContinuedElsewhere,
   terminalAssistCollectors
 } from '../shared-state'
 import type { AcpSession, AcpState, ChatMessage, TurnEndSetter } from '../types'
@@ -492,8 +493,13 @@ export async function runPromptTurn(
           break
         }
       }
-      userMessage =
-        userIndex >= 0 ? { ...list[userIndex], id: `turn:${turnId}`, ...guardField } : null
+      const reused = userIndex >= 0 ? list[userIndex] : null
+      userMessage = reused && {
+        ...reused,
+        id: `turn:${turnId}`,
+        ...(reused.id.startsWith('turn:') ? { resentFrom: reused.id } : {}),
+        ...guardField
+      }
       if (!userMessage) {
         // An explicitly-empty display override (the summary-only switch
         // dispatch) appends NO user bubble: the caller said the turn has no
@@ -607,6 +613,7 @@ export async function runPromptTurn(
   // dispatch): a replayed `prompt_complete` for the PREVIOUS turn arriving
   // while a warm-pool promotion is awaited must not close this new turn.
   activeWirePromptTurns.set(sessionId, turnId)
+  setContinuedElsewhere(sessionId, false)
 
   /**
    * AD-6: the reply (a receipt, or the stop reason the turn ran to) resolves
@@ -887,6 +894,12 @@ function isAlreadyResolved(err: unknown): boolean {
   return err instanceof AcpTransportError && err.code === WS_ERROR_CODES.ALREADY_RESOLVED
 }
 
+/** A send that went into an agent switch is refused when no new chat came of it: the
+ * composer keeps the draft, and the chat's banner has the reason. */
+function requireSwitched(newSessionId: SessionId | null): void {
+  if (newSessionId === null) throw new Error('the agent switch did not happen')
+}
+
 export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState> = (set, get) => ({
   pendingPermissions: {},
   pendingQuestions: {},
@@ -916,7 +929,7 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
           wireBlocks: [{ type: 'text', text }],
           displayBlocks: [{ type: 'text', text }]
         })
-        .then(() => undefined)
+        .then(requireSwitched)
     }
     return runPromptTurn(set, get, sessionId, [{ type: 'text', text }], (session, turnId) =>
       acpApi.sendPrompt(session.agentId, sessionId, text, turnId)
@@ -942,7 +955,7 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
           wireBlocks: blocks,
           displayBlocks: options?.displayBlocks ?? blocks
         })
-        .then(() => undefined)
+        .then(requireSwitched)
     }
     return runPromptTurn(
       set,

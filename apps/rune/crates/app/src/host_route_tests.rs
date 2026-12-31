@@ -234,3 +234,14 @@ fn a_relay_route_gets_the_connect_header_and_is_asked_first_and_a_direct_one_nei
     assert_eq!(host.relay_auth(), None);
     assert_eq!(host.plaintext_http(), PlaintextHttp::Allowed);
 }
+
+/// The SSH workspace needs the credential of the launch; without it the app says SSH is off.
+#[test]
+fn a_native_start_keeps_the_credential_that_ssh_needs() {
+    let mut s = loaded();
+    let mut config = session_config();
+    config.host_local = Some(client::HostLocalCredential::new(|| None));
+    assert!(!s.ssh_available());
+    crate::setup_host(&mut s, Arc::new(|| {}), config, Some(HOST), false);
+    assert!(s.ssh_available());
+}

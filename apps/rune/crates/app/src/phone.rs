@@ -39,6 +39,7 @@ pub struct PhoneUi {
     pub chat_row: Option<model::chats::Chat>,
     /// The file a Files row's ⋯ sheet acts on.
     pub file: Option<String>,
+    pub folder: crate::phone_files::FolderMemory,
     /// What the drawer's list shows.
     pub section: crate::phone_terminals::Section,
     /// The terminal the drawer renames, and its field.
@@ -554,7 +555,7 @@ pub(crate) fn drawer(s: &State, t: &'static Tokens) -> El {
                 .scroll(rune::ScrollSpec {
                     stick_bottom: false,
                 })
-                .thin_bar(t),
+                .no_bar(),
         ))
         .child(swipe_region(footer))
         // The drawer is modal, so the toasts (and THIS device's "View only

@@ -140,10 +140,13 @@ async fn skill_index_lists_project_harness_skills() {
     let body: IpcBody<Vec<SkillFileEntry>> = body_as_json(resp.into_body()).await;
     assert!(body.success, "skill index should succeed: {:?}", body.error);
     let entries = body.data.expect("data array");
+    let expected = skill_md.to_string_lossy();
+    // The route answers without the `\\?\` prefix of a canonical Windows path.
+    let expected = crate::path_validation::strip_verbatim_prefix(&expected);
     assert!(
         entries
             .iter()
-            .any(|e| e.name == "route-skill" && e.path == skill_md.to_string_lossy()),
+            .any(|e| e.name == "route-skill" && e.path == expected),
         "{entries:?}"
     );
 

@@ -85,6 +85,8 @@ pub struct EditorUi {
     focus: Option<String>,
     /// The editor whose field has keyboard focus: only then does the window take a paste.
     pub has_focus: Option<String>,
+    /// The terminal whose editor just gave way while it had the keyboard: its screen takes it.
+    pub gave_way: Option<String>,
     /// What each session showed last, to tell a new prompt from the same one.
     seen: BTreeMap<String, Prompt>,
 }
@@ -242,6 +244,7 @@ impl State {
         self.session.terms.editor.preedit.remove(id);
         if self.session.terms.editor.has_focus.as_deref() == Some(id) {
             self.session.terms.editor.has_focus = None;
+            self.session.terms.editor.gave_way = Some(id.to_owned());
         }
         if self.session.terms.editor.lines.remove(id).is_some() {
             log::info!("[CommandEditor] Command editor unmounted from {id}");
@@ -712,6 +715,14 @@ impl State {
             && self.session.terms.editor.lines.contains_key(&id)
         {
             tx.focus(field_key(&id), false);
+        }
+        // `useFocusReturn`: else Rune moves the focus to whatever comes next, a button.
+        if let Some(id) = self.session.terms.editor.gave_way.take()
+            && !self.session.terms.editor.lines.contains_key(&id)
+            && self.shown_active_terminal().as_deref() == Some(id.as_str())
+        {
+            log::info!("[CommandEditor] {id} has the keyboard again");
+            tx.focus(format!("terminal-surface-{id}"), false);
         }
         next.map(|ms| ms / 1000.0)
     }

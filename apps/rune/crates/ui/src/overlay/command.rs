@@ -3,6 +3,7 @@
 //! with 20 px glyphs. Filtering is the caller's: it passes the rows that match. The search
 //! field is the caller's `text_input`, as every field is.
 
+use crate::glass::Float as _;
 use rune::{El, TextEdit, col, el, icon, row, text, text_input};
 use theme::Tokens;
 
@@ -170,7 +171,7 @@ impl<'a> Command<'a> {
         if let Some(h) = self.max_height {
             scroller = scroller.max_h(h);
         }
-        col().key(format!("{}-command", self.key)).w_full().fill(c.popover).radius(6.0).clip_rounded(6.0).child(band).child(scroller.thin_bar(t))
+        col().key(format!("{}-command", self.key)).w_full().fill(crate::glass::pane(c.popover)).radius(6.0).clip_rounded(6.0).child(band).child(scroller.thin_bar(t))
     }
 
     /// The inline palette, inside a 12 px-radius border as the gallery shows it.
@@ -193,7 +194,7 @@ impl<'a> Command<'a> {
             .label("Command palette")
             .w_full()
             .max_w(512.0)
-            .fill(c.card)
+            .float_fill(t, c.card)
             .border(1.0, c.border);
         let card = clipped(card, 16.0, col().padding(1.0).child(self.shell(t, true)));
         let card = close.surface(shadows(card, &t.shadows.elevation_lg));

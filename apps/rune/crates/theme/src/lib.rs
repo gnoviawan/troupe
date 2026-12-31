@@ -30,18 +30,41 @@ pub const DEFAULT_FAMILY: &str = "termul";
 /// `AppSpec::fonts`. The same files the web client bundles, converted from woff2
 /// (`scripts/rune/gen-fonts.ts`).
 pub const FONTS: &[&[u8]] = &[
-    include_bytes!("../assets/fonts/InterVariable.ttf"),
-    include_bytes!("../assets/fonts/InterVariable-Italic.ttf"),
+    INTER[0],
+    INTER[1],
     include_bytes!("../assets/fonts/PaperMono.ttf"),
     include_bytes!("../assets/fonts/TermulSymbols.ttf"),
+];
+
+/// Inter alone, upright then italic, for the canvas editor's document text.
+pub const INTER: [&[u8]; 2] = [
+    include_bytes!("../assets/fonts/InterVariable.ttf"),
+    include_bytes!("../assets/fonts/InterVariable-Italic.ttf"),
 ];
 
 /// `AppSpec::families`: (sans, mono), as `lib/font-stacks.ts` names them.
 pub const FAMILIES: (&str, &str) = ("Inter", "Paper Mono, Termul Symbols");
 
-/// The stylistic sets `body` turns on for Inter (`index.css`). Rune has no app-wide default, so
-/// every sans `TextStyle` carries them.
-pub const INTER_FEATURES: &str = "'cv02' 1, 'cv11' 1, 'ss01' 1, 'ss03' 1";
+/// Inter features for Rune sans text. The web client (`index.css`) still uses
+/// `"cv11", "ss01", "ss03", "cv02"`; Rune also turns on `cv05` (lowercase l with a tail) and
+/// `cv08` (uppercase I with a serif) so look-alike glyphs stay distinct. `cv11` stays on
+/// (single-storey a). `ss01` already opens the digits, so `cv03` stays off.
+///
+/// Every sans `TextStyle` carries this list. [`apply_inter_features`] also sets it as Inter's
+/// family default, so a run that omits `features` still gets the same glyphs. Paper Mono is a
+/// different family and does not inherit these defaults.
+pub const INTER_FEATURES: &str = "'cv02' 1, 'cv05' 1, 'cv08' 1, 'cv11' 1, 'ss01' 1, 'ss03' 1";
+
+/// [`INTER_FEATURES`] plus tabular figures (`'tnum' 1`) for counts, times, and other changing
+/// numbers. `TextStyle::features` takes a `&'static str`, so the list is spelled out.
+pub const INTER_TNUM_FEATURES: &str = "'cv02' 1, 'cv05' 1, 'cv08' 1, 'cv11' 1, 'ss01' 1, 'ss03' 1, 'tnum' 1";
+
+/// Turns on [`INTER_FEATURES`] for every run that resolves to Inter. Call once from app setup,
+/// on the UI thread. Explicit `TextStyle::features` still override matching tags.
+pub fn apply_inter_features() {
+    rune::text::set_family_features(FAMILIES.0, INTER_FEATURES);
+    log::info!("[theme] Inter family features on");
+}
 
 /// One bundled theme's tokens, typed.
 #[derive(Clone, Debug)]

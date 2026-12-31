@@ -114,6 +114,7 @@ fn header(t: &'static Tokens, id: &str, label: &str, words: Option<&'static str>
         .radius(6.0)
         .hover(c.row_hover)
         .press(c.foreground.alpha(0.06))
+        .hover_group()
         .focusable(true)
         .focus_ring(2.0, 0.0, c.focus_ring)
         .child(
@@ -129,7 +130,8 @@ fn header(t: &'static Tokens, id: &str, label: &str, words: Option<&'static str>
         .child(
             text(label.to_owned())
                 .font(TEXT_XS_SEMIBOLD)
-                .color(c.secondary_foreground)
+                .color(ui::shell::row_ink(t, false))
+                .group_color(ui::shell::row_ink(t, true))
                 .single_line(),
         )
         .child(row().grow(1.0));
