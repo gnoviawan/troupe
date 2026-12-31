@@ -27,6 +27,14 @@ pub fn row_ink(t: &Tokens, open: bool) -> Color {
     }
 }
 
+/// The ink of a chat row's age: `muted-foreground`, brought up toward the name's ink on the open row,
+/// whose fill is brighter.
+#[must_use]
+pub fn age_ink(t: &Tokens, open: bool) -> Color {
+    let c = &t.colors;
+    if open { c.muted_foreground.mix(row_ink(t, true), 0.4) } else { c.muted_foreground }
+}
+
 fn label_text(t: &Tokens, label: &str) -> El {
     text(label.to_owned())
         .font(TEXT_XS_MEDIUM)

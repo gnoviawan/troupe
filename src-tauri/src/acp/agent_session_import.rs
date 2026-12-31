@@ -59,6 +59,10 @@ pub struct ImportAgentSessionRequest {
     /// Time of the last activity, in ms since the epoch.
     pub updated_at: Option<u64>,
     pub project_id: Option<String>,
+    /// The worktree `cwd` is, as for a new chat there. None for the project's
+    /// own folder.
+    pub worktree_path: Option<String>,
+    pub worktree_branch: Option<String>,
 }
 
 #[derive(Debug)]
@@ -167,6 +171,8 @@ where
             .map(|id| id.trim().to_string())
             .filter(|id| !id.is_empty()),
         cwd: PathBuf::from(&cwd),
+        worktree_path: present(request.worktree_path),
+        worktree_branch: present(request.worktree_branch),
         ..Default::default()
     };
     let registered = persistence
@@ -208,6 +214,11 @@ where
             Err(error)
         }
     }
+}
+
+/// `text`, unless it is blank.
+fn present(text: Option<String>) -> Option<String> {
+    text.filter(|text| !text.trim().is_empty())
 }
 
 async fn load_and_close(

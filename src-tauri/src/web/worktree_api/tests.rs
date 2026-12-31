@@ -522,6 +522,36 @@ async fn copy_include_files_returns_outcome_for_fresh_worktree() {
     assert_eq!(outcome.copied, 0, "no .worktree-include → copied=0");
 }
 
+/// The clients name the folders the project shares with its worktrees; the links come first.
+#[tokio::test]
+async fn copy_include_files_links_the_named_folders_first() {
+    let dir = TempDir::new("copy-links");
+    let (project, worktree) = (dir.path().join("project"), dir.path().join("worktree"));
+    std::fs::create_dir_all(project.join("shared")).expect("project");
+    std::fs::create_dir(&worktree).expect("worktree");
+    std::fs::write(project.join("shared/.env"), "X").expect("a file");
+    std::fs::write(project.join(".env"), "Y").expect("a file");
+    std::fs::write(project.join(".worktree-include"), "**/.env\n").expect("the list");
+    let resp = post_json(
+        test_state(dir.path()),
+        "/worktree/copy-include-files",
+        &serde_json::json!({
+            "projectPath": project.to_string_lossy(),
+            "worktreePath": worktree.to_string_lossy(),
+            "symlinkDirs": ["shared"]
+        }),
+    )
+    .await;
+    let body: IpcBody<IncludeCopyResult> = body_as(resp.into_body()).await;
+    assert!(body.success, "copy-include-files failed: {:?}", body.error);
+    let outcome = body.data.expect("outcome");
+    assert_eq!((outcome.copied, outcome.skipped.len()), (1, 0));
+    assert_eq!(
+        std::fs::canonicalize(worktree.join("shared")).expect("a link"),
+        std::fs::canonicalize(project.join("shared")).expect("the folder")
+    );
+}
+
 // ----- Production-router integration (Fix 14) -----
 //
 // The handler tests above use a hand-built `test_router`. These tests build

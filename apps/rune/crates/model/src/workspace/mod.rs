@@ -19,6 +19,8 @@ mod tabs;
 mod tabs_tests;
 #[cfg(test)]
 mod tabs_props_tests;
+#[cfg(test)]
+mod tree_props_tests;
 pub(crate) mod tree;
 
 use std::collections::BTreeMap;
@@ -452,6 +454,11 @@ pub fn step(state: &mut State, event: Event, ids: &mut dyn Ids) -> Out {
         }
         Event::RemoveTab(tab_id) => tabs::remove_tab(state, &tab_id, ids),
         Event::RenameEditorTab(from, to) => tabs::rename_editor_tab(state, &from, &to, ids),
+    }
+    // The launcher goes with the pane it covers, however that pane went.
+    let launcher = state.tree.agent_launcher_pane_id.as_deref();
+    if launcher.is_some_and(|id| find_leaf(&state.tree.root, id).is_none()) {
+        state.tree.agent_launcher_pane_id = None;
     }
     out
 }

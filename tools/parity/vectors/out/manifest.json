@@ -2,8 +2,8 @@
   "stores": {
     "workspace": {
       "sources": {
-        "src/renderer/stores/workspace-store/tree.ts": "9bc407e6894af5401efcc1b913e77e6fd93f43e3",
-        "src/renderer/stores/workspace-store/slices/pane.ts": "f2daf5316c44371e8e175b955efa2e133fe9a6b8",
+        "src/renderer/stores/workspace-store/tree.ts": "e245a119c485de49f4c9624dc48086d47a646e5b",
+        "src/renderer/stores/workspace-store/slices/pane.ts": "9ad01147e73704bb8419999dc96c49630c4fe584",
         "src/renderer/stores/workspace-store/slices/projects.ts": "e1bfbf9a8bd00e4f0ab182d7c993ef25a9c97215",
         "src/renderer/stores/workspace-store/slices/sync.ts": "12a374844a2220726c2d7629841e7c161f7fffa8",
         "src/renderer/stores/workspace-store/slices/tabs.ts": "8bbb39a1610902154155dbd71926e176b7f3fad8",
@@ -170,7 +170,7 @@
     "git-routes": {
       "sources": {
         "src/renderer/lib/git-api.ts": "a359c581abb4405f9bb9e71035999d72670afe6a",
-        "src/renderer/lib/web-server-api.ts": "c86562bd8fc104aed22b6cab5e2ea9cbbd9eafad",
+        "src/renderer/lib/web-server-api.ts": "3ea28748386a047a9c8ae4219a8621e6bc464ff5",
         "src/renderer/lib/ipc/http.ts": "86eb89f1a0d984c5e71c6ca1ac46b17b088b1e3c"
       },
       "vectors": [

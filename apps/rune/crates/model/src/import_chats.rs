@@ -273,7 +273,9 @@ impl ImportChats {
         let value = match result {
             Ok(value) => value,
             Err(message) => {
-                self.phase = Some(Phase::Error(message.strip_prefix("Error: ").unwrap_or(message).to_owned()));
+                // `error.message`: the text without the error's name.
+                let words = ["Error: ", "AcpTransportError: "].iter().find_map(|name| message.strip_prefix(name));
+                self.phase = Some(Phase::Error(words.unwrap_or(message).to_owned()));
                 return;
             }
         };

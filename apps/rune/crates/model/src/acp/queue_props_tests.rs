@@ -23,7 +23,7 @@ impl Ids for Counter {
 }
 
 #[derive(Clone, Copy, Debug)]
-enum Steer {
+pub(super) enum Steer {
     /// The agent takes it, if a turn runs.
     Take,
     /// It takes it, and the reply is lost; the bubble comes before or after that is known.
@@ -33,7 +33,7 @@ enum Steer {
 }
 
 #[derive(Clone, Debug)]
-enum Step {
+pub(super) enum Step {
     /// The user sends a message; a busy chat queues it.
     Send,
     /// The user presses "Send now" on a queued message.
@@ -53,7 +53,7 @@ enum Step {
     Wait,
 }
 
-fn step() -> impl Strategy<Value = Step> {
+pub(super) fn step() -> impl Strategy<Value = Step> {
     let steer = prop_oneof![
         3 => Just(Steer::Take),
         2 => any::<bool>().prop_map(|bubble_first| Steer::Lose { bubble_first }),
@@ -72,13 +72,13 @@ fn step() -> impl Strategy<Value = Step> {
     ]
 }
 
-struct World {
-    state: State,
+pub(super) struct World {
+    pub(super) state: State,
     ids: Counter,
     /// The turn the agent works on.
-    running: Option<String>,
-    prompts: VecDeque<(String, Vec<Value>)>,
-    steers: Vec<(String, Vec<Value>)>,
+    pub(super) running: Option<String>,
+    pub(super) prompts: VecDeque<(String, Vec<Value>)>,
+    pub(super) steers: Vec<(String, Vec<Value>)>,
     timers: Vec<u64>,
     /// The deferred closes of turns that ended.
     ends: Vec<TurnEnd>,
@@ -88,10 +88,19 @@ struct World {
     refused: BTreeSet<String>,
     /// A refusal leaves the rest of the queue to the user.
     waits: bool,
+    /// Every turn that ran, also those of other devices.
+    pub(super) started: BTreeSet<String>,
+    /// The agent works on its own, outside a turn.
+    pub(super) works: bool,
+    /// The timers of prompts nobody confirmed, and how often the host was told to stop.
+    pub(super) resends: Vec<u64>,
+    pub(super) cancels: usize,
+    /// The agent lives as long as the test, and every reply arrives: what [`World::check`] is about.
+    pub(super) lives_on: bool,
 }
 
 impl World {
-    fn new(steers: bool) -> World {
+    pub(super) fn new(steers: bool) -> World {
         let state = serde_json::from_value(json!({
             "sessions": { "s1": {
                 "id": "s1", "agentId": "agent-1", "cwd": "/work", "status": "active",
@@ -120,10 +129,15 @@ impl World {
             ran: BTreeMap::new(),
             refused: BTreeSet::new(),
             waits: false,
+            started: BTreeSet::new(),
+            works: false,
+            resends: Vec::new(),
+            cancels: 0,
+            lives_on: true,
         }
     }
 
-    fn apply(&mut self, event: Event) {
+    pub(super) fn apply(&mut self, event: Event) {
         let mut env = Env { now: 1_000.0, ids: &mut self.ids, server_history: false };
         for effect in apply(&mut self.state, event, &mut env) {
             match effect {
@@ -131,16 +145,18 @@ impl World {
                 Effect::SteerPrompt { steer_id, blocks, .. } => self.steers.push((steer_id, blocks)),
                 Effect::RetryQueueAfter { generation, .. } => self.timers.push(generation),
                 Effect::EndTurn(end) => self.ends.push(end),
+                Effect::PromptResendAfter { generation, .. } => self.resends.push(generation),
+                Effect::CancelPrompt { .. } => self.cancels += 1,
                 _ => {}
             }
         }
     }
 
-    fn event(&mut self, event: Value) {
+    pub(super) fn event(&mut self, event: Value) {
         self.apply(serde_json::from_value(event).expect("an event"));
     }
 
-    fn settle(&mut self, kind: &str, id: (&str, &str), outcome: Value) {
+    pub(super) fn settle(&mut self, kind: &str, id: (&str, &str), outcome: Value) {
         self.event(json!({ kind: { "sessionId": "s1", id.0: id.1, "outcome": outcome } }));
     }
 
@@ -151,12 +167,23 @@ impl World {
         }
     }
 
-    fn start(&mut self, turn: &str, blocks: &[Value]) {
+    /// The agent starts or stops to work on its own.
+    pub(super) fn work(&mut self, works: bool) {
+        if self.works != works {
+            self.works = works;
+            self.event(json!({ "_onAgentWorking": { "agentId": "agent-1", "sessionId": "s1", "working": works } }));
+        }
+    }
+
+    pub(super) fn start(&mut self, turn: &str, blocks: &[Value]) {
+        // A turn takes over from it, and the host says so first (`command_loop.rs`).
+        self.work(false);
         self.running = Some(turn.to_owned());
+        self.started.insert(turn.to_owned());
         self.event(json!({ "_onUserPrompt": [{ "agentId": "agent-1", "sessionId": "s1", "turnId": turn, "content": blocks }, null] }));
     }
 
-    fn close(&mut self) {
+    pub(super) fn close(&mut self) {
         while let Some(end) = self.ends.pop() {
             self.apply(Event::TurnEnd(end));
         }
@@ -169,13 +196,13 @@ impl World {
         }
     }
 
-    fn finish(&mut self) {
+    pub(super) fn finish(&mut self) {
         if let Some(turn) = self.running.take() {
             self.event(json!({ "_onPromptComplete": [{ "agentId": "agent-1", "sessionId": "s1", "turnId": turn, "stopReason": "end_turn" }, null] }));
         }
     }
 
-    fn step(&mut self, step: &Step) -> Result<(), TestCaseError> {
+    pub(super) fn step(&mut self, step: &Step) -> Result<(), TestCaseError> {
         match step {
             Step::Send => {
                 let text = format!("message-{};", self.ran.len());
@@ -253,6 +280,9 @@ impl World {
 
     /// Each message is in one place: a bubble, the queue, or on its way to one of them.
     fn check(&self) -> Result<(), TestCaseError> {
+        if !self.lives_on {
+            return Ok(());
+        }
         let busy = self.running.is_some() || !self.prompts.is_empty();
         prop_assert_eq!(self.state.sessions["s1"].turn_busy(), busy, "the chat is busy while a turn runs or a prompt is on its way");
         let text = |value: &Value| value.to_string();

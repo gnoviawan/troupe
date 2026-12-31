@@ -4,7 +4,7 @@
 //! Mirrors the desktop `#[tauri::command] worktree_*` handlers in
 //! `commands.rs` over HTTP, reusing the SAME `WorktreeManager` impl the Tauri
 //! commands call (`WorktreeManager::list` / `create` / `remove` / `branches` /
-//! `check_dirty` / `resolve_default_base_branch` / `copy_worktree_include_files`).
+//! `check_dirty` / `resolve_default_base_branch` / `link_and_copy_include_files`).
 //! Each route:
 //!
 //! - enforces `resolve_request_path` (inherited from `fs_api`) for `..`
@@ -101,12 +101,15 @@ pub struct WorktreePathQuery {
     pub worktree_path: String,
 }
 
-/// `POST /worktree/copy-include-files { projectPath, worktreePath }` body.
+/// `POST /worktree/copy-include-files { projectPath, worktreePath, symlinkDirs? }` body.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct WorktreeCopyIncludeRequest {
     pub project_path: String,
     pub worktree_path: String,
+    /// The project's folders to link into the worktree before the copy; an older client sends none.
+    #[serde(default)]
+    pub symlink_dirs: Vec<String>,
 }
 
 /// `(StatusCode, Json<IpcBody<T>>)` — the uniform route-error return type.
@@ -465,7 +468,7 @@ pub async fn resolve_base_branch(
 }
 
 /// `POST /worktree/copy-include-files` — carry over `.worktree-include` files (write, loopback-guarded).
-/// Mirrors `worktree_copy_include_files` → `WorktreeManager::copy_worktree_include_files`.
+/// Mirrors `worktree_copy_include_files` → `WorktreeManager::link_and_copy_include_files`.
 pub async fn copy_include_files(
     State(state): State<AppState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
@@ -498,8 +501,9 @@ pub async fn copy_include_files(
         Err(resp) => return resp,
     };
     let path_for_log = worktree_path.clone();
+    let dirs = req.symlink_dirs;
     let result = tokio::task::spawn_blocking(move || {
-        WorktreeManager::copy_worktree_include_files(&project_path, &worktree_path)
+        WorktreeManager::link_and_copy_include_files(&project_path, &worktree_path, &dirs)
     })
     .await
     .map_err(|e| format!("worktree copy-include-files task failed: {e}"));
