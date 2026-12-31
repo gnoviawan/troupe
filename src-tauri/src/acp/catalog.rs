@@ -47,7 +47,6 @@ use futures::future::{BoxFuture, FutureExt, Shared};
 use parking_lot::{Mutex, RwLock};
 use serde::{Deserialize, Serialize};
 
-use crate::acp::antigravity_cli::AntigravityProbe;
 use crate::acp::atomic_file::{self, NewerSchema};
 use crate::acp::troupe_overlay::{AgentOverlayPresentation, TroupeOverlayService};
 use crate::acp_registry_snapshot::{
@@ -143,7 +142,9 @@ pub struct InstalledCatalogInfo {
     pub args: Vec<String>,
     /// The installed manifest version — what the user actually runs. Clients
     /// detect per-agent updates by comparing this against the registry version.
-    pub version: String,
+    /// Absent for a program Troupe does not update.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
 }
 
 /// One resolved catalog entry. Carries identity + distribution metadata +
@@ -340,12 +341,11 @@ pub struct AcpCatalogService {
     /// catalog probe cache so a catalog list does not spawn `--version` on
     /// every call.
     opencode_probe: TimedProbeCache<PathBuf>,
-    /// Cached Antigravity CLI probe (PATH, then install folders), carrying the
-    /// resolved path plus the probed CLI version. `None` inside the slot
-    /// means the last probe found no `agy` with an `acp` subcommand. Shares
+    /// Cached Antigravity CLI probe (PATH, then install folders). `None` inside
+    /// the slot means it found no `agy` with an `acp` subcommand. Shares
     /// [`PROBE_TTL`] with the catalog probe cache so a catalog list does not
     /// spawn `--version` on every call.
-    antigravity_probe: TimedProbeCache<AntigravityProbe>,
+    antigravity_probe: TimedProbeCache<PathBuf>,
     forced_snapshot_fetch: ForcedSnapshotFetch,
     overlay: TroupeOverlayService,
 }
@@ -429,6 +429,10 @@ impl AcpCatalogService {
                     return Ok(cached.catalog.clone());
                 }
             }
+        } else {
+            // "Check again" after installing a CLI must look for it again.
+            *self.opencode_probe.lock() = None;
+            *self.antigravity_probe.lock() = None;
         }
         // Slow path: re-probe + re-compute + re-cache.
         self.spawn_overlay_refresh();
@@ -517,11 +521,11 @@ impl AcpCatalogService {
         if !needs_probe {
             return;
         }
-        let probe = self.cached_external_antigravity().await;
-        apply_external_antigravity_binary(catalog, probe);
+        let binary = self.cached_external_antigravity().await;
+        apply_external_antigravity_binary(catalog, binary.as_deref());
     }
 
-    async fn cached_external_antigravity(&self) -> Option<AntigravityProbe> {
+    async fn cached_external_antigravity(&self) -> Option<PathBuf> {
         {
             let guard = self.antigravity_probe.lock();
             if let Some((probed_at, cached)) = guard.as_ref() {
@@ -535,7 +539,7 @@ impl AcpCatalogService {
         )
         .await
         {
-            Ok(probe) => probe,
+            Ok(path) => path,
             Err(_) => {
                 log::warn!("[acp-catalog] antigravity probe task failed");
                 tracing::warn!("[acp-catalog] antigravity probe task failed");
@@ -1227,25 +1231,18 @@ pub(crate) fn apply_external_opencode_binary(catalog: &mut AcpCatalog, binary: O
     agent.installed = Some(InstalledCatalogInfo {
         command: binary.to_string_lossy().into_owned(),
         args: vec!["acp".to_string()],
-        version,
+        version: Some(version),
     });
 }
 
 /// Fill the `antigravity-acp` catalog row from a local Antigravity CLI.
 ///
 /// A row that already has `installed` (the Troupe install manifest) is left
-/// alone. `probe == None` leaves an install-required row unchanged.
-///
-/// Deliberate deviation from [`apply_external_opencode_binary`]: the reported
-/// `version` is the PROBED CLI version, not the catalog pin. For Antigravity,
-/// `InstalledCatalogInfo.version` means "what the user actually runs" — the
-/// CLI is not a pinned archive install, so the catalog pin would misreport
-/// the binary on disk.
-pub(crate) fn apply_external_antigravity_binary(
-    catalog: &mut AcpCatalog,
-    probe: Option<AntigravityProbe>,
-) {
-    let Some(AntigravityProbe { path, version }) = probe else {
+/// alone. `binary == None` leaves an install-required row unchanged. No
+/// version is reported: the CLI updates itself, and an update offer would
+/// replace it with the registry's build, which can be older.
+pub(crate) fn apply_external_antigravity_binary(catalog: &mut AcpCatalog, binary: Option<&Path>) {
+    let Some(binary) = binary else {
         return;
     };
     let Some(agent) = catalog
@@ -1260,9 +1257,9 @@ pub(crate) fn apply_external_antigravity_binary(
     }
     agent.status = SupportedAcpAgentStatus::Ready;
     agent.installed = Some(InstalledCatalogInfo {
-        command: path.to_string_lossy().into_owned(),
+        command: binary.to_string_lossy().into_owned(),
         args: vec!["acp".to_string()],
-        version,
+        version: None,
     });
 }
 
@@ -1324,7 +1321,7 @@ pub fn overlay_installed(
             agent.installed = Some(InstalledCatalogInfo {
                 command: inst.command.clone(),
                 args: inst.args.clone(),
-                version: inst.version.clone(),
+                version: Some(inst.version.clone()),
             });
         }
     }

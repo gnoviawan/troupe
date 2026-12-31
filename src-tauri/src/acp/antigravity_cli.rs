@@ -8,7 +8,7 @@
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::acp::config::resolve_runtime_executable;
 use crate::acp::config::runtime_resolution_path;
@@ -18,13 +18,6 @@ use crate::acp::config::runtime_resolution_path;
 const AGY_ACP_MINOR_FLOOR: (u64, u64) = (1, 5);
 const VERSION_TIMEOUT: Duration = Duration::from_secs(2);
 const VERSION_MAX_BYTES: usize = 4_096;
-
-/// A local `agy` binary whose version probe passed the `acp` floor.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct AntigravityProbe {
-    pub(crate) path: PathBuf,
-    pub(crate) version: String,
-}
 
 fn parse_version_token(token: &str) -> Option<(u64, u64, u64)> {
     let token = token
@@ -163,18 +156,27 @@ fn read_version(path: &Path) -> Result<String, &'static str> {
         }
         let _ = tx.send(buf);
     });
-    let bytes = match rx.recv_timeout(VERSION_TIMEOUT) {
-        Ok(bytes) => bytes,
-        Err(_) => {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err("timeout");
+    let deadline = Instant::now() + VERSION_TIMEOUT;
+    let bytes = rx.recv_timeout(VERSION_TIMEOUT).ok();
+    // A program can close stdout and keep running, so the exit has the same limit.
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if bytes.is_some() && Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("timeout");
+            }
+            Err(_) => return Err("wait"),
         }
     };
-    match child.wait() {
-        Ok(status) if status.success() => Ok(String::from_utf8_lossy(&bytes).into_owned()),
-        Ok(_) => Err("exit"),
-        Err(_) => Err("wait"),
+    match bytes {
+        Some(bytes) if status.success() => Ok(String::from_utf8_lossy(&bytes).into_owned()),
+        Some(_) => Err("exit"),
+        None => Err("timeout"),
     }
 }
 
@@ -189,11 +191,11 @@ fn probe_log_warn(message: &str) {
 }
 
 /// First runnable `agy` binary whose `--version` reports a CLI with the `acp`
-/// subcommand (1.5.0+), with its probed version string.
+/// subcommand (1.5.0+).
 ///
 /// Failures and pre-1.5.0 binaries are skipped. The path itself is not logged.
 #[must_use]
-pub(crate) fn probe_external_antigravity_cli() -> Option<AntigravityProbe> {
+pub(crate) fn probe_external_antigravity_cli() -> Option<PathBuf> {
     let candidates = agy_candidates();
     if candidates.is_empty() {
         probe_log_info("[acp-catalog] antigravity cli probe miss reason=absent");
@@ -208,11 +210,7 @@ pub(crate) fn probe_external_antigravity_cli() -> Option<AntigravityProbe> {
                         probe_log_info(&format!(
                             "[acp-catalog] antigravity cli probe hit version={major}.{minor}.{patch}"
                         ));
-                        let version = format!("{major}.{minor}.{patch}");
-                        return Some(AntigravityProbe {
-                            path: candidate,
-                            version,
-                        });
+                        return Some(candidate);
                     }
                     probe_log_info(
                         "[acp-catalog] antigravity probe skipped reason=no-acp-subcommand",
