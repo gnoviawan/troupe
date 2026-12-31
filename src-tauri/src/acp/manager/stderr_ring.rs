@@ -28,8 +28,12 @@ pub(super) const DETAIL_TAIL_BYTES: usize = 2 * 1024;
 const MASK: &str = "[redacted]";
 
 /// `Bearer <token>` / `Basic <token>` authorization values.
+///
+/// Here and below a secret counts wherever it can start: after a letter of a script written without spaces,
+/// a digit, `_` or an escaped line break, not only after a space (#3209). Only an ASCII letter before a short
+/// prefix is left alone: `task-` is a word, not a key.
 static BEARER: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}").expect("valid bearer pattern")
+    Regex::new(r"(?i)(^|[^a-z]|\\[nrt])(bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}").expect("valid bearer pattern")
 });
 
 /// `name=value`, `name: value` and `"name": "value"` pairs whose name says the
@@ -45,7 +49,7 @@ static NAMED_SECRET: LazyLock<Regex> = LazyLock::new(|| {
 /// to keep, the flag's name, the value.
 static FLAG_SECRET: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r#"(?i)((?:^|\s)--?([a-z0-9_-]*(?:api[_-]?key|token|secret|passw(?:or)?d|credential)[a-z0-9_-]*)\s+)("[^"]*"|'[^']*'|[^\s-]\S*)"#,
+        r#"(?i)((?:^|[^a-z0-9_-]|\\[nrt])--?([a-z0-9_-]*(?:api[_-]?key|token|secret|passw(?:or)?d|credential)[a-z0-9_-]*)\s+)("[^"]*"|'[^']*'|[^\s-]\S*)"#,
     )
     .expect("valid secret flag pattern")
 });
@@ -54,27 +58,27 @@ static FLAG_SECRET: LazyLock<Regex> = LazyLock::new(|| {
 /// value as one shell word, its quoted parts included.
 static USER_FLAG: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r#"((?:^|\s)(?:-u|--user)[\s=]+)((?:"(?:[^"\\]|\\.)*"|'[^']*'|\\.|\S)+)"#,
+        r#"((?:^|[^A-Za-z0-9_-]|\\[nrt])(?:-u|--user)[\s=]+)((?:"(?:[^"\\]|\\.)*"|'[^']*'|\\.|\S)+)"#,
     )
     .expect("valid user flag pattern")
 });
 
 /// The password in a URL's `user:password@` credentials.
 static URL_PASSWORD: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\b([a-z][a-z0-9+.-]*://[^\s:/@]+:)[^\s/@]+@")
+    Regex::new(r"(?i)([a-z][a-z0-9+.-]*://[^\s:/@]+:)[^\s/@]+@")
         .expect("valid URL credentials pattern")
 });
 
 /// `Cookie:` / `Set-Cookie:` header values, masked to the end of the line
 /// because one header carries several `name=value` pairs.
 static COOKIE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?i)\b((?:set-)?cookie["']?\s*[:=]\s*)[^\r\n]+"#).expect("valid cookie pattern")
+    Regex::new(r#"(?i)((?:set-)?cookie["']?\s*[:=]\s*)[^\r\n]+"#).expect("valid cookie pattern")
 });
 
 /// Well-known credential shapes that appear without a name in front of them.
 static TOKEN_SHAPE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AIza[A-Za-z0-9_-]{30,}|AKIA[A-Z0-9]{16}|[rs]k_(?:live|test)_[A-Za-z0-9]{16,}|ya29\.[A-Za-z0-9_-]{20,}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})",
+        r"(^|[^A-Za-z]|\\[nrt])(?:sk-[A-Za-z0-9_-]{16,}|[rs]k_(?:live|test)_[A-Za-z0-9]{16,})|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AIza[A-Za-z0-9_-]{30,}|AKIA[A-Z0-9]{16}|ya29\.[A-Za-z0-9_-]{20,}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}",
     )
     .expect("valid token shape pattern")
 });
@@ -83,7 +87,7 @@ static TOKEN_SHAPE: LazyLock<Regex> = LazyLock::new(|| {
 /// value. `pub(crate)` so the diagnostics collector applies the same mask to
 /// log tails before they leave the host.
 pub(crate) fn redact_line(line: &str) -> String {
-    let masked = BEARER.replace_all(line, format!("$1 {MASK}"));
+    let masked = BEARER.replace_all(line, format!("${{1}}${{2}} {MASK}"));
     let masked = COOKIE.replace_all(&masked, format!("${{1}}{MASK}"));
     let masked = URL_PASSWORD.replace_all(&masked, format!("${{1}}{MASK}@"));
     let mask_named = |caps: &Captures| {
@@ -98,7 +102,7 @@ pub(crate) fn redact_line(line: &str) -> String {
     let masked = USER_FLAG.replace_all(&masked, |caps: &Captures| {
         format!("{}{}", &caps[1], mask_user_password(&caps[2]))
     });
-    TOKEN_SHAPE.replace_all(&masked, MASK).into_owned()
+    TOKEN_SHAPE.replace_all(&masked, format!("${{1}}{MASK}")).into_owned()
 }
 
 /// `word`, the value of a `-u` flag, with the password of `user:password`

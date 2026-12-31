@@ -212,3 +212,35 @@ fn the_whole_password_of_a_user_flag_is_masked() {
         assert_eq!(redact_line(line), masked);
     }
 }
+
+/// A secret does not need a space before it: Japanese and Chinese have none, and a log may hold an escaped line
+/// break (#3209).
+#[test]
+fn a_secret_is_masked_right_after_a_letter_digit_or_escaped_line_break() {
+    let shapes = [
+        "https://me:hunter2-secret@example.com",
+        "Bearer hunter2-secret-0123",
+        "sk-hunter2-secret-0123456789",
+        "sk_live_hunter2secret0123456789",
+        "ghp_hunter2secret0123456789",
+        "Cookie: a=hunter2-secret",
+        "curl -u me:hunter2-secret",
+    ];
+    for before in ["日", "é", "1", "_", "\\n"] {
+        for shape in shapes {
+            let masked = redact_line(&format!("{before}{shape}"));
+            assert!(masked.starts_with(before) && masked.contains("[redacted]"), "{before}{shape}: {masked}");
+            assert!(!masked.contains("secret"), "{before}{shape}: {masked}");
+        }
+    }
+    for before in ["日", "\\n", "(", "\""] {
+        for flag in ["--password hunter2-secret", "-u me:hunter2-secret", "--user=me:hunter2-secret"] {
+            let masked = redact_line(&format!("{before}{flag}"));
+            assert!(masked.contains("[redacted]") && !masked.contains("secret"), "{before}{flag}: {masked}");
+        }
+    }
+    // A word that ends like a prefix is no secret.
+    for plain in ["task-force-for-the-new-release", "the disk-usage-analysis-tool failed", "a 1-token limit", "non-user me:you"] {
+        assert_eq!(redact_line(plain), plain);
+    }
+}

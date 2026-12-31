@@ -131,3 +131,65 @@ fn a_null_home_still_masks_secrets_and_aliases() {
     let out = redact_text_with_home("password=hunter2 $HOME/x", None);
     assert_eq!(out, "password=[redacted] ~/x");
 }
+
+/// A secret does not need a space before it: Japanese and Chinese have none, and a log may hold an escaped line
+/// break (#3209).
+#[test]
+fn a_secret_is_masked_right_after_a_letter_digit_or_escaped_line_break() {
+    let shapes = [
+        "https://me:hunter2-secret@example.com",
+        "Bearer hunter2-secret-0123",
+        "sk-hunter2-secret-0123456789",
+        "sk_live_hunter2secret0123456789",
+        "ghp_hunter2secret0123456789",
+        "Cookie: a=hunter2-secret",
+        "curl -u me:hunter2-secret",
+    ];
+    for before in ["日", "é", "1", "_", "\\n"] {
+        for shape in shapes {
+            let masked = redact_line(&format!("{before}{shape}"));
+            assert!(masked.starts_with(before) && masked.contains(MASK), "{before}{shape}: {masked}");
+            assert!(!masked.contains("secret"), "{before}{shape}: {masked}");
+        }
+    }
+    for before in ["日", "\\n", "(", "\""] {
+        for flag in ["--password hunter2-secret", "-u me:hunter2-secret", "--user=me:hunter2-secret"] {
+            let masked = redact_line(&format!("{before}{flag}"));
+            assert!(masked.contains(MASK) && !masked.contains("secret"), "{before}{flag}: {masked}");
+        }
+    }
+    // A word that ends like a prefix is no secret.
+    for plain in ["task-force-for-the-new-release", "the disk-usage-analysis-tool failed", "a 1-token limit", "non-user me:you"] {
+        assert_eq!(redact_line(plain), plain);
+    }
+}
+
+/// A password on a command line is one too.
+#[test]
+fn a_password_flag_and_a_user_flag_are_masked() {
+    assert_eq!(redact_line("psql --password hunter2 -h db"), "psql --password [redacted] -h db");
+    assert_eq!(redact_line("curl -u me:hunter2 https://x.test"), "curl -u me:[redacted] https://x.test");
+    assert_eq!(redact_line("curl --user 'me:hunter 2' x"), "curl --user 'me:[redacted]' x");
+    assert_eq!(redact_line("docker run -u 1000 image"), "docker run -u 1000 image");
+}
+
+/// A bug report is public, so it needs every mask the host has. The two copies once drifted apart, and passwords in
+/// command lines went out unmasked: a change to one now has to reach the other.
+#[test]
+fn the_masks_are_the_hosts() {
+    let patterns = |source: &str| -> Vec<(String, String)> {
+        source
+            .split("\nstatic ")
+            .skip(1)
+            .filter_map(|part| {
+                let name = part.split(':').next()?.to_owned();
+                let pattern = part.split_once("Regex::new(")?.1.split_once(".expect(")?.0;
+                Some((name, pattern.split_whitespace().collect()))
+            })
+            .collect()
+    };
+    let host = patterns(include_str!("../../../../../../src-tauri/src/acp/manager/stderr_ring.rs"));
+    let ours = patterns(include_str!("redact.rs"));
+    assert!(host.len() >= 7, "the host's patterns are found: {host:?}");
+    assert_eq!(ours, host);
+}
