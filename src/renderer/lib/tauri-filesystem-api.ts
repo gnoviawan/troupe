@@ -14,6 +14,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import {
   copyFile,
+  exists,
   mkdir,
   open,
   readDir,
@@ -755,6 +756,13 @@ export function createTauriFilesystemApi(): FilesystemApi {
         return webServerFilesystem.renameFile(oldPath, newPath)
       }
       try {
+        // The native rename replaces a file that is already there without a word. A new case of
+        // the same name is no other file where the disk ignores case.
+        const recased = oldPath.toLowerCase() === newPath.toLowerCase()
+        if (!recased && (await exists(newPath))) {
+          const name = newPath.split(/[\\/]/).pop() ?? newPath
+          return { success: false, error: `"${name}" already exists`, code: 'ALREADY_EXISTS' }
+        }
         await rename(oldPath, newPath)
         return { success: true, data: undefined }
       } catch (err) {

@@ -1572,6 +1572,43 @@ async fn rename_moves_file() {
     assert_eq!(fs::read_to_string(&to).unwrap(), "payload");
 }
 
+/// The routes act on a link, not on the file it leads to.
+#[cfg(unix)]
+#[tokio::test]
+async fn delete_and_rename_act_on_the_link_itself() {
+    let root = TempDir::new("link-routes");
+    let at = |name: &str| root.path().join(name);
+    fs::write(at("AGENTS.md"), "rules").expect("write target");
+    std::os::unix::fs::symlink("AGENTS.md", at("CLAUDE.md")).expect("link");
+    let rename =
+        serde_json::json!({ "from": at("CLAUDE.md"), "to": at("OTHER.md") });
+    let resp = post_json(test_state_with_root(root.path()), "/fs/rename", &rename).await;
+    let body: IpcBody<()> = body_as_json(resp.into_body()).await;
+    assert!(body.success, "rename: {:?}", body.error);
+    assert_eq!(fs::read_link(at("OTHER.md")).expect("the link moved"), Path::new("AGENTS.md"));
+    let delete = serde_json::json!({ "path": at("OTHER.md") });
+    let resp = post_json(test_state_with_root(root.path()), "/fs/delete", &delete).await;
+    let body: IpcBody<()> = body_as_json(resp.into_body()).await;
+    assert!(body.success, "delete: {:?}", body.error);
+    assert!(fs::symlink_metadata(at("OTHER.md")).is_err(), "the link is gone");
+    assert_eq!(fs::read_to_string(at("AGENTS.md")).expect("kept"), "rules");
+}
+
+#[tokio::test]
+async fn rename_refuses_a_name_in_use() {
+    let root = TempDir::new("rename-in-use");
+    let at = |name: &str| root.path().join(name);
+    fs::write(at("a.txt"), "a").expect("write a");
+    fs::write(at("b.txt"), "b").expect("write b");
+    let req_body = serde_json::json!({ "from": at("a.txt"), "to": at("b.txt") });
+    let resp = post_json(test_state_with_root(root.path()), "/fs/rename", &req_body).await;
+    let body: IpcBody<()> = body_as_json(resp.into_body()).await;
+    assert_eq!(body.code.as_deref(), Some("ALREADY_EXISTS"));
+    assert_eq!(body.error.as_deref(), Some("\"b.txt\" already exists"));
+    assert_eq!(fs::read_to_string(at("b.txt")).expect("kept"), "b");
+    assert!(at("a.txt").exists());
+}
+
 /// `/fs/rename` is loopback-guarded: a non-loopback peer is refused with
 /// `FORBIDDEN` (same guard as `delete`/`mkdir`/`write`). The source is
 /// not moved.

@@ -26,6 +26,7 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 
+mod entry;
 mod media_raw;
 mod precondition;
 pub use media_raw::{raw, RawQuery};
@@ -1040,7 +1041,8 @@ pub async fn info(
 
 /// `POST /fs/delete` — delete a file or directory. `{ "path": "...",
 /// "recursive": true? }`. A non-recursive delete of a non-empty directory
-/// fails with `DELETE_ERROR` (mirrors `fs::remove_dir`). Loopback-guarded
+/// fails with `DELETE_ERROR` (mirrors `fs::remove_dir`). A link is removed
+/// itself; what it leads to stays. Loopback-guarded
 /// like `mkdir`/`write` — mutations stay localhost-only even when the server
 /// is bound to `0.0.0.0`.
 pub async fn delete(
@@ -1059,7 +1061,7 @@ pub async fn delete(
     ) {
         return (StatusCode::OK, Json(forbidden));
     }
-    let path = match resolve_request_path(Path::new(&req.path)) {
+    let path = match entry::resolve_existing_entry(Path::new(&req.path)) {
         Ok(safe) => safe,
         Err((msg, code)) => {
             return (StatusCode::OK, Json(IpcBody::<()>::err(msg, code)));
@@ -1069,15 +1071,9 @@ pub async fn delete(
         return (StatusCode::OK, Json(outside));
     }
     let recursive = req.recursive.unwrap_or(false);
-    let result = tokio::task::spawn_blocking(move || -> std::io::Result<()> {
-        match fs::metadata(&path) {
-            Ok(m) if m.is_dir() && recursive => fs::remove_dir_all(&path),
-            Ok(m) if m.is_dir() => fs::remove_dir(&path),
-            _ => fs::remove_file(&path),
-        }
-    })
-    .await
-    .map_err(|e| format!("delete task failed: {e}"));
+    let result = tokio::task::spawn_blocking(move || entry::remove(&path, recursive))
+        .await
+        .map_err(|e| format!("delete task failed: {e}"));
     // Deleting an absent path is the outcome the caller asked for (AD-5), so a
     // resend after a lost reply and a first delete of nothing both answer ok.
     let body = match result {
@@ -1090,8 +1086,8 @@ pub async fn delete(
 }
 
 /// `POST /fs/rename` — rename/move a file or directory. `{ "from": "...",
-/// "to": "..." }`. Both endpoints are resolved via `resolve_request_path`
-/// (explicit `..` components are rejected; paths outside `project_root` are
+/// "to": "..." }`. A link is moved itself, and an entry already at `to` is
+/// never replaced (`ALREADY_EXISTS`). Both endpoints are resolved (explicit `..` components are rejected; paths outside `project_root` are
 /// allowed, matching `ls`/`mkdir`). Loopback-guarded (mutation).
 pub async fn rename(
     State(state): State<AppState>,
@@ -1109,7 +1105,7 @@ pub async fn rename(
     ) {
         return (StatusCode::OK, Json(forbidden));
     }
-    let from = match resolve_request_path(Path::new(&req.from)) {
+    let from = match entry::resolve_existing_entry(Path::new(&req.from)) {
         Ok(safe) => safe,
         Err((msg, code)) => {
             return (StatusCode::OK, Json(IpcBody::<()>::err(msg, code)));
@@ -1128,7 +1124,7 @@ pub async fn rename(
     if let Some(outside) = ensure_remote_within_project_root::<()>(&from, peer, &state) {
         return (StatusCode::OK, Json(outside));
     }
-    let to = match resolve_request_path(Path::new(&req.to)) {
+    let to = match entry::resolve_entry_path(Path::new(&req.to)) {
         Ok(safe) => safe,
         Err((msg, code)) => {
             return (StatusCode::OK, Json(IpcBody::<()>::err(msg, code)));
@@ -1144,11 +1140,14 @@ pub async fn rename(
         fingerprint_of("fs_rename", &[("from", &req.from), ("to", &req.to)]),
         no_entity(),
         async move {
-            let result = tokio::task::spawn_blocking(move || fs::rename(&from, &to))
+            let result = tokio::task::spawn_blocking(move || entry::rename(&from, &to))
                 .await
                 .map_err(|e| format!("rename task failed: {e}"));
             match result {
                 Ok(Ok(())) => IpcBody::<()>::ok(()),
+                Ok(Err(e)) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    IpcBody::<()>::err(format!("{e}"), "ALREADY_EXISTS")
+                }
                 Ok(Err(e)) => IpcBody::<()>::err(format!("{e}"), "RENAME_ERROR"),
                 Err(e) => IpcBody::<()>::err(format!("rename task failed: {e}"), "RENAME_ERROR"),
             }
