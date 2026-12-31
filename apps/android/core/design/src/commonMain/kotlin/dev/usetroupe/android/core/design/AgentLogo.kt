@@ -209,7 +209,7 @@ private class ReadLogo(private val svg: Svg?, private val tinted: Boolean) {
     /** Drawn once for each size. It may fail once, since the phone may only have been busy: a file without an end costs its time in each try. */
     fun picture(px: Int): LogoPicture {
         pictures[px]?.let { return it }
-        val image = if (svg == null || failures == 2) null else svg.draw(px, px)
+        val image = if (svg == null || failures >= 2) null else svg.draw(px, px)
         return LogoPicture(image, tinted).also { if (image == null) failures++ else pictures[px] = it }
     }
 }
