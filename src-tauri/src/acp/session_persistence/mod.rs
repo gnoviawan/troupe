@@ -75,6 +75,7 @@ mod progress;
 mod session_cache;
 mod sweep;
 mod tail_scan;
+mod temporary;
 mod types;
 mod worktree_branch;
 mod writer;
@@ -197,6 +198,8 @@ struct Inner {
     last_controls: controls::ControlsCache,
     /// The context-usage and plan twin of `last_commands` (see `progress`).
     last_progress: session_cache::SessionCache<progress::CachedProgress>,
+    /// Sessions Troupe opened for itself (see `temporary`).
+    temporary: temporary::TemporarySessions,
     /// Test gate: the writer awaits this before executing each command so a
     /// close can be queued behind appends that have not been written yet.
     #[cfg(test)]
@@ -414,6 +417,7 @@ impl SessionPersistence {
                 last_commands: session_cache::SessionCache::default(),
                 last_controls: controls::ControlsCache::default(),
                 last_progress: session_cache::SessionCache::default(),
+                temporary: temporary::TemporarySessions::default(),
                 #[cfg(test)]
                 writer_gate_hook: Mutex::new(None),
                 #[cfg(test)]
@@ -431,6 +435,7 @@ impl SessionPersistence {
             locked_scan_hook: Mutex::new(None),
         });
         service.recover().await?;
+        service.load_temporary_sessions();
         Ok(service)
     }
 
