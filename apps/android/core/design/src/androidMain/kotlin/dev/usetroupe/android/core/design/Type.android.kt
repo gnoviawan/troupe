@@ -15,4 +15,4 @@ internal actual fun font(file: FontFile, weight: FontWeight, style: FontStyle, s
     return Font(id, weight, style, variationSettings = settings)
 }
 
-internal actual val NoFontPadding: PlatformTextStyle? = PlatformTextStyle(includeFontPadding = false)
+actual val NoFontPadding: PlatformTextStyle? = PlatformTextStyle(includeFontPadding = false)
