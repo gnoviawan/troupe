@@ -19,10 +19,18 @@ until [ -e "$walk/ready" ] || ! kill -0 "$test" 2>/dev/null; do sleep 0.2; done
 if [ -e "$walk/ready" ]; then
   xcrun simctl io "$UDID" recordVideo --codec=h264 --force "$walk/walk.mp4" 2>"$walk/film.log" &
   film=$!
-  until grep -q "Recording started" "$walk/film.log" || ! kill -0 "$film" 2>/dev/null; do sleep 0.1; done
+  for _ in {1..200}; do
+    if grep -q "Recording started" "$walk/film.log" || ! kill -0 "$film" 2>/dev/null; then break; fi
+    sleep 0.1
+  done
   touch "$walk/filming"
   until [ -e "$walk/walked" ] || ! kill -0 "$test" 2>/dev/null; do sleep 0.2; done
-  kill -INT "$film"
+  kill -INT "$film" 2>/dev/null
+  for _ in {1..300}; do
+    kill -0 "$film" 2>/dev/null || break
+    sleep 0.2
+  done
+  kill -KILL "$film" 2>/dev/null
   wait "$film"
   touch "$walk/filmed"
 fi
@@ -38,4 +46,9 @@ if [ -s "$walk/walk.mp4" ]; then
   ls -l "$walk/walk.mp4" "$OUT/walk.mp4"
 fi
 if [ "$result" -eq 0 ]; then rm -rf "$OUT/walk.xcresult"; fi
+if [ "$result" -eq 0 ] && { [ ! -s "$OUT/walk.mp4" ] || ! ls "$OUT"/*.png >/dev/null 2>&1; }; then
+  echo "::error::The walk passed, but its film or its pictures are missing."
+  cat "$walk/film.log" 2>/dev/null
+  result=1
+fi
 exit "$result"

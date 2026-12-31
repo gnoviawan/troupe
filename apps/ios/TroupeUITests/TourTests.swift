@@ -17,10 +17,10 @@ final class TourTests: XCTestCase {
 
     func testTour() throws {
         start()
+        theme("Dark", over: "Light")
         startFilm()
         try walk("dark")
-        part("Light theme").tap()
-        rest(1)
+        theme("Light", over: "Dark")
         try walk("light")
         try window()
     }
@@ -30,6 +30,13 @@ final class TourTests: XCTestCase {
         app.launch()
         XCTAssertTrue(part(first).waitForExistence(timeout: 60), "The first page did not come up")
         rest(2)
+    }
+
+    /// The app starts in the theme of the phone. Its button names the theme it leads to.
+    private func theme(_ name: String, over other: String) {
+        if part("\(name) theme").exists { part("\(name) theme").tap() }
+        XCTAssertTrue(appears(part("\(other) theme")), "The page is not in the \(name) theme")
+        rest(1)
     }
 
     /// Here and not at the end of the walk: a walk that fails is worth seeing too, and the app is still open.
@@ -66,8 +73,11 @@ final class TourTests: XCTestCase {
         XCTAssertEqual(search.frame.minY, open, accuracy: 1, "The sheet did not come back to its place")
 
         // The body scrolls on its own.
+        let inBody = part("Archived project 3")
+        let before = inBody.frame.minY
         drag(from: height * 0.85, to: height * 0.55)
-        rest(1)
+        XCTAssertTrue(settled(inBody), "The row that was scrolled is gone")
+        XCTAssertLessThan(inBody.frame.minY, before - 100, "The list in the sheet did not scroll")
         XCTAssertEqual(search.frame.minY, open, accuracy: 1, "Scrolling the list moved the sheet")
         drag(from: height * 0.55, to: height * 0.85)
         rest(1)
@@ -86,7 +96,8 @@ final class TourTests: XCTestCase {
         XCTAssertTrue(settled(search), "The sheet did not come to rest above the keyboard")
         try picture("\(theme)-7-typing")
         app.typeText("docs")
-        rest(1)
+        XCTAssertTrue(part("~/code/api-server").waitForNonExistence(timeout: 5), "The search left a project that does not fit")
+        XCTAssertTrue(appears(part("~/code/docs-site")), "The search lost the project that fits")
         try picture("\(theme)-8-found")
 
         // A long pull closes it.
@@ -100,8 +111,7 @@ final class TourTests: XCTestCase {
     private func window() throws {
         // From the start of the list, wherever the walk left it.
         start()
-        part("Light theme").tap()
-        rest(1)
+        theme("Light", over: "Dark")
         let page = app.windows.firstMatch
         let button = part("Sheet in a window")
         // No swipe: a list that was thrown glides on for seconds after it seems still, and a touch then only stops it.
