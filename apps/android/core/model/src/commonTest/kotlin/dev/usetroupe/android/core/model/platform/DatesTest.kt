@@ -2,6 +2,7 @@ package dev.usetroupe.android.core.model.platform
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 import kotlin.time.Instant
 import kotlinx.datetime.DayOfWeek
@@ -43,6 +44,24 @@ class DatesTest {
         assertEquals("24 2026 14:05", time.formatted("d yyyy HH:mm", localeOf("ar-EG")))
         assertEquals("24 2026", time.formatted("d yyyy", localeOf("th-TH")))
         assertEquals("24 2026", time.formatted("d yyyy", localeOf("fa-IR")))
+    }
+
+    @Test
+    fun aDateInAnyLocaleIsInTheIsoCalendarWithPlainDigits() {
+        for (tag in listOf("ar-SA", "fa-IR", "hi-IN-u-nu-deva", "en-US-u-ca-buddhist", "th-TH")) {
+            for (style in DateStyle.entries) {
+                val words = time.date.formatted(style, localeOf(tag))
+                assertTrue("2026" in words && "24" in words, "$tag $style: $words")
+                assertTrue(words.none { it.isDigit() && it !in '0'..'9' }, "$tag $style: $words")
+            }
+        }
+    }
+
+    @Test
+    fun theSameLocaleIsEqual() {
+        assertEquals(localeOf("en-US"), localeOf("en-US"))
+        assertEquals(localeOf("en-US").hashCode(), localeOf("en-US").hashCode())
+        assertNotEquals(localeOf("en-US"), localeOf("en-GB"))
     }
 
     @Test
