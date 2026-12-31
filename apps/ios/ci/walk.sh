@@ -41,8 +41,11 @@ grep -E "Test Case|TEST EXECUTE|error:" "$OUT/walk.log"
 cp "$walk"/*.png "$OUT/" 2>/dev/null
 if [ -s "$walk/walk.mp4" ]; then
   # The simulator films at the size of its screen and at 60 frames; half of both is sharp and small.
-  ffmpeg -nostdin -y -v error -i "$walk/walk.mp4" -vf "fps=30,scale=590:-2" -c:v libx264 -crf 27 -pix_fmt yuv420p -movflags +faststart "$OUT/walk.mp4" ||
+  ffmpeg -nostdin -y -v error -i "$walk/walk.mp4" -vf "fps=30,scale=590:-2" -c:v libx264 -crf 27 -pix_fmt yuv420p -movflags +faststart "$OUT/walk.mp4" || {
+    echo "::error::ffmpeg cannot read the film of the walk; it is kept as it was filmed."
     cp "$walk/walk.mp4" "$OUT/walk.mp4"
+    if [ "$result" -eq 0 ]; then result=1; fi
+  }
   ls -l "$walk/walk.mp4" "$OUT/walk.mp4"
 fi
 if [ "$result" -eq 0 ]; then rm -rf "$OUT/walk.xcresult"; fi

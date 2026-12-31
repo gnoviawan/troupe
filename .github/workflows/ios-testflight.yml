@@ -154,6 +154,13 @@ jobs:
           done
           exit 1
 
+      # It has 7 GB and three cores. The compiler lives in Gradle's process, and Spotlight took more than a core.
+      - name: Give Gradle the Mac
+        run: |
+          sudo mdutil -a -i off
+          mkdir -p ~/.gradle
+          echo "org.gradle.jvmargs=-Xmx5g -XX:+UseParallelGC -Dfile.encoding=UTF-8" >> ~/.gradle/gradle.properties
+
       - name: Archive
         env:
           BUILD_NUMBER: ${{ needs.plan.outputs.build-number || format('{0}.{1}', github.run_number, github.run_attempt) }}

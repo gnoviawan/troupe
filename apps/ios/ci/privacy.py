@@ -52,8 +52,11 @@ def main():
         one["NSPrivacyAccessedAPIType"].removeprefix(KIND): one["NSPrivacyAccessedAPITypeReasons"]
         for one in plistlib.loads(file.read_bytes())["NSPrivacyAccessedAPITypes"]
     }
+    found_programs = list(programs(app))
+    if not found_programs:
+        sys.exit(f"::error::{app} holds no program to read")
     used = {}
-    for path in programs(app):
+    for path in found_programs:
         linked, words = lines("nm", "-u", "-j", str(path)), lines("strings", "-a", str(path))
         for names, found in ((CALLS, linked), (MESSAGES, words)):
             for kind, wanted in names.items():
