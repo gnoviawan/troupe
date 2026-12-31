@@ -9,7 +9,7 @@ internal actual fun videoPlayback(source: String): VideoPlayback = NoPlayback
 
 private object NoPlayback : VideoPlayback {
     override val playing = false
-    override val failed = true
+    override val failure = MediaFailure.NoPlayer
     override val ratio = 0f
     override val positionMs = 0L
     override val durationMs = 0L
