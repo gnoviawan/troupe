@@ -14,7 +14,6 @@ import org.jetbrains.skia.Image
 import platform.Foundation.NSDate
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSFileModificationDate
-import platform.Foundation.NSLog
 import platform.Foundation.dateWithTimeIntervalSince1970
 import platform.UserNotifications.UNAuthorizationOptionAlert
 import platform.UserNotifications.UNAuthorizationOptionBadge
@@ -26,8 +25,7 @@ import platform.darwin.dispatch_get_main_queue
 internal actual val ioDispatcher: CoroutineDispatcher get() = Dispatchers.IO
 
 internal actual fun logWarning(tag: String, message: String) {
-    // The text is a format to NSLog.
-    NSLog("$tag: $message".replace("%", "%%"))
+    println("W/$tag: $message")
 }
 
 internal actual fun pictureOf(bytes: ByteArray): ImageBitmap? = try {

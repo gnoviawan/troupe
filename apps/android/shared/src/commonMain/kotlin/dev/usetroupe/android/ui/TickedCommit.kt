@@ -147,7 +147,7 @@ internal class TickedCommit(
 
     private fun staged(changes: List<FileChange>) = changes.filter { it.staged != null }
 
-    private class Stop(val result: CommitResult) : Exception(null, null, false, false)
+    private class Stop(val result: CommitResult) : Exception()
 
     private fun <T> WorkspaceResult<T>.orStop(path: String? = null): T = when (this) {
         is WorkspaceResult.Ok -> value
