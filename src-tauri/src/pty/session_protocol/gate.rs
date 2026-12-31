@@ -615,10 +615,13 @@ impl SessionGate {
         let Some(writer) = writer.as_mut() else {
             return SessionRpcResult::PreWrite;
         };
-        for sequence in sequences {
-            if writer.write_all(sequence).is_err() {
-                return SessionRpcResult::Partial;
+        // In one write: a full queue refuses it whole, and never takes a draft without its Enter.
+        match writer.write_all(&sequences.concat()) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                return SessionRpcResult::PreWrite;
             }
+            Err(_) => return SessionRpcResult::Partial,
         }
         if writer.flush().is_err() {
             return SessionRpcResult::Partial;

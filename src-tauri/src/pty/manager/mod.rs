@@ -4,6 +4,7 @@
 //! ported from the Electron implementation.
 
 use crate::pty::claims::ClaimError;
+use crate::pty::queued_writer::QueuedWriter;
 use crate::trackers::{
     CwdTracker, ExitCodeTracker, GitTracker, TerminalEvent, TerminalEventHub, TerminalStateSnapshot,
 };
