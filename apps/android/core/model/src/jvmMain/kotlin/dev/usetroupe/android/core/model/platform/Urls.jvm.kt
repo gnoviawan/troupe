@@ -4,7 +4,7 @@ import java.net.URI
 import java.net.URISyntaxException
 
 actual fun parseUri(text: String): UriParts? = try {
-    URI(text).let { UriParts(it.scheme, it.host, it.port, it.rawPath.orEmpty(), it.rawQuery, it.rawFragment) }
+    URI(text).let { UriParts(it.scheme, it.rawUserInfo, it.host, it.port, it.rawPath.orEmpty(), it.rawQuery, it.rawFragment) }
 } catch (_: URISyntaxException) {
     null
 }
