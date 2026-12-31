@@ -749,7 +749,7 @@ pub async fn stash_save(
                     args.push(msg_holder);
                 }
                 let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
-                let output = GitTracker::run_git_command(&cwd, &arg_refs)
+                let output = GitTracker::run_git_write(&cwd, &arg_refs)
                     .ok_or_else(|| "Failed to run git stash push".to_string())?;
                 if output.status.success() {
                     Ok(())
@@ -1076,7 +1076,7 @@ async fn run_stash_index_write(
                     }
                 }
                 let args: [&str; 3] = ["stash", op, &stash_ref];
-                let output = GitTracker::run_git_command(&cwd, &args)
+                let output = GitTracker::run_git_write(&cwd, &args)
                     .ok_or_else(|| format!("Failed to run git stash {op}"))?;
                 if output.status.success() {
                     Ok(())

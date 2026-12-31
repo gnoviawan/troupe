@@ -871,6 +871,36 @@ async fn create_branch_from_another_start_ref_is_guarded_but_from_head_is_not() 
     assert!(body.success, "{:?}", body.error);
 }
 
+/// A stash of a file whose filter takes 3 s (LFS, a large file) is not stopped halfway.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_slow_stash_is_saved_and_applied_and_leaves_no_lock() {
+    if git_missing() {
+        return;
+    }
+    let repo = repo_with_feature_branch("stash-slow");
+    let git = |args: &[&str]| {
+        let out = GitTracker::run_git_command(repo.to_str().unwrap(), args).expect("git runs");
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    };
+    std::fs::write(repo.join(".gitattributes"), "*.slow filter=slow\n").expect("write");
+    std::fs::write(repo.join("a.slow"), "one\n").expect("write");
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "slow"]);
+    git(&["config", "filter.slow.clean", "sleep 3; cat"]);
+    std::fs::write(repo.join("a.slow"), "one\ntwo\n").expect("write");
+    let request = serde_json::json!({ "cwd": repo.to_string_lossy(), "index": 0 });
+    for uri in ["/git/stash-save", "/git/stash-pop"] {
+        let resp = post_json(test_state(&repo), uri, &request).await;
+        let body: IpcBody<()> = body_as(resp.into_body()).await;
+        assert!(body.success, "{uri}: {:?}", body.error);
+        assert!(!repo.join(".git/index.lock").exists(), "{uri} left a lock");
+    }
+    let text = std::fs::read_to_string(repo.join("a.slow")).expect("a file");
+    assert_eq!(text, "one\ntwo\n");
+    let _ = std::fs::remove_dir_all(&repo);
+}
+
 /// Two stashes with one message: only the commit tells them apart.
 #[tokio::test]
 async fn stash_drop_with_an_expected_hash_never_drops_another_stash() {
