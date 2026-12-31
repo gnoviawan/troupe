@@ -37,6 +37,13 @@ class IosTest {
     }
 
     @Test
+    fun theRegionOfThePhoneOrdersTheDate() {
+        for (identifier in listOf("en_US@rg=gbzzzz", "en_US@calendar=buddhist;numbers=deva;rg=gbzzzz")) {
+            assertEquals("24 Dec 2026", LocalDate(2026, 12, 24).formatted(DateStyle.Medium, Locale(identifier)), identifier)
+        }
+    }
+
+    @Test
     fun theZoneOfThePhoneDoesNotChangeADate() {
         val before = NSTimeZone.defaultTimeZone
         try {

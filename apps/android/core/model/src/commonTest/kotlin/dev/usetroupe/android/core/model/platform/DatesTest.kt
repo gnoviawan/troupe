@@ -84,6 +84,7 @@ class DatesTest {
     @Test
     fun aRegionThatIsNotTheOneOfTheLanguageOrdersTheDate() {
         assertEquals("24 Dec 2026", time.date.formatted(DateStyle.Medium, localeOf("en-US-u-rg-gbzzzz")))
+        assertEquals("2:05 PM", time.clockTime(hours24 = false, localeOf("en-US-u-rg-gbzzzz")))
         assertEquals(DayOfWeek.MONDAY, firstDayOfWeek(localeOf("en-US-u-rg-gbzzzz")))
     }
 
