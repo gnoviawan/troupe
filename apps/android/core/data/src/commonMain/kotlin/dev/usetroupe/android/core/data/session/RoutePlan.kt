@@ -1,7 +1,7 @@
 package dev.usetroupe.android.core.data.session
 
 import dev.usetroupe.android.core.data.host.StoredRoute
-import dev.usetroupe.android.core.data.parseUriParts
+import dev.usetroupe.android.core.model.platform.parseUri
 import dev.usetroupe.android.core.net.connect.ConnectRouteKind
 import dev.usetroupe.android.core.net.crypto.RelayBearer
 import dev.usetroupe.android.core.net.ws.HostRoute
@@ -43,7 +43,7 @@ object RoutePlanner {
      * a non-default port. `null` for anything that is not `http(s)`/`ws(s)` or carries userinfo.
      */
     fun normalizeUrl(raw: String): String? {
-        val uri = parseUriParts(raw.trim()) ?: return null
+        val uri = parseUri(raw.trim()) ?: return null
         val scheme = when (uri.scheme?.lowercase()) {
             "http", "ws" -> "http"
             "https", "wss" -> "https"
