@@ -134,6 +134,7 @@ pub fn strip(s: &State, t: &'static Tokens, id: &str, touch: bool) -> Option<El>
                 Phase::Up => return,
             };
             s.session.terms.focused = Some(pressed.clone());
+            s.session.terms.sessions.used(&pressed);
             s.command_apply(&pressed, command);
         })
         .on_layout(move |s: &mut State, [_, _, w, _]| {
