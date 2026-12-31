@@ -43,13 +43,25 @@ private fun gregorian(): NSCalendar = checkNotNull(NSCalendar.calendarWithIdenti
 
 private val utc = NSTimeZone.timeZoneForSecondsFromGMT(0)
 
-/** Writes the date in UTC and in the ISO calendar with the digits 0 to 9, whatever the locale would take, as `java.time` does. */
+/**
+ * Writes the date in UTC and in the ISO calendar with the digits 0 to 9, whatever the locale would take, as `java.time`
+ * does. Of its other choices only the region stays: a phone in English with the region United Kingdom has
+ * `en_US@rg=gbzzzz` and writes `24 Dec 2026`.
+ */
 private fun formatter(locale: Locale, shape: NSDateFormatter.() -> Unit) = NSDateFormatter().apply {
-    this.locale = NSLocale(localeIdentifier = locale.identifier.substringBefore('@') + "@calendar=gregorian;numbers=latn")
+    val language = locale.identifier.substringBefore('@').substringBefore("-u-")
+    val region = REGION.find(locale.identifier)?.let { ";rg=" + it.groupValues[1] }.orEmpty()
+    this.locale = NSLocale(localeIdentifier = "$language@calendar=gregorian;numbers=latn$region")
     calendar = gregorian()
     timeZone = utc
+    // `java.time` counts back before 1582 without the old calendar.
+    gregorianStartDate = NSDate.distantPast
     shape()
 }
 
+/** `rg` as the phone writes it in a locale, and as a tag does. */
+private val REGION = Regex("\\brg[=-]([a-z]{2}zzzz)")
+
+/** In whole milliseconds, as Java cuts them: the formatter rounds. */
 private fun NSDateFormatter.write(time: LocalDateTime): String =
-    stringFromDate(NSDate.dateWithTimeIntervalSince1970(time.toInstant(TimeZone.UTC).epochSeconds.toDouble()))
+    stringFromDate(NSDate.dateWithTimeIntervalSince1970(time.toInstant(TimeZone.UTC).epochSeconds + time.nanosecond / 1_000_000 / 1000.0))
