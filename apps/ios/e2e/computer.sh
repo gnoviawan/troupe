@@ -7,6 +7,9 @@ COMPUTER=http://127.0.0.1:8190
 # start_computer <folder for its logs>
 start_computer() {
   mkdir -p "$1"
+  # A Mac's temporary folder is behind a link, and the server knows its projects by their real place.
+  TMPDIR="$(cd "${TMPDIR:-/tmp}" && pwd -P)"
+  export TMPDIR
   E2E_PUBLIC_BASE=http://127.0.0.1:8188 E2E_OUT="$1" bun "$(dirname "${BASH_SOURCE[0]}")/../../android/e2e/server-fixture.ts" >"$1/fixture.log" 2>&1 &
   computer=$!
   trap 'kill "$computer" 2>/dev/null' EXIT

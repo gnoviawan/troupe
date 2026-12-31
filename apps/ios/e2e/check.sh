@@ -5,6 +5,9 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=computer.sh
 source "$here/computer.sh"
+# As on a Mac.
+ln -s "$(mktemp -d)" "$OUT.tmp"
+export TMPDIR="$OUT.tmp"
 start_computer "$OUT"
 cat "$OUT/fixture.log"
 
