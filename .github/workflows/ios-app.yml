@@ -314,6 +314,9 @@ jobs:
             -destination generic/platform=iOS -derivedDataPath build/xcode CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$RUNNER_TEMP/build.log" \
             | grep -E "error:|^e: |What went wrong|FAILED|SUCCEEDED" || { tail -80 "$RUNNER_TEMP/build.log"; exit 1; }
 
+      - name: Privacy file
+        run: python3 apps/ios/ci/privacy.py apps/ios/build/xcode/Build/Products/Release-iphoneos/Troupe.app
+
       - name: Size
         working-directory: apps/ios/build/xcode/Build/Products/Release-iphoneos
         run: |
