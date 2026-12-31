@@ -121,6 +121,24 @@ class SvgOnIphoneTest {
         assertNull(decodePicture("words".encodeToByteArray(), 64))
     }
 
+    @Test
+    fun wordsAreDrawnWhereTheyStand() {
+        fun ink(body: String): List<Int> {
+            val picture = assertNotNull(drawn(svg(body, "viewBox='0 0 96 96'")), body)
+            return (0 until 96).filter { x -> (0 until 96).any { y -> picture[x, y].alpha > 0.5f } }
+        }
+        val word = ink("<text x='40' y='60' font-size='20'>HH</text>")
+        assertTrue(word.first() in 40..43 && word.last() in 60..72, "from 40 on: $word")
+        val middle = ink("<g text-anchor='middle' font-size='20'><text x='40' y='60'>HH</text></g>")
+        assertTrue(abs(40 - (middle.first() + middle.last()) / 2) <= 1, "round 40: $middle")
+        val end = ink("<style>text{text-anchor:end;font-size:20px}</style><text x='40' y='60'><tspan>H</tspan><tspan font-weight='bold'>H</tspan></text>")
+        assertTrue(end.last() in 36..40, "up to 40: $end")
+        assertTrue(ink("<text x='4' y='60' font-size='20'>\u6F22</text>").isNotEmpty(), "a sign of another font")
+        val small = assertNotNull(drawn(svg("<text x='4' y='60' font-size='20' fill='#ff6600'>\u2588<tspan x='50' dy='1em'>\u2588</tspan></text>", "viewBox='0 0 96 96'")))
+        assertColor(orange, small[8, 55], "the first line")
+        assertColor(orange, small[54, 75], "one line down")
+    }
+
     /** Every bundled logo, as `AgentLogosTest` checks them on Android. */
     @Test
     fun everyLogoFillsItsTile() {

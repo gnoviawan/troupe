@@ -36,19 +36,23 @@ import platform.Foundation.CFBridgingRelease
 import platform.Foundation.CFBridgingRetain
 import platform.Foundation.NSNumber
 import platform.ImageIO.CGImageSourceCopyPropertiesAtIndex
+import platform.ImageIO.CGImageSourceCreateIncremental
 import platform.ImageIO.CGImageSourceCreateThumbnailAtIndex
 import platform.ImageIO.CGImageSourceCreateWithData
 import platform.ImageIO.CGImageSourceRef
+import platform.ImageIO.CGImageSourceUpdateData
 import platform.ImageIO.kCGImageSourceCreateThumbnailFromImageAlways
 import platform.ImageIO.kCGImageSourceCreateThumbnailWithTransform
 import platform.ImageIO.kCGImageSourceThumbnailMaxPixelSize
 
-internal actual fun pictureSize(head: ByteArray): IntSize? = head.asPicture { source ->
-    val says = CGImageSourceCopyPropertiesAtIndex(source, 0u, null)?.let { CFBridgingRelease(it) as? Map<*, *> } ?: return@asPicture null
+internal actual fun pictureSize(head: ByteArray): IntSize? = head.asPicture(read = ::statedSize) ?: head.asPicture(whole = false, ::statedSize)
+
+private fun statedSize(source: CGImageSourceRef): IntSize? {
+    val says = CGImageSourceCopyPropertiesAtIndex(source, 0u, null)?.let { CFBridgingRelease(it) as? Map<*, *> } ?: return null
     fun number(name: String) = (says[name] as? NSNumber)?.intValue ?: 0
     val width = number("PixelWidth")
     val height = number("PixelHeight")
-    when {
+    return when {
         width <= 0 || height <= 0 -> null
         // A camera held upright writes a picture that lies on its side and says so.
         number("Orientation") >= 5 -> IntSize(height, width)
@@ -69,10 +73,11 @@ actual fun decodeSampledImage(bytes: ByteArray, maxPx: Int): ImageBitmap? = byte
     image?.let { drawn -> bitmapOf(drawn).also { CGImageRelease(drawn) } }
 }
 
-private fun <T> ByteArray.asPicture(read: (CGImageSourceRef) -> T?): T? {
+/** @param whole false for the start of a file, which ImageIO reads another way */
+private fun <T> ByteArray.asPicture(whole: Boolean = true, read: (CGImageSourceRef) -> T?): T? {
     if (isEmpty()) return null
     val data = usePinned { CFDataCreate(null, it.addressOf(0).reinterpret(), size.toLong()) } ?: return null
-    val source = CGImageSourceCreateWithData(data, null)
+    val source = if (whole) CGImageSourceCreateWithData(data, null) else CGImageSourceCreateIncremental(null).also { CGImageSourceUpdateData(it, data, false) }
     CFRelease(data)
     source ?: return null
     return try {
