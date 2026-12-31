@@ -633,7 +633,7 @@ pub(super) async fn run_command_loop(
                         // The import gave up, the agent did not. Tell the caller
                         // now, and keep the window until the agent is through.
                         req_state.lock().abandon_import(&session_id.0);
-                        req_state.lock().lose_ask_rules(&session_id.0);
+                        req_state.lock().lose_opened_with(&session_id.0);
                         release_failed_claim(
                             req_persistence.as_ref(),
                             &session_id.0,
