@@ -1,25 +1,29 @@
 package dev.usetroupe.android.session
 
-import android.content.Context
 import dev.usetroupe.android.core.data.domain.HostSnapshot
 import dev.usetroupe.android.core.data.domain.HostSnapshots
 import dev.usetroupe.android.core.model.TroupeJson
-import java.io.File
-import java.io.IOException
-import java.security.MessageDigest
+import dev.usetroupe.android.core.model.platform.sha256Hex
+import dev.usetroupe.android.platform.children
+import dev.usetroupe.android.platform.disk
+import dev.usetroupe.android.platform.ioDispatcher
+import dev.usetroupe.android.platform.readText
+import dev.usetroupe.android.platform.remove
+import dev.usetroupe.android.platform.replaceText
 import kotlin.coroutines.CoroutineContext
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
+import okio.IOException
+import okio.Path
 
 /** [HostSnapshots] as one JSON file for each computer, in [folder]. A file it cannot read is as good as none. */
-class HostSnapshotFiles(private val folder: File, private val io: CoroutineContext = Dispatchers.IO) : HostSnapshots {
+class HostSnapshotFiles(private val folder: Path, private val io: CoroutineContext = ioDispatcher) : HostSnapshots {
     private val files = Mutex()
 
     override suspend fun load(hostId: String): HostSnapshot? = work {
-        val file = file(hostId).takeIf { it.exists() } ?: return@work null
+        val file = file(hostId).takeIf { disk.exists(it) } ?: return@work null
         try {
             TroupeJson.decodeFromString(HostSnapshot.serializer(), file.readText())
         } catch (_: SerializationException) {
@@ -29,11 +33,8 @@ class HostSnapshotFiles(private val folder: File, private val io: CoroutineConte
 
     override suspend fun save(hostId: String, snapshot: HostSnapshot) {
         work {
-            folder.mkdirs()
-            // Whole or not at all: the app can be killed while it writes.
-            val next = File(folder, "${fileNameOf(hostId)}.new")
-            next.writeText(TroupeJson.encodeToString(HostSnapshot.serializer(), snapshot))
-            next.renameTo(file(hostId))
+            disk.createDirectories(folder)
+            file(hostId).replaceText(TroupeJson.encodeToString(HostSnapshot.serializer(), snapshot))
         }
     }
 
@@ -41,7 +42,7 @@ class HostSnapshotFiles(private val folder: File, private val io: CoroutineConte
     suspend fun keepOnly(hostIds: Collection<String>) {
         work {
             val kept = hostIds.mapTo(HashSet()) { file(it).name }
-            folder.listFiles().orEmpty().filterNot { it.name in kept }.forEach(File::delete)
+            folder.children().filterNot { it.name in kept }.forEach(Path::remove)
         }
     }
 
@@ -55,14 +56,8 @@ class HostSnapshotFiles(private val folder: File, private val io: CoroutineConte
         }
     }
 
-    private fun file(hostId: String) = File(folder, "${fileNameOf(hostId)}.json")
-
-    companion object {
-        /** Out of the phone's backup, like the cached chats. */
-        fun create(context: Context): HostSnapshotFiles = HostSnapshotFiles(File(context.noBackupFilesDir, "host_lists"))
-    }
+    private fun file(hostId: String) = folder / "${fileNameOf(hostId)}.json"
 }
 
 /** An id comes from the computer and can hold any character. */
-internal fun fileNameOf(id: String): String =
-    MessageDigest.getInstance("SHA-256").digest(id.toByteArray()).joinToString("") { "%02x".format(it) }
+internal fun fileNameOf(id: String): String = sha256Hex(id.encodeToByteArray())

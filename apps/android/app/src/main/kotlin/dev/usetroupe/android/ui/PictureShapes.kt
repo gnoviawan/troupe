@@ -1,16 +1,21 @@
 package dev.usetroupe.android.ui
 
-import android.util.LruCache
-import java.io.File
-import java.io.IOException
-import java.security.MessageDigest
+import androidx.collection.LruCache
+import dev.usetroupe.android.core.model.platform.sha256Hex
+import dev.usetroupe.android.platform.disk
+import dev.usetroupe.android.platform.ioDispatcher
+import dev.usetroupe.android.platform.isFile
+import dev.usetroupe.android.platform.writeText
 import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import okio.IOException
+import okio.Path
+import okio.buffer
+import okio.use
 
 private const val KEPT_SHAPES = 1_000
 
@@ -21,8 +26,8 @@ private const val DATA = "data:"
  * each before a byte of it is read. [file] outlives the app's process and names no address, only its
  * hash; null keeps them in memory.
  */
-class PictureShapes(private val file: File? = null) {
-    private val disk = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+class PictureShapes(private val file: Path? = null) {
+    private val disk = CoroutineScope(SupervisorJob() + ioDispatcher.limitedParallelism(1))
     private val shapes = LruCache<String, Float>(KEPT_SHAPES)
 
     init {
@@ -35,15 +40,15 @@ class PictureShapes(private val file: File? = null) {
         val key = keyOf(url)
         val before = shapes.put(key, ratio)
         if (file == null || key.startsWith(DATA) || before != null && abs(before - ratio) < 0.001f) return
-        disk.launch { quietly { file.appendText("$key $ratio\n") } }
+        disk.launch { quietly { disk.appendingSink(file).buffer().use { it.writeUtf8("$key $ratio\n") } } }
     }
 
     /** Once everything known so far is read and written. */
     internal suspend fun settled() = disk.coroutineContext.job.children.toList().forEach { job: Job -> job.join() }
 
-    private fun read(file: File) = quietly {
-        if (!file.isFile) return@quietly
-        val lines = file.readLines()
+    private fun read(file: Path) = quietly {
+        if (!file.isFile()) return@quietly
+        val lines = disk.read(file) { generateSequence { readUtf8Line() }.toList() }
         val last = LinkedHashMap<String, Float>()
         for (line in lines) {
             val ratio = line.substringAfter(' ', "").toFloatOrNull()?.takeIf { it.isFinite() && it > 0f } ?: continue
@@ -73,5 +78,5 @@ class PictureShapes(private val file: File? = null) {
      */
     private fun keyOf(url: String): String =
         if (url.startsWith(DATA, ignoreCase = true)) "$DATA${url.length}:${url.hashCode()}"
-        else MessageDigest.getInstance("SHA-256").digest(url.toByteArray()).take(12).joinToString("") { "%02x".format(it) }
+        else sha256Hex(url.encodeToByteArray()).take(24)
 }

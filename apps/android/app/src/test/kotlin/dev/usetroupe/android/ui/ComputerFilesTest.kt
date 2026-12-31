@@ -3,6 +3,7 @@ package dev.usetroupe.android.ui
 import dev.usetroupe.android.fakes.FakeMediaHost
 import dev.usetroupe.android.feature.chat.transcript.media.ComputerFile
 import dev.usetroupe.android.feature.chat.transcript.media.MediaFailure
+import dev.usetroupe.android.platform.length
 import java.io.File
 import kotlin.random.Random
 import kotlinx.coroutines.CompletableDeferred
@@ -14,6 +15,7 @@ import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import okio.Path.Companion.toOkioPath
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -33,11 +35,11 @@ class ComputerFilesTest {
     private fun folder() = File(disk.root, "media")
 
     private fun files(keptBytes: Long = 10_000_000) =
-        ComputerFiles(File(disk.root, "media"), keptBytes, nanos = { now }) { id -> host.api.takeIf { id == "host-a" } }
+        ComputerFiles(folder().toOkioPath(), keptBytes, nanos = { now }) { id -> host.api.takeIf { id == "host-a" } }
 
     private fun ComputerFiles.read(file: ComputerFile) = runBlocking { get(file) }
 
-    private fun bytes(answer: ComputerFiles.Answer) = (answer as ComputerFiles.Answer.Got).file.readBytes()
+    private fun bytes(answer: ComputerFiles.Answer) = (answer as ComputerFiles.Answer.Got).file.toFile().readBytes()
 
     private fun later() {
         now += 3_000_000_000L
@@ -99,7 +101,7 @@ class ComputerFilesTest {
     @Test
     fun `a computer that does not answer holds up no other one`() = runBlocking {
         val other = FakeMediaHost().also { it.files[sales.path] = ByteArray(1_000) }
-        val files = ComputerFiles(folder(), nanos = { now }) { id -> if (id == "host-a") host.api else other.api }
+        val files = ComputerFiles(folder().toOkioPath(), nanos = { now }) { id -> if (id == "host-a") host.api else other.api }
         val answers = CompletableDeferred<Unit>().also { host.answers = it }
         val waiting = List(2) { launch(Dispatchers.IO) { files.get(sales.copy(path = "/work/$it.png")) } }
         withTimeout(10_000) { while (host.asked.size < 2) delay(5) }
@@ -110,7 +112,7 @@ class ComputerFilesTest {
 
     @Test
     fun `the files of a computer go with it`() = runBlocking {
-        val files = ComputerFiles(folder(), nanos = { now }) { host.api }
+        val files = ComputerFiles(folder().toOkioPath(), nanos = { now }) { host.api }
         host.files[sales.path] = ByteArray(1_000)
         val there = sales.copy(hostId = "host-b")
         files.keepOnly(listOf("host-a", "host-b"))
@@ -252,7 +254,7 @@ class ComputerFilesTest {
         val all = List(3) { sales.copy(path = "/work/alpha/$it.png") }
         all.forEach { host.files[it.path] = ByteArray(1_000) }
         all.take(2).forEachIndexed { index, file ->
-            (files().read(file) as ComputerFiles.Answer.Got).file.setLastModified(1_000_000L * (index + 1))
+            (files().read(file) as ComputerFiles.Answer.Got).file.toFile().setLastModified(1_000_000L * (index + 1))
         }
         val next = files(keptBytes = 2_500)
         runBlocking { next.stored(all[0]) }

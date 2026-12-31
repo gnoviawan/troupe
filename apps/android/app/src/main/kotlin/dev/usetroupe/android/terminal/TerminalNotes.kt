@@ -1,12 +1,10 @@
 package dev.usetroupe.android.terminal
 
-import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
-import dev.usetroupe.android.core.data.session.TroupeDataStores
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -93,11 +91,8 @@ class DataStoreTerminalNotes(private val dataStore: DataStore<Preferences>) : Te
 
     private fun key(hostId: String, projectId: String) = stringPreferencesKey("project:$hostId:$projectId")
 
-    companion object {
-        private val FONT_SIZE = intPreferencesKey("font_size")
-
-        fun create(context: Context): DataStoreTerminalNotes =
-            DataStoreTerminalNotes(TroupeDataStores.preferences(context, "terminal_notes"))
+    private companion object {
+        val FONT_SIZE = intPreferencesKey("font_size")
     }
 }
 

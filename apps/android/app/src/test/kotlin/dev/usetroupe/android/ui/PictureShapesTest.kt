@@ -3,6 +3,7 @@ package dev.usetroupe.android.ui
 import dev.usetroupe.android.feature.chat.transcript.media.ComputerFile
 import java.io.File
 import kotlinx.coroutines.test.runTest
+import okio.Path.Companion.toOkioPath
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -25,12 +26,12 @@ class PictureShapesTest {
 
     @Test
     fun `a shape is known again after the app was closed`() = runTest {
-        PictureShapes(file).run {
+        PictureShapes(file.toOkioPath()).run {
             set(sales, 1.5f)
             set(sales, 0.75f)
             settled()
         }
-        val later = PictureShapes(file).also { it.settled() }
+        val later = PictureShapes(file.toOkioPath()).also { it.settled() }
         assertEquals(0.75f, later[sales])
         assertNull(later["https://example.test/other.png"])
         assertFalse("no path is written down", "sales" in file.readText())
@@ -39,7 +40,7 @@ class PictureShapesTest {
     @Test
     fun `a data url stays in memory and a broken file is no trouble`() = runTest {
         file.writeText("nonsense\nabc -1\nabc x\n")
-        val shapes = PictureShapes(file).also { it.settled() }
+        val shapes = PictureShapes(file.toOkioPath()).also { it.settled() }
         shapes["data:image/png;base64,AAAA"] = 2f
         shapes.settled()
         assertEquals(2f, shapes["data:image/png;base64,AAAA"])
@@ -61,7 +62,7 @@ class PictureShapesTest {
     @Test
     fun `the file does not grow without end`() = runTest {
         file.writeText((1..2_500).joinToString("") { "key$it 1.0\n" })
-        PictureShapes(file).settled()
+        PictureShapes(file.toOkioPath()).settled()
         val lines = file.readLines()
         assertEquals(1_000, lines.size)
         assertTrue(lines.last().startsWith("key2500 "))

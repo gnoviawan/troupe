@@ -3,7 +3,7 @@ package dev.usetroupe.android.ui
 import android.graphics.Bitmap
 import android.media.MediaDataSource
 import android.media.MediaMetadataRetriever
-import android.util.LruCache
+import androidx.collection.LruCache
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -20,13 +20,13 @@ import dev.usetroupe.android.feature.chat.transcript.media.TILE_IMAGE_PX
 import dev.usetroupe.android.feature.chat.transcript.media.VideoInfo
 import dev.usetroupe.android.feature.chat.transcript.media.mediaMime
 import dev.usetroupe.android.feature.hosts.ReconnectEscalation
+import dev.usetroupe.android.platform.disk
+import dev.usetroupe.android.platform.length
 import dev.usetroupe.android.session.LinkState
 import dev.usetroupe.android.session.SessionPort
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
-import java.io.File
-import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.concurrent.TimeUnit
@@ -50,6 +50,10 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
+import okio.IOException
+import okio.Path
+import okio.Path.Companion.toPath
+import okio.buffer
 
 /** The host's own limit for a picture (`media_bytes.rs`), for one from an address or a `data:` url. */
 private const val IMAGE_MAX_BYTES = 25L * 1024 * 1024
@@ -215,7 +219,7 @@ class ReplyMediaLoader(
         images.get(key)?.takeIf { it.version == got.version }?.let { return@withContext it.bitmap }
         decode(url, maxPx) {
             try {
-                got.file.readBytes()
+                disk.read(got.file) { readByteArray() }
             } catch (_: IOException) {
                 null
             }
@@ -286,7 +290,7 @@ class ReplyMediaLoader(
         val state = when {
             file != null -> fetched(file)
             data != null -> files.own(url, data.mime.substringAfter('/')) { data.bytes() }
-                ?.let { PlayState.Ready(it.path) } ?: PlayState.Failed(MediaFailure.Broken)
+                ?.let { PlayState.Ready(it.toString()) } ?: PlayState.Failed(MediaFailure.Broken)
             else -> PlayState.Ready(url.trim())
         }
         send(state)
@@ -297,7 +301,7 @@ class ReplyMediaLoader(
         while (true) {
             send(PlayState.Loading(0, 0))
             when (val answer = bytesOf(file) { read, size -> trySend(PlayState.Loading(read, size)) }) {
-                is ComputerFiles.Answer.Got -> return PlayState.Ready(answer.file.path)
+                is ComputerFiles.Answer.Got -> return PlayState.Ready(answer.file.toString())
                 is ComputerFiles.Answer.Missing -> if (answer.why != MediaFailure.Away) return PlayState.Failed(answer.why)
             }
             send(PlayState.Failed(MediaFailure.Away))
@@ -310,20 +314,20 @@ class ReplyMediaLoader(
         val file = ComputerFile.of(url) ?: return withContext(Dispatchers.IO) { openMediaSource(replyMediaHttp, url) }
         val got = bytesOf(file) as? ComputerFiles.Answer.Got ?: return null
         return try {
-            MediaSource(mediaMime(url), got.file.length(), got.file.inputStream(), null)
+            MediaSource(mediaMime(url), got.file.length(), disk.source(got.file).buffer().inputStream(), null)
         } catch (_: IOException) {
             null
         }
     }
 
-    private fun retrieve(url: String, kept: File?): VideoInfo? {
+    private fun retrieve(url: String, kept: Path?): VideoInfo? {
         val data = if (kept == null) parseDataUrl(url) else null
         val trimmed = url.trim()
         if (kept == null && data == null && !trimmed.startsWith("https://", ignoreCase = true)) return null
         val retriever = MediaMetadataRetriever()
         return try {
             when {
-                kept != null -> retriever.setDataSource(kept.path)
+                kept != null -> retriever.setDataSource(kept.toString())
                 data != null -> retriever.setDataSource(BytesDataSource(data.bytes() ?: return null))
                 else -> retriever.setDataSource(trimmed, emptyMap())
             }
@@ -349,10 +353,10 @@ class ReplyMediaLoader(
 
 /** The loader of the computers [sessions] reaches. Android makes `java.io.tmpdir` the app's own cache folder. */
 fun replyMediaLoader(sessions: SessionPort): ReplyMediaLoader {
-    val cache = System.getProperty("java.io.tmpdir").orEmpty()
+    val cache = System.getProperty("java.io.tmpdir").orEmpty().toPath()
     return ReplyMediaLoader(
-        ComputerFiles(File(cache, "computer-media")) { host -> sessions.workspace.value?.takeIf { it.hostId == host }?.media },
-        PictureShapes(File(cache, "picture-shapes")),
+        ComputerFiles(cache / "computer-media") { host -> sessions.workspace.value?.takeIf { it.hostId == host }?.media },
+        PictureShapes(cache / "picture-shapes"),
         reach = sessions::reach,
         reconnected = { host -> sessions.links.map { it[host] is LinkState.Connected }.dropWhile { it }.first { it } },
     )
