@@ -48,7 +48,6 @@ import dev.usetroupe.android.feature.projects.shell.rowTime
 import kotlin.time.Duration
 import kotlin.time.Instant
 import kotlinx.datetime.TimeZone
-import kotlinx.datetime.toJavaZoneId
 
 /** The filter chips, kept per tab visit: PR and issue states apart, the rest shared. */
 internal data class GithubChips(
@@ -310,7 +309,7 @@ internal object GithubMapping {
 
     /** The time of a row, as every list of the app writes it. */
     fun time(iso: String, nowMs: Long, zone: TimeZone, locale: Locale): String =
-        parse(iso)?.let { rowTime(it.toEpochMilliseconds(), nowMs, zone.toJavaZoneId(), locale) }.orEmpty()
+        parse(iso)?.let { rowTime(it.toEpochMilliseconds(), nowMs, zone, locale) }.orEmpty()
 
     // ---- item -----------------------------------------------------------------------------
 

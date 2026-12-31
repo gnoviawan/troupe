@@ -31,6 +31,7 @@ import dev.usetroupe.android.feature.chat.work.StripStatus
 import dev.usetroupe.android.feature.chat.work.SubagentStatus
 import dev.usetroupe.android.feature.chat.work.TimelineItem
 import dev.usetroupe.android.feature.chat.work.TurnActivityItem
+import dev.usetroupe.android.feature.chat.work.WorkToolCall
 import dev.usetroupe.android.feature.chat.work.WorkTranscriptItem
 import dev.usetroupe.android.feature.chat.work.formatToolDuration
 import dev.usetroupe.android.feature.chat.work.turnActivityLabel
@@ -43,6 +44,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import dev.usetroupe.android.core.data.workspace.GitDiffStat
@@ -60,6 +62,20 @@ class WorkMappingTest {
     private fun chat() = Fixtures.chat(WorkFixtures.CHAT, "Add dark mode to settings")
 
     private fun TranscriptRow.AgentWork.payload() = work as WorkTranscriptItem
+
+    @Test
+    fun aModelIsReadOnceUntilTheNextOneComes() {
+        val read = mutableListOf<TranscriptModel>()
+        val calls = ModelMemo { model -> WorkMapping.subagentCalls(model).also { read += model } }
+        assertNull(calls.of(null))
+        val first = calls.of(settled)
+        assertEquals(WorkMapping.subagentCalls(settled), first)
+        assertSame(first, calls.of(settled))
+        assertEquals(1, read.size)
+        val next = settled.copy(items = emptyList())
+        assertEquals(emptyList<WorkToolCall>(), calls.of(next))
+        assertEquals(listOf(settled, next), read)
+    }
 
     @Test
     fun textWrittenAfterATurnIsFinishedOnceTheHostIsIdle() {
