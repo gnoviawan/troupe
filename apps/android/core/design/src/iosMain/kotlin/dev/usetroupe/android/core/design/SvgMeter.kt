@@ -31,6 +31,9 @@ internal class SvgMeter {
     }
 }
 
+/** For each character of a number that is read. It takes about as long as to write one. */
+internal const val NUMBER_WORK = 8
+
 internal const val MOST_CHARS = 256 * 1024
 
 internal const val MOST_TAGS = 5_000

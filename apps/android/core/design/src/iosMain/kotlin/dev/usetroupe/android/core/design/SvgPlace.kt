@@ -48,7 +48,8 @@ internal class Matrix(val a: Double, val b: Double, val c: Double, val d: Double
         fun scaled(x: Double, y: Double = x) = Matrix(x, 0.0, 0.0, y, 0.0, 0.0)
 
         /** What `transform` says, or null when it is not to be read. */
-        fun read(transform: String): Matrix? {
+        fun read(transform: String, meter: SvgMeter): Matrix? {
+            meter.spend(transform.length * NUMBER_WORK)
             var all = Same
             var from = 0
             while (true) {
@@ -56,7 +57,7 @@ internal class Matrix(val a: Double, val b: Double, val c: Double, val d: Double
                 if (open < 0) return all.takeIf { transform.substring(from).isBlank() }
                 val close = transform.indexOf(')', open)
                 if (close < 0) return null
-                val n = numbers(transform.substring(open + 1, close))
+                val n = numbers(transform.substring(open + 1, close), meter)
                 all *= when (transform.substring(from, open).trim(' ', ',', '\n', '\t', '\r')) {
                     "matrix" -> if (n.size == 6) Matrix(n[0], n[1], n[2], n[3], n[4], n[5]) else return null
                     "translate" -> if (n.size in 1..2) moved(n[0], n.getOrElse(1) { 0.0 }) else return null
@@ -91,10 +92,14 @@ private const val MOST_NUMBER = 1e9
 
 private fun read(number: String): Double = number.toDouble().also { if (abs(it) > MOST_NUMBER) throw TooMuch() }
 
-internal fun numbers(text: String): List<Double> = NUMBER.findAll(text).map { read(it.value) }.toList()
+internal fun numbers(text: String, meter: SvgMeter): List<Double> {
+    meter.spend(text.length * NUMBER_WORK)
+    return NUMBER.findAll(text).map { read(it.value) }.toList()
+}
 
 /** A length such as `12`, `12px`, `50%` or `1em` in units of the file. Null when it is none. */
-internal fun length(text: String, whole: Double, letter: Double): Double? {
+internal fun length(text: String, whole: Double, letter: Double, meter: SvgMeter): Double? {
+    meter.spend(text.length * NUMBER_WORK)
     val value = text.trim()
     val number = NUMBER.matchAt(value, 0)?.value ?: return null
     return read(number) * when (value.substring(number.length).trim()) {
