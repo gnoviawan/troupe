@@ -753,6 +753,7 @@ mod term_paste;
 #[cfg(target_arch = "wasm32")]
 mod term_paste_web;
 mod term_select;
+mod term_state;
 mod connection;
 mod link_open;
 mod tool_strip;

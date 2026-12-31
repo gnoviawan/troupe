@@ -36,3 +36,17 @@ fn a_replay_from_the_start_keeps_what_the_terminal_starts_with() {
     feed.absorb("t", true, b"$ one two");
     assert_eq!(text(), ["before", "$ one two"], "and once only");
 }
+
+/// What an attach says about the terminal reaches the app, before the output that came with it.
+#[test]
+fn an_attach_hands_over_the_terminals_state() {
+    use super::{TermEvent, TerminalStateSnapshot};
+    let shared = Shared::default();
+    open(&shared, "t", 20, 5, 100, Vec::new());
+    let mut feed = Feed::new(shared);
+    let state = TerminalStateSnapshot { cwd: None, git_branch: Some("main".into()), git_status: None, exit_code: Some(3), exited: true };
+    let (mut events, mut writes) = (Vec::new(), Vec::new());
+    let replay = client::terminal::Output::Replay { terminal_id: "t".into(), reset: true, gap: false, bytes: b"$ ".to_vec(), snapshot: state.clone() };
+    feed.output(replay, &mut events, &mut writes);
+    assert!(matches!(&events[..], [TermEvent::Attached(id, got), TermEvent::Changed(changed)] if id == "t" && changed == "t" && *got == state), "{events:?}");
+}

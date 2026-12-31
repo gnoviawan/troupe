@@ -192,3 +192,70 @@ fn a_changed_key_names_the_recorded_key_it_replaces() {
         .previous_fingerprints
         .is_empty());
 }
+
+/// What the user trusted once is trusted next time, for that host and port only. Another key is a
+/// changed one, until the user trusts that instead.
+#[test]
+fn a_trusted_key_is_remembered_and_another_one_is_a_changed_key() {
+    let (_guard, dir) = own_stores_for_tests();
+    let (old, new) = (key(KEY_A), key(KEY_B));
+    let status = |port, key: &PublicKey| check("example.com", port, key).unwrap();
+    assert_eq!(status(22, &old), HostKeyStatus::Unknown);
+
+    trust("example.com", 22, &old).unwrap();
+    assert_eq!(status(22, &old), HostKeyStatus::Trusted);
+    assert_eq!(status(2222, &old), HostKeyStatus::Unknown, "another port");
+    assert_eq!(status(22, &new), HostKeyStatus::Changed);
+    assert_eq!(
+        previous_fingerprints("example.com", 22, &new),
+        [old.fingerprint(HashAlg::Sha256).to_string()]
+    );
+
+    trust("example.com", 22, &new).unwrap();
+    assert_eq!(status(22, &new), HostKeyStatus::Trusted);
+    assert_eq!(
+        status(22, &old),
+        HostKeyStatus::Changed,
+        "the old one is replaced"
+    );
+    let saved = std::fs::read_to_string(dir.join("known_hosts_termul")).unwrap();
+    assert_eq!(saved.lines().count(), 1, "{saved}");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(dir.join("known_hosts_termul"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The user's own file counts too, and only a missing one is an empty one: when Troupe's file
+/// can't be read, no host may look new.
+#[test]
+fn both_stores_count_and_an_unreadable_one_of_ours_stops_the_check() {
+    let (_guard, dir) = own_stores_for_tests();
+    let status = |key: &PublicKey| check("example.com", 22, key);
+    std::fs::write(dir.join("known_hosts"), format!("example.com {KEY_A}\n")).unwrap();
+    assert_eq!(status(&key(KEY_A)), Ok(HostKeyStatus::Trusted));
+    assert_eq!(status(&key(KEY_B)), Ok(HostKeyStatus::Changed));
+    std::fs::write(dir.join("known_hosts"), format!("@revoked * {KEY_A}\n")).unwrap();
+    trust("example.com", 22, &key(KEY_A)).unwrap();
+    assert_eq!(
+        status(&key(KEY_A)),
+        Ok(HostKeyStatus::Revoked),
+        "even when trusted"
+    );
+
+    // A folder in its place can't be read as a file.
+    std::fs::remove_file(dir.join("known_hosts_termul")).unwrap();
+    std::fs::create_dir(dir.join("known_hosts_termul")).unwrap();
+    assert!(status(&key(KEY_B)).is_err());
+    assert!(
+        trust("example.com", 22, &key(KEY_B)).is_err(),
+        "nothing is written over it"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

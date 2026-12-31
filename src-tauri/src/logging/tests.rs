@@ -84,3 +84,13 @@ fn build_channel_matches_compilation_profile() {
     };
     assert_eq!(build_channel(), expected);
 }
+
+/// Chat ids can carry what a user or an agent put into them: a log gets the start only.
+#[test]
+fn a_session_id_is_cut_to_its_first_eight_characters() {
+    assert_eq!(redact_session_id("ses_0123456789"), "ses_0123…");
+    assert_eq!(redact_session_id("äöüßäöüßä"), "äöüßäöüß…");
+    for short in ["", "s1", "12345678"] {
+        assert_eq!(redact_session_id(short), short);
+    }
+}

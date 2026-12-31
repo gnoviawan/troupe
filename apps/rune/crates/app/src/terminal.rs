@@ -308,6 +308,7 @@ impl State {
                     self.github_sign_in_output(&id);
                     redrawn.push(id)
                 }
+                TermEvent::Attached(id, state) => self.terminal_state(&id, state),
                 TermEvent::Link(output) => self.terminal_output(output),
             }
         }

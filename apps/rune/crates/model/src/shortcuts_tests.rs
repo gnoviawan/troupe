@@ -38,3 +38,23 @@ fn a_saved_record_merges_over_the_defaults() {
     assert_eq!(merged.get("zoomIn").unwrap().active_key(), "alt+=");
     assert!(merged.get("gone").is_none());
 }
+
+/// On a Mac the bindings written with Ctrl fire with Cmd, and Ctrl alone is the shell's.
+#[test]
+fn on_a_mac_cmd_fires_the_bindings_and_ctrl_stays_with_the_shell() {
+    let mac = Platform { mac: true, desktop: true };
+    let press = |name: &str, ctrl_key, meta_key| KeyEvent { key: name.into(), ctrl_key, meta_key, ..KeyEvent::default() };
+    for (letter, binding) in [("w", "ctrl+w"), ("k", "ctrl+k"), ("r", "ctrl+r")] {
+        assert!(matches_shortcut(&press(letter, false, true), binding, mac), "Cmd+{letter}");
+        assert!(!matches_shortcut(&press(letter, true, false), binding, mac), "Ctrl+{letter} is the shell's");
+        assert!(!matches_shortcut(&press(letter, false, true), binding, Platform { mac: false, desktop: true }), "no Mac");
+    }
+    let both = press("t", true, true);
+    assert_eq!(normalize_key_event(&both, mac), "ctrl+cmd+t");
+    assert!(matches_shortcut(&both, "cmd+ctrl+t", mac));
+    assert!(!matches_shortcut(&both, "ctrl+t", mac) && !matches_shortcut(&both, "cmd+t", mac));
+    assert!(!matches_shortcut(&press("t", false, true), "cmd+ctrl+t", mac));
+    // What Cmd+W does in the desktop app.
+    let state = State::new(mac);
+    assert_eq!(find_match(&state, &press("w", false, true)).map(|s| s.active_key()), Some("ctrl+w"));
+}

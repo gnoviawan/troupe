@@ -407,3 +407,37 @@ fn unstored_folder(chosen: &str) {
     assert_eq!(written(&rt.state).last().map(String::as_str), Some(chosen), "and it is stored now");
     assert_eq!(written(&rt.state).len(), 2);
 }
+
+/// The project is left and opened again while its folder is being read: the first read fails or
+/// says something else, late. Only the newest one's answer counts.
+#[test]
+fn only_the_newest_read_of_the_files_folder_counts() {
+    for (late, old_first) in [(None, true), (Some("/w/alpha/old"), true), (Some("/w/alpha/old"), false)] {
+        let (mut rt, old) = files_opened();
+        let to = |s: &mut State, id: &str, root: &str| {
+            s.close(ui::explorer::FILES);
+            s.select_project(id);
+            s.session.explorer.step(model::explorer::Event::Root(Some(root.into())));
+            s.open_files();
+        };
+        to(&mut rt.state, "p-b", "/w/beta");
+        to(&mut rt.state, "p-a", "/w/alpha");
+        let new = folder_calls(&rt.state, StoreRead).last().expect("a second read").0;
+        assert_ne!(new, old);
+        let answer_old = |s: &mut State| match late {
+            Some(folder) => answer_folder(s, old, folder),
+            None => refuse_call(s, old),
+        };
+        if old_first {
+            answer_old(&mut rt.state);
+        }
+        answer_folder(&mut rt.state, new, "/w/alpha/src");
+        if !old_first {
+            answer_old(&mut rt.state);
+        }
+        assert_eq!(rt.state.session.explorer.phone_folder().as_deref(), Some("/w/alpha/src"), "{late:?} {old_first}");
+        rt.state.session.explorer.browse("/w/alpha/docs".into());
+        crate::tests::polled(&mut rt);
+        assert_eq!(written(&rt.state), ["/w/alpha/docs"], "a move is stored: {late:?} {old_first}");
+    }
+}

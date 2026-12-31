@@ -48,9 +48,9 @@ pub struct SensitivityFacts {
     pub form_action: Option<String>,
     /// Absolute URL of the link the element sits in.
     pub link_target: Option<String>,
-    /// Shown cross-origin frames the helper could not read, whose own
-    /// attributes do not say they take card details. Where the engine
-    /// reaches them the host reads them for card fields.
+    /// Shown frames the helper could not read, of another origin or still
+    /// loading, whose own attributes do not say they take card details.
+    /// Where the engine reaches them the host reads them for card fields.
     pub opaque_frames: Vec<OpaqueFrame>,
 }
 

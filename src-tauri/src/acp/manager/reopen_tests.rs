@@ -836,3 +836,64 @@ async fn load_session_recovers_via_session_list_fallback_and_persists_cwd() {
     persistence.shutdown().await.unwrap();
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// An agent that goes silent ends the reopen after the time limit, wherever it does: on the first
+/// request, on the list of sessions, or on the request for the folder that it named.
+#[tokio::test(start_paused = true)]
+async fn a_silent_agent_does_not_hang_the_reopen() {
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Silent {
+        FirstRequest,
+        List,
+        Retry,
+    }
+    let base = std::env::temp_dir().join(format!("troupe-reopen-silent-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&base).unwrap();
+    let (main_repo, worktree_dir) = init_repo_with_worktree(&base);
+    let main_str = main_repo.to_string_lossy().to_string();
+    let wt_str = worktree_dir.to_string_lossy().to_string();
+
+    for silent in [Silent::FirstRequest, Silent::List, Silent::Retry] {
+        let state = Mutex::new(DriverState::new());
+        let (main, named) = (main_str.clone(), wt_str.clone());
+        let reopen = run_session_reopen_with(
+            ReopenRequest {
+                op: "session/resume",
+                session_id: "ses_silent",
+                cwd: &main_str,
+                additional_directories: &[],
+                supports_session_list: true,
+            },
+            &state,
+            move |cwd, _dirs| {
+                let named = (silent == Silent::Retry).then(|| named.clone());
+                let hangs = silent == Silent::FirstRequest || cwd != main;
+                async move {
+                    if hangs {
+                        std::future::pending::<()>().await;
+                    }
+                    Err::<ResumeSessionResponse, _>(cwd_mismatch_error(
+                        "ses_silent",
+                        &cwd,
+                        named.as_deref(),
+                    ))
+                }
+            },
+            |_cursor| std::future::pending(),
+        );
+        // The clock is paused, so an hour passes at once.
+        let error = tokio::time::timeout(Duration::from_secs(3600), reopen)
+            .await
+            .unwrap_or_else(|_| panic!("{silent:?}: the reopen hangs"))
+            .err()
+            .unwrap_or_else(|| panic!("{silent:?}: nothing was opened"));
+        // Without the list, the agent's own refusal is what the user can act on.
+        assert_eq!(
+            error.contains("timed out"),
+            silent != Silent::List,
+            "{silent:?}: {error}"
+        );
+        assert_eq!(state.lock().session_root("ses_silent"), None, "{silent:?}");
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}

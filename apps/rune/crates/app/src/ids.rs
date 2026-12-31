@@ -90,7 +90,7 @@ pub fn clock_time(ms: f64) -> String {
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        clock_time_in(ms, &chrono::Local)
+        clock_time_in(ms, &local_zone())
     }
 }
 
@@ -107,7 +107,7 @@ pub fn day_start(ms: f64) -> f64 {
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        day_start_in(ms, &chrono::Local)
+        day_start_in(ms, &local_zone())
     }
 }
 
@@ -135,7 +135,7 @@ pub fn short_date(ms: f64, now_ms: f64) -> String {
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        short_date_in(ms, now_ms, &chrono::Local)
+        short_date_in(ms, now_ms, &local_zone())
     }
 }
 
@@ -153,7 +153,7 @@ pub fn short_date_with_year(ms: f64) -> String {
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        short_date_with_year_in(ms, &chrono::Local)
+        short_date_with_year_in(ms, &local_zone())
     }
 }
 
@@ -174,7 +174,7 @@ pub fn long_datetime(ms: f64) -> String {
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        long_datetime_in(ms, &chrono::Local)
+        long_datetime_in(ms, &local_zone())
     }
 }
 
@@ -188,6 +188,25 @@ fn default_locale_string(date: &js_sys::Date, method: &str, options: &js_sys::Ob
         return String::new();
     };
     f.call2(date, &wasm_bindgen::JsValue::UNDEFINED, options).ok().and_then(|v| v.as_string()).unwrap_or_default()
+}
+
+/// The zone every day and hour of the app is told in.
+#[cfg(all(not(target_arch = "wasm32"), not(test)))]
+pub(crate) fn local_zone() -> chrono::Local {
+    chrono::Local
+}
+
+/// A test run that begins near midnight takes a zone six hours on. "Twelve minutes ago" is yesterday
+/// just after midnight, and a scene then has a line for another day in it.
+#[cfg(all(not(target_arch = "wasm32"), test))]
+pub(crate) fn local_zone() -> chrono::FixedOffset {
+    use chrono::Timelike;
+    static ZONE: std::sync::OnceLock<chrono::FixedOffset> = std::sync::OnceLock::new();
+    *ZONE.get_or_init(|| {
+        let now = chrono::Local::now();
+        let ahead = if (4..22).contains(&now.hour()) { 0 } else { 6 * 3_600 };
+        chrono::FixedOffset::east_opt(now.offset().local_minus_utc() + ahead).expect("under a day")
+    })
 }
 
 #[cfg(not(target_arch = "wasm32"))]

@@ -611,3 +611,25 @@ fn a_tab_that_waits_for_its_save_closes_under_its_new_name() {
     write_answered(&mut s, B, "xdisk");
     assert!(!shows(&s, B), "it is saved");
 }
+
+/// Whether names that differ in case are one file: the host's system says so. Its paths are only
+/// asked when it doesn't say what it is.
+#[test]
+fn the_hosts_system_decides_whether_names_fold_their_case() {
+    let folds = |os: Option<&str>, root: &str| {
+        let mut s = State::default();
+        s.session.composer.selector.acp_catalog = os.map(|os| serde_json::json!({ "host": { "os": os }, "agents": [] }));
+        s.server_folds_case(Some(root))
+    };
+    for (os, root, want) in [
+        (Some("linux"), "/Users/me/p", false),
+        (Some("macos"), "/w/p", true),
+        (Some("windows"), "/w/p", true),
+        (None, "/w/p", false),
+        (None, "/Users/me/p", true),
+        (None, r"C:\p", true),
+        (None, r"\\server\p", true),
+    ] {
+        assert_eq!(folds(os, root), want, "{os:?} {root}");
+    }
+}

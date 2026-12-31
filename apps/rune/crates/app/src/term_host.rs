@@ -13,7 +13,7 @@ use client::terminal::{self, Command, Output};
 use client::{CallId, Config};
 use rune::Waker;
 use serde_json::json;
-use troupe_protocol::terminal::WebTerminalRequestType;
+use troupe_protocol::terminal::{TerminalStateSnapshot, WebTerminalRequestType};
 use troupe_term::Term;
 
 pub type Cells = Arc<Mutex<Term>>;
@@ -31,6 +31,9 @@ struct Slot {
 pub enum TermEvent {
     /// A terminal's cells changed.
     Changed(String),
+    /// The link attached to a terminal, which is in this state now. Its changes while the link
+    /// was away sent no event here.
+    Attached(String, TerminalStateSnapshot),
     /// Anything else the machine said (replies, lifecycle events, lost claims, status).
     Link(Output),
 }
@@ -95,7 +98,8 @@ impl Feed {
     fn output(&mut self, output: Output, events: &mut Vec<TermEvent>, writes: &mut Vec<Command>) {
         let (id, reset, bytes) = match output {
             Output::Data { terminal_id, bytes, .. } => (terminal_id, false, bytes),
-            Output::Replay { terminal_id, reset, mut bytes, gap, .. } => {
+            Output::Replay { terminal_id, reset, mut bytes, gap, snapshot } => {
+                events.push(TermEvent::Attached(terminal_id.clone(), snapshot));
                 if gap {
                     log::info!("[term] {terminal_id} replay lost output; the screen may be incomplete");
                     bytes.extend_from_slice(GAP_MARKER.as_bytes());

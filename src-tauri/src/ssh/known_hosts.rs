@@ -187,7 +187,8 @@ pub(crate) fn recorded_others(contents: &str, entry: &str, key: &PublicKey) -> V
             continue;
         }
         let mut fields = line.split_whitespace();
-        let (Some(first), Some(key_type), Some(blob)) = (fields.next(), fields.next(), fields.next())
+        let (Some(first), Some(key_type), Some(blob)) =
+            (fields.next(), fields.next(), fields.next())
         else {
             continue;
         };
@@ -246,6 +247,17 @@ pub(crate) fn isolate_stores_for_tests() -> PathBuf {
     let dir = std::env::temp_dir().join(format!("termul-known-hosts-{}", uuid::Uuid::new_v4()));
     *TEST_STORE_DIR.lock().unwrap_or_else(|p| p.into_inner()) = Some(dir.clone());
     dir
+}
+
+/// [`isolate_stores_for_tests`] for a test that runs beside others: while the guard lives, no
+/// other test that asks for its own stores changes the directory.
+#[cfg(test)]
+pub(crate) fn own_stores_for_tests() -> (std::sync::MutexGuard<'static, ()>, PathBuf) {
+    static STORES: Mutex<()> = Mutex::new(());
+    let guard = STORES.lock().unwrap_or_else(|p| p.into_inner());
+    let dir = isolate_stores_for_tests();
+    std::fs::create_dir_all(&dir).expect("a folder for the stores");
+    (guard, dir)
 }
 
 fn store_dir() -> Option<PathBuf> {

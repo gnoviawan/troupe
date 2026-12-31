@@ -1330,3 +1330,26 @@ fn a_project_left_after_closing_a_terminal_is_saved_once() {
     }
     assert_eq!(layout_calls(&s).len(), after, "nothing is left to save");
 }
+
+/// The link was away while the branch changed and the shell ended: the attach says so, as the
+/// events would have (61e0e356c).
+#[test]
+fn an_attach_brings_the_branch_the_folder_and_the_end_that_were_missed() {
+    use troupe_protocol::terminal::TerminalStateSnapshot;
+    let mut s = alpha_with_layout(serde_json::Value::Null);
+    spawned(&mut s, 41, "pty-1");
+    let state = TerminalStateSnapshot { cwd: Some("/a/src".into()), git_branch: Some("topic".into()), git_status: None, exit_code: None, exited: false };
+    s.terminal_state("pty-1", state.clone());
+    let branch = |s: &crate::State| s.session.terms.editor.branches.get("pty-1").cloned();
+    assert_eq!(branch(&s).as_deref(), Some("topic"));
+    let session = s.session.terms.sessions.get("pty-1").expect("a session");
+    assert_eq!((session.cwd.as_str(), &session.status), ("/a/src", &model::terminal::Status::Live));
+
+    let ended = TerminalStateSnapshot { cwd: None, git_branch: None, exit_code: Some(3), exited: true, ..state };
+    s.terminal_state("pty-1", ended.clone());
+    assert_eq!(branch(&s), None, "no branch any more");
+    let session = s.session.terms.sessions.get("pty-1").expect("a session");
+    assert_eq!((session.cwd.as_str(), &session.status), ("/a/src", &model::terminal::Status::Exited { code: Some(3) }));
+    s.terminal_state("pty-1", ended);
+    assert_eq!(s.notify.sent.len(), 1, "its end is told once");
+}

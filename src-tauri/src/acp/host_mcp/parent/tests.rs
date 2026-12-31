@@ -204,8 +204,10 @@ fn unknown_or_foreign_bound_session_has_no_turn_route() {
     }
 }
 
+/// The agent's other chat has the only running turn. The call still belongs to the chat that its
+/// token was made for (#2193).
 #[test]
-fn stale_binding_routes_to_the_agents_only_active_turn() {
+fn a_call_stays_with_the_chat_of_its_token() {
     let sink = Arc::new(CapturingSink::default());
     let server = HostPlanServer::start(vec![sink.clone()], None);
     let (port, token, provisional) = server.register_session("agent-1");

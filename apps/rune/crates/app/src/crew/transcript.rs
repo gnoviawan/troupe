@@ -494,7 +494,7 @@ pub(super) fn clock(ms: f64) -> String {
     {
         chrono::DateTime::from_timestamp_millis(ms as i64)
             .map(|date| {
-                date.with_timezone(&chrono::Local)
+                date.with_timezone(&crate::ids::local_zone())
                     .format("%H:%M")
                     .to_string()
             })

@@ -101,11 +101,12 @@ pub(super) fn paused_words(s: &State, now: u64) -> String {
 fn until_label(until: u64, now: u64) -> Option<String> {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        use chrono::{Local, TimeZone};
-        let at = Local
+        use chrono::TimeZone;
+        let zone = crate::ids::local_zone();
+        let at = zone
             .timestamp_millis_opt(i64::try_from(until).ok()?)
             .single()?;
-        let today = Local
+        let today = zone
             .timestamp_millis_opt(i64::try_from(now).ok()?)
             .single()?;
         Some(if at.date_naive() == today.date_naive() {

@@ -40,11 +40,18 @@ function isNativeSubmitter(el) {
   if (t === 'BUTTON') return (attr(el, 'type') || 'submit').toLowerCase() === 'submit';
   return t === 'INPUT' && (inputType(el) === 'submit' || inputType(el) === 'image');
 }
-// A shown frame of another origin: its fields are out of this helper's
-// reach. A payment provider's hosted card fields sit in one; providers
-// name the frame for what it takes.
+// Until its `src` answers, a frame of any origin holds an empty document
+// this helper can read. What it will hold is still unknown.
+function isLoadingFrame(el) {
+  var inner = frameDocOf(el);
+  var src = (attr(el, 'src') || '').trim();
+  return !!inner && urlOf(inner) === 'about:blank' && !!src && !/^(about|javascript):/i.test(src);
+}
+// A shown frame of another origin, or one still loading: its fields are out
+// of this helper's reach. A payment provider's hosted card fields sit in
+// one; providers name the frame for what it takes.
 function isOpaqueFrame(el) {
-  return !frameDocOf(el) && visible(el);
+  return (!frameDocOf(el) || isLoadingFrame(el)) && visible(el);
 }
 var PAYMENT_FRAME = /payment|credit|card.?(number|field|input|frame|form)|cvc|cvv|security.?code|expir/i;
 function namesPayment(el) {
@@ -84,8 +91,11 @@ facts.regionHasPayment = region.some(isPayment) || regionFrames.some(namesPaymen
 // reads the fields another form on the page holds.
 facts.pageHasPayment = facts.regionHasPayment || pageFrames.some(namesPayment) ||
   (!!form && deepFields(doc, []).filter(visible).some(isPayment));
-// The host reads the other frames where its engine reaches them.
-facts.opaqueFrames = pageFrames.filter(function (f) { return !namesPayment(f); })
+// The host reads the other frames where its engine reaches them. Loaded
+// ones come first: a loading frame must not take the place of card fields.
+var unnamed = pageFrames.filter(function (f) { return !namesPayment(f); });
+facts.opaqueFrames = unnamed.filter(function (f) { return !isLoadingFrame(f); })
+  .concat(unnamed.filter(isLoadingFrame))
   .slice(0, MAX_OPAQUE_FRAMES)
   .map(function (f) { return { path: pathOf(f), inRegion: regionFrames.indexOf(f) >= 0 }; });
 var link = closestOf(target, 'a[href],area[href]');
