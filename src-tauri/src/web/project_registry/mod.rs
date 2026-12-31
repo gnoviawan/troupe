@@ -425,6 +425,34 @@ impl ProjectRegistry {
         std::fs::canonicalize(raw).ok()
     }
 
+    /// `asked` with its project's folder in the real spelling, which the file
+    /// watch uses, and the links below that folder as they are named. `None`
+    /// when it is in no project.
+    #[must_use]
+    pub fn path_in_project(&self, asked: &Path) -> Option<PathBuf> {
+        self.ensure_roots_current();
+        let cache = self.roots.read();
+        let mut found: Option<(usize, PathBuf)> = None;
+        for root in &cache.roots {
+            let Some(real) = &root.canonical else {
+                continue;
+            };
+            let text = real.to_string_lossy();
+            let plain = crate::path_validation::strip_verbatim_prefix(&text);
+            for spelling in [real.as_path(), Path::new(plain.as_ref()), Path::new(&root.raw)] {
+                let Ok(below) = asked.strip_prefix(spelling) else {
+                    continue;
+                };
+                // Of nested projects, the inner one.
+                let depth = spelling.components().count();
+                if found.as_ref().is_none_or(|(best, _)| depth > *best) {
+                    found = Some((depth, real.components().chain(below.components()).collect()));
+                }
+            }
+        }
+        found.map(|(_, path)| path)
+    }
+
     /// Rebuild the cache first when a mutation landed after it was built (the
     /// mutator bumps the epoch before it rebuilds), so a read never admits an
     /// archived/removed project or an old path in that window.

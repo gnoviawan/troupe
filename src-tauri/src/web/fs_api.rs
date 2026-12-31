@@ -817,7 +817,7 @@ pub async fn write(
 /// `{ success: true, data: DirectoryEntry[] }` or
 /// `{ success: false, error, code: "READ_ERROR" }` (missing dir = failure;
 /// the renderer's empty-check already treats missing as empty).
-pub async fn ls(State(_state): State<AppState>, Query(q): Query<PathQuery>) -> impl IntoResponse {
+pub async fn ls(State(state): State<AppState>, Query(q): Query<PathQuery>) -> impl IntoResponse {
     let path = match resolve_request_path(Path::new(&q.path)) {
         Ok(safe) => safe,
         Err((msg, code)) => {
@@ -827,7 +827,11 @@ pub async fn ls(State(_state): State<AppState>, Query(q): Query<PathQuery>) -> i
             );
         }
     };
-    let entries = tokio::task::spawn_blocking(move || list_dir(&path))
+    // Named by the path that was asked for: by the folder a link leads to, `loop -> .` would list
+    // itself as its own child.
+    let asked: PathBuf = Path::new(&q.path).components().collect();
+    let shown = state.registry.path_in_project(&asked);
+    let entries = tokio::task::spawn_blocking(move || list_dir(&path, shown.as_deref().unwrap_or(&path)))
         .await
         .map_err(|e| format!("ls task failed: {e}"));
     let body = match entries {
@@ -857,7 +861,7 @@ pub async fn browse(
             );
         }
     };
-    let entries = tokio::task::spawn_blocking(move || list_dir(&path))
+    let entries = tokio::task::spawn_blocking(move || list_dir(&path, &path))
         .await
         .map_err(|e| format!("browse task failed: {e}"));
     let body = match entries {
@@ -1370,8 +1374,9 @@ pub async fn shells(State(_state): State<AppState>) -> impl IntoResponse {
     (StatusCode::OK, Json(body))
 }
 
-/// List one level of `path`, sorting directories-first then A-Z (matches the
-/// renderer's `sortDirectoryEntries`). Returns an owned `Vec` so the
+/// List one level of `path`, whose entries are named under `shown`, sorting
+/// directories-first then A-Z (matches the renderer's
+/// `sortDirectoryEntries`). Returns an owned `Vec` so the
 /// blocking thread can move it back to the async caller.
 ///
 /// Per-entry resilient (Patch C): one unreadable child (dangling symlink,
@@ -1380,11 +1385,9 @@ pub async fn shells(State(_state): State<AppState>) -> impl IntoResponse {
 /// still included with conservative defaults (`size: 0`, `modified_at: 0`),
 /// matching the desktop path (`tauri-filesystem-api.ts:206-218`) which stats
 /// per-entry with try/catch and keeps the entry on stat failure.
-fn list_dir(path: &Path) -> std::io::Result<Vec<DirectoryEntryDto>> {
-    let dir = path;
-    let read = fs::read_dir(dir)?;
+fn list_dir(path: &Path, shown: &Path) -> std::io::Result<Vec<DirectoryEntryDto>> {
+    let read = fs::read_dir(path)?;
     let mut entries: Vec<DirectoryEntryDto> = Vec::new();
-    let parent_buf = dir.to_path_buf();
     for entry in read {
         // If the entry itself is unreadable (e.g. permission denied), skip it
         // rather than failing the whole listing — the other readable entries
@@ -1402,7 +1405,7 @@ fn list_dir(path: &Path) -> std::io::Result<Vec<DirectoryEntryDto>> {
         let metadata = fs::metadata(entry.path())
             .or_else(|_| entry.metadata())
             .ok();
-        entries.push(entry_dto(&parent_buf, name, metadata.as_ref()));
+        entries.push(entry_dto(shown, name, metadata.as_ref()));
     }
     sort_directory_entries(&mut entries);
     Ok(entries)
