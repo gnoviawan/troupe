@@ -25,7 +25,7 @@ fun epochMillis(): Long = Clock.System.now().toEpochMilliseconds()
 fun localTime(epochMs: Long, zone: TimeZone = TimeZone.currentSystemDefault()): LocalDateTime =
     Instant.fromEpochMilliseconds(epochMs).toLocalDateTime(zone)
 
-/** `java.time.DateTimeFormatter.ofPattern(pattern, locale)`: `d MMM` is `24 Dec`. The numbers are always 0 to 9. */
+/** `java.time.DateTimeFormatter.ofPattern(pattern, locale)`: `d MMM` is `24 Dec`. The numbers are always 0 to 9. No `[` for an optional part. */
 expect fun LocalDateTime.formatted(pattern: String, locale: Locale): String
 
 /** [formatted] for a pattern without a time of day. */
