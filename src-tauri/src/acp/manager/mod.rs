@@ -99,6 +99,7 @@ mod project_binding;
 mod prompt_suggestions;
 #[cfg(test)]
 mod prompt_suggestions_tests;
+mod quota;
 mod reopen;
 mod reopen_gate;
 #[cfg(test)]
@@ -1468,6 +1469,7 @@ impl AcpManager {
         let thread_stderr_ring = stderr_ring.clone();
         let thread_persistence = self.persistence.clone();
         let thread_host_plan_server = self.host_plan_server.clone();
+        let thread_codex_agent = self.codex_agent.clone();
         let thread_mcp_registry = self.mcp_registry.get().cloned().unwrap_or_else(|| Arc::new(|project| {
             crate::automation::service::installed().map(|service| service.engine().mcp().servers(project)).unwrap_or_default()
         }));
@@ -1478,6 +1480,7 @@ impl AcpManager {
                 run_agent(
                     thread_config,
                     sinks,
+                    thread_codex_agent,
                     thread_host_plan_server,
                     thread_mcp_registry,
                     thread_agent_id,

@@ -6,7 +6,7 @@
 
 use serde_json::Value;
 
-use super::accounts::{Provider, Readiness, UsageTone, claude_window_label, plan_label, usage_tone};
+use super::accounts::{Provider, Readiness, UsageTone, claude_window_label, codex_window_label, plan_label, usage_tone};
 
 /// `CLAUDE_AGENT_CONFIG_ID`, `CODEX_AGENT_CONFIG_ID`, `ANTIGRAVITY_AGENT_CONFIG_ID`.
 pub const CLAUDE_CONFIG_ID: &str = "acp-registry:claude-acp";
@@ -184,11 +184,15 @@ pub fn five_hour_usage(usage: Option<&Value>, live: Option<&Value>, now_ms: f64)
 }
 
 fn codex_reading(w: &Value) -> Reading {
-    let weekly = kind(w) == "weekly";
     let percent = rounded(percent(w));
+    let short = match kind(w) {
+        "weekly" => "Wk",
+        "monthly" => "Mo",
+        _ => "5h",
+    };
     Reading {
-        short: if weekly { "Wk" } else { "5h" }.to_owned(),
-        label: if weekly { "Weekly" } else { "5-hour" }.to_owned(),
+        short: short.to_owned(),
+        label: codex_window_label(kind(w)).to_owned(),
         percent,
         tone: usage_tone(percent as f64),
     }
@@ -202,8 +206,8 @@ pub fn codex_chip_usage(usage: Option<&Value>) -> Option<(Reading, Option<Readin
     let weekly = windows.iter().find(|w| kind(w) == "weekly");
     let main = session.or(weekly).or(windows.first())?;
     let other = if session.is_some() { weekly } else { None }
-        .filter(|w| usage_tone(percent(w)) != UsageTone::Normal)
-        .map(codex_reading);
+        .map(codex_reading)
+        .filter(|r| r.tone != UsageTone::Normal);
     Some((codex_reading(main), other))
 }
 

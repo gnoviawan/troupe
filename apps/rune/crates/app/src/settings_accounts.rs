@@ -26,6 +26,12 @@ const MENU: &str = "account-menu";
 /// `CLAUDE_USAGE_POLL_MS`, in seconds.
 const USAGE_POLL: f64 = 300.0;
 
+/// How long to wait before a failed first list read is tried again: 5 s, then twice as long
+/// each time, up to 5 minutes.
+fn list_retry_wait(failures: u32) -> f64 {
+    (5.0 * f64::from(1u32 << failures.saturating_sub(1).min(6))).min(300.0)
+}
+
 /// One provider's group: its snapshot, its usage reads, and what is in flight.
 #[derive(Default)]
 pub struct Group {
@@ -34,6 +40,13 @@ pub struct Group {
     pub loading: bool,
     pub error: Option<String>,
     pub refreshing: bool,
+    /// The last usage read failed; the rows keep the read before it.
+    pub usage_failed: bool,
+    /// How many list reads failed in a row with no list to show, and when to try again.
+    pub(crate) list_failures: u32,
+    pub(crate) list_retry: Option<f64>,
+    /// The next timed usage read, while something on screen shows this usage.
+    next_usage: Option<f64>,
     pub saving_auto: bool,
     /// Antigravity accounts whose "Check usage" round-trip is in flight.
     pub checking: BTreeSet<String>,
@@ -53,6 +66,25 @@ impl Group {
         self.acked_chats
             .push((self.list_asked, session.to_owned(), account));
         self.lay_acked_chats();
+    }
+
+    /// Takes usage reads: a read newer than the one held replaces it, so a slow reply never
+    /// undoes a push or a check that came after it was asked for.
+    fn take_usage(&mut self, reads: impl Iterator<Item = Value>, now_ms: f64) {
+        for read in reads {
+            let Some(id) = read["accountId"].as_str().map(str::to_owned) else {
+                continue;
+            };
+            let at = |u: &Value| u["checkedAt"].as_f64().unwrap_or(0.0);
+            if self.usage.get(&id).is_none_or(|held| at(&read) >= at(held)) {
+                self.usage.insert(id, read);
+            }
+        }
+        self.settle_usage(now_ms);
+    }
+
+    fn settle_usage(&mut self, now_ms: f64) -> bool {
+        self.usage.values_mut().fold(false, |any, u| rules::settle_windows(u, now_ms) || any)
     }
 
     fn lay_acked_chats(&mut self) {
@@ -98,12 +130,12 @@ pub struct AccountsUi {
     /// The provider whose automatic switching waits for the risk warning.
     pub risk: Option<Provider>,
     pub add: Option<crate::settings_accounts_dialogs::AddFlow>,
+    pub(crate) token_use: crate::settings_token_usage::TokenUse,
     /// A Codex or Antigravity row's own sign-in dialog.
     pub sign_in: Option<AgentSignIn>,
     /// True only while the model settles a failed account sign-in: its refusal
     /// belongs in the sign-in dialog, not the composer's send-failure toast.
     pub auth_rejection: bool,
-    next_usage: Option<f64>,
 }
 
 /// A Codex or Antigravity sign-in as the user moves through it (`CodexSignInRun`
@@ -162,6 +194,8 @@ pub enum AccountsCall {
     ProjectChoice(Provider, String, u64),
     /// `check_antigravity_usage` for one account.
     CheckUsage(String),
+    /// `list_token_usage`.
+    TokenUse,
 }
 
 fn index(p: Provider) -> usize {
@@ -259,7 +293,7 @@ impl State {
             self.accounts_reload(p);
             self.accounts_usage(p, false);
         }
-        self.accounts_ui.next_usage = Some(self.now + USAGE_POLL);
+        self.token_usage_read();
     }
 
     pub(crate) fn accounts_reload(&mut self, p: Provider) {
@@ -274,12 +308,22 @@ impl State {
     }
 
     pub(crate) fn accounts_usage(&mut self, p: Provider, force: bool) {
-        self.account_group_mut(p).refreshing = true;
+        let next = self.now + USAGE_POLL;
+        let g = self.account_group_mut(p);
+        g.refreshing = true;
+        g.next_usage = Some(next);
         self.call(
             kind(p, Act::Usage),
             json!({ "force": force }),
             Pending::Accounts(AccountsCall::Usage(p)),
         );
+    }
+
+    /// `codex_usage_update`: a running Codex agent reported new limits of its Account.
+    pub(crate) fn codex_usage_pushed(&mut self, mut payload: Value) {
+        let read = std::iter::once(payload["usage"].take());
+        self.account_group_mut(Provider::Codex)
+            .take_usage(read, crate::ids::now_ms());
     }
 
     /// One Antigravity account's "Check usage" (`check_antigravity_usage`).
@@ -310,21 +354,33 @@ impl State {
         );
     }
 
-    /// The five-minute usage poll while the page shows.
-    pub(crate) fn accounts_tick(&mut self, now: f64) -> Option<f64> {
-        let showing =
-            self.overlays.is_open(crate::settings_view::APP) && self.settings_page().id == PAGE;
-        if !showing {
-            self.accounts_ui.next_usage = None;
-            return None;
-        }
-        if self.accounts_ui.next_usage.is_some_and(|at| at <= now) {
-            for p in Provider::ALL {
+    /// The timed usage reads: of every provider while the Accounts page shows, else of the
+    /// providers the open composers run on, and none while the window is hidden (`visible`).
+    /// Windows whose reset passed start again. Returns whether one did, and when to wake.
+    pub(crate) fn accounts_tick(&mut self, now: f64, visible: bool) -> (bool, Option<f64>) {
+        let page = self.overlays.is_open(crate::settings_view::APP) && self.settings_page().id == PAGE;
+        let shown = if page { Provider::ALL.to_vec() } else { self.composer_providers() };
+        let mut wake: Option<f64> = None;
+        let mut settled = false;
+        for p in Provider::ALL {
+            if !shown.contains(&p) {
+                self.account_group_mut(p).next_usage = None;
+                continue;
+            }
+            if !visible {
+                continue;
+            }
+            let due = *self.account_group_mut(p).next_usage.get_or_insert(now + USAGE_POLL);
+            if due <= now {
                 self.accounts_usage(p, false);
             }
-            self.accounts_ui.next_usage = Some(now + USAGE_POLL);
+            let now_ms = crate::ids::now_ms();
+            let g = self.account_group_mut(p);
+            settled |= g.settle_usage(now_ms);
+            let reset = g.usage.values().filter_map(rules::next_reset).map(|at| now + (at - now_ms) / 1000.0);
+            wake = reset.chain(g.next_usage).chain(wake).reduce(f64::min);
         }
-        self.accounts_ui.next_usage
+        (settled, wake)
     }
 
     /// Projects that follow `p`'s default (no explicit project override) when the default changes.
@@ -458,8 +514,16 @@ impl State {
     ) {
         match call {
             AccountsCall::List(p, seq) => {
+                let now = self.now;
                 let g = self.account_group_mut(p);
                 g.loading = false;
+                if matches!(result, Ok(Some(_))) || g.snapshot.is_some() {
+                    g.list_failures = 0;
+                    g.list_retry = None;
+                } else {
+                    g.list_failures += 1;
+                    g.list_retry = Some(now + list_retry_wait(g.list_failures));
+                }
                 match result {
                     Ok(Some(snapshot)) => {
                         g.snapshot = Some(snapshot);
@@ -490,15 +554,21 @@ impl State {
             AccountsCall::Usage(p) => {
                 let g = self.account_group_mut(p);
                 g.refreshing = false;
-                if let Ok(Some(reply)) = result {
-                    g.usage = reply["usage"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|u| Some((u["accountId"].as_str()?.to_owned(), u.clone())))
-                        .collect();
+                g.usage_failed = !matches!(result, Ok(Some(_)));
+                match result {
+                    Ok(Some(mut reply)) => {
+                        let reads = match reply["usage"].take() {
+                            Value::Array(reads) => reads,
+                            _ => Vec::new(),
+                        };
+                        g.usage.retain(|id, _| reads.iter().any(|u| u["accountId"] == json!(id)));
+                        g.take_usage(reads.into_iter(), crate::ids::now_ms());
+                    }
+                    Ok(None) => log::warn!("[{}Accounts.usage] the host sent no usage", p.id()),
+                    Err(e) => log::warn!("[{}Accounts.usage] usage read failed: {}", p.id(), e.code),
                 }
             }
+            AccountsCall::TokenUse => self.token_usage_answered(result),
             AccountsCall::CheckUsage(id) => {
                 self.account_group_mut(Provider::Antigravity)
                     .checking
@@ -508,11 +578,10 @@ impl State {
                     &id,
                 );
                 match result {
-                    Ok(Some(read)) => {
-                        let key = read["accountId"].as_str().unwrap_or(&id).to_owned();
+                    Ok(Some(mut reply)) => {
+                        let read = std::iter::once(reply["usage"].take());
                         self.account_group_mut(Provider::Antigravity)
-                            .usage
-                            .insert(key, read);
+                            .take_usage(read, crate::ids::now_ms());
                     }
                     Ok(None) => {
                         self.toasts.push(
@@ -722,6 +791,11 @@ pub(crate) fn percent_color(t: &Tokens, tone: UsageTone) -> rune::Color {
 
 /// `UsageBar`: a 4 px track; any use above zero shows a sliver.
 pub(crate) fn bar(t: &Tokens, m: &Meter) -> El {
+    bar_at(t, m, None)
+}
+
+/// [`bar`] with a mark at the share of the window that has passed.
+fn bar_at(t: &Tokens, m: &Meter, elapsed: Option<f64>) -> El {
     let c = &t.colors;
     let fill = if m.percent > 0.0 {
         m.percent.clamp(1.5, 100.0)
@@ -749,6 +823,16 @@ pub(crate) fn bar(t: &Tokens, m: &Meter) -> El {
                 .radius(2.0)
                 .fill(ink),
         )
+        .children(elapsed.map(|e| {
+            row()
+                .key("pace")
+                .w_full()
+                .pin(Some(-2.0), Some(0.0), None, Some(0.0))
+                .a11y_hidden()
+                .child(rune::el().w_frac(e as f32 * 0.995))
+                // A gap in the card's own fill on both sides keeps the mark apart from the bar.
+                .child(rune::el().w(4.0).h(8.0).shrink_0().px(1.0).fill(c.card).child(rune::el().w(2.0).h(8.0).radius(1.0).fill(c.muted_foreground)))
+        }))
 }
 
 /// `MainMeter` and the Codex and Antigravity meters: label, percent, reset, bar.
@@ -787,7 +871,9 @@ fn meter(t: &Tokens, key: String, m: &Meter, now: f64) -> El {
         .resets_at
         .as_deref()
         .and_then(crate::git_history::parse_iso);
-    if let Some(reset) = rules::format_reset(reset_ms, now) {
+    let ahead = tone != UsageTone::Critical && m.ahead_of_pace(now);
+    let reset = rules::format_reset(reset_ms, now).map(|reset| if ahead { format!("ahead of pace · {reset}") } else { reset });
+    if let Some(reset) = reset {
         line = line.child(
             text(reset)
                 .font(TEXT_XS)
@@ -800,7 +886,7 @@ fn meter(t: &Tokens, key: String, m: &Meter, now: f64) -> El {
         .gap(6.0)
         .items_stretch()
         .child(line)
-        .child(bar(t, m))
+        .child(bar_at(t, m, m.elapsed(now)))
 }
 
 /// The ⋯ menu (`ClaudeAccountActions` and its Codex and Antigravity twins).
@@ -1104,6 +1190,12 @@ fn account_row(
         .fold(out, |out, (i, m)| {
             out.child(meter(t, format!("meter-{i}"), m, now).pl(38.0))
         });
+    if p == Provider::Codex
+        && readiness != Readiness::SignedOut
+        && let Some(why) = usage.and_then(rules::codex_usage_problem)
+    {
+        out = out.child(small(t, why).key("usage-problem").pl(38.0));
+    }
     if p == Provider::Antigravity
         && let Some(check) = usage::usage_check(
             t,

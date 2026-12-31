@@ -15,6 +15,7 @@ use crate::acp::session::RequestElicitationRoute;
 pub(super) fn run_agent(
     config: AgentConfig,
     sinks: Vec<Arc<dyn EventSink>>,
+    codex_agent: Arc<crate::acp::codex_agent::CodexAgentService>,
     host_plan_server: Arc<crate::acp::host_mcp::parent::HostPlanServer>,
     mcp_registry: crate::automation::mcp::ProjectMcpServers,
     agent_id: AgentId,
@@ -60,6 +61,7 @@ pub(super) fn run_agent(
     let result = runtime.block_on(drive_connection(
         config,
         sinks.clone(),
+        codex_agent.clone(),
         host_plan_server.clone(),
         mcp_registry,
         agent_id.clone(),
@@ -146,6 +148,7 @@ pub(super) fn run_agent(
         map.remove(&agent_id);
     }
     host_plan_server.forget_agent(&agent_id.0);
+    codex_agent.forget_live_agent(&agent_id);
     // Only surface lifecycle events for an agent the renderer actually saw.
     // A kill, reap or crash is announced to every sink with its reason; only
     // process shutdown (`kill_all`) stays silent.
@@ -568,6 +571,7 @@ fn is_replayed_history(update: &agent_client_protocol::schema::v1::SessionUpdate
 pub(super) async fn drive_connection(
     config: AgentConfig,
     sinks: Vec<Arc<dyn EventSink>>,
+    codex_agent: Arc<crate::acp::codex_agent::CodexAgentService>,
     host_plan_server: Arc<crate::acp::host_mcp::parent::HostPlanServer>,
     mcp_registry: crate::automation::mcp::ProjectMcpServers,
     agent_id: AgentId,
@@ -707,6 +711,8 @@ pub(super) async fn drive_connection(
     let elicit_sinks = sinks.clone();
     let elicit_agent_id = agent_id.clone();
     let elicit_state = driver_state.clone();
+    let quota_sinks = sinks.clone();
+    let quota_agent_id = agent_id.clone();
     let complete_sinks = sinks.clone();
     let complete_agent_id = agent_id.clone();
     let complete_state = driver_state.clone();
@@ -806,6 +812,13 @@ pub(super) async fn drive_connection(
                     &complete_agent_id,
                     &notification,
                 );
+                Ok(())
+            },
+            agent_client_protocol::on_receive_notification!(),
+        )
+        .on_receive_notification(
+            async move |update: super::quota::QuotaStatusUpdate, _cx| {
+                super::quota::deliver_quota(&codex_agent, &quota_sinks, &quota_agent_id, &update);
                 Ok(())
             },
             agent_client_protocol::on_receive_notification!(),

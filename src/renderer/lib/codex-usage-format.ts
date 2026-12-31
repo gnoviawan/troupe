@@ -19,10 +19,12 @@ export { formatUsageChecked, formatUsageReset, usageTone }
 export const CODEX_USAGE_WARNING_PERCENT = 80
 
 export function codexWindowLabel(window: CodexUsageWindow): string {
+  if (window.kind === 'monthly') return 'Monthly'
   return window.kind === 'weekly' ? 'Weekly' : '5-hour'
 }
 
 export function codexWindowShort(window: CodexUsageWindow): string {
+  if (window.kind === 'monthly') return 'Mo'
   return window.kind === 'weekly' ? 'Wk' : '5h'
 }
 

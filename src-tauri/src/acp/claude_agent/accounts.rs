@@ -123,7 +123,21 @@ impl ClaudeAgentService {
                 None
             });
         }
+        for row in &snapshot.profiles {
+            if row.signed_in == Some(true) {
+                self.usage.forget_signed_out(&row.id);
+            }
+        }
         Ok(snapshot)
+    }
+
+    /// Every directory the agent keeps chats in on this host; none without host
+    /// state.
+    #[must_use]
+    pub fn config_dirs(&self) -> Vec<PathBuf> {
+        self.account_store()
+            .and_then(|store| store.config_dirs())
+            .unwrap_or_default()
     }
 
     pub fn add_account(&self, name: &str) -> Result<ClaudeAccount, String> {
@@ -348,6 +362,7 @@ impl ClaudeAgentService {
         self.logins.end(id, ticket);
         match result {
             Ok(true) => {
+                self.usage.forget(id);
                 log::info!("[claude-accounts] login finished");
                 Ok(())
             }

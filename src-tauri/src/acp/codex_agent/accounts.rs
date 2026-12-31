@@ -81,6 +81,15 @@ impl CodexAgentService {
         Ok(snapshot)
     }
 
+    /// Every directory the agent keeps chats in on this host; none without host
+    /// state.
+    #[must_use]
+    pub fn config_dirs(&self) -> Vec<PathBuf> {
+        self.account_store()
+            .and_then(|store| store.config_dirs())
+            .unwrap_or_default()
+    }
+
     pub fn add_account(&self, name: &str) -> Result<CodexAccount, String> {
         self.insert_profile(name)
     }

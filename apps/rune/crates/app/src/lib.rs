@@ -474,6 +474,7 @@ mod settings_about_tests;
 mod settings_computers_tests;
 mod settings_accounts;
 mod settings_accounts_dialogs;
+mod settings_token_usage;
 #[cfg(target_arch = "wasm32")]
 mod settings_agent_icon_web;
 mod settings_agents;
@@ -1345,10 +1346,12 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= remote_access_changed;
     let (add_computer_changed, next_add_computer) = state.add_computer_tick(now);
     changed |= add_computer_changed;
-    let next_accounts = state.accounts_tick(now);
+    let (usage_settled, next_accounts) = state.accounts_tick(now, tx.window_visible());
+    changed |= usage_settled;
     let next_codex_auth = state.codex_auth_tick(now);
     let next_chips = state.account_chips_tick(now);
-    let next_limits = state.limits_tick(now);
+    let (limit_passed, next_limits) = state.limits_tick(now);
+    changed |= limit_passed;
     let (target_ended, next_target) = state.settings_target_tick(now);
     changed |= target_ended;
     let (clock_changed, next_clock) = state.subagent_clock_tick(now, tx.window_visible());

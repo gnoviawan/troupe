@@ -198,13 +198,17 @@ fn provider_group(s: &State, t: &'static Tokens, p: Provider, layer: &mut Vec<El
                 .key("count"),
         );
     }
-    let checked = if p == Provider::Claude && !failed {
+    // The host reads these two itself. An Antigravity account is read when asked, by its row.
+    let host_reads = p != Provider::Antigravity;
+    let checked = if host_reads && !failed {
         rules::oldest_check(g.usage.values())
     } else {
         None
     };
     let status_words = if g.refreshing {
         Some("Updating…".to_owned())
+    } else if host_reads && g.usage_failed {
+        Some("Usage could not be updated".to_owned())
     } else {
         checked.map(|at| rules::format_checked(at, crate::editor_host::epoch_ms()))
     };
@@ -219,7 +223,7 @@ fn provider_group(s: &State, t: &'static Tokens, p: Provider, layer: &mut Vec<El
                 .key("checked"),
         );
     }
-    if p == Provider::Claude && !failed {
+    if host_reads && !failed {
         has_status = true;
         status = status.child(
             ui::quiet_icon_button(
@@ -369,6 +373,7 @@ pub fn page(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> Vec<El> {
         .iter()
         .map(|p| provider_group(s, t, *p, layer))
         .collect();
+    out.push(crate::settings_token_usage::section(s, t));
     out.push(
         row()
             .key("per-project-note")
