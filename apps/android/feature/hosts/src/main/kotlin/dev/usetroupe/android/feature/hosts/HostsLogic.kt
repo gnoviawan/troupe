@@ -1,10 +1,10 @@
 package dev.usetroupe.android.feature.hosts
 
-import java.net.URI
-import java.net.URISyntaxException
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import dev.usetroupe.android.core.model.platform.formatted
+import dev.usetroupe.android.core.model.platform.localTime
+import dev.usetroupe.android.core.model.platform.localeOf
+import dev.usetroupe.android.core.model.platform.parseUri
+import dev.usetroupe.android.core.model.platform.urlDecode
 
 /**
  * Pure rules behind the hosts UI: one status vocabulary, relative ages, the approval code, the
@@ -32,10 +32,10 @@ object HostsLogic {
             HostStatusWord.Online -> if (row.isActive) "connected" else "online"
             HostStatusWord.Offline -> row.lastSeenDetail?.let { "last seen $it" } ?: "offline"
             HostStatusWord.NeedsYou -> if (row.needsPairing) "needs pairing again" else "needs you"
-            else -> statusWord(row.status).lowercase(Locale.US)
+            else -> statusWord(row.status).lowercase()
         }
         val line = listOfNotNull("in use".takeIf { row.isActive }, state, row.statusDetail).joinToString(", ")
-        return line.replaceFirstChar { it.titlecase(Locale.US) }
+        return line.replaceFirstChar { it.titlecase() }
     }
 
     /** `lib/device-changes-request.ts:141`: a six-digit code reads as `482 913`. */
@@ -55,7 +55,7 @@ object HostsLogic {
         if (days < 7) return "${days}d"
         val weeks = days / 7
         if (weeks < 8) return "${weeks}w"
-        return SimpleDateFormat("MMM d, yyyy", Locale.US).format(Date(timestampMs))
+        return localTime(timestampMs).formatted("MMM d, yyyy", localeOf("en-US"))
     }
 
     /** `hooks/device-trust-helpers.ts:60-82` (`formatChangesStatusLine`). */
@@ -90,7 +90,7 @@ object HostsLogic {
      */
     fun orderHosts(rows: List<HostRowUi>): List<HostRowUi> =
         rows.sortedWith(
-            compareBy<HostRowUi>({ rank(it) }, { it.name.lowercase(Locale.US) }, { it.id }),
+            compareBy<HostRowUi>({ rank(it) }, { it.name.lowercase() }, { it.id }),
         )
 
     private fun rank(row: HostRowUi): Int = when {
@@ -144,11 +144,7 @@ object HostsLogic {
         ) {
             return AddHostInput.Invalid
         }
-        val uri = try {
-            URI(text)
-        } catch (_: URISyntaxException) {
-            return AddHostInput.Invalid
-        }
+        val uri = parseUri(text) ?: return AddHostInput.Invalid
         if (uri.host.isNullOrBlank()) return AddHostInput.Invalid
         val fragment = uri.fragment ?: return AddHostInput.Address(normalizeAddress(text))
         if (!fragment.contains("pair=")) return AddHostInput.Address(normalizeAddress(text))
@@ -175,7 +171,7 @@ object HostsLogic {
 
     private fun percentDecode(value: String): String =
         try {
-            java.net.URLDecoder.decode(value.replace("+", "%2B"), "UTF-8")
+            urlDecode(value.replace("+", "%2B"))
         } catch (_: IllegalArgumentException) {
             value
         }

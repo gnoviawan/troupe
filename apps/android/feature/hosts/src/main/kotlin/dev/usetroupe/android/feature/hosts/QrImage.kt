@@ -15,15 +15,12 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
-import com.google.zxing.qrcode.encoder.ByteMatrix
-import com.google.zxing.qrcode.encoder.Encoder
 import dev.usetroupe.android.core.design.TroupeRadii
 
 /** [text] as a QR code, black on white in both themes: a camera needs that contrast. */
 @Composable
 internal fun QrImage(text: String, label: String, modifier: Modifier = Modifier) {
-    val code = remember(text) { qrMatrix(text) }
+    val code = remember(text) { qrCode(text) }
     Canvas(
         modifier
             .aspectRatio(1f)
@@ -35,14 +32,15 @@ internal fun QrImage(text: String, label: String, modifier: Modifier = Modifier)
             },
     ) {
         // Whole pixels, so no hairline shows between two dark modules.
-        val module = (size.minDimension / code.width).toInt().coerceAtLeast(1).toFloat()
-        val start = (size.minDimension - module * code.width) / 2f
-        for (y in 0 until code.height) {
-            for (x in 0 until code.width) {
-                if (code.get(x, y) == 1.toByte()) drawRect(Color.Black, Offset(start + x * module, start + y * module), Size(module, module))
+        val module = (size.minDimension / code.size).toInt().coerceAtLeast(1).toFloat()
+        val start = (size.minDimension - module * code.size) / 2f
+        for (y in 0 until code.size) {
+            for (x in 0 until code.size) {
+                if (code.isDark(x, y)) drawRect(Color.Black, Offset(start + x * module, start + y * module), Size(module, module))
             }
         }
     }
 }
 
-internal fun qrMatrix(text: String): ByteMatrix = Encoder.encode(text, ErrorCorrectionLevel.L).matrix
+/** The squares of a QR code, [size] by [size]. */
+internal class QrCode(val size: Int, val isDark: (x: Int, y: Int) -> Boolean)

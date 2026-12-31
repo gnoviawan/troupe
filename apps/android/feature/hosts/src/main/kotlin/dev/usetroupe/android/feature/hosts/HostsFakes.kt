@@ -1,5 +1,7 @@
 package dev.usetroupe.android.feature.hosts
 
+import dev.usetroupe.android.core.model.platform.epochMillis
+
 
 
 /**
@@ -87,7 +89,7 @@ object HostsFakes {
             hostName = STUDIO,
             deviceName = PHONE,
             approvalCode = CODE,
-            waitingSinceMs = System.currentTimeMillis() - 24_000,
+            waitingSinceMs = epochMillis() - 24_000,
         )
 
     val pendingOtherWay: DevicePendingUiState

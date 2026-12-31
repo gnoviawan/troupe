@@ -277,14 +277,14 @@ class DevicesScreenTest {
     /** What the camera of the other device reads. */
     @Test
     fun theQrCodeHoldsTheWholeLink() {
-        val matrix = qrMatrix(LINK)
+        val code = qrCode(LINK)
         val quiet = 4
         val scale = 4
-        val side = (matrix.width + 2 * quiet) * scale
+        val side = (code.size + 2 * quiet) * scale
         val pixels = IntArray(side * side) { i ->
             val x = (i % side) / scale - quiet
             val y = (i / side) / scale - quiet
-            val dark = x in 0 until matrix.width && y in 0 until matrix.height && matrix.get(x, y) == 1.toByte()
+            val dark = x in 0 until code.size && y in 0 until code.size && code.isDark(x, y)
             if (dark) 0xFF000000.toInt() else 0xFFFFFFFF.toInt()
         }
         val read = QRCodeReader().decode(BinaryBitmap(HybridBinarizer(RGBLuminanceSource(side, side, pixels))))
