@@ -26,17 +26,19 @@ actual fun LocalDate.formatted(style: DateStyle, locale: Locale): String = forma
 }.write(atTime(0, 0))
 
 actual fun firstDayOfWeek(locale: Locale): DayOfWeek {
-    val calendar = NSCalendar(calendarIdentifier = NSCalendarIdentifierGregorian)
+    val calendar = gregorian()
     calendar.locale = NSLocale(localeIdentifier = locale.identifier)
     // 1 is Sunday.
     return DayOfWeek.entries[(calendar.firstWeekday.toInt() + 5) % 7]
 }
 
+private fun gregorian(): NSCalendar = checkNotNull(NSCalendar.calendarWithIdentifier(NSCalendarIdentifierGregorian))
+
 /** Writes the date in UTC and in the ISO calendar with the digits 0 to 9, whatever the locale would take, as `java.time` does. */
 private fun formatter(locale: Locale, shape: NSDateFormatter.() -> Unit) = NSDateFormatter().apply {
     val separator = if ('@' in locale.identifier) ';' else '@'
     this.locale = NSLocale(localeIdentifier = "${locale.identifier}${separator}numbers=latn")
-    calendar = NSCalendar(calendarIdentifier = NSCalendarIdentifierGregorian)
+    calendar = gregorian()
     timeZone = NSTimeZone.timeZoneForSecondsFromGMT(0)
     shape()
 }

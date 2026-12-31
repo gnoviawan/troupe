@@ -3,9 +3,7 @@ package dev.usetroupe.android.core.model.platform
 import platform.Foundation.NSURLComponents
 
 actual fun parseUri(text: String): UriParts? {
-    // `NSURLComponents` would write codes for these and go on.
-    if (text.any { it <= ' ' || it in "\"<>\\^`{|}\u007f" }) return null
-    val parts = NSURLComponents.componentsWithString(text) ?: return null
+    val parts = NSURLComponents.componentsWithString(text, encodingInvalidCharacters = false) ?: return null
     val host = parts.host?.let { if (':' in it && !it.startsWith('[')) "[$it]" else it }
     return UriParts(
         scheme = parts.scheme,
