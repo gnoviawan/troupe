@@ -42,6 +42,10 @@ class CodesTest {
         for ((value, words) in written) assertEquals(words, fixed(value, 1))
         assertEquals("1.01", fixed(1.005, 2))
         assertEquals("3", fixed(2.5, 0))
+        assertEquals("10.00", fixed(9.999, 2))
+        assertEquals("1" + "0".repeat(200) + ".0", fixed(1e200, 1))
+        assertEquals("-1235000000000000000000.00", fixed(-1.235e21, 2))
+        assertEquals("0.000", fixed(4.9e-324, 3))
     }
 
     @Test

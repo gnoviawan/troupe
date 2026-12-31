@@ -101,14 +101,55 @@ class SvgOnIphoneTest {
             "too long a file" to svg(rect + " ".repeat(70_000)),
             // In a row they once overflowed the stack. With so many tags they are also too much to compare.
             "a rule of ten thousand classes" to svg("<style>${".a".repeat(10_000)}{fill:#000}</style>" + rect.replace("32", "9").repeat(300)),
-            "a long rule for many tags" to svg("<style>rect{font-family:${"a".repeat(30_000)}}</style>" + "<rect width='9' height='9'/>".repeat(400)),
             "a sheet of queries without an end" to svg("<style>${"@media ".repeat(9_000)}</style>"),
+            // Desktop Skia had not finished the first one after 90 seconds.
+            "a dashed line copied by copies" to svg(
+                "<g id='a'>${"<path d='M0 0${"L32 32L0 0".repeat(10)}' stroke='#000' stroke-dasharray='.001'/>".repeat(50)}</g>" +
+                    "<g id='b'>${"<use href='#a'/>".repeat(60)}</g>" + "<use href='#b'/>".repeat(31),
+            ),
+            "a long path" to svg("<path stroke='#000' stroke-width='20' d='M0 0${"L1 32L32 1".repeat(4_000)}'/>"),
+            "many selectors for many declarations" to svg("<style>${"a,".repeat(20_000)}a{${"x:y;".repeat(4_000)}}</style>$rect"),
+            "layers within layers" to svg("<g opacity='.9'>".repeat(40) + rect + "</g>".repeat(40)),
+            "a clip many times" to svg("<clipPath id='c'><path d='M0 0h32v32H0z'/></clipPath>" + "<g clip-path='url(#c)'>$rect</g>".repeat(500)),
         ).forEach { (what, file) ->
             var picture: PixelMap? = null
             val time = measureTime { picture = drawn(file) }
             assertTrue(time.inWholeMilliseconds < 1_000, "$what took $time")
             assertTrue(picture == null || picture!!.buffer.all { it == 0 }, "$what is not drawn")
         }
+    }
+
+    /** A picture in a reply can be longer than an icon, so it gets further. */
+    @Test
+    fun aLongPictureIsRefusedInTime() {
+        mapOf(
+            "words that each repeat a long attribute" to "<text><tspan data-x='${"x".repeat(1_000_000)}'>" + "a<tspan/>".repeat(60_000) + "</tspan></text>",
+            "words that each repeat a long family" to "<text><tspan font-family='${"x".repeat(100_000)}' fill='#ff6600'>" + "a<tspan/>".repeat(2_000) + "</tspan></text>",
+            "selectors for declarations" to "<style>${"a,".repeat(500_000)}a{${"x:y;".repeat(166_000)}}</style>$rect",
+            "selectors for what a shape can say" to "<style>${"g,".repeat(5_000)}rect{${"fill:#000;".repeat(5_000)}}</style>" + rect.repeat(1_000),
+            "a line of two hundred thousand letters" to "<text y='9'>${"M".repeat(200_000)}</text>",
+        ).forEach { (what, body) ->
+            var svg: Svg? = null
+            val time = measureTime { svg = readSvg(svg(body)) }
+            assertTrue(time.inWholeMilliseconds < 1_000, "$what took $time")
+            assertNull(svg, what)
+        }
+    }
+
+    @Test
+    fun aClipCutsAsTheShapesInIt() {
+        fun at(clip: String, use: String = "<g clip-path='url(#c)'>$rect</g>") = assertNotNull(drawn(svg("$clip$use")), clip)
+        fun check(picture: PixelMap, inside: Pair<Int, Int>, outside: Pair<Int, Int>, about: String) {
+            assertColor(orange, picture[inside.first, inside.second], "in $about")
+            assertEquals(0f, picture[outside.first, outside.second].alpha, "out of $about")
+        }
+        check(at("<clipPath id='c'><rect width='16' height='32' fill='none' opacity='0'/></clipPath>"), 24 to 48, 72 to 48, "a shape, whatever its paint")
+        check(at("<clipPath id='c'><path clip-rule='evenodd' d='M0 0h32v32H0zM8 8h16v16H8z'/></clipPath>"), 6 to 48, 48 to 48, "a ring")
+        check(at("<clipPath id='c' clipPathUnits='objectBoundingBox'><rect width='.5' height='1'/></clipPath>"), 24 to 48, 72 to 48, "half of the box")
+        val both = "<clipPath id='c'><rect width='16' height='32'/></clipPath><mask id='m'><rect width='32' height='16' fill='#fff'/></mask>"
+        val picture = at(both, "<g clip-path='url(#c)' mask='url(#m)'>$rect</g>")
+        check(picture, 24 to 24, 72 to 24, "the clip beside a mask")
+        check(picture, 24 to 24, 24 to 72, "the mask beside a clip")
     }
 
     @Test
@@ -119,6 +160,7 @@ class SvgOnIphoneTest {
                 svg("<pattern id='p' x='1e8' width='1' height='1' patternUnits='userSpaceOnUse'>$rect</pattern><rect x='1e8' width='1e6' height='32' fill='url(#p)'/>", "viewBox='100000000 0 32 32'"),
             "thirty thousand classes in a row" to svg("<style>${".a".repeat(30_000)}{fill:#000}</style>$rect"),
             "thirty thousand names in a row" to svg("<style>${"a#b".repeat(20_000)}{fill:#000}</style>$rect"),
+            "a long rule for many tags" to svg("<style>rect{font-family:${"a".repeat(30_000)}}</style>" + "<rect width='9' height='9'/>".repeat(400)),
             "comments that never end" to svg("<style>${"/*".repeat(30_000)}</style>$rect"),
             "a rule that fits in every way but the last" to svg("<style>a ${"g ".repeat(20)}rect{fill:#000}</style>" + "<g>".repeat(40) + rect + "</g>".repeat(40)),
         ).forEach { (what, file) ->
@@ -161,6 +203,8 @@ class SvgOnIphoneTest {
         val ids = Regex("\"id\":\\s*\"([^\"]+)\"").findAll(manifest).map { it.groupValues[1] }.toList()
         assertTrue(ids.size > 40, "${ids.size} logos")
         val catalog = AgentLogoCatalog.get(bundledAssets())
+        val files = Regex("\"file\":\\s*\"([^\"]+)\"").findAll(manifest).map { it.groupValues[1] }.toList()
+        assertEquals(emptyList(), files.filter { readSvg(checkNotNull(bundledAssets().text("agent-icons/acp/$it"))) == null }, "refused")
         val small = ids.flatMap { id -> listOf(true, false).map { id to it } }.filter { (id, dark) ->
             val (text, brand) = checkNotNull(catalog.resolve(AgentLogoSpec(id))) { id }
             val picture = readSvg(paint(text, brand, dark, Color.White))?.draw(96, 96)

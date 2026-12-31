@@ -4,25 +4,22 @@ package dev.usetroupe.android.core.design
  * The style sheets of an SVG. It reads what drawing programs write: rules for a tag, a class or an id, also
  * inside or right under another. Any other rule is left out, as a browser leaves out one it cannot read.
  */
-internal class SvgSheet(private val root: SvgTag) {
+internal class SvgSheet(private val root: SvgTag, private val meter: SvgMeter) {
     private class Step(val tag: String?, val id: String?, val classes: List<String>, val rightUnder: Boolean) {
         fun fits(element: SvgTag, elementClasses: Set<String>) =
             (tag == null || tag == element.name) && (id == null || id == element.attributes["id"]) && elementClasses.containsAll(classes)
     }
 
     /** Its steps stand from [first] to [last] in [steps]. */
-    private class Rule(val first: Int, val last: Int, val weight: Int, val says: Map<String, String>) {
-        val length = says.entries.sumOf { it.key.length + it.value.length }
-    }
+    private class Rule(val first: Int, val last: Int, val weight: Int, val says: Map<String, String>)
 
     private val steps = mutableListOf<Step>()
     private val rules = mutableListOf<Rule>()
 
-    /** How much the rules may still write into the tree: a long one that fits many tags is written to each. */
-    private var room = MOST_WRITTEN
-
     init {
-        root.all().filter { it.name == "style" }.forEach { read(withoutComments(it.words), nested = 0) }
+        val sheets = root.all().filter { it.name == "style" }.toList()
+        if (sheets.sumOf { it.words.length } > MOST_CSS) throw TooMuch()
+        sheets.forEach { read(withoutComments(it.words.toString()), nested = 0) }
     }
 
     private fun read(css: String, nested: Int) {
@@ -65,6 +62,7 @@ internal class SvgSheet(private val root: SvgTag) {
             rightUnder = false
         }
         if (read.isEmpty()) return
+        if (steps.size + read.size > MOST_STEPS) throw TooMuch()
         rules += Rule(steps.size, steps.size + read.lastIndex, weight, says)
         steps += read
     }
@@ -92,25 +90,26 @@ internal class SvgSheet(private val root: SvgTag) {
         return Step(tag.takeIf { it.isNotEmpty() && it != "*" }, id, classes, rightUnder)
     }
 
-    /** The tree with each rule, and each `style`, written out as attributes; null when that is too much work. */
-    fun applied(): SvgTag? {
-        if (root.all().count().toLong() * steps.sumOf { 1L + it.classes.size } > MOST_TRIES) return null
+    /** The tree with each rule, and each `style`, written out as attributes, and of those only what is [KNOWN]. */
+    fun applied(): SvgTag {
         val none = BooleanArray(steps.size)
         val starts = BooleanArray(steps.size).also { rules.forEach { rule -> it[rule.first] = true } }
-        return apply(root, none, none, starts).takeIf { room >= 0 }
+        return apply(root, none, none, starts)
     }
+
+    /** What it takes to hold every step against one tag. */
+    private val looks by lazy { 1 + steps.sumOf { 1 + it.classes.size } }
 
     /** One look at each step for each tag: [parent] says which steps ended at the tag above, [above] at any of those above. */
     private fun apply(tag: SvgTag, parent: BooleanArray, above: BooleanArray, starts: BooleanArray): SvgTag {
+        meter.spend(looks)
         val classes = tag.attributes["class"]?.split(SPACE).orEmpty().toSet()
         val here = BooleanArray(steps.size) { i ->
             steps[i].fits(tag, classes) && (starts[i] || if (steps[i].rightUnder) parent[i - 1] else above[i - 1])
         }
-        val said = LinkedHashMap(tag.attributes)
+        val said = LinkedHashMap(tag.attributes.filterKeys { it in KNOWN })
         for (rule in rules.filter { here[it.last] }.sortedBy { it.weight }) {
-            room -= rule.length
-            // The tree is refused now, so the rest of it does not matter.
-            if (room < 0) return SvgTag(tag.name, emptyMap())
+            meter.spend(rule.says.size)
             said += rule.says
         }
         tag.attributes["style"]?.let { said += declarations(it) }
@@ -118,7 +117,7 @@ internal class SvgSheet(private val root: SvgTag) {
         said.remove("class")
         val upTo = BooleanArray(steps.size) { above[it] || here[it] }
         return SvgTag(tag.name, said).also { copy ->
-            copy.words = tag.words
+            copy.words.append(tag.words)
             tag.children.mapTo(copy.children) { apply(it, here, upTo, starts) }
         }
     }
@@ -126,8 +125,8 @@ internal class SvgSheet(private val root: SvgTag) {
     private companion object {
         val SPACE = Regex("""\s+""")
         val SHOWN = setOf("", "all", "screen")
-        const val MOST_TRIES = 2_000_000L
-        const val MOST_WRITTEN = 4_000_000
+        const val MOST_CSS = 64 * 1024
+        const val MOST_STEPS = 500
 
         fun inName(char: Char) = char in 'a'..'z' || char in 'A'..'Z' || char in '0'..'9' || char == '-' || char == '_'
 
@@ -148,7 +147,7 @@ internal class SvgSheet(private val root: SvgTag) {
         fun declarations(css: String): Map<String, String> = css.split(';').mapNotNull { one ->
             val name = one.substringBefore(':', "").trim()
             val value = one.substringAfter(':', "").substringBefore('!').trim()
-            if (name.isEmpty() || value.isEmpty()) null else name to value
+            if (name !in KNOWN || value.isEmpty()) null else name to value
         }.toMap()
     }
 }
