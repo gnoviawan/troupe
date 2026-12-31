@@ -4,6 +4,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.unit.IntSize
 import kotlin.math.abs
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -12,6 +13,9 @@ import kotlin.test.assertTrue
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
+
+/** As much of a file as the app has when it asks for the shape of a picture. */
+private const val HEAD_BYTES = 64 * 1024
 
 class PicturesOnIphoneTest {
     private fun file(width: Int, height: Int, format: EncodedImageFormat): ByteArray {
@@ -36,9 +40,16 @@ class PicturesOnIphoneTest {
 
     @Test
     fun theFirstBytesSayTheSize() {
-        val png = file(800, 400, EncodedImageFormat.PNG)
-        assertEquals(IntSize(800, 400), pictureSize(png))
-        assertEquals(2f, pictureRatio(png.copyOf(64)))
+        for (format in listOf(EncodedImageFormat.PNG, EncodedImageFormat.JPEG)) {
+            // Nothing in it repeats, so the file is longer than what the app asks with.
+            val bitmap = Bitmap().apply { allocN32Pixels(800, 400) }
+            val pixels = Random(1).nextBytes(800 * 400 * 4).also { bytes -> for (i in 3 until bytes.size step 4) bytes[i] = -1 }
+            bitmap.installPixels(pixels)
+            val file = assertNotNull(Image.makeFromBitmap(bitmap).encodeToData(format)).bytes
+            assertTrue(file.size > 2 * HEAD_BYTES, "$format has ${file.size} bytes")
+            assertEquals(IntSize(800, 400), pictureSize(file), "$format")
+            assertEquals(2f, pictureRatio(file.copyOf(HEAD_BYTES)), "the start of $format")
+        }
     }
 
     @Test

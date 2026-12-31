@@ -8,10 +8,10 @@ import platform.Foundation.NSXMLParserDelegateProtocol
 import platform.Foundation.dataUsingEncoding
 import platform.darwin.NSObject
 
-/** One tag of an SVG. [rules] is the text of a `style` tag. */
+/** One tag of an SVG. [words] is the text of a `style` tag, or of [WORDS]. */
 internal class SvgTag(val name: String, val attributes: Map<String, String>) {
     val children = mutableListOf<SvgTag>()
-    val rules = StringBuilder()
+    var words = ""
 }
 
 /** Deeper than any drawing. All that walks the tree calls itself, and the thread it runs on has a small stack. */
@@ -49,7 +49,11 @@ private class TreeReader : NSObject(), NSXMLParserDelegateProtocol {
     override fun parser(parser: NSXMLParser, foundCDATA: NSData) = keep(foundCDATA.toByteArray().decodeToString())
 
     private fun keep(text: String) {
-        open.lastOrNull()?.takeIf { it.name == "style" }?.rules?.append(text)
+        val tag = open.lastOrNull() ?: return
+        when {
+            tag.name == "style" -> tag.words += text
+            open.any { it.name == "text" } -> tag.children += SvgTag(WORDS, emptyMap()).also { it.words = text }
+        }
     }
 }
 
@@ -74,24 +78,24 @@ internal fun SvgTag.ratio(): Float {
 }
 
 /**
- * The file as Skia draws it, or null when its work has no end. Skia knows no style sheet, no `symbol` and no
- * plain `href`: each tag gets what the sheet says as attributes, a symbol becomes a drawing inside the
- * `defs`, and an `href` the older `xlink:href`. The root fills the room it gets.
+ * The file as Skia draws it, or null when its work has no end. Skia knows no style sheet, no words, no `symbol`
+ * and no plain `href`: each tag gets what the sheet says as attributes, words become the outlines of their
+ * letters, a symbol becomes a drawing inside the `defs`, and an `href` the older `xlink:href`. The root fills the room it gets.
  */
 internal fun skiaSvg(root: SvgTag): String? {
     val styled = SvgSheet(root).applied() ?: return null
     if (!styled.ends()) return null
     return buildString {
         val room = mapOf("xmlns" to "http://www.w3.org/2000/svg", "xmlns:xlink" to "http://www.w3.org/1999/xlink", "width" to "100%", "height" to "100%")
-        write(styled, styled.attributes + room + listOfNotNull(styled.viewBox()?.let { "viewBox" to it }))
+        write(styled, Lettering().inside(styled), styled.attributes + room + listOfNotNull(styled.viewBox()?.let { "viewBox" to it }))
     }
 }
 
 private val LEFT_OUT = NOT_SHAPES + setOf("style", "title", "desc", "metadata")
 
-private fun StringBuilder.write(tag: SvgTag, attributes: Map<String, String> = tag.attributes) {
+private fun StringBuilder.write(tag: SvgTag, lettering: Lettering, attributes: Map<String, String>) {
     val name = when (tag.name) {
-        "a", "switch" -> "g"
+        "a", "switch", "text" -> "g"
         "symbol" -> "svg"
         else -> tag.name
     }
@@ -102,7 +106,8 @@ private fun StringBuilder.write(tag: SvgTag, attributes: Map<String, String> = t
         if (ATTRIBUTE.matches(known)) append(' ').append(known).append("=\"").append(escaped(value)).append('"')
     }
     append('>')
-    tag.children.forEach { if (it.name !in LEFT_OUT) write(it) }
+    val children = if (tag.name == "text") writtenOut(tag, lettering) else tag.children
+    children.forEach { if (it.name !in LEFT_OUT) write(it, lettering.inside(it), if (it.name == "text") it.attributes - PLACES else it.attributes) }
     append("</").append(name).append('>')
     if (tag.name == "symbol") append("</defs>")
 }
@@ -128,7 +133,7 @@ private fun SvgTag.ends(): Boolean {
     fun work(tag: SvgTag): Long? {
         done[tag]?.let { return it }
         if (open.size > MAX_DEPTH || !open.add(tag)) return null
-        var shapes = 1L
+        var shapes = 1L + tag.words.length
         for (child in tag.children) shapes += work(child) ?: return null
         var paint = 1L
         for ((key, value) in tag.attributes) {

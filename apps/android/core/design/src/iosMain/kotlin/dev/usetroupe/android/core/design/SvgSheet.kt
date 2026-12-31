@@ -17,7 +17,7 @@ internal class SvgSheet(private val root: SvgTag) {
     private val rules = mutableListOf<Rule>()
 
     init {
-        root.all().filter { it.name == "style" }.forEach { read(it.rules.replace(COMMENT, " "), nested = 0) }
+        root.all().filter { it.name == "style" }.forEach { read(it.words.replace(COMMENT, " "), nested = 0) }
     }
 
     private fun read(css: String, nested: Int) {
@@ -87,7 +87,10 @@ internal class SvgSheet(private val root: SvgTag) {
         said.remove("style")
         said.remove("class")
         val upTo = BooleanArray(steps.size) { above[it] || here[it] }
-        return SvgTag(tag.name, said).also { copy -> tag.children.mapTo(copy.children) { apply(it, here, upTo, starts) } }
+        return SvgTag(tag.name, said).also { copy ->
+            copy.words = tag.words
+            tag.children.mapTo(copy.children) { apply(it, here, upTo, starts) }
+        }
     }
 
     private companion object {
