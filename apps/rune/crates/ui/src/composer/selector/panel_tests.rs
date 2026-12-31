@@ -610,3 +610,34 @@ fn an_agents_badge_is_quiet() {
     let pill = rt.elements().into_iter().find(|e| Some(e.path.as_str()) == words.path.rsplit_once('/').map(|p| p.0)).expect("its pill");
     assert_eq!((pill.fill, words.text_color), (t.colors.muted, Some(t.colors.muted_foreground)));
 }
+
+/// Turns the wheel over `list` until its end and says whether `last` came fully into view, which it was not before.
+fn reaches_the_end(rt: &mut Runtime<S>, list: &str, last: &str) -> bool {
+    let shown = |rt: &Runtime<S>| {
+        let e = find(rt, last).unwrap_or_else(|| panic!("no {last}"));
+        e.visible[3] >= e.rect[3] - 0.5 && bottom(e.rect) <= rt.window_viewport().1 && e.rect[3] > 0.0
+    };
+    assert!(!shown(rt), "{last} starts out of view, or the list is not long enough");
+    let r = find(rt, list).unwrap_or_else(|| panic!("no {list}")).visible;
+    for _ in 0..40 {
+        rt.pointer_move(r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
+        rt.wheel(r[0] + r[2] / 2.0, r[1] + r[3] / 2.0, -200.0);
+        rt.frame(0.016);
+    }
+    settle(rt);
+    shown(rt)
+}
+
+/// An agent can offer more options than fit: the last one must be reachable, not cut off under the panel's edge.
+#[test]
+fn a_long_list_of_options_scrolls_to_its_last_one() {
+    let mut rt = window(Sample::MoreOptions, (900.0, 600.0), 900.0);
+    rt.state.change = |spec| {
+        spec.rest_sections = (0..40)
+            .map(|n| model::selector::ChoiceSection::Toggle { id: format!("o{n}"), option_id: format!("o{n}"), label: format!("Option {n}"), checked: false })
+            .collect();
+    };
+    rt.invalidate();
+    settle(&mut rt);
+    assert!(reaches_the_end(&mut rt, "chat-options", "chat-opt-o39"));
+}

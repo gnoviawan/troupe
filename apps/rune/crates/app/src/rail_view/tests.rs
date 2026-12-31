@@ -768,3 +768,31 @@ fn a_project_without_chats_and_the_collapsed_rail_keep_the_plain_icon() {
     assert!(!present(&rt, "project-chats-toggle-p-a"), "no chevron on the collapsed rail");
     assert!(!present(&rt, "project-chats-chevron-p-a"));
 }
+
+/// A user who folded a project's chats wants them folded. Going to the project, from the rail or from anywhere else, is
+/// no reason to open them again.
+#[test]
+fn opening_a_project_keeps_the_fold_the_user_gave_its_chats() {
+    let beta = json!({ "sessionId": "chat-b", "projectId": "p-b", "title": "Beta chat", "lastActivityAt": 2000.0 });
+    let mut rt = shared_layout_runtime(chats_state_with(3, vec![beta]));
+    tap_name(&mut rt, "project-item-p-b");
+    tap(&mut rt, "project-chats-toggle-p-b");
+    confirm(&mut rt);
+    assert!(!present(&rt, "rail-chat-chat-b"), "beta's chats are folded");
+    tap_name(&mut rt, "project-item-p-a");
+    assert_eq!(rt.state.active_project().map(|p| p.id.as_str()), Some("p-a"));
+    tap_name(&mut rt, "project-item-p-b");
+    assert_eq!(rt.state.active_project().map(|p| p.id.as_str()), Some("p-b"));
+    assert!(!present(&rt, "rail-chat-chat-b"), "opened from the rail: still folded");
+    rt.update_if(|s, _| {
+        s.select_project("p-a");
+        s.select_project("p-b");
+        true
+    });
+    rt.frame(0.1);
+    assert!(!present(&rt, "rail-chat-chat-b"), "opened from elsewhere: still folded");
+    tap(&mut rt, "project-chats-toggle-p-b");
+    confirm(&mut rt);
+    tap_name(&mut rt, "project-item-p-a");
+    assert!(present(&rt, "rail-chat-chat-b"), "unfolded by the user, they stay open while another project is open");
+}

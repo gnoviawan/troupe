@@ -1353,3 +1353,74 @@ fn an_attach_brings_the_branch_the_folder_and_the_end_that_were_missed() {
     s.terminal_state("pty-1", ended);
     assert_eq!(s.notify.sent.len(), 1, "its end is told once");
 }
+
+/// The host files a terminal under its project: without the id it would not be listed, restored or stopped with it.
+#[test]
+fn every_terminal_a_project_opens_carries_the_projects_id() {
+    let saved = json!({ "terminals": [{ "id": "pty-1", "name": "x", "cwd": "/saved/dir" }] });
+    let mut s = alpha_with_layout(saved);
+    s.new_terminal(None);
+    s.open_terminal(None, Some("/bin/fish".into()));
+    s.spawn_terminal_in(None, Some("/w/alpha/src".into()));
+    let agent = troupe_protocol::terminal::TerminalSpawnOptions { program: Some("claude".into()), project_id: Some("other".into()), ..Default::default() };
+    s.spawn_terminal_options(None, agent);
+    let pane = s.session.workspace.tree().active_pane_id.clone();
+    s.session.workspace.step(model::workspace::Event::AddTerminalTab("pty-1".into(), Some(pane)));
+    s.session.terms.sessions.restore(90, "p-a", "pty-1");
+    s.terminal_restored(90, Ok(json!({ "projectId": "p-a", "terminals": [] })));
+    let of = |s: &crate::State| spawn_calls(s).into_iter().map(|(_, p)| p["projectId"].as_str().unwrap_or("none").to_owned()).collect::<Vec<_>>();
+    assert_eq!(of(&s), ["p-a"; 5], "new, with a shell, in a folder, an agent's, restored");
+    s.select_project("p-b");
+    finish_switch(&mut s);
+    s.new_terminal(None);
+    assert_eq!(of(&s).last().map(String::as_str), Some("p-b"), "and the next project its own");
+}
+
+/// The app opens on the chat it was left on. The project's terminals come back behind it, whether their shells still run
+/// or start again.
+#[test]
+fn restoring_a_projects_terminals_leaves_the_chat_in_front() {
+    for still_runs in [true, false] {
+        let mut s = alpha_with_layout(json!({ "terminals": [{ "id": "pty-1", "name": "server", "cwd": "/a" }] }));
+        quiet_link(&mut s);
+        let pane = s.session.workspace.tree().active_pane_id.clone();
+        s.session.workspace.step(model::workspace::Event::AddTerminalTab("pty-1".into(), Some(pane.clone())));
+        s.session.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), Some(pane)));
+        let front = |s: &crate::State| model::workspace::leaves(s.session.workspace.root())[0].active_tab_id.clone();
+        assert_eq!(front(&s).as_deref(), Some("chat-chat-1"));
+        s.session.terms.sessions.restore(90, "p-a", "pty-1");
+        let running = json!({ "id": "pty-1", "shell": "bash", "cwd": "/a", "pid": 10, "cols": 40, "rows": 20, "claim": "c" });
+        s.terminal_restored(90, Ok(json!({ "projectId": "p-a", "terminals": if still_runs { json!([running]) } else { json!([]) } })));
+        if let Some((call, _)) = spawn_calls(&s).last().cloned() {
+            let shell = json!({ "id": "pty-9", "shell": "bash", "cwd": "/a", "pid": 11, "cols": 40, "rows": 20, "claim": "c9" });
+            s.terminal_output(client::terminal::Output::Reply { call, result: Ok(shell) });
+        }
+        let id = if still_runs { "pty-1" } else { "pty-9" };
+        assert!(s.session.terms.views.contains_key(id) && s.shows_terminal(id), "still runs {still_runs}: the terminal is back");
+        assert_eq!(front(&s).as_deref(), Some("chat-chat-1"), "still runs {still_runs}: the chat stays in front");
+        assert_eq!(s.session.terms.focus_new, None, "still runs {still_runs}: and keeps the keyboard");
+    }
+}
+
+/// Looking into another project must not cost the user what a terminal printed.
+#[test]
+fn a_terminals_output_is_still_there_after_a_visit_to_another_project() {
+    let mut s = alpha_with_layout(serde_json::Value::Null);
+    quiet_link(&mut s);
+    spawned(&mut s, 41, "pty-1");
+    let lines: Vec<String> = (1..=60).map(|n| format!("line {n}")).collect();
+    s.session.terms.views["pty-1"].cells.lock().unwrap().advance(lines.join("\r\n").as_bytes());
+    s.reap_closed_tabs();
+    assert_eq!(s.terminal_texts()["pty-1"], lines);
+    s.select_project("p-b");
+    finish_switch(&mut s);
+    s.reap_closed_tabs();
+    assert!(!s.shows_terminal("pty-1"), "beta is on screen");
+    s.session.terms.views["pty-1"].cells.lock().unwrap().advance(b"\r\nprinted meanwhile");
+    s.select_project("p-a");
+    s.reap_closed_tabs();
+    assert!(s.shows_terminal("pty-1"));
+    let mut all = lines;
+    all.push("printed meanwhile".into());
+    assert_eq!(s.terminal_texts()["pty-1"], all, "every line, the ones scrolled away too");
+}
