@@ -3,10 +3,6 @@ package dev.usetroupe.android.platform
 import dev.usetroupe.android.feature.chat.transcript.media.ReplyMediaItem
 import dev.usetroupe.android.ui.ReplyMediaLoader
 import dev.usetroupe.android.ui.SIGNED_IN
-import platform.AVFoundation.AVAuthorizationStatusAuthorized
-import platform.AVFoundation.AVCaptureDevice
-import platform.AVFoundation.AVMediaTypeVideo
-import platform.AVFoundation.authorizationStatusForMediaType
 import platform.AuthenticationServices.ASPresentationAnchor
 import platform.AuthenticationServices.ASWebAuthenticationPresentationContextProvidingProtocol
 import platform.AuthenticationServices.ASWebAuthenticationSession
@@ -49,15 +45,15 @@ internal class ApplePhone(
         controller.presentViewController(UIActivityViewController(listOf(text), applicationActivities = null), animated = true, completion = null)
     }
 
-    /** Not there yet, and then the viewer says that it did not work. */
+    /** The viewer offers neither yet. */
     override suspend fun share(item: ReplyMediaItem, loader: ReplyMediaLoader): Boolean = false
 
     override suspend fun save(item: ReplyMediaItem, loader: ReplyMediaLoader): Boolean = false
 
     override fun say(line: String) = show(line)
 
-    override val cameraAllowed: Boolean
-        get() = AVCaptureDevice.authorizationStatusForMediaType(AVMediaTypeVideo) == AVAuthorizationStatusAuthorized
+    /** Nothing here uses it yet. */
+    override val cameraAllowed = false
 
     override fun openAppSettings() = openUrl(UIApplicationOpenSettingsURLString)
 

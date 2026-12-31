@@ -10,6 +10,7 @@ import platform.Network.nw_path_monitor_create
 import platform.Network.nw_path_monitor_set_queue
 import platform.Network.nw_path_monitor_set_update_handler
 import platform.Network.nw_path_monitor_start
+import platform.Network.nw_path_monitor_t
 import platform.Network.nw_path_status_satisfied
 import platform.darwin.DISPATCH_TIME_NOW
 import platform.darwin.dispatch_queue_create
@@ -37,5 +38,8 @@ internal fun pathMonitor(): NetworkMonitor {
     nw_path_monitor_start(monitor)
     // The first answer is there at once. Later it would look like another network, and drop the connections just begun.
     dispatch_semaphore_wait(answered, dispatch_time(DISPATCH_TIME_NOW, 100_000_000))
-    return networks
+    return PathMonitor(monitor, networks)
 }
+
+/** Holds [monitor], which nothing says that Network.framework does. */
+private class PathMonitor(@Suppress("unused") private val monitor: nw_path_monitor_t, networks: NetworkMonitor) : NetworkMonitor by networks

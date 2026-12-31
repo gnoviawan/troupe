@@ -44,7 +44,7 @@ import okio.buffer
 import okio.use
 
 /** The host's own limit for a picture (`media_bytes.rs`), for one from an address or a `data:` url. */
-private const val IMAGE_MAX_BYTES = 25L * 1024 * 1024
+internal const val IMAGE_MAX_BYTES = 25L * 1024 * 1024
 
 private const val IMAGE_CACHE_BYTES = 32 * 1024 * 1024
 private const val VIDEO_CACHE_ENTRIES = 32

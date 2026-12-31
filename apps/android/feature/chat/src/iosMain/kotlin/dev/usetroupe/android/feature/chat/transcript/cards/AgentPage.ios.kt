@@ -58,6 +58,8 @@ private class AgentPage(
         },
     ).apply {
         navigationDelegate = guard
+        // A preview would load the address that a finger rests on.
+        allowsLinkPreview = false
         opaque = false
         scrollView.scrollEnabled = false
         scrollView.backgroundColor = UIColor.clearColor

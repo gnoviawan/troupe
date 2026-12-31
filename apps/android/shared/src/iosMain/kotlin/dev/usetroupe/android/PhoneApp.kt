@@ -76,9 +76,10 @@ object PhoneApp {
 
     fun hidden() {
         services.foreground.setForeground(false)
+        // iOS can stop the app as soon as this returns, and the draft is written after it.
+        val time = BackgroundTime()
         graph.drafts?.flush()
-        // iOS stops the app when this returns, and the draft is written after it.
-        scope.launch { BackgroundTime().use { delay(2.seconds) } }
+        scope.launch { time.use { delay(2.seconds) } }
     }
 }
 

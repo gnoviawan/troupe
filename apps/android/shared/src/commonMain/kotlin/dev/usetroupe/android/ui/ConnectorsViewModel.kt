@@ -63,6 +63,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
+import okio.IOException
 
 /** A sign-in on its way: the computer makes the page, then it is [inBrowser]. */
 internal data class SignInNow(
@@ -134,7 +135,7 @@ class ConnectorsViewModel(
 
     private val _signedIn = Channel<Unit>(capacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
-    /** The browser is done: the app can come back in front of it. */
+    /** The browser is done, or nobody hears it any more: the app can come back in front of it. */
     val signedIn: Flow<Unit> = _signedIn.receiveAsFlow()
 
     init {
@@ -339,6 +340,10 @@ class ConnectorsViewModel(
             }
             val address = try {
                 state?.let { comesBack(host, page, it, open) }
+            } catch (_: IOException) {
+                // The page over the app leads nowhere now.
+                _signedIn.trySend(Unit)
+                return@launch say(host, "The sign-in to ${connector.name} did not finish. Try again.", error = true)
             } finally {
                 _signIn.value = null
             }

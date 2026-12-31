@@ -28,6 +28,10 @@ final class AppTests: XCTestCase {
         try control("/tour/seed?stage=full")
         try seeded()
 
+        #if !DEBUG
+        // The app that people get does not know the tour.
+        app.launchArguments = ["-tour"]
+        #endif
         app.launch()
         try need("Pair with a code instead", within: 60)
         rest(1)

@@ -3,6 +3,7 @@ package dev.usetroupe.android.ui
 import dev.usetroupe.android.core.model.platform.parseUri
 import dev.usetroupe.android.platform.ioDispatcher
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeMark
@@ -17,8 +18,10 @@ import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.sizeOf
 import kotlinx.cinterop.usePinned
 import kotlinx.cinterop.value
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import okio.IOException
 import platform.posix.AF_INET
 import platform.posix.IPPROTO_TCP
 import platform.posix.POLLIN
@@ -54,11 +57,18 @@ internal class LoopbackCallback(
         try {
             listening()
             val end = TimeSource.Monotonic.markNow() + patience
+            var refused = 0
             while (end.hasNotPassedNow()) {
                 ensureActive()
                 if (!server.hasNews(LOOK_AGAIN_MS)) continue
                 val visitor = accept(server, null, null)
-                if (visitor < 0) continue
+                if (visitor < 0) {
+                    // One visitor can be gone again. A socket that iOS took away while the app slept refuses all.
+                    if (++refused == MOST_REFUSED) throw IOException("nobody can be let in")
+                    delay(LOOK_AGAIN_MS.milliseconds)
+                    continue
+                }
+                refused = 0
                 val target = try {
                     answer(visitor, at.rawPath, state)
                 } finally {
@@ -143,6 +153,7 @@ internal class LoopbackCallback(
 
         /** How long a cancel waits. */
         const val LOOK_AGAIN_MS = 250
+        const val MOST_REFUSED = 5
 
         /** What one request may take. The browser is on this phone, and waits in line behind any other app that connects. */
         val REQUEST = 1.seconds

@@ -12,8 +12,10 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         guard let scene = scene as? UIWindowScene else { return }
         let window = UIWindow(windowScene: scene)
         window.backgroundColor = UIColor(named: "LaunchBackground")
-        let tour = ProcessInfo.processInfo.arguments.contains("-tour")
-        window.rootViewController = tour ? MainViewControllerKt.MainViewController() : PhoneApp.shared.window()
+        window.rootViewController = PhoneApp.shared.window()
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-tour") { window.rootViewController = MainViewControllerKt.MainViewController() }
+        #endif
         window.makeKeyAndVisible()
         self.window = window
         open(connectionOptions.urlContexts)
