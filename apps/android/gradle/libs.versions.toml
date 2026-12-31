@@ -130,8 +130,7 @@ troupe-android-feature = { id = "troupe.android.feature" }
 troupe-android-screenshots = { id = "troupe.android.screenshots" }
 troupe-kmp-library = { id = "troupe.kmp.library" }
 troupe-kmp-android-library = { id = "troupe.kmp.android.library" }
+troupe-kmp-room = { id = "troupe.kmp.room" }
 troupe-kmp-compose = { id = "troupe.kmp.compose" }
 troupe-kmp-screenshots = { id = "troupe.kmp.screenshots" }
-# From the build-logic classpath, so without a version.
-ksp = { id = "com.google.devtools.ksp" }
 troupe-android-benchmark = { id = "troupe.android.benchmark" }

@@ -1,7 +1,6 @@
 plugins {
     alias(libs.plugins.troupe.kmp.android.library)
-    // Room's processor.
-    alias(libs.plugins.ksp)
+    alias(libs.plugins.troupe.kmp.room)
 }
 
 kotlin {
