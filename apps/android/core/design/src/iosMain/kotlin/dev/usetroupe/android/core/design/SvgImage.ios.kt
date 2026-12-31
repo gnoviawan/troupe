@@ -21,7 +21,11 @@ internal actual class Svg(text: String, actual val ratio: Float) {
     }.getOrNull()
 }
 
+/** Longer than any drawing the phone could show in time. */
+private const val MOST_CHARS = 2_000_000
+
 internal actual fun readSvg(svg: String): Svg? {
+    if (svg.length > MOST_CHARS) return null
     val root = readTree(svg) ?: return null
     val text = skiaSvg(root) ?: return null
     return Svg(text, root.ratio())

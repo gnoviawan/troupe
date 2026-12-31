@@ -14,6 +14,18 @@ on:
     paths:
       - '.github/workflows/ios-app.yml'
       - 'apps/ios/**'
+      - '!apps/ios/testflight/**'
+      - 'apps/android/core/design/**'
+      - 'apps/android/shared/**'
+      - 'apps/android/build-logic/**'
+      - 'apps/android/gradle/**'
+  # Only these runs save the Gradle cache that the pull requests read.
+  push:
+    branches: [feat/ios]
+    paths:
+      - '.github/workflows/ios-app.yml'
+      - 'apps/ios/**'
+      - '!apps/ios/testflight/**'
       - 'apps/android/core/design/**'
       - 'apps/android/shared/**'
       - 'apps/android/build-logic/**'
@@ -25,7 +37,7 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/feat/ios' }}
 
 jobs:
   design:
@@ -46,6 +58,15 @@ jobs:
       - name: ':core:design tests'
         working-directory: apps/android
         run: ./gradlew :core:design:iosSimulatorArm64Test --device "$UDID"
+
+      # The tests above run on the simulator's target only.
+      - name: Compile the shared modules for a phone
+        if: ${{ !cancelled() }}
+        working-directory: apps/android
+        run: >
+          ./gradlew --continue
+          :core:model:compileKotlinIosArm64 :core:net:compileKotlinIosArm64 :core:terminal:compileKotlinIosArm64
+          :core:cards:compileKotlinIosArm64 :core:data:compileKotlinIosArm64 :core:design:compileKotlinIosArm64
 
       - name: Upload test results
         if: ${{ !cancelled() }}
