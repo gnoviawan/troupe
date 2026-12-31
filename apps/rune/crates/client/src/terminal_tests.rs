@@ -2,7 +2,9 @@
 
 use rune_core::machine::Attempt;
 use serde_json::{Value, json};
+use troupe_protocol::terminal::WebTerminalRequestType;
 
+use crate::ledger_tests::pass_minutes;
 use crate::machine::{Effect, Event, Machine, SocketEvent};
 use crate::reconnect_tests::config;
 use crate::terminal::{Command, Output, TerminalClient};
@@ -124,6 +126,92 @@ fn a_late_refusal_for_a_replaced_attach_leaves_the_new_one_alone() {
             bytes: b"hi".to_vec()
         }]
     );
+}
+
+impl Host {
+    fn call(&mut self, call: u64, kind: WebTerminalRequestType, payload: Value) -> Vec<Output> {
+        self.step(Event::Command(Command::Call { call, kind, payload, ledgered: true }))
+    }
+
+    /// The socket dies with `minutes` until the next one is up. What of `kind` goes out on it, and the replies.
+    fn come_back_after(&mut self, minutes: u64, kind: &str) -> (usize, Vec<Output>) {
+        let before = self.sent.iter().filter(|frame| frame["type"] == kind).count();
+        let mut out = self.step(Event::Socket(SocketEvent::Closed { socket: self.socket.unwrap(), code: Some(1006) }));
+        pass_minutes(minutes);
+        self.now += 10.0;
+        out.extend(self.step(Event::Tick));
+        out.extend(self.step(Event::Socket(SocketEvent::Opened(self.socket.unwrap()))));
+        let id = self.request("authenticate")["id"].clone();
+        out.extend(self.frame(json!({ "id": id, "success": true, "data": {} })));
+        out.retain(|output| matches!(output, Output::Reply { .. }));
+        (self.sent.iter().filter(|frame| frame["type"] == kind).count() - before, out)
+    }
+}
+
+/// A laptop closed right after Return, and opened again an hour later: the host ran the command,
+/// the reply never came, and the host has forgotten the id. Sent again, the command would run twice.
+#[test]
+fn a_command_typed_an_hour_ago_does_not_run_a_second_time() {
+    let mut host = Host::new();
+    host.connect();
+    host.attach();
+    host.call(7, WebTerminalRequestType::Write, json!({ "terminalId": "term-1", "data": "git push\r" }));
+
+    let (again, replies) = host.come_back_after(61, "write");
+
+    assert_eq!(again, 0);
+    let [Output::Reply { call: 7, result: Err(error) }] = &replies[..] else { panic!("{replies:?}") };
+    assert_eq!(error.code, "OUTCOME_UNKNOWN");
+    assert!(error.message.contains("Check the terminal"), "{}", error.message);
+}
+
+#[test]
+fn a_reconnect_within_the_hosts_memory_sends_the_write_again() {
+    let mut host = Host::new();
+    host.connect();
+    host.attach();
+    host.call(7, WebTerminalRequestType::Write, json!({ "terminalId": "term-1", "data": "ls\r" }));
+    let first = host.request("write")["commandId"].clone();
+    assert_eq!(host.come_back_after(30, "write"), (1, vec![]));
+    assert_eq!(host.request("write")["commandId"], first);
+    // Lost once more. The time counts from the first send, as the host's does.
+    let (again, replies) = host.come_back_after(21, "write");
+    assert_eq!((again, replies.len()), (0, 1));
+}
+
+/// What was typed while the socket was down never reached the host, so it can't have run.
+#[test]
+fn input_that_was_never_sent_goes_out_however_long_it_took() {
+    let mut host = Host::new();
+    host.connect();
+    host.attach();
+    host.step(Event::Socket(SocketEvent::Closed { socket: host.socket.unwrap(), code: Some(1006) }));
+    assert!(host.call(7, WebTerminalRequestType::Write, json!({ "terminalId": "term-1", "data": "ls\r" })).is_empty());
+    host.now += 10.0;
+    host.step(Event::Tick);
+    assert_eq!(host.come_back_after(24 * 60, "write"), (1, vec![]));
+}
+
+/// Closing a terminal twice does no harm, and a refusal would bring its tab back.
+#[test]
+fn a_terminal_closed_before_a_long_break_is_still_closed() {
+    let mut host = Host::new();
+    host.connect();
+    host.call(7, WebTerminalRequestType::Kill, json!({ "terminalId": "term-1" }));
+    assert_eq!(host.come_back_after(24 * 60, "kill"), (1, vec![]));
+}
+
+/// The host says that the first run still goes on: it remembers the command from then on.
+#[test]
+fn a_command_that_still_ran_a_while_ago_is_asked_about_again() {
+    let mut host = Host::new();
+    host.connect();
+    host.attach();
+    host.call(7, WebTerminalRequestType::Write, json!({ "terminalId": "term-1", "data": "x" }));
+    pass_minutes(45);
+    let id = host.request("write")["id"].clone();
+    host.frame(json!({ "id": id, "success": true, "data": { "receipt": "in_progress" } }));
+    assert_eq!(host.come_back_after(45, "write"), (1, vec![]));
 }
 
 #[test]

@@ -47,6 +47,8 @@ mod machine_tests;
 #[cfg(test)]
 mod host_pin_tests;
 #[cfg(test)]
+mod lapse_tests;
+#[cfg(test)]
 mod ledger_tests;
 #[cfg(test)]
 mod link_tests;
@@ -64,6 +66,10 @@ mod terminal_props_tests;
 mod ws_device_tests;
 #[cfg(test)]
 mod ws_background_props_tests;
+#[cfg(test)]
+mod ws_batch_props_tests;
+#[cfg(test)]
+mod ws_watch_props_tests;
 
 #[cfg(windows)]
 mod device_windows;
