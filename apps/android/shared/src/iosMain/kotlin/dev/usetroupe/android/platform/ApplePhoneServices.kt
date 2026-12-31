@@ -65,8 +65,8 @@ internal class ApplePhoneServices : PhoneServices {
     override val videoReader = NoVideoReader
     override val signInCallback by lazy { LoopbackCallback() }
 
-    /** Nothing here listens yet. */
-    override fun dictationLanguageName(picked: String?): String? = null
+    override fun dictationLanguageName(picked: String?): String? =
+        dev.usetroupe.android.feature.chat.composer.dictationLanguageName(picked)
 
     private fun info(key: String): String = NSBundle.mainBundle.objectForInfoDictionaryKey(key) as? String ?: ""
 }

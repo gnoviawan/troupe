@@ -1,0 +1,225 @@
+package dev.usetroupe.android.feature.chat.composer
+
+import kotlin.math.log10
+import kotlin.math.sqrt
+import kotlin.time.TimeSource
+import kotlinx.cinterop.get
+import platform.AVFAudio.AVAudioPCMBuffer
+import platform.Foundation.NSError
+import platform.Foundation.NSLocale
+import platform.Foundation.NSURLErrorDomain
+import platform.Speech.SFSpeechAudioBufferRecognitionRequest
+import platform.Speech.SFSpeechRecognitionResult
+import platform.Speech.SFSpeechRecognitionTask
+import platform.Speech.SFSpeechRecognitionTaskHintDictation
+import platform.Speech.SFSpeechRecognizer
+
+/** What is said between two sessions waits for the next one, up to about five seconds of it. */
+private const val WAITING_BUFFERS = 50
+
+/** Apple's service ends a session after a minute, one on the phone goes on. */
+private const val LONGEST_ONLINE_MS = 50_000L
+
+/** The most names iOS takes. */
+private const val MOST_NAMES = 100
+
+/**
+ * [SpeechEngine] on the phone's `SFSpeechRecognizer`. A language that iOS can recognize by itself never leaves the
+ * phone; for any other iOS asks Apple's service. It fetches languages when it wants to and reports nothing of it.
+ *
+ * iOS keeps a session open until it is told that nobody speaks any more, so [SpeechPace] ends it at a pause, as
+ * Android's recognizer does by itself. The microphone stays on in between.
+ */
+internal class AppleSpeechEngine : SpeechEngine {
+    override val canMix = false
+    override val canDownload = false
+
+    private var recorder: SpeechRecorder? = null
+    private var session: Session? = null
+    private val waiting = ArrayDeque<AVAudioPCMBuffer>()
+
+    override fun start(request: SpeechRequest, onEvent: (SpeechEvent) -> Unit) {
+        session?.drop()
+        if (request.language !in recognized()) {
+            stop()
+            return onEvent(SpeechEvent.Failed(SpeechError.NotSupported))
+        }
+        val next = Session(request, onEvent)
+        session = next
+        next.begin()
+        if (session !== next) return
+        if (recorder == null) recorder = SpeechRecorder(::hear, ::lost).also { it.start() }
+        while (waiting.isNotEmpty() && session === next) next.hear(waiting.removeFirst())
+    }
+
+    private fun hear(buffer: AVAudioPCMBuffer) {
+        val open = session
+        if (open != null) return open.hear(buffer)
+        waiting += buffer
+        if (waiting.size > WAITING_BUFFERS) waiting.removeFirst()
+    }
+
+    /** The next session begins with a new one. */
+    private fun lost(error: SpeechError) {
+        recorder?.stop()
+        recorder = null
+        session?.end(SpeechEvent.Failed(error))
+    }
+
+    override fun stop() {
+        session?.drop()
+        recorder?.stop()
+        recorder = null
+        waiting.clear()
+    }
+
+    override fun support(onResult: (SpeechSupport?) -> Unit) = onResult(SpeechSupport(online = recognized()).takeIf { it.all.isNotEmpty() })
+
+    override fun download(language: String, onState: (DownloadState) -> Unit) = Unit
+
+    override fun release() = stop()
+
+    private inner class Session(private val request: SpeechRequest, private val onEvent: (SpeechEvent) -> Unit) {
+        private val recognizer = SFSpeechRecognizer(locale = NSLocale(request.language))
+        private val offline = recognizer.supportsOnDeviceRecognition
+        private val audio = SFSpeechAudioBufferRecognitionRequest()
+        private var task: SFSpeechRecognitionTask? = null
+        private val opened = TimeSource.Monotonic.markNow()
+        private val pace = SpeechPace(longest = if (offline) Long.MAX_VALUE else LONGEST_ONLINE_MS)
+        private var heard = ""
+
+        private fun now() = opened.elapsedNow().inWholeMilliseconds
+
+        fun begin() {
+            if (!recognizer.available) return end(SpeechEvent.Failed(if (offline) SpeechError.Other else SpeechError.Network))
+            audio.shouldReportPartialResults = true
+            audio.requiresOnDeviceRecognition = offline
+            audio.taskHint = SFSpeechRecognitionTaskHintDictation
+            if (!request.plain) {
+                audio.addsPunctuation = true
+                audio.contextualStrings = request.vocabulary.take(MOST_NAMES)
+            }
+            task = recognizer.recognitionTaskWithRequest(audio) { result, error -> if (session === this) answered(result, error) }
+        }
+
+        fun hear(buffer: AVAudioPCMBuffer) {
+            audio.appendAudioPCMBuffer(buffer)
+            onEvent(SpeechEvent.Level(rmsAsAndroid(buffer.loudness())))
+            when (pace.next(now())) {
+                SpeechPace.Next.Listen -> Unit
+                SpeechPace.Next.AskForTheRest -> audio.endAudio()
+                SpeechPace.Next.Silence -> end(SpeechEvent.Failed(SpeechError.Silence))
+                SpeechPace.Next.Over -> end(SpeechEvent.Result(heard))
+            }
+        }
+
+        private fun answered(result: SFSpeechRecognitionResult?, error: NSError?) {
+            if (result == null) {
+                if (error != null) end(SpeechEvent.Failed(speechError(error.domain, error.code)))
+                return
+            }
+            val words = result.bestTranscription.formattedString.trim()
+            if (words.isNotEmpty() && words != heard) pace.heard(now())
+            if (result.final) return end(SpeechEvent.Result(words))
+            if (startsAnew(heard, words)) onEvent(SpeechEvent.Segment(heard))
+            heard = words
+            onEvent(SpeechEvent.Partial(words))
+        }
+
+        /** Tells [last] and nothing after it. */
+        fun end(last: SpeechEvent) {
+            drop()
+            onEvent(last)
+        }
+
+        fun drop() {
+            if (session === this) session = null
+            task?.cancel()
+            task = null
+        }
+    }
+}
+
+/** The languages iOS recognizes, by the tags the app uses. */
+private fun recognized(): Set<String> = SFSpeechRecognizer.supportedLocales().mapNotNullTo(HashSet()) { (it as? NSLocale)?.localeIdentifier?.replace('_', '-') }
+
+/** When a session is over that iOS would leave open. All times are in milliseconds from its start. */
+internal class SpeechPace(private val longest: Long) {
+    enum class Next {
+        Listen,
+
+        /** The person paused: the recognizer should say what it still has. */
+        AskForTheRest,
+
+        /** Nobody said a word. */
+        Silence,
+
+        /** The recognizer was asked and stays silent. */
+        Over,
+    }
+
+    private var heardAt: Long? = null
+    private var askedAt: Long? = null
+
+    /** Words came that were not there before. */
+    fun heard(now: Long) {
+        heardAt = now
+    }
+
+    fun next(now: Long): Next {
+        val asked = askedAt
+        val heard = heardAt
+        return when {
+            asked != null -> if (now - asked >= ANSWER_MS) Next.Over else Next.Listen
+            heard == null && now >= SILENCE_MS -> Next.Silence
+            heard != null && now - heard >= PAUSE_MS || now >= longest -> Next.AskForTheRest.also { askedAt = now }
+            else -> Next.Listen
+        }
+    }
+
+    companion object {
+        const val PAUSE_MS = 1_500L
+        const val SILENCE_MS = 6_000L
+        const val ANSWER_MS = 2_000L
+    }
+}
+
+/**
+ * After a pause iOS can begin its text again and forget what it had, without a word about it. A correction keeps
+ * most of the text, so far fewer words that begin with others are a new sentence.
+ */
+internal fun startsAnew(before: String, now: String): Boolean {
+    val had = before.split(' ')
+    val has = now.split(' ')
+    return now.isNotEmpty() && had.size >= 3 && has.size * 2 < had.size && !had.first().equals(has.first(), ignoreCase = true)
+}
+
+/** The codes are Apple's own and not in its documentation; each is what the system's log says with it. */
+internal fun speechError(domain: String?, code: Long): SpeechError = when (domain) {
+    NSURLErrorDomain -> SpeechError.Network
+    "kAFAssistantErrorDomain" -> when (code) {
+        1110L -> SpeechError.Silence
+        203L -> SpeechError.Busy
+        1101L, 1107L -> SpeechError.Disconnected
+        1700L -> SpeechError.Permission
+        102L -> SpeechError.NotInstalled
+        else -> SpeechError.Other
+    }
+    "kLSRErrorDomain" -> if (code == 300L) SpeechError.NotInstalled else SpeechError.Other
+    else -> SpeechError.Other
+}
+
+/** How loud it is, from the 0 of the loudest there is down. */
+private fun AVAudioPCMBuffer.loudness(): Float {
+    val samples = floatChannelData?.get(0) ?: return SILENT_DB
+    val count = frameLength.toInt()
+    if (count == 0) return SILENT_DB
+    var sum = 0f
+    for (i in 0 until count) samples[i].let { sum += it * it }
+    return 20 * log10(sqrt(sum / count).coerceAtLeast(1e-6f))
+}
+
+private const val SILENT_DB = -120f
+
+/** Android's recognizer calls a quiet room -2 and a voice close by 10; here they are about -50 and -14. */
+internal fun rmsAsAndroid(db: Float): Float = (db + 50f) / 3f - 2f
