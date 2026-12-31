@@ -9,11 +9,24 @@ import { createPaneSlice } from './slices/pane'
 import { createProjectsSlice } from './slices/projects'
 import { createSyncSlice } from './slices/sync'
 import { createTabsSlice } from './slices/tabs'
-import { createLeaf, editorTabId, makeBrowserTabId, terminalTabId } from './tree'
+import { createLeaf, editorTabId, findPaneById, makeBrowserTabId, terminalTabId } from './tree'
 import type { WorkspaceState } from './types'
 
-export const useWorkspaceStore = create<WorkspaceState>((...a) => {
+type SliceChange =
+  | Partial<WorkspaceState>
+  | ((state: WorkspaceState) => WorkspaceState | Partial<WorkspaceState>)
+
+export const useWorkspaceStore = create<WorkspaceState>((set, get, api) => {
   const initialLeaf = createLeaf()
+  // The launcher goes with the pane it covers, however that pane went.
+  const setTree = (change: SliceChange): void =>
+    set((state) => {
+      const next = typeof change === 'function' ? change(state) : change
+      const { root, agentLauncherPaneId: launcher } = { ...state, ...next }
+      if (launcher === null || findPaneById(root, launcher)?.type === 'leaf') return next
+      return { ...next, agentLauncherPaneId: null }
+    })
+  const a = [setTree, get, api] as const
 
   return {
     root: initialLeaf,

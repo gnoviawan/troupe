@@ -165,3 +165,14 @@ fn ignores_a_path_with_no_open_tab() {
 
     assert_eq!(state.tree.root, before);
 }
+
+/// An agent can close a pane while the user drags a divider. The sizes of the old row would leave one pane without a size.
+#[test]
+fn a_divider_released_after_its_row_changed_keeps_the_rows_own_sizes() {
+    let mut state = two_pane_state(vec![leaf("pane-a", vec![editor("a")], "edit-a"), leaf("pane-b", vec![editor("b")], "edit-b")], "pane-a");
+    let sizes = |state: &State| find_split(&state.tree.root, "s1").expect("the split").sizes.clone();
+    step(&mut state, Event::UpdatePaneSizes("s1".into(), vec![20.0, 30.0, 50.0], None), &mut NoIds);
+    assert_eq!(sizes(&state), [50.0, 50.0], "three sizes for two panes");
+    step(&mut state, Event::UpdatePaneSizes("s1".into(), vec![20.0, 80.0], None), &mut NoIds);
+    assert_eq!(sizes(&state), [20.0, 80.0]);
+}

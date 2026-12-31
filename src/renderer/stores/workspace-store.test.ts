@@ -1397,3 +1397,85 @@ describe('workspace-store setActiveTab chat route (the mobile /snapshots chat ro
     expect(navigate).not.toHaveBeenCalled()
   })
 })
+
+/** The same rules as the Rune client's `workspace/tree_props_tests.rs`. */
+describe('workspace-store when a pane goes away', () => {
+  const pane = (id: string, ...files: string[]): LeafNode => ({
+    type: 'leaf',
+    id,
+    tabs: files.map((file) => createEditorTab(`edit-${file}`)),
+    activeTabId: `edit-${files[0]}`
+  })
+  const split = (
+    id: string,
+    direction: SplitNode['direction'],
+    children: SplitNode['children'],
+    sizes: number[]
+  ): SplitNode => ({ type: 'split', id, direction, children, sizes })
+  const show = (root: SplitNode, state: Partial<WorkspaceState>) =>
+    useWorkspaceStore.setState({
+      root,
+      activePaneId: 'c',
+      fullscreenPaneId: null,
+      agentLauncherPaneId: null,
+      ...state
+    })
+  const row = () =>
+    split('row', 'horizontal', [pane('a', '/a'), pane('b', '/b'), pane('c', '/c')], [30, 30, 40])
+
+  it('closes the launcher with the pane it covers, so the close-tab key works again', () => {
+    show(row(), { agentLauncherPaneId: 'b' })
+    useWorkspaceStore.getState().closeTab('b', 'edit-/b')
+    expect(useWorkspaceStore.getState().agentLauncherPaneId).toBeNull()
+
+    // A drag can empty the pane too.
+    show(row(), { agentLauncherPaneId: 'b' })
+    useWorkspaceStore.getState().moveTabToPane('edit-/b', 'b', 'a')
+    expect(useWorkspaceStore.getState().agentLauncherPaneId).toBeNull()
+
+    show(row(), { agentLauncherPaneId: 'c' })
+    useWorkspaceStore.getState().closeTab('b', 'edit-/b')
+    expect(useWorkspaceStore.getState().agentLauncherPaneId).toBe('c')
+  })
+
+  it('leaves the user in their pane when a tab closes in another one', () => {
+    show(row(), {})
+    useWorkspaceStore.getState().removeTab('edit-/b')
+    expect(getLeavesFromNode(useWorkspaceStore.getState().root).map((l) => l.id)).toEqual([
+      'a',
+      'c'
+    ])
+    expect(useWorkspaceStore.getState().activePaneId).toBe('c')
+
+    // The pane the user is in goes: its sibling takes over.
+    useWorkspaceStore.getState().removeTab('edit-/c')
+    expect(useWorkspaceStore.getState().activePaneId).toBe('a')
+  })
+
+  it('keeps the fullscreen pane active when a hidden tab closes', () => {
+    show(row(), { fullscreenPaneId: 'c' })
+    useWorkspaceStore.getState().removeTab('edit-/b')
+    expect(useWorkspaceStore.getState().fullscreenPaneId).toBe('c')
+    expect(useWorkspaceStore.getState().activePaneId).toBe('c')
+  })
+
+  it('joins a leftover row to the row around it and keeps every width', () => {
+    const inner = split('inner', 'horizontal', [pane('a', '/a'), pane('b', '/b')], [25, 75])
+    const column = split('column', 'vertical', [inner, pane('d', '/d')], [50, 50])
+    show(split('row', 'horizontal', [column, pane('c', '/c')], [40, 60]), {})
+    useWorkspaceStore.getState().closeTab('d', 'edit-/d')
+    const root = useWorkspaceStore.getState().root as SplitNode
+    expect(root.id).toBe('row')
+    expect(root.children.map((child) => child.id)).toEqual(['a', 'b', 'c'])
+    expect(root.sizes).toEqual([10, 30, 60])
+  })
+
+  it('ignores the sizes of a divider released after its row changed', () => {
+    const sizes = () => (useWorkspaceStore.getState().root as SplitNode).sizes
+    show(row(), {})
+    useWorkspaceStore.getState().updatePaneSizes('row', [50, 50])
+    expect(sizes()).toEqual([30, 30, 40])
+    useWorkspaceStore.getState().updatePaneSizes('row', [20, 30, 50])
+    expect(sizes()).toEqual([20, 30, 50])
+  })
+})
