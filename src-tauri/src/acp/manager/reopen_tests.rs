@@ -810,3 +810,131 @@ async fn a_silent_agent_does_not_hang_the_reopen() {
     }
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// Writes down that a reopen was asked for, and answers it once the test says so.
+const WAITING_MOCK_AGENT: &str = r#"
+import json, os, sys, time
+
+base = os.environ["MOCK_BASE"]
+
+def send(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+for line in sys.stdin:
+    if not line.strip():
+        continue
+    msg = json.loads(line)
+    method, rid = msg.get("method"), msg.get("id")
+    if method == "initialize":
+        send({"jsonrpc": "2.0", "id": rid, "result": {
+            "protocolVersion": 1,
+            "agentCapabilities": {
+                "loadSession": True,
+                "sessionCapabilities": {"resume": {}, "close": {}},
+            },
+            "authMethods": [],
+        }})
+    elif method in ("session/resume", "session/load"):
+        open(os.path.join(base, "asked"), "w").close()
+        while not os.path.exists(os.path.join(base, "answer")):
+            time.sleep(0.01)
+        send({"jsonrpc": "2.0", "id": rid, "result": {}})
+    elif rid is not None:
+        send({"jsonrpc": "2.0", "id": rid, "result": {}})
+"#;
+
+/// After a restart nothing writes a chat's log until it is opened again. The writer is back before
+/// the agent hears of the reopen, or what it sends from then on is lost (#621).
+#[tokio::test]
+async fn a_chat_reopened_after_a_restart_is_recorded_from_the_start() {
+    use crate::acp::session_persistence::{PersistedEventRecord, SESSION_SCHEMA_VERSION};
+    let Some(python) = super::super::real_loop_tests::find_python() else {
+        return;
+    };
+    let _serial = super::super::real_loop_tests::TIMEOUT_TEST_LOCK
+        .lock()
+        .await;
+    const CHAT: &str = "ses_restarted";
+    let event = |seq, text: &str| PersistedEventRecord {
+        schema_version: SESSION_SCHEMA_VERSION,
+        session_id: CHAT.to_string(),
+        seq,
+        type_: "user_prompt".to_string(),
+        recorded_at: 1,
+        payload: json!({ "sessionId": CHAT, "content": [{ "type": "text", "text": text }] }),
+    };
+    for load in [true, false] {
+        let base =
+            std::env::temp_dir().join(format!("troupe-reopen-writer-{}", uuid::Uuid::new_v4()));
+        let cwd = base.join("work");
+        std::fs::create_dir_all(&cwd).unwrap();
+        let script = base.join("agent.py");
+        std::fs::write(&script, WAITING_MOCK_AGENT).unwrap();
+        let store_dir = base.join("sessions");
+        let before = SessionPersistence::open(store_dir.clone()).await.unwrap();
+        before
+            .register_session(SessionRegistration {
+                session_id: CHAT.to_string(),
+                cwd: cwd.clone(),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        before.enqueue_event(event(1, "before")).unwrap();
+        before.shutdown().await.unwrap();
+
+        let persistence = SessionPersistence::open(store_dir).await.unwrap();
+        // The shutdown closed the open turn with a record of its own.
+        let next = persistence.last_seq(CHAT).unwrap() + 1;
+        let after = || event(next, "after");
+        assert!(
+            persistence.enqueue_event(after()).is_err(),
+            "no writer yet"
+        );
+        let acp = Arc::new(AcpManager::with_persistence(vec![], persistence.clone()));
+        let spawned = acp
+            .spawn(AgentConfig {
+                config_id: None,
+                name: "mock".to_string(),
+                command: python.to_string(),
+                args: vec!["-u".to_string(), script.to_string_lossy().to_string()],
+                env: HashMap::from([(
+                    "MOCK_BASE".to_string(),
+                    base.to_string_lossy().to_string(),
+                )]),
+                allow_terminal: false,
+            })
+            .await
+            .expect("spawn the mock agent");
+        let reopen = async {
+            let chat = SessionId(CHAT.to_string());
+            let cwd = cwd.to_string_lossy().to_string();
+            if load {
+                acp.load_session(&spawned.agent_id, chat, cwd, vec![], None).await
+            } else {
+                acp.resume_session(&spawned.agent_id, chat, cwd, vec![], None).await
+            }
+        };
+        let recorded = async {
+            while !base.join("asked").exists() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            let recorded = persistence.enqueue_event(after());
+            std::fs::write(base.join("answer"), "").unwrap();
+            recorded
+        };
+        let (reopened, recorded) = tokio::time::timeout(Duration::from_secs(60), async {
+            tokio::join!(reopen, recorded)
+        })
+        .await
+        .expect("the reopen goes through");
+        reopened.unwrap_or_else(|e| panic!("load {load}: {e}"));
+        recorded.unwrap_or_else(|e| panic!("load {load}: the agent works, but nothing records it: {e}"));
+        acp.kill_all().await;
+        persistence.shutdown().await.unwrap();
+        let saved = persistence.replay_after(CHAT, next - 1).unwrap();
+        assert_eq!(saved[0].payload["content"][0]["text"], "after", "load {load}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
