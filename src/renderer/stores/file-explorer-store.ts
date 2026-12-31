@@ -48,7 +48,8 @@ async function copyPath(srcPath: string, destPath: string): Promise<void> {
  * Null when the folder cannot be read.
  */
 async function freeCopyName(dir: string, name: string, duplicate: boolean): Promise<string | null> {
-  const listing = await filesystemApi.readDirectory(dir)
+  // `C:` alone is the drive's current folder, `C:/` its root.
+  const listing = await filesystemApi.readDirectory(/^([a-z]:)?$/i.test(dir) ? `${dir}/` : dir)
   if (!listing.success) return null
   const taken = new Set(listing.data.map((entry) => entry.name.toLowerCase()))
   const dot = name.lastIndexOf('.')
@@ -751,8 +752,9 @@ export const useFileExplorerStore = create<FileExplorerState>((set, get) => ({
       }
     }
 
-    // What could not be moved stays cut, for another folder.
-    if (clipboard.type === 'cut') {
+    // What could not be moved stays cut, for another folder, unless the user copied
+    // something else meanwhile.
+    if (clipboard.type === 'cut' && get().clipboard === clipboard) {
       set({ clipboard: notMoved.length > 0 ? { type: 'cut', paths: notMoved } : null })
     }
 
@@ -769,7 +771,7 @@ export const useFileExplorerStore = create<FileExplorerState>((set, get) => ({
       const dir = lastSlash > 0 ? normalized.substring(0, lastSlash) : ''
       const fileName = normalized.substring(lastSlash + 1)
 
-      const newName = await freeCopyName(dir || '/', fileName, true)
+      const newName = await freeCopyName(dir, fileName, true)
       if (newName === null) {
         logCopyWithoutListing('file-explorer-store.duplicate', fileName)
         continue

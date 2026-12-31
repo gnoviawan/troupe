@@ -115,6 +115,20 @@ fn a_rename_onto_another_link_of_the_same_file_is_refused() {
     move_to(&at("a.txt"), &at("c.txt")).expect("a free name");
 }
 
+/// Two files whose names differ only in case are two files, where the disk tells them apart.
+#[test]
+fn a_rename_onto_a_file_in_another_case_is_refused() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let at = |name: &str| dir.path().join(name);
+    fs::write(at("a.txt"), "small").expect("a file");
+    if at("A.txt").exists() {
+        return; // This disk ignores case: there is no second file to lose.
+    }
+    fs::write(at("A.txt"), "large").expect("a file");
+    move_to(&at("a.txt"), &at("A.txt")).expect_err("the name is in use");
+    assert_eq!(fs::read_to_string(at("A.txt")).expect("kept"), "large");
+}
+
 /// Nothing is moved to the place of a host credential, also while it isn't there.
 #[test]
 fn a_rename_onto_an_absent_host_credential_is_refused() {

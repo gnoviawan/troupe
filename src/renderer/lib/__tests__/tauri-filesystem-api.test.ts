@@ -567,6 +567,15 @@ describe('tauriFilesystemApi', () => {
       expect(vi.mocked(readDir)).toHaveBeenCalledWith('/test/')
     })
 
+    it('does not rename into a folder it cannot list', async () => {
+      vi.mocked(readDir).mockRejectedValueOnce(new Error('denied'))
+
+      const result = await tauriFilesystemApi.renameFile('/test/a.txt', '/other/a.txt')
+
+      expect(result.success).toBe(false)
+      expect(vi.mocked(rename)).not.toHaveBeenCalled()
+    })
+
     it('lets a name change its case where both spellings are one file', async () => {
       vi.mocked(exists).mockResolvedValue(true)
 

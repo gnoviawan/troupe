@@ -123,7 +123,8 @@ const activeWatchers = new Map<string, () => void>()
 async function isTaken(oldPath: string, newPath: string): Promise<boolean> {
   if (oldPath === newPath) return false
   const cut = Math.max(newPath.lastIndexOf('/'), newPath.lastIndexOf('\\'))
-  const entries = await readDir(newPath.slice(0, cut + 1)).catch(() => [])
+  // Without the list a rename could replace something unseen: then it fails with this error.
+  const entries = await readDir(newPath.slice(0, cut + 1))
   if (entries.some((entry) => entry.name === newPath.slice(cut + 1))) return true
   return oldPath.toLowerCase() !== newPath.toLowerCase() && (await exists(newPath))
 }

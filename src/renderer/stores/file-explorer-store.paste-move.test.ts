@@ -298,6 +298,27 @@ describe('moving an open file with cut and paste', () => {
     expect(toast.error).toHaveBeenCalledWith('Could not move a.ts: "a.ts" already exists')
   })
 
+  it('leaves the clipboard alone when something else was copied meanwhile', async () => {
+    const copied = { type: 'copy' as const, paths: ['/project/src/c.ts'] }
+    mockApi.renameFile.mockImplementation(async () => {
+      useFileExplorerStore.setState({ clipboard: copied })
+      return { success: false, error: 'no', code: 'RENAME_ERROR' }
+    })
+
+    await cutAndPaste(['/project/src/a.ts'], '/project/lib')
+
+    expect(useFileExplorerStore.getState().clipboard).toEqual(copied)
+  })
+
+  it('lists the root of a drive, not its current folder', async () => {
+    useFileExplorerStore.setState({ selectedPaths: new Set(['C:/a.ts']) })
+
+    await useFileExplorerStore.getState().duplicateSelected()
+
+    expect(mockApi.readDirectory).toHaveBeenCalledWith('C:/')
+    expect(copies()).toEqual([['C:/a.ts', 'C:/a (copy).ts']])
+  })
+
   it('gives every duplicate a name of its own', async () => {
     listed('a.ts', 'a (copy).ts')
     useFileExplorerStore.setState({ selectedPaths: new Set(['/project/src/a.ts']) })
