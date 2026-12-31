@@ -253,6 +253,19 @@ fn a_launch_called_off_after_its_worktree_was_made_removes_it() {
     assert!(s.toasts.visible().iter().any(|t| t.title == removed));
 }
 
+/// A file copied into a folder that should be a link would make a real folder of it, and the link would never come.
+#[test]
+fn the_include_copy_names_the_projects_linked_folders() {
+    for dirs in [None, Some(vec!["node_modules".to_owned(), ".venv".to_owned()])] {
+        let mut s = ready(None);
+        let project = s.session.projects.store.projects.iter_mut().find(|p| p.id == "p-a").expect("alpha");
+        project.client.symlink_dirs = dirs.clone();
+        let (_, path) = made(&mut s);
+        let copies: Vec<_> = s.session.worktrees.sent.iter().filter(|r| r.path == "/worktree/copy-include-files").filter_map(|r| r.body.clone()).collect();
+        assert_eq!(copies, [json!({ "projectPath": "/w/alpha", "worktreePath": path, "symlinkDirs": dirs.unwrap_or_default() })]);
+    }
+}
+
 #[test]
 fn an_existing_worktree_launch_is_never_removed_when_called_off() {
     let mut s = ready(Some(vec![worktree("wt-1", "feat")]));

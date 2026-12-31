@@ -711,11 +711,13 @@ export const webServerWorktree = {
 
   async copyIncludeFiles(
     projectPath: string,
-    worktreePath: string
+    worktreePath: string,
+    symlinkDirs: string[]
   ): Promise<IpcResult<IncludeCopyResult>> {
     return postJson<IncludeCopyResult>('/worktree/copy-include-files', {
       projectPath,
-      worktreePath
+      worktreePath,
+      symlinkDirs
     })
   },
 
