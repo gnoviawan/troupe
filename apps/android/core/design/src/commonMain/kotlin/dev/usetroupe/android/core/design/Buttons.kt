@@ -334,7 +334,7 @@ fun ButtonRow(modifier: Modifier = Modifier, equal: Boolean = false, content: @C
             }
             val over = shared - line.sumOf { it.second }
             val growing = line.filter { over < 0 || it.first.parentData !== OwnWidth }.ifEmpty { line }
-            val spare = Math.floorDiv(over, growing.size)
+            val spare = over.floorDiv(growing.size)
             line.map { it.first.measure(Constraints.fixedWidth(it.second + if (it in growing) spare else 0)) }
         }
         val heights = placed.map { line -> line.maxOf { it.height } }
