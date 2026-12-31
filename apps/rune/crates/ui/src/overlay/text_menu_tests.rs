@@ -1,4 +1,4 @@
-//! The text field menu: a right-click on a field opens Copy, Cut, Paste and Select All with
+//! The text field menu: a right-click on a field opens Copy, Cut, Paste and Select all with
 //! React's enabled states, and each row acts on that field.
 
 use rune::{El, Env, Key, KeyEvent, Mods, Runtime, TextEdit, TextStyle, col, text_input};
@@ -84,10 +84,10 @@ fn a_right_click_on_a_field_opens_copy_cut_paste_and_select_all() {
         .filter(|e| e.role == "menuitem")
         .filter_map(|e| e.label)
         .collect();
-    assert_eq!(names, ["Copy", "Cut", "Paste", "Select All"]);
-    // No selection: Copy and Cut are off, Paste and Select All are on.
+    assert_eq!(names, ["Copy", "Cut", "Paste", "Select all"]);
+    // No selection: Copy and Cut are off, Paste and Select all are on.
     assert!(!item(&rt, "Copy").focusable && !item(&rt, "Cut").focusable);
-    assert!(item(&rt, "Paste").focusable && item(&rt, "Select All").focusable);
+    assert!(item(&rt, "Paste").focusable && item(&rt, "Select all").focusable);
     rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
     rt.frame(0.016);
     rt.frame(0.032);
@@ -98,7 +98,7 @@ fn a_right_click_on_a_field_opens_copy_cut_paste_and_select_all() {
 fn select_all_then_copy_and_cut_act_on_the_field() {
     let (mut rt, clipboard) = runtime("hello world");
     right_click(&mut rt, "field");
-    pick(&mut rt, "Select All");
+    pick(&mut rt, "Select all");
     assert!(!menu_open(&rt), "a row closes the menu");
     assert_eq!(rt.state.field.range(), (0, 11));
 
@@ -181,7 +181,7 @@ fn the_menu_key_opens_the_menu_on_the_focused_field() {
     rt.frame(0.032);
     rt.frame(0.048);
     assert!(menu_open(&rt), "the Menu key opens it");
-    pick(&mut rt, "Select All");
+    pick(&mut rt, "Select all");
     assert_eq!(rt.state.field.range(), (0, 11));
     assert_eq!(rt.state.secret.text, "hunter2", "the field below is untouched");
 }
@@ -210,7 +210,7 @@ fn a_menu_open_in_one_window_is_not_open_in_another() {
 fn a_row_left_from_before_another_window_opened_its_menu_does_nothing() {
     let (mut rt, _) = runtime("hello world");
     right_click(&mut rt, "field");
-    let key = item(&rt, "Select All").key.expect("keyed row");
+    let key = item(&rt, "Select all").key.expect("keyed row");
     let (x, y) = rt.find(&key).expect("row on screen");
     super::OPEN.with(|o| o.borrow_mut().as_mut().expect("a request").window = "chat".into());
     rt.pointer_down(x, y);

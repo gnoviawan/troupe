@@ -62,7 +62,7 @@ pub fn history_section(s: &State, t: &'static Tokens, cwd: &str) -> El {
     }
     let mut list = col().w_full().px(6.0);
     match summary {
-        None => list = list.child(quiet(t, "Loading...")),
+        None => list = list.child(quiet(t, "Loading…")),
         Some((recent, _)) if recent.is_empty() => list = list.child(quiet(t, "No commits yet")),
         Some((recent, count)) => {
             let now = now_ms();
@@ -186,7 +186,7 @@ fn history_tab(s: &State, t: &'static Tokens, id: &str, cwd: &str, layer: &mut V
     let count = if filtering { format!("{} of {all}", visible.len()) } else { format!("{all} {}", if all == 1 { "commit" } else { "commits" }) };
     let toolbar = toolbar(s, t, id, cwd, count, layer);
     let body = match s.session.history.log.get(cwd) {
-        None | Some(Read::Loading) => center_note(t, "Loading history..."),
+        None | Some(Read::Loading) => center_note(t, "Loading history…"),
         Some(Read::Failed(_)) => history_empty(t, true),
         Some(Read::Ready(commits)) if commits.is_empty() => history_empty(t, false),
         _ => {
@@ -405,8 +405,8 @@ fn toolbar(s: &State, t: &'static Tokens, tab_id: &str, cwd: &str, count: String
         .width(176.0)
         .open(s.overlays.is_open(SCOPE_MENU))
         .on_close(|s: &mut State| s.close(SCOPE_MENU))
-        .item(MenuItem::new("All branches").checked(scope == Scope::All).on_select(move |s: &mut State| s.set_history_scope(&all_cwd, Scope::All)))
-        .item(MenuItem::new("Current branch").checked(scope == Scope::Head).on_select(move |s: &mut State| s.set_history_scope(&head_cwd, Scope::Head)))
+        .item(MenuItem::new("All branches").picked(scope == Scope::All).on_select(move |s: &mut State| s.set_history_scope(&all_cwd, Scope::All)))
+        .item(MenuItem::new("Current branch").picked(scope == Scope::Head).on_select(move |s: &mut State| s.set_history_scope(&head_cwd, Scope::Head)))
         .build(t, layer, scope_trigger);
     let (edit_cwd, key_cwd, key_tab) = (cwd.to_owned(), cwd.to_owned(), tab_id.to_owned());
     let filter = ui::base::panel_styles::panel_field_h(t, &s.history_filters(cwd).query, "Filter by message, author or hash", false, 28.0)
@@ -429,14 +429,14 @@ fn toolbar(s: &State, t: &'static Tokens, tab_id: &str, cwd: &str, count: String
         .width(208.0)
         .open(s.overlays.is_open(AUTHOR_MENU))
         .on_close(|s: &mut State| s.close(AUTHOR_MENU))
-        .item(MenuItem::new("Any author").checked(current.is_none()).on_select(move |s: &mut State| {
+        .item(MenuItem::new("Any author").picked(current.is_none()).on_select(move |s: &mut State| {
             s.session.history.filters.entry(any_cwd.clone()).or_default().author = None;
             s.close(AUTHOR_MENU);
         }))
         .separator();
     for author in authors {
         let (pick, pick_cwd) = (author.clone(), cwd.to_owned());
-        author_menu = author_menu.item(MenuItem::new(author.clone()).checked(current.as_deref() == Some(author.as_str())).on_select(move |s: &mut State| {
+        author_menu = author_menu.item(MenuItem::new(author.clone()).picked(current.as_deref() == Some(author.as_str())).on_select(move |s: &mut State| {
             s.session.history.filters.entry(pick_cwd.clone()).or_default().author = Some(pick.clone());
             s.close(AUTHOR_MENU);
         }));
@@ -503,10 +503,11 @@ fn detail_pane(s: &State, t: &'static Tokens, cwd: &str, commit: &Commit) -> El 
     let first_file = detail.and_then(|d| d.files.first().cloned());
     let (open_cwd, open_hash) = (cwd.to_owned(), commit.hash.clone());
     let copy_hash = commit.hash.clone();
-    let copy = Button::new("Copy hash")
+    let (copy_label, copy_glyph) = s.copy_words(&commit.hash, "Copy hash");
+    let copy = Button::new(copy_label)
         .variant(ButtonVariant::Secondary)
         .size(ButtonSize::Sm)
-        .icon(glyph("Copy"))
+        .icon(copy_glyph)
         .build(t)
         .key("git-copy-hash")
         .on_press(move |s: &mut State, tx: &mut rune::Tx| s.history_copy_hash(&copy_hash, tx));
@@ -534,7 +535,7 @@ fn detail_pane(s: &State, t: &'static Tokens, cwd: &str, commit: &Commit) -> El 
     top = top
         .child(meta("Author", "User", author, false))
         .child(meta("Date", "Clock", commit_date(&commit.date, now_ms()), false))
-        .child(hash_row(t, commit, meta("Hash", "GitCommit", commit.hash.clone(), true)));
+        .child(hash_row(s, t, commit, meta("Hash", "GitCommit", commit.hash.clone(), true)));
     if !commit.parents.is_empty() {
         top = top.child(parents_row(t, cwd, commit));
     }
@@ -574,7 +575,7 @@ fn detail_pane(s: &State, t: &'static Tokens, cwd: &str, commit: &Commit) -> El 
                 );
             }
         }
-        _ => files = files.child(center_note(t, "Loading...").py(24.0)),
+        _ => files = files.child(center_note(t, "Loading…").py(24.0)),
     }
     let content = col()
         .w_full()
@@ -592,11 +593,12 @@ fn detail_pane(s: &State, t: &'static Tokens, cwd: &str, commit: &Commit) -> El 
 }
 
 /// The Hash row's full hash and its Copy full hash button.
-fn hash_row(t: &Tokens, commit: &Commit, hash: El) -> El {
+fn hash_row(s: &State, t: &Tokens, commit: &Commit, hash: El) -> El {
     let full = commit.hash.clone();
-    let copy = ui::base::panel_styles::quiet_icon_button(t, glyph("Copy"), "Copy full hash", 24.0, 12.0)
+    let (copy_help, copy_glyph) = s.copy_words(&commit.hash, "Copy full hash");
+    let copy = ui::base::panel_styles::quiet_icon_button(t, copy_glyph, "Copy full hash", 24.0, 12.0)
         .key("git-copy-full-hash")
-        .help("Copy full hash")
+        .help(copy_help)
         .on_press(move |s: &mut State, tx: &mut rune::Tx| s.history_copy_hash(&full, tx));
     row().w_full().gap(6.0).items_center().child(hash.min_w(0.0)).child(copy)
 }
@@ -668,7 +670,7 @@ fn commit_diff(s: &State, t: &'static Tokens, id: &str, path: &str, commit: &str
                 s.session.history.diffs.remove(&retry);
             })
         }
-        _ => center_note(t, "Loading diff..."),
+        _ => center_note(t, "Loading diff…"),
     };
     col().key(format!("tab-body-{id}")).w_full().grow(1.0).min_h(0.0).child(header).child(body)
 }

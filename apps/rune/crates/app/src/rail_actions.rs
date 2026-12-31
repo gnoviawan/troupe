@@ -75,12 +75,6 @@ impl State {
         self.session.workspace.step(WorkspaceEvent::MoveTabToNewSplit(tab, from, pane.to_owned(), position));
     }
 
-    /// `onCopyPath`: the path on the clipboard, with a toast.
-    pub(crate) fn copy_path(&mut self, path: &str, tx: &mut Tx) {
-        tx.copy(path.to_owned());
-        self.toasts.push(self.now, ToastKind::Success, "Path copied", Some(path));
-    }
-
     /// `onOpenInFileExplorer`: the folder in the system file manager when the host is this
     /// machine (the desktop app on its own server); a browser, or a remote host whose folders
     /// are not here, copies the path instead (`WEB_UNSUPPORTED`).
@@ -93,7 +87,9 @@ impl State {
             }
             return;
         }
-        self.copy_path(path, tx);
+        // The row said Show in File Manager: say that it copied the path instead.
+        tx.copy(path.to_owned());
+        self.toasts.push(self.now, ToastKind::Success, "Path copied", Some(path));
     }
 }
 

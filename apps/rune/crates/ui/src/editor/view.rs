@@ -125,7 +125,7 @@ pub fn view_with<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static Toke
     }
     match &doc.load {
         model::editor::Load::Loading => {
-            return Some(body.child(col().grow(1.0).w_full().center().child(text("Loading...").font(TEXT_SM).color(c.muted_foreground))));
+            return Some(body.child(col().grow(1.0).w_full().center().child(text("Loading…").font(TEXT_SM).color(c.muted_foreground))));
         }
         model::editor::Load::Unavailable(why) => return Some(body.child(super::unavailable::unavailable::<S>(t, path, why, host.reveal))),
         model::editor::Load::Ready => {}

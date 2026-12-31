@@ -660,7 +660,7 @@ pub use host::Host;
 pub use model::notify as notifications;
 pub use notify::{Notifier, set_notifier};
 pub use push::{DeepLink, ValidatedPush, build_deep_link, parse_deep_link, parse_push_payload};
-pub use settings_about::{LogActions, set_build_version, set_log_actions, set_switch_back};
+pub use settings_about::{COPY_LOG, LogActions, set_build_version, set_log_actions, set_switch_back};
 pub use crash_screen::set_recovered_hook as set_panic_recovered_hook;
 pub use updater::{ShellHooks, UpdaterHooks, set_updater, updater_available};
 pub use view::view;

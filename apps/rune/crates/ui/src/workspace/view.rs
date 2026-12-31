@@ -705,7 +705,7 @@ fn new_tab_menu<S: 'static>(ctx: &Ctx<'_, S>, pane: &str, layer: &mut Vec<El>) -
 }
 
 /// The aggregate bulk-close confirmation (`WorkspaceCloseDialogs`): one dialog covers the
-/// whole target list, with Save & Close / Don't Save when dirty editors are among it.
+/// whole target list, with Save and close / Don't Save when dirty editors are among it.
 fn bulk_close_dialog<S: 'static>(ctx: &Ctx<'_, S>, layer: &mut Vec<El>) {
     let Some(bulk) = ctx.ws.bulk_close.as_ref() else { return };
     let mut parts = Vec::new();
@@ -716,19 +716,21 @@ fn bulk_close_dialog<S: 'static>(ctx: &Ctx<'_, S>, layer: &mut Vec<El>) {
         parts.push(format!("{} file{} unsaved changes", bulk.dirty_paths.len(), if bulk.dirty_paths.len() == 1 { " has" } else { "s have" }));
     }
     let tabs = bulk.tabs.len();
-    let message = format!("Close {} tab{}? {}.", tabs, if tabs == 1 { "" } else { "s" }, parts.join("; "));
+    let title = format!("Close {tabs} tab{}?", if tabs == 1 { "" } else { "s" });
+    let message = format!("{}.", parts.join("; "));
     let dirty = !bulk.dirty_paths.is_empty();
     let lens = ctx.lens;
-    let mut dialog = ConfirmDialog::new("bulk-close-tabs", "Close Tabs", message)
-        .confirm_label(if dirty { "Save & Close" } else { "Close" })
+    let mut dialog = ConfirmDialog::new("bulk-close-tabs", title, message)
+        .confirm_label(if dirty { "Save and close" } else { "Close" })
         .cancel_label("Cancel")
         .variant(ConfirmVariant::Danger)
         .loading(bulk.saving)
+        .loading_label("Saving…")
         .open(true)
         .on_cancel(move |s: &mut S| lens(s).bulk_close_cancel())
         .on_confirm(move |s: &mut S| lens(s).bulk_close_confirm());
     if dirty {
-        dialog = dialog.secondary("Don't Save", move |s: &mut S| lens(s).bulk_close_discard());
+        dialog = dialog.secondary("Don't save", move |s: &mut S| lens(s).bulk_close_discard());
     }
     dialog.build(ctx.t, layer);
 }
@@ -741,8 +743,8 @@ fn unsaved_dialog<S: 'static>(ctx: &Ctx<'_, S>, layer: &mut Vec<El>) {
     let lens = ctx.lens;
     ConfirmDialog::new(
         "unsaved-changes",
-        "Unsaved Changes",
-        format!("Save changes to \"{}\" before closing?", chrome::file_name(path)),
+        format!("Save changes to \"{}\"?", chrome::file_name(path)),
+        "They are lost if you discard them.",
     )
     .confirm_label("Save")
     .cancel_label("Cancel")

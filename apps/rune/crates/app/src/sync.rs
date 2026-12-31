@@ -1720,7 +1720,7 @@ impl State {
                     self.rename_terminal(&terminal_id, &name)
                 }
                 ui::workspace::Request::KillTerminal { terminal_id } => {
-                    self.kill_terminal_process(&terminal_id)
+                    self.ask_kill_terminal(terminal_id)
                 }
                 ui::workspace::Request::ReloadChat { session_id } => self.reload_chat(&session_id),
                 ui::workspace::Request::PopOutChat { session_id } => self.pop_out_chat(&session_id),

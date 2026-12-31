@@ -121,6 +121,8 @@ pub struct TerminalUi {
     pub assist: Option<crate::term_menu::Assist>,
     /// "Close Terminal"'s "Don't ask again" box.
     pub close_remember: bool,
+    /// The terminal whose Kill process waits for its confirm.
+    pub killing: Option<String>,
     /// Assist runs asked for so far, which numbers the next one's request.
     pub(crate) assist_seq: u64,
     /// Restarts waiting for their new PTY: the spawn call and the terminal it replaces.

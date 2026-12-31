@@ -166,14 +166,15 @@ fn a_double_click_opens_the_rows_first_file() {
 }
 
 #[test]
-fn cmd_c_copies_the_full_hash_with_a_toast() {
+fn cmd_c_copies_the_full_hash_and_the_button_says_so() {
     let clipboard = rune::clipboard::memory();
     let (mut rt, _) = history();
     rt.use_clipboard(&clipboard);
     tap(&mut rt, &row_key(B));
     key(&mut rt, Key::Command('c'), cmd());
     assert_eq!(clipboard.text().as_deref().map(String::as_str), Some(B));
-    assert!(toasts(&rt).contains(&"Copied bbbbbbb".to_owned()), "{:?}", toasts(&rt));
+    assert_eq!(rt.state.copy_words(B, "Copy hash").0, "Copied", "the button shows it");
+    assert!(toasts(&rt).is_empty(), "{:?}", toasts(&rt));
 }
 
 #[test]
@@ -223,7 +224,8 @@ fn the_detail_copies_the_hash_from_either_button() {
     clipboard.set_text("");
     tap(&mut rt, "git-copy-full-hash");
     assert_eq!(clipboard.text().as_deref().map(String::as_str), Some(B));
-    assert!(toasts(&rt).contains(&"Copied bbbbbbb".to_owned()), "{:?}", toasts(&rt));
+    assert_eq!(rt.state.copy_words(B, "Copy hash").0, "Copied", "the button shows it");
+    assert!(toasts(&rt).is_empty(), "{:?}", toasts(&rt));
 }
 
 #[test]

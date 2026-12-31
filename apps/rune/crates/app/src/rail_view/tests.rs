@@ -291,7 +291,7 @@ fn a_folded_rows_delete_confirm_names_the_rows_title() {
         .expect("Delete chat");
     tap(&mut rt, &delete);
     let texts: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).collect();
-    assert!(texts.iter().any(|t| t == "Delete “switch test”? This action cannot be undone."), "{texts:?}");
+    assert!(texts.iter().any(|t| t == "Delete “switch test”?"), "{texts:?}");
 }
 
 #[test]

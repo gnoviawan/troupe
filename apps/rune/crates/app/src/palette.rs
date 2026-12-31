@@ -80,41 +80,41 @@ impl State {
 /// tab and SSH rows are desktop-app only (`isTauriContext()`).
 pub(crate) fn rows(s: &State, phone: bool) -> Vec<Row> {
     use Category::{Navigation, Projects, Tools, Workspace};
-    let mut out = vec![command("new-terminal", Workspace, "New Terminal", "Open a new shell in the active pane", &["shell", "console", "pty", "workspace"])];
+    let mut out = vec![command("new-terminal", Workspace, "New terminal", "Open a new shell in the active pane", &["shell", "console", "pty", "workspace"])];
     if let Some(profiles) = s.settings.get("terminalProfiles").as_array() {
         for p in profiles {
             let field = |k: &str| p.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
             let (id, name, shell) = (field("id"), field("name"), field("shell"));
             let args = p.get("args").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str);
             let line = std::iter::once(if shell.is_empty() { "Default shell" } else { shell.as_str() }).chain(args).collect::<Vec<_>>().join(" ");
-            let mut row = command(format!("terminal-profile-{id}"), Workspace, format!("New Terminal: {name}"), line, &["profile", "shell", "terminal"]);
+            let mut row = command(format!("terminal-profile-{id}"), Workspace, format!("New terminal: {name}"), line, &["profile", "shell", "terminal"]);
             row.keywords.extend([name, shell]);
             out.push(row);
         }
     }
     if phone {
-        out.push(command("new-project", Workspace, "New Project", "Create a new project workspace", &["project", "create", "new", "workspace", "folder"]));
+        out.push(command("new-project", Workspace, "New project", "Create a new project workspace", &["project", "create", "new", "workspace", "folder"]));
     }
     let mut chat = command("new-chat", Workspace, "New chat", "Start a new chat in the active pane", &["agent", "ai", "claude", "codex", "prompt", "chat", "new"]);
     chat.shortcut = s.shortcut_label("newTerminal");
     out.push(chat);
     out.push(command("new-quick-chat", Workspace, "New quick chat", "Start a chat that has no project", &["agent", "ai", "chat", "quick", "scratch", "no project", "new"]));
     out.push(command("launch-agent", Workspace, "Launch agent", "Open a CLI agent's TUI in the active pane", &["agent", "ai", "claude", "codex", "gemini", "cursor", "opencode", "cli"]));
-    out.push(command("save-snapshot", Workspace, "Save Workspace Snapshot", "Capture the current workspace layout", &["snapshot", "checkpoint", "layout", "save"]));
+    out.push(command("save-snapshot", Workspace, "Save workspace snapshot", "Capture the current workspace layout", &["snapshot", "checkpoint", "layout", "save"]));
     if !phone {
-        out.push(command("open-canvas", Workspace, "Open Canvas", "Open the project's .figcraft design document as a canvas tab", &["canvas", "figcraft", "design", "drawing", "vector"]));
+        out.push(command("open-canvas", Workspace, "Open canvas", "Open the project's .figcraft design document as a canvas tab", &["canvas", "figcraft", "design", "drawing", "vector"]));
     }
     if s.shortcuts.platform.desktop {
-        let mut browser = command("new-browser-tab", Workspace, "New Browser Tab", "Open a browser tab in the active pane", &["web", "url", "workspace"]);
+        let mut browser = command("new-browser-tab", Workspace, "New browser tab", "Open a browser tab in the active pane", &["web", "url", "workspace"]);
         browser.shortcut = s.shortcut_label("newBrowserTab");
         out.push(browser);
     }
-    out.push(command("open-project-settings", Navigation, "Project Settings", "Configure the active project workspace", &["settings", "project", "configure", "config"]));
-    out.push(command("open-app-preferences", Navigation, "App Preferences", "Open global application preferences", &["preferences", "prefs", "settings", "app", "global"]));
+    out.push(command("open-project-settings", Navigation, "Project settings", "Configure the active project workspace", &["settings", "project", "configure", "config"]));
+    out.push(command("open-app-preferences", Navigation, "App preferences", "Open global application preferences", &["preferences", "prefs", "settings", "app", "global"]));
     out.push(command(
         "open-comu-preferences",
         Navigation,
-        "Computer Use Settings",
+        "Computer Use settings",
         "Configure Troupe Comu allowed apps, cursor, and system permissions",
         &["comu", "computer use", "desktop", "permissions", "accessibility"],
     ));
@@ -132,11 +132,11 @@ pub(crate) fn rows(s: &State, phone: bool) -> Vec<Row> {
         });
     }
     if s.active_project().is_some() {
-        let mut history = command("open-command-history", Tools, "Command History", "Review and reuse recent terminal commands", &["history", "recent", "terminal", "commands", "shell"]);
+        let mut history = command("open-command-history", Tools, "Command history", "Review and reuse recent terminal commands", &["history", "recent", "terminal", "commands", "shell"]);
         history.shortcut = s.shortcut_label("commandHistory");
         out.push(history);
     }
-    let mut themes = command("change-color-theme", Tools, "Change Color Theme", "Preview and apply a UI color theme", &["theme", "color", "appearance", "palette", "dark", "dracula", "nord"]);
+    let mut themes = command("change-color-theme", Tools, "Change color theme", "Preview and apply a UI color theme", &["theme", "color", "appearance", "palette", "dark", "dracula", "nord"]);
     themes.shortcut = s.shortcut_label("colorThemePicker");
     out.push(themes);
     if !phone {

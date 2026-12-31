@@ -129,12 +129,10 @@ pub(crate) fn actions_sheet(s: &State, t: &'static Tokens, window: (f32, f32), l
         });
     }
     let reference = rail_menus::chat_reference(s, &chat);
-    let copied = id.clone();
     rows.push(mobile::sheet_row(t, glyph("Copy"), "Copy chat reference", false).key("recents-copy").on_press(
         move |s: &mut State, tx: &mut Tx| {
             tx.copy(reference.clone());
             s.close(RECENTS);
-            s.toasts.push(s.now, ui::overlay::ToastKind::Success, "Chat reference copied", Some(&copied));
         },
     ));
     if let Some((tab, _)) = open_chat_tabs(s).into_iter().find(|(_, session)| chat.shows(session)) {

@@ -278,8 +278,8 @@ fn repo_select(s: &State, t: &'static Tokens, cwd: &str, filter: &ListFilter, or
         .placement(Placement::BottomStart)
         .open(s.overlays.is_open(REPO_SELECT))
         .on_close(|s: &mut State| s.close(REPO_SELECT))
-        .item(MenuItem::new(origin.to_owned()).checked(filter.repo == RepoSlot::Origin).on_select(pick(RepoSlot::Origin)))
-        .item(MenuItem::new(format!("{upstream} (upstream)")).checked(filter.repo == RepoSlot::Upstream).on_select(pick(RepoSlot::Upstream)));
+        .item(MenuItem::new(origin.to_owned()).picked(filter.repo == RepoSlot::Origin).on_select(pick(RepoSlot::Origin)))
+        .item(MenuItem::new(format!("{upstream} (upstream)")).picked(filter.repo == RepoSlot::Upstream).on_select(pick(RepoSlot::Upstream)));
     row().key("github-repo").w_full().h(if touch { 44.0 } else { 32.0 }).px(10.0).items_center().child(menu.build(t, layer, trigger))
 }
 
@@ -311,7 +311,7 @@ fn choice_menu(
     for (v, label) in options {
         let pick = on_pick.clone();
         let here = v == value;
-        menu = menu.item(MenuItem::new(label).checked(here).on_select(move |s: &mut State| {
+        menu = menu.item(MenuItem::new(label).picked(here).on_select(move |s: &mut State| {
             s.close(key);
             pick(s, &v);
         }));

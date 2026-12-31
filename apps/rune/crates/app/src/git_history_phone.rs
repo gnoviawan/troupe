@@ -54,7 +54,7 @@ pub fn body(s: &State, t: &'static Tokens, id: &str, cwd: &str) -> El {
         .single_line()
         .align_y(rune::Align::Center)
         .label("Filter commits")
-        .placeholder("Filter commits...".to_owned(), c.muted_foreground)
+        .placeholder("Filter commits…".to_owned(), c.muted_foreground)
         .color(c.foreground)
         .w_full()
         .h(44.0)
@@ -99,7 +99,7 @@ fn list(s: &State, t: &'static Tokens, id: &str, cwd: &str) -> El {
     // the rows, so the full-list graph stays hidden, as `history_tab` does.
     let filtering = !query.is_empty() || filters.author.is_some();
     match s.session.history.log.get(cwd) {
-        None | Some(Read::Loading) => note(t, "Loading history..."),
+        None | Some(Read::Loading) => note(t, "Loading history…"),
         Some(Read::Failed(_)) => empty(t, true),
         Some(Read::Ready(commits)) if commits.is_empty() => empty(t, false),
         Some(Read::Ready(commits)) => {

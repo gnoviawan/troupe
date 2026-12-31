@@ -74,6 +74,9 @@ pub(crate) fn table_menu_row_key(key: &str) -> Option<&str> {
 }
 
 /// Whether a Markdown Copy button shows its Copied tick in this frame.
+/// How long a copy button shows its tick, in seconds.
+const COPY_TICK: f64 = 1.5;
+
 pub(crate) fn copied(s: &State) -> ui::markdown::Copied {
     let (ticks, now) = (s.session.chat.copy_ticks.clone(), s.now);
     Rc::new(move |key: &str| ticks.get(key).is_some_and(|until| *until > now))
@@ -88,7 +91,7 @@ pub(crate) fn on_copy() -> ui::markdown::OnCopy<State> {
         tx.copy(text);
         let now = s.now;
         s.session.chat.copy_ticks.retain(|_, until| *until > now);
-        s.session.chat.copy_ticks.insert(key.to_owned(), now + 1.5);
+        s.session.chat.copy_ticks.insert(key.to_owned(), now + COPY_TICK);
         tx.wake_after(std::time::Duration::from_secs_f64(1.5));
     })
 }
@@ -576,6 +579,22 @@ fn reload_confirm(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
 }
 
 impl State {
+    /// A copy that landed from the button `key`: its label reads "Copied" for a moment, where the
+    /// user is looking ([`copy_words`](Self::copy_words)), instead of a toast.
+    pub fn mark_copied(&mut self, key: &str, tx: &mut rune::Tx) {
+        let until = self.now + COPY_TICK;
+        self.session.chat.copy_ticks.insert(key.to_owned(), until);
+        tx.wake_at(until);
+        // The button keeps its name, so a screen reader hears the result here.
+        tx.announce("Copied", rune::LiveRegion::Polite);
+    }
+
+    /// The label and glyph of the copy button `key`: `idle`, or a tick and "Copied" just after.
+    pub(crate) fn copy_words<'a>(&self, key: &str, idle: &'a str) -> (&'a str, &'static rune::Icon) {
+        let ticked = self.session.chat.copy_ticks.get(key).is_some_and(|until| *until > self.now);
+        if ticked { ("Copied", &theme::icons::CHECK) } else { (idle, &theme::icons::COPY) }
+    }
+
     /// `requestExternalLinkOpen`: ask before opening `url`; a second request while one waits,
     /// or an empty link, asks nothing.
     pub(crate) fn request_link_open(&mut self, url: &str) {

@@ -28,7 +28,7 @@ pub fn view<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static Tokens, p
     let c = &t.colors;
     let body = col().key(format!("viewer-{path}")).w_full().grow(1.0).min_h(0.0).fill(c.background);
     Some(match &viewer.load {
-        Load::Loading => body.child(col().grow(1.0).w_full().center().child(text("Loading...").font(TEXT_XS).color(c.muted_foreground))),
+        Load::Loading => body.child(col().grow(1.0).w_full().center().child(text("Loading…").font(TEXT_XS).color(c.muted_foreground))),
         Load::Unavailable(why) => body.child(crate::editor::unavailable::<S>(t, path, why, reveal)),
         Load::Ready { size, content: Content::Image(image) } => body.child(image_view(t, lens, path, viewer, image, *size)),
         Load::Ready { content: Content::Pdf(doc), .. } => body.child(pdf_view(get, lens, t, path, viewer, doc)),

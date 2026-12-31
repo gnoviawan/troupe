@@ -242,7 +242,7 @@ pub(crate) fn confirm(s: &State, t: &'static theme::Tokens, layer: &mut Vec<rune
     };
     // `hasActiveTerminalSessions`: a terminal this client runs closes with the restart.
     let terminals = !s.session.terms.sessions.sessions.is_empty();
-    ui::overlay::ConfirmDialog::new(INSTALL_CONFIRM, "Install update", copy::install_confirm(&version, terminals))
+    ui::overlay::ConfirmDialog::new(INSTALL_CONFIRM, "Install the update?", copy::install_confirm(&version, terminals).trim_end_matches(" Continue?"))
         .confirm_label(copy::INSTALL_LABEL)
         .cancel_label("Not now")
         .open(true)
