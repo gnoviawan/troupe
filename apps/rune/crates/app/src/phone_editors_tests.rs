@@ -441,3 +441,60 @@ fn only_the_newest_read_of_the_files_folder_counts() {
         assert_eq!(written(&rt.state), ["/w/alpha/docs"], "a move is stored: {late:?} {old_first}");
     }
 }
+
+/// The pixels of the icon at the start of the row that shows `name`.
+fn icon_pixels(rt: &Runtime<State>, name: &str) -> Vec<u8> {
+    let row = rows(&rt.state).into_iter().find(|r| label(&rt.state, &r.tab) == name).unwrap_or_else(|| panic!("no row {name}"));
+    let key = format!("drawer-editor-{}", row.tab.id());
+    let [x, y, _, h] = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(&key) && !e.exiting).expect("the row").rect;
+    let (w, tall) = (390u32, 844u32);
+    let scene = rune::render::cpu_boot::Scene::new(&rt.instances, &rt.text.atlas, &rt.images, (w, tall), rt.clear_color())
+        .srgb_blend(true)
+        .fade_stops(rt.fade_stops());
+    let mut px = vec![0u8; (w * tall * 4) as usize];
+    rune::render::cpu_boot::paint(&scene, &mut rune::render::cpu_boot::Target::new(&mut px, w, tall), 1).expect("the CPU canvas draws it");
+    // 16 points of padding, then the 16 point icon, in the middle of the row.
+    let (left, top) = ((x + 16.0) as u32, (y + h / 2.0 - 8.0) as u32);
+    (top..top + 16).flat_map(|row| px[((row * w + left) * 4) as usize..((row * w + left + 16) * 4) as usize].to_vec()).collect()
+}
+
+/// In a list of open files the icon tells a script from a style sheet at a glance, as it does in the file tree.
+#[test]
+fn a_files_row_shows_the_icon_of_its_type() {
+    let mut rt = drawer(|s| {
+        for path in ["/w/alpha/main.rs", "/w/alpha/src/lib.rs", "/w/alpha/tool.py", "/w/alpha/notes.unknownext"] {
+            s.session.workspace.step(Event::AddEditorTab(path.into(), None));
+        }
+        // The active row has a ground of its own: it is none of the files.
+        s.session.workspace.step(Event::AddGitTab("/w/alpha".into(), None));
+    });
+    for _ in 0..20 {
+        rt.frame(0.1);
+    }
+    let [rust, other_rust, python, plain] = ["main.rs", "lib.rs", "tool.py", "notes.unknownext"].map(|name| icon_pixels(&rt, name));
+    assert!(rust == other_rust, "two Rust files share an icon");
+    assert!(rust != python, "a Rust and a Python file do not");
+    assert!(rust != plain && python != plain, "a known type does not get the plain file icon");
+}
+
+/// A long file name must not push the row's Close off the narrow drawer.
+#[test]
+fn a_long_file_name_is_cut_and_its_close_stays_on_screen() {
+    let name = "a-component-with-a-very-long-descriptive-name-that-never-fits-a-phone.stories.tsx";
+    let mut rt = drawer(|s| {
+        s.session.workspace.step(Event::AddEditorTab(format!("/w/alpha/{name}"), None));
+    });
+    for _ in 0..10 {
+        rt.frame(0.1);
+    }
+    let id = rows(&rt.state).remove(0).tab.id().to_owned();
+    let elements = rt.elements();
+    let find = |key: String| elements.iter().find(|e| e.key.as_deref() == Some(&key) && !e.exiting).unwrap_or_else(|| panic!("no {key}"));
+    let row = find(format!("drawer-editor-{id}"));
+    let words = elements.iter().find(|e| e.text.as_deref() == Some(name) && e.path.starts_with(&row.path)).expect("the name");
+    let close = find(format!("drawer-editor-close-{id}")).rect;
+    let drawer = find(crate::DRAWER.to_owned()).rect;
+    assert!(words.text_cut, "the name is cut");
+    assert!(words.rect[0] + words.rect[2] <= close[0], "before Close: {:?} {close:?}", words.rect);
+    assert!(close[2] >= 44.0 && close[0] + close[2] <= drawer[0] + drawer[2], "Close is whole, in the drawer: {close:?} {drawer:?}");
+}

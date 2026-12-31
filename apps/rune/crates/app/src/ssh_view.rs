@@ -135,7 +135,7 @@ pub fn workspace(s: &State, t: &'static Tokens, caption: f32) -> El {
         Some(session) => session_view(s, t, session),
         None => crate::ssh_hosts_view::hosts_view(s, t),
     };
-    col().key("ssh-workspace").grow(1.0).h_full().min_w(0.0).fill(c.background).child(header).child(body)
+    col().key("ssh-workspace").grow(1.0).h_full().min_w(0.0).fill(ui::glass::pane(c.background)).child(header).child(body)
 }
 
 fn tab_chip(t: &Tokens, id: &str, label: &str, active: bool, status: Option<rune::Color>, closable: bool) -> El {

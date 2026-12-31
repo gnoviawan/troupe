@@ -5,7 +5,10 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
+
+use futures::future::{BoxFuture, FutureExt, Shared};
 
 use super::{ClaudeAgentService, ClaudeAuthMode, ANTHROPIC_API_KEY_ENV, CLAUDE_CONFIG_DIR_ENV};
 use crate::acp::claude_accounts::usage::{
@@ -105,14 +108,155 @@ impl ClaudeUsageProbe for SystemClaudeUsageProbe {
     }
 }
 
-/// Latest read per Account id.
-pub(super) type UsageCache = parking_lot::Mutex<HashMap<String, ClaudeAccountUsage>>;
+type RunningRead = Shared<BoxFuture<'static, ClaudeAccountUsage>>;
+
+/// The read shown for an Account, and when a probe last ran for it. A failed
+/// probe keeps the last good read and only moves `attempted_at`.
+struct CachedRead {
+    usage: ClaudeAccountUsage,
+    attempted_at: i64,
+}
+
+#[derive(Default)]
+struct Entry {
+    last: Option<CachedRead>,
+    /// The number of the running probe, and the future every caller joins.
+    running: Option<(u64, RunningRead)>,
+}
+
+/// The usage reads of every Account. One probe runs per Account at a time.
+#[derive(Default)]
+pub(super) struct UsageBook {
+    entries: parking_lot::Mutex<HashMap<String, Entry>>,
+    started: std::sync::atomic::AtomicU64,
+}
+
+impl UsageBook {
+    /// Drop what is known of an Account whose login changed. A probe running
+    /// now still answers its callers, but its result is not kept.
+    pub(super) fn forget(&self, account_id: &str) {
+        self.entries.lock().remove(account_id);
+    }
+
+    /// Drop a `signed_out` read of an Account whose login probe now confirms a
+    /// sign-in. The read is older than the login.
+    pub(super) fn forget_signed_out(&self, account_id: &str) {
+        let mut entries = self.entries.lock();
+        let signed_out = entries
+            .get(account_id)
+            .and_then(|entry| entry.last.as_ref())
+            .is_some_and(|read| read.usage.status == ClaudeUsageStatus::SignedOut);
+        if signed_out {
+            entries.remove(account_id);
+            log::info!("[claude-accounts] dropped a signed-out usage read after a sign-in");
+        }
+    }
+
+    fn is_stale(&self, account_id: &str, now: i64, max_age_ms: i64) -> bool {
+        self.entries
+            .lock()
+            .get(account_id)
+            .and_then(|entry| entry.last.as_ref())
+            .is_none_or(|read| {
+                now.saturating_sub(read.attempted_at) >= millis(USAGE_MIN_AGE)
+                    && now.saturating_sub(read.usage.checked_at) >= max_age_ms
+            })
+    }
+
+    fn read(&self, account_id: &str) -> Option<ClaudeAccountUsage> {
+        let entries = self.entries.lock();
+        let read = entries.get(account_id)?.last.as_ref()?;
+        Some(read.usage.clone())
+    }
+
+    /// Join the Account's running probe, or start one. The probe runs in its
+    /// own task, so a caller that goes away still leaves its read behind.
+    fn join_or_start(
+        self: &Arc<Self>,
+        account_id: String,
+        dir: Option<PathBuf>,
+        probe: Arc<dyn ClaudeUsageProbe>,
+    ) -> RunningRead {
+        let mut entries = self.entries.lock();
+        let entry = entries.entry(account_id.clone()).or_default();
+        if let Some((_, running)) = &entry.running {
+            return running.clone();
+        }
+        let number = self
+            .started
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let book = Arc::clone(self);
+        let id = account_id.clone();
+        let task = tokio::spawn(async move {
+            let checked_at = chrono::Utc::now().timestamp_millis();
+            let probed = std::panic::AssertUnwindSafe(probe.probe(dir.as_deref()))
+                .catch_unwind()
+                .await
+                .unwrap_or_else(|_| {
+                    log::error!("[claude-accounts] the usage probe panicked");
+                    Err(PROBE_STOPPED.to_string())
+                });
+            let usage = match probed {
+                Ok(output) => parse_probe_output(&id, &output, checked_at),
+                Err(message) => ClaudeAccountUsage::error(&id, message, checked_at),
+            };
+            book.finish(&id, number, usage.clone());
+            usage
+        });
+        let running = async move {
+            task.await.unwrap_or_else(|_| {
+                let now = chrono::Utc::now().timestamp_millis();
+                ClaudeAccountUsage::error(&account_id, PROBE_STOPPED, now)
+            })
+        }
+        .boxed()
+        .shared();
+        entry.running = Some((number, running.clone()));
+        running
+    }
+
+    /// Keep a finished read, unless the Account was forgotten while it ran.
+    fn finish(&self, account_id: &str, number: u64, usage: ClaudeAccountUsage) {
+        let mut entries = self.entries.lock();
+        let Some(entry) = entries
+            .get_mut(account_id)
+            .filter(|entry| entry.running.as_ref().map(|(running, _)| *running) == Some(number))
+        else {
+            return;
+        };
+        entry.running = None;
+        let attempted_at = usage.checked_at;
+        match &mut entry.last {
+            Some(last)
+                if usage.status == ClaudeUsageStatus::Error
+                    && last.usage.status == ClaudeUsageStatus::Ok =>
+            {
+                last.attempted_at = attempted_at;
+            }
+            last => {
+                *last = Some(CachedRead {
+                    usage,
+                    attempted_at,
+                });
+            }
+        }
+    }
+}
+
+const PROBE_STOPPED: &str = "The Claude usage check stopped unexpectedly";
+
+fn millis(duration: Duration) -> i64 {
+    i64::try_from(duration.as_millis()).unwrap_or(i64::MAX)
+}
 
 impl ClaudeAgentService {
     /// Usage of every Account, in list order. Reads younger than 5 minutes
     /// come from the cache; `force` refreshes reads older than 60 seconds.
+    /// A failed read does not replace an earlier good one, and callers at the
+    /// same time share one probe per Account.
     pub async fn accounts_usage(&self, force: bool) -> Result<Vec<ClaudeAccountUsage>, String> {
-        let snapshot = self.account_store()?.snapshot()?;
+        let store = self.account_store()?;
+        let snapshot = store.snapshot()?;
         let now = chrono::Utc::now().timestamp_millis();
         if self.auth_mode().ok() == Some(ClaudeAuthMode::ApiKey) {
             return Ok(snapshot
@@ -128,35 +272,21 @@ impl ClaudeAgentService {
                 })
                 .collect());
         }
-        let max_age = if force { USAGE_MIN_AGE } else { USAGE_MAX_AGE };
-        let max_age_ms = i64::try_from(max_age.as_millis()).unwrap_or(i64::MAX);
-        let stale: Vec<(String, Option<PathBuf>)> = {
-            let cache = self.usage_cache.lock();
-            snapshot
-                .profiles
-                .iter()
-                .filter(|a| {
-                    cache
-                        .get(&a.id)
-                        .is_none_or(|u| now.saturating_sub(u.checked_at) >= max_age_ms)
-                })
-                .map(|a| {
-                    (
-                        a.id.clone(),
-                        self.account_store().ok().and_then(|s| s.config_dir(&a.id)),
-                    )
-                })
-                .collect()
-        };
-        if !stale.is_empty() {
-            let reads = futures::future::join_all(stale.iter().map(|(id, dir)| async move {
-                let checked_at = chrono::Utc::now().timestamp_millis();
-                match self.usage_probe.probe(dir.as_deref()).await {
-                    Ok(output) => parse_probe_output(id, &output, checked_at),
-                    Err(message) => ClaudeAccountUsage::error(id, message, checked_at),
-                }
-            }))
-            .await;
+        let max_age_ms = millis(if force { USAGE_MIN_AGE } else { USAGE_MAX_AGE });
+        let reads: Vec<RunningRead> = snapshot
+            .profiles
+            .iter()
+            .filter(|row| self.usage.is_stale(&row.id, now, max_age_ms))
+            .map(|row| {
+                self.usage.join_or_start(
+                    row.id.clone(),
+                    store.config_dir(&row.id),
+                    Arc::clone(&self.usage_probe),
+                )
+            })
+            .collect();
+        let reads = futures::future::join_all(reads).await;
+        if !reads.is_empty() {
             let failed = reads
                 .iter()
                 .filter(|u| u.status == ClaudeUsageStatus::Error)
@@ -165,16 +295,16 @@ impl ClaudeAgentService {
                 "[claude-accounts] usage read for {} accounts ({failed} failed)",
                 reads.len()
             );
-            let mut cache = self.usage_cache.lock();
-            for usage in reads {
-                cache.insert(usage.account_id.clone(), usage);
-            }
         }
-        let cache = self.usage_cache.lock();
         Ok(snapshot
             .profiles
             .iter()
-            .filter_map(|a| cache.get(&a.id).cloned())
+            .filter_map(|row| {
+                // A read dropped by a sign-in while it ran is still an answer.
+                self.usage
+                    .read(&row.id)
+                    .or_else(|| reads.iter().find(|u| u.account_id == row.id).cloned())
+            })
             .collect())
     }
 

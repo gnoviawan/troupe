@@ -426,7 +426,7 @@ fn pane<S: 'static>(
         .grow(1.0)
         .w_full()
         .min_h(0.0)
-        .fill(t.colors.terminal_bg)
+        .fill(crate::glass::pane(t.colors.terminal_bg))
         .clip_rounded(0.0)
         // A tab switch swaps the body whole: Rune's default presence fade would cross-fade the
         // two bodies on every switch (a 100+ times a day action), so the swapped child mounts
@@ -529,7 +529,7 @@ fn tab_bar<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, leading: Vec<El>, layer: &
         .items_center()
         .pl(if has_leading { 0.0 } else { 6.0 })
         .pr(6.0)
-        .border_sides([0.0, 0.0, 1.0, 0.0], t.colors.border)
+        .border_sides([0.0, 0.0, 1.0, 0.0], crate::glass::line(t, t.colors.border))
         .children(leading)
         .children(leaf.tabs.iter().filter_map(|tab| chrome::chat_status_live(ctx, tab)))
         .child(

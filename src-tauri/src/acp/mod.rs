@@ -60,6 +60,7 @@ pub mod session_persistence;
 pub(crate) mod subagents;
 pub mod terminal;
 pub mod thread_control;
+pub mod token_usage;
 pub mod troupe_overlay;
 pub mod work_turn;
 pub mod worker_chats;
