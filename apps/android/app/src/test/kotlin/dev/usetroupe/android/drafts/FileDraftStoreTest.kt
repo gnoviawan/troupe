@@ -6,6 +6,7 @@ import dev.usetroupe.android.core.model.ContentBlock
 import dev.usetroupe.android.feature.chat.composer.ComposerDraft
 import java.io.File
 import kotlinx.coroutines.test.runTest
+import okio.Path.Companion.toOkioPath
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -22,7 +23,7 @@ class FileDraftStoreTest {
     private val chat = DraftKey.Chat("host-a", "c1")
 
     /** Another instance on the same files: the app after its process died. */
-    private fun store() = FileDraftStore(dir, clock = { now })
+    private fun store() = FileDraftStore(dir.toOkioPath(), clock = { now })
 
     private val picture = PendingAttachment.Image("a1", "login-error.png", "image/png", "aGVsbG8=")
     private val log = PendingAttachment.TextFile("a2", "console.txt", "text/plain", "TypeError: token is undefined")

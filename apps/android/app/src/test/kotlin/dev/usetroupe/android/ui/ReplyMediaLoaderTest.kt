@@ -28,6 +28,7 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.flow.transformWhile
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
+import okio.Path.Companion.toOkioPath
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -53,7 +54,7 @@ class ReplyMediaLoaderTest {
     private val host = FakeMediaHost()
     private var now = 0L
     private val loader by lazy {
-        ReplyMediaLoader(ComputerFiles(File(disk.root, "media"), nanos = { now.also { now += 3_000_000_000L } }) { host.api })
+        ReplyMediaLoader(ComputerFiles(File(disk.root, "media").toOkioPath(), nanos = { now.also { now += 3_000_000_000L } }) { host.api })
     }
     private val sales = ComputerFile("host-a", "/work/alpha/sales.png")
 
@@ -91,7 +92,7 @@ class ReplyMediaLoaderTest {
             host.refusal = code
             val before = host.refused.get()
             val asked = mutableListOf<Int>()
-            val old = ReplyMediaLoader(ComputerFiles(File(disk.root, code)) { host.api }, reconnected = { id ->
+            val old = ReplyMediaLoader(ComputerFiles(File(disk.root, code).toOkioPath()) { host.api }, reconnected = { id ->
                 assertEquals("host-a", id)
                 asked += host.refused.get() - before
                 host.refusal = null
@@ -200,7 +201,7 @@ class ReplyMediaLoaderTest {
     }
 
     private fun linked(link: Flow<Reach>) =
-        ReplyMediaLoader(ComputerFiles(File(disk.root, "media"), nanos = { now.also { now += 3_000_000_000L } }) { host.api }, reach = { link })
+        ReplyMediaLoader(ComputerFiles(File(disk.root, "media").toOkioPath(), nanos = { now.also { now += 3_000_000_000L } }) { host.api }, reach = { link })
 
     @Test
     fun `a connection that is made again at once is not called away`() = runTest {

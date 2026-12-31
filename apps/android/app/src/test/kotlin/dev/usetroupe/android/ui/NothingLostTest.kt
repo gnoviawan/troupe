@@ -57,6 +57,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import okio.Path.Companion.toOkioPath
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -96,7 +97,7 @@ class NothingLostTest {
         /** There is no computer yet. */
         away: Boolean = false,
         private val questionOf: (QuestionCard) -> AgentQuestion = ChatMapping::question,
-        val disk: Disk = Disk(FileDraftStore(temp.root, clock = { written++ }, io = main.dispatcher)),
+        val disk: Disk = Disk(FileDraftStore(temp.root.toOkioPath(), clock = { written++ }, io = main.dispatcher)),
     ) {
         /** What the connection sent by itself. */
         val resent = journal.toList()

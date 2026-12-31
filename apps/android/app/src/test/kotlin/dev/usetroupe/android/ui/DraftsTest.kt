@@ -35,6 +35,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import okio.Path.Companion.toOkioPath
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -66,7 +67,7 @@ class DraftsTest {
         private val process = CoroutineScope(test.backgroundScope.coroutineContext + Job(test.backgroundScope.coroutineContext[Job]))
         val sessions = FakeSessions(ws, link)
         val computers = MutableStateFlow(setOf(Fixtures.HOST_A, Fixtures.HOST_B))
-        val keeper = DraftKeeper(FileDraftStore(temp.root, clock = { written++ }, io = main.dispatcher), process)
+        val keeper = DraftKeeper(FileDraftStore(temp.root.toOkioPath(), clock = { written++ }, io = main.dispatcher), process)
         val launcher = LauncherViewModel(sessions, clock = { Fixtures.NOW }, drafts = keeper, compute = main.dispatcher)
         val chat = ChatViewModel(sessions, InMemoryLastPlaceStore(), clock = { Fixtures.NOW }, compute = main.dispatcher, starts = launcher.starts, drafts = keeper)
 
@@ -573,7 +574,7 @@ class DraftsTest {
         before.passes()
         before.kill()
 
-        val keeper = DraftKeeper(FileDraftStore(temp.root, clock = { Fixtures.NOW }, io = main.dispatcher), backgroundScope)
+        val keeper = DraftKeeper(FileDraftStore(temp.root.toOkioPath(), clock = { Fixtures.NOW }, io = main.dispatcher), backgroundScope)
         keeper.followComputers(flowOf(setOf(Fixtures.HOST_B)))
         runCurrent()
         assertEquals(0, temp.root.walk().count { it.isFile })
@@ -589,7 +590,7 @@ class DraftsTest {
 
         val day = 24L * 60 * 60 * 1000
         for ((days, files) in listOf(29 to 2, 30 to 0)) {
-            val keeper = DraftKeeper(FileDraftStore(temp.root, clock = { Fixtures.NOW + days * day }, io = main.dispatcher), backgroundScope)
+            val keeper = DraftKeeper(FileDraftStore(temp.root.toOkioPath(), clock = { Fixtures.NOW + days * day }, io = main.dispatcher), backgroundScope)
             keeper.followComputers(flowOf(setOf(Fixtures.HOST_A)))
             runCurrent()
             assertEquals("after $days days", files, temp.root.walk().count { it.isFile })
@@ -857,8 +858,8 @@ class DraftsTest {
     fun aMessageSentWhileTheComputerIsAwayComesBackBeforeWhatWasTypedAfterIt() = runTest(main.dispatcher) {
         val sent = DraftKey.Start(Fixtures.HOST_A, "new:1#sent", "p-web")
         val typed = DraftKey.Start(Fixtures.HOST_A, "new:1", "p-web")
-        FileDraftStore(temp.root, clock = { Fixtures.NOW - 1 }, io = main.dispatcher).write(typed, ComposerDraft("and tag it"))
-        FileDraftStore(temp.root, clock = { Fixtures.NOW - 2 }, io = main.dispatcher).write(sent, ComposerDraft("write the release notes"))
+        FileDraftStore(temp.root.toOkioPath(), clock = { Fixtures.NOW - 1 }, io = main.dispatcher).write(typed, ComposerDraft("and tag it"))
+        FileDraftStore(temp.root.toOkioPath(), clock = { Fixtures.NOW - 2 }, io = main.dispatcher).write(sent, ComposerDraft("write the release notes"))
 
         val after = App(this)
         after.home("p-web")

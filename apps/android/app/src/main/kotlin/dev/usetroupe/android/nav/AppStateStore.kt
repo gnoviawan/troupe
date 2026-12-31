@@ -1,12 +1,10 @@
 package dev.usetroupe.android.nav
 
-import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
-import dev.usetroupe.android.core.data.session.TroupeDataStores
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
@@ -110,8 +108,5 @@ class AppStateStore(private val dataStore: DataStore<Preferences>) : LastPlaceSt
         private val SEEN_PROJECTS = stringPreferencesKey("seen_projects")
         private val SEEN_ASKS = stringSetPreferencesKey("seen_asks")
         private val COUNTS = MapSerializer(String.serializer(), Int.serializer())
-
-        fun create(context: Context): AppStateStore =
-            AppStateStore(TroupeDataStores.preferences(context, "app_state"))
     }
 }

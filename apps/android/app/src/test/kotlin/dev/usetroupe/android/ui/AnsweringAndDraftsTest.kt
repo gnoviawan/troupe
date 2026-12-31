@@ -28,6 +28,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import okio.Path.Companion.toOkioPath
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -68,7 +69,7 @@ class AnsweringAndDraftsTest {
             InMemoryLastPlaceStore(),
             clock = { Fixtures.NOW },
             compute = main.dispatcher,
-            drafts = DraftKeeper(FileDraftStore(temp.root, clock = { Fixtures.NOW }, io = main.dispatcher), test.backgroundScope),
+            drafts = DraftKeeper(FileDraftStore(temp.root.toOkioPath(), clock = { Fixtures.NOW }, io = main.dispatcher), test.backgroundScope),
         )
         val field get() = vm.composer.value.draft.text
 

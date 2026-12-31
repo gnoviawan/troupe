@@ -2,22 +2,34 @@ package dev.usetroupe.android.ui
 
 import dev.usetroupe.android.core.data.workspace.MediaApi
 import dev.usetroupe.android.core.data.workspace.MediaRead
+import dev.usetroupe.android.core.model.platform.epochMillis
+import dev.usetroupe.android.core.model.platform.sha256Hex
 import dev.usetroupe.android.feature.chat.transcript.media.ComputerFile
 import dev.usetroupe.android.feature.chat.transcript.media.MediaFailure
-import java.io.File
-import java.io.IOException
-import java.io.RandomAccessFile
-import java.security.MessageDigest
-import java.util.concurrent.ConcurrentHashMap
-import kotlinx.coroutines.Dispatchers
+import dev.usetroupe.android.platform.children
+import dev.usetroupe.android.platform.disk
+import dev.usetroupe.android.platform.ioDispatcher
+import dev.usetroupe.android.platform.isFile
+import dev.usetroupe.android.platform.length
+import dev.usetroupe.android.platform.remove
+import dev.usetroupe.android.platform.setLastModified
+import kotlin.concurrent.Volatile
+import kotlin.time.TimeSource
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import okio.IOException
+import okio.Path
+import okio.buffer
+import okio.use
 
 /**
  * One read. The socket carries it as one frame, and only a whole frame shows that the link lives
@@ -48,14 +60,14 @@ private const val READS = 3
  * length and its last bytes each time it is asked for. [api] is null for a computer that is not on screen.
  */
 class ComputerFiles(
-    private val folder: File,
+    private val folder: Path,
     private val keptBytes: Long = KEPT_BYTES,
-    private val nanos: () -> Long = System::nanoTime,
+    private val nanos: () -> Long = monotonicNanos(),
     private val api: (hostId: String) -> MediaApi?,
 ) {
     sealed interface Answer {
         /** [version] is another one each time the file's bytes changed. Without [compared] the computer can have others by now. */
-        data class Got(val file: File, val version: Long, val compared: Boolean = true) : Answer
+        data class Got(val file: Path, val version: Long, val compared: Boolean = true) : Answer
 
         data class Missing(val why: MediaFailure) : Answer
     }
@@ -69,12 +81,13 @@ class ComputerFiles(
     /** [checkedAt] is null for one of an earlier run. [outdated]: the computer had another file there at the last [look]. */
     private class Kept(val version: Long, val checkedAt: Long?, val outdated: Boolean = false)
 
-    private val locks = ConcurrentHashMap<String, Mutex>()
-    private val kept = ConcurrentHashMap<String, Kept>()
+    private val locks = MutableStateFlow(emptyMap<String, Mutex>())
+    private val kept = MutableStateFlow(emptyMap<String, Kept>())
 
     /** Two at a time for each computer: the chat's own messages use the same connection. */
-    private val slots = ConcurrentHashMap<String, Semaphore>()
+    private val slots = MutableStateFlow(emptyMap<String, Semaphore>())
 
+    private val tidying = Mutex()
     private var tidied = false
 
     /** The computers this phone knows, as [mark]s; null until they are read. */
@@ -82,21 +95,24 @@ class ComputerFiles(
     private var saved: Set<String>? = null
 
     /** Forgets the files of every other computer. */
-    suspend fun keepOnly(hostIds: Collection<String>) = withContext(Dispatchers.IO) {
+    suspend fun keepOnly(hostIds: Collection<String>) = withContext(ioDispatcher) {
         val marks = hostIds.mapTo(HashSet(), ::mark)
         saved = marks
         prepare()
         // A read on its way loses its part here too, and ends without a file.
-        folder.listFiles().orEmpty().filterNot { it.name.substringBefore('-') in marks }.forEach(::drop)
+        folder.children().filterNot { it.name.substringBefore('-') in marks }.forEach(Path::remove)
     }
 
     /** An earlier run may have ended in the middle of a file; its whole ones stay. */
-    @Synchronized
-    private fun prepare() {
-        folder.mkdirs()
+    private suspend fun prepare(): Unit = tidying.withLock {
+        try {
+            disk.createDirectories(folder)
+        } catch (_: IOException) {
+            // Then no file can be kept either, and whoever asked for one hears it.
+        }
         if (tidied) return
         tidied = true
-        folder.listFiles().orEmpty().filter { it.name.endsWith(PART) || it.name.startsWith(OWN) }.forEach(::drop)
+        folder.children().filter { it.name.endsWith(PART) || it.name.startsWith(OWN) }.forEach(Path::remove)
     }
 
     /** The bytes of [file] as the computer has them now. [onStart] gets the first of them when they had to be read, [onRead] how far it is. */
@@ -104,13 +120,13 @@ class ComputerFiles(
         file: ComputerFile,
         onStart: (head: ByteArray) -> Unit = {},
         onRead: (read: Long, size: Long) -> Unit = { _, _ -> },
-    ): Answer = withContext(Dispatchers.IO) {
+    ): Answer = withContext(ioDispatcher) {
         if (saved?.contains(mark(file.hostId)) == false) return@withContext Answer.Missing(MediaFailure.NoAnswer)
         prepare()
         val name = nameOf(file)
-        locks.computeIfAbsent(name) { Mutex() }.withLock {
+        locks.getOrPut(name) { Mutex() }.withLock {
             try {
-                val target = File(folder, name)
+                val target = folder / name
                 (if (target.length() > 0) keptOr(file, target) else null) ?: read(file, target, onStart, onRead)
             } catch (_: IOException) {
                 Answer.Missing(MediaFailure.Unreadable)
@@ -119,25 +135,28 @@ class ComputerFiles(
     }
 
     /** The kept bytes of [file], without a look at the computer. None when a [look] saw that it has another file there by now. */
-    fun kept(file: ComputerFile): File? = File(folder, nameOf(file)).takeIf { it.length() > 0 && kept[it.name]?.outdated != true }
+    fun kept(file: ComputerFile): Path? = (folder / nameOf(file)).takeIf { it.length() > 0 && kept.value[it.name]?.outdated != true }
 
     /** [kept] as an answer, for a computer that is away. It counts as used, so it stays when others make room. */
-    suspend fun stored(file: ComputerFile): Answer.Got? = withContext(Dispatchers.IO) {
+    suspend fun stored(file: ComputerFile): Answer.Got? = withContext(ioDispatcher) {
         kept(file)?.let { target ->
-            target.setLastModified(System.currentTimeMillis())
+            target.setLastModified(epochMillis())
             Answer.Got(target, versionOf(target), compared = false)
         }
     }
 
     /** 0 for a file of an earlier run. */
-    private fun versionOf(target: File): Long = kept[target.name]?.version ?: 0
+    private fun versionOf(target: Path): Long = kept.value[target.name]?.version ?: 0
 
     /** A file of the app's own next to the kept ones, for a player that takes no `data:` url. */
-    suspend fun own(key: String, ending: String, bytes: () -> ByteArray?): File? = withContext(Dispatchers.IO) {
+    suspend fun own(key: String, ending: String, bytes: () -> ByteArray?): Path? = withContext(ioDispatcher) {
         prepare()
-        val file = File(folder, "$OWN${hash(key)}.${plain(ending)}")
+        val file = folder / "$OWN${hash(key)}.${plain(ending)}"
         try {
-            if (!file.isFile) file.writeBytes(bytes() ?: return@withContext null)
+            if (!file.isFile()) {
+                val whole = bytes() ?: return@withContext null
+                disk.write(file) { write(whole) }
+            }
             file
         } catch (_: IOException) {
             null
@@ -151,15 +170,20 @@ class ComputerFiles(
     }
 
     /** Two files of one length to the byte count as the same one here; [keptOr] looks closer. */
-    private suspend fun compare(file: ComputerFile, size: Long) = withContext(Dispatchers.IO) {
-        val target = File(folder, nameOf(file))
+    private suspend fun compare(file: ComputerFile, size: Long) = withContext(ioDispatcher) {
+        val target = folder / nameOf(file)
         val length = target.length()
-        if (length > 0) kept.compute(target.name) { _, seen -> Kept(seen?.version ?: 0, seen?.checkedAt, outdated = length != size) }
+        if (length > 0) {
+            kept.update {
+                val seen = it[target.name]
+                it + (target.name to Kept(seen?.version ?: 0, seen?.checkedAt, outdated = length != size))
+            }
+        }
     }
 
     /** The answer for the kept [target], or null when it has to be read again. */
-    private suspend fun keptOr(file: ComputerFile, target: File): Answer? {
-        val seen = kept[target.name]
+    private suspend fun keptOr(file: ComputerFile, target: Path): Answer? {
+        val seen = kept.value[target.name]
         val outdated = seen?.outdated == true
         val got = Answer.Got(target, versionOf(target))
         if (seen?.checkedAt != null && !outdated && nanos() - seen.checkedAt < CHECKED_FOR_NANOS) return got
@@ -168,8 +192,8 @@ class ComputerFiles(
         return when (val now = window(file, length - tail, tail)) {
             // A computer that knows no windows sends the whole file, which ends alike.
             is MediaRead.Window -> if (now.size == length && now.bytes.takeLastBytes(tail).contentEquals(target.tail(tail))) {
-                kept[target.name] = Kept(got.version, nanos())
-                target.setLastModified(System.currentTimeMillis())
+                kept.update { it + (target.name to Kept(got.version, nanos())) }
+                target.setLastModified(epochMillis())
                 got
             } else {
                 null
@@ -179,22 +203,22 @@ class ComputerFiles(
             // It is being written again.
             MediaRead.Locked -> Answer.Missing(failureOf(now))
             else -> {
-                drop(target)
+                target.remove()
                 Answer.Missing(failureOf(now))
             }
         }
     }
 
-    private suspend fun read(file: ComputerFile, target: File, onStart: (ByteArray) -> Unit, onRead: (Long, Long) -> Unit): Answer {
-        val part = File(folder, "${target.name}$PART")
+    private suspend fun read(file: ComputerFile, target: Path, onStart: (ByteArray) -> Unit, onRead: (Long, Long) -> Unit): Answer {
+        val part = folder / "${target.name}$PART"
         try {
             repeat(READS) {
                 when (val end = readOnce(file, part, onStart, onRead)) {
                     End.Changed -> Unit
                     End.Whole -> {
-                        if (!part.renameTo(target)) throw IOException("cannot keep a read file")
+                        disk.atomicMove(part, target)
                         val version = versionOf(target) + 1
-                        kept[target.name] = Kept(version, nanos())
+                        kept.update { it + (target.name to Kept(version, nanos())) }
                         trim(target)
                         return Answer.Got(target, version)
                     }
@@ -203,7 +227,7 @@ class ComputerFiles(
             }
             return Answer.Missing(MediaFailure.Broken)
         } finally {
-            part.delete()
+            part.remove()
         }
     }
 
@@ -216,23 +240,25 @@ class ComputerFiles(
         data class Failed(val why: MediaFailure) : End
     }
 
-    private suspend fun readOnce(file: ComputerFile, part: File, onStart: (ByteArray) -> Unit, onRead: (Long, Long) -> Unit): End {
+    private suspend fun readOnce(file: ComputerFile, part: Path, onStart: (ByteArray) -> Unit, onRead: (Long, Long) -> Unit): End {
         var offset = 0L
         var size = -1L
-        part.outputStream().use { out ->
+        disk.openReadWrite(part).use { out ->
+            // What a try before this one left.
+            out.resize(0)
             while (size < 0 || offset < size) {
                 val read = window(file, offset, WINDOW_BYTES)
                 if (read !is MediaRead.Window) return End.Failed(failureOf(read))
                 if (read.size == 0L) return End.Failed(MediaFailure.Broken)
                 if (size >= 0 && read.size != size || read.bytes.isEmpty()) return End.Changed
                 size = read.size
-                out.write(read.bytes)
+                out.write(offset, read.bytes, 0, read.bytes.size)
                 if (offset == 0L) onStart(read.bytes)
                 offset += read.bytes.size
                 onRead(offset, size)
             }
             // The name tells the next start that it is whole, also after the phone lost its power.
-            out.fd.sync()
+            out.flush()
         }
         return End.Whole
     }
@@ -243,30 +269,25 @@ class ComputerFiles(
      */
     private suspend fun window(file: ComputerFile, offset: Long, length: Int): MediaRead {
         currentCoroutineContext().ensureActive()
-        return slots.computeIfAbsent(file.hostId) { Semaphore(2) }.withPermit {
+        return slots.getOrPut(file.hostId) { Semaphore(2) }.withPermit {
             withContext(NonCancellable) { api(file.hostId)?.window(file.path, offset, length) ?: MediaRead.Unreachable }
         }
     }
 
     /** The files not drawn for the longest go first. */
-    private fun trim(newest: File) {
-        val files = folder.listFiles().orEmpty().filter { it.isFile && it != newest }.sortedByDescending { it.lastModified() }
+    private fun trim(newest: Path) {
+        val files = folder.children().filter { it.isFile() && it != newest }.sortedByDescending { disk.metadataOrNull(it)?.lastModifiedAtMillis ?: 0 }
         var total = newest.length()
         for (file in files) {
             total += file.length()
-            if (total > keptBytes && !file.name.endsWith(PART)) drop(file)
+            if (total > keptBytes && !file.name.endsWith(PART)) file.remove()
         }
-    }
-
-    private fun drop(file: File) {
-        file.delete()
     }
 
     private fun ByteArray.takeLastBytes(count: Int): ByteArray = copyOfRange((size - count).coerceAtLeast(0), size)
 
-    private fun File.tail(length: Int): ByteArray = RandomAccessFile(this, "r").use { open ->
-        open.seek(open.length() - length)
-        ByteArray(length).also(open::readFully)
+    private fun Path.tail(length: Int): ByteArray = disk.openReadOnly(this).use { open ->
+        open.source(open.size() - length).buffer().use { it.readByteArray(length.toLong()) }
     }
 
     /** No path of the computer stands in the phone's files. The ending stays: a player goes by it. */
@@ -275,8 +296,7 @@ class ComputerFiles(
     /** Which computer a file is of. */
     private fun mark(hostId: String): String = hash(hostId).take(16)
 
-    private fun hash(key: String): String =
-        MessageDigest.getInstance("SHA-256").digest(key.toByteArray()).joinToString("") { "%02x".format(it) }
+    private fun hash(key: String): String = sha256Hex(key.encodeToByteArray())
 
     private fun plain(ending: String): String = ending.filter(Char::isLetterOrDigit).take(5)
 
@@ -288,4 +308,16 @@ class ComputerFiles(
         MediaRead.Locked -> MediaFailure.Locked
         is MediaRead.Refused, is MediaRead.Window -> MediaFailure.Unreadable
     }
+}
+
+/** One value for a key, whoever asks for it first. */
+private inline fun <K, V> MutableStateFlow<Map<K, V>>.getOrPut(key: K, make: () -> V): V {
+    val made = value[key] ?: make()
+    return updateAndGet { if (key in it) it else it + (key to made) }.getValue(key)
+}
+
+/** For how long something took. */
+private fun monotonicNanos(): () -> Long {
+    val start = TimeSource.Monotonic.markNow()
+    return { start.elapsedNow().inWholeNanoseconds }
 }
