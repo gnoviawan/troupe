@@ -128,7 +128,7 @@ pub(super) struct ClientSub {
     /// Closes the connection this subscription belongs to.
     closing: CancellationToken,
     /// Sessions this client is subscribed to.
-    sessions: HashSet<String>,
+    pub(super) sessions: HashSet<String>,
     /// Sessions whose LOSSY events were dropped; the receiving stream reports
     /// each as one `gap` once it has drained the channel.
     gaps: Gaps,

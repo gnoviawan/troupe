@@ -88,6 +88,8 @@ struct World {
     refused: BTreeSet<String>,
     /// A refusal leaves the rest of the queue to the user.
     waits: bool,
+    /// The turn id of each prompt that went out. The host answers a second one with the first's outcome.
+    command_ids: Vec<String>,
 }
 
 impl World {
@@ -120,6 +122,7 @@ impl World {
             ran: BTreeMap::new(),
             refused: BTreeSet::new(),
             waits: false,
+            command_ids: Vec::new(),
         }
     }
 
@@ -127,7 +130,10 @@ impl World {
         let mut env = Env { now: 1_000.0, ids: &mut self.ids, server_history: false };
         for effect in apply(&mut self.state, event, &mut env) {
             match effect {
-                Effect::DispatchPrompt { turn_id, blocks, .. } => self.prompts.push_back((turn_id, blocks)),
+                Effect::DispatchPrompt { turn_id, blocks, .. } => {
+                    self.command_ids.push(turn_id.clone());
+                    self.prompts.push_back((turn_id, blocks));
+                }
                 Effect::SteerPrompt { steer_id, blocks, .. } => self.steers.push((steer_id, blocks)),
                 Effect::RetryQueueAfter { generation, .. } => self.timers.push(generation),
                 Effect::EndTurn(end) => self.ends.push(end),
@@ -255,6 +261,8 @@ impl World {
     fn check(&self) -> Result<(), TestCaseError> {
         let busy = self.running.is_some() || !self.prompts.is_empty();
         prop_assert_eq!(self.state.sessions["s1"].turn_busy(), busy, "the chat is busy while a turn runs or a prompt is on its way");
+        let ids: BTreeSet<&String> = self.command_ids.iter().collect();
+        prop_assert_eq!(ids.len(), self.command_ids.len(), "a turn id was used twice: {:?}", self.command_ids);
         let text = |value: &Value| value.to_string();
         let book = &self.state.book;
         let queue: Vec<String> = self.state.prompt_queues.get("s1").into_iter().flatten().map(text).collect();

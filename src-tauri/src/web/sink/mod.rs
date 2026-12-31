@@ -748,4 +748,6 @@ mod relay_log_props_tests;
 #[cfg(test)]
 mod ring_replay_tests;
 #[cfg(test)]
+mod subs_props_tests;
+#[cfg(test)]
 mod tests;

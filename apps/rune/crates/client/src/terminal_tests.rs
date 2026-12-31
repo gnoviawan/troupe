@@ -289,6 +289,7 @@ mod relay {
     const CHANNEL: &str = "chan-term";
 
     struct RelayHost {
+        id: &'static str,
         pair: EcdsaKeyPair,
         spki: String,
         rng: SystemRandom,
@@ -301,7 +302,7 @@ mod relay {
             let pair =
                 EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, pkcs8.as_ref(), &rng).unwrap();
             let spki = encode_p256_spki(pair.public_key().as_ref());
-            Self { pair, spki, rng }
+            Self { id: HOST, pair, spki, rng }
         }
 
         fn hello(&self) -> (EphemeralPrivateKey, String) {
@@ -309,12 +310,12 @@ mod relay {
             let eph_spki = encode_p256_spki(eph.compute_public_key().unwrap().as_ref());
             let sig = self
                 .pair
-                .sign(&self.rng, e2ee_hello_transcript(HOST, CHANNEL, &eph_spki).as_bytes())
+                .sign(&self.rng, e2ee_hello_transcript(self.id, CHANNEL, &eph_spki).as_bytes())
                 .unwrap();
             let hello = serde_json::to_string(&E2eeHelloFrame {
                 kind: "e2ee_hello".into(),
                 version: E2EE_VERSION,
-                host_id: HOST.into(),
+                host_id: self.id.into(),
                 channel_id: CHANNEL.into(),
                 host_public_spki: self.spki.clone(),
                 ephemeral_spki: eph_spki,
@@ -601,6 +602,46 @@ mod relay {
         assert!(payload.get("credential").is_none() && payload.get("signature").is_none(), "{payload}");
     }
 
+    /// `host_pin_props_tests.rs`: every relay address, expected host and challenge. Here the address
+    /// alone counts: the computer behind it has proved who it is with its key before it can ask, and
+    /// `/ws`, which decides whether there is a link at all, refuses an address and an expected host
+    /// that disagree.
+    #[test]
+    fn a_relay_terminal_signs_only_for_the_computer_behind_its_address() {
+        use crate::host_pin_props_tests::{A, B, cases};
+        for case in cases() {
+            let Some(relay) = case.relay else { continue };
+            let hosts = [A, B].map(|id| RelayHost { id, ..RelayHost::new() });
+            let store = std::sync::Arc::new(MemoryDeviceStore::default());
+            for host in &hosts {
+                enroll(&store, host.id, &host.spki);
+            }
+            let named = |id: &str| hosts.iter().find(|host| host.id == id).expect("a host");
+            let mut client = TerminalClient::new(crate::machine::Config {
+                base_url: case.base_url(),
+                expected_host_id: case.expected.map(str::to_owned),
+                ..relay_config(DeviceAuth::new(store.clone()))
+            });
+            let socket = client.step(Event::Start, 0.0).into_iter().find_map(|effect| match effect {
+                Effect::Open { socket, .. } => Some(socket),
+                _ => None,
+            });
+            let socket = socket.expect("a socket");
+            let keys = handshake(named(relay), &mut client, socket);
+            let challenge = challenge_of(case.challenge, named(case.challenge));
+            let fx = effects(&mut client, Event::Socket(SocketEvent::Text(socket, keys.seal(0, &challenge))));
+            let sent: Vec<Value> = fx.iter().filter_map(|e| if let Effect::Send { text, .. } = e { Some(keys.open(text)) } else { None }).collect();
+            assert!(!fx.iter().any(|e| matches!(e, Effect::Sign { .. })), "{case:?}");
+            if relay == case.challenge {
+                assert_eq!(sent.len(), 1, "{case:?}");
+                assert!(sent[0]["payload"]["signature"].is_string(), "{case:?}");
+            } else {
+                assert!(sent.is_empty(), "{case:?}: {sent:?}");
+            }
+            assert!([A, B].iter().all(|id| store.load(id).is_some()), "{case:?}: a credential is gone");
+        }
+    }
+
     #[test]
     fn a_given_up_socket_that_opens_late_does_not_disturb_the_relay_socket() {
         let host = RelayHost::new();
@@ -787,6 +828,39 @@ mod direct {
 
         let payload = &sends(&fx)[0]["payload"];
         assert!(payload.get("credential").is_none() && payload.get("signature").is_none(), "{payload}");
+    }
+
+    /// `host_pin_props_tests.rs`: every expected host and challenge at a direct address.
+    #[test]
+    fn a_direct_terminal_signs_only_for_the_host_the_config_is_for() {
+        use crate::host_pin_props_tests::{A, B, cases};
+        for case in cases().into_iter().filter(|case| case.relay.is_none()) {
+            let store = std::sync::Arc::new(MemoryDeviceStore::default());
+            for id in [A, B] {
+                let mut record = generate_device_key().unwrap();
+                record.host_public_spki = Some(HOST_SPKI.into());
+                record.credential = Some(format!("credential-{id}"));
+                record.device_id = Some("registry-device".into());
+                store.try_save(id, &record).unwrap();
+            }
+            let mut config = direct_config(DeviceAuth::new(store.clone()));
+            config.expected_host_id = case.expected.map(str::to_owned);
+            let mut client = TerminalClient::new(config);
+            let (socket, _) = open(&mut client);
+            let mut challenge: Value = serde_json::from_str(&challenge_frame()).unwrap();
+            challenge["payload"]["hostId"] = json!(case.challenge);
+            let fx: Vec<_> = client.step(Event::Socket(SocketEvent::Text(socket, challenge.to_string())), 0.1).into_iter().collect();
+            let sent = sends(&fx);
+            assert_eq!(sent.len(), 1, "{case:?}: {fx:?}");
+            let payload = &sent[0]["payload"];
+            if case.allowed() {
+                assert_eq!(payload["credential"], format!("credential-{}", case.challenge), "{case:?}");
+                assert!(payload["signature"].is_string(), "{case:?}");
+            } else {
+                assert!(payload.get("credential").is_none() && payload.get("signature").is_none(), "{case:?}: {payload}");
+            }
+            assert!([A, B].iter().all(|id| store.load(id).is_some()), "{case:?}: a credential is gone");
+        }
     }
 
     #[test]
