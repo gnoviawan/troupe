@@ -338,7 +338,7 @@ async fn a_remote_client_changes_only_its_project_inside_a_larger_repository() {
 
 /// The credential check looks at the same file as git does.
 #[tokio::test]
-async fn a_credential_above_the_project_is_not_shown_or_staged() {
+async fn a_credential_in_the_project_is_not_shown_or_staged() {
     if git_missing() {
         return;
     }
