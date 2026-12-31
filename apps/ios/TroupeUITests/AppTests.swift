@@ -137,8 +137,9 @@ final class AppTests: XCTestCase {
 
             try press("Settings")
             try need("This phone")
-            _ = find("Dictation language")
-            try press("Dictation language")
+            _ = find("Dictation, ")
+            try press("Dictation, ")
+            try need("Dictation language")
             try press("More languages")
             rest(1)
             try picture("28-languages")
@@ -149,8 +150,8 @@ final class AppTests: XCTestCase {
             try picture("29-found")
             try press("Indonesian")
             rest(1)
+            try need("Dictation, Indonesian")
             try picture("30-picked")
-            try need("Indonesian")
             try press("Back")
             try need("Search chats")
         }
