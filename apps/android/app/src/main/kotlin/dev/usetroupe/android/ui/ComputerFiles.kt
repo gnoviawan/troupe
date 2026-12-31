@@ -104,7 +104,7 @@ class ComputerFiles(
     }
 
     /** An earlier run may have ended in the middle of a file; its whole ones stay. */
-    private suspend fun prepare() = tidying.withLock {
+    private suspend fun prepare(): Unit = tidying.withLock {
         try {
             disk.createDirectories(folder)
         } catch (_: IOException) {

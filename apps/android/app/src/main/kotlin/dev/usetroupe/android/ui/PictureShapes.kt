@@ -27,11 +27,11 @@ private const val DATA = "data:"
  * hash; null keeps them in memory.
  */
 class PictureShapes(private val file: Path? = null) {
-    private val disk = CoroutineScope(SupervisorJob() + ioDispatcher.limitedParallelism(1))
+    private val writer = CoroutineScope(SupervisorJob() + ioDispatcher.limitedParallelism(1))
     private val shapes = LruCache<String, Float>(KEPT_SHAPES)
 
     init {
-        if (file != null) disk.launch { read(file) }
+        if (file != null) writer.launch { read(file) }
     }
 
     operator fun get(url: String): Float? = shapes.get(keyOf(url))
@@ -40,11 +40,11 @@ class PictureShapes(private val file: Path? = null) {
         val key = keyOf(url)
         val before = shapes.put(key, ratio)
         if (file == null || key.startsWith(DATA) || before != null && abs(before - ratio) < 0.001f) return
-        disk.launch { quietly { disk.appendingSink(file).buffer().use { it.writeUtf8("$key $ratio\n") } } }
+        writer.launch { quietly { disk.appendingSink(file).buffer().use { it.writeUtf8("$key $ratio\n") } } }
     }
 
     /** Once everything known so far is read and written. */
-    internal suspend fun settled() = disk.coroutineContext.job.children.toList().forEach { job: Job -> job.join() }
+    internal suspend fun settled() = writer.coroutineContext.job.children.toList().forEach { job: Job -> job.join() }
 
     private fun read(file: Path) = quietly {
         if (!file.isFile()) return@quietly
