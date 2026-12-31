@@ -388,9 +388,9 @@ async function createInternalGroup(apple, app) {
 
 /** Invites the Account Holder while the team's group is empty, so a failed invitation is retried. */
 async function inviteOwner(apple, team, io) {
-  const { data: testers } = await apple.get(`/v1/betaGroups/${team.id}/betaTesters`, { limit: 1 })
-  if (testers.length) return
   try {
+    const { data: testers } = await apple.get(`/v1/betaGroups/${team.id}/betaTesters`, { limit: 1 })
+    if (testers.length) return
     const { data } = await apple.get('/v1/users', { 'filter[roles]': 'ACCOUNT_HOLDER', limit: 1 })
     const { username, firstName, lastName } = data[0].attributes
     await apple.post('/v1/betaTesters', {
@@ -404,7 +404,7 @@ async function inviteOwner(apple, team, io) {
   } catch (error) {
     if (!(error instanceof AppleError)) throw error
     io.say(
-      `- NOTE: the group "${INTERNAL_GROUP}" has no testers. Add them by hand in TestFlight. ${error.message}`
+      `- NOTE: could not make sure that the group "${INTERNAL_GROUP}" has testers. Look in TestFlight. ${error.message}`
     )
   }
 }

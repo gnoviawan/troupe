@@ -397,8 +397,18 @@ test('an invitation that failed is tried again the next night', async () => {
   await distribute(io)
   await distribute(io)
   assert.equal(sent('POST /v1/betaTesters').length, 2)
-  assert.match(text(), /NOTE: the group "Team" has no testers/)
+  assert.match(text(), /NOTE: could not make sure that the group "Team" has testers/)
   assert.equal(sent('POST /v1/builds/build-40.1/relationships/betaGroups').length, 2)
+})
+
+test('a list of testers that Apple cannot give does not hold back the build', async () => {
+  const { io, sent } = world({
+    builds: [build('40.1')],
+    groups: [group('g1', { name: 'Team', isInternalGroup: true })],
+    answers: { 'GET /v1/betaGroups/g1/betaTesters': refuse(503, 'BUSY') }
+  })
+  await distribute(io)
+  assert.equal(sent('POST /v1/builds/build-40.1/relationships/betaGroups').length, 1)
 })
 
 test('distribute waits while Apple processes', async () => {
