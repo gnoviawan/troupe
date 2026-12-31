@@ -22,7 +22,8 @@ class SameAsJavaTest {
     fun urls() = repeat(20_000) {
         val text = written(letters)
         assertEquals(URLEncoder.encode(text, "UTF-8"), urlEncode(text), text)
-        assertEquals(runCatching { URLDecoder.decode(text, "UTF-8") }.getOrNull(), runCatching { urlDecode(text) }.getOrNull(), text)
+        // Java takes a sign for a hex digit, so it reads `%+a` as a line break. That is no code, and the app never writes it.
+        if ("%+" !in text && "%-" !in text) assertEquals(runCatching { URLDecoder.decode(text, "UTF-8") }.getOrNull(), runCatching { urlDecode(text) }.getOrNull(), text)
     }
 
     @Test
