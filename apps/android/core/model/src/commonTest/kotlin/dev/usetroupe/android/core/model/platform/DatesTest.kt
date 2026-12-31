@@ -82,6 +82,29 @@ class DatesTest {
     }
 
     @Test
+    fun aRegionThatIsNotTheOneOfTheLanguageOrdersTheDate() {
+        assertEquals("24 Dec 2026", time.date.formatted(DateStyle.Medium, localeOf("en-US-u-rg-gbzzzz")))
+        assertEquals("2:05 PM", time.clockTime(hours24 = false, localeOf("en-US-u-rg-gbzzzz")))
+        assertEquals(DayOfWeek.MONDAY, firstDayOfWeek(localeOf("en-US-u-rg-gbzzzz")))
+    }
+
+    @Test
+    fun writesPartsOfASecond() {
+        assertEquals("14:05:09.000", LocalDateTime(2026, 12, 24, 14, 5, 9).formatted("HH:mm:ss.SSS", american))
+        for (ms in 0..999) {
+            assertEquals(ms.toString().padStart(3, '0'), LocalDateTime(2026, 12, 24, 14, 5, 9, ms * 1_000_000).formatted("SSS", american))
+        }
+        assertEquals("59.999", LocalDateTime(2026, 12, 24, 14, 5, 59, 999_999_999).formatted("ss.SSS", american))
+    }
+
+    @Test
+    fun datesBeforeTheGregorianCalendarCountBackInIt() {
+        assertEquals("4 Oct 1582", LocalDate(1582, 10, 4).formatted("d MMM yyyy", american))
+        assertEquals("Oct 4, 1582", LocalDate(1582, 10, 4).formatted(DateStyle.Medium, american))
+        assertEquals("1 Mar 1500", LocalDate(1500, 3, 1).formatted("d MMM yyyy", american))
+    }
+
+    @Test
     fun aWeekStartsWhereTheLocaleStartsIt() {
         assertEquals(DayOfWeek.SUNDAY, firstDayOfWeek(american))
         assertEquals(DayOfWeek.MONDAY, firstDayOfWeek(localeOf("de-DE")))

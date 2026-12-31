@@ -55,6 +55,16 @@ class UrlsTest {
             "http://box-.local" to (null to -1),
             "http://box.1a" to (null to -1),
             "http://%41bc:80" to (null to -1),
+            "http://bücher.example:80" to (null to -1),
+            "https://evil.com%2F.good.com" to (null to -1),
+            "https://evil.com%5C.good.com" to (null to -1),
+            "https://name@evil.com@good.com" to (null to -1),
+            "https://good.com.:8443/x" to ("good.com." to 8443),
+            "http://box:2147483647" to ("box" to 2147483647),
+            "http://box:2147483648" to (null to -1),
+            "http://box:" to ("box" to -1),
+            "http://[fe80::1%en0]:80" to ("[fe80::1%en0]" to 80),
+            "http://[::ffff:10.0.0.1]" to ("[::ffff:10.0.0.1]" to -1),
         )
         for ((text, expected) in hosts) {
             val uri = assertNotNull(parseUri(text), text)
@@ -72,8 +82,27 @@ class UrlsTest {
     }
 
     @Test
+    fun readsLettersThatAreNotAscii() {
+        val link = assertNotNull(parseUri("https://box/é/語?q=ü#🚀"))
+        assertEquals("box", link.host)
+        assertEquals("/é/語", link.rawPath)
+        assertEquals("q=ü", link.rawQuery)
+        assertEquals("🚀", link.fragment)
+    }
+
+    @Test
+    fun anAddressWithoutSlashesHasNoParts() {
+        val mail = assertNotNull(parseUri("mailto:a@b?subject=x#y"))
+        assertEquals("mailto", mail.scheme)
+        assertNull(mail.host)
+        assertEquals("", mail.rawPath)
+        assertNull(mail.rawQuery)
+        assertEquals("y", mail.rawFragment)
+    }
+
+    @Test
     fun refusesWhatIsNoAddress() {
-        for (text in listOf("https://a b", "https://box/{id}", "https://box/a|b", "https://[::1", "https://box/%zz", "https://box\\x", ":no-scheme", "1st:part")) {
+        for (text in listOf("https://a b", "https://box/{id}", "https://box/a|b", "https://[::1", "https://box/%zz", "https://box\\x", "https://evil.com\\@good.com", "https://ev\til.com", "https://ev\nil.com", "https://box/a\tb", ":no-scheme", "1st:part", "https:", "https://", "https://[1:2]", "https://[::99999999999.1.1.1]", "https://box/\u00A0", "a#b#c")) {
             assertNull(parseUri(text), text)
         }
     }

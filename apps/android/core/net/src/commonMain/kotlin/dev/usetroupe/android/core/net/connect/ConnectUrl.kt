@@ -1,6 +1,6 @@
 package dev.usetroupe.android.core.net.connect
 
-import dev.usetroupe.android.core.net.parseUri
+import dev.usetroupe.android.core.model.platform.parseUri
 
 /** The hosted Troupe Connect control plane (`infra/connect/src/worker.ts`). */
 const val DEFAULT_CONNECT_URL = "https://connect.usetroupe.dev"
@@ -16,7 +16,7 @@ fun normalizeConnectBaseUrl(raw: String): String {
     val trimmed = raw.trim().trimEnd('/')
     require(trimmed.isNotEmpty()) { "Connect URL is blank" }
     val uri = parseUri(trimmed) ?: throw IllegalArgumentException("Connect URL is not a URL")
-    require(uri.userInfo == null) { "Connect URL must not carry credentials" }
+    require(uri.rawUserInfo == null) { "Connect URL must not carry credentials" }
     val scheme = uri.scheme?.lowercase()
     val host = uri.host?.lowercase() ?: throw IllegalArgumentException("Connect URL has no host")
     val loopback = host == "localhost" || host == "127.0.0.1" || host == "[::1]"
