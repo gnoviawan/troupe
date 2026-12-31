@@ -277,6 +277,7 @@ fn view_only_may_read_but_not_mutate() {
         "list_claude_usage",
         "list_codex_accounts",
         "list_codex_usage",
+        "list_token_usage",
         "list_antigravity_accounts",
         "list_antigravity_usage",
         "subagent_settings_get",
