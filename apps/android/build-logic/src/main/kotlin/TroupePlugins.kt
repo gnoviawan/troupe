@@ -143,7 +143,8 @@ class TroupeKmpAndroidLibraryPlugin : Plugin<Project> {
         }
         // CI runs one task name per check across every module; the Android host tests and
         // Android lint answer to them too.
-        tasks.register("testDebugUnitTest") { dependsOn("testAndroidHostTest") }
+        // A module without such tests has no `testAndroidHostTest`.
+        tasks.register("testDebugUnitTest") { dependsOn(tasks.matching { it.name == "testAndroidHostTest" }) }
         tasks.register("lintDebug") { dependsOn("lint") }
     }
 }
