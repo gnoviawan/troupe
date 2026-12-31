@@ -41,14 +41,15 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.usetroupe.android.core.design.PaperMonoFamily
 import dev.usetroupe.android.core.design.TroupeColors
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeRadii
+import dev.usetroupe.android.core.model.platform.uptimeMillis
 
 /** Inline content ids used inside prose strings. */
 internal const val INLINE_GLOBE = "md-globe"
@@ -237,14 +238,14 @@ internal fun ProseText(
     val fade = remember { FadeHolder() }
     var frame by remember { mutableLongStateOf(0L) }
     remember(base.text, animate) {
-        fade.update(base.text, animate, System.nanoTime() / 1_000_000L)
+        fade.update(base.text, animate, uptimeMillis())
         0
     }
     val words = fade.words
     if (words.isNotEmpty()) {
         LaunchedEffect(words) {
             while (true) {
-                val now = withFrameMillis { System.nanoTime() / 1_000_000L }
+                val now = withFrameMillis { uptimeMillis() }
                 frame = now
                 if (WordFade.finished(words, now)) {
                     fade.words = emptyList()

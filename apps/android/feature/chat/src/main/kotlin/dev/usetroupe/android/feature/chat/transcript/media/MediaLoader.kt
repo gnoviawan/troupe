@@ -14,7 +14,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import dev.usetroupe.android.core.design.decodePicture
 import dev.usetroupe.android.core.design.parseDataUrl
-import kotlinx.coroutines.Dispatchers
+import dev.usetroupe.android.feature.chat.ioDispatcher
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -156,7 +156,7 @@ interface MediaLoader {
 object DataUrlMediaLoader : MediaLoader {
     override suspend fun image(url: String, maxPx: Int): ImageBitmap? {
         val data = parseDataUrl(url)?.takeIf { it.mime.startsWith("image/") } ?: return null
-        return withContext(Dispatchers.IO) { data.bytes()?.let { decodePicture(it, maxPx) } }
+        return withContext(ioDispatcher) { data.bytes()?.let { decodePicture(it, maxPx) } }
     }
 
     override suspend fun videoInfo(url: String): VideoInfo? = null

@@ -3,7 +3,7 @@ package dev.usetroupe.android.feature.chat.composer
 import androidx.compose.runtime.Immutable
 import dev.usetroupe.android.core.data.domain.ModeReach
 import dev.usetroupe.android.core.data.domain.modeReach
-import java.text.Collator
+import dev.usetroupe.android.core.model.platform.nameOrder
 
 /** The agents of the model sheet. */
 @Immutable
@@ -20,8 +20,7 @@ data class PickerAgents(
  * shows the user's own first.
  */
 fun pickerAgents(picker: ModelPickerState): PickerAgents {
-    val collator = Collator.getInstance().apply { strength = Collator.PRIMARY }
-    val ordered = picker.agents.sortedWith(compareBy<AgentChoice> { it.group.ordinal }.thenComparator { a, b -> collator.compare(a.name, b.name) })
+    val ordered = picker.agents.sortedWith(compareBy<AgentChoice> { it.group.ordinal }.thenBy(nameOrder()) { it.name })
     val (ready, more) = ordered.partition { it.group == AgentGroup.Ready || it.id == picker.agentId || it.id == picker.armedId }
     return PickerAgents(ready, more)
 }

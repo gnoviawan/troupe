@@ -1,7 +1,6 @@
 package dev.usetroupe.android.feature.chat.transcript.markdown
 
-import java.nio.ByteBuffer
-import java.nio.charset.CharacterCodingException
+import okio.Buffer
 
 /**
  * Port of the PWA's path detection: `findFilePathMatches` (`lib/file-path-links.ts`) for bare
@@ -176,17 +175,16 @@ internal object FilePaths {
                 i++
                 continue
             }
-            val bytes = java.io.ByteArrayOutputStream()
+            val bytes = Buffer()
             while (i < value.length && value[i] == '%') {
                 if (i + 2 >= value.length) return null
-                val hi = Character.digit(value[i + 1], 16)
-                val lo = Character.digit(value[i + 2], 16)
-                if (hi < 0 || lo < 0) return null
-                bytes.write(hi * 16 + lo)
+                val hi = value[i + 1].digitToIntOrNull(16) ?: return null
+                val lo = value[i + 2].digitToIntOrNull(16) ?: return null
+                bytes.writeByte(hi * 16 + lo)
                 i += 3
             }
             try {
-                sb.append(Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes.toByteArray())))
+                sb.append(bytes.readByteArray().decodeToString(throwOnInvalidSequence = true))
             } catch (e: CharacterCodingException) {
                 return null
             }

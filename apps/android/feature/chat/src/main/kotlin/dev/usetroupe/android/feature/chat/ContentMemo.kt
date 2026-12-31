@@ -1,5 +1,8 @@
 package dev.usetroupe.android.feature.chat
 
+import androidx.collection.LruCache
+
+
 /**
  * A small least-recently-used map from content to what was derived from it (parsed Markdown,
  * highlighted code, a line diff). A LazyColumn row loses its `remember`ed values when it scrolls
@@ -8,19 +11,12 @@ package dev.usetroupe.android.feature.chat
  *
  * Thread-safe; [compute] runs outside the lock, so two threads may both compute a miss once.
  */
-class ContentMemo<K : Any, V : Any>(private val capacity: Int) {
-    private val entries = object : LinkedHashMap<K, V>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<K, V>?): Boolean = size > capacity
-    }
+class ContentMemo<K : Any, V : Any>(capacity: Int) {
+    private val entries = LruCache<K, V>(capacity)
 
-    fun getOrPut(key: K, compute: () -> V): V {
-        synchronized(entries) { entries[key] }?.let { return it }
-        val value = compute()
-        synchronized(entries) { entries[key] = value }
-        return value
-    }
+    fun getOrPut(key: K, compute: () -> V): V = entries[key] ?: compute().also { entries.put(key, it) }
 
-    val size: Int get() = synchronized(entries) { entries.size }
+    val size: Int get() = entries.size()
 
-    fun clear() = synchronized(entries) { entries.clear() }
+    fun clear() = entries.evictAll()
 }
