@@ -225,7 +225,7 @@ fn chat_row(ix: &RailIndex, t: &'static Tokens, chat: &Chat, open: bool, peek: b
         .key("rail-chat-actions")
         .gap(4.0)
         .items_center()
-        .child(ui::shell::rail_chat_trail(t, facts.state, &facts.age).key("rail-chat-trail").group_opacity(trail_rest, 0.0))
+        .child(ui::shell::rail_chat_trail(t, facts.state, &facts.age, open).key("rail-chat-trail").group_opacity(trail_rest, 0.0))
         .child(hover_actions.child(more));
     // The open chat sits on the keycap (`RailChatRow` `open`): the Rail keycap on the Rail,
     // the plain one in the peek. A row that shows its actions with no pointer on it (keyboard
