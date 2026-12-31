@@ -104,7 +104,7 @@ class NothingLostTest {
         val resent = journal.toList()
         private val process = CoroutineScope(test.backgroundScope.coroutineContext + Job(test.backgroundScope.coroutineContext[Job]))
         val sessions = FakeSessions(ws.takeUnless { away }, link)
-        val keeper = DraftKeeper(disk, process, drop = { _, id -> if (!holds) journal.remove(id); !holds })
+        val keeper = DraftKeeper(disk, process, drop = { _, id -> if (!holds) journal.remove(id); !holds }, compute = main.dispatcher)
         val launcher = LauncherViewModel(sessions, clock = { Fixtures.NOW }, drafts = keeper, compute = main.dispatcher)
         var chat = window()
             private set
