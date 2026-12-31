@@ -17,14 +17,13 @@ internal class UrlSessionWebMedia : WebMedia {
         if (!url.startsWith("https://", ignoreCase = true)) return null
         val got = downloadFile(url, most) ?: return null
         val file = got.path.toPath()
-        return withContext(ioDispatcher) {
-            try {
-                FileSystem.SYSTEM.source(file).buffer().use { use(MediaSource(got.mime, got.size, it)) }
-            } catch (_: IOException) {
-                null
-            } finally {
-                FileSystem.SYSTEM.delete(file, mustExist = false)
-            }
+        // Around the switch of threads: a cancel can come before its block starts.
+        return try {
+            withContext(ioDispatcher) { FileSystem.SYSTEM.source(file).buffer().use { use(MediaSource(got.mime, got.size, it)) } }
+        } catch (_: IOException) {
+            null
+        } finally {
+            FileSystem.SYSTEM.delete(file, mustExist = false)
         }
     }
 }
