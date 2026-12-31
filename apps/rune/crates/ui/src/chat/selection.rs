@@ -2,6 +2,7 @@
 //! its composer. A finished pointer selection floats an "Add to context" button over it (under
 //! it near the transcript's top); Cmd+L on macOS, Ctrl+L elsewhere, adds it from the keyboard.
 
+use crate::glass::Float as _;
 use rune::{El, KeyEvent, row, text};
 use theme::Tokens;
 use theme::icons as i;
@@ -143,7 +144,7 @@ pub fn button<S: 'static>(
         .padding(4.0)
         .radius(12.0)
         .border(1.0, c.border)
-        .fill(c.popover)
+        .float_fill(t, c.popover)
         .child(add)
         .children(notes_chip);
     let bar = crate::paint::shadows(bar, &t.shadows.shadow_control);

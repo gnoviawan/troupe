@@ -3,6 +3,7 @@
 //! narrow-pane tick strip. The document's text is the source of truth; the panel keeps only
 //! presentation state.
 
+use crate::glass::Float as _;
 use model::editor::outline::{self, Heading, Row};
 use rune::{Color, Cursor, Drag, El, Phase, ScrollSpec, col, el, icon, row, text};
 use theme::Tokens;
@@ -597,7 +598,7 @@ pub(super) fn strip<S: 'static>(
                 .w(224.0)
                 .max_h(420.0)
                 .radius(12.0)
-                .fill(c.popover)
+                .float_fill(t, c.popover)
                 .border(1.0, c.border)
                 .padding(4.0)
                 .scroll(ScrollSpec {

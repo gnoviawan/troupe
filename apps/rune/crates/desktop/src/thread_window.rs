@@ -65,7 +65,9 @@ fn save(s: &State) {
 fn options(saved: Option<&Frame>, opener: Option<&WindowPlacement>, taken: &[(i32, i32)]) -> WindowOptions {
     let mut options = WindowOptions::default()
         .visible(false)
-        .min_size((MIN_WIDTH as f32, MIN_HEIGHT as f32));
+        .min_size((MIN_WIDTH as f32, MIN_HEIGHT as f32))
+        // As the main window's: Glass shows the desktop through it.
+        .transparent(cfg!(target_os = "macos"));
     let scale = opener.map_or(1.0, |p| p.scale);
     let step = ((f64::from(CASCADE) * scale).round() as i32).max(1);
     let free = |(mut x, mut y): (i32, i32)| {

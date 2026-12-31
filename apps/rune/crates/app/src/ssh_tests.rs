@@ -688,3 +688,27 @@ fn the_desktop_launch_config_makes_ssh_available_only_with_its_host_local_creden
     s.remember_launch_config(&config(true));
     assert!(s.ssh_available(), "the app's own server carries the host-local credential");
 }
+
+/// A host that could not be deleted is still there: it stays in the list and selected, and the user hears that it failed.
+#[test]
+fn a_host_stays_listed_and_selected_until_the_delete_worked() {
+    let mut s = with_hosts();
+    s.ssh.model.select_profile(Some("p1"));
+    let listed = |s: &State| s.ssh.model.profiles.iter().map(|p| p.id.clone()).collect::<Vec<_>>();
+    let ask = |s: &mut State| {
+        s.ssh_request_delete("p1");
+        s.ssh_confirm_delete();
+        sent(s, WsRequestType::SshDeleteProfile).pop().expect("a delete").0
+    };
+    let call = ask(&mut s);
+    assert_eq!((listed(&s), s.ssh.model.selected_profile_id.as_deref()), (vec!["p1".to_owned(), "p2".into()], Some("p1")), "still asked for");
+    let error = troupe_protocol::ws::WsError { code: "INTERNAL".into(), message: "disk full".into(), details: None };
+    s.apply(Output::Reply { call, result: Err(error) });
+    assert_eq!((listed(&s), s.ssh.model.selected_profile_id.as_deref()), (vec!["p1".to_owned(), "p2".into()], Some("p1")), "refused");
+    let toasts: Vec<String> = s.toasts.visible().iter().map(|t| t.title.clone()).collect();
+    assert_eq!(toasts, ["Could not delete “prod”. Try again."]);
+
+    let call = ask(&mut s);
+    s.apply(Output::Reply { call, result: Ok(None) });
+    assert_eq!((listed(&s), s.ssh.model.selected_profile_id.as_deref()), (vec!["p2".to_owned()], None), "deleted");
+}
