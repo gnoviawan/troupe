@@ -95,6 +95,12 @@ jobs:
         working-directory: apps/android
         run: ./gradlew :feature:chat:iosSimulatorArm64Test --device "$UDID"
 
+      # A test the simulator cannot answer passes with its reason in its output.
+      - name: Say what was skipped
+        if: ${{ !cancelled() }}
+        working-directory: apps/android
+        run: grep -rhoE --include='*.xml' 'SKIPPED .*' feature/chat/build/test-results | sort -u | sed 's/^/::warning::/' || true
+
       - name: Upload test results
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0

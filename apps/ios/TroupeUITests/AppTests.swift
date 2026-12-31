@@ -162,7 +162,8 @@ final class AppTests: XCTestCase {
             app.typeText("Show me a film of it")
             rest(0.5)
             try press("Send message")
-            try need("Video: The switch", within: 60)
+            // The computer makes the film first, next to a simulator that is being filmed itself.
+            try need("Video: The switch", within: 120)
             try need("Audio: The sound", within: 20)
             rest(2)
             try picture("31-media")

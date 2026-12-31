@@ -325,7 +325,7 @@ async function play(sessionId: string, steps: Step[]): Promise<void> {
 /** A film of 20 seconds in the chat's folder and 20 of a tone in the reply itself, for a phone to play. */
 async function filmed(sessionId: string): Promise<string> {
   const film = '-f lavfi -i testsrc2=size=1280x720:rate=30:duration=20 -f lavfi -i sine=330:duration=20'
-  const args = `-nostdin -y -v error ${film} -b:v 4M -pix_fmt yuv420p switch.mp4`.split(' ')
+  const args = `-nostdin -y -v error ${film} -preset ultrafast -b:v 4M -pix_fmt yuv420p switch.mp4`.split(' ')
   const code = await new Promise<number | null>((done, fail) =>
     spawn('ffmpeg', args, { cwd: folders.get(sessionId), stdio: ['ignore', 'ignore', 'inherit'] })
       .on('error', fail)
