@@ -83,6 +83,10 @@ pub(crate) fn chat_list(
     out
 }
 
+/// The start padding of a row under its project in the rail, whose list is itself indented past the
+/// guide line (`project_row.rs`): the 14 px icon sits 8 px into the row, the title at 31.
+const NESTED_PL: f32 = 8.0;
+
 /// `RailShowMore`: a 30 px row whose muted words sit on the title column.
 fn show_more(t: &'static Tokens, key: &str, hidden: usize, all: bool, nested: bool, peek: bool, quick: bool) -> El {
     let c = &t.colors;
@@ -95,7 +99,11 @@ fn show_more(t: &'static Tokens, key: &str, hidden: usize, all: bool, nested: bo
         .expanded(all)
         .w_full()
         .h(30.0)
-        .pl(if nested { 13.0 } else { 36.0 })
+        .pl(match (nested, peek) {
+            (true, false) => NESTED_PL + 23.0,
+            (true, true) => 13.0,
+            _ => 36.0,
+        })
         .items_center()
         .radius(8.0)
         .hover(c.row_hover)
@@ -238,9 +246,10 @@ fn chat_row(ix: &RailIndex, t: &'static Tokens, chat: &Chat, open: bool, peek: b
         .label(pinned_label(crate::rail_live_view::chat_label(chat, &facts), chat.label(), pinned))
         .w_full()
         .h(30.0)
-        // Flush with the project rows (no indent): the 14 px icon centred on their 16 px icon
-        // column (x 12 in the list), the title on their title's x 36.
-        .pl(13.0)
+        // Under its project the list is indented past the guide line. Elsewhere (Quick chats, the
+        // peek) the 14 px icon is centred on the project rows' 16 px icon column (x 12 in the
+        // list), and the title on their title's x 36.
+        .pl(if !peek && chat.project().is_some() { NESTED_PL } else { 13.0 })
         .pr(12.0)
         .gap(9.0)
         .items_center()
@@ -383,7 +392,8 @@ fn folder_row(
         .expanded(!collapsed)
         .w_full()
         .h(30.0)
-        .pl(14.0)
+        // The 12 px chevron is centred on the chats' 14 px icon.
+        .pl(if peek { 14.0 } else { NESTED_PL + 1.0 })
         .pr(12.0)
         .gap(6.0)
         .items_center()
@@ -537,7 +547,7 @@ pub(crate) fn archived_shelf(ix: &RailIndex, t: &'static Tokens, project_id: &st
         .expanded(open)
         .w_full()
         .h(30.0)
-        .pl(14.0)
+        .pl(NESTED_PL + 1.0)
         .gap(6.0)
         .items_center()
         .radius(8.0)
