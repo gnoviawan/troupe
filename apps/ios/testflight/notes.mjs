@@ -4,20 +4,29 @@ import { execFileSync } from 'node:child_process'
 const MAX_LENGTH = 4000
 const SHOWN = /^(feat|fix|perf)(\([^)]*\))?!?:\s*/
 
-/** Subjects of the commits that changed the app between two commits, newest first. */
-export function appCommits(from, to, git = runGit) {
-  return git([
-    'log',
-    '--no-merges',
-    '--format=%s',
-    `${from}..${to}`,
-    '--',
-    ':/apps/ios',
-    ':/apps/android',
-    ':(top,exclude)apps/ios/testflight'
-  ])
-    .split('\n')
-    .filter(Boolean)
+const APP_PATHS = ['--', ':/apps/ios', ':/apps/android', ':(top,exclude)apps/ios/testflight']
+
+/**
+ * What happened to the app between two commits: whether its files differ, and the subjects of the
+ * commits, newest first. A merge can change files that no listed commit changed.
+ */
+export function appChanges(from, to, git = runGit) {
+  return {
+    changed: git(['diff', '--name-only', '--no-renames', from, to, ...APP_PATHS]) !== '',
+    subjects: git(['log', '--no-merges', '--format=%s', `${from}..${to}`, ...APP_PATHS])
+      .split('\n')
+      .filter(Boolean)
+  }
+}
+
+/** Whether the checkout has the commit. A rewritten branch can lose it. */
+export function hasCommit(sha, git = runGit) {
+  try {
+    git(['cat-file', '-e', `${sha}^{commit}`])
+    return true
+  } catch {
+    return false
+  }
 }
 
 function runGit(args) {
@@ -29,25 +38,26 @@ export function notesTitle(build) {
   return `Nightly build ${build}`
 }
 
-/** `commits` is null when the previous build or its commit is not known. */
-export function whatToTest({ build, commit, previousBuild, commits }) {
+/** `changes` comes from appChanges, or is null when the previous build's commit is not known. */
+export function whatToTest({ build, commit, previousBuild, changes }) {
   const title = `${notesTitle(build)}${commit ? ` from commit ${commit.slice(0, 9)}` : ''}`
-  if (!commits) return `${title}\n\nTry the app as you normally would and tell us what goes wrong.`
-  if (commits.length === 0) {
+  if (!changes) return `${title}\n\nTry the app as you normally would and tell us what goes wrong.`
+  if (!changes.changed) {
     return `${title}\n\nThe same app as build ${previousBuild}, uploaded again before that one expires.`
   }
-  const changes = commits
+  const lines = changes.subjects
     .filter((subject) => SHOWN.test(subject))
     .map((subject) => subject.replace(SHOWN, '').replace(/\s*\(#\d+\)$/, ''))
+    .filter(Boolean)
     .map((subject) => `- ${subject[0].toUpperCase()}${subject.slice(1)}`)
-  if (changes.length === 0) {
+  if (lines.length === 0) {
     return `${title}\n\nOnly internal changes since build ${previousBuild}.`
   }
   let text = `${title}\n\nNew since build ${previousBuild}:`
-  for (const [index, change] of changes.entries()) {
-    const rest = `\n- And ${changes.length - index} more`
-    if (text.length + 1 + change.length + rest.length > MAX_LENGTH) return text + rest
-    text += `\n${change}`
+  for (const [index, line] of lines.entries()) {
+    const rest = `\n- And ${lines.length - index} more`
+    if (text.length + 1 + line.length + rest.length > MAX_LENGTH) return text + rest
+    text += `\n${line}`
   }
   return text
 }

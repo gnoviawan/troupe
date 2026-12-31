@@ -33,6 +33,11 @@ const commit = (subject, file) => {
 }
 const FIRST = commit('feat(ios): first', 'apps/ios/a')
 const SECOND = commit('fix(chat): keep the draft (#12)', 'apps/android/b')
+git(['checkout', '-qb', 'side', FIRST])
+commit('docs: elsewhere', 'docs/d')
+git(['checkout', '-q', '-'])
+git(['-c', 'user.name=t', '-c', 'user.email=t@example.test', 'merge', '-q', '--no-commit', 'side'])
+const MERGE_ONLY = commit('Merge with an edit of its own', 'apps/ios/e')
 const SCRIPTS_ONLY = commit('fix(ios): upload script', 'apps/ios/testflight/c')
 
 function build(version, { daysOld = 1, ...attributes } = {}) {
@@ -85,6 +90,8 @@ function world({ answers = {}, env = {}, builds = [], groups = [], runs = {} } =
     'POST /v1/betaBuildLocalizations': {},
     'POST /v1/betaGroups': { data: group('made', { name: 'Team', isInternalGroup: true }) },
     'POST /v1/betaTesters': {},
+    'GET /v1/betaGroups/made/betaTesters': { data: [] },
+    'GET /v1/betaGroups/g1/betaTesters': { data: [{ id: 't1' }] },
     'PATCH /v1/buildBetaDetails/detail1': {},
     'POST /v1/betaAppReviewSubmissions': {},
     'GET /v1/apps/app1/betaAppReviewDetail': {
@@ -284,15 +291,17 @@ test('the commit of a build comes from its workflow run', async () => {
 for (const [name, setup, expected] of [
   ['the first build', {}, true],
   ['new app commits', { builds: [build('40.1')], runs: { 40: FIRST } }, true],
-  ['commits outside the app only', { builds: [build('40.1')], runs: { 40: SECOND } }, false],
+  ['commits outside the app only', { builds: [build('40.1')], runs: { 40: MERGE_ONLY } }, false],
+  ['an app edit made inside a merge', { builds: [build('40.1')], runs: { 40: SECOND } }, true],
+  ['a last commit that is gone', { builds: [build('40.1')], runs: { 40: 'f'.repeat(40) } }, true],
   [
     'no new commits, but a build of 30 days',
-    { builds: [build('40.1', { daysOld: 30 })], runs: { 40: SECOND } },
+    { builds: [build('40.1', { daysOld: 30 })], runs: { 40: MERGE_ONLY } },
     true
   ],
   [
     'no new commits after a build that Apple refused',
-    { builds: [build('41.1', { processingState: 'INVALID' })], runs: { 41: SECOND } },
+    { builds: [build('41.1', { processingState: 'INVALID' })], runs: { 41: MERGE_ONLY } },
     true
   ]
 ]) {
@@ -373,6 +382,23 @@ test('the first distribute makes the team group and invites the Account Holder',
   assert.equal(sent('POST /v1/betaTesters')[0].data.attributes.email, 'owner@example.test')
   assert.equal(sent('POST /v1/builds/build-40.1/relationships/betaGroups').length, 1)
   assert.ok(!text().includes('owner@example.test'))
+})
+
+test('an invitation that failed is tried again the next night', async () => {
+  const team = group('g1', { name: 'Team', isInternalGroup: true })
+  const { io, sent, text } = world({
+    builds: [build('40.1')],
+    groups: [team],
+    answers: {
+      'GET /v1/betaGroups/g1/betaTesters': { data: [] },
+      'POST /v1/betaTesters': refuse(503, 'BUSY')
+    }
+  })
+  await distribute(io)
+  await distribute(io)
+  assert.equal(sent('POST /v1/betaTesters').length, 2)
+  assert.match(text(), /NOTE: the group "Team" has no testers/)
+  assert.equal(sent('POST /v1/builds/build-40.1/relationships/betaGroups').length, 2)
 })
 
 test('distribute waits while Apple processes', async () => {
@@ -503,18 +529,18 @@ test('a build that Apple cannot review yet still reaches the team', async () => 
 })
 
 test('"What to Test" lists only changes a tester can see and stays under 4000 characters', () => {
-  const info = { build: '2.1', commit: 'abcdef0123456', previousBuild: '1.1' }
+  const text = (changes) =>
+    whatToTest({ build: '2.1', commit: 'abcdef0123456', previousBuild: '1.1', changes })
+  const subjects = (...list) => text({ changed: true, subjects: list })
   assert.equal(
-    whatToTest({ ...info, commits: ['ci: x', 'feat(chat)!: new sheet (#9)', 'perf: fast start'] }),
+    subjects('ci: x', 'feat(chat)!: new sheet (#9)', 'fix: (#12)', 'perf: fast start'),
     'Nightly build 2.1 from commit abcdef012\n\nNew since build 1.1:\n- New sheet\n- Fast start'
   )
-  assert.match(
-    whatToTest({ ...info, commits: ['ci: x'] }),
-    /Only internal changes since build 1\.1/
-  )
-  assert.match(whatToTest({ ...info, commits: [] }), /The same app as build 1\.1/)
-  assert.match(whatToTest({ ...info, commits: null }), /Try the app as you normally would/)
-  const long = whatToTest({ ...info, commits: Array(300).fill(`fix: ${'a'.repeat(60)}`) })
+  assert.match(subjects('ci: x'), /Only internal changes since build 1\.1/)
+  assert.match(subjects(), /Only internal changes since build 1\.1/)
+  assert.match(text({ changed: false, subjects: [] }), /The same app as build 1\.1/)
+  assert.match(text(null), /Try the app as you normally would/)
+  const long = subjects(...Array(300).fill(`fix: ${'a'.repeat(60)}`))
   assert.ok(long.length <= 4000 && long.length > 3800)
   const listed = long.split('\n- ').length - 2
   assert.match(long, new RegExp(`- And ${300 - listed} more$`))

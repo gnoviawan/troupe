@@ -3,7 +3,7 @@
 import { appendFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { AppleError, createClient, readKey } from './apple.mjs'
-import { appCommits, notesTitle, whatToTest } from './notes.mjs'
+import { appChanges, hasCommit, notesTitle, whatToTest } from './notes.mjs'
 
 const BUNDLE_ID = 'dev.usetroupe.ios'
 const EXTERNAL_GROUP = 'Nightly'
@@ -183,7 +183,7 @@ export function compareBuildNumbers(a, b) {
   return 0
 }
 
-/** The commit a build was made from, or null when its workflow run cannot be found. */
+/** The commit a build was made from, or null when its run or the commit cannot be found. */
 export async function commitOfBuild(version, io) {
   const run = Number(version.split('.')[0])
   for (let page = 1; page <= 10; page++) {
@@ -199,7 +199,7 @@ export async function commitOfBuild(version, io) {
     if (!response.ok) throw new Problem(`GitHub answered ${response.status} for the list of runs.`)
     const runs = (await response.json()).workflow_runs
     const found = runs.find((candidate) => candidate.run_number === run)
-    if (found) return found.head_sha
+    if (found) return hasCommit(found.head_sha, io.git) ? found.head_sha : null
     if (runs.length < 100 || runs.at(-1).run_number < run) return null
   }
   return null
@@ -233,10 +233,9 @@ async function needsUpload(last, io) {
   }
   const from = await commitOfBuild(version, io)
   if (!from) return { upload: true, reason: `the commit of build ${version} is not known.` }
-  const count = appCommits(from, io.env.GITHUB_SHA, io.git).length
-  return count
-    ? { upload: true, reason: `${count} app commits since build ${version}.` }
-    : { upload: false, reason: `no app commits since build ${version}.` }
+  return appChanges(from, io.env.GITHUB_SHA, io.git).changed
+    ? { upload: true, reason: `the app changed since build ${version}.` }
+    : { upload: false, reason: `the app did not change since build ${version}.` }
 }
 
 /**
@@ -278,7 +277,9 @@ export async function distribute(io) {
   }
 
   const internal = groups.filter((group) => group.attributes.isInternalGroup)
-  if (internal.length === 0) internal.push(await createInternalGroup(apple, app, io))
+  if (internal.length === 0) internal.push(await createInternalGroup(apple, app))
+  const team = internal.find((group) => group.attributes.name === INTERNAL_GROUP)
+  if (team) await inviteOwner(apple, team, io)
   for (const group of internal) await add(group)
 
   const nightly = groups.find(isNightlyGroup)
@@ -355,7 +356,7 @@ async function describeBuild(apple, app, build, io) {
     build: version,
     commit,
     previousBuild,
-    commits: from && commit ? appCommits(from, commit, io.git) : null
+    changes: from && commit ? appChanges(from, commit, io.git) : null
   })
   if (existing) {
     await apple.patch(`/v1/betaBuildLocalizations/${existing.id}`, {
@@ -373,9 +374,8 @@ async function describeBuild(apple, app, build, io) {
   io.say(`- OK: "What to Test" is written for build ${version}.`)
 }
 
-/** The first run makes the team's group and invites the Account Holder. */
-async function createInternalGroup(apple, app, io) {
-  const { data: group } = await apple.post('/v1/betaGroups', {
+async function createInternalGroup(apple, app) {
+  const { data } = await apple.post('/v1/betaGroups', {
     data: {
       type: 'betaGroups',
       // Not every build at once: testers hear about a build after its text is written.
@@ -383,6 +383,13 @@ async function createInternalGroup(apple, app, io) {
       relationships: { app: { data: { type: 'apps', id: app.id } } }
     }
   })
+  return data
+}
+
+/** Invites the Account Holder while the team's group is empty, so a failed invitation is retried. */
+async function inviteOwner(apple, team, io) {
+  const { data: testers } = await apple.get(`/v1/betaGroups/${team.id}/betaTesters`, { limit: 1 })
+  if (testers.length) return
   try {
     const { data } = await apple.get('/v1/users', { 'filter[roles]': 'ACCOUNT_HOLDER', limit: 1 })
     const { username, firstName, lastName } = data[0].attributes
@@ -390,17 +397,16 @@ async function createInternalGroup(apple, app, io) {
       data: {
         type: 'betaTesters',
         attributes: { email: username, firstName, lastName },
-        relationships: { betaGroups: { data: [{ type: 'betaGroups', id: group.id }] } }
+        relationships: { betaGroups: { data: [{ type: 'betaGroups', id: team.id }] } }
       }
     })
-    io.say(`- OK: made the group "${INTERNAL_GROUP}" and invited the Account Holder.`)
+    io.say(`- OK: invited the Account Holder to the group "${INTERNAL_GROUP}".`)
   } catch (error) {
     if (!(error instanceof AppleError)) throw error
     io.say(
-      `- NOTE: made the group "${INTERNAL_GROUP}", but add its testers by hand in TestFlight. ${error.message}`
+      `- NOTE: the group "${INTERNAL_GROUP}" has no testers. Add them by hand in TestFlight. ${error.message}`
     )
   }
-  return group
 }
 
 /** The names of the fields Apple's review needs and that are still empty. */

@@ -27,10 +27,10 @@ GitHub runs `schedule` only from the default branch, so a timer outside GitHub s
 
 ## What a release does
 
-1. **Plan.** It uploads when commits changed `apps/ios` or `apps/android` since the last build, or when that build is 30 days old. TestFlight builds stop working after 90 days.
+1. **Plan.** It uploads when files in `apps/ios` or `apps/android` changed since the last build, or when that build is 30 days old. TestFlight builds stop working after 90 days.
 2. **Archive.** It builds the app without a signature and without Apple keys. An automatic signature here would make a new development certificate on every fresh runner.
 3. **Upload.** `xcodebuild -exportArchive` signs with the team's cloud-managed distribution certificate and uploads. Apple keeps that certificate, so no run makes, stores or revokes one.
-4. **Distribute.** It waits for Apple, writes "What to Test" from the commits, and adds the build to every internal group. Without an internal group it makes `Team` and invites the Account Holder. This step runs every night and only does what is not done yet.
+4. **Distribute.** It waits for Apple, writes "What to Test" from the commits, and adds the build to every internal group. Without an internal group it makes `Team`. It invites the Account Holder while `Team` is empty. This step runs every night and only does what is not done yet.
 
 The build number is `<run number>.<attempt>` of the workflow, so it always goes up and leads back to the run and its commit. Renaming the workflow file restarts the run number, and the plan step then stops with an error.
 
