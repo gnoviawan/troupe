@@ -610,3 +610,42 @@ fn an_agents_badge_is_quiet() {
     let pill = rt.elements().into_iter().find(|e| Some(e.path.as_str()) == words.path.rsplit_once('/').map(|p| p.0)).expect("its pill");
     assert_eq!((pill.fill, words.text_color), (t.colors.muted, Some(t.colors.muted_foreground)));
 }
+
+/// Turns the wheel over `list` until its end and says whether `last` came fully into view, which it was not before.
+fn reaches_the_end(rt: &mut Runtime<S>, list: &str, last: &str) -> bool {
+    let shown = |rt: &Runtime<S>| {
+        let e = find(rt, last).unwrap_or_else(|| panic!("no {last}"));
+        e.visible[3] >= e.rect[3] - 0.5 && bottom(e.rect) <= rt.window_viewport().1 && e.rect[3] > 0.0
+    };
+    assert!(!shown(rt), "{last} starts out of view, or the list is not long enough");
+    let r = find(rt, list).unwrap_or_else(|| panic!("no {list}")).visible;
+    for _ in 0..40 {
+        rt.pointer_move(r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
+        rt.wheel(r[0] + r[2] / 2.0, r[1] + r[3] / 2.0, -200.0);
+        rt.frame(0.016);
+    }
+    settle(rt);
+    shown(rt)
+}
+
+/// An option can have more choices than the window has room for: the last one must be reachable (#608).
+#[test]
+fn a_long_list_of_choices_scrolls_to_its_last_one() {
+    let mut rt = window(Sample::MoreOptions, (900.0, 600.0), 900.0);
+    rt.state.change = |spec| {
+        let choice = |n: usize| model::selector::OptionChoice { value: format!("v{n}"), name: format!("Choice {n}"), description: None, unavailable: false };
+        spec.rest_sections = vec![model::selector::ChoiceSection::Radio {
+            id: "style".into(),
+            option_id: "style".into(),
+            label: "Output style".into(),
+            value: Some("v0".into()),
+            choices: (0..60).map(choice).collect(),
+        }];
+    };
+    rt.invalidate();
+    settle(&mut rt);
+    rt.state.flyout = Some("style".into());
+    rt.invalidate();
+    settle(&mut rt);
+    assert!(reaches_the_end(&mut rt, "chat-opt-flyout-style", "chat-opt-flyout-style-style-v59"));
+}
