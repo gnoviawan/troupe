@@ -397,6 +397,7 @@ private class AudioPlayback(private val url: String, private val scope: Coroutin
  */
 @Composable
 internal fun AudioRow(item: ReplyMediaItem) {
+    if (!playsMedia) return MediaFailedChip(item.alt.ifEmpty { "audio" }, MediaFailure.NoPlayer, plays = true)
     val colors = TroupeTheme.colors
     val scope = rememberCoroutineScope()
     val playback = remember(item.url) { AudioPlayback(item.url, scope) }
