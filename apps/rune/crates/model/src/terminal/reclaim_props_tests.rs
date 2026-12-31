@@ -104,6 +104,10 @@ impl World {
                 self.windows[w].attached = false;
                 let claim = self.give();
                 let window = &mut self.windows[w];
+                if !window.online {
+                    // What waited for the link goes with the old window: the host was never asked.
+                    window.asked -= window.sent.iter().filter(|request| matches!(request, Request::List(_))).count();
+                }
                 (window.terminals, window.online) = (holding(&claim), true);
                 window.sent = VecDeque::from([Request::Attach(claim.clone())]);
                 window.claim = claim;
@@ -193,37 +197,48 @@ proptest! {
     /// terminal that still runs: once the user comes back to it, it works in both.
     #[test]
     fn two_windows_that_replace_each_others_claim_both_get_the_terminal(steps in prop::collection::vec(step(), 1..60)) {
-        let mut world = World::new();
-        for step in &steps {
-            world.step(step);
-        }
-        for w in 0..2 {
-            if !world.windows[w].online {
-                world.step(&Step::Link(w));
-            }
-            if !world.windows[w].shown {
-                world.step(&Step::Look(w));
-            }
-        }
-        let mut answers = 0;
-        while !world.quiet() {
-            let next = world.worst();
-            world.step(&Step::Answer(next));
-            answers += 1;
-            prop_assert!(answers < 50, "they take it from each other in a loop");
-        }
-        for w in 0..2 {
-            let window = &world.windows[w];
-            prop_assert!(window.asked <= window.reasons, "window {} asked {} times for {} reasons", w, window.asked, window.reasons);
-        }
-        for w in 0..2 {
-            world.step(&Step::Use(w));
-            while !world.quiet() {
-                world.step(&Step::Answer(0));
-                world.step(&Step::Answer(1));
-            }
-            prop_assert!(world.windows[w].attached, "window {} has no output", w);
-        }
-        prop_assert!(world.windows.iter().all(|window| window.attached), "using it here took it away there");
+        both_get_it(&steps)?;
     }
+}
+
+/// A question that waited for the link while its window was started anew once counted as asked.
+#[test]
+fn a_window_started_anew_while_offline_gets_the_terminal_too() {
+    both_get_it(&[Step::Start(0), Step::Link(1), Step::Answer(1), Step::Start(0), Step::Link(1), Step::Start(1)]).unwrap();
+}
+
+fn both_get_it(steps: &[Step]) -> Result<(), TestCaseError> {
+    let mut world = World::new();
+    for step in steps {
+        world.step(step);
+    }
+    for w in 0..2 {
+        if !world.windows[w].online {
+            world.step(&Step::Link(w));
+        }
+        if !world.windows[w].shown {
+            world.step(&Step::Look(w));
+        }
+    }
+    let mut answers = 0;
+    while !world.quiet() {
+        let next = world.worst();
+        world.step(&Step::Answer(next));
+        answers += 1;
+        prop_assert!(answers < 50, "they take it from each other in a loop");
+    }
+    for w in 0..2 {
+        let window = &world.windows[w];
+        prop_assert!(window.asked <= window.reasons, "window {} asked {} times for {} reasons", w, window.asked, window.reasons);
+    }
+    for w in 0..2 {
+        world.step(&Step::Use(w));
+        while !world.quiet() {
+            world.step(&Step::Answer(0));
+            world.step(&Step::Answer(1));
+        }
+        prop_assert!(world.windows[w].attached, "window {} has no output", w);
+    }
+    prop_assert!(world.windows.iter().all(|window| window.attached), "using it here took it away there");
+    Ok(())
 }
