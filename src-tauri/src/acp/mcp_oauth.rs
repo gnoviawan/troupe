@@ -252,13 +252,21 @@ fn token_file_path(server_url: &str) -> Result<std::path::PathBuf, McpOAuthError
     if let Some(dir) = tests::TOKEN_DIR_OVERRIDE.with(|dir| dir.borrow().clone()) {
         return Ok(dir.join(file));
     }
-    let base = std::env::var_os("LOCALAPPDATA")
-        .or_else(|| std::env::var_os("XDG_STATE_HOME"))
-        .or_else(|| std::env::var_os("HOME"))
-        .map(std::path::PathBuf::from)
+    let base = token_base_dir(|name| std::env::var_os(name))
         .ok_or_else(|| McpOAuthError::Keychain("no data dir env var".to_string()))?;
     let dir = base.join("com.termul-manager.app").join("mcp-oauth");
     Ok(dir.join(file))
+}
+
+/// The folder the token files go under. An empty or relative value is skipped: it would put the
+/// tokens in whatever folder the server was started from (#3296).
+fn token_base_dir(
+    var: impl Fn(&str) -> Option<std::ffi::OsString>,
+) -> Option<std::path::PathBuf> {
+    ["LOCALAPPDATA", "XDG_STATE_HOME", "HOME"]
+        .into_iter()
+        .filter_map(|name| var(name).map(std::path::PathBuf::from))
+        .find(|dir| dir.is_absolute())
 }
 
 pub fn is_token_expired(token: &StoredToken) -> bool {
