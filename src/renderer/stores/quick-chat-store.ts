@@ -73,6 +73,8 @@ const startedOffScreen = new Map<string, string>()
  * user moved on while it started: the placeholder's `#/c/<from>` entry is
  * still in history and cannot be rewritten from here, so `to` is remembered
  * for {@link startedQuickLaunch}. Returns whether the view followed.
+ *
+ * An agent switch does the same: the chat `from` goes on as session `to`.
  */
 export function followQuickLaunch(from: string, to: string): boolean {
   const view = useQuickChatStore.getState().view

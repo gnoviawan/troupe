@@ -31,6 +31,8 @@ mod agent_icons_tests;
 mod agent_switch;
 #[cfg(test)]
 mod agent_switch_tests;
+#[cfg(test)]
+mod quick_chat_switch_tests;
 mod answers;
 #[cfg(test)]
 mod answers_tests;

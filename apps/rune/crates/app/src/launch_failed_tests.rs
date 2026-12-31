@@ -108,6 +108,22 @@ fn a_failed_quick_launch_keeps_its_chat_in_the_quick_view() {
     assert_eq!(s.session.chat.acp.sessions[&id].rest["kind"], json!("quick"));
 }
 
+/// Back must not stop at the failed launch, which is gone once its retry worked.
+#[test]
+fn a_retried_quick_chat_takes_over_the_failed_ones_address() {
+    let mut s = ready();
+    failed_launch(&mut s, QUICK, refused("boom", "failed"));
+    let id = failed_id(&s);
+    s.chat_route_sync();
+    s.retry_failed_launch(&id);
+    s.launch_spawned(Ok(Some(json!({ "agentId": "agent-2" }))));
+    s.launch_created("agent-2".into(), Vec::new(), Ok(Some(json!({ "sessionId": "chat-9" }))));
+    s.chat_route_sync();
+    assert_eq!(s.new_chat.quick, Some(QuickView::Chat("chat-9".into())));
+    use model::chat_route::{Write, chat_hash};
+    assert_eq!(s.session.chat_route.writes, [Write::Push(chat_hash(&id)), Write::Replace("#/c/chat-9".into())]);
+}
+
 #[test]
 fn retry_runs_the_launch_again_and_the_new_chat_takes_the_tab() {
     let mut s = ready();

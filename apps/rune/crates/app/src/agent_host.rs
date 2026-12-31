@@ -128,7 +128,13 @@ impl State {
                 log::info!("[chat] the tab of {from} now shows {to}");
                 self.move_session_temps(from, to);
                 self.move_session_card(from, to);
-                self.session.workspace.step(model::workspace::Event::RemapAgentChatSession(from.clone(), to.clone(), None));
+                self.keep_composer_focus(from, to);
+                self.quick_chat_follows(from, to);
+                // A quick chat has no tab, and the user may have just closed this one: the remap would add one.
+                let tab = model::workspace::agent_chat_tab_id(from);
+                if model::workspace::find_pane_containing_tab(self.session.workspace.root(), &tab).is_some() {
+                    self.session.workspace.step(model::workspace::Event::RemapAgentChatSession(from.clone(), to.clone(), None));
+                }
                 return None;
             }
             Effect::DeleteSessionTempFiles { session_id, deleted, queued } => {

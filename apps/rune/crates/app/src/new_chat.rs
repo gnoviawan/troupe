@@ -117,6 +117,16 @@ impl State {
         self.open_new_chat(None, Some(pane), "shortcut");
     }
 
+    /// The chat `from` goes on as `to` (`followQuickLaunch`): the quick chat view goes with it when it shows `from`.
+    pub(crate) fn quick_chat_follows(&mut self, from: &str, to: &str) {
+        if self.new_chat.quick.as_ref() != Some(&QuickView::Chat(from.to_owned())) {
+            return;
+        }
+        log::info!("[new-chat] the quick chat goes on as another chat; its view follows");
+        self.new_chat.quick = Some(QuickView::Chat(to.to_owned()));
+        self.chat_route_follows(from, to);
+    }
+
     /// `leaveQuickChatView`: the quick chat view closes and the project view shows again. A
     /// quick launch already sent keeps going, as React's `launchChat` does: its chat opens
     /// from the rail with the first prompt delivered, so no empty quick chat is left behind.

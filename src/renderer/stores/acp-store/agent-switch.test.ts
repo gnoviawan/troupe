@@ -180,6 +180,7 @@ import {
   useAcpStore
 } from '@/stores/acp-store'
 import { switchAccepted } from '@/stores/acp-store/switch-accepted'
+import { useQuickChatStore } from '@/stores/quick-chat-store'
 import { applyOptionValues, spliceSwitchTranscript } from './helpers'
 import {
   activeWirePromptTurns,
@@ -349,6 +350,86 @@ describe('switchAgent (story 3)', () => {
     expect(spawn.projectId).toBeNull()
     const next = useAcpStore.getState().sessions['s-new']
     expect(next).toMatchObject({ kind: 'quick', projectId: '__unassigned__' })
+  })
+
+  describe('QUICK_VIEW: a quick chat has no tab', () => {
+    const view = () => useQuickChatStore.getState().view
+    const remap = () => workspaceStateRef.current.remapAgentChatSession
+
+    beforeEach(() => {
+      mockHappyPathInvoke()
+      workspaceStateRef.current.root = { type: 'leaf', id: 'pane-1', activeTabId: null, tabs: [] }
+      useAcpStore.setState((s) => ({
+        sessions: { ...s.sessions, 's-old': { ...s.sessions['s-old'], kind: 'quick' } }
+      }))
+      window.location.hash = ''
+      useQuickChatStore.getState().openChat('s-old')
+    })
+
+    const switchAgent = async () => {
+      await useAcpStore.getState().armAgentSwitch('s-old', 'cfg-new')
+      await useAcpStore.getState().sendPrompt('s-old', 'carry on')
+      await flushTurnEnd()
+    }
+
+    it('the quick view goes on with the new session and keeps its panel', async () => {
+      await switchAgent()
+      expect(view()).toEqual({ mode: 'chat', sessionId: 's-new', panelKey: 's-old' })
+      expect(remap()).not.toHaveBeenCalled()
+    })
+
+    it('a quick chat that is not on screen stays away', async () => {
+      useQuickChatStore.getState().openChat('s-other')
+      await switchAgent()
+      expect(view()).toEqual({ mode: 'chat', sessionId: 's-other' })
+      expect(remap()).not.toHaveBeenCalled()
+    })
+
+    it('a quick chat switched in another window reopens as its continuation', async () => {
+      _clearPayloadCacheForTesting()
+      const payload = (id: string, config: string) => ({
+        metadata: {
+          id,
+          agentId: `agent-${id}`,
+          agentConfigId: config,
+          title: id,
+          cwd: '/q',
+          projectId: '__unassigned__',
+          createdAt: 1,
+          lastActivityAt: 2,
+          messageCount: 0,
+          lastSeq: 3,
+          status: 'closed' as const
+        },
+        messages: []
+      })
+      setCachedSessionPayload('s-old', {
+        ...payload('s-old', 'cfg-old'),
+        switches: [
+          {
+            id: 'switch:seq-3',
+            fromConfigId: 'cfg-old',
+            toConfigId: 'cfg-new',
+            newSessionId: 's-new',
+            summaryText: '',
+            timestamp: 3,
+            seq: 3
+          }
+        ]
+      })
+      setCachedSessionPayload('s-new', payload('s-new', 'cfg-new'))
+      useAcpStore.setState((s) => ({
+        sessions: {
+          ...s.sessions,
+          's-old': { ...s.sessions['s-old'], status: 'closed' },
+          's-new': { ...s.sessions['s-old'], id: 's-new', agentId: 'agent-new', status: 'active' }
+        }
+      }))
+      await useAcpStore.getState().openHistorySession('s-old')
+      await flushTurnEnd()
+      expect(view()).toMatchObject({ mode: 'chat', sessionId: 's-new' })
+      expect(remap()).not.toHaveBeenCalled()
+    })
   })
 
   it('HAPPY_PATH: arms, sends, and lands the conversation on the new agent/session', async () => {
