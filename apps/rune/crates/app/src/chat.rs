@@ -192,12 +192,12 @@ fn action(kind: WsEventType) -> Option<&'static str> {
 }
 
 /// The model event for one delivered session event, with the event's seq where the action
-/// takes one (`commands_update` takes a log point).
-pub fn to_event(event: &WsEvent) -> Option<Result<Event, serde_json::Error>> {
+/// takes one. `commands_update` takes a log point: a seq only compares within one `log_epoch`.
+pub fn to_event(event: &WsEvent, log_epoch: Option<&str>) -> Option<Result<Event, serde_json::Error>> {
     let name = action(event.kind)?;
     let seq = event.seq as f64;
     let args = match event.kind {
-        WsEventType::CommandsUpdate => json!([event.payload, { "logEpoch": null, "seq": event.seq }]),
+        WsEventType::CommandsUpdate => json!([event.payload, { "logEpoch": log_epoch, "seq": event.seq }]),
         WsEventType::UserPrompt
         | WsEventType::UserSteer
         | WsEventType::MessageChunk
@@ -228,7 +228,10 @@ impl State {
     /// route the page or the browser's history names, a chat that just started.
     pub(crate) fn show_chat(&mut self, session_id: &str) {
         self.open_stopped_chat(session_id);
-        self.leave_ssh_workspace_if_open();
+        self.show_workspace();
+        if self.lives_in_quick_view(session_id) {
+            return self.show_quick_chat(session_id);
+        }
         // The chat opens as a tab: the quick chat view covering the panes closes
         // (`useMobileTabActions.selectTab`).
         self.leave_quick_view("open-chat");
@@ -245,6 +248,33 @@ impl State {
                 self.select_project(&project);
             }
             _ => self.add_chat_tab(session_id),
+        }
+    }
+
+    /// A quick chat and a crew's chat belong to no project: their one home is the quick chat view.
+    fn lives_in_quick_view(&self, session_id: &str) -> bool {
+        self.is_quick_chat(session_id) || self.session.chats.get(session_id).is_some_and(model::chats::Chat::is_crew)
+    }
+
+    fn show_quick_chat(&mut self, session_id: &str) {
+        log::info!("[chat] open a quick chat");
+        // The newest pick wins over a chat, a terminal or a launcher that waits for its project.
+        self.session.chat.open_when_shown = None;
+        self.session.worktrees.switcher.terminal_when_shown = None;
+        self.new_chat.when_shown = None;
+        // And over a file link the host has not answered yet.
+        self.session.chat.file_links.clear();
+        self.leave_quick_view("open-quick-chat");
+        self.hide_workspace_launcher();
+        self.new_chat.quick = Some(crate::new_chat::QuickView::Chat(session_id.to_owned()));
+    }
+
+    /// Back from another page or the SSH workspace, so what opens next is seen
+    /// (`returnToWorkspaceRoute`). A chat's own window has no other page.
+    pub(crate) fn show_workspace(&mut self) {
+        self.leave_ssh_workspace_if_open();
+        if !matches!(self.route, crate::Route::ThreadWindow(_)) {
+            self.route = crate::Route::Workspace;
         }
     }
 
@@ -462,7 +492,7 @@ impl State {
 
     pub(crate) fn apply_chat_event(&mut self, event: WsEvent) {
         let Some(session) = event.sid.as_deref() else { return };
-        match to_event(&event) {
+        match to_event(&event, self.session.chat.follows.log_epoch(session)) {
             Some(Ok(e)) => {
                 self.session.chat.motion.note();
                 // Only these carry a plan (ACP `plan`, plan tools); a streamed chunk can't.
@@ -600,6 +630,7 @@ impl State {
         self.settle_manual_catalog_refreshes();
         self.agent_auth_prune();
         self.arm_when_turn_cleared();
+        self.settle_switch_sends();
         self.mcp_cards_sync();
     }
 
@@ -615,7 +646,7 @@ impl State {
             Err(e) => {
                 log::warn!("[chat] the prompt for {session_id} was refused: {}: {}", e.code, e.message);
                 let agent_dead = AGENT_DEAD.iter().any(|m| e.message.contains(m));
-                DispatchOutcome::Failed { message: e.message, agent_dead }
+                DispatchOutcome::Failed { message: e.message, agent_dead, code: Some(e.code) }
             }
         };
         let failed = matches!(outcome, DispatchOutcome::Failed { .. });

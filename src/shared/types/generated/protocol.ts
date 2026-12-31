@@ -110,6 +110,7 @@ export type AgentsWatchEvent =
   | 'agent_sign_in_resolved'
   | 'browser_policy_changed'
   | 'comu_policy_changed'
+  | 'codex_usage_update'
   | 'automation_changed'
   | 'automation_resync'
 
@@ -123,6 +124,7 @@ export const AgentsWatchEventValues = [
   'agent_sign_in_resolved',
   'browser_policy_changed',
   'comu_policy_changed',
+  'codex_usage_update',
   'automation_changed',
   'automation_resync'
 ] as const
@@ -2001,6 +2003,7 @@ export type WsRequestType =
   | 'claude_account_login'
   | 'list_codex_accounts'
   | 'list_codex_usage'
+  | 'list_token_usage'
   | 'set_default_codex_account'
   | 'set_project_codex_account'
   | 'set_chat_codex_account'
@@ -2205,6 +2208,7 @@ export const WsRequestTypeValues = [
   'claude_account_login',
   'list_codex_accounts',
   'list_codex_usage',
+  'list_token_usage',
   'set_default_codex_account',
   'set_project_codex_account',
   'set_chat_codex_account',

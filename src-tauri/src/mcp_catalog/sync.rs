@@ -23,12 +23,12 @@ const PAGE_LIMIT: usize = 100;
 const MAX_PAGES: usize = 5000;
 const MAX_PAGE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_SERVER_BYTES: usize = 1024 * 1024;
-const MAX_CACHE_JSON_BYTES: u64 = 512 * 1024 * 1024;
+pub(super) const MAX_CACHE_JSON_BYTES: u64 = 512 * 1024 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const REQUEST_ATTEMPTS: u32 = 3;
 const CACHE_FORMAT_VERSION: u32 = 2;
 const CONFIG_SCHEMA_VERSION: u32 = 1;
-const CACHE_FILE: &str = "registry-cache.json.gz";
+pub(super) const CACHE_FILE: &str = "registry-cache.json.gz";
 /// `update_cache` returns this when `Since` has no extendable cache and a stamp
 /// at or after the snapshot, so the cache that stamp describes went missing.
 const CACHE_UNAVAILABLE: &str = "registry cache missing or invalid";
@@ -402,6 +402,14 @@ pub(crate) fn read_cache(dir: &Path, snapshot: &McpCatalogSource) -> Option<Regi
             return None;
         }
     };
+    usable_cache(cache, snapshot)
+}
+
+/// The cache, unless its format or its age rules it out for this snapshot.
+pub(super) fn usable_cache(
+    cache: RegistryCache,
+    snapshot: &McpCatalogSource,
+) -> Option<RegistryCache> {
     if cache.format_version != CACHE_FORMAT_VERSION {
         log::warn!(
             "[mcp-catalog] sync cache format {} ignored",
@@ -426,7 +434,7 @@ fn write_cache(dir: &Path, cache: &RegistryCache) -> io::Result<()> {
     crate::acp::atomic_file::replace(&dir.join(CACHE_FILE), &encoder.finish()?)
 }
 
-fn published_source(base: &McpCatalogSource, cache: &RegistryCache) -> McpCatalogSource {
+pub(super) fn published_source(base: &McpCatalogSource, cache: &RegistryCache) -> McpCatalogSource {
     McpCatalogSource {
         updated_at: Some(rfc3339(cache.cursor)),
         sample: base.sample && !cache.full,
@@ -768,7 +776,7 @@ impl McpCatalogService {
 
     /// Cursor for the next crawl. Uses the embedded metadata, or the on-disk
     /// cache when one exists. Does not parse the snapshot's rows.
-    async fn sync_source(&self) -> McpCatalogSource {
+    pub(super) async fn sync_source(&self) -> McpCatalogSource {
         if let Some(catalog) = self.loaded() {
             return catalog.source.clone();
         }
@@ -793,10 +801,11 @@ impl McpCatalogService {
         source
     }
 
-    async fn apply_cached_catalog(&self, dir: &Path) {
+    pub(super) async fn apply_cached_catalog(&self, dir: &Path) {
         let gate = Arc::clone(&self.load_gate);
         let catalog_slot = Arc::clone(&self.catalog);
         let cursor = Arc::clone(&self.sync_cursor);
+        let idle = Arc::clone(&self.idle);
         let dir = dir.to_path_buf();
         let _merged = tokio::task::spawn_blocking(move || {
             let _gate = gate.lock();
@@ -804,7 +813,8 @@ impl McpCatalogService {
             let cache = read_cache(&dir, &base.source)?;
             // fold_cache refuses an incomplete overlay on a failed snapshot.
             let catalog = super::fold_cache((*base).clone(), Some(cache));
-            super::publish(&catalog_slot, &cursor, catalog);
+            let catalog = super::publish(&catalog_slot, &cursor, catalog);
+            idle.note_rows(catalog.items.len());
             Some(())
         })
         .await
@@ -829,7 +839,7 @@ impl McpCatalogService {
         }
     }
 
-    async fn store(
+    pub(super) async fn store(
         &self,
         host: &SyncHost,
         plan: SyncPlan,
@@ -842,6 +852,7 @@ impl McpCatalogService {
         let gate = Arc::clone(&self.load_gate);
         let catalog_slot = Arc::clone(&self.catalog);
         let cursor_slot = Arc::clone(&self.sync_cursor);
+        let idle = Arc::clone(&self.idle);
         let dir = host.dir.clone();
         let source_for_cache = source.clone();
         let snapshot = self.snapshot.clone();
@@ -853,10 +864,15 @@ impl McpCatalogService {
                 let catalog = commit(&dir, &current, &snapshot, plan, delta, started_at)?;
                 let count = catalog.items.len();
                 super::publish(&catalog_slot, &cursor_slot, catalog);
+                idle.note_rows(count);
                 Ok(Some(count))
             } else {
-                update_cache(&dir, &source_for_cache, &snapshot, plan, delta, started_at)?;
+                let rows =
+                    update_cache(&dir, &source_for_cache, &snapshot, plan, delta, started_at)?
+                        .servers
+                        .len();
                 *cursor_slot.lock() = Some(source_after_sync(&source_for_cache, plan, started_at));
+                idle.note_rows(rows);
                 Ok(None)
             }
         })

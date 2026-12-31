@@ -1,6 +1,7 @@
 //! The item tab's Agent actions bar (`GithubHandoffBar.tsx`) with its Resolve comments picker
 //! (`ResolveCommentsDialog`), and its Linked chats list (`GithubLinkedChats.tsx`).
 
+use model::chat_activity::LiveState;
 use model::github::handoff::{self as ho, Action};
 use model::github::{ChecksResult, ItemDetail, ItemRef};
 use rune::{El, col, el, icon, row, text};
@@ -94,7 +95,37 @@ pub fn linked_chats(t: &'static Tokens, chats: &[LinkedChat], phone: bool, empty
     )
 }
 
-/// One linked chat: its action, the reviewed commit for a Review, its title, whether it runs,
+/// The chat's state in words (`LinkedChatStatus`); none when idle.
+fn state_words(state: LiveState) -> Option<&'static str> {
+    match state {
+        LiveState::Running => Some("Running"),
+        LiveState::NeedsYou => Some("Needs you"),
+        LiveState::Done => Some("New activity"),
+        LiveState::Idle => None,
+    }
+}
+
+fn linked_state(t: &'static Tokens, state: LiveState) -> Option<El> {
+    let c = &t.colors;
+    let words = state_words(state)?;
+    let line = row().gap(4.0).items_center();
+    let dot = |color| el().size(6.0, 6.0).radius(3.0).fill(color).a11y_hidden();
+    Some(match state {
+        LiveState::NeedsYou => line
+            .px(6.0)
+            .py(2.0)
+            .radius(6.0)
+            .fill(c.warning.alpha(0.1))
+            .child(dot(c.warning))
+            .child(text(words).font(TEXT_XS_MEDIUM).color(c.warning)),
+        LiveState::Done => line.child(dot(c.primary)).child(text(words).font(TEXT_XS).color(c.muted_foreground)),
+        _ => line
+            .child(Spinner::new().size(12.0).decorative().build(c.primary, false))
+            .child(text(words).font(TEXT_XS).color(c.muted_foreground)),
+    })
+}
+
+/// One linked chat: its action, the reviewed commit for a Review, its title, its live state,
 /// then Open.
 fn linked_row(t: &'static Tokens, chat: &LinkedChat, phone: bool) -> El {
     let c = &t.colors;
@@ -103,7 +134,7 @@ fn linked_row(t: &'static Tokens, chat: &LinkedChat, phone: bool) -> El {
     let mut line = row()
         .key(format!("github-linked-{}", link.session_id))
         .role("button")
-        .label(format!("{} {title}", link.action.label()))
+        .label([Some(link.action.label()), Some(title.as_str()), state_words(chat.state)].into_iter().flatten().collect::<Vec<_>>().join(" "))
         .w_full()
         .min_w(0.0)
         .min_h(if phone { 44.0 } else { 40.0 })
@@ -123,14 +154,8 @@ fn linked_row(t: &'static Tokens, chat: &LinkedChat, phone: bool) -> El {
         );
     }
     line = line.child(text(title).font(TEXT_SM).color(c.muted_foreground).single_line().truncate().grow(1.0).min_w(0.0));
-    if chat.running {
-        line = line.child(
-            row()
-                .gap(4.0)
-                .items_center()
-                .child(Spinner::new().size(12.0).decorative().build(c.primary, false))
-                .child(text("Running").font(TEXT_XS).color(c.muted_foreground)),
-        );
+    if let Some(state) = linked_state(t, chat.state) {
+        line = line.child(state);
     }
     let session = link.session_id.clone();
     line.child(

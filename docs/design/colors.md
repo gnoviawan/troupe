@@ -74,6 +74,7 @@ Terminal ANSI colors and selection do not follow `--primary`. Troupe pins them i
 | State | On `background` / `card` | On `popover` (menus, pickers, panels) |
 | --- | --- | --- |
 | Hover | `bg-foreground/[0.03]` | `bg-foreground/[0.06]` |
+| Rail row text, Rune | At rest a row's name is halfway between `secondary-foreground` and `muted-foreground` (`ui::shell::row_ink`), and the navigation rows are `muted-foreground`. Only the open chat, its project, the open SSH host and the row under the pointer stand out: pure white `#ffffff` in dark themes, `foreground` in light ones | n/a |
 | Rail row hover (hover and focus-within) | `bg-row-hover` (3%); a fade that ends in it uses `from-row-hover-solid`. Icon-only rows on the collapsed Rail use `bg-foreground/[0.06]`. | n/a |
 | Picked / you are here | `.keycap` (index.css) | `bg-foreground/10`, no tick (`PICKER_ROW_SELECTED`, `MENU_PICKED_CLASS`) |
 | A chosen card in a list | `bg-foreground/[0.03] ring-1 ring-foreground/[0.12]` | n/a |
@@ -82,7 +83,7 @@ Terminal ANSI colors and selection do not follow `--primary`. Troupe pins them i
 
 Picked (10%) is always stronger than hover (6%), so the two never look alike. A tick belongs only to a checkbox item, where several rows can be on at once (`DropdownMenuCheckboxItem`, `ContextMenuCheckboxItem`, `Select`). A pick-one row never shows a tick: the fill says it.
 
-The Rail and the tool strip paint `bg-rail-ground` (`--rail-ground`): the page in most themes, one step below the white panel in Troupe Light. The main area and the right panel paint `bg-background` (Sidebar V2, Paper 2.2); 0.5px `border` hairlines split the columns. Keycaps inside it (`[data-rail-surface]`) fill with `--rail-keycap`: `muted` in dark themes, `muted` plus 6% `foreground` in light themes. `--row-hover-solid` is flattened over `--background`, and `--rail-row-hover-solid` over the Rail ground. Rail hover panels re-point both at the popover fill (`RAIL_HOVER_PANEL_GROUND_CLASS`), so cutouts match the panel. The open project row is plain; only the open chat row under it takes the keycap.
+The Rail and the tool strip paint `bg-rail-ground` (`--rail-ground`): the page in most themes, one step below the white panel in Troupe Light. The Rune client differs in dark themes: its Rail and tool strip sit halfway between the page and `sidebar-background` (`#0f1011` on `#08090a` in Troupe dark; `RUNE_DARK_VARS` in `scripts/rune/gen-themes.ts`). Its open chat row and open workspace tab share `--rail-keycap-fill`, there `muted` mixed 35% toward the Rail ground. The main area and the right panel paint `bg-background` (Sidebar V2, Paper 2.2); 0.5px `border` hairlines split the columns. Keycaps inside it (`[data-rail-surface]`) fill with `--rail-keycap`: `muted` in dark themes, `muted` plus 6% `foreground` in light themes. `--row-hover-solid` is flattened over `--background`, and `--rail-row-hover-solid` over the Rail ground. Rail hover panels re-point both at the popover fill (`RAIL_HOVER_PANEL_GROUND_CLASS`), so cutouts match the panel. The open project row is plain; only the open chat row under it takes the keycap.
 
 Blue (`primary`, `primary-fill`) has three jobs only: live work (a running agent, a working spinner, a drop target), the one primary button in a view, and count badges that ask for attention (`CountBadge` in `components/ui/count-badge.tsx`: the Git change count on the tool strip Changes button and the Git Changes tab, `bg-primary-fill text-primary-foreground`). Focus, selection and hover stay neutral.
 
@@ -131,3 +132,16 @@ Roles that sit next to each other stay at least 15° apart in OKLCH hue. Do not 
 <p className="text-sm text-destructive">Failed to load project files.</p>
 <div className="fixed inset-0 z-50 flex items-center justify-center bg-overlay/50" />
 ```
+
+## Glass (Rune)
+
+Glass is an experiment (Settings → Experimental) over any dark theme, in the Rune client only (#4118). Light themes, the phone layout and a system that asks for less transparency stay solid. `colors.background` never turns translucent. A surface asks `ui::glass` (`apps/rune/crates/ui/src/glass.rs`) instead:
+
+| Surface | Call |
+|---|---|
+| Fill of a pane inside the workspace card | `glass::pane(solid)` |
+| Menu, dialog, toast or composer that floats | `.float_fill(t, solid)` |
+| Code block or table set into a pane | `glass::well(t, solid)` |
+| Hairline on glass | `glass::line(t, solid)` |
+
+Each returns `solid` while glass is off. On glass the view draws with `glass::tokens(t)`, where neutral controls and edges are translucent ink instead of solid greys; `border`, `muted`, `secondary` and `card` stay solid. Do not fade content out under a painted gradient of the ground colour: on glass it shows as a band. Use `scroll_edge_fade`.

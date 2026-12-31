@@ -93,7 +93,7 @@ fn an_agent_set_up_before_the_list_is_read_leaves_the_selection_to_the_read() {
     s.selector_act(&host, SelectorAct::OpenSetup("acp-registry:gemini".into()), &mut tx);
     s.selector_act(&host, SelectorAct::SetupStart, &mut tx);
 
-    s.call(WsRequestType::StoreRead, json!({ "key": "shared/lww/acp/agents" }), crate::sync::Pending::ReadAgents);
+    s.call(WsRequestType::StoreRead, json!({ "key": "shared/lww/acp/agents" }), crate::sync::Pending::ReadAgents(None));
     let call = s
         .session.sync
         .sent

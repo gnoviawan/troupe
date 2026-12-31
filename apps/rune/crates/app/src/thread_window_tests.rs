@@ -224,3 +224,39 @@ fn enter_adds_no_line_in_a_native_thread_window_of_the_default_size() {
     // agent to send to, so the draft stays.
     assert_eq!(text, "h");
 }
+
+/// Only this client has a chat whose launch failed, so no other window can show it.
+#[test]
+fn a_failed_launch_offers_no_window_of_its_own() {
+    let mut s = crate::tests::showing_alpha();
+    for call in [8, 9] {
+        s.apply(Output::Reply { call, result: Ok(None) });
+    }
+    let chat = json!({ "sessionId": "chat-0", "projectId": "p-a", "title": "Chat 0", "lastActivityAt": 1.0 });
+    s.session.chats.replace(vec![serde_json::from_value(chat).expect("a chat")]);
+    let mut failed = s.session.chats.get("chat-0").expect("a chat").clone();
+    failed.session_id = "launch-1".into();
+    s.session.chats.set_local(vec![failed]);
+    let mut rt = show(s);
+    assert!(present(&rt, "rail-chat-launch-1") && present(&rt, "rail-chat-popout-chat-0"));
+    assert!(!present(&rt, "rail-chat-popout-launch-1"), "its row");
+    for (id, offered) in [("chat-0", true), ("launch-1", false)] {
+        rt.update_if(|s, _| {
+            s.session.workspace.step(model::workspace::Event::AddAgentChatTab(id.into(), None));
+            true
+        });
+        rt.frame(0.1);
+        rt.update_if(|s, _| {
+            let leaf = model::workspace::leaves(s.session.workspace.root())[0];
+            let tab = leaf.tabs.iter().find(|t| matches!(t, model::workspace::Tab::AgentChat { session_id, .. } if session_id == id)).expect("its tab").id().to_owned();
+            let pane = leaf.id.clone();
+            s.session.workspace.open_tab_menu(&pane, &tab, rune::PointerPress { x: 400.0, y: 60.0 });
+            true
+        });
+        rt.frame(0.2);
+        rt.frame(0.6);
+        let item = rt.elements().iter().any(|e| !e.exiting && (e.label.as_deref() == Some("Open in new window") || e.text.as_deref() == Some("Open in new window")));
+        assert_eq!(item, offered, "the menu of {id}'s tab");
+        assert!(rt.elements().iter().any(|e| !e.exiting && e.text.as_deref() == Some("Reload this chat")), "the menu is open");
+    }
+}

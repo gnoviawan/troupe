@@ -194,3 +194,14 @@ fn a_tilde_is_a_folder_name_as_in_react() {
     assert_eq!(markdown_image("~/shots/a.png", Some("/work/project")), file("/work/project/~/shots/a.png"));
     assert_eq!(markdown_image("~/x.png", None), None);
 }
+
+/// An agent can write a broken link. The message must still draw, with the file shown as a plain attachment.
+#[test]
+fn a_file_link_with_a_broken_escape_is_not_an_image_and_breaks_nothing() {
+    for uri in ["file:///%", "file:///w/50%.png", "file:///w/%zz.png", "file:///w/%e0%a4.png"] {
+        assert_eq!(markdown_image(uri, None), None, "{uri} in Markdown");
+        let link = json!({ "type": "resource_link", "uri": uri, "name": "bad" });
+        assert_eq!(block_image_source(&link), None, "{uri} as an attachment");
+    }
+    assert_eq!(markdown_image("file:///w/50%25.png", None), file("/w/50%.png"), "the same name, escaped as it should be, shows");
+}

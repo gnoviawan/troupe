@@ -106,6 +106,19 @@ pub fn day_start(ms: f64) -> f64 {
     }
 }
 
+/// Minutes east of UTC of the user's local time zone at `ms`.
+pub fn utc_offset_minutes(ms: f64) -> i32 {
+    #[cfg(target_arch = "wasm32")]
+    {
+        // JavaScript counts the minutes west.
+        -(js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(ms)).get_timezone_offset() as i32)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        local(ms, &chrono::Local).map_or(0, |at| at.offset().local_minus_utc() / 60)
+    }
+}
+
 /// The midnights of today and yesterday, for the Recents groups (`startOfToday`,
 /// `startOfYesterday`).
 pub fn days(now_ms: f64) -> model::phone_shell::Days {

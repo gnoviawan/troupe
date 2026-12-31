@@ -131,3 +131,17 @@ fn the_menu_check_answers_in_a_toast() {
     assert!(menu_answer(&Phase::Checking, Channel::Nightly).is_none());
     assert_eq!(WEB_UPDATES, "Updates come with your Troupe server");
 }
+
+#[test]
+fn a_release_without_a_feed_offers_its_page() {
+    let manual = Phase::Manual { version: "0.9.0".into(), page: "https://github.com/gnoviawan/troupe/releases/tag/v0.9.0".into() };
+    let c = card(&phase(manual.clone()), Channel::Stable, None, false);
+    assert_eq!((c.line.as_str(), c.dot), ("Version 0.9.0 is available.", Some(Dot::Primary)));
+    assert_eq!(c.button.unwrap(), Button { label: "Open download page", action: Action::OpenPage, primary: true });
+    assert_eq!(c.band, ["Automatic update is not available. Download and install it from the release page."]);
+    assert!(menu_answer(&manual, Channel::Stable).is_none(), "the update toast answers");
+    // A package manager's build still updates through it.
+    let c = card(&phase(manual), Channel::Stable, None, true);
+    assert!(c.button.is_none());
+    assert_eq!(c.band, ["Update through the AUR with:", "yay -S termul-manager"]);
+}

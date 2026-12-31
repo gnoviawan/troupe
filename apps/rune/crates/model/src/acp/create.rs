@@ -513,10 +513,7 @@ impl State {
                 book.auth_flights.retain(|key, _| !key.starts_with(&prefix));
                 book.last_auth_attempt.remove(&agent_id);
                 book.creates.evicting.insert(create, error);
-                return fx.push(Effect::KillAgent {
-                    agent_id,
-                    by: super::Killer::Evict(create),
-                });
+                return self.kill_agent(agent_id, super::Killer::Evict(create), fx);
             }
             SetupCategory::Auth => {
                 self.book.authenticated_agents.remove(&agent_id);

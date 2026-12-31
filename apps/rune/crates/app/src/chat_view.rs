@@ -74,6 +74,9 @@ pub(crate) fn table_menu_row_key(key: &str) -> Option<&str> {
 }
 
 /// Whether a Markdown Copy button shows its Copied tick in this frame.
+/// How long a copy button shows its tick, in seconds.
+const COPY_TICK: f64 = 1.5;
+
 pub(crate) fn copied(s: &State) -> ui::markdown::Copied {
     let (ticks, now) = (s.session.chat.copy_ticks.clone(), s.now);
     Rc::new(move |key: &str| ticks.get(key).is_some_and(|until| *until > now))
@@ -88,7 +91,7 @@ pub(crate) fn on_copy() -> ui::markdown::OnCopy<State> {
         tx.copy(text);
         let now = s.now;
         s.session.chat.copy_ticks.retain(|_, until| *until > now);
-        s.session.chat.copy_ticks.insert(key.to_owned(), now + 1.5);
+        s.session.chat.copy_ticks.insert(key.to_owned(), now + COPY_TICK);
         tx.wake_after(std::time::Duration::from_secs_f64(1.5));
     })
 }
@@ -356,7 +359,7 @@ fn plan_panel(s: &State, t: &'static Tokens, session_id: &str, phone: bool) -> O
     let entries = s.session.chat.acp.plans.get(session_id).filter(|e| !e.is_empty())?;
     let reader = &s.session.chat.reader;
     let collapsed = reader.plan_collapsed(session_id, ui::chat::plan::is_settled(entries), phone);
-    let opened = |n: usize| reader.is_plan_entry_open(session_id, n);
+    let opened = |id: &str| reader.is_plan_entry_open(session_id, id);
     Some(ui::chat::plan::panel(t, session_id, entries, collapsed, &opened, phone, lenses()))
 }
 
@@ -400,6 +403,9 @@ impl State {
     /// dismissal reset.
     pub(crate) fn seed_composer(&mut self, session_id: &str, typed: &str, tx: &mut rune::Tx) {
         let host = crate::composer::Host::Chat(session_id.to_owned());
+        if self.composer_locked(&host) {
+            return log::info!("[chat] Edit ignored: the composer holds a message that is on its way");
+        }
         self.composer_draft_seeded(&host);
         let draft = self.draft_mut(&host);
         draft.edit = ui::composer::field::edit_of(&ui::composer::parse_display(typed));
@@ -449,7 +455,7 @@ impl State {
             self.session.chat.reader.dismissed_error.insert(session_id.to_owned(), error);
         }
         log::info!("[chat] retry the last turn of {session_id}");
-        self.acp_step(model::acp::Event::SendPromptBlocks(session_id.to_owned(), wire, Some(model::acp::prompt::SendOptions { display_blocks: Some(display) })));
+        self.acp_step(model::acp::Event::SendPromptBlocks(session_id.to_owned(), wire, Some(model::acp::prompt::SendOptions { display_blocks: Some(display), ..Default::default() })));
         // The new bubble shows pathless chips: it keeps the restored paths for the next Retry.
         let last = self.session.chat.acp.messages.get_mut(session_id).and_then(|messages| {
             messages.iter_mut().rev().find(|m| model::acp::queries::opens_turn(m))
@@ -573,6 +579,22 @@ fn reload_confirm(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
 }
 
 impl State {
+    /// A copy that landed from the button `key`: its label reads "Copied" for a moment, where the
+    /// user is looking ([`copy_words`](Self::copy_words)), instead of a toast.
+    pub fn mark_copied(&mut self, key: &str, tx: &mut rune::Tx) {
+        let until = self.now + COPY_TICK;
+        self.session.chat.copy_ticks.insert(key.to_owned(), until);
+        tx.wake_at(until);
+        // The button keeps its name, so a screen reader hears the result here.
+        tx.announce("Copied", rune::LiveRegion::Polite);
+    }
+
+    /// The label and glyph of the copy button `key`: `idle`, or a tick and "Copied" just after.
+    pub(crate) fn copy_words<'a>(&self, key: &str, idle: &'a str) -> (&'a str, &'static rune::Icon) {
+        let ticked = self.session.chat.copy_ticks.get(key).is_some_and(|until| *until > self.now);
+        if ticked { ("Copied", &theme::icons::CHECK) } else { (idle, &theme::icons::COPY) }
+    }
+
     /// `requestExternalLinkOpen`: ask before opening `url`; a second request while one waits,
     /// or an empty link, asks nothing.
     pub(crate) fn request_link_open(&mut self, url: &str) {

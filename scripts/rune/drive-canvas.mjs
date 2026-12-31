@@ -16,6 +16,7 @@ const SAMPLE_COLOURS = {
 }
 const CREATED_COLOUR = { created: [0xff, 0x55, 0x00] }
 const MIN_PIXELS = 200
+const TEXT_LEVEL = 0x60
 const TOLERANCE = 3
 
 function readPng(path) {
@@ -57,6 +58,28 @@ function count(png, colours) {
   for (let i = 0; i < png.px.length; i += png.bpp)
     for (const [name, rgb] of Object.entries(colours))
       if (rgb.every((v, c) => Math.abs(v - png.px[i + c]) <= TOLERANCE)) found[name]++
+  return found
+}
+
+// The sample's two text lines sit above its accent box, on a near-black frame.
+function countText(png) {
+  const box = { left: png.w, top: png.h, right: 0, bottom: 0 }
+  for (let y = 0; y < png.h; y++)
+    for (let x = 0; x < png.w; x++) {
+      const i = (y * png.w + x) * png.bpp
+      if (!SAMPLE_COLOURS.accent.every((v, c) => Math.abs(v - png.px[i + c]) <= TOLERANCE)) continue
+      box.left = Math.min(box.left, x)
+      box.right = Math.max(box.right, x)
+      box.top = Math.min(box.top, y)
+      box.bottom = Math.max(box.bottom, y)
+    }
+  const reach = Math.round((box.bottom - box.top) * 1.25)
+  let found = 0
+  for (let y = box.top - reach; y < box.top - 4; y++)
+    for (let x = box.left; x < box.right; x++) {
+      const i = (y * png.w + x) * png.bpp
+      if ([0, 1, 2].every((c) => png.px[i + c] >= TEXT_LEVEL)) found++
+    }
   return found
 }
 
@@ -117,6 +140,11 @@ await check('figcraft opens and draws the sample', async () => {
   const png = await waitColours('1-opened', SAMPLE_COLOURS)
   const before = count(png, CREATED_COLOUR).created
   if (before) throw new Error(`created colour already on screen (${before} px)`)
+})
+await check('figcraft draws the text of the sample', async () => {
+  const found = countText(readPng(join(out, '1-opened.png')))
+  if (found < MIN_PIXELS) throw new Error(`only ${found} text pixels`)
+  console.log(`ok text ${found} px`)
 })
 await check('a driver click creates a node that is drawn', async () => {
   await send({ cmd: 'click', key: 'create' })

@@ -212,24 +212,29 @@ pub(crate) fn strip(s: &State, t: &'static Tokens, under_caption: bool) -> El {
         s.shortcut_label("worktreeOpenTerminal").as_deref(),
         Some("Right-click for other shells"),
     );
+    // The strip's part of the window's top row, on the same hairline: room for the caption
+    // buttons, or else the first view.
+    let mut views = views.into_iter();
+    let top = col()
+        .w_full()
+        .h(TOP_ROW)
+        .mb(2.0)
+        .pt(6.0)
+        .items_center()
+        .border_sides([0.0, 0.0, 1.0, 0.0], ui::glass::pane(t.colors.border))
+        .children(if under_caption { None } else { views.next() });
     let strip = col()
         .key("tool-strip")
         .role("toolbar")
         .label("Tools")
         .w(TOOL_STRIP)
         .h_full()
-        .fill(t.colors.rail_ground)
+        .fill(ui::glass::pane(t.colors.rail_ground))
         .items_center()
-        .pt(if under_caption { 0.0 } else { 6.0 })
         .pb(8.0)
         .gap(4.0)
-        .border_sides([0.0, 0.0, 0.0, 1.0], t.colors.border)
-        .children(under_caption.then(|| {
-            el().w_full()
-                .h(TOP_ROW)
-                .mb(2.0)
-                .border_sides([0.0, 0.0, 1.0, 0.0], t.colors.border)
-        }))
+        .border_sides([0.0, 0.0, 0.0, 1.0], ui::glass::pane(t.colors.border))
+        .child(top)
         .children(views)
         .child(el().grow(1.0).w_full().window_drag())
         .child(

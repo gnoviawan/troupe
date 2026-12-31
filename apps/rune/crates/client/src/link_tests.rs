@@ -282,3 +282,126 @@ fn a_close_only_link_sends_no_lifecycle_frames() {
             .is_empty()
     );
 }
+
+#[test]
+fn a_redial_gives_up_the_socket_being_dialed_and_dials_at_once() {
+    for signing_in in [false, true] {
+        let mut link = LinkMachine::new(1, Liveness::CloseOnly);
+        link.step(LinkEvent::Start, 0.0);
+        let first = link.socket().unwrap();
+        if signing_in {
+            link.step(LinkEvent::Opened(first), 0.1);
+        }
+
+        let fx: Vec<_> = link.step(LinkEvent::Redial, 1.0).into_iter().collect();
+
+        let second = link.socket().unwrap();
+        assert_ne!(second, first);
+        assert_eq!(
+            fx,
+            vec![
+                LinkEffect::Close(first),
+                LinkEffect::Open(second),
+                LinkEffect::WakeAt(1.0 + HANDSHAKE_S),
+            ]
+        );
+    }
+}
+
+#[test]
+fn a_redial_does_not_wait_out_the_backoff() {
+    let (mut link, socket) = live(Liveness::CloseOnly);
+    link.step(LinkEvent::Closed(socket), 1.0);
+    assert_eq!(link.socket(), None, "waiting to dial");
+
+    let fx: Vec<_> = link.step(LinkEvent::Redial, 1.1).into_iter().collect();
+
+    let next = link.socket().unwrap();
+    assert_eq!(
+        fx,
+        vec![
+            LinkEffect::Open(next),
+            LinkEffect::WakeAt(1.1 + HANDSHAKE_S),
+        ]
+    );
+}
+
+#[test]
+fn a_redial_leaves_a_live_link_alone() {
+    let (mut link, socket) = live(Liveness::CloseOnly);
+
+    assert!(link.step(LinkEvent::Redial, 1.0).is_empty());
+
+    assert_eq!(link.live(), Some(socket));
+}
+
+#[test]
+fn a_redial_asks_again_after_the_old_address_refused() {
+    let mut link = LinkMachine::new(1, Liveness::CloseOnly);
+    let socket = opened(&mut link, 0.1);
+    link.step(
+        LinkEvent::AuthRefused {
+            socket,
+            code: "UNAUTHORIZED".into(),
+            message: "no".into(),
+            fatal: true,
+        },
+        0.2,
+    );
+    assert_eq!(link.socket(), None, "refused");
+
+    let fx: Vec<_> = link.step(LinkEvent::Redial, 1.0).into_iter().collect();
+
+    let next = link.socket().unwrap();
+    assert_eq!(
+        fx,
+        vec![
+            LinkEffect::Status(Status::Connecting),
+            LinkEffect::Open(next),
+            LinkEffect::WakeAt(1.0 + HANDSHAKE_S),
+        ]
+    );
+}
+
+/// `/ws` asks the host whether the socket still lives (`Visibility`), so it keeps it.
+#[test]
+fn a_heartbeat_link_keeps_its_socket_when_the_page_is_back() {
+    let (mut link, socket) = live(Liveness::Heartbeat);
+    assert!(link.step(LinkEvent::Returned { away_s: 600.0 }, 600.0).is_empty());
+    assert_eq!(link.live(), Some(socket));
+}
+
+/// How long the link waits after a socket that was up for `up` seconds drops, when four attempts failed before it.
+fn wait_after_a_link_up_for(up: f64) -> f64 {
+    let mut link = LinkMachine::new(1, Liveness::Heartbeat);
+    link.step(LinkEvent::Start, 0.0);
+    let mut now = 0.0;
+    for _ in 0..4 {
+        link.step(LinkEvent::Closed(link.socket().expect("an attempt")), now);
+        now += 20.0;
+        link.step(LinkEvent::Tick, now);
+    }
+    let socket = link.socket().expect("a fifth attempt");
+    link.step(LinkEvent::Opened(socket), now);
+    link.step(LinkEvent::AuthOk(socket), now);
+    assert_eq!(link.live(), Some(socket));
+    let fx = link.step(LinkEvent::Closed(socket), now + up);
+    fx.into_iter()
+        .find_map(|e| match e {
+            LinkEffect::Status(Status::Reconnecting { delay_s, .. }) => Some(delay_s),
+            _ => None,
+        })
+        .expect("it reconnects")
+}
+
+/// A connection that held for 20 s was a good one, so its drop reconnects at once. One that keeps dropping
+/// after a few seconds keeps its longer waits.
+#[test]
+fn a_link_that_held_for_20_seconds_reconnects_without_the_old_long_wait() {
+    for up in [21.0, 47.0] {
+        let wait = wait_after_a_link_up_for(up);
+        assert!(wait < 1.0, "up for {up} s: back in {wait} s");
+    }
+    let wait = wait_after_a_link_up_for(5.0);
+    assert!(wait > 4.0, "up for 5 s only: the wait stays long, not {wait} s");
+}

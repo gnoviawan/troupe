@@ -4,11 +4,11 @@
 
 use model::device_changes::format_approval_code;
 use model::remote_access::{Lamp, copy};
-use rune::{Align, El, Side, col, el, row, text};
+use rune::{Align, El, Side, col, row, text};
 use theme::Tokens;
 use troupe_protocol::ws::DeviceAccess;
 use ui::ThinBar as _;
-use ui::paint::shadows;
+use ui::shell;
 use ui::type_::{TEXT_SM, TEXT_SM_SEMIBOLD, TEXT_XS, TEXT_XS_MEDIUM, mono};
 use ui::{Button, ButtonSize, ButtonVariant, CountBadge, Spinner};
 
@@ -16,42 +16,31 @@ use crate::State;
 use crate::remote_access_popover::{BUTTON, JoinRequest, PopoverModel, ShareAction};
 use crate::settings_remote_access_view::lamp;
 
-/// The button's 8 px dot; a spinner while connecting (React `ButtonDot`).
-fn dot(t: &Tokens, lamp: Lamp) -> El {
+/// The status on the glyph's top-right corner: a spinner while connecting, a dot when this
+/// computer is shared or needs a look, nothing at rest. The 1.5 px ring in the rail colour
+/// keeps it apart from the glyph, as on the rail's chat icons.
+fn status_mark(t: &Tokens, lamp: Lamp) -> Option<El> {
     let c = &t.colors;
+    let mark = |size: f32| row().key("remote-button-status").absolute(23.0 - size / 2.0, 9.0 - size / 2.0).size(size, size).radius(size / 2.0).a11y_hidden();
     let fill = match lamp {
-        Lamp::Spinner => return Spinner::new().size(8.0).decorative().build(c.muted_foreground, false),
+        Lamp::Spinner => {
+            let spinner = Spinner::new().size(8.0).decorative().build(c.muted_foreground, false);
+            return Some(mark(10.0).center().fill(c.rail_ground).child(spinner));
+        }
         Lamp::Connection => c.connection,
         Lamp::Warning => c.warning,
-        Lamp::Muted | Lamp::None => c.muted_foreground.alpha(0.5),
+        Lamp::Muted | Lamp::None => return None,
     };
-    el().w(8.0).h(8.0).radius(4.0).fill(fill).a11y_hidden()
+    Some(mark(9.0).fill(fill).border(1.5, c.rail_ground))
 }
 
-/// The tool strip's labelled Remote button (React `RemoteButton`): the status dot over "Remote",
-/// as wide as the strip. Devices asking add their count; the name and tooltip read "Remote · 1 asking".
+/// The tool strip's Remote button: the strip's own icon button, with the status on the glyph's
+/// corner. Devices asking put their count there instead; the name and tooltip read
+/// "Remote · 1 asking".
 pub(crate) fn strip_button(s: &State, t: &'static Tokens) -> El {
-    let c = &t.colors;
-    let open = s.remote_popover.open;
     let (lamp, label, asking) = s.remote_button_state();
-    let ink = if open { c.foreground } else { c.muted_foreground };
-    let mut button = col()
+    let mut button = shell::tool_button(t, &theme::icons::REMOTE, &label, s.remote_popover.open, false, None)
         .key(BUTTON)
-        .role("button")
-        .label(label.clone())
-        .w(44.0)
-        .py(6.0)
-        .gap(4.0)
-        .items_center()
-        .radius(8.0)
-        .fill(if open { c.foreground.alpha(0.06) } else { rune::Color::TRANSPARENT })
-        .focusable(true)
-        .focus_ring(2.0, 0.0, c.focus_ring)
-        .hover(c.row_hover)
-        .press(c.foreground.alpha(0.06))
-        .help(label)
-        .child(dot(t, lamp))
-        .child(text(copy("remote.button")).font(TEXT_XS).color(ink).single_line().a11y_hidden())
         .on_press(|s: &mut State| s.toggle_remote_popover());
     if asking > 0 {
         button = button.child(
@@ -64,6 +53,8 @@ pub(crate) fn strip_button(s: &State, t: &'static Tokens) -> El {
                 .min_w(16.0)
                 .pin(None, Some(-3.0), Some(-4.0), None),
         );
+    } else if let Some(mark) = status_mark(t, lamp) {
+        button = button.child(mark);
     }
     button
 }
@@ -253,11 +244,8 @@ pub(crate) fn overlay(s: &State, t: &'static Tokens, phone: bool, window_h: f32,
         .label(copy("popover.title"))
         .w(384.0)
         .child(body)
-        .radius(8.0)
-        .fill(t.colors.popover)
-        .border(1.0, t.colors.border)
         .focus_return(BUTTON);
-    let surface = ui::overlay::modal(shadows(surface, &t.shadows.elevation_md), true, |s: &mut State| s.close_remote_popover());
+    let surface = ui::overlay::modal(ui::overlay::popover_surface(t, surface, 12.0), true, |s: &mut State| s.close_remote_popover());
     // Radix's `sideOffset` of 4 beside the strip button.
     let surface = surface.anchored(BUTTON, Side::Left, Align::End, 4.0).anchored_round();
     let corner = ui::overlay::OverlayMotion::Popper { anchor: rune::Vec2::new(1.0, 1.0) };

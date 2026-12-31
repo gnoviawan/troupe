@@ -206,6 +206,116 @@ fn saves_held_by_a_folder_rename() -> (State, model::explorer::Op) {
 }
 
 #[test]
+fn a_rename_waits_for_the_write_of_a_file_that_closed_meanwhile() {
+    let mut s = State::default();
+    activate_project(&mut s, "project-a", "/p", vec![json!({ "type": "editor", "filePath": SRC_A })], vec![file(SRC_A, true)], "edit-/p/src/a.md");
+    dirty_editor(&mut s, SRC_A);
+    s.session.host = Some(crate::host::Host::quiet());
+    s.session.editors.save(SRC_A);
+    s.run_editor_effects();
+    assert_eq!(s.session.editor_host.writes.len(), 1, "the write is on the wire");
+    s.session.explorer.effects.push(model::explorer::Effect::Run(model::explorer::Op::Rename { from: "/p/src".into(), to: "/p/lib".into() }));
+    s.run_explorer_effects();
+    let sent = |s: &State| s.session.editor_host.renames.iter().any(|hold| hold.sent);
+    assert!(!sent(&s));
+    // Another project closes this one's files.
+    activate_project(&mut s, "project-b", "/q", vec![json!({ "type": "editor", "filePath": "/q/b.md" })], vec![file("/q/b.md", false)], "edit-/q/b.md");
+    s.sync_editors();
+    assert!(!s.session.editors.docs.docs.contains_key(SRC_A));
+    s.run_editor_effects();
+    assert!(!sent(&s), "a write that lands after the move would bring the old file back");
+    s.editor_fetched(Fetch::FileWrite { path: SRC_A.into(), content: "ab".into() }, Ok(Value::Null));
+    assert!(sent(&s));
+}
+
+/// The renames on hold that went out.
+fn sent_renames(s: &State) -> Vec<(&str, &str)> {
+    s.session.editor_host.renames.iter().filter(|hold| hold.sent).map(|hold| (hold.from.as_str(), hold.to.as_str())).collect()
+}
+
+/// `SRC_A` with a save on the wire and a rename of its folder that waits for it.
+fn saving_with_a_rename_on_hold() -> State {
+    let mut s = State::default();
+    activate_project(&mut s, "project-a", "/p", vec![json!({ "type": "editor", "filePath": SRC_A })], vec![file(SRC_A, true)], "edit-/p/src/a.md");
+    dirty_editor(&mut s, SRC_A);
+    s.session.host = Some(crate::host::Host::quiet());
+    s.session.editors.save(SRC_A);
+    s.run_editor_effects();
+    s.session.explorer.effects.push(model::explorer::Effect::Run(model::explorer::Op::Rename { from: "/p/src".into(), to: "/p/lib".into() }));
+    s.run_explorer_effects();
+    s
+}
+
+#[test]
+fn a_save_whose_link_was_replaced_is_read_back_and_can_be_saved_again() {
+    let mut s = saving_with_a_rename_on_hold();
+    let text = s.session.editors.docs.docs[SRC_A].editor.text();
+    s.connect(crate::host::Host::quiet());
+    let read_back = format!("/fs/read?path={}", ui::composer::encode_query(SRC_A));
+    assert_eq!(s.session.host.as_ref().expect("the new link").asked(&read_back).len(), 1);
+    // The host never got it.
+    s.editor_fetched(Fetch::FileReadBack { path: SRC_A.into(), content: text.clone() }, Ok(json!({ "content": "a" })));
+    let doc = &s.session.editors.docs.docs[SRC_A];
+    assert_eq!((doc.saving.is_some(), doc.is_dirty(), doc.editor.text()), (false, true, text));
+    s.run_editor_effects();
+    assert_eq!(sent_renames(&s), [("/p/src", "/p/lib")], "the rename goes on");
+}
+
+#[test]
+fn a_replaced_link_frees_a_rename_that_waits_for_a_closed_file() {
+    let mut s = saving_with_a_rename_on_hold();
+    activate_project(&mut s, "project-b", "/q", vec![json!({ "type": "editor", "filePath": "/q/b.md" })], vec![file("/q/b.md", false)], "edit-/q/b.md");
+    s.sync_editors();
+    s.connect(crate::host::Host::quiet());
+    assert_eq!(sent_renames(&s), [("/p/src", "/p/lib")]);
+}
+
+#[test]
+fn an_overwrite_held_by_a_rename_that_may_have_landed_checks_the_disk_first() {
+    let mut s = saving_with_a_rename_on_hold();
+    let content = s.session.editors.docs.docs[SRC_A].saving.clone().expect("saving");
+    s.editor_fetched(Fetch::FileWrite { path: SRC_A.into(), content }, Ok(Value::Null));
+    assert_eq!(sent_renames(&s).len(), 1);
+    dirty_editor(&mut s, SRC_A);
+    s.session.editors.step(model::editor::Event::Overwrite { path: SRC_A.into() });
+    s.run_editor_effects();
+    let before = s.session.editor_host.writes.len();
+    s.connect(crate::host::Host::quiet());
+    let writes = &s.session.editor_host.writes[before..];
+    assert_eq!(writes.len(), 1);
+    assert!(writes[0].2.is_some(), "it is refused if the file has moved");
+}
+
+/// The project on screen asks again; one that was left can't.
+#[test]
+fn an_overwrite_held_in_a_project_that_was_left_is_not_sent_blindly() {
+    let mut s = saving_with_a_rename_on_hold();
+    let content = s.session.editors.docs.docs[SRC_A].saving.clone().expect("saving");
+    s.editor_fetched(Fetch::FileWrite { path: SRC_A.into(), content }, Ok(Value::Null));
+    dirty_editor(&mut s, SRC_A);
+    s.session.editors.step(model::editor::Event::Overwrite { path: SRC_A.into() });
+    s.run_editor_effects();
+    let before = s.session.editor_host.writes.len();
+    s.session.workspace.store.active_project_id = "another".into();
+    s.connect(crate::host::Host::quiet());
+    assert_eq!(s.session.editor_host.writes.len(), before, "the file may be at its new path");
+    assert!(s.toasts.visible().iter().any(|t| t.title == "Failed to save a.md"), "and the user knows");
+}
+
+#[test]
+fn a_replaced_link_ends_a_rename_and_reads_a_loading_file_again() {
+    let mut s = saving_with_a_rename_on_hold();
+    s.editor_fetched(Fetch::FileWrite { path: SRC_A.into(), content: s.session.editors.docs.docs[SRC_A].saving.clone().expect("saving") }, Ok(Value::Null));
+    assert!(s.session.editor_host.renames.iter().any(|hold| hold.sent));
+    s.session.editors.step(model::editor::Event::Reload { path: SRC_A.into() });
+    s.run_editor_effects();
+    let reads = s.session.editor_host.reads.len();
+    s.connect(crate::host::Host::quiet());
+    assert!(s.session.editor_host.renames.is_empty(), "saves are not held for ever");
+    assert_eq!(s.session.editor_host.reads[reads..], [SRC_A.to_owned()]);
+}
+
+#[test]
 fn discarding_a_file_while_a_rename_holds_its_save_never_writes_the_discarded_text() {
     let (mut s, rename) = saves_held_by_a_folder_rename();
     s.session.workspace.close("edit-/p/src/a.md");
@@ -555,4 +665,99 @@ fn a_bulk_closes_conflict_still_asks_the_user_about_the_changed_file() {
     assert!(s.session.editors.docs.docs["/p/a.md"].external_conflict, "the buffer waits for Overwrite or Reload");
     s.editor_fetched(Fetch::FileWrite { path: "/p/b.md".into(), content: "ab".into() }, Ok(Value::Null));
     assert_eq!(titles(&s).len(), 2, "the bulk's other saves stay silent, as React stopping at the first failure would");
+}
+
+/// Two unsaved files side by side, `a.md` in both panes. The first pane's `a.md` is closed with
+/// Save, and its write is on the way. Returns the panes.
+fn closing_in_the_first_pane(s: &mut State) -> [String; 2] {
+    use model::workspace::{Direction, Event as Pane, Tab, editor_tab_id, leaves};
+    let tab = |path: &str| Tab::Editor { id: editor_tab_id(path), file_path: path.into() };
+    let files = vec![file("/p/a.md", true), file("/p/b.md", true)];
+    activate_project(s, "project-a", "/p", vec![json!({ "type": "editor", "filePath": "/p/a.md" })], files, "edit-/p/a.md");
+    dirty_editor(s, "/p/a.md");
+    dirty_editor(s, "/p/b.md");
+    let first = leaves(s.session.workspace.root())[0].id.clone();
+    s.session.workspace.step(Pane::AddTabToPane(first.clone(), tab("/p/c.md"), None));
+    s.session.workspace.step(Pane::SplitPane(first.clone(), Direction::Horizontal, tab("/p/a.md"), None, None));
+    let second = leaves(s.session.workspace.root())[1].id.clone();
+    s.session.workspace.step(Pane::AddTabToPane(second.clone(), tab("/p/b.md"), None));
+    s.session.workspace.close_in_pane(&first, &editor_tab_id("/p/a.md"));
+    s.session.workspace.save_and_close();
+    s.session.workspace.requests.clear();
+    s.save_and_close("/p/a.md".into());
+    [first, second]
+}
+
+fn tabs(s: &State) -> Vec<Vec<String>> {
+    let leaves = model::workspace::leaves(s.session.workspace.root());
+    leaves.into_iter().map(|leaf| leaf.tabs.iter().map(|tab| tab.id().to_owned()).collect()).collect()
+}
+
+#[test]
+fn a_tab_that_waits_for_its_save_closes_in_its_pane_though_another_close_asks_meanwhile() {
+    let mut s = State::default();
+    let [_, second] = closing_in_the_first_pane(&mut s);
+    s.session.workspace.close_in_pane(&second, "edit-/p/b.md");
+    assert_eq!(s.session.workspace.confirm_close.as_deref(), Some("/p/b.md"), "b.md asks");
+    s.editor_fetched(Fetch::FileWrite { path: "/p/a.md".into(), content: "ab".into() }, Ok(Value::Null));
+    assert_eq!(tabs(&s), [vec!["edit-/p/c.md"], vec!["edit-/p/a.md", "edit-/p/b.md"]]);
+    s.session.workspace.discard_and_close();
+    assert_eq!(tabs(&s), [vec!["edit-/p/c.md"], vec!["edit-/p/a.md"]], "b.md closes in its own pane too");
+}
+
+#[test]
+fn a_tab_whose_save_failed_does_not_close_with_a_later_save() {
+    let mut s = State::default();
+    closing_in_the_first_pane(&mut s);
+    let before = tabs(&s);
+    s.editor_fetched(Fetch::FileWrite { path: "/p/a.md".into(), content: "ab".into() }, refused());
+    s.session.workspace.saved("/p/a.md");
+    assert_eq!(tabs(&s), before);
+}
+
+/// React asks to resolve the conflict and shows the file (`blockSaveOnDraftConflict`).
+#[test]
+fn save_in_the_dialog_with_a_draft_conflict_shows_the_file_and_does_not_close_it_later() {
+    use model::workspace::{Direction, Event as Pane, Tab, editor_tab_id, leaves};
+    let mut s = State::default();
+    let tab = |path: &str| Tab::Editor { id: editor_tab_id(path), file_path: path.into() };
+    activate_project(&mut s, "project-a", "/p", vec![json!({ "type": "editor", "filePath": "/p/a.md" })], vec![file("/p/a.md", true)], "edit-/p/a.md");
+    dirty_editor(&mut s, "/p/a.md");
+    let first = leaves(s.session.workspace.root())[0].id.clone();
+    s.session.workspace.step(Pane::AddTabToPane(first.clone(), tab("/p/c.md"), None));
+    s.session.workspace.step(Pane::SplitPane(first.clone(), Direction::Horizontal, tab("/p/d.md"), None, None));
+    let doc = s.session.editors.docs.docs.get_mut("/p/a.md").expect("doc");
+    doc.draft_conflict = Some(model::editor::Draft { content: "draft".into(), saved_at: 1.0 });
+    let before = tabs(&s);
+    s.session.workspace.close_in_pane(&first, "edit-/p/a.md");
+    s.session.workspace.save_and_close();
+    s.session.workspace.requests.clear();
+    s.save_and_close("/p/a.md".into());
+    assert_eq!(titles(&s), ["Resolve the draft conflict first"]);
+    let tree = s.session.workspace.tree();
+    assert_eq!(tree.active_pane_id, first);
+    assert_eq!(leaves(&tree.root)[0].active_tab_id.as_deref(), Some("edit-/p/a.md"), "the file with its banner is shown");
+    assert!(s.session.editors.effects.is_empty() && s.session.editor_host.closing.is_empty());
+
+    s.session.workspace.saved("/p/a.md");
+    assert_eq!(tabs(&s), before, "a later save closes nothing");
+}
+
+#[test]
+fn a_tab_that_waits_for_its_save_stays_open_when_its_project_is_left() {
+    let mut s = State::default();
+    closing_in_the_first_pane(&mut s);
+    let before = tabs(&s);
+    s.flush_drafts();
+    activate_project(&mut s, "project-b", "/q", Vec::new(), Vec::new(), "");
+    s.sync_editors();
+    assert!(s.session.editor_host.closing.is_empty(), "nobody is told how the save ends");
+    s.editor_fetched(Fetch::FileWrite { path: "/p/a.md".into(), content: "ab".into() }, refused());
+    s.activate_workspace("project-a", None);
+    s.sync_editors();
+    assert_eq!(tabs(&s), before);
+    let file = s.session.workspace.files.get("/p/a.md").expect("its file");
+    assert_eq!((file.is_dirty, file.draft_content.as_deref()), (true, Some("ab")), "with its unsaved text");
+    s.session.workspace.saved("/p/a.md");
+    assert_eq!(tabs(&s), before, "a later save closes nothing");
 }

@@ -42,6 +42,7 @@ use crate::acp::session_persistence::{
     is_durable_event, normalize_durable_payload, now_millis, PersistedEventRecord, SeqAuthority,
     SessionPersistence, SessionPersistenceError, SESSION_SCHEMA_VERSION,
 };
+use crate::logging::redact_session_id;
 use crate::web::chat_details::Touch;
 use crate::web::ws::{tier_of, ReliabilityTier, SequencedEvent};
 
@@ -413,10 +414,13 @@ impl WsRelaySink {
             _ => self.publish_locked(sid, type_, payload, tier, Persist::Skip, reject)?,
         };
         let Published {
-            event, head_ahead, ..
+            event,
+            head_ahead,
+            touch,
         } = event;
         self.mark_head_ahead(sid, head_ahead);
         self.notify_history_for(Some(sid), type_);
+        self.announce_details(sid, touch);
         Ok(event)
     }
 
@@ -451,8 +455,9 @@ impl WsRelaySink {
             // Nothing but the relay allocates seqs, so the durable frontier
             // can never lead. Adopt it rather than collide with the log.
             warn!(
-                "[sessions] seq frontier drift for session {sid}: durable {durable_last} is ahead \
+                "[sessions] seq frontier drift for session {}: durable {durable_last} is ahead \
                  of the relay's {}; adopting the durable frontier",
+                redact_session_id(sid),
                 state.last_seq
             );
             state.last_seq = durable_last;
@@ -552,7 +557,10 @@ impl WsRelaySink {
     ) -> Result<(), Infallible> {
         let sid = record.session_id.clone();
         if !matches!(error, SessionPersistenceError::SessionNotFound) {
-            warn!("[sessions] persistence queue rejected event for session {sid}: {error}");
+            warn!(
+                "[sessions] persistence queue rejected event for session {}: {error}",
+                redact_session_id(&sid)
+            );
             return Ok(());
         }
         let seq = record.seq;
@@ -567,13 +575,15 @@ impl WsRelaySink {
         let catalog_known = persistence.metadata(&sid).is_ok();
         if catalog_known {
             info!(
-                "[sessions] persistence queue buffered event for session {sid} (seq {seq}) \
-                 whose writer is closed; it is written once the session reopens and records again"
+                "[sessions] persistence queue buffered event for session {} (seq {seq}) \
+                 whose writer is closed; it is written once the session reopens and records again",
+                redact_session_id(&sid)
             );
         } else {
             info!(
-                "[sessions] persistence queue buffered event for session {sid} (seq {seq}) \
-                 with no catalog entry (not registered yet, or deleted)"
+                "[sessions] persistence queue buffered event for session {} (seq {seq}) \
+                 with no catalog entry (not registered yet, or deleted)",
+                redact_session_id(&sid)
             );
         }
         Ok(())
@@ -692,7 +702,7 @@ impl WsRelaySink {
             if self.current_log_epoch(sid).is_some_and(|current| current != epoch) {
                 info!(
                     "[ws] subscribe cursor under a stale log epoch for session {}",
-                    crate::logging::redact_session_id(sid)
+                    redact_session_id(sid)
                 );
                 return (client_id, no_stream(), ReplayResult::Stale, None);
             }
@@ -804,8 +814,9 @@ impl WsRelaySink {
                 }
                 if passes >= REPLAY_MAX_PASSES {
                     warn!(
-                        "[ws] replay hole in session {sid} below the durable frontier did \
-                         not fill after {passes} passes (missing {missing:?}); skipping"
+                        "[ws] replay hole in session {} below the durable frontier did \
+                         not fill after {passes} passes (missing {missing:?}); skipping",
+                        redact_session_id(sid)
                     );
                 } else if missing.iter().all(|range| range.end < base_seq) && passes > 0 {
                     // Stable hole below the durable read: the durable replay
@@ -813,8 +824,9 @@ impl WsRelaySink {
                     // it, so the bytes genuinely do not exist on disk. Log +
                     // skip so replay still delivers every seq that DOES exist.
                     warn!(
-                        "[ws] replay hole in session {sid} (seq {}..={} missing from \
+                        "[ws] replay hole in session {} (seq {}..={} missing from \
                          disk + ring; skipping to keep replay finite)",
+                        redact_session_id(sid),
                         missing[0].start,
                         missing[0].end
                     );
@@ -845,7 +857,7 @@ impl WsRelaySink {
                 info!(
                     "[ws] subscribe cursor {cursor} of session {} replayed {replayed} events \
                      from disk in {} ms ({} passes)",
-                    crate::logging::redact_session_id(sid),
+                    redact_session_id(sid),
                     elapsed.as_millis(),
                     passes + 1
                 );
@@ -911,8 +923,9 @@ impl WsRelaySink {
                 passes += 1;
                 if passes >= REPLAY_MAX_PASSES {
                     warn!(
-                        "[ws] snapshot for session {sid} could not establish a writer barrier \
-                         after {passes} passes"
+                        "[ws] snapshot for session {} could not establish a writer barrier \
+                         after {passes} passes",
+                        redact_session_id(sid)
                     );
                     return Err("snapshot writer barrier not reached".to_string());
                 }
@@ -1072,7 +1085,8 @@ impl WsRelaySink {
                 Err(error) => {
                     warn!(
                         "[sessions] pre-registration buffer flush rejected an event for \
-                         session {sid}: {error}"
+                         session {}: {error}",
+                        redact_session_id(sid)
                     );
                     rejected = true;
                 }
@@ -1098,7 +1112,10 @@ impl WsRelaySink {
             persistence.note_head_ahead_of_durable(sid);
         }
         if enqueued > 0 {
-            info!("[sessions] flushed {enqueued} pre-registration event(s) for session {sid}");
+            info!(
+                "[sessions] flushed {enqueued} pre-registration event(s) for session {}",
+                redact_session_id(sid)
+            );
         }
     }
 }

@@ -4,6 +4,7 @@
 //! narrow layout: a title bar with Close and a scrolling strip of pages over the page. The
 //! page bodies are `settings_pages`.
 
+use ui::glass::Float as _;
 use rune::{El, Key, KeyEvent, TextEdit, Tx, col, el, icon, row, text};
 use theme::Tokens;
 use ui::overlay::{ConfirmDialog, ConfirmVariant};
@@ -227,6 +228,11 @@ impl State {
         // Directly, without `forget`: keep an open terminal rename as the drawer does on blur.
         self.drawer_end_rename(true);
         self.close_drawer_raw();
+        // Settings covers the composers. One that has the focus, or had it when its computer
+        // was left and is drawn again now, would take the keys from it.
+        for draft in self.session.composer.drafts.values_mut() {
+            draft.edit.focused = false;
+        }
         if !self.overlays.is_open(APP) {
             // A close that skipped `forget` (Troupe Connect's switch) can leave one behind.
             self.fleet.settings_return = None;
@@ -466,7 +472,7 @@ fn rail(s: &State, t: &'static Tokens, w: Window) -> El {
         .key("settings-rail")
         .w(RAIL)
         .h_full()
-        .fill(c.sidebar_background)
+        .fill(ui::glass::well(t, c.sidebar_background))
         .items_stretch()
         .child(el().key("top").h(44.0))
         .child(back)
@@ -562,7 +568,7 @@ fn phone_bar(s: &State, t: &'static Tokens, w: Window) -> El {
     col()
         .key("settings-phone-bar")
         .w_full()
-        .fill(c.sidebar_background)
+        .fill(ui::glass::well(t, c.sidebar_background))
         .border_sides([0.0, 0.0, 1.0, 0.0], c.border)
         .child(
             row()
@@ -637,7 +643,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, (width, height): (f32, 
         .role("dialog")
         .label(w.title())
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .fill(c.background)
+        .float_fill(t, c.background)
         .items_stretch();
     let mut inner = Vec::new();
     let body = page_body(s, t, w, phone, width, &mut inner);
@@ -662,7 +668,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, (width, height): (f32, 
     layer.extend(inner);
     if w == Window::Project {
         let name = s.settings_project().map_or_else(|| "this project".to_owned(), |p| p.name.clone());
-        ConfirmDialog::new(LEAVE, "Unsaved changes", format!("You have unsaved changes in {name}. Leaving will discard them."))
+        ConfirmDialog::new(LEAVE, format!("Discard your changes to {name}?"), "Leaving loses them.")
             .variant(ConfirmVariant::Danger)
             .confirm_label("Leave")
             .cancel_label("Cancel")

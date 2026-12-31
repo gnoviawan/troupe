@@ -368,6 +368,27 @@ async fn a_failed_turn_says_why() {
     assert_eq!(details(&watcher.peer), None, "the next turn started");
 }
 
+/// An import writes the prompt and the end of each turn as host records.
+#[tokio::test(start_paused = true)]
+async fn an_imported_chat_says_its_last_line() {
+    let host = ticket_host();
+    let mut watcher = host.connect();
+    watcher.authenticate().await;
+    watch_details(&mut watcher.peer, "w").await;
+
+    let turn = json!({ "agentId": AGENT, "sessionId": SESSION, "turnId": "turn-1" });
+    let record = |type_: &str| {
+        let recorded = host.relay.record_host_event(SESSION, type_, turn.clone());
+        recorded.expect("the record");
+    };
+    record("user_prompt");
+    say(&host, "Imported reply.");
+    record("prompt_complete");
+    watcher.peer.read_for(A_PACE).await;
+    let last = only("last", json!({ "text": "Imported reply.", "files": 0 }));
+    assert_eq!(details(&watcher.peer), last);
+}
+
 #[tokio::test(start_paused = true)]
 async fn nothing_is_derived_while_nobody_watches() {
     let host = ticket_host();

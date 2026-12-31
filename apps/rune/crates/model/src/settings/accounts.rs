@@ -5,6 +5,8 @@
 
 use serde_json::Value;
 
+use super::account_chip::iso_ms;
+
 /// `AccountProviderId`, with what each group shows and says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Provider {
@@ -208,8 +210,54 @@ impl From<Readiness> for AccountTone {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Meter {
     pub label: String,
+    /// The whole percent the reader sees, so the number and its tone always agree.
     pub percent: f64,
     pub resets_at: Option<String>,
+    /// How long the window is, when that is known.
+    pub length_mins: Option<f64>,
+}
+
+/// Before this share of a window has passed, its use says little about the rest.
+const PACE_FROM: f64 = 0.1;
+/// How many points of use over the time that has passed count as ahead.
+const PACE_MARGIN: f64 = 5.0;
+
+impl Meter {
+    /// The share of the window that has passed, `0..=1`.
+    #[must_use]
+    pub fn elapsed(&self, now_ms: f64) -> Option<f64> {
+        let length = self.length_mins.filter(|l| *l > 0.0)? * 60_000.0;
+        let left = iso_ms(self.resets_at.as_deref())? - now_ms;
+        Some((1.0 - left / length).clamp(0.0, 1.0))
+    }
+
+    /// The account uses this window faster than the window passes.
+    #[must_use]
+    pub fn ahead_of_pace(&self, now_ms: f64) -> bool {
+        self.elapsed(now_ms).is_some_and(|e| e >= PACE_FROM && self.percent - e * 100.0 > PACE_MARGIN)
+    }
+}
+
+/// When the next window of a usage read resets, epoch ms.
+#[must_use]
+pub fn next_reset(usage: &Value) -> Option<f64> {
+    let windows = usage.get("windows")?.as_array()?;
+    windows.iter().filter_map(|w| iso_ms(w.get("resetsAt").and_then(Value::as_str))).reduce(f64::min)
+}
+
+/// Starts every window of a usage read whose reset has passed again, at nothing used and no
+/// reset known. A spent window would otherwise read as spent until the next read. Returns
+/// whether one did.
+pub fn settle_windows(usage: &mut Value, now_ms: f64) -> bool {
+    let mut settled = false;
+    for w in usage.get_mut("windows").and_then(Value::as_array_mut).into_iter().flatten() {
+        if iso_ms(w.get("resetsAt").and_then(Value::as_str)).is_some_and(|at| at <= now_ms) {
+            w["percent"] = 0.into();
+            w["resetsAt"] = Value::Null;
+            settled = true;
+        }
+    }
+    settled
 }
 
 fn windows(usage: Option<&Value>) -> Vec<&Value> {
@@ -225,6 +273,38 @@ fn percent_of(w: &Value) -> f64 {
     w.get("percent").and_then(Value::as_f64).unwrap_or(0.0)
 }
 
+/// The length of a window by its kind; Codex sends its own.
+fn length_of(w: &Value) -> Option<f64> {
+    let kind = w.get("kind").and_then(Value::as_str).unwrap_or_default();
+    w.get("windowDurationMins").and_then(Value::as_f64).or(match kind {
+        "session" => Some(5.0 * 60.0),
+        "weekly" | "weekly_all" | "weekly_scoped" => Some(7.0 * 24.0 * 60.0),
+        _ => None,
+    })
+}
+
+/// Why a Codex row has no meters, in the host's words.
+#[must_use]
+pub fn codex_usage_problem(usage: &Value) -> Option<String> {
+    let text = |key: &str| usage.get(key).and_then(Value::as_str).filter(|t| !t.is_empty());
+    let known = match text("status")? {
+        "error" => "Codex usage could not be read",
+        "unavailable" => "Codex usage is not available",
+        _ => return None,
+    };
+    Some(format!("{}.", text("message").unwrap_or(known).trim_end_matches('.')))
+}
+
+/// A Codex window's name.
+#[must_use]
+pub fn codex_window_label(kind: &str) -> &'static str {
+    match kind {
+        "weekly" => "Weekly",
+        "monthly" => "Monthly",
+        _ => "5-hour",
+    }
+}
+
 fn reset_of(w: &Value) -> Option<String> {
     w.get("resetsAt").and_then(Value::as_str).map(str::to_owned)
 }
@@ -236,7 +316,7 @@ fn primary_index(ws: &[&Value]) -> Option<usize> {
 #[must_use]
 pub fn claude_meter(w: &Value) -> Meter {
     let kind = w.get("kind").and_then(Value::as_str).unwrap_or_default();
-    Meter { label: claude_window_label(kind, w.get("scope").and_then(Value::as_str)), percent: percent_of(w), resets_at: reset_of(w) }
+    Meter { label: claude_window_label(kind, w.get("scope").and_then(Value::as_str)), percent: percent_of(w).round(), resets_at: reset_of(w), length_mins: length_of(w) }
 }
 
 /// `primaryUsageWindow` (Claude): the most used window.
@@ -278,7 +358,7 @@ pub fn meters(provider: Provider, usage: Option<&Value>) -> Vec<Meter> {
         .into_iter()
         .map(|w| {
             let label = match provider {
-                Provider::Codex => if w.get("kind").and_then(Value::as_str) == Some("weekly") { "Weekly" } else { "5-hour" }.to_owned(),
+                Provider::Codex => codex_window_label(w.get("kind").and_then(Value::as_str).unwrap_or_default()).to_owned(),
                 Provider::Antigravity => w
                     .get("label")
                     .and_then(Value::as_str)
@@ -288,7 +368,7 @@ pub fn meters(provider: Provider, usage: Option<&Value>) -> Vec<Meter> {
                     .to_owned(),
                 Provider::Claude => claude_meter(w).label,
             };
-            Meter { label, percent: percent_of(w), resets_at: reset_of(w) }
+            Meter { label, percent: percent_of(w).round(), resets_at: reset_of(w), length_mins: length_of(w) }
         })
         .collect()
 }

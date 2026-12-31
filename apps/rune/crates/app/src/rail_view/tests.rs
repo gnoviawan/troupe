@@ -291,7 +291,7 @@ fn a_folded_rows_delete_confirm_names_the_rows_title() {
         .expect("Delete chat");
     tap(&mut rt, &delete);
     let texts: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).collect();
-    assert!(texts.iter().any(|t| t == "Delete “switch test”? This action cannot be undone."), "{texts:?}");
+    assert!(texts.iter().any(|t| t == "Delete “switch test”?"), "{texts:?}");
 }
 
 #[test]
@@ -478,14 +478,14 @@ fn a_chat_row_with_no_agent_icon_wears_bot_not_a_letter() {
     let letters: Vec<String> = under_row.iter().filter_map(|e| e.text.clone()).filter(|t| t.chars().count() == 1).collect();
     assert!(letters.is_empty(), "no letter badge in the chat row: {letters:?}");
     let title = under_row.iter().find(|e| e.key.as_deref() == Some("rail-chat-title")).expect("the title");
-    // The 12 px `Bot` sits in the 14 px glyph box left of the title (`RailChatIcon`).
+    // The 14 px `Bot` fills the 14 px glyph box left of the title (`RailChatIcon`).
     let glyphs: Vec<[f32; 4]> = under_row
         .iter()
         .filter(|e| e.role == "icon" && !e.exiting && e.rect[0] + e.rect[2] <= title.rect[0])
         .map(|e| e.rect)
         .collect();
     assert_eq!(glyphs.len(), 1, "one glyph left of the title: {glyphs:?}");
-    assert_eq!([glyphs[0][2], glyphs[0][3]], [12.0, 12.0], "the 12 px Bot glyph: {glyphs:?}");
+    assert_eq!([glyphs[0][2], glyphs[0][3]], [14.0, 14.0], "the 14 px Bot glyph: {glyphs:?}");
 }
 
 /// A press on a project row's name, clear of the hover actions over the name box's end.
@@ -767,4 +767,32 @@ fn a_project_without_chats_and_the_collapsed_rail_keep_the_plain_icon() {
     collapse(&mut rt);
     assert!(!present(&rt, "project-chats-toggle-p-a"), "no chevron on the collapsed rail");
     assert!(!present(&rt, "project-chats-chevron-p-a"));
+}
+
+/// A user who folded a project's chats wants them folded. Going to the project, from the rail or from anywhere else, is
+/// no reason to open them again.
+#[test]
+fn opening_a_project_keeps_the_fold_the_user_gave_its_chats() {
+    let beta = json!({ "sessionId": "chat-b", "projectId": "p-b", "title": "Beta chat", "lastActivityAt": 2000.0 });
+    let mut rt = shared_layout_runtime(chats_state_with(3, vec![beta]));
+    tap_name(&mut rt, "project-item-p-b");
+    tap(&mut rt, "project-chats-toggle-p-b");
+    confirm(&mut rt);
+    assert!(!present(&rt, "rail-chat-chat-b"), "beta's chats are folded");
+    tap_name(&mut rt, "project-item-p-a");
+    assert_eq!(rt.state.active_project().map(|p| p.id.as_str()), Some("p-a"));
+    tap_name(&mut rt, "project-item-p-b");
+    assert_eq!(rt.state.active_project().map(|p| p.id.as_str()), Some("p-b"));
+    assert!(!present(&rt, "rail-chat-chat-b"), "opened from the rail: still folded");
+    rt.update_if(|s, _| {
+        s.select_project("p-a");
+        s.select_project("p-b");
+        true
+    });
+    rt.frame(0.1);
+    assert!(!present(&rt, "rail-chat-chat-b"), "opened from elsewhere: still folded");
+    tap(&mut rt, "project-chats-toggle-p-b");
+    confirm(&mut rt);
+    tap_name(&mut rt, "project-item-p-a");
+    assert!(present(&rt, "rail-chat-chat-b"), "unfolded by the user, they stay open while another project is open");
 }

@@ -7,12 +7,19 @@ fn loopback_validation_accepts_loopback_forms() {
         "http://127.1.2.3/cb",
         "https://127.0.0.1/cb",
         "http://localhost:51113/callback?code=x&state=y",
-        "http://foo.localhost:3000/cb",
         "http://[::1]:9000/cb",
         "https://[::1]/cb",
     ] {
         assert!(is_loopback_url(url), "expected loopback: {url}");
     }
+}
+
+/// Only some systems resolve `*.localhost` (glibc does, macOS and Windows do
+/// not). The replay needs the name to resolve, so the guard refuses it there.
+#[test]
+fn loopback_validation_accepts_a_localhost_subdomain_only_where_it_resolves() {
+    let resolves = ("foo.localhost", 0).to_socket_addrs().is_ok();
+    assert_eq!(is_loopback_url("http://foo.localhost:3000/cb"), resolves);
 }
 
 #[test]

@@ -348,3 +348,105 @@ async fn real_server_auth_matrix() {
     );
     assert!(failures.is_empty(), "{failures:#?}");
 }
+
+/// Answers the question about a host key, and counts how often it was asked.
+struct KeyHooks {
+    answer: HostKeyDecision,
+    asks_user: bool,
+    asked: Mutex<Vec<HostKeyStatus>>,
+}
+
+impl ConnectHooks for KeyHooks {
+    fn host_key(
+        &self,
+        _info: HostKeyInfo,
+        status: HostKeyStatus,
+    ) -> BoxFuture<'_, HostKeyDecision> {
+        lock(&self.asked).push(status);
+        let answer = self.answer;
+        Box::pin(async move { answer })
+    }
+
+    fn asks_user(&self) -> bool {
+        self.asks_user
+    }
+}
+
+/// The server's key is checked before anything secret is sent. Only a known key passes without a
+/// question, a no ends the connection with its reason, and a revoked key isn't even asked about.
+#[test]
+fn only_a_known_or_accepted_host_key_passes() {
+    use client::Handler as _;
+    use ConnectErrorKind::{HostKeyChanged, HostKeyRejected, HostKeyUnknown};
+    use HostKeyDecision::{Reject, Trust};
+    let (_guard, dir) = known_hosts::own_stores_for_tests();
+    let parse = |text: &str| PublicKey::from_openssh(text).unwrap();
+    let a = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILe1Hu1SARHZbtAF5l52dlBAdDbYFXxAjyVZt6S6rnut";
+    let b = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEEV5zXY/yck2oa1s9iGQzElRNex74g7Aff7/3Oty5Y5";
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    // Whether `key` passes, why not, and the questions that were asked.
+    let present = |key: &str, answer, asks_user| {
+        let hooks = Arc::new(KeyHooks {
+            answer,
+            asks_user,
+            asked: Mutex::default(),
+        });
+        let state = Arc::new(ConnectionState::default());
+        let mut handler = ClientHandler {
+            host: "example.com".into(),
+            port: 22,
+            hooks: hooks.clone(),
+            state: state.clone(),
+        };
+        let key = PublicKeyOrCertificate::PublicKey {
+            key: parse(key),
+            hash_alg: None,
+        };
+        let passes = runtime.block_on(handler.check_server_key(&key)).unwrap();
+        let why = lock(&state.host_key_rejection).as_ref().map(|e| e.kind);
+        let asked = lock(&hooks.asked).clone();
+        (passes, why, asked)
+    };
+    let unknown = vec![HostKeyStatus::Unknown];
+    let changed = vec![HostKeyStatus::Changed];
+
+    assert_eq!(
+        present(a, Reject, false),
+        (false, Some(HostKeyUnknown), unknown.clone())
+    );
+    assert_eq!(
+        present(a, Reject, true),
+        (false, Some(HostKeyRejected), unknown.clone())
+    );
+    assert_eq!(present(a, Trust, true), (true, None, unknown));
+    assert_eq!(
+        present(a, Reject, true),
+        (true, None, vec![]),
+        "it is known now"
+    );
+    assert_eq!(
+        present(b, Reject, false),
+        (false, Some(HostKeyChanged), changed.clone())
+    );
+    assert_eq!(
+        present(b, Reject, true),
+        (false, Some(HostKeyRejected), changed)
+    );
+
+    std::fs::write(dir.join("known_hosts"), format!("@revoked * {b}\n")).unwrap();
+    assert_eq!(
+        present(b, Trust, true),
+        (false, Some(HostKeyRejected), vec![])
+    );
+
+    std::fs::remove_file(dir.join("known_hosts_termul")).unwrap();
+    std::fs::create_dir(dir.join("known_hosts_termul")).unwrap();
+    assert_eq!(
+        present(a, Trust, true),
+        (false, Some(ConnectErrorKind::Internal), vec![]),
+        "no question while the known keys can't be read"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

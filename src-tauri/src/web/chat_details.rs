@@ -18,6 +18,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::path::Path;
 use std::sync::LazyLock;
 
 use parking_lot::Mutex;
@@ -108,6 +109,11 @@ impl FirstLine {
             if self.complete {
                 return;
             }
+            let piece = if self.text.is_empty() {
+                piece.trim_start()
+            } else {
+                piece
+            };
             self.text.push_str(piece);
             if self.text.len() > MAX_FACT_BYTES {
                 // The rest of the line can be half a credential: no later
@@ -680,15 +686,17 @@ fn permission_text(
 ) -> (String, bool) {
     let input = &tool["rawInput"];
     let title = text(tool, "title").filter(|title| !title.trim().is_empty());
+    let title = title.or(call.map(|call| call.title.as_str()));
     if let Some(command) = command(input).filter(|_| kind == Some("execute")) {
         // Codex asks for network access along with a command, and names a
         // protocol other than HTTP only in the title.
         let network = title.is_some_and(|title| title.contains(" network access to "));
-        let whole = !network && !hides(&command) && only_a_command(input, folder);
+        // The text is trimmed, and a space after a backslash belongs to the command.
+        let escaped_end = command.trim_end().ends_with('\\');
+        let whole = !network && !escaped_end && !hides(&command) && only_a_command(input, folder);
         return (command, whole);
     }
-    let said = title.or(call.map(|call| call.title.as_str()));
-    (said.unwrap_or_default().to_string(), false)
+    (title.unwrap_or_default().to_string(), false)
 }
 
 /// Whether `input` is one command line that runs in `folder`, and nothing else
@@ -706,10 +714,20 @@ fn only_a_command(input: &Value, folder: Option<&str>) -> bool {
             "cwd" | "workdir" => value
                 .as_str()
                 .zip(folder)
-                .is_some_and(|(cwd, chat)| worktree_path_key(cwd) == worktree_path_key(chat)),
+                .is_some_and(|(cwd, chat)| same_folder(cwd, chat)),
             key if COMMAND_KEYS.contains(&key) => value.is_string(),
             key => HARMLESS_KEYS.contains(&key),
         })
+}
+
+/// The key folds case and trims spaces, which only Windows paths allow:
+/// elsewhere `p` and `p ` are two folders.
+fn same_folder(left: &str, right: &str) -> bool {
+    if cfg!(windows) {
+        worktree_path_key(left) == worktree_path_key(right)
+    } else {
+        Path::new(left) == Path::new(right)
+    }
 }
 
 /// Whether `command` holds a character that does not show, looks like a plain

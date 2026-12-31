@@ -295,11 +295,21 @@ const restoreUserPicks = new Map<SessionId, Set<string>>()
  * model pick with its model. No reapply runs beside one: it would start from
  * the values before the pick and undo it (#3637). Rune: `picks_on_the_way.rs`.
  */
-const picksOnTheWay = new Map<SessionId, { modelId: string | null }[]>()
+const picksOnTheWay = new Map<SessionId, SentPick[]>()
+
+/** What a pick sets: a model, an option, or the option of the model. */
+export interface SentPick {
+  modelId?: string
+  optionId?: string
+  /**
+   * The app sent it by itself, as a restore or a reapply does with a model. It
+   * holds up nothing, but the chat will be on its model.
+   */
+  own?: true
+}
 
 /** A user pick is sent; call the result once it has its answer. */
-export function notePickSent(sessionId: SessionId, modelId: string | null): () => void {
-  const pick = { modelId }
+export function notePickSent(sessionId: SessionId, pick: SentPick): () => void {
   picksOnTheWay.set(sessionId, [...(picksOnTheWay.get(sessionId) ?? []), pick])
   return () => {
     const rest = (picksOnTheWay.get(sessionId) ?? []).filter((other) => other !== pick)
@@ -309,23 +319,52 @@ export function notePickSent(sessionId: SessionId, modelId: string | null): () =
 }
 
 export function pickOnTheWay(sessionId: SessionId): boolean {
-  return picksOnTheWay.has(sessionId)
+  return (picksOnTheWay.get(sessionId) ?? []).some((pick) => !pick.own)
 }
 
-/** The model of the newest model pick on the way: the agent gets the picks in order. */
-export function modelOnTheWay(sessionId: SessionId): string | null {
-  const picks = [...(picksOnTheWay.get(sessionId) ?? [])].reverse()
-  return picks.find((pick) => pick.modelId)?.modelId ?? null
+/** The chat doesn't show yet what the user set the option to. */
+export function optionOnTheWay(sessionId: SessionId, optionId: string): boolean {
+  return (picksOnTheWay.get(sessionId) ?? []).some(
+    (pick) => !pick.own && pick.optionId === optionId
+  )
 }
 
-/** Per running model pick, the options the user set since: it doesn't bring their saved values back. */
-const keptFromModelPicks = new Map<SessionId, Set<Set<string>>>()
+/** The models of the picks on the way, in the order the agent gets them. */
+export function modelsOnTheWay(sessionId: SessionId): string[] {
+  return (picksOnTheWay.get(sessionId) ?? []).flatMap((pick) => pick.modelId ?? [])
+}
+
+/**
+ * The options the user set while a model pick runs: it doesn't bring their
+ * saved values back. `early` ones were set before `modelDone`. `newer`
+ * values the agent took from the user on the picked model meanwhile; they go
+ * before the saved ones. Rune: `Kind::Pick` in `restore.rs`.
+ */
+export interface KeptFromPick {
+  modelId: string
+  /** The user chose the pick's values too. */
+  favorite: boolean
+  /** Its model is sent, or the chat was on it already. */
+  modelDone: boolean
+  options: Set<string>
+  early: Set<string>
+  newer: Record<string, string>
+}
+
+const keptFromModelPicks = new Map<SessionId, Set<KeptFromPick>>()
 
 export async function keepingUserPicks(
   sessionId: SessionId,
-  run: (kept: ReadonlySet<string>) => Promise<void>
+  pick: Pick<KeptFromPick, 'modelId' | 'favorite'>,
+  run: (kept: KeptFromPick) => Promise<void>
 ): Promise<void> {
-  const kept = new Set<string>()
+  const kept: KeptFromPick = {
+    ...pick,
+    modelDone: false,
+    options: new Set(),
+    early: new Set(),
+    newer: {}
+  }
   const running = keptFromModelPicks.get(sessionId) ?? new Set()
   keptFromModelPicks.set(sessionId, running.add(kept))
   try {
@@ -340,11 +379,29 @@ export async function keepingUserPicks(
 
 /** Note a user pick for the model picks and the reopen restore that run on the chat. */
 export function noteUserPick(sessionId: SessionId, optionId: string): void {
-  for (const kept of keptFromModelPicks.get(sessionId) ?? []) kept.add(optionId)
+  for (const kept of keptFromModelPicks.get(sessionId) ?? []) {
+    ;(kept.modelDone ? kept.options : kept.early).add(optionId)
+  }
   if (reopenRestores.get(sessionId) !== 'restoring') return
   const picks = restoreUserPicks.get(sessionId) ?? new Set<string>()
   picks.add(optionId)
   restoreUserPicks.set(sessionId, picks)
+}
+
+/**
+ * The agent took a value of the user that is saved for a model. A pick of that
+ * model brings it, not the older one it read; a favorite's own is newer, unless
+ * the user set the option after it.
+ */
+export function noteNewerValues(
+  sessionId: SessionId,
+  modelValues: PersistedComposerOptions['modelValues']
+): void {
+  for (const kept of keptFromModelPicks.get(sessionId) ?? []) {
+    for (const [optionId, stored] of Object.entries(modelValues?.[kept.modelId] ?? {})) {
+      if (!kept.favorite || kept.early.has(optionId)) kept.newer[optionId] = stored
+    }
+  }
 }
 
 export function userPickedDuringRestore(sessionId: SessionId, optionId: string): boolean {

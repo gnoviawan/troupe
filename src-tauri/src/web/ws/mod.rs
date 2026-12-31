@@ -104,6 +104,7 @@ mod steer_tests;
 mod store;
 mod subagents;
 mod subscribe;
+mod token_usage;
 mod watch;
 
 // Handler submodules expose their items as `pub(super)`; these private
@@ -136,6 +137,7 @@ use steer::*;
 use store::*;
 use subagents::*;
 use subscribe::*;
+use token_usage::*;
 use watch::*;
 
 // The wire-contract `pub` surface stays reachable at `web::ws::*`.

@@ -295,11 +295,11 @@ fn add_dialog(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
     let action_label = if ui.saving {
         "Saving…"
     } else if ui.step == Step::ConfirmTerminal {
-        "Confirm — Allow Terminal"
+        "Allow terminal access"
     } else if confirming {
-        "Confirm — Execute Command"
+        "Allow this command"
     } else {
-        "Save Agent"
+        "Save agent"
     };
     let action = Button::new(action_label)
         .variant(if ui.step == Step::ConfirmTerminal { ButtonVariant::Destructive } else { ButtonVariant::Default })
@@ -308,7 +308,7 @@ fn add_dialog(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         .build(t)
         .key("save")
         .on_press(if confirming { |s: &mut State| s.custom_agent_confirm() } else { |s: &mut State| s.custom_agent_save_click() });
-    Dialog::new(ADD_DIALOG, if confirming { "Confirm arbitrary command" } else { "Add Custom ACP Agent" })
+    Dialog::new(ADD_DIALOG, if confirming { "Let this agent run its command?" } else { "Add custom ACP agent" })
         .description(if confirming {
             "Persisting this agent will let it execute the configured command. Review it before confirming."
         } else {
@@ -319,6 +319,7 @@ fn add_dialog(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         .footer(cancel_button)
         .footer(action)
         .open(s.overlays.is_open(ADD_DIALOG))
+        .keep_typed(ui::overlay::typed([&ui.json]) || ui.icon_touched)
         .on_close(|s: &mut State| s.custom_agent_close())
         .build(t, layer);
 }

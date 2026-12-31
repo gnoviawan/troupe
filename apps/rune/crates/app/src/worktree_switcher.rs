@@ -131,7 +131,9 @@ impl State {
     /// so a working terminal does not mark its row.
     fn running_cwds(&self, project: &str) -> Vec<String> {
         self.session.chats
-            .of_project(project)
+            .list()
+            .iter()
+            .filter(|c| c.project_id.as_deref() == Some(project))
             .filter(|c| !self.session.chat.acp.is_ephemeral_session(&c.session_id))
             .filter(|c| self.session.chat.acp.sessions.get(&c.session_id).is_some_and(model::acp::types::Session::turn_busy))
             .filter_map(|c| c.cwd.clone())
@@ -458,7 +460,7 @@ pub fn layer(s: &State, t: &'static Tokens, collapsed: bool, layer: &mut Vec<El>
         .w(320.0)
         .focus_return(format!("project-item-{project}"));
     let surface = ui::paint::clipped(surface, 12.0, col().child(band).child(body.thin_bar(t)));
-    let surface = ui::paint::shadows(surface.fill(c.popover).border(1.0, c.border), &t.shadows.elevation_lg)
+    let surface = ui::overlay::popover_surface(t, surface, 12.0)
         .modal_surface(true, |s: &mut State| s.close_worktree_switcher());
     let anchor = format!("project-item-{project}");
     let surface = if collapsed {

@@ -128,6 +128,9 @@ wire_enum! {
         AgentSignInResolved = "agent_sign_in_resolved",
         BrowserPolicyChanged = "browser_policy_changed",
         ComuPolicyChanged = "comu_policy_changed",
+        // `{ usage: CodexAccountUsage }`: a running Codex agent reported new
+        // plan limits.
+        CodexUsageUpdate = "codex_usage_update",
         AutomationChanged = "automation_changed",
         AutomationResync = "automation_resync",
     }

@@ -21,7 +21,7 @@ pub fn card_model(s: &State) -> Card {
     updater::card(&s.updater, s.update_channel(), checked.as_deref(), s.updates_managed())
 }
 
-fn action_button(t: &'static Tokens, b: &updater::Button) -> El {
+pub(crate) fn action_button(t: &'static Tokens, b: &updater::Button) -> El {
     let c = &t.colors;
     let busy = b.action == Action::Busy;
     let mut button = Button::new(b.label)
@@ -31,6 +31,10 @@ fn action_button(t: &'static Tokens, b: &updater::Button) -> El {
     if busy {
         button = button.leading(ui::base::Spinner::new().size(12.0).decorative().build(c.muted_foreground, false));
     }
+    if b.action == Action::OpenPage {
+        let external = theme::icons::named("ExternalLink").expect("bundled icon");
+        button = button.leading(rune::icon(external, 12.0).color(c.primary_foreground));
+    }
     let action = b.action;
     let el = button.build(t).key("check-updates-button").min_w(144.0);
     if busy {
@@ -39,8 +43,9 @@ fn action_button(t: &'static Tokens, b: &updater::Button) -> El {
     el.on_press(move |s: &mut State, tx: &mut Tx| match action {
         Action::Check => s.updater_check(false),
         Action::Download => s.updater_download(),
+        Action::OpenPage => s.updater_open_page(),
         Action::Install => s.updater_install_ask(),
-        Action::Retry(step) => s.updater_retry(step, tx),
+        Action::Retry(step) => s.updater_retry(step),
         Action::Busy => {}
     })
 }

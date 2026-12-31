@@ -182,3 +182,193 @@ fn text_typed_in_the_failed_chat_is_still_in_the_new_chats_composer() {
     assert_eq!(s.draft(&Host::Chat("chat-9".into())).map(|d| d.edit.text.as_str()), Some("also check the logs"));
     assert_eq!(s.draft(&Host::Chat(id)).map(|d| d.edit.text.as_str()).unwrap_or(""), "", "the failed chat's composer is empty");
 }
+
+/// What the user writes in the chat while its launch fails and is tried again.
+#[test]
+fn messages_queued_behind_a_failed_launch_go_after_its_first_prompt_when_the_retry_works() {
+    for picks in [false, true] {
+        let mut s = ready();
+        failed_launch(&mut s, "p-a", refused("boom", "failed"));
+        let id = failed_id(&s);
+        let write = |s: &mut State, text: &str| {
+            let host = Host::Chat(id.clone());
+            s.draft_mut(&host).edit.insert(text);
+            s.composer_send(&host);
+        };
+        write(&mut s, "one");
+        write(&mut s, "two");
+        s.retry_failed_launch(&id);
+        // The composer waits for the retry: this stays in it.
+        write(&mut s, "three");
+        if picks {
+            s.session.composer.restart_shown.insert(id.clone(), json!({ "modeId": "plan" }));
+        }
+        s.launch_spawned(Ok(Some(json!({ "agentId": "agent-2" }))));
+        s.launch_created("agent-2".into(), Vec::new(), Ok(Some(json!({ "sessionId": "chat-9" }))));
+        s.flush_chat();
+        let queue: Vec<_> = s.session.chat.acp.prompt_queues["chat-9"].iter().map(|item| item["blocks"][0]["text"].clone()).collect();
+        assert_eq!(queue, ["one", "two"], "picks: {picks}");
+        assert_eq!(s.draft(&Host::Chat("chat-9".into())).map(|d| d.edit.text.as_str()), Some("three"));
+        assert!(!s.session.chat.acp.prompt_queues.contains_key(&id));
+        let sent: Vec<_> = calls(&s, WsRequestType::SendPrompt).iter().map(|p| p["content"][0]["text"].clone()).collect();
+        assert!(sent.is_empty() || sent == ["go"], "nothing goes before the first prompt: {sent:?}");
+        assert_eq!(sent.is_empty(), picks, "the first prompt waits for picks that are being applied");
+    }
+}
+
+fn rows(s: &State, project: &str) -> Vec<(String, String)> {
+    s.session.chats.of_project(project).map(|c| (c.session_id.clone(), c.label().to_owned())).filter(|(id, _)| id.starts_with("launch-")).collect()
+}
+
+/// The host never heard of it, so its next list doesn't hold it.
+#[test]
+fn a_failed_launch_keeps_a_row_until_it_works_or_is_deleted() {
+    let mut s = ready();
+    failed_launch(&mut s, "p-a", refused("boom", "failed"));
+    let id = failed_id(&s);
+    s.failed_launch_rows_tick();
+    assert_eq!(rows(&s, "p-a"), [(id.clone(), "go".to_owned())]);
+    let rev = s.session.chats.rev();
+    s.failed_launch_rows_tick();
+    assert_eq!(s.session.chats.rev(), rev, "nothing changed, nothing is drawn again");
+    s.session.chats.replace(Vec::new());
+    assert_eq!(rows(&s, "p-a").len(), 1, "a list of the host leaves it");
+
+    let tab = chat_tabs(&s);
+    assert_eq!(tab, [id.clone()]);
+    let leaf = model::workspace::leaves(s.session.workspace.root()).into_iter().flat_map(|l| &l.tabs).find(|t| matches!(t, model::workspace::Tab::AgentChat { .. })).map(|t| t.id().to_owned()).expect("its tab");
+    s.session.workspace.step(model::workspace::Event::RemoveTab(leaf));
+    let asked = s.session.sync.sent.len();
+    s.open_chat(&id);
+    assert_eq!(chat_tabs(&s), [id.clone()], "its row opens it again");
+    assert!(s.can_retry_failed_launch(&id));
+    let kinds: Vec<_> = s.session.sync.sent[asked..].iter().filter_map(|c| match c { Command::Call { kind, payload, .. } if payload["sessionId"] == id.as_str() => Some(*kind), _ => None }).collect();
+    assert_eq!(kinds, [], "the host is asked nothing about it");
+
+    let chat = s.session.chats.get(&id).cloned().expect("the row");
+    assert!(!crate::rail_menus::can_rename(&chat) && s.chat_arrange("p-a", &id).is_none(), "nothing is stored for it on the host");
+
+    s.retry_failed_launch(&id);
+    s.failed_launch_rows_tick();
+    assert_eq!(rows(&s, "p-a").len(), 1, "it stays while Retry starts the agent");
+    s.launch_spawned(Err(refused("boom", "failed")));
+    s.failed_launch_rows_tick();
+    assert_eq!(rows(&s, "p-a").len(), 1);
+
+    s.acp_step(model::acp::Event::DeleteHistorySession(id.clone()));
+    s.failed_launch_rows_tick();
+    assert!(rows(&s, "p-a").is_empty() && chat_tabs(&s).is_empty());
+    assert!(calls(&s, WsRequestType::DeleteSession).is_empty(), "there is nothing to delete on the host");
+}
+
+#[test]
+fn a_launch_whose_retry_works_leaves_one_row_only() {
+    let mut s = ready();
+    failed_launch(&mut s, "p-a", refused("boom", "failed"));
+    let id = failed_id(&s);
+    s.failed_launch_rows_tick();
+    s.retry_failed_launch(&id);
+    s.launch_spawned(Ok(Some(json!({ "agentId": "agent-2" }))));
+    s.launch_created("agent-2".into(), Vec::new(), Ok(Some(json!({ "sessionId": "chat-9" }))));
+    s.failed_launch_rows_tick();
+    assert!(rows(&s, "p-a").is_empty(), "the chat that started has its own row");
+}
+
+#[test]
+fn a_failed_quick_chat_is_listed_with_the_quick_chats() {
+    let mut s = ready();
+    failed_launch(&mut s, QUICK, refused("boom", "failed"));
+    s.failed_launch_rows_tick();
+    assert_eq!(s.session.chats.quick().map(|c| c.session_id.clone()).collect::<Vec<_>>(), [failed_id(&s)]);
+}
+
+#[test]
+fn the_apps_poll_lists_a_failed_launch() {
+    let mut rt = crate::tests::runtime_with(ready(), (1280.0, 800.0));
+    rt.update_if(|s, _| {
+        failed_launch(s, "p-a", refused("boom", "failed"));
+        true
+    });
+    crate::tests::polled(&mut rt);
+    let id = failed_id(&rt.state);
+    assert!(rt.find(&format!("rail-chat-{id}")).is_some(), "its row is drawn");
+}
+
+/// Delete while Retry starts the agent: the late replies start nothing.
+#[test]
+fn a_chat_deleted_during_its_retry_sends_nothing() {
+    for spawned in [false, true] {
+        let mut s = ready();
+        failed_launch(&mut s, "p-a", refused("boom", "failed"));
+        let id = failed_id(&s);
+        s.retry_failed_launch(&id);
+        if spawned {
+            s.launch_spawned(Ok(Some(json!({ "agentId": "agent-2" }))));
+        }
+        let seq = s.session.composer.launch_seq;
+        s.delete_chat(&id, crate::rail_delete::DeleteScope::Older);
+        assert!(s.session.composer.launching.is_none() && s.session.composer.launch_seq != seq, "spawned {spawned}: late replies are for nobody");
+        s.failed_launch_rows_tick();
+        assert!(rows(&s, "p-a").is_empty() && chat_tabs(&s).is_empty());
+        assert!(calls(&s, WsRequestType::SendPrompt).is_empty());
+    }
+}
+
+/// Its tab closes and opens again: the host has no history of it to ask for.
+#[test]
+fn a_failed_launch_opened_again_reads_no_history_and_cannot_be_reloaded() {
+    let mut rt = crate::tests::runtime_with(ready(), (1280.0, 800.0));
+    rt.state.session.host = Some(crate::host::Host::quiet());
+    rt.update_if(|s, _| {
+        failed_launch(s, "p-a", refused("boom", "failed"));
+        true
+    });
+    crate::tests::polled(&mut rt);
+    let id = failed_id(&rt.state);
+    let tab = model::workspace::leaves(rt.state.session.workspace.root()).into_iter().flat_map(|l| &l.tabs).find(|t| matches!(t, model::workspace::Tab::AgentChat { .. })).map(|t| t.id().to_owned()).expect("its tab");
+    rt.update_if(|s, _| {
+        s.session.workspace.step(model::workspace::Event::RemoveTab(tab));
+        true
+    });
+    for _ in 0..3 {
+        crate::tests::polled(&mut rt);
+    }
+    rt.update_if(|s, _| {
+        s.open_chat(&id);
+        true
+    });
+    for _ in 0..3 {
+        crate::tests::polled(&mut rt);
+    }
+    assert_eq!(chat_tabs(&rt.state), [id.clone()]);
+    let about_it = |s: &State| s.session.sync.sent.iter().filter(|c| matches!(c, Command::Call { payload, .. } if payload["sessionId"] == id.as_str())).count();
+    assert_eq!(about_it(&rt.state), 0);
+    assert_eq!(rt.state.session.chat.acp.reload_blocked_reason(&id), Some("This chat cannot be reloaded."));
+    assert!(rt.state.can_retry_failed_launch(&id));
+}
+
+/// The user picked an agent, so its name and icon show from the moment of Send, before any agent runs, and stay on a chat
+/// whose launch failed. The first agent of the list would be the wrong one.
+#[test]
+fn a_launch_shows_the_agent_it_starts_before_that_agent_runs_and_after_it_failed() {
+    let mut s = ready();
+    s.agents_loaded(Some(json!([
+        { "id": "cfg-a", "name": "A", "command": "a", "icon": "bundled:a" },
+        { "id": "cfg-b", "name": "B", "command": "b", "icon": "bundled:b" },
+    ])));
+    s.session.composer.picked = Some("cfg-b".into());
+    let shown = |s: &State, host: &Host| {
+        let data = crate::agent_icons::shown_data(s, host).expect("an agent");
+        (s.shown_agent_name(host), data.agent_id, data.icon)
+    };
+    let picked = (Some("B".to_owned()), Some("cfg-b".to_owned()), Some("bundled:b".to_owned()));
+    s.open_new_chat(None, None, "test");
+    let launcher = Host::Launcher("p-a".into());
+    s.draft_mut(&launcher).edit.insert("go");
+    s.composer_send(&launcher);
+    assert!(s.session.composer.launching.is_some(), "the launch runs, with no agent yet");
+    assert_eq!(shown(&s, &launcher), picked, "while it starts");
+    s.launch_spawned(Err(refused("boom", "failed")));
+    let failed = Host::Chat(failed_id(&s));
+    assert_eq!(shown(&s, &failed), picked, "on the chat that failed");
+}

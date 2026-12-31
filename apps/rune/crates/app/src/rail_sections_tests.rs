@@ -311,3 +311,104 @@ fn a_folded_headers_pill_stays_and_the_count_spinner_then_title_give_way() {
     // Every step showed up: all, no count, no spinner, and a cut title.
     assert_eq!(saw, [true; 4], "states seen (shown marks + whole title)");
 }
+
+/// A quick chat shows over the panes, which keep their own chat open under it: the rail marks
+/// the one on screen, on the keycap a project's chat gets, and only that one.
+#[test]
+fn the_open_quick_chat_is_marked_as_a_projects_open_chat_is() {
+    let mut s = crate::tests::showing_alpha();
+    let project = json!({ "sessionId": "chat-0", "agentId": "a", "projectId": "p-a", "title": "Greeting", "lastActivityAt": 5.0 });
+    s.apply(Output::Reply { call: 6, result: Ok(Some(json!([project, quick_chat("q1"), quick_chat("q2")]))) });
+    s.apply(crate::tests::read_reply(8, Value::Null));
+    s.apply(crate::tests::read_reply(9, Value::Null));
+    s.install_new_chat("chat-0", "agent-1");
+    s.session.workspace.step(model::workspace::Event::AddAgentChatTab("chat-0".into(), None));
+    let mut rt = runtime_with(s, (1280.0, 800.0));
+    let c = &rt.state.tokens().colors;
+    settle(&mut rt);
+    let fill = |rt: &Runtime<State>, id: &str| element(rt, &format!("rail-chat-{id}")).fill;
+    let marked = fill(&rt, "chat-0");
+    assert_eq!(marked, c.rail_keycap_fill);
+
+    for id in ["q1", "q2"] {
+        rt.update_if(|s, _| {
+            s.open_chat(id);
+            true
+        });
+        settle(&mut rt);
+        for row in ["chat-0", "q1", "q2"] {
+            assert_eq!(fill(&rt, row) == marked, row == id, "{row} while {id} is open");
+        }
+    }
+    // Its launcher shows no chat.
+    rt.update_if(|s, _| {
+        s.open_new_quick_chat("test");
+        true
+    });
+    settle(&mut rt);
+    assert!(["chat-0", "q1", "q2"].iter().all(|row| fill(&rt, row) != marked));
+
+    // A row with its actions out and no pointer on it is washed whole, not only under them.
+    focus(&mut rt, "rail-chat-q1");
+    settle(&mut rt);
+    assert_eq!(fill(&rt, "q1"), c.row_hover);
+
+    rt.update_if(|s, _| {
+        s.open_chat("chat-0");
+        true
+    });
+    settle(&mut rt);
+    assert_eq!(fill(&rt, "chat-0"), marked, "back in the pane");
+}
+
+/// The rail's names rest in a quiet ink; only what is on screen is in the full one.
+#[test]
+fn only_the_open_chat_and_its_project_are_in_the_full_ink() {
+    let mut s = crate::tests::showing_alpha();
+    let chat = |id: &str| json!({ "sessionId": id, "agentId": "a", "projectId": "p-a", "title": format!("Title {id}"), "lastActivityAt": 5.0 });
+    s.apply(Output::Reply { call: 6, result: Ok(Some(json!([chat("chat-0"), chat("chat-1"), quick_chat("q1")]))) });
+    s.apply(crate::tests::read_reply(8, Value::Null));
+    s.apply(crate::tests::read_reply(9, Value::Null));
+    s.install_new_chat("chat-0", "agent-1");
+    s.session.workspace.step(model::workspace::Event::AddAgentChatTab("chat-0".into(), None));
+    let mut rt = runtime_with(s, (1280.0, 800.0));
+    settle(&mut rt);
+    let t = rt.state.tokens();
+    let (full, rest) = (ui::shell::row_ink(t, true), ui::shell::row_ink(t, false));
+    assert_eq!(full, rune::Color::WHITE, "pure white on a dark theme");
+    let light = theme::tokens("termul", false);
+    assert_eq!(ui::shell::row_ink(light, true), light.colors.foreground, "and never on a light one");
+    let ink = |rt: &Runtime<State>, row: &str, words: &str| {
+        let found = rt.elements().into_iter().find(|e| !e.exiting && e.path.contains(row) && e.text.as_deref() == Some(words));
+        found.unwrap_or_else(|| panic!("no {words} in {row}")).text_color.expect("a colour")
+    };
+    assert_eq!(ink(&rt, "rail-new-chat", "New chat"), t.colors.muted_foreground);
+    assert_eq!(ink(&rt, "project-item-p-a", "alpha"), full);
+    assert_eq!(ink(&rt, "project-item-p-b", "beta"), rest);
+    assert_eq!(ink(&rt, "rail-chat-chat-0", "Title chat-0"), full);
+    assert_eq!(ink(&rt, "rail-chat-chat-1", "Title chat-1"), rest);
+    assert_eq!(ink(&rt, "rail-chat-q1", "Quick q1"), rest);
+
+    rt.update_if(|s, _| {
+        s.open_chat("q1");
+        true
+    });
+    settle(&mut rt);
+    assert_eq!(ink(&rt, "rail-chat-q1", "Quick q1"), full);
+    assert_eq!(ink(&rt, "rail-chat-chat-0", "Title chat-0"), rest);
+    assert_eq!(ink(&rt, "project-item-p-a", "alpha"), rest, "the quick chat covers the project");
+
+    rt.update_if(|s, _| {
+        s.open_chat("chat-0");
+        true
+    });
+    settle(&mut rt);
+    assert_eq!(ink(&rt, "rail-chat-chat-0", "Title chat-0"), full);
+    rt.update_if(|s, _| {
+        s.route = crate::Route::Snapshots;
+        true
+    });
+    settle(&mut rt);
+    assert_eq!(ink(&rt, "rail-chat-chat-0", "Title chat-0"), rest, "Snapshots shows no chat");
+    assert_eq!(ink(&rt, "project-item-p-a", "alpha"), rest);
+}

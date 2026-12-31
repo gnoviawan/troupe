@@ -39,6 +39,8 @@ pub struct ChatSelection {
     pub phone: Cell<bool>,
     /// The message the phone actions sheet is open on.
     pub sheet: Option<ui::chat::MessageSheet>,
+    /// The chat whose message select-text mode is on for.
+    pub selecting_in: Option<String>,
     /// The sheet Copy row's tick and the close it leads to (`SHEET_COPY_TICK_MS`).
     pub sheet_copy: Option<crate::chat_select::SheetCopy>,
     /// Where the visible chat's Notes list and cards were last laid out, for a drop.
@@ -189,6 +191,10 @@ impl State {
     pub(crate) fn add_selection_context(&mut self, tx: &mut rune::Tx) -> bool {
         self.reread_held(tx);
         let Some(held) = self.session.chat.selection.held.clone() else { return false };
+        if self.composer_locked(&Host::Chat(held.session.clone())) {
+            log::info!("[chat] the composer is locked; the selection stays");
+            return false;
+        }
         if !self.selection_shown(&held) {
             self.session.chat.selection.drop_held();
             return false;

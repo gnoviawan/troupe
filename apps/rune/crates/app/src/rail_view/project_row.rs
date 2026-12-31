@@ -48,6 +48,7 @@ pub(super) fn group_row(s: &State, t: &'static Tokens, group: &Group, folded: bo
         .radius(8.0)
         .hover(c.row_hover)
         .press(c.foreground.alpha(0.06))
+        .hover_group()
         // Focusable, so Shift+F10 and the Menu key open its menu.
         .focusable(true)
         .focus_ring(2.0, 0.0, c.focus_ring)
@@ -70,7 +71,8 @@ pub(super) fn group_row(s: &State, t: &'static Tokens, group: &Group, folded: bo
         e.child(
             text(group.name.clone())
                 .font(TEXT_XS_MEDIUM)
-                .color(c.foreground)
+                .color(shell::row_ink(t, false))
+                .group_color(shell::row_ink(t, true))
                 .single_line()
                 .truncate()
                 .min_w(0.0)
@@ -222,7 +224,8 @@ pub(super) fn project_rows(
                 t,
                 &project.name,
                 lead,
-                is_active,
+                // Under a quick chat or the SSH workspace the project is not on screen.
+                is_active && !s.rail_covered(),
                 collapsed,
                 trailing,
                 worktree,
@@ -315,7 +318,7 @@ pub(crate) fn fold_motion(still: bool) -> Option<(f32, f32)> {
 
 /// `RailChatCollapse`: the list fades in lifting 4 px over [`FOLD_OPEN`] and out over
 /// [`FOLD_CLOSE`], its slot closing as it goes; no motion under Reduce Motion.
-pub(super) fn fold_transition(still: bool) -> Transition {
+pub(crate) fn fold_transition(still: bool) -> Transition {
     match fold_motion(still) {
         None => Transition::none(),
         Some((open, close)) => Transition::offset(0.0, -FOLD_LIFT)

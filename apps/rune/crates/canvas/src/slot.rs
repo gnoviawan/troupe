@@ -19,6 +19,7 @@ use serde_json::Value;
 
 use crate::blit::{Blit, Target};
 use crate::engine::Engine;
+use crate::fonts;
 use crate::input;
 
 /// The effect marks editors take, from here up; below it a compositor wrapping this one may use
@@ -80,13 +81,12 @@ impl Handle {
         let dirty_repaint = Arc::new(AtomicBool::new(true));
         let cb_dirty = Arc::clone(&dirty_repaint);
         let cb_wake = wake.clone();
-        let engine = Engine::with_repaint(
-            mount_seq,
-            Some(Box::new(move || {
-                cb_dirty.store(true, Ordering::Release);
-                cb_wake();
-            })),
-        );
+        let repaint = move || {
+            cb_dirty.store(true, Ordering::Release);
+            cb_wake();
+        };
+        let engine = Engine::with_repaint(mount_seq, Some(Box::new(repaint.clone())));
+        fonts::find_installed(repaint);
         let mounted = Mounted {
             engine,
             wake: wake.clone(),

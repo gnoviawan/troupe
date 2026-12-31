@@ -23,7 +23,6 @@ use model::setup::{AuthGate, Writes, share};
 use rune::{TextEdit, Tx};
 use serde_json::Value;
 use troupe_protocol::ws::{DeviceAccess, DeviceApproval, DevicePublic, WsError, WsEvent};
-use ui::overlay::ToastKind;
 
 use crate::State;
 use crate::first_run::Gate;
@@ -489,7 +488,6 @@ impl State {
         };
         tx.copy(url);
         self.device_trust.copied_until = Some(self.now + 1.5);
-        self.toasts.push(self.now, ToastKind::Success, "Link copied", None);
         log::info!(
             "[device-trust] copied pairing link (access={:?})",
             self.device_trust.pairing.effective_access
@@ -828,6 +826,7 @@ impl State {
         if self.first_run.gate != Gate::Off {
             self.first_run.auth = AuthGate::Unauthorized;
         }
+        self.leave_unapproved();
     }
 
     /// Leave the rejected screen and clear the rejected credential so the user can pair again.

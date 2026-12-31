@@ -3,7 +3,7 @@
 //! Every Chromium the host starts sends all of its traffic, loopback
 //! included, through this loopback proxy (`LaunchSpec::proxy_port`). The
 //! proxy resolves each host itself, refuses the request when any address
-//! is one the policy forbids, and connects to the address it checked, so
+//! is one the policy forbids, and connects to an address it checked, so
 //! Chromium never resolves a name and a rebinding name cannot swap the
 //! address after the check. Popups, frames, workers and WebSockets take
 //! the same path as the page.
@@ -284,13 +284,13 @@ async fn proxy(mut client: TcpStream, policy: Policy) -> Result<(), &'static str
     if !connect && policy.allows_preview(&host, port, &path) {
         return proxy_preview(client, &host, port, text, method, &path, version).await;
     }
-    let Some(addr) = resolve_allowed(&host, port, policy).await else {
+    let Some(addrs) = resolve_allowed(&host, port, policy).await else {
         let _ = client
             .write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
             .await;
         return Err("address refused by the perimeter");
     };
-    let mut upstream = TcpStream::connect(addr)
+    let mut upstream = connect_any(&addrs)
         .await
         .map_err(|_| "upstream connect failed")?;
     if connect {
@@ -345,9 +345,15 @@ async fn proxy_preview(
     Ok(())
 }
 
-/// Resolve `host` and return the address to connect to, or `None` when
-/// any of its addresses is refused.
-async fn resolve_allowed(host: &str, port: u16, policy: Policy) -> Option<SocketAddr> {
+/// Connect to the first of the checked addresses that answers. A server may
+/// listen on only one of them: `localhost` is often `::1` before `127.0.0.1`.
+async fn connect_any(addrs: &[SocketAddr]) -> std::io::Result<TcpStream> {
+    TcpStream::connect(addrs).await
+}
+
+/// Resolve `host` and return the addresses to connect to, or `None` when
+/// any of them is refused.
+async fn resolve_allowed(host: &str, port: u16, policy: Policy) -> Option<Vec<SocketAddr>> {
     if METADATA_HOSTNAMES.contains(&host.trim_end_matches('.').to_ascii_lowercase().as_str()) {
         return None;
     }
@@ -358,7 +364,7 @@ async fn resolve_allowed(host: &str, port: u16, policy: Policy) -> Option<Socket
     if addrs.is_empty() || !addrs.iter().all(|addr| policy.allows(*addr)) {
         return None;
     }
-    addrs.first().copied()
+    Some(addrs)
 }
 
 fn split_host_port(target: &str) -> Option<(String, u16)> {

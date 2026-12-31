@@ -184,6 +184,18 @@ function hostStoppedWaiting(): CanvasBridgeReply {
   return bridgeFailure('CANVAS_TIMEOUT', 'the host stopped waiting before the canvas was ready')
 }
 
+/**
+ * Where the editor page loads from: the address the host named, else the
+ * computer this window works with (`serverAddress`), which need not be the one
+ * that served this page. Null over a Troupe Connect relay: it needs a header on
+ * every request, which an iframe cannot send.
+ */
+export function canvasEditorBase(openBase: string, serverAddress: string): string | null {
+  if (openBase) return openBase
+  if (serverAddress.includes('/v1/relay/')) return null
+  return serverAddress.replace(/\/+$/, '')
+}
+
 /** `''` (the web client's same-origin base) resolves to the page origin. */
 export function canvasOriginOf(baseUrl: string): string {
   return baseUrl === '' ? window.location.origin : new URL(baseUrl).origin

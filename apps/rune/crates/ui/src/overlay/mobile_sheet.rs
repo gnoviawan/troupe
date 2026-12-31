@@ -217,9 +217,10 @@ impl MobileSheet {
         // focusable, from the sheet's top edge down (never over the scrim above it), keeping the
         // row's 28 pt footprint. Its focus ring and pressed wash draw on the 52 × 20 rounded
         // band around the pill, not on the invisible box. Rune paints a press wash only on the
-        // element that takes the press, so the band takes presses on itself too.
+        // element that takes the press, so the band takes presses on itself too. The pill is the
+        // sheet's one visible way out: `field-border` keeps 3:1 on `popover` in every theme.
         let pill = crate::paint::shadows(
-            row().key("handle-pill").w(HANDLE.0).h(HANDLE.1).radius(crate::paint::PILL).fill(c.muted).a11y_hidden(),
+            row().key("handle-pill").w(HANDLE.0).h(HANDLE.1).radius(crate::paint::PILL).fill(c.field_border).a11y_hidden(),
             &t.shadows.shadow_control,
         );
         let band = row()

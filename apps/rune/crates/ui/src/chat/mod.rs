@@ -2,7 +2,8 @@
 //! `TurnActivity`): one virtual row per timeline row in the centred `max-w-3xl` column, inside
 //! a scroll viewport that follows the end while it is at the end and holds the reader's place
 //! when scrolled up (`ScrollSpec::stick_bottom`; virtual rows keep their first visible row),
-//! with `MessageScrollerButton`'s "Scroll to latest" over the bottom while it is scrolled up.
+//! with `MessageScrollerButton`'s "Scroll to latest" over the bottom while it is scrolled up, and
+//! a mark per user message down its left edge to jump by (`marks.rs`).
 //!
 //! Tool calls draw as `ToolCallCard`s and thought runs as `ThoughtGroup`s; a subagent dispatch
 //! draws nothing here, its row is in the agents tray above the composer (`agents_tray*.rs`). Scrolling up to the first row pages older messages in
@@ -32,6 +33,7 @@ pub mod elicitation;
 pub mod elicitation_questions;
 pub mod lifecycle;
 pub mod lightbox;
+mod marks;
 pub mod notice;
 pub mod plan;
 mod older_status;
@@ -214,8 +216,8 @@ pub struct Reader {
     plan_folds: BTreeMap<String, (bool, bool)>,
     /// Per session, the keys of the last plan shown (`previousList`): a list sharing none is new.
     plan_keys: BTreeMap<String, Vec<String>>,
-    /// Plan entries showing their detail.
-    plan_entries: BTreeSet<(String, usize)>,
+    /// Plan entries showing their detail, by session and [`plan::entry_ids`].
+    plan_entries: BTreeSet<(String, String)>,
     /// Per session, the error the reader dismissed (`dismissedError`).
     pub dismissed_error: BTreeMap<String, String>,
     /// Sessions whose error notice shows its details.
@@ -241,6 +243,8 @@ pub struct Reader {
     ring_nonce: u64,
     /// The message in phone "Select text" mode (`message-select-mode.ts`): one at a time.
     selecting: Option<String>,
+    /// The user-message marks on the transcript's left edge (`marks.rs`).
+    marks: marks::Marks,
     /// Per tool card: whether the view last saw its call settled, and when it saw it settle.
     tool_settles: std::cell::RefCell<BTreeMap<String, (bool, Option<f64>)>>,
 }
@@ -545,12 +549,12 @@ impl Reader {
         self.plan_folds.insert(session.to_owned(), (!collapsed, settled));
     }
 
-    pub fn is_plan_entry_open(&self, session: &str, n: usize) -> bool {
-        self.plan_entries.contains(&(session.to_owned(), n))
+    pub fn is_plan_entry_open(&self, session: &str, id: &str) -> bool {
+        self.plan_entries.contains(&(session.to_owned(), id.to_owned()))
     }
 
-    pub fn toggle_plan_entry(&mut self, session: &str, n: usize) {
-        let key = (session.to_owned(), n);
+    pub fn toggle_plan_entry(&mut self, session: &str, id: &str) {
+        let key = (session.to_owned(), id.to_owned());
         if !self.plan_entries.remove(&key) {
             self.plan_entries.insert(key);
         }
@@ -921,9 +925,12 @@ pub fn transcript_on<S: 'static>(
     let away = (lenses.reader)(state).is_away(session_id);
     let new = (lenses.reader)(state).new_rows(session_id, count);
     let step = lenses.step;
-    let marks = (lenses.note_marks)(state, session_id).into_iter().map(|(id, color)| (message_key(&id), color)).collect();
+    let marks: std::collections::HashMap<_, _> = (lenses.note_marks)(state, session_id).into_iter().map(|(id, color)| (message_key(&id), color)).collect();
     // Cached rows ask the hooks through this recorder, so a row knows what it showed.
     let hooks = crate::markdown::probe::recording(&hooks);
+    // The phone has no pointer to slide along the marks, and no gutter to hold them.
+    let sent: Rc<[usize]> = if phone { Rc::new([]) } else { marks::sent(&listed.rows, messages).into() };
+    let strip = marks::marks(t, state, session_id, lenses, &listed.rows, &sent, !marks.is_empty());
     let ctx = Rc::new(Ctx { t, session: session_id.to_owned(), rows: listed.rows, lenses, hooks, phone, marks, past: Default::default() });
     // `useEnterTracker` over the whole timeline, so only rows that arrived live rise in.
     (lenses.reader)(state).track_enter(session_id, &listed.enter);
@@ -983,6 +990,7 @@ pub fn transcript_on<S: 'static>(
                 .collect();
             let keys = visible_row_keys(&visible.rows, range.clone(), visible.messages(s), &open);
             let changed = visible.hooks.visible_rows.clone().is_some_and(|report| report(s, &visible.session, keys));
+            let changed = (lenses.reader_mut)(s).marks.set_visible(&visible.session, &visible.rows, &sent, &range) || changed;
             let Some(scan) = visible.hooks.link_scan.clone() else {
                 return changed;
             };
@@ -1009,13 +1017,22 @@ pub fn transcript_on<S: 'static>(
     };
     let session = session_id.to_owned();
     let measured = session.clone();
+    let laid_out = session.clone();
+    // The painted fades need a solid ground; on glass the rows themselves fade out.
+    let glass = crate::glass::on();
+    let edge = move |viewport: El| if glass { viewport.scroll_edge_fade(LIST_PADDING_Y) } else { viewport };
     let frame = el()
         .key(format!("chat-transcript-{session_id}"))
         .w_full()
         .grow(1.0)
         .min_h(0.0)
+        .on_layout_tx(move |s: &mut S, [_, _, w, h], tx: &mut rune::Tx| {
+            if phone || !(lenses.reader_mut)(s).marks.set_size(&laid_out, [w, h]) {
+                tx.live_only();
+            }
+        })
         .child(
-            col()
+            edge(col())
                 .key(scroll_key(session_id))
                 .role("log")
                 .label("Messages")
@@ -1044,10 +1061,11 @@ pub fn transcript_on<S: 'static>(
                 .child(col().w_full().pt(LIST_PADDING_Y).pb(LIST_PADDING_Y).child(list))
                 .thin_bar(t),
         )
-        .child(fade(true))
-        .child(fade(false));
+        .children((!glass).then(|| fade(true)))
+        .children((!glass).then(|| fade(false)))
+        .children(strip);
     let frame = if away { frame.child(latest::scroll_to_latest::<S>(t, session_id, new)) } else { frame };
-    match older_status::older_banner_kind(acp_state, session_id, away) {
+    match older_status::older_banner_kind(acp_state, session_id) {
         Some(kind) => frame.child(older_status::banner(t, kind, session_id, step)),
         None => frame,
     }

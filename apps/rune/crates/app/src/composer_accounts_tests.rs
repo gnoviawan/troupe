@@ -167,6 +167,7 @@ fn picking_its_own_account_restarts_the_chat_on_an_agent_keyed_to_it() {
         }
         answer(&mut rt, WsRequestType::GetSessionPayloadTail, payload.clone());
     }
+    assert!(calls(&rt.state, WsRequestType::ListAgents).is_empty(), "the agent it leaves may still have the chat, so nobody asks for it");
     let (_, spawn) = calls(&rt.state, WsRequestType::SpawnAgent).pop().expect("the reopen starts a fresh agent");
     assert_eq!(spawn["config"]["configId"], CLAUDE);
     assert_eq!(spawn["sessionId"], CHAT, "the agent belongs to the chat, so the host starts it on the chat's Account");
@@ -320,6 +321,9 @@ pub(crate) fn reopen(rt: &mut Runtime<State>, agent: &str) {
             break;
         }
         answer(rt, WsRequestType::GetSessionPayloadTail, payload.clone());
+        if calls(&rt.state, WsRequestType::ListAgents).last().is_some_and(|(call, _)| rt.state.session.sync.pending.contains_key(call)) {
+            answer(rt, WsRequestType::ListAgents, json!([]));
+        }
     }
     assert!(calls(&rt.state, WsRequestType::SpawnAgent).len() > spawns, "the reopen starts a fresh agent");
     answer(rt, WsRequestType::SpawnAgent, json!({ "agentId": agent, "capabilities": { "loadSession": true }, "authMethods": [] }));
@@ -471,6 +475,9 @@ fn a_chat_reopening_from_history_when_the_project_account_changes_restarts_once_
             break;
         }
         answer(&mut rt, WsRequestType::GetSessionPayloadTail, payload.clone());
+        if calls(&rt.state, WsRequestType::ListAgents).last().is_some_and(|(call, _)| rt.state.session.sync.pending.contains_key(call)) {
+            answer(&mut rt, WsRequestType::ListAgents, json!([]));
+        }
     }
     answer(&mut rt, WsRequestType::SpawnAgent, json!({ "agentId": "agent-2", "capabilities": { "loadSession": true }, "authMethods": [] }));
     assert!(rt.state.session.chat.acp.history_opening(CHAT), "the chat is still opening");
@@ -664,4 +671,63 @@ fn a_project_settings_save_restarts_the_projects_open_chats() {
 fn a_project_settings_save_the_host_did_not_apply_restarts_nothing() {
     let rt = save_project_account(json!({ "applied": false }));
     assert!(calls(&rt.state, WsRequestType::CloseSession).is_empty(), "nothing restarts");
+}
+
+/// The project moves to Work while the chat's tab is closed; `before` sets the scene first.
+fn project_moves_with_the_chat_closed(before: impl Fn(&mut State)) -> Runtime<State> {
+    let mut rt = claude_chat();
+    rt.update_if(|s, _| {
+        s.session.workspace.close(&format!("chat-{CHAT}"));
+        s.sync_chats();
+        before(s);
+        true
+    });
+    settle(&mut rt);
+    rt.update_if(|s, _| {
+        s.apply_project_account(model::settings::accounts::Provider::Claude, "p-a");
+        true
+    });
+    settle(&mut rt);
+    rt
+}
+
+fn killed(rt: &Runtime<State>) -> Vec<Value> {
+    calls(&rt.state, WsRequestType::KillAgent).into_iter().map(|(_, p)| p["agentId"].clone()).collect()
+}
+
+/// A chat nobody has open must not come back by itself because the project's account changed. Its old agent stops, but only
+/// when it is idle, and never under another chat that uses it.
+#[test]
+fn a_project_account_change_stops_a_closed_chats_agent_and_does_not_reopen_the_chat() {
+    let not_reopened = |rt: &Runtime<State>, case: &str| {
+        assert!(calls(&rt.state, WsRequestType::CloseSession).is_empty(), "{case}: the chat does not restart");
+        assert!(calls(&rt.state, WsRequestType::GetSessionPayloadTail).is_empty(), "{case}: the chat is not read again");
+        assert!(calls(&rt.state, WsRequestType::SpawnAgent).is_empty(), "{case}: no new agent starts");
+    };
+    let rt = project_moves_with_the_chat_closed(|_| {});
+    assert_eq!(killed(&rt), ["agent-1"], "idle: its agent stops at once");
+    not_reopened(&rt, "idle");
+
+    let turn = |s: &mut State, on: bool| s.session.chat.acp.sessions.get_mut(CHAT).expect("the chat").active_turn = on;
+    let mut rt = project_moves_with_the_chat_closed(|s| turn(s, true));
+    assert!(killed(&rt).is_empty(), "busy: the reply goes on");
+    rt.update_if(|s, _| {
+        turn(s, false);
+        true
+    });
+    settle(&mut rt);
+    assert_eq!(killed(&rt), ["agent-1"], "busy: its agent stops when the reply ends");
+    not_reopened(&rt, "busy");
+
+    // Another chat of the project is open on the same agent: that one restarts, by itself.
+    let rt = project_moves_with_the_chat_closed(|s| {
+        s.install_new_chat("chat-2", "agent-1");
+        s.session.chat.acp.sessions.get_mut("chat-2").expect("the open chat").rest.insert("projectId".into(), json!("p-a"));
+        s.session.composer.namespaces.insert("chat-2".into(), format!("config:{CLAUDE}"));
+        s.session.workspace.step(model::workspace::Event::AddAgentChatTab("chat-2".into(), None));
+        s.sync_chats();
+    });
+    assert!(killed(&rt).is_empty(), "shared: the agent of an open chat goes on");
+    let closed: Vec<_> = calls(&rt.state, WsRequestType::CloseSession).into_iter().map(|(_, p)| p["sessionId"].clone()).collect();
+    assert_eq!(closed, ["chat-2"], "shared: only the open chat restarts");
 }

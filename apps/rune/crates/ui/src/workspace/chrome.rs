@@ -78,17 +78,17 @@ pub(super) fn identity<S>(ctx: &Ctx<'_, S>, tab: &Tab) -> (&'static Icon, String
 /// `KIND_PLURAL_LABELS`: the kind-scoped bulk-close items' plural labels.
 fn plural(tab: &Tab) -> &'static str {
     match tab {
-        Tab::Terminal { .. } => "Terminals",
-        Tab::Editor { .. } => "Editors",
-        Tab::Browser { .. } => "Browser Tabs",
-        Tab::Git { .. } => "Git Tabs",
-        Tab::GitHistory { .. } => "Git History Tabs",
-        Tab::GithubItem { .. } => "GitHub Tabs",
-        Tab::Diff { .. } => "Diff Tabs",
-        Tab::CommitDiff { .. } => "Commit Diff Tabs",
-        Tab::AgentChat { .. } => "Agent Chats",
-        Tab::Canvas { .. } => "Canvas Tabs",
-        Tab::Automations { .. } => "Automations Tabs",
+        Tab::Terminal { .. } => "terminals",
+        Tab::Editor { .. } => "editors",
+        Tab::Browser { .. } => "browser tabs",
+        Tab::Git { .. } => "Git tabs",
+        Tab::GitHistory { .. } => "Git history tabs",
+        Tab::GithubItem { .. } => "GitHub tabs",
+        Tab::Diff { .. } => "diff tabs",
+        Tab::CommitDiff { .. } => "commit diff tabs",
+        Tab::AgentChat { .. } => "agent chats",
+        Tab::Canvas { .. } => "canvas tabs",
+        Tab::Automations { .. } => "automations tabs",
     }
 }
 
@@ -324,17 +324,23 @@ pub(super) fn tab_chrome<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, tab: &Tab, l
                 .min_w(0.0)
                 .items_center()
                 .gap(8.0)
-                .child(supplied_glyph.unwrap_or_else(|| icon(glyph, 12.0).color(ink).group_color(if active { ink } else { c.foreground }).a11y_hidden()))
+                // A fixed box: a long title fades, it never squeezes the icon.
+                .child(row().key(format!("tab-glyph-{}", tab.id())).size(14.0, 14.0).center().child(
+                    supplied_glyph.unwrap_or_else(|| icon(glyph, 14.0).color(ink).group_color(if active { ink } else { c.foreground }).a11y_hidden()),
+                ))
                 .child(label_view)
                 .children(chat_status(ctx, tab))
                 .children(tab_badge(ctx, tab))
                 .children(super::browser_mark::marks(ctx, tab)),
         )
         .child(close_slot);
+    // Dark themes give the open tab the open chat row's fill, a quieter step than the shared
+    // keycap. A hovered tab takes the 3% wash there: `secondary` would come too close to it.
+    let (open_fill, hover_fill) = if t.dark { (c.rail_keycap_fill, c.row_hover) } else { (c.keycap_fill, c.secondary) };
     chrome = if active {
-        shadows(chrome.fill(c.keycap_fill), &t.shadows.keycap_shadow)
+        shadows(chrome.fill(open_fill), &t.shadows.keycap_shadow)
     } else {
-        chrome.hover(c.secondary).press(c.foreground.alpha(crate::base::button::GHOST_PRESS))
+        chrome.hover(hover_fill).press(c.foreground.alpha(crate::base::button::GHOST_PRESS))
     };
     if matches!(tab, Tab::AgentChat { .. }) && chat.busy {
         let edge = el().key(format!("tab-live-{}", tab.id()))
@@ -425,7 +431,7 @@ pub(super) fn tab_chrome<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, tab: &Tab, l
 }
 
 /// `TabContextMenu`: every kind has Close, kind-scoped Close Other/Close All, pane-scoped
-/// Close Other Tabs/Close All Tabs, plus Rename/Kill on terminals, Copy Path on editors and
+/// Close other tabs/Close all tabs, plus Rename/Kill on terminals, Copy Path on editors and
 /// Reload this chat and Open in new window on agent chats. Items carry no shortcut labels.
 fn tab_context_menu<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, tab: &Tab, chrome: El, layer: &mut Vec<El>) -> El {
     let lens = ctx.lens;
@@ -457,7 +463,8 @@ fn tab_context_menu<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, tab: &Tab, chrome
             item = item.help(reason);
         }
         menu = menu.item(item);
-        if ctx.pop_out {
+        // Another window asks the host for the chat, which doesn't know a failed launch.
+        if ctx.pop_out && !model::acp::launch_failed::is_launch_placeholder(session_id) {
             let session = session_id.clone();
             menu = menu.item(MenuItem::new("Open in new window").icon(&i::POP_OUT).on_select(move |s: &mut S| {
                 let ws = lens(s);
@@ -487,7 +494,7 @@ fn tab_context_menu<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, tab: &Tab, chrome
     let targets = others_same.clone();
     let bulk_pane = leaf.id.clone();
     menu = menu.item(
-        MenuItem::new(format!("Close Other {plural}"))
+        MenuItem::new(format!("Close other {plural}"))
             .icon(&i::COPY_X)
             .disabled(others_same.is_empty())
             .on_select(move |s: &mut S| lens(s).close_many_in_pane(&bulk_pane, targets.clone())),
@@ -495,7 +502,7 @@ fn tab_context_menu<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, tab: &Tab, chrome
     let targets = same.clone();
     let bulk_pane = leaf.id.clone();
     menu = menu.item(
-        MenuItem::new(format!("Close All {plural}"))
+        MenuItem::new(format!("Close all {plural}"))
             .icon(&i::XCIRCLE)
             .on_select(move |s: &mut S| lens(s).close_many_in_pane(&bulk_pane, targets.clone())),
     );
@@ -503,7 +510,7 @@ fn tab_context_menu<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, tab: &Tab, chrome
     let targets = other_ids.clone();
     let bulk_pane = leaf.id.clone();
     menu = menu.item(
-        MenuItem::new("Close Other Tabs")
+        MenuItem::new("Close other tabs")
             .icon(&i::COPY_X)
             .disabled(all_ids.len().saturating_sub(self_count) == 0)
             .on_select(move |s: &mut S| lens(s).close_many_in_pane(&bulk_pane, targets.clone())),
@@ -511,7 +518,7 @@ fn tab_context_menu<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, tab: &Tab, chrome
     let targets = all_ids.clone();
     let bulk_pane = leaf.id.clone();
     menu = menu.item(
-        MenuItem::new("Close All Tabs")
+        MenuItem::new("Close all tabs")
             .icon(&i::XCIRCLE)
             .on_select(move |s: &mut S| lens(s).close_many_in_pane(&bulk_pane, targets.clone())),
     );
@@ -520,7 +527,7 @@ fn tab_context_menu<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, tab: &Tab, chrome
     if let Tab::Editor { file_path, .. } = tab {
         extras = true;
         let path = file_path.clone();
-        menu = menu.separator().item(MenuItem::new("Copy Path").icon(&i::COPY).on_select_tx(move |s: &mut S, tx: &mut Tx| {
+        menu = menu.separator().item(MenuItem::new("Copy path").icon(&i::COPY).on_select_tx(move |s: &mut S, tx: &mut Tx| {
             lens(s).tab_menu = None;
             tx.copy(path.clone());
         }));
@@ -532,7 +539,7 @@ fn tab_context_menu<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, tab: &Tab, chrome
         let terminal = terminal_id.clone();
         let closing = (ctx.terminal_closing)(terminal_id);
         menu = menu.item(
-            MenuItem::new("Kill Process")
+            MenuItem::new("Kill process…")
                 .icon(&i::SKULL)
                 .destructive()
                 .disabled(closing)

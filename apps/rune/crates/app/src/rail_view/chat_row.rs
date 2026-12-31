@@ -20,7 +20,7 @@ pub(crate) fn row_shown(index: usize, pinned: Option<usize>, all: bool) -> bool 
 
 /// The open chat's row in `rows`, which stays drawn past the limit.
 pub(crate) fn open_row(s: &State, rows: &[ListRow<'_>]) -> Option<usize> {
-    let open = crate::view::active_chat_session(s)?;
+    let open = s.rail_open_chat()?;
     rows.iter().position(|r| matches!(r, ListRow::Chat(c) if c.shows(&open)))
 }
 
@@ -220,14 +220,15 @@ fn chat_row(ix: &RailIndex, t: &'static Tokens, chat: &Chat, open: bool, peek: b
         .child(ui::shell::rail_chat_trail(t, facts.state, &facts.age).key("rail-chat-trail").group_opacity(trail_rest, 0.0))
         .child(hover_actions.child(more));
     // The open chat sits on the keycap (`RailChatRow` `open`): the Rail keycap on the Rail,
-    // the plain one in the peek. In the peek, the chat whose rail icon the pointer is on takes
-    // the hover fill too.
+    // the plain one in the peek. A row that shows its actions with no pointer on it (keyboard
+    // focus, its open menu, the peek's row whose rail icon is hovered) takes the hover fill too,
+    // which the actions' wash is cut from.
     let (keycap_fill, keycap_shadow) =
         if peek { (c.keycap_fill, &t.shadows.keycap_shadow) } else { (c.rail_keycap_fill, &t.shadows.rail_keycap_shadow) };
     let e = row()
         .fill(if open {
             keycap_fill
-        } else if peek && shown {
+        } else if shown {
             c.row_hover
         } else {
             rune::Color::TRANSPARENT
@@ -249,14 +250,15 @@ fn chat_row(ix: &RailIndex, t: &'static Tokens, chat: &Chat, open: bool, peek: b
         .focusable(true)
         .focus_ring(2.0, 0.0, c.focus_ring)
         .hover_group()
-        .child(crate::rail_live_view::chat_icon_in(ix, t, chat, ui::shell::Cutout { rest: surface(shown), hovered: Some(surface(true)) }, 12.0, false))
+        .child(crate::rail_live_view::chat_icon_in(ix, t, chat, ui::shell::Cutout { rest: surface(shown), hovered: Some(surface(true)) }, 14.0, false))
         .child(
             // `fade-end` (`menus.md`): a long title fades over its last 24 px instead of
             // ending in "…", so two similar titles stay readable.
             text(chat.label().to_owned())
                 .key("rail-chat-title")
                 .font(TEXT_XS)
-                .color(c.secondary_foreground)
+                .color(ui::shell::row_ink(t, open))
+                .group_color(ui::shell::row_ink(t, true))
                 .single_line()
                 .truncate_fade_width(2.0)
                 .min_w(0.0)
@@ -554,6 +556,7 @@ pub(crate) fn archived_shelf(ix: &RailIndex, t: &'static Tokens, project_id: &st
         .on_press(move |s: &mut State| s.toggle_archived_shelf(&id));
     let mut shelf = rune::col().key(format!("rail-archived-{project_id}")).w_full().gap(1.0).child(toggle);
     if open {
+        let on_screen = ix.s.rail_open_chat();
         shelf = shelf.child(
             rune::col()
                 .key(format!("rail-archived-list-{project_id}"))
@@ -562,7 +565,7 @@ pub(crate) fn archived_shelf(ix: &RailIndex, t: &'static Tokens, project_id: &st
                 .w_full()
                 .gap(1.0)
                 .opacity(0.7)
-                .children(archived.iter().map(|chat| chat_row(ix, t, chat, false, false))),
+                .children(archived.iter().map(|chat| chat_row(ix, t, chat, on_screen.as_deref().is_some_and(|id| chat.shows(id)), false))),
         );
     }
     Some(shelf)

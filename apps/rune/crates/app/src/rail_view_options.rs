@@ -223,7 +223,7 @@ pub(crate) fn show_hits(ix: &RailIndex, show: Show) -> Option<BTreeMap<String, V
         return None;
     }
     let s = ix.s;
-    let open = crate::view::active_chat_session(s);
+    let open = s.rail_open_chat();
     let mut hits = BTreeMap::new();
     for project in s.session.projects.store.projects.iter().filter(|p| p.is_archived != Some(true)) {
         let chats = ix.project_chats(project);
@@ -348,7 +348,7 @@ pub(crate) fn view_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) -> Option<El
         // Resting on another row of View options closes it: one submenu at a time.
         .on_close(|s: &mut State| s.close(PROJECT_SORT_MENU));
     for (sort, words) in PROJECT_SORTS {
-        projects = projects.item(MenuItem::new(words).checked(view.project_sort == sort).on_select(move |s: &mut State| {
+        projects = projects.item(MenuItem::new(words).picked(view.project_sort == sort).on_select(move |s: &mut State| {
             s.close(VIEW_MENU);
             s.set_rail_view(View { project_sort: Some(sort), ..View::default() });
         }));
@@ -360,7 +360,7 @@ pub(crate) fn view_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) -> Option<El
         // Resting on another row of View options closes it: one submenu at a time.
         .on_close(|s: &mut State| s.close(CHAT_SORT_MENU));
     for (sort, words) in CHAT_SORTS {
-        chats = chats.item(MenuItem::new(words).checked(view.chat_sort == sort).on_select(move |s: &mut State| {
+        chats = chats.item(MenuItem::new(words).picked(view.chat_sort == sort).on_select(move |s: &mut State| {
             s.close(VIEW_MENU);
             s.set_rail_view(View { chat_sort: Some(sort), ..View::default() });
         }));
@@ -370,7 +370,7 @@ pub(crate) fn view_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) -> Option<El
         // Resting on another row of View options closes it: one submenu at a time.
         .on_close(|s: &mut State| s.close(SHOW_MENU));
     for (show, words) in SHOWS {
-        shows = shows.item(MenuItem::new(words).checked(view.show == show).on_select(move |s: &mut State| {
+        shows = shows.item(MenuItem::new(words).picked(view.show == show).on_select(move |s: &mut State| {
             s.close(VIEW_MENU);
             s.set_rail_view(View { show: Some(show), ..View::default() });
         }));

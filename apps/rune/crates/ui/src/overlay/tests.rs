@@ -912,3 +912,36 @@ fn a_field_and_a_select_show_the_field_edge_at_rest() {
     let edged: Vec<_> = rt.elements().into_iter().filter(|e| e.border_color == Some(edge)).map(|e| e.role).collect();
     assert_eq!(edged.len(), 2, "both: {edged:?}");
 }
+
+/// The rail's Add project submenu lists every project. It opens beside its row, or beside a
+/// press for a context menu, and has no trigger above or below to measure from.
+#[test]
+fn a_submenu_longer_than_the_window_stays_inside_it_and_scrolls() {
+    fn view(_: &(), _: &mut Cx<()>) -> El {
+        let t = theme::tokens("termul", true);
+        let mut layer = Vec::new();
+        let mut sub = Menu::new("sub").width(192.0).open(true);
+        for i in 0..TALL_ROWS {
+            sub = sub.item(MenuItem::new(format!("project-{i}")));
+        }
+        let menu = Menu::new("menu").width(200.0).placement(Placement::BottomStart).item(MenuItem::new("Add project").submenu(sub)).open(true);
+        root(col().pt(200.0).pl(20.0).child(menu.build(t, &mut layer, Button::new("Group").build(t).key("opener"))), layer)
+    }
+    let (win_h, margin) = (400.0, 8.0);
+    let mut rt = Runtime::new((), view, (800.0, win_h), Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt.settle_all();
+    rt.frame(0.0);
+    let rect = |rt: &Runtime<()>, key: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting).unwrap_or_else(|| panic!("no {key}")).rect;
+    let sub = rect(&rt, "sub-menu");
+    assert!(sub[1] >= margin - 0.5 && sub[1] + sub[3] <= win_h - margin + 0.5, "inside the window: {sub:?}");
+    let last_key = format!("sub-item{}", TALL_ROWS - 1);
+    for _ in 0..40 {
+        rt.wheel(sub[0] + 40.0, sub[1] + 40.0, -400.0);
+        rt.frame(1.0 / 60.0);
+    }
+    rt.settle_all();
+    rt.frame(0.0);
+    let last = rect(&rt, &last_key);
+    assert!(last[1] >= sub[1] - 0.5 && last[1] + last[3] <= sub[1] + sub[3] + 0.5, "a wheel brings the last row into it: {last:?} in {sub:?}");
+}

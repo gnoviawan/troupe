@@ -223,6 +223,7 @@ pub const WS_COMMAND_CLASSES: &[(&str, CommandClass)] = &[
     ("claude_account_login", CommandClass::idempotent()),
     ("list_codex_accounts", CommandClass::read()),
     ("list_codex_usage", CommandClass::read()),
+    ("list_token_usage", CommandClass::read()),
     ("set_default_codex_account", CommandClass::idempotent()),
     ("set_project_codex_account", CommandClass::idempotent()),
     ("set_chat_codex_account", CommandClass::idempotent()),

@@ -1,6 +1,7 @@
 //! What the cards that wait on the user share: the panel, the action row with its three weights
 //! of answer, the footer that carries it, and the box of facts a consent card shows.
 
+use crate::glass::Float as _;
 use rune::{El, Icon, Shadow, TextStyle, col, icon, row, text};
 use theme::Tokens;
 
@@ -16,7 +17,7 @@ const RADIUS: f32 = 16.0;
 pub fn panel(t: &Tokens, card: El) -> El {
     let mut list = vec![Shadow { spread: 0.5, color: t.colors.popover_edge, ..Shadow::default() }];
     list.extend(t.shadows.prompt_panel_shadow.iter().copied());
-    shadows(card.w_full().radius(RADIUS).fill(t.colors.popover), &list)
+    shadows(card.w_full().radius(RADIUS).float_fill(t, t.colors.popover), &list)
 }
 
 /// A box inside a card: a command, the facts of a request.

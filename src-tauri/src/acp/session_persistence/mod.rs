@@ -724,6 +724,21 @@ impl SessionPersistence {
         created_at: u64,
         title: Option<String>,
     ) -> Result<SessionMetadata> {
+        self.register_imported(registration, created_at, title, false)
+            .await
+            .map(|(metadata, _)| metadata)
+    }
+
+    /// `unfinished` marks the session until [`Self::finish_import`]. Also
+    /// returns whether this call made the session: one the store already has
+    /// comes back as it is.
+    async fn register_imported(
+        &self,
+        registration: SessionRegistration,
+        created_at: u64,
+        title: Option<String>,
+        unfinished: bool,
+    ) -> Result<(SessionMetadata, bool)> {
         if registration.cwd.as_os_str().is_empty() {
             return Err(SessionPersistenceError::Io(io::Error::other(
                 "imported session cwd is empty",
@@ -736,7 +751,8 @@ impl SessionPersistence {
             .lock()
             .contains_key(&registration.session_id)
         {
-            return self.metadata(&registration.session_id);
+            let known = self.metadata(&registration.session_id)?;
+            return Ok((known, false));
         }
         let storage_key = Uuid::new_v4().to_string();
         let metadata = SessionMetadata {
@@ -775,6 +791,10 @@ impl SessionPersistence {
             started_by: None,
             mcp_server_ids: None,
         };
+        if unfinished {
+            // Before the metadata, without which a start skips the folder.
+            imported::mark_unfinished(&self.session_dir(&metadata.storage_key)?)?;
+        }
         self.persist_metadata(&metadata)?;
         if let Err(error) = self.install_runtime(metadata.clone()) {
             // Same transactional unwind as `register_session`: the directory
@@ -796,7 +816,7 @@ impl SessionPersistence {
             metadata.storage_key,
             crate::logging::redact_session_id(&metadata.session_id)
         );
-        Ok(metadata)
+        Ok((metadata, true))
     }
 
     /// Reinstall the durable writer for a previously-finalized (catalog-retained)
@@ -2396,6 +2416,16 @@ impl SessionPersistence {
                 continue;
             }
             let dir = entry.path();
+            if imported::is_unfinished(&dir) {
+                if let Err(error) = imported::discard_unfinished(&dir) {
+                    skipped += 1;
+                    log::warn!(
+                        "[acp-history] recover() could not remove an unfinished import \
+                         storage_key={storage_key} error={error}"
+                    );
+                }
+                continue;
+            }
             let metadata_path = dir.join(METADATA_FILE);
             let bytes = match fs::read(&metadata_path) {
                 Ok(bytes) => bytes,
@@ -3065,15 +3095,21 @@ mod last_line_props_tests;
 #[cfg(test)]
 mod log_scan_tests;
 #[cfg(test)]
+mod log_repair_props_tests;
+#[cfg(test)]
 mod mcp_list_tests;
 #[cfg(test)]
 mod model_tests;
+#[cfg(test)]
+mod cut_turns_props_tests;
 #[cfg(test)]
 mod open_turn_props_tests;
 #[cfg(test)]
 mod open_work_tests;
 #[cfg(test)]
 mod rename_tests;
+#[cfg(test)]
+mod slow_writer_props_tests;
 #[cfg(test)]
 mod store_hygiene_tests;
 #[cfg(test)]

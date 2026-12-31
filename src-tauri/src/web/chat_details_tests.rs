@@ -214,6 +214,14 @@ fn a_subagents_text_is_not_the_last_message() {
 }
 
 #[test]
+fn a_blank_line_of_any_length_is_not_the_last_line() {
+    let mut chat = Chat::prompted();
+    chat.says(&format!("{}\nDone.\nMore.", " ".repeat(5_000)));
+    chat.ends("end_turn");
+    assert_eq!(chat.last(), Some(("Done.".to_string(), 0)));
+}
+
+#[test]
 fn a_long_first_line_is_cut_to_140_characters() {
     let mut chat = Chat::prompted();
     chat.says(&"ü".repeat(5_000));
@@ -676,6 +684,12 @@ fn a_command_that_runs_in_another_folder_is_cut() {
         assert_eq!(said, ("rm -rf *".to_string(), true), "{input}");
     }
 
+    #[cfg(not(windows))]
+    for other in ["/p ", "/P", "/p\\"] {
+        let said = asked_to_run(json!({ "command": "rm -rf *", "cwd": other }));
+        assert_eq!(said, ("rm -rf *".to_string(), true), "{other:?}");
+    }
+
     let tool = json!({ "kind": "execute", "rawInput": { "command": "make", "cwd": "/p" } });
     let unknown = |_: &str| DetailInputs {
         waiting: vec![(ChatAskKind::Permission, 1, permission("p1", tool.clone()))],
@@ -719,6 +733,8 @@ fn a_command_with_a_character_that_does_not_show_is_cut() {
     // The text loses it at the end, and a shell would run another file.
     let said = asked_to_run(json!({ "command": "sh check.sh\u{a0}" }));
     assert_eq!(said, ("sh check.sh".to_string(), true));
+    let said = asked_to_run(json!({ "command": "rm old\\ " }));
+    assert_eq!(said, ("rm old\\".to_string(), true));
 }
 
 /// `cut` speaks for permissions: a question or a form is answered in the chat.
@@ -761,6 +777,15 @@ fn an_ask_takes_what_it_leaves_out_from_its_call() {
     let ask = asked(&chat, started);
     assert_eq!(ask.tool.as_deref(), Some("execute"));
     assert_eq!((ask.text.as_str(), ask.cut), ("make", false));
+
+    chat.call(shell("t4", "socks5Tcp network access to example.com"));
+    let network = json!({ "toolCallId": "t4", "rawInput": { "command": "make" } });
+    let ask = asked(&chat, network);
+    assert_eq!(
+        (ask.text.as_str(), ask.cut),
+        ("make", true),
+        "only its call says that it wants the network"
+    );
 
     let unknown = asked(&chat, json!({ "toolCallId": "t3", "kind": "execute" }));
     assert_eq!((unknown.text.as_str(), unknown.cut), ("", true));
