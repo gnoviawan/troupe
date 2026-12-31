@@ -145,8 +145,9 @@ fn push_block(blocks: &mut Vec<Value>, block: Value) {
 pub(super) struct ImportWindow {
     fold: ReplayImport,
     failed: u64,
-    /// Replayed updates so far: how the import sees that the agent is at work.
-    updates: u64,
+    /// When the last replayed update came: how the import sees that the agent
+    /// is at work.
+    last_update: Option<tokio::time::Instant>,
     /// The import gave up. What the agent still replays is dropped.
     abandoned: bool,
 }
@@ -184,19 +185,19 @@ impl DriverState {
     ) -> Option<Vec<ImportStep>> {
         let window = self.replay_windows.get_mut(session_id)?;
         let import = window.import.as_mut()?;
-        import.updates += 1;
+        import.last_update = Some(tokio::time::Instant::now());
         if import.abandoned {
             return Some(Vec::new());
         }
         Some(import.fold.push(update))
     }
 
-    /// How many updates the import window of the session got.
-    pub(crate) fn import_updates(&self, session_id: &str) -> u64 {
+    /// When the import window of the session got its last update.
+    pub(crate) fn last_import_update(&self, session_id: &str) -> Option<tokio::time::Instant> {
         self.replay_windows
             .get(session_id)
             .and_then(|window| window.import.as_ref())
-            .map_or(0, |import| import.updates)
+            .and_then(|import| import.last_update)
     }
 
     /// The import gave up while the agent still replays. The window stays open

@@ -169,10 +169,16 @@ where
         cwd: PathBuf::from(&cwd),
         ..Default::default()
     };
-    persistence
+    let registered = persistence
         .register_unfinished_import(registration, created_at, request.title)
         .await
         .map_err(|error| ImportAgentSessionError::Registration(error.to_string()))?;
+    if !registered {
+        // Another flow registered it since the check above. It is not the
+        // import's to fill, or to delete when the import fails.
+        log::info!("[acp-import] skipped session_id={log_id}: registered meanwhile");
+        return Err(ImportAgentSessionError::AlreadyKnown);
+    }
 
     match load_and_close(
         acp,

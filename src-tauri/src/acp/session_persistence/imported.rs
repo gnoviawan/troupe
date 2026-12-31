@@ -31,14 +31,16 @@ pub(super) fn discard_unfinished(dir: &Path) -> io::Result<()> {
 impl SessionPersistence {
     /// [`Self::register_imported_session`] for a history that is still to come:
     /// until [`Self::finish_import`], a start of the host discards the session.
+    /// Returns `false`, and registers nothing, when the store has the session.
     pub async fn register_unfinished_import(
         &self,
         registration: SessionRegistration,
         created_at: u64,
         title: Option<String>,
-    ) -> Result<SessionMetadata> {
+    ) -> Result<bool> {
         self.register_imported(registration, created_at, title, true)
             .await
+            .map(|(_, registered)| registered)
     }
 
     /// The whole history of an import is on disk: from now on the session is a

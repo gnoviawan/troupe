@@ -18,7 +18,8 @@ use parking_lot::Mutex;
 use crate::acp::session::DriverState;
 
 /// The longest an import waits for one `session/load`, however much it moves.
-/// The clients' `import_agent_session` timer has to outlast it.
+/// A client whose own timer is shorter sees a timeout, and finds the chat in its
+/// history once the host is through.
 pub(super) const IMPORT_LOAD_CAP: Duration = Duration::from_secs(300);
 /// How long the host waits on a load an import gave up on: without an update,
 /// and in total. An agent that never answers would else stay busy for good.
@@ -79,17 +80,20 @@ impl<'a> ReopenLimit<'a> {
         };
         let started = tokio::time::Instant::now();
         let mut work = std::pin::pin!(work);
-        let mut seen = state.lock().import_updates(session_id);
+        let deadline = || {
+            let last = state.lock().last_import_update(session_id);
+            let last = last.map_or(started, |at| at.max(started));
+            (last + idle).min(started + cap)
+        };
         loop {
-            let left = cap.saturating_sub(started.elapsed());
-            if let Ok(output) = tokio::time::timeout(idle.min(left), work.as_mut()).await {
+            let until = deadline();
+            if let Ok(output) = tokio::time::timeout_at(until, work.as_mut()).await {
                 return Ok(output);
             }
-            let now = state.lock().import_updates(session_id);
-            if now == seen || started.elapsed() >= cap {
+            // An update that came meanwhile moved it.
+            if deadline() <= until {
                 return Err(started.elapsed());
             }
-            seen = now;
         }
     }
 }

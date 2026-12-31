@@ -726,16 +726,19 @@ impl SessionPersistence {
     ) -> Result<SessionMetadata> {
         self.register_imported(registration, created_at, title, false)
             .await
+            .map(|(metadata, _)| metadata)
     }
 
-    /// `unfinished` marks the session until [`Self::finish_import`].
+    /// `unfinished` marks the session until [`Self::finish_import`]. Also
+    /// returns whether this call made the session: one the store already has
+    /// comes back as it is.
     async fn register_imported(
         &self,
         registration: SessionRegistration,
         created_at: u64,
         title: Option<String>,
         unfinished: bool,
-    ) -> Result<SessionMetadata> {
+    ) -> Result<(SessionMetadata, bool)> {
         if registration.cwd.as_os_str().is_empty() {
             return Err(SessionPersistenceError::Io(io::Error::other(
                 "imported session cwd is empty",
@@ -748,7 +751,8 @@ impl SessionPersistence {
             .lock()
             .contains_key(&registration.session_id)
         {
-            return self.metadata(&registration.session_id);
+            let known = self.metadata(&registration.session_id)?;
+            return Ok((known, false));
         }
         let storage_key = Uuid::new_v4().to_string();
         let metadata = SessionMetadata {
@@ -812,7 +816,7 @@ impl SessionPersistence {
             metadata.storage_key,
             crate::logging::redact_session_id(&metadata.session_id)
         );
-        Ok(metadata)
+        Ok((metadata, true))
     }
 
     /// Reinstall the durable writer for a previously-finalized (catalog-retained)

@@ -637,6 +637,9 @@ pub(super) async fn run_command_loop(
                         send_reply(&task_slot, result);
                         let answered = ReopenLimit::late(&req_state, &session_id.0).run(late).await;
                         let chat = crate::logging::redact_session_id(&session_id.0);
+                        // A session closed meanwhile answers with an error too,
+                        // even when the agent took the load.
+                        let overtaken = reopen_reservation.is_overtaken();
                         let agent_refused = matches!(answered, Ok(Err(_)));
                         match answered {
                             Ok(Ok(_)) => log::info!(
@@ -650,7 +653,11 @@ pub(super) async fn run_command_loop(
                             ),
                         }
                         // The agent may hold the session now, and no chat uses it.
-                        if supports_session_close && !agent_refused {
+                        if supports_session_close && overtaken {
+                            let request = CloseSessionRequest::new(&session_id);
+                            let request = async { req_cx.send_request(request).block_task().await };
+                            close_overtaken_reopen(&reopen_reservation, &session_id, request).await;
+                        } else if supports_session_close && !agent_refused {
                             let request = CloseSessionRequest::new(&session_id);
                             let request = req_cx.send_request(request).block_task();
                             if let Err(error) = answer_in_time("session/close", request).await {

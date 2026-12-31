@@ -9,7 +9,7 @@ use crate::web::WsRelaySink;
 /// chats of the Claude Code CLI. `cc-ok` replays a two-turn chat with a tool
 /// call, `cc-empty` replays nothing and `cc-fail` fails the load.
 const MOCK_AGENT: &str = r#"
-import json, sys, time
+import json, os, sys, threading, time
 
 def send(obj):
     sys.stdout.write(json.dumps(obj) + "\n")
@@ -39,6 +39,13 @@ for line in sys.stdin:
         if sid == "cc-fail":
             send({"jsonrpc": "2.0", "id": rid,
                   "error": {"code": -32603, "message": "cannot read the transcript"}})
+            continue
+        if sid == "cc-overtaken":
+            # Works on the load and the close at once, and ends the load last.
+            def late(rid=rid, sid=sid):
+                time.sleep(2.5)
+                send({"jsonrpc": "2.0", "id": rid, "result": {}})
+            threading.Thread(target=late).start()
             continue
         loads[sid] = loads.get(sid, 0) + 1
         if sid == "cc-slow" and loads[sid] == 1:
@@ -78,6 +85,8 @@ for line in sys.stdin:
             continue
         send({"jsonrpc": "2.0", "id": rid, "result": {}})
     elif method == "session/close":
+        with open(os.path.join(os.path.dirname(__file__), "closes"), "a") as closes:
+            closes.write(sid + "\n")
         send({"jsonrpc": "2.0", "id": rid, "result": {}})
 "#;
 
@@ -523,4 +532,69 @@ async fn a_start_after_a_crash_drops_the_unfinished_import_only() {
         .unwrap()
         .expect("the running import is not disturbed");
     h.finish().await;
+}
+
+/// The agent answers a close before the load an import gave up on, so it holds
+/// the session after all. The host closes it again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_late_load_that_a_close_overtook_is_closed_again() {
+    let Some(h) = Harness::start().await else {
+        return;
+    };
+    let _limit = ShortReopenLimit::set();
+    let result = h.import("cc-overtaken").await;
+    assert!(
+        matches!(&result, Err(ImportAgentSessionError::Agent(message)) if message.contains("timed out")),
+        "{result:?}"
+    );
+    // An error: the failed import took the chat out of the history. The agent
+    // is asked all the same.
+    let _ = h
+        .acp
+        .close_session(&h.agent_id, SessionId("cc-overtaken".to_string()))
+        .await;
+
+    let closes = || {
+        let log = std::fs::read_to_string(h.dir.join("closes")).unwrap_or_default();
+        log.lines().filter(|sid| *sid == "cc-overtaken").count()
+    };
+    assert_eq!(closes(), 1);
+    for _ in 0..50 {
+        if closes() > 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(closes(), 2, "the agent took the load after the close");
+    h.finish().await;
+}
+
+/// Between the import's check and its registration another flow can register the
+/// session. The import must not take it over, or its rollback would delete it.
+#[tokio::test]
+async fn a_session_registered_meanwhile_is_not_taken_over() {
+    let dir = std::env::temp_dir().join(format!("termul-import-{}", uuid::Uuid::new_v4()));
+    let persistence = SessionPersistence::open(dir.join("sessions"))
+        .await
+        .expect("open session persistence");
+    let registration = || SessionRegistration {
+        session_id: "cc-race".to_string(),
+        stable_agent_namespace: Some("mock".to_string()),
+        cwd: dir.clone(),
+        ..Default::default()
+    };
+    persistence
+        .register_discovered_session(registration(), Some("Theirs".to_string()), None)
+        .await
+        .expect("discovered");
+
+    let registered = persistence
+        .register_unfinished_import(registration(), now_millis(), Some("Ours".to_string()))
+        .await
+        .expect("register");
+    assert!(!registered);
+    let kept = persistence.metadata("cc-race").unwrap();
+    assert_eq!(kept.title.as_deref(), Some("Theirs"));
+    let _ = persistence.delete_session("cc-race").await;
+    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -47,6 +47,18 @@ async fn a_silent_load_ends_at_the_idle_limit() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn the_idle_limit_counts_from_the_last_update() {
+    let state = importing_state();
+    let one_early_update = async {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        replay_one(&state);
+        std::future::pending::<()>().await;
+    };
+    let waited = limit(&state, 300).run(one_early_update).await;
+    assert_eq!(waited.unwrap_err().as_secs(), 61);
+}
+
+#[tokio::test(start_paused = true)]
 async fn an_endless_replay_ends_at_the_cap() {
     let state = importing_state();
     let waited = limit(&state, 300).run(replay_for(&state, 100)).await;
@@ -74,7 +86,6 @@ fn an_abandoned_window_records_nothing_and_refuses_another_import() {
     state.lock().abandon_import("s");
 
     let text = ContentChunk::new("late".into());
-    let before = state.lock().import_updates("s");
     let mut driver = state.lock();
     assert!(driver.is_abandoned_import("s"));
     assert!(driver
@@ -82,7 +93,7 @@ fn an_abandoned_window_records_nothing_and_refuses_another_import() {
         .is_some_and(|steps| steps.is_empty()));
     assert!(driver.import_finish("s").is_empty());
     assert!(
-        driver.import_updates("s") > before,
+        driver.last_import_update("s").is_some(),
         "it still counts as progress"
     );
     assert!(!driver.try_begin_import_replay_window("s"));
