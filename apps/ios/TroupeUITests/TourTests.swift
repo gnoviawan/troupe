@@ -6,6 +6,9 @@ import XCTest
 /// With WALK_DIR set it writes pictures there and waits for the film to run (ci/walk.sh).
 final class TourTests: XCTestCase {
     private let app = XCUIApplication()
+    /// The first and the last row of the list. What stands in the header is there wherever the list is.
+    private let first = "Clean up the build cache"
+    private let last = "Chat number 40"
     private let folder = ProcessInfo.processInfo.environment["WALK_DIR"].map { URL(fileURLWithPath: $0) }
 
     override func setUp() {
@@ -13,16 +16,20 @@ final class TourTests: XCTestCase {
     }
 
     func testTour() throws {
-        app.launchArguments = ["-tour"]
-        app.launch()
-        XCTAssertTrue(part("Open the sheet").waitForExistence(timeout: 60), "The first page did not come up")
-        rest(2)
+        start()
         startFilm()
         try walk("dark")
         part("Light theme").tap()
         rest(1)
         try walk("light")
         try window()
+    }
+
+    private func start() {
+        app.launchArguments = ["-tour"]
+        app.launch()
+        XCTAssertTrue(part(first).waitForExistence(timeout: 60), "The first page did not come up")
+        rest(2)
     }
 
     /// Here and not at the end of the walk: a walk that fails is worth seeing too, and the app is still open.
@@ -42,24 +49,20 @@ final class TourTests: XCTestCase {
         page.swipeUp(velocity: .slow)
         rest(1)
         try picture("\(theme)-3-parts")
-        let last = part("Chat number 40")
-        XCTAssertTrue(swipe(until: last) { page.swipeUp(velocity: .fast) }, "The list did not reach its end in 15 swipes")
-        XCTAssertLessThanOrEqual(last.frame.maxY, height - 34, "The last row stands under the home indicator")
+        XCTAssertTrue(swipe(until: part(last)) { page.swipeUp(velocity: .fast) }, "The list did not reach its end in 15 swipes, in view: \(inView())")
+        XCTAssertLessThanOrEqual(part(last).frame.maxY, height - 34, "The last row stands under the home indicator")
         try picture("\(theme)-4-end")
-        let opener = part("Open the sheet")
-        XCTAssertTrue(swipe(until: opener) { page.swipeDown(velocity: .fast) }, "The list did not get back to its start in 15 swipes")
+        XCTAssertTrue(swipe(until: part(first)) { page.swipeDown(velocity: .fast) }, "The list did not get back to its start in 15 swipes, in view: \(inView())")
 
-        opener.tap()
+        part("Open the sheet").tap()
         let search = part("Search projects")
-        XCTAssertTrue(search.waitForExistence(timeout: 5), "The sheet did not open")
-        rest(1)
+        XCTAssertTrue(appears(search), "The sheet did not open")
         try picture("\(theme)-5-sheet")
 
         // A short pull comes back.
         let open = search.frame.minY
         pull(from: open - 30, by: 50)
-        rest(1)
-        XCTAssertTrue(search.exists, "A short pull closed the sheet")
+        XCTAssertTrue(settled(search), "A short pull closed the sheet")
         XCTAssertEqual(search.frame.minY, open, accuracy: 1, "The sheet did not come back to its place")
 
         // The body scrolls on its own.
@@ -70,18 +73,17 @@ final class TourTests: XCTestCase {
         rest(1)
 
         part("~/code/api-server").tap()
-        XCTAssertTrue(part("New chat here").waitForExistence(timeout: 5), "The project did not open")
-        rest(1)
+        XCTAssertTrue(appears(part("New chat here")), "The project did not open")
         try picture("\(theme)-6-pushed")
         part("Back").tap()
-        XCTAssertTrue(search.waitForExistence(timeout: 5), "Back did not lead to the list")
-        rest(1)
+        XCTAssertTrue(appears(search), "Back did not lead to the list")
 
         search.tap()
         // The lesson about sliding over the letters, if ci/walk.sh could not switch it off.
         let lesson = app.buttons["Continue"]
         if lesson.waitForExistence(timeout: 1.5) { lesson.tap() }
-        rest(1)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "The keyboard did not come up")
+        XCTAssertTrue(settled(search), "The sheet did not come to rest above the keyboard")
         try picture("\(theme)-7-typing")
         app.typeText("docs")
         rest(1)
@@ -96,18 +98,22 @@ final class TourTests: XCTestCase {
 
     /// A sheet in a window of its own, and the swipe from the edge that goes back.
     private func window() throws {
+        // From the start of the list, wherever the walk left it.
+        start()
+        part("Light theme").tap()
+        rest(1)
         let page = app.windows.firstMatch
         let button = part("Sheet in a window")
         // No swipe: a list that was thrown glides on for seconds after it seems still, and a touch then only stops it.
-        for _ in 0 ..< 6 where !button.exists || button.frame.maxY > page.frame.height - 60 {
-            drag(from: page.frame.height * 0.8, to: page.frame.height * 0.4)
+        for _ in 0 ..< 15 where !inReach(button) {
+            drag(from: page.frame.height * 0.7, to: page.frame.height * 0.5)
+            rest(0.5)
         }
-        rest(1)
+        XCTAssertTrue(inReach(button), "The button for the sheet in a window is not in reach, in view: \(inView())")
         button.tap()
         // The dialog can stand in a window of its own.
         let row = part("Bahasa Indonesia", in: app)
-        XCTAssertTrue(row.waitForExistence(timeout: 5), "The sheet in a window did not open")
-        rest(1)
+        XCTAssertTrue(appears(row), "The sheet in a window did not open")
         try picture("window-1-open")
         XCTAssertLessThanOrEqual(part("Deutsch", in: app).frame.maxY, page.frame.height - 34, "Its last row stands under the home indicator")
         swipeBack()
@@ -115,25 +121,48 @@ final class TourTests: XCTestCase {
         rest(1)
 
         part("Open the sheet").tap()
-        XCTAssertTrue(part("Search projects").waitForExistence(timeout: 5), "The sheet did not open")
-        rest(1)
+        XCTAssertTrue(appears(part("Search projects")), "The sheet did not open")
         part("~/code/api-server").tap()
-        XCTAssertTrue(part("New chat here").waitForExistence(timeout: 5), "The project did not open")
-        rest(1)
+        XCTAssertTrue(appears(part("New chat here")), "The project did not open")
         swipeBack()
-        XCTAssertTrue(part("Search projects").waitForExistence(timeout: 5), "The swipe from the edge did not go back to the list")
-        rest(1)
+        XCTAssertTrue(appears(part("Search projects")), "The swipe from the edge did not go back to the list")
         try picture("window-2-back")
     }
 
-    /// How far one swipe throws the list depends on how fast the Mac is, so this looks after each one. The last swipe takes
-    /// [row], which can be half in view, to the edge of the list.
+    /// How far one swipe throws the list depends on how fast the Mac is, so this looks after each one. [row] is the
+    /// first or the last one; the last swipe takes it, which can be half in view, to the edge of the list.
     private func swipe(until row: XCUIElement, by one: () -> Void) -> Bool {
         for _ in 0 ..< 15 where !row.exists { one() }
         guard row.exists else { return false }
         one()
-        rest(1.5)
-        return row.exists
+        return settled(row)
+    }
+
+    /// Whether [row] comes and then stands still, so a finger finds it.
+    private func appears(_ row: XCUIElement) -> Bool {
+        row.waitForExistence(timeout: 10) && settled(row)
+    }
+
+    /// Whether [row] is there and stands still.
+    private func settled(_ row: XCUIElement) -> Bool {
+        for _ in 0 ..< 20 where row.exists {
+            let before = row.frame
+            rest(0.5)
+            if row.exists, row.frame == before { return true }
+        }
+        return false
+    }
+
+    /// Whether all of [row] stands between the header and the home indicator.
+    private func inReach(_ row: XCUIElement) -> Bool {
+        row.exists && row.frame.minY > 130 && row.frame.maxY < app.windows.firstMatch.frame.height - 60
+    }
+
+    /// What the page says now, for the words of a failure.
+    private func inView() -> String {
+        func words(_ part: XCUIElementSnapshot) -> [String] { [part.label].filter { !$0.isEmpty } + part.children.flatMap { words($0) } }
+        guard let page = try? app.windows.firstMatch.snapshot() else { return "nothing" }
+        return words(page).joined(separator: " | ")
     }
 
     private func swipeBack() {
