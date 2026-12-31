@@ -134,5 +134,6 @@ troupe-kmp-library = { id = "troupe.kmp.library" }
 troupe-kmp-android-library = { id = "troupe.kmp.android.library" }
 troupe-kmp-room = { id = "troupe.kmp.room" }
 troupe-kmp-compose = { id = "troupe.kmp.compose" }
+troupe-kmp-feature = { id = "troupe.kmp.feature" }
 troupe-kmp-screenshots = { id = "troupe.kmp.screenshots" }
 troupe-android-benchmark = { id = "troupe.android.benchmark" }

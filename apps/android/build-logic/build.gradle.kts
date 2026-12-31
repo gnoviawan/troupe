@@ -33,6 +33,10 @@ gradlePlugin {
             id = "troupe.kmp.compose"
             implementationClass = "TroupeKmpComposePlugin"
         }
+        register("kmpFeature") {
+            id = "troupe.kmp.feature"
+            implementationClass = "TroupeKmpFeaturePlugin"
+        }
         register("kmpScreenshots") {
             id = "troupe.kmp.screenshots"
             implementationClass = "TroupeKmpScreenshotsPlugin"

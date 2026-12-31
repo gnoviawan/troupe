@@ -179,6 +179,19 @@ class TroupeKmpComposePlugin : Plugin<Project> {
     }
 }
 
+/** `troupe.kmp.feature`: screens of both phones that see the core modules. */
+class TroupeKmpFeaturePlugin : Plugin<Project> {
+    override fun apply(target: Project): Unit = with(target) {
+        pluginManager.apply("troupe.kmp.compose")
+        dependencies {
+            add("commonMainImplementation", project(":core:model"))
+            add("commonMainImplementation", project(":core:data"))
+            add("commonMainImplementation", project(":core:design"))
+            add("commonMainImplementation", lib("androidx-lifecycle-runtime-compose"))
+        }
+    }
+}
+
 /** `troupe.android.library`: an Android library without Compose, the base of `troupe.android.feature`. */
 class TroupeAndroidLibraryPlugin : Plugin<Project> {
     override fun apply(target: Project): Unit = with(target) {

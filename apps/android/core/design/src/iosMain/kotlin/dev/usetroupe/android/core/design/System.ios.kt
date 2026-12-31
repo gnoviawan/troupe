@@ -19,7 +19,7 @@ actual fun SystemBackHandler(enabled: Boolean, onBack: () -> Unit) =
     NavigationBackHandler(rememberNavigationEventState(NavigationEventInfo.None), isBackEnabled = enabled, onBackCompleted = onBack)
 
 @Composable
-internal actual fun rememberReadsAloud(): () -> Boolean = remember { { UIAccessibilityIsVoiceOverRunning() } }
+actual fun rememberReadsAloud(): () -> Boolean = remember { { UIAccessibilityIsVoiceOverRunning() } }
 
 @Composable
 internal actual fun screenWidthDp(): Int = LocalWindowInfo.current.containerDpSize.width.value.toInt()
