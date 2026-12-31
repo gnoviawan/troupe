@@ -162,6 +162,9 @@ fn tone_color(t: &theme::Tokens, tone: UsageTone) -> rune::Color {
     }
 }
 
+/// How long after its reset a teammate's limit asks for a redraw, so that its notice changes.
+const JUST_RESET_MS: f64 = 1000.0;
+
 impl State {
     /// The limit a chat shows, with its Accounts; `None` without one, for a chat that is not a
     /// managed provider's, or once its warning was dismissed.
@@ -642,8 +645,14 @@ impl State {
         let mut passed = false;
         for session in limited {
             let shown = self.limit_ctx(&session).map(|c| (c.provider, c.limit.resets_at));
+            let teammate = self.crew_chat_member(&session).is_some();
             let Some(limit) = self.session.chat.acp.session_usage.get_mut(&session).map(|u| &mut u.rate_limit) else { continue };
             let Some(read) = limit.as_ref().and_then(RateLimit::from_value) else { continue };
+            // A teammate's notice stays: it says that they can go on now, with the button for it.
+            if teammate && read.passed(now_ms) {
+                passed |= read.resets_at.is_some_and(|at| now_ms - at * 1000.0 < JUST_RESET_MS);
+                continue;
+            }
             if read.passed(now_ms) {
                 log::info!("[limits] a chat's usage window reset; its limit is dropped");
                 *limit = None;

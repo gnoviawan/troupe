@@ -581,6 +581,17 @@ fn the_way_to_go_on_changes_once_the_time_has_passed() {
     }
 }
 
+/// In Code the notice goes when the time is over. Here it is the way to go on.
+#[test]
+fn the_notice_changes_when_the_time_is_over_and_stays() {
+    let mut s = used_up();
+    let usage = s.session.chat.acp.session_usage.get_mut(FROM).expect("usage");
+    let over = crate::ids::now_ms() / 1000.0 - 0.1;
+    usage.rate_limit = Some(json!({"status": "rejected", "kind": "five_hour", "resetsAt": over}));
+    assert!(s.limits_tick(s.now).0, "it is drawn again");
+    assert!(s.session.chat.acp.session_usage[FROM].rate_limit.is_some());
+}
+
 #[test]
 fn brain_offers_the_same_for_the_own_chat() {
     for size in SIZES {
