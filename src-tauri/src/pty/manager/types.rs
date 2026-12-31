@@ -128,7 +128,7 @@ pub const SCROLLBACK_CAP: usize = 256 * 1024;
 /// Largest piece of output that is kept and sent as one. The log drops whole pieces, so a batch
 /// larger than [`SCROLLBACK_CAP`] would drop itself, and a terminal that just printed a lot would
 /// come back empty.
-pub(super) const MAX_CHUNK: usize = 64 * 1024;
+pub const MAX_CHUNK: usize = 64 * 1024;
 
 /// Resize hook for an adopted (non-PTY) terminal: `(cols, rows)`.
 pub type ExternalResizer = Arc<dyn Fn(u16, u16) -> Result<(), String> + Send + Sync>;
