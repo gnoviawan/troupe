@@ -109,6 +109,63 @@ final class AppTests: XCTestCase {
         rest(1)
     }
 
+    /// After testWalk, by name, which has paired: every main screen, dark and light. The pictures have the names of
+    /// those that the `tour-*` flows of apps/android/e2e take of the same data, so the two can lie side by side.
+    func testWalkedScreens() throws {
+        app.launch()
+        try settings("Appearance")
+        try press("System")
+        var missed: [String] = []
+        for theme in ["dark", "light"] {
+            XCUIDevice.shared.appearance = theme == "dark" ? .dark : .light
+            for (name, open) in screens {
+                app.launch()
+                do {
+                    try open()
+                    rest(1.5)
+                    try picture("\(name)-\(theme)")
+                } catch let missing as Missing {
+                    missed.append("\(name)-\(theme): no \(missing.words)")
+                    try picture("\(name)-\(theme)-missed")
+                }
+            }
+        }
+        XCTAssertEqual(missed, [])
+    }
+
+    private var screens: [(String, () throws -> Void)] {
+        [
+            ("home-a-now", { try self.home() }),
+            ("home-scope", { try self.home(); try self.press(". Change"); try self.need("Show") }),
+            ("home-search", { try self.home(); try self.press("Search chats"); self.app.typeText("claude") }),
+            ("home-hold", { try self.home(); self.part("Add dark mode to settings, ").press(forDuration: 1); try self.need("Pin") }),
+            ("c-chat", { try self.chat("Add dark mode to settings", says: "Settings has a theme switch") }),
+            ("c-chat-open", { try self.chat("Add dark mode to settings", says: "Settings has a theme switch"); try self.press("Message") }),
+            ("c-model", { try self.chat("Add dark mode to settings", says: "Settings has a theme switch"); try self.press("Message"); try self.press("Claude Code"); try self.need("More agents") }),
+            ("p-skills", { try self.chat("Add dark mode to settings", says: "Settings has a theme switch"); try self.press("Add to chat"); try self.press("Skills and commands"); try self.need("/review") }),
+            ("c-work", { try self.chat("Rate limit the upload route", says: "The route has no user"); try self.need("Step 3 of 6") }),
+            ("c-limit", { try self.chat("Billing webhook retries", says: "The timeout starts a retry"); try self.need("Other agent") }),
+            ("d-short", { try self.chat("Clean up the build cache", says: "I will remove both"); try self.need("Allow once") }),
+            ("d-question", { try self.chat("Pick the footer for signup", says: "There are two because"); try self.need("Which footer should I keep?") }),
+            ("d-long", { try self.chat("Check every link on the landing page", says: "There are 46 pages"); try self.need("Allow once") }),
+            ("d-plan", { try self.chat("Plan the upload limit", says: "The route has no user"); try self.need("Start with this plan?") }),
+            ("d-form", { try self.chat("Give the login test a database", says: "It waits 200 ms"); try self.need("Database name") }),
+            ("c1-open", { try self.home(); try self.press("Start a task"); try self.need(", change") }),
+            ("p-add", { try self.home(); try self.press("Start a task"); try self.press("Add to chat"); try self.need("Troupe tools") }),
+            ("t-files", { try self.project("troupe-web"); try self.press("Files"); try self.need("in the commit") }),
+            ("t-files-all", { try self.project("troupe-web"); try self.press("Files"); try self.press("All files"); try self.need("README.md, file") }),
+            ("t-git", { try self.project("troupe-web"); try self.press("GitHub"); try self.need("Add dark mode to settings") }),
+            ("t-term", { try self.project("troupe-web"); try self.press("Terminal") }),
+            ("s-root", { try self.settings() }),
+            ("s-agents", { try self.settings("Agents"); try self.need("Claude Code") }),
+            ("s-accounts", { try self.settings("Accounts and usage"); try self.need("Add an account") }),
+            ("s-subs", { try self.settings("Subagents"); try self.need("Working at once") }),
+            ("s-conns", { try self.settings("Connectors"); try self.need("Linear") }),
+            ("s-devices", { try self.settings("Devices"); try self.need("Full control") }),
+            ("s-pcs", { try self.settings("is connected"); try self.need("Add a computer") }),
+        ]
+    }
+
     /// Here and not at the end of the walk: a walk that fails is worth seeing too, and the app is still open.
     override func tearDown() {
         guard filming, let folder else { return }
@@ -179,6 +236,56 @@ final class AppTests: XCTestCase {
         let page = app.windows.firstMatch
         page.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
             .press(forDuration: 0.02, thenDragTo: page.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)), withVelocity: .default, thenHoldForDuration: 0)
+    }
+
+    // MARK: A screen for its picture
+
+    private struct Missing: Error {
+        let words: String
+    }
+
+    private func need(_ words: String) throws {
+        guard part(words).waitForExistence(timeout: 15) else { throw Missing(words: words) }
+    }
+
+    private func press(_ words: String) throws {
+        try need(words)
+        rest(0.3)
+        tap(words)
+    }
+
+    /// Home, once the app has its computer. A cold start can come back on the chat that was open last.
+    private func home() throws {
+        let chat = part("Chat menu")
+        for _ in 0 ..< 60 where !part("Search chats").exists && !chat.exists { rest(0.5) }
+        if chat.exists { try press("Back") }
+        try need("Clean up the build cache, ")
+        rest(1)
+    }
+
+    private func chat(_ title: String, says words: String) throws {
+        try home()
+        for _ in 0 ..< 5 where !part("\(title), ").exists { app.swipeUp(velocity: .slow) }
+        try press("\(title), ")
+        try need(words)
+    }
+
+    private func project(_ name: String) throws {
+        try home()
+        try press(". Change")
+        try need("Show")
+        try press("\(name),")
+        try need("\(name). ")
+    }
+
+    private func settings(_ page: String? = nil) throws {
+        try home()
+        try press("Settings")
+        try need("This phone")
+        guard let page else { return }
+        rest(0.5)
+        _ = find(page)
+        try press(page)
     }
 
     // MARK: The film
