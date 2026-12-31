@@ -62,6 +62,10 @@ mod terminal_tests;
 mod ws_device_tests;
 #[cfg(test)]
 mod ws_background_props_tests;
+#[cfg(test)]
+mod ws_batch_props_tests;
+#[cfg(test)]
+mod ws_watch_props_tests;
 
 #[cfg(windows)]
 mod device_windows;

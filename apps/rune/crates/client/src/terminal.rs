@@ -527,6 +527,15 @@ impl TerminalClient {
         let Some(socket) = self.link.live() else {
             return;
         };
+        // Only a write does harm when it runs twice.
+        for call in self.ledger.lapsed(|kind| *kind == WebTerminalRequestType::Write) {
+            log::warn!("[client] input was not sent again: the host may have forgotten that it had it");
+            let error = TermError {
+                code: WebTerminalErrorCode::OutcomeUnknown.as_str().into(),
+                message: "Troupe was offline too long to know whether your last input arrived. Check the terminal before you type it again.".into(),
+            };
+            fx.push(Effect::Output(Output::Reply { call, result: Err(error) }));
+        }
         for call in self.ledger.due(now) {
             let Some(c) = self.ledger.get(call) else {
                 continue;

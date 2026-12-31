@@ -6,6 +6,9 @@
 //! once (AD-5). An unledgered request that was on the wire fails with
 //! `closed` instead, because resending it could run it twice.
 //!
+//! The host forgets a `commandId` after a while. A request that can be older
+//! than that is given up with an unknown outcome ([`Ledger::lapsed`]).
+//!
 //! The host keeps one ledger for every client and carrier, so a `commandId`
 //! is `{client}-{carrier}{seed}-{n}`. `client` is the `client_instance_id`
 //! when it is short and plain, else `_` and a hash of it, so two clients never
@@ -16,6 +19,10 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 
+#[cfg(not(test))]
+use crate::device::now_ms as wall_ms;
+#[cfg(test)]
+use crate::ledger_tests::wall_ms;
 use crate::machine::{CallId, Config};
 
 /// The socket a ledger mints for; the host keeps one ledger for both.
@@ -32,6 +39,12 @@ const PLAIN_CLIENT_MAX: usize = 64;
 /// How long to wait before asking again about a command the host reports
 /// still running (`{ "receipt": "in_progress" }`).
 pub const IN_PROGRESS_RETRY_S: f64 = 1.0;
+
+/// How long a request may go out again after the host can have run it. It must stay below the time
+/// the host remembers a `commandId`: `DEFAULT_RECEIPT_RETENTION_SECS` (`src-tauri/src/web/config.rs`)
+/// times `BARE_HORIZON_FACTOR` (`src-tauri/src/web/command_ledger.rs`), 60 minutes. After that the
+/// host takes the same id for a new command.
+pub const RESEND_WINDOW_MS: u64 = 50 * 60 * 1000;
 
 /// Where one request stands.
 #[derive(Clone, Debug, PartialEq)]
@@ -52,6 +65,9 @@ pub struct Call<K> {
     pub payload: Value,
     pub command_id: Option<String>,
     pub state: CallState,
+    /// When it first went out, or the host last said that it still runs. By the wall clock: the
+    /// clock of the steps can stand still while the computer sleeps.
+    known_at: Option<u64>,
 }
 
 #[derive(Clone, Debug)]
@@ -112,6 +128,7 @@ impl<K: Clone> Ledger<K> {
                 payload,
                 command_id,
                 state: CallState::Queued,
+                known_at: None,
             },
         );
         true
@@ -142,6 +159,7 @@ impl<K: Clone> Ledger<K> {
     pub fn mark_sent(&mut self, call: CallId, request: String) {
         if let Some(c) = self.calls.get_mut(&call) {
             c.state = CallState::Sent { request };
+            c.known_at.get_or_insert_with(wall_ms);
         }
     }
 
@@ -150,12 +168,24 @@ impl<K: Clone> Ledger<K> {
         let retry_at = now + IN_PROGRESS_RETRY_S;
         if let Some(c) = self.calls.get_mut(&call) {
             c.state = CallState::InProgress { retry_at };
+            c.known_at = Some(wall_ms());
         }
         retry_at
     }
 
     pub fn take(&mut self, call: CallId) -> Option<Call<K>> {
         self.calls.remove(&call)
+    }
+
+    /// Takes out the ledgered requests that `can_lapse` and that the host can have run and forgotten
+    /// since. One that never went out stays, as it can't have run.
+    pub fn lapsed(&mut self, can_lapse: impl Fn(&K) -> bool) -> Vec<CallId> {
+        let now = wall_ms();
+        let old = |c: &Call<K>| c.known_at.is_some_and(|at| now.saturating_sub(at) > RESEND_WINDOW_MS);
+        let lapsed: Vec<CallId> =
+            self.calls.iter().filter(|(_, c)| c.state == CallState::Queued && can_lapse(&c.kind) && old(c)).map(|(id, _)| *id).collect();
+        self.calls.retain(|id, _| !lapsed.contains(id));
+        lapsed
     }
 
     /// The socket died. Ledgered requests wait for the next one; the

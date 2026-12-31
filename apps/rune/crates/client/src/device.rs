@@ -1013,7 +1013,7 @@ pub mod native_file;
 pub mod relay_link;
 
 /// Wall-clock milliseconds since the epoch, for grant expiry.
-fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     #[cfg(target_arch = "wasm32")]
     {
         js_sys::Date::now() as u64

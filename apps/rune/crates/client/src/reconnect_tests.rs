@@ -7,6 +7,7 @@ use troupe_protocol::ws::{WsEvent, WsWatchName};
 
 use crate::cursor::Cursor;
 use crate::link::Status;
+use crate::ledger_tests::pass_minutes;
 use crate::machine::{Config, Effect, Event, Machine, SocketEvent};
 use crate::ws::{Command, Output, WsClient};
 
@@ -24,10 +25,10 @@ pub(crate) fn config() -> Config {
 }
 
 pub(crate) struct Host {
-    client: WsClient,
+    pub(crate) client: WsClient,
     now: f64,
     socket: Option<Attempt>,
-    sent: Vec<Value>,
+    pub(crate) sent: Vec<Value>,
 }
 
 impl Host {
@@ -78,7 +79,7 @@ impl Host {
             .unwrap_or_else(|| panic!("no {kind} sent"))
     }
 
-    fn requests(&self, kind: &str) -> Vec<Value> {
+    pub(crate) fn requests(&self, kind: &str) -> Vec<Value> {
         self.sent
             .iter()
             .filter(|r| r["type"] == kind)
@@ -86,7 +87,7 @@ impl Host {
             .collect()
     }
 
-    fn reply(&mut self, kind: &str, payload: Value) -> Vec<Output> {
+    pub(crate) fn reply(&mut self, kind: &str, payload: Value) -> Vec<Output> {
         let id = self.request(kind)["id"].clone();
         self.frame(json!({ "id": id, "ok": true, "payload": payload }))
     }
@@ -122,7 +123,7 @@ impl Host {
         out
     }
 
-    fn follow(&mut self) {
+    pub(crate) fn follow(&mut self) {
         self.connect();
         self.command(Command::Subscribe {
             session_id: "s1".into(),
@@ -133,7 +134,7 @@ impl Host {
     }
 }
 
-fn chunk(seq: u64) -> Value {
+pub(crate) fn chunk(seq: u64) -> Value {
     json!({ "sid": "s1", "seq": seq, "type": "message_chunk", "payload": { "content": { "type": "text", "text": format!("w{seq} ") } } })
 }
 
@@ -315,6 +316,31 @@ fn a_prompt_with_a_turn_id_is_resent_under_that_id_and_its_receipt_answers() {
             result: Ok(Some(json!({ "receipt": "in_progress" })))
         }]
     );
+}
+
+/// What a client may have sent already and what not, with the socket gone for `minutes`.
+fn sent_again_after(minutes: u64, kind: troupe_protocol::ws::WsRequestType) -> (usize, Vec<Output>) {
+    let mut host = Host::new();
+    host.connect();
+    host.command(Command::Call { call: 9, kind, payload: json!({ "sessionId": "s1" }), ledgered: true });
+    pass_minutes(minutes);
+    let out = host.reconnect();
+    let replies = out.into_iter().filter(|output| matches!(output, Output::Reply { .. })).collect();
+    (host.requests(kind.as_str()).len() - 1, replies)
+}
+
+/// The host forgets a command's id an hour after it ran, and would steer the agent a second time.
+#[test]
+fn a_command_the_host_can_have_forgotten_is_not_sent_again() {
+    use troupe_protocol::ws::WsRequestType::{CreateSession, SendPrompt, SpawnAgent, SteerPrompt};
+    assert_eq!(sent_again_after(49, SteerPrompt), (1, vec![]));
+    let (again, replies) = sent_again_after(51, SteerPrompt);
+    assert_eq!(again, 0);
+    assert!(matches!(&replies[..], [Output::Reply { call: 9, result: Err(error) }] if error.code == "outcome_unknown"), "{replies:?}");
+    // The host knows these for good: by the turn, the chat or the agent that came of them.
+    for kind in [SendPrompt, CreateSession, SpawnAgent] {
+        assert_eq!(sent_again_after(24 * 60, kind), (1, vec![]), "{kind:?}");
+    }
 }
 
 #[test]

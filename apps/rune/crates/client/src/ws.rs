@@ -762,6 +762,17 @@ impl WsClient {
         let Some(socket) = self.link.live() else {
             return;
         };
+        // The host knows a prompt by its turn, and a new chat or agent by what came of it, for good.
+        let can_lapse = |kind: &WsRequestType| !matches!(kind, WsRequestType::SendPrompt | WsRequestType::CreateSession | WsRequestType::SpawnAgent);
+        for call in self.ledger.lapsed(can_lapse) {
+            log::warn!("[client] a request was not sent again: the host may have forgotten that it had it");
+            let error = WsError {
+                code: WsErrorCode::OutcomeUnknown.as_str().into(),
+                message: "Troupe was offline too long to know whether this went through. Check before you try again.".into(),
+                details: None,
+            };
+            fx.push(Effect::Output(Output::Reply { call, result: Err(error) }));
+        }
         for call in self.ledger.due(now) {
             let Some(c) = self.ledger.get(call) else {
                 continue;
