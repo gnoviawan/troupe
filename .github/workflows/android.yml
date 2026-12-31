@@ -127,7 +127,8 @@ jobs:
           cache-read-only: ${{ github.ref != 'refs/heads/feat/android' }}
 
       - name: Assemble debug APK
-        run: ./gradlew assembleDebug
+        # A multiplatform module compiles here for every build type, so here it writes its Compose reports.
+        run: ./gradlew assembleDebug -Ptroupe.composeReports=true
 
       - name: Upload debug APK
         uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0

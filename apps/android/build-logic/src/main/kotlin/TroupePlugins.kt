@@ -70,6 +70,11 @@ private fun Project.writeComposeReports() {
         reportsDestination.set(layout.buildDirectory.dir("compose_compiler"))
         metricsDestination.set(layout.buildDirectory.dir("compose_compiler"))
     }
+    // The one Android compile of a multiplatform module already runs for the debug APK, and one from the
+    // build cache writes no reports.
+    tasks.matching { it.name == "compileAndroidMain" }.configureEach {
+        outputs.doNotCacheIf("a cached compile writes no Compose reports") { true }
+    }
 }
 
 private fun Project.configureKotlinAndroid() {

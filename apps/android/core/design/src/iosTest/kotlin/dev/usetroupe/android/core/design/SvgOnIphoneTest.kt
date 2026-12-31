@@ -58,6 +58,13 @@ class SvgOnIphoneTest {
     }
 
     @Test
+    fun aRuleNamesATagAnIdAndClasses() {
+        fun fill(selector: String) = assertNotNull(drawn(svg("<style>/* one */ $selector{fill:#ff6600} /* open</style><rect id='i' class='a b-1' width='32' height='32' fill='#00f'/>")))[48, 48]
+        for (fits in listOf("rect", "*", ".a", "#i", "rect.a.b-1#i", ".b-1.a", "*.a", "g,rect")) assertColor(orange, fill(fits), fits)
+        for (not in listOf("rect.c", ".a.", "1rect", ".a[x]", "rect#j", "circle.a", "**")) assertColor(Color.Blue, fill(not), not)
+    }
+
+    @Test
     fun theThemeOfTheAppPicksThePartOfTheSheet() {
         val file = svg("<style>path{fill:#ff6600}@media (prefers-color-scheme: dark){path{fill:#00ff66}}</style><path d='M0 0h32v32H0z'/>")
         assertColor(Color(0xFF00FF66), assertNotNull(drawn(file, dark = true))[48, 48], "dark")
@@ -92,6 +99,9 @@ class SvgOnIphoneTest {
             "a picture under another prefix" to svg("<s:image xmlns:s='http://www.w3.org/2000/svg' width='32' height='32'/>$rect"),
             "a broken file" to "<svg",
             "too long a file" to svg(rect + " ".repeat(70_000)),
+            // In a row they once overflowed the stack. With so many tags they are also too much to compare.
+            "a rule of ten thousand classes" to svg("<style>${".a".repeat(10_000)}{fill:#000}</style>" + rect.replace("32", "9").repeat(300)),
+            "a long rule for many tags" to svg("<style>rect{font-family:${"a".repeat(30_000)}}</style>" + "<rect width='9' height='9'/>".repeat(400)),
             "a sheet of queries without an end" to svg("<style>${"@media ".repeat(9_000)}</style>"),
         ).forEach { (what, file) ->
             var picture: PixelMap? = null
@@ -107,6 +117,9 @@ class SvgOnIphoneTest {
             "a pattern of a thousand billion steps" to svg("<pattern id='p' width='.00001' height='.00001' patternUnits='userSpaceOnUse'>$rect</pattern><rect width='32' height='32' fill='url(#p)'/>"),
             "a pattern whose steps are too small to add up" to
                 svg("<pattern id='p' x='1e8' width='1' height='1' patternUnits='userSpaceOnUse'>$rect</pattern><rect x='1e8' width='1e6' height='32' fill='url(#p)'/>", "viewBox='100000000 0 32 32'"),
+            "thirty thousand classes in a row" to svg("<style>${".a".repeat(30_000)}{fill:#000}</style>$rect"),
+            "thirty thousand names in a row" to svg("<style>${"a#b".repeat(20_000)}{fill:#000}</style>$rect"),
+            "comments that never end" to svg("<style>${"/*".repeat(30_000)}</style>$rect"),
             "a rule that fits in every way but the last" to svg("<style>a ${"g ".repeat(20)}rect{fill:#000}</style>" + "<g>".repeat(40) + rect + "</g>".repeat(40)),
         ).forEach { (what, file) ->
             val time = measureTime { drawn(file) }
