@@ -294,6 +294,20 @@ async fn request_and_response_bodies_are_capped() {
     assert_eq!(refusal.code, TOO_LARGE_CODE);
 }
 
+/// A file that opens over the relay can be saved there: also the largest one that `/fs/read`
+/// serves, with its newlines and quotes written out in JSON.
+#[tokio::test]
+async fn the_largest_file_that_opens_can_be_saved() {
+    let rig = rig();
+    let content = "\"key\": 1\n".repeat(1024 * 1024 / 9);
+    let save = serde_json::json!({ "path": "/w/a.json", "content": content, "expected": "0" });
+    let save = save.to_string();
+    let request = bridge_request("POST", "/fs/echo-len", Some(save.as_bytes()));
+    let reply = invoke(rig.router.clone(), device(&rig, "full"), peer(), request).await;
+    let reply = reply.unwrap_or_else(|refusal| panic!("{}", refusal.code));
+    assert_eq!(body_of(&reply), save.len().to_string().as_bytes());
+}
+
 #[tokio::test]
 async fn a_bridged_request_carries_the_approving_marker_like_direct_http() {
     let rig = rig();

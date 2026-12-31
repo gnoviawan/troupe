@@ -12,8 +12,10 @@ use tokio::sync::{mpsc, OwnedSemaphorePermit, Semaphore};
 
 /// Bytes queued towards the relay socket across all channels of a session.
 pub(super) const RELAY_OUT_BUDGET_BYTES: usize = 8 * 1024 * 1024;
-/// Bytes queued from the relay towards one local channel.
-pub(super) const CHANNEL_IN_BUDGET_BYTES: usize = 2 * 1024 * 1024;
+/// Bytes queued from the relay towards one local channel. The largest request
+/// (`HTTP_INVOKE_MAX_REQUEST_BYTES`) takes 16/9 of its size after two base64 steps, and has to
+/// fit beside what waits: a frame that doesn't closes the channel.
+pub(super) const CHANNEL_IN_BUDGET_BYTES: usize = 4 * 1024 * 1024;
 /// How long a producer waits for outbound budget before giving up its frame.
 pub(super) const OUT_ENQUEUE_TIMEOUT: Duration = Duration::from_secs(10);
 

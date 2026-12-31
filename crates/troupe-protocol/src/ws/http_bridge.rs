@@ -12,9 +12,11 @@ use std::collections::BTreeMap;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// The request body cap, in bytes before base64 (1 MiB, the `/fs/write` and
-/// `/fs/read` file cap).
-pub const HTTP_INVOKE_MAX_REQUEST_BYTES: usize = 1024 * 1024;
+/// The request body cap, in bytes before base64: the whole JSON body, where each newline and quote
+/// of a file takes a byte more. The same limit as for a direct request, so a file saves over the
+/// relay when it saves directly. The host's budget for one channel has to fit it
+/// (`CHANNEL_IN_BUDGET_BYTES`).
+pub const HTTP_INVOKE_MAX_REQUEST_BYTES: usize = 2 * 1024 * 1024;
 /// The response body cap, in bytes before base64.
 pub const HTTP_INVOKE_MAX_RESPONSE_BYTES: usize = 3 * 1024 * 1024;
 
