@@ -525,7 +525,7 @@ async fn stash_save_effect(
             args.push(&msg);
         }
         let output =
-            crate::trackers::git_tracker::GitTracker::run_git_command(&validated_str, &args)
+            crate::trackers::git_tracker::GitTracker::run_git_write(&validated_str, &args)
                 .ok_or_else(|| "Failed to run git stash push".to_string())?;
         if output.status.success() {
             Ok(())
@@ -648,7 +648,7 @@ async fn stash_index_effect(cwd: String, index: usize, op: &'static str) -> Resu
 
     tauri::async_runtime::spawn_blocking(move || {
         let stash_ref = format!("stash@{{{}}}", index);
-        let output = crate::trackers::git_tracker::GitTracker::run_git_command(
+        let output = crate::trackers::git_tracker::GitTracker::run_git_write(
             &validated_str,
             &["stash", op, &stash_ref],
         )

@@ -449,9 +449,6 @@ impl Workspace {
     }
 
     fn close_now(&mut self, pane: Option<&str>, tab: &Tab) {
-        // A pane emptied by the close collapses and hands focus to its sibling; a close in a
-        // pane that was not the active one keeps the active pane where it is.
-        let active = self.store.tree.active_pane_id.clone();
         let _ = match pane {
             Some(p) => self.step(Event::CloseTab(p.to_owned(), tab.id().to_owned())),
             None => self.step(Event::RemoveTab(tab.id().to_owned())),
@@ -460,10 +457,6 @@ impl Workspace {
             && self.tab(&store::editor_tab_id(file_path)).is_none()
         {
             self.close_file(file_path);
-        }
-        let still_there = store::leaves(&self.store.tree.root).iter().any(|leaf| leaf.id == active);
-        if still_there && self.store.tree.active_pane_id != active {
-            self.step(Event::SetActivePane(active));
         }
     }
 

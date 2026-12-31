@@ -16,7 +16,9 @@ use super::tail_scan::{
     tool_stubs, MessageEntry, ToolLogOutcome, ToolLogScan,
 };
 use super::*;
-use crate::acp::session_payload::{materialize_session_payload, MaterializedSessionPayload};
+use crate::acp::session_payload::{
+    materialize_session_payload, MaterializedSessionPayload, SessionProgress,
+};
 
 fn empty_tools() -> ToolLogScan {
     ToolLogScan {
@@ -66,6 +68,7 @@ fn finish_page(
     // A page is not a session snapshot. Live controls stay with the open chat.
     payload.commands = None;
     payload.controls = None;
+    payload.progress = SessionProgress::default();
     payload.exhausted = Some(exhausted);
     payload
 }

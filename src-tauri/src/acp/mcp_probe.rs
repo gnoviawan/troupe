@@ -36,7 +36,9 @@
 //! NOT expanded (headers are HTTP-only; shell expansion does not apply).
 //!
 //! Probe outcomes are logged (connected/disconnected + server name + transport)
-//! WITHOUT env/header values, tokens, or credentials.
+//! WITHOUT env/header values, tokens, or credentials. The reported error has
+//! them cut out (`automation::mcp::Redactor`): a server can echo its bearer
+//! token, and an http error prints the server's URL.
 
 use std::collections::HashMap;
 use std::process::Stdio;
@@ -52,6 +54,8 @@ use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig
 use rmcp::transport::StreamableHttpClientTransport;
 use serde::{Deserialize, Serialize};
 use tokio::process::Command;
+
+use crate::automation::mcp::Redactor;
 
 /// Probe deadline. A hanging server (dead URL, blocking stdio) must not pin
 /// the probe forever — cap the whole initialize + tools/list round-trip.
@@ -380,11 +384,20 @@ async fn probe_once(server: McpServerConfig) -> ProbeResult {
 
 async fn probe_inner(server: &McpServerConfig) -> ProbeResult {
     match connect(server, None).await {
-        Ok(connection) => drive_running(connection).await,
+        Ok(connection) => {
+            let redactor = Redactor::new(server, connection.bearer.as_deref());
+            let result = drive_running(connection).await;
+            ProbeResult {
+                error: result.error.map(|error| redactor.text(&error)),
+                ..result
+            }
+        }
         Err(ConnectError::AuthRequired { www_authenticate }) => {
             ProbeResult::auth_required(www_authenticate)
         }
-        Err(ConnectError::Failed(error)) => ProbeResult::disconnected(error),
+        Err(ConnectError::Failed(error)) => {
+            ProbeResult::disconnected(Redactor::new(server, None).text(&error))
+        }
     }
 }
 
@@ -617,7 +630,11 @@ async fn connect_http(
                     www_authenticate: String::new(),
                 });
             }
-            return Err(ConnectError::Failed(format!("initialize failed: {error}")));
+            // Only this function knows the stored token, so it is cut out here.
+            return Err(ConnectError::Failed(
+                Redactor::new(server, stored_token.as_deref())
+                    .text(&format!("initialize failed: {error}")),
+            ));
         }
     };
     Ok(McpConnection {

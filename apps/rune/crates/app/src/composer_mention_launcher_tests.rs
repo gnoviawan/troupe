@@ -69,7 +69,7 @@ fn closing_the_launchers_pane_drops_its_waiting_send() {
         true
     });
     assert_eq!(model::workspace::leaves(rt.state.session.workspace.root()).len(), 1, "the launcher's pane closed");
-    assert!(rt.state.session.workspace.tree().agent_launcher_pane_id.is_some(), "the closed pane's launcher id is left behind");
+    assert!(rt.state.session.workspace.tree().agent_launcher_pane_id.is_none(), "the launcher closed with its pane");
     frame(&mut rt);
     read_back(&mut rt.state);
     assert_dropped(&rt.state, &host);

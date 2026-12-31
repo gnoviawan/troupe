@@ -542,4 +542,4 @@ fn remote_auth_url(raw: &str) -> Result<(String, String), mcp_oauth::McpOAuthErr
 
 #[cfg(test)]
 #[path = "mcp_oauth_api_tests.rs"]
-mod tests;
+pub(crate) mod tests;
