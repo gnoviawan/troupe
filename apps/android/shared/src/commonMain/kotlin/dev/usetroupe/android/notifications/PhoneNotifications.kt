@@ -10,7 +10,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.StateFlow
 
 /** [PushNotifications] with what [saved] says this phone may do on a computer. */
-internal fun phoneNotifications(
+fun phoneNotifications(
     saved: HostRepository,
     board: NoticeBoard,
     settings: PushSettings,

@@ -8,7 +8,8 @@ The module list in `settings.gradle.kts` is fixed. Add code inside an existing m
 
 | Module | Holds | Convention plugin |
 | --- | --- | --- |
-| `:app` | Application, `MainActivity`, navigation host | `troupe.android.application` |
+| `:app` | The Android shell: Application, `MainActivity`, notifications, push, what the phone does for the app | `troupe.android.application` |
+| `:shared` | The app itself for both phones: navigation, screen models, the app graph; on the iPhone also its shell, as the framework that `apps/ios` links | `troupe.kmp.feature` |
 | `:core:model` | Protocol types (Kotlin Multiplatform: JVM + iOS simulator, kotlinx.serialization) | `troupe.kmp.library` |
 | `:core:net` | WebSocket and HTTP client, auth and E2EE (Kotlin Multiplatform: OkHttp and JCA on JVM, NSURLSession and CryptoKit on iOS) | `troupe.kmp.library` |
 | `:core:terminal` | Terminal emulator (VT parser and cell buffer, checked against Rune's recorded xterm screens) and the `/terminal/ws` client with `TerminalSession` screen snapshots (Kotlin Multiplatform, no UI) | `troupe.kmp.library` |
