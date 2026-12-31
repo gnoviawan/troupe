@@ -72,7 +72,7 @@ pub(super) fn group_row(s: &State, t: &'static Tokens, group: &Group, folded: bo
             text(group.name.clone())
                 .font(TEXT_XS_MEDIUM)
                 .color(shell::row_ink(t, false))
-                .group_color(c.foreground)
+                .group_color(shell::row_ink(t, true))
                 .single_line()
                 .truncate()
                 .min_w(0.0)

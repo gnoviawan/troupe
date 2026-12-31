@@ -15,19 +15,23 @@ const ROW: f32 = 30.0;
 const COLLAPSED_ROW_INSET: f32 = (COLLAPSED_RAIL - ROW) / 2.0;
 
 /// The ink of a rail row's name at rest: halfway between `secondary-foreground` and
-/// `muted-foreground`, so a list of rows stays quiet. `foreground` is for the row that is open and
-/// the one under the pointer.
+/// `muted-foreground`, so a list of rows stays quiet. `open` is the ink of the row that is open and
+/// of the one under the pointer: pure white on a dark theme, `foreground` on a light one.
 #[must_use]
 pub fn row_ink(t: &Tokens, open: bool) -> Color {
     let c = &t.colors;
-    if open { c.foreground } else { c.secondary_foreground.mix(c.muted_foreground, 0.5) }
+    match (open, t.dark) {
+        (true, true) => Color::WHITE,
+        (true, false) => c.foreground,
+        (false, _) => c.secondary_foreground.mix(c.muted_foreground, 0.5),
+    }
 }
 
 fn label_text(t: &Tokens, label: &str) -> El {
     text(label.to_owned())
         .font(TEXT_XS_MEDIUM)
         .color(t.colors.muted_foreground)
-        .group_color(t.colors.foreground)
+        .group_color(row_ink(t, true))
         .single_line()
         .truncate()
         .min_w(0.0)
@@ -66,7 +70,7 @@ fn row_shell(t: &Tokens, label: &str, collapsed: bool, disabled: bool) -> El {
 }
 
 /// A navigation row (New chat, Search, Canvas, Automations): a 14 px muted glyph and a 12 px
-/// medium label in the same ink, both `foreground` under the pointer; icon-only on the collapsed rail.
+/// medium label in the same ink, both in the open ink ([`row_ink`]) under the pointer; icon-only on the collapsed rail.
 pub fn nav_row(
     t: &Tokens,
     glyph: &'static Icon,
@@ -78,7 +82,7 @@ pub fn nav_row(
         .color(t.colors.muted_foreground)
         .a11y_hidden();
     if !disabled {
-        glyph = glyph.group_color(t.colors.foreground);
+        glyph = glyph.group_color(row_ink(t, true));
     }
     let e = row_shell(t, label, collapsed, disabled).child(icon_box(glyph));
     if collapsed {
@@ -202,7 +206,7 @@ pub const ROW_ACTIONS_CLEAR: f32 = 48.0;
 const ROW_ACTIONS_FADE: f32 = 20.0;
 
 /// A project row: `lead` (the 16 px project icon, or the icon toggle that turns into its chats
-/// chevron on hover) and name ([`row_ink`]: `foreground` while it is `active`), then
+/// chevron on hover) and name ([`row_ink`], open while it is `active`), then
 /// `trailing` (the row's actions). The collapsed rail shows the lead alone, plain whether or
 /// not it is `active`. A press on the picked worktree's branch runs `on_branch` (the
 /// worktree switcher).
@@ -295,7 +299,7 @@ pub fn project_row<S: 'static>(
 /// takes what is left. `label_text` grows from a zero basis, so beside a branch the name is a
 /// plain, content-sized text or it collapses to 0. `cut`: end a long text with "…"; otherwise
 /// it runs on for a fade to clip. A branch with no `on_branch` is drawn only. `lit`: the name
-/// turns to the foreground ink while the row is hovered (`group-hover:text-foreground`).
+/// turns to the open ink while the row is hovered (`group-hover:text-foreground`).
 #[allow(clippy::too_many_arguments)]
 fn name_parts<S: 'static, F: Fn(&mut S) + 'static>(
     t: &Tokens,
@@ -307,7 +311,7 @@ fn name_parts<S: 'static, F: Fn(&mut S) + 'static>(
     lit: bool,
 ) -> Vec<El> {
     let c = &t.colors;
-    let ink = |e: El| if lit { e.group_color(c.foreground) } else { e };
+    let ink = |e: El| if lit { e.group_color(row_ink(t, true)) } else { e };
     let line = |e: El| {
         let e = e.single_line().min_w(0.0);
         if cut { e.truncate() } else { e }

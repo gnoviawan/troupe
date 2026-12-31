@@ -442,7 +442,7 @@ fn the_rail_marks_the_open_host_until_snapshots_covers_it() {
         let row = format!("rail-ssh-{id}");
         rt.elements().into_iter().find(|e| e.path.contains(&row) && e.text.as_deref() == Some(id)).expect("its name").text_color
     };
-    assert_eq!(ink(&rt, "bastion"), Some(t.colors.foreground));
+    assert_eq!(ink(&rt, "bastion"), Some(ui::shell::row_ink(t, true)));
     assert_eq!(ink(&rt, "lab"), Some(ui::shell::row_ink(t, false)));
     rt.update_if(|s, _| {
         s.route = crate::Route::Snapshots;

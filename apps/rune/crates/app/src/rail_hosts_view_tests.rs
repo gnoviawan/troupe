@@ -353,5 +353,5 @@ fn a_computers_name_takes_the_full_ink_under_the_pointer() {
     rt.pointer_move(x, y);
     rt.frame(1.0);
     rt.frame(2.0);
-    assert_eq!(ink(&rt), Some(t.colors.foreground));
+    assert_eq!(ink(&rt), Some(ui::shell::row_ink(t, true)));
 }

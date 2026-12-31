@@ -131,7 +131,7 @@ fn header(t: &'static Tokens, id: &str, label: &str, words: Option<&'static str>
             text(label.to_owned())
                 .font(TEXT_XS_SEMIBOLD)
                 .color(ui::shell::row_ink(t, false))
-                .group_color(c.foreground)
+                .group_color(ui::shell::row_ink(t, true))
                 .single_line(),
         )
         .child(row().grow(1.0));

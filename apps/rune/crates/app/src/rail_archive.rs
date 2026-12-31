@@ -180,7 +180,7 @@ fn archived_row(s: &State, t: &'static Tokens, project: &Project) -> El {
             text(project.name.clone())
                 .font(TEXT_XS_MEDIUM)
                 .color(ui::shell::row_ink(t, false))
-                .group_color(c.foreground)
+                .group_color(ui::shell::row_ink(t, true))
                 .single_line()
                 .truncate()
                 .min_w(0.0)

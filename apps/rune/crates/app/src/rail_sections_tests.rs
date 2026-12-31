@@ -374,8 +374,10 @@ fn only_the_open_chat_and_its_project_are_in_the_full_ink() {
     let mut rt = runtime_with(s, (1280.0, 800.0));
     settle(&mut rt);
     let t = rt.state.tokens();
-    let (full, rest) = (t.colors.foreground, ui::shell::row_ink(t, false));
-    assert_ne!(full, rest);
+    let (full, rest) = (ui::shell::row_ink(t, true), ui::shell::row_ink(t, false));
+    assert_eq!(full, rune::Color::WHITE, "pure white on a dark theme");
+    let light = theme::tokens("termul", false);
+    assert_eq!(ui::shell::row_ink(light, true), light.colors.foreground, "and never on a light one");
     let ink = |rt: &Runtime<State>, row: &str, words: &str| {
         let found = rt.elements().into_iter().find(|e| !e.exiting && e.path.contains(row) && e.text.as_deref() == Some(words));
         found.unwrap_or_else(|| panic!("no {words} in {row}")).text_color.expect("a colour")

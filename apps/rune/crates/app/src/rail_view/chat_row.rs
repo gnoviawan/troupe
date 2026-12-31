@@ -258,7 +258,7 @@ fn chat_row(ix: &RailIndex, t: &'static Tokens, chat: &Chat, open: bool, peek: b
                 .key("rail-chat-title")
                 .font(TEXT_XS)
                 .color(ui::shell::row_ink(t, open))
-                .group_color(c.foreground)
+                .group_color(ui::shell::row_ink(t, true))
                 .single_line()
                 .truncate_fade_width(2.0)
                 .min_w(0.0)
