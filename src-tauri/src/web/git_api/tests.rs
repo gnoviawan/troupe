@@ -305,6 +305,60 @@ async fn stage_admitted_from_non_loopback_peer_when_opt_in() {
     );
 }
 
+/// The project is a folder inside a repository, and git paths start at the top: a client on
+/// another computer still changes files of its project only, one on this computer all of them.
+#[tokio::test]
+async fn a_remote_client_changes_only_its_project_inside_a_larger_repository() {
+    if git_missing() {
+        return;
+    }
+    let repo = init_repo("subfolder-remote");
+    std::fs::create_dir(repo.join("app")).expect("mkdir");
+    std::fs::write(repo.join("app/mine.txt"), "x").expect("write");
+    std::fs::write(repo.join("above.txt"), "x").expect("write");
+    let mut state = test_state(&repo.join("app"));
+    state.allow_remote_writes = true;
+    let remote = SocketAddr::from(([192, 168, 1, 50], 40000));
+    for (uri, path, peer, code) in [
+        ("/git/stage", "app/mine.txt", remote, None),
+        ("/git/unstage", "app/mine.txt", remote, None),
+        ("/git/stage", "above.txt", remote, Some("OUTSIDE_PROJECT_ROOT")),
+        ("/git/unstage", "above.txt", remote, Some("OUTSIDE_PROJECT_ROOT")),
+        ("/git/discard", "above.txt", remote, Some("OUTSIDE_PROJECT_ROOT")),
+        ("/git/stage", "above.txt", loopback(), None),
+    ] {
+        let request = serde_json::json!({ "cwd": repo.join("app"), "path": path });
+        let resp = post_json_from(state.clone(), uri, &request, peer).await;
+        let body: IpcBody<()> = body_as(resp.into_body()).await;
+        assert_eq!(body.code.as_deref(), code, "{uri} {path}: {:?}", body.error);
+    }
+    assert!(repo.join("above.txt").exists(), "nothing was discarded");
+    let _ = std::fs::remove_dir_all(&repo);
+}
+
+/// The credential check looks at the same file as git does.
+#[tokio::test]
+async fn a_credential_above_the_project_is_not_shown_or_staged() {
+    if git_missing() {
+        return;
+    }
+    let repo = init_repo("subfolder-secret");
+    std::fs::create_dir(repo.join("app")).expect("mkdir");
+    let secret = repo.canonicalize().expect("a folder").join("app/host.token");
+    std::fs::write(&secret, "hunter2").expect("write");
+    crate::web::host_secrets::protect(&secret);
+    let state = test_state(&repo.join("app"));
+    for uri in ["/git/diff", "/git/stage", "/git/discard"] {
+        let request =
+            serde_json::json!({ "cwd": repo.join("app"), "path": "app/host.token", "staged": false });
+        let resp = post_json(state.clone(), uri, &request).await;
+        let body: IpcBody<serde_json::Value> = body_as(resp.into_body()).await;
+        assert_eq!(body.code.as_deref(), Some("FORBIDDEN"), "{uri}");
+    }
+    assert!(secret.exists());
+    let _ = std::fs::remove_dir_all(&repo);
+}
+
 #[tokio::test]
 async fn stage_then_unstage_roundtrips() {
     if git_missing() {

@@ -46,7 +46,7 @@ use resolve::backend_command;
 pub(crate) use commands::resolve_branch_ref;
 pub use commands::{
     git_checkout_branch, git_commit_stamped, git_create_branch, git_discard_file,
-    git_get_commit_context, git_get_diff, git_get_log, git_get_status_detail, git_push_current,
+    git_get_commit_context, git_get_diff, git_get_log, git_get_status_detail, git_path_base, git_push_current,
     git_stage_file, git_stage_hunk, git_unstage_file, git_unstage_hunk,
 };
 pub use commit_detail::{
@@ -564,5 +564,7 @@ mod hunk_patch_props_tests;
 // Windows file names can't hold most of the characters it uses.
 #[cfg(all(test, unix))]
 mod status_props_tests;
+#[cfg(test)]
+mod subfolder_tests;
 #[cfg(test)]
 mod tests;

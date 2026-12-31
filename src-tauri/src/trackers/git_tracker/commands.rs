@@ -239,7 +239,25 @@ pub(super) fn build_diff_args(path: &str, is_untracked: bool, staged: bool) -> V
     }
 }
 
+/// The folder that the paths of `git status` and `git diff` start at: the top of the work tree,
+/// which is above `cwd` when a project is a folder inside a repository. A path that a client
+/// read there only names its file from here. `cwd` itself when it is the top, or when git
+/// cannot tell.
+pub fn git_path_base(cwd: &str) -> String {
+    let args = ["rev-parse", "--show-prefix", "--show-toplevel"];
+    let output = GitTracker::run_git_command(cwd, &args).filter(|o| o.status.success());
+    let stdout = output.map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+    match stdout.as_deref().and_then(|text| text.split_once('\n')) {
+        Some((prefix, top)) if !prefix.is_empty() && !top.trim_end().is_empty() => {
+            let top = super::git_path_on_host(cwd, top.trim_end_matches(['\n', '\r']));
+            top.to_string_lossy().into_owned()
+        }
+        _ => cwd.to_string(),
+    }
+}
+
 pub fn git_get_diff(cwd: &str, path: &str, staged: bool) -> Result<String, String> {
+    let cwd = &git_path_base(cwd);
     if is_git_ignored(cwd, path)? {
         return Ok(String::new());
     }
@@ -437,7 +455,7 @@ pub fn git_create_branch(cwd: &str, branch: &str, start_ref: Option<&str>) -> Re
 
 /// Stage a single file (`git add -- <path>`). Works for modified and untracked files.
 pub fn git_stage_file(cwd: &str, path: &str) -> Result<(), String> {
-    git_path_command_result(cwd, &["add", "--", path], "git add")
+    git_path_command_result(&git_path_base(cwd), &["add", "--", path], "git add")
 }
 
 /// Unstage a single file.
@@ -448,6 +466,7 @@ pub fn git_stage_file(cwd: &str, path: &str) -> Result<(), String> {
 /// (Git >= 2.23). With no commits yet there is no HEAD to reset to, so the
 /// entry is removed from the index while the working-tree file is kept intact.
 pub fn git_unstage_file(cwd: &str, path: &str) -> Result<(), String> {
+    let cwd = &git_path_base(cwd);
     if repo_has_head(cwd) {
         git_path_command_result(cwd, &["reset", "-q", "HEAD", "--", path], "git reset")
     } else {
@@ -488,7 +507,8 @@ fn run_git_with_input(
 /// stage/unstage where the patch is a single-hunk fragment built by the
 /// renderer from the displayed diff.
 fn run_git_apply(cwd: &str, args: &[&str], patch: &str) -> Result<(), String> {
-    let output = run_git_with_input(cwd, args, patch.as_bytes(), GIT_COMMAND_TIMEOUT_MS)?;
+    // From a folder inside the repository, git leaves out the files outside it without a word.
+    let output = run_git_with_input(&git_path_base(cwd), args, patch.as_bytes(), GIT_COMMAND_TIMEOUT_MS)?;
     if output.status.success() {
         Ok(())
     } else {
@@ -542,6 +562,7 @@ fn delete_untracked_path(cwd: &str, path: &str) -> Result<(), String> {
 /// tracked changes revert the working tree to the index (`git checkout -- <path>`),
 /// which preserves any staged content. A clean/unknown path is a no-op.
 pub fn git_discard_file(cwd: &str, path: &str) -> Result<(), String> {
+    let cwd = &git_path_base(cwd);
     let status_output =
         GitTracker::run_git_command_literal(cwd, &["status", "--porcelain", "--", path])
         .ok_or_else(|| "Failed to run git status".to_string())?;

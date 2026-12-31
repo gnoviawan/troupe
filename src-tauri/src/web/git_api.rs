@@ -290,6 +290,27 @@ pub(super) fn host_credential_refusal<T>(cwd: &str, path: &str) -> Option<RouteE
     ))
 }
 
+/// The folder a client's git path starts at ([`git_tracker::git_path_base`]), off the async
+/// threads. A checked path must be joined to this one, as git's own command does.
+pub(super) async fn path_base(cwd: &str) -> String {
+    let (asked, fallback) = (cwd.to_string(), cwd.to_string());
+    tokio::task::spawn_blocking(move || git_tracker::git_path_base(&asked))
+        .await
+        .unwrap_or(fallback)
+}
+
+/// A project can be a folder inside a repository, and a git path reaches the whole repository:
+/// a client on another computer may only change files in its projects.
+pub(super) fn outside_project_refusal<T>(
+    base: &str,
+    path: &str,
+    peer: SocketAddr,
+    state: &AppState,
+) -> Option<RouteErr<T>> {
+    super::fs_api::ensure_remote_within_project_root::<T>(&Path::new(base).join(path), peer, state)
+        .map(|outside| (StatusCode::OK, Json(outside)))
+}
+
 /// The top of the work tree `cwd` is in, if git can tell.
 fn git_work_tree(cwd: &str) -> Option<String> {
     let output = GitTracker::run_git_command(cwd, &["rev-parse", "--show-toplevel"])?;
@@ -354,6 +375,7 @@ pub async fn get_diff(
         Ok(s) => s,
         Err(resp) => return resp,
     };
+    let cwd = path_base(&cwd).await;
     if let Some(refused) = host_secret_refusal::<String>(&cwd, &req.path) {
         return refused;
     }
@@ -997,7 +1019,10 @@ async fn run_git_path_write(
         Ok(s) => s,
         Err((st, body)) => return (st, body),
     };
-    if let Some(refused) = host_secret_refusal::<()>(&cwd, &req.path) {
+    let cwd = path_base(&cwd).await;
+    if let Some(refused) = host_secret_refusal::<()>(&cwd, &req.path)
+        .or_else(|| outside_project_refusal(&cwd, &req.path, peer, state))
+    {
         return refused;
     }
     let (raw_cwd, req_path) = (req.cwd, req.path);
