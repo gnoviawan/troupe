@@ -1,0 +1,491 @@
+@@@ 070a6f012|the wait for the agent's exit wakes itself on every poll|src-tauri/src/acp/agent_process.rs|idle_transport_stays_parked_under_a_relinked_waker,idle_agent_driver_thread_stays_parked
+    let status = guard
+        .wait()
+        .await
+=>
+    let status = {
+        let mut wait = Box::pin(guard.wait());
+        let waking = std::future::poll_fn(move |cx: &mut std::task::Context<'_>| {
+            let polled = std::future::Future::poll(wait.as_mut(), cx);
+            if polled.is_pending() {
+                cx.waker().wake_by_ref();
+            }
+            polled
+        });
+        waking.await
+    }
+@@@ e9092902e|an idle terminal socket gets no keepalive ping|src-tauri/src/web/terminal_ws.rs|idle_terminal_socket_receives_keepalive_ping
+            _ = ping.tick() => (Message::Ping(PING_PAYLOAD.to_vec().into()), true),
+=>
+            _ = ping.tick(), if false => (Message::Ping(PING_PAYLOAD.to_vec().into()), true),
+@@@ 02861b1ee|one public address is enough to accept a rebound host|src-tauri/src/commands/connect_http.rs|refuses_resolved_addresses_unless_all_are_public
+    if addrs.iter().any(|addr| !is_public_ip(addr.ip())) {
+=>
+    if addrs.iter().all(|addr| !is_public_ip(addr.ip())) {
+@@@ 02861b1ee|the request resolves the host again instead of using the checked address|src-tauri/src/commands/connect_http.rs|sends_to_the_pinned_address_not_a_fresh_lookup
+        Some(pin) => Some(pinned_client(pin)?),
+=>
+        Some(_) => None,
+@@@ 02861b1ee|a large fleet reply is refused by the default cap|src-tauri/src/commands/connect_http.rs|caps_list_replies_higher_than_other_replies,returns_a_fleet_reply_larger_than_the_default_cap
+    if LIST_PATHS.contains(&path) {
+=>
+    if false && LIST_PATHS.contains(&path) {
+@@@ eaecbc68f|the classic app opens while the crashed Rune's server holds the data dir|src-tauri/src/rune_handoff/mod.rs|a_failed_start_waits_for_the_crashed_runes_server_to_release_the_data_dir
+                let freed = wait_for_unlock(data_dir, WAIT_UNLOCK);
+=>
+                let freed = wait_for_unlock(data_dir, Duration::ZERO);
+@@@ ff2974c0c|a prompt that hits the OAuth refresh lock is not retried|src-tauri/src/acp/manager/command_loop.rs|oauth_lock_failure_is_retried_and_the_turn_completes,persistent_oauth_lock_failure_fails_the_turn_after_the_budget,cancel_during_oauth_lock_retry_backoff_ends_promptly_without_resending
+                                if !is_oauth_refresh_lock_error(detail) {
+=>
+                                if true || !is_oauth_refresh_lock_error(detail) {
+@@@ ff2974c0c|a cancel during the retry wait is ignored and the prompt is sent again|src-tauri/src/acp/manager/command_loop.rs|cancel_during_oauth_lock_retry_backoff_ends_promptly_without_resending
+                                    () = cancel_token.cancelled() => {
+                                        log::info!(
+                                            "[acp] session {} OAuth refresh lock retry cancelled \
+                                             during backoff (attempt {attempt})",
+=>
+                                    () = std::future::pending::<()>() => {
+                                        log::info!(
+                                            "[acp] session {} OAuth refresh lock retry cancelled \
+                                             during backoff (attempt {attempt})",
+@@@ ff2974c0c|an error that is no agent reply counts as the OAuth refresh lock|src-tauri/src/acp/provider_errors.rs|oauth_refresh_lock_error_rejects_non_rpc_and_unrelated_errors
+    if detail.timed_out || detail.connection_closed || detail.code.is_none() {
+=>
+    if false && (detail.timed_out || detail.connection_closed || detail.code.is_none()) {
+@@@ 9ca183ebd|the rename overwrites a Troupe.app that already exists|src-tauri/src/macos_bundle_name.rs|an_existing_troupe_app_is_never_overwritten
+    if exists(&to) {
+=>
+    if false && exists(&to) {
+@@@ 9ca183ebd|a translocated copy is renamed|src-tauri/src/macos_bundle_name.rs|translocated_copies_are_left_alone
+    if translocated {
+=>
+    if false && translocated {
+@@@ 9ca183ebd|the rename marker is dropped although the line was not written|src-tauri/src/macos_bundle_name.rs|recording_a_rename_drops_the_marker_only_after_the_line_is_written
+    if crate::rune_handoff::try_log_line(data_dir, &line).is_ok()
+        && matches!(outcome, Outcome::Renamed { .. })
+=>
+    let _ = crate::rune_handoff::try_log_line(data_dir, &line);
+    if matches!(outcome, Outcome::Renamed { .. })
+@@@ 46c7f613f|the opt-out overrides a value the user set|src-tauri/src/webkit_dmabuf.rs|an_explicit_user_value_is_never_overridden
+    existing.is_none() && needed(linux, wayland_session, nvidia_module)
+=>
+    needed(linux, wayland_session, nvidia_module)
+@@@ 46c7f613f|the opt-out is set without an NVIDIA driver|src-tauri/src/webkit_dmabuf.rs|only_linux_wayland_nvidia_needs_the_opt_out
+    linux && wayland_session && nvidia_module
+=>
+    linux && wayland_session
+@@@ 46c7f613f|a Wayland session known only by its display is missed|src-tauri/src/webkit_dmabuf.rs|wayland_comes_from_display_or_session_type
+    read(WAYLAND_DISPLAY_VAR).is_some()
+=>
+    false
+@@@ 97b1c6b0b|an agent is killed after the default grace while it cleans up|src-tauri/src/acp/agent_process.rs|a_clean_shutdown_lets_the_agent_finish_its_cleanup,a_failed_protocol_still_lets_the_agent_finish_its_cleanup
+    guard.drop_grace = (exit_grace > SHUTDOWN_GRACE_PERIOD).then_some(exit_grace);
+=>
+    guard.drop_grace = None;
+@@@ 97b1c6b0b|workers of an agent survive its exit grace|src-tauri/src/acp/agent_process.rs|an_agent_that_ignores_stdin_eof_is_terminated_after_its_exit_grace
+                unsafe { libc::killpg(pid as libc::pid_t, libc::SIGKILL) };
+=>
+                unsafe { libc::killpg(pid as libc::pid_t, 0) };
+@@@ 97b1c6b0b|Antigravity gets only the default time to initialize|src-tauri/src/acp/manager/timeouts.rs|antigravity_gets_a_longer_initialize_budget_than_other_agents
+                ANTIGRAVITY_INIT_TIMEOUT
+=>
+                INIT_TIMEOUT
+@@@ fdf372f49|a full-equivalent tail parses the whole transcript|src-tauri/src/acp/session_persistence/tail_scan.rs|bounded_full_equivalent_tail_parses_only_the_kept_turns
+            if head || folded > limit {
+=>
+            if head {
+@@@ fdf372f49|a subagent chunk whose key is spelled with an escape is missed|src-tauri/src/acp/session_persistence/tail_scan.rs|bounded_tail_matches_legacy_with_tool_records_in_the_messages_log
+    PARENT_TOOL_CALL_NEEDLE.find(line).is_some() || memchr::memmem::find(line, b"\\u").is_some()
+=>
+    PARENT_TOOL_CALL_NEEDLE.find(line).is_some()
+@@@ fdf372f49|the light parse accepts a record of another session|src-tauri/src/acp/session_persistence/tail_scan.rs|light_parse_agrees_with_the_full_parse
+    match serde_json::from_str::<LiteRecord>(checked_str(line)?) {
+        Ok(record)
+            if record.schema_version == SESSION_SCHEMA_VERSION
+                && record.session_id == session_id =>
+=>
+    match serde_json::from_str::<LiteRecord>(checked_str(line)?) {
+        Ok(record)
+            if record.schema_version == SESSION_SCHEMA_VERSION
+                && !session_id.is_empty() =>
+@@@ 5911a9c4e|a tool call outside a prompt turn goes to another chat|src-tauri/src/acp/host_mcp/parent.rs|open_bound_session_routes_without_a_turn,stale_binding_routes_to_the_agents_only_active_turn
+                _ if bound_is_open => bound_session_id.clone(),
+=>
+                _ if sessions.contains(&bound_session_id) => bound_session_id.clone(),
+@@@ 5911a9c4e|a session another agent holds counts as open for this one|src-tauri/src/acp/host_mcp/parent.rs|foreign_binding_is_refused_without_fallback_turn
+                        .all(|entry| entry.agent_id == auth.agent_id))
+=>
+                        .any(|entry| entry.agent_id == auth.agent_id))
+@@@ 5911a9c4e|a replaced registration still counts as the authenticated one|src-tauri/src/acp/host_mcp/parent.rs|dispatch_rejects_removed_or_replaced_authenticated_registration
+            current.generation == auth.generation
+                && current.real_session_id == auth.real_session_id
+=>
+            current.real_session_id == auth.real_session_id
+@@@ 3ec4c4801|the download cap is too small for Antigravity on Linux|src-tauri/src/acp/archive.rs|caps_fit_the_antigravity_linux_archive,archive_too_large_message_names_size_and_cap
+pub(crate) const MAX_ARCHIVE_BYTES: u64 = 1024 * 1024 * 1024;
+=>
+pub(crate) const MAX_ARCHIVE_BYTES: u64 = 256 * 1024 * 1024;
+@@@ 3ec4c4801|the message rounds the archive size down|src-tauri/src/acp/archive.rs|archive_too_large_message_names_size_and_cap
+            bytes.div_ceil(MIB)
+=>
+            bytes / MIB
+@@@ 2d2b7aadf|an installed agent is listed again under its bare id|src-tauri/src/acp/orchestrator/agents.rs|an_installed_agent_the_registry_knows_is_listed_once,an_installed_agent_the_registry_lacks_is_listed_under_its_config_id,a_block_saved_under_an_installed_agents_bare_id_still_holds,a_bare_block_holds_while_the_registry_cannot_be_read
+                let key = format!("{REGISTRY_PREFIX}{}", agent.agent_id);
+=>
+                let key = agent.agent_id.clone();
+@@@ 2d2b7aadf|bare switches move although the registry cannot be read|src-tauri/src/acp/orchestrator/agents.rs|bare_switches_stay_when_the_registry_cannot_be_read
+        if !self.registry.loaded() {
+=>
+        if false && !self.registry.loaded() {
+@@@ 2d2b7aadf|a start without a model ignores the agent's default model|src-tauri/src/acp/orchestrator/engine.rs|a_start_without_a_model_asks_for_the_agents_default_model
+        let model = req.model.clone().or_else(|| profile.model.clone());
+=>
+        let model = req.model.clone();
+@@@ 8fbd5f424|the system folders are searched for the sidecar name|src-tauri/src/remote/cloudflared.rs|find_system_cloudflared_ignores_the_per_target_sidecar_name,find_system_cloudflared_returns_first_existing_file
+        .map(|dir| PathBuf::from(dir).join(SYSTEM_BINARY_NAME))
+=>
+        .map(|dir| PathBuf::from(dir).join(cloudflared_sidecar_name()))
+@@@ 8fbd5f424|a system cloudflared is reported where none exists|src-tauri/src/remote/cloudflared.rs|find_system_cloudflared_returns_none_when_missing,find_system_cloudflared_returns_first_existing_file,find_system_cloudflared_ignores_the_per_target_sidecar_name
+        .map(|dir| PathBuf::from(dir).join(SYSTEM_BINARY_NAME))
+        .find(|p| p.is_file())
+=>
+        .map(|dir| PathBuf::from(dir).join(SYSTEM_BINARY_NAME))
+        .next()
+@@@ 653318c02|two merged servers keep the same name|src-tauri/src/web/mcp_registry.rs|merges_every_project_list_dropping_duplicates_and_renaming_name_collisions,a_second_collision_takes_the_next_free_suffix
+        if unique != name {
+=>
+        if false && unique != name {
+@@@ 653318c02|the list of an archived project is imported|src-tauri/src/web/mcp_registry.rs|reads_only_registered_projects_that_are_not_archived
+        .filter_map(|project| registry.canonical_root(&project.id))
+=>
+        .filter_map(|project| project.path.as_ref().map(PathBuf::from))
+@@@ 653318c02|a project file over the size limit is imported|src-tauri/src/web/mcp_registry.rs|skips_a_file_over_the_size_limit_and_keeps_the_others
+    if bytes.len() > MAX_LEGACY_FILE_BYTES {
+=>
+    if false && bytes.len() > MAX_LEGACY_FILE_BYTES {
+@@@ 0cb92e5a0|the embedded web UI does not count as available|src-tauri/src/web/assets.rs|web_ui_available_counts_the_embedded_bundle
+    disk || embed
+=>
+    disk
+@@@ 43d5c7951|any pasted address finishes the sign-in|src-tauri/src/web/mcp_oauth_api.rs|pasted_address_off_the_redirect_endpoint_is_refused_and_the_flow_kept
+        if !is_redirect_endpoint(url, &flow.redirect_uri) {
+=>
+        if false && !is_redirect_endpoint(url, &flow.redirect_uri) {
+@@@ 43d5c7951|the issuer of a pasted address is not checked|src-tauri/src/web/mcp_oauth_api.rs|pasted_redirect_claims_its_flow_with_code_state_and_issuer,pasted_issuer_reaches_the_issuer_check
+                "iss" => &mut query.iss,
+=>
+                "iss" => continue,
+@@@ 43d5c7951|the redirect names the bind address instead of loopback|src-tauri/src/web/mod.rs|redirect_base_is_loopback_on_the_bound_port
+    format!("http://127.0.0.1:{}", addr.port())
+=>
+    format!("http://{addr}")
+@@@ e71aaedc7|a change the page fired does not finish the upload|src-tauri/src/browser_automation/engine/file_chooser.rs|an_upload_the_page_cleared_in_its_change_handler_still_landed,an_upload_lands_when_the_page_replaced_the_input_after_its_change,a_replaced_input_waits_for_the_watch_until_the_deadline
+    if heard {
+        return Ok(true);
+    }
+=>
+    if false && heard {
+        return Ok(true);
+    }
+@@@ e71aaedc7|a failed count call hides the change that was heard|src-tauri/src/browser_automation/engine/file_chooser.rs|a_change_heard_while_the_count_call_failed_still_landed
+        Err(_) if heard => return Ok(true),
+=>
+        Err(_) if false && heard => return Ok(true),
+@@@ e71aaedc7|the upload watch ends before the last count call|src-tauri/src/browser_automation/budgets.rs|the_upload_watch_outlasts_every_step_it_listens_through
+    .saturating_add(UPLOAD_SETTLE)
+    .saturating_add(EVAL_STEP);
+=>
+    .saturating_add(UPLOAD_SETTLE);
+@@@ afebdf7b3|a private folder in use is migrated|src-tauri/src/acp/claude_accounts/links.rs|a_private_dir_with_a_recent_write_is_left_untouched
+    if recently_modified(&private, IN_USE_WINDOW) {
+=>
+    if false && recently_modified(&private, IN_USE_WINDOW) {
+@@@ afebdf7b3|the private folder is not put back when the link fails|src-tauri/src/acp/claude_accounts/links.rs|a_failed_link_restores_the_private_dir_in_full,a_partial_link_left_by_a_failed_link_is_cleared_before_the_restore
+        restore_private_dir(&backup, &private, name);
+=>
+        let _ = &backup;
+@@@ afebdf7b3|a private file that clashes with a shared one is lost|src-tauri/src/acp/claude_accounts/links.rs|a_clashing_private_file_is_kept_next_to_the_shared_one,a_private_file_clashing_with_a_shared_directory_is_kept_under_a_backup_name,a_taken_backup_name_gets_a_numeric_suffix_and_a_rerun_adds_nothing,migration_keeps_both_versions_of_a_clashing_file_and_links_the_dir
+            keep_conflicting_file(&from, &to)?;
+=>
+            continue;
+@@@ e18ee86bb|the guard blocks the canvas iframe|src-tauri/src/lib.rs|main_webview_navigation_admits_the_canvas_frame_and_keeps_the_406_policy
+        Some(frame) => MainNavigation::CanvasFrame(frame),
+=>
+        Some(_) => MainNavigation::Blocked,
+@@@ e18ee86bb|the guard admits any page of the canvas listener|src-tauri/src/lib.rs|canvas_frame_exception_rejects_everything_but_the_bundle_listener
+                && url.password().is_none()
+                && url.path().starts_with("/canvas/");
+=>
+                && url.password().is_none();
+@@@ e18ee86bb|the guard admits a canvas path on any loopback port|src-tauri/src/lib.rs|canvas_frame_exception_rejects_everything_but_the_bundle_listener
+                && url.port_or_known_default() == Some(port)
+                && url.username().is_empty()
+=>
+                && url.username().is_empty()
+@@@ 7b408da8d|a method of an unknown provider offers an API key|src-tauri/src/acp/manager/gates.rs|to_auth_method_infos_flags_api_key_methods,spawn_flags_the_methods_that_take_an_api_key,a_misplaced_api_key_is_refused_without_repeating_it
+        "google" => Some(ApiKeyShape::Text),
+        _ => None,
+=>
+        "google" => Some(ApiKeyShape::Text),
+        _ => Some(ApiKeyShape::Object),
+@@@ 7b408da8d|Gemini gets the API key in the shape Codex reads|src-tauri/src/acp/manager/gates.rs|an_api_key_reaches_each_agent_in_the_shape_it_reads
+        "google" => Some(ApiKeyShape::Text),
+=>
+        "google" => Some(ApiKeyShape::Object),
+@@@ 7b408da8d|a sign-in with both a gateway and a key is sent|src-tauri/src/web/ws/agents.rs|a_misplaced_api_key_is_refused_without_repeating_it
+        (Some(_), Some(_)) => Err("send a gateway or an API key, not both".to_string()),
+=>
+        (Some(gateway), Some(_)) => Ok(Some(AuthCredential::Gateway(gateway))),
+@@@ e056bf3cc|a large render waits no longer than any other call|src-tauri/src/acp/host_mcp/canvas_budget.rs|a_render_waits_for_the_union_of_its_layers_bounds,a_render_of_layers_it_cannot_measure_gets_the_ceiling
+    let budget = render_budget(call_timeout, pixels);
+=>
+    let budget = render_budget(call_timeout, pixels).min(call_timeout);
+@@@ e056bf3cc|calls queued behind a long render count as a crash|src-tauri/src/canvas/persistence/gateway.rs|calls_queued_behind_a_render_still_inside_its_wait_are_not_a_crash
+                    if !self.calls.busy_before(holder.id(), mount_seq, sent_at) {
+=>
+                    if true || !self.calls.busy_before(holder.id(), mount_seq, sent_at) {
+@@@ e056bf3cc|a late export replaces a newer one at the same path|src-tauri/src/acp/host_mcp/parent/canvas.rs|a_late_export_never_replaces_a_newer_export_to_the_same_path
+                claim.write_if_newest(|| {
+                    canvas_policy::write_project_file(&root, &requested, &bytes)
+                })
+=>
+                let _ = &claim;
+                Some(canvas_policy::write_project_file(&root, &requested, &bytes))
+@@@ df527b900|the registry check of the web is answered from the cache|src-tauri/src/web/ws/agents.rs|both_reasons_force_a_registry_fetch_and_return_the_desktop_snapshot
+    match service.fetch_registry_snapshot(true).await {
+=>
+    match service.fetch_registry_snapshot(false).await {
+@@@ 987ba877a|the preflight ignores the project's CLAUDE_CONFIG_DIR|src-tauri/src/acp/claude_agent.rs|a_project_env_config_dir_on_the_builtin_account_is_the_one_probed,a_project_env_config_dir_overrides_the_project_account,a_signed_out_project_env_config_dir_names_the_project_env,a_tilde_project_env_config_dir_resolves_under_home,an_absolute_project_env_config_dir_is_kept_as_given
+            Some(dir) => return (Some(dir), ConfigDirSource::ProjectEnv),
+=>
+            Some(_) => {}
+@@@ 987ba877a|a relative CLAUDE_CONFIG_DIR is used|src-tauri/src/acp/claude_agent.rs|a_relative_project_env_config_dir_falls_back_to_the_account_dir_for_probe_and_launch,a_relative_project_env_config_dir_without_an_account_uses_the_host_dir
+    path.is_absolute().then_some(path)
+=>
+    Some(path)
+@@@ 987ba877a|a tilde in CLAUDE_CONFIG_DIR is not expanded|src-tauri/src/acp/claude_agent.rs|a_tilde_project_env_config_dir_resolves_under_home
+        Some(rest) if rest.starts_with(is_separator) => {
+=>
+        Some(rest) if false && rest.starts_with(is_separator) => {
+@@@ 7631dffba|the registry fetch follows a redirect to http|src-tauri/src/acp/https_only.rs|fetch_refuses_a_redirect_to_a_non_https_url
+        if scheme == "https" {
+=>
+        if scheme == "https" || scheme == "http" {
+@@@ 7631dffba|the registry body has no total cap|src-tauri/src/acp_registry_snapshot.rs|fetch_accepts_a_body_at_the_cap_and_refuses_one_byte_over
+        if body.len() + chunk.len() > MAX_REGISTRY_BODY_BYTES {
+=>
+        if chunk.len() > MAX_REGISTRY_BODY_BYTES {
+@@@ cc6bc57ee|git's pipes are awaited long after git exits|src-tauri/src/trackers/git_tracker/git_exec.rs|wait_returns_once_git_exits_while_its_background_child_holds_the_pipes
+const DRAIN_GRACE: Duration = Duration::from_millis(500);
+=>
+const DRAIN_GRACE: Duration = Duration::from_secs(5);
+@@@ 5cc717a57|an abandoned cleanup goes on during the shutdown|src-tauri/src/exit_cleanup.rs|a_cleanup_abandoned_at_the_deadline_does_not_resume_during_shutdown
+            task.abort();
+=>
+            let _ = task.is_finished();
+@@@ 5cc717a57|stuck terminals keep the chat history from being saved|src-tauri/src/exit_cleanup.rs|stuck_terminals_cannot_keep_chat_history_from_flushing
+            preserve.await;
+            teardown.await;
+=>
+            teardown.await;
+            preserve.await;
+@@@ dab7f9a44|a page that crashes right after a reload stays dead|src-tauri/src/webview_recovery.rs|a_render_crash_right_after_a_reload_still_reloads
+            if kind == KIND_RENDER_PROCESS_UNRESPONSIVE
+                && state
+                    .last_reload
+=>
+            if state
+                    .last_reload
+@@@ dab7f9a44|a crash at launch restarts the app again and again|src-tauri/src/webview_recovery.rs|restart_guard_blocks_within_ten_minutes_of_the_last_restart,claim_restart_refuses_inside_the_guard_and_keeps_the_marker
+        Some(last) if last <= now_secs => now_secs - last >= RESTART_GUARD.as_secs(),
+=>
+        Some(last) if last <= now_secs => true,
+@@@ dab7f9a44|a decided restart is not remembered|src-tauri/src/webview_recovery.rs|browser_process_exit_restarts_once,spent_reload_budget_escalates_to_one_restart,a_failed_reload_escalates_to_one_restart,a_failed_reload_after_a_restart_decision_does_nothing
+    state.restart_requested = true;
+=>
+    state.restart_requested = false;
+@@@ 71cc29353|an exited launcher's workers are not killed before its error is read|src-tauri/src/acp/agent_process.rs|launcher_exit_kills_the_grandchild_and_reports_stderr
+    guard.terminate();
+=>
+    let _ = &mut guard;
+@@@ 71cc29353|an early exit is reported without what the agent wrote to stderr|src-tauri/src/acp/agent_process.rs|launcher_exit_kills_the_grandchild_and_reports_stderr
+        Either::Left((stderr, _)) => stderr.unwrap_or_default(),
+=>
+        Either::Left(_) => String::new(),
+@@@ 5715b6aab|an attach that fails keeps its attachment counted|src-tauri/src/web/terminal_ws.rs|attach_with_dead_reply_channel_releases_its_attachment_count,cancelled_attach_during_replay_send_releases_its_attachment_count
+        if self.armed {
+            self.release.release(&self.pty, &self.terminal_id);
+=>
+        if false && self.armed {
+            self.release.release(&self.pty, &self.terminal_id);
+@@@ f580dc178|a titled single choice shows as a free text field|src-tauri/src/acp/events.rs|elicitation_fields_flattens_titled_single_enum,elicitation_fields_dedupes_option_values
+                    if options.is_empty() {
+                        if let Some(one_of) = &value.one_of {
+=>
+                    if false && options.is_empty() {
+                        if let Some(one_of) = &value.one_of {
+@@@ f580dc178|questions come in alphabetical order|src-tauri/src/acp/events.rs|elicitation_fields_orders_required_first_in_declared_order
+    for name in &required {
+        if let Some(field) = by_name.remove(name) {
+=>
+    for name in required.iter().take(0) {
+        if let Some(field) = by_name.remove(name) {
+@@@ f580dc178|the answer to a multiple choice question is dropped|src-tauri/src/acp/manager/command_loop.rs|elicitation_response_maps_string_arrays
+                            .map(ElicitationContentValue::StringArray),
+=>
+                            .filter(|_| false)
+                            .map(ElicitationContentValue::StringArray),
+@@@ de641b953|extra folders are sent to an agent that does not take them|src-tauri/src/acp/manager/gates.rs|delete_logout_and_extra_roots_follow_advertised_capabilities
+    if caps.session_capabilities.additional_directories.is_none() {
+=>
+    if false && caps.session_capabilities.additional_directories.is_none() {
+@@@ de641b953|a delete is sent to an agent that does not support it|src-tauri/src/acp/manager/gates.rs|delete_logout_and_extra_roots_follow_advertised_capabilities
+    if caps.session_capabilities.delete.is_some() {
+=>
+    if true || caps.session_capabilities.delete.is_some() {
+@@@ de641b953|a logout is sent to an agent that does not support it|src-tauri/src/acp/manager/gates.rs|delete_logout_and_extra_roots_follow_advertised_capabilities
+    if caps.auth.logout.is_some() {
+=>
+    if true || caps.auth.logout.is_some() {
+@@@ 23f65a528|the message count splits a reply at a restart|src-tauri/src/acp/session_persistence/normalize.rs|a_transparent_record_never_changes_the_fold,the_index_count_matches_the_materialized_transcript
+            if payload.get("stopReason").and_then(Value::as_str) == Some("interrupted") =>
+=>
+            if false && payload.get("stopReason").and_then(Value::as_str) == Some("interrupted") =>
+@@@ 23f65a528|the transcript splits a reply at a restart|src-tauri/src/acp/session_payload.rs|the_index_count_matches_the_materialized_transcript
+            "tool_call" | "prompt_complete" if !is_interrupted_marker(record) => {
+=>
+            "tool_call" | "prompt_complete" => {
+@@@ 8997865fe|the repo root config applies the reaper flag to Windows|.cargo/config.toml|signal_reaper_cfg_is_set_for_repo_root_and_package_builds
+[target.'cfg(not(target_os = "windows"))']
+=>
+[target.'cfg(any(unix, windows))']
+@@@ 8997865fe|the package config applies the reaper flag to Windows|src-tauri/.cargo/config.toml|signal_reaper_cfg_is_set_for_repo_root_and_package_builds
+[target.'cfg(not(target_os = "windows"))']
+=>
+[target.'cfg(any(unix, windows))']
+@@@ a2e9f8188|a remote peer can switch the catalog opt-in|src-tauri/src/web/catalog_api.rs|set_opt_in_refused_from_non_loopback_peer
+        state.allow_remote_writes,
+        state.shared_live_writes_denied,
+        "/acp/catalog/opt-in",
+=>
+        true,
+        state.shared_live_writes_denied,
+        "/acp/catalog/opt-in",
+@@@ a2e9f8188|a remote peer can run git init|src-tauri/src/web/fs_api.rs|git_init_refused_from_non_loopback_peer
+        state.allow_remote_writes,
+        state.shared_live_writes_denied,
+        &state,
+        &headers,
+        "/git/init",
+=>
+        true,
+        state.shared_live_writes_denied,
+        &state,
+        &headers,
+        "/git/init",
+@@@ a2e9f8188|a switch to a remote branch makes no local branch|src-tauri/src/web/git_api.rs|branch_switch_remote_tracking_creates_local_tracking_branch
+    let is_remote = git_tracker::resolve_branch_ref(cwd, name)?.unwrap_or(false);
+=>
+    let is_remote = git_tracker::resolve_branch_ref(cwd, name)?.unwrap_or(false) && false;
+@@@ c1411bc23|the list of kept terminals shows those of other projects|src-tauri/src/pty/manager/lifecycle.rs|list_preserved_returns_terminals_and_fresh_claims_for_authed_connection
+            .filter(|instance| instance.project_matches(project_id))
+            .filter(|instance| terminal_id.is_none_or(|id| instance.id == id))
+=>
+            .filter(|instance| terminal_id.is_none_or(|id| instance.id == id))
+@@@ c1411bc23|the claim of the page before the reload stays valid|src-tauri/src/pty/manager/lifecycle.rs|list_preserved_returns_terminals_and_fresh_claims_for_authed_connection
+                    Some(
+                        self.claims
+                            .issue(&instance.id, instance.project_id.as_deref()),
+                    )
+=>
+                    self.claims
+                        .issue_shared(&instance.id, instance.project_id.as_deref())
+                        .ok()
+@@@ c1411bc23|the kept terminals are listed before the sign-in|src-tauri/src/web/terminal_ws.rs|list_preserved_refuses_unauthed_and_leaks_no_existence
+    } else if authed {
+        ConnectionGate::Allow
+=>
+    } else if authed || request_type == "list_preserved" {
+        ConnectionGate::Allow
+@@@ f5ee80a2a|the opt-in for remote writes has no effect|src-tauri/src/web/capabilities.rs|mkdir_admitted_from_non_loopback_peer_when_opt_in,write_admitted_from_non_loopback_peer_when_opt_in,mkdir_remote_admitted_inside_project_root_when_opt_in,mkdir_remote_refused_outside_project_root_when_opt_in,stage_admitted_from_non_loopback_peer_when_opt_in,install_admits_non_loopback_peer_when_opt_in
+    } else if crate::web::remote_writes::effective(flags.allow_remote_writes) {
+=>
+    } else if false && crate::web::remote_writes::effective(flags.allow_remote_writes) {
+@@@ f5ee80a2a|any value of the environment variable allows remote writes|src-tauri/src/web/config.rs|from_args_invalid_env_stays_guarded
+                Some("true") | Some("1")
+            );
+=>
+                Some(_)
+            );
+@@@ f5ee80a2a|an admitted remote peer can write outside the projects|src-tauri/src/web/fs_api.rs|mkdir_remote_refused_outside_project_root_when_opt_in
+    if crate::web::connect_api::is_within_linked_connect_scaffolding_workspace(state, resolved) {
+=>
+    if true || crate::web::connect_api::is_within_linked_connect_scaffolding_workspace(state, resolved) {
+@@@ 525b50b16|a generated title is not shortened|src-tauri/src/acp/session_persistence/normalize.rs|normalize_title_uses_first_line_sanitizes_and_bounds_to_48
+    let bounded: String = sanitized.chars().take(48).collect();
+=>
+    let bounded: String = sanitized.to_string();
+@@@ 525b50b16|the title of a found session is not marked as the agent's|src-tauri/src/acp/session_persistence/mod.rs|register_discovered_session_promotes_metadata_without_transcript
+        let title_source = normalized_title
+            .as_ref()
+            .map(|_| TitleSource::AgentSupplied);
+        let metadata = SessionMetadata {
+            schema_version: SESSION_SCHEMA_VERSION,
+            storage_key,
+            session_id: session_id.to_string(),
+=>
+        let title_source = None;
+        let metadata = SessionMetadata {
+            schema_version: SESSION_SCHEMA_VERSION,
+            storage_key,
+            session_id: session_id.to_string(),
+@@@ 525b50b16|a found session keeps its old title when the agent sends a new one|src-tauri/src/acp/session_persistence/mod.rs|register_discovered_session_is_metadata_only_agent_supplied_and_idempotent
+                    metadata.title = normalized_title;
+=>
+                    let _ = normalized_title;
+@@@ 1c4f8870b|a call is ambiguous when the agent runs two turns|src-tauri/src/acp/host_mcp/parent.rs|bound_active_session_wins_when_agent_has_multiple_active_turns
+                _ if bound_is_open => bound_session_id.clone(),
+=>
+                _ if bound_is_open && sessions.len() < 2 => bound_session_id.clone(),
+@@@ 1c4f8870b|a finished turn still takes tool calls|src-tauri/src/acp/host_mcp/parent.rs|end_turn_removes_routing_candidate
+        self.active_turns.end_prompt(agent_id, real_session_id);
+=>
+        let _ = agent_id;
+@@@ 0db28698d|a reopened chat stays closed in the index|src-tauri/src/acp/session_persistence/writer_claim.rs|reopen_writer_reinstalls_writer_for_finalized_session
+        metadata.status = PersistedSessionStatus::Active;
+        metadata.last_activity_at = now_millis();
+=>
+        metadata.last_activity_at = now_millis();
+@@@ 0db28698d|a second reopen replaces a healthy writer|src-tauri/src/acp/session_persistence/writer_claim.rs|reopen_writer_is_idempotent
+            if runtime.unhealthy.lock().is_none() {
+=>
+            if false && runtime.unhealthy.lock().is_none() {
+@@@ 0db28698d|a failed flush of the history is reported as done|src-tauri/src/acp/chat_history_store.rs|classify_sync_error_propagates_non_permission_errors,sync_if_present_treats_windows_permission_denied_as_ok
+    Err(error.into())
+}
+fn sync_dir(path: &Path) -> Result<()> {
+=>
+    let _ = error;
+    Ok(())
+}
+fn sync_dir(path: &Path) -> Result<()> {
+@@@ 80bd3be9e|an installed agent still asks to be installed|src-tauri/src/acp/catalog.rs|overlay_installed_marks_installed_agents_ready_with_command
+                agent.status = SupportedAcpAgentStatus::Ready;
+=>
+                let _ = &agent.status;
+@@@ 80bd3be9e|the catalog names the agent id instead of the installed command|src-tauri/src/acp/catalog.rs|overlay_installed_marks_installed_agents_ready_with_command
+                command: inst.command.clone(),
+                args: inst.args.clone(),
+                version: inst.version.clone(),
+=>
+                command: inst.agent_id.clone(),
+                args: inst.args.clone(),
+                version: inst.version.clone(),
+@@@ ed02dd63e|a path with .. in it is accepted|src-tauri/src/web/fs_api.rs|mkdir_rejects_traversal_sequence_in_path,git_init_rejects_path_traversal_cwd
+    if path.components().any(|c| matches!(c, Component::ParentDir)) {
+=>
+    if false && path.components().any(|c| matches!(c, Component::ParentDir)) {
+@@@ ed02dd63e|a file is accepted as the project root|src-tauri/src/web/config.rs|resolve_and_validate_rejects_file
+    if !canonical.is_dir() {
+=>
+    if false && !canonical.is_dir() {
