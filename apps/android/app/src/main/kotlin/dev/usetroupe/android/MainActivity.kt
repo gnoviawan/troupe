@@ -33,6 +33,7 @@ import dev.usetroupe.android.nav.AppViewModels
 import dev.usetroupe.android.nav.TroupeApp
 import dev.usetroupe.android.nav.computerRows
 import dev.usetroupe.android.nav.phoneRows
+import dev.usetroupe.android.notifications.AndroidNoticeBoard
 import dev.usetroupe.android.notifications.ChatPlace
 import dev.usetroupe.android.notifications.NoticeTap
 import dev.usetroupe.android.notifications.NoticeTaps
@@ -124,7 +125,7 @@ class MainActivity : ComponentActivity() {
                             computerName = computerName,
                             connectors = connectorsVm,
                             modelUses = c.modelUses,
-                            media = c.media ?: replyMediaLoader(c.sessions, OkHttpWebMedia, RetrieverVideoReader),
+                            mediaLoader = c.media ?: replyMediaLoader(c.sessions, OkHttpWebMedia(), RetrieverVideoReader),
                         )
                     },
                     launcher = launcherVm,
@@ -152,7 +153,7 @@ class MainActivity : ComponentActivity() {
                     github = viewModel { GithubViewModel(c.sessions, computerName = { shellVm.state.value.host?.name }) },
                     terminal = viewModel { TerminalViewModel(c.sessions, c.terminals, c.terminalNotes, shellVm.state) },
                     notifications = viewModel {
-                        NotificationsViewModel(c.notifications, c.hosts, canAskToUnlock = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+                        NotificationsViewModel(c.notifications, c.hosts, canAskToUnlock = AndroidNoticeBoard.canAskToUnlock)
                     },
                 )
                 LaunchedEffect(hostsVm) {

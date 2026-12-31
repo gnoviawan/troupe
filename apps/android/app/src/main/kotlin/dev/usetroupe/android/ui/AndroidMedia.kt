@@ -9,22 +9,24 @@ import dev.usetroupe.android.feature.chat.transcript.media.VideoInfo
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okio.Path
 
-/** [WebMedia] over OkHttp, with a client of its own because its redirects may not leave https. */
-internal object OkHttpWebMedia : WebMedia {
+/** [WebMedia] over OkHttp. Its client is its own, because its redirects may not leave https. */
+internal class OkHttpWebMedia(client: () -> OkHttpClient = { OkHttpClient() }) : WebMedia {
+    /** Made by the first request, not while the app starts. */
     private val http by lazy {
-        OkHttpClient.Builder()
+        client().newBuilder()
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             .followSslRedirects(false)
             .build()
     }
 
-    override suspend fun open(url: String): MediaSource? = withContext(Dispatchers.IO) {
+    override suspend fun <T : Any> read(url: String, use: suspend (MediaSource) -> T?): T? = withContext(Dispatchers.IO) {
         val request = try {
             Request.Builder().url(url).build()
         } catch (_: IllegalArgumentException) {
@@ -35,13 +37,13 @@ internal object OkHttpWebMedia : WebMedia {
         } catch (_: IOException) {
             return@withContext null
         }
-        if (!response.isSuccessful) {
-            response.close()
-            return@withContext null
+        response.use {
+            // The caller may have gone while the request was on its way.
+            ensureActive()
+            if (!it.isSuccessful) return@withContext null
+            val mime = it.body.contentType()?.let { type -> "${type.type}/${type.subtype}" }
+            use(MediaSource(mime, it.body.contentLength(), it.body.source()))
         }
-        val body = response.body
-        // Closing the body's source closes the response.
-        MediaSource(body.contentType()?.let { "${it.type}/${it.subtype}" }, body.contentLength(), body.source())
     }
 }
 

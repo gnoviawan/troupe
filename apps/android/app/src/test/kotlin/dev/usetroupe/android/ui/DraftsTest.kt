@@ -14,6 +14,7 @@ import dev.usetroupe.android.drafts.FileDraftStore
 import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.FakeWorkspace
 import dev.usetroupe.android.fakes.Fixtures
+import dev.usetroupe.android.fakes.mediaOf
 import dev.usetroupe.android.feature.chat.composer.BannerAction
 import dev.usetroupe.android.feature.chat.composer.ComposerDraft
 import dev.usetroupe.android.feature.chat.composer.ComposerEvent
@@ -69,7 +70,7 @@ class DraftsTest {
         val computers = MutableStateFlow(setOf(Fixtures.HOST_A, Fixtures.HOST_B))
         val keeper = DraftKeeper(FileDraftStore(temp.root.toOkioPath(), clock = { written++ }, io = main.dispatcher), process)
         val launcher = LauncherViewModel(sessions, clock = { Fixtures.NOW }, drafts = keeper, compute = main.dispatcher)
-        val chat = ChatViewModel(sessions, InMemoryLastPlaceStore(), clock = { Fixtures.NOW }, compute = main.dispatcher, starts = launcher.starts, drafts = keeper)
+        val chat = ChatViewModel(sessions, InMemoryLastPlaceStore(), clock = { Fixtures.NOW }, compute = main.dispatcher, starts = launcher.starts, drafts = keeper, mediaLoader = mediaOf(sessions))
 
         init {
             keeper.follow(sessions.workspace)

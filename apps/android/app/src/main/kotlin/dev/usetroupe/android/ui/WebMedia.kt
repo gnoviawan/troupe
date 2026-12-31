@@ -8,22 +8,17 @@ import okio.Path
 import okio.Source
 
 /** Fetches what a reply points at on the web. */
-fun interface WebMedia {
+interface WebMedia {
     /**
-     * Opens an https [url]; null for a failed request or an answer that is no success. A redirect may
+     * Lends [use] the body behind an https [url], and closes it afterwards, also when the caller is gone by
+     * the time the answer comes. Null for a failed request or an answer that is no success. A redirect may
      * not leave https: the app allows plain http for computers at home, and a reply's url is untrusted.
      */
-    suspend fun open(url: String): MediaSource?
-
-    companion object {
-        val None = WebMedia { null }
-    }
+    suspend fun <T : Any> read(url: String, use: suspend (MediaSource) -> T?): T?
 }
 
-/** An open body: its declared mime and length (-1 when unknown). Close it. */
-class MediaSource(val mime: String?, val length: Long, val source: BufferedSource) : AutoCloseable {
-    override fun close() = source.close()
-}
+/** A body to read from: its declared mime and length (-1 when unknown). Whoever lends it closes it. */
+class MediaSource(val mime: String?, val length: Long, val source: BufferedSource)
 
 /**
  * Looks into a video, or a sound, without playing it: the first frame, no larger than a tile
@@ -36,14 +31,6 @@ interface VideoReader {
 
     /** An https [url]. */
     suspend fun ofAddress(url: String): VideoInfo?
-
-    object None : VideoReader {
-        override suspend fun ofFile(path: Path): VideoInfo? = null
-
-        override suspend fun ofBytes(bytes: ByteArray): VideoInfo? = null
-
-        override suspend fun ofAddress(url: String): VideoInfo? = null
-    }
 }
 
 /** Reads [source] whole; null once it passes [cap] bytes or fails. [onHead] gets its first bytes when they are there. */

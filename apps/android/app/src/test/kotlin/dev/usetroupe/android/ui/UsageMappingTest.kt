@@ -26,6 +26,7 @@ import dev.usetroupe.android.core.model.TurnId
 import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.FakeWorkspace
 import dev.usetroupe.android.fakes.Fixtures
+import dev.usetroupe.android.fakes.mediaOf
 import dev.usetroupe.android.feature.chat.composer.AccountUse
 import dev.usetroupe.android.feature.chat.composer.ComposerEvent
 import dev.usetroupe.android.feature.chat.composer.ComposerNotice
@@ -247,7 +248,7 @@ class UsageMappingTest {
     private val later = limit.copy(resetsAt = Fixtures.NOW + 3_600_000)
 
     private fun TestScope.open(ws: FakeWorkspace, clock: () -> Long = { Fixtures.NOW }, sessions: FakeSessions = FakeSessions(ws)): ChatViewModel {
-        val vm = ChatViewModel(sessions, InMemoryLastPlaceStore(), clock = clock, compute = main.dispatcher, computerName = flowOf("Studio"))
+        val vm = ChatViewModel(sessions, InMemoryLastPlaceStore(), clock = clock, compute = main.dispatcher, computerName = flowOf("Studio"), mediaLoader = mediaOf(sessions))
         backgroundScope.launch { vm.composer.collect {} }
         vm.show("c1")
         runCurrent()

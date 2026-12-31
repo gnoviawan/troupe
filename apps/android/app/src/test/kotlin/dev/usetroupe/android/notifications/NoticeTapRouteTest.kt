@@ -11,6 +11,7 @@ import dev.usetroupe.android.fakes.FakeWorkspace
 import dev.usetroupe.android.fakes.Fixtures
 import dev.usetroupe.android.fakes.Fixtures.HOST_A
 import dev.usetroupe.android.fakes.Fixtures.HOST_B
+import dev.usetroupe.android.fakes.mediaOf
 import dev.usetroupe.android.nav.AppViewModels
 import dev.usetroupe.android.nav.InMemoryLastPlaceStore
 import dev.usetroupe.android.nav.LastPlace
@@ -68,7 +69,7 @@ class NoticeTapRouteTest {
             hosts = hostsVm,
             shell = shell,
             home = HomeViewModel(sessions, shell.state, shell.projectChanges, shell.failures, shell.seen, clock = { Fixtures.NOW }, compute = Dispatchers.Main.immediate),
-            chat = ChatViewModel(sessions, lastPlace, clock = { Fixtures.NOW }, compute = Dispatchers.Main.immediate, starts = launcher.starts),
+            chat = ChatViewModel(sessions, lastPlace, clock = { Fixtures.NOW }, compute = Dispatchers.Main.immediate, starts = launcher.starts, mediaLoader = mediaOf(sessions)),
             launcher = launcher,
             connectors = ConnectorsViewModel(sessions) { _, _, _ -> null },
             settings = SettingsViewModel(InMemoryConnectionSettings(), hosts, sessions, InMemoryAppearanceSettings(), AboutThisPhone("Pixel 9", "0.1.0")) { "" },

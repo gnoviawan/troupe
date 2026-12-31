@@ -1,7 +1,6 @@
 package dev.usetroupe.android
 
 import android.content.Context
-import android.os.Build
 import dev.usetroupe.android.connect.ClientConnectGateway
 import dev.usetroupe.android.connect.SignInCoordinator
 import dev.usetroupe.android.core.data.cache.ChatCache
@@ -171,7 +170,7 @@ class AppContainer(context: Context) : AppGraph {
         scope = appScope,
     )
 
-    override val media = replyMediaLoader(sessions, OkHttpWebMedia, RetrieverVideoReader)
+    override val media = replyMediaLoader(sessions, OkHttpWebMedia(), RetrieverVideoReader)
 
     override val drafts = DraftKeeper(FileDraftStore(files / "drafts"), appScope, drop = manager::drop).also { it.follow(sessions.workspace) }
 
@@ -200,7 +199,7 @@ class AppContainer(context: Context) : AppGraph {
         sessions = sessions,
         foreground = foreground.foreground,
         scope = appScope,
-        canAskToUnlock = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
+        canAskToUnlock = AndroidNoticeBoard.canAskToUnlock,
         keepAwake = { KeepAwake(app) },
     )
 

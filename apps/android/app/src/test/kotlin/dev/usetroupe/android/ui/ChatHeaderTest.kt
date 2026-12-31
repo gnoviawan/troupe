@@ -6,6 +6,7 @@ import dev.usetroupe.android.core.model.ChatTurnEnd
 import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.FakeWorkspace
 import dev.usetroupe.android.fakes.Fixtures
+import dev.usetroupe.android.fakes.mediaOf
 import dev.usetroupe.android.feature.chat.composer.AgentQuestion
 import dev.usetroupe.android.feature.chat.composer.ComposerNotice
 import dev.usetroupe.android.feature.chat.composer.ComposerUiState
@@ -103,7 +104,7 @@ class ChatHeaderTest {
     }
 
     private fun TestScope.branchOf(ws: FakeWorkspace, chatId: String = "c1"): ChatViewModel {
-        val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), compute = main.dispatcher)
+        val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), compute = main.dispatcher, mediaLoader = mediaOf())
         backgroundScope.launch { vm.branch.collect {} }
         vm.show(chatId)
         runCurrent()

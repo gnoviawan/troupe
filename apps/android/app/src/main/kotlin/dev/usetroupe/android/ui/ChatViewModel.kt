@@ -125,7 +125,6 @@ import dev.usetroupe.android.session.HostWorkspace
 import dev.usetroupe.android.session.LinkState
 import dev.usetroupe.android.session.SessionPort
 import dev.usetroupe.android.session.SubagentStopResult
-import kotlin.concurrent.Volatile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -388,16 +387,19 @@ private class Projected(val inputs: ChatInputs, val projection: WorkProjection?)
 /**
  * The work projection of the newest model. Every update that leaves the model alone (a chat list,
  * prompt or picker change, the clock) reuses it, and the transcript and the work chrome share it.
+ * It has no lock: only [ChatViewModel]'s one shared flow asks, off the main thread, one model after the other.
  */
 internal class ProjectionMemo(private val project: (TranscriptModel) -> WorkProjection) {
-    @Volatile
-    private var last: Pair<TranscriptModel, WorkProjection>? = null
+    private var model: TranscriptModel? = null
+    private var value: WorkProjection? = null
 
-    /** One flow asks at a time. Two that overlap when the screen comes back do the same work twice, and no more. */
     fun of(model: TranscriptModel?): WorkProjection? {
         if (model == null) return null
-        last?.let { (known, projection) -> if (known === model) return projection }
-        return project(model).also { last = model to it }
+        if (model !== this.model) {
+            value = project(model)
+            this.model = model
+        }
+        return value
     }
 }
 
@@ -424,8 +426,8 @@ class ChatViewModel(
     private val connectors: ConnectorsViewModel? = null,
     /** What the models were last set to, here and in new chats. */
     private val modelUses: ModelUsesStore = InMemoryModelUsesStore(),
-    /** The app's own, which forgets the computers that go; without one the chats have theirs. */
-    media: ReplyMediaLoader? = null,
+    /** Images, posters and durations of replies and attachments, cached across chats and composers. */
+    val mediaLoader: ReplyMediaLoader,
     /** The card of a question. A computer's question has one step today; a test asks several. */
     private val questionOf: (QuestionCard) -> AgentQuestion = ChatMapping::question,
     project: (TranscriptModel) -> WorkProjection = WorkMapping::project,
@@ -517,9 +519,6 @@ class ChatViewModel(
 
     /** The transcript's link cards ask the shown host (`POST /link/preview`). */
     val linkPreviews = HostLinkPreviews { sessions.workspace.value?.linkPreviews }
-
-    /** Images, posters and durations of replies and attachments, cached across chats and composers. */
-    val mediaLoader = media ?: replyMediaLoader(sessions)
 
     /** The tool calls of [cardStore]'s cards, which end with it. A card's chat is found again for each call. */
     private val cardCalls = CardToolCalls(
@@ -1613,7 +1612,7 @@ class ChatViewModel(
         val prompt = ws.prompt(id).value
         val chat = ws.chats.value.firstOrNull { it.id == id }
         val live = ws.agentFor(id)
-        val subagents = model?.let { m -> WorkMapping.subagents(m, projections.of(m)?.calls.orEmpty(), live != null, canControl = false, nowMs = clock()) }
+        val subagents = model?.let { m -> WorkMapping.subagents(m, WorkMapping.subagentCalls(m), live != null, canControl = false, nowMs = clock()) }
         val commands = WorkMapping.backgroundCommandsFor(live, ws.backgroundCommands(id), model?.backgroundCommands)?.commands
         return SwitchGateInputs(
             turnRunning = prompt.running || chat?.busy == true || model?.busy == true || model?.openTurn != null,
