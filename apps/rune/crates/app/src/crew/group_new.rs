@@ -13,10 +13,10 @@ use ui::{Button, ButtonSize, ButtonVariant, Input, Switch, SwitchSize};
 
 use super::form_rows::phone_form;
 use super::group_parts::{
-    ACTS, ACTS_NOTE, ANSWERS, ANSWERS_NOTE, Answerers, HOPS, HOPS_NOTE, at_once, before_acting, hop_labels, new_group_notes,
+    ACTS, ACTS_NOTE, ANSWERS, ANSWERS_NOTE, Answerers, At, HOPS, HOPS_NOTE, LEAD, at_once, before_acting, hop_labels, new_group_notes,
     setting, under_words,
 };
-use super::groups::{Answers, Draft, NEW_ANSWERS, NEW_HOPS};
+use super::groups::{Draft, NEW_ANSWERS, NEW_HOPS, NEW_LEAD};
 use super::keep_draft::{Form, NEW, leave, question};
 use super::member_view::how_to_update;
 use super::routine_parts::{FADE, choices, picker};
@@ -223,33 +223,18 @@ fn person(s: &State, t: &'static Tokens, m: &CrewMemberView, draft: &Draft, touc
 
 fn rules(s: &State, t: &'static Tokens, draft: &Draft, touch: bool, menus: &mut Vec<El>) -> El {
     let locked = draft.saving;
-    let who = Answerers::of(s, &draft.picked, draft.lead());
-    let answers = picker(
-        t,
-        "crew-group-new-answers-pick",
-        ANSWERS,
-        if draft.picked.is_empty() { "Whoever you pick first" } else { who.value() },
-        s.overlays.is_open(NEW_ANSWERS),
-        locked || draft.picked.is_empty(),
-        touch,
-        |s| s.overlays.open(NEW_ANSWERS),
-    );
-    let ids = who.ids.clone();
-    choices(
-        s,
-        t,
-        NEW_ANSWERS,
-        "crew-group-new-answers-pick",
-        ANSWERS,
-        &who.options(),
-        who.picked,
-        menus,
-        move |s, n| {
-            if let Some(draft) = &mut s.crew_ui.groups.draft {
-                draft.answers = ids[n].clone().map_or(Answers::Nobody, Answers::Member);
-            }
-        },
-    );
+    let who = Answerers::of(s, &draft.picked, s.new_group_answers(draft), draft.lead());
+    let at = |menu, key| At { menu, key, locked, phone: touch };
+    let answers = who.pick(s, t, at(NEW_ANSWERS, "crew-group-new-answers-pick"), menus, |s, answers| {
+        if let Some(draft) = &mut s.crew_ui.groups.draft {
+            draft.answers = answers;
+        }
+    });
+    let lead = who.pick_lead(s, t, at(NEW_LEAD, "crew-group-new-lead-pick"), menus, |s, lead| {
+        if let Some(draft) = &mut s.crew_ui.groups.draft {
+            draft.lead = Some(lead);
+        }
+    });
     let hops = hop_labels();
     let hops: Vec<&str> = hops.iter().map(String::as_str).collect();
     let picked = usize::from(draft.hops - MIN_HOPS);
@@ -279,10 +264,10 @@ fn rules(s: &State, t: &'static Tokens, draft: &Draft, touch: bool, menus: &mut 
             }
         },
     );
-    let mut rows = vec![
-        setting(t, "crew-group-new-answers-row", ANSWERS, ANSWERS_NOTE, under_words(answers, touch), true, touch),
-        setting(t, "crew-group-new-hops-row", HOPS, HOPS_NOTE, under_words(times, touch), true, touch),
-    ];
+    let note = format!("{ANSWERS_NOTE}.\n{}", who.note());
+    let mut rows = vec![setting(t, "crew-group-new-answers-row", ANSWERS, &note, under_words(answers, touch), true, touch)];
+    rows.extend(lead.map(|lead| setting(t, "crew-group-new-lead-row", LEAD, who.lead_note(), under_words(lead, touch), true, touch)));
+    rows.push(setting(t, "crew-group-new-hops-row", HOPS, HOPS_NOTE, under_words(times, touch), true, touch));
     let mut notes = Vec::new();
     if s.group_approvals_offered() {
         let acts = before_acting(t, "crew-group-new-acts", draft.just_do_it, locked, touch, |s, on| {

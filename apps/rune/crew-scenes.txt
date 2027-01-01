@@ -45,6 +45,11 @@ code-crew-folded
 code-crew-group
 code-crew-group-beside 1440x900 1024x768
 code-crew-group-box-skills
+code-crew-group-deciding 1440x900 390x844 320x640
+code-crew-group-deciding-answered
+code-crew-group-deciding-many
+code-crew-group-deciding-nobody
+code-crew-group-deciding-two
 code-crew-group-long-talk 1440x900 390x844 320x640
 code-crew-group-replied 1440x900 390x844 320x640
 code-crew-group-reply 1440x900 390x844 320x640
@@ -86,6 +91,7 @@ code-crew-until
 code-crew-until-away
 code-crew-until-rounds
 code-crew-work
+code-crew-work-passed
 code-crew-working
 crew-about
 crew-about-abilities 1440x1100 390x1900
@@ -326,6 +332,9 @@ crew-group-about
 crew-group-about-asks
 crew-group-about-asks-older 1440x900 390x1400
 crew-group-about-routines 1440x1300 390x2000
+crew-group-answers-lead
+crew-group-answers-menu
+crew-group-answers-older
 crew-group-approval
 crew-group-archive-routines
 crew-group-archive-undo
@@ -336,6 +345,13 @@ crew-group-box-skills-many
 crew-group-changed
 crew-group-circles
 crew-group-command
+crew-group-deciding 1440x900 390x844 320x640
+crew-group-deciding-answered
+crew-group-deciding-light
+crew-group-deciding-many 1440x900 390x844 320x640
+crew-group-deciding-nobody
+crew-group-deciding-stopped
+crew-group-deciding-two
 crew-group-delete-routines
 crew-group-delete-working
 crew-group-detailed 1440x900 390x844 320x640
@@ -748,6 +764,7 @@ crew-welcome-code
 crew-welcome-off
 crew-work
 crew-work-asked
+crew-work-passed
 crew-work-question
 crew-work-remembered
 crew-work-waiting

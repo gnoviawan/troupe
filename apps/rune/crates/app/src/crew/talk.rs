@@ -246,7 +246,7 @@ pub(super) fn waits(look: Look, face: El, name: String, card: El) -> El {
 /// Code's own: what somebody said begins under their face, at the edge of the column. Under it stays
 /// the room that the actions have there, which a group has in the line, so that both talks have the
 /// same distance from one row to the next.
-fn under_line(line: El, parts: Vec<El>) -> El {
+pub(super) fn under_line(line: El, parts: Vec<El>) -> El {
     col()
         .w_full()
         .pt(sizes::ROW)

@@ -38,7 +38,11 @@ fn room(entries: &[Value]) -> Room {
     room
 }
 
-/// "m:id", "t:id" and "c:cap" in reading order.
+fn ids(turns: &[&Turn]) -> String {
+    turns.iter().map(|t| t.id.as_str()).collect::<Vec<_>>().join(",")
+}
+
+/// "m:id", "t:id", "c:cap", and "d:ids" and "s:ids" of rows that stand for several, in reading order.
 fn shown(reading: &Reading<'_>) -> Vec<String> {
     reading
         .items
@@ -47,6 +51,8 @@ fn shown(reading: &Reading<'_>) -> Vec<String> {
             Item::Message(m) => format!("m:{}", m.id),
             Item::Turn(t) => format!("t:{}", t.id),
             Item::Chain { cap, .. } => format!("c:{}", cap.id),
+            Item::Deciding(turns) => format!("d:{}", ids(turns)),
+            Item::Stopped(turns) => format!("s:{}", ids(turns)),
         })
         .collect()
 }
@@ -535,4 +541,88 @@ fn a_room_says_where_topics_begin_and_whether_it_takes_one() {
     room.newest(&json!({"entries": [message("m1", 1)], "hasMore": false}));
     assert!(!room.takes_new_topic, "an older computer does not say so");
     assert!(topics(&room).is_empty());
+}
+
+/// Nina, Raka and Mia hear the message.
+fn heard(over: [Value; 3]) -> Room {
+    let who = [("t1", "Nina"), ("t2", "Raka"), ("t3", "Mia")];
+    let turns = who.into_iter().zip(over).enumerate().map(|(n, ((id, name), over))| {
+        let mut value = turn(id, 2 + n as i64, json!({"memberId": name.to_lowercase(), "memberName": name, "mayPass": true}));
+        for (key, new) in over.as_object().expect("fields") {
+            value[key] = new.clone();
+        }
+        value
+    });
+    room(&[message("m1", 1)].into_iter().chain(turns).collect::<Vec<_>>())
+}
+
+fn quiet(rev: i64) -> Value {
+    json!({"rev": rev, "state": "done", "finishedAt": 1900, "quiet": true})
+}
+
+#[test]
+fn those_who_decide_are_one_row_at_the_end() {
+    let mut room = heard([json!({}), json!({}), json!({"state": "queued", "startedAt": null})]);
+    assert_eq!(shown(&simple(&room)), ["m:m1", "d:t1,t2,t3"]);
+    // A later message does not leave them behind in the middle of the talk.
+    room.changed(&json!({"entries": [message("m2", 9)]}));
+    assert_eq!(shown(&simple(&room)), ["m:m1", "m:m2", "d:t1,t2,t3"]);
+}
+
+#[test]
+fn who_begins_to_write_asks_or_needs_something_has_a_row() {
+    let mut room = heard([json!({}), json!({}), json!({})]);
+    room.changed(&json!({"entries": [], "live": [{"turnId": "t2", "from": 0, "text": "Two"}]}));
+    assert_eq!(shown(&simple(&room)), ["m:m1", "t:t2", "d:t1,t3"]);
+    let needs = room.read(false, &BTreeSet::new(), |t| t.id == "t3");
+    assert_eq!(shown(&needs), ["m:m1", "t:t2", "t:t3", "d:t1"]);
+    room.changed(&json!({"entries": [handoff("t9", 9, "t1", "Nina", "Bima", json!({}))]}));
+    assert_eq!(shown(&simple(&room)), ["m:m1", "t:t1", "t:t2", "d:t3"]);
+}
+
+#[test]
+fn of_three_who_heard_it_one_answers_and_nothing_else_is_left() {
+    let mut room = heard([json!({}), json!({}), json!({})]);
+    let answer = turn("t2", 3, json!({"rev": 12, "mayPass": true, "state": "done", "text": "90 bags", "finishedAt": 1800, "saidRev": 12}));
+    let pass = |id: &str, seq: i64| {
+        let mut value = turn(id, seq, json!({"mayPass": true}));
+        for (key, new) in quiet(10 + seq).as_object().expect("fields") {
+            value[key] = new.clone();
+        }
+        value
+    };
+    room.changed(&json!({"entries": [pass("t1", 2), answer, pass("t3", 4)]}));
+    assert_eq!(shown(&simple(&room)), ["m:m1", "t:t2"]);
+    assert_eq!(shown(&room.read(true, &BTreeSet::new(), |_| false)), ["m:m1", "t:t2"], "nor in Detailed");
+    assert_eq!(room.turns().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["t2"]);
+    assert!(room.turn("t1").is_none() && room.running_request().is_none());
+}
+
+#[test]
+fn a_quiet_turn_never_shows_whatever_is_said_about_it() {
+    let room = heard([quiet(9), quiet(9), quiet(9)]);
+    assert_eq!(shown(&room.read(true, &BTreeSet::new(), |_| true)), ["m:m1"]);
+}
+
+/// The host takes a message back while nobody has read it.
+#[test]
+fn who_read_a_message_and_said_nothing_has_read_it() {
+    let waits = || json!({"state": "queued", "startedAt": null});
+    let let_go = || json!({"state": "done", "startedAt": null, "finishedAt": 1900, "quiet": true});
+    let unread = |over| heard(over).unread_request().map(|m| m.id.clone());
+    assert_eq!(unread([waits(), let_go(), waits()]).as_deref(), Some("m1"));
+    assert_eq!(unread([waits(), quiet(9), waits()]), None);
+    // Nothing of it comes back with what the host still says of them.
+    let mut room = heard([waits(), let_go(), waits()]);
+    assert!(room.taken_back("m1").is_some());
+    room.changed(&json!({"entries": [turn("t2", 3, json!({"rev": 99, "state": "done", "text": "Late"}))]}));
+    assert!(room.is_empty());
+}
+
+#[test]
+fn those_who_were_stopped_while_they_decided_are_one_row() {
+    let stopped = || json!({"state": "stopped", "finishedAt": 1900});
+    let room = heard([stopped(), stopped(), json!({"state": "stopped", "finishedAt": 1900, "text": "Half"})]);
+    assert_eq!(shown(&simple(&room)), ["m:m1", "s:t1,t2", "t:t3"]);
+    assert_eq!(shown(&simple(&heard([stopped(), quiet(9), quiet(9)]))), ["m:m1", "t:t1"], "one alone is a turn");
 }
