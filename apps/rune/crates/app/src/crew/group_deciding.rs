@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 
 use model::crew_hearing::{reading_words, stopped_words};
-use model::crew_rooms::{Room, Turn};
+use model::crew_rooms::{Item, Room, Turn};
 use rune::{El, col, el, row, text};
 use serde_json::{Value, json};
 use ui::{Button, ButtonSize, ButtonVariant};
@@ -48,6 +48,18 @@ pub(in crate::crew) fn shape(s: &State) -> String {
         Some((room.room.decided() + begun).to_string())
     };
     s.groups_on_screen().iter().filter_map(count).collect::<Vec<_>>().join(" ")
+}
+
+/// Which turn has the room for Copy on a phone while nobody answered the last message: the row of those
+/// who decide, and nobody once they have, so that no older answer grows. None where somebody did.
+pub(in crate::crew) fn last(p: &Page) -> Option<Option<String>> {
+    let waits = match p.reading.items.last()? {
+        Item::Deciding(turns) => return Some(turns.last().map(|turn| turn.id.clone())),
+        Item::Message(message) => p.room.room.only_read(&message.id),
+        Item::Stopped(_) => true,
+        Item::Turn(_) | Item::Chain { .. } => false,
+    };
+    waits.then_some(None)
 }
 
 /// "Nina, Raka and Bima are reading it", and Stop. It has the height of an answer with one line, so the

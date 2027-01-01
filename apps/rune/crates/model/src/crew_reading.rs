@@ -174,6 +174,13 @@ impl Room {
         self.all_turns().filter(|turn| turn.quiet || turn.may_pass && !self.decides(turn)).count()
     }
 
+    /// Whether somebody read this message, and nobody said anything to it or is about to.
+    #[must_use]
+    pub fn only_read(&self, message: &str) -> bool {
+        let mut heard = self.all_turns().filter(|turn| turn.request_id == message).peekable();
+        heard.peek().is_some() && heard.all(|turn| turn.quiet)
+    }
+
     /// Whether a turn has something of its own to show, and not only a row under who asked.
     fn stands_alone(&self, reading: &Reading<'_>, turn: &Turn, retried: bool, detailed: bool) -> bool {
         if turn.state == TurnState::Refused {

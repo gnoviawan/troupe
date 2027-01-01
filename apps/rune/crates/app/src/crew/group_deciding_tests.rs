@@ -218,6 +218,34 @@ fn nothing_moves_when_nobody_answers_and_the_lead_steps_in() {
     }
 }
 
+/// The answer before has no Copy for that moment, which would push the message down on a phone.
+#[test]
+fn nothing_moves_when_all_who_decide_are_stopped() {
+    for size in [DESKTOP, PHONE] {
+        let mut rt = in_place(three, size);
+        let before = stands(&rt);
+        let all = [(4, "Mia"), (5, "Raka"), (6, "Nina")].map(|(seq, name)| heard(seq, name, "m2", &json!({"rev": 20 + seq, "state": "stopped"})));
+        update_in_place(&mut rt, |s| hears(s, &all, &[]));
+        assert!(present(&rt, "crew-group-stopped-t-mia"));
+        assert!((before[1] - stands(&rt)[1]).abs() < 3.0, "{size:?}: {before:?} {:?}", stands(&rt));
+    }
+}
+
+/// The room for Copy is under what stands last, and not between two who answer.
+#[test]
+fn a_phone_has_no_hole_between_two_who_answer() {
+    let mut rt = drawn(scenes::two_answer, PHONE);
+    let gap = |rt: &Runtime<State>, over: &str, under: &str| {
+        let [_, y, _, h] = rect(rt, over);
+        let end = in_row(rt, over, "photo of the new bag").or_else(|| in_row(rt, over, "46 regulars")).map_or(y + h, |[_, y, _, h]| y + h);
+        rect(rt, under)[1] - end
+    };
+    let (raka, mia) = ("crew-group-turn-t-raka", "crew-group-turn-t-mia");
+    assert!(gap(&rt, raka, mia) < 30.0 && gap(&rt, mia, ROW) < 30.0, "{} {}", gap(&rt, raka, mia), gap(&rt, mia, ROW));
+    update(&mut rt, |s| hears(s, &[heard(2, "Nina", "m1", &quiet(20))], &[]));
+    assert!(gap(&rt, raka, mia) < 30.0, "{}", gap(&rt, raka, mia));
+}
+
 fn stop_of(rt: &Runtime<State>) -> Vec<Value> {
     calls(&rt.state, "crew_turn_stop").into_iter().map(|call| call.1).collect()
 }
@@ -262,7 +290,7 @@ fn who_only_reads_is_not_busy_under_the_box() {
         s.crew_rooms_activity(&json!({"groups": [{"groupId": "shop-team", "running": 1, "lastAt": 1}], "handoffsRev": 1}));
         hears(&mut s, &[message("What is open?", &json!([])), turn], &[]);
         let rt = runtime_with(s, DESKTOP);
-        rt.elements().iter().any(|e| e.text.as_deref().is_some_and(|text| text.contains("busy") || text.contains("later")))
+        rt.elements().iter().any(|e| e.text.as_deref().is_some_and(|text| text.contains("Raka when free")))
     };
     assert!(!works(heard(2, "Raka", "m1", &runs(2))));
     assert!(works(turn(2, "t-raka", "Raka", &runs(2))));

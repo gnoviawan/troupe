@@ -220,7 +220,7 @@ pub(super) fn shown_keys(s: &State, group: &str, from: i64) -> Vec<String> {
 }
 
 pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &GroupRoom, phone: bool) -> El {
-    let page = Page {
+    let mut page = Page {
         s,
         t,
         group,
@@ -230,10 +230,13 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
         phone,
         own: false,
         talk: crew_rooms::scope(&group.id),
-        last: last_answer(room).filter(|_| phone),
+        last: None,
         hooks: RefCell::default(),
         homes: OnceCell::new(),
     };
+    if phone {
+        page.last = deciding::last(&page).unwrap_or_else(|| last_answer(room));
+    }
     let look = page.look();
     let (top, bottom) = look.ends();
     let mut content = col()
@@ -386,7 +389,7 @@ pub(super) fn last_answer(room: &GroupRoom) -> Option<String> {
     let works = |turn: &Turn| turn.state == TurnState::Running || room.room.writing(turn).is_some();
     let is_busy = turns().any(|turn| turn.state == TurnState::Running);
     let answers = turns().filter(|turn| turn.said().is_some() || works(turn));
-    let last = answers.max_by_key(|turn| turn.started_at.unwrap_or(turn.created_at));
+    let last = answers.max_by_key(|turn| (turn.started_at.unwrap_or(turn.created_at), turn.seq));
     last.filter(|turn| !is_busy || works(turn)).map(|turn| turn.id.clone())
 }
 
