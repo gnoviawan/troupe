@@ -171,7 +171,7 @@ fn what_is_read_further_up_does_not_move_and_the_end_is_followed() {
     rest(&mut rt);
     assert!(!at_end(&rt), "it is read further up");
     let top = rect(&rt, "crew-group-transcript")[1];
-    let seen = (1..=50).map(|n| format!("crew-group-message-m-{n}")).find(|key| rect(&rt, key)[1] > top).expect("a message in view");
+    let seen = (1..=50).map(|n| format!("crew-group-message-m-{n}")).find(|key| present(&rt, key) && rect(&rt, key)[1] > top).expect("a message in view");
     let before = rect(&rt, &seen)[1];
     update_in_place(&mut rt, |s| s.apply(words("t-1", long.len(), &long)));
     assert!((rect(&rt, &seen)[1] - before).abs() <= 1.0, "while it grows");

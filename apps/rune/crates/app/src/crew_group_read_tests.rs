@@ -359,6 +359,23 @@ fn who_reads_further_up_is_not_moved_by_a_new_link() {
     assert!(told(&rt.state).is_empty());
 }
 
+/// The row where the new begins was never laid out: the talk has only those near its end.
+#[test]
+fn a_talk_opens_where_the_new_begins_far_above_its_end() {
+    for size in [DESKTOP, PHONE] {
+        let mut s = live(crew::group_empty_scene);
+        s.apply(groups(10, 80));
+        let entries: Vec<Value> = (1..=80).map(|rev| long(&format!("t-{rev}"), rev)).collect();
+        s.apply(page(&entries));
+        let mut rt = runtime_with(s, size);
+        for tick in 1..5 {
+            look(&mut rt, f64::from(tick));
+        }
+        stands_at_new(&rt);
+        assert!(rect(&rt, NEW)[1] < rect(&rt, "crew-group-turn-t-11")[1] && !present(&rt, "crew-group-turn-t-80"), "{size:?}");
+    }
+}
+
 fn press(rt: &mut Runtime<State>) {
     let [x, y, w, h] = rect(rt, "crew-group-transcript");
     rt.pointer_down(x + w / 2.0, y + h / 2.0);

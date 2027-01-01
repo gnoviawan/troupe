@@ -91,7 +91,7 @@ fn group_with(from: i64, to: i64, long: i64, size: (f32, f32)) -> Runtime<State>
 
 /// The person reads at the message `id` of the talk of the group, which stands `at` from the top.
 fn reads_at(rt: &mut Runtime<State>, id: &str, at: f32) {
-    let row = format!("{}/crew-group-message-{id}", ui::chat::scroll_key(&crew_rooms::scope(GROUP)));
+    let row = format!("{}/crew-group-entries/crew-group-message-{id}", ui::chat::scroll_key(&crew_rooms::scope(GROUP)));
     rt.update_if(|_, tx| {
         tx.scroll_key_to(row, at);
         true
