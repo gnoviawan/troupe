@@ -49,6 +49,29 @@ come faster than builds, the build that runs still publishes, and after it the n
 in between are part of that one and get no nightly of their own. A manual run on `feat/android`
 without `tasks` publishes too.
 
+## The nightly updates itself
+
+Install one nightly by hand, open Settings > Updates and tap "Allow updates": Android then shows its own page,
+where the person allows this app to install apps, once. From then on the next nightlies come by themselves.
+To turn that off, switch "Update automatically" off on the same page; "Check now" still works. Taking the
+permission away in Android's settings stops it too.
+
+- **What it reads.** Beside the APK the nightly job publishes `troupe-staging.json`, last: version code, size
+  and SHA-256 (`.github/scripts/android-nightly-json.sh`). The address and both file names are in the app; nothing
+  in that file is used as one. It is https to GitHub only, also after a redirect.
+- **When it looks.** As the app comes to the front, at most once an hour, and from a job every six hours. Both only on
+  Wi-Fi (an unmetered network). Mobile data is used only after a tap, which shows the size first.
+- **What it installs.** A file of the size and SHA-256 that were published, which is this app, newer, and signed with the
+  same key. Android checks the key again. A file that does not match its description yet is tried again an hour
+  later. A version that Android refused is offered by hand only.
+- **When it installs.** Once the app has been out of sight for five minutes, with no message or new chat on its way.
+  It waits up to a day while notifications of the app are up, because Android takes them away with an update. A
+  draft stays. Android 11 and older ask about every update, so there it is one tap on Home or Settings.
+
+Only the `staging` build type has the code and the permissions (`app/src/selfUpdate`); every other one compiles
+`app/src/noUpdate`, and the Android workflow checks the merged manifests. `-Ptroupe.updateFeed=<url>` points a
+build without the staging key at another feed, for `e2e/self-update.sh`.
+
 ## Staging and performance
 
 `staging` is the build to try on a phone: R8-minified and resource-shrunk like a release, not

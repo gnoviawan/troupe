@@ -60,6 +60,14 @@ gh run list --workflow android-e2e.yml --branch <branch> -L 3
 gh run download <run-id> -n android-e2e-screenshots -D evidence/
 ```
 
+### The nightly that updates itself
+
+`-f flows=self-update` runs `self-update.sh` on API 30, 34 and 36. It is no flow: it builds three versions of
+the staging app, installs the first, and serves the next ones on the runner (`-Ptroupe.updateFeed`) the way the
+nightly job publishes them. Nothing touches the phone while it waits for the second version. Its flows are in
+`self-update/`, and `timeline.txt` in the artifact `self-update-api-<n>` says what happened when. A pull
+request that changes the updater runs it on API 34.
+
 ### The picture tour
 
 The `tour-*` flows photograph 57 of the design's 65 screens in dark and light, each as `<screen>-dark.png` and `<screen>-light.png`, with

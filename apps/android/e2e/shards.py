@@ -19,7 +19,7 @@ UNMEASURED_S = 60
 # `balance ... > shards.txt` empties the file before it runs, so the count is not read from it.
 DEFAULT_SHARDS = 3
 # Lanes the workflow runs outside the emulator jobs.
-NOT_FLOWS = {"terminal-live"}
+NOT_FLOWS = {"terminal-live", "self-update"}
 # Flows that need a service outside the repository, and whose. Each runs on an emulator of its own
 # that may fail: the job goes red, the round does not, and the summary says why. Named in a
 # dispatch (`-f flows=notifications`), such a flow counts like any other.
