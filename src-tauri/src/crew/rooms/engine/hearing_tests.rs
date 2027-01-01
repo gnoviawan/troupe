@@ -317,6 +317,72 @@ async fn who_is_busy_or_paused_is_let_go_and_reads_it_later() {
     assert_eq!(times(&cleo, "User: Who has the keys?"), 1);
 }
 
+/// People write one thought in several short messages.
+#[tokio::test]
+async fn who_still_decides_on_a_message_hears_each_one_after_it() {
+    let host = talk_on(8, &["ana", "ben"]).await;
+    let (ana, mut ana_ends) = host.holding("ana", 4);
+    let (ben, mut ben_ends) = host.holding("ben", 3);
+    let first = host.send("Who has the keys?", &[]);
+    for turn in &first {
+        host.runs(turn).await;
+    }
+    let second = host.send("And who locks up?", &[]);
+    let third = host.send("And who feeds the cat?", &[]);
+    for turn in second.iter().chain(&third) {
+        let waits = |turn: &Turn| matches!(turn.waits_for, Some(WaitsFor::Place(_)));
+        let turn = host.until(&turn.id, |turn| waits(turn) || turn.quiet).await;
+        assert_eq!(turn.state, TurnState::Queued, "it was let go: {turn:?}");
+    }
+    assert!(host.ordinary().is_empty(), "nobody was asked yet");
+
+    host.replies(&first[0], &mut ana_ends, PASS).await;
+    host.replies(&first[1], &mut ben_ends, "I have them.").await;
+    host.replies(&second[0], &mut ana_ends, "I do.").await;
+    host.replies(&second[1], &mut ben_ends, PASS).await;
+    host.replies(&third[0], &mut ana_ends, PASS).await;
+    host.replies(&third[1], &mut ben_ends, PASS).await;
+    let due = host.lead_has_to_answer().await;
+    assert_eq!(due.request_id, third[0].request_id);
+    host.replies(&due, &mut ana_ends, "Nobody yet.").await;
+    host.settled(&due.request_id).await;
+
+    assert_eq!(host.ordinary().len(), 1, "the others were answered");
+    assert_eq!(ben.lock().len(), 3);
+    assert_eq!(times(&ben, "And who feeds the cat?"), 1, "once, on its own");
+    assert_eq!(
+        times(&ana, "could answer the message below, and nobody did"),
+        1
+    );
+}
+
+#[tokio::test]
+async fn the_lead_does_not_hear_that_nobody_answered_when_nobody_was_asked() {
+    let host = talk_on(8, &["ana", "ben"]).await;
+    let (ana, mut ana_ends) = host.holding("ana", 2);
+    let (_, mut ben_ends) = host.holding("ben", 1);
+    let other = host.send("Count the boxes", &["ana", "ben"]);
+    for turn in &other {
+        host.runs(turn).await;
+    }
+    let turns = host.send("Who has the keys?", &[]);
+    for turn in &turns {
+        let turn = host.ended(&turn.id).await;
+        assert!(turn.quiet && turn.started_at.is_none(), "they are at work");
+    }
+    host.replies(&other[1], &mut ben_ends, "Twelve.").await;
+    host.replies(&other[0], &mut ana_ends, "Twelve.").await;
+    let message = &turns[0].request_id;
+    let due = host
+        .ordinary()
+        .into_iter()
+        .find(|turn| turn.request_id == *message);
+    host.replies(&due.unwrap(), &mut ana_ends, "I have them.")
+        .await;
+    assert_eq!(times(&ana, "nobody did"), 0, "nobody was asked");
+    host.settled(message).await;
+}
+
 /// It waits for a place on the host, which every member does. What a person
 /// asked somebody for goes before it.
 #[tokio::test]
