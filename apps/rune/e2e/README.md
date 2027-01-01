@@ -75,7 +75,7 @@ An eighth server and app (seven ports up) run `drive-crew-projects.mjs`. `projec
 
 ## Artifacts
 
-The workflow drives the eight journeys in four jobs side by side, `crew,first-run,group`, `until-done,check`, `phone` and `made,projects`. Each job always uploads its own artifact, `rune-crew-e2e-<journeys>`:
+The workflow drives the eight journeys in four jobs side by side, `crew,first-run,group`, `until-done,check,projects`, `phone` and `made`. Each job always uploads its own artifact, `rune-crew-e2e-<journeys>`:
 
 - numbered PNG screenshots for every verified state;
 - `summary.md` with the pass/fail status of each named step;
