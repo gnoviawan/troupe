@@ -38,6 +38,7 @@ use futures::future::{BoxFuture, Either, Fuse, FutureExt as _};
 use crate::acp::v2_bridge::wire::{self, LineSink, Lines, Offer};
 
 mod bounded_lines;
+mod spare_null;
 mod stdio_env;
 
 use stdio_env::apply_stdio_env;
@@ -691,7 +692,7 @@ fn open(
                 let _ = tx.send(());
             }
         }
-        next
+        next.map(|line| line.map(|line| line.map(spare_null::without_spare_null)))
     }));
 
     let outgoing_sink: LineSink = Box::pin(futures::sink::unfold(
@@ -779,6 +780,8 @@ async fn run(
 mod bounded_lines_props_tests;
 #[cfg(test)]
 mod bounded_lines_tests;
+#[cfg(test)]
+mod spare_null_tests;
 
 #[cfg(test)]
 mod relinked_waker;

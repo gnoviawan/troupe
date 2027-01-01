@@ -54,7 +54,7 @@ pub(crate) async fn offer(
             let Ok(message) = serde_json::from_str::<Value>(&line) else {
                 continue;
             };
-            if message["id"] != OFFER_ID || message.get("method").is_some() {
+            if message["id"] != OFFER_ID || message["method"].is_string() {
                 early.push(message);
                 continue;
             }
