@@ -85,7 +85,7 @@ fn a_long_list_of_projects_loses_folders_then_projects_but_says_how_many() {
     let told = Told::of(&projects, NOW).text;
     assert!(told.len() <= MAX_BLOCK, "{}", told.len());
     let named = told.matches("- \"Project ").count();
-    let says = format!("{} more projects have no room here.", 44 - named);
+    let says = format!("{} more projects are in `crew_projects`.", 44 - named);
     assert!(named >= 10 && told.contains(&says), "{told}");
     assert!(told.contains("1 project that the user picked is not in Troupe any more."));
 }
