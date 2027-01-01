@@ -1,6 +1,6 @@
 //! Steering capability negotiation and `_session/steering` reply parsing.
 
-use agent_client_protocol::schema::v1::{AgentCapabilities, Meta};
+use agent_client_protocol::v1::schema::{AgentCapabilities, Meta};
 use serde_json::json;
 
 use super::steer::{merge_steering_meta, parse_steering_reply, steering_params, supports_steering};
@@ -53,7 +53,7 @@ fn steering_params_match_opencode() {
     let params = steering_params(
         &SessionId::new("ses_1"),
         &[ContentBlock::Text(
-            agent_client_protocol::schema::v1::TextContent::new("reply PINEAPPLE"),
+            agent_client_protocol::v1::schema::TextContent::new("reply PINEAPPLE"),
         )],
     );
     assert_eq!(

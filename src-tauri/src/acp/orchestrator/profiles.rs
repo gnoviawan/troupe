@@ -15,7 +15,7 @@
 
 use std::collections::BTreeMap;
 
-use agent_client_protocol::schema::v1::{SessionConfigKind, SessionConfigOption};
+use agent_client_protocol::v1::schema::{SessionConfigKind, SessionConfigOption};
 use serde::{Deserialize, Serialize};
 
 use crate::acp::config::{AgentId, SessionId};

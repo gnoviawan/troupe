@@ -10,7 +10,7 @@
 
 use std::time::Duration;
 
-use agent_client_protocol::schema::v1::ToolKind;
+use agent_client_protocol::v1::schema::ToolKind;
 use serde_json::Value;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;

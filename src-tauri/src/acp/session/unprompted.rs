@@ -22,7 +22,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use agent_client_protocol::schema::v1::{Meta, SessionUpdate, ToolCallStatus};
+use agent_client_protocol::v1::schema::{Meta, SessionUpdate, ToolCallStatus};
 use serde_json::Value;
 
 use crate::acp::subagents::SUBAGENT_META_KEY;

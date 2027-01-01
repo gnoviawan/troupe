@@ -3,7 +3,7 @@
 //! agent without such a place gets it with its first prompt
 //! (`session::briefings`).
 
-use agent_client_protocol::schema::v1::McpServer;
+use agent_client_protocol::v1::schema::McpServer;
 use agent_client_protocol::{Agent, ConnectionTo, JsonRpcRequest};
 use serde_json::{json, Value};
 
@@ -22,7 +22,7 @@ pub(super) enum Channel {
 }
 
 impl Channel {
-    /// Read from the raw `initialize` result: the pinned schema knows neither.
+    /// Read from the raw `initialize` result: the typed one drops Antigravity's key.
     pub(super) fn of(initialized: &Value) -> Self {
         let caps = &initialized["agentCapabilities"];
         if caps["sessionCapabilities"]["systemPrompt"].is_object() {

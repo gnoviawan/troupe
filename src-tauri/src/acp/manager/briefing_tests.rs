@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::acp::manager::*;
-use agent_client_protocol::schema::v1::{ContentBlock, TextContent};
+use agent_client_protocol::v1::schema::{ContentBlock, TextContent};
 
 const MOCK_AGENT: &str = r#"
 import json, sys

@@ -6,7 +6,7 @@
 //! Claude's adapter says where the server of a call comes from, so a member on
 //! any other agent asks.
 
-use agent_client_protocol::schema::v1::{McpServer, Meta};
+use agent_client_protocol::v1::schema::{McpServer, Meta};
 
 /// The name every agent gets the host's own MCP server under.
 const HOST_SERVER: &str = "troupe";

@@ -4,7 +4,7 @@ use super::*;
 ///
 /// Agents send a structured question over the protocol's extension surface
 /// (the vendored protocol routes `_`-prefixed methods to
-/// [`ExtMethodRequest`](agent_client_protocol::schema::v1::ExtRequest)); the
+/// [`ExtMethodRequest`](agent_client_protocol::v1::schema::ExtRequest)); the
 /// response is an untyped JSON value. This type implements the protocol's
 /// `JsonRpcMessage`/`JsonRpcRequest` traits directly for the single method, so
 /// the driver handler chain matches ONLY `_session/question` — unlike
@@ -52,10 +52,7 @@ impl agent_client_protocol::JsonRpcMessage for AskUserQuestionRequest {
         agent_client_protocol::UntypedMessage::new("_session/question", self)
     }
 
-    fn parse_message(
-        method: &str,
-        params: &impl serde::Serialize,
-    ) -> Result<Self, agent_client_protocol::Error> {
+    fn parse_message(method: &str, params: &Value) -> Result<Self, agent_client_protocol::Error> {
         if method != "_session/question" {
             return Err(agent_client_protocol::Error::method_not_found());
         }
@@ -92,10 +89,7 @@ impl agent_client_protocol::JsonRpcMessage for CursorTaskRequest {
         agent_client_protocol::UntypedMessage::new(CURSOR_TASK_METHOD, &self.0)
     }
 
-    fn parse_message(
-        method: &str,
-        params: &impl serde::Serialize,
-    ) -> Result<Self, agent_client_protocol::Error> {
+    fn parse_message(method: &str, params: &Value) -> Result<Self, agent_client_protocol::Error> {
         if method != CURSOR_TASK_METHOD {
             return Err(agent_client_protocol::Error::method_not_found());
         }

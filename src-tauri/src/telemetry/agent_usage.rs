@@ -1,6 +1,5 @@
 //! Turns and tokens per agent and model, one event a day for each pair.
 
-use agent_client_protocol::schema::v1::PromptResponse;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -65,10 +64,25 @@ struct ModelRowTokens {
     reasoning_output_tokens: u64,
 }
 
-fn tokens_by_model(response: &PromptResponse) -> Vec<(ModelKind, TokenCounts)> {
+/// The `usage` the Claude and Codex adapters put on a prompt response. ACP v1
+/// does not define it. A report without one of its totals counts as none.
+fn main_loop_tokens(response: &Value) -> Option<TokenCounts> {
+    let usage = response.get("usage")?;
+    let count = |key| usage.get(key).and_then(Value::as_u64);
+    count("totalTokens")?;
+    Some(TokenCounts {
+        input: count("inputTokens")?,
+        output: count("outputTokens")?,
+        cache: count("cachedReadTokens")
+            .unwrap_or(0)
+            .saturating_add(count("cachedWriteTokens").unwrap_or(0)),
+        thought: count("thoughtTokens").unwrap_or(0),
+    })
+}
+
+fn tokens_by_model(response: &Value) -> Vec<(ModelKind, TokenCounts)> {
     let rows = response
-        .meta
-        .as_ref()
+        .get("_meta")
         .and_then(|meta| meta.get("quota")?.get("model_usage"))
         .and_then(|rows| Vec::<ModelRow>::deserialize(rows).ok())
         .unwrap_or_default();
@@ -122,18 +136,10 @@ pub struct FinishedTurn {
 }
 
 impl FinishedTurn {
-    /// `selected` is the session's model. It stands in when the response does
-    /// not name the models that ran.
-    pub fn new(agent: AgentKind, selected: ModelKind, response: &PromptResponse) -> Self {
-        let main_loop = response.usage.as_ref().map(|usage| TokenCounts {
-            input: usage.input_tokens,
-            output: usage.output_tokens,
-            cache: usage
-                .cached_read_tokens
-                .unwrap_or(0)
-                .saturating_add(usage.cached_write_tokens.unwrap_or(0)),
-            thought: usage.thought_tokens.unwrap_or(0),
-        });
+    /// `selected` is the session's model. It stands in when `response`, the
+    /// raw `session/prompt` result, does not name the models that ran.
+    pub fn new(agent: AgentKind, selected: ModelKind, response: &Value) -> Self {
+        let main_loop = main_loop_tokens(response);
         let by_model = tokens_by_model(response);
         match main_model(&by_model, main_loop) {
             Some(model) => Self {

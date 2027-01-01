@@ -14,7 +14,7 @@
 //! handler closures require; in practice all access happens on the one driver
 //! thread, so the lock is uncontended.
 
-use agent_client_protocol::schema::v1::{
+use agent_client_protocol::v1::schema::{
     AvailableCommand, CreateElicitationResponse, RequestPermissionResponse,
 };
 use agent_client_protocol::Responder;
@@ -575,9 +575,9 @@ impl DriverState {
     pub(crate) fn auto_approval(
         &self,
         session_id: &str,
-        tool_call: &agent_client_protocol::schema::v1::ToolCallUpdate,
-        options: &[agent_client_protocol::schema::v1::PermissionOption],
-    ) -> Option<agent_client_protocol::schema::v1::RequestPermissionOutcome> {
+        tool_call: &agent_client_protocol::v1::schema::ToolCallUpdate,
+        options: &[agent_client_protocol::v1::schema::PermissionOption],
+    ) -> Option<agent_client_protocol::v1::schema::RequestPermissionOutcome> {
         self.tool_policies
             .auto_approval(session_id, tool_call, options)
     }
@@ -588,7 +588,7 @@ impl DriverState {
         &mut self,
         session_id: &str,
         tool_call_id: &str,
-        kind: Option<agent_client_protocol::schema::v1::ToolKind>,
+        kind: Option<agent_client_protocol::v1::schema::ToolKind>,
         paths: Option<Vec<PathBuf>>,
         name: Option<&str>,
     ) {
@@ -601,13 +601,13 @@ impl DriverState {
 
     /// Capture before native-child traffic is re-addressed to its root chat.
     pub(crate) fn note_crew_notification(&mut self, raw: &serde_json::Value) {
-        use agent_client_protocol::schema::v1::{SessionNotification, SessionUpdate};
+        use agent_client_protocol::v1::schema::{SessionNotification, SessionUpdate};
         use serde::Deserialize as _;
         // Most updates are text; only a tool call is worth reading.
         if !matches!(raw["update"]["sessionUpdate"].as_str(), Some("tool_call" | "tool_call_update")) { return; }
         let Ok(notification) = SessionNotification::deserialize(raw) else { return; };
         let session = notification.session_id.0.as_ref();
-        let paths = |locations: &[agent_client_protocol::schema::v1::ToolCallLocation]| locations.iter().map(|l| l.path.clone()).collect::<Vec<_>>();
+        let paths = |locations: &[agent_client_protocol::v1::schema::ToolCallLocation]| locations.iter().map(|l| l.path.clone()).collect::<Vec<_>>();
         match &notification.update {
             SessionUpdate::ToolCall(call) => {
                 self.tool_policies.note_crew_call(session, call.tool_call_id.0.as_ref(), Some(call.kind), claude_tool_name(call.meta.as_ref()), Some(&call.title), call.raw_input.as_ref());
@@ -621,7 +621,7 @@ impl DriverState {
         }
     }
 
-    pub(crate) fn crew_tool_details(&self, session: &str, call: &agent_client_protocol::schema::v1::ToolCallUpdate) -> (Option<agent_client_protocol::schema::v1::ToolKind>, Option<String>, Option<String>, crate::crew::approvals::GuardContext) {
+    pub(crate) fn crew_tool_details(&self, session: &str, call: &agent_client_protocol::v1::schema::ToolCallUpdate) -> (Option<agent_client_protocol::v1::schema::ToolKind>, Option<String>, Option<String>, crate::crew::approvals::GuardContext) {
         let mut details = self.tool_policies.details(session, call);
         details.3.in_own_folder = self.tool_policies.crew_paths_permitted(session, self.canonical_root(session).as_deref(), call);
         details
@@ -636,8 +636,8 @@ impl DriverState {
     pub(crate) fn answer_permission(
         &self,
         session_id: &str,
-        tool_call: &agent_client_protocol::schema::v1::ToolCallUpdate,
-        options: &[agent_client_protocol::schema::v1::PermissionOption],
+        tool_call: &agent_client_protocol::v1::schema::ToolCallUpdate,
+        options: &[agent_client_protocol::v1::schema::PermissionOption],
     ) -> Option<ToolDecision> {
         self.tool_policies.answer(
             self.subagents.root_of(session_id),

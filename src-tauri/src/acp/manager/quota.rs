@@ -32,10 +32,7 @@ impl agent_client_protocol::JsonRpcMessage for QuotaStatusUpdate {
         agent_client_protocol::UntypedMessage::new(METHOD, &self.0)
     }
 
-    fn parse_message(
-        method: &str,
-        params: &impl Serialize,
-    ) -> Result<Self, agent_client_protocol::Error> {
+    fn parse_message(method: &str, params: &Value) -> Result<Self, agent_client_protocol::Error> {
         if method != METHOD {
             return Err(agent_client_protocol::Error::method_not_found());
         }

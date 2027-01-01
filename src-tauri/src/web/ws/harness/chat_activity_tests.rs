@@ -4,7 +4,7 @@
 //! Chat lists on every surface read this record, so a chat the phone has not
 //! opened shows the same status as the one the desktop is driving.
 
-use agent_client_protocol::schema::v1::StopReason;
+use agent_client_protocol::v1::schema::StopReason;
 use tokio::sync::oneshot;
 
 use super::carrier::Peer;

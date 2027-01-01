@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use parking_lot::Mutex;
 
-use agent_client_protocol::schema::v1::SessionNotification;
+use agent_client_protocol::v1::schema::SessionNotification;
 use serde_json::json;
 
 use super::AgentId;

@@ -916,7 +916,7 @@ impl Drop for Starting {
 /// them again when the session opens.
 pub(crate) fn host_mcp_servers(
     project_id: &str,
-) -> Vec<agent_client_protocol::schema::v1::McpServer> {
+) -> Vec<agent_client_protocol::v1::schema::McpServer> {
     let Some(service) = crate::automation::service::installed() else {
         log::warn!(
             "[thread-control] no MCP server list on this host; the chat starts without MCP servers"
@@ -935,10 +935,10 @@ pub(crate) fn host_mcp_servers(
 /// The project's own MCP servers (`switch_context`), then the host
 /// registry's that the project does not already name.
 pub(crate) fn merge_servers(
-    mut project: Vec<agent_client_protocol::schema::v1::McpServer>,
-    host: Vec<agent_client_protocol::schema::v1::McpServer>,
-) -> Vec<agent_client_protocol::schema::v1::McpServer> {
-    let name = |server: &agent_client_protocol::schema::v1::McpServer| {
+    mut project: Vec<agent_client_protocol::v1::schema::McpServer>,
+    host: Vec<agent_client_protocol::v1::schema::McpServer>,
+) -> Vec<agent_client_protocol::v1::schema::McpServer> {
+    let name = |server: &agent_client_protocol::v1::schema::McpServer| {
         serde_json::to_value(server).ok().and_then(|value| {
             value
                 .get("name")

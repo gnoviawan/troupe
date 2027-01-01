@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use agent_client_protocol::schema::v1::StopReason;
+use agent_client_protocol::v1::schema::StopReason;
 use futures::future::{BoxFuture, FutureExt};
 use tokio_util::sync::CancellationToken;
 use troupe_protocol::ws::{PromptOrigin, PromptOriginKind};

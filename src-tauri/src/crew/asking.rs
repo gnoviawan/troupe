@@ -44,7 +44,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use agent_client_protocol::schema::v1::{SessionConfigOption, SessionModeState};
+use agent_client_protocol::v1::schema::{SessionConfigOption, SessionModeState};
 use parking_lot::Mutex;
 use serde::Serialize;
 use serde_json::json;

@@ -10,7 +10,7 @@
 //! so the manager and any future renderer bridge stay in sync.
 
 use crate::acp::config::{AgentId, SessionId};
-use agent_client_protocol::schema::v1::{
+use agent_client_protocol::v1::schema::{
     AgentCapabilities, AvailableCommand, ContentBlock, EnumOption, Meta, PermissionOption, Plan,
     SessionConfigKind, SessionConfigOption, SessionConfigOptionCategory,
     SessionConfigSelectOptions, SessionMode, SessionModeId, StopReason, ToolCall, ToolCallUpdate,
@@ -349,7 +349,7 @@ pub struct SessionCreatedEvent {
     pub agent_id: AgentId,
     pub session_id: SessionId,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub modes: Option<agent_client_protocol::schema::v1::SessionModeState>,
+    pub modes: Option<agent_client_protocol::v1::schema::SessionModeState>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub models: Option<SessionModelState>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -653,10 +653,10 @@ pub(crate) fn elicitation_allow_other(meta: Option<&Meta>) -> bool {
 /// `required` — required fields emit first in `required` order, then the
 /// optional remainder in schema order.
 pub(crate) fn elicitation_fields(
-    schema: &agent_client_protocol::schema::v1::ElicitationSchema,
+    schema: &agent_client_protocol::v1::schema::ElicitationSchema,
     allow_other: bool,
 ) -> Option<Vec<ElicitationField>> {
-    use agent_client_protocol::schema::v1::{ElicitationPropertySchema, MultiSelectItems};
+    use agent_client_protocol::v1::schema::{ElicitationPropertySchema, MultiSelectItems};
     let required = schema.required.clone().unwrap_or_default();
     let mut by_name: std::collections::BTreeMap<String, ElicitationField> = schema
         .properties

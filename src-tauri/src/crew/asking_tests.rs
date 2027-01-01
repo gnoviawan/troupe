@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use agent_client_protocol::schema::v1::{ContentBlock, TextContent};
+use agent_client_protocol::v1::schema::{ContentBlock, TextContent};
 
 use super::super::chat_modes::ChatMode;
 use super::*;

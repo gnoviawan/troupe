@@ -5,10 +5,12 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use agent_client_protocol::schema::v1::{
+use agent_client_protocol::v1::schema::{
     DeleteSessionRequest, ListSessionsResponse, LoadSessionRequest,
 };
-use agent_client_protocol::{Agent, Channel, Client, ConnectionTo, Responder, UntypedMessage};
+use agent_client_protocol::{
+    Agent, Builder, Channel, Client, ConnectionTo, Responder, UntypedMessage,
+};
 use parking_lot::Mutex;
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
@@ -136,7 +138,7 @@ const HANGS: Duration = Duration::from_secs(600);
 async fn with_agent(test: impl AsyncFnOnce(&ConnectionTo<Agent>, Asked)) {
     let (asked_tx, asked) = mpsc::unbounded_channel();
     let (agent_channel, client_channel) = Channel::duplex();
-    let agent = Agent.builder().on_receive_request(
+    let agent = Builder::new(Agent).on_receive_request(
         async move |_request: UntypedMessage,
                     responder: Responder<Value>,
                     _cx: ConnectionTo<Client>| {
@@ -149,8 +151,7 @@ async fn with_agent(test: impl AsyncFnOnce(&ConnectionTo<Agent>, Asked)) {
         let agent = tokio::task::spawn_local(async move {
             let _ = agent.connect_to(agent_channel).await;
         });
-        let ran = Client
-            .builder()
+        let ran = Builder::new(Client)
             .connect_with(client_channel, async |cx: ConnectionTo<Agent>| {
                 test(&cx, asked).await;
                 Ok(())
