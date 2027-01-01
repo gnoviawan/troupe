@@ -9201,14 +9201,14 @@
      "action": "remapAgentChatSession",
      "args": [
       "s12",
-      "s9"
+      "s14"
      ]
     },
     "ids": [],
     "effects": [
      {
       "kind": "navigateToChat",
-      "sessionId": "s9",
+      "sessionId": "s14",
       "replaceIfOn": "s12"
      }
     ],
@@ -9248,8 +9248,8 @@
            },
            {
             "type": "agent-chat",
-            "id": "chat-s9",
-            "sessionId": "s9",
+            "id": "chat-s14",
+            "sessionId": "s14",
             "mountKey": "chat-s10"
            },
            {
