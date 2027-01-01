@@ -53,10 +53,20 @@ export async function waitForSentinelDepth(n: number): Promise<void> {
  * Let the reconciler's default `requestAnimationFrame` scheduling (and any
  * consume traversal it starts) settle. Use it before asserting that NO
  * traversal or push happened.
+ *
+ * On a busy machine 60 ms can pass before any of that ran, so it also waits in
+ * line behind it: the reconciler runs in a frame, and jsdom does a traversal in
+ * two timers, one after the other. A popstate can schedule one more round.
  */
 export async function settleOverlayBackStack(): Promise<void> {
   await act(async () => {
     await new Promise<void>((resolve) => setTimeout(resolve, 60))
+    for (let round = 0; round < 3; round += 1) {
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+      for (let timer = 0; timer < 3; timer += 1) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 0))
+      }
+    }
   })
 }
 
