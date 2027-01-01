@@ -32,6 +32,10 @@ for _ in $(seq 60); do
 done
 [ -n "$files" ] || { echo "::error::The simulator has no folder for files on the phone"; exit 1; }
 mkdir -p "$files" && echo "Dark mode follows the phone." >"$files/walk-notes.md"
+# Files looks again with the file there. A file that iOS has not met yet can be shown and still be refused.
+xcrun simctl terminate "$UDID" com.apple.DocumentsApp
+xcrun simctl launch "$UDID" com.apple.DocumentsApp >/dev/null
+sleep 5
 xcrun simctl terminate "$UDID" com.apple.DocumentsApp
 
 tests=(-only-testing:TroupeUITests/AppTests/testLaunch -only-testing:TroupeUITests/AppTests/testWalk)
