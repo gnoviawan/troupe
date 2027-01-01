@@ -324,6 +324,8 @@ impl State {
         let mut group = CrewGroupView::new(id.clone(), name, draft.picked.clone());
         group.lead = draft.lead().cloned();
         if answers {
+            // Said in either case: a group without the setting is one that everybody answers in.
+            group.apply(&Change::Answers(Answers::Everyone));
             group.apply(&Change::Answers(draft.answers));
         }
         group.hop_cap = draft.hops;

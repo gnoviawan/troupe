@@ -5,14 +5,15 @@ use rune::Runtime;
 use serde_json::{Value, json};
 
 use crate::crew;
-use crate::crew_groups_tests::{about, filled, frame, live, says, shop, tells, update};
-use crate::crew_routines_tests::calls;
+use crate::crew_groups_tests::{about, filled, frame, live, says, shop, tells, update, view};
+use crate::crew_routines_tests::{answer, calls};
 use crate::tests::{present, runtime_with, tap, tap_settled};
 use crate::State;
 
 const DESKTOP: (f32, f32) = (1440.0, 900.0);
 /// High enough for the whole page.
 const PHONE: (f32, f32) = (390.0, 2000.0);
+const UPSERT: &str = "crew_group_upsert";
 const PICK: &str = "crew-group-answers-pick";
 const LEAD: &str = "crew-group-lead-pick";
 
@@ -25,9 +26,18 @@ fn with_answers(s: &mut State, changes: Value) {
     frame(s, &json!([shop(group)]));
 }
 
-/// The group as it was sent last.
-fn sent(rt: &Runtime<State>) -> Value {
-    calls(&rt.state, "crew_group_upsert").last().expect("a change").1["group"].clone()
+/// The group as it was sent last. The host takes it, since the next change waits for that.
+fn sent(rt: &mut Runtime<State>) -> Value {
+    let group = calls(&rt.state, UPSERT).last().expect("a change").1["group"].clone();
+    let saved = view(&rt.state, &json!([group]));
+    update(rt, |s| answer(s, UPSERT, Ok(saved)));
+    group
+}
+
+/// Who answers and who leads, as it was sent last.
+fn sent_who(rt: &mut Runtime<State>) -> (Value, Value) {
+    let group = sent(rt);
+    (group["answers"].clone(), group["lead"].clone())
 }
 
 fn pick(rt: &mut Runtime<State>, picker: &str, item: usize) {
@@ -47,18 +57,18 @@ fn everyone_answers_by_their_role_and_the_lead_is_picked_on_its_own() {
         tap_settled(&mut rt, PICK);
         assert!(says(&rt, "Only Nina") && says(&rt, "Only who I mention"), "{size:?}");
         tap_settled(&mut rt, "crew-group-answers-item1");
-        assert_eq!((&sent(&rt)["answers"], &sent(&rt)["lead"]), (&json!("lead"), &json!("nina")), "{size:?}");
         assert!(tells(&rt, "Nina answers, or picks who does."), "{size:?}: at once");
+        assert_eq!(sent_who(&mut rt), (json!("lead"), json!("nina")), "{size:?}");
 
         pick(&mut rt, LEAD, 1);
-        assert_eq!((&sent(&rt)["answers"], &sent(&rt)["lead"]), (&json!("lead"), &json!("raka")), "{size:?}");
+        assert_eq!(sent_who(&mut rt), (json!("lead"), json!("raka")), "{size:?}");
 
         pick(&mut rt, PICK, 2);
-        assert_eq!(sent(&rt)["lead"], Value::Null, "{size:?}");
+        assert_eq!(sent(&mut rt)["lead"], Value::Null, "{size:?}");
         assert!(!present(&rt, LEAD), "{size:?}: nobody leads there");
 
         pick(&mut rt, PICK, 0);
-        assert_eq!((&sent(&rt)["answers"], &sent(&rt)["lead"]), (&json!("everyone"), &json!("nina")), "{size:?}: somebody has to step in");
+        assert_eq!(sent_who(&mut rt), (json!("everyone"), json!("nina")), "{size:?}: somebody has to step in");
     }
 }
 
@@ -69,7 +79,8 @@ fn an_older_computer_offers_only_what_it_can_do() {
     tap_settled(&mut rt, PICK);
     assert!(present(&rt, "crew-group-answers-item1") && !present(&rt, "crew-group-answers-item2"));
     tap_settled(&mut rt, "crew-group-answers-item1");
-    assert_eq!((&sent(&rt)["lead"], sent(&rt).get("answers")), (&Value::Null, None));
+    let group = sent(&mut rt);
+    assert_eq!((&group["lead"], group.get("answers")), (&Value::Null, None));
 
     // The form there starts with the lead alone, and says nothing that the computer does not know.
     let mut s = filled();
@@ -77,7 +88,8 @@ fn an_older_computer_offers_only_what_it_can_do() {
     let mut rt = runtime_with(s, DESKTOP);
     assert!(says(&rt, "Only Raka"));
     tap(&mut rt, "crew-group-create");
-    assert_eq!((&sent(&rt)["lead"], sent(&rt).get("answers")), (&json!("raka"), None));
+    let group = sent(&mut rt);
+    assert_eq!((&group["lead"], group.get("answers")), (&json!("raka"), None));
 }
 
 #[test]
@@ -94,7 +106,7 @@ fn a_new_group_has_everyone_answer_until_it_is_said_otherwise() {
         assert!(says(&rt, "Only Raka"), "{size:?}");
         update(&mut rt, |s| s.crew_ui.groups.draft.as_mut().expect("the form").toggle("mia"));
         tap(&mut rt, "crew-group-create");
-        assert_eq!((&sent(&rt)["answers"], &sent(&rt)["lead"]), (&json!("lead"), &json!("mia")), "{size:?}");
+        assert_eq!(sent_who(&mut rt), (json!("lead"), json!("mia")), "{size:?}");
     }
 }
 
@@ -106,9 +118,9 @@ fn the_panel_beside_the_talk_has_the_same_choice() {
     assert!(says(&rt, "Leads · steps in if nobody answers"));
     tap_settled(&mut rt, "crew-group-side-answers");
     tap_settled(&mut rt, "crew-group-answers-item1");
-    assert_eq!(sent(&rt)["answers"], "lead");
+    assert_eq!(sent(&mut rt)["answers"], "lead");
     assert!(says(&rt, "Leads · picks who answers"));
     tap_settled(&mut rt, "crew-group-side-lead");
     tap_settled(&mut rt, "crew-group-lead-item2");
-    assert_eq!(sent(&rt)["lead"], "mia");
+    assert_eq!(sent(&mut rt)["lead"], "mia");
 }
