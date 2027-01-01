@@ -387,22 +387,22 @@ pub(crate) fn step(s: &State, t: &'static Tokens, phone: bool) -> El {
         content = content.child(touch(toggle, phone));
     }
     let mut end = row().flex_wrap().gap(8.0).items_center().justify_end();
-    if !ui.checking && chosen.is_none() {
-        end = end
-            .child(text("Install or sign in to one agent to continue").font(TEXT_XS).color(c.muted_foreground))
-            .child(touch(
-                Button::new("Set up later")
-                    .variant(ButtonVariant::Ghost)
-                    .size(ButtonSize::Sm)
-                    .build(t)
-                    .key("onboarding-later")
-                    .on_press(|s: &mut State| {
-                        s.first_run.agent = None;
-                        log::info!("[onboarding] Agent chosen: none");
-                        s.leave_onboarding_step(StepOutcome::Skipped);
-                    }),
-                phone,
-            ));
+    let blocked = !ui.checking && chosen.is_none();
+    let why = || text("Install or sign in to one agent to continue").font(TEXT_XS).color(c.muted_foreground);
+    if blocked {
+        end = end.children((!phone).then(why)).child(touch(
+            Button::new("Set up later")
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::Sm)
+                .build(t)
+                .key("onboarding-later")
+                .on_press(|s: &mut State| {
+                    s.first_run.agent = None;
+                    log::info!("[onboarding] Agent chosen: none");
+                    s.leave_onboarding_step(StepOutcome::Skipped);
+                }),
+            phone,
+        ));
     }
     let next = chosen.map_or("Continue".to_owned(), |a| format!("Continue with {}", a.agent_name));
     let chosen_id = chosen.map(|a| (a.config_id.clone(), a.id.clone()));
@@ -421,7 +421,9 @@ pub(crate) fn step(s: &State, t: &'static Tokens, phone: bool) -> El {
             }),
         phone,
     ));
-    let footer = row().w_full().justify_between().items_center().child(back(t, 0, phone)).child(end);
+    let buttons = row().w_full().justify_between().items_center().child(back(t, 0, phone)).child(end);
+    // A phone has no room for the reason beside three buttons, so it takes a line of its own.
+    let footer = col().w_full().gap(8.0).children((phone && blocked).then(|| why().wrap().w_full())).child(buttons);
     frame(
         t,
         1,
