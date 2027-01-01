@@ -33,12 +33,21 @@ pub struct LaunchFocus {
     /// The launcher field that held focus when the launch was first polled: the one leaving.
     /// Another launcher the user opens meanwhile is not it.
     pub(crate) leaving: Option<String>,
+    /// For an agent switch, the composer the chat leaves: it hands focus on only if it has it.
+    from: Option<Host>,
 }
 
 impl State {
     /// The launcher opened `session_id`'s chat from a prompt.
     pub(crate) fn request_launch_focus(&mut self, session_id: &str) {
         self.session.composer.launch_focus = LaunchFocus { session: Some(session_id.to_owned()), ..LaunchFocus::default() };
+    }
+
+    /// The chat `from` goes on as `to` after an agent switch. Its composer was locked meanwhile and is drawn anew for `to`,
+    /// so the keyboard would end up somewhere else.
+    pub(crate) fn keep_composer_focus(&mut self, from: &str, to: &str) {
+        self.request_launch_focus(to);
+        self.session.composer.launch_focus.from = Some(Host::Chat(from.to_owned()));
     }
 
     /// The view drew `host`'s composer: note it when it is the launched chat.
@@ -58,6 +67,14 @@ impl State {
         let drawn = self.session.composer.launch_focus.drawn.get().filter(|_| on_screen);
         let now = tx.focused().map(str::to_owned);
         let focus = &mut self.session.composer.launch_focus;
+        if let Some(from) = focus.from.take() {
+            if !now.as_deref().is_some_and(|now| now.starts_with(&format!("{}-", from.key()))) {
+                log::info!("{LOG} dropped: the switched chat's composer has no focus");
+                *focus = LaunchFocus::default();
+                return;
+            }
+            (focus.baseline, focus.leaving) = (Some(now.clone()), now.clone());
+        }
         let moved = follow_focus(&mut focus.baseline, &mut focus.leaving, &now, &field);
         let left = !on_screen && self.session.composer.launch_focus.seen;
         let outcome = match drawn {
