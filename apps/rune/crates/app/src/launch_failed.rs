@@ -245,22 +245,11 @@ impl State {
                 self.session.workspace.step(model::workspace::Event::RemapAgentChatSession(old.clone(), session_id.clone(), None));
             }
         }
-        // React keeps the panel mounted across the remap (`mountKey`), so what the user typed in
-        // the failed chat's composer is still there in the new chat's.
-        let typed = self.draft(&Host::Chat(old.clone())).map(|d| (d.edit.clone(), d.attachments.clone()));
-        if let Some((edit, attachments)) = typed.filter(|(edit, attachments)| !edit.text.is_empty() || !attachments.is_empty()) {
-            let draft = self.draft_mut(&Host::Chat(session_id.clone()));
-            draft.edit = edit;
-            draft.attachments = attachments;
-            let old_draft = self.draft_mut(&Host::Chat(old.clone()));
-            old_draft.edit.clear();
-            old_draft.attachments.clear();
-        }
+        self.hand_on_typed(&old, &session_id);
         self.session.chat.loaded.remove(&old);
         self.session.chat.requested.remove(&old);
         self.session.chat.acp.move_prompt_queue(&old, &session_id);
         self.acp_step(Event::DiscardLaunchPlaceholder(old.clone()));
-        self.session.composer.replaced.insert(old.clone(), session_id.clone());
         if let Some(picks) = self.session.composer.restart_shown.remove(&old) {
             match serde_json::from_value(picks) {
                 Ok(picks) => {
@@ -271,6 +260,29 @@ impl State {
             }
         }
         self.send_launch(session_id, launch.send);
+    }
+
+    /// The chat `old` goes on as `next`. React keeps the panel mounted across the remap (`mountKey`), so what the
+    /// user has not sent yet goes along: the message, its files, a file still being read, and a half-typed note.
+    pub(crate) fn hand_on_typed(&mut self, old: &str, next: &str) {
+        let (from, to) = (Host::Chat(old.to_owned()), Host::Chat(next.to_owned()));
+        self.session.composer.replaced.insert(old.to_owned(), next.to_owned());
+        self.hand_on_note(old, next);
+        let typed = self.draft(&from).map(|d| (d.edit.clone(), d.attachments.clone()));
+        if let Some((edit, attachments)) = typed.filter(|(edit, attachments)| !edit.text.is_empty() || !attachments.is_empty()) {
+            let draft = self.draft_mut(&to);
+            draft.edit = edit;
+            draft.attachments = attachments;
+            let old_draft = self.draft_mut(&from);
+            old_draft.edit.clear();
+            old_draft.attachments.clear();
+        }
+    }
+
+    pub(crate) fn hand_on_note(&mut self, old: &str, next: &str) {
+        if let Some(note) = self.session.chat.notes.drafts.remove(old).filter(|note| !note.text.is_empty()) {
+            self.session.chat.notes.drafts.insert(next.to_owned(), note);
+        }
     }
 }
 

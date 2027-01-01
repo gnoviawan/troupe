@@ -18,10 +18,12 @@ import {
 import type { AgentSwitchRecord } from '@/lib/acp-history-persistence'
 import { persistenceApi } from '@/lib/api'
 import { logFrontendError } from '@/lib/log-api'
+import { moveQuickAddDraft } from '@/lib/thread-notes/quick-add-drafts'
 import { QUICK_CHAT_AGENT_CWD } from '@/stores/acp-reuse-keys'
 import { followQuickLaunch } from '@/stores/quick-chat-store'
 import { agentChatTabId, findPaneContainingTab, useWorkspaceStore } from '@/stores/workspace-store'
 import { agentWideValues, modelValuesPatch } from '../composer-options'
+import { inFlightAgentSwitches } from '../followed-switches'
 import {
   acceptsSessionTranscriptEvents,
   appendOrderedAgents,
@@ -51,15 +53,6 @@ import { acceptSwitch, forgetSwitchWaiters } from '../switch-accepted'
 import type { AcpState } from '../types'
 import { runPromptTurn } from './prompt'
 import { flushCoalescedSync, trimLiveWindow } from './transcript'
-
-/**
- * Story 3: sessions with an in-flight `switchAgent` execution. The staged
- * switch-on-send reads `switching` synchronously, so two rapid sends could
- * both observe the armed state before the first clears it (double spawn,
- * double marker, double remap). The guard rejects the second send while the
- * first execution runs.
- */
-const inFlightAgentSwitches = new Set<SessionId>()
 
 type SwitchSliceState = Pick<
   AcpState,
@@ -544,6 +537,7 @@ export const createSwitchSlice: StateCreator<AcpState, [], [], SwitchSliceState>
         //     conversation (old turns → switch separator → new turns). Same
         //     splice + trims as the reopen redirect — one ordering/id
         //     convention across live and reopened views.
+        moveQuickAddDraft(sessionId, newSessionId)
         spliceLiveSwitchTranscript(newSessionId)
 
         // 4. Remap the tab old → new in the same pane (guarded: never add an

@@ -822,13 +822,23 @@ fn a_stop_that_names_no_turn_does_not_go_out_again() {
 
 #[test]
 fn a_stop_that_names_no_turn_is_not_kept_for_the_next_link() {
-    let mut rt = desktop();
-    own_work(&mut rt);
-    offline(&mut rt);
-    crate::tests::tap(&mut rt, FIELD);
-    press(&mut rt, Key::Escape);
-    assert!(stops(&rt.state).is_empty(), "{:?}", stops(&rt.state));
-    assert_eq!(told(&rt.state), ["Could not stop the turn"]);
+    use client::link::Status;
+    let halted = Status::Halted { code: "x".into(), message: "x".into() };
+    for status in [Status::HostOffline, Status::Connecting, halted, Status::Stopped] {
+        let mut rt = desktop();
+        own_work(&mut rt);
+        rt.update_if(|s, _| {
+            s.session.status = status.clone();
+            true
+        });
+        rt.frame(0.1);
+        rt.update_if(|s, _| {
+            s.stop_turn("agent-1", "chat-1", None);
+            true
+        });
+        assert!(stops(&rt.state).is_empty(), "{status:?}: {:?}", stops(&rt.state));
+        assert_eq!(told(&rt.state), ["Could not stop the turn"], "{status:?}");
+    }
 }
 
 /// The host can run another turn than the one on screen: the Stop by name was answered, and

@@ -12,6 +12,7 @@ import { logFrontendError } from '@/lib/log-api'
 import { isExcerptDrag, readExcerptDrag } from '@/lib/thread-notes/excerpt-dom'
 import { insertChecklistPrefix } from '@/lib/thread-notes/note-markdown'
 import { MAX_COMMENT_CHARS, type ThreadNote } from '@/lib/thread-notes/note-model'
+import { quickAddDrafts } from '@/lib/thread-notes/quick-add-drafts'
 import { cn } from '@/lib/utils'
 import { useThreadNotes } from '@/stores/conversation-notes'
 import { useThreadNotesStore } from '@/stores/thread-notes-store'
@@ -206,9 +207,6 @@ function EmptyDropZone({ active }: { active: boolean }): React.JSX.Element {
     </div>
   )
 }
-
-/** Unsent quick-add text per chat, kept for this window's lifetime. */
-const quickAddDrafts = new Map<string, string>()
 
 /** Test-only: forget the unsent quick-add drafts. */
 export function _resetQuickAddDraftsForTesting(): void {
