@@ -1,6 +1,7 @@
 //! Snapshot scenes of Crew's first run and of Today with nobody hired.
 
 use model::crew::{OUTDATED, WorkspaceMode};
+use model::crew_first_run::MASTER_CREW;
 use model::crew_requests::APPROVE_NOT_ALLOWED;
 use model::settings::accounts::Provider;
 use model::settings::mcp_catalog::Search;
@@ -111,7 +112,7 @@ pub fn ai_why_scene(s: &mut State) {
     s.first_run.agents_step.guides.insert("gemini".into());
 }
 
-/// Nina's question, nothing typed yet.
+/// Master Crew's question, nothing typed yet.
 pub fn meet_scene(s: &mut State) {
     first_run(s);
     s.session.composer.agents.push(AgentConfig {
@@ -252,6 +253,17 @@ pub fn first_apps_added_scene(s: &mut State) {
     let acp = &mut s.session.chat.acp;
     acp.mcp_servers = vec![from_the_shelf("zapier", "com.zapier/mcp", "Zapier")];
     acp.mcp_probe_status.insert("zapier".into(), json!("connected"));
+}
+
+/// `--scene crew-group-master`: Shop team with the teammate first run begins with, whose name is long.
+pub fn master_in_group_scene(s: &mut State) {
+    let raka = json!({"text": "Draft for Saturday 10:00, with Bima's cap in the caption."});
+    let named = |entry: &Value| entry.to_string().replace("Nina", MASTER_CREW.name);
+    let entries: Vec<Value> = super::room_scenes::promo(&raka).iter().map(|entry| serde_json::from_str(&named(entry)).expect("scene entry")).collect();
+    super::room_scenes::show(s, &entries, 1);
+    for m in s.crew.members.iter_mut().filter(|m| m.job == MASTER_CREW.job) {
+        m.name = MASTER_CREW.name.into();
+    }
 }
 
 fn offered(s: &mut State) {

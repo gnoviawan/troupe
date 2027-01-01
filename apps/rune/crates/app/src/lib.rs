@@ -2259,6 +2259,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-group-new-at-once", crew::group_new_at_once_scene),
             ("crew-group-throw-away", crew::group_throw_away_scene),
             ("crew-group", crew::group_chat_scene),
+            ("crew-group-master", crew::master_in_group_scene),
             ("crew-group-phone", crew::group_chat_phone_scene),
             ("crew-group-window-buttons", crew::group_window_buttons_scene),
             ("crew-group-detailed", crew::group_detailed_scene),

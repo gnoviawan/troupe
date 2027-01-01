@@ -50,9 +50,9 @@ fn every_job_card_but_custom_has_a_person_with_its_face_and_text() {
 }
 
 #[test]
-fn no_two_people_nina_suggests_look_alike() {
+fn no_two_people_master_crew_suggests_look_alike() {
     // The same animal in the same color reads as one person at 32 px, whatever it wears.
-    let mut looks: Vec<_> = PEOPLE.iter().chain([&NINA]).map(|p| (p.face.kind, p.face.tone)).collect();
+    let mut looks: Vec<_> = PEOPLE.iter().chain([&MASTER_CREW]).map(|p| (p.face.kind, p.face.tone)).collect();
     looks.sort_unstable();
     looks.dedup();
     assert_eq!(looks.len(), PEOPLE.len() + 1);
