@@ -264,6 +264,20 @@ fn match_key(text: &str) -> String {
         .collect()
 }
 
+/// `mergeStoredNotes`: `live` over the record as another window left it. `known` are the ids the
+/// record held when this window last read or wrote it: one it holds beyond those was added
+/// elsewhere and goes on top, one it lacks was deleted elsewhere. Of two texts the later edit wins.
+#[must_use]
+pub fn merge_stored(live: &[ThreadNote], stored: &[ThreadNote], known: &std::collections::BTreeSet<String>) -> Vec<ThreadNote> {
+    let added = stored.iter().filter(|n| !known.contains(&n.id) && find_note(live, &n.id).is_none());
+    let kept = live.iter().filter_map(|note| match find_note(stored, &note.id) {
+        Some(theirs) if theirs.updated_at > note.updated_at => Some(theirs),
+        None if known.contains(&note.id) => None,
+        _ => Some(note),
+    });
+    added.chain(kept).cloned().collect()
+}
+
 /// `resolveNoteSource`: id first, then exact alphanumeric text match against loaded messages,
 /// newest first. `history_complete` decides missing versus unloaded.
 pub fn resolve_source(
@@ -278,10 +292,12 @@ pub fn resolve_source(
     if messages.is_empty() {
         return if note.source_gone { NoteSource::Gone } else { NoteSource::Unloaded };
     }
-    if let Some(id) = &note.source_message_id
-        && messages.iter().any(|m| &m.id == id)
-    {
-        return NoteSource::Live { message_id: id.clone() };
+    if let Some(id) = &note.source_message_id {
+        // An agent switch copies the message into the next chat under a spliced id.
+        let spliced = |m: &&crate::acp::types::ChatMessage| crate::acp::splice::is_splice_of(&m.id, &note.chat_id, id);
+        if let Some(m) = messages.iter().find(|m| &m.id == id).or_else(|| messages.iter().find(spliced)) {
+            return NoteSource::Live { message_id: m.id.clone() };
+        }
     }
     let key = match_key(note.excerpt.as_deref().unwrap_or(""));
     if key.chars().count() >= MIN_REANCHOR_CHARS {

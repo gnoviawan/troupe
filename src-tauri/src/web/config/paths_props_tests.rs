@@ -6,8 +6,6 @@
 //! tried. Each runs in a child process of this test binary that starts from an empty
 //! environment, so this process's environment never changes, tests that read it without a lock
 //! are not raced, and no variable another test set for itself reaches the child.
-//! The combinations with a relative value that `service_account_state_dir` still accepts are
-//! #3296 and are checked by an ignored test.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -152,14 +150,14 @@ fn all() -> impl Iterator<Item = (Value, Value)> {
         .flat_map(|xdg| VALUES.into_iter().map(move |home| (xdg, home)))
 }
 
-/// Without a relative value, the three defaults share one root.
+/// The three defaults share one root, and none is relative to the working directory (#3296).
 #[test]
 fn the_default_paths_share_one_root() {
-    check(all().filter(|&(xdg, home)| xdg != Value::Relative && home != Value::Relative));
+    check(all());
 }
 
 /// A relative `XDG_STATE_HOME` is ignored by the sessions and projects defaults, which fall
-/// back to an absolute `HOME` (#839), and a relative `HOME` by the sessions default.
+/// back to an absolute `HOME` (#839), and so is a relative `HOME`.
 #[test]
 fn relative_state_values_are_ignored_where_839_fixed_them() {
     let root = fixture_root();
@@ -171,15 +169,6 @@ fn relative_state_values_are_ignored_where_839_fixed_them() {
     let (_, sessions, projects) = resolve(Value::Relative, Value::Absolute, &root);
     assert_eq!(sessions, Some(base.join("sessions")));
     assert_eq!(projects, Some(base.join("projects.json")));
-    // A relative `HOME` never places the sessions dir either (the projects file still takes
-    // it: #3296).
-    let (_, sessions, _) = resolve(Value::Unset, Value::Relative, &root);
-    assert_eq!(sessions, None);
-}
-
-/// Every combination, relative values included.
-#[test]
-#[ignore = "#3296: service_account_state_dir accepts a relative XDG_STATE_HOME or HOME, and default_projects_file a relative HOME"]
-fn the_default_paths_share_one_root_with_relative_values() {
-    check(all());
+    let (_, sessions, projects) = resolve(Value::Unset, Value::Relative, &root);
+    assert_eq!((sessions, projects), (None, None));
 }

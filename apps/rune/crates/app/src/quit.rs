@@ -144,7 +144,7 @@ impl State {
     }
 
     /// The saves whose answer is still out.
-    fn saves_out(&self) -> usize {
+    pub(crate) fn saves_out(&self) -> usize {
         let saves = |pending: &&Pending| {
             matches!(
                 pending,
@@ -168,6 +168,8 @@ impl State {
         let own = |s: &State| {
             // Also of a file whose tab closed since.
             s.session.sync.pending.values().filter(saves).count()
+                // A note record read to save a change over it.
+                + s.session.sync.pending.values().filter(|p| matches!(p, Pending::ReadNotes(chat) if s.session.chat.notes.is_saving_after_read(chat))).count()
                 + s.session.editor_host.writing.values().sum::<usize>()
                 + s.session.editor_host.held_saves()
                 + s.composer_drafts_unsaved()

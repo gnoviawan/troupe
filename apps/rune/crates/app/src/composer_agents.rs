@@ -122,7 +122,7 @@ impl State {
         if self.composer_locked(host) {
             return true;
         }
-        log::info!("[composer] pasted an image ({} bytes) into {}", bytes.len(), host.key());
+        log::info!("[composer] pasted an image ({} bytes) into {}", bytes.len(), host.log_key());
         self.attach_pasted(host, bytes);
         true
     }

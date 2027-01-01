@@ -50,6 +50,10 @@ pub fn whole_ids_in(source: &str, names: &[&str]) -> Vec<String> {
             for end in [".clone()", ".as_str()", ".to_string()", ".0"] {
                 value = value.trim_end_matches(end);
             }
+            // The key of a composer has its chat's id in it.
+            if value.ends_with("host.key()") || value.ends_with("target.key()") {
+                return true;
+            }
             !value.contains('(') && is_id(value.rsplit('.').next().unwrap_or(value))
         })
     };
@@ -79,13 +83,25 @@ fn calls(source: &str) -> Vec<Vec<String>> {
 /// The arguments up to the closing parenthesis of a call, split at its own commas.
 fn arguments(rest: &str) -> Vec<String> {
     let (mut args, mut arg, mut depth, mut quoted, mut escaped) = (Vec::new(), String::new(), 0, false, false);
+    // What closes the raw string that is open: `"`, or `"#` after `r#"`.
+    let mut raw: Option<String> = None;
     for c in rest.chars() {
+        if let Some(end) = &raw {
+            arg.push(c);
+            if arg.ends_with(end.as_str()) {
+                raw = None;
+            }
+            continue;
+        }
         if quoted {
             quoted = escaped || c != '"';
             escaped = c == '\\' && !escaped;
         } else {
             match c {
-                '"' => quoted = true,
+                '"' => match arg.trim_start().strip_prefix('r') {
+                    Some(hashes) if hashes.chars().all(|c| c == '#') => raw = Some(format!("\"{hashes}")),
+                    _ => quoted = true,
+                },
                 '(' | '[' | '{' => depth += 1,
                 ')' if depth == 0 => break,
                 ')' | ']' | '}' => depth -= 1,

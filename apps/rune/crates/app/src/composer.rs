@@ -40,6 +40,14 @@ impl Host {
             Host::Launcher(id) => format!("composer-launcher-{id}"),
         }
     }
+
+    /// [`Host::key`] for the log, which never holds a whole id.
+    pub fn log_key(&self) -> String {
+        match self {
+            Host::Chat(id) => format!("composer-chat-{}", redact_session_id(id)),
+            Host::Launcher(id) => format!("composer-launcher-{}", redact_session_id(id)),
+        }
+    }
 }
 
 /// The chat dock's horizontal gutters (20 points each, at or above React's 400-point pane
@@ -759,7 +767,7 @@ impl State {
                 return self.slash_option_pick(host, trigger.range, &item.row, tx);
             }
         };
-        log::info!("[composer] pill {:?} into {}", pill_kind(&pill), host.key());
+        log::info!("[composer] pill {:?} into {}", pill_kind(&pill), host.log_key());
         let draft = self.draft_mut(host);
         field::put_pill(&mut draft.edit, trigger.range, &pill);
         // A pick edits a recalled prompt: the browse ends, so an undo cannot bring it back.

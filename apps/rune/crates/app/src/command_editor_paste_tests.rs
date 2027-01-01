@@ -23,7 +23,7 @@ fn lifecycle(kind: &str, generation: Option<u64>) -> Output {
 }
 
 /// A desktop runtime showing live terminal `pty-1` at a trusted prompt, the editor focused.
-fn at_prompt() -> rune::Runtime<crate::State> {
+pub(crate) fn at_prompt() -> rune::Runtime<crate::State> {
     let mut s = crate::tests::showing_alpha();
     s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
     s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });

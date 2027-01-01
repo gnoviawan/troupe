@@ -40,6 +40,9 @@ fn the_scan_tells_a_whole_id_from_a_cut_one() {
         r#"warn!(session_id, "refused");"#,
         r##"log::info!(r#"open "{session_id}""#);"##,
         r#"log::info!(r"open {session_id}");"#,
+        r##"log::info!(r#"open ") {session_id}"#);"##,
+        r#"log::info!(r"a\", r"{session_id}");"#,
+        r#"log::info!("{} files in {}", files.len(), self.host.key());"#,
         "info!(\n    \"open {} of {}\",\n    &chat_id.clone(),\n    host\n);",
     ] {
         assert!(whole(bad), "{bad}");
@@ -50,6 +53,8 @@ fn the_scan_tells_a_whole_id_from_a_cut_one() {
         r#"log::info!("{sessions} chats, session_id is missing");"#,
         r#"log::warn!("failed: {}", scrub(&error, &session_id));"#,
         r#"let session_id = open(session_id);"#,
+        r##"log::info!(r#"a "quoted" word"#); open("{session_id}");"##,
+        r#"log::info!("{} files in {}", files.len(), host.log_key());"#,
         r#"let session = redact_session_id(&id); log::info!("open {session}");"#,
     ] {
         assert!(!whole(good), "{good}");

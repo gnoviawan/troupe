@@ -138,3 +138,35 @@ fn listed_rows_fill_the_index_so_an_unopened_chain_is_deleted_whole() {
     state.adopt_listed_index(&rows);
     assert_eq!(state.session_index.len(), 2);
 }
+
+/// A chat's notes are looked up by its conversation. A quick chat has no project, which the host and this window write differently.
+#[test]
+fn a_conversation_is_found_in_the_index_the_hosts_list_and_a_live_switch() {
+    let mut state = State {
+        session_index: vec![
+            row(json!({ "id": "b", "projectId": "" })),
+            row(json!({ "id": "q", "projectId": "p" })),
+            row(json!({ "id": "z", "projectId": "", "continuedFrom": "y" })),
+        ]
+        .into(),
+        ..State::default()
+    };
+    let listed = [
+        row(json!({ "id": "a", "projectId": "__unassigned__", "createdAt": 1.0 })),
+        row(json!({ "id": "b", "projectId": "__unassigned__", "createdAt": 2.0, "continuedFrom": "a" })),
+        row(json!({ "id": "y", "projectId": "__unassigned__", "createdAt": 1.0 })),
+        row(json!({ "id": "r", "projectId": "other", "createdAt": 3.0, "continuedFrom": "q" })),
+    ];
+    assert_eq!(state.conversation_member_ids("b", &[]), ["b"]);
+    assert_eq!(state.conversation_member_ids("b", &listed), ["a", "b"]);
+    assert_eq!(state.conversation_member_ids("z", &listed), ["y", "z"], "the host doesn't list the new chat yet");
+    assert_eq!(state.conversation_member_ids("q", &listed), ["q"], "a chat of another project is not part of it");
+    assert_eq!(state.conversation_member_ids("unknown", &listed), ["unknown"]);
+    state.book.switch.live_sources.insert("c".into(), ("b".into(), json!({})));
+    for id in ["a", "b", "c"] {
+        assert_eq!(state.conversation_member_ids(id, &listed), ["a", "b", "c"], "from {id}");
+    }
+    // Switched again before the host lists any of the new chats.
+    state.book.switch.live_sources.insert("bb".into(), ("c".into(), json!({})));
+    assert_eq!(state.conversation_member_ids("bb", &listed), ["a", "b", "c", "bb"]);
+}
