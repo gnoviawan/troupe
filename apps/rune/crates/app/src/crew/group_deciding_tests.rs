@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use super::ROW;
 use crate::crew::code_scenes::group_tab;
 use crate::crew::deciding_scenes as scenes;
+use crate::crew::group_transcript::place;
 use crate::crew::room_scenes::{message, show, turn};
 use crate::crew_rooms_tests::{at_end, rect, rest, scene, update, update_in_place};
 use crate::crew_routines_tests::{answer, calls};
@@ -102,6 +103,11 @@ fn reads(rt: &Runtime<State>) -> (Option<String>, Vec<(String, String)>) {
     let name = all.iter().find(|e| e.role == "status").and_then(|e| e.label.clone());
     let shown = all.iter().filter(|e| e.opacity > 0.5).filter_map(|e| Some((reader(&e.path)?, e.text.clone()?)));
     (name, shown.filter(|(_, sign)| model::crew_signs::all().contains(&sign.as_str())).collect())
+}
+
+/// How many of the emoji in the row change, each of a face counted.
+fn loops(rt: &Runtime<State>) -> usize {
+    rt.elements().iter().filter(|e| !e.exiting && e.path.contains(ROW) && e.loop_phase.is_some()).count()
 }
 
 /// The turn whose face and sign `path` is of.
@@ -203,8 +209,7 @@ fn the_emoji_change_in_their_place_and_only_where_motion_is_not_reduced() {
             };
             let (before, row, signs) = (places(&rt), rect(&rt, ROW), reads(&rt).1);
             assert_eq!(before.len(), 4, "{size:?}");
-            let loops = rt.elements().iter().filter(|e| !e.exiting && e.path.contains(ROW) && e.loop_phase.is_some()).count();
-            assert_eq!(loops, if still { 0 } else { 9 }, "{size:?} {still}");
+            assert_eq!(loops(&rt), if still { 0 } else { 9 }, "{size:?} {still}");
             let mut changed = false;
             for _ in 0..60 {
                 rt.frame(0.05);
@@ -280,12 +285,18 @@ fn one_answer_of_three_is_all_that_stays() {
 
 const OLD: &str = "Last week in short. ";
 
+/// What the person wrote later than the first message.
+fn wrote(seq: i64, id: &str, text: &str, at: i64) -> Value {
+    let mut message = message(text, &json!([]));
+    for (key, value) in [("id", json!(id)), ("seq", json!(seq)), ("rev", json!(seq)), ("at", json!(at))] {
+        message[key] = value;
+    }
+    message
+}
+
 /// A talk that is longer than the window, at whose end `names` read a second message.
 fn long(s: &mut State, names: &[(i64, &str)]) {
-    let mut asks = message("And what is open for Sunday?", &json!([]));
-    for (key, value) in [("id", json!("m2")), ("seq", json!(3)), ("rev", json!(3)), ("at", json!(SECOND))] {
-        asks[key] = value;
-    }
+    let asks = wrote(3, "m2", "And what is open for Sunday?", SECOND);
     let mut entries = vec![message("@Bima how was last week?", &json!(["bima"])), turn(2, "t-old", "Bima", &json!({"text": OLD.repeat(400)})), asks];
     entries.extend(names.iter().map(|(seq, name)| heard(*seq, name, "m2", &runs(*seq))));
     show(s, &entries, names.len() as u32);
@@ -303,6 +314,30 @@ fn one_code(s: &mut State) {
     group_tab(s, one);
 }
 
+/// The same after so many messages that only those near the view are laid out.
+fn far(s: &mut State, names: &[(i64, &str)]) {
+    let old = (1..=60).map(|n| wrote(n, &format!("f{n}"), &format!("Order {n} is packed."), SECOND - (61 - n) * 60_000));
+    let asks = wrote(61, "m2", "And what is open for Sunday?", SECOND);
+    let reads = names.iter().map(|(seq, name)| heard(*seq, name, "m2", &runs(*seq)));
+    show(s, &old.chain([asks]).chain(reads).collect::<Vec<_>>(), names.len() as u32);
+}
+
+fn far_one(s: &mut State) {
+    far(s, &[(62, "Mia")]);
+}
+
+fn far_three(s: &mut State) {
+    far(s, &[(62, "Mia"), (63, "Raka"), (64, "Nina")]);
+}
+
+fn far_one_code(s: &mut State) {
+    group_tab(s, far_one);
+}
+
+fn far_three_code(s: &mut State) {
+    group_tab(s, far_three);
+}
+
 fn in_place(of: Scene, size: (f32, f32)) -> Runtime<State> {
     let mut rt = runtime_with(live(of), size);
     rest(&mut rt);
@@ -318,7 +353,8 @@ fn stands(rt: &Runtime<State>) -> [f32; 4] {
 /// away at the end of a talk.
 #[test]
 fn nothing_moves_when_the_first_word_takes_the_row() {
-    for (of, size) in [(one as Scene, DESKTOP), (one, PHONE), (one_code, DESKTOP), (one_code, PHONE)] {
+    let scenes = [one as Scene, one_code, far_one, far_one_code];
+    for (of, size) in scenes.into_iter().flat_map(|of| [(of, DESKTOP), (of, PHONE)]) {
         let mut rt = in_place(of, size);
         let (before, row) = (stands(&rt), rect(&rt, ROW));
         update_in_place(&mut rt, |s| hears(s, &[], &[("t-mia", "Only the milk.")]));
@@ -326,6 +362,38 @@ fn nothing_moves_when_the_first_word_takes_the_row() {
         let (after, first) = (stands(&rt), rect(&rt, "crew-group-turn-t-mia"));
         assert!((before[1] - after[1]).abs() < 3.0, "{size:?}: {before:?} {after:?}");
         assert!((row[1] - first[1]).abs() < 3.0 && (row[3] - first[3]).abs() < 3.0, "{size:?}: {row:?} {first:?}");
+    }
+}
+
+/// It is a row like the others there: nothing of it is laid out or changes while it is out of view,
+/// and a jump to its place finds it as it was.
+#[test]
+fn a_long_talk_has_the_row_at_its_end_and_only_there() {
+    let scope = model::crew_rooms::scope("shop-team");
+    for (of, size) in [(far_three as Scene, DESKTOP), (far_three, PHONE), (far_three_code, DESKTOP), (far_three_code, PHONE)] {
+        let mut rt = in_place(of, size);
+        assert!(!present(&rt, "crew-group-message-f1"), "{size:?}: only the rows near the view are laid out");
+        assert_eq!(reads(&rt).0.as_deref(), Some("Mia, Raka and Nina are reading it"), "{size:?}");
+        assert_eq!(loops(&rt), 9, "{size:?}");
+        let row = rect(&rt, ROW);
+        for _ in 0..400 {
+            if present(&rt, "crew-group-message-f1") {
+                break;
+            }
+            rt.wheel(size.0 * 0.55, size.1 * 0.45, 120.0);
+            rt.frame(0.016);
+        }
+        rest(&mut rt);
+        assert!(present(&rt, "crew-group-message-f1") && !present(&rt, ROW), "{size:?}");
+        assert_eq!(loops(&rt), 0, "{size:?}");
+        // Somebody decides while it is out of view.
+        update_in_place(&mut rt, |s| hears(s, &[heard(63, "Raka", "m2", &quiet(70))], &[]));
+        rt.update(|_, tx| tx.scroll_key_to(place(&scope, ROW), 0.0));
+        rest(&mut rt);
+        assert!(at_end(&rt), "{size:?}");
+        assert_eq!((reads(&rt).0.as_deref(), loops(&rt)), (Some("Mia and Nina are reading it"), 6), "{size:?}");
+        let again = rect(&rt, ROW);
+        assert!((row[1] - again[1]).abs() < 1.0 && row[3] == again[3], "{size:?}: {row:?} {again:?}");
     }
 }
 
