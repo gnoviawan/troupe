@@ -10,6 +10,7 @@ import dev.usetroupe.android.core.data.domain.SubmitResult
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.drafts.DraftKeeper
 import dev.usetroupe.android.drafts.DraftKey
+import dev.usetroupe.android.drafts.DraftStore
 import dev.usetroupe.android.drafts.FileDraftStore
 import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.FakeWorkspace
@@ -38,6 +39,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import okio.Path.Companion.toOkioPath
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -171,6 +173,33 @@ class DraftsTest {
         val after = App(this)
         after.open("c1")
         assertEquals("typed just now", after.field.text)
+    }
+
+    @Test
+    fun leavingTheAppIsDoneOnceEveryDraftIsOnTheDisk() = runTest(main.dispatcher) {
+        val files = FileDraftStore(temp.root.toOkioPath(), io = main.dispatcher)
+        val free = CompletableDeferred<Unit>()
+        val busy = object : DraftStore by files {
+            override suspend fun write(key: DraftKey, draft: ComposerDraft, host: String?) {
+                free.await()
+                files.write(key, draft, host)
+            }
+        }
+        val keeper = DraftKeeper(busy, backgroundScope)
+        val (one, two) = listOf("c1", "c2").map { DraftKey.Chat(Fixtures.HOST_A, it) }
+        keeper.changed(one, ComposerDraft("one"))
+        keeper.changed(two, ComposerDraft("two"))
+
+        val done = keeper.flush()
+        advanceTimeBy(5_000)
+        keeper.changed(one, ComposerDraft("one more"))
+        runCurrent()
+        assertFalse(done.isCompleted)
+
+        free.complete(Unit)
+        advanceTimeBy(1_000)
+        assertTrue(done.isCompleted)
+        assertEquals(listOf("one more", "two"), listOf(one, two).map { files.read(it)?.text })
     }
 
     @Test
