@@ -389,7 +389,7 @@ describe('ShellRail', () => {
       expect(tooltip.parentElement).toHaveAttribute('data-side', 'bottom')
     })
 
-    it('has an icon-only footer: four 32px buttons in one row at the left (Paper 2.2)', () => {
+    it('has an icon-only footer: four 32px buttons at the left, Collapse all at the right end', () => {
       renderRail()
       const settings = screen.getByRole('button', { name: 'Settings' })
       expect(settings).toHaveClass('size-8')
@@ -414,7 +414,8 @@ describe('ShellRail', () => {
         'Settings',
         'Report a bug',
         'Color themes',
-        'Open keyboard shortcuts menu'
+        'Open keyboard shortcuts menu',
+        'Collapse all sections'
       ])
       expect(
         within(footer).queryByRole('button', { name: 'Expand or collapse projects' })
