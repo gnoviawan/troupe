@@ -72,15 +72,6 @@ pub struct SubagentsUi {
     pub menu: Option<String>,
     /// The profile the delete confirm names.
     pub deleting: Option<String>,
-    /// The profile whose model chip's panel is open.
-    pub model_menu: Option<String>,
-    /// The open profile panel's state (one panel is open at a time) and its search field.
-    pub panel: model::selector::PanelUiState,
-    /// The open panel's flyout focus has been inside (`selector_flyout_focus_tick`).
-    pub flyout_focused: Option<String>,
-    pub search: TextEdit,
-    /// Where the panel's sign-in fields point; a profile's panel never shows them.
-    pub unused_field: TextEdit,
     /// The profile whose Mode menu is open.
     pub mode_menu: Option<String>,
     /// The open row's name and note fields.

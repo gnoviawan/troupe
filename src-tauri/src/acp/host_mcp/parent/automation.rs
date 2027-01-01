@@ -451,6 +451,9 @@ fn save_proposal(
                 proposed.id
             );
         }
+        if let Some(chat) = &from.chat_id {
+            crate::crew::rooms::left_something_in(chat);
+        }
     }
     if is_new {
         service.announce_proposal(&proposed, name);

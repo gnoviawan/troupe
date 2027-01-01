@@ -127,6 +127,32 @@ fn worktree_row_texts() -> Vec<(String, [f32; 4])> {
         .collect()
 }
 
+/// Hovered, a long branch gives way to the fold toggle, which stays clear of the row's actions.
+#[test]
+fn a_long_branch_ends_before_the_fold_toggle() {
+    fn view(_: &(), _: &mut rune::Cx<()>) -> rune::El {
+        let t = theme::tokens("termul", true);
+        let fold = rune::el().key("fold").size(20.0, 24.0);
+        let actions = super::RowActions { shown: true, fold: Some(fold) };
+        let branch = "feature/a-branch-name-far-too-long-for-the-rail";
+        project_row(t, "alpha", rune::el().w(16.0).h(16.0), true, false, None, Some(branch), Some(actions), |_: &mut ()| {})
+    }
+    let mut rt = Runtime::new((), view, (248.0, 30.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    let elements = rt.elements();
+    let find = |key: &str| elements.iter().find(|e| e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("no {key}"));
+    let fold = find("fold").rect;
+    let pick = find("worktree-branch-faded");
+    let end = |r: [f32; 4]| r[0] + r[2];
+    for e in elements.iter().filter(|e| e.path.starts_with(&pick.path)) {
+        assert!(end(e.rect) <= fold[0] + 0.5, "the branch ends before the toggle: {:?} {fold:?}", e.rect);
+    }
+    let name = find("rail-project-name-faded");
+    let alpha = elements.iter().find(|e| e.path.starts_with(&name.path) && e.text.as_deref() == Some("alpha")).expect("the name");
+    assert!(alpha.rect[2] > 20.0, "the short name stays whole: {:?}", alpha.rect);
+    assert!(end(fold) <= end(name.rect) - super::rail::ROW_ACTIONS_CLEAR + 0.5, "clear of the actions: {fold:?}");
+}
+
 #[test]
 fn a_picked_worktree_row_keeps_the_project_name_before_the_branch() {
     let texts = worktree_row_texts();

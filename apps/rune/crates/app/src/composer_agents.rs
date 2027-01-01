@@ -1,6 +1,7 @@
 //! The composer's agent: the one a chip names (`useComposerAgent`), the launcher's pick
 //! (`agents/last-selected`), and whether it takes pasted images (`imageCapable`).
 
+use model::log_ids::redact_session_id;
 use rune::{ClipboardContent, Tx};
 use serde_json::Value;
 
@@ -122,7 +123,7 @@ impl State {
         if self.composer_locked(host) {
             return true;
         }
-        log::info!("[composer] pasted an image ({} bytes) into {}", bytes.len(), host.key());
+        log::info!("[composer] pasted an image ({} bytes) into {}", bytes.len(), host.log_key());
         self.attach_pasted(host, bytes);
         true
     }
@@ -146,7 +147,7 @@ impl State {
             if self.pick_switch_model(session, id) {
                 return;
             }
-            log::info!("[composer] chat {session} model: {id}");
+            log::info!("[composer] chat {session} model: {id}", session = redact_session_id(&session));
             self.acp_step(model::acp::Event::PickModel(session.clone(), id.to_owned(), None));
             return;
         }

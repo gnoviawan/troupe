@@ -23,6 +23,7 @@ pub struct Missed {
 pub struct Asked {
     /// The turn that answers it.
     pub turn: String,
+    pub member: String,
     pub name: String,
     /// `None` when it had not answered as the asking turn started.
     pub answer: Option<Read>,
@@ -173,7 +174,7 @@ impl RoomStore {
         let db = self.db.lock();
         let seen = seen(&db, turn, chat)?;
         let mut query = db.prepare_cached(
-            "SELECT id, member_name, posted_rev FROM entry
+            "SELECT id, member_id, member_name, posted_rev FROM entry
              WHERE request_id = ?1 AND cause = 'message' AND follows IS NULL AND member_id <> ?2
              AND (state IN ('queued', 'running') OR (state = 'done' AND text IS NOT NULL))
              ORDER BY seq",
@@ -183,6 +184,7 @@ impl RoomStore {
                 let posted: Option<i64> = row.get("posted_rev")?;
                 Ok(Asked {
                     turn: row.get("id")?,
+                    member: row.get("member_id")?,
                     name: row.get("member_name")?,
                     answer: posted.filter(|rev| *rev < turn.start_rev).map(|rev| {
                         if rev > seen {

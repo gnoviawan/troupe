@@ -1,4 +1,4 @@
-//! The `crew_hand_off` and `crew_look_back` tools: forward the input to the
+//! The `crew_hand_off`, `crew_look_back` and `crew_projects` tools: forward the input to the
 //! parent and return its reply.
 
 use rmcp::handler::server::wrapper::Parameters;
@@ -7,8 +7,8 @@ use rmcp::{tool, tool_router};
 
 use super::TermulPlanServer;
 use crate::acp::host_mcp::crew_tools::{
-    HandOffInput, LookBackInput, HAND_OFF_DESCRIPTION, HAND_OFF_LATE, LOOK_BACK_DESCRIPTION,
-    LOOK_BACK_LATE,
+    HandOffInput, LookBackInput, ProjectsInput, HAND_OFF_DESCRIPTION, HAND_OFF_LATE,
+    LOOK_BACK_DESCRIPTION, LOOK_BACK_LATE, PROJECTS_DESCRIPTION, PROJECTS_LATE,
 };
 use crate::acp::host_mcp::{FrameKind, FrameRequest};
 
@@ -49,6 +49,20 @@ impl TermulPlanServer {
             ..self.frame(FrameKind::CrewLookBack)
         };
         self.text_call_or("crew_look_back", request, ROUND_TRIP, LOOK_BACK_LATE)
+            .await
+    }
+
+    #[tool(
+        name = "crew_projects",
+        description = PROJECTS_DESCRIPTION,
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn crew_projects(&self, Parameters(input): Parameters<ProjectsInput>) -> CallToolResult {
+        let request = FrameRequest {
+            crew_projects: Some(input),
+            ..self.frame(FrameKind::CrewProjects)
+        };
+        self.text_call_or("crew_projects", request, ROUND_TRIP, PROJECTS_LATE)
             .await
     }
 }

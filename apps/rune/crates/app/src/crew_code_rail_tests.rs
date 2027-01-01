@@ -68,6 +68,49 @@ fn code_crew_collapses_and_persists_in_the_device_crew_record() {
     assert!(present(&rt, "crew-member-mia"));
 }
 
+/// The footer's Collapse all folds Crew with the other sections, and brings it back only when it
+/// was the one that folded it.
+#[test]
+fn collapse_all_folds_crew_with_the_other_sections() {
+    let saved = |rt: &mut rune::Runtime<State>, call: u64| {
+        set(rt, move |s| s.apply(Output::Reply { call, result: Ok(None) }));
+    };
+    let crew_call = |rt: &rune::Runtime<State>| {
+        let calls = rt.state.session.sync.sent.iter().rev();
+        calls
+            .filter_map(|c| match c {
+                Command::Call { call, payload, .. } if payload["key"].as_str().is_some_and(|key| key.ends_with("/crew/workspace")) => Some(*call),
+                _ => None,
+            })
+            .next()
+            .expect("Crew's fold is saved")
+    };
+    let mut rt = runtime_with(code(), (1280.0, 800.0));
+    tap(&mut rt, "rail-collapse-sections");
+    assert!(!present(&rt, "crew-member-mia"));
+    assert!(rt.state.rail_section_folded("projects"));
+
+    // A second press before the save is answered would leave Crew behind.
+    tap(&mut rt, "rail-collapse-sections");
+    assert!(rt.state.rail_section_folded("projects"));
+    let call = crew_call(&rt);
+    saved(&mut rt, call);
+    tap(&mut rt, "rail-collapse-sections");
+    assert!(present(&rt, "crew-member-mia"));
+    assert!(!rt.state.rail_section_folded("projects"));
+    let call = crew_call(&rt);
+    saved(&mut rt, call);
+
+    tap(&mut rt, "code-crew-toggle");
+    let call = crew_call(&rt);
+    saved(&mut rt, call);
+    for _ in 0..2 {
+        tap(&mut rt, "rail-collapse-sections");
+    }
+    assert!(!present(&rt, "crew-member-mia"), "folded by hand before");
+    assert!(!rt.state.rail_section_folded("projects"));
+}
+
 #[test]
 fn code_member_open_uses_the_home_request_and_a_detailed_code_tab() {
     let mut s = code();

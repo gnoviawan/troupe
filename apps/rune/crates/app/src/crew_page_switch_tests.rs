@@ -189,6 +189,7 @@ fn the_settings_open_in_one_frame() {
 #[test]
 fn the_apps_open_in_one_frame() {
     there_and_back(|s| s.open_crew_apps(None), "crew-apps-page");
+    there_and_back(State::open_crew_projects, "crew-projects-page");
     everywhere(on_today, |rt| {
         lands(rt, |s| s.open_crew_approvals(), "crew-approvals-page", "crew-today");
         lands(rt, |s| s.open_crew_apps(None), "crew-apps-page", "crew-approvals-page");

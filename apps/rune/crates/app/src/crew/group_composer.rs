@@ -7,8 +7,9 @@ use model::crew::CrewMemberView;
 use model::crew_box_words as words;
 use model::crew_group_files::MAX_FILES;
 use model::crew_groups::CrewGroupView;
+use model::crew_hearing::Hears;
 use model::crew_places::Seat;
-use model::crew_rooms::{self, MAX_MENTIONS, TurnState};
+use model::crew_rooms::{self, MAX_MENTIONS, Turn, TurnState};
 use rune::{El, Key, KeyEvent, Mods, col, el, row, text, text_input};
 use theme::Tokens;
 use theme::icons as i;
@@ -27,6 +28,7 @@ use ui::{Button, ButtonSize, ButtonVariant};
 
 use super::group_file_view;
 use super::group_transcript::portrait;
+use super::group_turn::deciding;
 use super::rooms::GroupRoom;
 use super::take_back::{self, LastMessage};
 use super::talk::Look;
@@ -209,33 +211,39 @@ fn strip(s: &State, group: &CrewGroupView, room: &GroupRoom, (message, mentions)
     }
     let named: Vec<&CrewMemberView> = mentions.iter().filter_map(|id| s.crew.members.iter().find(|m| m.id == *id)).collect();
     let lead = s.group_lead(group);
-    let who: Vec<&CrewMemberView> = if named.is_empty() { lead.into_iter().collect() } else { named.clone() };
-    let works = |m: &CrewMemberView| {
-        room.room.turns().any(|turn| turn.state == TurnState::Running && turn.member_id == m.id) || takes_no_more(s, m)
+    let hears = Hears::of(group, lead.map(|m| m.name.as_str()));
+    let who: Vec<&CrewMemberView> = match hears {
+        _ if !named.is_empty() => named.clone(),
+        Hears::Everyone => group.lead_first().filter_map(|id| s.crew.members.iter().find(|m| m.id == id)).collect(),
+        Hears::Lead(_) | Hears::Nobody => lead.into_iter().collect(),
     };
+    // Who only reads the last message has done so by the time that the next one goes.
+    let (reads, runs): (Vec<&Turn>, Vec<&Turn>) =
+        room.room.turns().filter(|turn| turn.state == TurnState::Running).partition(|turn| deciding::only_reads(s, room, turn));
+    let reads: Vec<&str> = reads.iter().filter_map(|turn| turn.chat_id.as_deref()).collect();
+    let works = |m: &CrewMemberView| runs.iter().any(|turn| turn.member_id == m.id) || takes_no_more(s, m, &reads);
     let names = |of: &[&CrewMemberView]| of.iter().map(|m| m.name.clone()).collect::<Vec<_>>();
     let busy: Vec<&CrewMemberView> = who.iter().copied().filter(|m| works(m)).collect();
     let (named, busy) = (names(&named), names(&busy));
     let named: Vec<&str> = named.iter().map(String::as_str).collect();
     let busy: Vec<&str> = busy.iter().map(String::as_str).collect();
     let paused = s.crew.paused_at(crate::ids::now_ms() as u64);
-    let lead = lead.map(|m| m.name.as_str());
     let strip = Strip {
         faces: who.iter().take(3).map(|m| super::member_view::avatar(s, m, 16.0, ui::crew_face::Motion::Still)).collect(),
-        ..line(words::group(&named, lead, &busy, paused), false)
+        ..line(words::group(&named, hears, &busy, paused), false)
     };
-    fit(strip, words::group_short(&named, lead, &busy, paused))
+    fit(strip, words::group_short(&named, hears, &busy, paused))
 }
 
 /// Whether the host lets `m` start nothing more in a group now. Their own chat holds that up only
 /// for who does one thing at a time, and so does a chat that waits for the user. On an older host
-/// that is everybody.
-fn takes_no_more(s: &State, m: &CrewMemberView) -> bool {
+/// that is everybody. In the chats of `reads` they only read a message.
+fn takes_no_more(s: &State, m: &CrewMemberView, reads: &[&str]) -> bool {
     let one = m.one_at_a_time() != Some(false);
     let works = |seat: &Seat<'_>| {
         s.chat_turn_busy(seat.chat) && (one || !(seat.is_personal() || s.chat_needs_you(seat.chat, false)))
     };
-    let its = s.crew.seats().filter(|seat| seat.member.is_some_and(|member| member.id == m.id));
+    let its = s.crew.seats().filter(|seat| seat.member.is_some_and(|member| member.id == m.id) && !reads.contains(&seat.chat));
     its.filter(works).count() >= if one { 1 } else { MOST_AT_ONCE }
 }
 

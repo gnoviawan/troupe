@@ -553,7 +553,7 @@ fn an_idea_goes_to_the_member_whose_job_it_came_from() {
     crew::today_first_day_scene(&mut s);
     let mut rt = runtime_with(s, DESKTOP);
     let shows = |rt: &rune::Runtime<State>, words: &str| rt.elements().iter().any(|e| e.text.as_deref() == Some(words));
-    assert!(shows(&rt, "Goes to Nina"), "typed words go to the chief of staff");
+    assert!(shows(&rt, "Goes to Master Crew"), "typed words go to the chief of staff");
     let chip = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("crew-today-try-1")).expect("the idea");
     assert_eq!(chip.label.as_deref(), Some("Try: A post for this week, goes to Raka"));
     tap(&mut rt, "crew-today-try-1");
@@ -578,7 +578,7 @@ fn an_idea_goes_to_nobody_else_when_its_member_leaves() {
     assert!(shows(&rt, "Whoever you asked left the crew."));
     let _ = rt.try_click("crew-today-ask-send");
     rt.state.send_today_ask();
-    assert!(opens(&rt.state).is_empty(), "Nina does not get what was meant for Raka");
+    assert!(opens(&rt.state).is_empty(), "Master Crew does not get what was meant for Raka");
     assert_eq!(rt.state.crew_ui.intro.ask.text, "A post for this week");
 
     tap(&mut rt, "crew-today-ask");
@@ -589,7 +589,7 @@ fn an_idea_goes_to_nobody_else_when_its_member_leaves() {
         }
     }
     assert_eq!(rt.state.crew_ui.intro.ask.text, "");
-    assert!(shows(&rt, "Goes to Nina"), "an empty field starts over");
+    assert!(shows(&rt, "Goes to Master Crew"), "an empty field starts over");
 }
 
 #[test]
@@ -668,7 +668,7 @@ fn every_scene_draws_on_a_desktop_and_a_phone() {
         (crew::hire_no_apps_scene, "crew-hire-browse-apps"),
         (crew::hire_no_agent_scene, "crew-hire-install-agent"),
         (crew::first_chat_scene, "crew-hired-marker-turn:hired"),
-        (crew::today_first_day_scene, "crew-today-hello-nina"),
+        (crew::today_first_day_scene, "crew-today-hello-master-crew"),
     ];
     for size in [DESKTOP, PHONE] {
         for (scene, key) in scenes {

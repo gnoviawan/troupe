@@ -33,6 +33,11 @@ impl PtyManager {
             .try_reserve_terminal_slot(&id, None)
             .map_err(|limit| limit.to_string())?;
         let claim = self.claims.issue(&id, None);
+        let mut claim_guard = ClaimRollbackGuard {
+            claims: &self.claims,
+            terminal_id: id.clone(),
+            active: true,
+        };
         let ExternalTerminal {
             reader,
             writer,
@@ -124,6 +129,7 @@ impl PtyManager {
         *instance.flusher_handle.lock().await = Some(flusher_task);
 
         self.terminals.write().insert(id.clone(), instance);
+        claim_guard.commit();
         self.exit_code_tracker.initialize_terminal(&id);
         log::info!("[PtyManager] Adopted external terminal {}", id);
 
@@ -148,6 +154,6 @@ impl PtyManager {
         if instance.project_id.is_some() {
             return None;
         }
-        Some(self.claims.issue(id, None))
+        self.issue_claim(&instance)
     }
 }

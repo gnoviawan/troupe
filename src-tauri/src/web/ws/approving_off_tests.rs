@@ -574,6 +574,19 @@ async fn a_folder_can_be_taken_from_a_member_but_not_given_or_put_back() {
     assert_eq!(count(), 0);
 }
 
+/// Everybody's agent opens its folder from then on.
+#[tokio::test]
+async fn no_project_can_be_given_to_the_crew() {
+    let phone = phone();
+    let env = &phone.env;
+    let store = crate::crew::installed_for_test();
+    let add = json!({ "projects": ["gate-project"] });
+    assert!(refused(send(env, "crew_projects_set", "projects-1", add).await));
+    assert!(store.state().projects.is_empty());
+    let none = json!({ "projects": [] });
+    assert_eq!(send(env, "crew_projects_set", "projects-2", none).await, None);
+}
+
 /// Who connects a phone gives somebody a way to write. Ending that, or making
 /// it quiet, is open to every device that may change something.
 #[tokio::test]

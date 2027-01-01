@@ -300,7 +300,7 @@ impl State {
                 return;
             }
         };
-        log::info!("[crew.intro] first message to {chat}");
+        log::info!("[crew.intro] first message to {chat}", chat = model::log_ids::redact_session_id(&chat));
         self.start_auto_resume(&chat);
         let before = self.latest_turn(&chat);
         self.session.composer.rejected = false;

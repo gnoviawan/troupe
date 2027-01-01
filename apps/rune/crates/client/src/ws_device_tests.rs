@@ -700,3 +700,34 @@ fn a_signed_in_url_does_not_lock_out_a_new_identity_there() {
         "{out:?}"
     );
 }
+
+/// `host_pin_props_tests.rs`: every address, expected host and challenge.
+#[test]
+fn a_signature_leaves_on_ws_only_for_the_host_the_config_is_for() {
+    use crate::host_pin_props_tests::{A, B, cases};
+    for case in cases() {
+        let mut host = paired_host();
+        for id in [A, B] {
+            let mut record = crate::device::generate_device_key().unwrap();
+            record.host_public_spki = Some(HOST_KEY.into());
+            record.credential = Some(format!("credential-{id}"));
+            record.device_id = Some("registry-device".into());
+            host.store.install(id, record);
+        }
+        let config = Config { base_url: case.base_url(), expected_host_id: case.expected.map(str::to_owned), ..host.client.config().clone() };
+        host.client = WsClient::new(config);
+        host.open();
+        let mut named = challenge();
+        named["payload"]["hostId"] = json!(case.challenge);
+        host.frame(named);
+        let sent: Vec<Value> = host.sent.iter().map(|frame| frame["payload"].clone()).collect();
+        if case.allowed() {
+            assert_eq!(sent.len(), 1, "{case:?}");
+            assert_eq!(sent[0]["credential"], format!("credential-{}", case.challenge), "{case:?}");
+            assert!(sent[0]["signature"].is_string(), "{case:?}");
+        } else {
+            assert!(sent.is_empty(), "{case:?}: {sent:?}");
+        }
+        assert!([A, B].iter().all(|id| host.store.load(id).is_some()), "{case:?}: a credential is gone");
+    }
+}

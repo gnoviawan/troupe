@@ -51,6 +51,7 @@ fn only_what_is_known_to_read_changed_nothing() {
         ("ToolSearch", "other"),
         ("mcp__troupe__crew_until_done", "other"),
         ("troupe.crew_look_back", "other"),
+        ("mcp__troupe__crew_projects", "other"),
     ] {
         assert_eq!(after(tool(title, kind)), cut_off(false), "{title}");
     }

@@ -31,7 +31,7 @@ fn written(s: &mut State, group: &str) {
     form.message_changed();
 }
 
-/// `--scene crew-routine-group-new`: a new routine for Shop team, where Raka decides who answers.
+/// `--scene crew-routine-group-new`: a new routine for Shop team, where Raka answers as the lead.
 pub fn new_scene(s: &mut State) {
     schedule_group_scene(s);
     written(s, "shop-team");

@@ -363,3 +363,33 @@ async fn four_who_write_cost_a_phone_less_than_their_chats_would() {
     let (bytes, chats) = (reader.bytes, pieces * (200 + CHUNK.len()));
     assert!(bytes < chats / 2, "{bytes} bytes, {chats} in the chats");
 }
+
+/// She says that she looks, and finds nothing worth a word. Her helper's report
+/// was for her alone then.
+#[tokio::test]
+async fn late_work_that_ends_with_nothing_to_add_goes_from_the_talk() {
+    let host = host_with_history(&["ana"], "ana").await;
+    let (turns, mut ends) = holds(2);
+    host.agent("ana", turns);
+    let turn = host.send("Check the orders", &[]).remove(0);
+    host.runs(&turn).await;
+    host.say("ana", "My helper looks. ");
+    release(&mut ends);
+    host.ended(&turn.id).await;
+
+    host.goes_on("ana", "subagent-wake-1").await;
+    host.say("ana", "I read what it found. ");
+    let late = host.late().remove(0);
+    host.sends(
+        "ana",
+        &json!({
+            "sessionUpdate": "tool_call", "toolCallId": "read", "title": "orders.csv",
+            "kind": "read", "status": "pending"
+        }),
+    );
+    host.say("ana", "<pass/>");
+    release(&mut ends);
+    let late = host.ended(&late.id).await;
+    assert_eq!((late.state, late.quiet), (TurnState::Done, true));
+    assert_eq!((late.text, late.said_rev), (None, None));
+}

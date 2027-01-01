@@ -184,14 +184,14 @@ fn nobody_who_was_talked_with_is_offered_a_hello() {
     for wrote in [false, true] {
         let mut s = State::default();
         crew::today_hello_scene(&mut s);
-        let nina = s.crew.members.iter_mut().find(|m| m.id == "nina").expect("Nina");
-        nina.chat_id = Some("crew-nina".into());
+        let chief = s.crew.members.iter_mut().find(|m| m.id == "master-crew").expect("Master Crew");
+        chief.chat_id = Some("crew-chief".into());
         let hired = crate::ids::now_ms() - 60_000.0;
         let last = if wrote { hired + 30_000.0 } else { hired };
-        let chat = json!({"sessionId": "crew-nina", "title": "Nina", "kind": "crew", "createdAt": hired, "lastActivityAt": last});
+        let chat = json!({"sessionId": "crew-chief", "title": "Master Crew", "kind": "crew", "createdAt": hired, "lastActivityAt": last});
         s.session.chats.list_mut().push(serde_json::from_value(chat).expect("a chat"));
         let rt = runtime_with(s, DESKTOP);
-        assert_eq!(present(&rt, "crew-today-hello-nina"), !wrote);
+        assert_eq!(present(&rt, "crew-today-hello-master-crew"), !wrote);
         assert_eq!(says(&rt, "Your crew is settling in"), !wrote, "the first day is over once somebody talked");
     }
 }
@@ -203,8 +203,8 @@ fn the_words_go_to_whoever_is_picked_under_the_field() {
     rt.frame(0.1);
     assert!(says(&rt, "Goes to Leo"), "a name in the words counts");
     tap_settled(&mut rt, "crew-today-ask-who");
-    assert!(says(&rt, "Whoever fits") && says(&rt, "Nina passes it on"));
-    // Whoever fits, a line, Nina, Leo, Raka.
+    assert!(says(&rt, "Whoever fits") && says(&rt, "Master Crew passes it on"));
+    // Whoever fits, a line, Master Crew, Leo, Raka.
     tap_settled(&mut rt, "crew-today-ask-menu-item4");
     assert!(!present(&rt, "crew-today-ask-menu-menu"));
     assert!(says(&rt, "Goes to Raka"));

@@ -3,6 +3,7 @@
 
 export const MAX_CLIENT_ID_LEN = 128
 export const MAX_COMMAND_ID_LEN = 128
+export const STORE_VALUE_MAX_BYTES = 262144
 export const WS_PROTOCOL_VERSION = 7
 
 /**
@@ -956,6 +957,21 @@ export type CrewPlace =
   | {
       kind: 'initiative'
     }
+
+/** The reply to `crew_projects_set`. */
+export type CrewProjects = {
+  /** The project ids as they are now, each once. */
+  projects: Array<string>
+}
+
+/**
+ * Payload of `crew_projects_set`: the projects everybody in the crew knows
+ * from then on, instead of all it had.
+ */
+export type CrewProjectsSetPayload = {
+  /** Project ids, in the order the person picked them. At most 12. */
+  projects: Array<string>
+}
 
 /**
  * One change of one note of a member: an entry of `changes` in the
@@ -3403,6 +3419,7 @@ export type WsRequestType =
   | 'crew_member_let_go'
   | 'crew_folder_add'
   | 'crew_folder_remove'
+  | 'crew_projects_set'
   | 'crew_group_upsert'
   | 'crew_group_delete'
   | 'crew_group_messages'
@@ -3634,6 +3651,7 @@ export const WsRequestTypeValues = [
   'crew_member_let_go',
   'crew_folder_add',
   'crew_folder_remove',
+  'crew_projects_set',
   'crew_group_upsert',
   'crew_group_delete',
   'crew_group_messages',

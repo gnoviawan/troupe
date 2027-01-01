@@ -213,14 +213,33 @@ pub const ROW_ACTIONS_CLEAR: f32 = 48.0;
 /// The fade's length before [`ROW_ACTIONS_CLEAR`].
 const ROW_ACTIONS_FADE: f32 = 20.0;
 
-/// A project row: `lead` (the 16 px project icon, or the icon toggle that turns into its chats
-/// chevron on hover) and name ([`row_ink`], open while it is `active`), then
+/// What a project row shows while it is hovered or focused ([`project_row`]).
+pub struct RowActions {
+    /// Whether it shows at rest too: keyboard focus or an open menu.
+    pub shown: bool,
+    /// The chats' fold toggle, drawn right after the name. None for a project with no chats.
+    pub fold: Option<El>,
+}
+
+/// How a row's name ends when it is too long ([`name_parts`]).
+#[derive(Clone, Copy, PartialEq)]
+enum Ending {
+    /// Cut with "…".
+    Ellipsis,
+    /// It runs on, for a fade around it to clip.
+    RunOn,
+    /// It keeps its own width, so the fold toggle sits right after it, and fades out at its end
+    /// once it does not fit.
+    Fade,
+}
+
+/// A project row: `lead` (the 16 px project icon) and name ([`row_ink`], open while it is `active`), then
 /// `trailing` (the row's actions). The collapsed rail shows the lead alone, plain whether or
 /// not it is `active`. A press on the picked worktree's branch runs `on_branch` (the
 /// worktree switcher).
 ///
-/// `actions`: the row draws hover actions over the name box's end (`Some`, with whether they
-/// show at rest: keyboard focus or an open menu). The name then fades out
+/// `actions`: the row draws hover actions over the name box's end, and its fold toggle after the
+/// name. The name then fades out
 /// [`ROW_ACTIONS_CLEAR`] points before the box's end while they show, as React's
 /// `group-hover:fade-before-row-actions`, so the actions need no backdrop of their own.
 #[allow(clippy::too_many_arguments)]
@@ -232,7 +251,7 @@ pub fn project_row<S: 'static>(
     collapsed: bool,
     trailing: Option<El>,
     worktree: Option<&str>,
-    actions: Option<bool>,
+    actions: Option<RowActions>,
     on_branch: impl Fn(&mut S) + 'static,
 ) -> El {
     let c = &t.colors;
@@ -257,30 +276,28 @@ pub fn project_row<S: 'static>(
         return e;
     }
     let e = match actions {
-        None => e.children(name_parts(t, name, active, worktree, Some(on_branch), true, false)),
-        Some(shown) => {
+        None => e.children(name_parts(t, name, active, worktree, Some(on_branch), Ending::Ellipsis, false)),
+        Some(RowActions { shown, fold }) => {
             // The name as it rests (cut with "…"), and the same name faded out before the
-            // actions, crossfaded by the row's hover. The faded copy is drawn only.
+            // actions, crossfaded by the row's hover. The faded name is drawn only; the fold toggle after
+            // it is a control, which Tab reaches while it is hidden.
             let rest = row().key("rail-project-name").grow(1.0).min_w(0.0).gap(8.0).items_center();
+            let names = |ending| name_parts(t, name, active, worktree, None::<fn(&mut S)>, ending, true);
+            let clear = row().grow(1.0).min_w(0.0).h_full().mr(ROW_ACTIONS_CLEAR).items_center();
+            let clear = match fold {
+                Some(fold) => clear
+                    .child(row().shrink().min_w(0.0).gap(8.0).items_center().a11y_hidden().children(names(Ending::Fade)))
+                    .child(fold),
+                None => clear.gap(8.0).clip_fade_x_edges(0.0, ROW_ACTIONS_FADE).a11y_hidden().children(names(Ending::RunOn)),
+            };
             let faded = row()
                 .key("rail-project-name-faded")
                 .absolute(0.0, 0.0)
                 .w_full()
                 .h_full()
                 .items_center()
-                .a11y_hidden()
                 .group_opacity(if shown { 1.0 } else { 0.0 }, 1.0)
-                .child(
-                    row()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .h_full()
-                        .mr(ROW_ACTIONS_CLEAR)
-                        .gap(8.0)
-                        .items_center()
-                        .clip_fade_x_edges(0.0, ROW_ACTIONS_FADE)
-                        .children(name_parts(t, name, active, worktree, None::<fn(&mut S)>, false, true)),
-                );
+                .child(clear);
             e.child(
                 row()
                     .key("rail-project-name-box")
@@ -290,7 +307,7 @@ pub fn project_row<S: 'static>(
                     .items_center()
                     .child(
                         rest.group_opacity(if shown { 0.0 } else { 1.0 }, 0.0)
-                            .children(name_parts(t, name, active, worktree, Some(on_branch), true, true)),
+                            .children(name_parts(t, name, active, worktree, Some(on_branch), Ending::Ellipsis, true)),
                     )
                     .child(faded),
             )
@@ -305,8 +322,7 @@ pub fn project_row<S: 'static>(
 /// The project name, and after it the picked worktree's branch (`RailWorktreeBranch`): the
 /// name keeps its own width (it shrinks only when the two together overflow), and the branch
 /// takes what is left. `label_text` grows from a zero basis, so beside a branch the name is a
-/// plain, content-sized text or it collapses to 0. `cut`: end a long text with "…"; otherwise
-/// it runs on for a fade to clip. A branch with no `on_branch` is drawn only. `lit`: the name
+/// plain, content-sized text or it collapses to 0. `ending`: how a long text ends. A branch with no `on_branch` is drawn only. `lit`: the name
 /// turns to the open ink while the row is hovered (`group-hover:text-foreground`).
 #[allow(clippy::too_many_arguments)]
 fn name_parts<S: 'static, F: Fn(&mut S) + 'static>(
@@ -315,18 +331,23 @@ fn name_parts<S: 'static, F: Fn(&mut S) + 'static>(
     active: bool,
     worktree: Option<&str>,
     on_branch: Option<F>,
-    cut: bool,
+    ending: Ending,
     lit: bool,
 ) -> Vec<El> {
     let c = &t.colors;
     let ink = |e: El| if lit { e.group_color(row_ink(t, true)) } else { e };
     let line = |e: El| {
         let e = e.single_line().min_w(0.0);
-        if cut { e.truncate() } else { e }
+        match ending {
+            Ending::Ellipsis => e.truncate(),
+            Ending::RunOn => e,
+            Ending::Fade => e.truncate_fade_width(ROW_ACTIONS_FADE / 12.0).shrink(),
+        }
     };
     let Some(branch) = worktree else {
         let name = ink(text(name.to_owned()).font(TEXT_XS_MEDIUM).color(row_ink(t, active)));
-        return vec![line(name).grow(1.0)];
+        let name = line(name);
+        return vec![if ending == Ending::Fade { name } else { name.grow(1.0) }];
     };
     let mut pick = row()
         .key(if on_branch.is_some() { "worktree-branch" } else { "worktree-branch-faded" })
@@ -477,7 +498,7 @@ pub fn section_header(t: &Tokens, title: &str, action: Option<El>) -> El {
 
 /// A folding section's header (`RailSectionHeader` with `fold`): `lead` (the
 /// [`section_toggle`], then the folded count and marks) on the left, the action on the right.
-/// A hover group, so the toggle's chevron shows under the pointer or keyboard focus.
+/// A hover group, so the toggle's title lights up under the pointer.
 pub fn section_fold_header(lead: El, action: Option<El>) -> El {
     let header = row()
         .w_full()
@@ -495,8 +516,8 @@ pub fn section_fold_header(lead: El, action: Option<El>) -> El {
 }
 
 /// The title of a folding section as its disclosure button: the 12 px medium muted title, then
-/// a 12 px chevron that shows while the header is hovered or focused, and always while folded;
-/// it points right folded and turns down open. The caller adds the press and keys. It shrinks,
+/// a 12 px chevron that always shows, so the fold is found without a hover; it points right
+/// folded and turns down open. The caller adds the press and keys. It shrinks,
 /// cutting the title with "…", only once a folded section's count and spinner after it gave way.
 pub fn section_toggle(t: &Tokens, key: &str, title: &str, open: bool) -> El {
     let c = &t.colors;
@@ -531,7 +552,6 @@ pub fn section_toggle(t: &Tokens, key: &str, title: &str, open: bool) -> El {
                 .key(format!("{key}-chevron"))
                 .color(c.muted_foreground)
                 .icon_rotation(if open { std::f32::consts::FRAC_PI_2 } else { 0.0 })
-                .group_opacity(if open { 0.0 } else { 1.0 }, 1.0)
                 .a11y_hidden(),
         )
 }

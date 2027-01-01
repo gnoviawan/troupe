@@ -1,7 +1,7 @@
-//! The Brain tab: the AI and the model a member thinks with, how long it thinks when the AI has
-//! levels for that, the sign-in of the chat, and how much is done without asking.
+//! The Brain tab: the AI a member thinks with, its model and how long it thinks, the sign-in of the
+//! chat, and how much is done without asking.
 
-use model::crew::{self, CrewMemberView};
+use model::crew::CrewMemberView;
 use model::selector as sel;
 use rune::{El, col, icon, row, text};
 use serde_json::{Value, json};
@@ -16,15 +16,15 @@ use ui::type_::sans;
 
 use crate::State;
 use crate::composer::Host;
+use crate::crew::ai_pick::{USUAL, opens, pick_line, pick_words};
 use crate::crew::form_rows::{choices, picker, pressed};
+use crate::model_picker::PickFor;
 
 use super::member_chat_id;
 use super::rows::{blank, button, part, shell, title, words};
 
-/// Overlay keys of the menus.
-const THINKING: &str = "crew-brain-thinking-menu";
+/// Overlay key of the menu.
 const MODE: &str = "crew-brain-mode-menu";
-pub(in crate::crew) const USUAL: &str = "Its usual model";
 
 pub(super) fn sections(
     s: &State,
@@ -34,14 +34,15 @@ pub(super) fn sections(
     layer: &mut Vec<El>,
 ) -> Vec<El> {
     let name = &m.name;
+    let picked = s.with_brain_pick(m);
     let mut out = vec![part(
         t,
         phone,
         "crew-brain-runs",
         "Thinks with",
         "",
-        &counts_from(s, m),
-        vec![thinks_with(s, t, m, phone, layer)],
+        &counts_from(s, &picked),
+        vec![thinks_with(s, t, &picked, phone)],
     )];
     if let Some(account) = account_section(s, t, m, phone, layer) {
         out.push(part(
@@ -157,18 +158,6 @@ fn known_models(s: &State, agent: &str) -> Vec<(String, String)> {
     known.into_iter().flat_map(|catalog| catalog.options).map(named).collect()
 }
 
-/// `unset`, then the models a member's AI is known to offer, and the one set now whatever it is.
-pub(super) fn models(s: &State, m: &CrewMemberView, unset: String, now: Option<&str>) -> Vec<(Option<String>, String)> {
-    let mut out = vec![(None, unset)];
-    out.extend(known_models(s, brain_agent(m)).into_iter().map(|(id, name)| (Some(id), name)));
-    if let Some(now) = now
-        && !out.iter().any(|(id, _)| id.as_deref() == Some(now))
-    {
-        out.push((Some(now.to_owned()), model_name(s, m, now)));
-    }
-    out
-}
-
 /// A model's own name where one is known, else the id it is set by.
 fn model_name(s: &State, m: &CrewMemberView, model: &str) -> String {
     live_model(s, m, Some(model))
@@ -178,14 +167,14 @@ fn model_name(s: &State, m: &CrewMemberView, model: &str) -> String {
 
 /// "Its usual model (Opus)": what stands where no model was picked. The chat knows which one that
 /// is once it runs.
-fn usual(s: &State, m: &CrewMemberView) -> String {
+pub(in crate::crew) fn usual_label(s: &State, m: &CrewMemberView) -> String {
     let now = live_model(s, m, None).filter(|_| brain_model(m).is_none());
     now.map_or_else(|| USUAL.to_owned(), |name| format!("{USUAL} ({name})"))
 }
 
 /// The model's display name, or that it is the AI's usual one.
 pub(in crate::crew) fn model_label(s: &State, m: &CrewMemberView) -> String {
-    brain_model(m).map_or_else(|| usual(s, m), |model| model_name(s, m, model))
+    brain_model(m).map_or_else(|| usual_label(s, m), |model| model_name(s, m, model))
 }
 
 /// The AI a member thinks with, then its model when one is set, for a turn's header.
@@ -212,8 +201,9 @@ fn choice(t: &Tokens, key: &str, name: &str, under: &str, phone: bool, control: 
     line.child(words).child(control)
 }
 
-/// The AI and its model, then its thinking level where it has any to pick from.
-fn thinks_with(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool, layer: &mut Vec<El>) -> El {
+/// The AI with its model and how long it thinks, and what is wrong with the sign-in or the own chat.
+/// The first row is the way into the picker.
+fn thinks_with(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool) -> El {
     let agents = &s.session.composer.agents;
     let connect = |s: &mut State| s.open_settings(Some(model::settings::agents::PAGE));
     if agents.is_empty() && s.session.composer.agents_read {
@@ -227,33 +217,39 @@ fn thinks_with(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool, l
             Some(button(t, "crew-brain-connect", "Connect", phone, false, connect)),
         );
     }
-    let locked = locked(s);
     let id = brain_agent(m);
-    let config = agents.iter().find(|a| a.id == id);
-    let model = model_label(s, m);
-    let mut known = None;
-    let (name, under) = match config {
-        Some(agent) => {
-            let ai = model::setup::agents::crew_name(id, &agent.name);
-            known = s.sign_in_known(id, &ai, member_chat_id(s, m).as_deref());
+    let of = PickFor::Teammate(m.id.clone());
+    let spec = s.teammate_spec(&of, phone).filter(|_| !agents.is_empty());
+    let config = agents.iter().find(|a| a.id == id).map(|a| a.name.as_str());
+    let ai = config.map(|name| model::setup::agents::crew_name(id, name));
+    let known = ai.as_ref().and_then(|ai| s.sign_in_known(id, ai, member_chat_id(s, m).as_deref()));
+    let (name, under) = match (&ai, &spec) {
+        (Some(ai), Some(spec)) => {
             let signed_in = known.as_ref().filter(|known| known.missing.is_none()).map(|known| known.words.clone());
-            if phone {
-                // Its line has no room for both.
-                (ai, std::iter::once(model).chain(signed_in).collect::<Vec<_>>().join("\n"))
-            } else {
-                let model = if brain_model(m).is_some() { model } else { model.replacen("Its", "its", 1) };
-                (format!("{ai} · {model}"), signed_in.unwrap_or_default())
-            }
+            // A phone's line has no room for the model beside the name.
+            let picked = phone.then(|| pick_line(spec));
+            (ai.clone(), picked.into_iter().chain(signed_in).collect::<Vec<_>>().join("\n"))
         }
-        None if agents.is_empty() => ("Loading…".to_owned(), String::new()),
-        None => ("No AI picked".to_owned(), format!("The one {} had is no longer on your computer.", m.name)),
+        (_, None) => ("Loading…".to_owned(), String::new()),
+        (None, Some(_)) => ("No AI picked".to_owned(), format!("The one {} had is no longer on your computer.", m.name)),
     };
-    let glyph = crate::agent_icons::agent_ref_data(s, id, config.map(|a| a.name.as_str()));
-    let member = m.id.clone();
-    let first = shell("crew-brain-agent", phone)
-        .child(crate::agent_icons::glyph(s, t, &glyph, 20.0))
-        .child(words(t, &name, &under, phone))
-        .child(button(t, "crew-brain-change", "Change", phone, locked, move |s| s.edit_crew_brain(&member)));
+    let glyph = crate::agent_icons::agent_ref_data(s, id, config);
+    let first = shell("crew-brain-agent", phone).child(crate::agent_icons::glyph(s, t, &glyph, 20.0)).child(words(t, &name, &under, phone));
+    let first = match spec {
+        None => first,
+        Some(spec) => {
+            let label = match &ai {
+                Some(ai) => format!("Thinks with {ai}. {}", pick_line(&spec)),
+                None => format!("{name}. {under}"),
+            };
+            let line = if phone || ai.is_none() {
+                first.child(icon(&i::CHEVRON_DOWN, 14.0).color(t.colors.muted_foreground).a11y_hidden())
+            } else {
+                first.child(pick_words(t, &spec).shrink())
+            };
+            opens(t, &of, &spec, line, label, phone).w_full()
+        }
+    };
     let mut rows = vec![first];
     if let Some(known) = known
         && let Some(account) = known.missing
@@ -264,90 +260,10 @@ fn thinks_with(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool, l
                 .child(button(t, "crew-brain-signed-out-sign-in", "Sign in", phone, false, move |s| s.accounts_sign_in(account.clone()))),
         );
     }
-    if config.is_some() {
-        rows.extend(thinking_row(s, t, m, phone, layer));
+    if ai.is_some() {
         rows.extend(own_chat_row(s, t, m, phone));
     }
     card(t, "crew-brain-runs-card", rows)
-}
-
-/// The config options the member's agent exposes: the live home chat's own first, then the
-/// cache a picker or warm session filled.
-fn brain_options(s: &State, m: &CrewMemberView) -> Vec<Value> {
-    if let Some(chat) = member_chat_id(s, m)
-        && s.chat_config_id(&chat).as_deref() == Some(brain_agent(m))
-        && let Some(session) = s.session.chat.acp.sessions.get(&chat)
-        && let Some(list) = session.rest.get("configOptions").and_then(Value::as_array)
-        && !list.is_empty()
-    {
-        return list.clone();
-    }
-    cached_options(s, brain_agent(m))
-}
-
-/// The config options an earlier session of `agent` showed. Empty until there was one.
-pub(in crate::crew) fn cached_options(s: &State, agent: &str) -> Vec<Value> {
-    s.session
-        .chat
-        .acp
-        .agent_options_cache
-        .get(agent)
-        .and_then(|v| v.get("configOptions"))
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default()
-}
-
-/// The thinking levels an agent offers.
-pub(in crate::crew) struct Levels {
-    /// The config option they are values of.
-    pub option: String,
-    pub values: Vec<sel::FlatConfigValue>,
-    /// The one the session that showed them had.
-    pub stored: Option<String>,
-}
-
-/// The agent's thought-level option, when it has at least two values.
-pub(in crate::crew) fn levels(options: &[Value]) -> Option<Levels> {
-    let option = options
-        .iter()
-        .find(|o| o.get("category").and_then(Value::as_str) == Some(sel::THOUGHT_LEVEL_CATEGORY))?;
-    let values = sel::flatten_config_option_values(option);
-    (values.len() >= 2).then_some(Levels {
-        option: option.get("id").and_then(Value::as_str)?.to_owned(),
-        values,
-        stored: sel::stored_config_value(option),
-    })
-}
-
-pub(in crate::crew) fn level_name(level: &sel::FlatConfigValue) -> String {
-    let name = model::js_trim(&level.name);
-    if name.is_empty() { level.value.clone() } else { name.to_owned() }
-}
-
-/// How long to think before answering.
-fn thinking_row(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool, layer: &mut Vec<El>) -> Option<El> {
-    let Levels { option, values, stored } = levels(&brain_options(s, m))?;
-    let current = crew::brain_config_value(m, &option)
-        .map(str::to_owned)
-        .or(stored)
-        .unwrap_or_else(|| values[0].value.clone());
-    let chosen = values.iter().position(|v| v.value == current).unwrap_or(0);
-    let labels: Vec<String> = values.iter().map(level_name).collect();
-    let names: Vec<&str> = labels.iter().map(String::as_str).collect();
-    let locked = locked(s);
-    let anchor = "crew-brain-thinking-pick";
-    if !locked {
-        let member = m.id.clone();
-        choices(s, t, THINKING, anchor, "Thinking", &names, Some(chosen), layer, move |s, n| {
-            if n != chosen {
-                s.set_member_brain_config(&member, &option, &values[n].value);
-            }
-        });
-    }
-    let open = s.overlays.is_open(THINKING);
-    let control = picker(t, anchor, "Thinking", names[chosen], open, locked, phone, |s| s.overlays.open(THINKING));
-    Some(choice(t, "crew-brain-thinking", "Thinking", "More is slower and uses more of your plan", phone, control))
 }
 
 /// The sign-in row: the account the member's home chat runs on, and the ones it can pick. None

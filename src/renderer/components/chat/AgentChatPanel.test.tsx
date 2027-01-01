@@ -16,6 +16,7 @@ import { useConnectionStatusStore } from '@/stores/connection-status-store'
 const {
   mockOpen,
   mockOpenDiscovered,
+  mockFollowSwitch,
   mockRecheckPromptCommand,
   mockPrioritizeResync,
   mockRetryCrashed,
@@ -71,6 +72,7 @@ const {
 } = vi.hoisted(() => ({
   mockOpen: vi.fn(),
   mockOpenDiscovered: vi.fn(),
+  mockFollowSwitch: vi.fn(),
   mockRecheckPromptCommand: vi.fn(),
   mockPrioritizeResync: vi.fn(),
   // Story 5: failed-launch retry routing (Retry must reach retryFailedLaunch,
@@ -276,6 +278,7 @@ vi.mock('@/stores/acp-store', () => {
     prioritizeResync: mockPrioritizeResync,
     openHistorySession: mockOpen,
     openDiscoveredSession: mockOpenDiscovered,
+    followAgentSwitch: mockFollowSwitch,
     sendPrompt: mockSendPrompt,
     sendPromptBlocks: mockSendPromptBlocks,
     cancelPrompt: vi.fn(),
@@ -534,6 +537,23 @@ function pendingCommand(outcomeUnknown: boolean): Record<string, unknown> {
     attempts: 1
   }
 }
+
+describe('AgentChatPanel switched in another window', () => {
+  it('goes on with the chat', () => {
+    const live = mockAcpSession({ id: 's1', cwd: '/w' })
+    sessionRef.current = live
+    sessionsMapRef.current = { s1: live }
+    // A test before this one may have left it opening, and a chat that opens doesn't go on.
+    openingRef.current = {}
+    agentSwitchesRef.current = {
+      s1: [{ id: 'switch:1', seq: 1, toConfigId: 'cfg', newSessionId: 's2' } as never]
+    }
+    render(<AgentChatPanel sessionId="s1" isVisible />)
+    expect(mockFollowSwitch).toHaveBeenCalledWith('s1')
+    sessionsMapRef.current = {}
+    agentSwitchesRef.current = {}
+  })
+})
 
 describe('AgentChatPanel restored-tab rehydration', () => {
   beforeEach(() => {

@@ -20,6 +20,7 @@ use super::{Effect, State, js};
 
 const REDIRECT: &str = "acp.openHistorySession.switchRedirect";
 const SPLICE: &str = "acp.switchAgent.splice";
+const FOLLOW: &str = "acp.followAgentSwitch";
 /// The redirect follows at most this many markers.
 const MAX_HOPS: usize = 8;
 
@@ -28,6 +29,8 @@ const MAX_HOPS: usize = 8;
 pub(crate) enum Walk {
     Redirect(Redirect),
     Resplice(Resplice),
+    /// A live chat another window switched reads its own log first; the marker the host sent.
+    Follow(Value),
 }
 
 /// `redirectSwitchedReopen`'s walk to the session the conversation ended in.
@@ -130,6 +133,44 @@ impl State {
         }
     }
 
+    /// Whether the live chat `session_id` goes on in another session: its agent was switched in another window,
+    /// and this one has not followed yet. A running turn ends first.
+    #[must_use]
+    pub fn switched_elsewhere(&self, session_id: &str) -> bool {
+        let Some(target) = self.agent_switches.get(session_id).and_then(|switches| redirect_target(switches)) else {
+            return false;
+        };
+        let idle = |s: &super::types::Session| !matches!(s.status, SessionStatus::Closed | SessionStatus::Error) && !s.turn_busy();
+        target != session_id
+            && self.sessions.get(session_id).is_some_and(idle)
+            && !self.switches_here(session_id)
+            && !self.book.switch.not_followed.contains(&target)
+            && !self.book.history.opening(session_id)
+    }
+
+    /// `followAgentSwitch`: the open chat goes on as the session its last marker names, as a reopen would. It
+    /// counts as opening meanwhile, so a message sent now waits and goes along.
+    pub(crate) fn follow_agent_switch(&mut self, session_id: &str, fx: &mut Vec<Effect>) {
+        if !self.switched_elsewhere(session_id) {
+            return;
+        }
+        let Some(marker) = self.agent_switches.get(session_id).and_then(|switches| switches.last()).cloned() else {
+            return;
+        };
+        if let Some(open) = self.begin_open(session_id, None, Vec::new()) {
+            fx.push(Effect::info(FOLLOW, format!("Session {session_id} was switched in another window; going on with it")));
+            self.book.history.walks.insert(open, Walk::Follow(marker));
+            self.read_fresh(open, session_id.to_owned(), fx);
+        }
+    }
+
+    /// The followed chat's log was read, or the session it goes on in could not be opened: it stays as it is.
+    fn stop_following(&mut self, open: OpenId, target: Option<String>, fx: &mut Vec<Effect>) {
+        fx.push(Effect::warn(FOLLOW, "A chat switched in another window could not go on here; it stays as it is".into()));
+        self.book.switch.not_followed.extend(target);
+        self.finish_open(open, None, fx);
+    }
+
     /// `loadFreshSourcePayload`: the host's re-read, then the cached copy.
     fn read_fresh(&mut self, open: OpenId, session_id: String, fx: &mut Vec<Effect>) {
         fx.push(Effect::ReloadSessionPayload {
@@ -175,6 +216,15 @@ impl State {
         match self.book.history.walks.remove(&open) {
             Some(Walk::Redirect(walk)) => self.redirect_hop(open, walk, payload, fx),
             Some(Walk::Resplice(walk)) => self.resplice_hop(open, walk, payload, fx),
+            Some(Walk::Follow(marker)) => {
+                let Some(payload) = payload else {
+                    return self.stop_following(open, redirect_target(&[marker]), fx);
+                };
+                let band = project_transcript(self, &payload).unwrap_or_default();
+                // The host can tell of a switch before its log shows it.
+                let (band, _) = with_switch_marker(band, &marker);
+                self.redirect_switched_reopen(open, band, fx);
+            }
             None => {}
         }
     }
@@ -326,6 +376,11 @@ impl State {
         };
         let session_id = o.session_id.clone();
         let edge = continued_from(&o.payload);
+        // A followed chat is live and was never read here: there is nothing to put back.
+        if o.payload.is_null() {
+            let target = self.agent_switches.get(&session_id).and_then(|switches| redirect_target(switches));
+            return self.stop_following(open, target, fx);
+        }
         let walk = Resplice {
             hops: Vec::new(),
             visited: vec![session_id.clone()],

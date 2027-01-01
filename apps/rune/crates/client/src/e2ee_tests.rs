@@ -3,7 +3,7 @@ use ring::signature::KeyPair;
 use super::*;
 use crate::device::generate_device_key;
 
-fn build_mock_host_hello(
+pub(super) fn build_mock_host_hello(
     host_id: &str,
     channel_id: &str,
 ) -> (

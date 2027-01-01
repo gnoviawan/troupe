@@ -14,6 +14,7 @@ use super::code_hire_brain;
 use super::editor::{self, field, note};
 use super::members::Editor;
 use crate::State;
+use crate::model_picker::PickFor;
 
 const PAD: f32 = 32.0;
 const ASIDE: f32 = 282.0;
@@ -82,7 +83,7 @@ fn bar(s: &State, t: &'static Tokens, e: &Editor) -> El {
     let words = format!("Start from: {from}");
     let start = editor::picker_button(s, t, "crew-start", START_MENU, false)
         .label(words.clone())
-        .child(editor::picker_words(t, &words, false))
+        .child(editor::picker_words(t, &words))
         .child(editor::chevrons(t));
     row()
         .key("code-hire-bar")
@@ -217,10 +218,9 @@ fn can_use(s: &State, t: &'static Tokens, locked: bool) -> El {
 }
 
 fn brain(s: &State, t: &'static Tokens) -> El {
-    let wide = |e: El| col().w(264.0).shrink().min_w(0.0).child(e);
-    let mut rows = vec![line(t, "code-hire-runs", "Thinks with", wide(editor::runs_on(s, t, false)))];
-    rows.extend(editor::model_control(s, t, false).map(|control| line(t, "code-hire-model", "Model", wide(control))));
-    rows.extend(code_hire_brain::thinking(s, t, false).map(|control| line(t, "code-hire-thinking", "Thinking", control)));
+    let runs_on = col().w(320.0).shrink().min_w(0.0).child(editor::runs_on(s, t, false));
+    let runs_on = row().gap(12.0).items_center().shrink().min_w(0.0).children(editor::recommended(s, t, false)).child(runs_on);
+    let mut rows = vec![line(t, "code-hire-runs", editor::BRAIN, runs_on)];
     rows.extend(code_hire_brain::acting(s, t, false).map(|control| line(t, "code-hire-asks", "Before acting", control)));
     col()
         .w_full()
@@ -238,12 +238,14 @@ fn aside(s: &State, t: &'static Tokens, e: &Editor) -> El {
         text(words).font(sans(if weight > 400.0 { 14.0 } else { 12.0 }, weight, 18.0)).color(ink).single_line().truncate()
     };
     let apps = e.apps.len();
+    // Its name, where the list has one. Without a model the tag names the agent.
+    let model = s.teammate_spec(&PickFor::Hire, false).filter(|_| !e.model.is_empty()).map_or_else(String::new, |spec| spec.pinned_name);
     let tags = row()
         .w_full()
         .gap(6.0)
         .flex_wrap()
         .justify_center()
-        .child(super::code_chat::runs_tag(s, t, &e.agent, &e.model, false))
+        .child(super::code_chat::runs_tag(s, t, &e.agent, &model, false))
         .children((apps > 0).then(|| super::code_chat::apps_tag(t, apps, false)))
         .child(super::code_chat::asks_tag(t, e.allow, e.asks(s.crew.asks.as_ref()), false));
     let card = col()

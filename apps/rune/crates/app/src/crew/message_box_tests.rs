@@ -191,7 +191,7 @@ fn a_group_and_a_teammate_have_the_same_box_in_the_same_place() {
 #[test]
 fn a_groups_line_follows_the_draft() {
     let mut rt = drawn(crew::group_empty_scene, DESKTOP);
-    assert!(says(&rt, "Nina picks who answers"));
+    assert!(says(&rt, "Everyone reads it, and whoever it fits answers"));
     for (who, words) in [("raka", "Goes to Raka"), ("mia", "Goes to Raka and Mia")] {
         rt.update_if(|s, _| {
             s.crew_ui.rooms.group_mut(GROUP).draft.insert("@");
@@ -206,8 +206,7 @@ fn a_groups_line_follows_the_draft() {
             "{words}"
         );
     }
-    // The panel beside it goes on saying who leads.
-    assert!(!says(&rt, "Nina picks who answers"));
+    assert!(!says(&rt, "Everyone reads it, and whoever it fits answers"));
 }
 
 /// Raka is named in the group while these of Raka's chats work.

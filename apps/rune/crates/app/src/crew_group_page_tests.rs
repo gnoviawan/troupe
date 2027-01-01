@@ -281,17 +281,18 @@ fn create_says_what_the_group_still_needs() {
 
 #[test]
 fn on_a_phone_the_rules_of_a_group_leave_their_words_the_whole_line() {
-    const NOTES: [&str; 2] = ["When you don't @mention anyone", "Then it waits until you say go on."];
+    // Under the first stands what the choice does too: five lines at the most.
+    const NOTES: [(&str, f32); 2] = [("When you don't @mention anyone.", 5.0), ("Then it waits until you say go on.", 1.0)];
     for (scene, picks) in [
         (crew::group_new_early_scene as fn(&mut State), ["crew-group-new-answers-pick", "crew-group-new-hops-pick"]),
         (crew::group_about_scene, ["crew-group-answers-pick", "crew-group-hops-pick"]),
     ] {
         let rt = runtime_with(live(scene), PHONE);
         let all = rt.elements();
-        for (words, pick) in NOTES.into_iter().zip(picks) {
-            let note = all.iter().find(|e| e.text.as_deref() == Some(words) && !e.exiting).expect(words).rect;
+        for ((words, lines), pick) in NOTES.into_iter().zip(picks) {
+            let note = all.iter().find(|e| e.text.as_deref().is_some_and(|text| text.starts_with(words)) && !e.exiting).expect(words).rect;
             let picker = shown(&rt, pick).rect;
-            assert!(note[3] <= 20.5 && note[1] + note[3] <= picker[1], "{note:?} over {picker:?}");
+            assert!(note[3] <= 20.5 * lines && note[1] + note[3] <= picker[1], "{note:?} over {picker:?}");
             assert!((note[0] - picker[0]).abs() < 0.5, "{pick} starts where its words do");
         }
     }

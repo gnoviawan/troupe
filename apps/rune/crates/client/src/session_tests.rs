@@ -603,3 +603,22 @@ fn only_device_session_configs_wait_for_enrollment() {
     assert!(!awaits_enrollment(&legacy));
     assert!(!awaits_enrollment(&config(A, None)));
 }
+
+/// `host_pin_props_tests.rs`: every address, expected host and challenge.
+#[test]
+fn an_http_session_is_signed_for_only_with_the_host_the_config_is_for() {
+    use crate::host_pin_props_tests::{A as FIRST, B as SECOND, cases};
+    for case in cases() {
+        let (device, spki) = enrolled_on(&[FIRST, SECOND]);
+        let base = case.base_url();
+        let host = FakeHost::new(leak(base.clone()), &spki);
+        host.challenge_host.set(case.challenge);
+        let config = Config { expected_host_id: case.expected.map(str::to_owned), ..config(&base, Some(device.clone())) };
+        let _ = get_status(&Sessions::default(), &config, &host);
+        // The host checks the signature of each session request.
+        let signed = format!("POST {base}{SESSION_PATH}");
+        assert_eq!(host.exchanges.borrow().contains(&signed), case.allowed(), "{case:?}: {:?}", host.exchanges.borrow());
+        assert_eq!(host.headers()[0], case.allowed().then(|| bearer("s1")).flatten(), "{case:?}");
+        assert!([FIRST, SECOND].iter().all(|id| device.has_stored_credential_for(id)), "{case:?}: a credential is gone");
+    }
+}

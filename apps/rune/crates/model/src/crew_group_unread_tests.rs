@@ -34,6 +34,7 @@ fn line(room: &Room, part: NewPart) -> Option<String> {
         Item::Message(message) => message.id.clone(),
         Item::Turn(turn) => turn.id.clone(),
         Item::Chain { cap, .. } => format!("chain of {}", cap.id),
+        Item::Deciding(_) | Item::Stopped(_) => unreachable!("nothing in it is new"),
     })
 }
 
@@ -127,4 +128,13 @@ fn what_a_routine_posts_is_not_read_by_the_person() {
     assert_eq!(line(&whole, new).as_deref(), Some("m2"));
     let more = NewPart::of(&whole, mark(1, 8)).expect("two answers nobody has read");
     assert_eq!(line(&whole, more).as_deref(), Some("t1"));
+}
+
+#[test]
+fn who_had_nothing_to_say_leaves_nothing_unread() {
+    let mut passed = working("t2", 3);
+    (passed["quiet"], passed["state"], passed["mayPass"]) = (json!(true), json!("done"), json!(true));
+    let room = room(&[message("m1", 1), said("t1", 2, "nina", 4), passed, working("t3", 4)]);
+    assert_eq!(said_upto(&room, mark(0, 0)), 4);
+    assert_eq!(line(&room, NewPart::of(&room, mark(1, 4)).expect("new")).as_deref(), Some("t1"));
 }

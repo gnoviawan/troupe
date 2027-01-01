@@ -123,7 +123,7 @@ pub(super) fn asked(run: &[&ChatMessage]) -> Vec<String> {
 
 fn says_something(message: &ChatMessage) -> bool {
     let empty = |block: &Value| block.get("text").and_then(Value::as_str).is_some_and(|text| text.trim().is_empty());
-    message.blocks.iter().any(|block| !empty(block))
+    message.blocks.iter().any(|block| !empty(block)) && !model::crew_hearing::said(&words(message), false).passed
 }
 
 /// Whether message `n` is in one of `runs`.

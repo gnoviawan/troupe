@@ -204,3 +204,31 @@ it('a held prompt keeps an accepted submit until the leave mounts the editor', a
   })
   expect(commandDraftStore.read('t1')).toBe('')
 })
+
+it.each([
+  { newerPrompt: false, shown: 1 },
+  { newerPrompt: true, shown: 2 }
+])('a refused submit does not open the editor over a full-screen program (newer prompt: $newerPrompt)', ({
+  newerPrompt,
+  shown
+}) => {
+  sessionStore.apply('t1', { type: 'InitShell', session_id: 's1', nonce: 'n1' })
+  sessionStore.apply('t1', prompt(1))
+  commandDraftStore.offer('t1', 'Editor', 'ls')
+  const token = sessionStore.beginSubmit('t1')
+  if (!token) throw new Error('the editor takes a submit')
+  // A program that another device started takes the screen before the host's answer.
+  sessionStore.applyScreen('t1', ALTERNATE)
+  if (newerPrompt) sessionStore.apply('t1', prompt(2))
+  expect(sessionStore.recordSubmit('t1', 'NotStarted', token)).toBe(true)
+  expect(sessionStore.read('t1').mode).toBe('PTY')
+
+  sessionStore.applyScreen('t1', NORMAL)
+  expect(sessionStore.read('t1')).toMatchObject({
+    mode: 'Editor',
+    phase: 'AtPrompt',
+    promptGeneration: shown
+  })
+  expect(commandDraftStore.read('t1')).toBe('ls')
+  expect(sessionStore.beginSubmit('t1')).not.toBeNull()
+})

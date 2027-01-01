@@ -494,7 +494,7 @@ fn overlay_installed_marks_installed_agents_ready_with_command() {
     assert_eq!(info.args, vec!["acp".to_string()]);
     // The installed manifest version is surfaced so clients can detect
     // per-agent updates (installed version vs registry version).
-    assert_eq!(info.version, "0.9.5");
+    assert_eq!(info.version.as_deref(), Some("0.9.5"));
     // The not-installed agent is untouched.
     let other = by_id.get("not-installed").unwrap();
     assert_eq!(other.status, SupportedAcpAgentStatus::InstallRequired);
@@ -600,7 +600,7 @@ fn canonical_opencode_install_wins_over_the_legacy_install() {
     overlay_installed(&mut catalog, &installed);
     let info = catalog.agents[0].installed.as_ref().unwrap();
     assert_eq!(info.command, "/managed/opencode");
-    assert_eq!(info.version, "2.3.2");
+    assert_eq!(info.version.as_deref(), Some("2.3.2"));
 }
 
 fn opencode_registry_snapshot(legacy_name: &str) -> ResolvedSnapshot {
@@ -744,7 +744,7 @@ fn external_opencode_v2_binary_marks_the_row_ready() {
     assert_eq!(info.command, "/usr/local/bin/opencode");
     assert_eq!(info.args, vec!["acp".to_string()]);
     // Catalog pin, so a newer PATH binary does not look like a downgrade.
-    assert_eq!(info.version, "2.0.25");
+    assert_eq!(info.version.as_deref(), Some("2.0.25"));
 }
 
 #[test]
@@ -766,7 +766,7 @@ fn managed_opencode_install_wins_over_external_binary() {
     let managed = InstalledCatalogInfo {
         command: "/managed/opencode".to_string(),
         args: vec!["acp".to_string()],
-        version: "1.18.30".to_string(),
+        version: Some("1.18.30".to_string()),
     };
     let mut catalog = AcpCatalog {
         host: host_with_runtimes(false, false),
@@ -778,7 +778,7 @@ fn managed_opencode_install_wins_over_external_binary() {
         .as_ref()
         .expect("managed install");
     assert_eq!(info.command, "/managed/opencode");
-    assert_eq!(info.version, "1.18.30");
+    assert_eq!(info.version.as_deref(), Some("1.18.30"));
 }
 
 #[test]
@@ -789,6 +789,105 @@ fn overlay_installed_no_op_when_empty() {
     };
     overlay_installed(&mut catalog, &[]);
     assert!(catalog.agents.is_empty());
+}
+
+// ---- Local Antigravity CLI detection (#2402) ----
+
+fn antigravity_agent(version: &str, installed: Option<InstalledCatalogInfo>) -> CatalogAgent {
+    CatalogAgent {
+        id: "antigravity-acp".to_string(),
+        name: "Antigravity".to_string(),
+        version: version.to_string(),
+        description: "d".to_string(),
+        source: CatalogSource::Bundled,
+        distribution: serde_json::json!({
+            "binary": { "linux-x86_64": {
+                "cmd": "./package/bin/agy",
+                "archive": "https://example.com/antigravity.tgz",
+                "args": ["acp"]
+            }}
+        }),
+        runtime_requirements: Vec::new(),
+        status: SupportedAcpAgentStatus::InstallRequired,
+        platform_targets: Vec::new(),
+        installed,
+    }
+}
+
+#[test]
+fn external_antigravity_cli_marks_the_row_ready() {
+    let mut catalog = AcpCatalog {
+        host: host_with_runtimes(false, false),
+        agents: vec![antigravity_agent("1.4.0", None)],
+    };
+    apply_external_antigravity_binary(&mut catalog, Some(Path::new("/home/u/.gemini/bin/agy")));
+    let agent = &catalog.agents[0];
+    assert_eq!(agent.status, SupportedAcpAgentStatus::Ready);
+    let info = agent.installed.as_ref().expect("installed block");
+    assert_eq!(info.command, "/home/u/.gemini/bin/agy");
+    assert_eq!(info.args, vec!["acp".to_string()]);
+    // Without a version the clients offer no update, so the user's own CLI is
+    // never replaced by an older registry build.
+    let row = serde_json::to_value(agent).unwrap();
+    assert!(row["installed"].get("version").is_none(), "{row}");
+}
+
+#[test]
+fn external_antigravity_miss_leaves_install_required() {
+    let mut catalog = AcpCatalog {
+        host: host_with_runtimes(false, false),
+        agents: vec![antigravity_agent("1.4.0", None)],
+    };
+    apply_external_antigravity_binary(&mut catalog, None);
+    assert_eq!(
+        catalog.agents[0].status,
+        SupportedAcpAgentStatus::InstallRequired
+    );
+    assert!(catalog.agents[0].installed.is_none());
+}
+
+#[test]
+fn external_antigravity_no_op_when_agent_absent() {
+    let mut catalog = AcpCatalog {
+        host: host_with_runtimes(false, false),
+        agents: vec![opencode_agent("2.0.25", None)],
+    };
+    apply_external_antigravity_binary(&mut catalog, Some(Path::new("/usr/bin/agy")));
+    assert!(catalog.agents[0].installed.is_none());
+}
+
+#[test]
+fn managed_antigravity_install_wins_over_external_cli() {
+    let managed = InstalledCatalogInfo {
+        command: "/managed/agy".to_string(),
+        args: vec!["acp".to_string()],
+        version: Some("1.4.0".to_string()),
+    };
+    let mut catalog = AcpCatalog {
+        host: host_with_runtimes(false, false),
+        agents: vec![antigravity_agent("1.4.0", Some(managed))],
+    };
+    apply_external_antigravity_binary(&mut catalog, Some(Path::new("/usr/bin/agy")));
+    let info = catalog.agents[0]
+        .installed
+        .as_ref()
+        .expect("managed install");
+    assert_eq!(info.command, "/managed/agy");
+    assert_eq!(info.version.as_deref(), Some("1.4.0"));
+}
+
+#[tokio::test]
+async fn a_forced_refresh_forgets_an_earlier_cli_miss() {
+    let dir = std::env::temp_dir().join(format!("troupe-cli-miss-{}", uuid::Uuid::new_v4()));
+    let service = AcpCatalogService::open(dir.clone()).await.unwrap();
+    *service.antigravity_probe.lock() = Some((Instant::now(), None));
+
+    service.list_catalog(false).await.unwrap();
+    assert!(service.antigravity_probe.lock().is_some());
+    service.list_catalog(true).await.unwrap();
+    assert!(service.antigravity_probe.lock().is_none());
+
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 // ---- I/O matrix: CDN augmentation (injected fetcher — no network) ----
@@ -804,6 +903,7 @@ impl AcpCatalogService {
             snapshot_fetch: fetcher,
             snapshot_fetch_gate: Mutex::new(None),
             opencode_probe: Mutex::new(None),
+            antigravity_probe: Mutex::new(None),
             forced_snapshot_fetch: ForcedSnapshotFetch::default(),
         })
     }
@@ -1610,14 +1710,26 @@ fn catalog_source_serializes_lowercase() {
     );
 }
 
+/// #3114: since 1.5.32 the registry ships Antigravity for Windows as a bare
+/// `.exe`, and the row told people to install it themselves.
 #[test]
-fn is_https_archive_url_validates_scheme_and_format() {
-    assert!(is_https_archive_url("https://example.com/agent.zip"));
-    assert!(is_https_archive_url("https://example.com/agent.tar.gz"));
-    assert!(is_https_archive_url("https://example.com/agent.tgz"));
-    assert!(!is_https_archive_url("http://example.com/agent.zip"));
-    assert!(!is_https_archive_url("https://example.com/agent.exe"));
-    assert!(!is_https_archive_url("ftp://example.com/agent.zip"));
+fn bundled_antigravity_is_installable_on_every_platform_it_ships_for() {
+    let bundled = parse_bundled_catalog().unwrap();
+    let agent = bundled
+        .iter()
+        .find(|agent| agent.id == "antigravity-acp")
+        .expect("bundled Antigravity");
+    let host = host_with_runtimes(false, false);
+    let targets = parse_binary_platform_targets(&agent.distribution);
+    assert!(targets.iter().any(|target| target.os == "windows"));
+    for target in targets {
+        let platform = format!("{}-{}", target.os, target.arch);
+        assert_eq!(
+            compute_catalog_agent(agent, &host, &platform, CatalogSource::Bundled).status,
+            SupportedAcpAgentStatus::InstallRequired,
+            "{platform}"
+        );
+    }
 }
 
 #[test]

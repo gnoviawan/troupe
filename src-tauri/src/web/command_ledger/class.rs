@@ -172,6 +172,7 @@ pub const WS_COMMAND_CLASSES: &[(&str, CommandClass)] = &[
     // The member keeps one entry for a folder, and an entry taken away stays so.
     ("crew_folder_add", CommandClass::idempotent()),
     ("crew_folder_remove", CommandClass::idempotent()),
+    ("crew_projects_set", CommandClass::idempotent()),
     ("crew_group_upsert", CommandClass::idempotent()),
     ("crew_group_delete", CommandClass::idempotent()),
     ("crew_group_messages", CommandClass::read()),

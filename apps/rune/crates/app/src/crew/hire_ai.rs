@@ -1,6 +1,6 @@
-//! The AI somebody new thinks with, and what is known about its sign-in. The hire form, the sheet
-//! that changes an AI and About's Brain say it in the same words, from the account lists that
-//! Settings and first run read.
+//! The AI somebody new thinks with, and what is known about its sign-in. The hire form
+//! and About's Brain say it in the same words, from the account lists that Settings and first run
+//! read.
 
 use model::settings::account_chip::{account_for, find_account, provider_for_config};
 use model::settings::accounts::Readiness;
@@ -28,7 +28,7 @@ pub(super) struct SignInKnown {
 impl Editor {
     /// The user chose the AI, or something that comes with it.
     fn ai_chosen(&self) -> bool {
-        self.agent_picked || self.profile.is_some() || !self.model.is_empty() || self.thinking.is_some()
+        self.agent_picked || self.profile.is_some() || !self.model.is_empty() || self.options.is_some()
     }
 }
 

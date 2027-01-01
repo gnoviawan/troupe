@@ -236,8 +236,9 @@ fn times_and_limits_read_short() {
 }
 
 #[test]
-fn an_empty_conversation_says_who_picks() {
-    assert_eq!(empty(Some("Nina")), "Say what you need. Nina picks who does it.");
+fn an_empty_conversation_says_who_answers() {
+    assert_eq!(empty(Hears::Lead("Nina")), "Say what you need. Nina picks who does it.");
+    assert_eq!(empty(Hears::Everyone), "Say what you need. Whoever it fits answers.");
 }
 
 #[test]

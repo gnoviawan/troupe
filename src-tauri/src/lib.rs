@@ -2012,6 +2012,11 @@ pub fn run() {
             // The Crew record lives beside the orchestrator settings; the
             // shared-live web server reuses this store.
             let crew_store = crew::install(&app_data_dir, Arc::clone(&ws_relay));
+            crew_store.know_projects(
+                Arc::clone(&project_registry),
+                Arc::clone(&ws_relay),
+                Arc::clone(&handle.state::<remote::SharedLiveData>().store),
+            );
             crew::rooms::install(
                 &app_data_dir,
                 Arc::clone(&acp_manager),

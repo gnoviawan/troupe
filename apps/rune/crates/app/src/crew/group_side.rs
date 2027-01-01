@@ -3,6 +3,7 @@
 
 use model::crew::CrewMemberView;
 use model::crew_groups::{Change, CrewGroupView};
+use model::crew_hearing::leads_note;
 use model::crew_rooms::TurnState;
 use rune::{El, col, icon, row, text};
 use theme::Tokens;
@@ -11,11 +12,12 @@ use ui::ThinBar as _;
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant};
 
-use super::group_parts::{ANSWERS as WHO_ANSWERS, ANSWERS_NOTE, Answerers};
+use super::group_parts::{ANSWERS as WHO_ANSWERS, ANSWERS_NOTE, Answerers, At, LEAD as WHO_LEADS};
 use super::group_settings::{add_menu, can_add};
-use super::groups::{ADD, ANSWERS};
+use super::group_turn::deciding;
+use super::groups::{ADD, ANSWERS, LEAD};
 use super::page::Page;
-use super::routine_parts::{FADE, choices, picker};
+use super::routine_parts::FADE;
 use super::routines::here;
 use crate::State;
 
@@ -106,13 +108,17 @@ pub(super) fn beside(page: Page, s: &State, t: &'static Tokens, group: &CrewGrou
     let members = section(t, "crew-group-side-members", "Who's in it", add, true)
         .child(col().key("people").w_full().px(8.0).gap(2.0).children(people.map(|m| member(s, t, group, m))));
 
-    let who = Answerers::of(s, &group.members, group.lead.as_ref());
-    let (id, ids) = (group.id.clone(), who.ids.clone());
-    let pick = "crew-group-side-answers";
-    let answers = picker(t, pick, WHO_ANSWERS, who.value(), s.overlays.is_open(ANSWERS), off, false, |s| s.overlays.open(ANSWERS));
-    choices(s, t, ANSWERS, pick, WHO_ANSWERS, &who.options(), who.picked, layer, move |s, n| {
-        s.change_group(&id, Change::Lead(ids[n].clone()));
+    let who = Answerers::of(s, &group.members, group.who_answers(), group.lead.as_ref());
+    let at = |menu, key| At { menu, key, locked: off, phone: false };
+    let id = group.id.clone();
+    let answers = who.pick(s, t, at(ANSWERS, "crew-group-side-answers"), layer, move |s, answers| {
+        s.change_group(&id, Change::Answers(answers));
     });
+    let id = group.id.clone();
+    let lead = who.pick_lead(s, t, at(LEAD, "crew-group-side-lead"), layer, move |s, lead| {
+        s.change_group(&id, Change::Lead(Some(lead)));
+    });
+    let small = |words: String| text(words).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground);
     let answers = col()
         .key("answers")
         .w_full()
@@ -120,7 +126,10 @@ pub(super) fn beside(page: Page, s: &State, t: &'static Tokens, group: &CrewGrou
         .gap(8.0)
         .items_start()
         .child(answers.max_w(WIDTH - 32.0))
-        .child(text(ANSWERS_NOTE).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).wrap());
+        .child(small(format!("{ANSWERS_NOTE}.\n{}", who.note())).wrap())
+        .children(lead.map(|lead| {
+            row().key("lead").w_full().gap(8.0).items_center().child(small(WHO_LEADS.to_owned()).single_line().shrink_by(0.0)).child(lead)
+        }));
 
     let routines = here::side(s, t, group).map(|(add, rows)| section(t, "crew-group-side-routines", here::TITLE, add, false).child(rows));
     let read = col()
@@ -195,7 +204,7 @@ impl Here {
             if s.turn_needs(turn) {
                 here.waiting += usize::from(turn.chat_id != m.chat_id);
             } else {
-                here.works |= turn.state == TurnState::Running;
+                here.works |= turn.state == TurnState::Running && !deciding::only_reads(s, room, turn);
             }
         }
         here
@@ -206,7 +215,7 @@ impl Here {
 fn member(s: &State, t: &'static Tokens, group: &CrewGroupView, m: &CrewMemberView) -> El {
     let c = &t.colors;
     let leads = group.lead.as_ref() == Some(&m.id);
-    let under = if leads { "Leads · picks who answers".to_owned() } else { m.job.clone() };
+    let under = if leads { format!("Leads · {}", leads_note(group.who_answers()).to_lowercase()) } else { m.job.clone() };
     let line = |words: String, ink: rune::Color| {
         text(words).font(sans(12.0, 400.0, 16.0)).color(ink).single_line().truncate_fade_width(FADE)
     };

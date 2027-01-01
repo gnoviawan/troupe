@@ -37,6 +37,8 @@ mod from_phone;
 pub(crate) use from_phone::{Own, ToGroup};
 mod hand_offs;
 pub use hand_offs::HandOffError;
+mod hearing;
+pub(crate) use hearing::{left_something_in, stopped_in_chat};
 mod in_chat;
 pub(crate) use in_chat::{
     asks_first, at_work_in, began_alone, began_on_phone, cannot_tell_work, chat_turn_of,
@@ -60,6 +62,7 @@ mod read_mark;
 mod rounds;
 pub(super) mod routine;
 mod seats;
+mod sending;
 use seats::{hire, hired, seat, target};
 mod take_back;
 mod topic;
@@ -74,20 +77,16 @@ pub(crate) use works::{has_job_that_goes_on, job_in};
 mod works_after;
 pub(crate) use works_after::{tells_later, will_not_resume};
 
-use super::files::stand_in;
 use super::live::{self, Live};
-use super::model::{
-    End, Entry, NewTurn, RoomError, Target, Turn, TurnState, Wait, Waiting, WaitsFor, Wrote,
-    MAX_MENTIONS, MAX_MESSAGE_BYTES,
-};
+use super::model::{End, RoomError, Turn, TurnState, Wait, Waiting, WaitsFor};
 use super::sink::RoomsSink;
-use super::store::{RoomStore, Scope, Sent};
+use super::store::{RoomStore, Scope};
 use super::{watch, who_first};
 use crate::acp::AcpManager;
 use crate::crew::post::{is_paused, OwnedResolver};
 use crate::crew::seats::ended_chats;
 use crate::crew::store::now_ms;
-use crate::crew::{CrewError, CrewState, CrewStore, CrewView};
+use crate::crew::{CrewState, CrewStore, CrewView};
 use crate::web::prompt_turn::TurnOrigin;
 use crate::web::WsRelaySink;
 
@@ -110,6 +109,8 @@ struct Active {
     cancel: CancellationToken,
     /// The chat that took the turn, when that could not be saved.
     unsaved_chat: Option<String>,
+    /// A person stopped it in the member's chat.
+    is_stopped_there: bool,
 }
 
 /// What became of one try at a turn.
@@ -140,6 +141,8 @@ pub struct RoomsEngine {
     questions: Mutex<()>,
     /// Held to give late work its entry.
     showing: Mutex<()>,
+    /// Held from the last end on a message that all heard until what follows is sent.
+    answering: Mutex<()>,
     prompts: Mutex<in_chat::Prompts>,
     /// The turns a stopped host left running have ended.
     open: AtomicBool,
@@ -204,6 +207,7 @@ impl RoomsEngine {
             resolve,
             questions: Mutex::default(),
             showing: Mutex::default(),
+            answering: Mutex::default(),
             prompts: Mutex::default(),
             open: AtomicBool::new(false),
             due: Arc::default(),
@@ -290,156 +294,6 @@ impl RoomsEngine {
     /// Looks at the queue again.
     pub(super) fn wake(&self) {
         self.due.notify_one();
-    }
-
-    /// [`Self::send_message`] with nothing else.
-    #[cfg(test)]
-    pub fn send(
-        &self,
-        group_id: &str,
-        text: &str,
-        mentions: &[String],
-        command: Option<&str>,
-    ) -> Result<Vec<Entry>, RoomError> {
-        self.send_message(Wrote {
-            group: group_id,
-            text,
-            mentions,
-            command,
-            ..Wrote::default()
-        })
-    }
-
-    /// Posts a person's message and queues a turn for everyone it is for: those
-    /// it mentions, or else who leads the group. Answers the message and its
-    /// turns, also when its command posted them before.
-    pub fn send_message(&self, wrote: Wrote<'_>) -> Result<Vec<Entry>, RoomError> {
-        let (group_id, command) = (wrote.group, wrote.command);
-        // Before any refusal: the group may have changed since.
-        if let Some(command) = command {
-            let sent = self.store.sent(group_id, command)?;
-            if !sent.is_empty() || self.store.is_taken_back(command)? {
-                return Ok(sent);
-            }
-        }
-        self.crew.writable()?;
-        if !self.is_open() {
-            return Err(RoomError::Unavailable);
-        }
-        let crew = self.crew.state();
-        let group = crew
-            .group(group_id)
-            .ok_or_else(|| CrewError::UnknownGroup(group_id.to_string()))?;
-        if group.archived {
-            return Err(RoomError::Archived);
-        }
-        let text = wrote.text.trim();
-        if text.is_empty() && wrote.files.is_empty() {
-            return Err(RoomError::Invalid("the message is empty".to_string()));
-        }
-        if text.len() > MAX_MESSAGE_BYTES {
-            return Err(RoomError::Invalid(format!(
-                "a message may hold {MAX_MESSAGE_BYTES} bytes"
-            )));
-        }
-        let mut mentioned: Vec<String> = Vec::new();
-        for id in wrote.mentions {
-            if !group.members.contains(id) {
-                return Err(RoomError::Invalid(
-                    "a mentioned member is not in the group".to_string(),
-                ));
-            }
-            if !mentioned.contains(id) {
-                mentioned.push(id.clone());
-            }
-        }
-        if mentioned.len() > MAX_MENTIONS {
-            return Err(RoomError::Invalid(format!(
-                "a message may mention {MAX_MENTIONS} members"
-            )));
-        }
-        let answering = if mentioned.is_empty() {
-            vec![group.lead.clone().ok_or(RoomError::NeedsMention)?]
-        } else {
-            mentioned.clone()
-        };
-        let targets = answering
-            .iter()
-            .map(|id| target(&crew, id))
-            .collect::<Result<Vec<_>, _>>()?;
-        if !self.is_cleared(group_id) {
-            return Err(RoomError::Unavailable);
-        }
-
-        let files = self.files_to_send(group_id, wrote.files)?;
-        let only_files = text.is_empty();
-        let words = if only_files {
-            stand_in(&files)
-        } else {
-            text.to_string()
-        };
-        let sent = Sent {
-            group: group_id,
-            text: &words,
-            mentions: &mentioned,
-            files: &files,
-            only_files,
-            command,
-            via: wrote.via,
-            routine: None,
-            new_topic: wrote.new_topic,
-        };
-        self.put_in(sent, targets)
-    }
-
-    /// Stores `sent` with a queued turn for each of `targets`.
-    fn put_in(&self, sent: Sent<'_>, targets: Vec<Target>) -> Result<Vec<Entry>, RoomError> {
-        let group_id = sent.group;
-        let entries = self.store.post_message(sent, targets, now())?;
-        self.keep_only_in_a_group(group_id)?;
-        for entry in &entries {
-            if let Entry::Turn(turn) = entry {
-                log_turn("queued", turn);
-            }
-        }
-        let ids: Vec<String> = entries.iter().map(|entry| entry.id().to_string()).collect();
-        watch::send_entries(&self.relay, &self.store, group_id, &ids);
-        self.groups_changed();
-        self.wake();
-        Ok(entries)
-    }
-
-    /// Queues the work of a turn that failed or was stopped again. Answers the
-    /// new turn, also when `command` queued it before.
-    pub fn retry(&self, id: &str, command: Option<&str>) -> Result<Turn, RoomError> {
-        if let Some(command) = command {
-            if let Some(retried) = self.store.retried(id, command)? {
-                return Ok(retried);
-            }
-        }
-        self.crew.writable()?;
-        if !self.is_open() {
-            return Err(RoomError::Unavailable);
-        }
-        let turn = self.store.turn(id)?.ok_or(RoomError::TurnNotFound)?;
-        if !matches!(turn.state, TurnState::Failed | TurnState::Stopped) {
-            return Err(RoomError::TurnState(
-                "only a turn that failed or was stopped can be tried again",
-            ));
-        }
-        self.check_retry(&turn)?;
-        let crew = self.crew.state();
-        hand_offs::check_group(&crew, &turn)?;
-        let again = NewTurn::again(&turn, target(&crew, &turn.member_id)?, command);
-        let queued = self.store.queue(&again, now())?;
-        if let Some(group_id) = &turn.group_id {
-            self.keep_only_in_a_group(group_id)?;
-        }
-        log_turn("queued", &queued);
-        self.send_changes(std::slice::from_ref(&queued));
-        self.lets_topics_begin(std::slice::from_ref(&queued));
-        self.wake();
-        Ok(queued)
     }
 
     /// Stops the turn `id` and every turn it led to. Answers how many were
@@ -542,9 +396,9 @@ impl RoomsEngine {
             let look_in = [job_is_due, self.next_file_goes_in()];
             return look_in.into_iter().flatten().min();
         }
-        who_first::in_order(&mut queued, Turn::is_by_person);
         // Read after the queue: a turn made for a new hire has it.
         let crew = self.crew.state();
+        who_first::in_order(&mut queued, |turn| hearing::goes_first(&crew, turn));
         let mut changed = Vec::new();
         for turn in &queued {
             match self.step(&crew, turn) {
@@ -592,8 +446,13 @@ impl RoomsEngine {
                 },
             );
         }
-        if turn.origin() == TurnOrigin::Host && is_paused(crew, &member.id) {
-            return self.store.set_waiting(&turn.id, Waiting::Paused);
+        if is_paused(crew, &member.id) {
+            if turn.may_pass {
+                return self.let_go(turn);
+            }
+            if turn.origin() == TurnOrigin::Host {
+                return self.store.set_waiting(&turn.id, Waiting::Paused);
+            }
         }
         let place = self.place_for(turn)?;
         let cancel = CancellationToken::new();
@@ -607,6 +466,7 @@ impl RoomsEngine {
             }
             let place = match self.take_place(crew, member, turn, &place) {
                 Ok(place) => place,
+                Err(wait) if hearing::lets_go(turn, &wait) => return self.let_go(turn),
                 Err(wait) => return self.store.set_waiting(&turn.id, wait),
             };
             let Some(taken) = self.store.take(&turn.id, now())? else {
@@ -622,6 +482,7 @@ impl RoomsEngine {
                     _place: place,
                     cancel: cancel.clone(),
                     unsaved_chat: None,
+                    is_stopped_there: false,
                 },
             );
             taken
@@ -644,6 +505,8 @@ impl RoomsEngine {
     async fn run(self: Arc<Self>, turn: Turn, cancel: CancellationToken) {
         let freed = self.sink.times_freed();
         let outcome = self.deliver(&turn, &cancel).await;
+        let outcome = self.decided(&turn, &cancel, outcome);
+        self.look_for_more(&turn, &outcome).await;
         let look_again = match &outcome {
             Outcome::Ended(_) => true,
             // The chat got free while this tried, and that wake is spent.
@@ -735,6 +598,17 @@ impl RoomsEngine {
 
     /// Sends turns that changed to the watchers of their groups.
     fn send_changes(&self, turns: &[Turn]) {
+        let has_heard = |turn: &Turn| turn.may_pass && turn.finished_at.is_some();
+        if turns.iter().any(has_heard) {
+            if let Err(error) = self.see_to_answers(&self.crew.state()) {
+                // The next look at the queue tries again.
+                log::warn!("[crew-rooms] the lead's turn was not saved: {error}");
+            }
+        }
+        self.send_turns(turns);
+    }
+
+    fn send_turns(&self, turns: &[Turn]) {
         if turns.is_empty() {
             return;
         }

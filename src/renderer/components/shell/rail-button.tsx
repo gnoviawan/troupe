@@ -89,6 +89,8 @@ interface RailButtonProps {
   disabled?: boolean
   /** Sets `aria-pressed` and the keycap "you are here" surface. */
   pressed?: boolean
+  /** The keycap surface alone, for a button whose label already says its state. */
+  active?: boolean
   badge?: React.ReactNode
   size: RailButtonSize
   /** Runs after the click stops propagating. */
@@ -104,6 +106,7 @@ export function RailButton({
   description,
   disabled = false,
   pressed,
+  active = pressed ?? false,
   badge,
   size,
   onClick,
@@ -116,7 +119,7 @@ export function RailButton({
         e.stopPropagation()
         onClick(e)
       }}
-      className={railButtonClass(pressed ?? false, size)}
+      className={railButtonClass(active, size)}
       aria-label={ariaLabel}
       aria-description={description}
       aria-pressed={pressed}

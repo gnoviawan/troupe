@@ -579,6 +579,9 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
         "crew_folder_remove" => {
             super::crew_folders::handle_crew_folder_remove(id, req.payload, env).await
         }
+        "crew_projects_set" => {
+            super::crew_projects::handle_crew_projects_set(id, req.payload, env).await
+        }
         "crew_member_memory" => {
             handle_crew_member_memory(id, &req.type_, &req.payload).await
         }

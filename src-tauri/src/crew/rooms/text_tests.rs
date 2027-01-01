@@ -54,6 +54,7 @@ fn missed(posted: Vec<Posted>, total: usize) -> Missed {
 
 fn asked(name: &str, answer: Option<Read>) -> Asked {
     Asked {
+        member: name.to_lowercase(),
         turn: format!("{}-turn", name.to_lowercase()),
         name: name.to_string(),
         answer,
@@ -258,6 +259,8 @@ fn handed(to: &str, title: &str, state: TurnState, text: Option<&str>) -> Turn {
         apps_wait: false,
         times: None,
         commands_stopped: false,
+        may_pass: false,
+        quiet: false,
         reason: None,
         question: None,
         can_continue: false,

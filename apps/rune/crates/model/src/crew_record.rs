@@ -37,6 +37,9 @@ pub struct Record {
     /// can grow long again, and is then offered once more.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub long_talks_put_away: BTreeMap<String, String>,
+    /// Today's "Pick projects" was put away.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub projects_put_away: bool,
     /// Where [`crate::crew::State::words_left`] was saved before it had a key of its own. Only read.
     #[serde(default, skip_serializing)]
     pub words_left: BTreeMap<String, String>,

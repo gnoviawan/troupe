@@ -23,6 +23,7 @@ use troupe_crew_words::talks::Talk;
 mod context;
 pub use context::{Asked, Missed, Read};
 mod elsewhere;
+mod ending;
 pub use elsewhere::{AskedBy, Did, Elsewhere, MAX_QUOTED};
 mod files;
 pub use files::{FileCopy, GroupFile, Waits};
@@ -31,6 +32,7 @@ mod groups;
 mod hand_offs;
 pub use hand_offs::Ask;
 use hand_offs::UNREPORTED;
+mod hearing;
 mod late;
 pub use late::Late;
 mod look_back;
@@ -53,10 +55,8 @@ pub use works::Works;
 
 use super::files::{RoomFile, RoomFiles};
 use super::model::{
-    chat_turn_id, ByRoutine, Cause, End, Entry, Message, NewTurn, Target, Turn, TurnState, Via,
-    Wait, MAX_REPLY_BYTES,
+    chat_turn_id, ByRoutine, Cause, Entry, Message, NewTurn, Target, Turn, TurnState, Via, Wait,
 };
-use crate::acp::provider_errors::WENT_IN_CIRCLES;
 use crate::automation::model::wire_name;
 use crate::crew::rooms::works::Work;
 
@@ -292,6 +292,19 @@ ALTER TABLE entry ADD COLUMN new_topic INTEGER NOT NULL DEFAULT 0;
     r#"
 ALTER TABLE entry ADD COLUMN commands_stopped INTEGER NOT NULL DEFAULT 0;
 "#,
+    // Messages that everyone in the group hears ([`hearing`]). `may_pass` and
+    // `quiet` are on the turns; `spoke` and `did_more` say of a turn with `may_pass`
+    // that a person could read words of it, and that it left something a person
+    // should see: a question, a file, a note. `answer_due`
+    // is on a message as long as nobody is known to have taken it.
+    r#"
+ALTER TABLE entry ADD COLUMN may_pass INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE entry ADD COLUMN quiet INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE entry ADD COLUMN spoke INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE entry ADD COLUMN did_more INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE entry ADD COLUMN answer_due INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX idx_entry_answer_due ON entry(id) WHERE answer_due = 1;
+"#,
 ];
 
 /// The `reason` of a turn that did not fail but began a new chat, see
@@ -366,6 +379,8 @@ pub struct Sent<'a> {
     pub routine: Option<&'a ByRoutine>,
     /// It begins a new topic, if something was said before it.
     pub new_topic: bool,
+    /// It names nobody: each of its targets decides by itself whether to answer.
+    pub is_for_all: bool,
 }
 
 pub struct RoomStore {
@@ -416,6 +431,7 @@ impl RoomStore {
             via: None,
             routine: None,
             new_topic: false,
+            is_for_all: false,
         };
         self.post_message(sent, targets, now)
     }
@@ -436,6 +452,7 @@ impl RoomStore {
             via,
             routine,
             new_topic,
+            is_for_all,
             ..
         } = sent;
         let db = self.db.lock();
@@ -449,9 +466,9 @@ impl RoomStore {
         let id = uuid::Uuid::new_v4().to_string();
         tx.execute(
             "INSERT INTO entry (id, rev, kind, group_id, request_id, text, mentions_json, created_at, command_id,
-                 posted_rev, via, written_at, routine_json, new_topic)
+                 posted_rev, via, written_at, routine_json, new_topic, answer_due)
              VALUES (?1, ?2, 'message', ?3, ?1, ?4, ?5, ?6, ?7, ?2, ?8, ?9, ?10,
-                 ?11 AND EXISTS (SELECT 1 FROM entry WHERE group_id = ?3))",
+                 ?11 AND EXISTS (SELECT 1 FROM entry WHERE group_id = ?3), ?12)",
             params![
                 id,
                 next_rev(&tx)?,
@@ -463,7 +480,8 @@ impl RoomStore {
                 via.map(|via| via.messenger),
                 via.map(|via| via.written_at),
                 json(routine),
-                new_topic
+                new_topic,
+                is_for_all
             ],
         )?;
         files::attach(&tx, group, &id, sent.files, sent.only_files)?;
@@ -482,6 +500,7 @@ impl RoomStore {
         for target in targets {
             let turn = NewTurn {
                 routine: routine.cloned(),
+                may_pass: is_for_all,
                 ..NewTurn::on_message(group, &id, target)
             };
             ids.push(insert_turn(&tx, &turn, now)?);
@@ -672,43 +691,6 @@ impl RoomStore {
         )
     }
 
-    /// Ends a turn that is in `from`. `None` when it already left it.
-    pub fn finish(&self, id: &str, from: TurnState, end: End, now: i64) -> Result<Option<Turn>> {
-        let times = match end {
-            End::InCircles(times) => Some(times),
-            _ => None,
-        };
-        let (state, text, reason) = match end {
-            End::Done(text) => (TurnState::Done, text, None),
-            End::Failed(reason) => (TurnState::Failed, None, Some(reason)),
-            End::InCircles(_) => (TurnState::Failed, None, Some(WENT_IN_CIRCLES)),
-            End::Stopped => (TurnState::Stopped, None, None),
-        };
-        let whole = text.as_deref();
-        let kept = whole.map(|text| cut(text, MAX_REPLY_BYTES));
-        self.change_and(
-            id,
-            "state = ?3, text = ?4, truncated = ?5, reason = COALESCE(?6, reason), finished_at = ?7,
-             times = ?9, waiting = NULL, waits_for = NULL, question_json = NULL,
-             posted_rev = CASE WHEN ?3 IN ('done', 'failed') THEN ?2 END",
-            "state = ?8",
-            &[
-                &wire_name(&state),
-                &kept,
-                &(kept != whole),
-                &reason,
-                &now,
-                &wire_name(&from),
-                &times,
-            ],
-            // A replies turn that ends before it began is not queued again.
-            |tx, turn| match (from, turn.cause) {
-                (TurnState::Queued, Cause::Replies) => hand_offs::take(tx, turn).map(|_| ()),
-                _ => Ok(()),
-            },
-        )
-    }
-
     /// [`change_turn`] in a transaction of its own.
     fn change(
         &self,
@@ -781,7 +763,7 @@ fn migrate(db: &Connection) -> Result<()> {
 fn fill_posted_rev(db: &Connection) -> Result<()> {
     let filled = db.execute(
         "UPDATE entry SET posted_rev = rev
-         WHERE posted_rev IS NULL AND (kind = 'message' OR state = 'done')",
+         WHERE posted_rev IS NULL AND (kind = 'message' OR (state = 'done' AND NOT quiet))",
         [],
     )?;
     if filled > 0 {
@@ -806,9 +788,9 @@ fn insert_turn(tx: &Transaction<'_>, turn: &NewTurn, now: i64) -> Result<String>
         "INSERT INTO entry (id, rev, kind, group_id, request_id, member_id, member_name, hire,
              from_turn_id, from_member_id, from_member_name, from_chat_turn_id, cause, hop,
              hop_cap, title, ask, state, retry_of, command_id, created_at, work_id, routine_json,
-             can_continue)
+             may_pass, can_continue)
          VALUES (?1, ?2, 'turn', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
-             'queued', ?17, ?18, ?19, ?20, ?21, ?12 = 'cap' AND EXISTS (
+             'queued', ?17, ?18, ?19, ?20, ?21, ?22, ?12 = 'cap' AND EXISTS (
                  SELECT 1 FROM request WHERE id = ?4 AND capped IS NOT NULL))",
         params![
             id,
@@ -831,7 +813,8 @@ fn insert_turn(tx: &Transaction<'_>, turn: &NewTurn, now: i64) -> Result<String>
             turn.command_id,
             now,
             turn.work_id,
-            json(turn.routine.as_ref())
+            json(turn.routine.as_ref()),
+            turn.may_pass
         ],
     )?;
     Ok(id)
@@ -867,7 +850,8 @@ fn prune(tx: &Transaction<'_>, group: Option<&str>) -> Result<()> {
                      WHERE group_id IS ?1 AND work_id IN (
                          SELECT id FROM work WHERE state <> 'ended')
                  UNION SELECT id FROM request
-                     WHERE group_id IS ?1 AND capped IS NOT NULL AND cap_turn IS NULL),
+                     WHERE group_id IS ?1 AND capped IS NOT NULL AND cap_turn IS NULL
+                 UNION SELECT id FROM entry WHERE group_id IS ?1 AND answer_due = 1),
              old AS (
                  SELECT seq FROM entry WHERE group_id IS ?1
                  AND request_id NOT IN (SELECT request_id FROM kept)
@@ -984,6 +968,8 @@ fn read_turn_row(row: &Row<'_>) -> Result<Turn> {
         reason: row.get("reason")?,
         times: row.get("times")?,
         commands_stopped: row.get("commands_stopped")?,
+        may_pass: row.get("may_pass")?,
+        quiet: row.get("quiet")?,
         question: parse(row, "question_json")?,
         can_continue: row.get("can_continue")?,
         retry_of: row.get("retry_of")?,

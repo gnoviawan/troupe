@@ -42,6 +42,8 @@ pub(crate) struct SelectorCtx {
     pub picks_unacked: bool,
     /// The (option, value) pairs the agent the next send runs on refused.
     pub rejected: BTreeSet<(String, String)>,
+    /// Set where a pick may also be no model (a teammate's).
+    pub usual: Option<sel::Usual>,
 }
 
 /// A catalog as the `model`-category option the panel lists (`modelOption`).
@@ -65,6 +67,11 @@ impl SelectorCtx {
     /// The agent the next send runs on (`effectiveId`).
     pub fn effective(&self) -> Option<&str> {
         self.armed.as_deref().or(self.current.as_deref())
+    }
+
+    /// The name of the row that stands for no model, while it is the one in use.
+    fn usual_picked(&self) -> Option<&str> {
+        self.usual.as_ref().filter(|usual| usual.picked).map(|usual| usual.name.as_str())
     }
 
     /// The option controls, each option carrying the value it shows ([`Self::shown_option`]).
@@ -209,6 +216,7 @@ impl State {
                     pending,
                     picks,
                     rejected: BTreeSet::new(),
+                    usual: None,
                 }
             }
             Host::Launcher(_) | Host::Group(_) | Host::Today => {
@@ -230,6 +238,7 @@ impl State {
                     picks_unacked: false,
                     pending,
                     rejected: BTreeSet::new(),
+                    usual: None,
                 }
             }
         };
@@ -344,7 +353,7 @@ impl State {
         self.project_selector(ctx, ui, self.selector_blocked(host), model_status.as_ref())
     }
 
-    /// `useSelectorPanelState` over any selector: a composer's or a sub-agent profile's, each
+    /// `useSelectorPanelState` over any selector: a composer's or another picker's (`model_picker`), each
     /// handing its own panel state, switch gate and model-list state.
     pub(crate) fn project_selector(
         &self,
@@ -356,7 +365,7 @@ impl State {
         let controls = ctx.controls();
         let catalog = ctx.catalog();
         let model_option = controls.model_option.clone().or_else(|| catalog.as_ref().map(option_of));
-        let model_value = catalog.as_ref().and_then(|c| c.current_value.clone());
+        let model_value = catalog.as_ref().and_then(|c| c.current_value.clone()).filter(|_| ctx.usual_picked().is_none());
         let live_values = ctx.live_values();
         let view = ui.viewed_agent();
         let other = view
@@ -366,7 +375,8 @@ impl State {
         let favorites = self.session.composer.selector.favorites.list().to_vec();
         let updates = BTreeSet::new();
         let other_catalog = other.and_then(known);
-        let other_error = other.filter(|_| other_catalog.is_none()).and_then(|id| self.other_prepare_error(ctx, id));
+        // A teammate's picker prepares no chat, so an error of one is none of it.
+        let other_error = other.filter(|_| other_catalog.is_none() && ctx.usual.is_none()).and_then(|id| self.other_prepare_error(ctx, id));
         project(
             &PanelInputs {
                 ui,
@@ -389,6 +399,7 @@ impl State {
                 update_agent_ids: &updates,
                 known_catalog: &known,
                 cached_options_of: &cached,
+                usual: ctx.usual.as_ref(),
             },
         )
     }
@@ -481,6 +492,7 @@ impl State {
             phone_sheet: phone,
             agent_icons: Some(&self.agent_icons),
             chip_icon: crate::agent_icons::shown_data(self, host),
+            picks_for: None,
             projection,
         })
     }
@@ -491,11 +503,9 @@ impl State {
     /// and announced when no model is named (`statusText`).
     pub(crate) fn selector_pill(&self, ctx: &SelectorCtx, projection: &PanelProjection, status: Option<String>) -> SelectorPill {
         let catalog = ctx.catalog();
-        let model_value = catalog.as_ref().and_then(|c| c.current_value.clone());
-        let model_name = catalog
-            .as_ref()
-            .and_then(|c| c.options.iter().find(|m| Some(&m.value) == model_value.as_ref()))
-            .map(|m| m.name.clone());
+        let usual = ctx.usual_picked().map(str::to_owned);
+        let model_value = catalog.as_ref().and_then(|c| c.current_value.clone()).filter(|_| usual.is_none());
+        let model_name = usual.or_else(|| Some(catalog.as_ref()?.options.iter().find(|m| Some(&m.value) == model_value.as_ref())?.name.clone()));
         let (edit_sections, rest_sections) = option_sections(ctx);
         let effort_name = sel::thinking_label(&edit_sections);
         let name_of = |cid: Option<&str>| -> Option<String> {

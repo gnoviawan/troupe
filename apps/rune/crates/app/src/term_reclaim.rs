@@ -16,13 +16,16 @@ use crate::terminal::preserved_entry;
 impl State {
     /// The terminals the user sees: the active tab of each pane on screen.
     fn terminals_on_screen(&self) -> BTreeSet<String> {
-        let covered = self.route != crate::Route::Workspace || self.new_chat.quick.is_some() || !self.session.workspace.ready;
+        let phone = self.session.terms.phone.get();
+        // The phone has no SSH workspace: it shows the panes even while one is open.
+        let taken = if phone { self.route != crate::Route::Workspace } else { self.main_area_taken() };
+        let covered = taken || self.new_chat.quick.is_some() || !self.session.workspace.ready;
         if covered || !self.notify.visible {
             return BTreeSet::new();
         }
         let tree = self.session.workspace.tree();
         // The phone shows the active pane alone.
-        let alone = if self.session.terms.phone.get() { Some(&tree.active_pane_id) } else { tree.fullscreen_pane_id.as_ref() };
+        let alone = if phone { Some(&tree.active_pane_id) } else { tree.fullscreen_pane_id.as_ref() };
         leaves(&tree.root)
             .into_iter()
             .filter(|leaf| alone.is_none_or(|id| *id == leaf.id) && tree.agent_launcher_pane_id.as_ref() != Some(&leaf.id))

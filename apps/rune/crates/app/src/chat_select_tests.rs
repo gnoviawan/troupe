@@ -122,6 +122,29 @@ fn excerpts(s: &State) -> Vec<String> {
 #[test]
 fn dragging_save_to_notes_onto_the_panel_drops_the_excerpt_where_it_lands() {
     let mut rt = noted_chat();
+    drag_to_the_end(&mut rt, 2);
+    assert_eq!(excerpts(&rt.state), ["newer", "older", "Dragged"], "the double-clicked word lands last");
+}
+
+/// A new note belongs to the chat that goes on, above the notes from before an agent switch. The line shows it there.
+#[test]
+fn a_drop_under_the_notes_from_before_a_switch_lands_above_them() {
+    let mut rt = noted_chat();
+    rt.update_if(|s, _| {
+        let rows = json!([{ "sessionId": "before", "projectId": "p-a", "createdAt": 1 }, { "sessionId": CHAT, "projectId": "p-a", "createdAt": 2, "continuedFrom": "before" }]);
+        s.rail.listed = rows.as_array().unwrap().iter().filter_map(model::acp::index_entry_from_summary).collect::<Vec<_>>().into();
+        s.save_message_note("before", "oldest", false, None);
+        s.focus_chat_pane(CHAT);
+        true
+    });
+    settle(&mut rt);
+    assert_eq!(excerpts(&rt.state), ["newer", "older", "oldest"]);
+    drag_to_the_end(&mut rt, 2);
+    assert_eq!(excerpts(&rt.state), ["newer", "older", "Dragged", "oldest"]);
+}
+
+/// Drags the selected word to the bottom of the Notes list. The line shows at `slot`.
+fn drag_to_the_end(rt: &mut Runtime<State>, slot: usize) {
     assert!(rt.state.session.chat.selection.held.is_some(), "the reply is selected");
     let (cx, cy) = rt.find("chat-selection-save-note").expect("the floating bar's Save to Notes");
     let list = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(&format!("notes-list-{CHAT}"))).expect("the Notes list").rect;
@@ -133,11 +156,10 @@ fn dragging_save_to_notes_onto_the_panel_drops_the_excerpt_where_it_lands() {
         rt.pointer_move(cx + (tx - cx) * f, cy + (ty - cy) * f);
         rt.frame(1.0 / 60.0);
     }
-    assert_eq!(rt.state.note_drop_slot(CHAT), Some(2), "under both cards");
-    assert!(present(&rt, "notes-drop-line-2"), "the drop line shows where it lands");
+    assert_eq!(rt.state.note_drop_slot(CHAT), Some(slot));
+    assert!(present(rt, &format!("notes-drop-line-{slot}")), "the drop line shows where it lands");
     rt.pointer_up(tx, ty);
-    settle(&mut rt);
-    assert_eq!(excerpts(&rt.state), ["newer", "older", "Dragged"], "the double-clicked word lands last");
+    settle(rt);
     assert!(rt.state.session.chat.selection.held.is_none());
 }
 

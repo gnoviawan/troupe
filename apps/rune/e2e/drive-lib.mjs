@@ -396,10 +396,17 @@ export async function fillHireForm(name = 'Ana', runsOn = 'Fake Longrun') {
   await typeInto('crew-hire-name', name)
   // One press on a job card writes the job, what they will do and the face.
   await clickKey('crew-job-Writer')
-  await clickKey('crew-runs-on')
   // The installed agents are the fixture's fakes.
-  const item = await poll(`${runsOn} in the menu`, { text: runsOn, role: 'menuitemradio' }, 10_000)
-  await clickElement(item)
+  await pickAi('crew-runs-on', runsOn)
+}
+
+/** Opens the picker of AIs at `row` and takes `ai` with its usual model. */
+export async function pickAi(row, ai) {
+  await clickKey(row)
+  await clickElement(await poll(`${ai} in the picker`, { role: 'tab', contains: ai }, 10_000))
+  await clickElement(await poll('its usual model', { keySuffix: '-usual' }, 10_000))
+  await keyPress('Escape')
+  await pollGone('the picker', { keySuffix: '-usual' }, 10_000)
 }
 
 export async function composerFieldKey() {

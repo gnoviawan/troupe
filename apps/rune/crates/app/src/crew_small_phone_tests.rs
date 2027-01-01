@@ -15,7 +15,9 @@ const SMALL: (f32, f32) = (320.0, 640.0);
 /// As narrow, and high enough that nothing is under the fold.
 const TALL: (f32, f32) = (320.0, 2400.0);
 
-const PAGES: [(Scene, &str); 34] = [
+const PAGES: [(Scene, &str); 44] = [
+    (crew::today_hello_scene, "a new crew with Master Crew"),
+    (crew::master_in_group_scene, "a group that Master Crew leads"),
     (crew::today_waiting_day_scene, "Today"),
     (crew::today_busy_scene, "a full Today"),
     (crew::approval_chat_scene, "an approval"),
@@ -48,6 +50,14 @@ const PAGES: [(Scene, &str); 34] = [
     (crew::about_brain_other_ai_scene, "another AI"),
     (crew::about_brain_go_on_scene, "going on with another AI"),
     (crew::about_brain_signed_out_scene, "a brain without a sign-in"),
+    (crew::projects::scenes::scene, "the projects"),
+    (crew::projects::scenes::full_scene, "twelve projects"),
+    (crew::projects::scenes::older_scene, "the projects on an older computer"),
+    (crew::projects::scenes::add_scene, "the sheet that adds projects"),
+    (crew::projects::scenes::about_scene, "the projects on About"),
+    (crew::projects::scenes::today_scene, "the projects on Today"),
+    (crew::projects::scenes::today_offer_scene, "the offer on Today"),
+    (crew::projects::scenes::first_run_scene, "the projects of a first run"),
     (crew::activity_scene, "Activity"),
     (crew::activity_told_scene, "Activity with notes"),
 ];
@@ -97,7 +107,7 @@ fn is_whole(rt: &Runtime<State>, words: &str) {
 fn what_had_no_room_there_is_whole() {
     let pages: [(Scene, &[&str]); 5] = [
         (crew::ai_ready_scene, &["Uses your ChatGPT plan", "Uses your Google account"]),
-        (crew::suggested_scene, &["Nina · Chief of staff", "Mia · Customer chat"]),
+        (crew::suggested_scene, &["Master Crew · Chief of staff", "Mia · Customer chat"]),
         (crew::hire_apps_scene, &["Instagram", "Google Drive"]),
         (crew::about_brain_account_used_scene, &["Sign-in", "Kopi Arunika", "84% of 5 hours, 91% of the week"]),
         (crew::about_brain_scene, &["Before acting", "Without asking"]),

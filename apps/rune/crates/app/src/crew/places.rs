@@ -67,7 +67,7 @@ impl State {
     /// Show a chat that no page of the crew holds, to read and answer. It is no tab: Code's tabs
     /// are in the workspace record, which other devices share.
     pub(super) fn open_chat_alone(&mut self, chat: &str) {
-        log::info!("[crew.places] open {chat} by itself");
+        log::info!("[crew.places] open {chat} by itself", chat = model::log_ids::redact_session_id(chat));
         self.chat_open_asked(chat);
         self.load_freed_chat(chat);
         if self.crew.mode == WorkspaceMode::Crew {

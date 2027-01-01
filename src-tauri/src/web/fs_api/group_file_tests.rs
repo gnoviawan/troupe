@@ -68,6 +68,7 @@ impl Host {
                 via: None,
                 routine: None,
                 new_topic: false,
+                is_for_all: false,
             };
             store.post_message(sent, vec![], 1).unwrap();
         }

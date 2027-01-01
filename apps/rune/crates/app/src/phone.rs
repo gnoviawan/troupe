@@ -594,6 +594,10 @@ pub fn sheets(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mut Vec
             }
             ui::chat::agents_tray_sheet::KEY => crate::chat_agents_tray::agents_sheet(s, t, window, layer),
             crate::model_sheet::MODEL_SHEET => crate::model_sheet::model_sheet(s, t, window, layer),
+            // A window that was made wide meanwhile has the panel at the field.
+            crate::model_picker::SHEET if window.0 <= ui::shell::PHONE_MAX_WIDTH => {
+                crate::model_picker::sheet(s, t, window, layer)
+            }
             ui::explorer::FILES => crate::phone_files::files_sheet(s, t, window, layer),
             crate::phone_files::FILE_ACTIONS => {
                 crate::phone_files::actions_sheet(s, t, window, layer)

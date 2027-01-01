@@ -806,6 +806,16 @@ impl PtyManager {
         &self,
         custom_env: Option<HashMap<String, String>>,
     ) -> HashMap<String, String> {
+        self.merge_environment_with(custom_env, crate::pty::env_refresh::apply_fresh_path)
+    }
+
+    /// [`Self::merge_environment`] with the step that puts the refreshed PATH
+    /// into the base environment.
+    pub(super) fn merge_environment_with(
+        &self,
+        custom_env: Option<HashMap<String, String>>,
+        apply_fresh_path: impl FnOnce(&mut HashMap<String, String>),
+    ) -> HashMap<String, String> {
         let custom_sets_path = custom_env
             .as_ref()
             .is_some_and(|custom| custom.keys().any(|key| key.eq_ignore_ascii_case("path")));
@@ -830,7 +840,7 @@ impl PtyManager {
         {
             let mut env_map = merge_windows_environment_map(env::vars(), None);
             if !skip_fresh_path {
-                crate::pty::env_refresh::apply_fresh_path(&mut env_map);
+                apply_fresh_path(&mut env_map);
             }
             if let Some(custom) = custom_env {
                 // Project env values arrive unexpanded (the renderer has no
@@ -866,7 +876,7 @@ impl PtyManager {
             crate::process_util::remove_launcher_preload(&mut env);
 
             if !skip_fresh_path {
-                crate::pty::env_refresh::apply_fresh_path(&mut env);
+                apply_fresh_path(&mut env);
             }
 
             if let Some(custom) = custom_env {

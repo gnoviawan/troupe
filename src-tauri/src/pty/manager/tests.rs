@@ -1127,6 +1127,67 @@ fn merge_environment_expands_custom_refs_against_process_env() {
     );
 }
 
+/// A tool installed after Troupe started is found in a new terminal, also when
+/// the project adds to PATH or copies it. Only a project that sets PATH to
+/// fixed folders gets exactly those, and then no login shell runs for it.
+#[test]
+fn a_terminal_gets_the_refreshed_path_unless_the_project_fixes_its_own() {
+    const FRESH: &str = "/just-installed/bin";
+    let manager = crate::web::test_pty_manager();
+    let is_path = |key: &String| key.eq_ignore_ascii_case("PATH");
+    for (custom, path, copy, refreshes) in [
+        (&[][..], FRESH, None, true),
+        (&[("EDITOR", "vi")][..], FRESH, None, true),
+        (
+            &[("PATH", "/project/bin:$PATH")][..],
+            "/project/bin:/just-installed/bin",
+            None,
+            true,
+        ),
+        (
+            &[("PATH", "${PATH}:/project/bin")][..],
+            "/just-installed/bin:/project/bin",
+            None,
+            true,
+        ),
+        (&[("COPY", "$PATH")][..], FRESH, Some(FRESH), true),
+        (
+            &[("PATH", "/only"), ("COPY", "$PATH")][..],
+            "/only",
+            Some(FRESH),
+            true,
+        ),
+        (&[("PATH", "/only")][..], "/only", None, false),
+        (
+            &[("PATH", "/only"), ("COPY", "$PATHEXTRA")][..],
+            "/only",
+            Some(""),
+            false,
+        ),
+    ] {
+        let project = (!custom.is_empty()).then(|| {
+            custom
+                .iter()
+                .map(|(key, value)| (key.to_string(), value.to_string()))
+                .collect::<HashMap<_, _>>()
+        });
+        let mut refreshed = false;
+        let env = manager.merge_environment_with(project, |env| {
+            refreshed = true;
+            env.retain(|key, _| !is_path(key));
+            env.insert("PATH".to_string(), FRESH.to_string());
+        });
+        let paths: Vec<&str> = env
+            .iter()
+            .filter(|(key, _)| is_path(key))
+            .map(|(_, value)| value.as_str())
+            .collect();
+        assert_eq!(paths, [path], "{custom:?}");
+        assert_eq!(env.get("COPY").map(String::as_str), copy, "{custom:?}");
+        assert_eq!(refreshed, refreshes, "{custom:?}");
+    }
+}
+
 /// A project folder that is a link opens as the folder it points to, and one that is gone is
 /// refused rather than replaced by another.
 #[cfg(unix)]

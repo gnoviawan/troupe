@@ -110,7 +110,48 @@ fn note_marks_tint_each_live_source_once_by_message_id() {
         excerpt("unmatched", NoteColor::Emerald, "compacted", "nowhere in the thread"),
         ThreadNote { source_message_id: Some("m2".into()), color: NoteColor::Neutral, ..note("freeform", 1.0) },
     ];
-    let marks = note_marks(&notes, &messages, false);
+    let marks = note_marks(&notes, &messages, false, "chat");
     let expected = std::collections::HashMap::from([("m1".to_owned(), NoteColor::Amber), ("m2".to_owned(), NoteColor::Blue)]);
     assert_eq!(marks, expected, "first note per message wins; freeform and unmatched notes tint nothing");
+}
+
+/// Two windows changed the same record. Every note either of them added stays, and what one deleted doesn't come back.
+#[test]
+fn a_record_changed_in_another_window_is_merged_note_by_note() {
+    let say = |id: &str, text: &str, updated_at: f64| ThreadNote { comment: text.into(), updated_at, ..note(id, 1.0) };
+    let known = ["mine later", "theirs later", "deleted here", "deleted there"].map(str::to_owned).into();
+    let live = [say("added here", "new", 5.0), say("mine later", "mine", 4.0), say("theirs later", "mine", 2.0), say("deleted there", "gone", 9.0)];
+    let stored = [say("added there", "new", 5.0), say("deleted here", "gone", 9.0), say("theirs later", "theirs", 3.0), say("mine later", "theirs", 3.0)];
+    let merged = merge_stored(&live, &stored, &known);
+    let said: Vec<(&str, &str)> = merged.iter().map(|n| (n.id.as_str(), n.comment.as_str())).collect();
+    assert_eq!(said, [("added there", "new"), ("added here", "new"), ("mine later", "mine"), ("theirs later", "theirs")]);
+}
+
+/// Two chats of a conversation can each have a message "m1". A note of one must not point into the other.
+#[test]
+fn a_note_of_an_earlier_chat_finds_only_copies_from_that_chat() {
+    let message = |id: &str, text: &str| -> crate::acp::types::ChatMessage {
+        serde_json::from_value(json!({ "id": id, "role": "agent", "streaming": false, "timestamp": 1.0,
+            "blocks": [{ "type": "text", "text": text }] }))
+        .expect("a message")
+    };
+    let words = "the retry loop backs off";
+    let of = |source: &str| ThreadNote { kind: NoteKind::Excerpt, excerpt: Some(words.into()), source_message_id: Some(source.into()), ..note("n", 1.0) };
+    let found = |note: &ThreadNote, ids: &[&str], shown_in: &str| {
+        let messages: Vec<_> = ids.iter().map(|id| message(id, words)).collect();
+        match resolve_source(note, &messages, false, shown_in) {
+            NoteSource::Live { message_id } => Some(message_id),
+            _ => None,
+        }
+    };
+    assert_eq!(found(&of("m1"), &["m1"], "chat").as_deref(), Some("m1"), "its own chat");
+    assert_eq!(found(&of("m1"), &["m1"], "next"), None, "the same id and words in the next chat");
+    assert_eq!(found(&of("m1"), &["switch-splice:between:m1"], "next"), None, "a copy from a third chat");
+    let copies = ["switch-splice:chat:m1", "m1"];
+    assert_eq!(found(&of("m1"), &copies, "next").as_deref(), Some(copies[0]));
+    assert_eq!(found(&of("live-id"), &copies, "next").as_deref(), Some(copies[0]), "by its words, when the id changed");
+    // An excerpt of a message that was a copy already.
+    let older = "switch-splice:before:m1";
+    let changed = ThreadNote { excerpt: Some("words it no longer has".into()), ..of(older) };
+    assert_eq!(found(&changed, &[older, "m1"], "next").as_deref(), Some(older));
 }

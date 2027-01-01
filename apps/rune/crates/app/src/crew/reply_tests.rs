@@ -85,7 +85,7 @@ fn has_no_sign(rt: &Runtime<State>) -> bool {
 fn a_reply_in_a_group_goes_to_its_author_and_wakes_nobody_else() {
     for of in [crew::group_replied_scene as Scene, crew::code_group_replied_scene] {
         let mut rt = drawn(of, DESKTOP);
-        assert!(tells(&rt, "Nina picks who answers"));
+        assert!(tells(&rt, "Everyone reads it"));
         tap(&mut rt, "crew-reply-t-post");
         rt.settle_all();
         assert!(present(&rt, STRIP) && tells(&rt, "Goes to Raka"));
@@ -98,7 +98,7 @@ fn a_reply_in_a_group_goes_to_its_author_and_wakes_nobody_else() {
         assert!(present(&rt, STRIP), "not before the host has it");
         let message = json!({"kind": "message", "id": "m3", "seq": 9, "rev": 9, "at": 1, "text": text, "mentions": ["raka"]});
         update(&mut rt, |s| answer(s, SEND, Ok(json!({"entries": [message]}))));
-        assert!(!present(&rt, STRIP) && tells(&rt, "Nina picks who answers"), "the next one answers nothing");
+        assert!(!present(&rt, STRIP) && tells(&rt, "Everyone reads it"), "the next one answers nothing");
         assert!(tells(&rt, &format!("Raka: {POST}")) && has_no_sign(&rt));
     }
 }

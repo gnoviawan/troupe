@@ -82,7 +82,7 @@ fn a_send_with_note_pills_reads_an_unreadable_record_again() {
     reply(&mut rt, reads[1], Ok(record()));
     assert_eq!(rt.state.notes_of(CHAT).iter().map(|n| n.comment.as_str()).collect::<Vec<_>>(), ["keep me"]);
     assert!(rt.state.notes_ready_for(CHAT, &pill), "the read record resolves the pill");
-    let wire = ui::composer::send::resolve_note_contexts(&pill, rt.state.notes_of(CHAT));
+    let wire = ui::composer::send::resolve_note_contexts(&pill, &rt.state.notes_of(CHAT));
     assert_eq!(wire.len(), 1, "the note's envelope goes out");
     assert_eq!(note_reads(&rt).len(), 2, "a read record is not read again");
 }

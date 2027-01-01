@@ -154,6 +154,7 @@ impl State {
                 SettingsPage::Approvals => Place::Approvals,
                 SettingsPage::Apps => Place::Apps,
                 SettingsPage::Initiative => Place::Initiative,
+                SettingsPage::Projects => Place::Projects,
                 SettingsPage::Phone => Place::YourPhone,
             },
         }
@@ -181,7 +182,7 @@ impl State {
             Place::Chat(id) => CrewPage::Chat { session_id: id.clone() },
             Place::Member { id, .. } => CrewPage::Member { id: id.clone() },
             Place::Group { id, .. } => CrewPage::Group { id: id.clone() },
-            Place::Settings | Place::Approvals | Place::Apps | Place::Initiative | Place::YourPhone => CrewPage::Settings,
+            Place::Settings | Place::Approvals | Place::Apps | Place::Initiative | Place::Projects | Place::YourPhone => CrewPage::Settings,
         };
         self.route = Route::Workspace;
         if self.crew.mode != WorkspaceMode::Crew {
@@ -230,6 +231,7 @@ impl State {
             Place::Approvals => self.open_crew_approvals(),
             Place::Apps => self.open_crew_apps(None),
             Place::Initiative => self.open_crew_initiative(),
+            Place::Projects => self.open_crew_projects(),
             Place::YourPhone => self.open_crew_phone(),
         }
     }
@@ -281,6 +283,7 @@ impl State {
             Place::Approvals => "Back to Approvals",
             Place::Apps => "Back to Apps",
             Place::Initiative => "Back to Initiative",
+            Place::Projects => "Back to Projects",
             Place::YourPhone => "Back to Your phone",
         }
     }

@@ -346,6 +346,11 @@ impl RoomsEngine {
                 "nobody asked for this; it only went on with an earlier turn",
             ));
         }
+        if turn.quiet {
+            return Err(RoomError::TurnState(
+                "the member had only heard the message, and nothing of this turn is shown",
+            ));
+        }
         let capped = self.store.is_capped(&turn.request_id)?;
         match turn.cause {
             Cause::Handoff | Cause::Replies if capped => Err(RoomError::TurnState(
@@ -364,7 +369,8 @@ impl RoomsEngine {
         let done = self
             .end_own_turns()
             .and_then(|()| self.tell_askers(crew))
-            .and_then(|()| self.tell_limits(crew));
+            .and_then(|()| self.tell_limits(crew))
+            .and_then(|()| self.see_to_answers(crew));
         if let Err(error) = &done {
             log::warn!("[crew-rooms] what follows the ended turns was not saved: {error}");
         }
@@ -542,8 +548,12 @@ impl RoomsEngine {
                     None => message,
                 };
                 let by_routine = text::by_routine(turn);
+                let who_answers = self
+                    .who_answers_text(turn, chat, &crew, group)
+                    .map_err(unreadable)?;
                 let mut lines: Vec<&str> = by_routine.as_deref().into_iter().collect();
                 lines.push(&may_ask);
+                lines.extend(who_answers.as_deref());
                 (text::hand_offs_block(&lines), record)
             }
             Cause::Handoff => (
@@ -592,7 +602,12 @@ impl RoomsEngine {
                     .store
                     .recent(turn, chat, text::MAX_RECENT)
                     .map_err(unreadable)?;
-                let also_asked = self.store.also_asked(turn, chat).map_err(unreadable)?;
+                let also_asked = if turn.may_pass {
+                    // Who decides by itself is told more of them, below.
+                    Vec::new()
+                } else {
+                    self.store.also_asked(turn, chat).map_err(unreadable)?
+                };
                 let block = text::group_block(group, &missed, &also_asked);
                 format!("{topic}{block}\n")
             }
@@ -718,7 +733,7 @@ fn askable<'a>(
 }
 
 /// The member of `turn`, unless that hire was let go or left the group.
-fn still_there(crew: &CrewState, turn: &Turn) -> Option<Target> {
+pub(super) fn still_there(crew: &CrewState, turn: &Turn) -> Option<Target> {
     let member = hired(crew, turn)?;
     let group = group_of(crew, turn).ok()?;
     if group.is_some_and(|group| !group.members.contains(&member.id)) {

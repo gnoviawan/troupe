@@ -220,8 +220,12 @@ pub fn view(
         }
         // What a phone's message quotes is drawn by `written`.
         let (reply, typed) = if theirs || is_elsewhere { (None, words.as_str()) } else { model::crew_via::split(&words) };
-        let words = typed.to_owned();
-        let prose = if is_elsewhere {
+        // They read a message of a group, and the sign that they have nothing to add is not for a person.
+        let answer = (message.role != Role::User).then(|| model::crew_hearing::said(typed, message.streaming));
+        let words = answer.map_or(typed, |answer| answer.words).to_owned();
+        let prose = if answer.is_some_and(|answer| answer.passed) {
+            marker_row(look, &i::CHECK, model::crew_hearing::PASSED.to_owned(), false).key("passed")
+        } else if is_elsewhere {
             super::written::elsewhere(s, look, &words, &crew)
         } else {
             super::group_transcript::prose(s, t, &message.id, &words, message.streaming, &hooks)

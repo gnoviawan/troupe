@@ -13,7 +13,6 @@ use troupe_protocol::ws::CrewNoteFrom;
 
 use crate::chat_activity::{ChatActivity, chat_needs_you};
 use crate::crew_asks::AsksView;
-use crate::crew_face::Face;
 use crate::crew_groups::CrewGroupView;
 use crate::crew_places::Seats;
 pub use crate::crew_record::Record;
@@ -172,6 +171,8 @@ pub struct State {
     pub messenger_put_away: Option<String>,
     /// As in [`Record::long_talks_put_away`].
     pub long_talks_put_away: BTreeMap<String, String>,
+    /// As in [`Record::projects_put_away`].
+    pub projects_put_away: bool,
     /// Where this device saved what is half written in the talk with each teammate: the store key of the
     /// draft, which ends with the chat. The talk can go on in another chat while the app is away.
     pub words_left: BTreeMap<String, String>,
@@ -207,6 +208,7 @@ impl Default for State {
             group_tabs: BTreeMap::new(),
             messenger_put_away: None,
             long_talks_put_away: BTreeMap::new(),
+            projects_put_away: false,
             words_left: BTreeMap::new(),
             member_chat: MemberChat::Idle,
             open_attempt: 0,
@@ -250,6 +252,7 @@ impl State {
             self.group_tabs = old.group_tabs;
             self.messenger_put_away = old.messenger_put_away;
             self.long_talks_put_away = old.long_talks_put_away;
+            self.projects_put_away = old.projects_put_away;
             self.words_left = old.words_left;
         }
         same_host
@@ -275,6 +278,7 @@ impl State {
             group_tabs: self.group_tabs.clone(),
             messenger_put_away: self.messenger_put_away.clone(),
             long_talks_put_away: self.long_talks_put_away.clone(),
+            projects_put_away: self.projects_put_away,
             words_left: BTreeMap::new(),
         }
     }
@@ -298,6 +302,7 @@ impl State {
         self.group_tabs = record.group_tabs;
         self.messenger_put_away = record.messenger_put_away;
         self.long_talks_put_away = record.long_talks_put_away;
+        self.projects_put_away = record.projects_put_away;
         self.mode = record.mode;
         self.crew_page = record.crew_page;
         self.last_crew_page = self.crew_page.clone();
@@ -499,45 +504,7 @@ pub(crate) fn slug(name: &str, fallback: &str) -> String {
     }
 }
 
-/// Hiring presets only describe work; the host still owns the hired member. Each job card
-/// shows its own face, which picking the job gives the new teammate.
-pub const JOBS: [(&str, Face, &str); 7] = [
-    (
-        "Writer",
-        Face::new(1, 3, 0, 0, 4),
-        "Write captions, product pages and the newsletter in our voice. Ask before publishing.",
-    ),
-    (
-        "Scheduler",
-        Face::new(4, 2, 1, 0, 2),
-        "Help with bookings, reminders and the calendar. Ask before changing appointments.",
-    ),
-    (
-        "Orders",
-        Face::new(3, 1, 2, 0, 1),
-        "Help with orders, stock and couriers. Ask before changing an order.",
-    ),
-    (
-        "Website",
-        Face::new(0, 0, 0, 1, 1),
-        "Keep the shop site up to date. Ask before publishing changes.",
-    ),
-    (
-        "Designer",
-        Face::new(2, 6, 0, 0, 3),
-        "Create promo images and menu boards. Ask before publishing.",
-    ),
-    (
-        "Researcher",
-        Face::new(5, 7, 1, 0, 5),
-        "Research prices and suppliers. Cite sources and ask before taking action.",
-    ),
-    (
-        "Custom",
-        Face::new(0, 4, 3, 2, 0),
-        "Describe what this teammate will do. Ask before taking external actions.",
-    ),
-];
+pub use crate::crew_jobs::JOBS;
 
 /// Only accept a bounded slug from the host's explicit retry suggestion.
 pub fn suggested_id(message: &str) -> Option<String> {
@@ -643,32 +610,6 @@ pub fn upsert_member_list(
 pub fn set_member_field(member: &CrewMemberView, key: &str, field: Value) -> Value {
     let mut value = member_json(member);
     value[key] = field;
-    value
-}
-
-/// A string brain config option (`brain.configOptions.<key>`).
-#[must_use]
-pub fn brain_config_value<'a>(member: &'a CrewMemberView, key: &str) -> Option<&'a str> {
-    member
-        .rest
-        .get("brain")?
-        .get("configOptions")?
-        .get(key)?
-        .as_str()
-}
-
-/// `member` with one string brain config option changed, preserving its agent id and every
-/// option the About page does not know.
-#[must_use]
-pub fn set_brain_config(member: &CrewMemberView, key: &str, pick: &str) -> Value {
-    let mut value = member_json(member);
-    let mut brain = value
-        .get("brain")
-        .filter(|v| v.is_object())
-        .cloned()
-        .unwrap_or_else(|| serde_json::json!({}));
-    brain["configOptions"][key] = Value::from(pick);
-    value["brain"] = brain;
     value
 }
 

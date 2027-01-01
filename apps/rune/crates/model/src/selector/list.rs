@@ -3,6 +3,8 @@
 
 use std::collections::BTreeMap;
 
+use serde::{Deserialize, Serialize};
+
 use super::aliases::same_config;
 use super::catalog::CatalogModel;
 use super::favorites::favorite_row_name;
@@ -15,6 +17,9 @@ const GROUPED_FROM: usize = 24;
 const FAMILY_FROM: usize = 3;
 /// A family this long starts folded (Devin lists 152 "Fusion" pairs).
 const FOLDED_FROM: usize = 40;
+
+/// The key of the section in which a search lists the agents it found.
+pub const PROVIDERS: &str = "search:providers";
 
 /// A model as a row of the list.
 #[derive(Clone, Debug, PartialEq)]
@@ -70,6 +75,25 @@ impl ListSection {
     }
 }
 
+/// The first row of an agent's list where a pick may also be no model: the agent then takes the
+/// one it usually does. Its [`CatalogModel::value`] is empty.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Usual {
+    pub name: String,
+    /// No model is picked, so this row is the one in use.
+    pub picked: bool,
+    /// Set where nobody knows the viewed agent's models and nothing reads them.
+    pub unlisted: Option<Unlisted>,
+}
+
+/// What is said under the row of [`Usual`] in place of a list.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Unlisted {
+    pub words: String,
+    /// The agent was asked, and asking again may help.
+    pub can_retry: bool,
+}
+
 /// What [`list_sections`] reads beside the view.
 pub(super) struct ListInputs<'a> {
     pub effective_id: Option<&'a str>,
@@ -83,6 +107,7 @@ pub(super) struct ListInputs<'a> {
     pub folds: &'a BTreeMap<String, bool>,
     /// The agents whose matches go last ([`super::panel::PanelUiState::late`]).
     pub late: &'a [String],
+    pub usual: Option<&'a Usual>,
 }
 
 fn model_row(config_id: Option<&str>, model: &CatalogModel, active: bool) -> ListRow {
@@ -148,8 +173,24 @@ fn push_match(out: &mut Vec<ListSection>, name_of: &dyn Fn(&str) -> Option<Strin
     }
 }
 
-/// The sections of `view`; none for a view that shows a state instead of a list.
+/// The row of [`Usual`], on top of whatever `view` shows of one agent.
+fn usual_section(view: &PanelView, inp: &ListInputs<'_>) -> Option<ListSection> {
+    let one_agent = matches!(
+        view,
+        PanelView::Effective { .. } | PanelView::Current { .. } | PanelView::Other { .. } | PanelView::Error { .. } | PanelView::Loading { .. } | PanelView::Unlisted(_)
+    );
+    let (usual, agent) = inp.usual.filter(|_| one_agent).zip(inp.view_id)?;
+    let model = CatalogModel { value: String::new(), name: usual.name.clone(), description: None };
+    let active = usual.picked && same_config(Some(agent), inp.effective_id);
+    Some(ListSection::plain("usual", vec![model_row(Some(agent), &model, active)]))
+}
+
+/// The sections of `view`; for a view that shows a state instead of a list, [`Usual`] at most.
 pub(super) fn list_sections(view: &PanelView, inp: &ListInputs<'_>) -> Vec<ListSection> {
+    usual_section(view, inp).into_iter().chain(view_sections(view, inp)).collect()
+}
+
+fn view_sections(view: &PanelView, inp: &ListInputs<'_>) -> Vec<ListSection> {
     let name_of = |id: &str| inp.all_tabs.iter().find(|t| same_config(Some(&t.config_id), Some(id))).map(|t| t.name.clone());
     match view {
         PanelView::Search { own, others, agents, .. } => {
@@ -165,7 +206,7 @@ pub(super) fn list_sections(view: &PanelView, inp: &ListInputs<'_>) -> Vec<ListS
             }
             if !agents.is_empty() {
                 let rows = agents.iter().cloned().map(ListRow::Agent).collect();
-                out.push(ListSection { label: Some("Providers".to_owned()), ..ListSection::plain("search:providers", rows) });
+                out.push(ListSection { label: Some("Providers".to_owned()), ..ListSection::plain(PROVIDERS, rows) });
             }
             for hit in late {
                 push_match(&mut out, &name_of, Some(&hit.config_id), &hit.model, false);
@@ -197,6 +238,7 @@ pub(super) fn list_sections(view: &PanelView, inp: &ListInputs<'_>) -> Vec<ListS
         | PanelView::Current { catalog: None }
         | PanelView::Install { .. }
         | PanelView::Error { .. }
+        | PanelView::Unlisted(_)
         | PanelView::Loading { .. } => Vec::new(),
     }
 }

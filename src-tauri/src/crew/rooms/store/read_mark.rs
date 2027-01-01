@@ -12,9 +12,10 @@ use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 use super::{Result, RoomStore};
 
 /// The turns a person reads: an answer, or that there is none because the turn
-/// failed. Not one that was stopped, refused, or ended without words. The same
-/// as [`said_rev`].
-const SAID: &str = "kind = 'turn' AND ((state = 'done' AND text IS NOT NULL) OR state = 'failed')";
+/// failed. Not one that was stopped, refused, or ended without words, and none
+/// that is quiet. The same as [`said_rev`].
+const SAID: &str = "kind = 'turn' AND NOT quiet
+     AND ((state = 'done' AND text IS NOT NULL) OR state = 'failed')";
 
 /// The turns of which a person hears later: the answer that told of a job, and
 /// the rounds of it, while its member goes on by itself. The end of the job, or
@@ -89,7 +90,7 @@ pub(super) fn said_rev(row: &Row<'_>) -> Result<Option<i64>> {
         Some("failed") => true,
         _ => false,
     };
-    if is_said {
+    if is_said && !row.get::<_, bool>("quiet")? {
         row.get("posted_rev")
     } else {
         Ok(None)

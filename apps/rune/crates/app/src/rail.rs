@@ -118,6 +118,9 @@ pub struct RailUi {
     /// The rail sections folded on this device (`rail_sections`), until the shared layout
     /// holds their fold.
     pub folded_sections: std::collections::BTreeSet<String>,
+    /// The sections the footer's Collapse all folded, which its next press opens again. Empty
+    /// once a section is folded or unfolded by its own header.
+    pub reopen_sections: Vec<&'static str>,
     /// The Archived section is open (`showArchived` in `ProjectSidebar`).
     pub show_archived: bool,
     /// The project logos asked for this session (`project_icons`).
@@ -326,6 +329,7 @@ impl State {
                     self.draft_mut(&host).switch_confirm = None;
                 }
             }
+            crate::model_picker::SHEET => self.picker_sheet_closed(),
             crate::theme_picker::KEY => self.picker_closed(),
             crate::host_switcher::KEY => self.host_switcher_closed(),
             // Add a computer's sheet stops watching the account when it goes.
