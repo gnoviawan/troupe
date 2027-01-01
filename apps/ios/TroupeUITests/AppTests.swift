@@ -439,6 +439,7 @@ final class AppTests: XCTestCase {
             if !file.waitForExistence(timeout: 3) { try touch(app.cells, "label CONTAINS %@", "On My iPhone") }
         }
         try touch(app.cells, "label BEGINSWITH %@", name) { try picture("18-files") }
+        guard file.waitForNonExistence(timeout: 30) else { throw Missing(words: "The app, which the picker of files still covers") }
     }
 
     /// Scrolls down to it.
