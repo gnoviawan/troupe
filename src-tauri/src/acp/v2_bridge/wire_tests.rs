@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use agent_client_protocol::v1::schema::{McpServer, McpServerStdio};
+use agent_client_protocol::v1::schema::{EnvVariable, McpServer, McpServerStdio};
 use agent_client_protocol::{Agent, Builder, Client, ConnectionTo, UntypedMessage};
 use serde_json::{json, Value};
 
@@ -96,6 +96,21 @@ fn script(script: &str, log: &Path) -> McpServer {
 fn initialize() -> (&'static str, Value) {
     let params = json!({ "protocolVersion": 1, "clientInfo": { "name": "troupe" } });
     ("initialize", params)
+}
+
+/// The agent process gets its `PATH` with the variables filled in.
+#[test]
+fn programs_are_found_through_a_variable_in_the_path_of_the_agent() {
+    let agent = |path: &str| {
+        let env = vec![EnvVariable::new("PATH", path)];
+        McpServer::Stdio(McpServerStdio::new("fake-agent", PathBuf::from("sh")).env(env))
+    };
+    let found = find_program_of(&agent("/nowhere:$PATH"))("sh", None);
+    assert!(found.expect("sh").ends_with("sh"));
+    assert_eq!(
+        find_program_of(&agent("$PATH"))("sh", Some("/nowhere")),
+        None
+    );
 }
 
 /// The agent ran twice, and the second process only ever read v1.

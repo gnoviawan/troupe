@@ -108,10 +108,7 @@ fn output_shown_from_its_end_is_not_shown_again() {
 fn repeated_lines_after_the_end_that_was_shown_are_not_lost() {
     let mut terminals = shown();
     let shown = "yes\n".repeat(2048);
-    assert_eq!(
-        snapshot(&mut terminals, shown.as_bytes()),
-        format!("\n{shown}")
-    );
+    assert_eq!(snapshot(&mut terminals, shown.as_bytes()), shown);
     let whole = format!("go\n{}", "yes\n".repeat(3000));
     assert_eq!(
         snapshot(&mut terminals, whole.as_bytes()),

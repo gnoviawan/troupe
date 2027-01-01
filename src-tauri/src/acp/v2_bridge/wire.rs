@@ -11,6 +11,7 @@ use parking_lot::Mutex;
 use serde_json::{json, Value};
 
 use super::{Bridge, FindProgram};
+use crate::acp::agent_process::stdio_env::expander;
 use crate::acp::config::{resolve_runtime_executable, runtime_resolution_path};
 
 pub(crate) type Lines = Pin<Box<dyn Stream<Item = std::io::Result<String>> + Send>>;
@@ -90,7 +91,7 @@ pub(crate) fn find_program_of(agent: &McpServer) -> FindProgram {
     let path = env
         .iter()
         .find(|entry| entry.name.eq_ignore_ascii_case("PATH"))
-        .map_or_else(runtime_resolution_path, |entry| entry.value.clone());
+        .map_or_else(runtime_resolution_path, |entry| expander()(&entry.value));
     Arc::new(move |name, own| resolve_runtime_executable(name, own.unwrap_or(&path)))
 }
 

@@ -23,10 +23,7 @@ pub(super) fn apply_stdio_env(
     // process env): expand `$VAR`/`${VAR}`/`%VAR%` against the host process
     // env, the same expansion the PTY spawn path applies in
     // `merge_environment`, so an ACP agent does not receive a literal `$HOME`.
-    // Non-Unicode entries are skipped: they cannot be named by a reference.
-    let base: HashMap<String, String> = std::env::vars_os()
-        .filter_map(|(key, value)| Some((key.to_str()?.to_string(), value.to_str()?.to_string())))
-        .collect();
+    let expand = expander();
     for env_var in env {
         if strip_codex && is_stripped_codex_credential(&env_var.name) {
             continue;
@@ -34,12 +31,7 @@ pub(super) fn apply_stdio_env(
         if strip_antigravity && is_stripped_antigravity_credential(&env_var.name) {
             continue;
         }
-        let value = crate::pty::env_expand::expand_env_references(
-            &env_var.value,
-            &base,
-            cfg!(target_os = "windows"),
-        );
-        command.env(&env_var.name, value);
+        command.env(&env_var.name, expand(&env_var.value));
     }
     if strip_codex {
         command.env_remove(codex_marker);
@@ -51,6 +43,17 @@ pub(super) fn apply_stdio_env(
         for name in crate::acp::antigravity_agent::STRIPPED_CREDENTIALS {
             command.env_remove(name);
         }
+    }
+}
+
+/// Fills in the variables of an env value from this process's environment.
+/// Non-Unicode entries are skipped: they cannot be named by a reference.
+pub(crate) fn expander() -> impl Fn(&str) -> String {
+    let base: HashMap<String, String> = std::env::vars_os()
+        .filter_map(|(key, value)| Some((key.to_str()?.to_string(), value.to_str()?.to_string())))
+        .collect();
+    move |value| {
+        crate::pty::env_expand::expand_env_references(value, &base, cfg!(target_os = "windows"))
     }
 }
 
