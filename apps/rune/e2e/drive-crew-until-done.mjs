@@ -22,6 +22,7 @@ import {
   findElement,
   firstTurn,
   keyPress,
+  leads,
   log,
   openHire,
   poll,
@@ -506,7 +507,7 @@ async function privateGroup() {
     await typeInto('crew-group-name', GROUP)
     await clickKey('crew-group-pick-ana')
     await clickKey('crew-group-pick-bo')
-    await poll('the first one picked as the lead', { text: 'Ana decides' }, 10_000)
+    await poll('the first one picked as the lead', leads('Ana'), 10_000)
     await clickKey('crew-group-create')
     await pollGone('the new group form', { key: 'crew-group-form-dialog' }, 15_000)
     await clickKey('crew-rail-group-shop-team')

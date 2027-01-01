@@ -1,0 +1,414 @@
+/**
+ * Who answers a message to a group that names nobody, for the journey `group`. Ana leads Stall, with
+ * Bo, who has the orders, and Cici, who has the website. `[FITS:<words>]` in a message is for those
+ * whose role has the words, and the others pass (tests/e2e/fake-group-turns.ts).
+ *
+ * Three have a place at once on a runner, and one of them stays free for what a person asks for. So the
+ * third one reads a message as soon as one of the first two is done with it.
+ */
+
+import {
+  asked,
+  clickElement,
+  clickKey,
+  composerFieldKey,
+  findElement,
+  goesRed,
+  groupAtRest,
+  keyPress,
+  onlyAsked,
+  openMenu,
+  poll,
+  pollGone,
+  pollWithin,
+  proves,
+  resizeWindow,
+  restartApp,
+  sendComposer,
+  server,
+  sleep,
+  snap,
+  snapSettled,
+  tree,
+  typeInto,
+  visible,
+  waitForComposerReady,
+  writeInGroup
+} from './drive-lib.mjs'
+import { createGroup, hire, PEOPLE, talk, talkEnds, toCrew, told, WINDOW } from './group-lib.mjs'
+
+const STALL = 'stall'
+const ROW = `crew-rail-group-${STALL}`
+const FIELD = 'crew-group-field'
+const READING = { key: 'crew-group-deciding' }
+const TEAM = ['ana', 'bo', 'cici']
+
+const ORDER = 'Where is the order of Pak Budi?'
+const CUPS = 'Did the new cups come?'
+const LIDS = 'And the lids for them?'
+const JAR = 'What do we do about the broken jar?'
+const CAKE = 'Who bakes a cake for Saturday?'
+const DOOR = 'Is the back door locked?'
+const CLOSE = 'Shall we close early today?'
+const VAN = 'Is the van back?'
+const BOARD = 'What goes on the board today?'
+const ALL = [ORDER, CUPS, LIDS, JAR, CAKE, DOOR, CLOSE, VAN, BOARD]
+
+/** Fails when what a teammate passes with is on screen, or one of the two pieces it is written in. */
+async function noWord() {
+  for (const el of await tree()) {
+    const said = [el.text, el.label]
+      .map(visible)
+      .find((text) => /<\s*\/?\s*pa|ss\s*\/>/i.test(text))
+    if (said !== undefined) throw new Error(`the word is on screen: ${said.slice(0, 200)}`)
+  }
+}
+
+const who = (rows) => rows.map((row) => row.who ?? 'you').join(', ')
+
+/**
+ * Waits until nobody is at work on a message and exactly `ends` came after the `from` rows that stood
+ * there, in any order of those who answer. The word that passes may not show for a moment meanwhile.
+ */
+async function leaves(from, ends, timeoutMs = 90_000) {
+  const [asks, ...answers] = ends
+  const turned = [asks, ...[...answers].reverse()]
+  const deadline = Date.now() + timeoutMs
+  for (;;) {
+    await noWord()
+    const elements = await tree()
+    const isOpen = [READING, { key: 'crew-group-stop-all' }].some((one) =>
+      findElement(elements, one)
+    )
+    const rows = await talk()
+    const isThere = async (order) =>
+      talkEnds(order, { timeoutMs: 0 }).then(
+        () => rows.length === from + ends.length,
+        () => false
+      )
+    if (!isOpen && ((await isThere(ends)) || (await isThere(turned)))) return rows.slice(from)
+    if (Date.now() >= deadline) {
+      const state = isOpen ? 'somebody is still at work' : 'nobody is at work'
+      throw new Error(
+        `${state}, and the message left ${who(rows.slice(from))}: ${told(rows.slice(from))}`
+      )
+    }
+    await sleep(200)
+  }
+}
+
+/** Sends `words` and says how many rows stood in the talk before. */
+async function send(words) {
+  const from = (await talk()).length
+  await typeInto(FIELD, words)
+  await clickKey('crew-group-send')
+  return from
+}
+
+const readBy = (names) =>
+  pollWithin(`that ${names} read it`, READING, { text: `${names} reading it` }, 30_000)
+
+/** Fails unless everybody who got a prompt with `words` was asked to answer or to pass. */
+function allHeard(words) {
+  const asks = asked(words).filter((one) => !one.stepsIn)
+  const direct = asks.filter((one) => !one.hears).map((one) => one.who)
+  if (direct.length > 0) throw new Error(`${direct.join(', ')} had to answer “${words}”`)
+}
+
+/** Fails unless `people` were the ones who had to answer `words` because nobody did. */
+function steppedIn(words, people) {
+  const got = asked(words).filter((one) => one.stepsIn)
+  if (String(got.map((one) => one.who)) !== String(people))
+    throw new Error(`for “${words}” ${got.map((one) => one.who).join(', ') || 'nobody'} stepped in`)
+}
+
+/** From Today the row opens the talk, also where the group's page stood last. */
+async function openStall() {
+  await clickKey('crew-nav-Today')
+  await clickKey(ROW)
+  await poll('the talk of Stall', { key: 'crew-group-transcript' }, 20_000)
+}
+
+async function nameOfStall() {
+  const row = findElement(await tree(), { key: ROW })
+  return visible(row?.label) || visible(row?.text)
+}
+
+/** Fails when the rail calls Stall unread in the next `ms`. */
+async function staysRead(ms) {
+  for (const end = Date.now() + ms; Date.now() < end; await sleep(200)) {
+    const name = await nameOfStall()
+    if (name.includes('unread')) throw new Error(`the rail says “${name}”`)
+  }
+}
+
+async function oneRole() {
+  await proves(
+    'hire Cici and make the group Stall, in which everybody answers by their role',
+    async () => {
+      await toCrew()
+      await hire('Cici', 'Website')
+      await createGroup('Stall', STALL, TEAM)
+      await poll(
+        'who answers',
+        { key: 'crew-group-side-answers', text: 'Who answers: Everyone, by their role' },
+        10_000
+      )
+      return await snapSettled('stall')
+    }
+  )
+
+  await proves('ask for one role: all three read it, and Bo alone has a row', async () => {
+    const from = await send(`[FITS:couriers] [PASS_AFTER:6] [ANSWER_AFTER:6] [REPLY:120] ${ORDER}`)
+    await readBy('Ana, Bo and Cici are')
+    await noWord()
+    const reading = await snapSettled('stall-reading')
+    const ends = [{ says: ORDER }, { who: 'Bo', says: ORDER }]
+    await leaves(from, ends)
+    onlyAsked(ORDER, TEAM)
+    allHeard(ORDER)
+    // Somebody who steps in, or a late answer, would be here by now.
+    await sleep(8_000)
+    await leaves(from, ends, 1_000)
+    onlyAsked(ORDER, TEAM)
+    await goesRed('Ana as who answered', /the message left you, Bo/, () =>
+      leaves(from, [ends[0], { who: 'Ana' }], 1_000)
+    )
+    await goesRed('two answers', /the message left you, Bo/, () =>
+      leaves(from, [...ends, { who: 'Ana' }], 1_000)
+    )
+    await goesRed('Bo alone as who was asked', /went to ana, bo, cici, not to bo/, () =>
+      onlyAsked(ORDER, ['bo'])
+    )
+    return `${reading}, ${await snapSettled('stall-one-answer')}`
+  })
+
+  await proves('leave while two still read it: who passes leaves no unread mark', async () => {
+    await send(`[FITS:couriers] [PASS_AFTER:12] [REPLY:60] ${CUPS}`)
+    await talkEnds([{ says: CUPS }, { who: 'Bo', says: CUPS }])
+    // The host hears that it was read once the end of the talk was in view for a moment.
+    await sleep(3_000)
+    await poll('that somebody still reads it', READING, 2_000)
+    const left = await snap('stall-one-answered-two-read')
+    await clickKey('crew-nav-Today')
+    for (const end = Date.now() + 60_000; asked(CUPS).length < 3; ) {
+      if (Date.now() > end) throw new Error('the third one never heard it')
+      await staysRead(200)
+    }
+    // The last one reads for 12 s and needs two more to pass.
+    await staysRead(17_000)
+    await poll('Stall at rest', { key: ROW, text: 'Stall' }, 10_000)
+    const passed = await snapSettled('stall-not-unread')
+    await openStall()
+    await send(`[FITS:couriers] [ANSWER_AFTER:6] [REPLY:60] ${LIDS}`)
+    await readBy('Ana, Bo and Cici are')
+    await clickKey('crew-nav-Today')
+    await goesRed('an answer that came meanwhile', /unread/, () => staysRead(40_000))
+    await openStall()
+    await groupAtRest()
+    return `${left}, ${passed}`
+  })
+}
+
+async function twoRolesOrNone() {
+  await proves('ask for two roles: Bo and Cici both answer, and Ana passes', async () => {
+    const from = await send(`[FITS:couriers,shop site] [DURATION:10] ${JAR}`)
+    const writes = (row) => row.words.includes('writing…')
+    for (const end = Date.now() + 40_000; (await talk()).filter(writes).length < 2; ) {
+      if (Date.now() > end)
+        throw new Error(`no two write at once: ${told((await talk()).slice(from))}`)
+      await noWord()
+    }
+    const both = await snap('stall-two-write')
+    const ends = ['Bo', 'Cici'].map((name) => ({ who: name, says: '[DONE after' }))
+    await leaves(from, [{ says: JAR }, ...ends])
+    onlyAsked(JAR, TEAM)
+    allHeard(JAR)
+    await goesRed('one answer', /the message left you, (Bo, Cici|Cici, Bo)/, () =>
+      leaves(from, [{ says: JAR }, ends[0]], 1_000)
+    )
+    return `${both}, ${await snapSettled('stall-two-answers')}`
+  })
+
+  await proves('ask for no role: Ana steps in, once', async () => {
+    const from = await send(`[FITS:a baker] [PASS_AFTER:2] [REPLY:90] ${CAKE}`)
+    await readBy('Ana, Bo and Cici are')
+    const ends = [{ says: CAKE }, { who: 'Ana', says: CAKE }]
+    await leaves(from, ends)
+    await sleep(10_000)
+    await leaves(from, ends, 1_000)
+    onlyAsked(CAKE, [...TEAM, 'ana'])
+    allHeard(CAKE)
+    steppedIn(CAKE, ['ana'])
+    if (!asked(CAKE).at(-1).stepsIn) throw new Error('somebody was asked after Ana stepped in')
+    await goesRed('Bo as who stepped in', /ana stepped in/, () => steppedIn(CAKE, ['bo']))
+    await goesRed('a message that Bo took', /nobody stepped in/, () => steppedIn(ORDER, ['ana']))
+    return await snapSettled('stall-stepped-in')
+  })
+}
+
+async function onlySome() {
+  await proves('mention Bo: he is asked, and nobody else hears it', async () => {
+    const from = (await talk()).length
+    await writeInGroup('bo', `[FITS:captions] [REPLY:60] ${DOOR}`)
+    await leaves(from, [{ says: DOOR }, { who: 'Bo', says: DOOR }])
+    await sleep(5_000)
+    onlyAsked(DOOR, ['bo'])
+    await goesRed('that he could pass', /had to answer/, () => allHeard(DOOR))
+    await goesRed('a message that names nobody', /went to ana, bo, cici, not to bo/, () =>
+      onlyAsked(ORDER, ['bo'])
+    )
+    return await snapSettled('stall-mention')
+  })
+
+  await proves('press Stop while they read it: nobody answers, and nobody steps in', async () => {
+    const from = await send(`[FITS:couriers] [PASS_AFTER:40] [ANSWER_AFTER:40] ${CLOSE}`)
+    await readBy('Ana, Bo and Cici are')
+    await sleep(3_000)
+    const before = asked(CLOSE).map((one) => one.who)
+    if (before.length === 0) throw new Error('nobody was asked before Stop')
+    await clickKey('crew-group-deciding-stop')
+    await pollGone('those who read it', READING, 15_000)
+    const ends = [{ says: CLOSE }, { who: 'stopped', says: 'were stopped before the end.' }]
+    await leaves(from, ends, 20_000)
+    await sleep(12_000)
+    const [, line] = await leaves(from, ends, 1_000)
+    onlyAsked(CLOSE, before)
+    steppedIn(CLOSE, [])
+    await goesRed('the message that nobody took', /ana stepped in/, () => steppedIn(CAKE, []))
+    return `“${line.words}” ${await snapSettled('stall-stopped')}`
+  })
+}
+
+/** Fails unless `name` is at work in the chat with the person. */
+async function atWork(name) {
+  await clickKey(`crew-member-${name.toLowerCase()}`)
+  await poll(`${name}'s page`, { key: 'crew-member-about', text: `About ${name}` }, 20_000)
+  await composerFieldKey()
+  await poll(`${name} at work`, { keyPrefix: 'crew-working-' }, 5_000)
+}
+
+async function busy() {
+  await proves(
+    'ask while Bo works in his own chat: he hears it there and answers here',
+    async () => {
+      await clickKey('crew-member-bo')
+      await poll("Bo's page", { key: 'crew-member-about', text: 'About Bo' }, 20_000)
+      await sendComposer(await waitForComposerReady(), '[DURATION:70] count the bags')
+      await atWork('Bo')
+      await openStall()
+      const from = await send(`[FITS:couriers] [REPLY:70] ${VAN}`)
+      await leaves(from, [{ says: VAN }, { who: 'Bo', says: VAN }], 40_000)
+      onlyAsked(VAN, TEAM)
+      allHeard(VAN)
+      const answered = await snapSettled('stall-busy-answered')
+      await atWork('Bo')
+      const works = await snapSettled('stall-busy-own-chat')
+      await goesRed('Cici, who rests', /timed out waiting for Cici at work/, () => atWork('Cici'))
+      await clickKey('crew-member-bo')
+      await pollGone("Bo's work", { keyPrefix: 'crew-working-' }, 90_000)
+      return `${answered}, ${works}`
+    }
+  )
+}
+
+async function onlyTheLead() {
+  const pick = { key: 'crew-group-answers-pick', text: 'Who answers: Only Ana' }
+
+  await proves('have only Ana answer, in the settings of Stall: nobody else is asked', async () => {
+    await openStall()
+    await clickKey('crew-group-about')
+    await poll("the group's settings", { key: 'crew-group-about-page' }, 15_000)
+    await goesRed('the choice before it is made', /timed out/, () => poll('', pick, 1_000))
+    await openMenu('crew-group-answers-pick', 'crew-group-answers')
+    const choices = await snapSettled('stall-who-answers')
+    await clickElement(await poll('Only Ana', { text: 'Only Ana', role: 'menuitemradio' }, 10_000))
+    await poll('that only Ana answers', pick, 10_000)
+    const settings = await snapSettled('stall-only-ana')
+    await openStall()
+    const from = await send(`[FITS:couriers] [REPLY:50] ${BOARD}`)
+    await leaves(from, [{ says: BOARD }, { who: 'Ana', says: BOARD }])
+    await sleep(8_000)
+    onlyAsked(BOARD, ['ana'])
+    await goesRed('that she could pass', /ana had to answer/, () => allHeard(BOARD))
+    await goesRed('the message before', /went to ana, bo, cici, not to ana/, () =>
+      onlyAsked(VAN, ['ana'])
+    )
+    return `${choices}, ${settings}, ${await snapSettled('stall-only-ana-answered')}`
+  })
+
+  await proves('find the word of who passes nowhere, also not in Detailed', async () => {
+    await clickKey('crew-mode/1')
+    await sleep(2_000)
+    await noWord()
+    const shots = [await snapSettled('stall-detailed')]
+    await typeInto(FIELD, '<pass/>')
+    await goesRed('a message box that has it', /the word is on screen/, noWord)
+    await keyPress('a', ['ctrl'])
+    await keyPress('Backspace')
+    await noWord()
+    for (const name of PEOPLE) {
+      await clickKey(`crew-member-${name.toLowerCase()}`)
+      await poll(`${name}'s page`, { key: 'crew-member-about', text: `About ${name}` }, 20_000)
+      await waitForComposerReady()
+      await sleep(1_500)
+      await noWord()
+    }
+    await clickKey('crew-mode/0')
+    for (const page of ['Activity', 'Today']) {
+      await clickKey(`crew-nav-${page}`)
+      await sleep(2_000)
+      await noWord()
+      shots.push(await snapSettled(`stall-no-word-${page.toLowerCase()}`))
+    }
+    return shots.join(', ')
+  })
+
+  await proves('restart the server and the app, and find the same rows', async () => {
+    const rows = async () => (await talk()).map(({ id, who, words }) => ({ id, who, words }))
+    /** Fails unless the talk has `wanted` and nothing else. */
+    const same = async (wanted, timeoutMs) => {
+      for (const deadline = Date.now() + timeoutMs; ; await sleep(300)) {
+        const now = await rows()
+        if (JSON.stringify(now) === JSON.stringify(wanted)) return
+        if (Date.now() < deadline) continue
+        const at = wanted.findIndex((row, n) => JSON.stringify(row) !== JSON.stringify(now[n]))
+        throw new Error(
+          `${now.length} rows, not ${wanted.length}; at ${at} there is ${JSON.stringify(now[at])}, not ${JSON.stringify(wanted[at])}`
+        )
+      }
+    }
+    await openStall()
+    await groupAtRest()
+    await sleep(1_000)
+    const before = await rows()
+    const asks = () => JSON.stringify(ALL.map((words) => asked(words).map((one) => one.who)))
+    const askedBefore = asks()
+    await server('off')
+    await server('on')
+    await restartApp()
+    await resizeWindow(...WINDOW)
+    await toCrew()
+    await clickKey(ROW)
+    await poll('the talk of Stall', { key: 'crew-group-transcript' }, 30_000)
+    await same(before, 20_000)
+    // A message that is still open for the host would be asked again by now.
+    await sleep(10_000)
+    await same(before, 1_000)
+    if (asks() !== askedBefore) throw new Error(`asked again: ${asks()}, before ${askedBefore}`)
+    await noWord()
+    await goesRed('a talk with one row less', /rows, not/, () => same(before.slice(1), 1_000))
+    const after = await snapSettled('stall-after-restart')
+    await clickKey('crew-group-about')
+    await poll('that still only Ana answers', pick, 20_000)
+    return `${before.length} rows. ${after}`
+  })
+}
+
+export async function everyoneHears() {
+  await oneRole()
+  await twoRolesOrNone()
+  await onlySome()
+  await busy()
+  await onlyTheLead()
+}

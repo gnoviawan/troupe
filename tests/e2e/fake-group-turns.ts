@@ -1,0 +1,44 @@
+/**
+ * What the fake agent does as a Crew teammate when a message to its group names nobody. The host has
+ * everyone hear such a message and tells each to answer or to pass, so this decides as a real agent
+ * has to: by its own role and what the host said. `fake-longrun-agent.ts` runs it.
+ *
+ * Markers in the person's message, which count only for somebody who may pass:
+ * - `[FITS:<words>,<words>]` is for each teammate whose ROLE.md has one of those words, in small or
+ *   capital letters. Who it fits answers as the other markers say, everybody else passes. Without it
+ *   the one who leads answers, so a message that has no marker brings one answer.
+ * - `[PASS_AFTER:<seconds>]` is how long a teammate reads before it passes (1).
+ * - `[ANSWER_AFTER:<seconds>]` is how long one reads before it answers (0).
+ */
+
+import { hostBlocks } from './fake-crew-turns'
+
+/** How a teammate passes, in two pieces, so that a part of the word is on its way for a moment. */
+export const PASS = ['<pa', 'ss/>'] as const
+
+const HEARS = 'The message below names nobody.'
+const STEPS_IN = 'Everyone in the group could answer the message below, and nobody did.'
+
+/** How the host asked: everybody hears it, or this one has to answer because nobody did. */
+export function heardAs(whole: string): { hears: boolean; stepsIn: boolean } {
+  const told = hostBlocks(whole).join('\n')
+  return { hears: told.includes(HEARS), stepsIn: told.includes(STEPS_IN) }
+}
+
+export interface Choice {
+  passes: boolean
+  /** How long it reads first. */
+  seconds: number
+}
+
+/** `text` is what a person sees of the prompt, `whole` has what the host added, `role` is ROLE.md. */
+export function choiceOf(text: string, whole: string, role: string): Choice | null {
+  if (!heardAs(whole).hears) return null
+  const fits = /\[FITS:([^\]]+)\]/.exec(text)?.[1].split(',')
+  const answers = fits
+    ? fits.some((words) => role.toLowerCase().includes(words.trim().toLowerCase()))
+    : hostBlocks(whole).some((block) => block.includes('You lead the group'))
+  const marker = answers ? /\[ANSWER_AFTER:(\d+)\]/ : /\[PASS_AFTER:(\d+)\]/
+  const seconds = marker.exec(text)?.[1]
+  return { passes: !answers, seconds: seconds ? Number(seconds) : answers ? 0 : 1 }
+}

@@ -29,6 +29,7 @@ import {
   GROUP_TURN,
   groupAtRest,
   keyPress,
+  leads,
   log,
   nothingOfTheGroup,
   openHire,
@@ -342,7 +343,7 @@ async function run() {
     await typeInto('crew-group-name', 'Shop team')
     await clickKey('crew-group-pick-ana')
     await clickKey('crew-group-pick-bo')
-    await poll('the first one picked as the lead', { text: 'Ana decides' }, 10_000)
+    await poll('the first one picked as the lead', leads('Ana'), 10_000)
     const form = await snapSettled('group-new')
     await clickKey('crew-group-create')
     await pollGone('the new group form', { key: 'crew-group-form-dialog' }, 15_000)
