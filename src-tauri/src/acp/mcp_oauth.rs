@@ -15,7 +15,6 @@ use rmcp::transport::auth::{
     InMemoryCredentialStore, OAuthTokenResponse, StoredCredentials,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 pub const OAUTH_REDIRECT_PATH: &str = "/callback";
 pub const OAUTH_FLOW_TIMEOUT_SECS: u64 = 300;
@@ -50,10 +49,7 @@ pub struct StoredToken {
 }
 
 #[derive(Debug)]
-#[allow(dead_code)]
 pub enum McpOAuthError {
-    NotRequired,
-    NoAuthorizationServers,
     DiscoveryFailed(String),
     RegistrationFailed(String),
     AuthUrlFailed(String),
@@ -65,7 +61,6 @@ pub enum McpOAuthError {
     Timeout,
     Keychain(String),
     Http(String),
-    InvalidConfig(String),
     UnsafeUrl(crate::acp::safe_url::UnsafeUrl),
 }
 
@@ -74,7 +69,7 @@ impl McpOAuthError {
     pub fn code(&self) -> &'static str {
         match self {
             Self::UnsafeUrl(_) => crate::acp::safe_url::MCP_UNSAFE_URL,
-            Self::DiscoveryFailed(_) | Self::NoAuthorizationServers => "OAUTH_DISCOVERY_FAILED",
+            Self::DiscoveryFailed(_) => "OAUTH_DISCOVERY_FAILED",
             Self::RegistrationFailed(_) => "OAUTH_REGISTRATION_FAILED",
             Self::Denied(_) => "OAUTH_DENIED",
             Self::TokenExchangeFailed(_) | Self::RefreshRejected(_) => "OAUTH_EXCHANGE_FAILED",
@@ -87,8 +82,6 @@ impl McpOAuthError {
 impl std::fmt::Display for McpOAuthError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::NotRequired => write!(f, "OAuth not required"),
-            Self::NoAuthorizationServers => write!(f, "No authorization servers"),
             Self::DiscoveryFailed(m) => write!(f, "Discovery failed: {m}"),
             Self::RegistrationFailed(m) => write!(f, "Registration failed: {m}"),
             Self::AuthUrlFailed(m) => write!(f, "Auth URL failed: {m}"),
@@ -98,18 +91,12 @@ impl std::fmt::Display for McpOAuthError {
             Self::Timeout => write!(f, "OAuth timed out"),
             Self::Keychain(m) => write!(f, "Keychain: {m}"),
             Self::Http(m) => write!(f, "HTTP: {m}"),
-            Self::InvalidConfig(m) => write!(f, "Invalid config: {m}"),
             Self::UnsafeUrl(refused) => write!(f, "{refused}"),
         }
     }
 }
 
 impl std::error::Error for McpOAuthError {}
-
-#[allow(dead_code)]
-fn keychain_key(server_url: &str) -> String {
-    format!("mcp:{}", server_url.trim_end_matches('/'))
-}
 
 /// Per-server count of stored-token writes and deletes, keyed like the token
 /// file. The MCP probe dedupe reads it so a probe that read the old token is
@@ -580,86 +567,6 @@ pub async fn finish_session(
     };
     store_token(server_url, &stored)?;
     Ok(stored)
-}
-
-#[allow(dead_code)]
-struct KeychainCredentialStore {
-    server_url: String,
-}
-
-#[allow(dead_code)]
-impl KeychainCredentialStore {
-    fn new(server_url: &str) -> Self {
-        Self {
-            server_url: server_url.to_string(),
-        }
-    }
-}
-
-#[async_trait::async_trait]
-impl CredentialStore for KeychainCredentialStore {
-    async fn load(&self) -> Result<Option<StoredCredentials>, rmcp::transport::auth::AuthError> {
-        match load_stored_token(&self.server_url) {
-            Ok(Some(t)) => Ok(Some(StoredCredentials::new(
-                t.client_id,
-                None,
-                vec![],
-                None,
-            ))),
-            Ok(None) => Ok(None),
-            Err(e) => Err(rmcp::transport::auth::AuthError::InternalError(
-                e.to_string(),
-            )),
-        }
-    }
-    async fn save(&self, _: StoredCredentials) -> Result<(), rmcp::transport::auth::AuthError> {
-        Ok(())
-    }
-    async fn clear(&self) -> Result<(), rmcp::transport::auth::AuthError> {
-        let _ = delete_stored_token(&self.server_url);
-        Ok(())
-    }
-}
-
-#[allow(dead_code)]
-pub async fn fetch_resource_metadata(header: &str) -> Result<Option<Value>, McpOAuthError> {
-    match extract_resource_metadata_url(header) {
-        Some(url) => {
-            let resp = reqwest::Client::new()
-                .get(&url)
-                .timeout(std::time::Duration::from_secs(10))
-                .send()
-                .await
-                .map_err(|e| McpOAuthError::Http(e.to_string()))?;
-            let json: Value = resp
-                .json()
-                .await
-                .map_err(|e| McpOAuthError::Http(e.to_string()))?;
-            Ok(Some(json))
-        }
-        None => Ok(None),
-    }
-}
-
-#[allow(dead_code)]
-pub fn extract_resource_metadata_url(header: &str) -> Option<String> {
-    let marker = "resource_metadata=\"";
-    if let Some(start) = header.find(marker) {
-        let rest = &header[start + marker.len()..];
-        if let Some(end) = rest.find('"') {
-            return Some(rest[..end].to_string());
-        }
-    }
-    let marker = "resource_metadata=";
-    if let Some(start) = header.find(marker) {
-        let rest = &header[start + marker.len()..];
-        let end = rest.find(|c: char| c.is_whitespace()).unwrap_or(rest.len());
-        let url = &rest[..end];
-        if !url.is_empty() && url != "Bearer" {
-            return Some(url.to_string());
-        }
-    }
-    None
 }
 
 mod callback;
