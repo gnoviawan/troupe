@@ -8,6 +8,7 @@ import dev.usetroupe.android.updates.Update.Why
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
@@ -250,7 +251,9 @@ class UpdaterTest {
                 yield()
             }
         }
-        job = backgroundScope.launch { app.updater.byItself() }
+        // It would run before launch gives it back, and nobody could stop it.
+        job = backgroundScope.launch(start = CoroutineStart.LAZY) { app.updater.byItself() }
+        job.start()
         runCurrent()
         assertEquals(emptyList<Long>(), app.phone.given)
         assertNull("no copy stays with Android", app.phone.staged)
