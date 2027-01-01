@@ -293,6 +293,9 @@ export async function launchRuneSoak(opts: RuneSoakLaunchOptions): Promise<RuneS
         ...vulkan,
         DISPLAY: opts.display,
         RUNE_DRIVE_SOCK: sock,
+        DO_NOT_TRACK: '1',
+        // Without the desktop session: its accessibility switch would decide how much the app does.
+        DBUS_SESSION_BUS_ADDRESS: 'disabled:',
         TROUPE_SERVER_URL: opts.serverUrl,
         TROUPE_SERVER_TOKEN: opts.serverToken,
         TROUPE_DEVICE_ID: opts.deviceId,

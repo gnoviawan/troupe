@@ -81,6 +81,10 @@ export interface ClientDriver {
    * until the chat tab existed and the launcher closed.
    */
   chatStartParts(): ChatStartPart[]
+  /** Shows the project `id`, when the lane can (the Rune app). */
+  switchToProject?(id: string): Promise<void>
+  /** Every latency of a kind the client timed itself, in ms, such as `chat.switch`. */
+  latencies?(): Record<string, number[]>
   /** The client's own crash report, when it replaced its UI with one; else null. */
   crashed(): Promise<string | null>
   /** In-page metrics, when the client is a web page; null otherwise. */
