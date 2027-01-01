@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsRequestType, WsWatchName};
 
 use crate::State;
-use crate::tests::{connected, present, runtime_with, tap, tap_settled};
+use crate::tests::{connected, present, runtime_with, tap};
 use model::crew::{CrewPage, MemberChat, WorkspaceMode};
 
 fn last_upsert(s: &State) -> Value {
@@ -55,8 +55,7 @@ fn reselecting_the_same_agent_keeps_a_custom_model() {
     rt.update(|s, _| {
         s.crew_ui.editor.as_mut().unwrap().model = "custom-model".into();
     });
-    tap(&mut rt, "crew-runs-on");
-    tap(&mut rt, "crew-runs-on-menu-item0");
+    rt.update(|s, _| s.crew_ui.editor.as_mut().unwrap().pick_agent("assistant"));
     assert_eq!(
         rt.state.crew_ui.editor.as_ref().unwrap().model,
         "custom-model",
@@ -130,19 +129,6 @@ fn an_edit_of_the_name_writes_nothing_else() {
     assert_eq!((&sent["member"]["name"], &sent["member"]["title"]), (&json!("Mia Chen"), &json!("Support lead")));
     assert_eq!(sent["member"]["brain"], json!({"agentId": "other", "model": "large"}));
     assert_eq!(sent.get("role"), None);
-}
-
-#[test]
-fn an_edit_of_what_they_think_with_leaves_the_name_alone() {
-    let mut s = State::default();
-    crate::crew::edit_brain_scene(&mut s);
-    let mut rt = runtime_with(s, (1280.0, 800.0));
-    assert!(!present(&rt, "crew-hire-name"));
-    tap_settled(&mut rt, "crew-hire-model");
-    tap_settled(&mut rt, "crew-hire-model-menu-item2");
-    tap(&mut rt, "crew-hire-save");
-    let sent = last_upsert(&rt.state);
-    assert_eq!((&sent["member"]["name"], &sent["member"]["brain"]["model"]), (&json!("Mia"), &json!("small")));
 }
 
 #[test]
@@ -343,30 +329,20 @@ fn a_half_filled_hire_in_crew_outlives_a_reconnect() {
 
 #[test]
 fn a_form_that_changes_a_teammate_outlives_a_reconnect() {
-    for brain in [false, true] {
-        let mut s = connected();
-        crate::crew::members_scene(&mut s);
-        if brain {
-            s.edit_crew_brain("mia");
-        } else {
-            s.edit_crew_member(Some("mia"));
-        }
-        let e = s.crew_ui.editor.as_mut().expect("the form");
-        e.name = rune::TextEdit::new("Mia Chen");
-        e.model = "opus".into();
-        s.begin();
-        s.apply(Output::Status(client::link::Status::Live));
-        let mia = json!({"id": "mia", "name": "Mia", "brain": {"agentId": "assistant"}});
-        s.apply(Output::WatchState { watch: WsWatchName::Crew, scope: String::new(), state: json!({ "members": [mia] }) });
-        let e = s.crew_ui.editor.as_ref().expect("the form is still open");
-        assert_eq!((e.id.as_deref(), e.brain), (Some("mia"), brain));
-        assert_eq!((e.name.text.as_str(), e.model.as_str()), ("Mia Chen", "opus"));
-        assert!(e.error.is_none());
-        s.save_crew_member(false);
-        let saved = last_upsert(&s);
-        let brains = if brain { json!("opus") } else { Value::Null };
-        assert_eq!((&saved["member"]["name"], &saved["member"]["brain"]["model"]), (&json!(if brain { "Mia" } else { "Mia Chen" }), &brains));
-    }
+    let mut s = connected();
+    crate::crew::members_scene(&mut s);
+    s.edit_crew_member(Some("mia"));
+    s.crew_ui.editor.as_mut().expect("the form").name = rune::TextEdit::new("Mia Chen");
+    s.begin();
+    s.apply(Output::Status(client::link::Status::Live));
+    let mia = json!({"id": "mia", "name": "Mia", "brain": {"agentId": "assistant"}});
+    s.apply(Output::WatchState { watch: WsWatchName::Crew, scope: String::new(), state: json!({ "members": [mia] }) });
+    let e = s.crew_ui.editor.as_ref().expect("the form is still open");
+    assert_eq!((e.id.as_deref(), e.name.text.as_str()), (Some("mia"), "Mia Chen"));
+    assert!(e.error.is_none());
+    s.save_crew_member(false);
+    let saved = last_upsert(&s);
+    assert_eq!((&saved["member"]["name"], &saved["member"]["brain"]), (&json!("Mia Chen"), &json!({"agentId": "assistant"})));
 }
 
 #[test]

@@ -141,10 +141,9 @@ fn a_toast_lies_over_no_answer_of_a_question() {
 #[test]
 fn a_toast_on_a_phone_lies_over_no_message_box_and_no_buttons_of_a_sheet() {
     use crate::crew;
-    let places: [(fn(&mut State), &str); 10] = [
+    let places: [(fn(&mut State), &str); 9] = [
         (crew::member_went_over_scene, "-tray"),
         (crew::group_chat_scene, "crew-group-composer"),
-        (crew::edit_brain_scene, "crew-edit-foot"),
         (crew::edit_name_scene, "crew-edit-foot"),
         (crew::initiative_look_scene, "crew-look-foot"),
         (crew::dialog_new_scene, "crew-routine-foot"),

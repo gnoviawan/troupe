@@ -119,37 +119,35 @@ fn over_a_talk_the_way_to_another_computer_is_named_and_the_words_are_whole() {
     }
 }
 
-/// The sheets that change a teammate were the side sheet of the desktop, turned to the bottom.
+/// The sheet that changes a teammate was the side sheet of the desktop, turned to the bottom.
 #[test]
 fn a_sheet_that_changes_a_teammate_looks_like_every_other_sheet() {
     for size in PHONES {
-        for (open, title) in [(crew::edit_brain_scene as fn(&mut State), "What Mia thinks with"), (crew::edit_name_scene, "Edit name and face")] {
-            let mut rt = runtime_with(scene(open), size);
-            rt.settle_all();
-            let said = rt.elements().into_iter().find(|e| e.path.contains("crew-hire-sheet") && e.text.as_deref() == Some(title)).expect(title).rect;
-            let (sheet, form, save) = (rect(&rt, "crew-hire-sheet"), rect(&rt, "crew-edit-form"), rect(&rt, "crew-hire-save"));
-            assert!((said[0] + said[2] / 2.0 - size.0 / 2.0).abs() < 1.0, "{size:?}: {title} is in the middle: {said:?}");
-            assert!((save[2] - (size.0 - 56.0)).abs() < 1.0 && save[3] >= 44.0, "{size:?}: Save fills the foot: {save:?}");
-            assert!(form[1] + form[3] <= save[1] && save[1] + save[3] <= size.1, "{size:?}: under the form: {form:?} {save:?}");
-            assert!(sheet[1] > 0.0 && !present(&rt, "crew-hire-cancel"), "{size:?}: the cross is the way out");
+        let title = "Edit name and face";
+        let mut rt = runtime_with(scene(crew::edit_name_scene), size);
+        rt.settle_all();
+        let said = rt.elements().into_iter().find(|e| e.path.contains("crew-hire-sheet") && e.text.as_deref() == Some(title)).expect(title).rect;
+        let (sheet, form, save) = (rect(&rt, "crew-hire-sheet"), rect(&rt, "crew-edit-form"), rect(&rt, "crew-hire-save"));
+        assert!((said[0] + said[2] / 2.0 - size.0 / 2.0).abs() < 1.0, "{size:?}: {title} is in the middle: {said:?}");
+        assert!((save[2] - (size.0 - 56.0)).abs() < 1.0 && save[3] >= 44.0, "{size:?}: Save fills the foot: {save:?}");
+        assert!(form[1] + form[3] <= save[1] && save[1] + save[3] <= size.1, "{size:?}: under the form: {form:?} {save:?}");
+        assert!(sheet[1] > 0.0 && !present(&rt, "crew-hire-cancel"), "{size:?}: the cross is the way out");
 
-            // While it saves there is no way out, and after it one press is enough, as before.
-            update(&mut rt, |s| s.crew_ui.editor.as_mut().expect("the form").saving = true);
-            tap_settled(&mut rt, "header/close");
-            assert!(rt.state.crew_ui.editor.is_some(), "{size:?}");
-            update(&mut rt, |s| s.crew_ui.editor.as_mut().expect("the form").saving = false);
-            tap_settled(&mut rt, "header/close");
-            assert!(rt.state.crew_ui.editor.is_none() && !present(&rt, "crew-hire-sheet"), "{size:?}");
-        }
+        // While it saves there is no way out, and after it one press is enough, as before.
+        update(&mut rt, |s| s.crew_ui.editor.as_mut().expect("the form").saving = true);
+        tap_settled(&mut rt, "header/close");
+        assert!(rt.state.crew_ui.editor.is_some(), "{size:?}");
+        update(&mut rt, |s| s.crew_ui.editor.as_mut().expect("the form").saving = false);
+        tap_settled(&mut rt, "header/close");
+        assert!(rt.state.crew_ui.editor.is_none() && !present(&rt, "crew-hire-sheet"), "{size:?}");
     }
 }
 
 /// The panels of a desktop are of one kind: one width, a bar, and a foot whose main button is at the right.
 #[test]
 fn every_panel_of_a_desktop_has_its_main_button_at_the_right_of_one_foot() {
-    let panels: [(fn(&mut State), &str, &str, Option<&str>); 6] = [
+    let panels: [(fn(&mut State), &str, &str, Option<&str>); 5] = [
         (crew::edit_name_scene, "crew-hire-dialog", "crew-hire-save", Some("crew-hire-cancel")),
-        (crew::edit_brain_scene, "crew-hire-dialog", "crew-hire-save", Some("crew-hire-cancel")),
         (crew::skill_sheet_new_scene, "crew-skill-sheet-dialog", "crew-skill-save", None),
         (crew::skill_sheet_scene, "crew-skill-sheet-dialog", "crew-skill-save", Some("crew-skill-more")),
         (crew::skill_sheet_offer_scene, "crew-skill-sheet-dialog", "crew-skill-keep", Some("crew-skill-refuse")),

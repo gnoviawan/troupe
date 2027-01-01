@@ -443,14 +443,14 @@ fn what_a_hire_may_do_think_and_ask_is_saved() {
     let effort = json!({"id": "effort", "category": "thought_level", "type": "select", "currentValue": "low",
         "options": [{"value": "low", "name": "Quick"}, {"value": "high", "name": "Deep"}]});
     let mut rt = runtime_with(s, TALL);
-    assert!(!present(&rt, "crew-hire-thinking"), "no chat has shown this agent's levels");
     rt.update(|s, _| {
         s.session.chat.acp.agent_options_cache.insert("assistant".into(), json!({ "configOptions": [effort] }));
     });
-    // The rows under the new one slide down to make room.
+    tap_settled(&mut rt, "crew-runs-on");
+    tap(&mut rt, "crew-hire-opt-thinking/1");
+    rt.update(|s, _| s.picker_close());
     rt.settle_all();
     rt.frame(0.048);
-    tap(&mut rt, "crew-hire-thinking-high");
     tap(&mut rt, "crew-hire-just-do-it");
     assert!(present(&rt, "crew-hire-acting-note"));
     tap_settled(&mut rt, "crew-hire-can-ask");
