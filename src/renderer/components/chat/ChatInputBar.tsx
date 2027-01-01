@@ -559,7 +559,8 @@ export function ChatInputBar({
       if (onSuggestionKeyDown(event) === true) return true
       if (event.key === 'Escape' && busy) {
         event.preventDefault()
-        onCancel()
+        // A held key is one press: a second Stop ends more than the turn on screen.
+        if (!event.repeat) onCancel()
         return true
       }
       // Phone: a soft keyboard has no Shift+Enter, so Enter adds a new line

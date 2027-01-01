@@ -230721,7 +230721,8 @@
      {
       "kind": "cancelPrompt",
       "agentId": "agent-1",
-      "sessionId": "s1"
+      "sessionId": "s1",
+      "turnId": "id-1"
      }
     ],
     "state": {
@@ -230989,7 +230990,8 @@
      {
       "kind": "cancelPrompt",
       "agentId": "agent-1",
-      "sessionId": "s1"
+      "sessionId": "s1",
+      "turnId": "id-1"
      }
     ],
     "state": {
@@ -231345,7 +231347,8 @@
      {
       "kind": "cancelPrompt",
       "agentId": "agent-1",
-      "sessionId": "s1"
+      "sessionId": "s1",
+      "turnId": "id-1"
      }
     ],
     "state": {
@@ -232232,7 +232235,8 @@
      {
       "kind": "cancelPrompt",
       "agentId": "agent-1",
-      "sessionId": "s1"
+      "sessionId": "s1",
+      "turnId": "id-1"
      }
     ],
     "state": {
