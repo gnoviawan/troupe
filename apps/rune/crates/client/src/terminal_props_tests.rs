@@ -1,8 +1,11 @@
 //! Property for the output of one terminal over a bad connection. The test plays the host: it numbers the chunks, keeps only
-//! the last ones, loses some on the way, answers late and drops the connection (`src-tauri/src/web/terminal_ws.rs`).
+//! the last ones, loses some on the way, answers late and drops the connection (`src-tauri/src/web/terminal_ws.rs`). It is an
+//! older host, or one that sends output as base64 when it is asked for that, and it is updated between two connections.
 
 use std::collections::VecDeque;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use proptest::prelude::*;
 use rune_core::machine::Attempt;
 use serde_json::{Value, json};
@@ -26,8 +29,8 @@ enum Step {
     Answer,
     /// The next frames reach the client.
     Deliver(usize),
-    /// The connection dies, with all that is on it, and a new one opens.
-    Reconnect,
+    /// The connection dies, with all that is on it, and a new one opens. Whether that host knows base64.
+    Reconnect(bool),
 }
 
 fn step() -> impl Strategy<Value = Step> {
@@ -37,7 +40,7 @@ fn step() -> impl Strategy<Value = Step> {
         3 => Just(Step::Replay),
         3 => Just(Step::Answer),
         6 => (1..5_usize).prop_map(Step::Deliver),
-        1 => Just(Step::Reconnect),
+        1 => any::<bool>().prop_map(Step::Reconnect),
     ]
 }
 
@@ -49,8 +52,11 @@ struct World {
     head: u64,
     /// The connection passes new output on.
     attached: bool,
-    /// Attaches the host has not taken up: their id and where the client stands.
-    asked: VecDeque<(Value, u64)>,
+    /// The host knows base64, and the attach it took up last asked for it.
+    knows_base64: bool,
+    base64: bool,
+    /// Attaches the host has not taken up: their id, where the client stands, and whether it asks for base64.
+    asked: VecDeque<(Value, u64, bool)>,
     /// The attach whose replay is out and whose answer isn't.
     replayed: Option<Value>,
     /// Frames on their way to the client. A replay comes with its first chunk.
@@ -66,11 +72,11 @@ fn chunk(seq: u64) -> Vec<u8> {
 }
 
 impl World {
-    fn new() -> Self {
+    fn new(knows_base64: bool) -> Self {
         let client = TerminalClient::new(config());
         let (asked, wire) = (VecDeque::new(), VecDeque::new());
         let mut world =
-            Self { client, now: 0.0, socket: None, head: 0, attached: false, asked, replayed: None, wire, waiting: 0, shown: 0 };
+            Self { client, now: 0.0, socket: None, head: 0, attached: false, knows_base64, base64: false, asked, replayed: None, wire, waiting: 0, shown: 0 };
         world.client(Event::Start, None);
         world.open();
         world.client(Event::Command(Command::Attach { terminal_id: "t".into(), claim: "c".into(), log_epoch: None, last_seq: 0 }), None);
@@ -92,7 +98,8 @@ impl World {
                         "attach" => {
                             self.waiting += 1;
                             assert!(self.waiting <= 1, "two attaches are on their way");
-                            self.asked.push_back((sent["id"].clone(), sent["payload"]["lastSeq"].as_u64().unwrap()));
+                            let base64 = sent["payload"]["output"] == "base64";
+                            self.asked.push_back((sent["id"].clone(), sent["payload"]["lastSeq"].as_u64().unwrap(), base64));
                         }
                         "authenticate" => self.wire.push_back((json!({ "id": sent["id"], "success": true, "data": {} }), None)),
                         other => panic!("{other}"),
@@ -119,6 +126,15 @@ impl World {
         }
     }
 
+    /// The `type` of a message with output, and a chunk as it is written there.
+    fn kind(&self, name: &str) -> String {
+        if self.base64 { format!("{name}_base64") } else { name.to_owned() }
+    }
+
+    fn written(&self, seq: u64) -> Value {
+        if self.base64 { json!(STANDARD.encode(chunk(seq))) } else { json!(chunk(seq)) }
+    }
+
     fn open(&mut self) {
         self.client(Event::Socket(SocketEvent::Opened(self.socket.unwrap())), None);
         self.deliver(1);
@@ -139,7 +155,7 @@ impl World {
             Step::Print => {
                 self.head += 1;
                 if self.attached {
-                    let data = json!({ "type": "data", "terminalId": "t", "seq": self.head, "data": chunk(self.head) });
+                    let data = json!({ "type": self.kind("data"), "terminalId": "t", "seq": self.head, "data": self.written(self.head) });
                     self.wire.push_back((data, None));
                 }
             }
@@ -154,11 +170,12 @@ impl World {
                 if self.replayed.is_some() {
                     return;
                 }
-                let Some((id, last)) = self.asked.pop_front() else { return };
+                let Some((id, last, asks)) = self.asked.pop_front() else { return };
+                self.base64 = self.knows_base64 && asks;
                 let first = self.oldest();
-                let chunks: Vec<Value> = (first.max(last + 1)..=self.head).map(|seq| json!({ "seq": seq, "data": chunk(seq) })).collect();
+                let chunks: Vec<Value> = (first.max(last + 1)..=self.head).map(|seq| json!({ "seq": seq, "data": self.written(seq) })).collect();
                 let replay = json!({
-                    "type": "replay", "terminalId": "t", "chunks": chunks, "gap": last + 1 < first, "reset": false,
+                    "type": self.kind("replay"), "terminalId": "t", "chunks": chunks, "gap": last + 1 < first, "reset": false,
                     "logEpoch": "e", "latestSeq": self.head,
                     "snapshot": { "cwd": null, "gitBranch": null, "gitStatus": null, "exitCode": null, "exited": false }
                 });
@@ -172,7 +189,8 @@ impl World {
                 }
             }
             Step::Deliver(frames) => self.deliver(*frames),
-            Step::Reconnect => {
+            Step::Reconnect(knows_base64) => {
+                self.knows_base64 = *knows_base64;
                 self.wire.clear();
                 self.asked.clear();
                 (self.replayed, self.attached, self.waiting) = (None, false, 0);
@@ -189,8 +207,8 @@ proptest! {
     /// What a program printed must be on screen, in order and once, however bad the connection was. Only what the host no longer
     /// has may be missing. And one request for the missing part is enough: each answer can be 256 KiB.
     #[test]
-    fn a_terminal_shows_all_the_host_still_has_in_order_and_once(steps in prop::collection::vec(step(), 1..80)) {
-        let mut world = World::new();
+    fn a_terminal_shows_all_the_host_still_has_in_order_and_once(steps in prop::collection::vec(step(), 1..80), knows_base64 in any::<bool>()) {
+        let mut world = World::new(knows_base64);
         for step in &steps {
             world.step(step);
         }

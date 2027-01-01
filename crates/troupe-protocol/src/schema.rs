@@ -192,6 +192,8 @@ pub fn protocol_schema() -> Value {
     add::<terminal::WebTerminalRequest>(g);
     add::<terminal::WebTerminalFrame>(g);
     add::<terminal::WebTerminalRoutesChanged>(g);
+    add::<terminal::TerminalOutputFormat>(g);
+    add::<terminal::WebTerminalBase64Frame>(g);
     add::<terminal::TerminalSpawnOptions>(g);
     add::<terminal::SpawnedTerminal>(g);
     add::<terminal::TerminalAttachResult>(g);
