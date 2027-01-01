@@ -3,6 +3,7 @@ import { toast } from 'sonner'
 import { useShallow } from 'zustand/shallow'
 import { activeChatSessionIds } from '@/hooks/use-shell-unread-tracker'
 import { logFrontendError } from '@/lib/log-api'
+import { SWITCH_SPLICE_ID_PREFIX } from '@/lib/session-chain'
 import {
   type NoteSourceState,
   resolveNoteSource,
@@ -15,6 +16,17 @@ import { useThreadNotesStore } from '@/stores/thread-notes-store'
 import { findPaneById, useWorkspaceStore } from '@/stores/workspace-store'
 
 const NO_MESSAGES: ChatMessage[] = []
+
+/**
+ * Whether the loaded messages start at the head of the whole conversation. A chat
+ * that goes on from another one has that one's messages before its own first.
+ */
+function isConversationLoaded(chatId: string, messages: readonly ChatMessage[]): boolean {
+  if (!isHistoryHeadLoaded(chatId, messages)) return false
+  const switches = useAcpStore.getState().agentSwitches[chatId] ?? []
+  const goesOn = switches.some((marker) => marker.newSessionId === chatId)
+  return !goesOn || (messages[0]?.id.startsWith(SWITCH_SPLICE_ID_PREFIX) ?? false)
+}
 
 /**
  * Where each note's source is in the chat's loaded messages. A note whose
@@ -36,9 +48,12 @@ export function useNoteSources(
     watchMessages ? (s.messages?.[chatId] ?? NO_MESSAGES) : NO_MESSAGES
   )
   const sources = useMemo(() => {
-    const historyComplete = chatId !== null && isHistoryHeadLoaded(chatId, messages)
+    const historyComplete = chatId !== null && isConversationLoaded(chatId, messages)
     const out = new Map<string, NoteSourceState>()
-    for (const note of notes) out.set(note.id, resolveNoteSource(note, messages, historyComplete))
+    for (const note of notes) {
+      const shownIn = chatId ?? undefined
+      out.set(note.id, resolveNoteSource(note, messages, historyComplete, shownIn))
+    }
     return out
   }, [chatId, notes, messages])
 
@@ -98,10 +113,10 @@ export async function jumpToNote(note: ThreadNote, chatId = note.chatId): Promis
     toast.error('Could not load older messages to find that excerpt.')
   }
 
-  let state = resolveNoteSource(note, messagesOf(), false)
+  let state = resolveNoteSource(note, messagesOf(), false, chatId)
   if (state.status === 'live') return land(state.messageId)
   if (state.status !== 'unloaded') return
-  if (isHistoryHeadLoaded(chatId, messagesOf())) return gone()
+  if (isConversationLoaded(chatId, messagesOf())) return gone()
 
   for (let page = 0; page < MAX_PAGES; page++) {
     let result: LoadOlderResult
@@ -110,7 +125,7 @@ export async function jumpToNote(note: ThreadNote, chatId = note.chatId): Promis
     } catch (err) {
       return couldNotLoad(err instanceof Error ? err.message : String(err))
     }
-    state = resolveNoteSource(note, messagesOf(), false)
+    state = resolveNoteSource(note, messagesOf(), false, chatId)
     if (state.status === 'live') return land(state.messageId)
     if (result === 'head') return gone()
     if (result === 'failed') return couldNotLoad('the history could not be read')

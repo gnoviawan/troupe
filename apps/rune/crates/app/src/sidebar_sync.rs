@@ -31,7 +31,7 @@ use crate::sync::Pending;
 pub(crate) const KEY: &str = "shared/cas/sidebar/layout";
 /// Writes lost to another device before an edit is given up.
 pub(crate) const WRITE_ATTEMPTS: u32 = 3;
-const CAS_FAILED: &str = "STORE_CAS_FAILED";
+pub(crate) const CAS_FAILED: &str = "STORE_CAS_FAILED";
 /// The host refused a write: this connection is view-only.
 const FORBIDDEN: &str = "forbidden";
 

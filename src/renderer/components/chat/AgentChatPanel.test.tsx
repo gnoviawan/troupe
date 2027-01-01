@@ -543,6 +543,8 @@ describe('AgentChatPanel switched in another window', () => {
     const live = mockAcpSession({ id: 's1', cwd: '/w' })
     sessionRef.current = live
     sessionsMapRef.current = { s1: live }
+    // A test before this one may have left it opening, and a chat that opens doesn't go on.
+    openingRef.current = {}
     agentSwitchesRef.current = {
       s1: [{ id: 'switch:1', seq: 1, toConfigId: 'cfg', newSessionId: 's2' } as never]
     }

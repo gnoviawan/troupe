@@ -14,7 +14,8 @@ import { jumpToNote, useNoteSources } from '@/components/notes/note-sources'
 import { conversationMemberIds } from '@/lib/session-chain'
 import { mockAcpSession, mockSessionIndexEntry } from '@/lib/test-utils/acp'
 import type { ThreadNote } from '@/lib/thread-notes/note-model'
-import { type ChatMessage, useAcpStore } from '@/stores/acp-store'
+import { _resetHistoryHeadsForTesting, type ChatMessage, useAcpStore } from '@/stores/acp-store'
+import { noteHistoryHead } from '@/stores/acp-store/history-head'
 import { useLoadedThreadNotes, useThreadNotes } from '@/stores/conversation-notes'
 import { useQuickChatStore } from '@/stores/quick-chat-store'
 import { _resetThreadNotesForTesting, useThreadNotesStore } from '@/stores/thread-notes-store'
@@ -36,6 +37,15 @@ vi.mock('sonner', () => ({
   })
 }))
 
+/** What another window saves right before this one's next write of the record arrives. */
+let meanwhile: Array<{ chatId: string; notes: ThreadNote[] }>
+/** A host from before it checked the revision of these records. */
+let oldHost: boolean
+let refused: number
+/** Writes of a record sent while an earlier one was still on its way. */
+let overlaps: number
+/** The record as this page last read or wrote it, which is what its writes are made over. */
+let seen: Record<string, string | undefined>
 /** What the host keeps, by storage key. */
 let records: Record<string, { version: 1; notes: ThreadNote[] }>
 
@@ -103,12 +113,31 @@ beforeEach(() => {
   _resetThreadNotesForTesting()
   records = {}
   toasts.length = 0
+  meanwhile = []
+  oldHost = false
+  refused = 0
+  overlaps = 0
+  const sending = new Set<string>()
+  seen = {}
   read.mockReset().mockImplementation(async (key: string) => {
     const data = structuredClone(records[key])
+    seen[key] = JSON.stringify(data)
     return data ? { success: true, data } : { success: false, code: 'KEY_NOT_FOUND', error: '-' }
   })
-  write.mockReset().mockImplementation(async (key: string, data) => {
+  write.mockReset().mockImplementation(async (key: string, data, opts) => {
+    const at = meanwhile.findIndex((w) => PersistenceKeys.threadNotes(w.chatId) === key)
+    const other = at === -1 ? undefined : meanwhile.splice(at, 1)[0]
+    if (other) keep(other.chatId, ...other.notes)
+    if (sending.has(key)) overlaps++
+    sending.add(key)
+    await Promise.resolve()
+    sending.delete(key)
+    if (!oldHost && opts?.ifUnchanged && seen[key] !== JSON.stringify(records[key])) {
+      refused++
+      return { success: false, code: 'STORE_CAS_FAILED', error: 'changed' }
+    }
     records[key] = structuredClone(data)
+    seen[key] = JSON.stringify(data)
     return { success: true, data: undefined }
   })
   // Switched twice in another window; "apart" has nothing to do with it.
@@ -247,7 +276,133 @@ describe('the Notes panel after an agent switch', () => {
   })
 })
 
+describe('two windows that save notes at once', () => {
+  const add = async (...texts: string[]): Promise<void> => {
+    act(() => {
+      for (const text of texts) useThreadNotesStore.getState().addFreeformNote('two', text)
+    })
+    await settle()
+  }
+  const third = note('two', 'n3', 'third', 3)
+  beforeEach(() => {
+    useAcpStore.setState({ sessionIndex: [chat('two', 'one'), chat('one')] })
+  })
+
+  it('keeps both notes, for the chat on screen and for the ended one', async () => {
+    await shows('two')
+    meanwhile = [{ chatId: 'two', notes: [note('two', 't1', 'theirs', 7), third] }]
+    await add('mine')
+    expect(saved('two')).toEqual(['theirs', 'mine', 'third'])
+    expect(cards()).toEqual(['theirs', 'mine', 'third', 'second', 'first'])
+    meanwhile = [
+      {
+        chatId: 'one',
+        notes: [
+          note('one', 't2', 'theirs too', 8),
+          note('one', 'n2', 'second', 2),
+          note('one', 'n1', 'first', 1)
+        ]
+      }
+    ]
+    await press('first', 'Delete note')
+    expect(saved('one')).toEqual(['theirs too', 'second'])
+    expect(refused).toBe(2)
+  })
+
+  it('gives up after a few tries, and keeps the note for the next save', async () => {
+    await shows('two')
+    meanwhile = Array.from({ length: 20 }, (_, i) => ({
+      chatId: 'two',
+      notes: [note('two', `t${i}`, `theirs ${i}`, 10 + i), third]
+    }))
+    await add('mine')
+    expect(refused).toBeGreaterThan(1)
+    expect(refused).toBeLessThan(6)
+    expect(cards()).toContain('mine')
+    // Only the last failure reaches the user.
+    const quiet = write.mock.calls.map(([, , opts]) => opts?.retrying)
+    expect(quiet).toEqual([...Array(quiet.length - 1).fill(true), false])
+    meanwhile = []
+    const [theirs] = saved('two')
+    await add('more')
+    expect(saved('two')).toEqual(expect.arrayContaining(['more', 'mine', 'third', theirs]))
+  })
+
+  it('never collides with itself when notes are written in a row', async () => {
+    await shows('two')
+    await add('a', 'b', 'c')
+    expect(saved('two')).toEqual(['c', 'b', 'a', 'third'])
+    expect([refused, overlaps]).toEqual([0, 0])
+  })
+
+  it('reads again before it writes over a record it could not read after a conflict', async () => {
+    await shows('two')
+    meanwhile = [{ chatId: 'two', notes: [note('two', 't1', 'theirs', 7), third] }]
+    read.mockResolvedValueOnce({ success: false, code: 'STORE', error: 'the disk is full' })
+    await add('mine')
+    expect(saved('two')).toEqual(['theirs', 'third'])
+    // The page's own next write reads the key again, so its base alone proves nothing.
+    seen[PersistenceKeys.threadNotes('two')] = JSON.stringify(
+      records[PersistenceKeys.threadNotes('two')]
+    )
+    await add('more')
+    expect(saved('two')).toEqual(['theirs', 'more', 'mine', 'third'])
+  })
+
+  it('still saves on an older host', async () => {
+    oldHost = true
+    await shows('two')
+    await add('a')
+    await press('first', 'Delete note')
+    expect([saved('two'), saved('one')]).toEqual([['a', 'third'], ['second']])
+  })
+})
+
 describe('an excerpt from before the switch', () => {
+  const excerpt: ThreadNote = {
+    ...note('one', 'e1', '', 1),
+    kind: 'excerpt',
+    excerpt: 'hi',
+    sourceMessageId: 'm1'
+  }
+  const said = (id: string, text: string): ChatMessage =>
+    ({ id, role: 'user', blocks: [{ type: 'text', text }] }) as ChatMessage
+  const sourceIn = async (messages: ChatMessage[]): Promise<unknown> => {
+    keep('one', excerpt)
+    useAcpStore.setState({ messages: { two: messages } })
+    const { result } = renderHook(() => useNoteSources('two', useThreadNotes('two')))
+    await settle()
+    return result.current.get('e1')
+  }
+
+  it('is not taken for a message of the new chat with the same id', async () => {
+    const own = said('m1', 'something else')
+    expect(await sourceIn([own])).toEqual({ status: 'unloaded' })
+    act(() =>
+      useAcpStore.setState({ messages: { two: [said('switch-splice:one:m1', 'hi'), own] } })
+    )
+    const { result } = renderHook(() => useNoteSources('two', useThreadNotes('two')))
+    expect(result.current.get('e1')).toEqual({ status: 'live', messageId: 'switch-splice:one:m1' })
+  })
+
+  it('is not gone while the chats before the shown one are not loaded', async () => {
+    noteHistoryHead('two', 'm1')
+    useAcpStore.setState({ agentSwitches: { two: [{ newSessionId: 'two' } as never] } })
+    const load = vi.fn(async () => {
+      useAcpStore.setState({
+        messages: { two: [said('switch-splice:one:m1', 'hi'), said('m1', 'something else')] }
+      })
+      return 'loaded' as const
+    })
+    useAcpStore.setState({ loadOlderMessages: load })
+    expect(await sourceIn([said('m1', 'something else')])).toEqual({ status: 'unloaded' })
+    await act(() => jumpToNote(excerpt, 'two'))
+    expect(load).toHaveBeenCalledTimes(1)
+    expect(useThreadNotesStore.getState().jumpRequest).toMatchObject({ noteId: 'e1' })
+    _resetHistoryHeadsForTesting()
+    useAcpStore.setState({ agentSwitches: {} })
+  })
+
   it('leads to the copy of its message, too short to be found by its words', async () => {
     const excerpt: ThreadNote = {
       ...note('one', 'e1', '', 1),
