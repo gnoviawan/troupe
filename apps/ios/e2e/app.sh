@@ -20,8 +20,17 @@ xcrun simctl spawn "$UDID" defaults write com.apple.keyboard.preferences DidShow
 # A photo in the format of the phone's own camera, larger than what the app sends, and a file on the phone.
 sips -s format heic -z 3024 4032 "$ios/Troupe/Assets.xcassets/AppIcon.appiconset/AppIcon.png" --out "$walk/photo.heic" >/dev/null
 xcrun simctl addmedia "$UDID" "$walk/photo.heic"
-xcrun simctl launch "$UDID" com.apple.DocumentsApp >/dev/null && sleep 5
-files="$(xcrun simctl get_app_container "$UDID" com.apple.DocumentsApp group.com.apple.FileProvider.LocalStorage)/File Provider Storage"
+# "On My iPhone" is a folder of its own, which is there once the Files app was open.
+xcrun simctl launch "$UDID" com.apple.DocumentsApp >/dev/null
+files=""
+for _ in $(seq 60); do
+  for about in ~/Library/Developer/CoreSimulator/Devices/"$UDID"/data/Containers/Shared/AppGroup/*/.com.apple.mobile_container_manager.metadata.plist; do
+    [ "$(plutil -extract MCMMetadataIdentifier raw "$about" 2>/dev/null)" = group.com.apple.FileProvider.LocalStorage ] && files="$(dirname "$about")/File Provider Storage"
+  done
+  [ -z "$files" ] || break
+  sleep 1
+done
+[ -n "$files" ] || { echo "::error::The simulator has no folder for files on the phone"; exit 1; }
 mkdir -p "$files" && echo "Dark mode follows the phone." >"$files/walk-notes.md"
 xcrun simctl terminate "$UDID" com.apple.DocumentsApp
 

@@ -267,9 +267,20 @@ private fun SheetInAWindow(visible: Boolean, onDismiss: () -> Unit) {
         open = visible
     }
     if (!open) return
+    var words by rememberSaveable { mutableStateOf("") }
     SheetWindow(onDismiss) {
-        TroupeMobileSheet(visible, onDismiss, title = "Dictation language", bodyPadding = PaddingValues(0.dp), bodySpacing = 0.dp) {
-            listOf("English", "Bahasa Indonesia", "Deutsch").forEach { SheetRow(it, selected = it == "English", onClick = onDismiss) }
+        TroupeMobileSheet(
+            visible,
+            onDismiss,
+            title = "Dictation language",
+            bodyPadding = PaddingValues(0.dp),
+            bodySpacing = 0.dp,
+            pinned = {
+                SheetSearchField(words, { words = it }, placeholder = "Search languages", label = "Search languages", modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+            },
+        ) {
+            listOf("English", "Bahasa Indonesia", "Deutsch").filter { it.contains(words, ignoreCase = true) }
+                .forEach { SheetRow(it, selected = it == "English", onClick = onDismiss) }
         }
     }
 }
