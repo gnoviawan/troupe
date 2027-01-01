@@ -51,7 +51,7 @@ on:
         type: choice
         options: [Debug, Release]
       framework_from:
-        description: 'The number of an earlier run whose Kotlin framework to take, for a change outside of apps/android.'
+        description: 'The number of an earlier run whose Kotlin framework to take, for a change outside of apps/android. It has to be of the same configuration.'
         default: ''
         type: string
 
@@ -206,6 +206,15 @@ jobs:
           run-id: ${{ inputs.framework_from }}
           github-token: ${{ github.token }}
           path: apps/android/shared/build
+
+      - name: See that it fits this build
+        if: ${{ inputs.framework_from != '' }}
+        env:
+          FROM: ${{ inputs.framework_from }}
+        run: |
+          cd apps/android/shared/build/xcode-frameworks
+          wanted="$CONFIGURATION/iphonesimulator$(xcrun --sdk iphonesimulator --show-sdk-version)"
+          [ -d "$wanted/TroupeShared.framework" ] || { echo "::error::Run $FROM has no framework for $wanted, only $(ls -d */* | xargs)"; exit 1; }
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
