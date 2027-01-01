@@ -608,7 +608,8 @@ fn page_body(s: &State, t: &'static Tokens, w: Window, phone: bool, window_w: f3
         .items_stretch();
     // A server's detail page has its own title (`SettingsSection` `subpage`).
     if !(page.id == crate::settings_mcp::PAGE && s.mcp_ui.detail.is_some()) {
-        column = column.child(ui::settings::header(t, page.label, page.description));
+        let about = if page.id == "skills" && s.skills_by_dollar() { ui::settings::pages::DOLLAR_SKILLS } else { page.description };
+        column = column.child(ui::settings::header(t, page.label, about));
     }
     let width = column_width(window_w, phone);
     let groups = ui::settings::page(width, || {

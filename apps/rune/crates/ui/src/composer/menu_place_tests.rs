@@ -134,6 +134,7 @@ fn view(s: &S, _: &mut rune::Cx<S>) -> El {
         menu: (s.open == "slash").then(slash),
         menu_in_page: false,
         add_open: matches!(s.open, "add" | "tools"),
+        skills_by_dollar: false,
         tools_open: s.open == "tools",
         matched: None,
         queue: Vec::new(),

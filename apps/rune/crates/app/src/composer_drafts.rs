@@ -473,8 +473,12 @@ impl State {
             return true;
         }
         self.fetch_skills_for(root);
+        self.skills_still_loading();
+        false
+    }
+
+    pub(crate) fn skills_still_loading(&mut self) {
         log::info!("[composer] send waits for the skills list");
         self.toasts.push(self.now, ui::overlay::ToastKind::Message, "Skills are still loading", Some("Try again in a moment"));
-        false
     }
 }

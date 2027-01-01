@@ -1,7 +1,12 @@
 use rune::TextEdit;
 
-use super::field::{TriggerKind, doc_of, edit_of, put_pill, remove_pills, trigger};
+use super::field::{self, Trigger, TriggerKind, doc_of, edit_of, put_pill, remove_pills};
 use super::{Doc, Part, Pill};
+
+/// The trigger at the caret while skills are under `/`.
+fn trigger(edit: &TextEdit) -> Option<Trigger> {
+    field::trigger(edit, false)
+}
 
 fn typed(text: &str) -> TextEdit {
     let mut edit = TextEdit::new("").rich();

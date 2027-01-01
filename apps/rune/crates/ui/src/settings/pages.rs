@@ -39,6 +39,9 @@ const fn page(
     }
 }
 
+/// The Skills page's description while `$` calls the skills.
+pub const DOLLAR_SKILLS: &str = "Skills in your home folder and in the open project. Type $ in a chat to use one.";
+
 /// The web client's About description: it updates with its server.
 pub const WEB_ABOUT: &str = "This Troupe server, logs for bug reports, and a full reset.";
 
