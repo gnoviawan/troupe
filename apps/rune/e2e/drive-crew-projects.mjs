@@ -220,6 +220,11 @@ async function journey() {
     await poll('Roastery', ROASTERY, 30_000)
     await notOnPage(NEVER)
     const page = await snapStill('after-restart')
+    await toCrew()
+    await clickKey('crew-member-ana')
+    await poll('what she said before', { contains: `Replied to: [REPLY:40] ${KNOWS}` }, 30_000)
+    // Her chat is opened anew, and a message box that is clicked meanwhile does not take the focus.
+    await sleep(3_000)
     await ask(AGAIN)
     // The chat that worked was stopped with the server, which is news.
     wasTold(AGAIN, ['"Roastery"', chats.labels])
