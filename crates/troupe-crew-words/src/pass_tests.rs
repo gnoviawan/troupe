@@ -1,4 +1,3 @@
-#![allow(clippy::unwrap_used)]
 //! When a reply means that its member passes, and that nobody reads the word.
 
 use super::*;
@@ -25,6 +24,8 @@ fn the_word_alone_is_a_pass_however_an_ai_writes_it() {
         "<pass></pass>",
         "```\n<pass/>\n```",
         "<pass/><pass/>",
+        "- <pass/>",
+        "<pass/> ...",
         "```xml\n<pass/>\n```",
         "\\<pass/>",
         "(<pass/>)",
@@ -75,6 +76,7 @@ fn what_only_looks_like_it_stays_as_it_was() {
         "Salt &amp; pepper, a &lt; b",
         "So:\n```sh\nls < list\n```",
         "- ",
+        "a < p and p > c",
     ] {
         assert_eq!(text(reply).as_deref(), Some(reply));
         assert!(!passes(reply), "{reply:?}");

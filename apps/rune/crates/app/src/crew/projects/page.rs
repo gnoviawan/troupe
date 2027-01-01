@@ -144,6 +144,7 @@ fn project_row(s: &State, t: &'static Tokens, id: &str, chats: Option<&Chats>, p
     let Known { name, path, now, waits, opens } = known(s, id, chats);
     let side = if phone { 14.0 } else { 16.0 };
     let ink = if waits { c.foreground } else { c.muted_foreground };
+    let label = format!("Open {name} in Code{}", now.as_deref().map(|now| format!(". {now}")).unwrap_or_default());
     let status = now.map(|now| text(now).key("now").font(words(phone, 400.0)).color(ink).role("status"));
     let about = col()
         .key("words")
@@ -173,7 +174,7 @@ fn project_row(s: &State, t: &'static Tokens, id: &str, chats: Option<&Chats>, p
     let open = if opens {
         let project = id.to_owned();
         open.role("button")
-            .label(format!("Open {name} in Code"))
+            .label(label)
             .focusable(true)
             .focus_ring(2.0, -2.0, c.focus_ring)
             .hover(c.row_hover)

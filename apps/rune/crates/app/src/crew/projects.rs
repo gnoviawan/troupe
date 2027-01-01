@@ -187,6 +187,13 @@ impl State {
             return;
         }
         let Some(at) = self.crew_projects().iter().position(|other| other == id) else { return };
+        let making = &mut self.crew_ui.projects.making;
+        if let Some(folder) = making.iter().position(|folder| folder.id == id).map(|at| making.remove(at))
+            && !folder.made
+        {
+            // The crew was not told of it yet, and is not when it is a project.
+            return;
+        }
         self.change_projects([Change::Take { id: id.to_owned(), at }]);
     }
 

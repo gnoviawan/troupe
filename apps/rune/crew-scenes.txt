@@ -47,7 +47,8 @@ code-crew-group-beside 1440x900 1024x768
 code-crew-group-box-skills
 code-crew-group-deciding 1440x900 390x844 320x640
 code-crew-group-deciding-answered
-code-crew-group-deciding-many
+code-crew-group-deciding-light
+code-crew-group-deciding-many 1440x900 390x844 320x640
 code-crew-group-deciding-nobody
 code-crew-group-deciding-two
 code-crew-group-long-talk 1440x900 390x844 320x640
@@ -364,7 +365,9 @@ crew-group-deciding 1440x900 390x844 320x640
 crew-group-deciding-answered
 crew-group-deciding-light
 crew-group-deciding-many 1440x900 390x844 320x640
+crew-group-deciding-many-light
 crew-group-deciding-nobody
+crew-group-deciding-pair
 crew-group-deciding-stopped
 crew-group-deciding-two
 crew-group-delete-routines

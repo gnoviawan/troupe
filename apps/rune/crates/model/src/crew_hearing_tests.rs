@@ -114,72 +114,32 @@ fn one_line_says_who_reads_it() {
     );
 }
 
+/// However an AI writes it; `troupe_crew_words::pass` has the list.
 #[test]
 fn the_sign_of_a_pass_is_never_read() {
-    let whole = |text| said(text, false);
-    assert_eq!(
-        whole("<pass/>"),
-        Said {
-            words: "",
-            passed: true
-        }
-    );
-    assert_eq!(
-        whole("\n <pass /> \n"),
-        Said {
-            words: "",
-            passed: true
-        }
-    );
-    assert_eq!(
-        whole("Nothing from me.\n\n<pass/>"),
-        Said {
-            words: "Nothing from me.",
-            passed: false
-        }
-    );
-    assert_eq!(
-        whole("<pass/>\nAll is well."),
-        Said {
-            words: "All is well.",
-            passed: false
-        }
-    );
-    // In a sentence it is a word like others.
-    let told = "I answer `<pass/>` when it isn't for me.";
-    assert_eq!(
-        whole(told),
-        Said {
-            words: told,
-            passed: false
-        }
-    );
+    for sign in ["<pass/>", "\n <pass /> \n", "`<pass/>`", "<PASS/>", "< pass/>", "<pass></pass>", "&lt;pass/&gt;", "(<pass/>)", "```xml\n<pass/>\n```"] {
+        let said = said(sign, false);
+        assert_eq!((said.words.as_str(), said.passed), ("", true), "{sign:?}");
+    }
+    for (whole, words) in [
+        ("Nothing from me.\n\n<pass/>", "Nothing from me."),
+        ("<pass/>\nAll is well.", "All is well."),
+        ("All is well. `<pass/>`", "All is well."),
+        ("I read <password/>.", "I read <password/>."),
+        ("", ""),
+    ] {
+        let said = said(whole, false);
+        assert_eq!((said.words.as_str(), said.passed), (words, false), "{whole:?}");
+    }
 }
 
 #[test]
 fn a_sign_that_comes_in_does_not_show_by_its_first_letters() {
-    for part in ["<", "<pa", "<pass/"] {
-        assert_eq!(
-            said(part, true),
-            Said {
-                words: "",
-                passed: false
-            },
-            "{part}"
-        );
-        assert_eq!(
-            said(part, false).words,
-            part,
-            "a message that ends so ends so"
-        );
+    for part in ["", "<", "<pa", "<pass/", "`<pas", "< PASS", "&lt;pa", "```\n<pass/>\n"] {
+        let said = said(part, true);
+        assert_eq!((said.words.as_str(), said.passed), ("", false), "{part:?}");
     }
     assert_eq!(said("One line.\n<p", true).words, "One line.");
     assert_eq!(said("a <b", true).words, "a <b");
-    assert_eq!(
-        said("", true),
-        Said {
-            words: "",
-            passed: false
-        }
-    );
+    assert_eq!(said("It ends with <p", false).words, "It ends with <p", "a message that ends so ends so");
 }

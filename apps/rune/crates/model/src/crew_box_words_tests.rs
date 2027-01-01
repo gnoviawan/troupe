@@ -100,11 +100,11 @@ fn where_everybody_reads_it_nobody_is_said_to_pick() {
     assert_eq!(line(&[], &[]), "Everyone reads it, and whoever it fits answers");
     assert_eq!(
         line(&[], &["Raka"]),
-        "Everyone reads it, Raka when free"
+        "Everyone reads it, Raka later"
     );
     assert_eq!(
         line(&[], &["Raka", "Mia", "Bima", "Leo"]),
-        "Everyone reads it, 4 teammates when free"
+        "Everyone reads it, 4 teammates later"
     );
     // A name in it makes it a message to them alone.
     assert_eq!(
@@ -113,9 +113,27 @@ fn where_everybody_reads_it_nobody_is_said_to_pick() {
     );
     let short = |busy: &[&str], paused| group_short(&[], Hears::Everyone, busy, paused);
     assert_eq!(short(&[], false), "Everyone reads it");
-    assert_eq!(short(&[], true), "Everyone reads it");
     assert_eq!(short(&["Raka"], false), "Raka reads it later");
     assert_eq!(short(&["Raka", "Mia"], false), "Raka and Mia read it later");
+}
+
+/// The host lets go who only hears a message then, and gives the lead a turn of their own.
+#[test]
+fn while_the_crew_is_paused_the_lead_alone_answers_where_everybody_hears_it() {
+    let long = |busy: &[&str]| group(&[], Hears::Everyone, busy, true);
+    assert_eq!(long(&[]), "Only the lead answers while your crew is paused");
+    assert_eq!(
+        long(&["Nina"]),
+        "Only the lead answers while your crew is paused. Nina is busy and gets to it after that."
+    );
+    let short = |busy: &[&str]| group_short(&[], Hears::Everyone, busy, true);
+    assert_eq!(short(&[]), "Paused, only the lead answers");
+    assert_eq!(short(&["Nina"]), "Nina gets it later");
+    // Who is named gets it in any case.
+    assert_eq!(
+        group(&["Raka"], Hears::Everyone, &[], true),
+        "Goes to Raka. While your crew is paused, nobody passes work on."
+    );
 }
 
 #[test]

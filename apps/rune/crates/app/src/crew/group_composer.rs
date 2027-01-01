@@ -212,10 +212,12 @@ fn strip(s: &State, group: &CrewGroupView, room: &GroupRoom, (message, mentions)
     let named: Vec<&CrewMemberView> = mentions.iter().filter_map(|id| s.crew.members.iter().find(|m| m.id == *id)).collect();
     let lead = s.group_lead(group);
     let hears = Hears::of(group, lead.map(|m| m.name.as_str()));
+    let paused = s.crew.paused_at(crate::ids::now_ms() as u64);
+    let to_all = named.is_empty() && hears == Hears::Everyone && !paused;
     let who: Vec<&CrewMemberView> = match hears {
         _ if !named.is_empty() => named.clone(),
-        Hears::Everyone => group.lead_first().filter_map(|id| s.crew.members.iter().find(|m| m.id == id)).collect(),
-        Hears::Lead(_) | Hears::Nobody => lead.into_iter().collect(),
+        Hears::Everyone if to_all => group.lead_first().filter_map(|id| s.crew.members.iter().find(|m| m.id == id)).collect(),
+        Hears::Everyone | Hears::Lead(_) | Hears::Nobody => lead.into_iter().collect(),
     };
     // Who only reads the last message has done so by the time that the next one goes.
     let (reads, runs): (Vec<&Turn>, Vec<&Turn>) =
@@ -223,11 +225,10 @@ fn strip(s: &State, group: &CrewGroupView, room: &GroupRoom, (message, mentions)
     let reads: Vec<&str> = reads.iter().filter_map(|turn| turn.chat_id.as_deref()).collect();
     let works = |m: &CrewMemberView| runs.iter().any(|turn| turn.member_id == m.id) || takes_no_more(s, m, &reads);
     let names = |of: &[&CrewMemberView]| of.iter().map(|m| m.name.clone()).collect::<Vec<_>>();
-    let busy: Vec<&CrewMemberView> = who.iter().copied().filter(|m| works(m)).collect();
+    let busy: Vec<&CrewMemberView> = who.iter().copied().filter(|m| works(m) || to_all && m.paused).collect();
     let (named, busy) = (names(&named), names(&busy));
     let named: Vec<&str> = named.iter().map(String::as_str).collect();
     let busy: Vec<&str> = busy.iter().map(String::as_str).collect();
-    let paused = s.crew.paused_at(crate::ids::now_ms() as u64);
     let strip = Strip {
         faces: who.iter().take(3).map(|m| super::member_view::avatar(s, m, 16.0, ui::crew_face::Motion::Still)).collect(),
         ..line(words::group(&named, hears, &busy, paused), false)
