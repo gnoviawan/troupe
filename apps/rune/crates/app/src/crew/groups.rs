@@ -6,8 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use model::crew::{CrewPage, WorkspaceMode, clip_bytes};
 use model::crew_groups::{
-    Change, CrewGroupView, DEFAULT_HOPS, MAX_BRIEF_BYTES, MAX_MEMBERS, MAX_NAME_CHARS, NEW_GROUP_MEMBERS, group_id,
-    host_knows_approvals,
+    Answers, Change, CrewGroupView, DEFAULT_HOPS, MAX_BRIEF_BYTES, MAX_MEMBERS, MAX_NAME_CHARS, NEW_GROUP_MEMBERS, group_id,
+    host_knows_answers, host_knows_approvals,
 };
 use rune::TextEdit;
 use serde_json::{Value, json};
@@ -29,23 +29,14 @@ pub(super) const FULL: &str = "A group can have 32 teammates.";
 
 /// Overlay keys of the menus on the group surfaces.
 pub(super) const NEW_ANSWERS: &str = "crew-group-new-answers";
+pub(super) const NEW_LEAD: &str = "crew-group-new-lead";
 pub(super) const NEW_HOPS: &str = "crew-group-new-hops";
 pub(super) const ANSWERS: &str = "crew-group-answers";
+pub(super) const LEAD: &str = "crew-group-lead";
 pub(super) const HOPS: &str = "crew-group-hops";
 pub(super) const ADD: &str = "crew-group-add";
 /// A phone's menu in the header of the conversation.
 pub(super) const MENU: &str = "crew-group-menu";
-
-/// Who answers a message that mentions nobody, as the form has it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) enum Answers {
-    /// Whoever was picked first.
-    #[default]
-    First,
-    Member(String),
-    /// Only a teammate who is mentioned.
-    Nobody,
-}
 
 /// The new group form.
 pub(crate) struct Draft {
@@ -54,7 +45,10 @@ pub(crate) struct Draft {
     pub find: TextEdit,
     /// Member ids in the order they were picked.
     pub picked: Vec<String>,
+    /// As it was picked. What an older host has of it is for [`State::new_group_answers`] to say.
     pub answers: Answers,
+    /// Who was picked to lead, else whoever was picked first does.
+    pub lead: Option<String>,
     pub hops: u8,
     pub just_do_it: bool,
     pub error: Option<String>,
@@ -70,7 +64,8 @@ impl Draft {
             name: TextEdit::new(""),
             find: TextEdit::new(""),
             picked: Vec::new(),
-            answers: Answers::First,
+            answers: Answers::default(),
+            lead: None,
             hops: DEFAULT_HOPS,
             just_do_it: false,
             error: None,
@@ -80,11 +75,10 @@ impl Draft {
     }
 
     pub fn lead(&self) -> Option<&String> {
-        match &self.answers {
-            Answers::Nobody => None,
-            Answers::Member(id) if self.picked.contains(id) => Some(id),
-            _ => self.picked.first(),
+        if self.answers == Answers::Named {
+            return None;
         }
+        self.lead.as_ref().filter(|id| self.picked.contains(id)).or(self.picked.first())
     }
 
     /// What the group still needs before it can be made.
@@ -99,7 +93,7 @@ impl Draft {
 
     /// Something would be lost if the form closed now. A save on the wire still lands.
     pub fn filled(&self) -> bool {
-        let changed = self.hops != DEFAULT_HOPS || self.just_do_it;
+        let changed = self.hops != DEFAULT_HOPS || self.just_do_it || self.answers != Answers::default();
         !self.saving && (changed || !self.picked.is_empty() || !self.name.text.trim().is_empty())
     }
 
@@ -266,6 +260,19 @@ impl State {
         host_knows_approvals(&self.crew.groups) != Some(false)
     }
 
+    /// Whether everybody in a group can answer by themselves: an older host has only the lead do so.
+    pub(crate) fn group_answers_offered(&self) -> bool {
+        host_knows_answers(&self.crew.groups) != Some(false)
+    }
+
+    /// Who answers in the group that is being made.
+    pub(super) fn new_group_answers(&self, draft: &Draft) -> Answers {
+        match draft.answers {
+            Answers::Everyone if !self.group_answers_offered() => Answers::Lead,
+            answers => answers,
+        }
+    }
+
     /// The group as the user left it, before the host has answered.
     pub(crate) fn shown_group(&self, id: &str) -> Option<CrewGroupView> {
         let mut group = self.crew.groups.iter().find(|group| group.id == id)?.clone();
@@ -295,6 +302,7 @@ impl State {
         super::keep_draft::closed(self);
         self.crew_ui.groups.draft = None;
         self.close(NEW_ANSWERS);
+        self.close(NEW_LEAD);
         self.close(NEW_HOPS);
     }
 
@@ -302,7 +310,7 @@ impl State {
         if self.groups_locked().is_some() {
             return;
         }
-        let approvals = self.group_approvals_offered();
+        let (approvals, answers) = (self.group_approvals_offered(), self.group_answers_offered());
         let Some(draft) = &mut self.crew_ui.groups.draft else { return };
         if draft.saving {
             return;
@@ -315,6 +323,9 @@ impl State {
         let id = draft.id.clone().unwrap_or_else(|| group_id(&name, &self.crew.groups));
         let mut group = CrewGroupView::new(id.clone(), name, draft.picked.clone());
         group.lead = draft.lead().cloned();
+        if answers {
+            group.apply(&Change::Answers(draft.answers));
+        }
         group.hop_cap = draft.hops;
         if approvals {
             group.apply(&Change::JustDoIt(draft.just_do_it));
@@ -568,7 +579,7 @@ impl State {
         ui.delete = None;
         ui.why = false;
         self.crew_ui.rooms.work = None;
-        for menu in [ANSWERS, HOPS, ADD, MENU].into_iter().chain(super::group_parts::PICK_AI) {
+        for menu in [ANSWERS, LEAD, HOPS, ADD, MENU].into_iter().chain(super::group_parts::PICK_AI) {
             self.close(menu);
         }
     }
@@ -582,6 +593,7 @@ impl State {
     /// Show or hide "About this group" beside the conversation. It stays so on this device.
     pub(crate) fn show_group_panel(&mut self, open: bool) {
         self.close(ANSWERS);
+        self.close(LEAD);
         self.close(ADD);
         self.crew.group_panel_closed = !open;
         self.persist_crew();
