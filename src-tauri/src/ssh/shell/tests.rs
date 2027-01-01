@@ -50,12 +50,14 @@ fn input_writer_waits_for_the_channel_and_fails_once_the_session_is_gone() {
 /// Takes each piece after `slow`, or never.
 struct Program {
     slow: Option<Duration>,
+    /// How long it takes a resize, or never.
+    slow_resize: Option<Duration>,
     got: Mutex<Vec<String>>,
 }
 
 impl Program {
     fn new(slow: Option<Duration>) -> Self {
-        Self { slow, got: Mutex::default() }
+        Self { slow, slow_resize: Some(Duration::ZERO), got: Mutex::default() }
     }
 
     fn got(&self) -> Vec<String> {
@@ -77,6 +79,10 @@ impl Remote for Program {
     }
 
     async fn resize(&self, cols: u16, rows: u16) {
+        match self.slow_resize {
+            Some(time) => tokio::time::sleep(time).await,
+            None => std::future::pending().await,
+        }
         self.got.lock().unwrap().push(format!("{cols}x{rows}"));
     }
 }
@@ -164,6 +170,60 @@ async fn the_last_resize_during_a_send_follows_it_and_a_broken_send_ends_all() {
     let ended = tokio::join!(run, queue(tx.clone(), &["one", "broken", "two"]), resize);
     assert_eq!(ended, (false, 1, ()), "the connection broke");
     assert_eq!(program.got(), ["one", "100x30"]);
+}
+
+/// A resize gets no more time than the input: one that is stuck when the close comes, one that
+/// comes after it, and one that waited for a send.
+#[tokio::test(start_paused = true)]
+async fn a_stuck_resize_does_not_hold_a_close_up() {
+    let second = Duration::from_secs(1);
+    for (resize_at, close_at, pieces) in
+        [(0, 5, vec![]), (5, 5, vec![]), (1, 5, vec!["one"]), (0, 5, vec!["one"])]
+    {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let program = Program { slow_resize: None, ..Program::new(Some(second * 2)) };
+        let started = Instant::now();
+        let resize = async {
+            tokio::time::sleep(second * resize_at).await;
+            let _ = tx.send(ShellCmd::Resize(80, 24));
+        };
+        let close = async {
+            tokio::time::sleep(second * close_at).await;
+            let _ = tx.send(ShellCmd::Close);
+        };
+        let input = async {
+            for piece in &pieces {
+                let (sent, _taken) = oneshot::channel();
+                let _ = tx.send(ShellCmd::Input(piece.as_bytes().to_vec(), sent));
+            }
+        };
+        let run = run(&program, &mut rx);
+        let ended = tokio::time::timeout(second * 60, async {
+            tokio::join!(run, resize, close, input).0
+        });
+        let case = (resize_at, close_at, pieces.len());
+        assert_eq!(ended.await, Ok(true), "{case:?}: the close ends it");
+        assert_eq!(started.elapsed(), second * close_at + CLOSE_TIMEOUT, "{case:?}");
+    }
+}
+
+/// Input that comes while a resize is on its way follows it, and a close then ends at once.
+#[tokio::test(start_paused = true)]
+async fn input_during_a_resize_is_not_lost() {
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let slow = Some(CLOSE_TIMEOUT / 10);
+    let program = Program { slow_resize: slow, ..Program::new(slow) };
+    let _ = tx.send(ShellCmd::Resize(80, 24));
+    let close = async {
+        tokio::time::sleep(CLOSE_TIMEOUT / 20).await;
+        let _ = tx.send(ShellCmd::Close);
+    };
+    let started = Instant::now();
+    let run = run(&program, &mut rx);
+    let ended = tokio::join!(run, queue(tx.clone(), &["one", "two"]), close);
+    assert_eq!(ended, (true, 2, ()));
+    assert_eq!(program.got(), ["80x24", "one", "two"]);
+    assert!(started.elapsed() < CLOSE_TIMEOUT);
 }
 
 #[test]
