@@ -10,6 +10,7 @@ use agent_client_protocol::schema::v1::SessionUpdate;
 use serde_json::Value;
 
 use super::DriverState;
+use crate::acp::host_mcp::contract::without_notes;
 
 /// One durable step of an imported history.
 #[derive(Debug, PartialEq)]
@@ -90,9 +91,10 @@ impl ReplayImport {
     }
 
     fn flush_user(&mut self) -> Vec<ImportStep> {
-        let Some(pending) = self.pending_user.take() else {
+        let Some(mut pending) = self.pending_user.take() else {
             return Vec::new();
         };
+        drop_notes(&mut pending.content);
         let mut steps: Vec<ImportStep> = self.close_turn().into_iter().collect();
         self.turns += 1;
         let turn_id = format!("import-turn-{}", self.turns);
@@ -112,6 +114,15 @@ impl ReplayImport {
         turn.responded.then_some(ImportStep::PromptComplete {
             turn_id: turn.turn_id,
         })
+    }
+}
+
+/// What Troupe added to the prompt is not the user's.
+fn drop_notes(blocks: &mut [Value]) {
+    for block in blocks {
+        if let Some(text) = block.get("text").and_then(Value::as_str) {
+            block["text"] = Value::String(without_notes(text));
+        }
     }
 }
 

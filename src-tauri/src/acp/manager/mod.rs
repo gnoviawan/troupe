@@ -66,6 +66,7 @@ use crate::crew::host_tools::only_the_hosts;
 use crate::web::EventSink;
 
 mod ask_rules;
+mod briefing;
 mod chat_mcp;
 mod command_loop;
 mod driver;
@@ -128,6 +129,7 @@ mod worktree_branch;
 
 use crate::telemetry::catalog::{AgentFailure, AgentFailureClass, AgentKind, AgentStage};
 use ask_rules::session_meta;
+use briefing::{send_briefed, Briefing, Channel};
 use close::*;
 use command_loop::*;
 use driver::*;

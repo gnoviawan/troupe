@@ -167,13 +167,20 @@ pub(crate) async fn send_with_legacy_models<Req>(
 where
     Req: JsonRpcRequest,
 {
-    let method = request.method().to_string();
-    let message = request.to_untyped_message()?;
+    send_untyped_with_legacy_models(cx, request.to_untyped_message()?).await
+}
+
+/// The same for a request that carries a field the typed schema does not know.
+pub(crate) async fn send_untyped_with_legacy_models<Res: JsonRpcResponse>(
+    cx: &ConnectionTo<Agent>,
+    message: UntypedMessage,
+) -> Result<WithLegacyModels<Res>, agent_client_protocol::Error> {
+    let method = message.method.clone();
     let sent_at = std::time::Instant::now();
     let value = cx.send_request(message).block_task().await?;
     let agent_elapsed = sent_at.elapsed();
     let legacy = legacy_models_from_value(&value);
-    let response = <Req::Response as JsonRpcResponse>::from_value(&method, value)?;
+    let response = Res::from_value(&method, value)?;
     Ok(WithLegacyModels {
         response,
         legacy,

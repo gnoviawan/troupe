@@ -7,7 +7,7 @@ use super::import_steps::finish_history_import;
 use super::option_restore::{publish_approval_options, recorded_options};
 
 use crate::acp::legacy_models::{
-    advertises_model_config_option, resolve_models, send_legacy_set_model, send_with_legacy_models,
+    advertises_model_config_option, resolve_models, send_legacy_set_model,
 };
 use agent_client_protocol::schema::v1::PromptResponse;
 use futures::future::Either;
@@ -102,8 +102,9 @@ pub(super) async fn run_command_loop(
     )
     .await;
     let init_ms = init_started.elapsed().as_millis();
-    let (supports_session_close, supports_session_list, api_key_shapes) = match init_outcome {
+    let (supports_session_close, supports_session_list, api_key_shapes, channel) = match init_outcome {
         Ok(Ok(value)) => {
+            let channel = Channel::of(&value);
             let mut response: InitializeResponse = match serde_json::from_value(value) {
                 Ok(response) => response,
                 Err(error) => {
@@ -141,7 +142,7 @@ pub(super) async fn run_command_loop(
             );
             log::info!(
                 "[acp] agent {agent_id} initialized in {init_ms}ms: protocol={:?} auth_methods={:?} \
-                 loadSession={} sessionCapabilities.list={} resume={} close={} steering={}",
+                 loadSession={} sessionCapabilities.list={} resume={} close={} steering={} contract={channel:?}",
                 response.protocol_version,
                 auth_method_ids,
                 response.agent_capabilities.load_session,
@@ -169,6 +170,7 @@ pub(super) async fn run_command_loop(
                 supports_session_close,
                 supports_session_list,
                 api_key_shapes,
+                channel,
             )
         }
         Ok(Err(e)) => {
@@ -240,6 +242,8 @@ pub(super) async fn run_command_loop(
                     // #2950: cold-start boundary timing for session/new.
                     let new_started = std::time::Instant::now();
                     let mcp_server_count = mcp_servers.len();
+                    let briefing =
+                        Briefing::of(channel, &mcp_servers).filter(|_| child_origin.is_none());
                     let mut request = NewSessionRequest::new(cwd.clone())
                         .mcp_servers(mcp_servers)
                         .additional_directories(additional_directories);
@@ -251,7 +255,7 @@ pub(super) async fn run_command_loop(
                     log::debug!(
                         "[acp] {req_agent_id} session/new sent, awaiting reply (timeout {timeout:?})"
                     );
-                    match tokio::time::timeout(timeout, send_with_legacy_models(&req_cx, request))
+                    match tokio::time::timeout(timeout, send_briefed(&req_cx, request, briefing))
                         .await
                     {
                         Ok(Ok(sent)) => {
@@ -351,6 +355,9 @@ pub(super) async fn run_command_loop(
                                 let mut state = req_state.lock();
                                 state.set_session_root(session_id.0.clone(), PathBuf::from(&cwd));
                                 state.set_ask_rules(&session_id.0, ask_rules);
+                                if let Some(briefing) = briefing {
+                                    state.set_told(&session_id.0, briefing.told_by_new());
+                                }
                                 if !quota_probe {
                                     state
                                         .turn_models()
@@ -593,6 +600,10 @@ pub(super) async fn run_command_loop(
                         ReopenLimit::Total(reopen_timeout)
                     };
                     let import_request = KeptRequest::new();
+                    let briefing = mcp_servers
+                        .as_deref()
+                        .and_then(|servers| Briefing::of(channel, servers))
+                        .filter(|_| child_origin.is_none());
                     let mut result = run_session_reopen_with_recovery(
                         ReopenRequest {
                             op: "session/load",
@@ -613,7 +624,7 @@ pub(super) async fn run_command_loop(
                             if let Some(meta) = session_meta(&profile, ask_rules, None) {
                                 request = request.meta(meta);
                             }
-                            let answer = send_with_legacy_models(&req_cx, request);
+                            let answer = send_briefed(&req_cx, request, briefing);
                             let answer = reopen_reservation.unless_closed(answer);
                             // Only an import outlives its limit.
                             if import_history {
@@ -672,6 +683,11 @@ pub(super) async fn run_command_loop(
                     drop(import_request);
                     if let Ok(outcome) = &result {
                         req_state.lock().set_ask_rules(&session_id.0, ask_rules);
+                        if let Some(briefing) = briefing {
+                            req_state
+                                .lock()
+                                .set_told(&session_id.0, briefing.told_by_reopen());
+                        }
                         if let Some(id) =
                             events::model_config_id_from_options(outcome.config_options.as_deref())
                         {
@@ -879,6 +895,9 @@ pub(super) async fn run_command_loop(
                     // Whoever waits for this may stop. Until the agent answers,
                     // nobody knows what it holds to.
                     req_state.lock().lose_ask_rules(&session_id.0);
+                    let briefing = mcp_servers
+                        .as_deref()
+                        .and_then(|servers| Briefing::of(channel, servers));
                     let result = run_session_reopen_with_recovery(
                         ReopenRequest {
                             op: "session/resume",
@@ -899,11 +918,16 @@ pub(super) async fn run_command_loop(
                             if let Some(meta) = session_meta(&profile, ask_rules, None) {
                                 request = request.meta(meta);
                             }
-                            let answer = send_with_legacy_models(&req_cx, request);
+                            let answer = send_briefed(&req_cx, request, briefing);
                             reopen_reservation.unless_closed(answer)
                         },
                     )
                     .await;
+                    if let (Ok(_), Some(briefing)) = (&result, briefing) {
+                        req_state
+                            .lock()
+                            .set_told(&session_id.0, briefing.told_by_reopen());
+                    }
                     match &result {
                         Ok(_) => req_state.lock().set_ask_rules(&session_id.0, ask_rules),
                         // The agent may finish it all the same, over an
@@ -1168,6 +1192,17 @@ pub(super) async fn run_command_loop(
                     // Retry inside `race_turn` within a bounded budget so
                     // single-flight admission, idle/hard deadlines, and prompt
                     // cancellation remain enforced.
+                    let mut content = content;
+                    let cards = crate::acp::host_mcp::cards_guide::enabled();
+                    let told = turn_state
+                        .lock()
+                        .brief_prompt(&session_id.0, &mut content, cards);
+                    if let Some(told) = told {
+                        log::info!(
+                            "[acp] session {} prompt carries a note from Troupe: {told:?}",
+                            crate::logging::redact_session_id(&log_session.0)
+                        );
+                    }
                     let prompt_request = PromptRequest::new(&session_id, content);
                     let mut finished_turn = None;
                     let outcome: Result<StopReason, events::AcpErrorDetail> = race_turn(
@@ -1279,6 +1314,9 @@ pub(super) async fn run_command_loop(
                     )
                     .await;
 
+                    if let (Ok(_), Some(told)) = (&outcome, told) {
+                        turn_state.lock().note_heard(&log_session.0, told);
+                    }
                     match &outcome {
                         Ok(stop_reason) => log::info!(
                             "[acp] session {} turn complete: stop_reason={stop_reason:?}",

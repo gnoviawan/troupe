@@ -32,6 +32,7 @@ use crate::acp::session_persistence::SessionRegistration;
 mod activity;
 mod ask_rules;
 mod background_commands;
+mod briefings;
 mod commands;
 mod drained;
 mod mode_switches;
@@ -228,6 +229,8 @@ pub(crate) struct DriverState {
     ask_rules: HashMap<String, crate::acp::manager::AskRules>,
     /// How many reopens of a live session are on their way (`HeldReopen`).
     held_reopens: HashMap<String, usize>,
+    /// What each agent session knows of Troupe's contract (`briefings`).
+    told: HashMap<String, crate::acp::host_mcp::contract::Told>,
 }
 
 /// State of one session's replay window: how many reopens are in flight and
@@ -719,6 +722,7 @@ impl DriverState {
     pub(crate) fn remove_session_root(&mut self, session_id: &str) {
         self.session_roots.remove(session_id);
         self.ask_rules.remove(session_id);
+        self.told.remove(session_id);
         self.ephemeral_sessions.remove(session_id);
         self.model_config_ids.remove(session_id);
         self.legacy_models.remove(session_id);
