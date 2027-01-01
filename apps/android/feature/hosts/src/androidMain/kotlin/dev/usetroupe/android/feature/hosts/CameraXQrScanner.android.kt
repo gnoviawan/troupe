@@ -32,7 +32,7 @@ import com.google.mlkit.vision.common.InputImage
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
 
-internal actual val scansCodes = true
+actual val hasCamera: Boolean get() = true
 
 /** ML Kit barcode scanning (`com.google.mlkit:barcode-scanning`, bundled model, offline). */
 @androidx.annotation.OptIn(androidx.camera.core.ExperimentalGetImage::class)

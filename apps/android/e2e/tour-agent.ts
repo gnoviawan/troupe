@@ -3,7 +3,8 @@
  * `tests/e2e/fake-longrun-agent.ts`, but plays the chats of `tour-world.ts`: a prompt `[TOUR:<id>]`
  * runs the steps of that chat. The person's own words go to the host as `displayContent`, so the
  * marker is not in the picture. A chat started on the phone has no marker: it plays the chat whose first
- * words it repeats, and any other prompt gets one short reply.
+ * words it repeats, and any other prompt gets one short reply, which names the files that came with it, or
+ * with a film and a sound when it asks for one.
  *
  * Env TOUR_AGENT: claude, codex or gemini, whose models it lists.
  */
@@ -378,6 +379,49 @@ async function play(sessionId: string, steps: Step[]): Promise<void> {
   end(sessionId, 'end_turn')
 }
 
+/** A film of 20 seconds in the chat's folder and 20 of a tone in the reply itself, for a phone to play. */
+async function filmed(sessionId: string): Promise<string> {
+  const film = '-f lavfi -i testsrc2=size=1280x720:rate=30:duration=20 -f lavfi -i sine=330:duration=20'
+  const args = `-nostdin -y -v error ${film} -preset ultrafast -b:v 4M -pix_fmt yuv420p switch.mp4`.split(' ')
+  const code = await new Promise<number | null>((done, fail) =>
+    spawn('ffmpeg', args, { cwd: folders.get(sessionId), stdio: ['ignore', 'ignore', 'inherit'] })
+      .on('error', fail)
+      .on('close', done)
+  )
+  if (code !== 0) throw new Error(`ffmpeg ended with ${code}`)
+  const rate = 4_000
+  const samples = Buffer.from({ length: rate * 20 }, (_, i) =>
+    Math.round(128 + 60 * Math.sin((i * 2 * Math.PI * 440) / rate))
+  )
+  const head = Buffer.alloc(44)
+  head.write('RIFF')
+  head.writeUInt32LE(36 + samples.length, 4)
+  head.write('WAVEfmt ', 8)
+  head.writeUInt32LE(16, 16)
+  head.writeUInt16LE(1, 20)
+  head.writeUInt16LE(1, 22)
+  head.writeUInt32LE(rate, 24)
+  head.writeUInt32LE(rate, 28)
+  head.writeUInt16LE(1, 32)
+  head.writeUInt16LE(8, 34)
+  head.write('data', 36)
+  head.writeUInt32LE(samples.length, 40)
+  const sound = Buffer.concat([head, samples]).toString('base64')
+  return `This is how it goes.\n\n![The switch](switch.mp4)\n\n![The sound](data:audio/wav;base64,${sound})\n`
+}
+
+/** What came with a prompt besides its words. The first bytes tell a picture from one that only says it is. */
+function enclosed(prompt: Json): string[] {
+  return ((prompt ?? []) as Fields[]).flatMap((block) => {
+    if (block.type === 'image') {
+      const bytes = Buffer.from(String(block.data), 'base64')
+      return `${block.mimeType} of ${Math.ceil(bytes.length / 1024)} KB that begins with ${bytes.toString('hex', 0, 3)}`
+    }
+    const file = block.type === 'resource' ? (block.resource as Fields) : undefined
+    return file ? `${file.mimeType} that says "${String(file.text).slice(0, 40).trim()}"` : []
+  })
+}
+
 function end(sessionId: string, stopReason: string): void {
   if (!turns.has(sessionId)) return
   respond(turns.get(sessionId), { stopReason })
@@ -425,8 +469,15 @@ function handle({ id, method, params, result, error }: Message): void {
         marked ??
         [ASKED, ASKED_LARGE, ...Object.values(CHATS)].find(({ you }) => text.includes(you))
       turns.set(sessionId, id)
-      const steps = chat?.steps ?? [{ say: 'Done. The change is small and the tests pass.' }]
-      play(sessionId, steps).catch((failure) => {
+      const came = enclosed(p.prompt)
+      const reply = async (): Promise<Step[]> => {
+        if (chat) return chat.steps
+        if (text.includes('Show me a film of it')) return [{ say: await filmed(sessionId) }]
+        const sent = came.length ? `You sent ${came.join(' and ')}.` : undefined
+        return [{ say: sent ?? 'Done. The change is small and the tests pass.' }]
+      }
+      const played = reply().then((steps) => play(sessionId, steps))
+      played.catch((failure) => {
         update(sessionId, {
           sessionUpdate: 'agent_message_chunk',
           content: { type: 'text', text: `The tour agent failed: ${failure}` }

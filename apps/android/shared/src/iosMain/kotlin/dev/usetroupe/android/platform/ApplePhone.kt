@@ -3,6 +3,12 @@ package dev.usetroupe.android.platform
 import dev.usetroupe.android.feature.chat.transcript.media.ReplyMediaItem
 import dev.usetroupe.android.ui.ReplyMediaLoader
 import dev.usetroupe.android.ui.SIGNED_IN
+import dev.usetroupe.android.ui.saveMedia
+import dev.usetroupe.android.ui.shareMedia
+import platform.AVFoundation.AVAuthorizationStatusAuthorized
+import platform.AVFoundation.AVCaptureDevice
+import platform.AVFoundation.AVMediaTypeVideo
+import platform.AVFoundation.authorizationStatusForMediaType
 import platform.AuthenticationServices.ASPresentationAnchor
 import platform.AuthenticationServices.ASWebAuthenticationPresentationContextProvidingProtocol
 import platform.AuthenticationServices.ASWebAuthenticationSession
@@ -53,15 +59,14 @@ internal class ApplePhone(
         controller.presentViewController(page, animated = true, completion = null)
     }
 
-    /** The viewer offers neither yet. */
-    override suspend fun share(item: ReplyMediaItem, loader: ReplyMediaLoader): Boolean = false
+    override suspend fun share(item: ReplyMediaItem, loader: ReplyMediaLoader): Boolean = shareMedia(item, loader, ::present)
 
-    override suspend fun save(item: ReplyMediaItem, loader: ReplyMediaLoader): Boolean = false
+    override suspend fun save(item: ReplyMediaItem, loader: ReplyMediaLoader): SaveResult = saveMedia(item, loader)
 
     override fun say(line: String) = show(line)
 
-    /** Nothing here uses it yet. */
-    override val cameraAllowed = false
+    override val cameraAllowed: Boolean
+        get() = AVCaptureDevice.authorizationStatusForMediaType(AVMediaTypeVideo) == AVAuthorizationStatusAuthorized
 
     override fun openAppSettings() = openUrl(UIApplicationOpenSettingsURLString)
 

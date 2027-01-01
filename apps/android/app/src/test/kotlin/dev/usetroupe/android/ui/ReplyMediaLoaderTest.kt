@@ -12,6 +12,7 @@ import dev.usetroupe.android.fakes.mediaOf
 import dev.usetroupe.android.feature.chat.transcript.media.ComputerFile
 import dev.usetroupe.android.feature.chat.transcript.media.MediaFailure
 import dev.usetroupe.android.feature.chat.transcript.media.MediaImageState
+import dev.usetroupe.android.feature.chat.transcript.media.MediaParts
 import dev.usetroupe.android.feature.chat.transcript.media.PlayState
 import dev.usetroupe.android.feature.chat.transcript.media.mediaFailureText
 import dev.usetroupe.android.feature.hosts.ReconnectEscalation
@@ -364,6 +365,46 @@ class ReplyMediaLoaderTest {
         val none = ComputerFile("host-a", "/work/alpha/none.mp4")
         assertEquals(MediaFailure.NotFound, loader.videoInfo(none.address)?.failure)
         assertEquals(PlayState.Failed(MediaFailure.NotFound), loader.play(none.address).toList().last())
+    }
+
+    @Test
+    fun `a phone that plays in parts begins with the first of them`() = runTest {
+        val run = ComputerFile("host-a", "/work/alpha/run.mp4")
+        host.files[run.path] = ByteArray(700_000)
+        val files = ComputerFiles(File(disk.root, "media").toOkioPath()) { host.api }
+        val loader = ReplyMediaLoader(files, web = NoWeb, videoReader = NoVideos, inParts = true)
+
+        val parts = (loader.play(run.address).toList().last() as PlayState.InParts).parts
+        assertEquals(1, host.asked.size)
+        for (at in 0L until 700_000L step 131_072) parts.read(at, 1)
+        parts.close()
+        assertTrue("the copy plays", loader.play(run.address).toList().last() is PlayState.Ready)
+
+        val none = ComputerFile("host-a", "/work/alpha/none.mp4")
+        assertEquals(PlayState.Failed(MediaFailure.NotFound), loader.play(none.address).toList().last())
+    }
+
+    /** A player of its own would follow a redirect to anywhere. */
+    @Test
+    fun `a phone that plays in parts never hands over an address`() = runTest {
+        val film = object : MediaParts {
+            override val name = "film.mp4"
+            override val size = 10L
+
+            override suspend fun read(offset: Long, most: Int) = ByteArray(0)
+
+            override suspend fun close() = Unit
+        }
+        val web = object : WebMedia by NoWeb {
+            override suspend fun open(url: String, whole: Boolean) = film.takeIf { url == "https://example.com/film.mp4" && whole }
+        }
+        fun playing(inParts: Boolean) = ReplyMediaLoader(ComputerFiles(File(disk.root, "media").toOkioPath()) { host.api }, web = web, videoReader = NoVideos, inParts = inParts)
+
+        assertEquals(film, (playing(inParts = true).play(" https://example.com/film.mp4").toList().last() as PlayState.InParts).parts)
+        for (url in listOf("https://example.com/gone.mp4", "http://example.com/film.mp4")) {
+            assertEquals(PlayState.Failed(MediaFailure.Unreadable), playing(inParts = true).play(url).toList().last())
+        }
+        assertEquals(PlayState.Ready("https://example.com/film.mp4"), playing(inParts = false).play("https://example.com/film.mp4").toList().last())
     }
 
     /** Plays [video], so that the phone has its bytes; they say that it takes [ms]. */

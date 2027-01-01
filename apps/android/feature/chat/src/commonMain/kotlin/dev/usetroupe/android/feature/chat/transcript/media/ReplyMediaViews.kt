@@ -71,6 +71,7 @@ import dev.usetroupe.android.feature.chat.transcript.markdown.MediaAltChip
 import dev.usetroupe.android.feature.chat.transcript.markdown.cardSurface
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okio.FileSystem
@@ -294,12 +295,12 @@ internal fun PlayGlyph(size: Dp, color: Color, modifier: Modifier = Modifier) {
 private enum class AudioPhase { Idle, Preparing, Playing, Paused, Failed }
 
 /**
- * One clip's [AudioPlayer]. https plays straight from the url; a `data:audio` payload is written
+ * One clip's [AudioPlayer]. https plays as the [loader] says; a `data:audio` payload is written
  * to the cache first because a player can't read a data URL. [release] frees the player and
  * the file; the row calls it when it leaves the screen.
  */
 @Stable
-private class AudioPlayback(private val url: String, private val scope: CoroutineScope) : AudioEvents {
+private class AudioPlayback(private val url: String, private val loader: MediaLoader, private val scope: CoroutineScope) : AudioEvents {
     var phase by mutableStateOf(AudioPhase.Idle)
         private set
     var positionMs by mutableLongStateOf(0L)
@@ -327,6 +328,17 @@ private class AudioPlayback(private val url: String, private val scope: Coroutin
         }
     }
 
+    /** Null while there is nothing to go through, and on a phone that does not. */
+    fun seek(): ((Long) -> Unit)? {
+        if (phase != AudioPhase.Playing && phase != AudioPhase.Paused || (durationMs ?: 0) <= 0) return null
+        return player?.seek?.let { go ->
+            { ms ->
+                go(ms)
+                positionMs = ms
+            }
+        }
+    }
+
     fun syncPosition() {
         player?.let { positionMs = it.positionMs }
     }
@@ -346,7 +358,10 @@ private class AudioPlayback(private val url: String, private val scope: Coroutin
         phase = AudioPhase.Preparing
         scope.launch {
             val source = source()
-            if (released) return@launch
+            if (released) {
+                (source as? PlayState.InParts)?.parts?.close()
+                return@launch
+            }
             if (source == null) {
                 phase = AudioPhase.Failed
                 return@launch
@@ -360,6 +375,11 @@ private class AudioPlayback(private val url: String, private val scope: Coroutin
         phase = AudioPhase.Playing
     }
 
+    override fun onPause() {
+        syncPosition()
+        phase = AudioPhase.Paused
+    }
+
     override fun onEnd() {
         positionMs = 0
         phase = AudioPhase.Paused
@@ -370,14 +390,18 @@ private class AudioPlayback(private val url: String, private val scope: Coroutin
         phase = AudioPhase.Failed
     }
 
-    private suspend fun source(): String? {
-        val data = parseDataUrl(url) ?: return url.trim().takeIf { it.startsWith("https://", ignoreCase = true) }
+    private suspend fun source(): PlayState.Playable? {
+        val data = parseDataUrl(url)
+        if (data == null) {
+            val address = url.trim().takeIf { it.startsWith("https://", ignoreCase = true) } ?: return null
+            return loader.play(address).first { it !is PlayState.Loading } as? PlayState.Playable
+        }
         return withContext(ioDispatcher) {
             val bytes = data.bytes() ?: return@withContext null
             try {
                 tempFile.parent?.let(FileSystem.SYSTEM::createDirectories)
                 FileSystem.SYSTEM.write(tempFile) { write(bytes) }
-                tempFile.toString()
+                PlayState.Ready(tempFile.toString(), data.mime)
             } catch (_: IOException) {
                 null
             }
@@ -397,10 +421,10 @@ private class AudioPlayback(private val url: String, private val scope: Coroutin
  */
 @Composable
 internal fun AudioRow(item: ReplyMediaItem) {
-    if (!playsMedia) return MediaFailedChip(item.alt.ifEmpty { "audio" }, MediaFailure.NoPlayer, plays = true)
     val colors = TroupeTheme.colors
     val scope = rememberCoroutineScope()
-    val playback = remember(item.url) { AudioPlayback(item.url, scope) }
+    val loader = LocalMediaLoader.current
+    val playback = remember(item.url, loader) { AudioPlayback(item.url, loader, scope) }
     DisposableEffect(playback) { onDispose { playback.release() } }
     val info = rememberVideoInfo(item.url)
     val phase = playback.phase
@@ -411,17 +435,19 @@ internal fun AudioRow(item: ReplyMediaItem) {
         }
     }
     val total = playback.durationMs ?: info?.durationMs
+    var held by remember(playback) { mutableStateOf<Float?>(null) }
     // The position ticks every 100ms; only a change of the shown second recomposes the row.
     val time by remember(playback, total) {
         derivedStateOf {
             when {
                 playback.phase == AudioPhase.Failed -> "Can't play"
+                held != null -> formatDuration(((held ?: 0f) * (total ?: 0)).toLong())
                 playback.phase == AudioPhase.Playing || playback.positionMs > 0 -> formatDuration(playback.positionMs)
                 else -> total?.let(::formatDuration)
             }
         }
     }
-    val progress = { if (total != null && total > 0) (playback.positionMs.toFloat() / total).coerceIn(0f, 1f) else 0f }
+    val progress = { held ?: if (total != null && total > 0) (playback.positionMs.toFloat() / total).coerceIn(0f, 1f) else 0f }
     val label = item.alt.ifEmpty { "audio" }
     val shape = RoundedCornerShape(26.dp)
     Row(
@@ -450,7 +476,10 @@ internal fun AudioRow(item: ReplyMediaItem) {
                 PlayGlyph(15.dp, colors.foreground, Modifier.offset(x = 1.dp))
             }
         }
-        Waveform(item.url.hashCode(), progress, Modifier.weight(1f).height(26.dp))
+        Waveform(item.url.hashCode(), progress, Modifier.weight(1f).height(26.dp).let {
+            val go = { to: Float -> playback.seek()?.invoke((to * (playback.durationMs ?: 0)).toLong()) ?: Unit }
+            if (playback.seek() == null) it else it.seekable(playback, taps = false, onHeld = { at -> held = at }, onSeek = go)
+        })
         time?.let {
             Text(it, style = TroupeTheme.typography.numeric.copy(fontSize = 13.sp, lineHeight = 18.sp), color = colors.mutedForeground, maxLines = 1)
         }

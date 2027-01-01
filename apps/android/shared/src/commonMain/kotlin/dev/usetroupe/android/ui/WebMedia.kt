@@ -1,5 +1,6 @@
 package dev.usetroupe.android.ui
 
+import dev.usetroupe.android.feature.chat.transcript.media.MediaParts
 import dev.usetroupe.android.feature.chat.transcript.media.VideoInfo
 import okio.Buffer
 import okio.BufferedSource
@@ -13,8 +14,15 @@ interface WebMedia {
      * Lends [use] the body behind an https [url], and closes it afterwards, also when the caller is gone by
      * the time the answer comes. Null for a failed request or an answer that is no success. A redirect may
      * not leave https: the app allows plain http for computers at home, and a reply's url is untrusted.
+     * Of a body longer than [most] bytes nobody has a use, so a phone that fetches it first stops there.
      */
-    suspend fun <T : Any> read(url: String, use: suspend (MediaSource) -> T?): T?
+    suspend fun <T : Any> read(url: String, most: Long, use: suspend (MediaSource) -> T?): T?
+
+    /**
+     * The file behind an https [url] for a player that reads it where it is, on the same terms. Null when it cannot be
+     * had. From a server that gives no parts it comes as a [whole], or not at all.
+     */
+    suspend fun open(url: String, whole: Boolean): MediaParts? = null
 }
 
 /** A body to read from: its declared mime and length (-1 when unknown). Whoever lends it closes it. */
@@ -27,7 +35,8 @@ class MediaSource(val mime: String?, val length: Long, val source: BufferedSourc
 interface VideoReader {
     suspend fun ofFile(path: Path): VideoInfo?
 
-    suspend fun ofBytes(bytes: ByteArray): VideoInfo?
+    /** @param mime what the [bytes] are said to be */
+    suspend fun ofBytes(bytes: ByteArray, mime: String): VideoInfo?
 
     /** An https [url]. */
     suspend fun ofAddress(url: String): VideoInfo?

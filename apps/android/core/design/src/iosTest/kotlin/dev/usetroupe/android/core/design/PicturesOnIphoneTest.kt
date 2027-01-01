@@ -13,8 +13,10 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.cinterop.ByteVar
+import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.interpretCPointer
 import kotlinx.cinterop.readBytes
+import kotlinx.cinterop.usePinned
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.Canvas
 import org.jetbrains.skia.EncodedImageFormat
@@ -32,9 +34,12 @@ import platform.CoreGraphics.CGColorSpaceCreateDeviceRGB
 import platform.CoreGraphics.CGImageAlphaInfo
 import platform.CoreGraphics.kCGBitmapByteOrder32Little
 import platform.Foundation.CFBridgingRetain
+import platform.Foundation.NSData
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSTemporaryDirectory
+import platform.Foundation.NSURL
 import platform.Foundation.NSUUID
+import platform.Foundation.create
 import platform.ImageIO.CGImageDestinationAddImage
 import platform.ImageIO.CGImageDestinationCreateWithData
 import platform.ImageIO.CGImageDestinationFinalize
@@ -156,6 +161,22 @@ class PicturesOnIphoneTest {
             says("${kind.name}, ${side + 1} x $side, which says ${pictureSize(larger)}: ${if (isRefused) "refused" else "not refused"} as too large", isRefused)
         }
         assertTrue(wrong.isEmpty(), wrong.joinToString("\n"))
+    }
+
+    /** What a person picks for a message is read from a file. */
+    @Test
+    fun aPickedFileHasTheSameLimits() {
+        val path = "${NSTemporaryDirectory()}picked-${NSUUID().UUIDString}"
+        val width = (MOST_PIXELS / 8_000).toInt() + 1
+        try {
+            for ((progressive, isTaken) in listOf(false to true, true to false)) {
+                val file = flatJpeg(width, 8_000, progressive, listOf(listOf(1, 2, 3)))
+                assertTrue(NSFileManager.defaultManager.createFileAtPath(path, file.usePinned { NSData.create(bytes = it.addressOf(0), length = file.size.toULong()) }, attributes = null))
+                assertEquals(isTaken, PictureFile.at(NSURL.fileURLWithPath(path)) != null, "progressive is $progressive")
+            }
+        } finally {
+            NSFileManager.defaultManager.removeItemAtPath(path, null)
+        }
     }
 
     @Test

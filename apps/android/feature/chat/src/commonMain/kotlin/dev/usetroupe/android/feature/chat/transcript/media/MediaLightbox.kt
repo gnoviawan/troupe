@@ -173,7 +173,7 @@ fun MediaLightbox(
                     )
                 }
                 Row(Modifier.align(Alignment.CenterEnd)) {
-                    onSave?.let { save -> BarButton(TroupeIcons.Download, "Save", { save(items[current]) }) }
+                    onSave?.takeIf { savesMedia(items[current]) }?.let { save -> BarButton(TroupeIcons.Download, "Save", { save(items[current]) }) }
                     onShare?.let { share -> BarButton(TroupeIcons.Share, "Share", { share(items[current]) }) }
                 }
             }

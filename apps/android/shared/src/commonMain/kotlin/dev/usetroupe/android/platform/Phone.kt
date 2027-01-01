@@ -3,6 +3,9 @@ package dev.usetroupe.android.platform
 import dev.usetroupe.android.feature.chat.transcript.media.ReplyMediaItem
 import dev.usetroupe.android.ui.ReplyMediaLoader
 
+/** How [Phone.save] went. [NotAllowed]: the person does not let the app add to their pictures. */
+enum class SaveResult { Saved, Failed, NotAllowed }
+
 /** What the screens ask of the phone around the app. It belongs to the window, so no screen model may keep it. */
 interface Phone {
     /** Puts [text] in the clipboard. A [secret] is hidden in the preview the system shows and kept out of a keyboard's history. */
@@ -17,8 +20,8 @@ interface Phone {
     /** Offers the file of [item], whose bytes [loader] has, to the other apps; false when it cannot be had or nothing takes it. */
     suspend fun share(item: ReplyMediaItem, loader: ReplyMediaLoader): Boolean
 
-    /** Puts the file of [item] with the person's own pictures, videos or music; false when that did not work. */
-    suspend fun save(item: ReplyMediaItem, loader: ReplyMediaLoader): Boolean
+    /** Puts the file of [item] with the person's own pictures, videos or music. */
+    suspend fun save(item: ReplyMediaItem, loader: ReplyMediaLoader): SaveResult
 
     /** Says [line] over everything for a moment. */
     fun say(line: String)

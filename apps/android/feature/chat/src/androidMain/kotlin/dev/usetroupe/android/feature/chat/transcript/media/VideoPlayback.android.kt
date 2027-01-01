@@ -16,14 +16,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
 import java.io.IOException
 
-internal actual fun videoPlayback(source: String): VideoPlayback = MediaPlayerVideo(source)
+internal actual fun videoPlayback(of: PlayState.Playable): VideoPlayback = MediaPlayerVideo(of.source())
 
 @Stable
 private class MediaPlayerVideo(source: String) : VideoPlayback {
     override var playing by mutableStateOf(false)
         private set
-    override var failed by mutableStateOf(false)
-        private set
+    private var failed by mutableStateOf(false)
+    override val failure get() = MediaFailure.Broken.takeIf { failed }
     override var ratio by mutableFloatStateOf(0f)
         private set
     override var positionMs by mutableLongStateOf(0L)

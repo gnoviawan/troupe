@@ -96,6 +96,144 @@ final class AppTests: XCTestCase {
             swipeBack()
             try need("Search chats")
         }
+        step("attach") {
+            try press("Add dark mode to settings, ")
+            try need("at sunset too", within: 20)
+            try press("Add to chat")
+            try need("Files on this phone")
+            rest(1)
+            try picture("16-add")
+            try press("Photos")
+            // The photo of the walk is the last one added, and the system shows that one first.
+            try touch(app.images, "identifier == %@", "PXGGridLayout-Info", within: 20) { try picture("17-photos") }
+            rest(2)
+            try press("Add to chat")
+            try press("Files on this phone")
+            let sendsFile = try pickFile("walk-notes")
+            rest(2)
+            try press("Message")
+            app.typeText("What did I send?")
+            rest(0.5)
+            try picture("19-attached")
+            try press("Send message")
+            // What the agent on the computer got: a JPEG by its first bytes, and the words of the file.
+            try need("that begins with ffd8ff", within: 30)
+            if sendsFile { try need("Dark mode follows the phone.") }
+            rest(2)
+            try picture("20-sent")
+            try press("Back")
+            try need("Search chats")
+        }
+        step("keep") {
+            // Opened afresh, the chat stands at its end without the keyboard, which pushes the picture under the bar.
+            try press("Add dark mode to settings, ")
+            try need("What did I send?", within: 20)
+            rest(1)
+            try touch(app.descendants(matching: .any), "label BEGINSWITH %@", "Image")
+            try need("Save")
+            rest(1)
+            try picture("21-viewer")
+            try press("Save")
+            // The question of iOS stands on its first screen, not in the app.
+            try touch(XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons, "label == %@", "Allow") { try picture("22-may-add") }
+            try need("Saved to your device", within: 10)
+            try picture("23-saved")
+            try press("Share")
+            let sheet = app.otherElements["ActivityListView"]
+            guard sheet.waitForExistence(timeout: 15) else { throw Missing(words: "The share sheet") }
+            rest(1)
+            try picture("24-share")
+            // It has no button to close it here: a touch beside it does.
+            app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap()
+            guard sheet.waitForNonExistence(timeout: 10) else { throw Missing(words: "The viewer behind the share sheet") }
+            rest(1)
+            try press("Close")
+            try press("Back")
+            try need("Search chats")
+        }
+        step("voice-page") {
+            try press("Add dark mode to settings, ")
+            try need("at sunset too", within: 20)
+            try press("Dictate")
+            // iOS asks for the microphone, then for turning speech into text.
+            let phone = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons
+            try touch(phone, "label == %@", "Allow") { try picture("25-may-listen") }
+            rest(1)
+            try touch(phone, "label == %@", "Allow") { try picture("26-may-write") }
+            // This proves the questions and the page, and not that a word is understood: the Mac has nobody who
+            // speaks. That is for a real iPhone.
+            try need("Cancel dictation")
+            rest(2)
+            try picture("27-dictating")
+            try press("Cancel dictation")
+            try press("Back")
+
+            try press("Settings")
+            try need("This phone")
+            _ = find("Dictation, ")
+            try press("Dictation, ")
+            try need("Dictation language")
+            try press("More languages")
+            rest(1)
+            try picture("28-languages")
+            try press("Search languages")
+            app.typeText("indones")
+            try need("Indonesian")
+            rest(1)
+            try picture("29-found")
+            try press("Indonesian")
+            rest(1)
+            try need("Dictation, Indonesian")
+            try picture("30-picked")
+            try press("Back")
+            try need("Search chats")
+        }
+        step("play") {
+            try press("Add dark mode to settings, ")
+            try need("at sunset too", within: 20)
+            try press("Message")
+            app.typeText("Show me a film of it")
+            rest(0.5)
+            try press("Send message")
+            // The computer makes the film first, next to a simulator that is being filmed itself.
+            try need("Video: The switch", within: 120)
+            try need("Audio: The sound", within: 20)
+            rest(2)
+            try picture("31-media")
+
+            let sound = part("Audio: The sound")
+            sound.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5)).tap()
+            try says("Playing", sound)
+            rest(1)
+            try picture("32-sound")
+            // The waves are the middle of the row. From here the 20 seconds end soon, and from the start they do not.
+            drag(sound, from: 0.3, to: 0.7)
+            rest(0.5)
+            try picture("33-sound-further")
+            try says("Paused", sound, within: 9)
+
+            try press("Video: The switch")
+            try need("Pause", within: 20)
+            let place = part("Position")
+            guard place.waitForExistence(timeout: 20) else { throw Missing(words: "Position") }
+            rest(1)
+            try picture("34-film")
+            try press("Pause")
+            try need("Play")
+            drag(place, from: 0.1, to: 0.82)
+            try need("0:16 / 0:20", within: 3)
+            rest(1)
+            // The film counts its own seconds, so the picture shows where the player is.
+            try picture("35-film-further")
+            // Its last four seconds, and not all twenty.
+            try press("Play")
+            try need("Pause")
+            try need("0:20 / 0:20", within: 9)
+            try need("Play")
+            try press("Close")
+            try press("Back")
+            try need("Search chats")
+        }
         step("draft") {
             try press("Add dark mode to settings, ")
             try press("Message")
@@ -168,6 +306,13 @@ final class AppTests: XCTestCase {
         rest(1)
 
         try press("Pair with a code instead")
+        rest(1)
+        // A simulator has no camera, so the page has to say that and lead on.
+        try press("Scan a QR code instead")
+        try need("This phone has no camera")
+        rest(1)
+        try picture("3-no-camera")
+        try press("Enter a code instead")
         rest(1)
         try press("Paste a link or code")
         try app.typeText(XCTUnwrap(control("/pair")["link"] as? String))
@@ -309,6 +454,16 @@ final class AppTests: XCTestCase {
         guard part(words).waitForExistence(timeout: seconds) else { throw Missing(words: words) }
     }
 
+    private func says(_ state: String, _ one: XCUIElement, within seconds: TimeInterval = 10) throws {
+        let there = expectation(for: NSPredicate(format: "value CONTAINS %@", state), evaluatedWith: one)
+        guard XCTWaiter().wait(for: [there], timeout: seconds) == .completed else { throw Missing(words: "\(state), but \(one.value ?? "nothing")") }
+    }
+
+    private func drag(_ one: XCUIElement, from: Double, to: Double) {
+        one.coordinate(withNormalizedOffset: CGVector(dx: from, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: one.coordinate(withNormalizedOffset: CGVector(dx: to, dy: 0.5)), withVelocity: .slow, thenHoldForDuration: 0.3)
+    }
+
     /// What VoiceOver reads is what this test finds, so it may find nothing of what lies under a sheet.
     private func covered(_ words: String) throws {
         guard part(words).waitForNonExistence(timeout: 3) else { throw Missing(words: "a cover over \"\(words)\"") }
@@ -321,6 +476,30 @@ final class AppTests: XCTestCase {
         rest(0.3)
         let named = app.windows.firstMatch.descendants(matching: .any).matching(NSPredicate(format: "label == %@", words)).firstMatch
         (named.exists ? named : part(words)).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    }
+
+    /// Touches the first of [kind] that fits, on a page of the system. Its place and not the element, as in `press`.
+    private func touch(_ kind: XCUIElementQuery, _ fits: String, _ words: String, within seconds: TimeInterval = 6, seen: () throws -> Void = {}) throws {
+        let one = kind.matching(NSPredicate(format: fits, words)).firstMatch
+        guard one.waitForExistence(timeout: seconds) else { throw Missing(words: words) }
+        rest(1)
+        try seen()
+        one.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    }
+
+    /// In the system's document picker, which opens on the files used last or on the place looked at last. False when it
+    /// takes the tap and stays: app.sh then looks into the log of iOS whether that is the simulator's fault.
+    private func pickFile(_ name: String) throws -> Bool {
+        let file = app.cells.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch
+        if !file.waitForExistence(timeout: 10) {
+            try touch(app.buttons, "label == %@", "Browse")
+            if !file.waitForExistence(timeout: 3) { try touch(app.cells, "label CONTAINS %@", "On My iPhone") }
+        }
+        try touch(app.cells, "label BEGINSWITH %@", name) { try picture("18-files") }
+        if file.waitForNonExistence(timeout: 30) { return true }
+        leave("no-file")
+        try touch(app.buttons, "label == %@", "Cancel")
+        return false
     }
 
     /// Scrolls down to it.

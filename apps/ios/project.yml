@@ -86,6 +86,11 @@ targets:
               NSIncludesSubdomains: true
               NSExceptionAllowsInsecureHTTPLoads: true
         NSLocalNetworkUsageDescription: Troupe connects to your own computer in the same network.
+        # Each of these is asked where the person taps for it, and never at the start.
+        NSCameraUsageDescription: Troupe reads the code that adds a computer, and takes the photos you add to a message.
+        NSMicrophoneUsageDescription: Troupe listens while you dictate a message.
+        NSSpeechRecognitionUsageDescription: Troupe turns what you dictate into the text of your message. For languages your iPhone cannot recognize by itself, iOS sends your voice to Apple.
+        NSPhotoLibraryAddUsageDescription: Troupe adds the pictures and videos you save from a chat to your photos.
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.usetroupe.ios

@@ -32,8 +32,6 @@ import kotlin.math.max
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-internal actual val PicksFiles: Boolean get() = true
-
 /**
  * The system pickers behind the sheet's tiles: Photo is the photo picker, Camera takes a picture
  * into this app's cache through its FileProvider (asking for the camera permission first, which the
@@ -131,7 +129,7 @@ internal class PickedUri(private val resolver: ContentResolver, private val uri:
         val edge = max(bounds.outWidth, bounds.outHeight)
         return object : PickedPicture {
             override val longEdge = edge
-            override val upright = rotation == 0
+            override val plain = rotation == 0
 
             override fun jpeg(maxEdge: Int, quality: Int): ByteArray? = downscale(edge, rotation, maxEdge, quality)
         }

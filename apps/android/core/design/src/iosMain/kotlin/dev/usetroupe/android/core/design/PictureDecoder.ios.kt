@@ -16,9 +16,10 @@ import org.jetbrains.skia.ImageInfo
 import platform.CoreFoundation.CFDataCreate
 import platform.CoreFoundation.CFDictionaryAddValue
 import platform.CoreFoundation.CFDictionaryCreateMutable
+import platform.CoreFoundation.CFDictionaryRef
 import platform.CoreFoundation.CFRelease
 import platform.CoreFoundation.CFRetain
-import platform.CoreFoundation.kCFBooleanTrue
+import platform.CoreFoundation.CFStringRef
 import platform.CoreFoundation.kCFTypeDictionaryKeyCallBacks
 import platform.CoreFoundation.kCFTypeDictionaryValueCallBacks
 import platform.CoreGraphics.CGBitmapContextCreate
@@ -56,8 +57,11 @@ internal const val MOST_PIXELS = 64_000_000L
 /** ImageIO makes these small while it reads them: 64 million pixels took 30 MB. */
 internal const val MOST_STREAMED_PIXELS = 4 * MOST_PIXELS
 
+/** With more than 8 bits a colour a pixel takes twice as much. The finest photo of an iPhone takes 390 MB like that. */
+private const val MOST_WHOLE_BYTES = 400_000_000L
+
 /** Whether the lines come once and from top to bottom. Else they have to be gathered whole first. Byte 28 of a PNG says it. */
-private fun ByteArray.isStreamed(type: Any?): Boolean = when (type) {
+private fun ByteArray.isStreamed(type: String?): Boolean = when (type) {
     "public.jpeg" -> isJpegOfOneScan()
     "public.png" -> getOrNull(28) == 0.toByte()
     else -> false
@@ -85,42 +89,61 @@ private fun ByteArray.isJpegOfOneScan(): Boolean {
     return false
 }
 
-internal actual fun pictureSize(head: ByteArray): IntSize? = head.asPicture(read = ::statedSize) ?: head.asPicture(whole = false, ::statedSize)
+internal actual fun pictureSize(head: ByteArray): IntSize? = (head.asPicture(read = ::pictureWords) ?: head.asPicture(whole = false, ::pictureWords))?.size
 
-private fun statedSize(source: CGImageSourceRef): IntSize? {
+/** What a picture says of itself before it is unpacked. [size] is as it stands upright, [orientation] how it lies in the file, [depth] the bits of a colour. */
+internal class PictureWords(val size: IntSize, val orientation: Int, val hasPlace: Boolean, val depth: Int)
+
+internal fun pictureWords(source: CGImageSourceRef): PictureWords? {
     val says = CGImageSourceCopyPropertiesAtIndex(source, 0u, null)?.let { CFBridgingRelease(it) as? Map<*, *> } ?: return null
     fun number(name: String) = (says[name] as? NSNumber)?.intValue ?: 0
     val width = number("PixelWidth")
     val height = number("PixelHeight")
-    return when {
-        width <= 0 || height <= 0 -> null
-        // A camera held upright writes a picture that lies on its side and says so.
-        number("Orientation") >= 5 -> IntSize(height, width)
-        else -> IntSize(width, height)
-    }
+    if (width <= 0 || height <= 0) return null
+    // A camera held upright writes a picture that lies on its side and says so.
+    val orientation = number("Orientation")
+    return PictureWords(if (orientation >= 5) IntSize(height, width) else IntSize(width, height), orientation, hasPlace = "{GPS}" in says, depth = number("Depth"))
 }
 
 actual fun isTooLargeToUnpack(bytes: ByteArray): Boolean = bytes.asPicture { bytes.isTooLarge(it) } == true
 
 /** Null when it does not say its size. */
-private fun ByteArray.isTooLarge(source: CGImageSourceRef): Boolean? {
-    val size = statedSize(source) ?: return null
-    val most = if (isStreamed(CFBridgingRelease(CFRetain(CGImageSourceGetType(source))))) MOST_STREAMED_PIXELS else MOST_PIXELS
-    return size.width.toLong() * size.height > most
+private fun ByteArray.isTooLarge(source: CGImageSourceRef): Boolean? = pictureWords(source)?.isTooLarge(this, source.type)
+
+/** [start] is the file from its first byte. What is not in it counts as the kind that has to be whole. */
+internal fun PictureWords.isTooLarge(start: ByteArray, type: String?): Boolean {
+    val pixels = size.width.toLong() * size.height
+    return if (start.isStreamed(type)) pixels > MOST_STREAMED_PIXELS else pixels > MOST_PIXELS || pixels * (if (depth > 8) 8 else 4) > MOST_WHOLE_BYTES
 }
+
+internal val CGImageSourceRef.type: String? get() = CGImageSourceGetType(this)?.let { CFBridgingRelease(CFRetain(it)) as? String }
 
 /** ImageIO reads what the phone's own photos are in, HEIC too, and makes them small while it unpacks them. */
 actual fun decodeSampledImage(bytes: ByteArray, maxPx: Int): ImageBitmap? = bytes.asPicture { source ->
     if (bytes.isTooLarge(source) != false) return@asPicture null
-    val options = CFDictionaryCreateMutable(null, 3, kCFTypeDictionaryKeyCallBacks.ptr, kCFTypeDictionaryValueCallBacks.ptr)
-    val longEdge = CFBridgingRetain(NSNumber(int = maxPx))
-    CFDictionaryAddValue(options, kCGImageSourceCreateThumbnailFromImageAlways, kCFBooleanTrue)
-    CFDictionaryAddValue(options, kCGImageSourceCreateThumbnailWithTransform, kCFBooleanTrue)
-    CFDictionaryAddValue(options, kCGImageSourceThumbnailMaxPixelSize, longEdge)
-    val image = CGImageSourceCreateThumbnailAtIndex(source, 0u, options)
-    CFRelease(longEdge)
-    CFRelease(options)
-    image?.let { drawn -> bitmapOf(drawn).also { CGImageRelease(drawn) } }
+    source.smallImage(maxPx)?.let { drawn -> bitmapOf(drawn).also { CGImageRelease(drawn) } }
+}
+
+/** The picture upright and at most [maxPx] on its long edge. Whoever asks releases it. */
+internal fun CGImageSourceRef.smallImage(maxPx: Int): CGImageRef? = withOptions(
+    kCGImageSourceCreateThumbnailFromImageAlways to NSNumber(bool = true),
+    kCGImageSourceCreateThumbnailWithTransform to NSNumber(bool = true),
+    kCGImageSourceThumbnailMaxPixelSize to NSNumber(int = maxPx),
+) { options -> CGImageSourceCreateThumbnailAtIndex(this, 0u, options) }
+
+/** [use] with these [pairs] as Core Foundation takes them. */
+internal fun <T> withOptions(vararg pairs: Pair<CFStringRef?, NSNumber>, use: (CFDictionaryRef?) -> T): T {
+    val options = CFDictionaryCreateMutable(null, pairs.size.toLong(), kCFTypeDictionaryKeyCallBacks.ptr, kCFTypeDictionaryValueCallBacks.ptr)
+    for ((name, value) in pairs) {
+        val kept = CFBridgingRetain(value)
+        CFDictionaryAddValue(options, name, kept)
+        CFRelease(kept)
+    }
+    return try {
+        use(options)
+    } finally {
+        CFRelease(options)
+    }
 }
 
 /** @param whole false for the start of a file, which ImageIO reads another way */
@@ -137,7 +160,7 @@ private fun <T> ByteArray.asPicture(whole: Boolean = true, read: (CGImageSourceR
     }
 }
 
-private fun bitmapOf(image: CGImageRef): ImageBitmap? {
+fun bitmapOf(image: CGImageRef): ImageBitmap? {
     val width = CGImageGetWidth(image).toInt()
     val height = CGImageGetHeight(image).toInt()
     if (width == 0 || height == 0) return null

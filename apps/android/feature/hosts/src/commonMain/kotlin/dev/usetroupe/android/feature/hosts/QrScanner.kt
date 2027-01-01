@@ -3,8 +3,8 @@ package dev.usetroupe.android.feature.hosts
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 
-/** This app reads a pairing code with the camera. */
-internal expect val scansCodes: Boolean
+/** False when the phone is known to have no camera; the scan page then says so and asks for nothing. */
+expect val hasCamera: Boolean
 
 /**
  * A live camera preview with QR analysis, bound to the current lifecycle. `torchOn` follows the

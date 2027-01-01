@@ -16,6 +16,7 @@ import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.FakeWorkspace
 import dev.usetroupe.android.fakes.Fixtures
 import dev.usetroupe.android.fakes.mediaOf
+import dev.usetroupe.android.feature.chat.composer.AssistEvent
 import dev.usetroupe.android.feature.chat.composer.BannerAction
 import dev.usetroupe.android.feature.chat.composer.ComposerDraft
 import dev.usetroupe.android.feature.chat.composer.ComposerEvent
@@ -245,6 +246,45 @@ class DraftsTest {
         assertEquals("the sent one", app.field.text)
         app.on(ComposerEvent.CancelEdit)
         assertEquals("half a thought", app.field.text)
+    }
+
+    @Test
+    fun aPhotoThatComesLateIsForTheDraftItWasPickedForOnly() = runTest(main.dispatcher) {
+        val app = App(this)
+        fun pick(id: String) = app.on(ComposerEvent.Assist(AssistEvent.Adding(id)))
+        fun comes(id: String) = app.on(ComposerEvent.Assist(AssistEvent.Attach(picture, pick = id)))
+        app.open("c1")
+        app.type("look at this")
+        pick("one")
+        app.on(ComposerEvent.Send)
+        assertEquals("it waits for the photo", 0, app.ws.submitted.size)
+
+        app.open("c2")
+        comes("one")
+        assertEquals("another chat", emptyList<PendingAttachment>(), app.field.attachments)
+        app.open("c1")
+        comes("one")
+        assertEquals("a chat that was left", emptyList<PendingAttachment>(), app.field.attachments)
+
+        pick("two")
+        app.then { app.chat.onTranscript(TranscriptEvent.Edit("turn-x", "the sent one")) }
+        comes("two")
+        assertEquals("a sent message that is edited", emptyList<PendingAttachment>(), app.field.attachments)
+        pick("three")
+        app.on(ComposerEvent.CancelEdit)
+        comes("three")
+        assertEquals("the draft after an edit", emptyList<PendingAttachment>(), app.field.attachments)
+
+        pick("four")
+        comes("four")
+        assertEquals(listOf(picture), app.field.attachments)
+
+        fun home(event: AssistEvent) = app.then { app.launcher.onEvent(LauncherEvent.Assist(event)) }
+        app.home("p-web")
+        home(AssistEvent.Adding("five"))
+        app.home(null)
+        home(AssistEvent.Attach(picture, pick = "five"))
+        assertEquals("another project", emptyList<PendingAttachment>(), app.launcher.state.value.draft.attachments)
     }
 
     @Test

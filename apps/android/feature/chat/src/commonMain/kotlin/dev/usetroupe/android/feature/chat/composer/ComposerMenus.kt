@@ -373,10 +373,10 @@ private val FileSide = 52.dp
 
 /**
  * The picked photos and files over the draft: a thumbnail for each photo and a name chip for each file, each with a remove button. A
- * tap opens it as the sent message will.
+ * tap opens it as the sent message will. Each of [adding] has the place it will stand in.
  */
 @Composable
-internal fun AttachmentStrip(attachments: List<PendingAttachment>, enabled: Boolean, onAssist: (AssistEvent) -> Unit) {
+internal fun AttachmentStrip(attachments: List<PendingAttachment>, adding: List<String>, enabled: Boolean, onAssist: (AssistEvent) -> Unit) {
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 20.dp, end = 14.dp).testTag("composer-attachments")) {
         attachments.forEach { attachment ->
             androidx.compose.runtime.key(attachment.id) {
@@ -386,6 +386,11 @@ internal fun AttachmentStrip(attachments: List<PendingAttachment>, enabled: Bool
                     onOpen = { onAssist(AssistEvent.OpenAttachment(attachment.id)) },
                     onRemove = { onAssist(AssistEvent.RemoveAttachment(attachment.id)) },
                 )
+            }
+        }
+        adding.forEach { pick ->
+            androidx.compose.runtime.key(pick) {
+                Removable("Stop adding", enabled, onRemove = { onAssist(AssistEvent.StopAdding(pick)) }) { ComingChip() }
             }
         }
     }
@@ -403,23 +408,27 @@ internal fun AttachmentRefusal(words: String, alone: Boolean) {
 }
 
 @Composable
-private fun AttachmentChip(attachment: PendingAttachment, enabled: Boolean, onOpen: () -> Unit, onRemove: () -> Unit) {
+private fun AttachmentChip(attachment: PendingAttachment, enabled: Boolean, onOpen: () -> Unit, onRemove: () -> Unit) =
+    Removable("Remove ${attachment.name}", enabled, onRemove) {
+        when (val sent = remember(attachment) { attachment.sent() }) {
+            is SentAttachment.Image -> PhotoChip(attachment.name, sent.media.address?.let { mediaAddress(it, LocalMediaPlace.current) } ?: sent.media.url, onOpen)
+            is SentAttachment.TextFile, is SentAttachment.Video -> FileChip(attachment.name, detailOf(attachment), onOpen)
+            is SentAttachment.Audio, is SentAttachment.File -> FileChip(attachment.name, detailOf(attachment), onOpen = null)
+        }
+    }
+
+@Composable
+private fun Removable(label: String, enabled: Boolean, onRemove: () -> Unit, chip: @Composable () -> Unit) {
     // Remove is on the corner. Its target goes out to the next file and not to the middle of this one, where a tap opens it.
     Box {
-        Box(Modifier.padding(top = 12.dp, end = 20.dp)) {
-            when (val sent = remember(attachment) { attachment.sent() }) {
-                is SentAttachment.Image -> PhotoChip(attachment.name, sent.media.address?.let { mediaAddress(it, LocalMediaPlace.current) } ?: sent.media.url, onOpen)
-                is SentAttachment.TextFile, is SentAttachment.Video -> FileChip(attachment.name, detailOf(attachment), onOpen)
-                is SentAttachment.Audio, is SentAttachment.File -> FileChip(attachment.name, detailOf(attachment), onOpen = null)
-            }
-        }
+        Box(Modifier.padding(top = 12.dp, end = 20.dp)) { chip() }
         val press = remember { MutableInteractionSource() }
         Box(
             Modifier
                 .align(Alignment.TopEnd)
                 .size(44.dp)
                 .clickable(press, indication = null, enabled = enabled, role = Role.Button, onClick = onRemove)
-                .semantics { contentDescription = "Remove ${attachment.name}" }
+                .semantics { contentDescription = label }
                 .testTag("composer-attachment-remove"),
         ) {
             val colors = TroupeTheme.colors
@@ -430,6 +439,24 @@ private fun AttachmentChip(attachment: PendingAttachment, enabled: Boolean, onOp
                 Icon(TroupeIcons.X, contentDescription = null, tint = colors.background, modifier = Modifier.size(12.dp))
             }
         }
+    }
+}
+
+/** The place of a file that is still coming, as large as a photo. */
+@Composable
+private fun ComingChip() {
+    val colors = TroupeTheme.colors
+    Box(
+        Modifier
+            .size(FileSide)
+            .clip(TroupeRadii.ButtonShape)
+            .background(colors.muted)
+            .border(TroupeHairline.Thin, colors.border, TroupeRadii.ButtonShape)
+            .semantics { contentDescription = "Adding…" }
+            .testTag("composer-adding"),
+        contentAlignment = Alignment.Center,
+    ) {
+        TroupeSpinner(size = 20.dp)
     }
 }
 

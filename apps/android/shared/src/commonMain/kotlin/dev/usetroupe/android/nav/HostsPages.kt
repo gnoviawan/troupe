@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.usetroupe.android.core.design.PageLoading
@@ -15,6 +16,7 @@ import dev.usetroupe.android.feature.hosts.PairingCodeScreen
 import dev.usetroupe.android.feature.hosts.ScanQrEvent
 import dev.usetroupe.android.feature.hosts.ScanQrScreen
 import dev.usetroupe.android.feature.hosts.WelcomeScreen
+import dev.usetroupe.android.feature.hosts.hasCamera
 import dev.usetroupe.android.feature.hosts.rememberCameraPermissionPrompt
 import dev.usetroupe.android.feature.projects.shell.ShellEvent
 import dev.usetroupe.android.platform.Phone
@@ -144,5 +146,6 @@ private fun ScanPane(hosts: HostsViewModel, phone: Phone, preview: (@Composable 
             else -> Unit
         }
     }
-    if (preview != null) ScanQrScreen(state, onEvent, preview = preview) else ScanQrScreen(state, onEvent)
+    val shown = state.copy(cameraAvailable = remember { hasCamera })
+    if (preview != null) ScanQrScreen(shown, onEvent, preview = preview) else ScanQrScreen(shown, onEvent)
 }

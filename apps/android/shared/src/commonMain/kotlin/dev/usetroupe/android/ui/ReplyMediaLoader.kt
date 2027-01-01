@@ -15,6 +15,7 @@ import dev.usetroupe.android.feature.chat.transcript.media.PlayState
 import dev.usetroupe.android.feature.chat.transcript.media.Retries
 import dev.usetroupe.android.feature.chat.transcript.media.VideoInfo
 import dev.usetroupe.android.feature.chat.transcript.media.mediaMime
+import dev.usetroupe.android.feature.chat.transcript.media.playsInParts
 import dev.usetroupe.android.feature.hosts.ReconnectEscalation
 import dev.usetroupe.android.platform.disk
 import dev.usetroupe.android.platform.ioDispatcher
@@ -66,6 +67,7 @@ enum class Reach { Here, Quiet, Away }
  * computer's file until its bytes change; failures are not cached, so a later attempt retries.
  * [reach] tells whether a computer is there: until it is, nothing is asked and what the phone kept
  * shows. [reconnected] returns when it has a new connection, on which an updated one can answer.
+ * With [inParts] a video of a computer goes to the player as it comes, else once it is whole.
  */
 class ReplyMediaLoader(
     private val files: ComputerFiles,
@@ -74,6 +76,7 @@ class ReplyMediaLoader(
     private val reconnected: (suspend (hostId: String) -> Unit)? = null,
     private val web: WebMedia,
     private val videoReader: VideoReader,
+    private val inParts: Boolean = playsInParts,
 ) : MediaLoader {
     private data class Key(val url: String, val maxPx: Int)
 
@@ -108,12 +111,18 @@ class ReplyMediaLoader(
 
     /** [file] as the computer has it, or as the phone kept it while that is not there or the file is being written. */
     private suspend fun bytesOf(file: ComputerFile, onRead: (Long, Long) -> Unit = { _, _ -> }): ComputerFiles.Answer {
+        withoutComputer(file)?.let { return it }
+        val answer = files.get(file, onRead = onRead)
+        return if (answer == ComputerFiles.Answer.Missing(MediaFailure.Locked)) files.stored(file) ?: answer else answer
+    }
+
+    /** What there is of [file] while its computer cannot be asked, or null when it can. */
+    private suspend fun withoutComputer(file: ComputerFile): ComputerFiles.Answer? {
         val link = reach(file.hostId)
         if (link.first() != Reach.Here) files.stored(file)?.let { return it }
         // It can go between the two looks.
-        if (link.first { it != Reach.Quiet } != Reach.Here) return files.stored(file) ?: ComputerFiles.Answer.Missing(MediaFailure.Away)
-        val answer = files.get(file, onRead = onRead)
-        return if (answer == ComputerFiles.Answer.Missing(MediaFailure.Locked)) files.stored(file) ?: answer else answer
+        if (link.first { it != Reach.Quiet } == Reach.Here) return null
+        return files.stored(file) ?: ComputerFiles.Answer.Missing(MediaFailure.Away)
     }
 
     override fun follow(url: String, maxPx: Int, works: Boolean): Flow<MediaImageState> {
@@ -234,13 +243,13 @@ class ReplyMediaLoader(
         shapes[key.url] = bitmap.width.toFloat() / bitmap.height
     }
 
-    private suspend fun fetchImage(url: String, onRatio: (Float) -> Unit): ByteArray? = lend(url) { image ->
+    private suspend fun fetchImage(url: String, onRatio: (Float) -> Unit): ByteArray? = lend(url, IMAGE_MAX_BYTES) { image ->
         if (image.length > IMAGE_MAX_BYTES) null else readCapped(image.source, IMAGE_MAX_BYTES) { head -> pictureRatio(head)?.let(onRatio) }
     }
 
     /** Lends the bytes of a `data:` or https url; null for any other. */
-    private suspend fun <T : Any> lend(url: String, use: suspend (MediaSource) -> T?): T? {
-        val data = parseDataUrl(url) ?: return httpsUrl(url)?.let { web.read(it, use) }
+    private suspend fun <T : Any> lend(url: String, most: Long, use: suspend (MediaSource) -> T?): T? {
+        val data = parseDataUrl(url) ?: return httpsUrl(url)?.let { web.read(it, most, use) }
         val bytes = data.bytes() ?: return null
         return use(MediaSource(data.mime.ifEmpty { null }, bytes.size.toLong(), Buffer().write(bytes)))
     }
@@ -284,8 +293,9 @@ class ReplyMediaLoader(
         val state = when {
             file != null -> fetched(file)
             data != null -> files.own(url, data.mime.substringAfter('/')) { data.bytes() }
-                ?.let { PlayState.Ready(it.toString()) } ?: PlayState.Failed(MediaFailure.Broken)
-            else -> PlayState.Ready(url.trim())
+                ?.let { PlayState.Ready(it.toString(), data.mime) } ?: PlayState.Failed(MediaFailure.Broken)
+            !inParts -> PlayState.Ready(url.trim())
+            else -> httpsUrl(url)?.let { web.open(it, whole = true) }?.let { PlayState.InParts(it) } ?: PlayState.Failed(MediaFailure.Unreadable)
         }
         send(state)
     }
@@ -294,18 +304,29 @@ class ReplyMediaLoader(
     private suspend fun ProducerScope<PlayState>.fetched(file: ComputerFile): PlayState {
         while (true) {
             send(PlayState.Loading(0, 0))
-            when (val answer = bytesOf(file) { read, size -> trySend(PlayState.Loading(read, size)) }) {
-                is ComputerFiles.Answer.Got -> return PlayState.Ready(answer.file.toString())
-                is ComputerFiles.Answer.Missing -> if (answer.why != MediaFailure.Away) return PlayState.Failed(answer.why)
-            }
-            send(PlayState.Failed(MediaFailure.Away))
+            val end = if (inParts) opened(file) else played(bytesOf(file) { read, size -> trySend(PlayState.Loading(read, size)) })
+            if (end != PlayState.Failed(MediaFailure.Away)) return end
+            send(end)
             reach(file.hostId).first { it == Reach.Here }
+        }
+    }
+
+    private fun played(answer: ComputerFiles.Answer): PlayState = when (answer) {
+        is ComputerFiles.Answer.Got -> PlayState.Ready(answer.file.toString())
+        is ComputerFiles.Answer.Missing -> PlayState.Failed(answer.why)
+    }
+
+    private suspend fun opened(file: ComputerFile): PlayState {
+        withoutComputer(file)?.let { return played(it) }
+        return when (val open = files.open(file) { reach(file.hostId).first { it == Reach.Here } }) {
+            is ComputerFiles.Opened.Whole -> played(open.answer)
+            is ComputerFiles.Opened.InParts -> PlayState.InParts(open.parts)
         }
     }
 
     /** Lends [use] the bytes behind [url] for save and share, and closes them; null when they cannot be had. */
     suspend fun <T : Any> read(url: String, use: suspend (MediaSource) -> T?): T? = withContext(ioDispatcher) {
-        val file = ComputerFile.of(url) ?: return@withContext lend(url, use)
+        val file = ComputerFile.of(url) ?: return@withContext lend(url, EXPORT_MAX_BYTES, use)
         val got = bytesOf(file) as? ComputerFiles.Answer.Got ?: return@withContext null
         val copy = try {
             disk.source(got.file).buffer()
@@ -319,7 +340,7 @@ class ReplyMediaLoader(
     private suspend fun look(url: String, kept: Path?): VideoInfo? {
         if (kept != null) return videoReader.ofFile(kept)
         val data = parseDataUrl(url)
-        if (data != null) return data.bytes()?.let { videoReader.ofBytes(it) }
+        if (data != null) return data.bytes()?.let { videoReader.ofBytes(it, data.mime) }
         return httpsUrl(url)?.let { videoReader.ofAddress(it) }
     }
 }

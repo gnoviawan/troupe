@@ -267,6 +267,7 @@ class LauncherViewModel(
                 if (moves) before.left()
                 local.update { l ->
                     l.copy(hostId = host, stay = if (moves) DraftStay() else l.stay, draft = if (leaves) ComposerDraft() else l.draft, agentKey = null, agentPicked = false, picks = null, set = emptyMap(), place = PlacePick())
+                        .let { if (leaves) it.copy(assist = it.assist.copy(adding = emptyList())) else it }
                         .let { if (opened) it.recalling(l.projectId) else it }
                 }
             }
@@ -517,7 +518,7 @@ class LauncherViewModel(
 
     fun onEvent(event: LauncherEvent) {
         // The first tap took the draft; the state behind a second one can still show it.
-        if (event == LauncherEvent.Launch && local.value.draft.isBlank) return
+        if (event == LauncherEvent.Launch && (local.value.draft.isBlank || local.value.assist.adding.isNotEmpty())) return
         if (event is LauncherEvent.Spoken) return onSpoken(event)
         val shown = state.value
         // Another picker takes a moment to make, and a second tap can come in it: what this composer holds is ahead of [state] then.

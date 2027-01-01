@@ -1,5 +1,8 @@
 package dev.usetroupe.android.feature.chat.transcript.media
 
-internal actual val playsMedia = true
+actual val playsInParts = false
 
-internal actual val keepsMedia = true
+internal fun PlayState.Playable.source(): String = when (this) {
+    is PlayState.Ready -> source
+    is PlayState.InParts -> error("This phone gets its videos whole")
+}

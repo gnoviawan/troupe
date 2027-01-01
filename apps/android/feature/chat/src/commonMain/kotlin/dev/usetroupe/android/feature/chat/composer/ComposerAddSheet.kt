@@ -121,7 +121,7 @@ private fun FirstView(
     onPick: (AttachSource) -> Unit,
     onAssist: (AssistEvent) -> Unit,
 ) {
-    if (PicksFiles) PhoneRows(recent, attached, enabled, onPick)
+    PhoneRows(recent, attached, enabled, onPick)
     fun open(page: AddPage) = onAssist(AssistEvent.OpenPage(page))
     SheetRow(
         title = "Files and chats on ${assist.computerName ?: "this computer"}",
@@ -155,7 +155,7 @@ private fun FirstView(
 @Composable
 private fun PhoneRows(recent: RecentPhotoSource, attached: Set<String>, enabled: Boolean, onPick: (AttachSource) -> Unit) {
     val photos = recent.photos
-    if (photos is RecentPhotos.NeedsAccess) {
+    if (photos is RecentPhotos.NeedsAccess || photos == RecentPhotos.OnlyPicker) {
         SheetRow("Take a photo", icon = TroupeIcons.Camera, enabled = enabled, onClick = { onPick(AttachSource.Camera) }, modifier = Modifier.testTag("attach-camera"))
     } else {
         val shown = photos as? RecentPhotos.Shown ?: RecentPhotos.Shown(emptyList())
