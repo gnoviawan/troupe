@@ -11,6 +11,8 @@ mod elsewhere;
 pub use elsewhere::elsewhere_block;
 mod files;
 pub use files::{files_block, names_line, without_names_line, Given};
+mod hearing;
+pub use hearing::{hears_block, nobody_answered};
 mod look_back;
 pub use look_back::{list_text, piece_text, Listed};
 mod topic;

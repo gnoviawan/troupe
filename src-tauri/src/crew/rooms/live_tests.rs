@@ -47,6 +47,35 @@ fn the_last_word_waits_until_it_is_whole() {
     }
 }
 
+#[test]
+fn the_word_to_pass_is_held_back_with_all_that_can_still_become_it() {
+    for (text, most) in [
+        ("<pass/> ", ""),
+        (
+            "That is for Ben. `<PASS />` So I pass. ",
+            "That is for Ben. ",
+        ),
+        ("a < b, and <p>x</p> ", "a < b, and <p>x</p> "),
+    ] {
+        let seen = letter_by_letter(text);
+        assert!(seen.iter().all(|shown| most.starts_with(shown.as_str())));
+        assert_eq!(seen.last().unwrap(), most);
+    }
+}
+
+/// Only what somebody could read is told, and that once for a turn.
+#[test]
+fn a_turn_has_spoken_once_its_first_words_may_be_read() {
+    let live = Live::default();
+    say(&live, "Two");
+    assert!(live.check().spoke.is_empty());
+    say(&live, " bags ");
+    assert_eq!(live.check().spoke, [TURN]);
+    live.clear(CHAT);
+    say(&live, "Three ");
+    assert!(live.check().spoke.is_empty());
+}
+
 /// Wherever the chunks of a secret are cut, no part of it shows.
 #[test]
 fn no_part_of_a_secret_shows_while_it_is_written() {

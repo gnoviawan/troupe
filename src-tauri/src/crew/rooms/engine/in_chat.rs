@@ -508,6 +508,11 @@ impl RoomsEngine {
         let Some(turn) = entry else {
             return;
         };
+        if self.relay.waits_for_user(chat) {
+            if let Err(error) = self.store.asked(&turn) {
+                log::warn!("[crew-rooms] that turn {turn} asked was not saved: {error}");
+            }
+        }
         let changed = {
             // Whoever stores last has read last.
             let _one_at_a_time = self.questions.lock();

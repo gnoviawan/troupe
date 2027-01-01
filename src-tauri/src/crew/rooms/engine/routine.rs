@@ -7,9 +7,9 @@ use std::time::Duration;
 
 use tokio_util::sync::CancellationToken;
 
-use super::{is_paused, now, target, RoomsEngine, Scope, Sent, ROUND};
+use super::{is_paused, now, target, RoomsEngine, Scope, ROUND};
 use crate::crew::rooms::model::{self, ByRoutine, Entry, RoomError, Turn, TurnState};
-use crate::crew::rooms::store::{command_of_run, Late, STILL_WORKING};
+use crate::crew::rooms::store::{command_of_run, Late, Sent, STILL_WORKING};
 use crate::crew::routine_chat::{run_of, turn_of_run};
 use crate::crew::CrewError;
 use crate::web::push::events::{Kind, TurnEnd};
@@ -109,6 +109,7 @@ impl RoomsEngine {
             via: None,
             routine: Some(by),
             new_topic: false,
+            is_for_all: false,
         };
         let posted = self.put_in(sent, vec![answers])?;
         turn_in(posted).ok_or(NotPosted::TakenBack)

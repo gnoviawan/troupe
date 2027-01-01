@@ -14,6 +14,21 @@
 //! | 7 | The turn ends, also after the host moved the chat to another account | `done` and the last words, or `failed` or `stopped` | The answer is in the chat only; as 2 |
 //! | 8 | The chat goes on: a sub-agent reports, an edited draft goes out | An entry of its own ([`super::late`]), from its first words or question on | Fails that entry. An owed report comes again and gets a new one |
 //!
+//! A message that names nobody is heard by everyone in the group, and each member
+//! may pass ([`super::hearing`]). For such a turn (`may_pass`) the steps are the
+//! same, with these besides:
+//!
+//! | # | What | Told | A host that stops here |
+//! |---|------|------|------------------------|
+//! | 0 | The message is posted with a turn for each who hears it | `answer_due` on the message, `may_pass` on the turns, all at once | Starts the turns that are queued |
+//! | 1 | The member is paused or busy: it is let go and reads the message later. Only for a place on the host it waits | `stopped` and `quiet`, without `started_at` | As 0 for the others |
+//! | 6 | A person can read its first words, or it asks the person something | `spoke`, `asked` | As 2. The turn is `quiet` when it has neither, handed nothing on and began no job |
+//! | 7 | It passes, or ends before it said or did anything | `quiet`, with no text and no `posted_rev` | As 6 |
+//! | 9 | All of them are over and nobody took the message: one ordinary turn for the lead | `answer_due` goes as that turn is queued, in one transaction | Queues it at its next start. It runs as in the table above and is queued once |
+//!
+//! A person's Stop on one of them, or on the message, takes `answer_due` away with
+//! the end of the turn, and so does taking the message back.
+//!
 //! How many of these run at once is in [`crate::crew::rooms::who_first`]: one per
 //! chat, two per member, and as many on the host as its memory allows. The
 //! member's personal chat takes no part in it and answers meanwhile. A taken

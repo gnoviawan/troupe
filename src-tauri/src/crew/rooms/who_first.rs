@@ -7,7 +7,8 @@
 //!    equals the oldest goes first.
 //! 4. What the host starts by itself (work from teammates, own ideas, news of
 //!    sub-agents) leaves one place free, of its member's and of the host's, so
-//!    it is never what a person's message waits for.
+//!    it is never what a person's message waits for. So does a member that only
+//!    heard a message of a group and may pass, unless it leads the group.
 //! 5. A turn that waits for the person does not count: it gave its place back.
 //!    With the answer it goes on at once, before all that is queued, and there
 //!    may be more at work than the limit until one of them is done.
@@ -44,7 +45,7 @@ pub(crate) const fn most_with(memory: Option<u64>) -> usize {
 pub(crate) struct Ask<'a> {
     pub(crate) member: &'a str,
     pub(crate) place: &'a Place,
-    /// A person asked for it, not the host.
+    /// A person asked for it, not the host, and its member has to answer.
     pub(crate) by_person: bool,
     /// Its member does one thing at a time.
     pub(crate) one_at_a_time: bool,

@@ -258,13 +258,15 @@ impl RoomsEngine {
         let Some(message) = message else {
             return Ok(found);
         };
-        let turns = self.store.turns_for(&message)?;
+        let turns = self.store.turns_for(&message)?.into_iter();
+        // The user hears nothing of who passed.
+        let turns = turns.filter(|turn| !turn.quiet);
         // The rounds of a job are not waited for: the job says when it is over.
         let (later, turns): (Vec<Turn>, Vec<Turn>) = turns
-            .into_iter()
             .filter(|turn| turn.work_id.is_none())
             .partition(|turn| turn.follows.is_some());
-        found.is_open = turns.iter().any(is_open);
+        // Somebody answers also when all who heard it passed.
+        found.is_open = self.store.is_answer_due(&message)? || turns.iter().any(is_open);
         let works = |turn: &Turn| turn.state == TurnState::Running && turn.question.is_none();
         found.is_at_work = turns.iter().any(works);
         for member in &asked {

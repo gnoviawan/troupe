@@ -17,6 +17,7 @@ use std::sync::Arc;
 use parking_lot::Mutex;
 use tokio::sync::Notify;
 
+use super::hearing::goes_first;
 use super::{RoomsEngine, Turn, Wait};
 use crate::crew::place::Place;
 use crate::crew::rooms::installed;
@@ -126,6 +127,7 @@ impl RoomsEngine {
         member: &CrewMember,
         place: &Place,
         turn: Option<&Turn>,
+        goes_first: bool,
         queue: Option<Arc<Notify>>,
     ) -> Result<Taken, Blocked> {
         let is_round = turn.is_some_and(|turn| turn.work_id.is_some());
@@ -133,7 +135,7 @@ impl RoomsEngine {
         let ask = Ask {
             member: &member.id,
             place,
-            by_person: turn.is_some_and(Turn::is_by_person),
+            by_person: goes_first,
             one_at_a_time: member.one_at_a_time,
             is_round,
         };
@@ -161,7 +163,7 @@ impl RoomsEngine {
         let taken = if chat.is_some_and(|chat| self.sink.is_busy(chat)) {
             Err(Blocked::Member(place.clone()))
         } else {
-            self.take(member, place, Some(turn), None)
+            self.take(member, place, Some(turn), goes_first(crew, turn), None)
         };
         taken.map_err(|blocked| match blocked {
             Blocked::Host { working } => Wait::for_the_host(working),
@@ -195,7 +197,7 @@ impl RoomsEngine {
             return Ok(None);
         }
         let queue = Some(Arc::clone(&self.due));
-        self.take(member, place, None, queue).map(Some)
+        self.take(member, place, None, false, queue).map(Some)
     }
 
     /// Whether `chat` waits for the person may have changed. One that does gave

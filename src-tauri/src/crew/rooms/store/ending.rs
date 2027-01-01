@@ -1,0 +1,82 @@
+//! How a turn ends in the store, and whether anything of it belongs in the talk.
+
+use super::{cut, hand_offs, hearing, wire_name, Result, RoomStore, STILL_WORKING};
+use crate::acp::provider_errors::WENT_IN_CIRCLES;
+use crate::crew::rooms::model::{Cause, End, Turn, TurnState, MAX_REPLY_BYTES};
+
+/// What keeps a turn that ends in the talk although it has no words: it asked
+/// the person something, handed work on, or began a job.
+const DID_MORE: &str = "(asked
+     OR EXISTS (SELECT 1 FROM entry AS handed WHERE handed.from_turn_id = entry.id
+         AND handed.state <> 'refused')
+     OR EXISTS (SELECT 1 FROM work WHERE work.group_id = entry.group_id
+         AND json_extract(work.work_json, '$.turnId') = entry.chat_turn_id))";
+
+/// When a turn that ends with `end` is quiet, as SQL over its row.
+fn quiet(end: &End) -> String {
+    match end {
+        // Late work passes too: a sub-agent reported and its member has nothing
+        // to add. The run of a routine is told of in any case.
+        End::Passed => format!(
+            "((may_pass OR (follows IS NOT NULL AND routine_json IS NULL)) AND NOT {DID_MORE})"
+        ),
+        // A person's Stop is shown, and a member that works on past the time a
+        // group waits has taken the message.
+        End::Done(Some(_)) | End::Stopped | End::Failed(STILL_WORKING) => "0".to_string(),
+        End::Done(None) | End::Failed(_) | End::InCircles(_) | End::LetGo => {
+            format!("(may_pass AND NOT spoke AND NOT {DID_MORE})")
+        }
+    }
+}
+
+impl RoomStore {
+    /// Ends a turn that is in `from`. `None` when it already left it.
+    pub fn finish(&self, id: &str, from: TurnState, end: End, now: i64) -> Result<Option<Turn>> {
+        let quiet = quiet(&end);
+        let is_by_person = end == End::Stopped;
+        let times = match end {
+            End::InCircles(times) => Some(times),
+            _ => None,
+        };
+        let (state, text, reason) = match end {
+            End::Done(text) => (TurnState::Done, text, None),
+            End::Passed => (TurnState::Done, None, None),
+            End::Failed(reason) => (TurnState::Failed, None, Some(reason)),
+            End::InCircles(_) => (TurnState::Failed, None, Some(WENT_IN_CIRCLES)),
+            End::Stopped | End::LetGo => (TurnState::Stopped, None, None),
+        };
+        // No agent got anything of a turn that no chat took.
+        let started_at = if matches!(state, TurnState::Stopped) && !is_by_person {
+            "CASE WHEN chat_turn_id IS NULL THEN NULL ELSE started_at END"
+        } else {
+            "started_at"
+        };
+        let whole = text.as_deref();
+        let kept = whole.map(|text| cut(text, MAX_REPLY_BYTES));
+        self.change_and(
+            id,
+            &format!(
+                "state = ?3, text = ?4, truncated = ?5, reason = COALESCE(?6, reason), finished_at = ?7,
+                 times = ?9, waiting = NULL, waits_for = NULL, question_json = NULL,
+                 started_at = {started_at}, quiet = {quiet},
+                 posted_rev = CASE WHEN ?3 IN ('done', 'failed') AND NOT {quiet} THEN ?2 END"
+            ),
+            "state = ?8",
+            &[
+                &wire_name(&state),
+                &kept,
+                &(kept != whole),
+                &reason,
+                &now,
+                &wire_name(&from),
+                &times,
+            ],
+            |tx, turn| match (from, turn.cause) {
+                // A replies turn that ends before it began is not queued again.
+                (TurnState::Queued, Cause::Replies) => hand_offs::take(tx, turn).map(|_| ()),
+                _ if is_by_person && turn.may_pass => hearing::is_let_be(tx, &turn.request_id),
+                _ => Ok(()),
+            },
+        )
+    }
+}
