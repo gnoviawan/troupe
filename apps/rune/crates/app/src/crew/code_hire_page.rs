@@ -83,7 +83,7 @@ fn bar(s: &State, t: &'static Tokens, e: &Editor) -> El {
     let words = format!("Start from: {from}");
     let start = editor::picker_button(s, t, "crew-start", START_MENU, false)
         .label(words.clone())
-        .child(editor::picker_words(t, &words, false))
+        .child(editor::picker_words(t, &words))
         .child(editor::chevrons(t));
     row()
         .key("code-hire-bar")

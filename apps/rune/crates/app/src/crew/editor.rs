@@ -488,9 +488,9 @@ pub(super) fn picker_button(s: &State, t: &'static Tokens, key: &'static str, me
         })
 }
 
-pub(super) fn picker_words(t: &Tokens, words: &str, phone: bool) -> El {
+pub(super) fn picker_words(t: &Tokens, words: &str) -> El {
     text(words.to_owned())
-        .font(sans(if phone { 15.0 } else { 14.0 }, 400.0, 20.0))
+        .font(sans(14.0, 400.0, 20.0))
         .color(t.colors.foreground)
         .single_line()
         .truncate()
