@@ -6,7 +6,7 @@
 /// Which semantics a key follows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyScope {
-    /// One device's partition: last host arrival wins.
+    /// One device's partition: last host arrival wins, unless a write names its base revision.
     Device,
     /// Shared, merged per field against the writer's base revision.
     SharedLww,

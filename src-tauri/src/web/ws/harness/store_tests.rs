@@ -120,6 +120,23 @@ async fn two_tabs_of_one_device_converge_on_the_last_arrival() {
     }
 }
 
+/// The base revision of a client reaches the store, and its refusal is the one shared keys answer.
+#[tokio::test]
+async fn a_device_write_over_a_stale_base_is_refused_with_the_conflict_code() {
+    let fx = Fixture::new("device-base");
+    let (host, _store) = fx.host();
+    let mut tab1 = connect_as(&host, "dev", "tab-1").await;
+    let mut tab2 = connect_as(&host, "dev", "tab-2").await;
+    let key = "device/dev/thread-notes/c";
+    let first = write(&mut tab1, key, json!("one"), json!({ "baseRevision": 0 })).await;
+    assert_eq!(first["payload"]["revision"], json!(1), "{first}");
+    let late = write(&mut tab2, key, json!("two"), json!({ "baseRevision": 0 })).await;
+    assert_eq!(code(&late), "STORE_CAS_FAILED", "{late}");
+    assert_eq!(read(&mut tab2, key).await["payload"]["value"], json!("one"));
+    let again = write(&mut tab2, key, json!("both"), json!({ "baseRevision": 1 })).await;
+    assert_eq!(again["payload"]["revision"], json!(2), "{again}");
+}
+
 #[tokio::test]
 async fn shared_lww_merges_concurrent_field_edits_and_demands_a_base() {
     let fx = Fixture::new("lww");

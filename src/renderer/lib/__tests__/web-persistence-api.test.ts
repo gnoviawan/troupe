@@ -196,6 +196,8 @@ class FakeStoreSocket {
     const value = p.value as { _version: number; data: unknown }
     const nextRev = (rec?.rev ?? 0) + 1
     if (scope === 'device') {
+      if (typeof p.baseRevision === 'number' && p.baseRevision !== (rec?.rev ?? 0))
+        return fail('STORE_CAS_FAILED')
       host.set(key, { v: value, rev: nextRev, cid: this.clientInstanceId })
       return { ok: true, payload: { revision: nextRev } }
     }
@@ -610,6 +612,26 @@ describe('createWebPersistenceApi', () => {
         `device/${DEVICE}/shell-layout`,
         'device/phone/shell-layout'
       ])
+    })
+
+    it('a device write asks for an unchanged record only when told to', async () => {
+      const other = makeApi(DEVICE)
+      await api.read('thread-notes/c')
+      await other.write('thread-notes/c', 'theirs')
+      const late = await api.write('thread-notes/c', 'mine', { ifUnchanged: true })
+      expect(late).toMatchObject({ success: false, code: 'STORE_CAS_FAILED' })
+      await api.read('thread-notes/c')
+      expect(await api.write('thread-notes/c', 'both', { ifUnchanged: true })).toEqual(okVoid)
+      // Its own write counts as seen.
+      expect(await api.write('thread-notes/c', 'again', { ifUnchanged: true })).toEqual(okVoid)
+      await other.write('shell-layout', 1)
+      await api.read('shell-layout')
+      await other.write('shell-layout', 2)
+      expect(await api.write('shell-layout', 3)).toEqual(okVoid)
+      const layout = hostLog.filter(
+        (r) => r.type === 'store_write' && String(r.payload.key).endsWith('shell-layout')
+      )
+      expect(layout.every((r) => !('baseRevision' in r.payload))).toBe(true)
     })
 
     it('never addresses another partition: every device key sent carries the own device id', async () => {

@@ -51,7 +51,7 @@ pub enum StoreError {
     /// A shared/lww key exists and the write named no `baseRevision`.
     BaseRequired,
     /// The shared key's current value is not the `expected` one (or, for a
-    /// shared/lww delete, changed since `baseRevision`).
+    /// shared/lww delete or a device write, changed since `baseRevision`).
     CasFailed(String),
     /// The write would push the device partition past its byte budget.
     PartitionFull { used: usize, budget: u64 },

@@ -242,6 +242,15 @@ export function useNoteJump(
   const request = useThreadNotesStore((s) =>
     s.jumpRequest?.chatId === sessionId ? s.jumpRequest : null
   )
+  // The message to land on, looked up again with every page while the request waits.
+  const messageId = useAcpStore((s) => {
+    const note = request && findThreadNote(request.noteId)
+    if (!note) return undefined
+    // After an agent switch the message is here under another id than the note has.
+    const source = resolveNoteSource(note, s.messages[sessionId], false, sessionId)
+    if (source.status === 'live') return source.messageId
+    return note.chatId === sessionId ? note.sourceMessageId : undefined
+  })
   const [pulse, setPulse] = useState<NotePulse | null>(null)
   const itemsRef = useRef(items)
   itemsRef.current = items
@@ -270,11 +279,7 @@ export function useNoteJump(
   useEffect(() => {
     if (!request || !viewportEl) return
     const note = findThreadNote(request.noteId)
-    if (!note) return
-    // After an agent switch the message is here under another id than the note has.
-    const source = resolveNoteSource(note, useAcpStore.getState().messages[sessionId], false)
-    const messageId = source.status === 'live' ? source.messageId : note.sourceMessageId
-    if (!messageId) return
+    if (!note || !messageId) return
     useThreadNotesStore.getState().settleRequest('jump', request.nonce)
     cancelPending()
     setPulse(null)
@@ -330,7 +335,7 @@ export function useNoteJump(
       }
       frameRef.current = requestAnimationFrame(wait)
     }
-  }, [request, sessionId, viewportEl, virtualizer, reduced, cancelPending])
+  }, [request, messageId, viewportEl, virtualizer, reduced, cancelPending])
 
   return pulse
 }
