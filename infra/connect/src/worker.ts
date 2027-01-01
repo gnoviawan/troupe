@@ -300,6 +300,7 @@ export class ControlPlaneRoom {
     }
 
     if (request.method === 'POST' && url.pathname === '/__internal/reap') {
+      this.store.deleteExpiredSessions(Date.now())
       const rt = await this.getRuntime(url.origin)
       const reaped = await reapIdleTunnels(
         this.store,

@@ -241,6 +241,11 @@ export class ConnectStore {
     this.sql.run('DELETE FROM sessions WHERE session_id = ?', [sessionId])
   }
 
+  /** Drop every expired session. `getUserBySession` drops only the one it is asked for. */
+  deleteExpiredSessions(nowMs: number): void {
+    this.sql.run('DELETE FROM sessions WHERE expires_at_ms < ?', [nowMs])
+  }
+
   getUserBySession(sessionId: string, nowMs: number): ConnectUser | null {
     const row = this.sql.get(
       'SELECT github_user_id, expires_at_ms FROM sessions WHERE session_id = ?',
