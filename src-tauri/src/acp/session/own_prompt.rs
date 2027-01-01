@@ -10,6 +10,7 @@
 use agent_client_protocol::v1::schema::{ContentBlock, SessionUpdate};
 
 use super::DriverState;
+use crate::acp::host_mcp::contract::without_notes;
 
 impl DriverState {
     /// Record what the turn just admitted by [`Self::try_begin_turn`] asks.
@@ -23,8 +24,9 @@ impl DriverState {
         }
     }
 
-    /// Whether `update` repeats a text of the active turn's prompt. The task
-    /// of a sub-agent, which has a parent call, never does.
+    /// Whether `update` repeats a text of the active turn's prompt, or the note
+    /// that went along with it (`briefings`), which can also stand behind that
+    /// text. The task of a sub-agent, which has a parent call, never does.
     pub(crate) fn is_copy_of_prompt(&self, session_id: &str, update: &SessionUpdate) -> bool {
         let SessionUpdate::UserMessageChunk(chunk) = update else {
             return false;
@@ -33,8 +35,11 @@ impl DriverState {
         else {
             return false;
         };
+        let words = without_notes(copy);
+        let words = words.trim();
+        let is_note = words.is_empty() && !copy.is_empty();
         crate::acp::client::chunk_parent_tool_call_id(chunk).is_none()
-            && turn.prompt.iter().any(|part| part == copy)
+            && (is_note || turn.prompt.iter().any(|part| part == words))
     }
 }
 

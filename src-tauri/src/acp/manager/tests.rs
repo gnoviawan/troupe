@@ -1932,6 +1932,29 @@ async fn a_live_copy_of_the_prompt_is_dropped_and_other_words_stay() {
     assert_eq!(shown, ["Make it short", "ok", "Draft it, ok?"]);
 }
 
+/// The host adds a note to the prompt as it sends it. An agent copies it as a
+/// message of its own or behind the prompt, and no person wrote it.
+#[tokio::test]
+async fn a_live_copy_of_the_note_from_troupe_is_dropped_too() {
+    use crate::acp::host_mcp::contract::{note, Told};
+    use agent_client_protocol::v1::schema as acp;
+    let state = held_session_state("sess-1");
+    let _turn = state.lock().try_begin_turn("sess-1").expect("turn starts");
+    let prompt = acp::ContentBlock::Text(acp::TextContent::new("Draft it"));
+    state.lock().set_active_prompt("sess-1", &[prompt]);
+
+    let note = note(Told::Nothing, true).expect("a note");
+    let behind = format!("Draft it{note}");
+    let other = format!("Make it short{note}");
+    let messages = [
+        (note.as_str(), None),
+        (behind.as_str(), None),
+        (other.as_str(), None),
+    ];
+    let shown = user_messages_that_show(&state, &messages).await;
+    assert_eq!(shown, [other]);
+}
+
 /// Without a turn of the host it is what a person typed in another client.
 #[tokio::test]
 async fn a_user_message_outside_a_turn_stays() {
