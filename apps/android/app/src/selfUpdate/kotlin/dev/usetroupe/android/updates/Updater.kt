@@ -1,0 +1,193 @@
+package dev.usetroupe.android.updates
+
+import dev.usetroupe.android.updates.Update.Why
+import java.io.IOException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.dropWhile
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+/**
+ * Decides when the nightly looks for a new version, downloads it and installs it. By itself it uses only
+ * Wi-Fi, and installs only while nobody uses the app and nothing of theirs is on its way. Each version is
+ * given to Android once; after that only the person tries it again.
+ */
+internal class Updater(
+    private val feed: UpdateFeed,
+    private val phone: UpdatePhone,
+    private val memory: UpdateMemory,
+    private val files: UpdateFiles,
+    private val scope: CoroutineScope,
+    private val clock: () -> Long = System::currentTimeMillis,
+) : AppUpdates {
+    private val update = MutableStateFlow<Update?>(null)
+    private val turn = Mutex()
+
+    override val state: StateFlow<UpdatesState?> = combine(memory.kept, update) { kept, update ->
+        update?.let { UpdatesState(kept.automatic, it, kept.putAway) }
+    }.stateIn(scope, SharingStarted.Eagerly, null)
+
+    override fun start() {
+        scope.launch {
+            phone.plan(memory.read().automatic)
+            step { resting() }
+            // Until it was on the screen, a job started the app, and that job does the looking.
+            phone.inFront.dropWhile { !it }.collect { inFront -> if (inFront) byItself() else left() }
+        }
+    }
+
+    override fun setAutomatic(on: Boolean) {
+        scope.launch {
+            memory.change { it.copy(automatic = on) }
+            phone.plan(on)
+            byItself()
+        }
+    }
+
+    override fun putAway(version: NewVersion) {
+        scope.launch { memory.change { it.copy(putAway = version.code) } }
+    }
+
+    override fun proceed() {
+        val tapped = update.value
+        // A second tap finds that the first one has changed something.
+        scope.launch { step { if (update.value == tapped) goOn() else resting() } }
+    }
+
+    /** The app came to the front, or the phone has a moment for it. */
+    suspend fun byItself() = step {
+        val kept = memory.read()
+        if (!kept.automatic) return@step resting()
+        val unmetered = phone.now().unmetered
+        if (unmetered && kept.askedAt.isOver(HOUR_MS)) look()
+        val found = resting()
+        if (unmetered && found is Update.Found && kept.fetchedAt.isOver(HOUR_MS)) newer()?.let { fetch(it) }
+        val rest = resting()
+        val goes = rest is Update.Ready && !rest.byHand && phone.now().isFree
+        if (goes) newer()?.let { install(it) } ?: rest else rest
+    }
+
+    /** Android ended an installation without replacing this app: [why], or null when the person said no. */
+    fun ended(why: Why?) {
+        scope.launch {
+            step {
+                val release = newer()
+                if (release != null && why != null) failed(release, why) else resting()
+            }
+        }
+    }
+
+    /** The person left the app: the time to install what is there, or to get what is not. */
+    private fun left() {
+        val waits = when (val now = update.value) {
+            is Update.Found -> !now.byHand
+            is Update.Ready -> !now.byHand
+            is Update.Downloading -> true
+            else -> false
+        }
+        if (waits) phone.comeBack()
+    }
+
+    private suspend fun goOn(): Update {
+        val known = newer()
+        if (known != null && files.ready(known) != null) return install(known)
+        update.value = known?.let { Update.Downloading(it.version) } ?: Update.Looking
+        look()?.let { return Update.Failed(known?.version, it) }
+        val release = newer() ?: return resting()
+        // Nobody has seen yet how large it is.
+        if (known == null && !phone.now().unmetered) return resting()
+        return fetch(release)?.let { failed(release, it) } ?: resting()
+    }
+
+    /** One thing at a time. What [work] gives is how it stands after it. */
+    private suspend fun step(work: suspend () -> Update) = turn.withLock {
+        val next = try {
+            work()
+        } catch (e: CancellationException) {
+            withContext(NonCancellable) { update.value = resting() }
+            throw e
+        }
+        update.value = next
+    }
+
+    /** How it stands while nothing is being done. */
+    private suspend fun resting(): Update {
+        val kept = memory.read()
+        val release = newer()
+        files.keepOnly(release)
+        val code = release?.versionCode
+        val failed = kept.failed?.takeIf { it.code == code }
+        return when {
+            !phone.now().mayInstall -> Update.NeedsPermission(release?.version)
+            release == null -> if (kept.answeredAt.isOver(2 * DAY_MS)) Update.NotLooked else Update.UpToDate
+            failed != null -> Update.Failed(release.version, failed.why)
+            files.ready(release) != null -> Update.Ready(release.version, byHand = !kept.automatic || phone.asksEachTime || kept.tried == code)
+            else -> Update.Found(release.version, byHand = !kept.automatic)
+        }
+    }
+
+    private suspend fun newer(): Release? = memory.read().release?.takeIf { it.versionCode > phone.installed }
+
+    private suspend fun look(): Why? {
+        memory.change { it.copy(askedAt = clock()) }
+        val release = try {
+            feed.latest()
+        } catch (_: UpdateFeed.NotThere) {
+            return Why.HalfPublished
+        } catch (_: IOException) {
+            return Why.Unreachable
+        }
+        memory.change { it.copy(answeredAt = clock(), release = release) }
+        return null
+    }
+
+    private suspend fun fetch(release: Release): Why? {
+        update.value = Update.Downloading(release.version)
+        memory.change { it.copy(fetchedAt = clock()) }
+        files.take(release, feed)?.let { return it }
+        val file = files.ready(release) ?: return Why.Room
+        if (!phone.accepts(file, release)) {
+            files.keepOnly(null)
+            failed(release, Why.WrongFile)
+            return Why.WrongFile
+        }
+        memory.change { it.copy(failed = null) }
+        return null
+    }
+
+    private suspend fun install(release: Release): Update {
+        val file = files.ready(release) ?: return resting()
+        update.value = Update.Installing(release.version)
+        // Before Android has it: from then on this app can end at any moment.
+        memory.change { it.copy(tried = release.versionCode) }
+        return phone.install(file, release)?.let { failed(release, it) } ?: Update.Installing(release.version)
+    }
+
+    private suspend fun failed(release: Release, why: Why): Update {
+        // The others pass by themselves.
+        if (why == Why.WrongFile || why == Why.Refused) memory.change { it.copy(failed = Kept.Failure(release.versionCode, why)) }
+        return Update.Failed(release.version, why)
+    }
+
+    private val Moment.isFree: Boolean
+        get() = awayMs != null && awayMs >= AWAY_MS && !unfinished && (!noticesUp || installedForMs >= DAY_MS)
+
+    /** This moment is longer ago than [ms], or the clock of the phone was put back. */
+    private fun Long.isOver(ms: Long): Boolean = clock() - this !in 0 until ms
+
+    companion object {
+        /** So long the person has left the app before it is replaced. */
+        const val AWAY_MS = 5 * 60_000L
+        private const val HOUR_MS = 60 * 60_000L
+        private const val DAY_MS = 24 * HOUR_MS
+    }
+}

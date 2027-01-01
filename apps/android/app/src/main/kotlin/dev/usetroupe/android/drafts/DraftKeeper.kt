@@ -54,6 +54,15 @@ class DraftKeeper(
      */
     private val unwritten = HashSet<DraftKey>()
 
+    /** The first messages of the new chats that are starting. */
+    private val starting = HashSet<DraftKey.Start>()
+
+    /**
+     * Something a person typed is on its way: to a computer, into a chat that is starting, or to the disk. The
+     * app can end then and nothing is lost, and still it should not end of its own accord.
+     */
+    val unfinished: Boolean get() = starting.isNotEmpty() || outbox.onTheWay || waiting.keys.any(::hasWords)
+
     private fun hasWords(key: DraftKey) = waiting[key]?.draft?.isBlank == false
     private val lock = Mutex()
     private val moves = Mutex()
@@ -80,6 +89,9 @@ class DraftKeeper(
     /** [host] is the computer [key] does not name itself. */
     fun changed(key: DraftKey, draft: ComposerDraft, host: String? = null) {
         if (key in deleted) return
+        if (key is DraftKey.Start) {
+            if (draft.isBlank) starting -= key else starting += key
+        }
         waiting[key] = Kept(draft, key.hostId ?: host)
         save(key, if (draft.isBlank) 0 else saveAfterMs)
     }

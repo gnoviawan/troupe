@@ -2,6 +2,8 @@ plugins {
     alias(libs.plugins.troupe.android.application)
     alias(libs.plugins.troupe.android.screenshots)
 }
+// On the class path with the convention plugins; the updater keeps what it knows as JSON.
+apply(plugin = "org.jetbrains.kotlin.plugin.serialization")
 
 // The staging build of a feat/android push or manual run is numbered by CI
 // (.github/workflows/android.yml): versionCode 1000 + the workflow run number, versionName
@@ -16,6 +18,12 @@ val ciCommit = providers.gradleProperty("troupe.commit").orNull
 // other build has no key file and keeps the per-machine debug key.
 val stagingKeystore = providers.environmentVariable("TROUPE_STAGING_KEYSTORE").orNull?.let(::file)?.takeIf { it.isFile }
 
+// Where the staging build looks for its next version: the release that job `nightly` publishes. Only a
+// build that is signed with a debug key can look elsewhere, for the update test (e2e/self-update.sh).
+val testFeed = providers.gradleProperty("troupe.updateFeed").orNull
+check(testFeed == null || stagingKeystore == null) { "troupe.updateFeed is for test builds, and this one has the key of the published app" }
+val updateFeed = testFeed ?: "https://github.com/gnoviawan/troupe/releases/download/android-nightly"
+
 android {
     defaultConfig {
         applicationId = "dev.usetroupe.android"
@@ -27,6 +35,8 @@ android {
     }
     // What the perf runs show on Home is tested like the rest of the app (`BenchHomeTest`).
     sourceSets.getByName("testDebug").kotlin.srcDir("src/fakeHost/kotlin/dev/usetroupe/android/bench")
+    // And so is the updater, which only the staging build has.
+    sourceSets.getByName("testDebug").kotlin.srcDir("src/selfUpdate/kotlin/dev/usetroupe/android/updates")
     if (stagingKeystore != null) {
         signingConfigs {
             create("staging") {
@@ -52,6 +62,7 @@ android {
             signingConfig = signingConfigs.getByName(if (stagingKeystore != null) "staging" else "debug")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             matchingFallbacks += listOf("release")
+            buildConfigField("String", "UPDATE_FEED", "\"$updateFeed\"")
         }
     }
 }
@@ -72,6 +83,10 @@ androidComponents {
         val buildType = variant.buildType.orEmpty()
         val fake = buildType.startsWith("benchmark") || buildType.startsWith("nonMinified")
         variant.sources.kotlin?.addStaticSourceDirectory(if (fake) "src/fakeHost/kotlin" else "src/liveHost/kotlin")
+        // Only the nightly installs its own updates and holds the permissions for it. Both define `createAppUpdates`.
+        val updates = if (buildType == "staging") "src/selfUpdate" else "src/noUpdate"
+        variant.sources.kotlin?.addStaticSourceDirectory("$updates/kotlin")
+        if (buildType == "staging") variant.sources.manifests.addStaticManifestFile("$updates/AndroidManifest.xml")
     }
 }
 
@@ -108,5 +123,6 @@ dependencies {
     }
     implementation(libs.unifiedpush.embedded.fcm.distributor)
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.mockwebserver3)
     "baselineProfile"(project(":baselineprofile"))
 }

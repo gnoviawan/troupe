@@ -35,6 +35,7 @@ import dev.usetroupe.android.ui.LauncherViewModel
 import dev.usetroupe.android.ui.ShellNav
 import dev.usetroupe.android.ui.saveMedia
 import dev.usetroupe.android.ui.shareMedia
+import dev.usetroupe.android.updates.updateNote
 import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
@@ -232,6 +233,7 @@ internal fun HomeTab(app: NavScope, shell: ShellUiState, tabBar: @Composable () 
         if (event is LauncherEvent.PickProject) app.onShell(ShellEvent.composeIn(event.projectId))
     }
     val awayComputer = shell.host?.name?.takeIf { shell.link.state == ScopeLink.Offline }
+    val updateNote = updateNote()
     val opening = rememberComposerOpening()
     val field = remember { FocusRequester() }
     Box(Modifier.fillMaxSize()) {
@@ -248,7 +250,7 @@ internal fun HomeTab(app: NavScope, shell: ShellUiState, tabBar: @Composable () 
                     launcher.agentReady -> "Sends when $awayComputer is back"
                     else -> "$awayComputer is offline"
                 }
-                HomeComposer(launcher, onLauncher, modifier, placeholder = placeholder, opening = opening, focusRequester = field)
+                HomeComposer(launcher, onLauncher, modifier, placeholder = placeholder, opening = opening, focusRequester = field, note = updateNote)
                 LaunchedEffect(app.nav.composerAsked) {
                     if (!app.nav.composerAsked) return@LaunchedEffect
                     opening.open()

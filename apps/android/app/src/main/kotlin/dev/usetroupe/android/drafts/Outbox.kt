@@ -136,6 +136,13 @@ class Outbox internal constructor(
     /** The messages that are not on their way, by the chat they were typed in. That one can go on under another name: [heldIn]. */
     val held: StateFlow<Map<DraftKey.Chat, List<Message>>> = _held.asStateFlow()
 
+    /** A message is being sent, waits for its turn or its computer, or is being looked up. One that waits for the person is none of these. */
+    internal val onTheWay: Boolean
+        get() {
+            val forPerson = _held.value.values.flatten().filter { it.wait != Wait.Computer }.mapTo(HashSet()) { it.id }
+            return keys.keys.any { it !in forPerson }
+        }
+
     private val _back = MutableSharedFlow<String>()
 
     /** The messages whose words are a draft again: no screen shows them on their way any more. */

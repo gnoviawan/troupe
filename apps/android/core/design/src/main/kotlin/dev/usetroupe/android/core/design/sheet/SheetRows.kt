@@ -73,6 +73,7 @@ import dev.usetroupe.android.core.design.sizeOf
  * @param warning the pick is a risk: words and icon in `warning`, and [subtitle] says why
  * @param reason why the row is not [enabled], in place of [subtitle]. A row that is off says why
  * @param end a control of its own after the value: a `TroupeSwitch`, a small button
+ * @param action a small button that is what the row is for: before [end], or under the words when the text is large or the phone narrow
  * @param onLongClickLabel what a long press does, for a screen reader ("Project actions")
  */
 @Composable
@@ -91,6 +92,7 @@ fun SheetRow(
     warning: Boolean = false,
     reason: String? = null,
     end: (@Composable () -> Unit)? = null,
+    action: (@Composable () -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
     onLongClickLabel: String? = null,
     onClick: (() -> Unit)? = null,
@@ -126,6 +128,7 @@ fun SheetRow(
         enabled = enabled,
         danger = danger,
         warning = warning,
+        action = action,
         end = end,
     )
 }

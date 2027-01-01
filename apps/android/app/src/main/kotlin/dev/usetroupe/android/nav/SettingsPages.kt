@@ -36,6 +36,7 @@ import dev.usetroupe.android.ui.SettingsMapping
 import dev.usetroupe.android.ui.SettingsNav
 import dev.usetroupe.android.ui.SettingsViewModel
 import dev.usetroupe.android.ui.SkillsViewModel
+import dev.usetroupe.android.updates.UpdatesSection
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -199,7 +200,7 @@ private fun SettingsHome(settings: SettingsViewModel) {
         if (!opened) settings.onOpened()
         opened = true
     }
-    SettingsScreen(state, rows, settings::onEvent)
+    SettingsScreen(state, rows, updates = { UpdatesSection() }, onEvent = settings::onEvent)
     DictationLanguageSetting(state.choosingDictationLanguage, onDismiss = { settings.onEvent(SettingsEvent.CloseDictationLanguage) })
 }
 

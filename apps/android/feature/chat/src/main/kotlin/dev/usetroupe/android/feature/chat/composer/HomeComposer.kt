@@ -2,6 +2,7 @@ package dev.usetroupe.android.feature.chat.composer
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -20,15 +21,19 @@ import androidx.compose.ui.unit.dp
 import dev.usetroupe.android.core.design.TroupeButton
 import dev.usetroupe.android.core.design.TroupeButtonSize
 import dev.usetroupe.android.core.design.TroupeButtonVariant
+import dev.usetroupe.android.core.design.TroupeIconButton
+import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeLayout
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.hairlineBottom
+import dev.usetroupe.android.core.design.largeText
 import dev.usetroupe.android.core.design.sheet.LocalPageScrims
 
 /**
  * Home's composer, the one place a chat starts. While it is open it dims the page over it, which is
  * the page's own ground laid over it in part. Home places it over its tab bar and gives [opening] to the
- * page ([closesComposer]); [LauncherOverlays] go over the whole screen.
+ * page ([closesComposer]); [LauncherOverlays] go over the whole screen. [note] is a [ComposerNote] about
+ * something else than the chat, for when nothing keeps the chat from starting.
  */
 @Composable
 fun HomeComposer(
@@ -40,6 +45,7 @@ fun HomeComposer(
     opening: ComposerOpening = rememberComposerOpening(),
     focusRequester: FocusRequester = remember { FocusRequester() },
     placeholder: String = state.placeholder,
+    note: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
     val toLauncher = launcherEvents(onEvent)
     ClosesOnBack(opening)
@@ -54,7 +60,7 @@ fun HomeComposer(
         voice = voice,
         opening = opening,
         focusRequester = focusRequester,
-        band = launchBanner(state, onEvent),
+        band = launchBanner(state, onEvent) ?: note,
         context = { NewChatContext(state, onEvent) },
     )
 }
@@ -102,27 +108,41 @@ private fun ComposerCardEvent.toLauncher(): LauncherEvent? = when (this) {
     is ComposerCardEvent.Picker -> LauncherEvent.Picker(event)
 }
 
-/** What keeps a chat from starting, across the top of the card, with the one button that helps beside it. */
+/** What keeps a chat from starting. */
 @Composable
-private fun LauncherBannerView(banner: LauncherBanner, onEvent: (LauncherEvent) -> Unit) {
+private fun LauncherBannerView(banner: LauncherBanner, onEvent: (LauncherEvent) -> Unit) =
+    ComposerNote(banner.title, banner.body, banner.action?.label, onAction = { banner.action?.let { onEvent(LauncherEvent.BannerActionTapped(it)) } })
+
+/** A line across the top of the card, with the one button that helps beside it. [onPutAway] is there for a line that may be ignored. */
+@Composable
+fun ComposerNote(
+    title: String,
+    body: String? = null,
+    action: String? = null,
+    onAction: () -> Unit = {},
+    onPutAway: (() -> Unit)? = null,
+    putAwayLabel: String = "Close",
+) {
     val colors = TroupeTheme.colors
+    val under = largeText()
+    val button = @Composable { action?.let { TroupeButton(it, onAction, variant = TroupeButtonVariant.Secondary, size = TroupeButtonSize.PhoneSmall) } }
     Row(
         Modifier
             .fillMaxWidth()
             .hairlineBottom(colors.border.copy(alpha = 0.6f), width = 1.dp)
-            .padding(horizontal = 20.dp, vertical = 12.dp),
+            .padding(start = 20.dp, end = if (onPutAway == null) 20.dp else 6.dp, top = 12.dp, bottom = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(banner.title, style = TroupeTheme.typography.button, color = if (banner.body == null && banner.action == null) colors.mutedForeground else colors.foreground)
-            banner.body?.let {
+            Text(title, style = TroupeTheme.typography.button, color = if (body == null && action == null) colors.mutedForeground else colors.foreground)
+            body?.let {
                 Text(it, style = TroupeTheme.typography.row, color = colors.mutedForeground, maxLines = 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
             }
+            if (under && action != null) Box(Modifier.padding(top = 8.dp)) { button() }
         }
-        banner.action?.let {
-            TroupeButton(it.label, { onEvent(LauncherEvent.BannerActionTapped(it)) }, variant = TroupeButtonVariant.Secondary, size = TroupeButtonSize.PhoneSmall)
-        }
+        if (!under) button()
+        onPutAway?.let { TroupeIconButton(TroupeIcons.X, putAwayLabel, it, tint = colors.mutedForeground) }
     }
 }
 
