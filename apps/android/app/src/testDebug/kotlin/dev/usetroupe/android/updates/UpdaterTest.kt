@@ -104,15 +104,19 @@ class UpdaterTest {
 
     private class Store : DataStore<Preferences> {
         override val data = MutableStateFlow(emptyPreferences())
+        var whileWriting: () -> Unit = {}
 
-        override suspend fun updateData(transform: suspend (t: Preferences) -> Preferences) = transform(data.value).also { data.value = it }
+        override suspend fun updateData(transform: suspend (t: Preferences) -> Preferences) = transform(data.value).also {
+            whileWriting()
+            data.value = it
+        }
     }
 
     private inner class App(private val test: TestScope, code: Long = 1060) {
         val github = Github(code)
         val phone = Phone()
         var clock = 100 * DAY
-        private val store = Store()
+        val store = Store()
         var updater = start()
             private set
 
@@ -222,6 +226,15 @@ class UpdaterTest {
         app.phone.whileStaging = {}
         app.leavesForAWhile()
         assertEquals(listOf(1060L), app.phone.given)
+    }
+
+    @Test
+    fun itLetsGoWhenThePersonIsBackWhileItWritesDownTheAttempt() = test {
+        val app = App(this)
+        app.phone.whileStaging = { app.store.whileWriting = { app.phone.moment = app.phone.moment.copy(awayMs = null) } }
+        app.job()
+        assertEquals(emptyList<Long>(), app.phone.given)
+        assertEquals("it does not count as an attempt", Update.Ready(new, byHand = false), app.update)
     }
 
     @Test

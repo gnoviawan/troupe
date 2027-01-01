@@ -177,12 +177,14 @@ internal class Updater(
         val file = files.ready(release) ?: return resting()
         update.value = Update.Installing(release.version)
         phone.stage(file, release)?.let { return failed(release, it) }
-        if (!stillGoes()) {
-            phone.drop()
-            return resting()
-        }
+        val before = memory.read().tried
         // Before Android has it: from then on this app can end at any moment.
         memory.change { it.copy(tried = release.versionCode) }
+        if (!stillGoes()) {
+            phone.drop()
+            memory.change { it.copy(tried = before) }
+            return resting()
+        }
         return phone.install()?.let { failed(release, it) } ?: Update.Installing(release.version)
     }
 
