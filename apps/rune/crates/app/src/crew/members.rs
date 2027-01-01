@@ -294,15 +294,6 @@ impl State {
         if id.is_none() && self.go_on_with_hire() {
             return;
         }
-        self.open_editor(id, false);
-    }
-
-    /// Change what a teammate thinks with.
-    pub fn edit_crew_brain(&mut self, id: &str) {
-        self.open_editor(Some(id), true);
-    }
-
-    fn open_editor(&mut self, id: Option<&str>, brain: bool) {
         if self.crew.read_only || !self.crew.loaded || self.crew_ui.mutation_pending {
             return;
         }
@@ -347,7 +338,6 @@ impl State {
             title: TextEdit::new(member.map_or("", |m| m.job.as_str())),
             title_opened: String::new(),
             model: model.to_owned(),
-            brain,
             role: TextEdit::new(""),
             role_opened: String::new(),
             agent,
@@ -364,7 +354,7 @@ impl State {
             in_code: false,
             apps: Vec::new(),
             allow: false,
-            thinking: None,
+            options: None,
             can_ask: Vec::new(),
             works: Default::default(),
             sent: None,
@@ -402,14 +392,14 @@ impl State {
             return;
         }
         let name = e.name.text.trim().to_owned();
-        let taken_name = (!e.brain).then(|| namesake(&self.crew.members, e.id.as_deref(), &name)).flatten();
+        let taken_name = namesake(&self.crew.members, e.id.as_deref(), &name);
         let wrong = if name.is_empty() {
             Some(format!("{NO_NAME}."))
         } else if let Some(words) = taken_name {
             Some(words)
         } else if name.chars().count().max(e.title.text.trim().chars().count()) > MAX_NAME {
             Some(format!("A name and a job can have at most {MAX_NAME} letters."))
-        } else if e.agent.is_empty() && (e.brain || e.id.is_none()) {
+        } else if e.agent.is_empty() && e.id.is_none() {
             Some(format!("Pick an AI for {name} first."))
         } else if e.id.is_none() && e.start == super::code_hire::Start::Profile && e.profile.is_none() {
             Some("Pick one to copy, or pick a job.".to_owned())
@@ -443,24 +433,15 @@ impl State {
             member["mcpServers"] = json!(e.apps);
         }
         // An edit writes only what it shows, over the member as the host has them now.
-        if !e.brain {
-            member["name"] = json!(name);
-            member["title"] = json!(e.title.text.trim());
-        }
-        if e.brain || e.id.is_none() {
-            if member["brain"]["agentId"].as_str() != Some(e.agent.as_str()) {
-                member["brain"]["mode"] = Value::Null;
-                member["brain"]["configOptions"] = json!({});
-            }
-            member["brain"]["agentId"] = json!(e.agent);
-            member["brain"]["model"] = if e.model.is_empty() { Value::Null } else { json!(e.model) };
-        }
+        member["name"] = json!(name);
+        member["title"] = json!(e.title.text.trim());
         if e.id.is_none() {
+            member["brain"]["model"] = if e.model.is_empty() { Value::Null } else { json!(e.model) };
             if let Some(profile) = &e.profile {
                 profile.fill(&mut member);
             }
-            if let Some((option, value)) = &e.thinking {
-                member["brain"]["configOptions"][option.as_str()] = json!(value);
+            if let Some(options) = &e.options {
+                member["brain"]["configOptions"] = json!(options);
             }
             if e.allow {
                 member["approvals"] = json!("allowAll");
@@ -723,7 +704,7 @@ impl State {
                             self.flush_queued_about_role();
                             return;
                         }
-                        // Brain's Change opens this editor over About. A save returns to the
+                        // About's head opens this editor over the page. A save returns to the
                         // member, but not out of the tab the user was editing from.
                         let was_about = self.crew_ui.about
                             && matches!(

@@ -217,10 +217,9 @@ fn can_use(s: &State, t: &'static Tokens, locked: bool) -> El {
 }
 
 fn brain(s: &State, t: &'static Tokens) -> El {
-    let wide = |e: El| col().w(264.0).shrink().min_w(0.0).child(e);
-    let mut rows = vec![line(t, "code-hire-runs", "Thinks with", wide(editor::runs_on(s, t, false)))];
-    rows.extend(editor::model_control(s, t, false).map(|control| line(t, "code-hire-model", "Model", wide(control))));
-    rows.extend(code_hire_brain::thinking(s, t, false).map(|control| line(t, "code-hire-thinking", "Thinking", control)));
+    let runs_on = col().w(320.0).shrink().min_w(0.0).child(editor::runs_on(s, t, false));
+    let runs_on = row().gap(12.0).items_center().shrink().min_w(0.0).children(editor::recommended(s, t, false)).child(runs_on);
+    let mut rows = vec![line(t, "code-hire-runs", editor::BRAIN, runs_on)];
     rows.extend(code_hire_brain::acting(s, t, false).map(|control| line(t, "code-hire-asks", "Before acting", control)));
     col()
         .w_full()

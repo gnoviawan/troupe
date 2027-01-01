@@ -87,7 +87,7 @@ impl Editor {
                 || self.allow
                 || self.face_picked
                 || self.agent_picked
-                || self.thinking.is_some()
+                || self.options.is_some()
                 || self.model != model)
     }
 }

@@ -1,5 +1,5 @@
-//! How a hire in Code thinks and asks (mockup 54): the thinking level, what it may do unasked and
-//! which teammates it may ask. About edits the same three after the hire.
+//! How a hire in Code asks (mockup 54): what it may do unasked and which teammates it may ask. About
+//! edits both after the hire.
 
 use model::crew_asks::Asks;
 use rune::{El, row, text};
@@ -10,7 +10,6 @@ use ui::overlay::{Menu, MenuItem};
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant};
 
-use super::about::{cached_options, level_name, levels};
 use super::code_hire::{choice, choices};
 use super::editor::{field, locked, note};
 use crate::State;
@@ -25,12 +24,6 @@ impl State {
         }
         if let Some(e) = self.open_hire() {
             e.allow = allow;
-        }
-    }
-
-    fn hire_thinking(&mut self, option: &str, value: &str) {
-        if let Some(e) = self.open_hire() {
-            e.thinking = Some((option.to_owned(), value.to_owned()));
         }
     }
 
@@ -80,35 +73,6 @@ pub(super) fn acting_note(s: &State, t: &Tokens, phone: bool) -> Option<El> {
         Asks::SomeThings | Asks::Never => format!("{agent} starts out doing some things without asking you."),
     };
     Some(note(t, words, phone).key("crew-hire-acting-note"))
-}
-
-/// The thinking levels, once an earlier chat has shown which ones the picked agent has.
-pub(super) fn thinking(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
-    let e = s.crew_ui.editor.as_ref()?;
-    let levels = levels(&cached_options(s, &e.agent))?;
-    let copied = || {
-        let profile = e.profile.as_ref().filter(|p| p.agent_id == e.agent)?;
-        profile.options.get(&levels.option).cloned()
-    };
-    let picked = e
-        .thinking
-        .as_ref()
-        .filter(|(option, _)| *option == levels.option)
-        .map(|(_, value)| value.clone())
-        .or_else(copied)
-        .or_else(|| levels.stored.clone());
-    let locked = locked(s);
-    let items = levels
-        .values
-        .iter()
-        .map(|v| {
-            let (option, value) = (levels.option.clone(), v.value.clone());
-            let on = picked.as_deref() == Some(v.value.as_str());
-            choice(t, format!("crew-hire-thinking-{}", v.value), &level_name(v), on, locked, phone)
-                .on_press(move |s: &mut State| s.hire_thinking(&option, &value))
-        })
-        .collect();
-    Some(choices(t, "crew-hire-thinking", "Thinking", items))
 }
 
 /// The teammates picked so far and the button that adds one. None on an empty crew.
@@ -176,12 +140,9 @@ pub(super) fn ask_menu(s: &State, t: &'static Tokens, phone: bool, layer: &mut V
     menu.overlay(t, layer, "crew-hire-can-ask");
 }
 
-/// The same three as fields of the phone's form, and where the hire works.
+/// Both as fields of the phone's form, and where the hire works.
 pub(super) fn fields(s: &State, t: &'static Tokens) -> Vec<El> {
     let mut out = Vec::new();
-    if let Some(control) = thinking(s, t, true) {
-        out.push(field(t, "Thinking", true, row().w_full().child(control)));
-    }
     if let Some(control) = acting(s, t, true) {
         out.push(field(t, "Before acting", true, row().w_full().child(control)).children(acting_note(s, t, true)));
     }
