@@ -15,7 +15,6 @@ import platform.CoreMedia.CMTimeGetSeconds
 import platform.Foundation.NSDate
 import platform.Foundation.NSRunLoop
 import platform.Foundation.NSTemporaryDirectory
-import platform.Foundation.NSURL
 import platform.Foundation.NSUUID
 import platform.Foundation.dateWithTimeIntervalSinceNow
 import platform.Foundation.runUntilDate
@@ -67,20 +66,6 @@ class ClipTest {
         return there()
     }
 
-    /**
-     * Runs [test] where `AVPlayer` plays at all. A test process without a sound device, or one the simulator gives no
-     * player, says so with AVFoundation's own error on a plain file, and the walk through the app has to show it.
-     */
-    private fun whereSoundPlays(name: String, test: () -> Unit) {
-        val plain = AVPlayer.playerWithURL(NSURL.fileURLWithPath(file("plain.wav", wav(5.0))))
-        plain.play()
-        val plays = until(60) { plain.currentItem?.status == AVPlayerItemStatusFailed || CMTimeGetSeconds(plain.currentTime()) > 0 } &&
-            plain.currentItem?.status != AVPlayerItemStatusFailed
-        val why = plain.currentItem?.error
-        plain.replaceCurrentItemWithPlayerItem(null)
-        if (plays) test() else println("SKIPPED $name: a plain AVPlayer does not play a plain wav file in this process, $why")
-    }
-
     @Test
     fun aFileWhoseNameSaysNothingIsKnownByItsType() {
         val path = file("4712.audio", wav(0.5))
@@ -89,7 +74,7 @@ class ClipTest {
     }
 
     @Test
-    fun aSoundWhoseNameSaysNothingPlaysByItsType() = whereSoundPlays("aSoundWhoseNameSaysNothingPlaysByItsType") {
+    fun aSoundWhoseNameSaysNothingPlaysByItsType() {
         val player = sound(file("4711.audio", wav(0.5)), "audio/wav")
         assertTrue(until { "end" in said }, "it said $said, ${clips.map { it.player.currentItem?.error }}")
         assertEquals(listOf("start 500", "end"), said)
@@ -105,7 +90,7 @@ class ClipTest {
     }
 
     @Test
-    fun aSecondSoundPausesTheFirst() = whereSoundPlays("aSecondSoundPausesTheFirst") {
+    fun aSecondSoundPausesTheFirst() {
         val first = sound(file("a.wav", wav(30.0)))
         assertTrue(until { "start 30000" in said }, "it said $said, ${clips.map { it.player.currentItem?.error }}")
         assertNotNull(first.seek)(20_000)
@@ -139,28 +124,32 @@ class ClipTest {
         }
         val served = PartsToPlayer(parts)
         assertEquals(60.0, lengthOf(served.asset))
-        whereSoundPlays("aClipOfAComputerPlaysFromWhereItIs") {
-            val clip = Clip.of(PlayState.InParts(parts))
-            clip.play()
-            assertTrue(until { clip.positionMs > 0 }, "failed with ${clip.player.currentItem?.error} after $asked")
-            assertEquals(60_000, clip.durationMs)
-            clip.seek(50_000)
-            assertTrue(until { clip.positionMs in 50_001..59_000 })
-            assertNull(clip.failure)
-            clip.release()
-        }
+        val clip = Clip.of(PlayState.InParts(parts))
+        clip.play()
+        assertTrue(until { clip.positionMs > 0 }, "failed with ${clip.player.currentItem?.error} after $asked")
+        assertEquals(60_000, clip.durationMs)
+        clip.seek(50_000)
+        assertTrue(until { clip.positionMs in 50_001..59_000 })
+        assertNull(clip.failure)
+        clip.release()
         served.close()
         assertTrue(until { closed })
     }
 
+    private var reads = 0
+
     private fun served(bytes: ByteArray, called: String, type: String?): Double? {
+        reads = 0
         val player = PartsToPlayer(
             object : MediaParts {
                 override val name = called
                 override val size = bytes.size.toLong()
                 override val mime = type
 
-                override suspend fun read(offset: Long, most: Int) = bytes.copyOfRange(offset.toInt(), minOf(bytes.size.toLong(), offset + most).toInt())
+                override suspend fun read(offset: Long, most: Int): ByteArray {
+                    reads++
+                    return bytes.copyOfRange(offset.toInt(), minOf(bytes.size.toLong(), offset + most).toInt())
+                }
 
                 override suspend fun close() = Unit
             },
@@ -172,8 +161,12 @@ class ClipTest {
     @Test
     fun aListOfAddressesIsNeverPlayed() {
         assertEquals(0.5, served(wav(0.5), "sound.wav", "audio/wav"))
-        for (type in listOf("audio/mpegurl", "application/vnd.apple.mpegurl", "audio/x-mpegurl")) assertNull(served(wav(0.5), "sound.m3u8", type), type)
-        assertNull(served(wav(0.5), "sound.wav", "audio/mpegurl"), "the server says it is a list")
+        fun isRefusedUnread(called: String, type: String) {
+            assertNull(served(wav(0.5), called, type), "$called, $type")
+            assertEquals(0, reads, "$called, $type")
+        }
+        for (type in listOf("audio/mpegurl", "application/vnd.apple.mpegurl", "audio/x-mpegurl")) isRefusedUnread("sound.m3u8", type)
+        isRefusedUnread("sound.wav", "audio/mpegurl")
 
         val list = "#EXTM3U\n#EXT-X-TARGETDURATION:5\n#EXTINF:5,\nhttp://127.0.0.1/a.ts\n#EXT-X-ENDLIST\n".encodeToByteArray()
         for (type in listOf("video/mp4", "audio/mpegurl", null)) assertNull(served(list, "film.mp4", type), "$type")

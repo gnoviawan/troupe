@@ -37,3 +37,9 @@ tasks.withType<Test>().configureEach {
     maxHeapSize = "1g"
     javaLauncher.set(project.extensions.getByType<JavaToolchainService>().launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })
 }
+
+// A simulator test runs outside of the simulator's services unless told otherwise (`simctl spawn --standalone`).
+// There iOS knows no file types and plays no sound.
+tasks.withType<org.jetbrains.kotlin.gradle.targets.native.tasks.KotlinNativeSimulatorTest>().configureEach {
+    standalone.set(false)
+}
