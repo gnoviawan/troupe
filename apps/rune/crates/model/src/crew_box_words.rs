@@ -98,13 +98,15 @@ pub fn group(named: &[&str], hears: Hears<'_>, busy: &[&str], paused: bool) -> S
     let goes = match (named, hears) {
         ([], Hears::Nobody) => return format!("Nobody gets this yet. {NAME_SOMEBODY}"),
         ([], Hears::Everyone) if paused => "Only the lead answers while your crew is paused".to_owned(),
-        ([], Hears::Everyone) => "Everyone reads it, and whoever it fits answers".to_owned(),
+        ([], Hears::Everyone) if busy.is_empty() => "Everyone reads it, and whoever it fits answers".to_owned(),
+        // One line in a narrow pane of Code too.
+        ([], Hears::Everyone) => format!("Everyone reads it, {} later", who(busy)),
         ([], Hears::Lead(lead)) => format!("{lead} picks who answers"),
         _ => format!("Goes to {}", name_list(named)),
     };
     let wait = match busy {
         [] => None,
-        _ if to_all && !paused => Some(format!("{}.", later(busy))),
+        _ if to_all && !paused => None,
         [one] => Some(format!("{one} is busy and gets to it after that.")),
         more => Some(format!(
             "{} are busy and get to it after that.",
@@ -130,17 +132,13 @@ pub fn group_short(named: &[&str], hears: Hears<'_>, busy: &[&str], paused: bool
     match busy {
         [] if to_all && paused => "Paused, only the lead answers".to_owned(),
         [] if to_all => "Everyone reads it".to_owned(),
-        _ if to_all && !paused => later(busy),
+        [one] if to_all && !paused => format!("{one} reads it later"),
+        more if to_all && !paused => format!("{} read it later", who(more)),
         [] if paused => "Paused, nobody passes it on".to_owned(),
         [] => group(named, hears, busy, paused),
         [one] => format!("{one} gets it later"),
         more => format!("{} get it later", who(more)),
     }
-}
-
-/// Of those who read it with their next turn in the group.
-fn later(names: &[&str]) -> String {
-    format!("{} {} it later", who(names), if names.len() == 1 { "reads" } else { "read" })
 }
 
 #[cfg(test)]

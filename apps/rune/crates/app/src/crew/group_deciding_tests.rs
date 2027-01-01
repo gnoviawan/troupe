@@ -523,7 +523,7 @@ fn who_only_reads_is_not_busy_under_the_box() {
         s.crew_rooms_activity(&json!({"groups": [{"groupId": "shop-team", "running": 1, "lastAt": 1}], "handoffsRev": 1}));
         hears(&mut s, &[message("What is open?", &json!([])), turn], &[]);
         let rt = runtime_with(s, DESKTOP);
-        rt.elements().iter().any(|e| e.text.as_deref().is_some_and(|text| text.contains("Raka reads it later")))
+        rt.elements().iter().any(|e| e.text.as_deref().is_some_and(|text| text.contains("Raka later")))
     };
     assert!(!works(heard(2, "Raka", "m1", &runs(2))));
     assert!(works(turn(2, "t-raka", "Raka", &runs(2))));

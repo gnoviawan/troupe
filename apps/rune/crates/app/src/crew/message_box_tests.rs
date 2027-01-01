@@ -223,7 +223,7 @@ fn a_groups_line_says_who_answers_while_the_crew_or_one_of_it_is_paused() {
         let all = |s: &mut State| s.crew.paused_until = Some(crate::ids::now_ms() as u64 + 3_600_000);
         line(all, "Only the lead answers while your crew is paused", "Paused, only the lead answers");
         let raka = |s: &mut State| s.crew.members.iter_mut().find(|m| m.id == "raka").expect("Raka").paused = true;
-        line(raka, "Everyone reads it, and whoever it fits answers. Raka reads it later.", "Raka reads it later");
+        line(raka, "Everyone reads it, Raka later", "Raka reads it later");
     }
 }
 
