@@ -331,19 +331,6 @@ impl PushUi {
         }
         self.confirmed_hide_content.unwrap_or(false)
     }
-
-    /// True while subscribed on web and the host has not yet confirmed the desired privacy choice.
-    pub fn is_hide_content_pending(&self) -> bool {
-        if !self.env.is_web || self.subscription_id.is_none() {
-            return false;
-        }
-        self.confirmed_hide_content != Some(self.hide_content)
-            || self.hide_content_sync_needed
-            || self
-                .subscribe_in_flight
-                .as_ref()
-                .is_some_and(|op| op.kind == SubscribeKind::PrivacyUpdate)
-    }
 }
 
 /// Format a chat notification under the `hideContent` privacy rule.

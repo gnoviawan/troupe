@@ -11,11 +11,6 @@ use serde_json::Value;
 
 use crate::Effect;
 
-/// Overlay-stack id of the settings modal.
-pub const SETTINGS_MODAL_OVERLAY_ID: &str = "settings-modal";
-/// Prefix of each new-project modal's overlay-stack id.
-pub const NEW_PROJECT_MODAL_OVERLAY_PREFIX: &str = "new-project-modal:";
-
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct State {
