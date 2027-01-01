@@ -448,8 +448,8 @@ vi.mock(`${renderer}/lib/acp-api`, async (importOriginal) => {
       logout: (agentId: string) => agentCommand({ kind: 'logout', agentId }),
       respondElicitation: (agentId: string, requestId: string, action: string) =>
         agentCommand({ kind: 'respondElicitation', agentId, requestId, action }),
-      cancelPrompt: async (agentId: string, sessionId: string) =>
-        emit({ kind: 'cancelPrompt', agentId, sessionId }),
+      cancelPrompt: async (agentId: string, sessionId: string, turnId?: string) =>
+        emit({ kind: 'cancelPrompt', agentId, sessionId, ...(turnId ? { turnId } : {}) }),
       setMode: (agentId: string, sessionId: string, modeId: string) => {
         emit({ kind: 'setMode', agentId, sessionId, modeId })
         return answer(setReplies.shift() ?? null)

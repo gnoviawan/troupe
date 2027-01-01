@@ -2,6 +2,8 @@
 //! `cancel_prompt`, and session `set_mode`/`set_model`/`set_config_option`.
 
 use super::*;
+use troupe_protocol::ws::CancelPromptPayload;
+
 use crate::web::prompt_turn::{
     accept_prompt_turn, complete_prompt_turn, PromptAdmission, PromptReply, PromptTurnError,
     PromptTurnRequest, RunningPrompt, TurnOrigin,
@@ -159,31 +161,48 @@ pub(super) async fn handle_send_prompt(
     }
 }
 
-/// `cancel_prompt` → `AcpManager::cancel_prompt(agent_id, session_id)`.
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct SessionOnlyPayload {
-    agent_id: crate::acp::AgentId,
-    session_id: crate::acp::SessionId,
+/// The payload of a `cancel_prompt`. An empty `turnId` counts as left out, as
+/// it does for `send_prompt`.
+pub(super) fn stop_request(payload: &Value) -> serde_json::Result<CancelPromptPayload> {
+    let mut parsed: CancelPromptPayload = serde_json::from_value(payload.clone())?;
+    parsed.turn_id = parsed.turn_id.filter(|id| !id.is_empty());
+    Ok(parsed)
 }
 
+/// `cancel_prompt` → `AcpManager::cancel_turn` for the turn it names, or
+/// `AcpManager::cancel_prompt` for whatever runs. A Stop can come late, when
+/// the client lost its connection: the turn it names may be over by then, and
+/// the one that runs now is not the one the user stopped.
 pub(super) async fn handle_cancel_prompt(
     id: String,
     payload: &Value,
     acp: &Arc<AcpManager>,
 ) -> WsReply {
-    let parsed: SessionOnlyPayload = match serde_json::from_value(payload.clone()) {
+    let parsed = match stop_request(payload) {
         Ok(p) => p,
         Err(e) => {
             return WsReply::err(
                 id,
                 WsErrorCode::Unsupported,
-                format!("malformed cancel_prompt payload (want agentId, sessionId): {e}"),
+                format!("malformed cancel_prompt payload (want agentId, sessionId, turnId?): {e}"),
             )
         }
     };
-    match acp.cancel_prompt(&parsed.agent_id, parsed.session_id).await {
-        Ok(()) => WsReply::ok(id, Some(json!({}))),
+    let agent_id = crate::acp::AgentId(parsed.agent_id);
+    let session_id = crate::acp::SessionId::new(parsed.session_id);
+    let stopped = match parsed.turn_id {
+        Some(turn_id) => acp.cancel_turn(&agent_id, session_id, turn_id).await,
+        None => acp
+            .cancel_prompt(&agent_id, session_id)
+            .await
+            .map(|()| true),
+    };
+    match stopped {
+        Ok(true) => WsReply::ok(id, Some(json!({}))),
+        Ok(false) => {
+            info!(target: "termul::web::ws", "cancel_prompt names a turn that is over: nothing to stop");
+            WsReply::ok(id, Some(json!({})))
+        }
         Err(e) => acp_err_to_reply(id, e),
     }
 }
