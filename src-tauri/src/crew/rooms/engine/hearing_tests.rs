@@ -8,6 +8,7 @@ use crate::crew::rooms::live::EVERY;
 use crate::crew::rooms::model::ByRoutine;
 use crate::crew::rooms::{stopped_in_chat, test_install};
 use crate::crew::Answers;
+use crate::web::permissions::QuestionRendezvous;
 
 const PASS: &str = "<pass/>";
 
@@ -391,6 +392,46 @@ async fn who_hands_the_work_on_has_taken_it_and_nobody_else_hears_of_that() {
     host.replies(&last, &mut ben_ends, "Tea is missing.").await;
     host.settled(&turns[0].request_id).await;
     assert_eq!(host.because(Cause::Message).len(), 3, "no chains");
+}
+
+/// A question is an answer too: the person is asked before the others know
+/// whether anybody takes it.
+#[tokio::test]
+async fn who_asked_the_person_something_has_not_passed() {
+    let host = talk_on(8, &["ana", "ben"]).await;
+    let _installed = test_install::install(Arc::clone(&host.engine));
+    host.relay
+        .set_question_rendezvous(Arc::new(QuestionRendezvous::new(Arc::clone(&host.acp))));
+    let (_, mut ana_ends) = host.holding("ana", 1);
+    let (_, mut ben_ends) = host.holding("ben", 1);
+    let turns = host.send("Buy it", &[]);
+    host.replies(&turns[1], &mut ben_ends, PASS).await;
+    host.runs(&turns[0]).await;
+    host.raise_question("q-1");
+    assert_eq!(host.waits_on(&turns[0].id), Some(json!("q-1")));
+    let ana = host.replies(&turns[0], &mut ana_ends, PASS).await;
+    assert_eq!((ana.state, ana.quiet), (TurnState::Done, false));
+    assert_eq!(ana.text, None, "nobody reads the word");
+    host.settled(&turns[0].request_id).await;
+    assert!(host.ordinary().is_empty());
+}
+
+#[tokio::test]
+async fn without_a_lead_by_then_one_who_heard_it_has_to_answer() {
+    let host = talk_on(8, &["ana", "ben"]).await;
+    let (_, mut ana_ends) = host.holding("ana", 1);
+    let (ben, mut ben_ends) = host.holding("ben", 2);
+    let turns = host.send("Who knows?", &[]);
+    host.replies(&turns[0], &mut ana_ends, PASS).await;
+    let mut group = host.crew.state().group(GROUP).cloned().unwrap();
+    (group.members, group.lead) = (vec!["ben".to_string()], None);
+    host.crew.upsert_group(group).unwrap();
+    host.replies(&turns[1], &mut ben_ends, PASS).await;
+    let due = host.lead_has_to_answer().await;
+    assert_eq!(due.member_id, "ben");
+    host.replies(&due, &mut ben_ends, "I do.").await;
+    assert_eq!(times(&ben, "So you answer it now."), 1);
+    host.settled(&turns[0].request_id).await;
 }
 
 #[tokio::test]
