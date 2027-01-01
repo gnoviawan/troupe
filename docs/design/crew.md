@@ -75,6 +75,11 @@ A shop owner reads these pages, not a developer. Every page of Crew, and every p
 | Add a folder, "A folder for Bima", Use this folder | grant, permission, root, workspace, mount, directory |
 | "Bima knows these folders and looks there first." | access, allowed, sandbox, scope |
 | "This is no lock", in every case | secure, protected, restricted, only these folders |
+| Projects, "Your crew knows what goes on in these.", Add projects | watched repos, context, sources, index, connect, sync |
+| "2 chats at work", "1 needs you", "Nothing right now" | running sessions, active agents, idle, 0 |
+| Everyone, of a project that the whole crew knows | global, inherited, default, shared |
+| Take away, "Your crew no longer knows label-printer" | remove, delete, unlink, disconnect |
+| "Not in Troupe any more", "Archived in Code" | missing, invalid, unknown id |
 | "Not there right now", Choose again, Take away | missing, not found, relink, remove, delete, revoke |
 | "It is called PDF, but it is something else." | invalid, corrupt, spoofed, dangerous |
 | Open, Save a copy, Open in its own app, Show the new one | preview, download, launch, default app, reload |
@@ -494,7 +499,7 @@ Snapshot scenes: `crew-apps`, `crew-apps-all`, `crew-apps-all-light`, `crew-apps
 
 ## Crew Settings
 
-The rail has Crew's own pages first: Approvals, Initiative and Apps, and Your phone when the computer offers it. Under a line, **All of Troupe** has General, Accounts and Remote access, each with an arrow, because they open Troupe's Settings window. Notifications are on General.
+The rail has Crew's own pages first: Approvals, Initiative, Projects when the computer keeps them, and Apps, and Your phone when the computer offers it. Under a line, **All of Troupe** has General, Accounts and Remote access, each with an arrow, because they open Troupe's Settings window. Notifications are on General.
 
 **Approvals** has what goes without asking, what always asks, and which devices may answer. A press on a rule opens its sheet, on a phone the whole page: whose rule it is, what it covers, its switch, and "Delete this rule", which stands only there. A device that names itself after the toolkit is called what its owner knows: "This browser on Linux" for the one in use, "Troupe on Windows" for another. An older Troupe on the computer has no lists to show, so the page says to update it and offers "How to update" and "Check again". Scenes: `crew-settings-approvals`, `crew-settings-approvals-empty`, `crew-settings-approvals-free`, `crew-settings-approvals-sometimes`, `crew-settings-approvals-waiting`, `crew-settings-approvals-rule`.
 
@@ -507,6 +512,28 @@ A site also counts as known while a mail address there does, so to remove the si
 What always asks has one sentence, `always_asks_words`, on this page, in the dialog that connects an app, in a teammate's Brain and under a group's "Without asking". It also says what it can't hold: the computer sees only what an AI sends a request for, so an AI that doesn't check first can still pay or delete. Its words name "an address that looks wrong" only when the host's list has `check_first`, whose row is "An address, link or amount that is new or looks wrong". An older host does not look for it.
 
 **Who can approve** offers "Can't approve" and "Can approve". Every device with full control can approve until that is turned off, and the switch takes away nothing else. "Watch only" stands only beside a device that really can only look.
+
+**Projects** is what the whole crew knows of Code (`crew/projects.rs`, `crew/projects/page.rs`; what they are told is in "Projects the crew knows"). "Your crew knows what goes on in these." stands over a list, whose last row is "Add projects". Troupe puts none on it by itself. A row has the name, the folder as on About, and in quiet words what goes on in Code there: "1 needs you · 2 chats at work" or "Nothing right now". It counts what the rail of Code counts, without the chats of the crew itself, which have pages of their own. Words with somebody who waits are as dark as the name. While the link is down a number stays and nothing says "Nothing right now": that reads "Checking…". A press on the row opens the project in Code, at the chat that waits when there is one. The ✕ takes it away at once. When the computer has done it, a notice says "Your crew no longer knows label-printer" and "It all stays in Code.", with **Undo**, which puts it back in its place. Under the list stands what it means, in one line: "Your crew can read there, and asks you before it changes a file." Who may change files without a question is named there, "Mia may change a file there without asking, the others ask you first.", and a group that need not ask counts as one. That the list is no lock stands once, on About.
+
+"Add projects" opens a sheet with the projects of Code that are not on the list, a tick each, and the button says how many: "Add 2 projects" (`crew/projects/sheet.rs`). More than eight have a search over them. "Add a folder" picks any folder of the computer, as Code does for a new project. One that is a project already gets its tick. Another gets a row with its tick, and becomes a project of Code only with "Add"; Code stays on the project it shows. An archived one comes back to Code that way.
+
+What is on its way says "Adding…" and counts for nobody before the computer said yes. Changes go out one list after the other, each done on the newest list, so that one from another device stays. After a lost link the next list of the computer says what came through, and only the rest goes again. A refusal puts the row back and says why in a notice, with "Try again" where that can help.
+
+| What is so | What the page says |
+|---|---|
+| nothing was picked | "None yet. Your crew doesn't know what goes on in Code." |
+| twelve are on it | "The crew can know 12 projects. Take one away first." in place of "Add projects" |
+| the device can't approve | "This device can't approve, so add projects from one that can." It may still take one away, without Undo |
+| the device can only watch | "This device can only watch. Add projects on your computer." and no ✕ |
+| a project was deleted in Code | "A project you picked", "Not in Troupe any more" |
+| a project was archived there | its name, "Archived in Code" |
+| the computer has an older Troupe | its one sentence, and no row in the rail, on Today, in Code or in first run |
+
+It is found without looking for it. **Today** has "Projects" at the end of its second column, on a phone at the end of the page (`crew/projects/places.rs`): three rows with what goes on there, and "Change projects" or "All 4 projects", which opens the page. Crew's page in Code has the same as "Projects your crew knows". While none is picked and Code has some, the two offer it: "Your crew doesn't know your projects yet. Pick some, and it knows what goes on there.", with **Pick projects** and **Not now**, which takes the offer away on this device for good. The page in Settings stays. The last step of **first run** has one line, "Your projects in Code", when Code has any, and "Open Crew" passes it by.
+
+Under "Where Mia works" the crew's projects stand first, with "Everyone" before the folder. Their menu has "Open Projects" in place of "Take away". One that Mia was given too stands there once. Mia's own projects are added in Crew as well as in Code, with "Add a project" over "Add a folder", and that menu leaves out what everyone knows.
+
+Snapshot scenes: `crew-projects`, `crew-projects-light`, `crew-projects-none`, `crew-projects-gone`, `crew-projects-full`, `crew-projects-cannot`, `crew-projects-older`, `crew-projects-adding`, `crew-projects-taken`, `crew-projects-failed`, `crew-projects-add`, `crew-projects-add-light`, `crew-projects-add-folder`, `crew-about-projects`, `code-crew-about-projects`, `code-crew-home-projects`, `crew-today-projects`, `crew-today-projects-offer`, `crew-first-apps-projects` and `crew-first-apps-projects-none`.
 
 **Your phone** connects Telegram, to write with the crew from there (`crew/phone.rs`, `crew/phone_view.rs`, `crew/phone_steps.rs`). The page has three steps: make a contact with Telegram's helper, paste its key, say hello. All three stand there from the start. A step keeps its height when it is done and the next one opens under it, so nothing moves away from under a finger. Before the first step stands what leaves the computer: "What you and your crew write there is kept by Telegram too, not only on your computer. Groups that keep to themselves stay out of it. Don't send passwords there." and "When somebody needs you, the whole request goes there: the mail, the command or the question. Of a changed file only its name and how many lines go. What a job or a routine brings goes there too, and so do files that your crew makes or an answer links." The field shows what is in it, because a person has to see what they pasted. A whole message with the key in it is as good as the key, and what has no key in it is not sent. The key leaves the field when the computer has taken it or the page is left, stays after a refusal and a lost link, and is in no log and in nothing that is saved. On a wide window each step has a code to scan, and on a phone a button opens Telegram.
 
