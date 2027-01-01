@@ -56,7 +56,8 @@ impl Call {
     }
 }
 
-/// A failed request: its error code, `NETWORK_ERROR` when it was sent and no reply came.
+/// A failed request: its error code, `NETWORK_ERROR` when it was sent and no reply came,
+/// `OUTCOME_UNKNOWN` when the reply doesn't say whether it ran.
 pub type Failure = String;
 
 /// What a reply to a session call means. A reply that does not read, or a request sent without
@@ -64,7 +65,7 @@ pub type Failure = String;
 fn fallback(reply: &Result<Value, Failure>) -> RpcResult {
     match reply {
         Ok(_) => RpcResult::Partial,
-        Err(code) if code == "NETWORK_ERROR" => RpcResult::Partial,
+        Err(code) if code == "NETWORK_ERROR" || code == "OUTCOME_UNKNOWN" => RpcResult::Partial,
         Err(_) => RpcResult::PreWrite,
     }
 }
