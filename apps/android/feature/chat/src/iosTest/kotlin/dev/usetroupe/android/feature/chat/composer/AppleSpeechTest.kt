@@ -10,7 +10,7 @@ import platform.Foundation.NSURLErrorDomain
 class AppleSpeechTest {
     @Test
     fun aPauseAsksForTheRestOnceAndGivesUpOnIt() {
-        val pace = SpeechPace(longest = Long.MAX_VALUE)
+        val pace = SpeechPace()
         pace.heard(1_000)
         pace.heard(2_000)
         assertEquals(Next.Listen, pace.next(3_499))
@@ -19,10 +19,22 @@ class AppleSpeechTest {
         assertEquals(Next.Over, pace.next(5_500))
     }
 
+    /** Whoever began to speak a moment before has not been answered yet. */
     @Test
-    fun silenceEndsASessionOnlyBeforeTheFirstWord() {
-        assertEquals(Next.Listen, SpeechPace(Long.MAX_VALUE).next(5_999))
-        assertEquals(Next.Silence, SpeechPace(Long.MAX_VALUE).next(6_000))
+    fun nobodySpokeOnlyWhenNothingComesBack() {
+        val quiet = SpeechPace()
+        assertEquals(listOf(Next.Listen, Next.AskForTheRest, Next.Listen, Next.Silence), listOf(5_999L, 6_000, 7_999, 8_000).map(quiet::next))
+
+        val late = SpeechPace()
+        assertEquals(Next.AskForTheRest, late.next(6_000))
+        late.heard(7_500)
+        assertEquals(listOf(Next.Listen, Next.Over), listOf(9_499L, 9_500).map(late::next), "words still come")
+    }
+
+    @Test
+    fun aSlowLineHasMoreTime() {
+        val pace = SpeechPace(longest = 50_000, answer = SpeechPace.ONLINE_ANSWER_MS)
+        assertEquals(listOf(Next.AskForTheRest, Next.Listen, Next.Silence), listOf(6_000L, 10_999, 11_000).map(pace::next))
     }
 
     @Test
@@ -39,6 +51,15 @@ class AppleSpeechTest {
         assertFalse(startsAnew("I dark mode to settings", "Add a dark mode to settings"))
         assertFalse(startsAnew("add", "then"))
         assertFalse(startsAnew("add a dark mode to settings", ""))
+    }
+
+    /** iOS says them as one text, in parts and as the last one. */
+    @Test
+    fun aNewSentenceDoesNotTakeThePlaceOfTheOneBefore() {
+        val text = SpeechText()
+        val said = listOf("add a dark", "add a dark mode to settings", "then", "then test it").map(text::next)
+        assertEquals(listOf(null, null, SpeechEvent.Segment("add a dark mode to settings"), null), said)
+        assertEquals("then test it", text.heard)
     }
 
     @Test
