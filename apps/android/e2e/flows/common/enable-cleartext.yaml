@@ -1,6 +1,6 @@
 # Settings > "Allow plain LAN connections" on, from Welcome ("I run my own server"), then back.
 # The switch row merges its texts into one checkable node with no text of its own, so its
-# state is read as "the checked node below Computers" (the only switch on the screen).
+# state is read as "the checked node between Computers and This phone" (the only switch there).
 appId: ${APP_ID}
 ---
 - tapOn: "I run my own server"
@@ -10,11 +10,13 @@ appId: ${APP_ID}
 - assertNotVisible:
     checked: true
     below: "Computers"
+    above: "This phone"
 - tapOn: "Allow plain LAN connections"
 - extendedWaitUntil:
     visible:
       checked: true
       below: "Computers"
+      above: "This phone"
     timeout: 5000
 - takeScreenshot: settings-cleartext-on
 - tapOn: "Back"

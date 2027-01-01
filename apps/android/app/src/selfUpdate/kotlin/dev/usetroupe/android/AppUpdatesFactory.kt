@@ -13,11 +13,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 
-/** The nightly. [unfinished]: something the person typed is still on its way. */
-internal fun createAppUpdates(app: Application, unfinished: () -> Boolean): AppUpdates = Updater(
-    feed = ReleaseFeed(BuildConfig.UPDATE_FEED),
-    phone = AndroidPhone(app, unfinished),
-    memory = UpdateMemory(TroupeDataStores.preferences(app, "updates")),
-    files = UpdateFiles(File(app.cacheDir, "update")),
-    scope = CoroutineScope(SupervisorJob() + Dispatchers.Main),
-)
+/** The staging build, which has a feed when it is the nightly. [unfinished]: something the person typed is still on its way. */
+internal fun createAppUpdates(app: Application, unfinished: () -> Boolean): AppUpdates {
+    if (BuildConfig.UPDATE_FEED.isEmpty()) return AppUpdates.None
+    return Updater(
+        feed = ReleaseFeed(BuildConfig.UPDATE_FEED),
+        phone = AndroidPhone(app, unfinished),
+        memory = UpdateMemory(TroupeDataStores.preferences(app, "updates")),
+        files = UpdateFiles(File(app.cacheDir, "update")),
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.Main),
+    )
+}

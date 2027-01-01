@@ -18,11 +18,12 @@ val ciCommit = providers.gradleProperty("troupe.commit").orNull
 // other build has no key file and keeps the per-machine debug key.
 val stagingKeystore = providers.environmentVariable("TROUPE_STAGING_KEYSTORE").orNull?.let(::file)?.takeIf { it.isFile }
 
-// Where the staging build looks for its next version: the release that job `nightly` publishes. Only a
-// build that is signed with a debug key can look elsewhere, for the update test (e2e/self-update.sh).
+// Where the nightly looks for its next version: the release that job `nightly` publishes. A staging build
+// with a debug key cannot become that version, so it looks nowhere, or where the update test
+// (e2e/self-update.sh) tells it to.
 val testFeed = providers.gradleProperty("troupe.updateFeed").orNull
 check(testFeed == null || stagingKeystore == null) { "troupe.updateFeed is for test builds, and this one has the key of the published app" }
-val updateFeed = testFeed ?: "https://github.com/gnoviawan/troupe/releases/download/android-nightly"
+val updateFeed = testFeed ?: if (stagingKeystore != null) "https://github.com/gnoviawan/troupe/releases/download/android-nightly" else ""
 
 android {
     defaultConfig {

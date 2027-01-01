@@ -69,8 +69,9 @@ permission away in Android's settings stops it too.
   draft stays. Android 11 and older ask about every update, so there it is one tap on Home or Settings.
 
 Only the `staging` build type has the code and the permissions (`app/src/selfUpdate`); every other one compiles
-`app/src/noUpdate`, and the Android workflow checks the merged manifests. `-Ptroupe.updateFeed=<url>` points a
-build without the staging key at another feed, for `e2e/self-update.sh`.
+`app/src/noUpdate`, and the Android workflow checks the merged manifests. A staging build without the staging key
+could not become the nightly, so it has no Updates on Settings, unless `-Ptroupe.updateFeed=<url>` points it at a
+feed of its own, as for `e2e/self-update.sh`.
 
 ## Staging and performance
 
