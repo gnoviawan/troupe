@@ -60,6 +60,16 @@ grep -E "Test Case|TEST EXECUTE|error:|measured" "$OUT/app.log"
 xcrun simctl spawn "$UDID" log show --last 30m --style compact --predicate 'subsystem == "dev.usetroupe.ios" AND category == "touches"' >"$OUT/touches.log" 2>&1
 xcrun simctl spawn "$UDID" log show --last 15m --style compact --info --debug --predicate 'process == "Troupe" OR process CONTAINS[c] "document"' 2>/dev/null | tail -c 60000000 | gzip >"$OUT/troupe.log.gz"
 xcrun simctl spawn "$UDID" log show --last 15m --style compact --info --debug --predicate '(process == "backboardd" OR process == "SpringBoard" OR process == "filecoordinationd") AND (eventMessage CONTAINS[c] "touch" OR eventMessage CONTAINS[c] "gesture" OR eventMessage CONTAINS[c] "cancel" OR eventMessage CONTAINS[c] "digitizer" OR process == "filecoordinationd")' 2>/dev/null | tail -c 30000000 | gzip >"$OUT/system.log.gz"
+if [ -e "$walk/no-file" ]; then
+  # A simulator can list a file that iOS then cannot open for any app. It says so before the app hears of it.
+  why="$(xcrun simctl spawn "$UDID" log show --last 30m --style compact --predicate 'process == "Troupe" AND subsystem == "com.apple.DocumentManager" AND eventMessage BEGINSWITH "Failed to create a url from bookmarkableString"' 2>/dev/null | grep -m1 -o "Failed to create a url.*")"
+  if [ -n "$why" ]; then
+    echo "::warning::SKIPPED picking a file: $why"
+  else
+    echo "::error::The picker of files stayed after a tap, and iOS gives no reason"
+    result=1
+  fi
+fi
 
 cp "$walk"/*.png "$walk"/*.txt "$OUT/" 2>/dev/null
 cp ~/Library/Logs/DiagnosticReports/Troupe-*.ips "$OUT/" 2>/dev/null
