@@ -497,6 +497,11 @@ async function twoInARow() {
       if (first?.id !== next || !second?.words.includes(SIGN))
         throw new Error(`the two messages do not stand alone: ${told(after(from, await talk()))}`)
       if (asked(SIGN).length > 0) throw new Error('they did not read the first message any more')
+      // Each has a turn for both messages now, and is one reader all the same.
+      await readBy('Ana and Bo are')
+      await goesRed('a reader for each message', /timed out/, () =>
+        pollWithin('', READING, { text: '4 teammates are reading it' }, 300)
+      )
       const reading = await snapSettled('shop-team-two-messages')
       const ends = [
         { says: KEYS },
