@@ -133,6 +133,12 @@ impl Host {
         self.step(Event::Command(Command::Call { call, kind, payload, ledgered: true }))
     }
 
+    /// The host's answer to the last write: its first run still goes on.
+    fn still_running(&mut self) {
+        let id = self.request("write")["id"].clone();
+        self.frame(json!({ "id": id, "success": true, "data": { "receipt": "in_progress" } }));
+    }
+
     /// The socket dies with `minutes` until the next one is up. What of `kind` goes out on it, and the replies.
     fn come_back_after(&mut self, minutes: u64, kind: &str) -> (usize, Vec<Output>) {
         let before = self.sent.iter().filter(|frame| frame["type"] == kind).count();
@@ -208,10 +214,39 @@ fn a_command_that_still_ran_a_while_ago_is_asked_about_again() {
     host.connect();
     host.attach();
     host.call(7, WebTerminalRequestType::Write, json!({ "terminalId": "term-1", "data": "x" }));
-    pass_minutes(45);
-    let id = host.request("write")["id"].clone();
-    host.frame(json!({ "id": id, "success": true, "data": { "receipt": "in_progress" } }));
     assert_eq!(host.come_back_after(45, "write"), (1, vec![]));
+    host.still_running();
+    assert_eq!(host.come_back_after(45, "write"), (1, vec![]));
+}
+
+/// The host said so before the computer slept, and the answer is read an hour later: by then the host can have
+/// forgotten the command.
+#[test]
+fn an_old_answer_that_a_command_still_runs_is_not_taken_for_a_new_one() {
+    let mut host = Host::new();
+    host.connect();
+    host.attach();
+    host.call(7, WebTerminalRequestType::Write, json!({ "terminalId": "term-1", "data": "x" }));
+    pass_minutes(61);
+    host.still_running();
+    let (again, replies) = host.come_back_after(0, "write");
+    assert_eq!((again, replies.len()), (0, 1));
+}
+
+/// The computer sleeps in the second before the app asks again, and the socket still looks alive after it.
+#[test]
+fn a_command_that_waits_to_ask_again_is_given_up_after_an_hour_too() {
+    let mut host = Host::new();
+    host.connect();
+    host.attach();
+    host.call(7, WebTerminalRequestType::Write, json!({ "terminalId": "term-1", "data": "x" }));
+    host.still_running();
+    let sent = host.sent.len();
+    pass_minutes(61);
+    host.now += 2.0;
+    let out = host.step(Event::Tick);
+    assert!(host.sent[sent..].iter().all(|frame| frame["type"] != "write"), "sent again");
+    assert!(matches!(&out[..], [Output::Reply { call: 7, result: Err(error) }] if error.code == "OUTCOME_UNKNOWN"), "{out:?}");
 }
 
 #[test]
