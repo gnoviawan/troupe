@@ -2,6 +2,7 @@
 //! an agent browser tab changes. The app carries each one out and, where the
 //! host answers, hands that answer back.
 
+use model::log_ids::redact_session_id;
 use model::acp::{Effect, Event};
 use serde_json::Value;
 
@@ -14,7 +15,7 @@ impl State {
     pub(crate) fn run_session_effect(&mut self, effect: Effect) -> Option<Effect> {
         match effect {
             Effect::DropSessionTranscript { session_id } => {
-                log::info!("[chat] dropping the transcript of {session_id}");
+                log::info!("[chat] dropping the transcript of {session_id}", session_id = redact_session_id(&session_id));
                 self.acp_step(Event::DropSessionTranscript(session_id));
                 None
             }
@@ -29,7 +30,7 @@ impl State {
                 None
             }
             Effect::TrackAgentTab { tab_id, session_id } => {
-                log::info!("[browser] agent tab {tab_id} belongs to {session_id}");
+                log::info!("[browser] agent tab {tab_id} belongs to {session_id}", session_id = redact_session_id(&session_id));
                 self.track_agent_tab(&tab_id, &session_id);
                 None
             }
@@ -39,7 +40,7 @@ impl State {
                 None
             }
             Effect::SetBrowserStopped { session_id, stopped } => {
-                log::info!("[browser] session {session_id} stopped={stopped}");
+                log::info!("[browser] session {session_id} stopped={stopped}", session_id = redact_session_id(&session_id));
                 self.set_browser_stopped(&session_id, stopped);
                 None
             }

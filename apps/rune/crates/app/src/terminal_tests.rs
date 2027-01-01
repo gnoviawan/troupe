@@ -1624,6 +1624,9 @@ fn typing_in_the_command_editor_asks_for_a_terminal_another_window_took() {
         refuse(&mut rt, "UNAUTHORIZED");
         assert!(crate::tests::present(&rt, "command-editor-pty-1"), "the editor is still there");
         assert_eq!(asks(&rt.state).len(), 1);
+        rt.update_if(|s, _| s.command_editor_ime("pty-1", &rune::Ime::Commit(String::new())));
+        crate::tests::polled(&mut rt);
+        assert_eq!(asks(&rt.state).len(), 1, "an input method that only ends is no use of it");
         match way {
             "a key" => press(&mut rt, rune::Key::Text("l".into()), rune::Mods::default()),
             "a paste" => {

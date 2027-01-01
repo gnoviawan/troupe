@@ -305,6 +305,8 @@ mod git_history_view;
 mod git_tests;
 mod git_view;
 mod first_run_agents;
+#[cfg(test)]
+mod followed_switch_tests;
 mod github;
 mod github_checks_view;
 mod github_handoff;

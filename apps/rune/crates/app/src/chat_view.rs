@@ -1,6 +1,7 @@
 //! What a chat tab draws: the transcript of its session from `State::chat` with the chat's
 //! composer under it, and the full-window table above everything.
 
+use model::log_ids::redact_session_id;
 use std::rc::Rc;
 
 use model::workspace::Tab;
@@ -454,7 +455,7 @@ impl State {
         if let Some(error) = self.session.chat.acp.sessions.get(session_id).and_then(|s| s.last_error.clone().flatten()) {
             self.session.chat.reader.dismissed_error.insert(session_id.to_owned(), error);
         }
-        log::info!("[chat] retry the last turn of {session_id}");
+        log::info!("[chat] retry the last turn of {session_id}", session_id = redact_session_id(&session_id));
         self.acp_step(model::acp::Event::SendPromptBlocks(session_id.to_owned(), wire, Some(model::acp::prompt::SendOptions { display_blocks: Some(display), ..Default::default() })));
         // The new bubble shows pathless chips: it keeps the restored paths for the next Retry.
         let last = self.session.chat.acp.messages.get_mut(session_id).and_then(|messages| {
