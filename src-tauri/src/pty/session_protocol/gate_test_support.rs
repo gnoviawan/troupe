@@ -267,6 +267,14 @@ impl portable_pty::Child for RunningChild {
 
 pub(super) async fn rpc_terminal() -> (Arc<crate::pty::PtyManager>, String, std::io::PipeWriter) {
     let pty = crate::web::test_pty_manager();
+    let (spawned, keep_alive) = silent_terminal(&pty).await;
+    (pty, spawned.info.id, keep_alive)
+}
+
+/// A terminal without a shell: it prints what is written to the pipe, and ends when that is dropped.
+pub(crate) async fn silent_terminal(
+    pty: &crate::pty::PtyManager,
+) -> (crate::pty::manager::SpawnedTerminal, std::io::PipeWriter) {
     let (reader, keep_alive) = std::io::pipe().unwrap();
     let spawned = pty
         .adopt_external(crate::pty::manager::ExternalTerminal {
@@ -281,7 +289,7 @@ pub(super) async fn rpc_terminal() -> (Arc<crate::pty::PtyManager>, String, std:
         })
         .await
         .unwrap();
-    (pty, spawned.info.id, keep_alive)
+    (spawned, keep_alive)
 }
 
 pub(super) fn finish(gate: &SessionGate, request_id: &str, output: String) {

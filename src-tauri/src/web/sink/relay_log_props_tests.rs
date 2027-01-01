@@ -190,6 +190,7 @@ impl World {
             }
             Step::Register | Step::Kill | Step::Reopen | Step::Restart | Step::Crash(_) => {}
         }
+        super::subs_props_tests::mirrored(&self.relay)?;
         Ok(())
     }
 

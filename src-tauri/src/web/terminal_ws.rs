@@ -1090,7 +1090,15 @@ async fn handle(
                         );
                             break;
                         }
-                        match receiver.recv().await {
+                        let received = receiver.recv().await;
+                        // Again: the claim may be gone since the wait began.
+                        if crate::commands::forwarder_should_terminate(
+                            generation,
+                            pty.claim_generation(&attached_id),
+                        ) {
+                            continue;
+                        }
+                        match received {
                             Ok(chunk) => {
                                 current_seq = chunk.seq;
                                 if send_json(
@@ -1289,6 +1297,8 @@ async fn send_error(
     .await
 }
 
+#[cfg(test)]
+mod attach_props_tests;
 #[cfg(test)]
 mod command_editor_tests;
 #[cfg(test)]
