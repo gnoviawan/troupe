@@ -59,6 +59,13 @@ class PickedUrlTest {
     }
 
     @Test
+    fun aPictureIsKnownByItsBytesAndNotByItsName() {
+        val jpeg = picture(64, 48, EncodedImageFormat.JPEG)
+        assertEquals("image/jpeg", image(read("IMG_0001", jpeg)).mimeType)
+        assertEquals("image/jpeg", image(read("saved.png", jpeg)).mimeType)
+    }
+
+    @Test
     fun aTextFileGoesAsItsWords() {
         assertEquals("# Notes", text(read("notes.md", "# Notes".encodeToByteArray())).text)
         // To iOS these are a video and nothing it knows.
