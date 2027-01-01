@@ -1,6 +1,6 @@
 //! The colour theme picker (`ThemePicker.tsx`): a panel beside the rail listing every bundled
 //! theme by family, dark then light. Hovering or arrowing onto a row previews it on the whole
-//! window; Return or a press applies it to `settings/app` (`colorTheme`, `appearanceMode`);
+//! window; Return or a press applies it to this device's look (`colorTheme`, `appearanceMode`);
 //! Escape, the ✕ or a press outside put the saved theme back.
 
 use ui::ThinBar as _;
@@ -330,19 +330,17 @@ impl State {
         let Some(tokens) = theme::by_id(id) else {
             return;
         };
-        self.theme = tokens.family.as_str();
-        self.dark = tokens.dark;
         self.close(KEY);
         let mut updates = serde_json::Map::new();
-        updates.insert("colorTheme".into(), Value::from(tokens.family.clone()));
+        updates.insert(crate::look::THEME.into(), Value::from(tokens.family.clone()));
         updates.insert(
-            "appearanceMode".into(),
+            crate::look::APPEARANCE.into(),
             Value::from(if tokens.dark { "dark" } else { "light" }),
         );
-        self.settings_step(model::settings::Event::UpdateSettings(updates));
+        self.set_look(updates);
     }
 
-    /// A shared key was read: the theme from `settings/app`, the bindings from
+    /// A shared key was read: the settings from `settings/app`, the bindings from
     /// `settings/keyboard-shortcuts`.
     pub(crate) fn shared_loaded(&mut self, shared: Shared, value: Option<Value>) {
         match shared {
