@@ -48,6 +48,8 @@ pub(crate) struct TalkUi {
     /// Whether a talk on screen was long when it opened (`crew_long_talk_tick`).
     pub(super) long: BTreeMap<crate::composer::Host, bool>,
     pub(super) steady: super::talk::steady::Steady,
+    /// Whether this computer draws the signs of who reads a message (`ui::base::emoji::can_draw`).
+    pub(super) draws_signs: std::cell::OnceCell<bool>,
     beat: f64,
 }
 

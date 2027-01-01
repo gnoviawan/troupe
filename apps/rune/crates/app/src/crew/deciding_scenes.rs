@@ -37,6 +37,18 @@ pub fn three_light(s: &mut State) {
     s.dark = false;
 }
 
+/// `--scene crew-group-deciding-pair`: two read it, and Raka had nothing to add.
+pub fn two(s: &mut State) {
+    let entries = [message(ASK, &json!([])), decides(2, "Nina"), passed(3, "Raka"), decides(4, "Mia"), passed(5, "Bima")];
+    show(s, &entries, 2);
+}
+
+/// `--scene crew-group-deciding-many-light`.
+pub fn many_light(s: &mut State) {
+    many(s);
+    s.dark = false;
+}
+
 /// `--scene crew-group-deciding-many`: eight read it, of whom two wait for a place.
 pub fn many(s: &mut State) {
     show(s, &[], 8);
@@ -92,6 +104,12 @@ pub fn stopped(s: &mut State) {
 /// `--scene code-crew-group-deciding`.
 pub fn three_code(s: &mut State) {
     crate::crew::code_scenes::group_tab(s, three);
+}
+
+/// `--scene code-crew-group-deciding-light`.
+pub fn three_code_light(s: &mut State) {
+    three_code(s);
+    s.dark = false;
 }
 
 /// `--scene code-crew-group-deciding-many`.
