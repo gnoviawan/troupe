@@ -132,7 +132,8 @@ pub(super) fn strip<S: 'static>(
     let effort = match options.effort {
         Some(effort) => controls.effort(effort, width - 2.0 * PX, layer),
         None => {
-            let none = if spec.pinned_name.is_empty() { "" } else { "No effort levels for this model" };
+            let unknown = spec.pinned_name.is_empty() || spec.picks_for.as_ref().is_some_and(|picks| !picks.options_known);
+            let none = if unknown { "" } else { "No effort levels for this model" };
             row().key(format!("{key}-no-effort")).w_full().h(scale.row()).items_center().child(text(none).font(scale.words()).color(c.muted_foreground).single_line().truncate())
         }
     };

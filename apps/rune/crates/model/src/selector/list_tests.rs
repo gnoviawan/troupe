@@ -74,6 +74,7 @@ fn panel(ui: &PanelUiState, own: &[CatalogModel], value: &str) -> PanelProjectio
         update_agent_ids: &BTreeSet::new(),
         known_catalog: &|id| (id == CODEX).then(codex),
         cached_options_of: &|_| Vec::new(),
+        usual: None,
     })
 }
 
@@ -237,6 +238,7 @@ fn a_search_names_the_agents_whose_models_were_never_listed() {
             update_agent_ids: &BTreeSet::new(),
             known_catalog: &|id| (codex_listed && id == CODEX).then(codex),
             cached_options_of: &|_| Vec::new(),
+            usual: None,
         });
         p.unsearched.into_iter().map(|t| t.name).collect::<Vec<_>>()
     };
@@ -297,4 +299,78 @@ fn an_effort_step_skips_a_refused_level_and_stops_at_the_ends() {
     assert_eq!(step(Some("high"), false), to("low"));
     assert_eq!((step(Some("high"), true), step(Some("low"), false)), (None, None));
     assert!(step_effort(&[], true).is_none());
+}
+
+/// [`panel`] where a pick may also be no model. `codex` is what is known of the other agent's models.
+fn usual_panel(ui: &PanelUiState, usual: &super::Usual, own: Option<&[CatalogModel]>, codex: Option<ModelCatalog>) -> PanelProjection {
+    let configs = [stored(CLAUDE, "Claude"), stored(CODEX, "ChatGPT")];
+    let entries = [ready(CLAUDE, "Claude"), ready(CODEX, "ChatGPT")];
+    let option = own.map(|own| json!({ "id": "model", "options": own }));
+    project_panel(&PanelInputs {
+        ui,
+        is_draft: true,
+        current_config_id: Some(CLAUDE),
+        armed_config_id: None,
+        blocked: false,
+        installing_config_id: None,
+        entries: &entries,
+        agent_configs: &configs,
+        model_option: option.as_ref(),
+        model_value: None,
+        live_catalog: None,
+        live_values: &BTreeMap::new(),
+        effective_options: &[],
+        model_status: None,
+        other_catalog: codex,
+        other_error: None,
+        favorites: &[],
+        update_agent_ids: &BTreeSet::new(),
+        known_catalog: &|_| None,
+        cached_options_of: &|_| Vec::new(),
+        usual: Some(usual),
+    })
+}
+
+/// The rows by name, with a star at the one in use.
+fn rows_of(p: &PanelProjection) -> Vec<String> {
+    p.rows()
+        .map(|row| match row {
+            ListRow::Model(m) => format!("{}{}", m.name(), if m.active { "*" } else { "" }),
+            ListRow::Agent(tab) => tab.name.clone(),
+        })
+        .collect()
+}
+
+#[test]
+fn the_usual_model_is_the_first_row_of_every_agent() {
+    let usual = super::Usual { name: "Its usual model".into(), picked: true, unlisted: None };
+    let mut ui = PanelUiState::default();
+    let own = [model("Opus"), model("Sonnet")];
+    assert_eq!(rows_of(&usual_panel(&ui, &usual, Some(&own), None)), ["Its usual model*", "Opus", "Sonnet"]);
+    let codex = ModelCatalog { id: "model".into(), source: CatalogSource::Config, options: vec![model("GPT-5")], current_value: None };
+    ui.show(Some(CODEX.to_owned()));
+    let p = usual_panel(&ui, &usual, Some(&own), Some(codex));
+    assert_eq!(rows_of(&p), ["Its usual model", "GPT-5"], "nobody thinks with this one yet");
+    let row = p.rows().next().expect("a row");
+    assert!(matches!(row, ListRow::Model(m) if m.model.value.is_empty() && m.config_id.as_deref() == Some(CODEX)));
+}
+
+#[test]
+fn the_usual_model_can_be_picked_where_the_others_are_not_known() {
+    let words = "Codex didn't list any models.";
+    let usual = super::Usual { name: "Its usual model".into(), picked: false, unlisted: Some(super::Unlisted { words: words.into(), can_retry: true }) };
+    let mut ui = PanelUiState::default();
+    let unlisted = PanelView::Unlisted(super::Unlisted { words: words.into(), can_retry: true });
+    for view in [None, Some(CODEX.to_owned())] {
+        ui.show(view);
+        let p = usual_panel(&ui, &usual, None, None);
+        assert_eq!((rows_of(&p), &p.view), (vec!["Its usual model".to_owned()], &unlisted));
+    }
+    ui.show(Some(CODEX.to_owned()));
+    let reading = super::Usual { unlisted: None, ..usual };
+    let p = usual_panel(&ui, &reading, None, None);
+    assert!(matches!(p.view, PanelView::Loading { .. }));
+    assert_eq!(rows_of(&p), ["Its usual model"], "nobody has to wait for the list");
+    ui.set_query("usual".into());
+    assert_eq!(rows_of(&usual_panel(&ui, &reading, None, None)), Vec::<String>::new());
 }

@@ -646,32 +646,6 @@ pub fn set_member_field(member: &CrewMemberView, key: &str, field: Value) -> Val
     value
 }
 
-/// A string brain config option (`brain.configOptions.<key>`).
-#[must_use]
-pub fn brain_config_value<'a>(member: &'a CrewMemberView, key: &str) -> Option<&'a str> {
-    member
-        .rest
-        .get("brain")?
-        .get("configOptions")?
-        .get(key)?
-        .as_str()
-}
-
-/// `member` with one string brain config option changed, preserving its agent id and every
-/// option the About page does not know.
-#[must_use]
-pub fn set_brain_config(member: &CrewMemberView, key: &str, pick: &str) -> Value {
-    let mut value = member_json(member);
-    let mut brain = value
-        .get("brain")
-        .filter(|v| v.is_object())
-        .cloned()
-        .unwrap_or_else(|| serde_json::json!({}));
-    brain["configOptions"][key] = Value::from(pick);
-    value["brain"] = brain;
-    value
-}
-
 /// The longest memory note the host accepts, in Unicode characters.
 pub const MAX_MEMORY_NOTE_CHARS: usize = 500;
 /// How many notes the Memory tab shows before its "Show more" row.

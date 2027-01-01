@@ -64,6 +64,49 @@ fn pinned_end(spec: &SelectorSpec<'_>) -> Option<f32> {
     (now.round() as i32 == width).then_some(right as f32)
 }
 
+/// What the chip says after its glyph: the model, its effort, the account's dot, and the arrow
+/// that tells it opens.
+pub fn chip_words(t: &Tokens, spec: &SelectorSpec<'_>, room: ChipRoom) -> Vec<El> {
+    let c = &t.colors;
+    // The phone text floor: `text-sm` reads 15/24 on a touch phone.
+    let font = if spec.phone_sheet { TEXT_TOUCH } else { TEXT_XS };
+    let name = room.name.then(|| text(spec.pill_label.clone()).font(font).color(c.foreground).single_line().truncate().min_w(0.0));
+    let effort = spec.effort_name.as_ref().filter(|_| room.effort && !spec.armed);
+    let effort = effort.map(|effort| text(effort.clone()).font(font).color(c.muted_foreground).single_line());
+    let dot = spec.account.as_ref().and_then(|a| chip_dot(t, a));
+    let arrow = (!spec.armed).then(|| chevron(c.muted_foreground));
+    [name, effort, dot, arrow].into_iter().flatten().collect()
+}
+
+/// `trigger` with the panel it opens, while `spec` says it is open. The panel and the option
+/// flyouts mount in the window's own layer: a composer in a split pane is clipped to the pane, and
+/// what sits beside it draws later.
+pub fn selector_popover<S: 'static>(
+    t: &'static Tokens,
+    spec: &SelectorSpec<'_>,
+    trigger: El,
+    hooks: &SelectorHooks<S>,
+    on_close: impl Fn(&mut S) + Clone + 'static,
+) -> El {
+    let mut mounted = Vec::new();
+    let mut flyouts = Vec::new();
+    let panel = selector_panel(t, spec, hooks, &mut flyouts);
+    let trigger = Popover::new(format!("{}-agent-menu", spec.key), trigger)
+        .label(if spec.crew_words() { "AI and model" } else { "Agent and model selector" })
+        .width(PANEL_WIDTH + 2.0)
+        .padding(0.0)
+        .placement(if spec.opens_below { Placement::BottomEnd } else { Placement::TopEnd })
+        .open(spec.open)
+        .end_at(pinned_end(spec).filter(|_| spec.open))
+        .child(panel)
+        .on_close(on_close)
+        .build(t, &mut mounted);
+    if spec.open {
+        mounted.extend(flyouts);
+    }
+    mounted.into_iter().fold(trigger, |trigger, e| trigger.portal(PANELS, e))
+}
+
 /// The composer's agent and model chip with its panel (on the phone it opens the sheet), and the
 /// cancel button when a mid-chat switch is armed. `room` says what of its words fits.
 pub fn selector_chip<S: 'static>(
@@ -84,14 +127,13 @@ pub fn selector_chip<S: 'static>(
         Some(a) if a.dot != ChipDot::Ok => format!("{}. {}", spec.pill_aria, a.aria),
         _ => spec.pill_aria.clone(),
     };
-    let account_dot = spec.account.as_ref().and_then(|a| chip_dot(t, a));
     let words = match &spec.effort_name {
         Some(effort) if !spec.armed => format!("{} {effort}", spec.pill_label),
         _ => spec.pill_label.clone(),
     };
     let trigger = if spec.phone_sheet {
         let on = hooks.act.clone();
-        let mut pill = row()
+        let pill = row()
             .key(format!("{}-agent", spec.key))
             .role("button")
             .label(label)
@@ -109,29 +151,12 @@ pub fn selector_chip<S: 'static>(
             .hover(c.foreground.alpha(0.06)).press(c.foreground.alpha(crate::base::button::GHOST_PRESS))
             .disabled(spec.disabled)
             .child(chip_glyph(14.0))
-            // The phone text floor: `text-sm` reads 15/24 on a touch phone.
-            .children(room.name.then(|| text(spec.pill_label.clone()).font(TEXT_TOUCH).color(c.foreground).single_line().truncate().min_w(0.0)));
-        if !spec.armed
-            && room.effort
-            && let Some(effort) = &spec.effort_name
-        {
-            pill = pill.child(
-                text(effort.clone())
-                    .font(TEXT_TOUCH)
-                    .color(c.muted_foreground)
-                    .single_line(),
-            );
+            .children(chip_words(t, spec, room));
+        if spec.disabled {
+            pill
+        } else {
+            pill.on_press(move |s: &mut S, tx: &mut Tx| on(s, SelectorAct::OpenSheet, tx))
         }
-        pill = pill.children(account_dot);
-        if !spec.armed {
-            pill = pill.child(chevron(c.muted_foreground));
-        }
-        if !spec.disabled {
-            pill = pill.on_press(move |s: &mut S, tx: &mut Tx| {
-                on(s, SelectorAct::OpenSheet, tx);
-            });
-        }
-        pill
     } else {
         let on = hooks.act.clone();
         let next_open = !spec.open;
@@ -141,46 +166,13 @@ pub fn selector_chip<S: 'static>(
             .max_w(CHIP_MAX_W)
             .disabled(spec.disabled)
             .child(chip_glyph(14.0))
-            .children(room.name.then(|| text(spec.pill_label.clone()).font(TEXT_XS).color(c.foreground).single_line().truncate().min_w(0.0)));
-        if !spec.armed
-            && room.effort
-            && let Some(effort) = &spec.effort_name
-        {
-            pill = pill.child(
-                text(effort.clone())
-                    .font(TEXT_XS)
-                    .color(c.muted_foreground)
-                    .single_line(),
-            );
-        }
-        pill = pill.children(account_dot);
-        if !spec.armed {
-            pill = pill.child(chevron(c.muted_foreground));
-        }
+            .children(chip_words(t, spec, room));
         if !spec.disabled {
             pill = pill.on_press(move |s: &mut S, tx: &mut Tx| {
                 on(s, SelectorAct::Open(next_open), tx);
             });
         }
-        // The panel and the option flyouts mount in the window's own layer: a composer in a split
-        // pane is clipped to the pane, and what sits beside it draws later.
-        let mut mounted = Vec::new();
-        let mut flyouts = Vec::new();
-        let panel = selector_panel(t, spec, hooks, &mut flyouts);
-        let trigger = Popover::new(format!("{}-agent-menu", spec.key), pill)
-            .label("Agent and model selector")
-            .width(PANEL_WIDTH + 2.0)
-            .padding(0.0)
-            .placement(if spec.opens_below { Placement::BottomEnd } else { Placement::TopEnd })
-            .open(spec.open)
-            .end_at(pinned_end(spec).filter(|_| spec.open))
-            .child(panel)
-            .on_close(on_close)
-            .build(t, &mut mounted);
-        if spec.open {
-            mounted.extend(flyouts);
-        }
-        mounted.into_iter().fold(trigger, |trigger, e| trigger.portal(PANELS, e))
+        selector_popover(t, spec, pill, hooks, on_close)
     };
 
     let trigger = if room.name { trigger } else { trigger.help(words) };
@@ -237,8 +229,8 @@ pub(super) fn search_bar<S: 'static>(t: &'static Tokens, spec: &SelectorSpec<'_>
     let no_text = spec.search_edit.text.is_empty();
     let mut input = text_input(spec.search_edit, if scale.touch { TEXT_BASE } else { TEXT_XS })
         .key(format!("{}-selector-search", spec.key))
-        .label("Search all providers")
-        .placeholder("Search all providers…", c.muted_foreground)
+        .label(format!("Search all {}", spec.providers()))
+        .placeholder(format!("Search all {}…", spec.providers()), c.muted_foreground)
         .color(c.foreground)
         .w_full()
         .on_edit_menu(rune::edit_access(move |s: &mut S| edit_access(s)))
