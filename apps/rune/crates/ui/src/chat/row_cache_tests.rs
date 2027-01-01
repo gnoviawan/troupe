@@ -23,6 +23,7 @@ struct S {
     picture: Option<Image>,
     copied: Option<String>,
     flash: Option<(String, NoteColor)>,
+    marks: std::collections::HashMap<String, NoteColor>,
     ticks: usize,
     views: Cell<usize>,
     /// The pane the transcript is drawn in, which the table full view's handler captures.
@@ -51,7 +52,7 @@ fn view(s: &S, _cx: &mut Cx<S>) -> El {
         worktree_card: |_, _, _| None,
         select: |_, _, _| {},
         note_flash: |s: &S, _| s.flash.clone(),
-        note_marks: |_, _| Default::default(),
+        note_marks: |s: &S, _| s.marks.clone(),
         message_sheet: |_, _, _| {},
         keeps_notes: |_, _| true,
         has_selection: |_, _| false,
@@ -259,6 +260,18 @@ fn a_note_flash_tints_its_row_without_building_it() {
     assert_eq!(bordered(&rt), 0);
     assert_eq!(builds_after(&mut rt, |s| s.flash = Some(("m1".to_owned(), NoteColor::Amber))), 0);
     assert_eq!(bordered(&rt), 1);
+    no_stale_rows();
+}
+
+#[test]
+fn a_note_mark_tints_its_row_without_building_it() {
+    let mut rt = chat(S::default());
+    let t = theme::tokens("termul", false);
+    let ink = super::user_chips::note_hue(t, NoteColor::Amber);
+    let tinted = |rt: &Runtime<S>| rt.elements().iter().filter(|e| !e.exiting && e.fill == ink.alpha(0.06)).count();
+    assert_eq!(tinted(&rt), 0);
+    assert_eq!(builds_after(&mut rt, |s| s.marks = [("m1".to_owned(), NoteColor::Amber)].into()), 0);
+    assert_eq!(tinted(&rt), 1, "the marked row wears the note tint");
     no_stale_rows();
 }
 
