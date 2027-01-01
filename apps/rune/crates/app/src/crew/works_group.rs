@@ -153,6 +153,8 @@ struct Way {
     until: Option<f64>,
     /// The answer is in the talk, which has drawn it by now, and the card with it.
     drawn: bool,
+    /// The talk was sent there, and has drawn that.
+    there: bool,
 }
 
 /// What the row over a talk knows of the cards in it.
@@ -173,7 +175,12 @@ pub(crate) struct RowUi {
 impl RowUi {
     /// Show the card of the job `id`, once its talk is on screen and read that far.
     pub(super) fn go(&mut self, id: String) {
-        self.way = Some(Way { id, pages: 0, until: None, drawn: false });
+        self.way = Some(Way { id, pages: 0, until: None, drawn: false, there: false });
+    }
+
+    /// Whether a talk goes to a card.
+    pub(super) fn goes(&self) -> bool {
+        self.way.is_some()
     }
 }
 
@@ -320,6 +327,9 @@ impl State {
     /// its answer is read. True when it moved.
     pub(crate) fn crew_work_way_tick(&mut self, tx: &mut Tx) -> bool {
         let Some(way) = self.crew_ui.works.row.way.take() else { return false };
+        if way.there {
+            return true;
+        }
         let Some(work) = self.crew_ui.works.list.get(&way.id) else { return false };
         // They went on to another page.
         if !self.talk_is_open(work) {
@@ -363,6 +373,9 @@ impl State {
             if way.drawn {
                 // The head, since a long card in the middle would have its title over the top.
                 show(tx, head);
+                // Rows that are far away are laid out as long as there is a way.
+                self.crew_ui.works.row.way = Some(Way { there: true, ..way });
+                tx.wake_at(self.now);
                 return true;
             }
             // Code draws only the rows near what shows.

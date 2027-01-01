@@ -17,6 +17,7 @@ mod fences;
 mod formulas;
 mod gallery;
 mod highlight;
+mod kept;
 mod links;
 mod mermaid;
 pub(crate) mod probe;
@@ -29,6 +30,8 @@ mod table;
 mod action_tests;
 #[cfg(test)]
 mod fences_tests;
+#[cfg(test)]
+mod kept_tests;
 #[cfg(test)]
 mod links_tests;
 #[cfg(test)]
@@ -70,6 +73,7 @@ pub use cards::{CardAsk, CardCall, CardEdit, CardHooks, CardPage, CardPageFace, 
 pub use chips::{EXPLICIT_SCHEME, LinkChipView, bare_urls, rewrite_chips};
 pub use fences::{PLAN_LANGUAGE, agent_prose, normalize_plan_fence_boundary, strip_empty_fences, strip_plan_fences};
 pub use highlight::{highlighter, recut};
+pub use kept::{Kept, kept_prose};
 pub use links::{FILE_SCHEME, LinkTarget, classify, find_paths, link_file_paths};
 pub use mermaid::{DIAGRAM_ZOOM, DiagramHooks, ZoomedDiagram, diagram_svg, diagram_zoom, fullscreen_fit, wake_on_web_diagrams};
 pub(crate) use mermaid::diagram_controls;

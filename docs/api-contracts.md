@@ -2870,7 +2870,7 @@ ends, so show these words in its place until then:
 The words are the member's own since its last tool call, which is what `text` will be if the
 turn ends there. Thinking, tool output and what a sub-agent says are never in it. The last word
 is held back until it is whole, and nothing more is sent once the words hold something that
-looks like a secret. All turns of a group share one delta, at most one every 400 ms, with
+looks like a secret. All turns of a group share one delta, at most one every 50 ms, with
 `entries: []` for a client that does not know `live`. When the entry of a turn is no longer
 `running`, drop its words: the host sends no `live` for that. The words are never stored.
 

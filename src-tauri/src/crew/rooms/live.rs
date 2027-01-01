@@ -28,8 +28,14 @@ use super::store::cut;
 use super::{pass, watch};
 use crate::crew::secrets::contains_secret;
 
-/// The least time between two deltas with words.
-pub(super) const EVERY: Duration = Duration::from_millis(400);
+/// The least time between two deltas with words. So short that they come in
+/// like those of a chat, which sends each piece as the agent gives it: a fast
+/// one gives 30 a second. A delta has about 210 bytes around its words, and a
+/// piece of a chat about 200, so a group costs a phone no more than the chat.
+///
+/// The check does not depend on it: no word is sent before it is whole and was
+/// read with what stands before it ([`Words::check`]).
+pub(super) const EVERY: Duration = Duration::from_millis(50);
 
 /// How far before new words the check for a secret begins, in bytes. A secret
 /// is known by the few words before it.
