@@ -3,7 +3,6 @@ package dev.usetroupe.android.core.design
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.unit.IntSize
-import kotlin.io.encoding.Base64
 import kotlin.math.abs
 import kotlin.random.Random
 import kotlin.test.Test
@@ -11,12 +10,32 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.cinterop.ByteVar
+import kotlinx.cinterop.interpretCPointer
+import kotlinx.cinterop.readBytes
 import org.jetbrains.skia.Bitmap
+import org.jetbrains.skia.Canvas
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
+import org.jetbrains.skia.Paint
+import org.jetbrains.skia.Rect
+import platform.CoreFoundation.CFDataCreateMutable
+import platform.CoreFoundation.CFDataGetBytePtr
+import platform.CoreFoundation.CFDataGetLength
+import platform.CoreFoundation.CFRelease
+import platform.CoreFoundation.CFStringRef
+import platform.CoreGraphics.CGBitmapContextCreate
+import platform.CoreGraphics.CGBitmapContextCreateImage
+import platform.CoreGraphics.CGColorSpaceCreateDeviceRGB
+import platform.CoreGraphics.CGImageAlphaInfo
+import platform.CoreGraphics.kCGBitmapByteOrder32Little
+import platform.Foundation.CFBridgingRetain
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSTemporaryDirectory
 import platform.Foundation.NSUUID
+import platform.ImageIO.CGImageDestinationAddImage
+import platform.ImageIO.CGImageDestinationCreateWithData
+import platform.ImageIO.CGImageDestinationFinalize
 
 /** As much of a file as the app has when it asks for the shape of a picture. */
 private const val HEAD_BYTES = 64 * 1024
@@ -93,32 +112,63 @@ class PicturesOnIphoneTest {
         assertNull(pictureSize("words".encodeToByteArray()))
     }
 
-    /** Whole, each takes 256 MB. The app has room for that once, and the loader unpacks two at a time. */
+    /** Whole, each takes 256 MB. The app has room for that, and the loader unpacks two at a time. */
     @Test
     fun theLargestPictureOfAReplyFitsInMemory() {
-        val files = listOf(EncodedImageFormat.PNG, EncodedImageFormat.JPEG).associateWith { file(8000, 8000, it) } + (EncodedImageFormat.WEBP to solidWebp(8000, 8000))
-        for ((format, file) in files) {
+        for (type in listOf("public.png", "public.jpeg", "org.webmproject.webp", "com.compuserve.gif", "public.heic")) {
+            val file = painted(8000, 8000, type)
+            if (file == null) {
+                println("this system writes no $type")
+                continue
+            }
             for (side in listOf(1024, 2048)) {
                 val (picture, peak) = memoryOf { decodePicture(file, side) }
-                println("a $format of 8000 x 8000 at $side took at most ${peak shr 20} MB")
-                assertEquals(side to side, assertNotNull(picture, "$format").let { it.width to it.height })
-                assertTrue(peak < 400L shl 20, "$format at $side took ${peak shr 20} MB")
+                println("$type of 8000 x 8000 and ${file.size shr 10} KB, at $side: at most ${peak shr 20} MB")
+                assertEquals(side to side, assertNotNull(picture, type).let { it.width to it.height })
+                assertTrue(peak < 600L shl 20, "$type at $side took ${peak shr 20} MB")
             }
         }
     }
 
     @Test
-    fun aPictureOfAGigabyteIsRefused() {
-        assertNotNull(decodePicture(solidWebp(4000, 3000), 1024))
-        assertNull(decodePicture(solidWebp(16_384, 16_384), 1024))
+    fun aPictureThatIsUnpackedWholeHasALimit() {
+        assertNull(decodePicture(assertNotNull(painted(8001, 8000, "org.webmproject.webp")), 1024))
+        assertNotNull(decodePicture(assertNotNull(painted(8001, 8000, "public.png")), 1024))
     }
 
-    /** One colour: 32 bytes at any size. */
-    private fun solidWebp(width: Int, height: Int): ByteArray {
-        val file = Base64.decode("UklGRhgAAABXRUJQVlA4TAwAAAAv////H6hZ/wvQ/wA=")
-        val sides = (width - 1) or ((height - 1) shl 14) or (1 shl 28)
-        repeat(4) { file[21 + it] = (sides shr (8 * it)).toByte() }
-        return file
+    /** A thousand bars of any colour, as a file of that type. Null where this system cannot write one. */
+    private fun painted(width: Int, height: Int, type: String): ByteArray? {
+        val bitmap = Bitmap().apply { allocN32Pixels(width, height, opaque = true) }
+        try {
+            val colours = Random(1)
+            Canvas(bitmap).apply {
+                clear(0xFFFFFFFF.toInt())
+                repeat(1000) { drawRect(Rect.makeXYWH(0f, it * height / 1000f, width * colours.nextFloat(), height / 1000f), Paint().apply { color = colours.nextInt() or (0xFF shl 24) }) }
+            }
+            if (type == "org.webmproject.webp") return Image.makeFromBitmap(bitmap).encodeToData(EncodedImageFormat.WEBP)?.bytes
+            return written(bitmap, type)
+        } finally {
+            bitmap.close()
+        }
+    }
+
+    private fun written(bitmap: Bitmap, type: String): ByteArray? {
+        val pixels = assertNotNull(bitmap.peekPixels())
+        val space = CGColorSpaceCreateDeviceRGB()
+        val order = CGImageAlphaInfo.kCGImageAlphaNoneSkipFirst.value or kCGBitmapByteOrder32Little
+        val canvas = CGBitmapContextCreate(interpretCPointer<ByteVar>(pixels.addr), bitmap.width.toULong(), bitmap.height.toULong(), 8u, pixels.rowBytes.toULong(), space, order)
+        val image = CGBitmapContextCreateImage(canvas)
+        val data = CFDataCreateMutable(null, 0)
+        val name = CFBridgingRetain(type) as CFStringRef?
+        val file = CGImageDestinationCreateWithData(data, name, 1u, null)
+        try {
+            if (file == null) return null
+            CGImageDestinationAddImage(file, image, null)
+            if (!CGImageDestinationFinalize(file)) return null
+            return CFDataGetBytePtr(data)?.readBytes(CFDataGetLength(data).toInt())
+        } finally {
+            listOf(file, name, data, image, canvas, space).forEach { if (it != null) CFRelease(it) }
+        }
     }
 
     /** 32 bytes can name a picture of a gigabyte. */

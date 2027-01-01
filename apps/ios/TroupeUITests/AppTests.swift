@@ -84,7 +84,7 @@ final class AppTests: XCTestCase {
             rest(1)
             // The sheet of the models, from the open composer.
             try press("Message")
-            try press("Claude Code")
+            try press("Model, ")
             try need("More agents")
             try covered("Chat menu")
             swipeBack()

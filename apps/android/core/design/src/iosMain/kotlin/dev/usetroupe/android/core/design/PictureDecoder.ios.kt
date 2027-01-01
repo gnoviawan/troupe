@@ -50,12 +50,14 @@ import platform.ImageIO.kCGImageSourceThumbnailMaxPixelSize
 /** A drawing runs to its end here, with up to six layers ([skiaSvg]): 25 MB at this size, 100 MB at twice that. */
 internal actual val mostSvgPx = 1024
 
-/**
- * ImageIO unpacks a JPEG small from the start, and any other picture whole first: 32 bytes can name one of a gigabyte.
- * 64 million pixels take 256 MB. Every photo of a phone and a picture of a very long page have fewer.
- */
+/** Whole, 64 million pixels take 256 MB, and a small file can name many more. A photo of a phone has at most 50 million, or is a JPEG. */
 private const val MOST_PIXELS = 64_000_000L
-private const val MOST_JPEG_PIXELS = 4 * MOST_PIXELS
+
+/** ImageIO makes these small while it reads them: 64 million pixels took 30 MB. */
+private const val MOST_STREAMED_PIXELS = 4 * MOST_PIXELS
+
+/** Byte 28 of a PNG says whether its lines come in seven rounds, which have to be gathered first. */
+private fun ByteArray.isStreamed(type: Any?): Boolean = type == "public.jpeg" || (type == "public.png" && getOrNull(28) == 0.toByte())
 
 internal actual fun pictureSize(head: ByteArray): IntSize? = head.asPicture(read = ::statedSize) ?: head.asPicture(whole = false, ::statedSize)
 
@@ -75,8 +77,8 @@ private fun statedSize(source: CGImageSourceRef): IntSize? {
 /** ImageIO reads what the phone's own photos are in, HEIC too, and makes them small while it unpacks them. */
 actual fun decodeSampledImage(bytes: ByteArray, maxPx: Int): ImageBitmap? = bytes.asPicture { source ->
     val size = statedSize(source) ?: return@asPicture null
-    val isJpeg = CFBridgingRelease(CFRetain(CGImageSourceGetType(source))) == "public.jpeg"
-    if (size.width.toLong() * size.height > if (isJpeg) MOST_JPEG_PIXELS else MOST_PIXELS) return@asPicture null
+    val most = if (bytes.isStreamed(CFBridgingRelease(CFRetain(CGImageSourceGetType(source))))) MOST_STREAMED_PIXELS else MOST_PIXELS
+    if (size.width.toLong() * size.height > most) return@asPicture null
     val options = CFDictionaryCreateMutable(null, 3, kCFTypeDictionaryKeyCallBacks.ptr, kCFTypeDictionaryValueCallBacks.ptr)
     val longEdge = CFBridgingRetain(NSNumber(int = maxPx))
     CFDictionaryAddValue(options, kCGImageSourceCreateThumbnailFromImageAlways, kCFBooleanTrue)
