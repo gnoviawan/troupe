@@ -35,8 +35,6 @@ const STOP_PHONE: f32 = 44.0;
 const STOP: f32 = 28.0;
 /// How wide Stop is on a desktop, at most.
 const STOP_WIDE: f32 = 56.0;
-/// The space in it beside its word.
-const STOP_SIDE: f32 = 8.0;
 
 /// Whether the member of `turn` did something already that is not words.
 pub(in crate::crew) fn has_begun(s: &State, room: &GroupRoom, turn: &Turn) -> bool {
@@ -101,21 +99,22 @@ fn words(p: &Page, words: String) -> El {
     if p.phone { words.grow(1.0) } else { words }
 }
 
-/// `who` stands at the left, then the `words`, and `end` after them. `is_last` when the answer that takes
+/// `who` stands at the left, then the `words`, and `end` after them. Without words, `end` is in the line
+/// of the faces in Code too, where words have a line of their own. `is_last` when the answer that takes
 /// this place has Copy under it, on a phone.
 fn place(p: &Page, who: El, words: Option<El>, end: Option<El>, is_last: bool) -> El {
     let look = p.look();
     let said = row().key("words").w_full().min_w(0.0).gap(8.0).items_center();
     let said = if p.phone && words.is_none() { said.justify_end() } else { said };
-    // Under the faces, Stop begins where they do.
-    let end = if look.code && !p.phone && words.is_none() { end.map(|end| end.ml(-STOP_SIDE)) } else { end };
+    let has_words = words.is_some();
     let said = said.children(words).children(end);
     if look.code {
         // The faces stand where the face and the name of the first answer come.
         let high = look.prose().line_height;
         let place = is_last.then(|| el().key("copy-place").h(talk::COPY_PHONE));
-        let parts = [said.min_h(high)].into_iter().chain(place).collect();
-        let block = talk::under_line(row().min_h(look.face()).items_center().child(who), parts);
+        let line = row().w_full().min_h(look.face()).gap(12.0).items_center().child(who);
+        let (line, under) = if has_words { (line, said.min_h(high)) } else { (line.child(said.grow(1.0)), el().key("line").h(high)) };
+        let block = talk::under_line(line, [under].into_iter().chain(place).collect());
         return if is_last { block.pb(look.room()) } else { block };
     }
     let waits = row().w_full().min_h(look.face()).gap(12.0).items_center().child(who).child(said.grow(1.0));
@@ -159,12 +158,7 @@ fn signs<'a>(room: &'a Room, turns: &[&Turn], job: impl Fn(&'a str) -> &'a str) 
 fn room_for_readers(p: &Page) -> f32 {
     let look = p.look();
     let talk = rune::memo::layout_size(&ui::chat::scroll_key(&p.talk)).map(|[width, _]| width).or_else(super::super::page::window_width);
-    // In Code Stop has a line of its own.
-    let stop = match p.phone {
-        _ if look.code => 0.0,
-        true => STOP_PHONE + 12.0,
-        false => STOP_WIDE + 12.0,
-    };
+    let stop = 12.0 + if p.phone { STOP_PHONE } else { STOP_WIDE };
     talk.map_or(f32::INFINITY, |talk| (talk - 2.0 * look.side()).min(look.column()) - stop)
 }
 
@@ -195,7 +189,7 @@ fn faces(p: &Page, turns: &[&Turn]) -> El {
 
 /// The line is no higher for the button: on a phone it is an icon at the end of it, as Skip is.
 fn stop(p: &Page, ids: Vec<String>) -> El {
-    let (group, high) = (p.group.id.clone(), if p.look().code { p.look().prose().line_height } else { p.look().face() });
+    let (group, high) = (p.group.id.clone(), p.look().face().min(p.look().prose().line_height));
     let (button, side) = if p.phone {
         let button = Button::icon_only(&ui::composer::view::STOP, "Stop them", ButtonSize::IconLg).glyph(12.0);
         (button.variant(ButtonVariant::Ghost).rest_ink(p.t.colors.muted_foreground), STOP_PHONE)
