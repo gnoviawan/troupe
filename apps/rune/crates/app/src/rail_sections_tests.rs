@@ -440,3 +440,14 @@ fn a_projects_chats_are_indented_behind_a_line_from_its_icon() {
     settle(&mut rt);
     assert!(!present(&rt, "rail-chats-guide-p-a"), "folded, the line goes with the chats");
 }
+
+/// An open section's chevron shows at rest, not only under the pointer.
+#[test]
+fn an_open_sections_chevron_shows_without_hover() {
+    let mut rt = runtime_with(chats_state(1), (1280.0, 800.0));
+    settle(&mut rt);
+    for id in [super::PROJECTS, super::QUICK_CHATS] {
+        let chevron = element(&rt, &format!("rail-section-toggle-{id}-chevron"));
+        assert_eq!(chevron.opacity, 1.0, "{id}'s chevron at rest");
+    }
+}

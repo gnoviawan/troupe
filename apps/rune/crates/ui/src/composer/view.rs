@@ -279,8 +279,8 @@ pub fn tool_icon(id: &str) -> &'static rune::Icon {
 const RADIUS: f32 = 16.0;
 
 /// The card's surface: the popover ground with a hairline and a small drop. While a turn runs the
-/// hairline and a glow are blue, the colour of live work. Keyboard focus in the field shows on the
-/// card's own edge.
+/// hairline is blue, the colour of live work, with no glow around it. Keyboard focus in the field
+/// shows on the card's own edge.
 fn surface(t: &Tokens, spec: &Spec, inert: bool, card: El) -> El {
     let c = &t.colors;
     if inert {
@@ -293,12 +293,9 @@ fn surface(t: &Tokens, spec: &Spec, inert: bool, card: El) -> El {
     if !spec.busy {
         return shadows(card, &t.shadows.shadow_control);
     }
-    let live = [
-        Shadow { spread: 1.0, color: c.primary.alpha(0.35), ..Shadow::default() },
-        Shadow { blur: 16.0, color: c.primary.alpha(0.15), ..Shadow::default() },
-    ];
+    let live = Shadow { spread: 1.0, color: c.primary.alpha(0.35), ..Shadow::default() };
     let drop = t.shadows.shadow_control.iter().filter(|s| s.blur > 0.0).copied();
-    shadows(card, &live.into_iter().chain(drop).collect::<Vec<_>>())
+    shadows(card, &std::iter::once(live).chain(drop).collect::<Vec<_>>())
 }
 
 /// What is attached to the top of the card, over the prompt: the queued prompts, then a notice or

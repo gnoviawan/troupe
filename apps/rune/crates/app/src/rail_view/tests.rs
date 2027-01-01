@@ -640,6 +640,34 @@ fn project_row_actions_have_no_backdrop_and_the_name_fades_out_before_them() {
     assert_eq!(actions.rect[2], 44.0, "two 20 px actions 4 px apart");
 }
 
+/// As React's `RailChatTitle`: a chat row's pop-out and "…" draw no backdrop (a wash read as a
+/// dark patch on the glass rail), and the title fades out before them.
+#[test]
+fn chat_row_actions_have_no_backdrop_and_the_title_fades_out_before_them() {
+    crate::thread_window::force_supported(true);
+    let mut rt = with_chats(1);
+    rt.frame(0.016);
+    rt.settle_all();
+    rt.frame(0.0);
+    assert_eq!(element(&rt, "rail-chat-title").opacity, 1.0, "at rest the title is whole");
+    assert_eq!(element(&rt, "rail-chat-title-faded").opacity, 0.0);
+    let (x, y) = rt.find("rail-chat-chat-0").expect("the chat row");
+    rt.pointer_move(x, y);
+    for _ in 0..3 {
+        rt.frame(0.016);
+    }
+    rt.settle_all();
+    rt.frame(0.0);
+    let actions = element(&rt, "rail-chat-hover-actions");
+    assert_eq!(actions.fill.a, 0.0, "the actions draw no backdrop");
+    assert_eq!(actions.rect[2], 44.0, "nor room for one: two 20 px actions 4 px apart");
+    assert_eq!(element(&rt, "rail-chat-title").opacity, 0.0, "hovered, the whole title gives way");
+    assert_eq!(element(&rt, "rail-chat-title-faded").opacity, 1.0, "to the title faded before the actions");
+    let clip = element(&rt, "rail-chat-title-clip").rect;
+    assert!(clip[0] + clip[2] <= actions.rect[0], "the title ends before the actions: {clip:?} {:?}", actions.rect);
+    crate::thread_window::force_supported(false);
+}
+
 /// Each 20 px row action takes a 24 x 28 hit area that lights as a whole, without moving
 /// anything: neighbours' hit areas meet across their 4 px gap and never overlap.
 #[test]

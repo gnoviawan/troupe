@@ -472,7 +472,7 @@ pub fn section_header(t: &Tokens, title: &str, action: Option<El>) -> El {
 
 /// A folding section's header (`RailSectionHeader` with `fold`): `lead` (the
 /// [`section_toggle`], then the folded count and marks) on the left, the action on the right.
-/// A hover group, so the toggle's chevron shows under the pointer or keyboard focus.
+/// A hover group, so the toggle's title lights under the pointer or keyboard focus.
 pub fn section_fold_header(lead: El, action: Option<El>) -> El {
     let header = row()
         .w_full()
@@ -490,8 +490,7 @@ pub fn section_fold_header(lead: El, action: Option<El>) -> El {
 }
 
 /// The title of a folding section as its disclosure button: the 12 px medium muted title, then
-/// a 12 px chevron that shows while the header is hovered or focused, and always while folded;
-/// it points right folded and turns down open. The caller adds the press and keys. It shrinks,
+/// a 12 px chevron that always shows: it points right folded and turns down open. The caller adds the press and keys. It shrinks,
 /// cutting the title with "…", only once a folded section's count and spinner after it gave way.
 pub fn section_toggle(t: &Tokens, key: &str, title: &str, open: bool) -> El {
     let c = &t.colors;
@@ -526,7 +525,6 @@ pub fn section_toggle(t: &Tokens, key: &str, title: &str, open: bool) -> El {
                 .key(format!("{key}-chevron"))
                 .color(c.muted_foreground)
                 .icon_rotation(if open { std::f32::consts::FRAC_PI_2 } else { 0.0 })
-                .group_opacity(if open { 0.0 } else { 1.0 }, 1.0)
                 .a11y_hidden(),
         )
 }

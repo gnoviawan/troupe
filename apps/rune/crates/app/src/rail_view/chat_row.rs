@@ -129,6 +129,60 @@ fn show_more(t: &'static Tokens, key: &str, hidden: usize, all: bool, nested: bo
         })
 }
 
+/// How far before the title box's end a row's title is gone while the pop-out and "…" show
+/// (`fade-before-chat-row-actions`). The pop-out starts 54 px from the row's right edge, and the
+/// box ends at least 33 px from it (12 px padding, a 12 px trail, a 9 px gap).
+const CHAT_ACTIONS_CLEAR: f32 = 26.0;
+/// The fade's length before [`CHAT_ACTIONS_CLEAR`].
+const CHAT_ACTIONS_FADE: f32 = 20.0;
+/// The pin mark and its gap, which end a pinned row's title box that much sooner.
+const PIN_SLOT: f32 = 19.0;
+
+/// `RailChatTitle`. `fade-end` (`menus.md`): a long title fades over its last 24 px instead of
+/// ending in "…", so two similar titles stay readable. `actions`: hover actions reach over the
+/// title box's end (`Some`, with whether they show at rest). The title then crossfades by the
+/// row's hover to a copy, drawn only, that fades out before them.
+fn chat_title(t: &Tokens, label: &str, open: bool, actions: Option<bool>, pinned: bool) -> El {
+    let words = || {
+        text(label.to_owned())
+            .font(TEXT_XS)
+            .color(ui::shell::row_ink(t, open))
+            .group_color(ui::shell::row_ink(t, true))
+            .single_line()
+    };
+    let title = words().key("rail-chat-title").truncate_fade_width(2.0).min_w(0.0).grow(1.0);
+    let Some(shown) = actions else { return title };
+    let (rest, faded) = if shown { (0.0, 1.0) } else { (1.0, 0.0) };
+    row()
+        .key("rail-chat-title-box")
+        .grow(1.0)
+        .min_w(0.0)
+        .h_full()
+        .items_center()
+        .child(title.group_opacity(rest, 0.0))
+        .child(
+            row()
+                .key("rail-chat-title-faded")
+                .absolute(0.0, 0.0)
+                .w_full()
+                .h_full()
+                .items_center()
+                .a11y_hidden()
+                .group_opacity(faded, 1.0)
+                .child(
+                    row()
+                        .key("rail-chat-title-clip")
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .h_full()
+                        .mr(if pinned { CHAT_ACTIONS_CLEAR - PIN_SLOT } else { CHAT_ACTIONS_CLEAR })
+                        .items_center()
+                        .clip_fade_x_edges(0.0, CHAT_ACTIONS_FADE)
+                        .child(words().min_w(0.0).grow(1.0)),
+                ),
+        )
+}
+
 /// A chat row (`RailProjectChatRow`): the agent glyph (or a multi-agent stack) on the label
 /// column, the title, and the live trail (`ChatRowTrail`: running spinner, needs-you or
 /// finished dot, else the age); hovered or focused, a "More actions" button takes the trail's
@@ -207,20 +261,16 @@ fn chat_row(ix: &RailIndex, t: &'static Tokens, chat: &Chat, open: bool, peek: b
     };
     // The trail keeps its place and goes invisible (`RailChatTrailSlot`), and the actions sit
     // over its right end (`RailChatRowMore`, `right-3`). The same elements in both states keep
-    // the focused "More actions" button's path, so focus stays on it. Over the title, the
-    // pop-out sits on the hover wash, which the title's end fades into.
+    // the focused "More actions" button's path, so focus stays on it. They draw no backdrop
+    // (a solid wash read as a dark patch on the glass rail): the title fades out before them.
     // The fade sits on this container, under the row's group: a control with its own `hover`
     // is a hover group itself, so a glyph inside one would follow that control, not the row.
     // `group_opacity` leaves the controls' own opacity alone, so Tab still reaches them.
     let mut hover_actions =
         row().key("rail-chat-hover-actions").gap(4.0).items_center().pin(None, Some(-2.0), Some(0.0), None).group_opacity(rest, 1.0);
-    if let Some(popout) = crate::thread_window::popout_button(t, &chat.session_id, chat.label()) {
-        let wash = surface(true);
-        hover_actions = hover_actions
-            .pl(16.0)
-            .linear_gradient(std::f32::consts::FRAC_PI_2, [(0.0, wash.alpha(0.0)), (0.25, wash), (1.0, wash)])
-            .child(popout);
-    }
+    let popout = crate::thread_window::popout_button(t, &chat.session_id, chat.label());
+    let over_title = popout.is_some();
+    hover_actions = hover_actions.children(popout);
     let trailing = row()
         .key("rail-chat-actions")
         .gap(4.0)
@@ -229,8 +279,7 @@ fn chat_row(ix: &RailIndex, t: &'static Tokens, chat: &Chat, open: bool, peek: b
         .child(hover_actions.child(more));
     // The open chat sits on the keycap (`RailChatRow` `open`): the Rail keycap on the Rail,
     // the plain one in the peek. A row that shows its actions with no pointer on it (keyboard
-    // focus, its open menu, the peek's row whose rail icon is hovered) takes the hover fill too,
-    // which the actions' wash is cut from.
+    // focus, its open menu, the peek's row whose rail icon is hovered) takes the hover fill too.
     let (keycap_fill, keycap_shadow) =
         if peek { (c.keycap_fill, &t.shadows.keycap_shadow) } else { (c.rail_keycap_fill, &t.shadows.rail_keycap_shadow) };
     let e = row()
@@ -260,21 +309,11 @@ fn chat_row(ix: &RailIndex, t: &'static Tokens, chat: &Chat, open: bool, peek: b
         .focus_ring(2.0, 0.0, c.focus_ring)
         .hover_group()
         .child(crate::rail_live_view::chat_icon_in(ix, t, chat, ui::shell::Cutout { rest: surface(shown), hovered: Some(surface(true)) }, 14.0, false))
-        .child(
-            // `fade-end` (`menus.md`): a long title fades over its last 24 px instead of
-            // ending in "…", so two similar titles stay readable.
-            text(chat.label().to_owned())
-                .key("rail-chat-title")
-                .font(TEXT_XS)
-                .color(ui::shell::row_ink(t, open))
-                .group_color(ui::shell::row_ink(t, true))
-                .single_line()
-                .truncate_fade_width(2.0)
-                .min_w(0.0)
-                .grow(1.0),
-        )
+        .child(chat_title(t, chat.label(), open, over_title.then_some(shown), pinned))
         .children(pinned.then(|| {
-            icon(glyph("Pin"), 10.0).key("rail-chat-pinned").color(c.muted_foreground).a11y_hidden()
+            let pin = icon(glyph("Pin"), 10.0).key("rail-chat-pinned").color(c.muted_foreground).a11y_hidden();
+            // The pop-out shows in the pin's place.
+            if over_title { pin.group_opacity(trail_rest, 0.0) } else { pin }
         }))
         .child(trailing);
     // The peek links its rows to the collapsed rail's icons through the stored hover.
