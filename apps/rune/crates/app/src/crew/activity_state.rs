@@ -53,6 +53,15 @@ struct Jump {
     pages: u32,
     /// It is in the transcript, which has drawn it by now.
     found: bool,
+    /// The transcript was sent there, and has drawn that.
+    went: bool,
+}
+
+impl Ui {
+    /// Whether a talk goes to a turn.
+    pub(super) fn jumps(&self) -> bool {
+        self.jump.is_some()
+    }
 }
 
 /// Where a jump stands.
@@ -69,7 +78,7 @@ impl State {
     /// opens at its end, and so does a teammate's chat in Code: its rows are Code's own.
     pub(super) fn jump_to_turn(&mut self, turn: Option<String>) {
         let jump = turn.zip(self.page_in_front());
-        self.crew_ui.feeds.activity.jump = jump.map(|(turn, page)| Jump { page, turn, pages: 0, found: false });
+        self.crew_ui.feeds.activity.jump = jump.map(|(turn, page)| Jump { page, turn, pages: 0, found: false, went: false });
     }
 
     /// Crew's page in front of the user, and the group in front in Code.
@@ -86,7 +95,7 @@ impl State {
     /// A group's page in either workspace shows `turn`, once its conversation is drawn again.
     pub(super) fn jump_to_group_turn(&mut self, group: &str, turn: String) {
         let page = CrewPage::Group { id: group.to_owned() };
-        self.crew_ui.feeds.activity.jump = Some(Jump { page, turn, pages: 0, found: false });
+        self.crew_ui.feeds.activity.jump = Some(Jump { page, turn, pages: 0, found: false, went: false });
     }
 
     /// The answer to what a routine's run posted in a group, in either workspace.
@@ -128,9 +137,14 @@ impl State {
         if self.page_in_front().as_ref() != Some(&jump.page) && !matches!(&jump.page, CrewPage::Group { id } if here(id)) {
             return false;
         }
+        if jump.went {
+            return true;
+        }
         match self.jump_place(&jump) {
             Place::Row(scroll, key) if jump.found => {
                 tx.scroll_center_in_instant(scroll, key);
+                // Rows that are far away are laid out as long as there is a jump.
+                self.crew_ui.feeds.activity.jump = Some(Jump { went: true, ..jump });
                 true
             }
             // The row is drawn first, and then it can be scrolled to.

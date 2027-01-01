@@ -187,7 +187,7 @@ impl State {
         let (changed, goes) = self.groups_open_tick();
         for id in goes {
             // Instant, and never past the end: a new part that fits the screen shows there whole.
-            tx.scroll_key_to(format!("{}/crew-talk-new", ui::chat::scroll_key(&crew_rooms::scope(&id))), TOP);
+            tx.scroll_key_to(super::group_transcript::place(&crew_rooms::scope(&id), "crew-talk-new"), TOP);
         }
         (changed, self.groups_seen_tick(now))
     }

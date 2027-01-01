@@ -216,9 +216,9 @@ fn name_line(look: Look, face: Option<El>, line: NameLine) -> El {
 /// The rows of a talk, of which only those near what shows are laid out, as in Code: each piece of an
 /// answer draws the talk again, and the rows far away cost the most of it. All of them are while
 /// something looks for the place of one: a card that waits holds the words near it, and is pressed
-/// where it stands, and a quote or a button leads to a row that can be anywhere.
+/// where it stands, and a quote, a button or a row of Activity leads to one that can be anywhere.
 pub(super) fn near(s: &State, rows: El, stands: &[steady::Stand]) -> El {
-    let goes = s.marked_message().is_some() || s.crew_ui.works.row.goes();
+    let goes = s.marked_message().is_some() || s.crew_ui.works.row.goes() || s.crew_ui.feeds.activity.jumps();
     let all = goes || stands.iter().any(steady::Stand::is_card);
     rows.virtualize(ROW).virtual_keep_mounted_up_to(if all { usize::MAX } else { FEW_ROWS })
 }

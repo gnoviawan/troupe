@@ -187,7 +187,7 @@ fn a_run_opens_its_chat_where_it_ran() {
     tap(&mut rt, "crew-activity-open-r1");
     assert_eq!(rt.state.crew.crew_page, CrewPage::Member { id: "mia".into() });
     let marker = "crew-routine-marker-turn:routine-r1";
-    assert!(sides(&rt, marker)[3] < 0.0, "a chat opens at its end");
+    assert!(!present(&rt, marker), "a chat opens at its end, and the run is far above it");
     // The test runtime has no poll of its own.
     for _ in 0..3 {
         rt.update_if(|s, tx| s.crew_activity_poll(tx));

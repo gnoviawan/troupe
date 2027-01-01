@@ -209,6 +209,12 @@ fn key(item: &Item) -> String {
     }
 }
 
+/// The row `key` of the talk named `talk`, for a scroll that takes the talk there. It names the column
+/// of the rows too, as a row that is far away is laid out only for a scroll that does.
+pub(super) fn place(talk: &str, key: &str) -> String {
+    format!("{}/{ENTRIES}/{key}", ui::chat::scroll_key(talk))
+}
+
 /// The keys of what a group's transcript shows, from the top, without what came before `from`.
 pub(super) fn shown_keys(s: &State, group: &str, from: i64) -> Vec<String> {
     let seq = |item: &&Item| match item {
@@ -494,3 +500,7 @@ impl State {
 #[cfg(test)]
 #[path = "words_cost_tests.rs"]
 mod words_cost;
+
+#[cfg(test)]
+#[path = "far_rows_tests.rs"]
+mod far_rows;

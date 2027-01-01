@@ -504,8 +504,8 @@ impl State {
         if let Some(id) = self.in_talk(&goes.talk, &first) {
             if goes.is_here {
                 let row = match &goes.talk {
-                    Talk::Group(_) => format!("{}/crew-group-message-{id}", ui::chat::scroll_key(&name)),
-                    Talk::Member(_) if self.in_crew() => format!("{}/crew-message-{id}", ui::chat::scroll_key(&name)),
+                    Talk::Group(_) => super::group_transcript::place(&name, &format!("crew-group-message-{id}")),
+                    Talk::Member(_) if self.in_crew() => format!("{}/crew-message-{id}", super::transcript::rows_key(&name)),
                     // Code names the row after the message.
                     Talk::Member(_) => id,
                 };

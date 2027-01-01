@@ -14,17 +14,17 @@ use troupe_protocol::ws::WsWatchName;
 
 use crate::State;
 
-const CHAT: &str = "crew-raka";
-const GROUP: &str = "shop-team";
-const DESKTOP: (f32, f32) = (1440.0, 900.0);
-const PHONE: (f32, f32) = (390.0, 844.0);
+pub(super) const CHAT: &str = "crew-raka";
+pub(super) const GROUP: &str = "shop-team";
+pub(super) const DESKTOP: (f32, f32) = (1440.0, 900.0);
+pub(super) const PHONE: (f32, f32) = (390.0, 844.0);
 /// As a fast agent sends them.
 const WORDS_IN_A_PIECE: usize = 5;
 const WORDS: usize = 2000;
 const LAST: &str = "That was all of it.";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Talk {
+pub(super) enum Talk {
     Code,
     Chat,
     Group,
@@ -42,7 +42,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
 }
 
 /// An answer as they come: paragraphs, a list, a table and some code.
-fn answer(words: usize) -> String {
+pub(super) fn answer(words: usize) -> String {
     const PARTS: [&str; 5] = [
         "The roaster sent **14 kg of Gayo Wine** this morning, which is about ninety bags, so I would keep the promo at eighty and say so in the post. @Bima counted the bags twice and wrote it down in `stock/december.md` for everybody.\n\n",
         "- Gayo Wine: ninety bags, all of them with the new label\n- Toraja: forty bags, and ten of them still have the *old* one\n- Java Preanger is out until Thursday, because the truck broke down\n\n",
@@ -62,7 +62,7 @@ fn answer(words: usize) -> String {
 }
 
 /// The answer in the pieces it comes in.
-fn pieces(text: &str) -> Vec<&str> {
+pub(super) fn pieces(text: &str) -> Vec<&str> {
     let mut ends: Vec<usize> = text.match_indices(' ').map(|(at, _)| at + 1).collect();
     ends = ends.into_iter().skip(WORDS_IN_A_PIECE - 1).step_by(WORDS_IN_A_PIECE).chain([text.len()]).collect();
     let starts = std::iter::once(0).chain(ends.iter().copied());
@@ -73,7 +73,7 @@ fn chat(s: &mut State) {
     super::super::via_scenes::chat(s, &[]);
 }
 
-fn talk(talk: Talk, messages: usize) -> State {
+pub(super) fn talk(talk: Talk, messages: usize) -> State {
     let mut s = State::default();
     let now = crate::ids::now_ms() as i64;
     let begins = now - messages as i64 * 60_000;
@@ -108,7 +108,7 @@ fn talk(talk: Talk, messages: usize) -> State {
 }
 
 /// One piece of the answer arrives, after `from` letters of it.
-fn comes(s: &mut State, talk: Talk, from: usize, piece: &str) {
+pub(super) fn comes(s: &mut State, talk: Talk, from: usize, piece: &str) {
     if talk == Talk::Group {
         let delta = json!({"groupId": GROUP, "entries": [], "live": [{"turnId": "now", "from": from, "text": piece}]});
         s.apply(Output::WatchDelta { watch: WsWatchName::Crew, scope: format!("group:{GROUP}"), delta });
