@@ -362,6 +362,7 @@ mod launcher_saved_picks;
 mod limits;
 #[cfg(test)]
 mod limits_tests;
+mod look;
 mod mcp_card;
 #[cfg(test)]
 mod mcp_card_tests;
@@ -637,6 +638,8 @@ mod terminal;
 mod terminal_view;
 mod theme_picker;
 #[cfg(test)]
+mod tab_close_motion_tests;
+#[cfg(test)]
 mod turn_motion_tests;
 mod updater;
 mod updater_toast;
@@ -747,7 +750,10 @@ pub struct State {
     pub layout: shell_layout::State,
     pub overlays: Overlays,
     pub route: Route,
-    /// The colour theme family (`settings/app` `colorTheme`) and its appearance.
+    /// This app's look, one for every window and computer.
+    pub(crate) look: std::rc::Rc<look::Look>,
+    pub(crate) look_ui: look::LookUi,
+    /// The colour theme family of the look (`colorTheme`) and its appearance.
     pub theme: &'static str,
     pub dark: bool,
     /// The theme id the picker previews while it is open.
@@ -936,6 +942,8 @@ impl Default for State {
             layout: shell_layout::State::default(),
             overlays: Overlays::default(),
             route: launch.route,
+            look: look::Look::load(),
+            look_ui: look::LookUi::default(),
             theme: theme::DEFAULT_FAMILY,
             dark: true,
             preview: None,
@@ -990,6 +998,8 @@ impl Default for State {
         // The Rune client draws the server's browser pane on desktop and on the
         // web, so an agent tab opens here the way the desktop store opens it.
         state.session.chat.acp.book.desktop = true;
+        // The first frame already has this device's theme.
+        state.read_look();
         state
     }
 }
@@ -1100,7 +1110,10 @@ pub fn reload(state: &mut State) {
         thread_window::native::reload(state, &session, wake);
         return;
     }
-    *state = State::default();
+    let mut fresh = State::default();
+    // Open thread windows go on sharing it.
+    fresh.share_look(state);
+    *state = fresh;
     setup(state, wake);
 }
 
@@ -1159,6 +1172,8 @@ fn setup_with_config(state: &mut State, wake: Waker, config: Option<Config>) {
         state.push_start(&launch.search);
     }
     state.whats_new_start();
+    #[cfg(target_arch = "wasm32")]
+    look::follow_other_tabs(&state.look);
     ui::overlay::history::install(wake.clone());
     ui::markdown::wake_on_web_diagrams(wake.clone());
     state.formulas.set_waker(wake.clone());

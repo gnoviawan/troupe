@@ -324,6 +324,7 @@ impl State {
         log::info!("[settings] reset all settings");
         self.unread_note_reset(crate::sync::Shared::AppSettings);
         self.settings_step(model::settings::Event::Reset);
+        self.reset_look();
         self.reset_all_shortcuts();
         self.close(RESET_ALL);
     }

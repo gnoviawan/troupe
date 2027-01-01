@@ -2,7 +2,7 @@
 //! The host looks members up in the installed crew, so these share it, with
 //! members of their own.
 
-use agent_client_protocol::schema::v1::{SessionMode, SessionModeId};
+use agent_client_protocol::v1::schema::{SessionMode, SessionModeId};
 
 use super::*;
 

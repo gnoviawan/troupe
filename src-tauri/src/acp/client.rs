@@ -4,7 +4,7 @@
 //!
 //! `agent-client-protocol` has no `Client` *trait* to implement; instead the
 //! client role is expressed by registering handler closures on a
-//! `Client.builder()` and driving it via `connect_with`. The functions here are
+//! `Builder::new(Client)` and driving it via `connect_with`. The functions here are
 //! the reusable bodies those closures call, kept separate from the connection
 //! wiring in `manager/` so they can be unit-tested in isolation.
 
@@ -12,7 +12,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use agent_client_protocol as acp;
-use agent_client_protocol::schema::v1::{
+use agent_client_protocol::v1::schema::{
     AuthCapabilities, BooleanConfigOptionCapabilities, ClientCapabilities,
     ClientSessionCapabilities, ElicitationCapabilities, ElicitationFormCapabilities,
     ElicitationUrlCapabilities, FileSystemCapabilities, Meta, ReadTextFileRequest,
@@ -21,6 +21,7 @@ use agent_client_protocol::schema::v1::{
 };
 
 use crate::acp::config::AgentId;
+use crate::acp::host_mcp::contract::title_without_note;
 use crate::acp::events::{
     self, ChunkRole, CommandsUpdateEvent, ConfigOptionsUpdateEvent, MessageChunkEvent,
     ModeUpdateEvent, PlanUpdateEvent, SessionInfoUpdateEvent, ToolCallEvent, ToolCallUpdateEvent,
@@ -149,7 +150,7 @@ pub async fn handle_read_text_file(
     let path = scope_to_workspace(&req.path, root).await?;
 
     let contents = tokio::fs::read_to_string(&path).await.map_err(|e| {
-        acp::util::internal_error(format!("failed to read {}: {e}", path.display()))
+        acp::Error::internal_error().data(format!("failed to read {}: {e}", path.display()))
     })?;
 
     // Fast path: no slicing requested.
@@ -184,7 +185,7 @@ pub async fn handle_write_text_file(
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
             tokio::fs::create_dir_all(parent).await.map_err(|e| {
-                acp::util::internal_error(format!(
+                acp::Error::internal_error().data(format!(
                     "failed to create directory {}: {e}",
                     parent.display()
                 ))
@@ -193,13 +194,13 @@ pub async fn handle_write_text_file(
     }
 
     tokio::fs::write(&path, &req.content).await.map_err(|e| {
-        acp::util::internal_error(format!("failed to write {}: {e}", path.display()))
+        acp::Error::internal_error().data(format!("failed to write {}: {e}", path.display()))
     })?;
 
     Ok(WriteTextFileResponse::new())
 }
 
-fn chunk_message_id(chunk: &agent_client_protocol::schema::v1::ContentChunk) -> Option<String> {
+fn chunk_message_id(chunk: &agent_client_protocol::v1::schema::ContentChunk) -> Option<String> {
     chunk.message_id.as_ref().map(|id| id.0.to_string())
 }
 
@@ -210,7 +211,7 @@ const MAX_PARENT_TOOL_CALL_ID_LEN: usize = 512;
 /// `_meta.claudeCode.parentToolUseId` on subagent text, and the native
 /// subagent router stamps the same key on re-routed child chunks.
 pub(crate) fn chunk_parent_tool_call_id(
-    chunk: &agent_client_protocol::schema::v1::ContentChunk,
+    chunk: &agent_client_protocol::v1::schema::ContentChunk,
 ) -> Option<String> {
     chunk
         .meta
@@ -232,7 +233,7 @@ pub(crate) fn antigravity_quota_chunk(
     let SessionUpdate::AgentMessageChunk(chunk) = update else {
         return None;
     };
-    let agent_client_protocol::schema::v1::ContentBlock::Text(text) = &chunk.content else {
+    let agent_client_protocol::v1::schema::ContentBlock::Text(text) = &chunk.content else {
         return None;
     };
     crate::acp::antigravity_accounts::usage::antigravity_quota_message(&text.text)
@@ -277,7 +278,7 @@ pub fn emit_session_update(
         }
         SessionUpdate::AgentMessageChunk(chunk) => {
             let preview = match &chunk.content {
-                agent_client_protocol::schema::v1::ContentBlock::Text(text) => {
+                agent_client_protocol::v1::schema::ContentBlock::Text(text) => {
                     let t: &str = text.text.as_ref();
                     if t.chars().count() > 40 {
                         let truncated: String = t.chars().take(40).collect();
@@ -417,7 +418,7 @@ pub fn emit_session_update(
             let title = match update.title.as_opt_ref() {
                 None => None,
                 Some(None) => Some(None),
-                Some(Some(title)) => Some(Some(title.clone())),
+                Some(Some(title)) => title_without_note(title).map(Some),
             };
             let notices = events::opencode_notices(update.meta.as_ref());
             if title.is_some() || notices.compaction.is_some() || notices.retry.is_some() {

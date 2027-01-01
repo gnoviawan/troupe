@@ -6,7 +6,7 @@
 //! the driver holds it here, one per agent, until the user answers it, the
 //! agent completes it (`elicitation/complete`), or `authenticate` ends.
 
-use agent_client_protocol::schema::v1::CreateElicitationResponse;
+use agent_client_protocol::v1::schema::CreateElicitationResponse;
 use agent_client_protocol::Responder;
 
 /// A held sign-in prompt.

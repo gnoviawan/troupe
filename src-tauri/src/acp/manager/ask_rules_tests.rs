@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
-use agent_client_protocol::schema::v1::InitializeRequest;
 use agent_client_protocol::schema::ProtocolVersion;
+use agent_client_protocol::v1::schema::InitializeRequest;
 
 use super::super::command_loop::initialize_message;
 use super::*;

@@ -19,7 +19,7 @@ use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-use agent_client_protocol::schema::v1::StopReason;
+use agent_client_protocol::v1::schema::StopReason;
 use proptest::prelude::*;
 use tokio::sync::{oneshot, watch};
 

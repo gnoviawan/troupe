@@ -127,7 +127,7 @@ async fn run_mock(mode: &str) -> Option<Vec<(String, Value)>> {
         .expect("mock session");
     relay.seed_session_for_test(&session.session_id.0);
     let blocks = vec![ContentBlock::Text(
-        agent_client_protocol::schema::v1::TextContent::new("go"),
+        agent_client_protocol::v1::schema::TextContent::new("go"),
     )];
     let request = PromptTurnRequest {
         agent_id: spawned.agent_id.clone(),

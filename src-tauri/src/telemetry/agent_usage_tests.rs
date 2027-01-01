@@ -1,7 +1,6 @@
 use std::path::Path;
 use std::sync::atomic::Ordering;
 
-use agent_client_protocol::schema::v1::{PromptResponse, StopReason, Usage};
 use chrono::{DateTime, Duration, TimeZone, Utc};
 use serde_json::{json, Value};
 
@@ -39,11 +38,18 @@ fn consented(dir: &Path) -> Telemetry {
     telemetry
 }
 
-fn response(usage: Option<Usage>) -> PromptResponse {
-    PromptResponse::new(StopReason::EndTurn).usage(usage)
+fn usage(total: u64, input: u64, output: u64) -> Value {
+    json!({ "totalTokens": total, "inputTokens": input, "outputTokens": output })
 }
 
-fn claude_turn(usage: Option<Usage>) -> FinishedTurn {
+fn response(usage: Option<Value>) -> Value {
+    match usage {
+        Some(usage) => json!({ "stopReason": "end_turn", "usage": usage }),
+        None => json!({ "stopReason": "end_turn" }),
+    }
+}
+
+fn claude_turn(usage: Option<Value>) -> FinishedTurn {
     FinishedTurn::new(
         AgentKind::ClaudeAcp,
         ModelKind::of_model_id("claude-opus-5-5"),
@@ -84,16 +90,16 @@ fn a_day_of_turns_becomes_one_event_per_agent_and_model() {
             &response(usage),
         )
     };
-    let full = Usage::new(1_290, 100, 40)
-        .cached_read_tokens(1_000)
-        .cached_write_tokens(150)
-        .thought_tokens(7);
+    let full = json!({
+        "totalTokens": 1_290, "inputTokens": 100, "outputTokens": 40,
+        "cachedReadTokens": 1_000, "cachedWriteTokens": 150, "thoughtTokens": 7,
+    });
     for turn in [
         claude_turn(Some(full)),
-        claude_turn(Some(Usage::new(3, 1, 2))),
+        claude_turn(Some(usage(3, 1, 2))),
         claude_turn(None),
         codex("gpt-6.1-sol", None),
-        codex("acme/secret-finetune", Some(Usage::new(30, 10, 20))),
+        codex("acme/secret-finetune", Some(usage(30, 10, 20))),
     ] {
         finish(&telemetry, turn, monday());
     }
@@ -130,7 +136,6 @@ fn a_day_of_turns_becomes_one_event_per_agent_and_model() {
 fn day_of(agent: AgentKind, selected: &str, response: Value) -> Vec<Value> {
     let dir = tempfile::tempdir().unwrap();
     let telemetry = consented(dir.path());
-    let response: PromptResponse = serde_json::from_value(response).unwrap();
     let turn = FinishedTurn::new(agent, ModelKind::of_model_id(selected), &response);
     finish(&telemetry, turn, monday());
     telemetry.queue_daily_totals(tuesday());
@@ -432,7 +437,7 @@ fn an_absurd_token_count_stays_an_integer_the_ingest_accepts() {
     let dir = tempfile::tempdir().unwrap();
     let telemetry = consented(dir.path());
     for _ in 0..2 {
-        let turn = claude_turn(Some(Usage::new(u64::MAX, u64::MAX, 1)));
+        let turn = claude_turn(Some(usage(u64::MAX, u64::MAX, 1)));
         finish(&telemetry, turn, monday());
     }
     telemetry.queue_daily_totals(tuesday());

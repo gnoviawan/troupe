@@ -3,7 +3,7 @@
 //! command loop's failure replies, and wire faults (lost replies, lost echoes,
 //! abrupt resets). These run in plain `cargo test`.
 
-use agent_client_protocol::schema::v1::StopReason;
+use agent_client_protocol::v1::schema::StopReason;
 use axum::extract::ws::Message;
 use tokio::sync::oneshot;
 

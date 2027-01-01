@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use agent_client_protocol::schema::v1::{ContentBlock, TextContent};
+use agent_client_protocol::v1::schema::{ContentBlock, TextContent};
 
 use crate::acp::claude_limit::decide::{first_with_room, rank_alternatives, Candidate};
 use crate::acp::config::{AgentId, SessionId};

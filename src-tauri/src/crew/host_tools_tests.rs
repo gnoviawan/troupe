@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 //! Which calls the host knows to be for its own tools.
 
-use agent_client_protocol::schema::v1::McpServerStdio;
+use agent_client_protocol::v1::schema::McpServerStdio;
 use serde_json::{json, Value};
 
 use super::*;

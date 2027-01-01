@@ -2,6 +2,7 @@
 //! its tab bar over its content), `WorkspaceTabBar` with `TabChrome`, `NewTabMenu`, the
 //! `DropZoneOverlay` and the unsaved-changes dialog from `WorkspaceCloseDialogs`.
 
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use model::workspace::{Direction, Leaf, PaneNode, Split, Tab};
@@ -200,8 +201,8 @@ pub fn view<S: 'static>(
     };
     unsaved_dialog(&ctx, layer);
     bulk_close_dialog(&ctx, layer);
-    // A tab switch, a project switch (another project's panes) and the fullscreen toggle swap
-    // what the panes show. Rune's default presence fade would cross-fade the old and new bodies
+    // A tab switch, a closed tab, a project switch (another project's panes) and the fullscreen
+    // toggle swap what the panes show. Rune's default presence fade would cross-fade the old and new bodies
     // on every switch (a 100+ times a day action), so the commit that swaps them lands at once;
     // every later commit keeps the motion inside a body.
     let root = col().key("workspace").w_full().h_full().min_w(0.0).min_h(0.0);
@@ -216,12 +217,19 @@ thread_local! {
         std::cell::RefCell::new(std::collections::HashMap::new());
 }
 
-/// Each shown pane's id and active tab, and the fullscreen pane: what a switch changes.
+/// Each shown pane's id, active tab and tabs, and the fullscreen pane: what a switch or a closed
+/// tab changes. The tabs are in id order, so a tab dragged to a new place still slides there.
 fn shown(tree: &model::workspace::ProjectWorkspace, fullscreen: Option<&Leaf>) -> String {
     fn leaf_into(leaf: &Leaf, out: &mut String) {
         out.push_str(&leaf.id);
         out.push('=');
         out.push_str(leaf.active_tab_id.as_deref().unwrap_or_default());
+        let mut tabs: Vec<&str> = leaf.tabs.iter().map(Tab::id).collect();
+        tabs.sort_unstable();
+        for tab in tabs {
+            out.push(',');
+            out.push_str(tab);
+        }
         out.push(';');
     }
     fn walk(node: &PaneNode, out: &mut String) {
@@ -256,6 +264,20 @@ pub fn swapped(slot: &'static str, now: String) -> bool {
             true
         }
     })
+}
+
+/// Whether this commit closed a tab of `ws`: one is gone and none came. Every build of the
+/// commit answers the same, as [`swapped`] does. The workspace keeps what it compares: windows
+/// share a thread, and another window's tabs say nothing about this one's.
+pub fn tab_closed(ws: &Workspace) -> bool {
+    let commit = rune::commit_generation();
+    let now: BTreeSet<String> = model::workspace::leaves(ws.root()).iter().flat_map(|leaf| leaf.tabs.iter().map(|tab| tab.id().to_owned())).collect();
+    let (before, closed) = &mut *ws.drawn_tabs.borrow_mut();
+    if *before != now {
+        *closed = now.is_subset(before).then_some(commit);
+        *before = now;
+    }
+    *closed == Some(commit)
 }
 
 /// The leaf at `node`'s top-right corner: the last child of a row, the first of a column.
@@ -533,7 +555,10 @@ fn tab_bar<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, leading: Vec<El>, layer: &
         .children(leading)
         .children(leaf.tabs.iter().filter_map(|tab| chrome::chat_status_live(ctx, tab)))
         .child(
+            // Keyed: the chats' live regions before it come and go with their tabs, and a strip
+            // told apart by its place would mount again, tabs, scroll and all, as one closes.
             row()
+                .key(format!("tab-strip-{}", leaf.id))
                 .grow(1.0)
                 .min_w(0.0)
                 .h_full()

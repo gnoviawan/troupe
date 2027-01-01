@@ -1,8 +1,7 @@
-//! The Glass appearance settings (`settings/app` `glass`, `glassOpacity`) and what this window
-//! can draw of them. The look itself is `ui::glass`.
+//! The Glass appearance settings (`glass`, `glassOpacity`) and what this window can draw of them.
+//! The look itself is `ui::glass`. Both are kept on this device (`look`).
 //!
-//! An experiment of this client: neither key is in the defaults the React client shares, which
-//! keeps keys it does not know.
+//! An experiment of this client: neither key is in the defaults the React client shares.
 
 use rune::{Cx, El, Tx, WindowBackdrop, row, text};
 use serde_json::{Value, json};
@@ -12,9 +11,7 @@ use ui::settings::{card, described, setting, switch_row_with};
 use ui::type_::TEXT_XS_MEDIUM;
 
 use crate::State;
-
-const ON: &str = "glass";
-const OPACITY: &str = "glassOpacity";
+use crate::look::{GLASS as ON, GLASS_OPACITY as OPACITY};
 
 #[derive(Default)]
 pub struct GlassUi {
@@ -28,12 +25,12 @@ pub struct GlassUi {
 
 impl State {
     pub(crate) fn glass_setting(&self) -> bool {
-        self.settings.get(ON) == &Value::Bool(true)
+        self.look_value(ON) == Value::Bool(true)
     }
 
     /// The window tint's opacity in percent.
     pub(crate) fn glass_opacity(&self) -> f64 {
-        let saved = || self.settings.get(OPACITY).as_f64().filter(|n| n.is_finite());
+        let saved = || self.look_value(OPACITY).as_f64().filter(|n| n.is_finite());
         self.glass.drag.or_else(saved).unwrap_or(OPACITY_DEFAULT).clamp(OPACITY_MIN, OPACITY_MAX)
     }
 
@@ -117,7 +114,7 @@ pub(crate) fn settings_group(s: &State, t: &'static Tokens) -> El {
     let control = row().gap(12.0).items_center().child(track).child(row().w(36.0).justify_end().child(value));
     let about = if desktop { "How much of the desktop the window covers." } else { "Applies to the macOS and Windows apps." };
     let rows = vec![toggle, setting(t, "glass-opacity", "Glass opacity", about, Some(control))];
-    described(t, "experimental-glass", "Appearance", "Applies to the Rune client on every device.", vec![], vec![card(t, "experimental-glass-card", rows)])
+    described(t, "experimental-glass", "Appearance", "Applies to this app only, whichever computer it shows.", vec![], vec![card(t, "experimental-glass-card", rows)])
 }
 
 #[cfg(test)]

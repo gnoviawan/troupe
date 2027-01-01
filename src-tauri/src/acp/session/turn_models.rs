@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use agent_client_protocol::schema::v1::SessionConfigOption;
+use agent_client_protocol::v1::schema::SessionConfigOption;
 
 use crate::acp::events::{models_from_config_options, SessionModelState};
 use crate::telemetry::model_kind::ModelKind;

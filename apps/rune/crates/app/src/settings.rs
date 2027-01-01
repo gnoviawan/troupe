@@ -32,9 +32,13 @@ impl State {
         self.read_settings_look();
     }
 
-    /// One setting, written as `useUpdateAppSetting` does. Only the key reaches the log: a value
+    /// One setting, written as `useUpdateAppSetting` does, or kept on this device when it is part
+    /// of the look (`look`). Only the key reaches the log: a value
     /// can hold secrets, such as a terminal profile's environment.
     pub(crate) fn set_setting(&mut self, key: &str, value: Value) {
+        if crate::look::is_field(key) {
+            return self.set_look(serde_json::Map::from_iter([(key.to_owned(), value)]));
+        }
         log::info!("[settings] {key} changed");
         self.settings_step(Event::UpdateSetting(key.to_owned(), value));
     }
@@ -50,6 +54,7 @@ impl State {
             read,
             system_dark: system_dark(),
         });
+        self.look_adopt();
     }
 
     fn settings_run(&mut self, effects: Vec<Effect>) {
@@ -137,13 +142,9 @@ impl State {
         }
     }
 
-    /// The theme, appearance and zoom the record holds now.
+    /// The look, and the zoom the record holds now.
     fn read_settings_look(&mut self) {
-        let family = self.settings.str("colorTheme").to_owned();
-        if !family.is_empty() {
-            self.theme = theme::tokens(&family, true).family.as_str();
-        }
-        self.dark = self.settings.str("appearanceMode") != "light";
+        self.read_look();
         if let Some(k) = self.settings.get("uiZoomLevel").as_f64() {
             self.zoom = ui::Zoom::new(k as f32);
         }

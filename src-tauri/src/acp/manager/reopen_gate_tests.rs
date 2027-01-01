@@ -194,7 +194,7 @@ fn install_closing_agent(manager: &AcpManager, id: &AgentId, confirms: bool, has
             }
         }
     });
-    let mut capabilities = agent_client_protocol::schema::v1::AgentCapabilities::default();
+    let mut capabilities = agent_client_protocol::v1::schema::AgentCapabilities::default();
     capabilities.session_capabilities.close = Some(Default::default());
     let entry = AgentEntry {
         command_tx,

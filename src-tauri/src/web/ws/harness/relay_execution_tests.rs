@@ -2,7 +2,7 @@
 //! a slow handler that must not block other entities, bounded outbound with
 //! close-on-full, and the host-stop close on the `/ws` carrier.
 
-use agent_client_protocol::schema::v1::StopReason;
+use agent_client_protocol::v1::schema::StopReason;
 
 use super::relay_liveness_tests::emit_chunk;
 use super::*;

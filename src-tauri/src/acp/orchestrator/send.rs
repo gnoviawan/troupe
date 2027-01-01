@@ -590,8 +590,8 @@ impl OrchestratorEngine {
 
         self.emit_parent_message(run, &meta.root, &meta.parent_agent, &sender, &message);
 
-        let content = vec![agent_client_protocol::schema::v1::ContentBlock::Text(
-            agent_client_protocol::schema::v1::TextContent::new(message),
+        let content = vec![agent_client_protocol::v1::schema::ContentBlock::Text(
+            agent_client_protocol::v1::schema::TextContent::new(message),
         )];
         let started = self
             .manager

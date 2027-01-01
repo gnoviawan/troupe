@@ -72,6 +72,23 @@ fn the_step_says_it_is_looking_until_the_catalog_answers() {
 }
 
 #[test]
+fn the_footer_stays_inside_a_phone() {
+    // No agent is ready, so the footer also says why Continue is off.
+    let mut none_ready = catalog();
+    none_ready["agents"].as_array_mut().expect("agents").retain(|a| a["status"] != "ready");
+    let mut s = on_agents_step();
+    s.acp_catalog_fetched(Ok(none_ready));
+    let mut rt = Runtime::new(s, view, (390.0, 844.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt.frame(0.016);
+    assert!(shows(&rt, "Install or sign in to one agent to continue"));
+    for key in ["onboarding-back", "onboarding-later", "onboarding-continue"] {
+        let [x, _, w, _] = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).expect(key).rect;
+        assert!(x >= 24.0 && x + w <= 366.0, "{key} spans {x}..{} in a 390 px window with 24 px padding", x + w);
+    }
+}
+
+#[test]
 fn every_agent_that_is_not_ready_shows_its_status_and_action() {
     let mut s = on_agents_step();
     s.acp_catalog_fetched(Ok(catalog()));

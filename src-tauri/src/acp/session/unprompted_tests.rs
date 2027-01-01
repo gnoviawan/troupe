@@ -1,5 +1,5 @@
 use super::*;
-use agent_client_protocol::schema::v1 as acp;
+use agent_client_protocol::v1::schema as acp;
 
 fn chunk() -> SessionUpdate {
     acp::SessionUpdate::AgentMessageChunk(acp::ContentChunk::new(acp::ContentBlock::Text(

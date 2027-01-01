@@ -17,7 +17,7 @@ fn agent_id_is_unique() {
 #[test]
 fn session_id_roundtrips_through_protocol_type() {
     let original = SessionId::new("sess-123");
-    let proto: agent_client_protocol::schema::v1::SessionId = (&original).into();
+    let proto: agent_client_protocol::v1::schema::SessionId = (&original).into();
     let back: SessionId = proto.into();
     assert_eq!(original, back);
 }
@@ -199,7 +199,7 @@ fn agent_config_builds_stdio_server() {
     };
 
     match config.to_mcp_server(None) {
-        agent_client_protocol::schema::v1::McpServer::Stdio(stdio) => {
+        agent_client_protocol::v1::schema::McpServer::Stdio(stdio) => {
             assert_eq!(stdio.name, "test-agent");
             assert_eq!(stdio.command, std::path::PathBuf::from("/usr/bin/agent"));
             assert_eq!(stdio.args, vec!["--acp".to_string()]);
@@ -243,7 +243,7 @@ fn agent_config_rewrites_windows_cmd_shim_and_orders_args() {
     };
 
     match config.to_mcp_server(None) {
-        agent_client_protocol::schema::v1::McpServer::Stdio(stdio) => {
+        agent_client_protocol::v1::schema::McpServer::Stdio(stdio) => {
             // Command rewritten to the directly-executable interpreter.
             assert!(
                 stdio.command.to_string_lossy().ends_with("node.exe"),
@@ -282,7 +282,7 @@ fn to_mcp_server_injects_shim_env() {
     };
 
     match config.to_mcp_server(Some(&shim_dir)) {
-        agent_client_protocol::schema::v1::McpServer::Stdio(stdio) => {
+        agent_client_protocol::v1::schema::McpServer::Stdio(stdio) => {
             let path = stdio
                 .env
                 .iter()
@@ -319,7 +319,7 @@ fn to_mcp_server_without_shim_sets_no_browser() {
     };
 
     match config.to_mcp_server(None) {
-        agent_client_protocol::schema::v1::McpServer::Stdio(stdio) => {
+        agent_client_protocol::v1::schema::McpServer::Stdio(stdio) => {
             assert!(
                 stdio.env.iter().all(|v| v.name != "BROWSER"),
                 "no BROWSER override without a shim dir"

@@ -485,17 +485,10 @@ fn the_theme_picker_previews_on_arrows_and_saves_on_return() {
         (rt.state.theme, rt.state.dark, rt.state.preview),
         ("termul", false, None)
     );
-    let saved: Vec<Value> = calls(&rt, WsRequestType::StoreWrite)
-        .into_iter()
-        .filter(|p| p["key"] == "shared/lww/settings/app")
-        .collect();
-    assert_eq!(saved.len(), 1);
-    let data = &saved[0]["value"]["data"];
-    assert_eq!(
-        (&data["colorTheme"], &data["appearanceMode"]),
-        (&json!("termul"), &json!("light"))
-    );
-    assert_eq!(data["uiZoomLevel"], json!(1), "the whole record, as the web client writes it");
+    assert_eq!(rt.state.look_value("colorTheme"), json!("termul"));
+    assert_eq!(rt.state.look_value("appearanceMode"), json!("light"));
+    let sent = calls(&rt, WsRequestType::StoreWrite).into_iter().any(|p| p["key"] == "shared/lww/settings/app");
+    assert!(!sent, "the theme is this app's, so the host is not told");
 }
 
 #[test]

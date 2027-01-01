@@ -9,7 +9,7 @@
 
 use std::collections::HashMap;
 
-use agent_client_protocol::schema::v1::AvailableCommand;
+use agent_client_protocol::v1::schema::AvailableCommand;
 
 /// Last fanned-out command list per session, sorted by name.
 #[derive(Default)]
