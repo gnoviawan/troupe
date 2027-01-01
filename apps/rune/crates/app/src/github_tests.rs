@@ -396,3 +396,58 @@ fn the_apps_poll_closes_the_overlay_of_a_closed_item_tab() {
     crate::tests::polled(&mut rt);
     assert!(!rt.state.overlays.is_open(ITEM_MENU));
 }
+
+/// A button can be reached by a key or stay on screen while the server turns read-only. Each action checks for itself, so
+/// nothing is sent that the server would refuse, and nothing is left looking busy.
+#[test]
+fn a_read_only_server_refuses_every_github_write() {
+    let picker = |s: &mut State, of: PickerFor| {
+        s.github_open_picker(of, Vec::new());
+        s.session.github.unsent.clear();
+    };
+    let writes: [(&str, &str, &dyn Fn(&mut State)); 8] = [
+        ("merge", "/github/merge", &|s| s.github_merge(&pr(), MergeAction::Merge { method: MergeMethod::Squash })),
+        ("comment", "/github/comment", &|s| {
+            s.github_item_ui(&pr()).comment.body = rune::TextEdit::new("hi");
+            s.github_post_comment(&pr(), None);
+        }),
+        ("reply", "/github/comment", &|s| {
+            s.github_item_ui(&pr()).replies.entry("T1".into()).or_default().body = rune::TextEdit::new("hi");
+            s.github_post_comment(&pr(), Some("T1".into()));
+        }),
+        ("reopen", "/github/item-state", &|s| s.github_set_state(&pr(), model::github::ItemStateAction::Reopen, "Reopen")),
+        ("assign yourself", "/github/edit-item", &|s| s.github_toggle_self(&pr(), "ann", false)),
+        ("labels", "/github/edit-item", &|s| {
+            picker(s, PickerFor::Labels(pr()));
+            s.github_toggle_pick("bug");
+            s.github_apply_picker();
+        }),
+        ("assignees", "/github/edit-item", &|s| {
+            picker(s, PickerFor::Assignees(pr()));
+            s.github_toggle_pick("ann");
+            s.github_apply_picker();
+        }),
+        ("new label", "/github/create-label", &|s| {
+            picker(s, PickerFor::Labels(pr()));
+            s.session.github.picker.as_mut().unwrap().create = Some((rune::TextEdit::new("foo"), "b60205", rune::TextEdit::default()));
+            s.github_create_label();
+        }),
+    ];
+    for (name, path, write) in writes {
+        let sent = |read_only: bool| {
+            let mut s = on_alpha();
+            s.session.github.unsent.clear();
+            if read_only {
+                crate::git_gate_tests::read_only(&mut s);
+            }
+            write(&mut s);
+            let busy = {
+                let item = s.github_item_ui(&pr());
+                item.acting || item.busy || item.comment.posting || item.replies.values().any(|r| r.posting)
+            } || s.session.github.picker.as_ref().is_some_and(|p| p.applying || p.creating);
+            (s.session.github.unsent.iter().map(|(_, r)| r.path.clone()).collect::<Vec<_>>(), busy)
+        };
+        assert_eq!(sent(false), (vec![path.to_owned()], true), "{name} goes out to a server that takes writes");
+        assert_eq!(sent(true), (Vec::new(), false), "{name} stays here on a read-only server");
+    }
+}

@@ -269,3 +269,38 @@ fn find_scrolls_to_a_match_that_is_far_away() {
     rt.update(|s, _| s.session.editors.replace_next(path));
     shows(&mut rt, 900);
 }
+
+/// The close-tab key closes what is in front and nothing else. Over the new chat screen there is nothing to close, and the
+/// tab behind it must not go unseen.
+#[test]
+fn the_close_tab_key_closes_only_the_active_tab_and_none_behind_the_launcher() {
+    let tabs = |rt: &rune::Runtime<State>| -> Vec<String> {
+        let leaves = model::workspace::leaves(rt.state.session.workspace.root());
+        leaves.into_iter().flat_map(|leaf| leaf.tabs.iter()).map(|tab| tab.id().to_owned()).collect()
+    };
+    let mut rt = crate::tests::runtime_with(shown(), (1280.0, 800.0));
+    rt.on_key = Some(|s, ev, tx| crate::keys::on_key(s, ev, tx));
+    rt.update_if(|s, _| {
+        for file in ["/w/alpha/a.rs", "/w/alpha/b.rs", "/w/alpha/c.rs"] {
+            s.session.workspace.step(model::workspace::Event::AddEditorTab(file.into(), None));
+        }
+        true
+    });
+    rt.frame(0.1);
+    crate::tests::tap(&mut rt, "tab-edit-/w/alpha/b.rs");
+    let close = |rt: &mut rune::Runtime<State>| {
+        rt.key(mod_key(Key::Command('w'), false, false));
+        rt.frame(0.2);
+        rt.frame(0.3);
+    };
+    close(&mut rt);
+    assert_eq!(tabs(&rt), ["edit-/w/alpha/a.rs", "edit-/w/alpha/c.rs"], "the active one in the middle goes");
+    rt.update_if(|s, _| {
+        s.open_new_chat(None, None, "test");
+        true
+    });
+    rt.frame(0.4);
+    assert!(rt.state.session.workspace.tree().agent_launcher_pane_id.is_some(), "the new chat screen is in front");
+    close(&mut rt);
+    assert_eq!(tabs(&rt), ["edit-/w/alpha/a.rs", "edit-/w/alpha/c.rs"], "the tabs behind it stay");
+}
