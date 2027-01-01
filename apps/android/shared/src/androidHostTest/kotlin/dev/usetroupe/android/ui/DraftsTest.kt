@@ -22,6 +22,7 @@ import dev.usetroupe.android.feature.chat.composer.ComposerDraft
 import dev.usetroupe.android.feature.chat.composer.ComposerEvent
 import dev.usetroupe.android.feature.chat.composer.InlineMenu
 import dev.usetroupe.android.feature.chat.composer.LauncherEvent
+import dev.usetroupe.android.feature.chat.composer.PICK_LEFT
 import dev.usetroupe.android.feature.chat.transcript.TranscriptEvent
 import dev.usetroupe.android.nav.InMemoryLastPlaceStore
 import dev.usetroupe.android.session.LinkState
@@ -285,6 +286,51 @@ class DraftsTest {
         app.home(null)
         home(AssistEvent.Attach(picture, pick = "five"))
         assertEquals("another project", emptyList<PendingAttachment>(), app.launcher.state.value.draft.attachments)
+    }
+
+    @Test
+    fun aPickThatIsLeftBehindSaysSoOnce() = runTest(main.dispatcher) {
+        val app = App(this)
+        val said = mutableListOf<String>()
+        backgroundScope.launch { app.chat.nav.collect { if (it is ChatNav.Say) said += it.line } }
+        backgroundScope.launch { app.launcher.nav.collect { if (it is LauncherNav.Say) said += it.line } }
+        fun chat(event: AssistEvent) = app.on(ComposerEvent.Assist(event))
+        fun home(event: AssistEvent) = app.then { app.launcher.onEvent(LauncherEvent.Assist(event)) }
+        fun told(why: String, times: Int) {
+            assertEquals(why, List(times) { PICK_LEFT }, said)
+            said.clear()
+        }
+
+        app.open("c1")
+        chat(AssistEvent.Adding("one"))
+        chat(AssistEvent.StopAdding("one"))
+        app.open("c2")
+        told("the person took it back", 0)
+
+        chat(AssistEvent.Adding("two"))
+        app.open("c1")
+        chat(AssistEvent.Left("two"))
+        told("another chat, whose page goes after that", 1)
+
+        chat(AssistEvent.Adding("three"))
+        chat(AssistEvent.Left("three"))
+        app.open("c2")
+        told("the page goes before another chat opens", 1)
+
+        chat(AssistEvent.Adding("four"))
+        app.then { app.chat.onTranscript(TranscriptEvent.Edit("turn-x", "the sent one")) }
+        told("a sent message is edited", 1)
+        chat(AssistEvent.Adding("five"))
+        app.on(ComposerEvent.CancelEdit)
+        told("the edit ends", 1)
+
+        app.home("p-web")
+        home(AssistEvent.Adding("six"))
+        app.home(null)
+        told("another project", 1)
+        home(AssistEvent.Adding("seven"))
+        home(AssistEvent.Left("seven"))
+        told("home goes", 1)
     }
 
     @Test

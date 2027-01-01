@@ -21,8 +21,9 @@ interface WebMedia {
     /**
      * The file behind an https [url] for a player that reads it where it is, on the same terms. Null when it cannot be
      * had. From a server that gives no parts it comes as a [whole], or not at all.
+     * [onLost] hears when the connection failed, now or in a later read: that says nothing about the file.
      */
-    suspend fun open(url: String, whole: Boolean): MediaParts? = null
+    suspend fun open(url: String, whole: Boolean, onLost: () -> Unit = {}): MediaParts? = null
 }
 
 /** A body to read from: its declared mime and length (-1 when unknown). Whoever lends it closes it. */

@@ -24,6 +24,7 @@ class DictationControllerTest {
         val sessions = mutableListOf<(SpeechEvent) -> Unit>()
         val downloads = mutableListOf<Pair<String, (DownloadState) -> Unit>>()
         var open = false
+        override var hasMore = false
 
         override fun start(request: SpeechRequest, onEvent: (SpeechEvent) -> Unit) {
             asked += request
@@ -189,6 +190,34 @@ class DictationControllerTest {
         runCurrent()
         assertNull(voice.row.problem)
         assertTrue(engine.open)
+    }
+
+    @Test
+    fun wordsBegunWhileTheLastSilentSessionEndedGetOneMore() = runTest {
+        val engine = FakeEngine(support = null)
+        fun TestScope.silence() {
+            advanceTimeBy(5_000)
+            engine.send(SpeechEvent.Failed(SpeechError.Silence))
+            runCurrent()
+        }
+        val voice = started(engine)
+        silence()
+        engine.hasMore = true
+        silence()
+        assertNull(voice.row.problem)
+        assertEquals(3, engine.asked.size)
+        engine.send(SpeechEvent.Result("halo"))
+        runCurrent()
+        assertEquals("halo", voice.row.words)
+        voice.cancel()
+
+        engine.hasMore = false
+        voice.start()
+        runCurrent()
+        silence()
+        engine.hasMore = true
+        repeat(2) { silence() }
+        assertEquals("a loud room is no voice", VoiceProblem.NoSpeech, voice.row.problem)
     }
 
     @Test

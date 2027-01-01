@@ -92,6 +92,7 @@ import dev.usetroupe.android.feature.chat.composer.LimitWay
 import dev.usetroupe.android.feature.chat.composer.ModelPickerEvent
 import dev.usetroupe.android.feature.chat.composer.ModelPickerState
 import dev.usetroupe.android.feature.chat.composer.ModelSheetRoute
+import dev.usetroupe.android.feature.chat.composer.PICK_LEFT
 import dev.usetroupe.android.feature.chat.composer.PermissionAnswer
 import dev.usetroupe.android.feature.chat.composer.PermissionKind
 import dev.usetroupe.android.feature.chat.composer.QuestionEvent
@@ -169,6 +170,9 @@ sealed interface ChatNav {
     data class Copy(val text: String) : ChatNav
 
     data class OpenUrl(val url: String) : ChatNav
+
+    /** A line over whatever page is there. */
+    data class Say(val line: String) : ChatNav
 
     /** A new chat where this one runs, its composer seeded with [draft] when set (the chat error screen's secondary). */
     data class NewChat(val draft: String? = null) : ChatNav
@@ -957,6 +961,7 @@ class ChatViewModel(
     private fun open(id: String?, continuing: Boolean = false) {
         val previous = chatId.value
         if (!continuing && previous != null) leaveQuestion(previous)
+        if (!continuing) leavePicks()
         if (previous != null && previous != id) sessions.workspace.value?.closeTranscript(SessionId(previous))
         chatId.value = id
         val back = id?.let { returned.remove(it) }
@@ -1021,6 +1026,11 @@ class ChatViewModel(
      * [chat] is left. The words typed for its questions, but not sent, are its draft again, and the cards keep
      * only the picks. So no card of another chat has such words: all there are belong to [chat].
      */
+    /** What is still being added was for the draft that goes now. */
+    private fun leavePicks() {
+        if (local.value.assist.adding.isNotEmpty()) _nav.tryEmit(ChatNav.Say(PICK_LEFT))
+    }
+
     private fun leaveQuestion(chat: String) {
         for (question in local.value.questions.values) {
             val words = question.ownWords()
@@ -1082,6 +1092,7 @@ class ChatViewModel(
             is TranscriptEvent.Edit -> {
                 val prompt = prompts().lastOrNull { (it.turnId?.value ?: it.key) == event.messageId }
                 val draft = ComposerDraft.fromDisplay(event.text)
+                leavePicks()
                 local.update { it.edit(if (prompt == null) draft else draft.with(prompt)) }
             }
             is TranscriptEvent.Retry -> retryLastTurn()
@@ -1199,6 +1210,7 @@ class ChatViewModel(
         if (event is ComposerEvent.Assist) {
             assistSource.onEvent(event.event)
             (event.event as? AssistEvent.Connectors)?.let { onConnectors(it.event) }
+            (event.event as? AssistEvent.Left)?.let { if (it.pick in local.value.assist.adding) leavePicks() }
         }
         val shown = composer.value
         // Another picker takes a moment to make, and a second tap can come in it: what this composer holds is ahead of [composer] then.
@@ -1215,6 +1227,8 @@ class ChatViewModel(
             return local.update { it.copy(notStopped = it.notStopped - chatId.value.orEmpty()) }
         }
         val next = current.reduce(event)
+        val editEnds = event == ComposerEvent.CancelEdit || event is ComposerEvent.EditQueued
+        if (editEnds && local.value.editing) leavePicks()
         local.update { l ->
             l.copy(
                 draft = next.draft.copy(meant = event is ComposerEvent.EditQueued || l.draft.meant && !next.draft.isBlank),
@@ -1236,7 +1250,7 @@ class ChatViewModel(
                 // How it ended can still come after "Already answered" was put away.
                 installsSeen = if (event is ComposerEvent.CloseOutcome && current.installOutcome != l.installGone) l.installsSeen + event.requestId else l.installsSeen,
                 assist = next.assist.local,
-            ).let { if (event == ComposerEvent.CancelEdit || event is ComposerEvent.EditQueued) it.editEnded() else it }
+            ).let { if (editEnds) it.editEnded() else it }
         }
         val ws = sessions.workspace.value ?: return
         val id = chatId.value?.let(::SessionId) ?: return

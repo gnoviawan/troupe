@@ -52,6 +52,7 @@ import dev.usetroupe.android.feature.chat.composer.LauncherWorkspace
 import dev.usetroupe.android.feature.chat.composer.ModelListState
 import dev.usetroupe.android.feature.chat.composer.ModelPickerEvent
 import dev.usetroupe.android.feature.chat.composer.ModelSheetRoute
+import dev.usetroupe.android.feature.chat.composer.PICK_LEFT
 import dev.usetroupe.android.feature.chat.composer.WorkspaceMode
 import dev.usetroupe.android.feature.chat.composer.reduce
 import dev.usetroupe.android.feature.chat.transcript.TranscriptAgent
@@ -105,6 +106,9 @@ sealed interface LauncherNav {
     data object Agents : LauncherNav
 
     data object Accounts : LauncherNav
+
+    /** A line over whatever page is there. */
+    data class Say(val line: String) : LauncherNav
 }
 
 /** The projects a chat can start in. */
@@ -262,7 +266,10 @@ class LauncherViewModel(
                 val before = local.value
                 // Without a project the words are for a chat on the computer they were typed for.
                 val leaves = before.projectId == null && before.hostId != null && before.hostId != host
-                if (leaves) targets?.leave()
+                if (leaves) {
+                    targets?.leave()
+                    leavePicks()
+                }
                 val moves = before.hostId != null && before.hostId != host
                 if (moves) before.left()
                 local.update { l ->
@@ -491,6 +498,7 @@ class LauncherViewModel(
         // Words for the composer as it is leave what was picked in it, its worktree too.
         val picked = opened && stays
         opened = true
+        leavePicks()
         if (!stays) {
             targets?.leave()
             local.value.left()
@@ -502,6 +510,11 @@ class LauncherViewModel(
                 .showing(draft(if (stays) it.draft else ComposerDraft()))
                 .let { next -> if (stays) next.copy(stay = it.stay) else next }
         }
+    }
+
+    /** What is still being added was for the draft that goes now. */
+    private fun leavePicks() {
+        if (local.value.assist.adding.isNotEmpty()) _nav.tryEmit(LauncherNav.Say(PICK_LEFT))
     }
 
     /** What was picked last in [projectId], else the picks so far, without a yes to Bypass that was for another folder. */
@@ -520,6 +533,7 @@ class LauncherViewModel(
         // The first tap took the draft; the state behind a second one can still show it.
         if (event == LauncherEvent.Launch && (local.value.draft.isBlank || local.value.assist.adding.isNotEmpty())) return
         if (event is LauncherEvent.Spoken) return onSpoken(event)
+        if (((event as? LauncherEvent.Assist)?.event as? AssistEvent.Left)?.pick in local.value.assist.adding) leavePicks()
         val shown = state.value
         // Another picker takes a moment to make, and a second tap can come in it: what this composer holds is ahead of [state] then.
         val current = local.value.let { l ->

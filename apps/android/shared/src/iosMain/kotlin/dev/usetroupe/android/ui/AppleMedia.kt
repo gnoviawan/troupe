@@ -45,14 +45,15 @@ internal class UrlSessionWebMedia : WebMedia {
         }
     }
 
-    override suspend fun open(url: String, whole: Boolean): MediaParts? {
+    override suspend fun open(url: String, whole: Boolean, onLost: () -> Unit): MediaParts? {
         if (!url.startsWith("https://", ignoreCase = true)) return null
         val name = url.substringBefore('#').substringBefore('?').substringAfterLast('/')
         val ranges = WebRanges(url)
         return when (val start = ranges.read(0, FIRST_BYTES)) {
-            is WebRange.Part -> WebParts(name, ranges, start)
+            is WebRange.Part -> WebParts(name, ranges, start, onLost)
             WebRange.OnlyWhole -> if (whole) downloadFile(url, EXPORT_MAX_BYTES)?.let { WebCopy(name, it) } else null
             WebRange.None -> null
+            WebRange.NoAnswer -> null.also { onLost() }
         }.also { if (it !is WebParts) ranges.close() }
     }
 }
@@ -61,7 +62,7 @@ internal class UrlSessionWebMedia : WebMedia {
 private const val FIRST_BYTES = 128 * 1024
 private const val READS = 3
 
-private class WebParts(override val name: String, private val ranges: WebRanges, start: WebRange.Part) : MediaParts {
+private class WebParts(override val name: String, private val ranges: WebRanges, start: WebRange.Part, private val onLost: () -> Unit) : MediaParts {
     override val size = start.size
     override val mime = start.mime
     private val first = start.bytes
@@ -70,9 +71,10 @@ private class WebParts(override val name: String, private val ranges: WebRanges,
         if (offset < first.size) return first.copyOfRange(offset.toInt(), minOf(first.size.toLong(), offset + most).toInt())
         repeat(READS) { tries ->
             if (tries > 0) delay(1.seconds)
-            val part = ranges.read(offset, most) as? WebRange.Part
+            val part = ranges.read(offset, most)
             // Another size is another file.
-            if (part != null) return part.bytes.takeIf { part.size == size }
+            if (part is WebRange.Part) return part.bytes.takeIf { part.size == size }
+            if (part == WebRange.NoAnswer) onLost()
         }
         return null
     }

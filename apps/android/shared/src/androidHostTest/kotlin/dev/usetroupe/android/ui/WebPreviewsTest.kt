@@ -15,12 +15,14 @@ private const val WHOLE_ONLY = "https://example.com/whole.mp4"
 
 class WebPreviewsTest {
     private val time = TestTimeSource()
+    private var online = true
     private val opened = mutableListOf<Pair<String, Boolean>>()
     private val web = object : WebMedia {
         override suspend fun <T : Any> read(url: String, most: Long, use: suspend (MediaSource) -> T?): T? = error("it reads $url whole")
 
-        override suspend fun open(url: String, whole: Boolean): MediaParts? {
+        override suspend fun open(url: String, whole: Boolean, onLost: () -> Unit): MediaParts? {
             opened += url to whole
+            if (!online) return null.also { onLost() }
             return Parts.takeIf { url != WHOLE_ONLY || whole }
         }
     }
@@ -54,6 +56,16 @@ class WebPreviewsTest {
         val info = VideoInfo(null, 20_000)
         assertEquals(info, previews.of(FILM) { info })
         assertEquals(2, opened.size)
+    }
+
+    @Test
+    fun aLostConnectionIsNoAnswer() = runTest {
+        online = false
+        assertNull(previews.of(FILM) { error("there is nothing to look at") })
+
+        online = true
+        val info = VideoInfo(null, 20_000)
+        assertEquals(info, previews.of(FILM) { info })
     }
 
     @Test

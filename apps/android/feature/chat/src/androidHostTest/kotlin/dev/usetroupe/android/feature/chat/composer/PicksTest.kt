@@ -53,6 +53,6 @@ class PicksTest {
         val scope = CoroutineScope(coroutineContext + page)
         Picks(scope, said::add).add { awaitCancellation() }
         page.cancelAndJoin()
-        assertEquals(listOf(AssistEvent.Adding(first), AssistEvent.StopAdding(first)), said)
+        assertEquals(listOf(AssistEvent.Adding(first), AssistEvent.Left(first)), said)
     }
 }

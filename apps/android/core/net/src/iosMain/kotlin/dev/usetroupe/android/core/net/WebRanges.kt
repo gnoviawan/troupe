@@ -17,6 +17,9 @@ sealed interface WebRange {
     data object OnlyWhole : WebRange
 
     data object None : WebRange
+
+    /** The connection failed, so nobody knows. */
+    data object NoAnswer : WebRange
 }
 
 /** Reads the file behind [url] part by part, over one connection. A redirect may not leave https. */
@@ -83,7 +86,9 @@ private class Ranged(private val offset: Long, private val most: Int, private va
 
     override fun URLSession(session: NSURLSession, task: NSURLSessionTask, didCompleteWithError: NSError?) {
         val whole = bytes?.takeIf { didCompleteWithError == null && got == it.size }
-        answer.resume(if (whole != null) WebRange.Part(whole, size, mime) else end) { _, _, _ -> }
+        // A cancel is how this ends an answer it has no use for.
+        val lost = didCompleteWithError != null && didCompleteWithError.code != NSURLErrorCancelled
+        answer.resume(if (whole != null) WebRange.Part(whole, size, mime) else if (lost) WebRange.NoAnswer else end) { _, _, _ -> }
     }
 
     override fun URLSession(

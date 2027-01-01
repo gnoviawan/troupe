@@ -74,6 +74,7 @@ class AppleSpeechTest {
         assertEquals(1f, voiceLevel(rmsAsAndroid(-14f)))
         assertEquals(0.5f, voiceLevel(rmsAsAndroid(-32f)))
         assertEquals(0.08f, voiceLevel(rmsAsAndroid(-120f)))
+        assertEquals(listOf(true, false), listOf(-14f, -50f).map(::isVoice))
     }
 
     @Test

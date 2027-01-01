@@ -34,6 +34,7 @@ private const val MOST_NAMES = 100
 internal class AppleSpeechEngine : SpeechEngine {
     override val canMix = false
     override val canDownload = false
+    override val hasMore: Boolean get() = waiting.any { isVoice(it.loudness()) }
 
     private var recorder: SpeechRecorder? = null
     private var session: Session? = null
@@ -244,6 +245,9 @@ private fun AVAudioPCMBuffer.loudness(): Float {
 }
 
 private const val SILENT_DB = -120f
+
+/** Between the -50 of a quiet room and the -14 of a voice close by. */
+internal fun isVoice(db: Float): Boolean = db > -32f
 
 /** Android's recognizer calls a quiet room -2 and a voice close by 10; here they are about -50 and -14. */
 internal fun rmsAsAndroid(db: Float): Float = (db + 50f) / 3f - 2f
