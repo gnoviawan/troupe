@@ -37,6 +37,7 @@ use agent_client_protocol::{Client, ConnectTo, LineDirection, Role};
 use futures::future::Either;
 
 mod bounded_lines;
+mod spare_null;
 
 type DebugCallback = Arc<dyn Fn(&str, LineDirection) + Send + Sync + 'static>;
 
@@ -701,7 +702,7 @@ async fn connect(
                 let _ = tx.send(());
             }
         }
-        next
+        next.map(|line| line.map(|line| line.map(spare_null::without_spare_null)))
     }));
 
     let outgoing_sink: std::pin::Pin<
@@ -771,6 +772,8 @@ async fn connect(
 mod bounded_lines_props_tests;
 #[cfg(test)]
 mod bounded_lines_tests;
+#[cfg(test)]
+mod spare_null_tests;
 
 #[cfg(test)]
 mod relinked_waker;
