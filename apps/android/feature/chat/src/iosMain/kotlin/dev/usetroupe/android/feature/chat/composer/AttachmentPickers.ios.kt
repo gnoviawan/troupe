@@ -6,6 +6,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.uikit.LocalUIViewController
+import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.feature.chat.ioDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -37,6 +38,7 @@ import platform.UIKit.UIImagePickerControllerOriginalImage
 import platform.UIKit.UIImagePickerControllerSourceType
 import platform.UIKit.UIModalPresentationFullScreen
 import platform.UIKit.UINavigationControllerDelegateProtocol
+import platform.UIKit.UIUserInterfaceStyle
 import platform.UIKit.UIViewController
 import platform.UniformTypeIdentifiers.UTTypeData
 import platform.UniformTypeIdentifiers.UTTypeImage
@@ -52,8 +54,9 @@ internal actual fun rememberAttachmentPickers(onAssist: (AssistEvent) -> Unit): 
     val page = LocalUIViewController.current
     val scope = rememberCoroutineScope()
     val assist by rememberUpdatedState(onAssist)
+    val dark by rememberUpdatedState(TroupeTheme.colors.isDark)
     return remember(page) {
-        val pickers = Pickers(page, scope) { assist(it) }
+        val pickers = Pickers(page, scope, isDark = { dark }) { assist(it) }
         pickers::open
     }
 }
@@ -62,6 +65,7 @@ internal actual fun rememberAttachmentPickers(onAssist: (AssistEvent) -> Unit): 
 private class Pickers(
     private val page: UIViewController,
     private val scope: CoroutineScope,
+    private val isDark: () -> Boolean,
     private val onAssist: (AssistEvent) -> Unit,
 ) : NSObject(),
     PHPickerViewControllerDelegateProtocol,
@@ -109,8 +113,9 @@ private class Pickers(
         show(camera)
     }
 
+    /** A page of the system has the phone's theme unless it is told the app's. */
     private fun show(picker: UIViewController) {
-        picker.overrideUserInterfaceStyle = page.overrideUserInterfaceStyle
+        picker.overrideUserInterfaceStyle = if (isDark()) UIUserInterfaceStyle.UIUserInterfaceStyleDark else UIUserInterfaceStyle.UIUserInterfaceStyleLight
         page.presentViewController(picker, animated = true, completion = null)
     }
 

@@ -44,6 +44,6 @@ interface Phone {
     /** Puts the app in front again, over the page of [openSignIn]. */
     fun closeSignIn()
 
-    /** Makes the icons in the bars of the phone read on a dark or a light background. */
-    fun followTheme(darkStatusBar: Boolean, darkNavigationBar: Boolean)
+    /** The app is [dark], and the icons in the bars of the phone stand on something dark: the app itself, or a scrim. */
+    fun followTheme(dark: Boolean, darkStatusBar: Boolean, darkNavigationBar: Boolean)
 }

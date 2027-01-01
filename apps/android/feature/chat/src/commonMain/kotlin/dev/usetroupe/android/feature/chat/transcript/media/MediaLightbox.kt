@@ -75,6 +75,7 @@ import androidx.compose.ui.unit.dp
 import dev.usetroupe.android.core.design.DarkenBars
 import dev.usetroupe.android.core.design.MenuMotion
 import dev.usetroupe.android.core.design.SystemBackHandler
+import dev.usetroupe.android.core.design.TroupeColors
 import dev.usetroupe.android.core.design.TroupeEasing
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeTheme
@@ -320,9 +321,14 @@ private fun ImagePage(item: ReplyMediaItem) {
     if (bitmap != null) {
         Image(bitmap, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
     } else {
-        (full as? MediaImageState.Failed)?.let { MediaFailedChip(item.name, it.why) }
+        (full as? MediaImageState.Failed)?.let { ViewerFailedChip(item.name, it.why) }
     }
 }
+
+/** Why [name] is not shown, in the dark theme's colours: the viewer is black in a light app too. */
+@Composable
+internal fun ViewerFailedChip(name: String, why: MediaFailure, plays: Boolean = false) =
+    TroupeTheme(dark = true, reducedMotion = TroupeTheme.reducedMotion) { MediaFailedChip(name, why, plays = plays) }
 
 /** `.lbx .str`: 46dp thumbnails 6dp apart, the rest at half opacity, the current one ringed. */
 @Composable
@@ -359,7 +365,8 @@ private fun Thumb(item: ReplyMediaItem, selected: Boolean, label: String, onClic
             .size(46.dp)
             .graphicsLayer { alpha = if (selected) 1f else 0.5f }
             .clip(ThumbShape)
-            .background(colors.muted)
+            // White rings and glyphs are drawn on it.
+            .background(TroupeColors.Dark.muted)
             .clickable(role = Role.Button, onClick = onClick)
             .semantics {
                 contentDescription = label

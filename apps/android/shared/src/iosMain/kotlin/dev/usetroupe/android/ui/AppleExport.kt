@@ -47,11 +47,10 @@ internal suspend fun saveMedia(item: ReplyMediaItem, loader: ReplyMediaLoader): 
     }
 }
 
-/** Opens the system's share sheet over [page] with the file of [item]. False when its bytes cannot be had. */
-internal suspend fun shareMedia(page: UIViewController, item: ReplyMediaItem, loader: ReplyMediaLoader): Boolean {
+/** Hands [present] the system's share sheet with the file of [item]. False when its bytes cannot be had. */
+internal suspend fun shareMedia(item: ReplyMediaItem, loader: ReplyMediaLoader, present: (UIViewController) -> Unit): Boolean {
     val file = loader.export(item, shared, ::extensionOf) ?: return false
-    val sheet = UIActivityViewController(listOf(NSURL.fileURLWithPath(file.path.toString())), applicationActivities = null)
-    page.presentViewController(sheet, animated = true, completion = null)
+    present(UIActivityViewController(listOf(NSURL.fileURLWithPath(file.path.toString())), applicationActivities = null))
     return true
 }
 

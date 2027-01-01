@@ -103,6 +103,7 @@ class MediaPlaceTest {
         assertEquals("Sales was not found", mediaFailureText("Sales", MediaFailure.NotFound))
         assertEquals("Sales is too large to show inline (28.6 MB, limit 25.0 MB)", mediaFailureText("Sales", MediaFailure.TooLarge(30_000_000, 26_214_400)))
         assertEquals("Run is too large to play inline", mediaFailureText("Run", MediaFailure.TooLarge(null, null), plays = true))
+        assertEquals("Sales is too large to show here", mediaFailureText("Sales", MediaFailure.TooManyPixels))
         assertEquals("Sales couldn't be read", mediaFailureText("Sales", MediaFailure.NoAnswer))
         assertEquals("Update Troupe on this computer to see Sales", mediaFailureText("Sales", MediaFailure.HostTooOld))
         assertEquals("Update Troupe on this computer to play Run", mediaFailureText("Run", MediaFailure.HostTooOld, plays = true))
@@ -116,6 +117,7 @@ class MediaPlaceTest {
         assertEquals(listOf(1_000L, 3_000L, 8_000L, 15_000L, 30_000L, null), (0..5).map { retryPause(MediaFailure.NotFound, it, works = false) })
         assertEquals(15_000L, retryPause(MediaFailure.NoAnswer, 40, works = false))
         assertNull(retryPause(MediaFailure.TooLarge(2, 1), 0, works = true))
+        assertNull(retryPause(MediaFailure.TooManyPixels, 0, works = true))
         assertNull(retryPause(MediaFailure.HostTooOld, 0, works = true))
     }
 
