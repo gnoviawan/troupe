@@ -104,6 +104,16 @@ impl RoomsEngine {
         if is_open && !is_stop {
             return Ok(None);
         }
+        // Who only heard a message of the group and left nothing behind gave no answer
+        // to what the job asks. That is known once the engine saved the end.
+        if work.wish.is_none() {
+            let heard = self.turn_of(chat, root)?.filter(|turn| turn.may_pass);
+            match heard.map(|turn| (turn.state, turn.quiet)) {
+                Some((TurnState::Running, _)) => return Ok(None),
+                Some((_, true)) => return Ok(Some(false)),
+                _ => {}
+            }
+        }
         let mut is_round = work.open_round.as_ref() == Some(root);
         if let Some(round) = work.open_round.as_ref().filter(|_| !is_round) {
             if !ended.by_person {

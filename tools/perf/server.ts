@@ -125,7 +125,8 @@ export async function startPerfServer(opts: {
       token
     ],
     {
-      env: { ...process.env, RUST_LOG: 'termul_manager_lib=info' },
+      // A test run is no usage: it sends no telemetry.
+      env: { ...process.env, DO_NOT_TRACK: '1', RUST_LOG: 'termul_manager_lib=info' },
       stdio: ['ignore', logFd, logFd]
     }
   )

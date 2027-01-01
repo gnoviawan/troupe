@@ -3,6 +3,7 @@
 
 use super::{one_line, Asked};
 use crate::crew::rooms::pass::WORD;
+use crate::crew::rooms::store::ReadBy;
 use crate::crew::{CrewGroup, CrewState};
 
 /// For `member`, who heard a message of `group` with `others`.
@@ -69,18 +70,29 @@ pub fn hears_block(group: &CrewGroup, crew: &CrewState, member: &str, others: &[
     lines.join("\n")
 }
 
-/// For the member that has to answer because nobody else did.
+/// For the member that has to answer because nobody else did, of those the message
+/// was `read_by`.
 #[must_use]
-pub fn nobody_answered(leads: bool) -> String {
+pub fn nobody_answered(leads: bool, read_by: ReadBy) -> String {
+    let what = match read_by {
+        ReadBy::Everyone => "Everyone in the group could answer the message below, and nobody did.",
+        ReadBy::Some => {
+            "The message below was for everyone in the group. Who had time for it read it and did \
+             not answer. The others were busy or paused and have not read it."
+        }
+        ReadBy::Nobody => {
+            "The message below was for everyone in the group, and nobody has read it yet, because \
+             all of you were busy or paused."
+        }
+    };
     let why = if leads {
         "You lead the group, so you answer it now."
     } else {
         "So you answer it now."
     };
     format!(
-        "Everyone in the group could answer the message below, and nobody did. {why} You cannot \
-         pass this time. When it fits nobody's role here, say so in one sentence, and say what \
-         you can do."
+        "{what} {why} You cannot pass this time. When it fits nobody's role here, say so in one \
+         sentence, and say what you can do."
     )
 }
 

@@ -76,8 +76,9 @@ Commands:
                   Clients: chromium (the React client), rune-web (a Rune wasm
                   build in Chromium) and rune-desktop (a native Rune window).
                   The Rune clients open --rune-app hello (default; gallery runs
-                  on rune-web only) and run the launch and idle scenarios until
-                  Rune has Troupe screens.
+                  on rune-web only) and run the launch and idle scenarios.
+                  rune-desktop with --rune-bin <troupe-rune> drives the real
+                  app instead: every scenario, and project-switch besides.
   webkit-startup  Startup + idle of the shipped Tauri/WebKitGTK binary.
                   --bin <troupe> --runs 3 --display :182
   agent-latency   Headless cold start + streaming cost of one ACP agent

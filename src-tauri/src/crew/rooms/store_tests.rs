@@ -2,6 +2,7 @@
 //! The transcript on disk: paging, revisions, what a member missed, and the
 //! changes of a turn's state that may happen once.
 
+use super::prune::MAX_QUIET;
 use super::*;
 use crate::crew::rooms::model::{End, Waiting, MAX_REPLY_BYTES};
 
@@ -409,6 +410,45 @@ fn a_message_is_kept_as_long_as_one_of_its_turns() {
 
     post(&store, "Newer", &[], 3);
     assert!(store.entries(&ids).unwrap().is_empty());
+}
+
+/// Nobody sees a quiet turn, so it takes no room from what people wrote.
+#[test]
+fn quiet_turns_push_no_message_out() {
+    let (store, _dir) = store();
+    let first = post(&store, "First", &[], 1);
+    fill(&store, MAX_ENTRIES - 2);
+    let pass_on = |message: &str, count: i64| {
+        let sql = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
+             INSERT INTO entry (id, rev, kind, group_id, request_id, member_id, member_name, hire,
+                 cause, state, may_pass, quiet, created_at)
+             SELECT ?3 || '-' || i, 0, 'turn', ?2, ?3, 'ana', 'ANA', 1,
+                 'message', 'done', 1, 1, 1 FROM n";
+        let db = store.db.lock();
+        db.execute(sql, params![count, GROUP, message]).unwrap();
+    };
+    pass_on("old-9", MAX_QUIET + 5);
+    pass_on("old-1", 1);
+    let count = |which: &str| -> i64 {
+        let sql = format!("SELECT COUNT(*) FROM entry WHERE {which}");
+        store
+            .db
+            .lock()
+            .query_row(&sql, [], |row| row.get(0))
+            .unwrap()
+    };
+
+    post(&store, "New", &[], 2);
+    assert_eq!(count("NOT quiet"), MAX_ENTRIES);
+    assert_eq!(store.entries(&first).unwrap().len(), 1, "no message goes");
+    assert_eq!(count("quiet"), MAX_QUIET, "the oldest of them go");
+
+    post(&store, "Newer", &[], 3);
+    post(&store, "Newest", &[], 4);
+    assert_eq!(count("NOT quiet"), MAX_ENTRIES);
+    assert!(store.entries(&first).unwrap().is_empty());
+    assert_eq!(count("request_id = 'old-1'"), 0, "its quiet turn goes too");
+    assert_eq!(count("quiet"), MAX_QUIET - 1);
 }
 
 #[test]

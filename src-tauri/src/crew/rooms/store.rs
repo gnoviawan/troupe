@@ -31,13 +31,17 @@ mod from_phone;
 mod groups;
 mod hand_offs;
 pub use hand_offs::Ask;
-use hand_offs::UNREPORTED;
 mod hearing;
+pub use hearing::ReadBy;
 mod late;
 pub use late::Late;
 mod look_back;
 pub use look_back::{By, Look, Piece, PieceId};
 mod outside;
+mod prune;
+use prune::prune;
+#[cfg(test)]
+use prune::MAX_ENTRIES;
 mod ran_on;
 use ran_on::json;
 mod read_mark;
@@ -61,8 +65,6 @@ use crate::automation::model::wire_name;
 use crate::crew::rooms::works::Work;
 
 pub const DB_FILE_NAME: &str = "crew-rooms.sqlite";
-/// Entries one group keeps; past it the oldest finished ones go.
-const MAX_ENTRIES: i64 = 5000;
 
 /// Each entry upgrades `user_version` N to N+1. Append only.
 const MIGRATIONS: &[&str] = &[
@@ -304,6 +306,10 @@ ALTER TABLE entry ADD COLUMN spoke INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE entry ADD COLUMN did_more INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE entry ADD COLUMN answer_due INTEGER NOT NULL DEFAULT 0;
 CREATE INDEX idx_entry_answer_due ON entry(id) WHERE answer_due = 1;
+"#,
+    // To count the quiet turns of a group apart ([`prune`]).
+    r#"
+CREATE INDEX idx_entry_quiet ON entry(group_id, seq) WHERE quiet = 1;
 "#,
 ];
 
@@ -818,62 +824,6 @@ fn insert_turn(tx: &Transaction<'_>, turn: &NewTurn, now: i64) -> Result<String>
         ],
     )?;
     Ok(id)
-}
-
-/// Drops the oldest entries of a group, or of the hand-offs outside one, past
-/// the cap. What belongs to a request with a turn that is not over, with a job
-/// that is not, or with something that is still to be told, stays. A message
-/// goes with the last of its turns, which need it to be tried again, and not
-/// before a person saw it when it came from their phone, so a few entries more
-/// than the cap may be left.
-fn prune(tx: &Transaction<'_>, group: Option<&str>) -> Result<()> {
-    let held: i64 = tx.query_row(
-        "SELECT COUNT(*) FROM entry WHERE group_id IS ?1",
-        params![group],
-        |row| row.get(0),
-    )?;
-    if held <= MAX_ENTRIES {
-        return Ok(());
-    }
-    let dropped = tx.execute(
-        &format!(
-            "WITH kept(request_id) AS (
-                 SELECT request_id FROM entry
-                     WHERE state IN ('queued', 'running') AND group_id IS ?1
-                 UNION SELECT request_id FROM entry AS told
-                     WHERE group_id IS ?1 AND {UNREPORTED}
-                     AND EXISTS (SELECT 1 FROM entry AS asker WHERE asker.id = told.from_turn_id
-                                 AND asker.state IN ('done', 'failed'))
-                     AND NOT EXISTS (SELECT 1 FROM request WHERE request.id = told.request_id
-                                     AND capped IS NOT NULL)
-                 UNION SELECT request_id FROM entry
-                     WHERE group_id IS ?1 AND work_id IN (
-                         SELECT id FROM work WHERE state <> 'ended')
-                 UNION SELECT id FROM request
-                     WHERE group_id IS ?1 AND capped IS NOT NULL AND cap_turn IS NULL
-                 UNION SELECT id FROM entry WHERE group_id IS ?1 AND answer_due = 1),
-             old AS (
-                 SELECT seq FROM entry WHERE group_id IS ?1
-                 AND request_id NOT IN (SELECT request_id FROM kept)
-                 ORDER BY seq LIMIT ?2)
-             DELETE FROM entry WHERE seq IN (SELECT seq FROM old)
-             AND NOT (kind = 'message' AND EXISTS (
-                 SELECT 1 FROM entry AS turn WHERE turn.request_id = entry.id
-                 AND turn.kind = 'turn' AND turn.seq NOT IN (SELECT seq FROM old)))
-             AND id NOT IN (SELECT message FROM unseen_words)"
-        ),
-        params![group, held - MAX_ENTRIES],
-    )?;
-    tx.execute(
-        "DELETE FROM request WHERE group_id IS ?1
-         AND NOT EXISTS (SELECT 1 FROM entry WHERE entry.request_id = request.id)",
-        params![group],
-    )?;
-    log::info!(
-        "[crew-rooms] dropped the {dropped} oldest entries of {}",
-        group.unwrap_or("no group")
-    );
-    Ok(())
 }
 
 fn read_ids(db: &Connection, ids: &[String]) -> Result<Vec<Entry>> {

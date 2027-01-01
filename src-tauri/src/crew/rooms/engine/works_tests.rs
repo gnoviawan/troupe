@@ -601,6 +601,56 @@ async fn who_stops_an_answer_in_between_does_not_stop_the_job() {
     host.in_round("ana", 2).await;
 }
 
+/// Ben's job waits for an answer. He hears the group meanwhile, and has nothing to
+/// say to it or cannot be reached.
+#[tokio::test]
+async fn a_member_that_passes_leaves_what_its_job_asks_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let history = history(dir.path(), &["ana", "ben"]).await;
+    let crew = crew_for(dir.path(), 8, &["ana", "ben"]);
+    let mut talk = crew.state().group(GROUP).cloned().unwrap();
+    talk.answers = Answers::Everyone;
+    crew.upsert_group(talk).unwrap();
+    let host = start(dir, crew, Some(history));
+    host.agent("ana", vec![]);
+    let (mut turns, mut ends) = holds(3);
+    turns.insert(2, FakeTurn::Fail("no".to_string()));
+    host.agent("ben", turns);
+    let chat = group_chat_of("ben");
+    let heard = || {
+        host.wait("the job to hear it", || {
+            !host.engine.sink.has_unheard(&chat)
+        })
+    };
+
+    let first = host.send("Find a printer", &["ben"]).remove(0);
+    host.runs(&first).await;
+    host.reports(&chat, by_words(), 1, Wish::AskUser);
+    release(&mut ends);
+    host.ended(&first.id).await;
+    let asks = host.until_job("ben", "the question", Work::is_asking).await;
+
+    for says in [Some("<pass/>"), None] {
+        let turn = host.send("Good morning", &[]).remove(1);
+        if let Some(says) = says {
+            host.runs(&turn).await;
+            host.say_in(&chat, "ben", says);
+            release(&mut ends);
+        }
+        assert!(host.ended(&turn.id).await.quiet);
+        heard().await;
+        let job = host.job("ben");
+        assert!(job.is_asking(), "{says:?} answered it: {job:?}");
+        assert_eq!((job.said, job.rounds), (asks.said.clone(), asks.rounds));
+    }
+
+    let answer = host.send("The second one", &["ben"]).remove(0);
+    host.runs(&answer).await;
+    release(&mut ends);
+    let goes_on = |job: &Work| job.state == CrewWorkState::Working;
+    host.until_job("ben", "the answer", goes_on).await;
+}
+
 #[tokio::test]
 async fn a_round_the_chat_goes_on_with_is_the_same_round() {
     let host = host(&["ana"], Some("ana"));

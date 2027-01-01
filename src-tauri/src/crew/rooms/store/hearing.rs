@@ -24,6 +24,15 @@ fn is_taken(db: &Connection, message: &str) -> Result<bool> {
     })
 }
 
+/// Who got a message that everyone was to hear.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadBy {
+    Everyone,
+    /// The others had no time for it.
+    Some,
+    Nobody,
+}
+
 /// A person stopped an answer to the message `id`, so nobody has to give one.
 pub(super) fn is_let_be(tx: &Transaction<'_>, id: &str) -> Result<()> {
     tx.prepare_cached("UPDATE entry SET answer_due = 0 WHERE id = ?1 AND answer_due = 1")?
@@ -119,6 +128,49 @@ impl RoomStore {
         };
         tx.commit()?;
         Ok(queued)
+    }
+
+    /// Whether the member of `turn` is on another message that the whole group heard,
+    /// since `began` at the earliest, and has done nothing but read and write.
+    pub fn decides_on_another(&self, turn: &Turn, began: i64) -> Result<bool> {
+        self.db.lock().query_row(
+            "SELECT EXISTS (SELECT 1 FROM entry AS busy
+                 WHERE busy.state = 'running' AND busy.group_id = ?1 AND busy.member_id = ?2
+                 AND busy.id <> ?3 AND busy.cause = 'message' AND busy.follows IS NULL
+                 AND NOT busy.did_more AND COALESCE(busy.started_at, ?4) >= ?4
+                 AND EXISTS (SELECT 1 FROM entry AS heard
+                     WHERE heard.request_id = busy.request_id AND heard.may_pass))",
+            params![turn.group_id, turn.member_id, turn.id, began],
+            |row| row.get(0),
+        )
+    }
+
+    /// Whether a person's message that names the member of `turn` waits for it in the
+    /// same group.
+    pub fn is_named_next(&self, turn: &Turn) -> Result<bool> {
+        self.db.lock().query_row(
+            "SELECT EXISTS (SELECT 1 FROM entry AS named
+                 WHERE named.state = 'queued' AND named.group_id = ?1 AND named.member_id = ?2
+                 AND named.cause = 'message' AND named.routine_json IS NULL
+                 AND NOT EXISTS (SELECT 1 FROM entry AS heard
+                     WHERE heard.request_id = named.request_id AND heard.may_pass))",
+            params![turn.group_id, turn.member_id],
+            |row| row.get(0),
+        )
+    }
+
+    /// Who got the message `id`, of those who were to hear it.
+    pub fn who_read(&self, id: &str) -> Result<ReadBy> {
+        let (all, got): (i64, i64) = self.db.lock().query_row(
+            "SELECT COUNT(*), COUNT(chat_turn_id) FROM entry WHERE request_id = ?1 AND may_pass",
+            params![id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        Ok(match got {
+            0 => ReadBy::Nobody,
+            got if got == all => ReadBy::Everyone,
+            _ => ReadBy::Some,
+        })
     }
 
     /// Whether `turn` has to answer because everyone who heard its message passed.

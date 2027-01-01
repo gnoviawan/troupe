@@ -49,7 +49,7 @@ pub use chrome::{open_tab_fill, tab_identity};
 use closing::ClosingTab;
 pub use chat_drag::ChatDrag;
 pub use dnd::{DropTarget, Geometry, Side, zone_at, zone_rect};
-pub use view::{ChatTab, ChatTabStatus, Slots, drop_geometry, resized, swapped, view};
+pub use view::{ChatTab, ChatTabStatus, Slots, drop_geometry, resized, swapped, tab_closed, view};
 
 /// The key of the agent launcher overlay over `pane` (`role="dialog"`, "Agent launcher").
 #[must_use]
@@ -224,6 +224,9 @@ pub struct Workspace {
     parked_files: BTreeMap<String, Files>,
     /// The visible project's record has been read and its tree is the store's.
     pub ready: bool,
+    /// The tabs of the last build that asked, and the commit that last closed one
+    /// ([`tab_closed`]).
+    drawn_tabs: std::cell::RefCell<(std::collections::BTreeSet<String>, Option<u64>)>,
     pub drag: Option<TabDrag>,
     /// A rail chat row being dragged over the panes.
     pub chat_drag: Option<ChatDrag>,
@@ -302,6 +305,7 @@ impl Workspace {
             files: Files::default(),
             parked_files: BTreeMap::new(),
             ready: false,
+            drawn_tabs: Default::default(),
             drag: None,
             chat_drag: None,
             sizing: None,
