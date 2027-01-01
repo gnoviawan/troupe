@@ -357,7 +357,7 @@ async function busy() {
       await atWork('Bo')
       const works = await snapSettled('stall-busy-own-chat')
       await goesRed('Cici, who rests', /timed out waiting for Cici at work/, () => atWork('Cici'))
-      await clickKey('crew-member-bo')
+      await atWork('Bo')
       await pollGone("Bo's work", { keyPrefix: 'crew-working-' }, 90_000)
       return `${answered}, ${works}`
     }
@@ -398,6 +398,7 @@ async function onlyTheLead() {
     await goesRed('a message box that has it', /the word is on screen/, noWord)
     await keyPress('a', ['ctrl'])
     await keyPress('Backspace')
+    await pollGone('the word in the message box', { key: FIELD, contains: '<pass/>' }, 5_000)
     await noWord()
     for (const name of PEOPLE) {
       await clickKey(`crew-member-${name.toLowerCase()}`)
