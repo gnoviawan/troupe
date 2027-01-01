@@ -1,12 +1,13 @@
-//! `Crew` and `CrewLookBack` frames, answered by the host's group conversations
-//! for the member whose chat is calling. Logs hold ids and codes, never what is
-//! handed off, looked for or found.
+//! `Crew`, `CrewLookBack` and `CrewProjects` frames, answered by the host's group
+//! conversations and its crew for the member whose chat is calling. Logs hold ids
+//! and codes, never what is handed off, looked for or found.
 
 use serde_json::{json, Value};
 
 use super::HostPlanServer;
-use crate::acp::host_mcp::crew_tools::{HandOffInput, LookBackInput};
+use crate::acp::host_mcp::crew_tools::{HandOffInput, LookBackInput, ProjectsInput};
 use crate::acp::host_mcp::FrameReply;
+use crate::crew::projects::AskError;
 use crate::crew::rooms::model::{HandedOff, RoomError};
 use crate::crew::rooms::{HandOffError, LookBack, LookBackError};
 
@@ -89,6 +90,33 @@ impl HostPlanServer {
                 if let LookBackError::Room(RoomError::Store(cause)) = &error {
                     log::warn!("[host-mcp] the crew's store failed: {cause}");
                 }
+                refusal(code, &error.to_string())
+            }
+        }
+    }
+
+    /// `crew_projects` from the chat `session_id`.
+    pub(super) async fn crew_projects(
+        &self,
+        agent_id: &str,
+        session_id: &str,
+        input: Option<ProjectsInput>,
+    ) -> FrameReply {
+        let found = match crate::crew::installed() {
+            // The answer of one chat is not for the others.
+            Some(_) if !self.is_only_one_at_work(agent_id, session_id) => Err(AskError::NoTurn),
+            Some(crew) => {
+                let asked = input.unwrap_or_default().project;
+                crew.look_at_projects(session_id, asked).await
+            }
+            None => Err(AskError::NotAMemberChat),
+        };
+        match found {
+            Ok(text) => FrameReply::ok_with(Value::String(text)),
+            Err(error) => {
+                let session = crate::logging::redact_session_id(session_id);
+                let code = error.code();
+                log::warn!("[host-mcp] crew_projects refused for session {session}: {code}");
                 refusal(code, &error.to_string())
             }
         }

@@ -245,6 +245,8 @@ pub enum FrameKind {
     CrewUntilDone,
     /// `crew_look_back`: a crew member looks up its own earlier work.
     CrewLookBack,
+    /// `crew_projects`: a crew member looks how the projects it knows are.
+    CrewProjects,
     /// `crew_skill_read`, `crew_skill_save` or `crew_note_change`: a crew member
     /// and what it knows.
     CrewSkill,
@@ -477,6 +479,9 @@ pub struct FrameRequest {
     /// What a `CrewLookBack` frame looks for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub crew_look_back: Option<crew_tools::LookBackInput>,
+    /// Which project a `CrewProjects` frame asks about.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crew_projects: Option<crew_tools::ProjectsInput>,
     /// The call a `CrewSkill` frame carries.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub crew_skill: Option<skill_tools::SkillCall>,

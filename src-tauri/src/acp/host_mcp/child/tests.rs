@@ -698,6 +698,7 @@ const HOST_TOOLS: [&str; 33] = [
     "comu_guide",
     "crew_hand_off",
     "crew_look_back",
+    "crew_projects",
     "crew_routine_propose",
     "get_canvas_style",
     "list_started_chats",
