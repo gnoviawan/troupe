@@ -97,7 +97,10 @@ final class AppTests: XCTestCase {
             try picture("20-sent")
         }
         step("keep") {
-            if !part("What did I send?").exists { try press("Add dark mode to settings, ") }
+            // Opened afresh, the chat stands at its end without the keyboard, which pushes the picture under the bar.
+            try press("Add dark mode to settings, ")
+            try need("What did I send?", within: 20)
+            rest(1)
             try touch(app.descendants(matching: .any), "label BEGINSWITH %@", "Image")
             try need("Save")
             rest(1)
@@ -115,6 +118,8 @@ final class AppTests: XCTestCase {
             sheet.buttons["Close"].firstMatch.tap()
             rest(1)
             try press("Close")
+            try press("Back")
+            try need("Search chats")
             try press("Back")
             try need("Search chats")
         }
