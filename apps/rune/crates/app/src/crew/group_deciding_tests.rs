@@ -462,6 +462,28 @@ fn one_press_stops_all_who_decide() {
     }
 }
 
+/// Who was stopped after the first step has a row with it, until somebody tries it again.
+#[test]
+fn trying_again_takes_the_place_of_who_was_stopped_after_a_step() {
+    for (of, size) in [(scenes::three as Scene, DESKTOP), (scenes::three, PHONE), (scenes::three_code, DESKTOP)] {
+        let mut rt = drawn(of, size);
+        update(&mut rt, |s| {
+            s.crew_rooms_tick();
+        });
+        let asked = calls(&rt.state, STEPS).pop().expect("the steps of one");
+        let id = asked.1["turnId"].as_str().expect("their turn").to_owned();
+        let (seq, name) = [(2, "Nina"), (3, "Raka"), (4, "Mia")].into_iter().find(|(_, name)| id == format!("t-{}", name.to_lowercase())).expect("one of the three");
+        let step = json!({"id": "s1", "title": "Sheets · read Stok", "kind": "read", "status": "completed", "startedAt": 1});
+        update(&mut rt, |s| answer(s, STEPS, Ok(json!({"steps": [step]}))));
+        update(&mut rt, |s| hears(s, &[heard(seq, name, "m1", &json!({"rev": 20, "state": "stopped"}))], &[]));
+        let old = format!("crew-group-turn-{id}");
+        assert_eq!(rows(&rt), ["crew-group-message-m1", old.as_str(), ROW], "{size:?}");
+        let again = turn(9, "t-again", name, &json!({"rev": 21, "retryOf": id, "state": "running", "finishedAt": null}));
+        update(&mut rt, |s| hears(s, &[again], &[]));
+        assert_eq!(rows(&rt), ["crew-group-message-m1", "crew-group-turn-t-again", ROW], "{size:?}: one row for both");
+    }
+}
+
 #[test]
 fn who_writes_already_goes_on_when_the_others_are_stopped() {
     let mut rt = drawn(scenes::three, DESKTOP);

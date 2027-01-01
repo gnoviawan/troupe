@@ -195,7 +195,9 @@ pub(super) fn hooks(s: &State, t: &'static Tokens, chat: &str, font: rune::TextS
 }
 
 pub(super) fn reading<'a>(s: &State, room: &'a GroupRoom) -> Reading<'a> {
-    let mut out = room.room.read(s.crew.detailed, &room.open_chains, |turn| s.turn_shows(turn) || deciding::has_begun(s, room, turn));
+    // What somebody began and then tried again has its steps with the newer turn.
+    let begun = |turn: &Turn| deciding::has_begun(s, room, turn) && !room.room.retried(&turn.id);
+    let mut out = room.room.read(s.crew.detailed, &room.open_chains, |turn| s.turn_shows(turn) || begun(turn));
     if !s.crew.detailed {
         super::works_rounds::leave_out(s, &room.room, &mut out);
     }
