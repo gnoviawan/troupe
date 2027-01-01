@@ -59,8 +59,13 @@ internal class Updater(
 
     override fun proceed() {
         val tapped = update.value
-        // A second tap finds that the first one has changed something.
-        scope.launch { step { if (update.value == tapped) goOn() else resting() } }
+        scope.launch {
+            step {
+                val now = update.value ?: resting()
+                // A second tap finds that the first one has changed something.
+                if (now == tapped && now !is Update.Installing) goOn() else now
+            }
+        }
     }
 
     /** The app came to the front, or the phone has a moment for it. */
@@ -103,8 +108,8 @@ internal class Updater(
         update.value = known?.let { Update.Downloading(it.version) } ?: Update.Looking
         look()?.let { return Update.Failed(known?.version, it) }
         val release = newer() ?: return resting()
-        // Nobody has seen yet how large it is.
-        if (known == null && !phone.now().unmetered) return resting()
+        // The person asked for news, and has not seen yet how large it is.
+        if (known == null && !(phone.now().unmetered && memory.read().automatic)) return resting()
         return fetch(release)?.let { failed(release, it) } ?: resting()
     }
 

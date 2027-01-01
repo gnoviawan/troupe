@@ -5,16 +5,17 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.security.MessageDigest
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /** The downloads, in [dir], which nothing else uses. At most one that is done and one that is not. */
-internal class UpdateFiles(private val dir: File) {
+internal class UpdateFiles(private val dir: File, private val io: CoroutineDispatcher = Dispatchers.IO) {
     /** The checked download of [release], or null. */
-    suspend fun ready(release: Release): File? = withContext(Dispatchers.IO) { file(release).takeIf { it.length() == release.size } }
+    suspend fun ready(release: Release): File? = withContext(io) { file(release).takeIf { it.length() == release.size } }
 
     /** Downloads [release]. Null when it is here and is the file that [release] is about. */
-    suspend fun take(release: Release, feed: UpdateFeed): Why? = withContext(Dispatchers.IO) {
+    suspend fun take(release: Release, feed: UpdateFeed): Why? = withContext(io) {
         dir.mkdirs()
         // This file, Android's own copy of it, and the app that comes out of it.
         if (dir.usableSpace < release.size * 3) return@withContext Why.Room
@@ -36,7 +37,7 @@ internal class UpdateFiles(private val dir: File) {
     }
 
     suspend fun keepOnly(release: Release?) {
-        withContext(Dispatchers.IO) { dir.listFiles()?.forEach { if (release == null || it != file(release)) it.delete() } }
+        withContext(io) { dir.listFiles()?.forEach { if (release == null || it != file(release)) it.delete() } }
     }
 
     private fun file(release: Release) = File(dir, "${release.versionCode}-${release.sha256}.apk")
