@@ -409,3 +409,32 @@ fn a_subagent_keeps_its_own_session() {
     // The idle of the sub-agent is not the end of the turn.
     assert_eq!(chat.stop_reasons(), [(5, "end_turn")]);
 }
+
+#[test]
+fn a_subagent_of_codex_keeps_its_own_session() {
+    let chat = replay(include_str!("recordings/codex-subagent.jsonl"));
+    chat.assert_is_v1();
+    let calls: Vec<(&str, &str)> = chat
+        .updates()
+        .filter(|(_, update)| update["sessionUpdate"] == "tool_call")
+        .map(|(session, call)| (session, call["title"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        calls,
+        [
+            ("session-1", "Wait for agent activity"),
+            ("session-2", "echo hi")
+        ]
+    );
+    assert_eq!(
+        chat.tool_story(),
+        [
+            "call-1 starts in_progress",
+            "call-2 starts in_progress shows a command",
+            "call-2 \"hi\\n\" exit 0",
+            "call-2 completed",
+            "call-1 completed",
+        ]
+    );
+    assert_eq!(chat.stop_reasons(), [(5, "end_turn")]);
+}

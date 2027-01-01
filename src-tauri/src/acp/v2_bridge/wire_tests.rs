@@ -125,7 +125,7 @@ async fn an_agent_that_never_answers_the_offer_starts_again() {
 
 const TAKES_V2: &str = r#"offer() {
   say '{"jsonrpc":"2.0","method":"_early","params":{}}'
-  say "{\"jsonrpc\":\"2.0\",\"id\":$1,\"result\":{\"protocolVersion\":2,\"info\":{\"name\":\"fake\"},\"capabilities\":{\"session\":{}}}}"
+  say "{\"jsonrpc\":\"2.0\",\"id\":$1,\"method\":null,\"error\":null,\"result\":{\"protocolVersion\":2,\"info\":{\"name\":\"fake\"},\"capabilities\":{\"session\":{}}}}"
 }
 tell() { say "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"s\",\"update\":$1}}"; }
 "#;

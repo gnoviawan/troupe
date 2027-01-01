@@ -2,7 +2,7 @@
 //!
 //! # Threading model (the central constraint)
 //!
-//! `agent-client-protocol` 0.12 drives a connection through a scoped
+//! `agent-client-protocol` drives a connection through a scoped
 //! `Builder::new(Client)...connect_with(transport, main_fn)` call: the connection
 //! and the spawned agent subprocess live only for the duration of `main_fn`.
 //! The connection's background actors run concurrently with `main_fn` and are

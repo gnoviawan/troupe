@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 use serde_json::{json, Value};
 
-use super::bridge_tests::{opened, request, update};
+use super::bridge_tests::{opened, request, update, CLAUDE};
 
 #[test]
 fn what_v1_has_no_words_for_is_dropped() {
@@ -122,6 +122,27 @@ fn a_permission_without_a_tool_call_still_says_what_it_asks() {
             "rawInput": { "command": "ls", "cwd": "/w" },
         })
     );
+}
+
+/// The host decides by this name whether a tool may run without asking.
+#[test]
+fn a_permission_names_the_tool_of_claude_as_v1_does() {
+    let call = json!({
+        "toolCallId": "t", "name": "Write", "title": "Write a", "kind": "edit",
+        "_meta": { "claudeCode": { "parentToolUseId": "p" } },
+    });
+    let subject = json!({ "type": "tool_call", "toolCall": call });
+    let params = json!({ "sessionId": "s", "title": "Write a", "subject": subject, "options": [] });
+    let asked = |agent: &str| {
+        let told =
+            opened(agent).agent_says(request(9, "session/request_permission", params.clone()));
+        told[0]["params"]["toolCall"]["_meta"].clone()
+    };
+    assert_eq!(
+        asked(CLAUDE),
+        json!({ "claudeCode": { "parentToolUseId": "p", "toolName": "Write" } })
+    );
+    assert_eq!(asked("other"), call["_meta"]);
 }
 
 #[test]

@@ -256,7 +256,7 @@ impl Bridge {
             Some("session/update") => self.updated(message),
             Some("session/request_permission") => {
                 let params = message["params"].take();
-                message["params"] = tool_calls::permission_to_v1(params);
+                message["params"] = tool_calls::permission_to_v1(params, self.agent.is_claude);
                 vec![message]
             }
             Some(_) => vec![message],
