@@ -64,6 +64,19 @@ class MessageActionsTest {
     }
 
     @Test
+    fun theMenuKeepsOutOfTheBarsAndStaysWhereItFits() {
+        fun y(top: Float, bottom: Float, topBar: Int, bottomBar: Int = 0) =
+            menuPosition(1080, 2400, 720, 600, androidx.compose.ui.geometry.Rect(0f, top, 1000f, bottom), alignEnd = false, gap = 24, margin = 48, topBar, bottomBar).y
+        assertEquals("above, right under the bar", 180, y(804f, 1000f, topBar = 180))
+        assertEquals("a pixel of it would be behind the bar", 1000 + 24, y(803f, 1000f, topBar = 180))
+        assertEquals("below, right over the bar", 1700, y(300f, 1676f, topBar = 180, bottomBar = 100))
+        assertEquals("no room on either side", 180, y(300f, 1677f, topBar = 180, bottomBar = 100))
+        listOf(672f to 800f, 1200f to 1400f, 100f to 300f).forEach { (top, bottom) ->
+            assertEquals("bars smaller than the margin move nothing", y(top, bottom, topBar = 0), y(top, bottom, topBar = 48, bottomBar = 48))
+        }
+    }
+
+    @Test
     fun aViewOnlyOrRunningChatHidesRetryAndEdit() {
         // The mapping turns both off on a view-only link and while a turn runs.
         val replyActions = sheetActions(reply.copy(retryOffered = false), notesEnabled = false)
