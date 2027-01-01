@@ -39,6 +39,8 @@ wait "$test"
 result=$?
 [ -e "$walk/$([ "$SCREENS" = YES ] && echo pictured || echo walked)" ] || { echo "::error::Nobody walked through the app"; result=1; }
 grep -E "Test Case|TEST EXECUTE|error:|measured" "$OUT/app.log"
+# The touches that reached the app. Only a Debug build writes them.
+xcrun simctl spawn "$UDID" log show --last 30m --style compact --predicate 'subsystem == "dev.usetroupe.ios" AND category == "touches"' >"$OUT/touches.log" 2>&1
 
 cp "$walk"/*.png "$walk"/*.txt "$OUT/" 2>/dev/null
 cp ~/Library/Logs/DiagnosticReports/Troupe-*.ips "$OUT/" 2>/dev/null
