@@ -16,6 +16,8 @@ import { resolveTerminalWsUrl, WebTerminalClient } from './web-terminal-api'
 
 const mockLogFrontendError = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/log-api', () => ({ logFrontendError: mockLogFrontendError }))
+const mockToastError = vi.hoisted(() => vi.fn())
+vi.mock('sonner', () => ({ toast: { error: mockToastError } }))
 
 // Reconnect backoff carries ±25 % jitter; pin it to the neutral factor so the
 // nominal 500ms/1s/2s delays are exact. The jitter bounds are covered in
@@ -132,6 +134,10 @@ class FakeWebSocket {
     }
     if (req.type === 'write') {
       if (FakeWebSocket.holdWrite) return
+      if (writeReplyMode === 'in_progress') {
+        this.emit({ id: req.id, success: true, data: { receipt: 'in_progress' } })
+        return
+      }
       if (writeReplyMode === 'reject') {
         this.emitReply({
           id: req.id,
@@ -149,7 +155,8 @@ class FakeWebSocket {
     }
     if (req.type === 'attach') {
       if (holdAttachReply) return
-      if (attachReply === 'unauthorized') {
+      const refused = validClaims && !validClaims.includes(req.payload.claim as string)
+      if (attachReply === 'unauthorized' || refused) {
         // The single generic rejection — no distinguishing detail. The real
         // host returns this for unknown terminal AND bad/rotated/revoked claim
         // alike (existence is never revealed).
@@ -173,6 +180,7 @@ class FakeWebSocket {
       return
     }
     if (req.type === 'list_preserved') {
+      if (holdListPreservedReply) return
       if (listPreservedReply === 'refuse') {
         // The un-authed gate refusal: single generic UNAUTHORIZED, no list.
         this.emitReply({
@@ -218,13 +226,17 @@ let listPreservedEntries: Array<Record<string, unknown>> = []
 
 /** Test knob: make `attach` replies fail with the generic UNAUTHORIZED. */
 let attachReply: 'ok' | 'unauthorized' = 'ok'
+/** Test knob: the claims the host accepts on `attach` (null = any). */
+let validClaims: string[] | null = null
+/** Test knob: record `list_preserved` frames but never reply. */
+let holdListPreservedReply = false
 /** Test knob: record `attach` frames but never reply (lost/late attach reply). */
 let holdAttachReply = false
 
 /** Test knob: how the fake answers `write` frames — 'ok' answers success,
  * 'reject' answers a definite host rejection (WRITE_FAILED). `holdWrite`
  * records the frame but never replies (lost reply). */
-let writeReplyMode: 'ok' | 'reject' = 'ok'
+let writeReplyMode: 'ok' | 'reject' | 'in_progress' = 'ok'
 
 /** Test knob: the spawn reply data (CAP-3 issuance carries the claim). */
 let spawnReplyData: Record<string, unknown> = mockSpawnedTerminal({
@@ -2415,6 +2427,109 @@ describe('Story 10: severClaim buffering + durable recovery failure logs', () =>
     client.dispose()
   })
 
+  // A laptop closed while typed input was on its way, and opened again later: the
+  // host may have run it, and forgets its id after an hour.
+  it.each([
+    { minutes: 49, writes: ['git push\r', 'ls\r'], told: 0 },
+    { minutes: 51, writes: ['ls\r'], told: 1 }
+  ])('input that may have run goes out again after $minutes minutes only if the host still knows it', async ({
+    minutes,
+    writes,
+    told
+  }) => {
+    vi.useFakeTimers()
+    mockToastError.mockClear()
+    const { client, internals } = makeClient()
+    await client.connect()
+    await client.attach('t1', 'claim-t1')
+    internals.socket.close()
+    await client.write('t1', 'git push\r')
+    FakeWebSocket.holdWrite = true
+    await vi.advanceTimersByTimeAsync(600)
+    const first = findSentRequest(internals.socket, 'write') as { commandId?: string }
+
+    const woken = Date.now() + minutes * 60_000
+    const now = vi.spyOn(Date, 'now').mockReturnValue(woken)
+    internals.socket.close()
+    await vi.advanceTimersByTimeAsync(0)
+    // Typed after it, and never sent: it can't have run.
+    await client.write('t1', 'ls\r')
+    FakeWebSocket.holdWrite = false
+    await vi.advanceTimersByTimeAsync(5_000)
+    now.mockRestore()
+
+    const sent = internals.socket.sent
+      .map((raw) => JSON.parse(raw) as { type: string; commandId?: string; payload: unknown })
+      .filter((frame) => frame.type === 'write')
+    expect(sent.map((frame) => (frame.payload as { data: string }).data)).toEqual(writes)
+    expect(sent.some((frame) => frame.commandId === first.commandId)).toBe(told === 0)
+    expect(mockToastError).toHaveBeenCalledTimes(told)
+    if (told) {
+      expect(mockToastError).toHaveBeenCalledWith(
+        'Troupe was offline too long to know whether your last input arrived. Check the terminal before you type it again.'
+      )
+    }
+    expect(internals.inputBuffers.has('t1')).toBe(false)
+    expect(internals.unconfirmedChunks.has('t1')).toBe(false)
+    client.dispose()
+  })
+
+  it('the time counts from the first send, however often the input went out since', async () => {
+    vi.useFakeTimers()
+    mockToastError.mockClear()
+    const { client, internals } = makeClient()
+    await client.connect()
+    await client.attach('t1', 'claim-t1')
+    const start = Date.now()
+    const now = vi.spyOn(Date, 'now').mockReturnValue(start)
+    const writes = (): number =>
+      internals.socket.sent.filter((raw) => (JSON.parse(raw) as { type: string }).type === 'write')
+        .length
+    FakeWebSocket.holdWrite = true
+    internals.socket.close()
+    await client.write('t1', 'x')
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(writes()).toBe(1)
+    now.mockReturnValue(start + 30 * 60_000)
+    internals.socket.close()
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(writes()).toBe(1)
+    now.mockReturnValue(start + 51 * 60_000)
+    internals.socket.close()
+    await vi.advanceTimersByTimeAsync(5_000)
+    now.mockRestore()
+    expect(writes()).toBe(0)
+    expect(mockToastError).toHaveBeenCalledTimes(1)
+    client.dispose()
+  })
+
+  it('input the host still ran a while ago is asked about again: it remembers it from then on', async () => {
+    vi.useFakeTimers()
+    const { client, internals } = makeClient()
+    await client.connect()
+    await client.attach('t1', 'claim-t1')
+    internals.socket.close()
+    await client.write('t1', 'x')
+    const start = Date.now()
+    const now = vi.spyOn(Date, 'now').mockReturnValue(start)
+    writeReplyMode = 'in_progress'
+    await vi.advanceTimersByTimeAsync(600)
+    now.mockReturnValue(start + 45 * 60_000)
+    await vi.advanceTimersByTimeAsync(1_000)
+    now.mockReturnValue(start + 90 * 60_000)
+    writeReplyMode = 'ok'
+    await vi.advanceTimersByTimeAsync(1_000)
+    now.mockRestore()
+
+    const ids = internals.socket.sent
+      .map((raw) => JSON.parse(raw) as { type: string; commandId?: string })
+      .filter((frame) => frame.type === 'write')
+      .map((frame) => frame.commandId)
+    expect(ids).toHaveLength(3)
+    expect(new Set(ids).size).toBe(1)
+    client.dispose()
+  })
+
   it('logs retry-budget exhaustion when the channel gives up', async () => {
     const { client, internals } = makeClient()
     await client.connect()
@@ -2680,6 +2795,165 @@ describe('WebTerminalClient session loss (server restart)', () => {
 
     off()
     client.dispose()
+  })
+})
+
+/**
+ * Another window with the same tabs replaced the claim while this one was
+ * offline (`list_preserved`), and the terminal still runs. The same rules as
+ * the Rune client's `term_reclaim.rs`.
+ */
+describe('WebTerminalClient claim replaced by another window', () => {
+  const running = (claim?: string) => [mockPreservedPty({ id: 't1', cwd: '/tmp', pid: 11, claim })]
+  let client: WebTerminalClient
+  let internals: ClientInternals
+  let losses: string[]
+  let output: string[]
+
+  /** `t1` of project `p1` attached, with output up to seq 2; the link is down and `ls` typed. */
+  beforeEach(async () => {
+    vi.useFakeTimers()
+    client = new WebTerminalClient(
+      'ws://test/terminal/ws',
+      FakeWebSocket as unknown as typeof WebSocket
+    )
+    internals = client as unknown as ClientInternals
+    losses = []
+    output = []
+    client.onSessionLost((terminalId, reason) => losses.push(`${terminalId} ${reason}`))
+    client.onData((_, bytes) => output.push(new TextDecoder().decode(bytes)))
+    client.noteTerminalProject('t1', 'p1')
+    await client.connect()
+    await client.attach('t1', 'old')
+    internals.socket.emit({
+      type: 'replay',
+      terminalId: 't1',
+      chunks: [{ seq: 1, data: [97] }],
+      gap: false,
+      reset: false,
+      logEpoch: 'e1',
+      latestSeq: 1,
+      snapshot: mockTerminalStateSnapshot()
+    })
+    internals.socket.emit({ type: 'data', terminalId: 't1', seq: 2, data: [98] })
+    internals.socket.close()
+    await client.write('t1', 'ls')
+    validClaims = ['fresh']
+    listPreservedEntries = running('fresh')
+  })
+
+  afterEach(() => {
+    validClaims = null
+    listPreservedEntries = []
+    holdListPreservedReply = false
+    client.dispose()
+    vi.useRealTimers()
+  })
+
+  const reconnect = async () => {
+    await vi.advanceTimersByTimeAsync(5_000)
+  }
+  const sent = (type: string) =>
+    internals.socket.sent
+      .map((raw) => JSON.parse(raw) as { type: string; payload: Record<string, unknown> })
+      .filter((frame) => frame.type === type)
+      .map((frame) => frame.payload)
+
+  it('takes the terminal back with a fresh claim and goes on after the last output', async () => {
+    await reconnect()
+
+    expect(sent('list_preserved')).toEqual([{ projectId: 'p1', terminalId: 't1' }])
+    const cursor = { terminalId: 't1', lastSeq: 2, logEpoch: 'e1' }
+    expect(sent('attach')).toEqual([
+      { ...cursor, claim: 'old' },
+      { ...cursor, claim: 'fresh' }
+    ])
+    expect(losses).toEqual([])
+    internals.socket.emit({ type: 'data', terminalId: 't1', seq: 3, data: [99] })
+    expect(output).toEqual(['a', 'b', 'c'])
+  })
+
+  it('sends the input typed while offline once', async () => {
+    await reconnect()
+    await reconnect()
+
+    expect(sent('write')).toEqual([{ terminalId: 't1', data: 'ls' }])
+    const order = frameTypes(internals.socket)
+    expect(order.indexOf('write')).toBeGreaterThan(order.lastIndexOf('attach'))
+  })
+
+  it.each([
+    ['does not run any more', () => []],
+    ['is listed without a claim', () => running()]
+  ])('is lost as before when the terminal %s', async (_, entries) => {
+    listPreservedEntries = entries()
+    await reconnect()
+
+    expect(sent('list_preserved')).toHaveLength(1)
+    expect(sent('attach')).toHaveLength(1)
+    expect(losses).toEqual(['t1 server-restarted'])
+    expect(internals.trackers.get('t1')).toMatchObject({ claim: undefined, disconnected: true })
+    expect(internals.inputBuffers.has('t1')).toBe(false)
+  })
+
+  it('is lost and does not ask again when the fresh claim is refused too', async () => {
+    validClaims = []
+    await reconnect()
+
+    expect(sent('list_preserved')).toHaveLength(1)
+    expect(sent('attach').map((attach) => attach.claim)).toEqual(['old', 'fresh'])
+    expect(losses).toEqual(['t1 server-restarted'])
+    expect(internals.trackers.get('t1')).toMatchObject({ claim: undefined, disconnected: true })
+    expect(internals.inputBuffers.has('t1')).toBe(false)
+  })
+
+  it('asks again after the next reconnect when the socket closes before the answer', async () => {
+    holdListPreservedReply = true
+    await reconnect()
+    const first = internals.socket
+    expect(sent('list_preserved')).toHaveLength(1)
+    holdListPreservedReply = false
+    first.close()
+    await reconnect()
+
+    expect(internals.socket).not.toBe(first)
+    expect(sent('list_preserved')).toHaveLength(1)
+    expect(sent('attach').map((attach) => attach.claim)).toEqual(['old', 'fresh'])
+    expect(losses).toEqual([])
+    expect(sent('write')).toEqual([{ terminalId: 't1', data: 'ls' }])
+  })
+
+  it('keeps a claim that a rotation brought while the host was asked', async () => {
+    holdListPreservedReply = true
+    await reconnect()
+    const ask = findSentRequest(internals.socket, 'list_preserved')
+    client.severClaim('t1', 'rotated')
+    internals.socket.emit({
+      id: ask?.id,
+      success: true,
+      data: { projectId: 'p1', terminals: running('fresh') }
+    })
+    await vi.advanceTimersByTimeAsync(50)
+
+    expect(internals.trackers.get('t1')).toMatchObject({ claim: 'rotated', disconnected: false })
+    expect(sent('attach')).toHaveLength(1)
+    expect(losses).toEqual([])
+  })
+
+  it('leaves a terminal alone that was closed while the host was asked', async () => {
+    holdListPreservedReply = true
+    await reconnect()
+    const ask = findSentRequest(internals.socket, 'list_preserved')
+    client.removeTracker('t1')
+    internals.socket.emit({
+      id: ask?.id,
+      success: true,
+      data: { projectId: 'p1', terminals: running('fresh') }
+    })
+    await vi.advanceTimersByTimeAsync(50)
+
+    expect(sent('attach')).toHaveLength(1)
+    expect(losses).toEqual([])
   })
 })
 

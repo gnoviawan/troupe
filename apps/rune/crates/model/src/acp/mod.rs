@@ -124,6 +124,8 @@ mod spawn_env;
 mod splice;
 #[cfg(test)]
 mod queue_props_tests;
+#[cfg(test)]
+mod turn_state_props_tests;
 pub mod steer;
 #[cfg(test)]
 mod steer_tests;
@@ -873,7 +875,8 @@ pub fn step(state: &mut State, event: Event, env: &mut Env<'_>) -> Vec<Effect> {
                 state.send_prompt(&session_id, blocks, options, env, &mut fx);
             }
         }
-        Event::CancelPrompt(session_id) => state.cancel_prompt(&session_id, &mut fx),
+        Event::CancelPrompt(session_id) => state.cancel_prompt(&session_id, env, &mut fx),
+        Event::StopAnswered(session_id, turn_id) => state.stop_answered(&session_id, &turn_id),
         Event::RemoveQueuedPrompt(session_id, id) => state.remove_queued_prompt(&session_id, &id),
         Event::MoveQueuedPrompt(session_id, id, to) => {
             state.move_queued_prompt(&session_id, &id, to, &mut fx);

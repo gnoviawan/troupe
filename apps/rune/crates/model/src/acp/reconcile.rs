@@ -50,8 +50,21 @@ struct Resend {
     cancel_on: Option<String>,
 }
 
+/// How long after a Stop another one counts as pressed again, when the host hasn't answered yet.
+const STOP_AGAIN_MS: f64 = 1_000.0;
+
+/// The user's first Stop of a turn.
+#[derive(Clone, Debug, PartialEq)]
+struct Stop {
+    turn_id: String,
+    at: f64,
+    answered: bool,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct ReconcileBook {
+    /// Per session, the user's last Stop that named a turn.
+    stops: BTreeMap<String, Stop>,
     pending: BTreeMap<String, Pending>,
     resends: BTreeMap<String, Resend>,
     timers: u64,
@@ -280,6 +293,7 @@ impl State {
             return fx.push(Effect::CancelPrompt {
                 agent_id,
                 session_id,
+                turn_id: Some(turn_id.to_owned()),
             });
         }
         let Some(pending) = self
@@ -415,6 +429,44 @@ impl State {
         self.book.reconcile.others.remove(session_id);
         if let Some(turn_id) = turn_id {
             self.note_other_turn(session_id, turn_id);
+        }
+    }
+
+    /// The turn a Stop is meant for: this client's own, or another device's that runs. `None`
+    /// when both are open, or no turn is known.
+    pub(crate) fn turn_to_stop(&self, session_id: &str) -> Option<String> {
+        let own = self.book.active_wire_turns.get(session_id);
+        let other = self.book.reconcile.others.get(session_id);
+        if own.is_some() && other.is_some() { None } else { own.or(other).cloned() }
+    }
+
+    /// The user pressed Stop: the turn it names. Pressed again for the same turn, it names none
+    /// and ends whatever runs, as the host can run another turn than this client thinks.
+    pub(crate) fn press_stop(&mut self, session_id: &str, now: f64, fx: &mut Vec<Effect>) -> Option<String> {
+        let first = self.book.reconcile.stops.get(session_id);
+        // The second half of a double click means the same turn, also when the first gave it up.
+        let twice = first.filter(|first| !first.answered && now - first.at < STOP_AGAIN_MS).map(|first| first.turn_id.clone());
+        let turn_id = self.turn_to_stop(session_id).or(twice)?;
+        let stops = &mut self.book.reconcile.stops;
+        if let Some(first) = stops.get(session_id).filter(|first| first.turn_id == turn_id) {
+            if !first.answered && now - first.at < STOP_AGAIN_MS {
+                return Some(turn_id);
+            }
+            fx.push(Effect::info("acp-store.cancelPrompt", "Stop pressed again; stopping whatever runs".to_owned()));
+            return None;
+        }
+        stops.insert(session_id.to_owned(), Stop { turn_id: turn_id.clone(), at: now, answered: false });
+        Some(turn_id)
+    }
+
+    pub(crate) fn forget_stop(&mut self, session_id: &str) {
+        self.book.reconcile.stops.remove(session_id);
+    }
+
+    /// The host answered the Stop that named `turn_id`.
+    pub(crate) fn stop_answered(&mut self, session_id: &str, turn_id: &str) {
+        if let Some(stop) = self.book.reconcile.stops.get_mut(session_id).filter(|stop| stop.turn_id == turn_id) {
+            stop.answered = true;
         }
     }
 
