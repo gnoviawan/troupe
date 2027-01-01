@@ -5,17 +5,21 @@ use std::sync::Arc;
 use std::task::Poll;
 use std::time::Duration;
 
+use agent_client_protocol::v1::schema::McpServer;
 use futures::{Sink, SinkExt as _, Stream, StreamExt as _};
 use parking_lot::Mutex;
 use serde_json::{json, Value};
 
-use super::Bridge;
+use super::{Bridge, FindProgram};
 use crate::acp::config::{resolve_runtime_executable, runtime_resolution_path};
 
 pub(crate) type Lines = Pin<Box<dyn Stream<Item = std::io::Result<String>> + Send>>;
 pub(crate) type LineSink = Pin<Box<dyn Sink<String, Error = std::io::Error> + Send>>;
 
 const OFFER_ID: &str = "troupe-acp-v2-offer";
+/// How long a steer may take to be refused before it counts as taken. The
+/// host holds the chat's output for it.
+const STEER_WAIT: Duration = Duration::from_millis(250);
 
 /// Try v2 before the host's own `initialize` goes out.
 pub(crate) struct Offer {
@@ -23,6 +27,9 @@ pub(crate) struct Offer {
     pub(crate) initialize: Value,
     /// How long the agent may take to answer.
     pub(crate) limit: Duration,
+    pub(crate) find_program: FindProgram,
+    /// Called when the agent did not take the offer and its process is over.
+    pub(crate) refused: Arc<dyn Fn() + Send + Sync>,
 }
 
 /// An agent that took v2, and what it sent before it answered.
@@ -62,12 +69,9 @@ pub(crate) async fn offer(
             if let Some(error) = message.get("error").filter(|error| !error.is_null()) {
                 return Err(format!("it answered error {}", error["code"]));
             }
-            let bridge = Bridge::for_agent(&message["result"], find_program).ok_or_else(|| {
-                format!(
-                    "it answered protocol {}",
-                    message["result"]["protocolVersion"]
-                )
-            })?;
+            let result = &message["result"];
+            let bridge = Bridge::for_agent(result, offer.find_program.clone())
+                .ok_or_else(|| format!("it answered protocol {}", result["protocolVersion"]))?;
             return Ok(Taken { bridge, early });
         }
         Err("it closed its output".to_owned())
@@ -77,8 +81,17 @@ pub(crate) async fn offer(
         .unwrap_or_else(|_| Err(format!("no answer in {:?}", offer.limit)))
 }
 
-fn find_program(name: &str) -> Option<std::path::PathBuf> {
-    resolve_runtime_executable(name, &runtime_resolution_path())
+/// Finds programs on the `PATH` that `agent` runs with.
+pub(crate) fn find_program_of(agent: &McpServer) -> FindProgram {
+    let env = match agent {
+        McpServer::Stdio(agent) => agent.env.as_slice(),
+        _ => &[],
+    };
+    let path = env
+        .iter()
+        .find(|entry| entry.name.eq_ignore_ascii_case("PATH"))
+        .map_or_else(runtime_resolution_path, |entry| entry.value.clone());
+    Arc::new(move |name, own| resolve_runtime_executable(name, own.unwrap_or(&path)))
 }
 
 /// The agent's lines as a v1 connection reads and writes them.
@@ -92,17 +105,25 @@ pub(crate) fn bridged(taken: Taken, outgoing: LineSink, mut incoming: Lines) -> 
 
     let (sink_bridge, sink_to_host) = (bridge.clone(), to_host.clone());
     let outgoing = futures::sink::unfold(outgoing, move |mut outgoing, line: String| {
-        let lines = match serde_json::from_str(&line) {
+        let (lines, steer) = match serde_json::from_str(&line) {
             Ok(message) => {
                 let out = sink_bridge.lock().host_says(message);
                 pass_on(&sink_to_host, out.to_host);
-                out.to_agent.iter().map(Value::to_string).collect()
+                let lines = out.to_agent.iter().map(Value::to_string).collect();
+                (lines, out.steer)
             }
-            Err(_) => vec![line],
+            Err(_) => (vec![line], None),
         };
+        let (bridge, to_host) = (sink_bridge.clone(), sink_to_host.clone());
         async move {
             for line in lines {
                 outgoing.send(line).await?;
+            }
+            if let Some(steer) = steer {
+                tokio::spawn(async move {
+                    tokio::time::sleep(STEER_WAIT).await;
+                    pass_on(&to_host, bridge.lock().steer_waited(&steer));
+                });
             }
             Ok::<_, std::io::Error>(outgoing)
         }

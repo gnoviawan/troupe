@@ -11,6 +11,7 @@
 mod config;
 mod diff;
 mod initialize;
+mod mcp;
 mod prompts;
 mod session;
 pub(crate) mod setting;
@@ -34,12 +35,12 @@ mod updates_tests;
 #[cfg(all(test, unix))]
 mod wire_tests;
 
-use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::collections::HashMap;
 
 use serde_json::{json, Map, Value};
 
 use crate::acp::manager::STEERING_METHOD;
+pub(crate) use mcp::FindProgram;
 use session::Session;
 
 type Object = Map<String, Value>;
@@ -53,43 +54,35 @@ const CLAUDE: &str = "@agentclientprotocol/claude-agent-acp";
 pub(crate) struct Out {
     pub(crate) to_agent: Vec<Value>,
     pub(crate) to_host: Vec<Value>,
+    /// A steer the agent got. Tell [`Bridge::steer_waited`] soon when it gave
+    /// no answer.
+    pub(crate) steer: Option<Value>,
 }
 
 impl Out {
     fn agent(message: Value) -> Self {
         Self {
             to_agent: vec![message],
-            to_host: Vec::new(),
+            ..Self::default()
         }
     }
 
     fn host(to_host: Vec<Value>) -> Self {
         Self {
-            to_agent: Vec::new(),
             to_host,
+            ..Self::default()
         }
     }
 }
 
 /// A host request the agent has yet to answer, when its answer needs work.
 enum Call {
-    Open {
-        resumed: Option<String>,
-    },
-    SetOption {
-        session: String,
-    },
-    SetMode {
-        session: String,
-    },
-    Prompt {
-        session: String,
-    },
-    /// Answered by the bridge already.
-    Steer,
-    End {
-        session: String,
-    },
+    Open { resumed: Option<String> },
+    SetOption { session: String },
+    SetMode { session: String },
+    Prompt { session: String },
+    Steer { is_answered: bool },
+    End { session: String },
 }
 
 pub(crate) struct Bridge {
@@ -100,9 +93,6 @@ pub(crate) struct Bridge {
     sessions: HashMap<String, Session>,
     find_program: FindProgram,
 }
-
-/// The program a bare command name stands for, as the agent would find it.
-type FindProgram = fn(&str) -> Option<PathBuf>;
 
 /// What the bridge must know about the agent it talks to.
 #[derive(Debug, Clone, Copy)]
@@ -169,26 +159,28 @@ impl Bridge {
                 return Out::host(vec![result(&id, self.initialized.clone())]);
             }
             "session/new" => {
-                self.open(&mut message);
+                mcp::servers_to_v2(&mut message["params"], self.agent, &self.find_program);
                 self.expect(&id, Call::Open { resumed: None });
             }
             "session/load" | "session/resume" => {
-                self.open(&mut message);
+                mcp::servers_to_v2(&mut message["params"], self.agent, &self.find_program);
                 let replays = method == "session/load";
                 if replays {
                     message["method"] = json!("session/resume");
                     message["params"]["replayFrom"] = json!({ "type": "start" });
                 }
-                self.sessions
-                    .entry(session.clone())
-                    .or_default()
-                    .reopen(replays);
+                let known = self.sessions.entry(session.clone()).or_default();
+                let to_host = known.reopen(replays);
                 self.expect(
                     &id,
                     Call::Open {
                         resumed: Some(session),
                     },
                 );
+                return Out {
+                    to_host,
+                    ..Out::agent(message)
+                };
             }
             "session/prompt" => {
                 self.sessions
@@ -242,10 +234,10 @@ impl Bridge {
                     return Out::host(vec![result(&id, answer)]);
                 }
                 message["method"] = json!("session/prompt");
-                self.expect(&id, Call::Steer);
+                self.expect(&id, Call::Steer { is_answered: false });
                 return Out {
-                    to_agent: vec![message],
-                    to_host: vec![result(&id, json!({ "outcome": "injected" }))],
+                    steer: Some(id),
+                    ..Out::agent(message)
                 };
             }
             "authenticate" => message["method"] = json!("auth/login"),
@@ -269,51 +261,22 @@ impl Bridge {
         }
     }
 
+    /// The agent took steer `id` and has not answered. Claude answers only once
+    /// its model reads the message, after the running command, and the host
+    /// holds the chat's output until it knows. So this says what Claude's own
+    /// v1 steering says at once.
+    pub(crate) fn steer_waited(&mut self, id: &Value) -> Vec<Value> {
+        match self.calls.get_mut(&id.to_string()) {
+            Some(Call::Steer { is_answered }) if !*is_answered => {
+                *is_answered = true;
+                vec![injected(id)]
+            }
+            _ => Vec::new(),
+        }
+    }
+
     fn expect(&mut self, id: &Value, call: Call) {
         self.calls.insert(id.to_string(), call);
-    }
-
-    /// The MCP servers as v2 wants them. An agent refuses the whole session
-    /// for one server it cannot take, so such a server stays out.
-    fn open(&self, message: &mut Value) {
-        let cwd = message.pointer("/params/cwd").and_then(Value::as_str);
-        let cwd = cwd.unwrap_or_default().to_owned();
-        let servers = message.pointer_mut("/params/mcpServers");
-        let Some(servers) = servers.and_then(Value::as_array_mut) else {
-            return;
-        };
-        let mut names = HashSet::new();
-        servers.retain_mut(|server| {
-            let name = server["name"].as_str().unwrap_or_default().to_owned();
-            let problem = match server["type"].as_str() {
-                None | Some("stdio") if self.agent.takes_stdio_mcp => {
-                    server["type"] = json!("stdio");
-                    self.name_program(server, &cwd).err()
-                }
-                Some("http") if self.agent.takes_http_mcp => None,
-                _ => Some("the agent does not take its transport"),
-            };
-            let problem = problem
-                .or_else(|| (!names.insert(name.clone())).then_some("another one has its name"));
-            if let Some(problem) = problem {
-                log::warn!("[acp-v2] MCP server {name:?} left out: {problem}");
-            }
-            problem.is_none()
-        });
-    }
-
-    /// v2 takes only the full path of a stdio server's program.
-    fn name_program(&self, server: &mut Value, cwd: &str) -> Result<(), &'static str> {
-        let command = server["command"].as_str().unwrap_or_default();
-        let found = if command.contains(std::path::is_separator) {
-            Some(Path::new(cwd).join(command))
-        } else {
-            (self.find_program)(command)
-        };
-        let found = found.filter(|path| path.has_root());
-        let found = found.ok_or("its program was not found")?;
-        server["command"] = json!(found.to_string_lossy());
-        Ok(())
     }
 
     fn answered(&mut self, mut message: Value) -> Vec<Value> {
@@ -379,15 +342,16 @@ impl Bridge {
                         .collect()
                 }
             }
-            Call::Steer => {
+            Call::Steer { is_answered: true } => {
                 if failed {
                     log::warn!(
-                        "[acp-v2] the agent did not take a steer it was sent: code {}",
+                        "[acp-v2] the agent dropped a steer before its model read it: code {}",
                         message["error"]["code"]
                     );
                 }
                 Vec::new()
             }
+            Call::Steer { .. } if !failed => vec![injected(&message["id"])],
             Call::End { session } if !failed => {
                 let mut out = self
                     .sessions
@@ -397,7 +361,10 @@ impl Bridge {
                 out.push(message);
                 out
             }
-            Call::SetOption { .. } | Call::SetMode { .. } | Call::End { .. } => vec![message],
+            Call::SetOption { .. }
+            | Call::SetMode { .. }
+            | Call::End { .. }
+            | Call::Steer { .. } => vec![message],
         }
     }
 
@@ -429,6 +396,10 @@ fn notification(session: &str, update: Value, meta: Option<&Value>) -> Value {
         params["_meta"] = meta.clone();
     }
     json!({ "jsonrpc": "2.0", "method": "session/update", "params": params })
+}
+
+fn injected(id: &Value) -> Value {
+    result(id, json!({ "outcome": "injected" }))
 }
 
 fn result(id: &Value, result: Value) -> Value {

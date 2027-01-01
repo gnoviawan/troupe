@@ -2,7 +2,7 @@ use super::exit::announced_reason;
 use super::*;
 use crate::acp::agent_process::TreeKillAgent;
 use crate::acp::session::RequestElicitationRoute;
-use crate::acp::v2_bridge::wire::Offer;
+use crate::acp::v2_bridge::wire::{find_program_of, Offer};
 
 /// Entry point for an agent's dedicated driver thread.
 ///
@@ -307,18 +307,25 @@ pub(super) fn run_agent(
 }
 
 /// The v2 offer of an agent the user switched v2 on for. An agent that does
-/// not take it starts twice, so the host's own `initialize` may take as long
-/// again.
-fn v2_offer(profile: &mut AgentRuntimeProfile, allow_terminal: bool) -> Option<Offer> {
+/// not take it starts twice, and the host's own `initialize` waits for that.
+fn v2_offer(
+    profile: &mut AgentRuntimeProfile,
+    allow_terminal: bool,
+    agent: &McpServer,
+    stderr_ring: &Arc<StderrRing>,
+) -> Option<Offer> {
     if !profile.offers_v2 {
         return None;
     }
     let initialize = host_initialize(allow_terminal, profile.native_subagents).ok()?;
-    let limit = profile.init_timeout;
-    profile.init_timeout = limit * 2;
+    let limit = v2_offer_limit(profile.init_timeout, profile.exit_grace);
+    profile.init_timeout += limit + profile.exit_grace;
+    let stderr_ring = stderr_ring.clone();
     Some(Offer {
         initialize: initialize.params,
         limit,
+        find_program: find_program_of(agent),
+        refused: Arc::new(move || stderr_ring.clear()),
     })
 }
 
@@ -658,13 +665,14 @@ pub(super) async fn drive_connection(
     let trace_raw = !redact_output
         && crate::brand_env::value("ACP_TRACE_RAW")
             .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
-    let v2_offer = v2_offer(&mut profile, config.allow_terminal);
+    let server = config.to_mcp_server(shim_dir.as_deref());
+    let v2_offer = v2_offer(&mut profile, config.allow_terminal, &server, &stderr_ring);
     if v2_offer.is_some() {
         log::info!("[acp-v2] agent {agent_id}: offering ACP v2 (preview)");
     }
     // `TreeKillAgent` is `AcpAgent` on unix; on Windows it puts the agent in a
     // kill-on-close Job Object so killing it also reaps self-spawned workers.
-    let agent = TreeKillAgent::new(config.to_mcp_server(shim_dir.as_deref()))
+    let agent = TreeKillAgent::new(server)
         .with_exit_grace(profile.exit_grace)
         .with_v2_offer(v2_offer)
         .with_debug(

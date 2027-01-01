@@ -27,7 +27,6 @@
 //! Job creation failure is logged (`warn`) and the agent runs without
 //! tree-kill, exactly as before this transport existed.
 
-use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -39,15 +38,14 @@ use crate::acp::v2_bridge::wire::{self, LineSink, Lines, Offer};
 
 mod bounded_lines;
 mod spare_null;
+mod stderr;
 mod stdio_env;
 
+use stderr::drain_stderr;
 use stdio_env::apply_stdio_env;
 
 type DebugCallback = Arc<dyn Fn(&str, LineDirection) + Send + Sync + 'static>;
 
-const STDERR_CAPTURE_LIMIT: usize = 64 * 1024;
-const STDERR_READ_BUFFER_SIZE: usize = 8 * 1024;
-const STDERR_LINE_TRUNCATION_MARKER: &str = "… [stderr line truncated]";
 /// How long an agent may take to exit after its protocol ends before its
 /// whole tree is terminated, unless the agent asks for longer with
 /// [`TreeKillAgent::with_exit_grace`].
@@ -121,6 +119,7 @@ impl ConnectTo<Client> for TreeKillAgent {
                     log::warn!(
                         "[acp-v2] the agent does not take ACP v2 ({reason}); starting it again on v1"
                     );
+                    (offer.refused)();
                     wire = open()?;
                 }
             }
@@ -406,105 +405,6 @@ use process::TreeGuard;
 mod deferred_exit;
 use deferred_exit::{log_deferred_exit, spawn_deferred_teardown, wait_for_exit_within};
 
-#[derive(Default)]
-struct StderrTail {
-    bytes: VecDeque<u8>,
-    truncated: bool,
-}
-
-impl StderrTail {
-    fn push(&mut self, bytes: &[u8]) {
-        self.bytes.extend(bytes.iter().copied());
-        let overflow = self.bytes.len().saturating_sub(STDERR_CAPTURE_LIMIT);
-        if overflow > 0 {
-            self.truncated = true;
-            drop(self.bytes.drain(..overflow));
-        }
-    }
-
-    fn into_string(mut self) -> String {
-        let stderr = String::from_utf8_lossy(self.bytes.make_contiguous()).into_owned();
-        if self.truncated {
-            format!("[stderr truncated; showing last {STDERR_CAPTURE_LIMIT} bytes]\n{stderr}")
-        } else {
-            stderr
-        }
-    }
-}
-
-/// Splits stderr bytes into bounded lines (`\n` or `\r\n`) for the debug
-/// callback.
-#[derive(Default)]
-struct StderrDebugLines {
-    current: Vec<u8>,
-    truncated: bool,
-}
-
-impl StderrDebugLines {
-    fn push(&mut self, bytes: &[u8], callback: &DebugCallback) {
-        for &byte in bytes {
-            if byte == b'\n' {
-                self.emit(callback);
-            } else if self.current.len() < STDERR_CAPTURE_LIMIT {
-                self.current.push(byte);
-            } else {
-                self.truncated = true;
-            }
-        }
-    }
-
-    fn finish(&mut self, callback: &DebugCallback) {
-        if !self.current.is_empty() || self.truncated {
-            self.emit(callback);
-        }
-    }
-
-    fn emit(&mut self, callback: &DebugCallback) {
-        if self.current.last() == Some(&b'\r') {
-            self.current.pop();
-        }
-        let mut line = String::from_utf8_lossy(&self.current).into_owned();
-        if self.truncated {
-            line.push_str(STDERR_LINE_TRUNCATION_MARKER);
-        }
-        callback(&line, LineDirection::Stderr);
-        self.current.clear();
-        self.truncated = false;
-    }
-}
-
-/// Read stderr to EOF, feeding the debug callback, and return the bounded
-/// tail for exit reporting.
-async fn drain_stderr(
-    mut stderr: impl futures::AsyncRead + Unpin,
-    debug_callback: Option<DebugCallback>,
-) -> String {
-    use futures::AsyncReadExt as _;
-
-    let mut tail = StderrTail::default();
-    let mut lines = StderrDebugLines::default();
-    let mut buffer = vec![0_u8; STDERR_READ_BUFFER_SIZE];
-    loop {
-        match stderr.read(&mut buffer).await {
-            Ok(0) => break,
-            Ok(read) => {
-                tail.push(&buffer[..read]);
-                if let Some(callback) = debug_callback.as_ref() {
-                    lines.push(&buffer[..read], callback);
-                }
-            }
-            Err(error) => {
-                log::warn!("[acp] failed to read agent stderr; no longer capturing: {error}");
-                break;
-            }
-        }
-    }
-    if let Some(callback) = debug_callback.as_ref() {
-        lines.finish(callback);
-    }
-    tail.into_string()
-}
-
 struct ExitedChild {
     guard: TreeGuard,
     status: std::process::ExitStatus,
@@ -614,33 +514,57 @@ where
     }
 }
 
-/// A running agent process: its protocol lines, and the two futures that must
-/// be polled for it to stay healthy.
+/// A running agent process: its protocol lines, and the stderr future that
+/// must be polled for it to stay healthy.
 struct Wire {
     outgoing: LineSink,
     incoming: Lines,
     stderr: Fuse<BoxFuture<'static, ()>>,
-    child: BoxFuture<'static, Result<ExitedChild, agent_client_protocol::Error>>,
-    pid: u32,
+    stderr_rx: futures::channel::oneshot::Receiver<String>,
+    guard: TreeGuard,
 }
 
 impl Wire {
-    /// This process on v2 behind a bridge. Otherwise it ends as after any
-    /// connection, with the reason.
+    /// This process on v2 behind a bridge. Otherwise the reason, once the
+    /// process is over.
     async fn offer_v2(mut self, offer: &Offer) -> Result<Self, String> {
         let started = std::time::Instant::now();
         let answer = Box::pin(wire::offer(offer, &mut self.outgoing, &mut self.incoming));
         let taken = match futures::future::select(answer, &mut self.stderr).await {
-            Either::Left((taken, _)) => taken?,
-            Either::Right(((), answer)) => answer.await?,
+            Either::Left((taken, _)) => taken,
+            Either::Right(((), answer)) => answer.await,
+        };
+        let taken = match taken {
+            Ok(taken) => taken,
+            Err(reason) => {
+                self.end().await;
+                return Err(reason);
+            }
         };
         log::info!(
             "[acp-v2] agent process {} took ACP v2 in {}ms",
-            self.pid,
+            self.guard.pid,
             started.elapsed().as_millis()
         );
         (self.outgoing, self.incoming) = wire::bridged(taken, self.outgoing, self.incoming);
         Ok(self)
+    }
+
+    /// End the process here, so that it does not run next to the one after it.
+    /// An agent that needs its exit grace gets it first.
+    async fn end(mut self) {
+        drop(self.outgoing);
+        if let Some(grace) = self.guard.drop_grace.take() {
+            let exit = Box::pin(tokio::time::timeout(grace, self.guard.wait()));
+            let exited = match futures::future::select(exit, &mut self.stderr).await {
+                Either::Left((exited, _)) => exited,
+                Either::Right(((), exit)) => exit.await,
+            };
+            if exited.is_err() {
+                log::warn!("[acp] the agent process did not exit within {grace:?}; terminating it");
+            }
+        }
+        self.guard.terminate();
     }
 }
 
@@ -654,7 +578,6 @@ fn open(
 
     let (child_stdin, child_stdout, child_stderr, mut guard) = process::spawn(server)?;
     guard.drop_grace = (exit_grace > SHUTDOWN_GRACE_PERIOD).then_some(exit_grace);
-    let pid = guard.pid;
 
     let (stderr_tx, stderr_rx) = futures::channel::oneshot::channel::<String>();
     let stderr_callback = debug_callback.clone();
@@ -662,7 +585,6 @@ fn open(
         let captured = drain_stderr(child_stderr, stderr_callback).await;
         drop(stderr_tx.send(captured));
     };
-    let child = wait_for_child(guard, stderr_rx);
 
     // Bounded so an agent that never ends a line cannot exhaust memory; an
     // oversized line fails the connection (#1597).
@@ -717,8 +639,8 @@ fn open(
         outgoing: outgoing_sink,
         incoming: incoming_lines,
         stderr: stderr.boxed().fuse(),
-        child: child.boxed(),
-        pid,
+        stderr_rx,
+        guard,
     })
 }
 
@@ -730,9 +652,11 @@ async fn run(
         outgoing,
         incoming,
         stderr,
-        child,
-        pid,
+        stderr_rx,
+        guard,
     } = wire;
+    let pid = guard.pid;
+    let child = wait_for_child(guard, stderr_rx).boxed();
     let protocol_future = Box::pin(ConnectTo::<Client>::connect_to(
         agent_client_protocol::Lines::new(outgoing, incoming),
         client,

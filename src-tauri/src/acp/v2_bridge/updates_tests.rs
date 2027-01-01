@@ -124,6 +124,22 @@ fn a_permission_without_a_tool_call_still_says_what_it_asks() {
     );
 }
 
+/// The host lets "other" run by itself in places, so only the agent may say it.
+#[test]
+fn a_permission_does_not_make_up_the_kind_of_its_tool() {
+    let asked = |kind: Value| {
+        let subject =
+            json!({ "type": "tool_call", "toolCall": { "toolCallId": "t", "kind": kind } });
+        let params = json!({ "sessionId": "s", "title": "?", "subject": subject, "options": [] });
+        let told = opened("other").agent_says(request(9, "session/request_permission", params));
+        told[0]["params"]["toolCall"].get("kind").cloned()
+    };
+    assert_eq!(asked(json!(null)), None);
+    assert_eq!(asked(json!("_vendor/x")), None);
+    assert_eq!(asked(json!("other")), Some(json!("other")));
+    assert_eq!(asked(json!("edit")), Some(json!("edit")));
+}
+
 /// The host decides by this name whether a tool may run without asking.
 #[test]
 fn a_permission_names_the_tool_of_claude_as_v1_does() {
@@ -171,6 +187,52 @@ fn a_whole_message_after_its_chunks_adds_only_the_rest() {
     assert_eq!(tell("agent_message", json!([text("one two")])), [" two"]);
     assert!(tell("agent_message", json!([text("one two")])).is_empty());
     assert!(tell("agent_message", json!([text("else")])).is_empty());
+}
+
+/// Background work makes the agent idle again before it sends the whole message.
+#[test]
+fn a_whole_message_after_the_work_is_not_shown_twice() {
+    let mut bridge = opened("other");
+    let mut tell = |kind: &str, content: Value| {
+        let message = json!({ "sessionUpdate": kind, "messageId": "m", "content": content });
+        let told = bridge.agent_says(update("s", message));
+        for state in ["running", "idle", "running", "idle"] {
+            let state = json!({ "sessionUpdate": "state_update", "state": state });
+            bridge.agent_says(update("s", state));
+        }
+        told.iter()
+            .map(|told| told["params"]["update"]["content"].clone())
+            .collect::<Vec<_>>()
+    };
+    let text = |text: &str| json!({ "type": "text", "text": text });
+    assert_eq!(tell("agent_message_chunk", text("one")), [text("one")]);
+    assert_eq!(
+        tell("agent_message", json!([text("one two")])),
+        [text(" two")]
+    );
+    assert!(tell("agent_message", json!([text("one two")])).is_empty());
+}
+
+#[test]
+fn a_whole_message_adds_the_images_that_are_new() {
+    let mut bridge = opened("other");
+    let mut tell = |kind: &str, content: Value| -> Vec<Value> {
+        let message = json!({ "sessionUpdate": kind, "messageId": "m", "content": content });
+        let told = bridge.agent_says(update("s", message));
+        told.iter()
+            .map(|told| told["params"]["update"]["content"].clone())
+            .collect()
+    };
+    let text = |text: &str| json!({ "type": "text", "text": text });
+    let image = |data: &str| json!({ "type": "image", "data": data, "mimeType": "image/png" });
+    tell("agent_message_chunk", text("one"));
+    tell("agent_message_chunk", image("a"));
+    let whole = json!([text("one"), image("a"), text(" two"), image("b")]);
+    assert_eq!(
+        tell("agent_message", whole.clone()),
+        [text(" two"), image("b")]
+    );
+    assert!(tell("agent_message", whole).is_empty());
 }
 
 #[test]
