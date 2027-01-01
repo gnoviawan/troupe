@@ -49,6 +49,15 @@ fn a_row_has_the_name_the_folder_and_what_goes_on() {
 }
 
 #[test]
+fn a_row_is_named_with_what_goes_on_there() {
+    let rt = show(scenes::scene, DESKTOP);
+    let names: Vec<String> = rt.elements().into_iter().filter(|e| e.key.as_deref().is_some_and(|key| key.starts_with("crew-project-open-"))).filter_map(|e| e.label).collect();
+    for name in ["Open label-printer in Code. 1 chat needs you · 1 at work", "Open stock-sync in Code. Nothing right now"] {
+        assert!(names.iter().any(|known| known == name), "{name}: {names:?}");
+    }
+}
+
+#[test]
 fn a_finger_has_room_for_each_press() {
     let rt = show(scenes::scene, SMALL);
     for key in ["crew-project-open-shop", "crew-project-take-shop", sheet::ADD] {

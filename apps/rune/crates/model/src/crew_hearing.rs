@@ -1,6 +1,8 @@
 //! Who hears a message to a group that names nobody, and the words for it: in the settings, under the
 //! message box, for those who still decide whether to answer, and for who read it and said nothing.
 
+use troupe_crew_words::pass;
+
 use crate::crew_groups::{Answers, CrewGroupView};
 use crate::crew_room_words::name_list;
 use crate::crew_rooms::{Turn, TurnState, WaitsFor};
@@ -99,51 +101,32 @@ pub fn stopped_words(turns: &[&Turn]) -> String {
     )
 }
 
-/// What a teammate answers, alone, to a message that needs nothing from them.
-const PASS: &str = "<pass/>";
-/// It in a teammate's own chat.
+/// An answer that is only the sign for it, in a teammate's own chat.
 pub const PASSED: &str = "Read it and had nothing to add";
 
 /// An answer as a person reads it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Said<'a> {
-    pub words: &'a str,
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Said {
+    pub words: String,
     /// They read the message and had nothing to say.
     pub passed: bool,
 }
 
-/// `text` without the sign that its teammate passes, which stands on the first or the last line. While
-/// more comes (`open`) a part of the sign is not there either.
+/// `text` without the sign that its teammate passes. While more comes (`open`) nothing stands there
+/// that is a part of the sign, or can still become it.
 #[must_use]
-pub fn said(text: &str, open: bool) -> Said<'_> {
-    let is_sign = |line: &str| line.chars().filter(|c| !c.is_whitespace()).eq(PASS.chars());
-    let all = text.trim();
-    let last = all.rfind('\n').map_or(0, |at| at + 1);
-    let first = all.find('\n').unwrap_or(all.len());
-    if is_sign(&all[last..]) {
-        let words = all[..last].trim_end();
-        return Said {
-            words,
-            passed: words.is_empty(),
+pub fn said(text: &str, open: bool) -> Said {
+    if open {
+        let shows = pass::may_show(text);
+        let words = match &text[..shows] {
+            _ if pass::shows_nothing(text) => "",
+            words if shows < text.len() => words.trim_end(),
+            words => words,
         };
+        return Said { words: words.to_owned(), passed: false };
     }
-    if is_sign(&all[..first]) {
-        return Said {
-            words: all[first..].trim_start(),
-            passed: false,
-        };
-    }
-    let begun = &all[last..];
-    if open && !begun.is_empty() && PASS.starts_with(begun) {
-        return Said {
-            words: all[..last].trim_end(),
-            passed: false,
-        };
-    }
-    Said {
-        words: text,
-        passed: false,
-    }
+    let reply = pass::read(text);
+    Said { passed: reply.is_pass && reply.text.is_none(), words: reply.text.unwrap_or_default() }
 }
 
 #[cfg(test)]

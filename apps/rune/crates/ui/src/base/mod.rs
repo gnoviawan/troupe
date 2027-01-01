@@ -15,6 +15,7 @@ pub mod content_tabs;
 mod content_tabs_tests;
 pub mod count_badge;
 pub mod diff_stat_counts;
+pub mod emoji;
 pub mod icon_action_button;
 pub mod icon_swap;
 pub mod input;
