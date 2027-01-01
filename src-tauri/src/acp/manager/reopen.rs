@@ -146,15 +146,15 @@ pub(super) fn acp_err_wire_string(error: agent_client_protocol::Error) -> String
 }
 
 /// Whether an agent's refusal to reopen `session_id` says that it does not have
-/// that session. Not every agent answers `ErrorCode::ResourceNotFound`: some send
+/// that session. Not every agent answers `ErrorCode::RESOURCE_NOT_FOUND`: some send
 /// `InvalidParams` or `InternalError` and say it in the message or in `data`. The
 /// words must name this session or be nothing else, so that a missing file or
 /// model is not taken for a missing session.
 fn says_session_is_lost(error: &agent_client_protocol::Error, session_id: &str) -> bool {
     use agent_client_protocol::ErrorCode;
     match error.code {
-        ErrorCode::ResourceNotFound => return true,
-        ErrorCode::AuthRequired => return false,
+        ErrorCode::RESOURCE_NOT_FOUND => return true,
+        ErrorCode::AUTH_REQUIRED => return false,
         _ => {}
     }
     let id = session_id.to_ascii_lowercase();
