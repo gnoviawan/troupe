@@ -129,6 +129,8 @@ impl State {
                 return None;
             }
             Effect::RemapChatTab { from, to } => {
+                // A switch made here still has the message it sends in the composer: only the note goes along.
+                if self.session.chat.acp.switches_here(from) { self.hand_on_note(from, to) } else { self.hand_on_typed(from, to) }
                 log::info!("[chat] the tab of {from} now shows {to}");
                 self.move_session_temps(from, to);
                 self.move_session_card(from, to);

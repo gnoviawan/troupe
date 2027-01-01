@@ -93,6 +93,8 @@ pub(crate) struct SwitchBook {
     runs: BTreeMap<SwitchId, SwitchRun>,
     /// Sessions whose switch runs (`inFlightAgentSwitches`).
     pub(crate) in_flight: BTreeSet<String>,
+    /// New sessions of switches made in another window that could not be opened here.
+    pub(crate) not_followed: BTreeSet<String>,
     /// How the switches ended whose chat sent a message into them: with the new chat, or none.
     ends: BTreeMap<String, Option<String>>,
     /// Per target, the source a live switch spliced into it and its marker
@@ -105,6 +107,12 @@ fn optional_text(value: Option<&Value>) -> Option<String> {
 }
 
 impl State {
+    /// Whether this window is switching the chat's agent (`inFlightAgentSwitches`).
+    #[must_use]
+    pub fn switches_here(&self, session_id: &str) -> bool {
+        self.book.switch.in_flight.contains(session_id)
+    }
+
     fn switch_run(&self, id: SwitchId) -> Option<&SwitchRun> {
         self.book.switch.runs.get(&id)
     }
