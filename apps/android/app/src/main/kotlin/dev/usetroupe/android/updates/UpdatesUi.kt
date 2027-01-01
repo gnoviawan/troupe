@@ -13,7 +13,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -30,6 +30,7 @@ import dev.usetroupe.android.core.design.TroupeButton
 import dev.usetroupe.android.core.design.TroupeButtonSize
 import dev.usetroupe.android.core.design.TroupeButtonVariant
 import dev.usetroupe.android.core.design.TroupeIcons
+import dev.usetroupe.android.core.design.sheet.RowWords
 import dev.usetroupe.android.core.design.sheet.SheetRow
 import dev.usetroupe.android.core.design.sheet.SheetSwitchRow
 import dev.usetroupe.android.feature.chat.composer.ComposerNote
@@ -48,28 +49,29 @@ internal fun UpdatesSection(updates: AppUpdates = LocalAppUpdates.current) {
 internal fun UpdateRows(state: UpdatesState, onAutomatic: (Boolean) -> Unit, onGoOn: () -> Unit) {
     SectionLabel(UpdatesCopy.SECTION, top = 20.dp)
     SheetSwitchRow(UpdatesCopy.AUTOMATIC, state.automatic, onAutomatic, subtitle = UpdatesCopy.AUTOMATIC_DETAIL, icon = TroupeIcons.RefreshCw)
-    StateRow(UpdatesCopy.of(state.update), UpdatesCopy.all(state.update.version ?: NewVersion(code = 1000, bytes = 1)), onGoOn)
+    val words = UpdatesCopy.of(state.update)
+    val all = UpdatesCopy.all(state.update.version ?: NewVersion(code = 1000, bytes = 1))
+    SheetRow(
+        words.title,
+        modifier = Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+        subtitle = words.detail,
+        icon = TroupeIcons.Download,
+        action = { StateButton(words, all.mapTo(HashSet()) { it.button }, onGoOn) },
+        turnsInto = all.map { RowWords(it.title, it.detail) },
+    )
 }
 
-/** One row as tall as the tallest of [all], so that nothing under it moves when it says something else. */
+/** As wide as the widest of [all], so the words beside it keep their lines. */
 @Composable
-private fun StateRow(words: UpdateWords, all: List<UpdateWords>, onGoOn: () -> Unit) {
-    val measured = @Composable { all.forEach { Box(Modifier.clearAndSetSemantics {}) { WordsRow(it.copy(enabled = false)) {} } } }
-    Layout(contents = listOf(measured, { WordsRow(words, onGoOn) })) { (others, shown), constraints ->
-        val tallest = others.maxOf { it.measure(constraints).height }
-        val row = shown.single().measure(constraints.copy(minHeight = tallest))
-        layout(row.width, row.height) { row.place(0, 0) }
+private fun StateButton(words: UpdateWords, all: Set<String>, onGoOn: () -> Unit) {
+    val button = @Composable { label: String, modifier: Modifier, enabled: Boolean ->
+        TroupeButton(label, onGoOn, modifier, variant = TroupeButtonVariant.Secondary, size = TroupeButtonSize.PhoneSmall, enabled = enabled)
+    }
+    Box {
+        all.forEach { button(it, Modifier.alpha(0f).clearAndSetSemantics {}, false) }
+        button(words.button, Modifier.matchParentSize(), words.enabled)
     }
 }
-
-@Composable
-private fun WordsRow(words: UpdateWords, onGoOn: () -> Unit) = SheetRow(
-    words.title,
-    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-    subtitle = words.detail,
-    icon = TroupeIcons.Download,
-    action = { TroupeButton(words.button, onGoOn, variant = TroupeButtonVariant.Secondary, size = TroupeButtonSize.PhoneSmall, enabled = words.enabled) },
-)
 
 /**
  * The line over Home's composer about an update that waits for the person, or null. Only one that was known
@@ -90,11 +92,11 @@ internal fun updateNote(updates: AppUpdates = LocalAppUpdates.current): (@Compos
 @Composable
 private fun UpdateNote(update: Update, updates: AppUpdates) {
     val context = LocalContext.current
-    val words = UpdatesCopy.of(update)
+    val words = UpdatesCopy.onHome(update)
     ComposerNote(
         words.title,
         words.detail,
-        action = if (update is Update.NeedsPermission) UpdatesCopy.ALLOW_SHORT else words.button,
+        action = words.button,
         onAction = { updates.goOn(update, context) },
         onPutAway = { update.version?.let(updates::putAway) },
         putAwayLabel = UpdatesCopy.PUT_AWAY,

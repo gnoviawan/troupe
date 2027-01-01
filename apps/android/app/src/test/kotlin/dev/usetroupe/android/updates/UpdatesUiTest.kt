@@ -3,10 +3,10 @@ package dev.usetroupe.android.updates
 import android.provider.Settings
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertTouchHeightIsEqualTo
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
@@ -165,7 +165,7 @@ class UpdatesUiTest {
         val updates = Updates(Update.Ready(new, byHand = false))
         settings(updates)
         composeRule.onNodeWithText("Version 1060 is ready").assertExists()
-        composeRule.onNode(hasText("Update now") and hasClickAction()).assertHeightIsAtLeast(48.dp).performClick()
+        composeRule.onNode(hasText("Update now") and hasClickAction()).assertTouchHeightIsEqualTo(48.dp).performClick()
         assertEquals(1, updates.proceeded)
         updates.becomes(Update.Installing(new))
         composeRule.waitForIdle()
@@ -176,7 +176,7 @@ class UpdatesUiTest {
     fun allowOpensAndroidsPageForThisApp() {
         val updates = Updates(Update.NeedsPermission(new))
         settings(updates)
-        composeRule.onNodeWithText("Troupe can install its own updates. Android asks you to allow it once.").assertExists()
+        composeRule.onNodeWithText("Lets Troupe install them. Android asks once.").assertExists()
         composeRule.onNode(hasText("Allow updates") and hasClickAction()).performClick()
         val page = startedActivity()
         assertEquals(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, page.action)
@@ -209,7 +209,7 @@ class UpdatesUiTest {
     fun homeInLargeText() {
         open(Updates(Update.NeedsPermission(new)), textScale = 2f)
         shot("u-home_dark_200")
-        composeRule.onNode(hasText("Allow") and hasClickAction()).assertHeightIsAtLeast(48.dp)
+        composeRule.onNode(hasText("Allow") and hasClickAction()).assertTouchHeightIsEqualTo(48.dp)
     }
 
     @Test

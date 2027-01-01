@@ -12,11 +12,10 @@ internal object UpdatesCopy {
     const val AUTOMATIC_DETAIL = "On Wi-Fi, while you are not using Troupe"
     const val PUT_AWAY = "Not now"
     const val ALLOW = "Allow updates"
-    const val ALLOW_SHORT = "Allow"
     const val UPDATE = "Update now"
     private const val CHECK = "Check now"
     private const val AGAIN = "Try again"
-    private const val ALLOW_DETAIL = "Troupe can install its own updates. Android asks you to allow it once."
+    private const val ALLOW_DETAIL = "Lets Troupe install them. Android asks once."
 
     fun of(update: Update): UpdateWords = when (update) {
         Update.UpToDate -> UpdateWords("Up to date", "This is the newest version.", CHECK)
@@ -27,11 +26,17 @@ internal object UpdatesCopy {
         is Update.Downloading -> UpdateWords("${update.version.name} is coming", "Downloading ${update.version.size}.", UPDATE, enabled = false)
         is Update.Ready -> UpdateWords(
             "${update.version.name} is ready",
-            if (update.byHand) "Troupe closes when you update. Open it again after that." else "Installs while you are away. Updating now closes Troupe.",
+            if (update.byHand) "Updating closes Troupe. Open it again after." else "Installs while you are away. Updating now closes Troupe.",
             UPDATE,
         )
         is Update.Installing -> UpdateWords("${update.version.name} installs", "Troupe closes. Open it again in a moment.", UPDATE, enabled = false)
         is Update.Failed -> UpdateWords(failed(update), why(update.why), AGAIN)
+    }
+
+    /** [of], where no title says that this is about updates. */
+    fun onHome(update: Update): UpdateWords = when (update) {
+        is Update.NeedsPermission -> of(update).copy(detail = "Let Troupe install it. Android asks once.", button = "Allow")
+        else -> of(update)
     }
 
     private fun failed(update: Update.Failed): String {
@@ -41,9 +46,9 @@ internal object UpdatesCopy {
 
     private fun why(why: Why): String = when (why) {
         Why.Unreachable -> "GitHub did not answer. Check your connection."
-        Why.HalfPublished -> "It is still being published. Try again in a few minutes."
+        Why.HalfPublished -> "Still being published. Try again soon."
         Why.Room -> "This phone does not have enough free space."
-        Why.WrongFile -> "The download was not a Troupe update, so it was deleted."
+        Why.WrongFile -> "The file was not a Troupe update."
         Why.Refused -> "Android did not install it."
     }
 
