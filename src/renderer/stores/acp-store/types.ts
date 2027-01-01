@@ -966,6 +966,8 @@ export interface AcpState {
    */
   applySessionIndexSnapshot: (entries: SessionIndexEntry[]) => Promise<void>
   openHistorySession: (id: string, options?: OpenHistoryOptions) => Promise<void>
+  /** Another window switched the open chat's agent: go on with the new session, as a reopen would. */
+  followAgentSwitch: (id: SessionId) => Promise<void>
   /** R4: force-flush a non-debounced snapshot of every live session's cached
    * payload on refresh unload so the durable copy is at worst one turn behind
    * (never truncated by a live-window trim). Reuses `persistSession`'s guards

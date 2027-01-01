@@ -45,6 +45,7 @@ import {
   withDurablePlanInput
 } from '@/lib/plan-session'
 import { isTauriContext } from '@/lib/tauri-runtime'
+import { moveQuickAddDraft } from '@/lib/thread-notes/quick-add-drafts'
 import { useProjectStore } from '@/stores/project-store'
 import { followQuickLaunch } from '@/stores/quick-chat-store'
 import {
@@ -59,6 +60,7 @@ import { dropPromptQueueForSession, moveQueuedPrompts } from '../../prompt-queue
 import { readReuseScope } from '../chat-reuse-scope'
 import { pruneRestoredChatTabs } from '../chat-tab-prune'
 import { reopenRestores } from '../composer-options'
+import { notFollowed, switchedElsewhere } from '../followed-switches'
 import {
   addAdvertisedOptionsKeepingCurrent,
   adoptIndexTitles,
@@ -538,6 +540,7 @@ export function _resetInFlightHistoryOpensForTesting(): void {
   inFlightHistoryOpens.clear()
   inFlightDiscoveredOpens.clear()
   restorePreloadTokens.clear()
+  notFollowed.clear()
 }
 
 /** Test-only: reset the index load generation counter between tests. */
@@ -772,6 +775,7 @@ async function redirectSwitchedReopen(
   // hop → OLDEST (reverse): each fold prepends its hop before the
   // accumulated target, so the final order is oldest→newest. Idempotent on
   // repeat opens (already-present re-stamped ids are skipped).
+  moveQuickAddDraft(id, finalTarget)
   const movedQueueCount = get().promptQueues[id]?.length ?? 0
   set((s) => {
     let messages = s.messages[finalTarget] ?? []
@@ -812,10 +816,12 @@ async function redirectSwitchedReopen(
       promptQueues: moveQueuedPrompts(s.promptQueues, id, finalTarget)
     }
   })
-  // Remap the tab old → final in the same pane (guarded).
+  // Remap the tab old → final in the same pane (guarded), or the quick view.
   const ws = useWorkspaceStore.getState()
   if (findPaneContainingTab(ws.root, agentChatTabId(id))) {
     ws.remapAgentChatSession(id, finalTarget)
+  } else {
+    followQuickLaunch(id, finalTarget)
   }
   if (movedQueueCount > 0) {
     void logFrontendError({
@@ -826,6 +832,22 @@ async function redirectSwitchedReopen(
   }
   flushNextQueuedPrompt(set, finalTarget)
   return true
+}
+
+/** The open of `id` is over: sends typed meanwhile were queued by `runPromptTurn` and go out now. */
+function endHistoryOpen(
+  set: TurnEndSetter,
+  get: () => AcpState,
+  id: SessionId,
+  open: InFlightHistoryOpen
+): void {
+  const current = inFlightHistoryOpens.get(id)
+  if (current?.generation !== open.generation || current.promise !== open.promise) return
+  inFlightHistoryOpens.delete(id)
+  set((s) => ({ openingHistoryIds: dropRecordKey(s.openingHistoryIds, id) }))
+  // Still 'error': the open failed before its agent was found, so the chat
+  // names its dead agent and the prompt waits for the next open.
+  if (get().sessions[id]?.status !== 'error') flushNextQueuedPrompt(set, id)
 }
 
 // AD-6 exception (reply-driven session state kept): `session/load` and
@@ -1737,6 +1759,7 @@ type SessionSliceState = Pick<
   | 'loadSessionIndex'
   | 'applySessionIndexSnapshot'
   | 'openHistorySession'
+  | 'followAgentSwitch'
   | 'reloadingChatIds'
   | 'agentReloadMarks'
   | 'flushLiveSessionSaves'
@@ -2114,19 +2137,42 @@ export const createSessionSlice: StateCreator<AcpState, [], [], SessionSliceStat
         )
       } finally {
         if (!transcriptInstalled) scheduleRestorePreloadEnd(set, id, restoreToken)
-        const current = inFlightHistoryOpens.get(id)
-        if (current?.generation === reopenGeneration && current.promise === task) {
-          inFlightHistoryOpens.delete(id)
-          set((s) => ({ openingHistoryIds: dropRecordKey(s.openingHistoryIds, id) }))
-          // Sends typed while the open was in flight were queued by
-          // runPromptTurn — dispatch the first one now that agentId repointed.
-          // Still 'error': the open failed before that, so the chat names its
-          // dead agent and the prompt waits for the next open.
-          if (get().sessions[id]?.status !== 'error') flushNextQueuedPrompt(set, id)
-        }
+        endHistoryOpen(set, get, id, { generation: reopenGeneration, promise: task })
       }
     })()
     inFlightHistoryOpens.set(id, { generation: reopenGeneration, promise: task })
+    set((s) => ({ openingHistoryIds: { ...s.openingHistoryIds, [id]: true } }))
+    return task
+  },
+
+  followAgentSwitch: async (id) => {
+    const marker = get().agentSwitches[id]?.at(-1)
+    if (!marker || !switchedElsewhere(get(), id)) return
+    const generation = beginSessionReopen(id)
+    let task!: Promise<void>
+    task = (async () => {
+      let followed = false
+      try {
+        const payload = await loadFreshSourcePayload(id).catch(() => null)
+        // The host can tell of a switch before its log shows it.
+        const band =
+          payload && withSwitchMarker(projectTranscript(payload, { headAnchored: true }), marker)
+        followed =
+          band !== null &&
+          (await redirectSwitchedReopen(set, get, id, band, 'acp.followAgentSwitch', () =>
+            isCurrentSessionReopen(id, generation)
+          ))
+      } finally {
+        if (!followed) notFollowed.add(marker.newSessionId)
+        void logFrontendError({
+          level: followed ? 'info' : 'warn',
+          source: 'acp.followAgentSwitch',
+          message: `Session ${id} was switched in another window; ${followed ? 'went on with it' : 'could not go on here, it stays as it is'}`
+        })
+        endHistoryOpen(set, get, id, { generation, promise: task })
+      }
+    })()
+    inFlightHistoryOpens.set(id, { generation, promise: task })
     set((s) => ({ openingHistoryIds: { ...s.openingHistoryIds, [id]: true } }))
     return task
   },

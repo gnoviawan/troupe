@@ -31,6 +31,8 @@ mod agent_icons_tests;
 mod agent_switch;
 #[cfg(test)]
 mod agent_switch_tests;
+#[cfg(test)]
+mod quick_chat_switch_tests;
 mod answers;
 #[cfg(test)]
 mod answers_tests;
@@ -303,6 +305,8 @@ mod git_history_view;
 mod git_tests;
 mod git_view;
 mod first_run_agents;
+#[cfg(test)]
+mod followed_switch_tests;
 mod github;
 mod github_checks_view;
 mod github_handoff;
@@ -384,6 +388,8 @@ mod new_project;
 mod new_project_tests;
 mod new_project_view;
 mod notes;
+#[cfg(test)]
+mod notes_switch_tests;
 mod notes_view;
 mod notify;
 #[cfg(test)]

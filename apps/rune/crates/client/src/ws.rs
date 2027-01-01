@@ -1482,8 +1482,8 @@ fn prompt_command_id(kind: WsRequestType, payload: &Value, ledgered: bool) -> Op
 pub(crate) fn runs_twice_with_harm(kind: WsRequestType) -> bool {
     use WsRequestType::*;
     match kind {
-        // The agent gets the input twice, or a later turn is stopped.
-        SteerPrompt | CancelPrompt => true,
+        // The agent gets the input twice. A stop names its turn, so it can go out again.
+        SteerPrompt => true,
         // The devices that connected with the new link are thrown out again.
         ListenersRotateToken => true,
         // A second one is there.

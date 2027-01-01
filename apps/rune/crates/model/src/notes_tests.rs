@@ -114,3 +114,15 @@ fn note_marks_tint_each_live_source_once_by_message_id() {
     let expected = std::collections::HashMap::from([("m1".to_owned(), NoteColor::Amber), ("m2".to_owned(), NoteColor::Blue)]);
     assert_eq!(marks, expected, "first note per message wins; freeform and unmatched notes tint nothing");
 }
+
+/// Two windows changed the same record. Every note either of them added stays, and what one deleted doesn't come back.
+#[test]
+fn a_record_changed_in_another_window_is_merged_note_by_note() {
+    let say = |id: &str, text: &str, updated_at: f64| ThreadNote { comment: text.into(), updated_at, ..note(id, 1.0) };
+    let known = ["mine later", "theirs later", "deleted here", "deleted there"].map(str::to_owned).into();
+    let live = [say("added here", "new", 5.0), say("mine later", "mine", 4.0), say("theirs later", "mine", 2.0), say("deleted there", "gone", 9.0)];
+    let stored = [say("added there", "new", 5.0), say("deleted here", "gone", 9.0), say("theirs later", "theirs", 3.0), say("mine later", "theirs", 3.0)];
+    let merged = merge_stored(&live, &stored, &known);
+    let said: Vec<(&str, &str)> = merged.iter().map(|n| (n.id.as_str(), n.comment.as_str())).collect();
+    assert_eq!(said, [("added there", "new"), ("added here", "new"), ("mine later", "mine"), ("theirs later", "theirs")]);
+}

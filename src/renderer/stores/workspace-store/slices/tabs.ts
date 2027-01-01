@@ -452,6 +452,9 @@ export const createTabsSlice: StateCreator<WorkspaceState, [], [], TabsSliceStat
       return
     }
     const { fullscreenPaneId } = get()
+    // A chat the user is not on goes on where it is: the pane and the address stay theirs.
+    const { activePaneId } = get()
+    const shown = activePaneId === pane.id && pane.activeTabId === fromId
     const nextRoot = updateLeaf(root, pane.id, (leaf) => {
       const tabs = leaf.tabs
         // Drop a pre-existing destination tab before the swap so the
@@ -475,9 +478,10 @@ export const createTabsSlice: StateCreator<WorkspaceState, [], [], TabsSliceStat
     })
     set({
       root: nextRoot,
-      activePaneId: resolveActivePaneId(fullscreenPaneId, pane.id),
+      activePaneId: shown ? resolveActivePaneId(fullscreenPaneId, pane.id) : activePaneId,
       agentLauncherPaneId: agentLauncherPaneId === pane.id ? null : agentLauncherPaneId
     })
+    if (!shown) return
     // The placeholder's route becomes the session's route: replace the entry,
     // so Back does not land on a launch id that no longer exists.
     navigateToChatSession(toSessionId, { replace: isChatRouteCurrent(fromSessionId) })

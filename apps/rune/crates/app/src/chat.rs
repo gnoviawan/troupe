@@ -16,7 +16,7 @@ use troupe_protocol::ws::{WsError, WsEvent, WsEventType};
 use model::acp::prompt::{DispatchOutcome, PromptSettled};
 
 use crate::State;
-use crate::sync::{Pending, Uuid};
+use crate::sync::Uuid;
 
 /// `AGENT_DEAD_MARKERS`: a refusal that means the agent process went away.
 const AGENT_DEAD: [&str; 2] = ["agent thread is no longer running", "agent thread dropped the reply"];
@@ -308,8 +308,22 @@ impl State {
         self.session.chat.pending_arm.retain(|session, _| tabs.contains(session));
         if self.session.host.is_some() {
             let tabs = std::mem::take(&mut self.session.chat.open_tabs);
+            self.follow_switched_chats(&tabs);
             self.restore_shown_chats(&tabs);
             self.session.chat.open_tabs = tabs;
+        }
+    }
+
+    /// Goes on with each open chat another window switched to another agent. A chat's own window is registered
+    /// under its session, so it stays on the chat it was opened for.
+    fn follow_switched_chats(&mut self, tabs: &[String]) {
+        if matches!(self.route, crate::Route::ThreadWindow(_)) {
+            return;
+        }
+        for session in tabs {
+            if self.session.chat.acp.switched_elsewhere(session) {
+                self.acp_step(Event::FollowAgentSwitch(session.clone()));
+            }
         }
     }
 
@@ -539,11 +553,7 @@ impl State {
                 Effect::SteerPrompt { agent_id, session_id, blocks, steer_id } => {
                     self.steer_prompt(agent_id, session_id, blocks, steer_id);
                 }
-                Effect::CancelPrompt { agent_id, session_id } => self.command(
-                    troupe_protocol::ws::WsRequestType::CancelPrompt,
-                    json!({ "agentId": agent_id, "sessionId": session_id }),
-                    Pending::Host("Could not stop the turn"),
-                ),
+                Effect::CancelPrompt { agent_id, session_id, turn_id } => self.stop_turn(&agent_id, &session_id, turn_id),
                 // The Import chats dialog's listings and runs answer the dialog.
                 effect @ (Effect::ActionResolved { request, .. } | Effect::ActionRejected { request: Some(request), .. })
                     if crate::import_chats::is_import_request(request) =>

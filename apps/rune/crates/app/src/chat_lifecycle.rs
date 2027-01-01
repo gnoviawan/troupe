@@ -165,7 +165,7 @@ impl State {
         let skills = model::acp::queries::wire_skills(last);
         Some(model::acp::RetryWire {
             display: last.blocks.clone(),
-            wire: ui::composer::retry_wire_blocks_with_notes(&last.blocks, &skills, self.notes_of(session_id), canvas),
+            wire: ui::composer::retry_wire_blocks_with_notes(&last.blocks, &skills, &self.notes_of(session_id), canvas),
         })
     }
 

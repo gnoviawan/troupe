@@ -41,6 +41,8 @@ const CARD_CONTROL_SELECTOR = 'button, a, textarea, input, label, [data-note-che
 
 interface NoteCardProps {
   note: ThreadNote
+  /** The chat the panel shows; after an agent switch not always the note's own. */
+  chatId: string
   source: NoteSourceState
   onJump: (note: ThreadNote) => void
   onDelete: (note: ThreadNote) => void
@@ -52,7 +54,13 @@ interface NoteCardProps {
  * note's actions. The actions show on hover or keyboard focus, and always on
  * a touch screen. A click on the card jumps to the excerpt in the chat.
  */
-export function NoteCard({ note, source, onJump, onDelete }: NoteCardProps): React.JSX.Element {
+export function NoteCard({
+  note,
+  chatId,
+  source,
+  onJump,
+  onDelete
+}: NoteCardProps): React.JSX.Element {
   const [editing, setEditing] = useState(false)
   const gone = source.status === 'gone'
   const canJump =
@@ -122,7 +130,7 @@ export function NoteCard({ note, source, onJump, onDelete }: NoteCardProps): Rea
               className={ACTION_CLASS}
               aria-label="Mention in the composer"
               title="Mention in the composer"
-              onClick={() => useThreadNotesStore.getState().requestMention(note.chatId, note.id)}
+              onClick={() => useThreadNotesStore.getState().requestMention(chatId, note.id)}
             >
               <AtSign size={13} aria-hidden="true" />
             </button>

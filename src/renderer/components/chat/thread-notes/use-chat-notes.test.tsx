@@ -214,6 +214,19 @@ describe('note jump pulse timing', () => {
     expect(result.current).not.toBeNull()
   })
 
+  it('lands on the copy of a message from before an agent switch', () => {
+    const noteId = addNote()
+    const copy = `switch-splice:${CHAT}:m1`
+    const bubble = viewport.querySelector('[data-chat-message-id]') as HTMLElement
+    bubble.dataset.chatMessageId = copy
+    const message = { id: copy, role: 'agent', blocks: [{ type: 'text', text: 'saved text' }] }
+    useAcpStore.setState({ messages: { next: [message] } } as never)
+    renderHook(() => useNoteJump('next', items, virtualizer, viewport))
+    act(() => useThreadNotesStore.getState().requestJump('next', noteId))
+    expect(settleWaits).toHaveLength(1)
+    useAcpStore.setState({ messages: {} })
+  })
+
   it('cancels the pending wait on each rapid click, so only the last jump pulses', () => {
     const noteId = addNote()
     const { result } = renderHook(() => useNoteJump(CHAT, items, virtualizer, viewport))
