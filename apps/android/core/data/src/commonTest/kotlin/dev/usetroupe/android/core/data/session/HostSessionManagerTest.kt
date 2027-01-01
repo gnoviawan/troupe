@@ -216,6 +216,55 @@ class HostSessionManagerTest {
     }
 
     @Test
+    fun theFirstWordAboutTheNetworkIsNoChangeOfIt() = runTest {
+        val world = SessionWorld(this).apply {
+            standardHost()
+            network.network.value = NETWORK_UNKNOWN
+        }
+        val manager = world.manager()
+        try {
+            manager.start(hostId)
+            world.settle(1_000)
+            world.connected(manager)
+            assertEquals(null, world.directory.hint(hostId, NETWORK_UNKNOWN))
+            val before = world.net.opened.size
+
+            world.network.network.value = "net-1"
+            world.settle(3_000)
+            assertEquals(before, world.net.opened.size, "the connection stays as it is")
+
+            world.network.network.value = "net-2"
+            world.settle(3_000)
+            assertTrue(world.net.opened.size > before, "another network looks for a route")
+        } finally {
+            manager.close()
+            world.settle()
+        }
+    }
+
+    @Test
+    fun aStartWaitsAMomentForTheNetworkAndTakesItsLastRoute() = runTest {
+        val world = SessionWorld(this).apply {
+            standardHost()
+            saveHost(LAN, TUNNEL, hints = mapOf("net-1" to TUNNEL.url))
+            network.network.value = NETWORK_UNKNOWN
+        }
+        val manager = world.manager()
+        try {
+            manager.start(hostId)
+            world.settle(50)
+            assertTrue(world.net.opened.isEmpty())
+
+            world.network.network.value = "net-1"
+            world.settle(500)
+            assertEquals(SessionWorld.socketUrl(TUNNEL), world.net.opened.first())
+        } finally {
+            manager.close()
+            world.settle()
+        }
+    }
+
+    @Test
     fun aHealthyDirectRouteReplacesTheTunnelOnlyAfterTheStandbyWindow() = runTest {
         val world = SessionWorld(this).apply { standardHost() }
         world.reach(LAN, target = null)
