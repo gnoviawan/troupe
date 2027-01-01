@@ -47,6 +47,7 @@ pub(super) fn main_pane(s: &State, t: &'static Tokens, phone: bool, layer: &mut 
             SettingsPage::Approvals => super::approval_settings_view::pane(s, t, phone),
             SettingsPage::Apps => super::apps_view::pane(s, t, phone),
             SettingsPage::Initiative => super::initiative_page::pane(s, t, phone, layer),
+            SettingsPage::Projects => super::projects::pane(s, t, phone),
             SettingsPage::Phone => super::phone_view::pane(s, t, phone, layer),
         },
         CrewPage::Member { id } => super::member_view::pane(s, t, id, phone, layer),

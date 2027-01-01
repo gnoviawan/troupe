@@ -280,8 +280,7 @@ mod phone_scenes;
 pub use phone_scenes::{
     phone_blocked_scene, phone_disconnect_scene, phone_elsewhere_scene, phone_goes_on_scene, phone_hello_scene, phone_key_refused_scene,
     phone_no_line_scene, phone_not_allowed_scene, phone_on_light_scene, phone_on_scene, phone_steps_light_scene, phone_steps_scene,
-    phone_turned_off_scene,
-    today_phone_broken_light_scene, today_phone_broken_scene,
+    phone_turned_off_scene, today_phone_broken_light_scene, today_phone_broken_scene,
 };
 mod phone_steps;
 mod phone_view;
@@ -290,6 +289,7 @@ mod paused_strip;
 mod pausing;
 mod places;
 mod plan_usage;
+pub mod projects;
 mod question;
 mod rail;
 mod rail_marks;

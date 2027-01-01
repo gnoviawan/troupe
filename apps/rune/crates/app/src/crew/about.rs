@@ -13,6 +13,7 @@ mod head;
 mod job;
 #[path = "about_where.rs"]
 mod where_;
+pub(super) use where_::does_not_ask;
 #[path = "about_where_rows.rs"]
 pub(super) mod where_rows;
 #[path = "about_brain.rs"]

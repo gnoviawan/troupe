@@ -211,7 +211,7 @@ impl State {
     }
 
     /// The chat's project: the host's record, else this client's session (`chatProjectId`).
-    fn chat_project(&self, session_id: &str) -> Option<String> {
+    pub(crate) fn chat_project(&self, session_id: &str) -> Option<String> {
         let record = self.rail.live.activity.get(session_id).and_then(|r| r.project());
         record.or_else(|| self.session.chat.acp.session_project_id(session_id)).map(str::to_owned)
     }

@@ -13,6 +13,7 @@ code-crew-about
 code-crew-about-folders 1440x900 390x1400 320x1600
 code-crew-about-from-home
 code-crew-about-initiative 1440x1200 390x844
+code-crew-about-projects 1440x1000 390x1400 320x1600
 code-crew-about-skills
 code-crew-activity
 code-crew-activity-narrow 1024x768
@@ -61,6 +62,7 @@ code-crew-hire-profile
 code-crew-home 1440x900 390x844 320x640
 code-crew-home-empty
 code-crew-home-light
+code-crew-home-projects 1440x900 390x1700 320x1700
 code-crew-long-talk 1440x900 390x844 320x640
 code-crew-menu
 code-crew-new-group
@@ -120,6 +122,7 @@ crew-about-memory-tidy 1440x900 390x844 320x640
 crew-about-memory-tidy-busy 1440x900 390x844 320x640
 crew-about-memory-tidy-light 1440x900 390x844 320x640
 crew-about-older
+crew-about-projects 1440x1000 390x1400 320x1600
 crew-about-routines 390x844
 crew-about-skills 1440x1100 390x1500
 crew-about-skills-detailed 1440x1100 390x1500
@@ -307,6 +310,8 @@ crew-first-apps-loading
 crew-first-apps-offer
 crew-first-apps-offers
 crew-first-apps-offers-light
+crew-first-apps-projects 1440x900 390x844 320x1000
+crew-first-apps-projects-none 1440x900 390x844 320x1000
 crew-first-apps-waiting 1440x900 390x844 320x640
 crew-first-chat
 crew-first-hiring
@@ -509,6 +514,19 @@ crew-phone-on-light
 crew-phone-steps 1440x1200 390x844 390x1400
 crew-phone-steps-light 1440x1200 390x1400
 crew-phone-turned-off
+crew-projects 1440x900 390x844 320x640
+crew-projects-add 1440x900 390x844 320x640
+crew-projects-add-folder 1440x900 390x844 320x640
+crew-projects-add-light
+crew-projects-adding
+crew-projects-cannot
+crew-projects-failed
+crew-projects-full 1440x1000 390x1200 320x1400
+crew-projects-gone 1440x900 390x844 320x640
+crew-projects-light
+crew-projects-none
+crew-projects-older 1440x900 390x844 320x640
+crew-projects-taken
 crew-question
 crew-question-explained
 crew-question-light
@@ -660,6 +678,8 @@ crew-today-paused
 crew-today-paused-light
 crew-today-phone-broken
 crew-today-phone-broken-light
+crew-today-projects 1440x900 1024x768 390x1100 320x1100
+crew-today-projects-offer 1440x900 390x1100 320x1100
 crew-today-quiet
 crew-today-routine-offer
 crew-today-routines

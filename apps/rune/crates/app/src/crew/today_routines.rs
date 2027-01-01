@@ -39,6 +39,7 @@ pub(super) fn columns(s: &State, t: &'static Tokens, phone: bool) -> El {
         .children(skipped)
         .children(done.then(|| done_today(s, t, phone)))
         .children(super::done_alone_view::section(s, t, phone))
+        .children(super::projects::today(s, t, phone))
         // A phone shows this last on the page (`today`).
         .children((!phone).then(|| super::today_ideas::looking_around(s, t, false)).flatten())
 }

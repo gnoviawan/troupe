@@ -11,9 +11,10 @@ use super::apps::SettingsPage;
 use crate::State;
 
 /// Crew's own pages.
-const OWN: [(&str, &str, SettingsPage); 4] = [
+const OWN: [(&str, &str, SettingsPage); 5] = [
     ("ShieldCheck", "Approvals", SettingsPage::Approvals),
     ("Compass", "Initiative", SettingsPage::Initiative),
+    ("Folder", "Projects", SettingsPage::Projects),
     ("Plug", "Apps", SettingsPage::Apps),
     ("Smartphone", "Your phone", SettingsPage::Phone),
 ];
@@ -59,7 +60,12 @@ pub(super) fn body(s: &State, t: &'static Tokens, collapsed: bool, lights: f32, 
     }
     for (glyph, label, page) in OWN {
         // Nothing leads to a page for something this computer does not offer.
-        if page == SettingsPage::Phone && !s.crew_phone_offered() {
+        let offered = match page {
+            SettingsPage::Phone => s.crew_phone_offered(),
+            SettingsPage::Projects => s.crew.takes.projects.taken,
+            _ => true,
+        };
+        if !offered {
             continue;
         }
         let active = !phone && page == s.crew_apps.page;
@@ -67,6 +73,7 @@ pub(super) fn body(s: &State, t: &'static Tokens, collapsed: bool, lights: f32, 
         nav = nav.child(r.on_press(move |s: &mut State| match page {
             SettingsPage::Approvals => s.open_crew_approvals(),
             SettingsPage::Initiative => s.open_crew_initiative(),
+            SettingsPage::Projects => s.open_crew_projects(),
             SettingsPage::Apps => s.open_crew_apps(None),
             SettingsPage::Phone => s.open_crew_phone(),
         }));

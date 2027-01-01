@@ -303,7 +303,8 @@ fn members(s: &State, t: &'static Tokens, width: f32, phone: bool) -> El {
             .into_iter()
             .map(|line| row().w_full().px(16.0).py(4.0).border_sides([1.0, 0.0, 0.0, 0.0], t.colors.border).child(line.grow(1.0).min_w(0.0))),
     );
-    let beside = col().gap(GAP).child(next.w_full()).children(plan_usage::card(s, t, phone).map(El::w_full));
+    let projects = super::projects::code_card(s, t, phone).map(El::w_full);
+    let beside = col().gap(GAP).child(next.w_full()).children(projects).children(plan_usage::card(s, t, phone).map(El::w_full));
     let columns = if split {
         row().gap(GAP).items_start().child(left.grow(1.0)).child(beside.w(NEXT))
     } else {
