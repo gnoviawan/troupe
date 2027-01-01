@@ -290,6 +290,16 @@ impl Search {
         ]
     }
 
+    /// The answers still out will never come: the query runs again on the next [`Self::tick`].
+    /// Returns whether any was out.
+    pub fn rerun_lost(&mut self, now: f64) -> bool {
+        let lost = self.loading();
+        if lost && self.due.is_none() {
+            self.due = Some(now);
+        }
+        lost
+    }
+
     /// Whether an answer for request `id` over `root` is for the latest request.
     fn latest(&self, id: u64, root: &str) -> bool {
         id == self.id && self.root.as_deref() == Some(root)

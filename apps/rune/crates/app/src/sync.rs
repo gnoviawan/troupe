@@ -420,6 +420,9 @@ impl State {
             project_loading = self.session.sync.reading.take().is_some();
         }
         self.session.host = Some(host);
+        if replaced {
+            self.fetches_link_replaced();
+        }
         self.acp_catalog_link_replaced();
         self.card_calls_link_replaced();
         self.reset_host_probe();
