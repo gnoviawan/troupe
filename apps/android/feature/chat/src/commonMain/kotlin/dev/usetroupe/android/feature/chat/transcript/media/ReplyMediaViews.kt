@@ -134,7 +134,7 @@ private fun ImageGridView(images: List<ReplyMediaItem>, onOpen: (Int) -> Unit) {
 @Composable
 private fun LoneImage(item: ReplyMediaItem, onOpen: () -> Unit) {
     val state = rememberMediaImage(item.url, TILE_IMAGE_PX)
-    val failed = state is MediaImageState.Failed && !state.isAway
+    val failed = state is MediaImageState.Failed && !state.opens
     val aspect = when (state) {
         is MediaImageState.Failed -> if (failed) null else LocalMediaLoader.current.ratio(item.url)?.let(::keptAspect)
         is MediaImageState.Ready -> singleImageAspect(state.bitmap.width, state.bitmap.height)
@@ -613,7 +613,7 @@ internal fun CellPictures(items: List<ReplyMediaItem>, onOpen: (ReplyMediaItem) 
                     contentAlignment = Alignment.Center,
                 ) { PlayGlyph(18.dp, TroupeTheme.colors.foreground) }
                 else -> when (val state = rememberMediaImage(item.url, CELL_IMAGE_PX)) {
-                    is MediaImageState.Failed -> if (state.isAway) ImageTile(item, state, tile, small = true) { onOpen(item) } else MediaFailedChip(item.name, state.why)
+                    is MediaImageState.Failed -> if (state.opens) ImageTile(item, state, tile, small = true) { onOpen(item) } else MediaFailedChip(item.name, state.why)
                     else -> ImageTile(item, state, tile) { onOpen(item) }
                 }
             }

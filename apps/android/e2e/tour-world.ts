@@ -158,6 +158,8 @@ export type Step =
   | { question: string; options: [label: string, description: string][] }
   | { form: string; why: string; field: string; value: string; toggle: string }
   | { install: { name: string; url: string } }
+  /** A picture file of that name with more pixels than an iPhone unpacks. */
+  | { large: string }
   | { work: true }
   | { crash: string }
 
@@ -447,6 +449,12 @@ dark.addEventListener('change', () => apply(theme))
 Nothing blinks on the first load, because the script runs before the page is drawn. Do you want a test for the change at sunset too?`
     }
   ]
+} satisfies { you: string; steps: Step[] }
+
+/** Asked in an open chat: a picture that an iPhone cannot show. */
+export const ASKED_LARGE = {
+  you: 'Draw me a map of all pages.',
+  steps: [{ say: 'Here is the map, with every page on it.\n\n' }, { large: 'map.png' }]
 } satisfies { you: string; steps: Step[] }
 
 export const CHATS: Record<string, Chat> = { ...QUIET, ...LIVE, ...EXTRA }

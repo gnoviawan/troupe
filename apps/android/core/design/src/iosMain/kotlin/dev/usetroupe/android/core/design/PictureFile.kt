@@ -7,26 +7,24 @@ import platform.CoreFoundation.CFDataCreateMutable
 import platform.CoreFoundation.CFDataGetBytePtr
 import platform.CoreFoundation.CFDataGetLength
 import platform.CoreFoundation.CFRelease
-import platform.CoreFoundation.CFRetain
 import platform.CoreGraphics.CGImageRef
 import platform.CoreGraphics.CGImageRelease
 import platform.Foundation.CFBridgingRelease
 import platform.Foundation.CFBridgingRetain
+import platform.Foundation.NSFileHandle
 import platform.Foundation.NSNumber
 import platform.Foundation.NSURL
+import platform.Foundation.closeFile
+import platform.Foundation.fileHandleForReadingFromURL
 import platform.ImageIO.CGImageDestinationAddImage
 import platform.ImageIO.CGImageDestinationCreateWithData
 import platform.ImageIO.CGImageDestinationFinalize
 import platform.ImageIO.CGImageSourceCreateWithURL
-import platform.ImageIO.CGImageSourceGetType
 import platform.ImageIO.CGImageSourceRef
 import platform.ImageIO.kCGImageDestinationLossyCompressionQuality
 
-/**
- * What a picture may take unpacked, since most formats cannot be made small on the way: 100 megapixels, or 50 of
- * 16 bits. The longest panorama and the finest photo of an iPhone take 250 MB.
- */
-private const val MOST_BYTES = 400_000_000L
+/** Where a JPEG has said how it is packed. A camera writes up to some hundred KB about the picture before that. */
+private const val START_BYTES = 1024uL * 1024uL
 
 /**
  * A picture in a file, in any format the phone reads, HEIC too. ImageIO takes of the file what it needs and
@@ -50,11 +48,21 @@ class PictureFile private constructor(private val url: NSURL, says: PictureWords
     companion object {
         /** Null when the phone knows no picture in it, or one too large to unpack. */
         fun at(url: NSURL): PictureFile? = url.asPicture { source ->
-            pictureWords(source)?.takeIf { it.fits }?.let { PictureFile(url, it, CFBridgingRelease(CFRetain(CGImageSourceGetType(source))) as? String) }
+            val type = source.type
+            pictureWords(source)?.takeIf { says -> url.start()?.let { says.isTooLarge(it, type) } == false }?.let { PictureFile(url, it, type) }
         }
 
         /** Those an agent reads as they are. */
         private val MIMES = mapOf("public.png" to "image/png", "public.jpeg" to "image/jpeg", "com.compuserve.gif" to "image/gif", "org.webmproject.webp" to "image/webp")
+    }
+}
+
+private fun NSURL.start(): ByteArray? {
+    val file = NSFileHandle.fileHandleForReadingFromURL(this, error = null) ?: return null
+    return try {
+        file.readDataUpToLength(START_BYTES, error = null)?.let { data -> data.bytes?.readBytes(data.length.toInt()) }
+    } finally {
+        file.closeFile()
     }
 }
 
@@ -84,5 +92,3 @@ private fun CGImageRef.toJpeg(quality: Int): ByteArray? {
     CFRelease(file)
     return bytes
 }
-
-internal val PictureWords.fits: Boolean get() = size.width.toLong() * size.height * (if (depth > 8) 8 else 4) <= MOST_BYTES

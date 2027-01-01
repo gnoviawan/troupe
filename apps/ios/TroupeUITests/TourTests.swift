@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 /// Walks through the app the way a person would and looks at what must hold on every iPhone: the page
@@ -64,6 +65,7 @@ final class TourTests: XCTestCase {
         part("Open the sheet").tap()
         let search = part("Search projects")
         XCTAssertTrue(appears(search), "The sheet did not open")
+        covered(first, "On this iPhone", "Open the sheet")
         try picture("\(theme)-5-sheet")
 
         // A short pull comes back.
@@ -85,6 +87,14 @@ final class TourTests: XCTestCase {
         part("~/code/api-server").tap()
         XCTAssertTrue(appears(part("New chat here")), "The project did not open")
         try picture("\(theme)-6-pushed")
+        // A question over the sheet: now the sheet is what lies beneath.
+        part("Remove the project").tap()
+        XCTAssertTrue(appears(part("Remove it from the list?")), "The question did not come up")
+        covered("New chat here", "Ask before edits", first)
+        try picture("\(theme)-6-question")
+        part("Cancel").tap()
+        XCTAssertTrue(appears(part("New chat here")), "The sheet did not come back from under the question")
+        covered(first)
         part("Back").tap()
         XCTAssertTrue(appears(search), "Back did not lead to the list")
 
@@ -104,11 +114,14 @@ final class TourTests: XCTestCase {
         pull(from: search.frame.minY - 30, by: 260)
         XCTAssertTrue(search.waitForNonExistence(timeout: 5), "A long pull did not close the sheet")
         rest(1)
+        XCTAssertTrue(part(first).exists && part("Open the sheet").exists, "The page did not come back from under the sheet")
         try picture("\(theme)-9-closed")
     }
 
     /// A sheet in a window of its own, and the swipe from the edge that goes back.
     private func window() throws {
+        // The app is light and the phone is dark: the keyboard goes with the app.
+        XCUIDevice.shared.appearance = .dark
         // From the start of the list, wherever the walk left it.
         start()
         theme("Light", over: "Dark")
@@ -124,6 +137,7 @@ final class TourTests: XCTestCase {
         // The dialog can stand in a window of its own.
         let row = part("Bahasa Indonesia", in: app)
         XCTAssertTrue(appears(row), "The sheet in a window did not open")
+        covered("On this iPhone", "Open the sheet", "Sheet in a window")
         try picture("window-1-open")
         XCTAssertLessThanOrEqual(part("Deutsch", in: app).frame.maxY, page.frame.height - 34, "Its last row stands under the home indicator")
         swipeBack()
@@ -139,6 +153,7 @@ final class TourTests: XCTestCase {
         XCTAssertTrue(appears(keyboard), "The keyboard did not come up in the sheet in a window")
         XCTAssertTrue(settled(search), "The sheet in a window did not come to rest above the keyboard")
         try picture("window-2-typing")
+        XCTAssertGreaterThan(brightness(of: keyboard), 0.6, "The keyboard is dark in a light app")
         let found = part("Deutsch", in: app)
         XCTAssertLessThanOrEqual(found.frame.maxY, keyboard.frame.minY, "The last row stands behind the keyboard")
         app.typeText("deu")
@@ -159,6 +174,24 @@ final class TourTests: XCTestCase {
         swipeBack()
         XCTAssertTrue(appears(part("Search projects")), "The swipe from the edge did not go back to the list")
         try picture("window-4-back")
+    }
+
+    /// What VoiceOver reads is what this test finds, so it may find nothing of what lies under a sheet.
+    private func covered(_ rows: String...) {
+        for words in rows {
+            XCTAssertTrue(part(words, in: app).waitForNonExistence(timeout: 3), "VoiceOver still reaches \"\(words)\" under the sheet")
+        }
+    }
+
+    /// From 0, black, to 1, white: the mean of all that is drawn there.
+    private func brightness(of part: XCUIElement) -> CGFloat {
+        guard let image = part.screenshot().image.cgImage else { return -1 }
+        var pixel: [UInt8] = [0, 0, 0, 0]
+        let space = CGColorSpaceCreateDeviceRGB()
+        let canvas = CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        canvas?.interpolationQuality = .medium
+        canvas?.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        return CGFloat(Int(pixel[0]) + Int(pixel[1]) + Int(pixel[2])) / 765
     }
 
     /// How far one swipe throws the list depends on how fast the Mac is, so this looks after each one. [row] is the

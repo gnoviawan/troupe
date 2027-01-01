@@ -58,6 +58,7 @@ import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeLayout
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.design.sheet.ConfirmSheet
 import dev.usetroupe.android.core.design.sheet.SheetLayer
 import dev.usetroupe.android.core.design.sheet.SheetRow
 import dev.usetroupe.android.core.design.sheet.SheetSearchField
@@ -228,6 +229,7 @@ private fun ProjectRow(project: Project, onClick: () -> Unit = {}) =
 private fun TourSheet(visible: Boolean, onDismiss: () -> Unit) {
     var opened by rememberSaveable { mutableStateOf<String?>(null) }
     var words by rememberSaveable { mutableStateOf("") }
+    var removing by rememberSaveable { mutableStateOf(false) }
     val project = Projects.firstOrNull { it.id == opened }
     TroupeMobileSheet(
         visible = visible,
@@ -254,6 +256,8 @@ private fun TourSheet(visible: Boolean, onDismiss: () -> Unit) {
             SheetRow("New chat here", icon = TroupeIcons.ChatEdit, onClick = {})
             SheetRow("Files", icon = TroupeIcons.Folder, value = "128", chevron = true, onClick = {})
             SheetRow("Ask before edits", selected = true, onClick = {})
+            SheetRow("Remove the project", icon = TroupeIcons.Trash2, onClick = { removing = true })
+            ConfirmSheet(removing, { removing = false }, question = "Remove it from the list?", confirmLabel = "Remove", onConfirm = { removing = false }, destructive = true)
         }
     }
 }
