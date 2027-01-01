@@ -64,6 +64,7 @@ targets:
           - CFBundleURLName: dev.usetroupe.ios
             CFBundleURLSchemes: [troupe]
         LSRequiresIPhoneOS: true
+        ITSAppUsesNonExemptEncryption: false
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
           UISceneConfigurations:
