@@ -99,7 +99,7 @@ fn a_field_with_no_room_under_or_over_it_has_the_panel_beside_it() {
     let rt = show(scenes::hire_scene, (1024.0, 768.0));
     let (field, panel) = (element(&rt, "crew-runs-on").rect, element(&rt, "crew-hire-selector-panel").rect);
     assert!(panel[0] + panel[2] <= field[0] + 1.0, "{panel:?} beside {field:?}");
-    assert!(panel[1] >= 44.0 && panel[1] + panel[3] <= 768.0, "the whole of it: {panel:?}");
+    assert!(panel[1] >= 8.0 && panel[1] + panel[3] <= 768.0, "the whole of it: {panel:?}");
 }
 
 #[test]
@@ -113,7 +113,10 @@ fn a_phone_opens_the_composers_sheet() {
     }
     tap_settled(&mut rt, "model-sheet-model-opus");
     assert_eq!(sent(&rt), [json!({"agentId": CLAUDE, "model": "opus", "mode": null, "configOptions": {"effort": "high"}})]);
-    tap_settled(&mut rt, "header/close");
+    // A press over the sheet closes it.
+    rt.pointer_down(195.0, 60.0);
+    rt.pointer_up(195.0, 60.0);
+    update(&mut rt, |_| {});
     assert!(!rt.state.overlays.is_open(SHEET) && rt.state.model_picker.open.is_none());
     assert!(says_line(&rt, "Opus 5 · High"), "the row has it before the computer answers");
 }

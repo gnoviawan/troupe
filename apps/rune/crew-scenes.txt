@@ -442,7 +442,7 @@ crew-hire-jobs
 crew-hire-light
 crew-hire-no-agent
 crew-hire-no-apps
-crew-hire-pick 1440x900 390x844 320x640
+crew-hire-pick 1440x900 1024x768 390x844 320x640
 crew-hire-reconnected
 crew-hire-refused
 crew-hire-signed-out 1440x900 390x844 320x640
