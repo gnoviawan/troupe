@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 
-use model::crew_hearing::{reading_words, stopped_words};
+use model::crew_hearing::{self, reading_words, stopped_words};
 use model::crew_rooms::{Item, Room, Turn, TurnState};
 use model::crew_signs::{self, Reader};
 use rune::{El, col, el, row, text};
@@ -77,11 +77,13 @@ pub(in crate::crew) fn view(p: &Page, turns: &[&Turn]) -> El {
     let ids: Vec<String> = turns.iter().map(|turn| turn.id.clone()).collect();
     let is_last = p.last.as_ref().is_some_and(|last| ids.contains(last));
     let stop = (!p.locked).then(|| stop(p, ids));
-    if shows_signs(p, turns) {
-        let line = readers(p, turns).key("readers").role("status").label(reading_words(turns)).help(reading_words(turns));
+    let who = crew_hearing::readers(turns);
+    let said = reading_words(&who);
+    if shows_signs(p, &who) {
+        let line = readers(p, &who).key("readers").role("status").label(said.clone()).help(said);
         return place(p, line, None, stop, is_last);
     }
-    place(p, faces(p, turns), Some(words(p, reading_words(turns))), stop, is_last)
+    place(p, faces(p, &who), Some(words(p, said)), stop, is_last)
 }
 
 /// "Nina and Raka were stopped before the end."

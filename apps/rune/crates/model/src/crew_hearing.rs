@@ -74,7 +74,20 @@ pub fn leads_note(answers: Answers) -> &'static str {
     }
 }
 
-/// Of those who still decide whether to answer.
+/// One turn for each member of `turns`: who still reads the message before hears the next one too, and
+/// is one reader all the same.
+#[must_use]
+pub fn readers<'a>(turns: &[&'a Turn]) -> Vec<&'a Turn> {
+    let mut readers: Vec<&Turn> = Vec::new();
+    for turn in turns {
+        if readers.iter().all(|one| one.member_id != turn.member_id) {
+            readers.push(turn);
+        }
+    }
+    readers
+}
+
+/// Of those who still decide whether to answer, with one turn for each.
 #[must_use]
 pub fn reading_words(turns: &[&Turn]) -> String {
     let names: Vec<&str> = turns.iter().map(|turn| turn.member_name.as_str()).collect();

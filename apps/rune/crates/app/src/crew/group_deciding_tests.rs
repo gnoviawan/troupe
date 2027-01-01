@@ -462,6 +462,21 @@ fn one_press_stops_all_who_decide() {
     }
 }
 
+/// They hear a second message while they still read the first one: two turns each, and one face.
+#[test]
+fn who_reads_two_messages_stands_in_the_row_once() {
+    for size in [DESKTOP, PHONE] {
+        let mut rt = still(scenes::three, size);
+        let again = |seq: i64, name: &str| heard(seq, name, "m2", &json!({"id": format!("t-{}-2", name.to_lowercase()), "state": "queued", "startedAt": null, "finishedAt": null}));
+        let second = wrote(6, "m2", "And who closes up?", SECOND);
+        update(&mut rt, |s| hears(s, &[second, again(7, "Nina"), again(8, "Raka"), again(9, "Mia")], &[]));
+        let (called, signs) = reads(&rt);
+        assert_eq!((called.as_deref(), signs.len()), (Some("Nina, Raka and Mia are reading it"), 3), "{size:?}: {signs:?}");
+        tap(&mut rt, STOP);
+        assert_eq!(stop_of(&rt), [json!({"requestId": "m1"}), json!({"requestId": "m2"})], "{size:?}: for both");
+    }
+}
+
 /// Who was stopped after the first step has a row with it, until somebody tries it again.
 #[test]
 fn trying_again_takes_the_place_of_who_was_stopped_after_a_step() {
