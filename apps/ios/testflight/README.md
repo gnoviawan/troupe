@@ -15,6 +15,8 @@
 
 `APPLE_TEAM_ID` is already a repository secret.
 
+When Apple refuses the key, the check says which secret does not look right, without printing it. It also asks Apple once more with the [token of an individual key](https://developer.apple.com/documentation/appstoreconnectapi/generating-tokens-for-api-requests). If Apple takes that one, the key is not a Team Key. Apple never says which part of a refused key is wrong, so otherwise the check lists what is left.
+
 ## Run it
 
 ```sh
