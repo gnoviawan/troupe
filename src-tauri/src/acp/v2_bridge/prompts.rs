@@ -1,0 +1,201 @@
+//! Prompts of one session. v2 answers a prompt when its message joins the
+//! conversation and reports the end of the work apart from it; v1 answers it
+//! when the work ends. So each prompt is held until then.
+
+use std::collections::{HashMap, HashSet};
+
+use serde_json::{json, Value};
+
+use super::{error, result, Object};
+
+const REQUEST_CANCELLED: i64 = -32800;
+const INTERNAL_ERROR: i64 = -32603;
+
+#[derive(Debug, Default)]
+pub(super) struct Prompts {
+    held: Vec<Held>,
+    /// The agent said it works, and has not said it stopped.
+    is_active: bool,
+    /// User messages that joined since the work began. An agent may report
+    /// one, and even end its work, before it answers the prompt.
+    joined: HashSet<String>,
+    /// How the work of such a message ended.
+    ended: HashMap<String, Ended>,
+}
+
+#[derive(Debug)]
+struct Held {
+    id: Value,
+    is_inserted: bool,
+    /// The host sent a cancel after it.
+    is_cancelled: bool,
+}
+
+/// An idle `state_update`.
+#[derive(Debug, Clone)]
+struct Ended(Object);
+
+impl Prompts {
+    pub(super) fn sent(&mut self, id: Value) {
+        self.held.push(Held {
+            id,
+            is_inserted: false,
+            is_cancelled: false,
+        });
+    }
+
+    pub(super) fn cancel(&mut self) {
+        for held in &mut self.held {
+            held.is_cancelled = true;
+        }
+    }
+
+    pub(super) fn is_working(&self) -> bool {
+        self.is_active || !self.held.is_empty()
+    }
+
+    /// A user message the agent reported on its own channel.
+    pub(super) fn joined(&mut self, message: &str) {
+        self.joined.insert(message.to_owned());
+    }
+
+    /// The agent answered prompt `id`: its message `message` joined. The host
+    /// gets an answer only when that message's work is over already.
+    pub(super) fn inserted(&mut self, id: &Value, message: &str) -> Option<Value> {
+        let at = self.held.iter().position(|held| held.id == *id)?;
+        let Some(ended) = self.ended.remove(message) else {
+            self.held[at].is_inserted = true;
+            return None;
+        };
+        self.held.remove(at);
+        Some(ended.answer(id, true))
+    }
+
+    /// The agent refused a prompt: its message never joined. Nothing for the
+    /// host when [`Self::end_all`] answered it already.
+    pub(super) fn refused(&mut self, response: Value) -> Option<Value> {
+        let at = self
+            .held
+            .iter()
+            .position(|held| held.id == response["id"])?;
+        self.held.remove(at);
+        if response["error"]["code"] == REQUEST_CANCELLED {
+            return Some(cancelled(&response["id"]));
+        }
+        Some(response)
+    }
+
+    /// A `state_update`: the answers it gives the host.
+    pub(super) fn state(&mut self, update: &Object) -> Vec<Value> {
+        match update.get("state").and_then(Value::as_str) {
+            Some("running" | "requires_action") => {
+                self.is_active = true;
+                Vec::new()
+            }
+            Some("idle") => self.idle(update),
+            other => {
+                log::debug!("[acp-v2] agent state {other:?} changes nothing");
+                Vec::new()
+            }
+        }
+    }
+
+    fn idle(&mut self, update: &Object) -> Vec<Value> {
+        let has_reason = update
+            .get("stopReason")
+            .is_some_and(|reason| !reason.is_null());
+        if !self.is_active && !has_reason {
+            // The current state again, sent when background work ends.
+            return Vec::new();
+        }
+        self.is_active = false;
+        let ended = Ended(update.clone());
+        // After a cancel the next prompt can join before the cancelled work
+        // reports its end, which is not the end of that prompt.
+        let only_cancelled = self
+            .held
+            .iter()
+            .any(|held| held.is_inserted && held.is_cancelled);
+        if !only_cancelled {
+            let messages = self.joined.drain();
+            self.ended
+                .extend(messages.map(|message| (message, ended.clone())));
+        }
+        if self.held.iter().all(|held| held.is_inserted) {
+            self.ended.clear();
+        }
+        let (over, held) = std::mem::take(&mut self.held)
+            .into_iter()
+            .partition::<Vec<_>, _>(|held| {
+                held.is_inserted && (held.is_cancelled || !only_cancelled)
+            });
+        self.held = held;
+        // The usage of the work counts once.
+        let last = over.len().saturating_sub(1);
+        over.iter()
+            .enumerate()
+            .map(|(at, held)| ended.answer(&held.id, at == last))
+            .collect()
+    }
+
+    /// The session is gone: no prompt of it can end any other way.
+    pub(super) fn end_all(&mut self) -> Vec<Value> {
+        std::mem::take(&mut self.held)
+            .iter()
+            .map(|held| cancelled(&held.id))
+            .collect()
+    }
+}
+
+impl Ended {
+    fn answer(&self, id: &Value, with_usage: bool) -> Value {
+        let reason = self.0.get("stopReason").and_then(Value::as_str);
+        if reason == Some("error") {
+            return match self.0.get("error") {
+                Some(Value::Object(details)) => {
+                    json!({ "jsonrpc": "2.0", "id": id, "error": details })
+                }
+                _ => error(id, INTERNAL_ERROR, "The agent stopped because of an error"),
+            };
+        }
+        let reason = match reason {
+            Some(
+                known @ ("end_turn" | "max_tokens" | "max_turn_requests" | "refusal" | "cancelled"),
+            ) => known,
+            other => {
+                log::debug!("[acp-v2] work ended with stop reason {other:?}");
+                "end_turn"
+            }
+        };
+        let mut answer = json!({ "stopReason": reason });
+        if with_usage {
+            if let Some(usage) = self.usage() {
+                answer["usage"] = usage;
+            }
+            if let Some(meta) = self.0.get("_meta").filter(|meta| meta.is_object()) {
+                answer["_meta"] = meta.clone();
+            }
+        }
+        result(id, answer)
+    }
+
+    /// The `usage` v1 agents put on the prompt answer. v2 has no such field;
+    /// Claude still counts the turn in `_meta.quota`.
+    fn usage(&self) -> Option<Value> {
+        if let Some(usage) = self.0.get("usage").filter(|usage| usage.is_object()) {
+            return Some(usage.clone());
+        }
+        let count = self.0.get("_meta")?.pointer("/quota/token_count")?;
+        Some(json!({
+            "totalTokens": count["totalTokens"].as_u64()?,
+            "inputTokens": count["inputTokens"].as_u64()?,
+            "outputTokens": count["outputTokens"].as_u64()?,
+            "cachedReadTokens": count["cachedInputTokens"].as_u64().unwrap_or(0),
+            "cachedWriteTokens": count["cachedWriteTokens"].as_u64().unwrap_or(0),
+        }))
+    }
+}
+
+fn cancelled(id: &Value) -> Value {
+    result(id, json!({ "stopReason": "cancelled" }))
+}

@@ -2,6 +2,7 @@ use super::exit::announced_reason;
 use super::*;
 use crate::acp::agent_process::TreeKillAgent;
 use crate::acp::session::RequestElicitationRoute;
+use crate::acp::v2_bridge::wire::Offer;
 
 /// Entry point for an agent's dedicated driver thread.
 ///
@@ -305,6 +306,22 @@ pub(super) fn run_agent(
     runtime.shutdown_timeout(RUNTIME_SHUTDOWN_GRACE);
 }
 
+/// The v2 offer of an agent the user switched v2 on for. An agent that does
+/// not take it starts twice, so the host's own `initialize` may take as long
+/// again.
+fn v2_offer(profile: &mut AgentRuntimeProfile, allow_terminal: bool) -> Option<Offer> {
+    if !profile.offers_v2 {
+        return None;
+    }
+    let initialize = host_initialize(allow_terminal, profile.native_subagents).ok()?;
+    let limit = profile.init_timeout;
+    profile.init_timeout = limit * 2;
+    Some(Offer {
+        initialize: initialize.params,
+        limit,
+    })
+}
+
 /// How long the driver runtime waits for its blocking pool on the way out.
 /// Reads of exited processes return at once, so only a pipe still held by an
 /// outside process ever uses it up.
@@ -589,7 +606,7 @@ pub(super) async fn drive_connection(
     spawned: Arc<AtomicBool>,
     driver_state: Arc<Mutex<DriverState>>,
     persistence: Option<Arc<SessionPersistence>>,
-    profile: AgentRuntimeProfile,
+    mut profile: AgentRuntimeProfile,
     stderr_ring: Arc<StderrRing>,
 ) -> Result<(), events::AcpErrorDetail> {
     // Forward the agent subprocess's stdio to the log at `debug` (opt-in via
@@ -641,10 +658,15 @@ pub(super) async fn drive_connection(
     let trace_raw = !redact_output
         && crate::brand_env::value("ACP_TRACE_RAW")
             .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+    let v2_offer = v2_offer(&mut profile, config.allow_terminal);
+    if v2_offer.is_some() {
+        log::info!("[acp-v2] agent {agent_id}: offering ACP v2 (preview)");
+    }
     // `TreeKillAgent` is `AcpAgent` on unix; on Windows it puts the agent in a
     // kill-on-close Job Object so killing it also reaps self-spawned workers.
     let agent = TreeKillAgent::new(config.to_mcp_server(shim_dir.as_deref()))
         .with_exit_grace(profile.exit_grace)
+        .with_v2_offer(v2_offer)
         .with_debug(
             move |line: &str, direction: LineDirection| match direction {
                 LineDirection::Stderr => {

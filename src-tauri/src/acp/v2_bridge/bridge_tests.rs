@@ -1,0 +1,387 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+use serde_json::{json, Value};
+
+use super::{Bridge, Out};
+
+fn initialized(name: &str) -> Value {
+    json!({
+        "protocolVersion": 2,
+        "info": { "name": name, "version": "1.0.0" },
+        "capabilities": {
+            "session": {
+                "prompt": { "image": {}, "audio": null },
+                "mcp": { "stdio": {}, "http": {} },
+                "delete": {},
+                "systemPrompt": { "mode": { "override": {} } },
+            },
+            "auth": { "status": {} },
+            "_meta": { "a": 1 },
+        },
+        "authMethods": [
+            { "methodId": "key", "type": "agent", "name": "Key" },
+            {
+                "methodId": "cli", "type": "terminal", "name": "Terminal", "args": ["login"],
+                "env": [{ "name": "LOGIN", "value": "1" }],
+            },
+        ],
+        "_meta": { "sessionRead": { "supported": true } },
+    })
+}
+
+fn bridge(name: &str) -> Bridge {
+    Bridge::for_agent(&initialized(name)).expect("a v2 agent")
+}
+
+const CLAUDE: &str = "@agentclientprotocol/claude-agent-acp";
+
+pub(super) fn request(id: u64, method: &str, params: Value) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params })
+}
+
+fn answer(id: u64, result: Value) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "result": result })
+}
+
+pub(super) fn update(session: &str, update: Value) -> Value {
+    json!({
+        "jsonrpc": "2.0", "method": "session/update",
+        "params": { "sessionId": session, "update": update },
+    })
+}
+
+fn mode_option(current: &str) -> Value {
+    json!([{
+        "configId": "how", "name": "Mode", "category": "mode", "type": "select",
+        "currentValue": current,
+        "options": [{ "groupId": "g", "name": "All", "options": [
+            { "value": "ask", "name": "Ask", "description": "Asks" },
+            { "value": "code", "name": "Code" },
+        ] }],
+    }])
+}
+
+/// A session `s` the host opened.
+pub(super) fn opened(name: &str) -> Bridge {
+    let mut bridge = bridge(name);
+    bridge.from_host(request(
+        1,
+        "session/new",
+        json!({ "cwd": "/w", "mcpServers": [] }),
+    ));
+    bridge.from_agent(answer(
+        1,
+        json!({ "sessionId": "s", "configOptions": mode_option("ask") }),
+    ));
+    bridge
+}
+
+#[test]
+fn only_an_answer_of_protocol_2_makes_a_bridge() {
+    for version in [json!(1), json!(3), json!("2"), json!(null)] {
+        assert!(Bridge::for_agent(&json!({ "protocolVersion": version })).is_none());
+    }
+    assert!(Bridge::for_agent(&json!("no object")).is_none());
+}
+
+#[test]
+fn the_offer_says_what_the_host_can_do_in_v2_words() {
+    let offer = Bridge::offer(&json!({
+        "protocolVersion": 1,
+        "clientInfo": { "name": "troupe", "version": "1" },
+        "clientCapabilities": {
+            "fs": { "readTextFile": true, "writeTextFile": true },
+            "terminal": false,
+            "subagents": {},
+            "auth": { "terminal": true, "gateway": {} },
+            "session": { "configOptions": { "boolean": {} }, "promptSuggestions": {} },
+            "elicitation": { "form": {}, "url": {} },
+            "_meta": { "terminal_output_delta": true },
+        },
+    }));
+    assert_eq!(
+        offer,
+        json!({
+            "protocolVersion": 2,
+            "info": { "name": "troupe", "version": "1" },
+            "capabilities": {
+                "auth": { "terminal": {}, "gateway": {} },
+                "session": { "promptSuggestions": {} },
+                "elicitation": { "form": {}, "url": {} },
+                "_meta": { "terminal_output_delta": true },
+            },
+        })
+    );
+}
+
+#[test]
+fn the_host_reads_a_v1_agent() {
+    let out = bridge("other").from_host(request(7, "initialize", json!({})));
+    assert!(out.to_agent.is_empty());
+    assert_eq!(
+        out.to_host,
+        [answer(
+            7,
+            json!({
+                "protocolVersion": 1,
+                "agentInfo": { "name": "other", "version": "1.0.0" },
+                "agentCapabilities": {
+                    "loadSession": true,
+                    "promptCapabilities": { "image": true, "audio": false, "embeddedContext": false },
+                    "mcpCapabilities": { "http": true, "sse": false },
+                    "sessionCapabilities": {
+                        "list": {}, "resume": {}, "close": {}, "delete": {},
+                        "systemPrompt": { "mode": { "override": {} } },
+                    },
+                    "auth": { "status": {}, "logout": {} },
+                    "_meta": { "a": 1 },
+                },
+                "authMethods": [
+                    { "id": "key", "name": "Key" },
+                    {
+                        "id": "cli", "type": "terminal", "name": "Terminal", "args": ["login"],
+                        "env": { "LOGIN": "1" },
+                    },
+                ],
+                "_meta": { "sessionRead": { "supported": true } },
+            })
+        )]
+    );
+}
+
+#[test]
+fn a_load_is_a_resume_with_replay() {
+    let params = json!({ "sessionId": "s", "cwd": "/w", "systemPrompt": { "mode": "append" } });
+    let mut bridge = bridge("other");
+    let out = bridge.from_host(request(1, "session/load", params.clone()));
+    let mut asked = params.clone();
+    asked["replayFrom"] = json!({ "type": "start" });
+    assert_eq!(out, Out::agent(request(1, "session/resume", asked)));
+    let said = json!({ "type": "text", "text": "hi" });
+    let told = json!({
+        "sessionUpdate": "user_message", "messageId": "m", "content": [said], "_meta": null,
+    });
+    let chunk = json!({ "sessionUpdate": "user_message_chunk", "messageId": "m", "content": said });
+    assert_eq!(
+        bridge.from_agent(update("s", told.clone())),
+        [update("s", chunk)]
+    );
+    assert!(bridge
+        .from_agent(update("s", json!({ "sessionUpdate": "replay_complete" })))
+        .is_empty());
+    assert!(
+        bridge.from_agent(update("s", told.clone())).is_empty(),
+        "live again"
+    );
+
+    let out = bridge.from_host(request(2, "session/resume", params.clone()));
+    assert_eq!(out, Out::agent(request(2, "session/resume", params)));
+    assert!(
+        bridge.from_agent(update("s", told)).is_empty(),
+        "no replay was asked for"
+    );
+}
+
+#[test]
+fn each_mcp_server_says_its_transport() {
+    let stdio = json!({ "name": "a", "command": "/a", "args": [], "env": [] });
+    let http = json!({ "type": "http", "name": "b", "url": "https://b", "headers": [] });
+    let sse = json!({ "type": "sse", "name": "c", "url": "https://c", "headers": [] });
+    let params = json!({ "cwd": "/w", "mcpServers": [stdio, http, sse] });
+    let out = bridge("other").from_host(request(1, "session/new", params));
+    let mut typed = stdio.clone();
+    typed["type"] = json!("stdio");
+    assert_eq!(
+        out.to_agent[0]["params"]["mcpServers"],
+        json!([typed, http])
+    );
+}
+
+#[test]
+fn a_session_opens_with_modes_and_its_commands() {
+    let mut bridge = bridge("other");
+    bridge.from_host(request(1, "session/new", json!({ "cwd": "/w" })));
+    let commands = json!([
+        { "type": "command", "name": "go", "description": "Go", "input": { "type": "text", "hint": "where" } },
+        { "type": "command", "name": "stop", "description": "Stop", "input": null },
+        { "type": "_vendor/menu", "name": "menu", "description": "Menu" },
+    ]);
+    let out = bridge.from_agent(answer(
+        1,
+        json!({
+            "sessionId": "s", "configOptions": mode_option("ask"), "availableCommands": commands,
+        }),
+    ));
+    let mut option = mode_option("ask")[0].clone();
+    let fields = option.as_object_mut().unwrap();
+    fields.remove("configId");
+    fields.insert("id".to_owned(), json!("how"));
+    let group = option["options"][0].as_object_mut().unwrap();
+    group.remove("groupId");
+    group.insert("group".to_owned(), json!("g"));
+    assert_eq!(
+        out,
+        [
+            answer(
+                1,
+                json!({
+                    "sessionId": "s",
+                    "configOptions": [option],
+                    "modes": {
+                        "currentModeId": "ask",
+                        "availableModes": [
+                            { "id": "ask", "name": "Ask", "description": "Asks" },
+                            { "id": "code", "name": "Code" },
+                        ],
+                    },
+                })
+            ),
+            update(
+                "s",
+                json!({
+                    "sessionUpdate": "available_commands_update",
+                    "availableCommands": [
+                        { "name": "go", "description": "Go", "input": { "hint": "where" } },
+                        { "name": "stop", "description": "Stop" },
+                    ],
+                })
+            ),
+        ]
+    );
+}
+
+#[test]
+fn a_mode_switch_sets_the_mode_option() {
+    let mut bridge = opened("other");
+    let switch = json!({ "sessionId": "s", "modeId": "code" });
+    let out = bridge.from_host(request(2, "session/set_mode", switch));
+    let set = json!({ "sessionId": "s", "configId": "how", "type": "id", "value": "code" });
+    assert_eq!(
+        out,
+        Out::agent(request(2, "session/set_config_option", set))
+    );
+    let told = bridge.from_agent(answer(2, json!({ "configOptions": mode_option("code") })));
+    assert_eq!(
+        told[0],
+        update(
+            "s",
+            json!({ "sessionUpdate": "current_mode_update", "currentModeId": "code" })
+        )
+    );
+    assert_eq!(
+        told[1]["params"]["update"]["sessionUpdate"],
+        "config_option_update"
+    );
+    assert_eq!(told[2], answer(2, json!({})));
+
+    let none = json!({ "sessionId": "unknown", "modeId": "code" });
+    let out = bridge.from_host(request(3, "session/set_mode", none));
+    assert!(out.to_agent.is_empty());
+    assert_eq!(out.to_host[0]["error"]["code"], -32602);
+}
+
+#[test]
+fn an_option_says_the_type_of_its_value() {
+    let mut bridge = opened("other");
+    for (value, kind) in [(json!("x"), "id"), (json!(true), "boolean")] {
+        let params = json!({ "sessionId": "s", "configId": "c", "value": value });
+        let out = bridge.from_host(request(2, "session/set_config_option", params));
+        assert_eq!(out.to_agent[0]["params"]["type"], kind);
+    }
+}
+
+#[test]
+fn sign_in_uses_the_v2_methods() {
+    let mut bridge = bridge("other");
+    for (v1, v2) in [("authenticate", "auth/login"), ("logout", "auth/logout")] {
+        let out = bridge.from_host(request(1, v1, json!({ "methodId": "key" })));
+        assert_eq!(
+            out,
+            Out::agent(request(1, v2, json!({ "methodId": "key" })))
+        );
+    }
+}
+
+/// Claude has no steering request on v2: a prompt sent while it works joins
+/// that work.
+#[test]
+fn a_steer_of_claude_is_a_prompt_the_host_does_not_wait_for() {
+    let mut bridge = opened(CLAUDE);
+    let host = bridge.from_host(request(1, "initialize", json!({})));
+    assert_eq!(
+        host.to_host[0]["result"]["_meta"]["steering"]["supported"],
+        true
+    );
+    let steer = |id| {
+        let text = json!([{ "type": "text", "text": "also this" }]);
+        request(
+            id,
+            "_session/steering",
+            json!({ "sessionId": "s", "prompt": text }),
+        )
+    };
+    let out = bridge.from_host(steer(2));
+    assert!(out.to_agent.is_empty());
+    assert_eq!(out.to_host[0]["result"]["outcome"], "promptRequired");
+
+    bridge.from_host(request(
+        3,
+        "session/prompt",
+        json!({ "sessionId": "s", "prompt": [] }),
+    ));
+    bridge.from_agent(answer(3, json!({ "messageId": "m3" })));
+    let out = bridge.from_host(steer(4));
+    assert_eq!(out.to_host, [answer(4, json!({ "outcome": "injected" }))]);
+    assert_eq!(out.to_agent[0]["method"], "session/prompt");
+    assert!(bridge
+        .from_agent(answer(4, json!({ "messageId": "m4" })))
+        .is_empty());
+    let running = json!({ "sessionUpdate": "state_update", "state": "running" });
+    assert!(bridge.from_agent(update("s", running)).is_empty());
+    let idle =
+        json!({ "sessionUpdate": "state_update", "state": "idle", "stopReason": "end_turn" });
+    assert_eq!(
+        bridge.from_agent(update("s", idle)),
+        [answer(3, json!({ "stopReason": "end_turn" }))]
+    );
+}
+
+#[test]
+fn another_agent_gets_its_own_steering_request() {
+    let mut bridge = opened("other");
+    let steer = request(
+        2,
+        "_session/steering",
+        json!({ "sessionId": "s", "prompt": [] }),
+    );
+    assert_eq!(bridge.from_host(steer.clone()), Out::agent(steer));
+}
+
+#[test]
+fn a_closed_session_answers_its_prompt_first() {
+    let mut bridge = opened("other");
+    bridge.from_host(request(
+        2,
+        "session/prompt",
+        json!({ "sessionId": "s", "prompt": [] }),
+    ));
+    bridge.from_host(request(3, "session/close", json!({ "sessionId": "s" })));
+    assert_eq!(
+        bridge.from_agent(answer(3, json!({}))),
+        [
+            answer(2, json!({ "stopReason": "cancelled" })),
+            answer(3, json!({}))
+        ]
+    );
+}
+
+#[test]
+fn an_answer_that_is_no_object_does_not_stop_the_bridge() {
+    let mut bridge = opened("other");
+    bridge.from_host(request(
+        2,
+        "session/set_config_option",
+        json!({ "sessionId": "s", "configId": "c", "value": "x" }),
+    ));
+    let told = bridge.from_agent(answer(2, json!("ok")));
+    assert_eq!(told, [answer(2, json!({ "configOptions": [] }))]);
+}
