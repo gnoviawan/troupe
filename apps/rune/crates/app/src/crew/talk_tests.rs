@@ -143,10 +143,10 @@ fn the_box_of_a_group_in_code_stands_where_a_teammates_does() {
             // Who gets it stands where hers says her folder.
             let line = |words: &str| {
                 let all = rt.elements().into_iter();
-                let mut lines = all.filter(|e| !e.exiting && e.text.as_deref() == Some(words) && e.rect[1] > size.1 - 80.0);
+                let mut lines = all.filter(|e| !e.exiting && e.text.as_deref().is_some_and(|text| text.starts_with(words)) && e.rect[1] > size.1 - 80.0);
                 lines.next().unwrap_or_else(|| panic!("no {words:?} at the bottom"))
             };
-            let (hers, theirs) = (line("Mia's folder"), line("Nina picks who answers"));
+            let (hers, theirs) = (line("Mia's folder"), line("Everyone reads it"));
             assert!((hers.rect[1] - theirs.rect[1]).abs() < 1.5 && (hers.rect[3] - theirs.rect[3]).abs() < 0.5, "{:?} {:?}", hers.rect, theirs.rect);
         }
     }

@@ -84,3 +84,7 @@ impl Answerers {
         Some(picker(t, at.key, LEAD, value, s.overlays.is_open(at.menu), locked, at.phone, move |s| s.overlays.open(at.menu)))
     }
 }
+
+#[cfg(test)]
+#[path = "group_answers_tests.rs"]
+mod tests;

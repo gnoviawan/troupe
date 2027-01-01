@@ -148,3 +148,7 @@ impl State {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "group_deciding_tests.rs"]
+mod tests;

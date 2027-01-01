@@ -157,6 +157,26 @@ pub fn group_stray_scene(s: &mut State) {
     waiting(s);
 }
 
+/// `--scene crew-work-passed`: the same chat after Raka read one more message of the group, for which
+/// he had nothing to add.
+pub fn work_passed_scene(s: &mut State) {
+    work_scene(s);
+    let blocks = |words: &str| json!([{"type": "text", "text": words}]);
+    let heard = "Group · Shop team\n\nDid the courier bring the new lids?";
+    let more = [
+        json!({"id": "turn:crew-t-lids", "role": "user", "blocks": blocks(heard), "streaming": false, "timestamp": 10.0}),
+        json!({"id": "lids", "role": "agent", "blocks": blocks("<pass/>"), "streaming": false, "timestamp": 11.0}),
+    ];
+    let messages = s.session.chat.acp.messages.get_mut(CHAT).expect("the chat");
+    messages.extend(more.map(|message| serde_json::from_value(message).expect("scene message")));
+}
+
+/// `--scene code-crew-work-passed`.
+pub fn code_work_passed_scene(s: &mut State) {
+    super::code_scenes::group_tab(s, work_passed_scene);
+    s.open_work(CHAT, Some(TURN));
+}
+
 /// `--scene code-crew-work`: the chat over the group's tab in Code.
 pub fn code_work_scene(s: &mut State) {
     super::code_scenes::group_tab(s, asking);
