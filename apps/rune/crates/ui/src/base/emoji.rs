@@ -65,6 +65,8 @@ pub fn can_draw(signs: &[&str]) -> bool {
 /// The side of the box: the widest emoji font has room in it at [`SIZE`].
 pub const BOX: f32 = 20.0;
 const SIZE: f32 = 15.0;
+/// An emoji stands on the line of the text, which puts it lower than the middle of its box by this.
+const LOW: f32 = 1.0;
 /// How many signs take turns in one box, for how long each, and how long one takes to go or to come.
 const TURNS: usize = 3;
 const STAYS_S: f32 = 2.4;
@@ -93,10 +95,11 @@ const SHOWS: &[(f32, f32)] = &[
 #[must_use]
 pub fn changing(t: &Tokens, signs: &[&'static str], nth: usize) -> El {
     let drawn = |sign: &'static str| text(sign).font(sans(SIZE, 400.0, BOX)).color(t.colors.foreground).single_line().shrink_by(0.0).a11y_hidden();
-    let over = |sign: El| row().absolute(0.0, 0.0).size(BOX, BOX).center().a11y_hidden().child(sign);
+    let over = |sign: El| row().absolute(0.0, -LOW).size(BOX, BOX).center().a11y_hidden().child(sign);
     let place = el().size(BOX, BOX).shrink_by(0.0).a11y_hidden();
     if signs.len() < TURNS || crate::motion::reduced_motion() {
-        return place.children(signs.first().map(|first| over(drawn(*first))));
+        // A key of its own, so that it is no sign that took turns before.
+        return place.children(signs.first().map(|first| over(drawn(*first)).key("still")));
     }
     let after = (nth % APART) as f32 * LATER;
     let turns = signs.iter().take(TURNS).enumerate();

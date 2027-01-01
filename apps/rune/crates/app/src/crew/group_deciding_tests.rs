@@ -203,7 +203,7 @@ fn the_emoji_change_in_their_place_and_only_where_motion_is_not_reduced() {
             };
             let (before, row, signs) = (places(&rt), rect(&rt, ROW), reads(&rt).1);
             assert_eq!(before.len(), 4, "{size:?}");
-            let loops = rt.elements().iter().filter(|e| e.path.contains(ROW) && e.loop_phase.is_some()).count();
+            let loops = rt.elements().iter().filter(|e| !e.exiting && e.path.contains(ROW) && e.loop_phase.is_some()).count();
             assert_eq!(loops, if still { 0 } else { 9 }, "{size:?} {still}");
             let mut changed = false;
             for _ in 0..60 {
