@@ -4,7 +4,9 @@ import dev.usetroupe.android.feature.chat.composer.ComposerDraft
 import dev.usetroupe.android.platform.logWarning
 import dev.usetroupe.android.session.HostWorkspace
 import dev.usetroupe.android.ui.backBefore
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
@@ -40,6 +42,8 @@ class DraftKeeper(
     private val saveAfterMs: Long = SAVE_AFTER_MS,
     /** Keeps the message [id] from being sent to [hostId] by itself ([Outbox]); false when it is on its way. */
     drop: suspend (hostId: String, id: String) -> Boolean = { _, _ -> true },
+    /** Where the chats a waiting message names are put into words. */
+    compute: CoroutineDispatcher = Dispatchers.Default,
 ) {
     /** A draft and the computer it was typed for. */
     private data class Kept(val draft: ComposerDraft, val host: String?)
@@ -75,7 +79,7 @@ class DraftKeeper(
     fun toldHome(hostId: String) = _toHome.update { it - hostId }
 
     /** The messages between Send and their computer. */
-    val outbox = Outbox(this, scope, drop)
+    val outbox = Outbox(this, scope, drop, compute)
 
     /** [host] is the computer [key] does not name itself. */
     fun changed(key: DraftKey, draft: ComposerDraft, host: String? = null) {
