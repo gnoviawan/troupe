@@ -41,8 +41,9 @@ impl Side for Ws {
     }
     fn call(call: CallId, ledgered: bool, raw: bool) -> ws::Command {
         let payload = json!({ "call": call });
-        if raw && !ledgered {
-            return ws::Command::RawCall { call, kind: "browser_tab_list".into(), payload, command_id: None };
+        if raw {
+            let command_id = ledgered.then(|| format!("command-{call}"));
+            return ws::Command::RawCall { call, kind: "browser_tab_list".into(), payload, command_id };
         }
         ws::Command::Call { call, kind: WsRequestType::CrewRoutineSave, payload, ledgered }
     }
