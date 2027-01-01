@@ -51,9 +51,12 @@ async fn say(acp: &Arc<AcpManager>, agent: &AgentId, session: &SessionId, words:
 /// Opens a chat, sends two prompts, closes it, opens it again and sends a third. Returns
 /// what the agent got. `None` when the host opted out.
 async fn run_mock(mode: &str) -> Option<Vec<Value>> {
-    if std::env::var("TERMUL_SKIP_REAL_LOOP_TESTS").as_deref() == Ok("1") {
-        return None;
-    }
+    let Some(python) = crate::acp::manager::real_loop_tests::find_python() else {
+        if std::env::var("TERMUL_SKIP_REAL_LOOP_TESTS").as_deref() == Ok("1") {
+            return None;
+        }
+        panic!("these tests need python3 on PATH");
+    };
     let _serial = crate::acp::manager::real_loop_tests::TIMEOUT_TEST_LOCK
         .lock()
         .await;
@@ -68,7 +71,7 @@ async fn run_mock(mode: &str) -> Option<Vec<Value>> {
         .spawn(AgentConfig {
             config_id: None,
             name: format!("mock-{mode}"),
-            command: if cfg!(windows) { "python" } else { "python3" }.to_string(),
+            command: python.to_string(),
             args: vec![
                 "-u".to_string(),
                 script.to_string_lossy().into_owned(),
@@ -185,5 +188,5 @@ async fn a_refused_contract_does_not_keep_the_chat_closed() {
 
 #[test]
 fn a_session_without_the_hosts_tools_has_no_contract() {
-    assert_eq!(Briefing::of(Channel::SystemPrompt, &[]), None);
+    assert!(Briefing::of(Channel::SystemPrompt, &[]).is_none());
 }

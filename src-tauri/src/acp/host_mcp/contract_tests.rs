@@ -34,7 +34,13 @@ fn a_title_made_from_a_prompt_ends_before_the_note() {
     let cut: String = format!("Fix it{note}").chars().take(60).collect();
     assert_eq!(title_without_note(&cut).as_deref(), Some("Fix it"));
     assert_eq!(title_without_note("Fix it").as_deref(), Some("Fix it"));
+    let joined = cut.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert_eq!(title_without_note(&joined).as_deref(), Some("Fix it"));
+    let dots = format!("{}...", &joined[..40]);
+    assert_eq!(title_without_note(&dots).as_deref(), Some("Fix it"));
     assert_eq!(title_without_note(&note), None);
+    let tag = "Drop <troupe-context> from titles";
+    assert_eq!(title_without_note(tag).as_deref(), Some(tag));
 }
 
 #[test]
@@ -42,8 +48,7 @@ fn a_replayed_message_loses_the_notes_and_nothing_else() {
     let note = note(Told::Nothing, true).expect("a note");
     assert_eq!(without_notes(&format!("Fix it{note}")), "Fix it");
     assert_eq!(without_notes(&format!("One{note}Two{note}")), "OneTwo");
-    assert_eq!(
-        without_notes("See <troupe-context> here"),
-        "See <troupe-context> here"
-    );
+    let tag = "See <troupe-context> here";
+    assert_eq!(without_notes(tag), tag);
+    assert_eq!(without_notes(&format!("{tag}{note}")), tag);
 }

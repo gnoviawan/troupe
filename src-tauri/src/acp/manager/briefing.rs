@@ -3,6 +3,8 @@
 //! agent without such a place gets it with its first prompt
 //! (`session::briefings`).
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use agent_client_protocol::schema::v1::{ErrorCode, McpServer};
 use agent_client_protocol::{Agent, ConnectionTo, JsonRpcRequest};
 use serde_json::{json, Value};
@@ -36,10 +38,12 @@ impl Channel {
 }
 
 /// The contract for one session.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug)]
 pub(super) struct Briefing {
     channel: Channel,
     cards: bool,
+    /// Whether it went with the request that opened the session.
+    went: AtomicBool,
 }
 
 impl Briefing {
@@ -52,13 +56,16 @@ impl Briefing {
             _ => None,
         })?;
         let cards = host.env.iter().any(|var| var.name == ENV_CARDS);
-        Some(Self { channel, cards })
+        Some(Self {
+            channel,
+            cards,
+            went: AtomicBool::new(false),
+        })
     }
 
-    /// What the agent knows once it opened a new session. `briefed` says whether
-    /// the contract went with the request.
-    pub(super) fn told_by_new(self, briefed: bool) -> Told {
-        if briefed {
+    /// What the agent knows once it opened a new session.
+    pub(super) fn told_by_new(&self) -> Told {
+        if self.went.load(Ordering::Relaxed) {
             Told::Contract { cards: self.cards }
         } else {
             Told::Nothing
@@ -66,14 +73,15 @@ impl Briefing {
     }
 
     /// The same for a session it opened again.
-    pub(super) fn told_by_reopen(self) -> Told {
-        match self.channel {
-            Channel::FirstPrompt => Told::Nothing,
-            _ => Told::Reopened,
+    pub(super) fn told_by_reopen(&self) -> Told {
+        if self.went.load(Ordering::Relaxed) {
+            Told::Reopened
+        } else {
+            Told::Nothing
         }
     }
 
-    fn add_to(self, params: &mut Value) {
+    fn add_to(&self, params: &mut Value) {
         let text = contract(self.cards);
         match self.channel {
             Channel::SystemPrompt => {
@@ -96,16 +104,15 @@ impl Briefing {
 pub(super) async fn send_briefed<Req: JsonRpcRequest>(
     cx: &ConnectionTo<Agent>,
     request: Req,
-    briefing: Option<Briefing>,
+    briefing: Option<&Briefing>,
 ) -> Result<WithLegacyModels<Req::Response>, agent_client_protocol::Error> {
     let plain = request.to_untyped_message()?;
-    let mut briefed = plain.clone();
-    if let Some(briefing) = briefing {
-        briefing.add_to(&mut briefed.params);
-    }
-    if briefed.params == plain.params {
+    let Some(briefing) = briefing.filter(|briefing| briefing.channel != Channel::FirstPrompt)
+    else {
         return send_with_legacy_models::<Req::Response>(cx, plain).await;
-    }
+    };
+    let mut briefed = plain.clone();
+    briefing.add_to(&mut briefed.params);
     match send_with_legacy_models::<Req::Response>(cx, briefed).await {
         Err(error) if error.code == ErrorCode::InvalidParams => {
             log::warn!(
@@ -115,10 +122,10 @@ pub(super) async fn send_briefed<Req: JsonRpcRequest>(
             );
             send_with_legacy_models::<Req::Response>(cx, plain).await
         }
-        sent => sent.map(|sent| WithLegacyModels {
-            briefed: true,
-            ..sent
-        }),
+        sent => {
+            briefing.went.store(sent.is_ok(), Ordering::Relaxed);
+            sent
+        }
     }
 }
 

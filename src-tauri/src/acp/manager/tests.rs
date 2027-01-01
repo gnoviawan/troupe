@@ -592,7 +592,6 @@ async fn session_reopen_uses_legacy_models_and_marks_the_session_legacy() {
             response: LoadSessionResponse::new(),
             legacy: Some(legacy_model_state()),
             agent_elapsed: std::time::Duration::ZERO,
-            briefed: false,
         })
     })
     .await
@@ -640,7 +639,6 @@ async fn session_reopen_config_model_option_wins_over_legacy_models() {
             response: ResumeSessionResponse::new().config_options(vec![model_option]),
             legacy: Some(legacy_model_state()),
             agent_elapsed: std::time::Duration::ZERO,
-            briefed: false,
         })
     })
     .await

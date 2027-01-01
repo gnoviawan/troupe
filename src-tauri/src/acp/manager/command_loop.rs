@@ -255,7 +255,7 @@ pub(super) async fn run_command_loop(
                     log::debug!(
                         "[acp] {req_agent_id} session/new sent, awaiting reply (timeout {timeout:?})"
                     );
-                    match tokio::time::timeout(timeout, send_briefed(&req_cx, request, briefing))
+                    match tokio::time::timeout(timeout, send_briefed(&req_cx, request, briefing.as_ref()))
                         .await
                     {
                         Ok(Ok(sent)) => {
@@ -263,7 +263,6 @@ pub(super) async fn run_command_loop(
                             // Issue #822: `response` is the typed result parsed from
                             // the raw JSON-RPC value; `legacy` is the top-level
                             // `models` field the typed schema drops.
-                            let briefed = sent.briefed;
                             let response = sent.response;
                             let resolved =
                                 resolve_models(response.config_options.as_deref(), sent.legacy);
@@ -356,8 +355,8 @@ pub(super) async fn run_command_loop(
                                 let mut state = req_state.lock();
                                 state.set_session_root(session_id.0.clone(), PathBuf::from(&cwd));
                                 state.set_ask_rules(&session_id.0, ask_rules);
-                                if let Some(briefing) = briefing {
-                                    state.note_opened(&session_id.0, briefing.told_by_new(briefed));
+                                if let Some(briefing) = &briefing {
+                                    state.note_opened(&session_id.0, briefing.told_by_new());
                                 }
                                 if !quota_probe {
                                     state
@@ -600,11 +599,11 @@ pub(super) async fn run_command_loop(
                     } else {
                         ReopenLimit::Total(reopen_timeout)
                     };
-                    let import_request = KeptRequest::new();
                     let briefing = mcp_servers
                         .as_deref()
                         .and_then(|servers| Briefing::of(channel, servers))
                         .filter(|_| child_origin.is_none());
+                    let import_request = KeptRequest::new();
                     let mut result = run_session_reopen_with_recovery(
                         ReopenRequest {
                             op: "session/load",
@@ -625,7 +624,7 @@ pub(super) async fn run_command_loop(
                             if let Some(meta) = session_meta(&profile, ask_rules, None) {
                                 request = request.meta(meta);
                             }
-                            let answer = send_briefed(&req_cx, request, briefing);
+                            let answer = send_briefed(&req_cx, request, briefing.as_ref());
                             let answer = reopen_reservation.unless_closed(answer);
                             // Only an import outlives its limit.
                             if import_history {
@@ -684,7 +683,7 @@ pub(super) async fn run_command_loop(
                     drop(import_request);
                     if let Ok(outcome) = &result {
                         req_state.lock().set_ask_rules(&session_id.0, ask_rules);
-                        if let Some(briefing) = briefing {
+                        if let Some(briefing) = &briefing {
                             req_state
                                 .lock()
                                 .note_opened(&session_id.0, briefing.told_by_reopen());
@@ -919,12 +918,12 @@ pub(super) async fn run_command_loop(
                             if let Some(meta) = session_meta(&profile, ask_rules, None) {
                                 request = request.meta(meta);
                             }
-                            let answer = send_briefed(&req_cx, request, briefing);
+                            let answer = send_briefed(&req_cx, request, briefing.as_ref());
                             reopen_reservation.unless_closed(answer)
                         },
                     )
                     .await;
-                    if let (Ok(_), Some(briefing)) = (&result, briefing) {
+                    if let (Ok(_), Some(briefing)) = (&result, &briefing) {
                         req_state
                             .lock()
                             .note_opened(&session_id.0, briefing.told_by_reopen());
