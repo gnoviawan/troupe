@@ -53,6 +53,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import okio.IOException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -73,6 +74,9 @@ class ConnectorsViewModelTest {
     private inner class Browser(var comesBackWith: String? = "http://127.0.0.1:41999/oauth/callback?code=c-1&state=s-1") : SignInCallback {
         var listens = true
 
+        /** It stops hearing while the browser is open. */
+        var deaf = false
+
         /** Set to have the person stay in the browser until it is completed. */
         var stays: CompletableDeferred<Unit>? = null
         val states = mutableListOf<String>()
@@ -82,6 +86,7 @@ class ConnectorsViewModelTest {
             states += state
             listening()
             stays?.await()
+            if (deaf) throw IOException("the socket is gone")
             return comesBackWith
         }
     }
@@ -268,6 +273,18 @@ class ConnectorsViewModelTest {
     }
 
     /** A closed browser tab is a change of mind, not a failure. */
+    @Test
+    fun aPhoneThatStopsHearingTheBrowserSaysSoAndTakesThePageAway() = runTest(main.dispatcher) {
+        var back = 0
+        backgroundScope.launch { vm.signedIn.collect { back++ } }
+        browser.deaf = true
+        watch()
+        vm.onEvent(ConnectorEvent.SignIn("id-linear"))
+        runCurrent()
+        assertEquals("The sign-in to Linear did not finish. Try again.", vm.toast.value?.text)
+        assertEquals(1, back)
+    }
+
     @Test
     fun aSignInNobodyFinishedIsQuiet() = runTest(main.dispatcher) {
         browser.comesBackWith = null

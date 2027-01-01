@@ -9,7 +9,8 @@
  */
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { type AgentKey, CHATS, COMMANDS, type Edit, MODELS, type Step, texts } from './tour-world'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { type AgentKey, ASKED, CHATS, COMMANDS, type Edit, MODELS, type Step, texts } from './tour-world'
 
 type Json = string | number | boolean | null | Json[] | { [key: string]: Json }
 type Fields = Record<string, Json>
@@ -42,6 +43,7 @@ const troupe = new Map<string, Program>()
 /** The last plan of each chat, sent again while it works. */
 const plans = new Map<string, Fields>()
 const PLAN_AGAIN_MS = 5_000
+const WORD_MS = 45
 
 const slug = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, '-')
 
@@ -199,6 +201,15 @@ async function run(sessionId: string, step: Step): Promise<void> {
       sessionUpdate: 'agent_message_chunk',
       content: { type: 'text', text: step.say }
     })
+  } else if ('type' in step) {
+    for (const word of step.type.split(/(?<=\s)(?=\S)/)) {
+      if (!turns.has(sessionId)) return
+      update(sessionId, {
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text: word }
+      })
+      await sleep(WORD_MS)
+    }
   } else if ('read' in step) {
     for (let n = 1; n <= step.read; n++) {
       const path = `src/part-${n}.ts`
@@ -351,7 +362,7 @@ function handle({ id, method, params, result, error }: Message): void {
     case 'session/prompt': {
       const text = JSON.stringify(p.prompt)
       const marked = CHATS[/\[TOUR:(\w+)\]/.exec(text)?.[1] ?? '']
-      const chat = marked ?? Object.values(CHATS).find(({ you }) => text.includes(you))
+      const chat = marked ?? [ASKED, ...Object.values(CHATS)].find(({ you }) => text.includes(you))
       turns.set(sessionId, id)
       const steps = chat?.steps ?? [{ say: 'Done. The change is small and the tests pass.' }]
       play(sessionId, steps).catch((failure) => {

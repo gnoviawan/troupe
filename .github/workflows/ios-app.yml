@@ -2,11 +2,13 @@ name: iOS app
 
 # The iPhone app. Simulator only: no signing, no Apple secrets. A pull request builds Debug, since a Release
 # framework takes three quarters of an hour to link; that one is for a manual run here and for TestFlight.
-# Compile: every shared module for a phone and for the simulator, on Linux.
 # Design system: :core:design's tests on an iPhone simulator, the shared ones and those of the
 # iPhone's own drawing of logos and pictures.
-# Simulator: apps/ios/TroupeUITests walking through the app. The artifact `ios-evidence` has the film of the
-# walk and its pictures, dark and light.
+# Computer: the troupe-server of the walk and what the walk asks of it, on Linux and before the Mac.
+# Simulator: apps/ios/TroupeUITests walking through the parts of the design system and through the real app,
+# which pairs with a real troupe-server on the same Mac. The artifact `ios-evidence` has the films of both
+# walks and their pictures, dark and light, and the time of a cold start.
+# Compile: every shared module for a phone and for the simulator, on Linux and before the Mac.
 # Phone: on a manual run, the app linked for a device, unsigned, and its size (`ios-app-size`).
 
 on:
@@ -20,6 +22,7 @@ on:
       - 'apps/android/core/**'
       - 'apps/android/feature/**'
       - 'apps/android/shared/**'
+      - 'apps/android/e2e/*.ts'
       - 'apps/android/build-logic/**'
       - 'apps/android/gradle/**'
   # Only these runs save the Gradle cache that the pull requests read.
@@ -32,26 +35,43 @@ on:
       - 'apps/android/core/**'
       - 'apps/android/feature/**'
       - 'apps/android/shared/**'
+      - 'apps/android/e2e/*.ts'
       - 'apps/android/build-logic/**'
       - 'apps/android/gradle/**'
   workflow_dispatch:
     inputs:
-      walk:
-        description: 'Only build for the simulator and film the walk: one Mac job in place of three.'
-        default: false
-        type: boolean
+      only:
+        description: 'walk: build for the simulator and film the walks, one Mac job in place of three. screens: the same with a picture of every main screen in place of the walks. device: only the build for a phone and its size. computer: check what the walk asks of its computer, without a Mac.'
+        default: all
+        type: choice
+        options: [all, walk, screens, device, computer]
+      configuration:
+        description: 'What the walk runs. The times and the film of Release are those people get.'
+        default: Debug
+        type: choice
+        options: [Debug, Release]
+      framework_from:
+        description: 'The number of an earlier run whose Kotlin framework to take, for a change outside of apps/android.'
+        default: ''
+        type: string
 
 permissions:
   contents: read
+  # For framework_from.
+  actions: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.only == 'computer' }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/feat/ios' }}
+
+env:
+  # The newest release whose server speaks the app's version of the protocol. Building it takes half an hour.
+  SERVER_TAG: v0.8.0
 
 jobs:
   design:
     name: Design system tests on the iOS simulator
-    if: ${{ !inputs.walk }}
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.only == 'all' }}
     runs-on: macos-15
     timeout-minutes: 45
     steps:
@@ -79,7 +99,7 @@ jobs:
 
   compile:
     name: Compile the shared modules for an iPhone
-    if: ${{ !inputs.walk }}
+    if: ${{ inputs.only != 'computer' && inputs.framework_from == '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -99,18 +119,64 @@ jobs:
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/feat/ios' }}
 
-      # :shared depends on all of them.
       - name: Compile
         working-directory: apps/android
         run: ./gradlew :shared:compileKotlinIosArm64 :shared:compileKotlinIosSimulatorArm64
 
+  computer:
+    name: The computer of the walk
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    env:
+      OUT: ${{ github.workspace }}/computer
+      TROUPE_SERVER_BIN: ${{ github.workspace }}/server/troupe-server
+      SERVER_SHA256: 95ee99cc58f8b7f7c9f4d08d083dfad659e9e4671c124da8cc89f7fe652b8168
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Install Linux runtime libraries
+        run: bash apps/android/e2e/packages.sh libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libdbus-1-dev
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.3.x
+
+      - name: Fetch troupe-server
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$SERVER_TAG" -R "$GITHUB_REPOSITORY" -p troupe-server -O "$TROUPE_SERVER_BIN"
+          echo "$SERVER_SHA256  $TROUPE_SERVER_BIN" | sha256sum -c -
+          chmod +x "$TROUPE_SERVER_BIN"
+
+      - name: Ask it what the walk will ask
+        run: apps/ios/e2e/check.sh
+
+      - name: Upload its logs
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: ios-computer-logs
+          path: computer/
+
   simulator:
     name: Build for the simulator and walk through it
+    needs: [computer, compile]
+    if: ${{ !cancelled() && !contains(fromJSON('["device", "computer"]'), inputs.only) && needs.computer.result == 'success' && needs.compile.result != 'failure' }}
     runs-on: macos-15
-    timeout-minutes: 60
+    timeout-minutes: 100
     env:
+      CONFIGURATION: ${{ inputs.configuration || 'Debug' }}
+      SCREENS: ${{ inputs.only == 'screens' && 'YES' || 'NO' }}
       OUT: ${{ github.workspace }}/apps/ios/build/evidence
       DERIVED: ${{ github.workspace }}/apps/ios/build/xcode
+      SHARED_IS_BUILT: ${{ inputs.framework_from != '' && 'YES' || 'NO' }}
+      TROUPE_SERVER_BIN: ${{ github.workspace }}/apps/ios/build/server/troupe-server
+      SERVER_SHA256: 79af2f5bb425077c9489bbcde9e39609119b624ae7a76d7242e61e0e277c4bee
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -120,11 +186,48 @@ jobs:
       - name: Set up the Mac
         uses: ./apps/ios/ci/setup
 
-      # A Mac runner has 7 GB, and the compiler lives in Gradle's process.
-      - name: Give Gradle the memory
+      # It has 7 GB and three cores. The compiler lives in Gradle's process, and Spotlight took more than a core.
+      - name: Give Gradle the Mac
         run: |
-          mkdir -p ~/.gradle
-          echo "org.gradle.jvmargs=-Xmx5g -XX:+UseParallelGC -Dfile.encoding=UTF-8" >> ~/.gradle/gradle.properties
+          sudo mdutil -a -i off
+          mkdir -p ~/.gradle "$OUT"
+          {
+            echo "org.gradle.jvmargs=-Xmx5g -XX:+UseParallelGC -Dfile.encoding=UTF-8"
+            # Where the time goes: `*-build-*.txt` in the evidence.
+            echo "kotlin.build.report.output=file"
+            echo "kotlin.build.report.file.output_dir=$OUT"
+          } >> ~/.gradle/gradle.properties
+
+      - name: Take the framework of an earlier run
+        if: ${{ inputs.framework_from != '' }}
+        uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
+        with:
+          name: ios-framework
+          run-id: ${{ inputs.framework_from }}
+          github-token: ${{ github.token }}
+          path: apps/android/shared/build
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.3.x
+
+      - name: Fetch troupe-server
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          name="troupe-rune-${SERVER_TAG#v}-macos-aarch64.tar.gz"
+          gh release download "$SERVER_TAG" -R "$GITHUB_REPOSITORY" -p "$name" -D "$RUNNER_TEMP"
+          echo "$SERVER_SHA256  $RUNNER_TEMP/$name" | shasum -a 256 -c -
+          mkdir -p "$(dirname "$TROUPE_SERVER_BIN")"
+          tar -xzf "$RUNNER_TEMP/$name" -C "$RUNNER_TEMP"
+          find "$RUNNER_TEMP" -name troupe-server -type f -exec cp {} "$TROUPE_SERVER_BIN" \;
+          "$TROUPE_SERVER_BIN" --version
+          # The server would find the runner's own gh before the fake one of the test.
+          brew unlink gh
+          hash -r
+          if type gh; then exit 1; fi
 
       - name: Build
         working-directory: apps/ios
@@ -132,10 +235,22 @@ jobs:
           set -o pipefail
           brew install xcodegen ffmpeg
           xcodegen generate
-          mkdir -p "$OUT"
-          xcodebuild build-for-testing -project Troupe.xcodeproj -scheme Troupe -configuration Debug \
-            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$DERIVED" 2>&1 | tee "$RUNNER_TEMP/build.log" \
-            | grep -E "error:|^e: |warning: .*(kt|swift)|What went wrong|FAILED|SUCCEEDED" || { tail -80 "$RUNNER_TEMP/build.log"; exit 1; }
+          (while sleep 30; do date -u +%T; sysctl -n vm.swapusage; ps -Aceo rss,%cpu,comm -m | head -4; done) >"$OUT/memory.log" &
+          xcodebuild build-for-testing -project Troupe.xcodeproj -scheme Troupe -configuration "$CONFIGURATION" \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$DERIVED" \
+            SHARED_IS_BUILT="$SHARED_IS_BUILT" 2>&1 \
+            | perl -MPOSIX=strftime -ne '$| = 1; print strftime("%T ", gmtime), $_' | tee "$OUT/build.log" \
+            | grep -E "error:| e: |warning: .*(kt|swift)|What went wrong|FAILED|SUCCEEDED" || { tail -80 "$OUT/build.log"; exit 1; }
+
+      - name: Keep the framework
+        if: ${{ inputs.framework_from == '' }}
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: ios-framework
+          path: |
+            apps/android/shared/build/xcode-frameworks/
+            apps/android/shared/build/compose-resources/
+          retention-days: 3
 
       # Not before the build, which needs the memory.
       - name: Boot a simulator
@@ -144,7 +259,11 @@ jobs:
           udid=$(python3 apps/ios/ci/boot_simulator.py)
           echo "UDID=$udid" >> "$GITHUB_ENV"
 
-      - name: Walk
+      - name: Walk through the real app
+        run: apps/ios/e2e/app.sh
+
+      - name: Walk through the design system
+        if: ${{ !cancelled() && env.UDID != '' && env.CONFIGURATION == 'Debug' && env.SCREENS == 'NO' }}
         run: apps/ios/ci/walk.sh
 
       - name: Upload evidence
@@ -152,11 +271,14 @@ jobs:
         uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
         with:
           name: ios-evidence
-          path: apps/ios/build/evidence/
+          # Xcode's own record is half a gigabyte of films.
+          path: |
+            apps/ios/build/evidence/
+            !apps/ios/build/evidence/*.xcresult/**
 
   device:
     name: Build unsigned for a phone
-    if: ${{ github.event_name == 'workflow_dispatch' && !inputs.walk }}
+    if: ${{ inputs.only == 'all' || inputs.only == 'device' }}
     runs-on: macos-15
     timeout-minutes: 100
     steps:
@@ -168,8 +290,9 @@ jobs:
       - name: Set up the Mac
         uses: ./apps/ios/ci/setup
 
-      - name: Give Gradle the memory
+      - name: Give Gradle the Mac
         run: |
+          sudo mdutil -a -i off
           mkdir -p ~/.gradle
           echo "org.gradle.jvmargs=-Xmx5g -XX:+UseParallelGC -Dfile.encoding=UTF-8" >> ~/.gradle/gradle.properties
 

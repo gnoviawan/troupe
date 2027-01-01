@@ -54,8 +54,10 @@ fun AppRoot(
     onHosts: (HostsViewModel) -> Unit,
     /** Back on the first screen. */
     onExit: () -> Unit,
+    /** The phone's own theme, which an app on System follows. */
+    phoneIsDark: Boolean = isSystemInDarkTheme(),
 ) {
-    val dark = graph.appearance.mode.collectAsStateWithLifecycle().value.isDark(isSystemInDarkTheme())
+    val dark = graph.appearance.mode.collectAsStateWithLifecycle().value.isDark(phoneIsDark)
     val darkBars = remember { DarkBars() }
     LaunchedEffect(dark, darkBars.status, darkBars.navigation) { phone.followTheme(dark || darkBars.status, dark || darkBars.navigation) }
     TroupeTheme(dark = dark) {
@@ -139,7 +141,7 @@ private fun appViewModels(graph: AppGraph, services: PhoneServices, noticeTaps: 
                 about = services.about,
                 computers = hosts.picker.map { picker -> picker.hosts.map(ShellMapping::settingsComputer) },
                 rows = computerRows,
-                phoneRows = phoneRows(graph.notifications.state),
+                phoneRows = if (services.notifies) phoneRows(graph.notifications.state) else emptyMap(),
                 connectionReport = { ConnectionReport.build(graph.hosts, graph.sessions) },
                 dictationLanguage = graph.dictation.language.map(services::dictationLanguageName),
             )

@@ -4,7 +4,7 @@ import UIKit
 @main
 final class AppDelegate: UIResponder, UIApplicationDelegate {}
 
-/// Opens the one window. Every screen in it is Compose.
+/// Opens the one window and tells the app what iOS says. Every screen in it is Compose.
 final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
 
@@ -12,8 +12,42 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         guard let scene = scene as? UIWindowScene else { return }
         let window = UIWindow(windowScene: scene)
         window.backgroundColor = UIColor(named: "LaunchBackground")
-        window.rootViewController = MainViewControllerKt.MainViewController()
+        window.rootViewController = PhoneApp.shared.window()
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-tour") { window.rootViewController = MainViewControllerKt.MainViewController() }
+        #endif
         window.makeKeyAndVisible()
         self.window = window
+        open(connectionOptions.urlContexts)
+        connectionOptions.userActivities.forEach(follow)
+    }
+
+    func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
+        open(URLContexts)
+    }
+
+    func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
+        follow(userActivity)
+    }
+
+    func sceneWillEnterForeground(_ scene: UIScene) {
+        PhoneApp.shared.shown()
+    }
+
+    func sceneDidBecomeActive(_ scene: UIScene) {
+        PhoneApp.shared.active()
+    }
+
+    func sceneDidEnterBackground(_ scene: UIScene) {
+        PhoneApp.shared.hidden()
+    }
+
+    private func open(_ links: Set<UIOpenURLContext>) {
+        links.forEach { PhoneApp.shared.open(url: $0.url.absoluteString) }
+    }
+
+    private func follow(_ activity: NSUserActivity) {
+        guard activity.activityType == NSUserActivityTypeBrowsingWeb, let url = activity.webpageURL else { return }
+        PhoneApp.shared.open(url: url.absoluteString)
     }
 }

@@ -143,6 +143,8 @@ bun run build && bun run test:links`
 /** One thing the agent does in a turn. `command`, `ready`, `question`, `form` and `install` wait for an answer. */
 export type Step =
   | { say: string }
+  /** Said word by word. */
+  | { type: string }
   | { read: number }
   | { looked: number }
   | { edits: Edit[] }
@@ -422,6 +424,30 @@ export const EXTRA = {
     ]
   }
 } satisfies Record<string, Chat>
+
+/** Asked in an open chat: a longer answer, which comes in while the person reads it. */
+export const ASKED = {
+  you: 'How does it follow the phone?',
+  steps: [
+    { read: 2 },
+    {
+      type: `The switch has three places, and **System** is the first one.
+
+1. On *System* the page asks the browser what the phone uses.
+2. When the phone changes at sunset, the page changes with it.
+3. A tap on *Light* or *Dark* keeps that choice on this device.
+
+This is all there is to it:
+
+\`\`\`ts
+const dark = matchMedia('(prefers-color-scheme: dark)')
+dark.addEventListener('change', () => apply(theme))
+\`\`\`
+
+Nothing blinks on the first load, because the script runs before the page is drawn. Do you want a test for the change at sunset too?`
+    }
+  ]
+} satisfies { you: string; steps: Step[] }
 
 export const CHATS: Record<string, Chat> = { ...QUIET, ...LIVE, ...EXTRA }
 

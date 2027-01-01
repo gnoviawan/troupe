@@ -7,6 +7,9 @@ import androidx.compose.runtime.Composable
 @Composable
 expect fun SystemBackHandler(enabled: Boolean = true, onBack: () -> Unit)
 
+/** Back first closes what the person types in, and leaves the page only then. On an iPhone the page goes with its keyboard. */
+expect val backClosesTyping: Boolean
+
 /** Asks whether a screen reader follows the finger. */
 @Composable
 expect fun rememberReadsAloud(): () -> Boolean

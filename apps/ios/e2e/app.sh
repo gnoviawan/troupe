@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# The real app on a booted simulator against a real troupe-server on this Mac: how fast it starts, then a
+# filmed walk (AppTests).
+# Env: UDID, OUT (where the evidence goes), DERIVED (what build-for-testing used), TROUPE_SERVER_BIN,
+# CONFIGURATION (Debug, or Release), SCREENS (YES for a picture of every main screen in place of the walk).
+set -uo pipefail
+SCREENS="${SCREENS:-NO}"
+ios="$(cd "$(dirname "$0")/.." && pwd)"
+walk="$(mktemp -d)"
+mkdir -p "$OUT"
+# shellcheck source=computer.sh
+source "$ios/e2e/computer.sh"
+start_computer "$OUT/server"
+
+xcrun simctl status_bar "$UDID" override --time 9:41 --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3
+xcrun simctl ui "$UDID" appearance dark
+# Else the first keyboard shows a lesson about sliding over the letters in place of its keys.
+xcrun simctl spawn "$UDID" defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true
+
+tests=(-only-testing:TroupeUITests/AppTests/testLaunch -only-testing:TroupeUITests/AppTests/testWalk)
+[ "$SCREENS" = NO ] || tests=(-only-testing:TroupeUITests/AppTests/testScreens)
+TEST_RUNNER_WALK_DIR="$walk" TEST_RUNNER_COMPUTER="$COMPUTER" TEST_RUNNER_SCREENS="$SCREENS" xcodebuild test-without-building -project "$ios/Troupe.xcodeproj" -scheme Troupe -configuration "${CONFIGURATION:-Debug}" \
+  "${tests[@]}" \
+  -destination "id=$UDID" -derivedDataPath "$DERIVED" -resultBundlePath "$OUT/app.xcresult" >"$OUT/app.log" 2>&1 &
+test=$!
+
+until [ -e "$walk/ready" ] || ! kill -0 "$test" 2>/dev/null; do sleep 0.2; done
+if [ -e "$walk/ready" ]; then
+  xcrun simctl io "$UDID" recordVideo --codec=h264 --force "$walk/app.mp4" 2>"$walk/film.log" &
+  film=$!
+  until grep -q "Recording started" "$walk/film.log" || ! kill -0 "$film" 2>/dev/null; do sleep 0.1; done
+  touch "$walk/filming"
+  until [ -e "$walk/walked" ] || ! kill -0 "$test" 2>/dev/null; do sleep 0.2; done
+  kill -INT "$film"
+  wait "$film"
+  touch "$walk/filmed"
+fi
+wait "$test"
+result=$?
+[ -e "$walk/$([ "$SCREENS" = YES ] && echo pictured || echo walked)" ] || { echo "::error::Nobody walked through the app"; result=1; }
+grep -E "Test Case|TEST EXECUTE|error:|measured" "$OUT/app.log"
+
+cp "$walk"/*.png "$walk"/*.txt "$OUT/" 2>/dev/null
+cp ~/Library/Logs/DiagnosticReports/Troupe-*.ips "$OUT/" 2>/dev/null
+if [ -s "$walk/app.mp4" ]; then
+  # The simulator films at the size of its screen and at 60 frames; half of both is sharp and small.
+  ffmpeg -nostdin -y -v error -i "$walk/app.mp4" -vf "fps=30,scale=590:-2" -c:v libx264 -crf 25 -pix_fmt yuv420p -movflags +faststart "$OUT/app.mp4" ||
+    cp "$walk/app.mp4" "$OUT/app.mp4"
+fi
+exit "$result"

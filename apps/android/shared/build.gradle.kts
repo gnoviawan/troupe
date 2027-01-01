@@ -1,3 +1,6 @@
+import org.jetbrains.kotlin.gradle.plugin.KotlinPlatformType
+import org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeTarget
+
 plugins {
     alias(libs.plugins.troupe.kmp.feature)
     alias(libs.plugins.troupe.kmp.screenshots)
@@ -46,4 +49,20 @@ kotlin {
             dependencies { implementation(libs.okhttp) }
         }
     }
+}
+
+// The formula library's fonts, which an iPhone app has to carry itself: its build copies them from here.
+val formulaFonts = configurations.create("formulaFonts") {
+    isCanBeConsumed = false
+    isTransitive = false
+    attributes {
+        attribute(Usage.USAGE_ATTRIBUTE, objects.named("kotlin-multiplatformresources"))
+        attribute(KotlinPlatformType.attribute, KotlinPlatformType.native)
+        attribute(KotlinNativeTarget.konanTargetAttribute, "ios_arm64")
+    }
+}
+dependencies { formulaFonts(libs.latex.fonts.katex) }
+tasks.register<Sync>("iosComposeResources") {
+    from({ formulaFonts.map(::zipTree) })
+    into(layout.buildDirectory.dir("compose-resources"))
 }
