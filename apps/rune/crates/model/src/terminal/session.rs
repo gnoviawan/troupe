@@ -315,3 +315,7 @@ pub fn apply_screen(s: &mut Session, alternate_screen: bool) -> Outcome {
         _ => Outcome::Kept,
     }
 }
+
+#[cfg(kani)]
+#[path = "session_proofs.rs"]
+mod proofs;
