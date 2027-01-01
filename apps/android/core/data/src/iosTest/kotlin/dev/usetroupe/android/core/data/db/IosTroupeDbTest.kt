@@ -6,14 +6,18 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSTemporaryDirectory
 
 /**
- * The on-disk database on the bundled SQLite, which the app opens with a connection pool (the
+ * The on-disk database on the SQLite of iOS, which the app opens with a connection pool (the
  * shared tests use the in-memory one): rows survive a reopen, a host delete cascades, and a
- * failed transaction rolls back.
+ * failed transaction rolls back, and a reader does not wait for a writer.
  */
 class IosTroupeDbTest {
     private val directory = NSTemporaryDirectory() + "troupe-db-" + randomUuid()
@@ -65,6 +69,31 @@ class IosTroupeDbTest {
             assertEquals(1, db.sessionCursorDao().forHost("host-a").size)
             db.hostDao().delete("host-a")
             assertEquals(0, db.sessionCursorDao().forHost("host-a").size)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun a_reader_sees_what_was_there_while_another_connection_writes() = runBlocking {
+        val db = openFresh()
+        try {
+            db.hostDao().insert(host("host-a"))
+            val written = CompletableDeferred<Unit>()
+            val read = CompletableDeferred<Unit>()
+            val writing = launch(Dispatchers.Default) {
+                db.withTransaction {
+                    db.hostDao().insert(host("host-b"))
+                    written.complete(Unit)
+                    read.await()
+                }
+            }
+            written.await()
+            assertEquals(1, withTimeout(10_000) { db.hostDao().count() })
+            read.complete(Unit)
+            writing.join()
+            assertEquals(2, db.hostDao().count())
+            assertTrue(NSFileManager.defaultManager.fileExistsAtPath("$directory/${TroupeDb.NAME}-wal"))
         } finally {
             db.close()
         }
