@@ -267,21 +267,17 @@ pub fn swapped(slot: &'static str, now: String) -> bool {
 }
 
 /// Whether this commit closed a tab of `ws`: one is gone and none came. Every build of the
-/// commit answers the same, as [`swapped`] does.
+/// commit answers the same, as [`swapped`] does. The workspace keeps what it compares: windows
+/// share a thread, and another window's tabs say nothing about this one's.
 pub fn tab_closed(ws: &Workspace) -> bool {
-    thread_local! {
-        /// The tabs of the last build, and the commit that last closed one.
-        static TABS: std::cell::RefCell<(BTreeSet<String>, Option<u64>)> = const { std::cell::RefCell::new((BTreeSet::new(), None)) };
-    }
     let commit = rune::commit_generation();
     let now: BTreeSet<String> = model::workspace::leaves(ws.root()).iter().flat_map(|leaf| leaf.tabs.iter().map(|tab| tab.id().to_owned())).collect();
-    TABS.with_borrow_mut(|(before, closed)| {
-        if *before != now {
-            *closed = now.is_subset(before).then_some(commit);
-            *before = now;
-        }
-        *closed == Some(commit)
-    })
+    let (before, closed) = &mut *ws.drawn_tabs.borrow_mut();
+    if *before != now {
+        *closed = now.is_subset(before).then_some(commit);
+        *before = now;
+    }
+    *closed == Some(commit)
 }
 
 /// The leaf at `node`'s top-right corner: the last child of a row, the first of a column.

@@ -11,7 +11,6 @@ use serde_json::json;
 use troupe_protocol::ws::{WsEvent, WsEventType};
 
 use crate::State;
-use crate::tests::tap;
 
 /// The app showing `chats` as tabs, each started from the project's launcher with one finished
 /// turn, then `more` tabs.
@@ -45,17 +44,18 @@ fn app(chats: &[&str], more: impl IntoIterator<Item = Event>) -> Runtime<State> 
 }
 
 /// What moves, fades or leaves over the half second after a tab closed, by key. The shimmer and
-/// the toast anchor have motion of their own.
+/// the toast anchor have motion of their own, and a tab that lands under the pointer shows its
+/// close button, as any hovered tab does.
 fn motion(rt: &mut Runtime<State>) -> Vec<String> {
     let mut first: BTreeMap<String, ([f32; 4], f32)> = BTreeMap::new();
     let mut moving = Vec::new();
     for n in 0..30 {
-        rt.frame(0.016);
+        rt.frame(if n == 0 { 0.0 } else { 0.016 });
         for e in rt.elements() {
             let Some(key) = e.key.filter(|k| k != "toaster" && k != "shimmer-band") else { continue };
             let Some(now) = rt.presented(&key) else { continue };
             let was = *first.entry(key.clone()).or_insert(now);
-            let shifted = (0..4).any(|i| (now.0[i] - was.0[i]).abs() > 0.5) || (now.1 - was.1).abs() > 0.01;
+            let shifted = (0..4).any(|i| (now.0[i] - was.0[i]).abs() > 0.5) || (now.1 - was.1).abs() > 0.01 && !key.starts_with("tab-close-");
             if (shifted || e.exiting) && !moving.iter().any(|m: &String| m.starts_with(&format!("{key}:"))) {
                 moving.push(format!("{key}: frame {n}, exiting {}, {was:?} to {now:?}", e.exiting));
             }
@@ -65,9 +65,12 @@ fn motion(rt: &mut Runtime<State>) -> Vec<String> {
 }
 
 fn closes_at_once(mut rt: Runtime<State>, tab: &str) {
-    tap(&mut rt, &format!("tab-close-{tab}"));
-    assert!(rt.find(&format!("tab-{tab}")).is_none(), "{tab} closed");
+    // Not `tap`, which draws two frames: the first one after the press counts.
+    let (x, y) = rt.find(&format!("tab-close-{tab}")).expect("the tab's close button");
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
     let moving = motion(&mut rt);
+    assert!(rt.find(&format!("tab-{tab}")).is_none(), "{tab} closed");
     assert!(moving.is_empty(), "closing {tab} moves nothing: {moving:#?}");
 }
 
@@ -115,4 +118,15 @@ fn closing_a_split_panes_only_tab_gives_its_room_away_at_once() {
         rt.frame(0.05);
     }
     closes_at_once(rt, "chat-c2");
+}
+
+#[test]
+fn another_windows_tabs_do_not_hide_a_closed_tab() {
+    let mut shell = app(&["c1", "c2"], []);
+    let other = app(&[], []);
+    assert!(!ui::workspace::tab_closed(&shell.state.session.workspace));
+    assert!(!ui::workspace::tab_closed(&other.state.session.workspace), "the other window has no tabs");
+    shell.state.session.workspace.close("chat-c2");
+    assert!(ui::workspace::tab_closed(&shell.state.session.workspace), "the shell closed one");
+    assert!(!ui::workspace::tab_closed(&other.state.session.workspace), "and only the shell did");
 }

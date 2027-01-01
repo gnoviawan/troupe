@@ -221,6 +221,9 @@ pub struct Workspace {
     parked_files: BTreeMap<String, Files>,
     /// The visible project's record has been read and its tree is the store's.
     pub ready: bool,
+    /// The tabs of the last build that asked, and the commit that last closed one
+    /// ([`tab_closed`]).
+    drawn_tabs: std::cell::RefCell<(std::collections::BTreeSet<String>, Option<u64>)>,
     pub drag: Option<TabDrag>,
     /// A rail chat row being dragged over the panes.
     pub chat_drag: Option<ChatDrag>,
@@ -269,6 +272,7 @@ impl Workspace {
             files: Files::default(),
             parked_files: BTreeMap::new(),
             ready: false,
+            drawn_tabs: Default::default(),
             drag: None,
             chat_drag: None,
             sizing: None,
