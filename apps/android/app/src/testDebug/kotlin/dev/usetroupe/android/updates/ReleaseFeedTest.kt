@@ -54,8 +54,17 @@ class ReleaseFeedTest {
             }
             """.trimIndent(),
         )
-        assertEquals(Release(1060, 17, sha), latest())
+        val release = latest()
+        assertEquals(Release(1060, 17, sha, "0.1.0-staging.60+abc1234"), release)
+        assertEquals(NewVersion(1060, 17, "60"), release.version)
         assertEquals("/down/troupe-staging.json", github.takeRequest().url.encodedPath)
+    }
+
+    @Test
+    fun aNameWithoutABuildNumberIsCalledByItsCode() {
+        for (name in listOf("", "0.2.0", "0.1.0-staging", "0.1.0-staging.60 now!")) {
+            assertEquals(name, NewVersion(1060, 17, "1060"), Release(1060, 17, sha, name).version)
+        }
     }
 
     @Test

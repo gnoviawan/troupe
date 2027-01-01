@@ -4,8 +4,11 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
-/** A version of this app that goes over the one that runs. [bytes] is what it costs to download. */
-data class NewVersion(val code: Long, val bytes: Long)
+/**
+ * A version of this app that goes over the one that runs. [bytes] is what it costs to download, [number] what
+ * people call it.
+ */
+data class NewVersion(val code: Long, val bytes: Long, val number: String = code.toString())
 
 /** How it stands with the next version of this app. */
 sealed interface Update {

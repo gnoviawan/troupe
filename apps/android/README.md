@@ -56,7 +56,7 @@ where the person allows this app to install apps, once. From then on the next ni
 To turn that off, switch "Update automatically" off on the same page; "Check now" still works. Taking the
 permission away in Android's settings stops it too.
 
-- **What it reads.** Beside the APK the nightly job publishes `troupe-staging.json`, last: version code, size
+- **What it reads.** Beside the APK the nightly job publishes `troupe-staging.json`, last: version code, name, size
   and SHA-256 (`.github/scripts/android-nightly-json.sh`). The address and both file names are in the app; nothing
   in that file is used as one. It is https to GitHub only, also after a redirect.
 - **When it looks.** As the app comes to the front, at most once an hour, and from a job every six hours. Both only on

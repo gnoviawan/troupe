@@ -50,7 +50,7 @@ class UpdatesUiTest {
     @get:Rule
     val composeRule = createComposeRule()
 
-    private val new = NewVersion(1060, 28_400_000)
+    private val new = NewVersion(2060, 28_400_000, "1060")
 
     private class Updates(update: Update) : AppUpdates {
         override val state = MutableStateFlow<UpdatesState?>(UpdatesState(automatic = true, update))

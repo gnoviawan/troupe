@@ -35,23 +35,27 @@ trap at_exit EXIT
 
 installed() { adb shell dumpsys package "$APP_ID" | sed -n 's/.*versionCode=\([0-9]*\).*/\1/p' | head -n 1; }
 
-code_of() {
+package_of() {
   "$(find "$ANDROID_HOME/build-tools" -name aapt2 | sort -V | tail -n 1)" dump badging "$APKS/$1.apk" |
-    sed -n "s/^package:.* versionCode='\([0-9]*\)'.*/\1/p"
+    sed -n "s/^package:.* $2='\([^']*\)'.*/\1/p"
 }
+code_of() { package_of "$1" versionCode; }
+name_of() { package_of "$1" versionName; }
 
 # As the nightly job does it: the APK first, what it is last.
 publish() {
   cp "$APKS/$1.apk" "$OUT/feed/troupe-staging.apk"
-  "$REPO/.github/scripts/android-nightly-json.sh" "$APKS/$1.apk" "$(code_of "$1")" "test-$1" test <<<"feat: version \"$1\"" \
+  "$REPO/.github/scripts/android-nightly-json.sh" "$APKS/$1.apk" "$(code_of "$1")" "$(name_of "$1")" test <<<"feat: version \"$1\"" \
     >"$OUT/feed/troupe-staging.json"
-  say "published $1 ($(code_of "$1"))"
+  say "published $1 ($(code_of "$1"), $(name_of "$1"))"
 }
 
 downloads() { grep -c 'GET /troupe-staging.apk' "$OUT/feed.log" || true; }
 
 flow() {
-  local name=$1 next=$2
+  local name=$1 next
+  # What About shows: 8002 in 0.1.0-staging.8002+abc1234.
+  next="$(name_of "$2" | sed -n 's/.*-staging\.\([0-9]*\)+.*/\1/p')"
   say "flow $name"
   (cd "$OUT" && maestro test --test-output-dir "$OUT/maestro-$name" \
     -e APP_ID="$APP_ID" -e CONTROL=http://127.0.0.1:8190 -e FLOW="self-update" -e NEXT="$next" -e SDK="$sdk" \
@@ -92,7 +96,7 @@ adb shell appops set "$APP_ID" REQUEST_INSTALL_PACKAGES default
 say "installed by hand: $(installed)"
 publish b
 
-flow first "$b"
+flow first b
 adb shell input keyevent KEYCODE_HOME
 adb shell cmd jobscheduler run -f "$APP_ID" 7301
 sleep 30
@@ -102,7 +106,7 @@ say "without permission: still $a, and nothing was downloaded"
 
 adb shell appops set "$APP_ID" REQUEST_INSTALL_PACKAGES allow
 say "allowed, as Android's own switch does"
-flow ready "$b"
+flow ready b
 adb shell input keyevent KEYCODE_HOME
 say "left the app; nothing touches the phone from here on"
 adb shell dumpsys jobscheduler "$APP_ID" >"$OUT/jobs-waiting.txt" || true
@@ -115,7 +119,7 @@ else
   sleep 30
   [ "$(installed)" = "$a" ] || fail "this Android has to ask first"
   say "this Android asks about every update: still $a"
-  flow by-hand "$b"
+  flow by-hand b
   becomes "$b" 120
 fi
 sleep 10
@@ -128,11 +132,11 @@ if adb root >/dev/null 2>&1; then
   say "downloads left on the phone: ${left:-none}"
   [ -z "$left" ] || fail "a download stayed"
 fi
-flow after "$b"
+flow after b
 
 if [ "$sdk" -ge 31 ]; then
   publish c
-  flow by-hand "$c"
+  flow by-hand c
   becomes "$c" 120
 fi
 say "PASSED"

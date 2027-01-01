@@ -67,7 +67,7 @@ internal object UpdatesCopy {
         Update.Installing(version),
     ).plus(Why.entries.map { Update.Failed(version, it) }).map(::of)
 
-    private val NewVersion.name: String get() = "Version $code"
+    private val NewVersion.name: String get() = "Version $number"
 
     private val NewVersion.size: String get() = "${(bytes / 1_000_000.0).roundToInt().coerceAtLeast(1)} MB"
 }

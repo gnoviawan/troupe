@@ -17,14 +17,17 @@ import okhttp3.Response
 
 /** What `troupe-staging.json` says about the file beside it. The nightly job writes it (`.github/scripts/android-nightly-json.sh`). */
 @Serializable
-internal data class Release(val versionCode: Long, val size: Long, val sha256: String) {
-    val version: NewVersion get() = NewVersion(versionCode, size)
+internal data class Release(val versionCode: Long, val size: Long, val sha256: String, val versionName: String = "") {
+    /** The build number in the name, as About and the release page show it. The code is a thousand more. */
+    val version: NewVersion
+        get() = NewVersion(versionCode, size, BUILD_NUMBER.find(versionName)?.value ?: versionCode.toString())
 
     val makesSense: Boolean get() = versionCode in 1..Int.MAX_VALUE && size in 1..LARGEST && SHA256.matches(sha256)
 }
 
 private const val LARGEST = 300_000_000L
 private val SHA256 = Regex("[0-9a-f]{64}")
+private val BUILD_NUMBER = Regex("(?<=-staging\\.)[0-9]{1,9}(?=\\+)")
 
 /** Where the newest version is. Everything can throw an [IOException], and [NotThere] when it is between two versions. */
 internal interface UpdateFeed {
