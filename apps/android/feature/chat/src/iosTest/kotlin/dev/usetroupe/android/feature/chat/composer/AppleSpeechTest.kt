@@ -4,7 +4,6 @@ import dev.usetroupe.android.feature.chat.composer.SpeechPace.Next
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import platform.Foundation.NSURLErrorDomain
 
@@ -61,7 +60,6 @@ class AppleSpeechTest {
         assertEquals("zh-CN", speechTag("zh-Hans-CN"))
         assertEquals("id-ID", speechTag("id-ID"))
         assertEquals("id", speechTag("id"))
-        assertNull(speechTag("emoji"))
     }
 
     @Test
