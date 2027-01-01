@@ -52,7 +52,9 @@ const DOOR = 'Is the back door locked?'
 const CLOSE = 'Shall we close early today?'
 const VAN = 'Is the van back?'
 const BOARD = 'What goes on the board today?'
-const ALL = [ORDER, CUPS, LIDS, JAR, CAKE, DOOR, CLOSE, VAN, BOARD]
+const LIST = 'We need the packing list for Friday.'
+const PRICES = 'We need the new prices for the shop.'
+const ALL = [ORDER, CUPS, LIDS, JAR, CAKE, LIST, PRICES, DOOR, CLOSE, VAN, BOARD]
 
 /** Fails when what a teammate passes with is on screen, or one of the two pieces it is written in. */
 async function noWord() {
@@ -247,6 +249,56 @@ async function twoRolesOrNone() {
   })
 }
 
+/** Fails unless the turn `id` of the talk has a row for each of `files`, which can be opened. */
+async function hasFiles(id, files) {
+  const elements = await tree()
+  const turn = findElement(elements, { key: `crew-group-turn-${id}` })
+  if (!turn) throw new Error(`the turn ${id} is not in the talk`)
+  const opens = elements
+    .filter((el) => el.path.startsWith(`${turn.path}/`) && /^crew-made-row-.+-press$/.test(el.key))
+    .map((el) => visible(el.label))
+  const want = files.map((name) => `Open: ${name}`)
+  if (String(opens) !== String(want))
+    throw new Error(`its files are ${opens.join(', ') || 'none'}, not ${want.join(', ') || 'none'}`)
+}
+
+async function filesOnly() {
+  /** Sends `words` with `marker`, which has `name` leave `file` and say nothing. */
+  async function leavesFile(marker, words, name, file) {
+    const from = await send(`${marker} [ANSWER_AFTER:3] [PASS_AFTER:2] ${words}`)
+    const ends = [{ says: words }, { who: name, says: file }]
+    await leaves(from, ends)
+    // The lead would step in by now, and a row that goes again would be gone.
+    await sleep(10_000)
+    const [, turn] = await leaves(from, ends, 1_000)
+    await hasFiles(turn.id, [file])
+    onlyAsked(words, TEAM)
+    allHeard(words)
+    steppedIn(words, [])
+    return turn
+  }
+
+  await proves(
+    'ask for a file: Bo makes it and says nothing, and keeps a row with it',
+    async () => {
+      const answer = (await talk()).find((row) => row.who === 'Bo' && row.words.includes(ORDER))
+      const marker = '[FITS:couriers] [LEAVES:packing-list.txt]'
+      const turn = await leavesFile(marker, LIST, 'Bo', 'packing-list.txt')
+      await goesRed('the answer without a file', /its files are none/, () =>
+        hasFiles(answer.id, ['packing-list.txt'])
+      )
+      return `“${turn.words}” ${await snapSettled('stall-file-no-words')}`
+    }
+  )
+
+  await proves('ask for another: Cici makes it and passes, and keeps a row with it', async () => {
+    const marker = '[FITS:shop site] [LEAVES_AND_PASSES:prices.txt]'
+    const turn = await leavesFile(marker, PRICES, 'Cici', 'prices.txt')
+    await goesRed('a message whose lead stepped in', /ana stepped in/, () => steppedIn(CAKE, []))
+    return `“${turn.words}” ${await snapSettled('stall-file-and-passed')}`
+  })
+}
+
 async function onlySome() {
   await proves('mention Bo: he is asked, and nobody else hears it', async () => {
     const from = (await talk()).length
@@ -408,6 +460,7 @@ async function onlyTheLead() {
 export async function everyoneHears() {
   await oneRole()
   await twoRolesOrNone()
+  await filesOnly()
   await onlySome()
   await busy()
   await onlyTheLead()

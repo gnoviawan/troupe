@@ -9,6 +9,8 @@
  *   the one who leads answers, so a message that has no marker brings one answer.
  * - `[PASS_AFTER:<seconds>]` is how long a teammate reads before it passes (1).
  * - `[ANSWER_AFTER:<seconds>]` is how long one reads before it answers (0).
+ * - `[LEAVES:<file>]` has who it fits write that file in its own folder and end without a word.
+ * - `[LEAVES_AND_PASSES:<file>]` is the same, and then it passes.
  */
 
 import { hostBlocks } from './fake-crew-turns'
@@ -26,9 +28,12 @@ export function heardAs(whole: string): { hears: boolean; stepsIn: boolean } {
 }
 
 export interface Choice {
-  passes: boolean
+  /** What it does once it has read the message. `quits` ends without a word. */
+  end: 'answers' | 'passes' | 'quits'
   /** How long it reads first. */
   seconds: number
+  /** A file it writes before that. */
+  file?: string
 }
 
 /** `text` is what a person sees of the prompt, `whole` has what the host added, `role` is ROLE.md. */
@@ -40,5 +45,11 @@ export function choiceOf(text: string, whole: string, role: string): Choice | nu
     : hostBlocks(whole).some((block) => block.includes('You lead the group'))
   const marker = answers ? /\[ANSWER_AFTER:(\d+)\]/ : /\[PASS_AFTER:(\d+)\]/
   const seconds = marker.exec(text)?.[1]
-  return { passes: !answers, seconds: seconds ? Number(seconds) : answers ? 0 : 1 }
+  const leaves = answers ? /\[LEAVES(_AND_PASSES)?:([^\]]+)\]/.exec(text) : null
+  const quits = leaves && !leaves[1]
+  return {
+    end: quits ? 'quits' : leaves || !answers ? 'passes' : 'answers',
+    seconds: seconds ? Number(seconds) : answers ? 0 : 1,
+    file: leaves?.[2]
+  }
 }

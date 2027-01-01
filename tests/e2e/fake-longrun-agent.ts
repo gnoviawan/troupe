@@ -192,7 +192,7 @@ import { dirname, join } from 'node:path'
 import { type AsksLike, type CheckStep, checkTurn, runCheckTurn } from './fake-check-turns'
 import { type CrewTurn, crewTurn, hostBlocks, toldOf } from './fake-crew-turns'
 import { type Choice, choiceOf, heardAs, PASS } from './fake-group-turns'
-import { madeTurn } from './fake-made-turns'
+import { madeTurn, writeLikeClaude } from './fake-made-turns'
 import { phoneTurn } from './fake-phone-turns'
 
 type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue }
@@ -1166,7 +1166,7 @@ function roleOf(sessionId: string): string {
 /** Prompts whose member has read them and answers, so they run as any other one. */
 const answering = new Set<number | string>()
 
-/** Reads as long as `choice` says, and then passes or answers `msg`. */
+/** Reads as long as `choice` says, writes its file, and then passes, answers `msg` or just ends. */
 async function runChoice(
   msg: JsonRpcMessage & { id: number | string },
   sessionId: string,
@@ -1184,13 +1184,18 @@ async function runChoice(
   const isOver = (): boolean => inFlightBySession.get(sessionId) !== inFlight
   await new Promise((done) => setTimeout(done, choice.seconds * 1000))
   if (isOver()) return
-  if (!choice.passes) {
+  if (choice.file) {
+    const path = join(cwdBySession.get(sessionId) ?? '', choice.file)
+    const update = (update: JsonValue): void => notify('session/update', { sessionId, update })
+    writeLikeClaude(path, `${choice.file}\n`, update)
+  }
+  if (choice.end === 'answers') {
     inFlightBySession.delete(sessionId)
     answering.add(msg.id)
     handle(msg)
     return
   }
-  for (const piece of PASS) {
+  for (const piece of choice.end === 'passes' ? PASS : []) {
     sayText(sessionId, piece)
     await new Promise((done) => setTimeout(done, 700))
     if (isOver()) return

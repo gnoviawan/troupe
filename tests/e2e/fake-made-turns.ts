@@ -31,6 +31,28 @@ const SEA: Ground = [38, 98, 148]
 
 let calls = 0
 
+/** Writes a file and tells of it as Claude's adapter tells of its tool Write. */
+export function writeLikeClaude(
+  path: string,
+  bytes: Buffer | string,
+  update: CheckWire['update']
+): void {
+  const toolCallId = `toolu_made_${++calls}`
+  const call = {
+    toolCallId,
+    name: 'Write',
+    title: `Write ${path}`,
+    kind: 'edit',
+    locations: [{ path }],
+    _meta: { claudeCode: { toolName: 'Write' } }
+  }
+  update({ sessionUpdate: 'tool_call', status: 'pending', ...call })
+  mkdirSync(dirname(path), { recursive: true })
+  writeFileSync(path, bytes)
+  const rawInput = { file_path: path }
+  update({ sessionUpdate: 'tool_call_update', status: 'completed', rawInput, ...call })
+}
+
 /** Writes files, `wait` seconds after it began. `name` may be a whole path. */
 const makes = (at: At, run: (make: Make) => void, wait = 0): CheckStep => ({
   no: 'It did not work.',
@@ -40,20 +62,7 @@ const makes = (at: At, run: (make: Make) => void, wait = 0): CheckStep => ({
     try {
       run((name, bytes) => {
         const path = name.startsWith('/') ? name : join(at.home, name)
-        const toolCallId = `toolu_made_${++calls}`
-        const call = {
-          toolCallId,
-          name: 'Write',
-          title: `Write ${path}`,
-          kind: 'edit',
-          locations: [{ path }],
-          _meta: { claudeCode: { toolName: 'Write' } }
-        }
-        wire.update({ sessionUpdate: 'tool_call', status: 'pending', ...call })
-        mkdirSync(dirname(path), { recursive: true })
-        writeFileSync(path, bytes)
-        const rawInput = { file_path: path }
-        wire.update({ sessionUpdate: 'tool_call_update', status: 'completed', rawInput, ...call })
+        writeLikeClaude(path, bytes, wire.update)
       })
     } catch (error) {
       say(`CALL_FAILED=Write ${String(error)}`)
