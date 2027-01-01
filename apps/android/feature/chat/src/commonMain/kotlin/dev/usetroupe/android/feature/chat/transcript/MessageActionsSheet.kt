@@ -10,12 +10,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -239,6 +241,7 @@ private fun MenuLayer(
     var origin by remember { mutableStateOf(Offset.Zero) }
     val hole = target.bounds?.translate(-origin)
     val above = hole != null && hole.top > 0f
+    val bars = WindowInsets.systemBars
     Layout(
         modifier = Modifier
             .fillMaxSize()
@@ -288,6 +291,8 @@ private fun MenuLayer(
             alignEnd = target.row is TranscriptRow.User,
             gap = MenuGap.roundToPx(),
             margin = MenuMargin.roundToPx(),
+            topBar = bars.getTop(this),
+            bottomBar = bars.getBottom(this),
         )
         layout(constraints.maxWidth, constraints.maxHeight) { menu.place(position.x, position.y) }
     }
@@ -298,8 +303,9 @@ internal data class MenuPosition(val x: Int, val y: Int)
 
 /**
  * v2 G1 places the menu above the message on its side (a prompt's menu at the end, a reply's at
- * the start), [margin] from the edge. Without room above it opens below; without room either way
- * it is clamped into the layer. With no known [message] it centres.
+ * the start), [margin] from the edge. Without room above it opens below. Without room either way it
+ * goes over the message, no further than it must to stay clear of the clock ([topBar]) and the
+ * navigation ([bottomBar]). With no known [message] it centres.
  */
 internal fun menuPosition(
     layoutWidth: Int,
@@ -310,17 +316,23 @@ internal fun menuPosition(
     alignEnd: Boolean,
     gap: Int,
     margin: Int,
+    topBar: Int = 0,
+    bottomBar: Int = 0,
 ): MenuPosition {
     val maxX = (layoutWidth - margin - menuWidth).coerceAtLeast(0)
-    val maxY = (layoutHeight - margin - menuHeight).coerceAtLeast(0)
+    val minY = maxOf(margin, topBar)
+    val maxY = (layoutHeight - maxOf(margin, bottomBar) - menuHeight).coerceAtLeast(0)
     if (message == null) return MenuPosition(((layoutWidth - menuWidth) / 2).coerceAtLeast(0), ((layoutHeight - menuHeight) / 2).coerceAtLeast(0))
     val x = (if (alignEnd) layoutWidth - margin - menuWidth else margin).coerceIn(0, maxX)
     val above = message.top.toInt() - gap - menuHeight
     val below = message.bottom.toInt() + gap
     val y = when {
-        above >= margin -> above
-        below + menuHeight <= layoutHeight - margin -> below
-        else -> above.coerceIn(margin.coerceAtMost(maxY), maxY)
+        above >= minY -> above
+        below <= maxY -> below
+        else -> {
+            val onlyTheBarIsInTheWay = above < margin && below + menuHeight <= layoutHeight - margin
+            (if (onlyTheBarIsInTheWay) below else above).coerceIn(minY.coerceAtMost(maxY), maxY)
+        }
     }
     return MenuPosition(x, y)
 }

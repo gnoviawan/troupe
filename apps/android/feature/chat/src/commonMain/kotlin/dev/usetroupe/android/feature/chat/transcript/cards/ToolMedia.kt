@@ -42,6 +42,7 @@ import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.feature.chat.transcript.markdown.LocalMarkdownActions
 import dev.usetroupe.android.feature.chat.transcript.media.LocalMediaLoader
 import dev.usetroupe.android.feature.chat.transcript.media.LocalMediaPlace
+import dev.usetroupe.android.feature.chat.transcript.media.MediaFailure
 import dev.usetroupe.android.feature.chat.transcript.media.MediaImageState
 import dev.usetroupe.android.feature.chat.transcript.media.PlayDisc
 import dev.usetroupe.android.feature.chat.transcript.media.ReplyMediaItem
@@ -78,12 +79,13 @@ internal fun Picture(written: String, alt: String, ratio: Double?, radius: Dp, w
     val src = remember(written, place) { mediaAddress(written, place) }
     val state = rememberMediaImage(src, TILE_IMAGE_PX)
     val image = (state as? MediaImageState.Ready)?.bitmap
+    val failed = state as? MediaImageState.Failed
     val own = image?.takeIf { it.width > 0 && it.height > 0 }?.let { it.width.toDouble() / it.height }
         ?: (state as? MediaImageState.Loading)?.ratio?.toDouble()
-        ?: (state as? MediaImageState.Failed)?.takeIf { it.isAway }?.let { LocalMediaLoader.current.ratio(src)?.toDouble() }
+        ?: failed?.takeIf { it.opens }?.let { LocalMediaLoader.current.ratio(src)?.toDouble() }
     val shape = RoundedCornerShape(radius)
     val name = alt.ifEmpty { "Image" }
-    val words = (state as? MediaImageState.Failed)?.let { mediaFailureText(name, it.why) } ?: name
+    val words = failed?.let { mediaFailureText(name, it.why) } ?: name
     val open = onOpen ?: { actions.onMedia(listOf(ReplyMediaItem(ReplyMediaKind.Image, src, alt)), 0) }
     Box(
         Modifier
@@ -92,7 +94,7 @@ internal fun Picture(written: String, alt: String, ratio: Double?, radius: Dp, w
             .clip(shape)
             .background(colors.muted.copy(alpha = 0.5f))
             .then(
-                if (image != null || onOpen != null) {
+                if (image != null || onOpen != null || failed?.why == MediaFailure.TooManyPixels) {
                     Modifier.clickable(interactionSource = null, indication = null, role = Role.Image, onClickLabel = "Open image", onClick = open)
                 } else {
                     Modifier

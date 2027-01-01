@@ -70,6 +70,32 @@ final class AppTests: XCTestCase {
             rest(2)
             try picture("11-home-again")
         }
+        step("under") {
+            try press("Add dark mode to settings, ")
+            try need("at sunset too", within: 20)
+            rest(1)
+            // The menu of a message.
+            part("at sunset too").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 1)
+            try need("Copy as Markdown")
+            try covered("Chat menu")
+            // The answer is taller than the page, and the menu keeps out from behind the clock all the same.
+            let first = app.windows.firstMatch.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Copy")).firstMatch
+            XCTAssertGreaterThan(first.frame.minY, 60)
+            try picture("10-message-menu")
+            swipeBack()
+            try need("Chat menu")
+            rest(1)
+            // The sheet of the models, from the open composer.
+            try press("Message")
+            try press("Model, ")
+            try need("More agents")
+            try covered("Chat menu")
+            swipeBack()
+            try need("Chat menu")
+            rest(1)
+            swipeBack()
+            try need("Search chats")
+        }
         step("attach") {
             try press("Add dark mode to settings, ")
             try need("at sunset too", within: 20)
@@ -149,6 +175,7 @@ final class AppTests: XCTestCase {
             _ = find("Appearance")
             try press("Appearance")
             try need("Same as the phone")
+            try covered("This phone")
             rest(1)
             try press("Light")
             rest(1.5)
@@ -163,6 +190,23 @@ final class AppTests: XCTestCase {
             try need("at sunset too", within: 20)
             rest(2)
             try picture("15-chat-light")
+            rest(1)
+        }
+        // A picture that would take more memory than the phone gives an app.
+        step("too large") {
+            try press("Message")
+            app.typeText("Draw me a map of all pages.")
+            rest(0.5)
+            try press("Send message")
+            try need("The map is too large to show here", within: 30)
+            rest(1)
+            try picture("16-too-large")
+            try press("The map is too large to show here")
+            try need("Close")
+            rest(1)
+            try picture("17-too-large-open")
+            try press("Close")
+            try need("Chat menu")
             rest(1)
         }
         XCTAssertEqual(missed, [])
@@ -318,6 +362,11 @@ final class AppTests: XCTestCase {
 
     private func need(_ words: String, within seconds: TimeInterval = 6) throws {
         guard part(words).waitForExistence(timeout: seconds) else { throw Missing(words: words) }
+    }
+
+    /// What VoiceOver reads is what this test finds, so it may find nothing of what lies under a sheet.
+    private func covered(_ words: String) throws {
+        guard part(words).waitForNonExistence(timeout: 3) else { throw Missing(words: "a cover over \"\(words)\"") }
     }
 
     /// Puts a finger on what is called [words], or else on what says them. Its place and not the element, since
