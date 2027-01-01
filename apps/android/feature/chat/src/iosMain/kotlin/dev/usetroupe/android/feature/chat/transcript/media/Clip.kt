@@ -4,6 +4,9 @@ import dev.usetroupe.android.feature.chat.PhoneSound
 import kotlinx.cinterop.useContents
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okio.FileSystem
+import okio.IOException
+import okio.Path.Companion.toPath
 import platform.AVFoundation.*
 import platform.CoreMedia.CMTimeGetSeconds
 import platform.CoreMedia.CMTimeMake
@@ -103,10 +106,24 @@ internal fun failureOf(domain: String?, code: Long?): MediaFailure =
 
 /**
  * The file at [path]. AVFoundation goes by its ending, unless it is told its [mime]. It never gets an address of the
- * web: it follows a redirect to anywhere, also to plain http at home. Those come through [asAsset].
+ * web: it follows a redirect to anywhere, also to plain http at home. Those come through [asAsset]. Of a list of
+ * addresses it gets nothing.
  */
-fun assetOf(path: String, mime: String? = null): AVURLAsset =
-    AVURLAsset.URLAssetWithURL(NSURL.fileURLWithPath(path), Alone + mime?.takeIf { it in AVURLAsset.audiovisualMIMETypes() }?.let { mapOf(AVURLAssetOverrideMIMETypeKey to it) }.orEmpty())
+fun assetOf(path: String, mime: String? = null): AVURLAsset {
+    val file = if (isPlaylist(startOf(path))) NOTHING else path
+    return AVURLAsset.URLAssetWithURL(NSURL.fileURLWithPath(file), Alone + mime?.takeIf { it in AVURLAsset.audiovisualMIMETypes() }?.let { mapOf(AVURLAssetOverrideMIMETypeKey to it) }.orEmpty())
+}
+
+private const val NOTHING = "/dev/null"
+
+private fun startOf(path: String): ByteArray = try {
+    FileSystem.SYSTEM.read(path.toPath()) {
+        request(LIST_BYTES.toLong())
+        readByteArray(minOf(buffer.size, LIST_BYTES.toLong()))
+    }
+} catch (_: IOException) {
+    ByteArray(0)
+}
 
 /** A video can name other files as parts of itself. None of them is read. */
 internal val Alone: Map<Any?, Any> = mapOf(AVURLAssetReferenceRestrictionsKey to NSNumber(unsignedInteger = AVAssetReferenceRestrictionForbidAll))

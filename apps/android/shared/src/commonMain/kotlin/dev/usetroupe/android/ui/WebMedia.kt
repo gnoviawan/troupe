@@ -18,8 +18,11 @@ interface WebMedia {
      */
     suspend fun <T : Any> read(url: String, most: Long, use: suspend (MediaSource) -> T?): T?
 
-    /** The file behind an https [url] for a player that reads it where it is, on the same terms. Null when it cannot be had. */
-    suspend fun open(url: String): MediaParts? = null
+    /**
+     * The file behind an https [url] for a player that reads it where it is, on the same terms. Null when it cannot be
+     * had. From a server that gives no parts it comes as a [whole], or not at all.
+     */
+    suspend fun open(url: String, whole: Boolean): MediaParts? = null
 }
 
 /** A body to read from: its declared mime and length (-1 when unknown). Whoever lends it closes it. */

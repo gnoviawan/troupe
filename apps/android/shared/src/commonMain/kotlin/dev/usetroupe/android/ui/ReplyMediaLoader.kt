@@ -295,7 +295,7 @@ class ReplyMediaLoader(
             data != null -> files.own(url, data.mime.substringAfter('/')) { data.bytes() }
                 ?.let { PlayState.Ready(it.toString(), data.mime) } ?: PlayState.Failed(MediaFailure.Broken)
             !inParts -> PlayState.Ready(url.trim())
-            else -> httpsUrl(url)?.let { web.open(it) }?.let { PlayState.InParts(it) } ?: PlayState.Failed(MediaFailure.Unreadable)
+            else -> httpsUrl(url)?.let { web.open(it, whole = true) }?.let { PlayState.InParts(it) } ?: PlayState.Failed(MediaFailure.Unreadable)
         }
         send(state)
     }

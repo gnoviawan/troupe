@@ -3,6 +3,7 @@ package dev.usetroupe.android.feature.chat.transcript.media
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -150,6 +151,42 @@ class ClipTest {
         }
         served.close()
         assertTrue(until { closed })
+    }
+
+    private fun served(bytes: ByteArray, called: String, type: String?): Double? {
+        val player = PartsToPlayer(
+            object : MediaParts {
+                override val name = called
+                override val size = bytes.size.toLong()
+                override val mime = type
+
+                override suspend fun read(offset: Long, most: Int) = bytes.copyOfRange(offset.toInt(), minOf(bytes.size.toLong(), offset + most).toInt())
+
+                override suspend fun close() = Unit
+            },
+        )
+        return lengthOf(player.asset).also { player.close() }
+    }
+
+    /** AVFoundation would fetch what it names past the app's own rules, over plain http and from the home network too. */
+    @Test
+    fun aListOfAddressesIsNeverPlayed() {
+        assertEquals(0.5, served(wav(0.5), "sound.wav", "audio/wav"))
+        for (type in listOf("audio/mpegurl", "application/vnd.apple.mpegurl", "audio/x-mpegurl")) assertNull(served(wav(0.5), "sound.m3u8", type), type)
+        assertNull(served(wav(0.5), "sound.wav", "audio/mpegurl"), "the server says it is a list")
+
+        val list = "#EXTM3U\n#EXT-X-TARGETDURATION:5\n#EXTINF:5,\nhttp://127.0.0.1/a.ts\n#EXT-X-ENDLIST\n".encodeToByteArray()
+        for (type in listOf("video/mp4", "audio/mpegurl", null)) assertNull(served(list, "film.mp4", type), "$type")
+        assertNull(lengthOf(assetOf(file("film.m3u8", list))))
+        assertNull(lengthOf(assetOf(file("film.mp4", list), "audio/mpegurl")))
+    }
+
+    @Test
+    fun aListIsKnownByItsFirstBytes() {
+        assertTrue(isPlaylist("#EXTM3U\n#EXTINF:5,".encodeToByteArray()))
+        assertTrue(isPlaylist("\uFEFF\r\n#EXTM3U".encodeToByteArray()))
+        assertFalse(isPlaylist(wav(0.1)))
+        assertFalse(isPlaylist(ByteArray(0)))
     }
 
     @Test

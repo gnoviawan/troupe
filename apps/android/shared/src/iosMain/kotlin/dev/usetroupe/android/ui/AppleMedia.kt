@@ -45,13 +45,13 @@ internal class UrlSessionWebMedia : WebMedia {
         }
     }
 
-    override suspend fun open(url: String): MediaParts? {
+    override suspend fun open(url: String, whole: Boolean): MediaParts? {
         if (!url.startsWith("https://", ignoreCase = true)) return null
         val name = url.substringBefore('#').substringBefore('?').substringAfterLast('/')
         val ranges = WebRanges(url)
         return when (val start = ranges.read(0, FIRST_BYTES)) {
             is WebRange.Part -> WebParts(name, ranges, start)
-            WebRange.OnlyWhole -> downloadFile(url, EXPORT_MAX_BYTES)?.let { WebCopy(name, it) }
+            WebRange.OnlyWhole -> if (whole) downloadFile(url, EXPORT_MAX_BYTES)?.let { WebCopy(name, it) } else null
             WebRange.None -> null
         }.also { if (it !is WebParts) ranges.close() }
     }
@@ -100,7 +100,9 @@ private class WebCopy(override val name: String, file: WebFile) : MediaParts {
 }
 
 /** [VideoReader] over AVFoundation, which reads of an address only what it needs. */
-internal class AssetVideoReader(private val web: WebMedia) : VideoReader {
+internal class AssetVideoReader(web: WebMedia) : VideoReader {
+    private val previews = WebPreviews(web)
+
     override suspend fun ofFile(path: Path): VideoInfo? = look(assetOf(path.toString()))
 
     override suspend fun ofBytes(bytes: ByteArray, mime: String): VideoInfo? = withContext(ioDispatcher) {
@@ -115,7 +117,7 @@ internal class AssetVideoReader(private val web: WebMedia) : VideoReader {
         }
     }
 
-    override suspend fun ofAddress(url: String): VideoInfo? = web.open(url)?.asAsset { look(it) }
+    override suspend fun ofAddress(url: String): VideoInfo? = previews.of(url) { parts -> parts.asAsset { look(it) } }
 
     private suspend fun look(asset: AVURLAsset): VideoInfo? {
         val length = lengthOf(asset)

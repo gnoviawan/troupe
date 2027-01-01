@@ -17,11 +17,19 @@ import platform.Foundation.NSURLErrorCannotOpenFile
 import platform.Foundation.NSURLErrorDomain
 import platform.Foundation.dataWithBytes
 import platform.UniformTypeIdentifiers.UTType
+import platform.UniformTypeIdentifiers.UTTypePlaylist
+import platform.UniformTypeIdentifiers.conformsToType
 import platform.darwin.NSObject
 import platform.darwin.dispatch_get_main_queue
 
 /** What is asked for at once. A computer sends no more than its own step. */
 private const val STEP_BYTES = 512 * 1024
+
+/** Whether a file [starts] as a list of other files. AVFoundation would fetch each of them itself, from wherever the list says. */
+internal fun isPlaylist(starts: ByteArray): Boolean = starts.decodeToString(endIndex = minOf(starts.size, LIST_BYTES)).trimStart('\uFEFF', ' ', '\t', '\r', '\n').startsWith("#EXTM3U")
+
+/** Enough for what [isPlaylist] looks for. */
+internal const val LIST_BYTES = 64
 
 /** Answers AVFoundation's requests for the bytes of a video that no server has. The [asset] does not keep it. */
 internal class PartsToPlayer(private val parts: MediaParts) : NSObject(), AVAssetResourceLoaderDelegateProtocol {
@@ -37,8 +45,10 @@ internal class PartsToPlayer(private val parts: MediaParts) : NSObject(), AVAsse
     @ObjCSignatureOverride
     override fun resourceLoader(resourceLoader: AVAssetResourceLoader, shouldWaitForLoadingOfRequestedResource: AVAssetResourceLoadingRequest): Boolean {
         val request = shouldWaitForLoadingOfRequestedResource
+        val kind = kind()
+        if (kind?.conformsToType(UTTypePlaylist) == true) return false
         request.contentInformationRequest?.let {
-            it.contentType = kind()
+            it.contentType = kind?.identifier
             it.contentLength = parts.size
             it.byteRangeAccessSupported = true
         }
@@ -50,18 +60,21 @@ internal class PartsToPlayer(private val parts: MediaParts) : NSObject(), AVAsse
     }
 
     /** A server often says only that it is some file. */
-    private fun kind(): String? {
+    private fun kind(): UTType? {
         val said = parts.mime?.takeIf { it.startsWith("video/") || it.startsWith("audio/") }?.let(UTType::typeWithMIMEType)
-        return (said?.takeUnless { it.dynamic } ?: UTType.typeWithFilenameExtension(ending))?.identifier
+        return said?.takeUnless { it.dynamic } ?: UTType.typeWithFilenameExtension(ending)
     }
 
     private suspend fun answer(wanted: AVAssetResourceLoadingDataRequest?): Boolean {
         wanted ?: return true
         val end = if (wanted.requestsAllDataToEndOfResource) parts.size else minOf(parts.size, wanted.requestedOffset + wanted.requestedLength)
         while (wanted.currentOffset < end) {
-            val bytes = parts.read(wanted.currentOffset, minOf(end - wanted.currentOffset, STEP_BYTES.toLong()).toInt())
-            if (bytes == null || bytes.isEmpty()) return false
-            wanted.respondWithData(bytes.usePinned { NSData.dataWithBytes(it.addressOf(0), bytes.size.toULong()) })
+            val from = wanted.currentOffset
+            val most = minOf(end - from, STEP_BYTES.toLong()).toInt()
+            // The first look is at two bytes, which do not say yet what it is.
+            val bytes = parts.read(from, if (from == 0L) maxOf(most, minOf(parts.size, LIST_BYTES.toLong()).toInt()) else most)
+            if (bytes == null || bytes.isEmpty() || from == 0L && isPlaylist(bytes)) return false
+            wanted.respondWithData(bytes.usePinned { NSData.dataWithBytes(it.addressOf(0), minOf(bytes.size, most).toULong()) })
         }
         return true
     }
