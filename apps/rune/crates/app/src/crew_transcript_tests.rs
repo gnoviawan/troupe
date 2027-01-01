@@ -392,6 +392,11 @@ fn the_room_of_a_card_is_gone_once_it_was_scrolled_away() {
             assert!(now >= before - 0.5 && now - before < 60.0, "it goes with the wheel: {before} {now}");
             before = now;
         }
+        // It is not there any more on the way back either.
+        rt.update_if(|_, tx| {
+            tx.scroll_to_bottom_instant(ui::chat::scroll_key("crew-mia"));
+            true
+        });
         for _ in 0..30 {
             rt.frame(0.1);
         }

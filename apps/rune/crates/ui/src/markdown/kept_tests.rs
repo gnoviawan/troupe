@@ -117,12 +117,13 @@ fn what_an_answer_looks_like_draws_all_of_it_again() {
 
 #[test]
 fn a_picture_that_comes_and_a_copied_tick_draw_their_words_again() {
-    for (streaming, both) in [(false, 1), (true, 2)] {
+    // Code can be copied once the answer is whole, so nothing asks for the tick before.
+    for (streaming, picture, tick) in [(false, 1, 1), (true, 2, 0)] {
         let mut rt = shows(SAID, streaming);
-        assert_eq!(drawn_after(&mut rt, |s| s.picture = Some(crate::test_image::png())), both);
+        assert_eq!(drawn_after(&mut rt, |s| s.picture = Some(crate::test_image::png())), picture);
         assert!(rt.elements().iter().any(|e| !e.exiting && e.role == "image"));
-        assert_eq!(drawn_after(&mut rt, |s| s.copied = true), both);
-        assert_eq!(drawn_after(&mut rt, |s| s.copied = false), both);
+        assert_eq!(drawn_after(&mut rt, |s| s.copied = true), tick);
+        assert_eq!(drawn_after(&mut rt, |s| s.copied = false), tick);
     }
 }
 
