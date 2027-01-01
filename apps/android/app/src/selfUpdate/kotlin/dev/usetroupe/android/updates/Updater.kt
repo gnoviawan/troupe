@@ -177,15 +177,19 @@ internal class Updater(
         val file = files.ready(release) ?: return resting()
         update.value = Update.Installing(release.version)
         phone.stage(file, release)?.let { return failed(release, it) }
-        val before = memory.read().tried
-        // Before Android has it: from then on this app can end at any moment.
-        memory.change { it.copy(tried = release.versionCode) }
-        if (!stillGoes()) {
-            phone.drop()
-            memory.change { it.copy(tried = before) }
-            return resting()
+        // As one piece: a job that is stopped in between would leave an attempt behind that never was.
+        return withContext(NonCancellable) {
+            val before = memory.read().tried
+            // Before Android has it: from then on this app can end at any moment.
+            memory.change { it.copy(tried = release.versionCode) }
+            if (stillGoes()) {
+                phone.install()?.let { failed(release, it) } ?: Update.Installing(release.version)
+            } else {
+                phone.drop()
+                memory.change { it.copy(tried = before) }
+                resting()
+            }
         }
-        return phone.install()?.let { failed(release, it) } ?: Update.Installing(release.version)
     }
 
     private suspend fun failed(release: Release, why: Why): Update {

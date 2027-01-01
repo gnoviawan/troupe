@@ -9,12 +9,14 @@ import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -104,11 +106,11 @@ class UpdaterTest {
 
     private class Store : DataStore<Preferences> {
         override val data = MutableStateFlow(emptyPreferences())
-        var whileWriting: () -> Unit = {}
+        var onceWritten: suspend () -> Unit = {}
 
         override suspend fun updateData(transform: suspend (t: Preferences) -> Preferences) = transform(data.value).also {
-            whileWriting()
             data.value = it
+            onceWritten()
         }
     }
 
@@ -231,10 +233,31 @@ class UpdaterTest {
     @Test
     fun itLetsGoWhenThePersonIsBackWhileItWritesDownTheAttempt() = test {
         val app = App(this)
-        app.phone.whileStaging = { app.store.whileWriting = { app.phone.moment = app.phone.moment.copy(awayMs = null) } }
+        app.phone.whileStaging = { app.store.onceWritten = { app.phone.moment = app.phone.moment.copy(awayMs = null) } }
         app.job()
         assertEquals(emptyList<Long>(), app.phone.given)
         assertEquals("it does not count as an attempt", Update.Ready(new, byHand = false), app.update)
+    }
+
+    @Test
+    fun aJobThatIsStoppedAtTheLastMomentLeavesNoAttemptBehind() = test {
+        val app = App(this)
+        lateinit var job: Job
+        app.phone.whileStaging = {
+            app.store.onceWritten = {
+                app.phone.moment = app.phone.moment.copy(awayMs = null)
+                job.cancel()
+                yield()
+            }
+        }
+        job = backgroundScope.launch { app.updater.byItself() }
+        runCurrent()
+        assertEquals(emptyList<Long>(), app.phone.given)
+        assertNull("no copy stays with Android", app.phone.staged)
+        app.phone.whileStaging = {}
+        app.store.onceWritten = {}
+        app.leavesForAWhile()
+        assertEquals(listOf(1060L), app.phone.given)
     }
 
     @Test
