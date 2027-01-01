@@ -31,6 +31,8 @@ mod action_tests;
 #[cfg(test)]
 mod fences_tests;
 #[cfg(test)]
+mod kept_tests;
+#[cfg(test)]
 mod links_tests;
 #[cfg(test)]
 mod links_props_tests;

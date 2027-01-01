@@ -43,9 +43,5 @@ pub fn kept_prose<S: 'static>(
     words: impl FnOnce() -> String,
 ) -> El {
     let hooks = &hooks.0;
-    // The probes cover what the hooks answer and the scope what their handlers name. The chips of
-    // members and the font are neither.
-    let names = hooks.mentions.as_ref().map(|names| names.key);
-    let look = (probe::tokens_id(t), hooks.body_font, names, hooks.formulas, hooks.href_as_written);
-    probe::cached(key.to_owned(), key.to_owned(), (of, streaming, look), hooks, || reply_prose(t, key, &words(), streaming, hooks))
+    probe::cached(key.to_owned(), key.to_owned(), (of, streaming, probe::tokens_id(t)), hooks, || reply_prose(t, key, &words(), streaming, hooks))
 }
