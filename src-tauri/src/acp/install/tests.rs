@@ -384,6 +384,44 @@ async fn happy_path_install_activates() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+// ---- The download is the executable itself (#3114) ----
+
+#[tokio::test]
+async fn install_activates_a_bare_executable_without_extracting() {
+    let root = temp_dir("bare-executable");
+    let service = open_service(root.clone()).await;
+    let agent = sample_binary_agent(
+        "bare-agent",
+        &platform_arch_for(&host()),
+        None,
+        "./cli_windows_x64.exe",
+        "https://example.com/windows-x64/cli_windows_x64.exe",
+    );
+    let downloader: Arc<dyn Downloader> = Arc::new(CannedDownloader {
+        bytes: b"MZ the program".to_vec(),
+        filename: "cli_windows_x64.exe".to_string(),
+        fail: false,
+    });
+
+    let outcome = service
+        .install(&agent, &host(), Some(downloader), None)
+        .await
+        .expect("a bare executable installs");
+
+    let program = service.root().join("bare-agent").join("cli_windows_x64.exe");
+    assert_eq!(PathBuf::from(&outcome.command), program);
+    assert_eq!(outcome.args, vec!["acp".to_string()]);
+    assert_eq!(fs::read(&program).unwrap(), b"MZ the program");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(&program).unwrap().permissions().mode();
+        assert_eq!(mode & 0o111, 0o111, "the program must be runnable");
+    }
+    assert_eq!(service.installed_agents()[0].command, outcome.command);
+    let _ = fs::remove_dir_all(root);
+}
+
 // ---- sha256 mismatch (tampered) ----
 
 #[tokio::test]

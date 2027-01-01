@@ -54,8 +54,8 @@ interface RailSectionHeaderProps {
  * button at the end on the row actions' right edge.
  * The row is not focusable; only its buttons are.
  *
- * With `fold`, the label is a disclosure button: a chevron after it shows on
- * hover or focus (and stays while folded), turning down when open. A folded
+ * With `fold`, the label is a disclosure button: the chevron after it always
+ * shows, so the fold is found without a hover, and turns down when open. A folded
  * section shows its row count and `marks` after the label, so folding never
  * hides an agent waiting on the user. Enter or Space toggles; Left folds and
  * Right unfolds, as on a Rail row. The header is not one of the rows Up and
@@ -147,10 +147,8 @@ function FoldLabel({
             aria-hidden="true"
             data-rail-section-chevron
             className={cn(
-              'shrink-0 text-muted-foreground/70 transition-[transform,opacity] duration-150 ease-out motion-reduce:transition-none',
-              open
-                ? 'rotate-90 opacity-0 group-focus-within/section:opacity-100 group-hover/section:opacity-100'
-                : 'opacity-100'
+              'shrink-0 text-muted-foreground transition-transform duration-150 ease-out motion-reduce:transition-none',
+              open && 'rotate-90'
             )}
           />
         </button>

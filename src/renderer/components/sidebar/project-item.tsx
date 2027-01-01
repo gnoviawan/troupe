@@ -170,7 +170,7 @@ export const ProjectItem = memo(function ProjectItem({
             {onToggleChats && !isEditing ? (
               // The icon is the fold toggle: the pointer on it (`group/icon`) or
               // its keyboard focus crossfades the icon for the chevron in the
-              // same 16px box, as the section headers show theirs. Its `after:`
+              // same 16px box. Its `after:`
               // hit area is 24 x 24, inside the row's 12px inset and 8px gap.
               <button
                 type="button"

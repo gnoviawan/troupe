@@ -180,10 +180,12 @@ pub fn body(
     } else {
         row()
             .w_full()
-            .px(14.0)
+            .pl(14.0)
+            .pr(4.0)
             .gap(6.0)
             .pb(10.0)
             .children(footer_items)
+            .child(collapse_sections(s, t))
     };
     col()
         .w_full()
@@ -192,6 +194,28 @@ pub fn body(
         // The rail scrolls with no bar, open or collapsed.
         .child(body.key("rail-scroll").no_bar())
         .child(footer)
+}
+
+/// The footer's Collapse all at its right end, centred under the section headers' `+` buttons.
+/// The space after it gives way first, so the 180 px minimum rail holds all five buttons. The
+/// collapsed rail has none: it shows every section.
+fn collapse_sections(s: &State, t: &'static Tokens) -> El {
+    let folded = s.all_rail_sections_folded();
+    let filtering = s.rail.filter.is_some();
+    let label = if folded { "Show sections again" } else { "Collapse all sections" };
+    let button = shell::rail_button(t, glyph("ChevronsDownUp"), label, 28.0, 14.0, folded)
+        .key("rail-collapse-sections")
+        .disabled(filtering)
+        .opacity(if filtering { 0.4 } else { 1.0 })
+        .on_press(|s: &mut State| s.toggle_all_rail_sections());
+    // `rail_button` draws pressed as the hover wash, which cannot say "folded" under a pointer.
+    let keycap = t.colors.rail_keycap_fill;
+    let button = if folded {
+        ui::paint::shadows(button.fill(keycap).hover(keycap), &t.shadows.rail_keycap_shadow)
+    } else {
+        button
+    };
+    row().grow(1.0).min_w(0.0).child(el().grow(1.0)).child(button).child(el().w(12.0).shrink().min_w(0.0))
 }
 
 /// The region key of the rail's cached lists.
@@ -266,7 +290,7 @@ fn lists<'a>(s: &'a State, t: &'static Tokens, collapsed: bool, still: bool, add
     // section, as a parked computer's projects do, so folding it hides them and
     // switching computers does not move them. New folder group stays in the
     // Projects `+` menu.
-    let groups_in_section = has_groups && !s.fleet.parked.is_empty();
+    let groups_in_section = has_groups && !s.rail_has_groups_section();
     // Section folds (`rail_sections`): a folded section's rows are not drawn, so Up and Down
     // skip them. The collapsed rail and the filter hold every section open.
     let projects_open = s.rail_section_open(crate::rail_sections::PROJECTS, collapsed);

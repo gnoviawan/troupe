@@ -435,6 +435,23 @@ fn the_rail_section_folds_its_hosts_on_a_chat_rows_measures() {
 }
 
 #[test]
+fn the_folded_rail_section_says_how_many_hosts_are_connected() {
+    let mut rt = hosts_workspace(library());
+    tap(&mut rt, "rail-section-toggle-ssh");
+    rt.frame(1.0);
+    rt.frame(2.0);
+    assert!(!present(&rt, "rail-section-connected-ssh"));
+    rt.update(|s, _| {
+        s.ssh_connect("lab");
+        s.ssh.model.sessions.last_mut().expect("a session").status = model::ssh::Status::Connected;
+    });
+    rt.frame(3.0);
+    rt.frame(4.0);
+    let mark = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("rail-section-connected-ssh")).expect("the mark");
+    assert_eq!(mark.label.as_deref(), Some("1 connected"));
+}
+
+#[test]
 fn the_rail_marks_the_open_host_until_snapshots_covers_it() {
     let mut rt = hosts_workspace(library());
     let t = rt.state.tokens();
