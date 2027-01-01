@@ -47,7 +47,8 @@ fn the_last_word_waits_until_it_is_whole() {
     }
 }
 
-/// Wherever the chunks of a secret are cut, no part of it shows.
+/// Wherever the chunks of a secret are cut and however often the words are
+/// sent, no part of it shows: here they are checked after each letter.
 #[test]
 fn no_part_of_a_secret_shows_while_it_is_written() {
     let far = format!("{}The key is ", "Nothing here. ".repeat(1000));
@@ -57,6 +58,11 @@ fn no_part_of_a_secret_shows_while_it_is_written() {
         ("パスワード password：", "hunter2", "です。 "),
         ("Go to ", "https://ana:pässwörd庫@shop.id", " now. "),
         ("", "-----BEGIN", " PRIVATE KEY----- MIIB "),
+        ("Password\n", "kopisusu", " \n"),
+        ("API key\n", "f00dBabe1234cafe99", "\n"),
+        ("Kata sandi WiFi: ", "kopisusu88", " ya. "),
+        ("The PIN is ", "4821", " for now. "),
+        ("Send it with Bearer ", "a1B2c3D4e5F6g7H8", " in it. "),
         (far.as_str(), "sk-live-a1B2c3D4e5F6g7H8", " is it. "),
     ];
     for (before, secret, after) in cases {
