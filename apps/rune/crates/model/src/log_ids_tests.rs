@@ -1,4 +1,4 @@
-use super::redact_session_id;
+use super::{redact_in, redact_session_id};
 
 #[path = "log_scan.rs"]
 mod log_scan;
@@ -9,6 +9,13 @@ fn an_id_is_cut_to_its_first_eight_characters() {
     assert_eq!(redact_session_id("日本語のチャットです"), "日本語のチャット…");
     assert_eq!(redact_session_id("chat-1"), "chat-1");
     assert_eq!(redact_session_id("12345678"), "12345678");
+}
+
+#[test]
+fn an_id_in_an_error_is_cut_too() {
+    let error = "no session 0197a3c1-secret-name (0197a3c1-secret-name)";
+    assert_eq!(redact_in(error, "0197a3c1-secret-name"), "no session 0197a3c1… (0197a3c1…)");
+    assert_eq!(redact_in(error, ""), error);
 }
 
 /// The end of this log goes into public bug reports. The scan reads the source, so a new line that names a whole chat id
@@ -31,6 +38,8 @@ fn the_scan_tells_a_whole_id_from_a_cut_one() {
         r#"log::warn!("a (b {session})");"#,
         r#"tracing::warn!(session_id = %sid.session_id, "refused");"#,
         r#"warn!(session_id, "refused");"#,
+        r##"log::info!(r#"open "{session_id}""#);"##,
+        r#"log::info!(r"open {session_id}");"#,
         "info!(\n    \"open {} of {}\",\n    &chat_id.clone(),\n    host\n);",
     ] {
         assert!(whole(bad), "{bad}");

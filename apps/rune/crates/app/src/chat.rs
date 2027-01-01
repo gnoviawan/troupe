@@ -3,7 +3,7 @@
 //! each session event the link delivers becomes a `model::acp` event. A chat the launcher
 //! started is installed here from the launch.
 
-use model::log_ids::redact_session_id;
+use model::log_ids::{redact_in, redact_session_id};
 use std::collections::{BTreeMap, BTreeSet};
 
 use client::cursor::Cursor;
@@ -323,7 +323,7 @@ impl State {
                 return;
             }
             Err(e) => {
-                log::warn!("[chat] reading the history of {session_id} failed: {}: {}", e.code, e.message, session_id = redact_session_id(&session_id));
+                log::warn!("[chat] reading the history of {session_id} failed: {}: {}", e.code, redact_in(&e.message, &session_id), session_id = redact_session_id(&session_id));
                 self.session.chat.requested.remove(&session_id);
                 return;
             }
@@ -641,7 +641,7 @@ impl State {
                 DispatchOutcome::Uncertain { message: e.message, outcome_unknown: e.code == "outcome_unknown" }
             }
             Err(e) => {
-                log::warn!("[chat] the prompt for {session_id} was refused: {}: {}", e.code, e.message, session_id = redact_session_id(&session_id));
+                log::warn!("[chat] the prompt for {session_id} was refused: {}: {}", e.code, redact_in(&e.message, &session_id), session_id = redact_session_id(&session_id));
                 let agent_dead = AGENT_DEAD.iter().any(|m| e.message.contains(m));
                 DispatchOutcome::Failed { message: e.message, agent_dead, code: Some(e.code) }
             }

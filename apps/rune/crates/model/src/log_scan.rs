@@ -37,7 +37,8 @@ pub fn whole_ids_in(source: &str, names: &[&str]) -> Vec<String> {
     };
     let whole = |args: &[String]| {
         args.iter().enumerate().any(|(at, arg)| {
-            if arg.starts_with('"') {
+            // Also a raw string: `r"…"`, `r#"…"#`.
+            if arg.trim_start_matches(['r', '#']).starts_with('"') {
                 // `{name}` in the text, unless an argument of that name cuts it.
                 return captures(arg).iter().any(|name| {
                     let cut = |other: &String| other.split_once('=').is_some_and(|(n, v)| n.trim() == *name && v.contains("redact"));

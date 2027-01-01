@@ -11,6 +11,15 @@ pub fn redact_session_id(id: impl AsRef<str>) -> String {
     }
 }
 
+/// `text`, an error of the host or the agent, with every `id` in it cut like that.
+#[must_use]
+pub fn redact_in(text: &str, id: impl AsRef<str>) -> String {
+    match id.as_ref() {
+        "" => text.to_owned(),
+        id => text.replace(id, &redact_session_id(id)),
+    }
+}
+
 #[cfg(test)]
 #[path = "log_ids_tests.rs"]
 mod tests;

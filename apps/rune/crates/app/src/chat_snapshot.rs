@@ -7,7 +7,7 @@
 //! resend ladder, and again when the link is live. Port of
 //! `installTransportRecovery` and `setReconnecting` in the React store.
 
-use model::log_ids::redact_session_id;
+use model::log_ids::{redact_in, redact_session_id};
 use std::collections::BTreeMap;
 
 use client::link::Status;
@@ -87,7 +87,7 @@ impl State {
 
     /// The host refused the session. The transcript stays; the chat says why.
     pub(crate) fn session_lost(&mut self, session_id: &str, error: &WsError) {
-        log::warn!("[chat] session {session_id} was refused: {}: {}", error.code, error.message, session_id = redact_session_id(&session_id));
+        log::warn!("[chat] session {session_id} was refused: {}: {}", error.code, redact_in(&error.message, &session_id), session_id = redact_session_id(&session_id));
         let Some(session) = self.session.chat.acp.sessions.get_mut(session_id) else {
             return;
         };
