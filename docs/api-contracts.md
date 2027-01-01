@@ -2536,10 +2536,21 @@ A word that the host does not know counts as `everyone`. Without a lead such a m
 with `CREW_GROUP_NEEDS_MENTION`. The message of a routine, a hand-off and a reply never go to everyone.
 
 A turn is `quiet: true` when it ended and nothing of it belongs in the conversation: its member
-passed, was busy or paused, or the turn failed before it said, asked or handed on anything. Its
+passed, could not begin, or the turn ended before it said or did anything. Its
 `state` is `done`, `failed` or `stopped`. It has no `text` and no `saidRev`, and cannot be retried.
 A client draws nothing for it. `quiet` comes with the end of the turn and never goes. Late work
 (`follows`) can be quiet too, when all its member came back to is that it has nothing to add.
+
+A turn that left something else than words is not quiet, also when its member passed: it made a
+file, changed the member's notes, suggested or saved a skill, proposed a routine, asked, handed
+work on, began a job, or did something without asking that does not only read. It ends like every
+turn, with no `text` when it said nothing, and the message is taken when it is `done`. The host
+looks for files when the turn is over, so one that passed can stay `running` for up to 2 seconds
+more.
+
+A member that works in one other place gets its turn at once. One that cannot begin gets no turn
+later, and reads the message with its next one: it works in this very chat or on 2 turns already,
+has `oneAtATime` and is busy, or is paused. One that waits for a place on the host stays `queued`.
 
 When no member took the message, the lead gets one more turn on it, with the same `requestId` and
 without `mayPass`. It comes once for a message, and not after a person stopped one of the turns or
@@ -2612,8 +2623,9 @@ How it runs:
   sub-agents). Among equals the oldest goes first. After 24 hours a turn fails with
   `waited_too_long`, or with `no_free_place` when it waited for the host.
 - **The last place is a person's:** what the host starts by itself leaves one place of its member
-  and one of the host free. An idea without a place stays a suggestion, and the news of a
-  sub-agent is told when a place gets free.
+  and one of the host free. A turn with `mayPass` leaves one of the host free, unless it is the
+  lead's, but takes the second place of its member. An idea without a place stays a suggestion,
+  and the news of a sub-agent is told when a place gets free.
 - **Waiting for the person:** a turn that has an open approval or question gives its place back
   and goes on with the answer at once, before all that is queued. Until one of them is done there
   may then be more at work than the number above. Nothing is ended to make room.

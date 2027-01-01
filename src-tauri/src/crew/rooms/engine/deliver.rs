@@ -21,9 +21,10 @@
 //! | # | What | Told | A host that stops here |
 //! |---|------|------|------------------------|
 //! | 0 | The message is posted with a turn for each who hears it | `answer_due` on the message, `may_pass` on the turns, all at once | Starts the turns that are queued |
-//! | 1 | The member is paused or busy: it is let go and reads the message later. Only for a place on the host it waits | `stopped` and `quiet`, without `started_at` | As 0 for the others |
-//! | 6 | A person can read its first words, or it asks the person something | `spoke`, `asked` | As 2. The turn is `quiet` when it has neither, handed nothing on and began no job |
-//! | 7 | It passes, or ends before it said or did anything | `quiet`, with no text and no `posted_rev` | As 6 |
+//! | 1 | The member is paused or has no place for it: it is let go and reads the message later. Work in one other place is no reason. Only for a place on the host it waits | `stopped` and `quiet`, without `started_at` | As 0 for the others |
+//! | 6 | A person can read its first words, or it does something a person should see: asks, suggests a skill or a routine, changes something without asking | `spoke`, `did_more` | As 2. The turn is `quiet` when it has neither, handed nothing on and began no job |
+//! | 7 | It ends without words. What it made and noted is looked for, for a moment | `did_more` when there is something | As 6. Files that are found only at the next start leave it `quiet` |
+//! | 7 | It passed, or ended before it said or did anything | `quiet`, with no text and no `posted_rev` | - |
 //! | 9 | All of them are over and nobody took the message: one ordinary turn for the lead | `answer_due` goes as that turn is queued, in one transaction | Queues it at its next start. It runs as in the table above and is queued once |
 //!
 //! A person's Stop on one of them, or on the message, takes `answer_due` away with
