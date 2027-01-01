@@ -59,16 +59,18 @@ export const told = (rows) =>
     .join(' // ')
     .slice(0, 900)
 
+/** Whether `row` of the talk is what `want` says, which is written as in `talkEnds`. */
+export const fits = (row, want) =>
+  row !== undefined &&
+  row.routine === want.routine &&
+  row.who === (want.who ?? null) &&
+  row.words.includes(want.says ?? '')
+
 /**
  * Waits until the end of the talk is `ends`: a line `{ routine }`, a turn `{ who, says }` or words of
  * the person `{ says }`. With `all` nothing else may stand in it.
  */
 export async function talkEnds(ends, { all = false, timeoutMs = 60_000 } = {}) {
-  const fits = (row, want) =>
-    row !== undefined &&
-    row.routine === want.routine &&
-    row.who === (want.who ?? null) &&
-    row.words.includes(want.says ?? '')
   const deadline = Date.now() + timeoutMs
   for (;;) {
     const rows = await talk()

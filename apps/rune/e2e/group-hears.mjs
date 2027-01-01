@@ -35,7 +35,17 @@ import {
   waitForComposerReady,
   writeInGroup
 } from './drive-lib.mjs'
-import { createGroup, hire, PEOPLE, talk, talkEnds, toCrew, told, WINDOW } from './group-lib.mjs'
+import {
+  createGroup,
+  fits,
+  hire,
+  PEOPLE,
+  talk,
+  talkEnds,
+  toCrew,
+  told,
+  WINDOW
+} from './group-lib.mjs'
 
 const STALL = 'stall'
 const ROW = `crew-rail-group-${STALL}`
@@ -54,6 +64,8 @@ const VAN = 'Is the van back?'
 const BOARD = 'What goes on the board today?'
 const LIST = 'We need the packing list for Friday.'
 const PRICES = 'We need the new prices for the shop.'
+const KEYS = 'Who has the keys of the van?'
+const SIGN = 'And what do we write on the sign?'
 const ALL = [ORDER, CUPS, LIDS, JAR, CAKE, LIST, PRICES, DOOR, CLOSE, VAN, BOARD]
 
 /** Fails when what a teammate passes with is on screen, or one of the two pieces it is written in. */
@@ -79,13 +91,11 @@ function after(id, rows) {
 const who = (rows) => rows.map((row) => row.who ?? 'you').join(', ')
 
 /**
- * Waits until nobody is at work on a message and exactly `ends` came after the row `from`, in any order
- * of those who answer. The word that passes may not show for a moment meanwhile. Rows are found by their
- * id and not counted: in a long talk those far above are not in the tree.
+ * Waits until nobody is at work on a message and exactly `ends` came after the row `from`, first the
+ * message and the rest in any order. The word that passes may not show for a moment meanwhile. Rows are
+ * found by their id and not counted: in a long talk those far above are not in the tree.
  */
 async function leaves(from, ends, timeoutMs = 90_000) {
-  const [asks, ...answers] = ends
-  const turned = [asks, ...[...answers].reverse()]
   const deadline = Date.now() + timeoutMs
   for (;;) {
     await noWord()
@@ -94,12 +104,11 @@ async function leaves(from, ends, timeoutMs = 90_000) {
       findElement(elements, one)
     )
     const rows = after(from, await talk())
-    const isThere = async (order) =>
-      talkEnds(order, { timeoutMs: 0 }).then(
-        () => rows.length === ends.length,
-        () => false
-      )
-    if (!isOpen && ((await isThere(ends)) || (await isThere(turned)))) return rows
+    const isAll =
+      rows.length === ends.length &&
+      fits(rows[0], ends[0]) &&
+      ends.every((want) => rows.some((row) => fits(row, want)))
+    if (!isOpen && isAll) return rows
     if (Date.now() >= deadline) {
       const state = isOpen ? 'somebody is still at work' : 'nobody is at work'
       throw new Error(`${state}, and the message left ${who(rows)}: ${told(rows)}`)
@@ -467,6 +476,51 @@ async function onlyTheLead() {
   })
 }
 
+/** In Shop team, where Ana and Bo are: the talk of Stall is as long as it may be to be all in the tree. */
+async function twoInARow() {
+  await proves(
+    'ask again while they still read the first message: Bo answers the one, Ana the other',
+    async () => {
+      await clickKey('crew-rail-group-shop-team')
+      await poll('the talk of Shop team', { key: 'crew-group-transcript' }, 20_000)
+      await groupAtRest()
+      const team = ['ana', 'bo']
+      const from = await send(`[FITS:couriers] [PASS_AFTER:15] [ANSWER_AFTER:15] ${KEYS}`)
+      await readBy('Ana and Bo are')
+      for (const end = Date.now() + 10_000; asked(KEYS).length < 2; await sleep(100))
+        if (Date.now() > end) throw new Error('not both were asked')
+      const next = await send(`[FITS:captions] [PASS_AFTER:2] [ANSWER_AFTER:2] ${SIGN}`)
+      await poll('the second message', { role: 'text', contains: SIGN }, 10_000)
+      const [first, second] = after(from, await talk())
+      if (first?.id !== next || !second?.words.includes(SIGN))
+        throw new Error(`the two messages do not stand alone: ${told(after(from, await talk()))}`)
+      if (asked(SIGN).length > 0) throw new Error('they did not read the first message any more')
+      const reading = await snapSettled('shop-team-two-messages')
+      const ends = [
+        { says: KEYS },
+        { says: SIGN },
+        { who: 'Bo', says: KEYS },
+        { who: 'Ana', says: SIGN }
+      ]
+      await leaves(from, ends)
+      await sleep(8_000)
+      await leaves(from, ends, 1_000)
+      for (const words of [KEYS, SIGN]) {
+        onlyAsked(words, team)
+        allHeard(words)
+        steppedIn(words, [])
+      }
+      await goesRed('a second message that Bo takes', /the message left you, .*Ana/, () =>
+        leaves(from, [...ends.slice(0, 3), { who: 'Bo', says: SIGN }], 1_000)
+      )
+      await goesRed('one that Ana alone hears', /went to ana, bo, not to ana/, () =>
+        onlyAsked(SIGN, ['ana'])
+      )
+      return `${reading}, ${await snapSettled('shop-team-both-answered')}`
+    }
+  )
+}
+
 export async function everyoneHears() {
   await oneRole()
   await twoRolesOrNone()
@@ -474,4 +528,5 @@ export async function everyoneHears() {
   await onlySome()
   await busy()
   await onlyTheLead()
+  await twoInARow()
 }
