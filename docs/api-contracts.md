@@ -2576,7 +2576,8 @@ has `oneAtATime` and is busy, or is paused. One that waits for a place on the ho
 
 When no member took the message, the lead gets one more turn on it, with the same `requestId` and
 without `mayPass`. It comes once for a message, and not after a person stopped one of the turns or
-the message, or took the message back.
+the message, or took the message back. It is queued in the same delta of the group's watch that has
+the last `quiet: true`. Only when the host could not save it at that moment does it come later.
 
 Members pass with the word `<pass/>`. The host keeps it from `text` and from `live`. It stands only
 in the member's own transcript of the chat it has for the group.
