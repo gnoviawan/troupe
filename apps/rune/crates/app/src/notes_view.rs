@@ -263,12 +263,12 @@ pub fn panel(s: &State, t: &'static Tokens, chat: Option<&str>, phone: bool) -> 
                 .wrap(),
         );
     };
-    if s.session.chat.notes.is_unreadable(chat) {
+    if s.notes_unreadable(chat) {
         return col().w_full().grow(1.0).min_h(0.0).center().child(
             text("Couldn't load notes").font(TEXT_XS_MEDIUM).color(c.foreground),
         );
     }
-    if s.session.chat.notes.is_loading(chat) {
+    if s.notes_loading(chat) {
         return col().w_full().grow(1.0).min_h(0.0).center().child(
             text("Loading notes…").font(TEXT_XS).color(c.muted_foreground),
         );
@@ -433,7 +433,7 @@ pub(crate) fn minimap_rail(s: &State, t: &'static Tokens, chat: &str) -> Option<
         let height = RAIL_WIDTH + STACK_OFFSET * (group.len() - 1) as f32;
         let mut spot = el().w(RAIL_WIDTH).h(height).mt(-RAIL_WIDTH / 2.0);
         for (n, dot) in group.into_iter().enumerate() {
-            let Some(note) = notes::find_note(notes, &dot.note_id) else { continue };
+            let Some(note) = notes::find_note(&notes, &dot.note_id) else { continue };
             spot = spot.child(rail_dot(t, chat, note).pin(Some(0.0), Some(STACK_OFFSET * n as f32), None, None));
         }
         rail = rail.child(spot);

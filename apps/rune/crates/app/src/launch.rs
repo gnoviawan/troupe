@@ -3,6 +3,7 @@
 //! picked agent and create a session, then open its tab and send the draft through
 //! `model::acp` as a chat's composer does.
 
+use model::log_ids::redact_session_id;
 use model::acp::Event;
 use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsRequestType};
@@ -289,7 +290,7 @@ impl State {
             && matches!(checkout, crate::worktree_launch::Checkout::Current)
             && let Some((session_id, agent_id)) = self.claim_warm_chat(&launch)
         {
-            log::info!("[launch] chat {session_id} on warm agent {agent_id}");
+            log::info!("[launch] chat {session_id} on warm agent {agent_id}", session_id = redact_session_id(&session_id));
             self.install_claimed_chat(&session_id, &launch);
             // The send already carries the contexts; a later relink must not reuse them.
             self.session.composer.launch_chats = None;
@@ -317,7 +318,7 @@ impl State {
         let Some((session_id, agent_id)) = self.claim_warm_chat(&launch) else {
             return false;
         };
-        log::info!("[launch] chat {session_id} on warm agent {agent_id}");
+        log::info!("[launch] chat {session_id} on warm agent {agent_id}", session_id = redact_session_id(&session_id));
         let Some(launch) = self.session.composer.launching.take() else {
             return false;
         };
@@ -561,7 +562,7 @@ impl State {
         let Some(launch) = self.session.composer.launching.take() else {
             return;
         };
-        log::info!("[launch] chat {session_id} on agent {agent_id}");
+        log::info!("[launch] chat {session_id} on agent {agent_id}", session_id = redact_session_id(&session_id));
         self.install_launched_chat(&session_id, &agent_id, &launch);
         // The modes, models and options the agent advertised with the session.
         let created = json!({
@@ -689,7 +690,7 @@ impl State {
             self.session.workspace
                 .step(model::workspace::Event::AddAgentChatTab(session_id.clone(), launch.pane.clone()));
         } else {
-            log::warn!("[launch] {} is not on screen; chat {session_id} opens from the rail", launch.project_id);
+            log::warn!("[launch] {} is not on screen; chat {session_id} opens from the rail", launch.project_id, session_id = redact_session_id(&session_id));
         }
         self.request_launch_focus(&session_id);
         self.send_launch(session_id, launch.send);
@@ -705,7 +706,7 @@ impl State {
             self.new_chat.quick = Some(QuickView::Chat(session_id.clone()));
             self.request_launch_focus(&session_id);
         } else {
-            log::info!("[launch] the quick chat view closed; quick chat {session_id} opens from the rail");
+            log::info!("[launch] the quick chat view closed; quick chat {session_id} opens from the rail", session_id = redact_session_id(&session_id));
         }
         self.send_launch(session_id, launch.send);
     }

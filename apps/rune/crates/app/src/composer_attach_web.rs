@@ -234,7 +234,7 @@ pub fn install_drop(wake: Waker) {
             log::info!("[composer] a file drop landed outside a composer");
             return;
         };
-        log::info!("[composer] {} file(s) dropped on {}", files.len(), host.key());
+        log::info!("[composer] {} file(s) dropped on {}", files.len(), host.log_key());
         let Some(wake) = WAKE.with(|w| w.borrow().clone()) else { return };
         read_into(Arrival { host: Some(host), epoch, ..Arrival::default() }, files, DROPS.with(Rc::clone), wake);
     });

@@ -133,6 +133,12 @@ impl Host {
         self.step(Event::Command(Command::Call { call, kind, payload, ledgered: true }))
     }
 
+    /// The host's answer to the last write: its first run still goes on.
+    fn still_running(&mut self) {
+        let id = self.request("write")["id"].clone();
+        self.frame(json!({ "id": id, "success": true, "data": { "receipt": "in_progress" } }));
+    }
+
     /// The socket dies with `minutes` until the next one is up. What of `kind` goes out on it, and the replies.
     fn come_back_after(&mut self, minutes: u64, kind: &str) -> (usize, Vec<Output>) {
         let before = self.sent.iter().filter(|frame| frame["type"] == kind).count();
@@ -208,10 +214,39 @@ fn a_command_that_still_ran_a_while_ago_is_asked_about_again() {
     host.connect();
     host.attach();
     host.call(7, WebTerminalRequestType::Write, json!({ "terminalId": "term-1", "data": "x" }));
-    pass_minutes(45);
-    let id = host.request("write")["id"].clone();
-    host.frame(json!({ "id": id, "success": true, "data": { "receipt": "in_progress" } }));
     assert_eq!(host.come_back_after(45, "write"), (1, vec![]));
+    host.still_running();
+    assert_eq!(host.come_back_after(45, "write"), (1, vec![]));
+}
+
+/// The host said so before the computer slept, and the answer is read an hour later: by then the host can have
+/// forgotten the command.
+#[test]
+fn an_old_answer_that_a_command_still_runs_is_not_taken_for_a_new_one() {
+    let mut host = Host::new();
+    host.connect();
+    host.attach();
+    host.call(7, WebTerminalRequestType::Write, json!({ "terminalId": "term-1", "data": "x" }));
+    pass_minutes(61);
+    host.still_running();
+    let (again, replies) = host.come_back_after(0, "write");
+    assert_eq!((again, replies.len()), (0, 1));
+}
+
+/// The computer sleeps in the second before the app asks again, and the socket still looks alive after it.
+#[test]
+fn a_command_that_waits_to_ask_again_is_given_up_after_an_hour_too() {
+    let mut host = Host::new();
+    host.connect();
+    host.attach();
+    host.call(7, WebTerminalRequestType::Write, json!({ "terminalId": "term-1", "data": "x" }));
+    host.still_running();
+    let sent = host.sent.len();
+    pass_minutes(61);
+    host.now += 2.0;
+    let out = host.step(Event::Tick);
+    assert!(host.sent[sent..].iter().all(|frame| frame["type"] != "write"), "sent again");
+    assert!(matches!(&out[..], [Output::Reply { call: 7, result: Err(error) }] if error.code == "OUTCOME_UNKNOWN"), "{out:?}");
 }
 
 #[test]
@@ -223,6 +258,40 @@ fn a_refusal_for_the_current_attach_loses_the_terminal() {
     let out = host.frame(json!({ "id": id, "success": false, "error": "no", "code": "FORBIDDEN" }));
 
     assert!(matches!(&out[..], [Output::Lost { terminal_id, .. }] if terminal_id == "term-1"));
+}
+
+/// A host after an update can answer in a way this client can't read. The request ends all the
+/// same, and says that nobody knows whether it ran.
+#[test]
+fn a_terminal_reply_no_type_reads_still_ends_its_request() {
+    for (reply, result) in [
+        (json!({ "success": true }), Ok(Value::Null)),
+        (json!({ "success": "no", "code": "NEW_CODE", "error": "why" }), Err("NEW_CODE")),
+        (json!({ "success": false }), Err("OUTCOME_UNKNOWN")),
+        (json!({}), Err("OUTCOME_UNKNOWN")),
+    ] {
+        let mut host = Host::new();
+        host.connect();
+        let kind = troupe_protocol::terminal::WebTerminalRequestType::CommandEditorSubmit;
+        host.step(Event::Command(Command::Call { call: 7, kind, payload: json!({}), ledgered: false }));
+        let mut frame = reply.clone();
+        frame["id"] = host.request("command_editor_submit")["id"].clone();
+        let out = host.frame(frame);
+        let [Output::Reply { call: 7, result: got }] = &out[..] else { panic!("{reply}: {out:?}") };
+        assert_eq!(got.as_ref().map_err(|error| error.code.as_str()), result.as_ref().map_err(|code| *code), "{reply}");
+    }
+}
+
+/// The terminal's output came before the answer: it is attached.
+#[test]
+fn an_attach_answered_without_data_still_counts() {
+    let mut host = Host::new();
+    host.connect();
+    let id = host.attach();
+    assert_eq!(host.frame(json!({ "id": id, "success": true })), vec![]);
+    let sent = host.sent.len();
+    host.frame(json!({ "type": "gap", "terminalId": "term-1", "lastSeq": 3 }));
+    assert_eq!(host.sent.len(), sent + 1, "and it can ask for what it missed");
 }
 
 /// The app attaches a lost terminal again from where its output stands, or the text would show twice.

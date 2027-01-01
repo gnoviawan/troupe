@@ -225,7 +225,15 @@ impl Store {
                 if current.phase != Phase::Submitting {
                     return false;
                 }
-                self.write(id, Session { mode: Mode::Editor, phase: Phase::AtPrompt, committed_submit: false, ..current });
+                let refused = Session { phase: Phase::AtPrompt, committed_submit: false, ..current };
+                // A full-screen program keeps the keys. Its end opens the editor, as when it
+                // starts over a mounted one.
+                let next = if refused.alternate_screen {
+                    Session { held_prompt_generation: refused.held_prompt_generation.or(refused.prompt_generation), ..refused }
+                } else {
+                    Session { mode: Mode::Editor, ..refused }
+                };
+                self.write(id, next);
                 true
             }
             RpcResult::Partial => {

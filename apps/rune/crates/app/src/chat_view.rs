@@ -1,6 +1,7 @@
 //! What a chat tab draws: the transcript of its session from `State::chat` with the chat's
 //! composer under it, and the full-window table above everything.
 
+use model::log_ids::redact_session_id;
 use std::rc::Rc;
 
 use model::workspace::Tab;
@@ -52,7 +53,7 @@ pub(crate) fn lenses() -> Lenses<State> {
         note_flash: |s: &State, _| s.session.chat.notes.flash.clone(),
         note_marks: |s: &State, session_id| {
             let messages = s.session.chat.acp.messages.get(session_id).map_or(&[][..], Vec::as_slice);
-            model::notes::note_marks(s.notes_of(session_id), messages, s.session.chat.acp.history_complete(session_id))
+            model::notes::note_marks(&s.notes_of(session_id), messages, s.session.chat.acp.history_complete(session_id))
         },
         message_sheet: |s: &mut State, _, sheet| s.open_message_sheet(sheet),
         keeps_notes: |s: &State, session_id| s.keeps_notes(session_id),
@@ -446,7 +447,7 @@ impl State {
         };
         // `retryWireBlocks` reads the mentioned canvas layers again; Retry runs once they are back.
         let Some(canvas) = self.retry_canvas(session_id, false, &display) else { return };
-        let wire = ui::composer::retry_wire_blocks_with_notes(&display, &framed, self.notes_of(session_id), canvas.as_ref());
+        let wire = ui::composer::retry_wire_blocks_with_notes(&display, &framed, &self.notes_of(session_id), canvas.as_ref());
         if wire.is_empty() {
             self.toast_error("Nothing left to retry", "The prompt only mentioned a note that was deleted.");
             return;
@@ -454,7 +455,7 @@ impl State {
         if let Some(error) = self.session.chat.acp.sessions.get(session_id).and_then(|s| s.last_error.clone().flatten()) {
             self.session.chat.reader.dismissed_error.insert(session_id.to_owned(), error);
         }
-        log::info!("[chat] retry the last turn of {session_id}");
+        log::info!("[chat] retry the last turn of {session_id}", session_id = redact_session_id(&session_id));
         self.acp_step(model::acp::Event::SendPromptBlocks(session_id.to_owned(), wire, Some(model::acp::prompt::SendOptions { display_blocks: Some(display), ..Default::default() })));
         // The new bubble shows pathless chips: it keeps the restored paths for the next Retry.
         let last = self.session.chat.acp.messages.get_mut(session_id).and_then(|messages| {

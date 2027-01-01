@@ -142,6 +142,7 @@ vi.mock('@/lib/api', async (importActual) => {
 })
 
 import { invoke } from '@tauri-apps/api/core'
+import { renderHook } from '@testing-library/react'
 import {
   _clearPayloadCacheForTesting,
   type AgentSwitchRecord,
@@ -158,6 +159,7 @@ import {
 } from '@/lib/acp-transport'
 import { logFrontendError } from '@/lib/log-api'
 import { mockAcpSession } from '@/lib/test-utils/acp'
+import { quickAddDrafts } from '@/lib/thread-notes/quick-add-drafts'
 import { detachedReuseKey } from '@/stores/acp-reuse-keys'
 import {
   _addEphemeralSessionIdForTesting,
@@ -180,6 +182,10 @@ import {
   useAcpStore
 } from '@/stores/acp-store'
 import { switchAccepted } from '@/stores/acp-store/switch-accepted'
+import { useThreadNotes } from '@/stores/conversation-notes'
+import { useQuickChatStore } from '@/stores/quick-chat-store'
+import { _resetThreadNotesForTesting, useThreadNotesStore } from '@/stores/thread-notes-store'
+import { switchedElsewhere } from './followed-switches'
 import { applyOptionValues, spliceSwitchTranscript } from './helpers'
 import {
   activeWirePromptTurns,
@@ -317,6 +323,40 @@ describe('switchAgent (story 3)', () => {
     })
   }
 
+  it.each([
+    false,
+    true
+  ])('notes from before the switch show in the new chat (quick chat: %s)', async (quick) => {
+    mockHappyPathInvoke()
+    if (quick) {
+      useAcpStore.setState((s) => ({
+        sessions: {
+          ...s.sessions,
+          's-old': { ...s.sessions['s-old'], projectId: '__unassigned__', kind: 'quick' }
+        },
+        sessionIndex: s.sessionIndex.map((e) => ({ ...e, projectId: '__unassigned__' }))
+      }))
+    }
+    _resetThreadNotesForTesting()
+    const store = useThreadNotesStore.getState()
+    store.addFreeformNote('s-old', 'before')
+    // The new chat is on screen while its first message is still on the way.
+    const answer = vi.mocked(invoke).getMockImplementation()
+    let onScreen: string[] = []
+    vi.mocked(invoke).mockImplementation(async (command: string, ...args) => {
+      if (command === 'acp_send_prompt') {
+        const { result } = renderHook(() => useThreadNotes('s-new'))
+        onScreen = result.current.map((note) => note.comment)
+      }
+      return answer?.(command, ...args)
+    })
+    await useAcpStore.getState().switchAgent('s-old', 'cfg-new', { pendingText: 'go on' })
+    expect(onScreen).toEqual(['before'])
+    store.addFreeformNote('s-new', 'after')
+    const { result } = renderHook(() => useThreadNotes('s-new'))
+    expect(result.current.map((note) => note.comment)).toEqual(['after', 'before'])
+  })
+
   it('QUICK_CHAT: a quick chat switches in its own folder, as a quick chat, with no warm-up', async () => {
     mockHappyPathInvoke()
     const folder = '/home/u/.troupe/quick-chats/q1'
@@ -349,6 +389,86 @@ describe('switchAgent (story 3)', () => {
     expect(spawn.projectId).toBeNull()
     const next = useAcpStore.getState().sessions['s-new']
     expect(next).toMatchObject({ kind: 'quick', projectId: '__unassigned__' })
+  })
+
+  describe('QUICK_VIEW: a quick chat has no tab', () => {
+    const view = () => useQuickChatStore.getState().view
+    const remap = () => workspaceStateRef.current.remapAgentChatSession
+
+    beforeEach(() => {
+      mockHappyPathInvoke()
+      workspaceStateRef.current.root = { type: 'leaf', id: 'pane-1', activeTabId: null, tabs: [] }
+      useAcpStore.setState((s) => ({
+        sessions: { ...s.sessions, 's-old': { ...s.sessions['s-old'], kind: 'quick' } }
+      }))
+      window.location.hash = ''
+      useQuickChatStore.getState().openChat('s-old')
+    })
+
+    const switchAgent = async () => {
+      await useAcpStore.getState().armAgentSwitch('s-old', 'cfg-new')
+      await useAcpStore.getState().sendPrompt('s-old', 'carry on')
+      await flushTurnEnd()
+    }
+
+    it('the quick view goes on with the new session and keeps its panel', async () => {
+      await switchAgent()
+      expect(view()).toEqual({ mode: 'chat', sessionId: 's-new', panelKey: 's-old' })
+      expect(remap()).not.toHaveBeenCalled()
+    })
+
+    it('a quick chat that is not on screen stays away', async () => {
+      useQuickChatStore.getState().openChat('s-other')
+      await switchAgent()
+      expect(view()).toEqual({ mode: 'chat', sessionId: 's-other' })
+      expect(remap()).not.toHaveBeenCalled()
+    })
+
+    it('a quick chat switched in another window reopens as its continuation', async () => {
+      _clearPayloadCacheForTesting()
+      const payload = (id: string, config: string) => ({
+        metadata: {
+          id,
+          agentId: `agent-${id}`,
+          agentConfigId: config,
+          title: id,
+          cwd: '/q',
+          projectId: '__unassigned__',
+          createdAt: 1,
+          lastActivityAt: 2,
+          messageCount: 0,
+          lastSeq: 3,
+          status: 'closed' as const
+        },
+        messages: []
+      })
+      setCachedSessionPayload('s-old', {
+        ...payload('s-old', 'cfg-old'),
+        switches: [
+          {
+            id: 'switch:seq-3',
+            fromConfigId: 'cfg-old',
+            toConfigId: 'cfg-new',
+            newSessionId: 's-new',
+            summaryText: '',
+            timestamp: 3,
+            seq: 3
+          }
+        ]
+      })
+      setCachedSessionPayload('s-new', payload('s-new', 'cfg-new'))
+      useAcpStore.setState((s) => ({
+        sessions: {
+          ...s.sessions,
+          's-old': { ...s.sessions['s-old'], status: 'closed' },
+          's-new': { ...s.sessions['s-old'], id: 's-new', agentId: 'agent-new', status: 'active' }
+        }
+      }))
+      await useAcpStore.getState().openHistorySession('s-old')
+      await flushTurnEnd()
+      expect(view()).toMatchObject({ mode: 'chat', sessionId: 's-new' })
+      expect(remap()).not.toHaveBeenCalled()
+    })
   })
 
   it('HAPPY_PATH: arms, sends, and lands the conversation on the new agent/session', async () => {
@@ -2363,6 +2483,36 @@ describe('switchAgent (story 3)', () => {
     // The source session stayed standalone — its own slices intact for the
     // reopen chain walk; it did not spawn a fresh transcript of its own.
     expect(state.sessions['s-new']?.agentId).toBe('agent-new')
+  })
+
+  it('is not taken for a switch made in another window when the host tells of it', async () => {
+    mockHappyPathInvoke()
+    const answer = vi.mocked(invoke).getMockImplementation()
+    let elsewhere: boolean | null = null
+    vi.mocked(invoke).mockImplementation(async (command: string, ...args) => {
+      if (command === 'acp_record_agent_switch') {
+        useAcpStore.getState()._onAgentSwitch({
+          agentId: 'agent-old',
+          sessionId: 's-old',
+          fromConfigId: 'cfg-old',
+          toConfigId: 'cfg-new',
+          newSessionId: 's-new',
+          summaryText: ''
+        })
+        elsewhere = switchedElsewhere(useAcpStore.getState(), 's-old')
+      }
+      return answer?.(command, ...args)
+    })
+    await useAcpStore.getState().switchAgent('s-old', 'cfg-new', { pendingText: 'go on' })
+    expect(elsewhere).toBe(false)
+  })
+
+  it('takes a half-typed note along to the new chat', async () => {
+    mockHappyPathInvoke()
+    quickAddDrafts.set('s-old', 'half a note')
+    await useAcpStore.getState().switchAgent('s-old', 'cfg-new', { pendingText: 'go on' })
+    expect([...quickAddDrafts]).toEqual([['s-new', 'half a note']])
+    quickAddDrafts.clear()
   })
 
   describe('live-switch band after reinstall, recovery, and live events', () => {

@@ -177,6 +177,9 @@ pub enum Event {
         super::switch::AgentSwitchEvent,
         #[serde(default)] Option<f64>,
     ),
+    /// The chat was switched in another window: go on with it.
+    #[serde(rename = "followAgentSwitch")]
+    FollowAgentSwitch(String),
     #[serde(rename = "cancelAgentSwitch")]
     CancelAgentSwitch(String),
     /// A chat was sent with these saved picks (the agent's record under the launcher's own). It
@@ -320,6 +323,9 @@ pub enum Event {
     SendPromptBlocks(String, Vec<Value>, #[serde(default)] Option<SendOptions>),
     #[serde(rename = "cancelPrompt")]
     CancelPrompt(String),
+    /// The host answered the Stop of this session that named this turn.
+    #[serde(rename = "stopAnswered")]
+    StopAnswered(String, String),
     #[serde(rename = "removeQueuedPrompt")]
     RemoveQueuedPrompt(String, Value),
     #[serde(rename = "moveQueuedPrompt")]

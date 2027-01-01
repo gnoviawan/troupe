@@ -790,6 +790,7 @@ impl State {
             fx.push(Effect::CancelPrompt {
                 agent_id,
                 session_id: session_id.to_owned(),
+                turn_id: self.turn_to_stop(session_id),
             });
             self.hold_send_now(session_id, item);
             return;
@@ -849,22 +850,24 @@ impl State {
     /// `cancelPrompt`: stop the turn, or the agent's own work outside one.
     /// A prompt still waiting to be confirmed is abandoned, and its turn
     /// ends here: a host that never saw it sends no terminator.
-    pub(crate) fn cancel_prompt(&mut self, session_id: &str, fx: &mut Vec<Effect>) {
+    pub(crate) fn cancel_prompt(&mut self, session_id: &str, env: &Env<'_>, fx: &mut Vec<Effect>) {
         let Some(session) = self.sessions.get(session_id) else {
             return;
         };
         let agent_id = session.agent_id.clone();
-        let cancel = Effect::CancelPrompt {
+        let cancel = |turn_id| Effect::CancelPrompt {
             agent_id: agent_id.clone(),
             session_id: session_id.to_owned(),
+            turn_id,
         };
         if !session.active_turn {
             if session.agent_working == Some(true) {
-                fx.push(cancel);
+                fx.push(cancel(None));
             }
             return;
         }
         let open_turn_id = session.open_turn_id.clone();
+        let cancel = cancel(self.press_stop(session_id, env.now, fx));
         let abandoned = self.abandon_pending_prompt(session_id, &agent_id);
         fx.push(cancel);
         if abandoned {

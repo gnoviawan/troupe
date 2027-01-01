@@ -40,6 +40,7 @@ function renderCard(note: ThreadNote, onJump = vi.fn()) {
   render(
     <NoteCard
       note={note}
+      chatId="chat-a"
       source={{ status: 'live', messageId: 'm1' }}
       onJump={onJump}
       onDelete={vi.fn()}

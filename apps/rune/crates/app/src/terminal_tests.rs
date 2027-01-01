@@ -1573,6 +1573,78 @@ fn a_refused_terminal_in_a_pane_out_of_sight_is_not_asked_for() {
     }
 }
 
+/// The SSH workspace takes the place of the panes on the desktop.
+#[test]
+fn a_refused_terminal_behind_the_ssh_workspace_is_not_asked_for() {
+    for (width, asked) in [(1280.0, 0), (390.0, 1)] {
+        let mut rt = crate::tests::runtime_with(holding().state, (width, 844.0));
+        open_ssh(&mut rt);
+        rt.frame(0.2);
+        refuse(&mut rt, "UNAUTHORIZED");
+        assert_eq!(asks(&rt.state).len(), asked, "{width} wide: a phone shows the terminal");
+        rt.update_if(|s, _| {
+            s.ssh.model.workspace_open = false;
+            true
+        });
+        crate::tests::polled(&mut rt);
+        assert_eq!(asks(&rt.state).len(), 1);
+    }
+}
+
+fn open_ssh(rt: &mut rune::Runtime<crate::State>) {
+    rt.update_if(|s, _| {
+        s.first_run.config = Some(client::Config {
+            base_url: "http://localhost".into(),
+            token: None,
+            device_id: "device".into(),
+            client_instance_id: "client".into(),
+            seed: 0,
+            expected_host_id: None,
+            host_local: Some(client::HostLocalCredential::new(|| None)),
+            device: None,
+        });
+        s.ssh.model.workspace_open = true;
+        true
+    });
+}
+
+/// At a prompt the keys go to the command editor, which is still there after a refusal.
+#[test]
+fn typing_in_the_command_editor_asks_for_a_terminal_another_window_took() {
+    let press = |rt: &mut rune::Runtime<crate::State>, key, mods| {
+        rt.key(rune::KeyEvent { key, mods });
+        rt.frame(rt.state.now + 0.05);
+        rt.frame(rt.state.now + 0.1);
+    };
+    for way in ["a key", "a paste", "an input method", "a press"] {
+        let mut rt = crate::command_editor::paste_tests::at_prompt();
+        rt.state.session.terms.sent.clear();
+        refuse(&mut rt, "UNAUTHORIZED");
+        answer_ask(&mut rt, Some("c2"));
+        refuse(&mut rt, "UNAUTHORIZED");
+        assert!(crate::tests::present(&rt, "command-editor-pty-1"), "the editor is still there");
+        assert_eq!(asks(&rt.state).len(), 1);
+        rt.update_if(|s, _| s.command_editor_ime("pty-1", &rune::Ime::Commit(String::new())));
+        crate::tests::polled(&mut rt);
+        assert_eq!(asks(&rt.state).len(), 1, "an input method that only ends is no use of it");
+        match way {
+            "a key" => press(&mut rt, rune::Key::Text("l".into()), rune::Mods::default()),
+            "a paste" => {
+                rt.update_if(|s, _| {
+                    s.command_paste("pty-1", "ls");
+                    true
+                });
+            }
+            "an input method" => {
+                rt.update_if(|s, _| s.command_editor_ime("pty-1", &rune::Ime::Commit("l".into())));
+            }
+            _ => crate::tests::tap(&mut rt, "command-editor-pty-1"),
+        }
+        crate::tests::polled(&mut rt);
+        assert_eq!(asks(&rt.state).len(), 2, "{way}");
+    }
+}
+
 /// A refusal for another reason, as for a device that may only look, is no replaced claim.
 #[test]
 fn a_terminal_refused_for_another_reason_is_lost_at_once() {
