@@ -90,26 +90,28 @@ pub fn other_chat(name: &str, state: Chat) -> String {
 }
 
 /// Under a group's box. `named` are the people the draft names, else `hears` says who gets it. `busy`
-/// are those of them who work now. Where everybody hears it they only read it when they are free.
+/// are those of them who read it later: they work now, or, where everybody hears it, are paused. While
+/// the whole crew is paused the host lets go everybody who only hears it, and then the lead answers.
 #[must_use]
 pub fn group(named: &[&str], hears: Hears<'_>, busy: &[&str], paused: bool) -> String {
+    let to_all = named.is_empty() && hears == Hears::Everyone;
     let goes = match (named, hears) {
         ([], Hears::Nobody) => return format!("Nobody gets this yet. {NAME_SOMEBODY}"),
-        ([], Hears::Everyone) if busy.is_empty() => "Everyone reads it, and whoever it fits answers".to_owned(),
-        ([], Hears::Everyone) => format!("Everyone reads it, {} when free", who(busy)),
+        ([], Hears::Everyone) if paused => "Only the lead answers while your crew is paused".to_owned(),
+        ([], Hears::Everyone) => "Everyone reads it, and whoever it fits answers".to_owned(),
         ([], Hears::Lead(lead)) => format!("{lead} picks who answers"),
         _ => format!("Goes to {}", name_list(named)),
     };
     let wait = match busy {
         [] => None,
-        _ if is_heard(named, hears) => None,
+        _ if to_all && !paused => Some(format!("{}.", later(busy))),
         [one] => Some(format!("{one} is busy and gets to it after that.")),
         more => Some(format!(
             "{} are busy and get to it after that.",
             who(more)
         )),
     };
-    let paused = paused.then(|| "While your crew is paused, nobody passes work on.".to_owned());
+    let paused = (paused && !to_all).then(|| "While your crew is paused, nobody passes work on.".to_owned());
     let more: Vec<String> = wait.into_iter().chain(paused).collect();
     if more.is_empty() {
         goes
@@ -124,10 +126,11 @@ pub fn group_short(named: &[&str], hears: Hears<'_>, busy: &[&str], paused: bool
     if named.is_empty() && hears == Hears::Nobody {
         return NAME_SOMEBODY.to_owned();
     }
+    let to_all = named.is_empty() && hears == Hears::Everyone;
     match busy {
-        [] if is_heard(named, hears) => "Everyone reads it".to_owned(),
-        [one] if is_heard(named, hears) => format!("{one} reads it later"),
-        more if is_heard(named, hears) => format!("{} read it later", who(more)),
+        [] if to_all && paused => "Paused, only the lead answers".to_owned(),
+        [] if to_all => "Everyone reads it".to_owned(),
+        _ if to_all && !paused => later(busy),
         [] if paused => "Paused, nobody passes it on".to_owned(),
         [] => group(named, hears, busy, paused),
         [one] => format!("{one} gets it later"),
@@ -135,9 +138,9 @@ pub fn group_short(named: &[&str], hears: Hears<'_>, busy: &[&str], paused: bool
     }
 }
 
-/// Everybody reads the message, and nobody has to answer it.
-fn is_heard(named: &[&str], hears: Hears<'_>) -> bool {
-    named.is_empty() && hears == Hears::Everyone
+/// Of those who read it with their next turn in the group.
+fn later(names: &[&str]) -> String {
+    format!("{} {} it later", who(names), if names.len() == 1 { "reads" } else { "read" })
 }
 
 #[cfg(test)]
