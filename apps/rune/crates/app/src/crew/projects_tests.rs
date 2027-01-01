@@ -202,6 +202,33 @@ fn a_folder_becomes_a_project_and_code_stays_where_it_was() {
     assert_eq!(s.session.projects.store.active_project_id, "shop");
 }
 
+/// The ✕ on a row that says "Adding…", before the computer has the project and after.
+#[test]
+fn a_folder_on_its_way_can_be_taken_away() {
+    for made in [false, true] {
+        let mut s = with(&["shop"]);
+        s.pick_crew_projects();
+        s.crew_project_picked("/Users/dina/Price lists");
+        s.add_picked_projects();
+        let (call, payload) = typed(&s, WsRequestType::AddProject).expect("a project on its way");
+        let id = payload["id"].as_str().expect("an id").to_owned();
+        if made {
+            s.apply(Output::Reply { call, result: Ok(None) });
+        }
+        s.take_crew_project(&id);
+        assert_eq!(s.crew_projects(), ["shop"], "made: {made}");
+        if made {
+            keeps(&mut s, &["shop", &id]);
+            assert_eq!(sent(&s), [json!(["shop", id]), json!(["shop"])]);
+            keeps(&mut s, &["shop"]);
+        } else {
+            s.apply(Output::Reply { call, result: Ok(None) });
+            assert!(sent(&s).is_empty() && s.toasts.visible().is_empty(), "the crew never knew it");
+        }
+        assert!(s.crew_projects() == ["shop"] && !s.crew_ui.projects.unanswered(), "made: {made}");
+    }
+}
+
 #[test]
 fn a_folder_that_became_no_project_says_so() {
     let mut s = with(&["shop"]);
