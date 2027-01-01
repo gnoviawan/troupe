@@ -137,7 +137,7 @@ fn the_usual_model_is_the_first_row_of_every_ai() {
     tap_settled(&mut rt, "crew-brain-usual");
     assert_eq!(sent(&rt), [json!({"agentId": CLAUDE, "model": null, "mode": null, "configOptions": {"effort": "high"}})]);
     update(&mut rt, settle_last_upsert);
-    update(&mut rt, |s| drop(s.model_picker_tick()));
+    update(&mut rt, |s| { s.model_picker_tick(); });
     tap_settled(&mut rt, &format!("crew-brain-tab-{CODEX}"));
     tap_settled(&mut rt, "crew-brain-usual");
     assert_eq!(sent(&rt)[1..], [json!({"agentId": CODEX, "model": null, "mode": null, "configOptions": {}})]);
@@ -153,10 +153,10 @@ fn a_pick_during_a_save_shows_at_once_and_goes_out_after_it() {
     assert_eq!(sent(&rt).len(), 1);
     assert_eq!(row_label(&rt), "Thinks with Claude. Haiku 5 · High");
     update(&mut rt, settle_last_upsert);
-    update(&mut rt, |s| drop(s.model_picker_tick()));
+    update(&mut rt, |s| { s.model_picker_tick(); });
     assert_eq!(sent(&rt).iter().map(|brain| &brain["model"]).collect::<Vec<_>>(), ["opus", "haiku"]);
     update(&mut rt, settle_last_upsert);
-    update(&mut rt, |s| drop(s.model_picker_tick()));
+    update(&mut rt, |s| { s.model_picker_tick(); });
     assert_eq!((sent(&rt).len(), brain_of(&rt.state, "mia")["model"].clone()), (2, json!("haiku")));
     assert!(rt.state.model_picker.brains.is_empty(), "nothing is left to send");
 }
@@ -173,7 +173,7 @@ fn a_pick_the_computer_refuses_goes_back_to_what_it_has_and_says_so() {
     });
     assert_eq!(row_label(&rt), "Thinks with Claude. Sonnet 5 · High");
     assert!(!rt.state.toasts.visible().is_empty());
-    update(&mut rt, |s| drop(s.model_picker_tick()));
+    update(&mut rt, |s| { s.model_picker_tick(); });
     assert_eq!(sent(&rt).len(), 1, "it is not sent by itself again");
 }
 

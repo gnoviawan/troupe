@@ -278,7 +278,7 @@ impl State {
                 self.model_picker.panel.set_query(query);
                 self.picker_announce(of, tx);
             }
-            SelectorAct::SearchKey(key) => self.picker_key(of, key, tx),
+            SelectorAct::SearchKey(key) => self.picker_search_key(of, key, tx),
             SelectorAct::SelectTab(config_id) => {
                 self.picker_select_tab(of, &config_id);
                 self.picker_focus_search(of, tx);
@@ -360,7 +360,7 @@ impl State {
     }
 
     /// A key of the panel's search field.
-    fn picker_key(&mut self, of: &PickFor, key: NavKey, tx: &mut Tx) {
+    fn picker_search_key(&mut self, of: &PickFor, key: NavKey, tx: &mut Tx) {
         let Some((projection, ctx)) = self.picker_projection(of) else { return };
         match key_step(&mut self.model_picker.panel, &projection, &option_sections(&ctx).0, key) {
             KeyStep::None => {}
