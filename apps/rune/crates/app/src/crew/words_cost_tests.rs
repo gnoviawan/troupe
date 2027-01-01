@@ -21,6 +21,7 @@ const PHONE: (f32, f32) = (390.0, 844.0);
 /// As a fast agent sends them.
 const WORDS_IN_A_PIECE: usize = 5;
 const WORDS: usize = 2000;
+const LAST: &str = "That was all of it.";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Talk {
@@ -52,6 +53,7 @@ fn answer(words: usize) -> String {
     let mut out = String::new();
     for part in PARTS.iter().cycle() {
         if out.split_whitespace().count() >= words {
+            out.push_str(LAST);
             return out;
         }
         out.push_str(part);
@@ -156,8 +158,11 @@ fn cost(of: Talk, messages: usize, size: (f32, f32)) -> Cost {
         rt.frame(1.0 / 60.0);
         out.frames.push(ms(from.elapsed()));
     }
-    let shows = rt.elements().iter().any(|e| e.text.as_deref().is_some_and(|text| text.contains("print(bags(14))")));
-    assert!(shows, "{of:?}: the end of the answer is on screen");
+    for _ in 0..60 {
+        rt.frame(1.0 / 60.0);
+    }
+    let shows = rt.elements().iter().any(|e| e.text.as_deref().is_some_and(|text| text.contains(LAST)));
+    assert!(shows, "{of:?}, {messages} messages, {} wide: the end of the answer is not on screen", size.0);
     out
 }
 
