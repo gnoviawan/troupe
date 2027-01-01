@@ -32,6 +32,7 @@ use tokio::sync::Mutex as AsyncMutex;
 
 mod exit_watch;
 mod external;
+mod flush_pace;
 mod instance;
 mod lifecycle;
 mod limits;
@@ -61,13 +62,15 @@ use types::{
 
 // `crate::pty::manager` public/`pub(crate)` surface preserved via re-export.
 pub use external::ExternalTerminal;
+use flush_pace::FlushPace;
+pub use flush_pace::{FLUSH_INTERVAL, FLUSH_STEADY};
 pub use instance::TerminalInstance;
 pub use limits::{SpawnError, TERMINAL_LIMIT_CODE};
 pub use set_watch::TerminalSetObserver;
 pub(crate) use resolve::{resolve_spawn_program, ResolvedProgram};
 pub use types::{
     ExternalResizer, PreservedTerminal, SpawnOptions, SpawnedTerminal, TerminalAttachResult,
-    TerminalInfo, TerminalOutputChunk, TerminalReplay, FLUSH_INTERVAL, MAX_CHUNK, MAX_PENDING,
+    TerminalInfo, TerminalOutputChunk, TerminalReplay, MAX_CHUNK, MAX_PENDING,
     OVERFLOW_NOTICE, READ_BUF, SCROLLBACK_CAP,
 };
 
