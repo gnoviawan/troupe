@@ -524,6 +524,19 @@ class UpdaterTest {
     }
 
     @Test
+    fun aPlanThatAndroidDroppedIsMadeAgainAsThePersonLeaves() = test {
+        val app = App(this, code = 1000)
+        app.opens()
+        app.phone.planned = false
+        app.leaves()
+        assertEquals(true, app.phone.planned)
+        app.then { app.updater.setAutomatic(false) }
+        app.opens()
+        app.leaves()
+        assertEquals("switched off stays off", false, app.phone.planned)
+    }
+
+    @Test
     fun aDownloadThatIsStoppedLeavesNothing() = test {
         val app = App(this)
         app.github.slow = true
@@ -535,6 +548,9 @@ class UpdaterTest {
         runCurrent()
         assertEquals(Update.Found(new, byHand = false), app.update)
         assertEquals(0, app.files)
+        app.github.slow = false
+        app.job()
+        assertEquals("the next job does not wait an hour", listOf(1060L), app.phone.given)
     }
 
     private companion object {

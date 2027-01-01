@@ -99,6 +99,8 @@ publish b
 
 flow first b
 adb shell input keyevent KEYCODE_HOME
+# The flow stopped the app by force, and the app plans its look again as it is left.
+sleep 5
 adb shell cmd jobscheduler run -f "$APP_ID" 7301
 sleep 30
 [ "$(installed)" = "$a" ] || fail "the version changed without permission"

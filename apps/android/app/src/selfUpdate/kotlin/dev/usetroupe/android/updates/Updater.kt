@@ -92,7 +92,9 @@ internal class Updater(
     }
 
     /** The person left the app: the time to install what is there, or to get what is not. */
-    private fun left() {
+    private suspend fun left() {
+        // Android drops the jobs of an app that was stopped by force, also some seconds after it was opened again.
+        phone.plan(memory.read().automatic)
         val waits = when (val now = update.value) {
             is Update.Found -> !now.byHand
             is Update.Ready -> !now.byHand
@@ -163,13 +165,11 @@ internal class Updater(
 
     private suspend fun fetch(release: Release): Why? {
         update.value = Update.Downloading(release.version)
+        val why = files.take(release, feed) { phone.accepts(it, release) }
+        // Not before: one that was cut off may begin again at once.
         memory.change { it.copy(fetchedAt = clock()) }
-        files.take(release, feed) { phone.accepts(it, release) }?.let {
-            failed(release, it)
-            return it
-        }
-        memory.change { it.copy(failed = null) }
-        return null
+        if (why != null) failed(release, why) else memory.change { it.copy(failed = null) }
+        return why
     }
 
     /** [stillGoes] is asked again at the last moment: the person can be back by then. */

@@ -18,7 +18,7 @@ internal data class Kept(
     /** When GitHub was last asked, and when it last answered. */
     val askedAt: Long = 0,
     val answeredAt: Long = 0,
-    /** When a download last began. */
+    /** When a download last came to an end, good or bad. */
     val fetchedAt: Long = 0,
     /** What GitHub answered. */
     val release: Release? = null,
