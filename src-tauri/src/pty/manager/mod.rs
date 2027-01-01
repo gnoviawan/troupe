@@ -63,7 +63,8 @@ use types::{
 // `crate::pty::manager` public/`pub(crate)` surface preserved via re-export.
 pub use external::ExternalTerminal;
 use flush_pace::FlushPace;
-pub use flush_pace::{FLUSH_INTERVAL, FLUSH_STEADY};
+#[cfg(test)]
+use flush_pace::{FLUSH_INTERVAL, FLUSH_STEADY};
 pub use instance::TerminalInstance;
 pub use limits::{SpawnError, TERMINAL_LIMIT_CODE};
 pub use set_watch::TerminalSetObserver;

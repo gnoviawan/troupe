@@ -9,11 +9,11 @@
 use super::*;
 
 /// Between two pieces that follow each other after a pause.
-pub const FLUSH_INTERVAL: Duration = Duration::from_millis(4);
+pub(super) const FLUSH_INTERVAL: Duration = Duration::from_millis(4);
 /// Between two pieces of output that goes on.
-pub const FLUSH_STEADY: Duration = Duration::from_millis(16);
+pub(super) const FLUSH_STEADY: Duration = Duration::from_millis(16);
 /// How many pieces go out quickly after a pause. Each [`FLUSH_STEADY`] without one earns one back.
-pub const FLUSH_QUICK: u32 = 3;
+pub(super) const FLUSH_QUICK: u32 = 3;
 
 #[derive(Default)]
 pub(super) struct FlushPace {
