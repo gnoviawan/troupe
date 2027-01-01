@@ -56,6 +56,7 @@ pub fn rail_section(s: &State, t: &'static Tokens, still: bool) -> Option<El> {
     let open = s.rail_section_open(SSH, false);
     let marks = || Marks {
         activity: profiles.iter().any(|p| matches!(host_status(s, &p.id), Some(Status::Connecting | Status::AwaitingInput))),
+        connected: profiles.iter().filter(|p| host_status(s, &p.id) == Some(Status::Connected)).count(),
         ..Marks::default()
     };
     let header = header(t, SSH, "SSH", open, profiles.len(), marks, Some(add));

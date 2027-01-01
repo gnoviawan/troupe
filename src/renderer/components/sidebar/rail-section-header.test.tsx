@@ -81,11 +81,9 @@ describe('RailSectionHeader fold', () => {
     expect(toggle()).toHaveAttribute('aria-expanded', 'true')
     expect(toggle()).toHaveAttribute('aria-controls', 'rail-section-projects-list')
     expect(screen.getByRole('list', { name: 'Project rows' })).toBeInTheDocument()
-    // The chevron is drawn turned down while open; it shows on hover or focus.
-    expect(toggle().querySelector('[data-rail-section-chevron]')).toHaveClass(
-      'rotate-90',
-      'opacity-0'
-    )
+    // The chevron is drawn turned down while open, and shows without a hover.
+    expect(toggle().querySelector('[data-rail-section-chevron]')).toHaveClass('rotate-90')
+    expect(toggle().querySelector('[data-rail-section-chevron]')).not.toHaveClass('opacity-0')
 
     fireEvent.click(toggle())
     expect(toggle()).toHaveAttribute('aria-expanded', 'false')
@@ -94,8 +92,7 @@ describe('RailSectionHeader fold', () => {
       { op: 'setCollapsed', target: 'section', id: 'projects', collapsed: true }
     ])
     expect(useSidebarLayoutStore.getState().layout?.sections.projects).toEqual({ collapsed: true })
-    // Folded: the chevron stays, pointing right, and the hidden row count shows.
-    expect(toggle().querySelector('[data-rail-section-chevron]')).toHaveClass('opacity-100')
+    // Folded: the chevron points right, and the hidden row count shows.
     expect(toggle().querySelector('[data-rail-section-chevron]')).not.toHaveClass('rotate-90')
     expect(screen.getByTestId('rail-section-count-projects')).toHaveTextContent('2')
 
