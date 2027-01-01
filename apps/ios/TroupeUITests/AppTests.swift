@@ -117,7 +117,9 @@ final class AppTests: XCTestCase {
             guard sheet.waitForExistence(timeout: 15) else { throw Missing(words: "The share sheet") }
             rest(1)
             try picture("24-share")
-            sheet.buttons["Close"].firstMatch.tap()
+            // It has no button to close it here: a touch beside it does.
+            app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap()
+            guard sheet.waitForNonExistence(timeout: 10) else { throw Missing(words: "The viewer behind the share sheet") }
             rest(1)
             try press("Close")
             try press("Back")
