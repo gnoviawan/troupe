@@ -200,6 +200,13 @@ jobs:
             echo "::error::The staging APK is not signed with the fixed staging key."
             exit 1
           fi
+          # Without the address in it, whoever installs this nightly would never get the next one.
+          feed='github\.com/gnoviawan/troupe/releases/download/android-nightly'
+          if [ "$EXPECT_STAGING_KEY" = true ] &&
+            ! unzip -p app/build/outputs/apk/staging/app-staging.apk 'classes*.dex' | grep -a "$feed" >/dev/null; then
+            echo "::error::The staging APK does not know where the next nightly is."
+            exit 1
+          fi
 
       - name: Only the nightly may install apps
         # A store refuses an app that holds this permission without installing apps for a living.
