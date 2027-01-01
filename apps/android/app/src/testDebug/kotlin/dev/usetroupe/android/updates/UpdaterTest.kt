@@ -7,6 +7,7 @@ import dev.usetroupe.android.ui.MainDispatcherRule
 import dev.usetroupe.android.updates.Update.Why
 import java.io.File
 import java.io.IOException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -67,7 +68,7 @@ class UpdaterTest {
         var planned = false
         var comebacks = 0
         var staged: Long? = null
-        var whileStaging: () -> Unit = {}
+        var whileStaging: suspend () -> Unit = {}
 
         /** The versions Android was given. */
         val given = mutableListOf<Long>()
@@ -219,6 +220,21 @@ class UpdaterTest {
         assertNull("no copy stays with Android", app.phone.staged)
         assertEquals("it still installs by itself later", Update.Ready(new, byHand = false), app.update)
         app.phone.whileStaging = {}
+        app.leavesForAWhile()
+        assertEquals(listOf(1060L), app.phone.given)
+    }
+
+    @Test
+    fun aJobComesBackForACopyThatSomebodyLookedInOn() = test {
+        val app = App(this)
+        val copied = CompletableDeferred<Unit>()
+        app.phone.whileStaging = { copied.await() }
+        app.job()
+        app.opens()
+        app.leaves()
+        assertEquals(1, app.phone.comebacks)
+        app.then { copied.complete(Unit) }
+        assertEquals("the person may be back in a moment", emptyList<Long>(), app.phone.given)
         app.leavesForAWhile()
         assertEquals(listOf(1060L), app.phone.given)
     }

@@ -97,6 +97,8 @@ internal class Updater(
             is Update.Found -> !now.byHand
             is Update.Ready -> !now.byHand
             is Update.Downloading -> true
+            // Somebody who looked in while it was being copied has stopped it.
+            is Update.Installing -> true
             else -> false
         }
         if (waits) phone.comeBack()

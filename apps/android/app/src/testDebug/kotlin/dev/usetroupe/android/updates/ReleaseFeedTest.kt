@@ -4,6 +4,7 @@ import java.io.IOException
 import kotlinx.coroutines.runBlocking
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
@@ -81,7 +82,8 @@ class ReleaseFeedTest {
     fun goesNowhereElse() {
         for (place in listOf(elsewhere.url("/app.apk").toString(), "http://objects.githubusercontent.com/app.apk", "https://githubusercontent.com.example.org/app.apk")) {
             sendsTo(place)
-            assertThrows(place, IOException::class.java) { runBlocking { feed.download(temp.newFile(), atMost = 100) } }
+            val refused = assertThrows(place, IOException::class.java) { runBlocking { feed.download(temp.newFile(), atMost = 100) } }
+            assertEquals("An update does not come from ${place.toHttpUrl().host}", refused.message)
         }
         assertEquals(0, elsewhere.requestCount)
     }

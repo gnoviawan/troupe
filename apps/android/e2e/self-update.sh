@@ -56,6 +56,7 @@ flow() {
   local name=$1 next
   # What About shows: 8002 in 0.1.0-staging.8002+abc1234.
   next="$(name_of "$2" | sed -n 's/.*-staging\.\([0-9]*\)+.*/\1/p')"
+  next="${next:-$(code_of "$2")}"
   say "flow $name"
   (cd "$OUT" && maestro test --test-output-dir "$OUT/maestro-$name" \
     -e APP_ID="$APP_ID" -e CONTROL=http://127.0.0.1:8190 -e FLOW="self-update" -e NEXT="$next" -e SDK="$sdk" \
