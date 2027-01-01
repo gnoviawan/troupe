@@ -56,6 +56,16 @@ wait "$test"
 result=$?
 [ -e "$walk/$([ "$SCREENS" = YES ] && echo pictured || echo walked)" ] || { echo "::error::Nobody walked through the app"; result=1; }
 grep -E "Test Case|TEST EXECUTE|error:|measured" "$OUT/app.log"
+if [ -e "$walk/no-file" ]; then
+  # A simulator can list a file that iOS then cannot open for any app. It says so before the app hears of it.
+  why="$(xcrun simctl spawn "$UDID" log show --last 30m --style compact --predicate 'process == "Troupe" AND subsystem == "com.apple.DocumentManager" AND eventMessage BEGINSWITH "Failed to create a url from bookmarkableString"' 2>/dev/null | grep -m1 -o "Failed to create a url.*")"
+  if [ -n "$why" ]; then
+    echo "::warning::SKIPPED picking a file: $why"
+  else
+    echo "::error::The picker of files stayed after a tap, and iOS gives no reason"
+    result=1
+  fi
+fi
 
 cp "$walk"/*.png "$walk"/*.txt "$OUT/" 2>/dev/null
 cp ~/Library/Logs/DiagnosticReports/Troupe-*.ips "$OUT/" 2>/dev/null

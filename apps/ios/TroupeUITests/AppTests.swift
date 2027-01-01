@@ -83,7 +83,7 @@ final class AppTests: XCTestCase {
             rest(2)
             try press("Add to chat")
             try press("Files on this phone")
-            try pickFile("walk-notes")
+            let sendsFile = try pickFile("walk-notes")
             rest(2)
             try press("Message")
             app.typeText("What did I send?")
@@ -92,7 +92,7 @@ final class AppTests: XCTestCase {
             try press("Send message")
             // What the agent on the computer got: a JPEG by its first bytes, and the words of the file.
             try need("that begins with ffd8ff", within: 30)
-            try need("Dark mode follows the phone.")
+            if sendsFile { try need("Dark mode follows the phone.") }
             rest(2)
             try picture("20-sent")
             try press("Back")
@@ -311,15 +311,19 @@ final class AppTests: XCTestCase {
         one.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
     }
 
-    /// In the system's document picker, which opens on the files used last or on the place looked at last.
-    private func pickFile(_ name: String) throws {
+    /// In the system's document picker, which opens on the files used last or on the place looked at last. False when it
+    /// takes the tap and stays: app.sh then looks into the log of iOS whether that is the simulator's fault.
+    private func pickFile(_ name: String) throws -> Bool {
         let file = app.cells.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch
         if !file.waitForExistence(timeout: 10) {
             try touch(app.buttons, "label == %@", "Browse")
             if !file.waitForExistence(timeout: 3) { try touch(app.cells, "label CONTAINS %@", "On My iPhone") }
         }
         try touch(app.cells, "label BEGINSWITH %@", name) { try picture("18-files") }
-        guard file.waitForNonExistence(timeout: 30) else { throw Missing(words: "The app, which the picker of files still covers") }
+        if file.waitForNonExistence(timeout: 30) { return true }
+        leave("no-file")
+        try touch(app.buttons, "label == %@", "Cancel")
+        return false
     }
 
     /// Scrolls down to it.
