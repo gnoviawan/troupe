@@ -112,6 +112,7 @@ async function fetchPage(cursor) {
 
 export async function crawl(fetcher = fetchPage) {
   const rows = []
+  const seen = new Set()
   let cursor = null
   for (let page = 0; page < MAX_PAGES; page++) {
     const body = await fetcher(cursor)
@@ -119,6 +120,8 @@ export async function crawl(fetcher = fetchPage) {
     rows.push(...body.servers)
     cursor = body.metadata?.nextCursor ?? null
     if (!cursor) return rows
+    if (seen.has(cursor)) throw new Error('registry crawl returned a repeated cursor')
+    seen.add(cursor)
   }
   throw new Error(`registry crawl did not finish within ${MAX_PAGES} pages`)
 }

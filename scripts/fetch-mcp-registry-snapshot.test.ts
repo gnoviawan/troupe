@@ -110,6 +110,16 @@ describe('crawl', () => {
     expect(rows).toEqual([1, 2, 3])
     expect(cursors).toEqual([null, 'c2'])
   })
+
+  it('stops before fetching a registry cursor twice', async () => {
+    const cursors: Array<string | null> = []
+    const result = crawl(async (cursor: string | null) => {
+      cursors.push(cursor)
+      return { servers: [], metadata: { nextCursor: cursor === 'a' ? 'b' : 'a' } }
+    })
+    await expect(result).rejects.toThrow('repeated cursor')
+    expect(cursors).toEqual([null, 'a', 'b'])
+  })
 })
 
 describe('readBody', () => {
