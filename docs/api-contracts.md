@@ -2573,6 +2573,10 @@ more.
 A member that works in one other place gets its turn at once. One that cannot begin gets no turn
 later, and reads the message with its next one: it works in this very chat or on 2 turns already,
 has `oneAtATime` and is busy, or is paused. One that waits for a place on the host stays `queued`.
+A member that still decides on an earlier message of the group has the turn on the next one
+`queued`, and gets each message in a turn of its own. It is at work, and the later turn ends
+`quiet`, once it did something for the earlier message or is on it for 10 minutes. The same when
+a message that names the member comes: it reads the others with that one.
 
 When no member took the message, the lead gets one more turn on it, with the same `requestId` and
 without `mayPass`. It comes once for a message, and not after a person stopped one of the turns or
@@ -2704,7 +2708,8 @@ How it runs:
   groups. **Deleting the group**
   stops its turns and deletes its entries. An **archived** group refuses messages and
   retries; open turns go on.
-- A group keeps its newest 5000 entries, and a message for as long as one of its turns.
+- A group keeps its newest 5000 entries, and a message for as long as one of its turns. Turns that
+  are `quiet` do not count: it keeps the newest 1000 of them, and none longer than their message.
 
 Members hand work to each other:
 

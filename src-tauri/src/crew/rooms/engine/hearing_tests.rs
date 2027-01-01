@@ -356,6 +356,53 @@ async fn who_still_decides_on_a_message_hears_each_one_after_it() {
     );
 }
 
+/// What names Ben goes first, and tells him what was said before it.
+#[tokio::test]
+async fn a_message_that_waits_for_a_member_is_read_with_one_that_names_it() {
+    let host = talk_on(8, &["ana", "ben"]).await;
+    let (_, mut ana_ends) = host.holding("ana", 2);
+    let (ben, mut ben_ends) = host.holding("ben", 3);
+    let first = host.send("Who has the keys?", &[]);
+    for turn in &first {
+        host.runs(turn).await;
+    }
+    let second = host.send("It rains", &[]);
+    let named = host.send("Count the boxes", &["ben"]).remove(0);
+    let read = host.ended(&second[1].id).await;
+    assert!(read.quiet && read.started_at.is_none());
+    host.replies(&first[1], &mut ben_ends, PASS).await;
+    host.replies(&named, &mut ben_ends, "Twelve.").await;
+    assert_eq!(times(&ben, "User: It rains"), 1);
+
+    host.replies(&first[0], &mut ana_ends, "I have them.").await;
+    host.replies(&second[0], &mut ana_ends, "I see it.").await;
+    let last = host.send("Thanks", &["ben"]).remove(0);
+    host.replies(&last, &mut ben_ends, "Sure.").await;
+    assert_eq!(times(&ben, "User: It rains"), 1, "and once");
+}
+
+/// Who does something for it is at work, and no longer decides.
+#[tokio::test]
+async fn who_works_on_a_message_does_not_keep_the_next_one_waiting() {
+    let host = talk_on(8, &["ana", "ben"]).await;
+    let (_, mut ana_ends) = host.holding("ana", 2);
+    let (_, _ben_ends) = host.holding("ben", 1);
+    let first = host.send("Who has the keys?", &[]);
+    for turn in &first {
+        host.runs(turn).await;
+    }
+    let second = host.send("And who locks up?", &[]);
+    let waits = |turn: &Turn| matches!(turn.waits_for, Some(WaitsFor::Place(_)));
+    host.until(&second[1].id, waits).await;
+    host.engine.store.did_more(&first[1].id).unwrap();
+    host.engine.wake();
+    let ben = host.ended(&second[1].id).await;
+    assert!(ben.quiet && ben.started_at.is_none());
+    host.replies(&first[0], &mut ana_ends, PASS).await;
+    let ana = host.replies(&second[0], &mut ana_ends, "I do.").await;
+    assert!(!ana.quiet);
+}
+
 #[tokio::test]
 async fn the_lead_does_not_hear_that_nobody_answered_when_nobody_was_asked() {
     let host = talk_on(8, &["ana", "ben"]).await;

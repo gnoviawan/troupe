@@ -19,6 +19,9 @@ use crate::crew::{Answers, CrewGroup, CrewState};
 
 /// So many hear one message at once. The others read it with their next turn.
 const MAX_HEAR: usize = 8;
+/// Who is on a message of the group for longer is at work on it, and no longer
+/// deciding.
+const DECIDES_MS: i64 = 10 * 60 * 1000;
 
 /// Who gets a turn on a message of `group` that names nobody, the lead first, and
 /// whether each of them may pass. `None` without a lead.
@@ -74,16 +77,6 @@ pub(super) fn only_hears(crew: &CrewState, turn: &Turn) -> bool {
 fn leads(crew: &CrewState, turn: &Turn) -> bool {
     let group = turn.group_id.as_deref().and_then(|id| crew.group(id));
     group.is_some_and(|group| group.lead.as_deref() == Some(turn.member_id.as_str()))
-}
-
-/// Whether `turn` ends instead of waiting: its member only heard the message and
-/// is paused, or has no place for it ([`crate::crew::rooms::who_first`]). Work in
-/// one other place is no reason. It reads the message with its next turn. One that
-/// waits for a free place on the host stays in the queue.
-pub(super) fn lets_go(turn: &Turn, wait: &Wait) -> bool {
-    let waits_for_member =
-        wait.waiting == Waiting::Paused || matches!(wait.waits_for, Some(WaitsFor::Place(_)));
-    turn.may_pass && waits_for_member
 }
 
 /// A person stopped what `chat` runs, in that chat. Call it before the turn is
@@ -161,6 +154,19 @@ impl RoomsEngine {
         }
     }
 
+    /// Whether `turn` ends instead of waiting: its member only heard the message and
+    /// is paused, or has no place for it ([`crate::crew::rooms::who_first`]). Work in
+    /// one other place is no reason. It reads the message with its next turn. One
+    /// that waits for a free place on the host stays in the queue, and so does one
+    /// whose member still decides on the message before it.
+    pub(super) fn lets_go(&self, turn: &Turn, wait: &Wait) -> rusqlite::Result<bool> {
+        if !turn.may_pass || wait.waiting == Waiting::Paused {
+            return Ok(turn.may_pass);
+        }
+        let has_no_place = matches!(wait.waits_for, Some(WaitsFor::Place(_)));
+        Ok(has_no_place && !self.store.decides_on_another(turn, now() - DECIDES_MS)?)
+    }
+
     /// Ends the queued `turn` of a member that only heard the message.
     pub(super) fn let_go(&self, turn: &Turn) -> rusqlite::Result<Option<Turn>> {
         let ended = self
@@ -197,7 +203,11 @@ impl RoomsEngine {
             Outcome::Ended(End::Stopped) if turn.may_pass && !is_by_person() => {
                 Outcome::Ended(End::LetGo)
             }
-            Outcome::Wait(wait) if lets_go(turn, &wait) => Outcome::Ended(End::LetGo),
+            Outcome::Wait(wait) => match self.lets_go(turn, &wait) {
+                Ok(true) => Outcome::Ended(End::LetGo),
+                // The next look at the queue decides.
+                Ok(false) | Err(_) => Outcome::Wait(wait),
+            },
             other => other,
         }
     }
@@ -255,7 +265,10 @@ impl RoomsEngine {
                 &others,
             )));
         }
-        let has_to = self.store.has_to_answer(turn)?;
-        Ok(has_to.then(|| text::nobody_answered(leads(crew, turn))))
+        if !self.store.has_to_answer(turn)? {
+            return Ok(None);
+        }
+        let read_by = self.store.who_read(&turn.request_id)?;
+        Ok(Some(text::nobody_answered(leads(crew, turn), read_by)))
     }
 }

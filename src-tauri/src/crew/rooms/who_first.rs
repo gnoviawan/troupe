@@ -13,7 +13,8 @@
 //!    still hears the group. Only for the host does such a turn wait. When its
 //!    member has no place (it works in this very chat, runs [`PER_MEMBER`] turns,
 //!    or does one thing at a time and is busy) or is paused, it is let go, and
-//!    the message is read with the next turn.
+//!    the message is read with the next turn. Who still decides on the message
+//!    before it is not at work, and hears each one after that in its own turn.
 //! 5. A turn that waits for the person does not count: it gave its place back.
 //!    With the answer it goes on at once, before all that is queued, and there
 //!    may be more at work than the limit until one of them is done.
