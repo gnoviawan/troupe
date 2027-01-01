@@ -150,15 +150,16 @@ proptest! {
         prop_assert!(!leaks(&sent.to_string(), &secret), "{:?} in {:?}", secret, sent);
     }
 
-    /// A secret right after a letter or digit, with no space: the mask's `\b` is Unicode-aware,
-    /// so `日https://me:…@`, `日Bearer …`, `日sk-…` and `日Cookie: …` leave unmasked (#3209).
+    /// A secret right after a letter of a script without spaces, a digit, `_` or an escaped line
+    /// break is masked like one after a space (#3209). After a digit or `_`, `-token` is the end of
+    /// a word, not a flag.
     #[test]
-    #[ignore = "#3209: a secret glued to a letter or digit is not masked"]
     fn no_secret_leaves_in_the_data_after_a_letter(
         pad in plain(0..200),
-        letter in select(&['a', 'é', '日', '1', '_'][..]),
+        letter in select(&["é", "日", "1", "_", "\\n"][..]),
         (secret, line) in secret().prop_flat_map(|s| (Just(s.clone()), carrying(s))),
     ) {
+        prop_assume!(!(line.starts_with('-') && matches!(letter, "1" | "_")));
         let sent = client_error_data(&json!({ "detail": format!("{pad}{letter}{line}") })).to_string();
         prop_assert!(!leaks(&sent, &secret), "{:?} in {:?}", secret, sent);
     }

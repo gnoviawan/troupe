@@ -186,3 +186,45 @@ async fn the_sweep_removes_only_the_exited_pty_and_frees_no_live_slot() {
     manager.force_kill(&live.info.id).await.unwrap();
     manager.force_kill(&next.info.id).await.unwrap();
 }
+
+/// A program that doesn't read its input fills its terminal after some kilobytes. A longer paste
+/// there must not stop the other terminals, nor the end of that one.
+#[cfg(unix)]
+#[test]
+fn a_paste_nobody_reads_stops_no_other_terminal() {
+    let (done, finished) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build();
+        runtime.expect("a runtime").block_on(async {
+            let manager = crate::web::test_pty_manager();
+            let busy = manager.spawn(project_options("a"), None).await.expect("spawn");
+            let reader = SpawnOptions {
+                program: Some("cat".to_string()),
+                args: Some(Vec::new()),
+                ..project_options("a")
+            };
+            let other = manager.spawn(reader, None).await.expect("spawn");
+            let paste = "a line of a long paste\n".repeat(20_000);
+            // As a client's write goes: under its claim.
+            for (id, text) in [(&busy.info.id, paste.as_str()), (&other.info.id, "still-alive\n")] {
+                let lease = manager.claim_write_lease(id, manager.claim_generation(id));
+                manager.write_authorized(id, text, Some(&lease)).await.expect("taken");
+            }
+            let instance = manager.get(&other.info.id).expect("tracked");
+            let printed = || {
+                let log = instance.output_log.read();
+                let bytes: Vec<u8> = log.iter().flat_map(|chunk| chunk.data.iter().copied()).collect();
+                String::from_utf8_lossy(&bytes).contains("still-alive")
+            };
+            while !printed() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            manager.force_kill(&busy.info.id).await.expect("the busy one ends");
+            manager.force_kill(&other.info.id).await.expect("and the other");
+        });
+        let _ = done.send(());
+    });
+    finished
+        .recv_timeout(Duration::from_secs(30))
+        .expect("everything goes on while one terminal takes no input");
+}

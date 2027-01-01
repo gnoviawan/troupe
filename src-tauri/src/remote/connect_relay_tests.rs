@@ -50,6 +50,17 @@ fn inbox_refuses_frames_past_its_budget_without_waiting() {
     assert!(!inbox.try_push("a".into()), "a closed channel reports failure");
 }
 
+/// Two base64 steps lie between a request and its frame. The largest one still fits while other
+/// frames wait, or saving a large file would close the channel.
+#[test]
+fn the_largest_request_fits_the_budget_of_its_channel() {
+    let (inbox, _rx) = ChannelInbox::new(CHANNEL_IN_BUDGET_BYTES);
+    assert!(inbox.try_push("w".repeat(100 * 1024)));
+    let twice = troupe_protocol::ws::HTTP_INVOKE_MAX_REQUEST_BYTES.div_ceil(3) * 4;
+    let frame = twice.div_ceil(3) * 4 + 1024;
+    assert!(inbox.try_push("x".repeat(frame)), "{frame} bytes");
+}
+
 #[test]
 fn ended_channels_are_pruned_from_the_open_channel_map() {
     // #2844 review: a channel the host closed itself gets no ws_close back from

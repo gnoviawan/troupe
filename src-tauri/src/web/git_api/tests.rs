@@ -72,6 +72,8 @@ fn test_router(state: AppState) -> axum::Router {
         .route("/git/stage", post(stage))
         .route("/git/unstage", post(unstage))
         .route("/git/discard", post(discard))
+        .route("/git/stage-hunk", post(crate::web::git_hunk_api::stage_hunk))
+        .route("/git/unstage-hunk", post(crate::web::git_hunk_api::unstage_hunk))
         .route("/git/log", post(get_log))
         .route("/git/commit", post(commit))
         .route("/git/push", post(push))
@@ -303,6 +305,98 @@ async fn stage_admitted_from_non_loopback_peer_when_opt_in() {
         "opt-in must admit non-loopback stage: {:?}",
         body.error
     );
+}
+
+/// The project is a folder inside a repository, and git paths start at the top: a client on
+/// another computer still changes files of its project only, one on this computer all of them.
+#[tokio::test]
+async fn a_remote_client_changes_only_its_project_inside_a_larger_repository() {
+    if git_missing() {
+        return;
+    }
+    let repo = init_repo("subfolder-remote");
+    std::fs::create_dir(repo.join("app")).expect("mkdir");
+    std::fs::write(repo.join("app/mine.txt"), "x").expect("write");
+    std::fs::write(repo.join("above.txt"), "x").expect("write");
+    let mut state = test_state(&repo.join("app"));
+    state.allow_remote_writes = true;
+    let remote = SocketAddr::from(([192, 168, 1, 50], 40000));
+    for (uri, path, peer, code) in [
+        ("/git/stage", "app/mine.txt", remote, None),
+        ("/git/unstage", "app/mine.txt", remote, None),
+        ("/git/stage", "above.txt", remote, Some("OUTSIDE_PROJECT_ROOT")),
+        ("/git/unstage", "above.txt", remote, Some("OUTSIDE_PROJECT_ROOT")),
+        ("/git/discard", "above.txt", remote, Some("OUTSIDE_PROJECT_ROOT")),
+        ("/git/stage", "above.txt", loopback(), None),
+    ] {
+        let request = serde_json::json!({ "cwd": repo.join("app"), "path": path });
+        let resp = post_json_from(state.clone(), uri, &request, peer).await;
+        let body: IpcBody<()> = body_as(resp.into_body()).await;
+        assert_eq!(body.code.as_deref(), code, "{uri} {path}: {:?}", body.error);
+    }
+    assert!(repo.join("above.txt").exists(), "nothing was discarded");
+    let _ = std::fs::remove_dir_all(&repo);
+}
+
+/// The checks and git's command each look for the top of the repository. Were a failed first look
+/// taken for "no larger repository", the second could act on a file above the project.
+#[tokio::test]
+async fn a_failed_look_for_the_repository_refuses_the_request() {
+    if git_missing() {
+        return;
+    }
+    let plain = tempfile::tempdir().expect("temp dir");
+    let folder = plain.path().to_str().expect("utf-8");
+    let (_, body) = path_base::<()>(folder, "GIT_DISCARD_ERROR").await.expect_err("refused");
+    assert_eq!(body.0.code.as_deref(), Some("GIT_DISCARD_ERROR"));
+    let repo = init_repo("subfolder-look");
+    let top = repo.to_str().expect("utf-8");
+    let found = path_base::<()>(top, "x").await.map_err(|_| "refused");
+    assert_eq!(found.as_deref(), Ok(top), "a second look finds the same");
+    let _ = std::fs::remove_dir_all(&repo);
+}
+
+/// The projects are kept as canonical folders; the folder of a request can be spelled otherwise,
+/// as every one is on Windows.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_remote_client_may_change_its_project_under_another_spelling() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let real = dir.path().canonicalize().expect("a folder").join("real");
+    std::fs::create_dir(&real).expect("mkdir");
+    let other = dir.path().join("other");
+    std::os::unix::fs::symlink(&real, &other).expect("a link");
+    let state = test_state(&real);
+    let remote = SocketAddr::from(([192, 168, 1, 50], 40000));
+    let spelled = other.to_str().expect("utf-8");
+    assert!(outside_project_refusal::<()>(spelled, "gone.txt", remote, &state).is_none());
+    let above = dir.path().to_str().expect("utf-8");
+    assert!(outside_project_refusal::<()>(above, "above.txt", remote, &state).is_some());
+}
+
+/// The credential check looks at the same file as git does.
+#[tokio::test]
+async fn a_credential_in_the_project_is_not_shown_or_staged() {
+    if git_missing() {
+        return;
+    }
+    let repo = init_repo("subfolder-secret");
+    std::fs::create_dir(repo.join("app")).expect("mkdir");
+    let secret = repo.canonicalize().expect("a folder").join("app/host.token");
+    std::fs::write(&secret, "hunter2").expect("write");
+    crate::web::host_secrets::protect(&secret);
+    let state = test_state(&repo.join("app"));
+    let routes = ["diff", "stage", "discard", "stage-hunk", "unstage-hunk"];
+    for uri in routes.map(|route| format!("/git/{route}")) {
+        let request = serde_json::json!({
+            "cwd": repo.join("app"), "path": "app/host.token", "staged": false, "hunkPatch": "",
+        });
+        let resp = post_json(state.clone(), &uri, &request).await;
+        let body: IpcBody<serde_json::Value> = body_as(resp.into_body()).await;
+        assert_eq!(body.code.as_deref(), Some("FORBIDDEN"), "{uri}");
+    }
+    assert!(secret.exists());
+    let _ = std::fs::remove_dir_all(&repo);
 }
 
 #[tokio::test]
@@ -869,6 +963,36 @@ async fn create_branch_from_another_start_ref_is_guarded_but_from_head_is_not() 
     .await;
     let body: IpcBody<()> = body_as(resp.into_body()).await;
     assert!(body.success, "{:?}", body.error);
+}
+
+/// A stash of a file whose filter takes 3 s (LFS, a large file) is not stopped halfway.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_slow_stash_is_saved_and_applied_and_leaves_no_lock() {
+    if git_missing() {
+        return;
+    }
+    let repo = repo_with_feature_branch("stash-slow");
+    let git = |args: &[&str]| {
+        let out = GitTracker::run_git_command(repo.to_str().unwrap(), args).expect("git runs");
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    };
+    std::fs::write(repo.join(".gitattributes"), "*.slow filter=slow\n").expect("write");
+    std::fs::write(repo.join("a.slow"), "one\n").expect("write");
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "slow"]);
+    git(&["config", "filter.slow.clean", "sleep 3; cat"]);
+    std::fs::write(repo.join("a.slow"), "one\ntwo\n").expect("write");
+    let request = serde_json::json!({ "cwd": repo.to_string_lossy(), "index": 0 });
+    for uri in ["/git/stash-save", "/git/stash-pop"] {
+        let resp = post_json(test_state(&repo), uri, &request).await;
+        let body: IpcBody<()> = body_as(resp.into_body()).await;
+        assert!(body.success, "{uri}: {:?}", body.error);
+        assert!(!repo.join(".git/index.lock").exists(), "{uri} left a lock");
+    }
+    let text = std::fs::read_to_string(repo.join("a.slow")).expect("a file");
+    assert_eq!(text, "one\ntwo\n");
+    let _ = std::fs::remove_dir_all(&repo);
 }
 
 /// Two stashes with one message: only the commit tells them apart.

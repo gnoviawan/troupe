@@ -326,12 +326,13 @@ fn stop_shows_only_for_session_cancel_and_the_desktop_stops_without_asking() {
 
 #[test]
 fn a_stop_the_agent_never_confirms_frees_the_button_after_15_seconds() {
+    let _clock = super::subagents::FixedClock::at(1_000_000.0);
     let mut r = Reader::default();
     r.set_stopping("sub-a", true);
     let sent = super::subagents::now_ms();
     assert!(r.is_stopping("sub-a"));
-    assert!(!r.expire_stops(sent + 14_000.0), "not yet");
-    assert!(r.expire_stops(sent + 15_100.0), "after 15 s");
+    assert!(!r.expire_stops(sent + 14_999.0), "not yet");
+    assert!(r.expire_stops(sent + 15_000.0), "after 15 s");
     assert!(!r.is_stopping("sub-a"));
     assert_eq!(r.stop_due(sent), None);
 }

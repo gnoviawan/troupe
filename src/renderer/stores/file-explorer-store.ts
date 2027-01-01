@@ -1,4 +1,5 @@
 import type { DirectoryEntry, FileSearchResult } from '@shared/types/filesystem.types'
+import { toast } from 'sonner'
 import { create } from 'zustand'
 import { useShallow } from 'zustand/shallow'
 import { filesystemApi } from '@/lib/api'
@@ -38,6 +39,36 @@ async function copyPath(srcPath: string, destPath: string): Promise<void> {
       await filesystemApi.createDirectory(destPath)
     }
   }
+}
+
+/**
+ * A name for a copy of `name` in `dir` that nothing there has: `name` itself when it is free (not
+ * for a duplicate), else `name (copy)`, `name (copy 2)` and on, as in the Rune client. A copy
+ * replaces what is there, and the desktop's copy of a file onto itself leaves it empty.
+ * Null when the folder cannot be read.
+ */
+async function freeCopyName(dir: string, name: string, duplicate: boolean): Promise<string | null> {
+  // `C:` alone is the drive's current folder, `C:/` its root.
+  const listing = await filesystemApi.readDirectory(/^([a-z]:)?$/i.test(dir) ? `${dir}/` : dir)
+  if (!listing.success) return null
+  const taken = new Set(listing.data.map((entry) => entry.name.toLowerCase()))
+  const dot = name.lastIndexOf('.')
+  const stem = dot > 0 ? name.substring(0, dot) : name
+  const ext = dot > 0 ? name.substring(dot) : ''
+  let candidate = duplicate ? `${stem} (copy)${ext}` : name
+  for (let n = duplicate ? 2 : 1; taken.has(candidate.toLowerCase()); n++) {
+    candidate = n === 1 ? `${stem} (copy)${ext}` : `${stem} (copy ${n})${ext}`
+  }
+  return candidate
+}
+
+function logCopyWithoutListing(source: string, name: string): void {
+  toast.error(`Could not copy ${name}: its new folder could not be read`)
+  void logFrontendError({
+    level: 'error',
+    source,
+    message: `copy of ${name} stopped: its new folder could not be read`
+  })
 }
 
 export interface FileExplorerRootError {
@@ -690,6 +721,7 @@ export const useFileExplorerStore = create<FileExplorerState>((set, get) => ({
       ? normalizedDest
       : normalizedDest.substring(0, normalizedDest.lastIndexOf('/'))
 
+    const notMoved: string[] = []
     for (const srcPath of clipboard.paths) {
       const normalizedSrc = normalizePath(srcPath)
       const fileName = normalizedSrc.substring(normalizedSrc.lastIndexOf('/') + 1)
@@ -697,7 +729,12 @@ export const useFileExplorerStore = create<FileExplorerState>((set, get) => ({
 
       if (clipboard.type === 'copy') {
         // Copy file/folder
-        await copyPath(normalizedSrc, destPath)
+        const freeName = await freeCopyName(targetDir, fileName, false)
+        if (freeName === null) {
+          logCopyWithoutListing('file-explorer-store.paste', fileName)
+          continue
+        }
+        await copyPath(normalizedSrc, `${targetDir}/${freeName}`)
       } else {
         // Move file/folder
         const renameResult = await renamePathWithOpenEditors(normalizedSrc, destPath)
@@ -709,13 +746,16 @@ export const useFileExplorerStore = create<FileExplorerState>((set, get) => ({
             source: 'file-explorer-store.paste',
             message: `paste move failed for ${basename(normalizedSrc)}: ${renameResult.code ?? 'UNKNOWN_ERROR'}`
           })
+          notMoved.push(srcPath)
+          toast.error(`Could not move ${fileName}: ${renameResult.error}`)
         }
       }
     }
 
-    // Clear clipboard after cut operation
-    if (clipboard.type === 'cut') {
-      set({ clipboard: null })
+    // What could not be moved stays cut, for another folder, unless the user copied
+    // something else meanwhile.
+    if (clipboard.type === 'cut' && get().clipboard === clipboard) {
+      set({ clipboard: notMoved.length > 0 ? { type: 'cut', paths: notMoved } : null })
     }
 
     await refreshDirectory(targetDir)
@@ -731,14 +771,12 @@ export const useFileExplorerStore = create<FileExplorerState>((set, get) => ({
       const dir = lastSlash > 0 ? normalized.substring(0, lastSlash) : ''
       const fileName = normalized.substring(lastSlash + 1)
 
-      // Generate duplicate name
-      const dotIndex = fileName.lastIndexOf('.')
-      const baseName = dotIndex > 0 ? fileName.substring(0, dotIndex) : fileName
-      const ext = dotIndex > 0 ? fileName.substring(dotIndex) : ''
-      const newName = `${baseName} (copy)${ext}`
-      const destPath = `${dir}/${newName}`
-
-      await copyPath(normalized, destPath)
+      const newName = await freeCopyName(dir, fileName, true)
+      if (newName === null) {
+        logCopyWithoutListing('file-explorer-store.duplicate', fileName)
+        continue
+      }
+      await copyPath(normalized, `${dir}/${newName}`)
 
       if (dir) {
         await refreshDirectory(dir)

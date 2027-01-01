@@ -71,6 +71,7 @@ mod mcp_list;
 mod model;
 mod normalize;
 mod open_work;
+mod progress;
 mod session_cache;
 mod sweep;
 mod tail_scan;
@@ -195,6 +196,8 @@ struct Inner {
     last_commands: session_cache::SessionCache<Option<CommandList>>,
     /// The session-controls twin of `last_commands` (see `controls`).
     last_controls: controls::ControlsCache,
+    /// The context-usage and plan twin of `last_commands` (see `progress`).
+    last_progress: session_cache::SessionCache<progress::CachedProgress>,
     /// Sessions Troupe opened for itself (see `temporary`).
     temporary: temporary::TemporarySessions,
     /// Test gate: the writer awaits this before executing each command so a
@@ -413,6 +416,7 @@ impl SessionPersistence {
                 unsalvageable_log_stamps: Mutex::new(HashMap::new()),
                 last_commands: session_cache::SessionCache::default(),
                 last_controls: controls::ControlsCache::default(),
+                last_progress: session_cache::SessionCache::default(),
                 temporary: temporary::TemporarySessions::default(),
                 #[cfg(test)]
                 writer_gate_hook: Mutex::new(None),
@@ -871,8 +875,8 @@ impl SessionPersistence {
         if runtime.closing.load(Ordering::Acquire) {
             return Err(SessionPersistenceError::SessionNotFound);
         }
-        // The writer updates `last_commands` / `last_controls` once the record
-        // is on disk (see `session_cache::AppendedLogDerived`).
+        // The writer updates the log-derived caches once the record is on disk
+        // (see `session_cache::AppendedLogDerived`).
         Self::deliver(&runtime, &session_id, WriterCommand::Append(record))
     }
 
@@ -2155,6 +2159,7 @@ impl SessionPersistence {
                 .count()
         );
         controls::log_payload_controls(session_id, payload.controls.as_ref());
+        progress::log_payload_progress(session_id, &payload.progress);
         Ok(payload)
     }
 
@@ -2218,7 +2223,7 @@ impl SessionPersistence {
         })
         .await
         .map_err(|error| SessionPersistenceError::PersistenceUnhealthy(error.to_string()))??;
-        let (payload, source) = match tail {
+        let (mut payload, source) = match tail {
             BoundedTail::Legacy => {
                 log::info!(
                     "[acp-history] session_payload_tail session_id={} limit={} \
@@ -2242,6 +2247,7 @@ impl SessionPersistence {
                 (payload, "ceiling")
             }
         };
+        payload.progress = self.last_progress_async(session_id).await?;
         log::info!(
             "[acp-history] session_payload_tail session_id={} limit={} \
              messages={} tool_summaries={} source={source} on_disk={}",
@@ -2252,6 +2258,7 @@ impl SessionPersistence {
             metadata.message_count
         );
         controls::log_payload_controls(session_id, payload.controls.as_ref());
+        progress::log_payload_progress(session_id, &payload.progress);
         Ok(payload)
     }
 
@@ -2279,6 +2286,7 @@ impl SessionPersistence {
         payload.tool_calls = crate::acp::session_payload::fold_tool_call_summaries(&tool_records);
         payload.commands = self.last_commands_async(session_id).await?;
         payload.controls = self.last_controls_async(session_id).await?;
+        payload.progress = self.last_progress_async(session_id).await?;
         // If the tail fold produced fewer than `limit` messages AND the
         // session has more on disk (metadata.message_count > tail len), the
         // heuristic under-read (the 4× line ratio wasn't enough). Fall back
@@ -2333,6 +2341,7 @@ impl SessionPersistence {
             payload.tool_calls.len()
         );
         controls::log_payload_controls(session_id, payload.controls.as_ref());
+        progress::log_payload_progress(session_id, &payload.progress);
         Ok(payload)
     }
 

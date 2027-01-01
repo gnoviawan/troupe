@@ -320,6 +320,9 @@ pub enum Event {
     SendPromptBlocks(String, Vec<Value>, #[serde(default)] Option<SendOptions>),
     #[serde(rename = "cancelPrompt")]
     CancelPrompt(String),
+    /// The host answered the Stop of this session that named this turn.
+    #[serde(rename = "stopAnswered")]
+    StopAnswered(String, String),
     #[serde(rename = "removeQueuedPrompt")]
     RemoveQueuedPrompt(String, Value),
     #[serde(rename = "moveQueuedPrompt")]

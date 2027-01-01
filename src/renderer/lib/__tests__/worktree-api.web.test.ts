@@ -181,19 +181,21 @@ describe('worktreeApi (web branch) — 7 launch-flow methods hit HTTP', () => {
     expect(mockInvoke).not.toHaveBeenCalled()
   })
 
-  it('copyIncludeFiles hits HTTP with projectPath + worktreePath when !isTauriContext()', async () => {
+  it('copyIncludeFiles hits HTTP with both paths and the linked folders when !isTauriContext()', async () => {
     mockFetch.mockResolvedValue(
       okResponse({ success: true, data: { ran: 0, copied: 0, skipped: [] } })
     )
-    const result = await worktreeApi.copyIncludeFiles('/project', '/wt')
+    const result = await worktreeApi.copyIncludeFiles('/project', '/wt', ['node_modules'])
 
     expect(result.success).toBe(true)
     expect(mockFetch).toHaveBeenCalledTimes(1)
     const [url, init] = mockFetch.mock.calls[0]!
     expect(String(url)).toContain('/worktree/copy-include-files')
-    const body = JSON.parse((init as RequestInit).body as string)
-    expect(body.projectPath).toBe('/project')
-    expect(body.worktreePath).toBe('/wt')
+    expect(JSON.parse((init as RequestInit).body as string)).toEqual({
+      projectPath: '/project',
+      worktreePath: '/wt',
+      symlinkDirs: ['node_modules']
+    })
     expect(mockInvoke).not.toHaveBeenCalled()
   })
 

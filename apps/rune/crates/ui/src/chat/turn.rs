@@ -165,16 +165,10 @@ impl Reader {
         log::debug!("[chat] a turn shows {next} steps");
     }
 
-    /// The enter window's clock (ms): the wall clock, as `Date.now()`, unless a test fixed it.
-    #[must_use]
-    pub fn enter_now(&self) -> f64 {
-        self.enter_clock.unwrap_or_else(super::subagents::now_ms)
-    }
-
     /// The transcript of `session` draws `ids` in timeline order (`useEnterTracker`): the first
     /// draw of a session takes them all as history; later ones note the live arrivals.
     pub fn track_enter(&self, session: &str, ids: &[String]) {
-        let now = self.enter_now();
+        let now = super::subagents::now_ms();
         let mut trackers = self.enter.borrow_mut();
         match trackers.get_mut(session) {
             Some(tracker) => tracker.track(ids, now),
@@ -188,7 +182,7 @@ impl Reader {
     /// `enter.staggerIndex`), else None.
     #[must_use]
     pub fn arrival(&self, session: &str, id: &str) -> Option<usize> {
-        let now = self.enter_now();
+        let now = super::subagents::now_ms();
         self.enter.borrow().get(session).and_then(|tracker| tracker.arrival(id, now))
     }
 }
