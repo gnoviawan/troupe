@@ -28,7 +28,8 @@ export async function toCrew() {
 
 /**
  * What stands in the talk on screen, from the top: what a routine posted, a person wrote, who said what,
- * and who was `stopped` before they said anything. Those who still read a message have no row here.
+ * and who was `stopped` before they said anything. Those who still read a message have no row here. From
+ * 25 rows on, those more than two windows away are not laid out and so are not in it.
  */
 export async function talk() {
   const elements = await tree()

@@ -66,11 +66,22 @@ async function noWord() {
   }
 }
 
+const lastRow = async () => (await talk()).at(-1)?.id ?? null
+
+/** The rows of the talk under the row `id`, or all of them. */
+function after(id, rows) {
+  if (id === null) return rows
+  const at = rows.findIndex((row) => row.id === id)
+  if (at < 0) throw new Error(`the row ${id} is not in the talk any more`)
+  return rows.slice(at + 1)
+}
+
 const who = (rows) => rows.map((row) => row.who ?? 'you').join(', ')
 
 /**
- * Waits until nobody is at work on a message and exactly `ends` came after the `from` rows that stood
- * there, in any order of those who answer. The word that passes may not show for a moment meanwhile.
+ * Waits until nobody is at work on a message and exactly `ends` came after the row `from`, in any order
+ * of those who answer. The word that passes may not show for a moment meanwhile. Rows are found by their
+ * id and not counted: in a long talk those far above are not in the tree.
  */
 async function leaves(from, ends, timeoutMs = 90_000) {
   const [asks, ...answers] = ends
@@ -82,26 +93,24 @@ async function leaves(from, ends, timeoutMs = 90_000) {
     const isOpen = [READING, { key: 'crew-group-stop-all' }].some((one) =>
       findElement(elements, one)
     )
-    const rows = await talk()
+    const rows = after(from, await talk())
     const isThere = async (order) =>
       talkEnds(order, { timeoutMs: 0 }).then(
-        () => rows.length === from + ends.length,
+        () => rows.length === ends.length,
         () => false
       )
-    if (!isOpen && ((await isThere(ends)) || (await isThere(turned)))) return rows.slice(from)
+    if (!isOpen && ((await isThere(ends)) || (await isThere(turned)))) return rows
     if (Date.now() >= deadline) {
       const state = isOpen ? 'somebody is still at work' : 'nobody is at work'
-      throw new Error(
-        `${state}, and the message left ${who(rows.slice(from))}: ${told(rows.slice(from))}`
-      )
+      throw new Error(`${state}, and the message left ${who(rows)}: ${told(rows)}`)
     }
     await sleep(200)
   }
 }
 
-/** Sends `words` and says how many rows stood in the talk before. */
+/** Sends `words` and says which row stood last in the talk before. */
 async function send(words) {
-  const from = (await talk()).length
+  const from = await lastRow()
   await typeInto(FIELD, words)
   await clickKey('crew-group-send')
   return from
@@ -218,7 +227,7 @@ async function twoRolesOrNone() {
     const writes = (row) => row.words.includes('writing…')
     for (const end = Date.now() + 40_000; (await talk()).filter(writes).length < 2; ) {
       if (Date.now() > end)
-        throw new Error(`no two write at once: ${told((await talk()).slice(from))}`)
+        throw new Error(`no two write at once: ${told(after(from, await talk()))}`)
       await noWord()
     }
     const both = await snap('stall-two-write')
@@ -301,7 +310,7 @@ async function filesOnly() {
 
 async function onlySome() {
   await proves('mention Bo: he is asked, and nobody else hears it', async () => {
-    const from = (await talk()).length
+    const from = await lastRow()
     await writeInGroup('bo', `[FITS:captions] [REPLY:60] ${DOOR}`)
     await leaves(from, [{ says: DOOR }, { who: 'Bo', says: DOOR }])
     await sleep(5_000)
