@@ -444,3 +444,34 @@ fn the_desktop_back_is_32px_with_no_close_and_the_phone_sheet_keeps_its_44px_slo
         assert_eq!((rect[2], rect[3]), (44.0, 44.0), "{key}: React's IconActionButton default slot");
     }
 }
+
+/// On a phone a long task name must not push Stop away or run into it: two lines at most, then the agent's line cut
+/// to one, then the actions on a row of their own.
+#[test]
+fn a_long_subagent_title_keeps_two_lines_and_its_actions_their_own_row_on_a_phone() {
+    let mut rt = chat_at((360.0, 780.0));
+    let title = "Read every route in the router and write down its handler, its middleware and the tests that never reach it at all, then check them again";
+    let extra = json!({ "role": "Explore the whole of the server side router code", "model": "a-model-with-quite-a-long-name", "usage": { "totalTokens": 12500 } });
+    step(&mut rt, dispatch(FIRST, title, extra, 20));
+    rt.update_if(|s, _| {
+        s.session.chat.reader.open_subagent("chat-1", FIRST, &[]);
+        s.sync_subagent_sheet();
+        true
+    });
+    for _ in 0..5 {
+        rt.frame(0.2);
+    }
+    let find = |key: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting).unwrap_or_else(|| panic!("no {key}"));
+    let meta = find(&format!("subagent-meta-{FIRST}"));
+    let stop = find("subagent-stop-chat-1").rect;
+    // The transcript behind the sheet names the task too: the title is the one on the meta line's left edge, above it.
+    let above = |e: &rune::ElementInfo| e.rect[0] == meta.rect[0] && e.rect[1] + e.rect[3] <= meta.rect[1] + 0.5;
+    let name = rt.elements().into_iter().rfind(|e| !e.exiting && e.text.as_deref() == Some(title) && above(e)).expect("the title over its meta line");
+    let line = name.text_style.as_ref().expect("a font").line_height;
+    assert!(name.text_cut, "the rest of the title is cut");
+    assert_eq!((name.rect[3] / line).round(), 2.0, "the title keeps two lines: {:?}", name.rect);
+    assert!(meta.text_cut, "the agent's line is cut, not wrapped");
+    assert!(meta.rect[3] < 2.0 * meta.text_style.as_ref().expect("a font").line_height, "{:?}", meta.rect);
+    assert!(stop[1] >= meta.rect[1] + meta.rect[3], "Stop sits under the heading: {stop:?} {:?}", meta.rect);
+    assert!(stop[0] + stop[2] <= 360.0, "and inside the screen: {stop:?}");
+}

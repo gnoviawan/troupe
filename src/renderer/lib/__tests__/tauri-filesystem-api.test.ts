@@ -50,6 +50,7 @@ const defaultStat: FileInfo = {
 
 // Mock @tauri-apps/plugin-fs BEFORE importing
 vi.mock('@tauri-apps/plugin-fs', () => ({
+  exists: vi.fn(async () => false),
   open: vi.fn(async () => ({
     read: vi.fn(async () => 0),
     close: vi.fn(async () => {})
@@ -69,6 +70,7 @@ vi.mock('@tauri-apps/plugin-fs', () => ({
 import type { DirEntry } from '@tauri-apps/plugin-fs'
 import {
   copyFile,
+  exists,
   mkdir,
   open,
   readDir,
@@ -160,6 +162,29 @@ describe('tauriFilesystemApi', () => {
   })
 
   describe('readDirectory', () => {
+    it('lists a linked folder as a folder', async () => {
+      const link = { isDirectory: false, isFile: false, isSymlink: true }
+      vi.mocked(readDir).mockResolvedValue([
+        { name: 'folder', ...link },
+        { name: 'file', ...link },
+        { name: 'dangling', ...link }
+      ])
+      vi.mocked(stat).mockImplementation(async (path) => {
+        if (String(path).endsWith('dangling')) throw new Error('not found')
+        return makeFileInfo({ isDirectory: String(path).endsWith('folder') })
+      })
+
+      const result = await tauriFilesystemApi.readDirectory('/test')
+
+      expect(result.success).toBe(true)
+      if (!result.success) return
+      expect(result.data.map((entry) => [entry.name, entry.type])).toEqual([
+        ['folder', 'directory'],
+        ['dangling', 'file'],
+        ['file', 'file']
+      ])
+    })
+
     it('should successfully read directory entries with folders-first sorting', async () => {
       const mockEntries: DirEntry[] = [
         {
@@ -536,6 +561,54 @@ describe('tauriFilesystemApi', () => {
   })
 
   describe('renameFile', () => {
+    it('never replaces a file that is already there', async () => {
+      vi.mocked(exists).mockResolvedValueOnce(true)
+
+      const result = await tauriFilesystemApi.renameFile('/test/old.txt', 'C:\\test\\new.txt')
+
+      expect(result).toEqual({
+        success: false,
+        error: '"new.txt" already exists',
+        code: 'ALREADY_EXISTS'
+      })
+      expect(vi.mocked(rename)).not.toHaveBeenCalled()
+    })
+
+    it('counts a link that leads nowhere and a name in another case as entries', async () => {
+      const file = { isDirectory: false, isFile: true, isSymlink: false }
+      vi.mocked(readDir).mockResolvedValue([
+        { name: 'a.txt', ...file },
+        { name: 'A.txt', ...file },
+        { name: 'dangling', isDirectory: false, isFile: false, isSymlink: true }
+      ])
+
+      for (const taken of ['/test/A.txt', '/test/dangling']) {
+        const result = await tauriFilesystemApi.renameFile('/test/a.txt', taken)
+        expect(result.success).toBe(false)
+      }
+      expect(vi.mocked(rename)).not.toHaveBeenCalled()
+      expect(vi.mocked(readDir)).toHaveBeenCalledWith('/test/')
+    })
+
+    it('does not rename into a folder it cannot list', async () => {
+      vi.mocked(readDir).mockRejectedValueOnce(new Error('denied'))
+
+      const result = await tauriFilesystemApi.renameFile('/test/a.txt', '/other/a.txt')
+
+      expect(result.success).toBe(false)
+      expect(vi.mocked(rename)).not.toHaveBeenCalled()
+    })
+
+    it('lets a name change its case where both spellings are one file', async () => {
+      vi.mocked(exists).mockResolvedValue(true)
+
+      const result = await tauriFilesystemApi.renameFile('/test/readme.md', '/test/README.md')
+      vi.mocked(exists).mockResolvedValue(false)
+
+      expect(result.success).toBe(true)
+      expect(vi.mocked(rename)).toHaveBeenCalledWith('/test/readme.md', '/test/README.md')
+    })
+
     it('should successfully rename file', async () => {
       const result = await tauriFilesystemApi.renameFile('/test/old.txt', '/test/new.txt')
 

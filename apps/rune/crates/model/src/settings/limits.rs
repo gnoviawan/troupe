@@ -37,7 +37,15 @@ impl RateLimit {
         })
     }
 
-    fn rejected(&self) -> bool {
+    /// The window has reset since, so the limit says nothing about now.
+    #[must_use]
+    pub fn passed(&self, now_ms: f64) -> bool {
+        self.resets_at.is_some_and(|at| at * 1000.0 <= now_ms)
+    }
+
+    /// The agent was refused for it, and not only warned.
+    #[must_use]
+    pub fn rejected(&self) -> bool {
         self.status == "rejected"
     }
 }
@@ -53,6 +61,7 @@ pub fn window_name(provider: Provider, limit: &RateLimit) -> &'static str {
         (Provider::Claude, "seven_day_sonnet") => Some("Sonnet weekly"),
         (Provider::Codex | Provider::Antigravity, "session") => Some("5-hour"),
         (Provider::Codex | Provider::Antigravity, "weekly") => Some("weekly"),
+        (Provider::Codex, "monthly") => Some("monthly"),
         _ => None,
     };
     named.unwrap_or("usage")
@@ -100,7 +109,7 @@ fn primary_claude_window(usage: Option<&Value>) -> Option<Value> {
 /// the agent rejected (`antigravityDisplayLimit`: a usage check never raises one).
 #[must_use]
 pub fn display_limit(provider: Provider, live: Option<&Value>, usage: Option<&Value>, now_ms: f64) -> Option<RateLimit> {
-    let live = live.and_then(RateLimit::from_value);
+    let live = live.and_then(RateLimit::from_value).filter(|l| !l.passed(now_ms));
     match provider {
         Provider::Claude => live,
         Provider::Antigravity => {
@@ -109,7 +118,14 @@ pub fn display_limit(provider: Provider, live: Option<&Value>, usage: Option<&Va
         }
         Provider::Codex => {
             let window = primary_codex_window(usage, now_ms);
-            let kind_of = |w: &Value| if w.get("kind").and_then(Value::as_str) == Some("weekly") { "seven_day" } else { "five_hour" }.to_owned();
+            let kind_of = |w: &Value| {
+                match w.get("kind").and_then(Value::as_str) {
+                    Some("weekly") => "seven_day",
+                    Some("monthly") => "monthly",
+                    _ => "five_hour",
+                }
+                .to_owned()
+            };
             if let Some(live) = live.filter(RateLimit::rejected) {
                 // A reset only from the window the rejection names (or, naming none, the one
                 // its kind comes from): never another window's reset.
@@ -233,11 +249,15 @@ pub fn dismiss_key(session_id: &str, limit: &RateLimit) -> String {
     format!("{session_id}:{}:{}:{reset}", limit.status, limit.kind.as_deref().unwrap_or_default())
 }
 
-/// The near-limit warning's title: "Personal has used 84% of its 5-hour limit."
+/// The near-limit warning's title: "Personal has used 84% of its 5-hour limit.", without a
+/// number when the agent sent none.
 #[must_use]
 pub fn warning_title(provider: Provider, name: &str, limit: &RateLimit) -> String {
-    let percent = (limit.percent.unwrap_or(80.0) + 0.5).floor() as i64;
-    format!("{name} has used {percent}% of its {} limit.", window_name(provider, limit))
+    let window = window_name(provider, limit);
+    match limit.percent {
+        Some(p) => format!("{name} has used {}% of its {window} limit.", (p + 0.5).floor() as i64),
+        None => format!("{name} is close to its {window} limit."),
+    }
 }
 
 /// The at-limit notice's title: "Personal reached its 5-hour limit."

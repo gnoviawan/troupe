@@ -84,7 +84,7 @@ fn the_passphrase_field_shows_only_for_a_protected_key_or_a_saved_one() {
     assert!(!shows_passphrase(Some(&bad), false), "a key that cannot be used asks for nothing");
     assert!(shows_passphrase(None, true), "a saved passphrase stays editable");
     assert_eq!(secret_copy(false), ("Optional", "Saved in your system keychain. Leave empty to be asked when you connect."));
-    assert_eq!(secret_copy(true), ("Saved — type to replace", "Saved in your system keychain. Leave empty to keep it."));
+    assert_eq!(secret_copy(true), ("Saved. Type to replace", "Saved in your system keychain. Leave empty to keep it."));
 }
 
 #[test]
@@ -338,4 +338,16 @@ fn a_typed_passphrase_stays_visible_after_switching_to_a_plain_key() {
     let rt = editor(s);
     // Save still sends what is typed, so the field that holds it stays on screen.
     assert!(present(&rt, "ssh-form-passphrase"));
+}
+
+#[test]
+fn a_save_that_tidies_the_address_and_fails_keeps_the_form_guarded() {
+    let mut s = desktop();
+    s.ssh_edit_host(None);
+    assert!(!s.ssh.form.typed(), "a fresh form closes on a press outside");
+    s.ssh.form.host.insert("example.com ");
+    s.ssh_save_host(false);
+    assert!(s.ssh.form.error.is_some(), "no username");
+    assert_eq!(s.ssh.form.host.text, "example.com");
+    assert!(s.ssh.form.typed(), "the host is still the user's");
 }

@@ -254,3 +254,46 @@ async fn host_record_notifies_history_changed_exactly_once() {
     persistence.shutdown().await.unwrap();
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// A chat id comes from the agent and may hold something private, so the host's log only gets
+/// the start of it.
+#[tokio::test]
+async fn the_log_never_holds_a_whole_chat_id() {
+    const SID: &str = "chat-7f3-private-name";
+    let root = temp_dir("redacted-ids");
+    let persistence = SessionPersistence::open(root.join("sessions"))
+        .await
+        .unwrap();
+    let relay = Arc::new(WsRelaySink::with_persistence(64, persistence.clone()));
+    let sinks: Vec<Arc<dyn EventSink>> = vec![relay.clone()];
+    let end_turn = json!({ "sessionId": SID, "turnId": "turn-1", "stopReason": "end_turn" });
+    let work = async {
+        // Before the chat is registered, twice for one turn, and after the store is closed.
+        fan_out(&sinks, Some(SID), "acp:commands_update", &json!({ "sessionId": SID }));
+        persistence
+            .register_session(SessionRegistration {
+                session_id: SID.to_string(),
+                cwd: root.clone(),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        relay.note_session_registered_inherent(SID);
+        fan_out(&sinks, Some(SID), "acp:prompt_complete", &end_turn);
+        fan_out(&sinks, Some(SID), "acp:prompt_complete", &end_turn);
+        persistence.shutdown().await.unwrap();
+        fan_out(&sinks, Some(SID), "acp:commands_update", &json!({ "sessionId": SID }));
+    };
+    let ((), log) = crate::web::log_capture::capture_tracing(work).await;
+    for part in [
+        "with no catalog entry",
+        "flushed 1 pre-registration",
+        "already-terminated turn (session chat-7f3…)",
+    ] {
+        assert!(log.contains(part), "no line with {part:?}: {log}");
+    }
+    // One before the chat is registered, one after the store is closed.
+    assert_eq!(log.matches("persistence queue").count(), 2, "{log}");
+    assert!(!log.contains(SID), "{log}");
+    let _ = std::fs::remove_dir_all(root);
+}

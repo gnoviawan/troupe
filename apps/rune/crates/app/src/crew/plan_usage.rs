@@ -119,7 +119,7 @@ fn line(s: &State, t: &'static Tokens, account: &Account<'_>, phone: bool) -> El
     let users = who(&account.users);
     let percent = account.reading.percent;
     let used = account.reading.spoken(account.provider);
-    let meter = Meter { label: account.reading.label.clone(), percent: percent as f64, resets_at: None };
+    let meter = Meter { label: account.reading.label.clone(), percent: percent as f64, resets_at: None, length_mins: None };
     let names = col()
         .grow(1.0)
         .min_w(0.0)

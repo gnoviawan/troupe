@@ -112,7 +112,8 @@ fn the_application_log_row_copies_the_server_log_on_the_web() {
         s.about_tick(tx);
         true
     });
-    assert!(rt.state.toasts.visible().iter().any(|t| t.title == "Log contents copied"));
+    assert!(rt.state.toasts.visible().is_empty(), "the button says it, not a toast");
+    assert_eq!(rt.state.copy_words(super::COPY_LOG, "Copy").0, "Copied");
     assert_eq!(clipboard.text().as_deref().map(String::as_str), Some("line one\n"));
     assert!(!rt.state.about.copying_log);
 }

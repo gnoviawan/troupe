@@ -1,6 +1,6 @@
 //! The web client's type ramp as Rune text styles. Sizes and line heights are the computed
-//! values Chromium reports (Tailwind's `text-*` with `leading-*`); every sans style carries the
-//! stylistic sets `body` turns on for Inter.
+//! values Chromium reports (Tailwind's `text-*` with `leading-*`); every sans style carries
+//! [`theme::INTER_FEATURES`].
 
 use rune::TextStyle;
 
@@ -80,3 +80,7 @@ pub const MONO_XS_MEDIUM: TextStyle = mono(XS, 500.0, 16.0);
 pub const MONO_XS_RELAXED: TextStyle = mono(XS, 400.0, 19.5);
 /// Paper Mono 14/20 (`font-mono text-sm`).
 pub const MONO_SM: TextStyle = mono(SM, 400.0, 20.0);
+
+#[cfg(test)]
+#[path = "type_tests.rs"]
+mod tests;

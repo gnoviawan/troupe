@@ -22,6 +22,7 @@ impl Ids for Counter {
 struct Chat {
     state: State,
     ids: Counter,
+    now: f64,
 }
 
 impl Chat {
@@ -46,12 +47,13 @@ impl Chat {
         Self {
             state,
             ids: Counter(0),
+            now: 1_000.0,
         }
     }
 
     fn apply(&mut self, event: Event) -> Vec<Effect> {
         let mut env = Env {
-            now: 1_000.0,
+            now: self.now,
             ids: &mut self.ids,
             server_history: false,
         };
@@ -303,4 +305,121 @@ fn a_lost_reply_for_a_wire_turn_this_client_no_longer_runs_waits_for_nothing() {
     chat.state.book.active_wire_turns.remove("s1");
     assert!(chat.settle(lost()).is_empty());
     assert_eq!(chat.published(), None);
+}
+
+/// The turns the Stops among `effects` name.
+fn stopped(effects: &[Effect]) -> Vec<Option<&str>> {
+    let named = |effect| match effect {
+        &Effect::CancelPrompt { ref turn_id, .. } => Some(turn_id.as_deref()),
+        _ => None,
+    };
+    effects.iter().filter_map(named).collect()
+}
+
+fn theirs(turn: &str) -> Event {
+    let event = json!({ "_onUserPrompt": [{ "agentId": "agent-1", "sessionId": "s1", "turnId": turn, "content": [{ "type": "text", "text": turn }] }, null] });
+    serde_json::from_value(event).expect("an event")
+}
+
+/// It can reach the host late, when another turn runs.
+#[test]
+fn stop_names_the_turn_on_screen() {
+    let mut chat = Chat::new();
+    chat.apply(Event::SendPrompt("s1".into(), "hello".into()));
+    let own = chat.apply(Event::CancelPrompt("s1".into()));
+    assert_eq!(stopped(&own), [Some("id-1")]);
+
+    let mut chat = Chat::new();
+    chat.apply(theirs("theirs"));
+    let other = chat.apply(Event::CancelPrompt("s1".into()));
+    assert_eq!(stopped(&other), [Some("theirs")]);
+}
+
+#[test]
+fn stop_names_no_turn_when_it_cannot_tell_which_one_is_meant() {
+    let mut chat = Chat::new();
+    chat.apply(Event::SendPrompt("s1".into(), "hello".into()));
+    chat.apply(theirs("theirs"));
+    let both = chat.apply(Event::CancelPrompt("s1".into()));
+    assert_eq!(stopped(&both), [None], "one runs, and one is on its way");
+
+    let mut chat = Chat::new();
+    let session = chat.state.sessions.get_mut("s1").expect("a chat");
+    session.agent_working = Some(true);
+    let work = chat.apply(Event::CancelPrompt("s1".into()));
+    assert_eq!(stopped(&work), [None], "the agent works outside a turn");
+}
+
+#[test]
+fn a_stop_of_an_unconfirmed_prompt_names_it_both_times() {
+    let mut chat = Chat::new();
+    chat.send_lost();
+    chat.apply(Event::RecheckPromptCommand("s1".into()));
+    let first = chat.apply(Event::CancelPrompt("s1".into()));
+    assert_eq!(stopped(&first), [Some("id-1")]);
+    let again = chat.settle(DispatchOutcome::Answered(json!({ "receipt": "accepted" })));
+    assert_eq!(stopped(&again), [Some("id-1")]);
+}
+
+/// The turn that the user's next Stop names.
+fn press(chat: &mut Chat) -> Option<String> {
+    let effects = chat.apply(Event::CancelPrompt("s1".into()));
+    let [turn] = stopped(&effects)[..] else { panic!("one Stop: {effects:?}") };
+    turn.map(str::to_owned)
+}
+
+fn answered(chat: &mut Chat, turn: &str) {
+    chat.apply(Event::StopAnswered("s1".into(), turn.into()));
+}
+
+/// The host can run another turn than this client thinks: a Stop by name then does nothing.
+#[test]
+fn a_second_stop_of_the_same_turn_ends_whatever_runs() {
+    for own in [true, false] {
+        let mut chat = Chat::new();
+        chat.apply(if own { Event::SendPrompt("s1".into(), "hello".into()) } else { theirs("theirs") });
+        let turn = if own { "id-1" } else { "theirs" };
+        assert_eq!(press(&mut chat).as_deref(), Some(turn));
+        answered(&mut chat, turn);
+        assert_eq!(press(&mut chat), None);
+        assert_eq!(press(&mut chat), None, "and each one after it");
+    }
+}
+
+#[test]
+fn a_stop_without_an_answer_counts_after_a_second() {
+    let mut chat = Chat::new();
+    chat.apply(theirs("theirs"));
+    assert_eq!(press(&mut chat).as_deref(), Some("theirs"));
+    chat.now += 999.0;
+    assert_eq!(press(&mut chat).as_deref(), Some("theirs"), "a double click");
+    chat.now += 1.0;
+    assert_eq!(press(&mut chat), None, "the time counts from the first press");
+}
+
+/// The first press gives an unconfirmed prompt up, so no turn is open any more. A double click still means that one: the
+/// host may have started another meanwhile.
+#[test]
+fn a_double_click_on_an_unconfirmed_prompt_names_it_both_times() {
+    let mut chat = Chat::new();
+    chat.send_lost();
+    assert_eq!(press(&mut chat).as_deref(), Some("id-1"));
+    chat.now += 999.0;
+    assert_eq!(press(&mut chat).as_deref(), Some("id-1"));
+    chat.now += 1.0;
+    assert_eq!(press(&mut chat), None);
+}
+
+#[test]
+fn the_first_stop_of_the_next_turn_names_it() {
+    let mut chat = Chat::new();
+    chat.apply(theirs("one"));
+    press(&mut chat);
+    chat.apply(theirs("two"));
+    chat.now += 5_000.0;
+    assert_eq!(press(&mut chat).as_deref(), Some("two"));
+    answered(&mut chat, "one");
+    assert_eq!(press(&mut chat).as_deref(), Some("two"), "the late answer was for the turn before");
+    answered(&mut chat, "two");
+    assert_eq!(press(&mut chat), None);
 }

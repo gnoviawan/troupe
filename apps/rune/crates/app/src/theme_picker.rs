@@ -94,7 +94,6 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
     let x = theme::icons::named("X").expect("bundled icon");
     let palette = theme::icons::named("Palette").expect("bundled icon");
     let search = theme::icons::named("Search").expect("bundled icon");
-    let check = theme::icons::named("Check").expect("bundled icon");
     let header = row()
         .key("picker-header")
         .w_full()
@@ -222,15 +221,13 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
                     .grow(1.0)
                     .truncate(),
             );
-        if lit {
-            item = item.fill(c.foreground.alpha(0.06));
+        // The applied theme wears the picked fill, and the highlight lays over it.
+        let wash = if id == applied { ui::overlay::menu::MENU_PICKED } else { 0.0 } + if lit { ui::overlay::menu::MENU_HIGHLIGHT } else { 0.0 };
+        if wash > 0.0 {
+            item = item.fill(c.foreground.alpha(wash));
         }
         if id == applied {
-            item = item.child(
-                icon(check, 14.0)
-                    .color(c.primary)
-                    .label("Currently applied"),
-            );
+            item = item.description("Currently applied");
         }
         list = list.child(
             item.on_hover_change(move |s: &mut State, on: bool, _tx: &mut rune::Tx| {
@@ -246,10 +243,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
         .key("theme-picker-panel")
         .role("dialog")
         .label("Color theme picker")
-        .radius(12.0)
         .clip_rounded(12.0)
-        .fill(c.popover.alpha(0.95))
-        .border(1.0, c.border)
         .child(header)
         .child(search_band)
         .child(
@@ -273,7 +267,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
                 .border_sides([1.0, 0.0, 0.0, 0.0], c.border),
         );
     }
-    let panel = ui::paint::shadows(panel, &t.shadows.elevation_2xl)
+    let panel = ui::overlay::popover_surface(t, panel, 12.0)
         .modal_surface(true, |s: &mut State| s.close(KEY));
     let left = if s.layout.record.rail_expanded {
         s.width(Edge::Rail) as f32

@@ -219,7 +219,7 @@ pub fn diagram_zoom<S: 'static>(
     };
     let buttons = vec![
         download,
-        IconActionButton::new(&i::COPY, "Copy Code").build(t).key("diagram-zoom-copy").on_press(copies::<S>(zoomed.source.clone())),
+        IconActionButton::new(&i::COPY, "Copy code").build(t).key("diagram-zoom-copy").on_press(copies::<S>(zoomed.source.clone())),
         shut.press(IconActionButton::new(&i::X, "Exit fullscreen").build(t).key("diagram-zoom-exit")),
     ];
     let viewport = d.viewport.clone();

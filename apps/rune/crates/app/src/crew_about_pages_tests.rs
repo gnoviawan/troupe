@@ -406,8 +406,7 @@ fn letting_go_stands_on_the_ground_of_crews_other_dialogs_with_their_red() {
             let rt = show(scene, size);
             let fill = |key: &str| rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(key)).expect("it is drawn").fill;
             let c = &rt.state.tokens().colors;
-            let red = if high == 44.0 { c.destructive } else { c.destructive_fill };
-            assert_eq!((fill("crew-let-go-confirm"), fill("crew-let-go-dialog")), (red, c.popover), "{size:?}");
+            assert_eq!((fill("crew-let-go-confirm"), fill("crew-let-go-dialog")), (c.destructive_fill, c.popover), "{size:?}");
             assert_eq!(rect(&rt, "crew-let-go-confirm")[3], high, "{size:?}");
         }
     }

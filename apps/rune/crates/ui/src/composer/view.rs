@@ -5,6 +5,7 @@
 //! menu opens over the stack. The host keeps the field's `TextEdit` and decides what each press
 //! does through [`Hooks`].
 
+use crate::glass::Float as _;
 use std::rc::Rc;
 
 use rune::{ClipboardContent, El, KeyEvent, Shadow, TextEdit, Tx, col, row};
@@ -315,7 +316,10 @@ fn surface(t: &Tokens, spec: &Spec, inert: bool, card: El) -> El {
 /// `field` shows on the card's own edge.
 pub(super) fn card_surface(t: &Tokens, field: String, busy: bool, radius: f32, card: El) -> El {
     let c = &t.colors;
-    let card = card.radius(radius).fill(c.popover).focus_ring_for(field, 1.0, -1.0, c.focus_ring);
+    let card = card.radius(radius).float_fill(t, c.popover).focus_ring_for(field, 1.0, -1.0, c.focus_ring);
+    if !busy && crate::glass::on() {
+        return crate::glass::lit(t, card);
+    }
     if !busy {
         return shadows(card, &t.shadows.shadow_control);
     }

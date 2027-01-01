@@ -345,11 +345,12 @@ pub(crate) fn clear_confirm(s: &State, t: &'static Tokens, layer: &mut Vec<El>) 
         .map(|p| p.clear_impact)
         .unwrap_or_default();
     let clearing = s.policies.scope(Kind::Browser, Which::App).busy(CLEAR);
-    ui::overlay::ConfirmDialog::new(CLEAR_CONFIRM, "Clear agent profile", clear_message(impact.sessions, impact.projects))
+    ui::overlay::ConfirmDialog::new(CLEAR_CONFIRM, "Clear the agent profile?", clear_message(impact.sessions, impact.projects))
         .variant(ConfirmVariant::Danger)
         .confirm_label("Clear profile")
         .cancel_label("Cancel")
         .loading(clearing)
+        .loading_label("Clearing…")
         .open(s.overlays.is_open(CLEAR_CONFIRM))
         .on_confirm(|s: &mut State| s.browser_confirm_clear())
         .on_cancel(|s: &mut State| s.close(CLEAR_CONFIRM))

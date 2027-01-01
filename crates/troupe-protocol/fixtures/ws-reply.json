@@ -824,6 +824,17 @@
       ]
     }
   },
+  "list_token_usage": {
+    "id": "req-142",
+    "ok": true,
+    "payload": {
+      "since": "2026-11-24",
+      "until": "2026-12-23",
+      "rows": [],
+      "unreadFiles": 0,
+      "checkedAt": 1795449271365
+    }
+  },
   "list_persisted_sessions": {
     "id": "req-38",
     "ok": true,

@@ -12,7 +12,7 @@ use crate::crew::rooms::model::{self, ByRoutine, Entry, RoomError, Turn, TurnSta
 use crate::crew::rooms::store::{command_of_run, Late, STILL_WORKING};
 use crate::crew::routine_chat::{run_of, turn_of_run};
 use crate::crew::CrewError;
-use crate::web::push::events::{End, Kind};
+use crate::web::push::events::{Kind, TurnEnd};
 
 /// How long a run waits for the queue to open: both start with the host.
 const OPENS_WITHIN: Duration = Duration::from_secs(60);
@@ -171,17 +171,17 @@ impl RoomsEngine {
     pub(super) fn tell_runs(&self, ended: &[Turn]) {
         for turn in ended.iter().filter_map(|turn| self.end_of_run(turn)) {
             let how = match turn.state {
-                TurnState::Done => End::Well,
-                TurnState::Failed => End::Failed,
+                TurnState::Done => TurnEnd::Done,
+                TurnState::Failed => TurnEnd::Failed,
                 _ => continue,
             };
             let (Some(by), Some(chat)) = (&turn.routine, turn.chat_id.as_deref()) else {
                 continue;
             };
             let how = match (how, turn.times) {
-                (End::Failed, Some(times)) => End::InCircles(times),
-                (End::Failed, _) if turn.reason.as_deref() == Some("host_stopped") => continue,
-                (End::Failed, _) if self.sink.is_limited(chat) => End::AtLimit,
+                (TurnEnd::Failed, Some(times)) => TurnEnd::InCircles(times),
+                (TurnEnd::Failed, _) if turn.reason.as_deref() == Some("host_stopped") => continue,
+                (TurnEnd::Failed, _) if self.sink.is_limited(chat) => TurnEnd::Limit,
                 (how, _) => how,
             };
             let crew = self.crew.state();

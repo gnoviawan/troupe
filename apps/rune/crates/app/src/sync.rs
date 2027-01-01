@@ -103,6 +103,8 @@ pub(crate) enum Pending {
     },
     /// A host command; a refusal shows as a toast with this text.
     Host(&'static str),
+    /// A Stop in this chat that names this turn; a refusal shows as a toast.
+    Stop(String, String),
     /// A quick chat's `rename_session`, by its request number, with the title it sent.
     RenameChat(String, u64, String),
     /// A delete, archive or folder change that can find the project busy; true for the
@@ -1289,13 +1291,24 @@ impl State {
             } => self.acp_step(model::acp::Event::AgentsWatchState(state)),
             Output::WatchDelta {
                 watch: WsWatchName::Agents,
+                mut delta,
+                ..
+            } if delta["event"] == "codex_usage_update" => self.codex_usage_pushed(delta["payload"].take()),
+            Output::WatchDelta {
+                watch: WsWatchName::Agents,
                 delta,
                 ..
             } => self.acp_step(model::acp::Event::AgentsWatchDelta(delta)),
             Output::WatchDelta {
                 watch: WsWatchName::ChatHistory,
+                delta,
                 ..
-            } => self.list_chats(),
+            } => {
+                if delta["event"] == "worktree_branch_renamed" {
+                    self.worktree_branch_renamed(&delta["payload"]);
+                }
+                self.list_chats();
+            }
             Output::WatchState {
                 watch: WsWatchName::BrowserScreencast,
                 scope,
@@ -1804,6 +1817,7 @@ impl State {
                         .map_err(|e| format!("{}: {}", e.code, e.message)),
                 );
             }
+            Pending::Stop(session_id, turn_id) => self.stop_answered(session_id, turn_id, result),
             Pending::Host(what) => {
                 if let Err(e) = result {
                     log::warn!("[app] {what} failed: {}: {}", e.code, e.message);
@@ -2053,7 +2067,7 @@ impl State {
                     self.rename_terminal(&terminal_id, &name)
                 }
                 ui::workspace::Request::KillTerminal { terminal_id } => {
-                    self.kill_terminal_process(&terminal_id)
+                    self.ask_kill_terminal(terminal_id)
                 }
                 ui::workspace::Request::ReloadChat { session_id } => self.reload_chat(&session_id),
                 ui::workspace::Request::PopOutChat { session_id } => self.pop_out_chat(&session_id),

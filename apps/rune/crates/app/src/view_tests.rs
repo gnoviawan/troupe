@@ -46,3 +46,44 @@ fn elsewhere_a_titlebar_height_makes_the_view_the_titlebar() {
     assert!(!native.titlebar);
     assert_eq!(native.width, 0.0);
 }
+
+/// Focus has its own dim colour, so walking a chat with Tab flashes no bright boxes: not on the button for earlier steps,
+/// not on a message's own buttons, not in the composer or the rail.
+#[test]
+fn keyboard_focus_draws_the_dim_ring_on_every_control() {
+    use serde_json::json;
+    let t = theme::tokens("termul", true);
+    let say = |id: String, role: &str, seq: usize| {
+        let message = json!({ "id": id, "role": role, "streaming": false, "timestamp": seq, "seq": seq, "blocks": [{ "type": "text", "text": "step" }] });
+        serde_json::from_value(message).expect("a message")
+    };
+    let steps = (2..60).map(|n| say(format!("m{n}"), "agent", n));
+    let mut chat = std::iter::once(say("u1".into(), "user", 1)).chain(steps).collect::<Vec<_>>();
+    let mut rt = crate::composer_accounts_tests::claude_chat();
+    rt.update_if(|s, _| {
+        s.session.chat.acp.messages.insert("chat-1".into(), std::mem::take(&mut chat));
+        s.session.chat.loaded.insert("chat-1".into());
+        s.session.chat.acp.sessions.get_mut("chat-1").expect("the chat").active_turn = true;
+        true
+    });
+    rt.frame(0.5);
+    // What is drawn is sRGB-encoded; the token is linear.
+    let encode = |v: f32| if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 };
+    let same = |a: [f32; 4], b: rune::Color| [b.r, b.g, b.b].iter().zip(a).all(|(b, a)| (encode(*b) - a).abs() < 0.01) && a[3] > 0.5;
+    let edges = |rt: &rune::Runtime<crate::State>, ink: rune::Color| {
+        rt.instances().iter().filter(|i| i.params[0] >= 1.0 && same(i.border, ink)).count()
+    };
+    let bright_at_rest = edges(&rt, t.colors.ring);
+    let mut seen = std::collections::BTreeSet::new();
+    for _ in 0..100 {
+        rt.key(rune::KeyEvent { key: rune::Key::Tab, mods: rune::Mods::default() });
+        rt.frame(0.1);
+        let Some(e) = rt.elements().into_iter().find(|e| e.focused) else { continue };
+        assert_eq!(edges(&rt, t.colors.ring), bright_at_rest, "a bright ring on {:?} {:?}", e.key, e.label);
+        assert!(edges(&rt, t.colors.focus_ring) > 0, "no dim ring on {:?} {:?}", e.key, e.label);
+        seen.insert(e.key.unwrap_or_default());
+    }
+    for wanted in ["activity-earlier-", "copy:message:", "composer-chat-chat-1-send", "rail-search", "tab-chat-"] {
+        assert!(seen.iter().any(|k| k.starts_with(wanted)), "the walk reaches {wanted}: {seen:?}");
+    }
+}

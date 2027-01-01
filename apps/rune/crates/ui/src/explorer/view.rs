@@ -419,9 +419,9 @@ fn detached_name<S: 'static>(x: &Explorer, lens: Lens<S>, t: &'static Tokens) ->
 fn name_row<S: 'static>(x: &Explorer, lens: Lens<S>, t: &'static Tokens, depth: u32, dir: bool, key: &str) -> El {
     let c = &t.colors;
     let (label, placeholder) = match &x.tree.inline {
-        Some(Inline::Rename { .. }) => ("New name", "New name..."),
-        Some(Inline::Create { kind: Kind::Folder, .. }) => ("New folder name", "Folder name..."),
-        _ => ("New file name", "File name..."),
+        Some(Inline::Rename { .. }) => ("New name", "New name…"),
+        Some(Inline::Create { kind: Kind::Folder, .. }) => ("New folder name", "Folder name…"),
+        _ => ("New file name", "File name…"),
     };
     let field = text_input(&x.name, TEXT_XS)
         .key(NAME_KEY)
@@ -480,7 +480,7 @@ pub fn header_actions<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static
         if disabled { b.opacity(0.5).focusable(false) } else { b }
     };
     let create = |kind: Kind| move |s: &mut S, tx: &mut Tx| act(s, lens, Event::StartCreate { parent: None, kind }, tx);
-    let mut out = vec![button("FilePlus", "New File"), button("FolderPlus", "New Folder"), button("ChevronsDownUp", "Collapse All")];
+    let mut out = vec![button("FilePlus", "New file"), button("FolderPlus", "New folder"), button("ChevronsDownUp", "Collapse all")];
     if !disabled {
         out[0] = std::mem::replace(&mut out[0], el()).on_press(create(Kind::File));
         out[1] = std::mem::replace(&mut out[1], el()).on_press(create(Kind::Folder));
@@ -512,15 +512,22 @@ pub fn layer<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static Tokens, 
     confirm(s, get, lens, t, layer);
 }
 
+/// The delete confirm's question: the model's sentence without the warning, which is the message.
+fn delete_question(targets: &[Entry]) -> String {
+    let words = model::explorer::delete_message(targets);
+    words.strip_suffix(" This cannot be undone.").unwrap_or(&words).to_owned()
+}
+
 /// The delete confirm, when open (the tree's and the phone's).
 pub fn confirm<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static Tokens, layer: &mut Vec<El>) {
     let x = get(s);
     let targets = &x.tree.deleting;
     if !targets.is_empty() {
-        ConfirmDialog::new(DELETE, model::explorer::delete_title(targets), model::explorer::delete_message(targets))
+        ConfirmDialog::new(DELETE, delete_question(targets), "This cannot be undone.")
             .variant(ConfirmVariant::Danger)
             .confirm_label("Delete")
             .loading(x.tree.busy)
+            .loading_label("Deleting…")
             .open(true)
             .on_cancel(move |s: &mut S| lens(s).step(Event::CancelDelete))
             .on_confirm(move |s: &mut S| lens(s).step(Event::ConfirmDelete))
@@ -541,11 +548,11 @@ fn row_menu<S: 'static>(tree: &model::explorer::Explorer, entry: &Entry, at: run
     if entry.dir {
         let (file_in, folder_in) = (path.clone(), path.clone());
         menu = menu
-            .item(MenuItem::new("New File").icon(glyph("FilePlus")).on_select_tx(move |s: &mut S, tx: &mut Tx| {
+            .item(MenuItem::new("New file").icon(glyph("FilePlus")).on_select_tx(move |s: &mut S, tx: &mut Tx| {
                 close(s);
                 act(s, lens, Event::StartCreate { parent: Some(file_in.clone()), kind: Kind::File }, tx);
             }))
-            .item(MenuItem::new("New Folder").icon(glyph("FolderPlus")).on_select_tx(move |s: &mut S, tx: &mut Tx| {
+            .item(MenuItem::new("New folder").icon(glyph("FolderPlus")).on_select_tx(move |s: &mut S, tx: &mut Tx| {
                 close(s);
                 act(s, lens, Event::StartCreate { parent: Some(folder_in.clone()), kind: Kind::Folder }, tx);
             }))
@@ -576,7 +583,7 @@ fn row_menu<S: 'static>(tree: &model::explorer::Explorer, entry: &Entry, at: run
             close(s);
             act(s, lens, Event::StartRename(renamed.clone()), tx);
         }))
-        .item(MenuItem::new("Copy Path").icon(glyph("Copy")).on_select_tx(move |s: &mut S, tx: &mut Tx| {
+        .item(MenuItem::new("Copy path").icon(glyph("Copy")).on_select_tx(move |s: &mut S, tx: &mut Tx| {
             close(s);
             tx.copy(copied.clone());
         }));
@@ -585,19 +592,19 @@ fn row_menu<S: 'static>(tree: &model::explorer::Explorer, entry: &Entry, at: run
         menu = menu.separator();
     }
     if entry.dir {
-        menu = menu.item(MenuItem::new("Open in Terminal").icon(glyph("Terminal")).on_select(move |s: &mut S| {
+        menu = menu.item(MenuItem::new("Open in terminal").icon(glyph("Terminal")).on_select(move |s: &mut S| {
             close(s);
             (hooks.open_terminal)(s, &terminal);
         }));
     }
     if let Some(open) = open_external {
-        menu = menu.item(MenuItem::new("Open with External App").icon(glyph("ExternalLink")).on_select(move |s: &mut S| {
+        menu = menu.item(MenuItem::new("Open with external app").icon(glyph("ExternalLink")).on_select(move |s: &mut S| {
             close(s);
             open(s, &external);
         }));
     }
     if let Some(reveal) = hooks.reveal {
-        menu = menu.item(MenuItem::new("Show in File Manager").icon(glyph("FolderOpen")).on_select(move |s: &mut S| {
+        menu = menu.item(MenuItem::new("Show in file manager").icon(glyph("FolderOpen")).on_select(move |s: &mut S| {
             close(s);
             reveal(s, &revealed);
         }));

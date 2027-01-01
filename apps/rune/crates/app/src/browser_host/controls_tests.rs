@@ -395,15 +395,15 @@ fn the_text_field_menu_draws_above_the_file_chooser() {
     let row = rt
         .elements()
         .into_iter()
-        .find(|e| e.role == "menuitem" && e.label.as_deref() == Some("Select All"))
+        .find(|e| e.role == "menuitem" && e.label.as_deref() == Some("Select all"))
         .and_then(|e| e.key)
-        .expect("the Select All row");
+        .expect("the Select all row");
     let (x, y) = rt.find(&row).expect("the row on screen");
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
     rt.frame(0.064);
     rt.frame(0.080);
     let edit = &rt.state.browser.panes[&tab].file_pick.as_ref().expect("the chooser stays open").edit;
-    assert_eq!(edit.range(), (0, 10), "Select All reached the Files input");
+    assert_eq!(edit.range(), (0, 10), "Select all reached the Files input");
     ui::overlay::text_menu::close();
 }

@@ -90,19 +90,19 @@ pub fn tab_identity(tab: &Tab, title: Option<String>, dark: bool) -> (&'static I
 /// `KIND_PLURAL_LABELS`: the kind-scoped bulk-close items' plural labels.
 fn plural(tab: &Tab) -> &'static str {
     match tab {
-        Tab::Terminal { .. } => "Terminals",
-        Tab::Editor { .. } => "Editors",
-        Tab::Browser { .. } => "Browser Tabs",
-        Tab::Git { .. } => "Git Tabs",
-        Tab::GitHistory { .. } => "Git History Tabs",
-        Tab::GithubItem { .. } => "GitHub Tabs",
-        Tab::Diff { .. } => "Diff Tabs",
-        Tab::CommitDiff { .. } => "Commit Diff Tabs",
-        Tab::AgentChat { .. } => "Agent Chats",
-        Tab::Canvas { .. } => "Canvas Tabs",
-        Tab::Automations { .. } => "Automations Tabs",
-        Tab::CrewGroup { .. } => "Groups",
-        Tab::CrewPage { .. } => "Crew Tabs",
+        Tab::Terminal { .. } => "terminals",
+        Tab::Editor { .. } => "editors",
+        Tab::Browser { .. } => "browser tabs",
+        Tab::Git { .. } => "Git tabs",
+        Tab::GitHistory { .. } => "Git history tabs",
+        Tab::GithubItem { .. } => "GitHub tabs",
+        Tab::Diff { .. } => "diff tabs",
+        Tab::CommitDiff { .. } => "commit diff tabs",
+        Tab::AgentChat { .. } => "agent chats",
+        Tab::Canvas { .. } => "canvas tabs",
+        Tab::Automations { .. } => "automations tabs",
+        Tab::CrewGroup { .. } => "groups",
+        Tab::CrewPage { .. } => "Crew tabs",
     }
 }
 
@@ -207,8 +207,9 @@ pub(super) fn tab_chrome<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, tab: &Tab, l
         _ => false,
     };
     let close_guarded = close_blocked(ctx, tab);
+    // The open tab is in the open Rail row's ink, on the same fill.
     let ink = if active {
-        c.secondary_foreground
+        crate::shell::row_ink(t, true)
     } else {
         c.muted_foreground
     };
@@ -457,7 +458,7 @@ pub(super) fn tab_chrome<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, tab: &Tab, l
 }
 
 /// `TabContextMenu`: every kind has Close, kind-scoped Close Other/Close All, pane-scoped
-/// Close Other Tabs/Close All Tabs, plus Rename/Kill on terminals, Copy Path on editors and
+/// Close other tabs/Close all tabs, plus Rename/Kill on terminals, Copy Path on editors and
 /// Reload this chat and Open in new window on agent chats. Items carry no shortcut labels.
 fn tab_context_menu<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, tab: &Tab, chrome: El, layer: &mut Vec<El>) -> El {
     let lens = ctx.lens;
@@ -520,7 +521,7 @@ fn tab_context_menu<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, tab: &Tab, chrome
     let targets = others_same.clone();
     let bulk_pane = leaf.id.clone();
     menu = menu.item(
-        MenuItem::new(format!("Close Other {plural}"))
+        MenuItem::new(format!("Close other {plural}"))
             .icon(&i::COPY_X)
             .disabled(others_same.is_empty())
             .on_select(move |s: &mut S| lens(s).close_many_in_pane(&bulk_pane, targets.clone())),
@@ -528,7 +529,7 @@ fn tab_context_menu<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, tab: &Tab, chrome
     let targets = same.clone();
     let bulk_pane = leaf.id.clone();
     menu = menu.item(
-        MenuItem::new(format!("Close All {plural}"))
+        MenuItem::new(format!("Close all {plural}"))
             .icon(&i::XCIRCLE)
             .on_select(move |s: &mut S| lens(s).close_many_in_pane(&bulk_pane, targets.clone())),
     );
@@ -536,7 +537,7 @@ fn tab_context_menu<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, tab: &Tab, chrome
     let targets = other_ids.clone();
     let bulk_pane = leaf.id.clone();
     menu = menu.item(
-        MenuItem::new("Close Other Tabs")
+        MenuItem::new("Close other tabs")
             .icon(&i::COPY_X)
             .disabled(all_ids.len().saturating_sub(self_count) == 0)
             .on_select(move |s: &mut S| lens(s).close_many_in_pane(&bulk_pane, targets.clone())),
@@ -544,7 +545,7 @@ fn tab_context_menu<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, tab: &Tab, chrome
     let targets = all_ids.clone();
     let bulk_pane = leaf.id.clone();
     menu = menu.item(
-        MenuItem::new("Close All Tabs")
+        MenuItem::new("Close all tabs")
             .icon(&i::XCIRCLE)
             .on_select(move |s: &mut S| lens(s).close_many_in_pane(&bulk_pane, targets.clone())),
     );
@@ -553,7 +554,7 @@ fn tab_context_menu<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, tab: &Tab, chrome
     if let Tab::Editor { file_path, .. } = tab {
         extras = true;
         let path = file_path.clone();
-        menu = menu.separator().item(MenuItem::new("Copy Path").icon(&i::COPY).on_select_tx(move |s: &mut S, tx: &mut Tx| {
+        menu = menu.separator().item(MenuItem::new("Copy path").icon(&i::COPY).on_select_tx(move |s: &mut S, tx: &mut Tx| {
             lens(s).tab_menu = None;
             tx.copy(path.clone());
         }));
@@ -565,7 +566,7 @@ fn tab_context_menu<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, tab: &Tab, chrome
         let terminal = terminal_id.clone();
         let closing = (ctx.terminal_closing)(terminal_id);
         menu = menu.item(
-            MenuItem::new("Kill Process")
+            MenuItem::new("Kill process…")
                 .icon(&i::SKULL)
                 .destructive()
                 .disabled(closing)

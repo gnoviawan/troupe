@@ -189,6 +189,7 @@ pub(super) fn state_for(s: &State, session: &str) -> Option<State> {
 /// The part of the app's `setup` one chat needs. What belongs to the main window stays there:
 /// the saved computers' background links, What's New, the updater and the terminals.
 fn setup(state: &mut State, wake: Waker) {
+    theme::apply_inter_features();
     let Some(config) = state.first_run.config.clone() else { return };
     // The Connect session, which a relay's sockets need.
     let _ = state.troupe_connect_boot_with("", None);

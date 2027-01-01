@@ -100,6 +100,8 @@ pub fn protocol_schema() -> Value {
     add::<ws::AgentsWatchDelta>(g);
     add::<ws::ChatActivityWatchState>(g);
     add::<ws::ChatActivityWatchDelta>(g);
+    add::<ws::ChatDetailsWatchState>(g);
+    add::<ws::ChatDetailsWatchDelta>(g);
     add::<ws::FsWatchState>(g);
     add::<ws::FsWatchDelta>(g);
     add::<ws::StoreWatchState>(g);
@@ -155,6 +157,7 @@ pub fn protocol_schema() -> Value {
     add::<ws::PersistedSessionSummary>(g);
     add::<ws::UserPromptEvent>(g);
     add::<ws::UserSteerEvent>(g);
+    add::<ws::CancelPromptPayload>(g);
     add::<ws::SteerPromptPayload>(g);
     add::<ws::TextBlockMeta>(g);
     add::<ws::WrittenBy>(g);

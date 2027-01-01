@@ -384,7 +384,7 @@ pub fn view(
     let waits = usize::from(waiting || question);
     let jump = s.session.chat.reader.is_away(session).then(|| ui::chat::latest::scroll_to_latest::<State>(t, session, waits));
     // Older messages that are read or did not come. That there are no more needs no word.
-    let older = ui::chat::older_status::older_banner_kind(&s.session.chat.acp, session, false)
+    let older = ui::chat::older_status::older_banner_kind(&s.session.chat.acp, session)
         .map(|kind| ui::chat::older_status::banner(t, kind, session, crate::chat_view::lenses().step));
     super::unseen::stands(el(), session).key(format!("chat-transcript-{session}")).w_full().grow(1.0).min_h(0.0).child(list).children(older).children(jump)
 }

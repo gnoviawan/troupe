@@ -434,7 +434,7 @@ fn dialog(
         }
         None => {
             let title = text(DIALOG_TITLE).font(sans(14.0, 500.0, 20.0)).color(c.foreground).role("heading");
-            let mut dialog = Dialog::new(DIALOG, DIALOG_TITLE).width(480.0).header(title);
+            let mut dialog = Dialog::new(DIALOG, DIALOG_TITLE).width(480.0).keep_typed(ui::overlay::typed([&edit.text])).header(title);
             for part in body.into_iter().chain(wrong) {
                 dialog = dialog.child(part);
             }

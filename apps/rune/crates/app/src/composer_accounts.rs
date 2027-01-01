@@ -164,6 +164,28 @@ impl State {
         Some((provider, project, session))
     }
 
+    /// The managed providers the composers on screen run on: every open chat tab, the current
+    /// project's launcher, any composer with a draft, and the chat a teammate's Brain page is about.
+    pub(crate) fn composer_providers(&self) -> Vec<Provider> {
+        let chats = self.session.chat.acp.book.open_chat_tabs.iter().map(|id| Host::Chat(id.clone()));
+        let launcher = self.session.workspace.project().map(|p| Host::Launcher(p.to_owned()));
+        let drafts = self.session.composer.drafts.keys().cloned();
+        let on_brain = self.about_member_id().is_some() && self.crew_ui.about_tab == crate::crew::about_state::AboutTab::Brain;
+        let brain = match &self.crew.member_chat {
+            model::crew::MemberChat::Open { chat_id, .. } if on_brain => Some(Host::Chat(chat_id.clone())),
+            _ => None,
+        };
+        let mut out = Vec::new();
+        for host in chats.chain(launcher).chain(drafts).chain(brain) {
+            if let Some((provider, _, _)) = self.chip_scope(&host)
+                && !out.contains(&provider)
+            {
+                out.push(provider);
+            }
+        }
+        out
+    }
+
     /// The account a composer's agent runs; none until the provider's list is read.
     pub(crate) fn account_view(&self, host: &Host) -> Option<AccountChipView> {
         let (provider, project, session) = self.chip_scope(host)?;
@@ -621,26 +643,22 @@ impl State {
 
     /// Loads the account lists a chip needs and moves each restart on. Returns when to wake.
     pub(crate) fn account_chips_tick(&mut self, now: f64) -> Option<f64> {
-        // The composers on screen: every open chat tab, the current project's launcher, and
-        // any composer with a draft.
-        let mut hosts: Vec<Host> = self.session.chat.acp.book.open_chat_tabs.iter().map(|id| Host::Chat(id.clone())).collect();
-        hosts.extend(self.session.workspace.project().map(|p| Host::Launcher(p.to_owned())));
-        hosts.extend(self.session.composer.drafts.keys().cloned());
-        if self.about_member_id().is_some()
-            && self.crew_ui.about_tab == crate::crew::about_state::AboutTab::Brain
-            && let model::crew::MemberChat::Open { chat_id, .. } = &self.crew.member_chat
-        {
-            hosts.push(Host::Chat(chat_id.clone()));
-        }
-        let providers: Vec<Provider> = hosts.iter().filter_map(|host| self.chip_scope(host)).map(|(provider, _, _)| provider).collect();
-        for provider in providers {
-            if self.session.composer.account_chips.asked.insert(provider.id()) && self.account_group(provider).snapshot.is_none() {
+        let mut wake: Option<f64> = None;
+        for provider in self.composer_providers() {
+            if self.account_group(provider).snapshot.is_some() {
+                continue;
+            }
+            let first = self.session.composer.account_chips.asked.insert(provider.id());
+            let retry = self.account_group(provider).list_retry;
+            if first || retry.is_some_and(|at| at <= now) {
+                self.account_group_mut(provider).list_retry = None;
                 self.accounts_reload(provider);
                 self.accounts_usage(provider, false);
+            } else {
+                wake = retry.into_iter().chain(wake).reduce(f64::min);
             }
         }
         let sessions: Vec<String> = self.session.composer.account_chips.restarts.keys().cloned().collect();
-        let mut wake: Option<f64> = None;
         for session in sessions {
             if let Some(due) = self.restart_step(&session, now) {
                 wake = Some(wake.map_or(due, |w: f64| w.min(due)));

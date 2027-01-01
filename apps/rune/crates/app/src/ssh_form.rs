@@ -76,6 +76,7 @@ impl State {
     /// Saves the editor's host. `connect` opens a session once the save is stored.
     pub(crate) fn ssh_save_host(&mut self, connect: bool) {
         let form = &mut self.ssh.form;
+        form.tidied = form.typed();
         let (user, host, port) = split_address(&form.host.text);
         if host != form.host.text {
             form.host = TextEdit::new(&host);

@@ -48,6 +48,7 @@ pub(super) fn group_row(s: &State, t: &'static Tokens, group: &Group, folded: bo
         .radius(8.0)
         .hover(c.row_hover)
         .press(c.foreground.alpha(0.06))
+        .hover_group()
         // Focusable, so Shift+F10 and the Menu key open its menu.
         .focusable(true)
         .focus_ring(2.0, 0.0, c.focus_ring)
@@ -70,7 +71,8 @@ pub(super) fn group_row(s: &State, t: &'static Tokens, group: &Group, folded: bo
         e.child(
             text(group.name.clone())
                 .font(TEXT_XS_MEDIUM)
-                .color(c.foreground)
+                .color(shell::row_ink(t, false))
+                .group_color(shell::row_ink(t, true))
                 .single_line()
                 .truncate()
                 .min_w(0.0)
@@ -222,7 +224,8 @@ pub(super) fn project_rows(
                 t,
                 &project.name,
                 lead,
-                is_active,
+                // Under a quick chat or the SSH workspace the project is not on screen.
+                is_active && !s.rail_covered(),
                 collapsed,
                 trailing,
                 worktree,
@@ -292,6 +295,13 @@ pub(super) fn project_rows(
         out.push(crate::rail_peek_view::collapsed_chats(ix, t, project, &chats, still));
         return out;
     }
+    // The line that ties the chats to their project, down from the middle of its icon.
+    let guide = el()
+        .key(format!("rail-chats-guide-{}", project.id))
+        .w(1.0)
+        .fill(t.colors.border)
+        .pin(Some(GUIDE_X), Some(GUIDE_INSET), None, Some(LIST_END + GUIDE_INSET))
+        .a11y_hidden();
     let mut list = col()
         .key(format!("rail-chats-collapse-{}", project.id))
         .role("list")
@@ -299,7 +309,10 @@ pub(super) fn project_rows(
         .w_full()
         .gap(1.0)
         // The chat list's `pb-1` under its last row.
-        .pb(4.0)
+        .pb(LIST_END)
+        // The rows, their hover and the open one's keycap stay right of the line.
+        .pl(CHATS_INDENT)
+        .child(guide)
         .children(chat_list(ix, t, &project.id, rows, true, false, false, narrowed.is_some()));
     if let Some(shelf) = super::chat_row::archived_shelf(ix, t, &project.id, &archived) {
         list = list.child(shelf);
@@ -307,6 +320,15 @@ pub(super) fn project_rows(
     out.push(list.transition(fold_transition(still)));
     out
 }
+
+/// The guide line's x in the project list: the middle of the project's 16 px icon, 12 px in.
+const GUIDE_X: f32 = 19.5;
+/// How far the line stops short of its first and last row's edges.
+const GUIDE_INSET: f32 = 3.0;
+/// Where a project's chat rows start: a little right of the line.
+const CHATS_INDENT: f32 = 24.0;
+/// The space under a project's last chat row.
+const LIST_END: f32 = 4.0;
 
 /// The fold's (open, close) seconds; None under Reduce Motion, where nothing moves.
 pub(crate) fn fold_motion(still: bool) -> Option<(f32, f32)> {

@@ -32,6 +32,19 @@ Is it the app settings window?
 Default → Dialog
 ```
 
+## Rune
+
+Rune draws every centred dialog in one shell (`crates/ui/src/overlay/dialog.rs`): `card` at radius 16, 24px of padding, a 16/24 title over 14/20 copy, the buttons at the end, and a 60% scrim with a 4px blur. `Dialog`, `Modal` and `ConfirmDialog` differ in what they hold, not in how they look. React keeps its three looks until it is removed.
+
+- **Confirms use `ConfirmDialog`.** The title asks ("Delete “api”?"), the message says what follows, and the button names the action. No "Are you sure", no warning icon. Pass `loading_label("Deleting…")` with `loading`.
+- **Anything that cannot be undone asks first**, from a menu row too. When the target can move while the question is open (a stash index), check it again before acting.
+- **A form keeps what the user typed.** Pass `.keep_typed(ui::overlay::typed([...]))`: a press outside then does nothing, and Escape, the ✕ and Cancel still close it.
+- **Cancel is `ButtonVariant::Outline`** in every dialog.
+- **A finger on a phone's width gets the phone card** with 44px buttons, on its own. A third action stacks them, the confirm on top.
+- **Every popover's surface is `ui::overlay::popover_surface`**: radius 12, a 0.5px `popover-edge`. Do not draw one by hand.
+- The bottom sheet's handle is `field-border`, which keeps 3:1 on `popover` in every theme.
+- **A copy that worked raises no toast.** A button that stays on screen shows its tick (`State::mark_copied`, `State::copy_words`); a menu row just closes. Two exceptions say it with a toast: a row that did something other than its label (Show in file manager copying the path), and an agent's own card button.
+
 ## Menus
 
 Menus, pickers, panels and their rows: [menus.md](menus.md).

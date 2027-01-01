@@ -6,6 +6,7 @@
 use rune::{El, KeyPlatform, el, row, text};
 use theme::Tokens;
 
+use crate::base::diff_stat_counts::tabular;
 use crate::paint::{pad, shadows};
 use crate::type_::{MICRO, sans};
 
@@ -205,7 +206,7 @@ impl Kbd {
             .children(parts.into_iter().map(|p| {
                 let size = if p.glyph { MICRO * 1.1 } else { MICRO };
                 // `tracking-[0.02em] tabular-nums`.
-                let font = sans(size, 500.0, 12.0).tracking(TRACKING_EM * MICRO).features("'tnum' 1");
+                let font = tabular(sans(size, 500.0, 12.0).tracking(TRACKING_EM * MICRO));
                 text(p.label).font(font).color(c.muted_foreground)
             }));
         let chip = pad(row(), padding(self.size, self.surface))

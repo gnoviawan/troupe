@@ -324,6 +324,7 @@ fn a_childs_permission_request_names_the_sub_agent_and_its_worktree() {
 
 #[test]
 fn a_phone_ignores_a_tap_on_a_permission_in_its_first_400_ms() {
+    let clock = ui::chat::subagents::FixedClock::at(1_000_000.0);
     let mut rt = chat_at((390.0, 844.0));
     ask(&mut rt, permission());
     rt.update_if(|s, tx| {
@@ -331,16 +332,10 @@ fn a_phone_ignores_a_tap_on_a_permission_in_its_first_400_ms() {
         true
     });
     rt.frame(0.4);
-    // Pin the stamp to now, so the tap below lands in the window however slow the runner.
-    let now = ui::chat::subagents::now_ms();
-    rt.state.session.chat.reader.picks.stamp_shown(&[], now);
-    rt.state.session.chat.reader.picks.stamp_shown(&["perm-1".to_owned()], now);
+    clock.pass(399.0);
     tap(&mut rt, "permission-option-allow-once");
     assert!(sent(&rt.state, WsRequestType::RespondPermission).is_empty(), "a tap as the prompt appears is ignored");
-    // 500 ms on screen.
-    let now = ui::chat::subagents::now_ms();
-    rt.state.session.chat.reader.picks.stamp_shown(&[], now);
-    rt.state.session.chat.reader.picks.stamp_shown(&["perm-1".to_owned()], now - 500.0);
+    clock.pass(1.0);
     tap(&mut rt, "permission-option-allow-once");
     assert_eq!(sent(&rt.state, WsRequestType::RespondPermission).len(), 1, "a later tap answers");
 }

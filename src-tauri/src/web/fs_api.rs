@@ -26,6 +26,7 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 
+mod entry;
 mod group_file;
 mod made_file;
 mod media_raw;
@@ -822,7 +823,7 @@ pub async fn write(
 /// `{ success: true, data: DirectoryEntry[] }` or
 /// `{ success: false, error, code: "READ_ERROR" }` (missing dir = failure;
 /// the renderer's empty-check already treats missing as empty).
-pub async fn ls(State(_state): State<AppState>, Query(q): Query<PathQuery>) -> impl IntoResponse {
+pub async fn ls(State(state): State<AppState>, Query(q): Query<PathQuery>) -> impl IntoResponse {
     let path = match resolve_request_path(Path::new(&q.path)) {
         Ok(safe) => safe,
         Err((msg, code)) => {
@@ -832,7 +833,15 @@ pub async fn ls(State(_state): State<AppState>, Query(q): Query<PathQuery>) -> i
             );
         }
     };
-    let entries = tokio::task::spawn_blocking(move || list_dir(&path))
+    // Named by the path that was asked for: by the folder a link leads to, `loop -> .` would list
+    // itself as its own child.
+    let asked: PathBuf = Path::new(&q.path).components().collect();
+    let shown = match state.registry.path_in_project(&asked) {
+        Some(shown) => shown,
+        None if asked.is_absolute() => asked,
+        None => path.clone(),
+    };
+    let entries = tokio::task::spawn_blocking(move || list_dir(&path, &shown))
         .await
         .map_err(|e| format!("ls task failed: {e}"));
     let body = match entries {
@@ -862,7 +871,7 @@ pub async fn browse(
             );
         }
     };
-    let entries = tokio::task::spawn_blocking(move || list_dir(&path))
+    let entries = tokio::task::spawn_blocking(move || list_dir(&path, &path))
         .await
         .map_err(|e| format!("browse task failed: {e}"));
     let body = match entries {
@@ -1046,7 +1055,8 @@ pub async fn info(
 
 /// `POST /fs/delete` — delete a file or directory. `{ "path": "...",
 /// "recursive": true? }`. A non-recursive delete of a non-empty directory
-/// fails with `DELETE_ERROR` (mirrors `fs::remove_dir`). Loopback-guarded
+/// fails with `DELETE_ERROR` (mirrors `fs::remove_dir`). A link is removed
+/// itself; what it leads to stays. Loopback-guarded
 /// like `mkdir`/`write` — mutations stay localhost-only even when the server
 /// is bound to `0.0.0.0`.
 pub async fn delete(
@@ -1065,7 +1075,7 @@ pub async fn delete(
     ) {
         return (StatusCode::OK, Json(forbidden));
     }
-    let path = match resolve_request_path(Path::new(&req.path)) {
+    let path = match entry::resolve_existing_entry(Path::new(&req.path)) {
         Ok(safe) => safe,
         Err((msg, code)) => {
             return (StatusCode::OK, Json(IpcBody::<()>::err(msg, code)));
@@ -1075,15 +1085,9 @@ pub async fn delete(
         return (StatusCode::OK, Json(outside));
     }
     let recursive = req.recursive.unwrap_or(false);
-    let result = tokio::task::spawn_blocking(move || -> std::io::Result<()> {
-        match fs::metadata(&path) {
-            Ok(m) if m.is_dir() && recursive => fs::remove_dir_all(&path),
-            Ok(m) if m.is_dir() => fs::remove_dir(&path),
-            _ => fs::remove_file(&path),
-        }
-    })
-    .await
-    .map_err(|e| format!("delete task failed: {e}"));
+    let result = tokio::task::spawn_blocking(move || entry::remove(&path, recursive))
+        .await
+        .map_err(|e| format!("delete task failed: {e}"));
     // Deleting an absent path is the outcome the caller asked for (AD-5), so a
     // resend after a lost reply and a first delete of nothing both answer ok.
     let body = match result {
@@ -1096,8 +1100,8 @@ pub async fn delete(
 }
 
 /// `POST /fs/rename` — rename/move a file or directory. `{ "from": "...",
-/// "to": "..." }`. Both endpoints are resolved via `resolve_request_path`
-/// (explicit `..` components are rejected; paths outside `project_root` are
+/// "to": "..." }`. A link is moved itself, and an entry already at `to` is
+/// never replaced (`ALREADY_EXISTS`). Both endpoints are resolved (explicit `..` components are rejected; paths outside `project_root` are
 /// allowed, matching `ls`/`mkdir`). Loopback-guarded (mutation).
 pub async fn rename(
     State(state): State<AppState>,
@@ -1115,7 +1119,7 @@ pub async fn rename(
     ) {
         return (StatusCode::OK, Json(forbidden));
     }
-    let from = match resolve_request_path(Path::new(&req.from)) {
+    let from = match entry::resolve_existing_entry(Path::new(&req.from)) {
         Ok(safe) => safe,
         Err((msg, code)) => {
             return (StatusCode::OK, Json(IpcBody::<()>::err(msg, code)));
@@ -1134,7 +1138,7 @@ pub async fn rename(
     if let Some(outside) = ensure_remote_within_project_root::<()>(&from, peer, &state) {
         return (StatusCode::OK, Json(outside));
     }
-    let to = match resolve_request_path(Path::new(&req.to)) {
+    let to = match entry::resolve_entry_path(Path::new(&req.to)) {
         Ok(safe) => safe,
         Err((msg, code)) => {
             return (StatusCode::OK, Json(IpcBody::<()>::err(msg, code)));
@@ -1150,11 +1154,14 @@ pub async fn rename(
         fingerprint_of("fs_rename", &[("from", &req.from), ("to", &req.to)]),
         no_entity(),
         async move {
-            let result = tokio::task::spawn_blocking(move || fs::rename(&from, &to))
+            let result = tokio::task::spawn_blocking(move || entry::rename(&from, &to))
                 .await
                 .map_err(|e| format!("rename task failed: {e}"));
             match result {
                 Ok(Ok(())) => IpcBody::<()>::ok(()),
+                Ok(Err(e)) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    IpcBody::<()>::err(format!("{e}"), "ALREADY_EXISTS")
+                }
                 Ok(Err(e)) => IpcBody::<()>::err(format!("{e}"), "RENAME_ERROR"),
                 Err(e) => IpcBody::<()>::err(format!("rename task failed: {e}"), "RENAME_ERROR"),
             }
@@ -1377,8 +1384,9 @@ pub async fn shells(State(_state): State<AppState>) -> impl IntoResponse {
     (StatusCode::OK, Json(body))
 }
 
-/// List one level of `path`, sorting directories-first then A-Z (matches the
-/// renderer's `sortDirectoryEntries`). Returns an owned `Vec` so the
+/// List one level of `path`, whose entries are named under `shown`, sorting
+/// directories-first then A-Z (matches the renderer's
+/// `sortDirectoryEntries`). Returns an owned `Vec` so the
 /// blocking thread can move it back to the async caller.
 ///
 /// Per-entry resilient (Patch C): one unreadable child (dangling symlink,
@@ -1387,11 +1395,9 @@ pub async fn shells(State(_state): State<AppState>) -> impl IntoResponse {
 /// still included with conservative defaults (`size: 0`, `modified_at: 0`),
 /// matching the desktop path (`tauri-filesystem-api.ts:206-218`) which stats
 /// per-entry with try/catch and keeps the entry on stat failure.
-fn list_dir(path: &Path) -> std::io::Result<Vec<DirectoryEntryDto>> {
-    let dir = path;
-    let read = fs::read_dir(dir)?;
+fn list_dir(path: &Path, shown: &Path) -> std::io::Result<Vec<DirectoryEntryDto>> {
+    let read = fs::read_dir(path)?;
     let mut entries: Vec<DirectoryEntryDto> = Vec::new();
-    let parent_buf = dir.to_path_buf();
     for entry in read {
         // If the entry itself is unreadable (e.g. permission denied), skip it
         // rather than failing the whole listing — the other readable entries
@@ -1401,16 +1407,15 @@ fn list_dir(path: &Path) -> std::io::Result<Vec<DirectoryEntryDto>> {
             Err(_) => continue,
         };
         let name = entry.file_name().to_string_lossy().into_owned();
-        // `entry.metadata()` follows symlinks and can fail on a dangling
-        // symlink or an ACL-denied target. Fall back to `fs::symlink_metadata`
-        // (which does NOT follow the link) so we still report a type when
-        // possible; if that also fails, `entry_dto` records conservative
-        // defaults.
-        let metadata = entry
-            .metadata()
-            .or_else(|_| fs::symlink_metadata(entry.path()))
+        // A link has the type of what it leads to, as in `/fs/info`: a linked
+        // folder opens like one. `DirEntry::metadata` does not follow links,
+        // `fs::metadata` does, and fails on a dangling link or an ACL-denied
+        // target. Then the link itself still gives a type; if that also
+        // fails, `entry_dto` records conservative defaults.
+        let metadata = fs::metadata(entry.path())
+            .or_else(|_| entry.metadata())
             .ok();
-        entries.push(entry_dto(&parent_buf, name, metadata.as_ref()));
+        entries.push(entry_dto(shown, name, metadata.as_ref()));
     }
     sort_directory_entries(&mut entries);
     Ok(entries)

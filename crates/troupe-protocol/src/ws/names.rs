@@ -444,6 +444,9 @@ wire_enum! {
         // `{ force? }` → `{ usage: CodexAccountUsage[] }`. Cached 5 min on the host.
         // A forced read still reuses one younger than 60 s.
         ListCodexUsage = "list_codex_usage",
+        // `{ days?, utcOffsetMinutes? }` → `TokenUsageHistory`: tokens per day,
+        // agent and model, from the Claude and Codex transcripts on the host.
+        ListTokenUsage = "list_token_usage",
         SetDefaultCodexAccount = "set_default_codex_account",
         SetProjectCodexAccount = "set_project_codex_account",
         // `{ projectId, sessionId, accountId | null, expectedAccountId? }` →
@@ -615,8 +618,8 @@ wire_enum! {
 
 wire_enum! {
     /// A watch a connection can hold. `projects`, `chat_history`, `agents`,
-    /// `chat_activity` and `ssh` have the empty scope; `fs` and `terminals`
-    /// are scoped to a project id, `store` to a store key,
+    /// `chat_activity`, `chat_details` and `ssh` have the empty scope; `fs` and
+    /// `terminals` are scoped to a project id, `store` to a store key,
     /// `browser_screencast` to a tab id. Only a `host_local` connection may
     /// watch `ssh`.
     pub enum WsWatchName {
@@ -629,6 +632,7 @@ wire_enum! {
         Ssh = "ssh",
         BrowserScreencast = "browser_screencast",
         ChatActivity = "chat_activity",
+        ChatDetails = "chat_details",
         // The Crew view (host-wide, empty scope); state and every delta are
         // the whole view. Scope `requests` carries the approval requests,
         // scope `routines` every member's routines and scope `skills`

@@ -308,16 +308,16 @@ fn the_text_field_menu_acts_on_the_install_field_it_opened_on() {
     let row = rt
         .elements()
         .into_iter()
-        .find(|e| e.role == "menuitem" && e.label.as_deref() == Some("Select All"))
+        .find(|e| e.role == "menuitem" && e.label.as_deref() == Some("Select all"))
         .and_then(|e| e.key)
-        .expect("the Select All row");
+        .expect("the Select all row");
     let (x, y) = rt.find(&row).expect("the row on screen");
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
     rt.frame(0.080);
     rt.frame(0.096);
     let edits = &rt.state.mcp_ui.install.edits;
-    assert_eq!(edits["dir"].range(), (0, 10), "Select All selects the Folder field");
+    assert_eq!(edits["dir"].range(), (0, 10), "Select all selects the Folder field");
     assert_eq!(edits["key"].range().0, edits["key"].range().1, "the API key field is untouched");
     assert!(rt.state.mcp_ui.catalog.query.range().0 == rt.state.mcp_ui.catalog.query.range().1);
     ui::overlay::text_menu::close();
@@ -349,4 +349,32 @@ fn the_text_field_menu_copies_nothing_from_a_secret_install_field() {
     assert!(!row("Copy").focusable && !row("Cut").focusable, "Copy and Cut stay off for a secret");
     assert!(row("Paste").focusable);
     ui::overlay::text_menu::close();
+}
+
+#[test]
+fn json_turned_back_into_the_form_still_counts_as_typed() {
+    let mut s = State::default();
+    s.open_mcp_add();
+    s.mcp_show_json();
+    let json = r#"{ "mcpServers": { "docs": { "url": "https://example.com/mcp" } } }"#;
+    s.mcp_ui.dialog.as_mut().unwrap().json.as_mut().unwrap().text.insert(json);
+    s.mcp_show_form();
+    let dialog = s.mcp_ui.dialog.as_ref().unwrap();
+    assert!(dialog.json.is_none(), "the form shows again");
+    assert_eq!(dialog.name.text, "docs");
+    assert!(dialog.typed(), "a press outside must not lose it");
+}
+
+#[test]
+fn a_change_that_fills_a_typed_field_again_keeps_the_form_guarded() {
+    let mut s = State::default();
+    s.open_mcp_add();
+    s.with_dialog(|_| {});
+    assert!(!s.mcp_ui.dialog.as_ref().unwrap().typed(), "a change alone is not typing");
+    s.mcp_ui.dialog.as_mut().unwrap().command.insert("my-server");
+    // What a command starter does.
+    s.with_dialog(|d| d.command = TextEdit::new(&format!("npx -y {}", d.command.text)));
+    let dialog = s.mcp_ui.dialog.as_ref().unwrap();
+    assert_eq!(dialog.command.text, "npx -y my-server");
+    assert!(dialog.typed());
 }

@@ -521,16 +521,22 @@ pub async fn worktree_resolve_base_branch(
 /// Carry over untracked files listed in `.worktree-include` into a fresh
 /// worktree (CAP-5). Symlink/path-escape/already-present defenses run per
 /// file; the result reports `ran`/`copied`/`skipped` with per-file reasons.
+/// The folders in `symlink_dirs` (none when missing) are linked first.
 #[tauri::command]
 pub async fn worktree_copy_include_files(
     project_path: String,
     worktree_path: String,
+    symlink_dirs: Option<Vec<String>>,
 ) -> Result<IpcResult<IncludeCopyResult>, String> {
     let validated_project = validate_and_stringify!(&project_path);
     let validated_worktree = validate_and_stringify!(&worktree_path);
     // Filesystem walk + copy is blocking; offload from the async runtime.
     match tokio::task::spawn_blocking(move || {
-        WorktreeManager::copy_worktree_include_files(&validated_project, &validated_worktree)
+        WorktreeManager::link_and_copy_include_files(
+            &validated_project,
+            &validated_worktree,
+            &symlink_dirs.unwrap_or_default(),
+        )
     })
     .await
     {

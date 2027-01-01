@@ -13,7 +13,7 @@ use super::made::InPush;
 use super::rooms::model::{chat_turn_id, Turn};
 use super::rooms::{self, RoomsEngine};
 use super::CrewStore;
-use crate::web::push::events::{End, Event, Kind};
+use crate::web::push::events::{Event, Kind, TurnEnd};
 
 /// The words of a push.
 #[derive(Debug)]
@@ -131,14 +131,14 @@ fn of_turn(
     crew: &CrewStore,
     name: &str,
     (chat, turn): (&str, &str),
-    end: End,
+    end: Option<TurnEnd>,
     said: Option<String>,
 ) -> Words {
     match end {
-        End::AtLimit => return Words::Are(notices::at_limit(name)),
-        End::InCircles(times) => return Words::Are(notices::in_circles(name, times)),
-        End::Failed => return Words::Are(notices::failed(name)),
-        End::Well => {}
+        Some(TurnEnd::Limit) => return Words::Are(notices::at_limit(name)),
+        Some(TurnEnd::InCircles(times)) => return Words::Are(notices::in_circles(name, times)),
+        Some(TurnEnd::Failed) => return Words::Are(notices::failed(name)),
+        Some(TurnEnd::Done) | None => {}
     }
     let Some(said) = said else {
         return Words::Are(notices::unknown(name));

@@ -3,6 +3,7 @@
 //! add the "+", the Select and Pan tools (desktop), Undo, Redo and Delete selected; the phone
 //! keeps "+", Fit to view, Undo, Redo and Delete.
 
+use ui::glass::Float as _;
 use rune::{El, row};
 use theme::Tokens;
 use troupe_flow::canvas::{FlowState, Selection, Tool};
@@ -105,7 +106,7 @@ fn shell(t: &Tokens, key: &str, label: &str, groups: Vec<Vec<El>>) -> El {
         .padding(4.0)
         .radius(12.0)
         .border(1.0, c.border)
-        .fill(c.popover)
+        .float_fill(t, c.popover)
         .items_center();
     for (i, group) in groups.into_iter().filter(|g| !g.is_empty()).enumerate() {
         let mut part = row().gap(2.0).items_center().children(group);

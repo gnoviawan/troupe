@@ -5,9 +5,8 @@
 use rune::{El, Span, TextStyle, rich};
 use theme::Tokens;
 
-/// [`theme::INTER_FEATURES`] with tabular figures (`'tnum' 1`): Inter's stylistic sets plus
-/// `tabular-nums`. `TextStyle::features` takes a `&'static str`, so the list is spelled out.
-pub const INTER_TNUM_FEATURES: &str = "'cv02' 1, 'cv11' 1, 'ss01' 1, 'ss03' 1, 'tnum' 1";
+/// [`theme::INTER_FEATURES`] with tabular figures (`'tnum' 1`).
+pub const INTER_TNUM_FEATURES: &str = theme::INTER_TNUM_FEATURES;
 
 /// `font` with tabular figures, keeping Inter's stylistic sets.
 pub const fn tabular(font: TextStyle) -> TextStyle {

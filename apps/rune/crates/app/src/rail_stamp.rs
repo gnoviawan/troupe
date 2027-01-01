@@ -148,7 +148,7 @@ pub(crate) fn parts(s: &State, t: &'static Tokens, collapsed: bool, still: bool,
             }),
         ),
         ("needs_you", part(|h| s.needs_you_chats().hash(h))),
-        ("viewing", part(|h| (s.viewing(), s.rail_open_chat()).hash(h))),
+        ("viewing", part(|h| (s.viewing(), s.rail_open_chat(), s.rail_covered()).hash(h))),
         (
             "terminals",
             part(|h| {

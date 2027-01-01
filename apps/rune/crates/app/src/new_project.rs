@@ -374,7 +374,7 @@ impl State {
     pub(crate) fn browse_folder(&mut self, pick_for: PickFor, tx: &mut rune::Tx) {
         #[cfg(not(target_arch = "wasm32"))]
         if self.first_run.config.as_ref().is_some_and(|c| c.host_local.is_some()) {
-            let title = self.folder_picker_title(&pick_for).unwrap_or_else(|| "Select Project Folder".to_owned());
+            let title = self.folder_picker_title(&pick_for).unwrap_or_else(|| "Select project folder".to_owned());
             let options = rune::FileDialogOptions { title, ..Default::default() };
             let picked_for = pick_for.clone();
             let computer = self.crew_computer();

@@ -179,8 +179,8 @@ fn archived_row(s: &State, t: &'static Tokens, project: &Project) -> El {
         .child(
             text(project.name.clone())
                 .font(TEXT_XS_MEDIUM)
-                .color(c.secondary_foreground)
-                .group_color(c.foreground)
+                .color(ui::shell::row_ink(t, false))
+                .group_color(ui::shell::row_ink(t, true))
                 .single_line()
                 .truncate()
                 .min_w(0.0)

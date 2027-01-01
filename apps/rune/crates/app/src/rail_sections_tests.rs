@@ -360,3 +360,83 @@ fn the_open_quick_chat_is_marked_as_a_projects_open_chat_is() {
     settle(&mut rt);
     assert_eq!(fill(&rt, "chat-0"), marked, "back in the pane");
 }
+
+/// The rail's names rest in a quiet ink; only what is on screen is in the full one.
+#[test]
+fn only_the_open_chat_and_its_project_are_in_the_full_ink() {
+    let mut s = crate::tests::showing_alpha();
+    let chat = |id: &str| json!({ "sessionId": id, "agentId": "a", "projectId": "p-a", "title": format!("Title {id}"), "lastActivityAt": 5.0 });
+    s.apply(Output::Reply { call: 6, result: Ok(Some(json!([chat("chat-0"), chat("chat-1"), quick_chat("q1")]))) });
+    s.apply(crate::tests::read_reply(8, Value::Null));
+    s.apply(crate::tests::read_reply(9, Value::Null));
+    s.install_new_chat("chat-0", "agent-1");
+    s.session.workspace.step(model::workspace::Event::AddAgentChatTab("chat-0".into(), None));
+    let mut rt = runtime_with(s, (1280.0, 800.0));
+    settle(&mut rt);
+    let t = rt.state.tokens();
+    let (full, rest) = (ui::shell::row_ink(t, true), ui::shell::row_ink(t, false));
+    assert_eq!(full, rune::Color::WHITE, "pure white on a dark theme");
+    let light = theme::tokens("termul", false);
+    assert_eq!(ui::shell::row_ink(light, true), light.colors.foreground, "and never on a light one");
+    let ink = |rt: &Runtime<State>, row: &str, words: &str| {
+        let found = rt.elements().into_iter().find(|e| !e.exiting && e.path.contains(row) && e.text.as_deref() == Some(words));
+        found.unwrap_or_else(|| panic!("no {words} in {row}")).text_color.expect("a colour")
+    };
+    assert_eq!(ink(&rt, "rail-new-chat", "New chat"), t.colors.muted_foreground);
+    assert_eq!(ink(&rt, "project-item-p-a", "alpha"), full);
+    assert_eq!(ink(&rt, "project-item-p-b", "beta"), rest);
+    assert_eq!(ink(&rt, "rail-chat-chat-0", "Title chat-0"), full);
+    assert_eq!(ink(&rt, "rail-chat-chat-1", "Title chat-1"), rest);
+    assert_eq!(ink(&rt, "rail-chat-q1", "Quick q1"), rest);
+
+    rt.update_if(|s, _| {
+        s.open_chat("q1");
+        true
+    });
+    settle(&mut rt);
+    assert_eq!(ink(&rt, "rail-chat-q1", "Quick q1"), full);
+    assert_eq!(ink(&rt, "rail-chat-chat-0", "Title chat-0"), rest);
+    assert_eq!(ink(&rt, "project-item-p-a", "alpha"), rest, "the quick chat covers the project");
+
+    rt.update_if(|s, _| {
+        s.open_chat("chat-0");
+        true
+    });
+    settle(&mut rt);
+    assert_eq!(ink(&rt, "rail-chat-chat-0", "Title chat-0"), full);
+    rt.update_if(|s, _| {
+        s.route = crate::Route::Snapshots;
+        true
+    });
+    settle(&mut rt);
+    assert_eq!(ink(&rt, "rail-chat-chat-0", "Title chat-0"), rest, "Snapshots shows no chat");
+    assert_eq!(ink(&rt, "project-item-p-a", "alpha"), rest);
+}
+
+/// A project's chats sit a little in from its name, behind a line down from its icon; a quick chat
+/// has no project and stays on the icon column.
+#[test]
+fn a_projects_chats_are_indented_behind_a_line_from_its_icon() {
+    let mut rt = runtime_with(shared_layout_state(2), (1280.0, 800.0));
+    rt.update_if(|s, _| {
+        s.session.chats.list_mut().push(serde_json::from_value(quick_chat("q1")).expect("a chat"));
+        true
+    });
+    settle(&mut rt);
+    let (project, first, last) = (element(&rt, "project-item-p-a").rect, element(&rt, "rail-chat-chat-0").rect, element(&rt, "rail-chat-chat-1").rect);
+    let line = element(&rt, "rail-chats-guide-p-a").rect;
+    assert_eq!(line[0] + line[2] / 2.0, project[0] + 20.0, "from the middle of the icon");
+    assert_eq!(line[2], 1.0);
+    assert!(line[1] >= first[1] && line[1] + line[3] <= last[1] + last[3], "beside its chats alone: {line:?}");
+    assert!(first[0] > line[0] + line[2], "the row's fill never covers the line");
+    assert_eq!(first[0] + first[2], project[0] + project[2], "and ends where the project's row does");
+    assert_eq!(element(&rt, "rail-chat-q1").rect[0], project[0], "a quick chat is not indented");
+
+    rt.update_if(|s, _| {
+        s.toggle_project_chats("p-a");
+        true
+    });
+    settle(&mut rt);
+    settle(&mut rt);
+    assert!(!present(&rt, "rail-chats-guide-p-a"), "folded, the line goes with the chats");
+}

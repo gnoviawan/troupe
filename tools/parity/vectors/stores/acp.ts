@@ -297,6 +297,8 @@ export const acpRecorder: StoreRecorder = {
     shared._resetInFlightPromotionsForTesting()
     _resetRegistryMcpFingerprintsForTesting()
     shared.inFlightWarms.clear()
+    // Every vector counts its turn ids from 1: a leftover hides the next one's prompt.
+    shared.handoffOnlyTurnIds.clear()
     useProjectStore.setState({
       projects: (context.projects as unknown[]) ?? []
     } as Parameters<typeof useProjectStore.setState>[0])
@@ -413,7 +415,7 @@ import { olderScenarios } from './acp-scenarios-older'
 import { oneShotScenarios } from './acp-scenarios-oneshot'
 import { pickScenarios } from './acp-scenarios-picks'
 import { promptScenarios } from './acp-scenarios-prompt'
-import { reconcileScenarios } from './acp-scenarios-reconcile'
+import { otherDeviceScenarios, reconcileScenarios } from './acp-scenarios-reconcile'
 import { reopenSwitchScenarios } from './acp-scenarios-reopen-switch'
 import { restoreScenarios } from './acp-scenarios-restore'
 import { rosterScenarios } from './acp-scenarios-roster'
@@ -461,5 +463,6 @@ export const acpScenarios = [
   ...reopenSwitchScenarios,
   ...steerScenarios,
   ...opencodeNoticeScenarios,
-  ...queuedFileScenarios
+  ...queuedFileScenarios,
+  ...otherDeviceScenarios
 ]

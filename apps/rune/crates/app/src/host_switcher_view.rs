@@ -9,7 +9,6 @@ use rune::{Color, El, Key, KeyEvent, Tx, col, icon, row, text, text_input};
 use theme::Tokens;
 use ui::ThinBar as _;
 use ui::overlay::{ConfirmDialog, ConfirmVariant, ModalSurface, Placement, at_anchor};
-use ui::paint::shadows;
 use ui::type_::{TEXT_SM_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM};
 use ui::{Button, ButtonSize, ButtonVariant, IconActionButton, IconActionSize};
 
@@ -78,14 +77,15 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
         && let Some(target) = &s.host_switcher.pending_remove
     {
         let message = format!(
-            "Remove \"{}\" from this device? This deletes its saved record, cached chats, and device credential on this device only. Other hosts are not affected.",
+            "This deletes the saved record of \"{}\", cached chats, and device credential on this device only. Other hosts are not affected.",
             target.display_name
         );
-        let mut dialog = ConfirmDialog::new(REMOVE_CONFIRM, "Remove host", message)
+        let mut dialog = ConfirmDialog::new(REMOVE_CONFIRM, "Remove this host?", message)
             .confirm_label("Remove")
             .cancel_label("Cancel")
             .variant(ConfirmVariant::Danger)
             .loading(s.host_switcher.removing)
+            .loading_label("Removing…")
             .open(true)
             .on_confirm(|s: &mut State| s.confirm_remove_host())
             .on_cancel(|s: &mut State| s.cancel_remove_host());
@@ -247,12 +247,9 @@ fn build_popover(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>
         .label(copy("picker.title"))
         .w(width)
         .padding(9.0)
-        .radius(8.0)
-        .fill(c.popover)
-        .border(1.0, c.border)
         .focus_return(anchor_key)
         .child(body);
-    let panel = shadows(panel, &t.shadows.elevation_md).modal_surface(true, |s: &mut State| s.close(KEY));
+    let panel = ui::overlay::popover_surface(t, panel, 12.0).modal_surface(true, |s: &mut State| s.close(KEY));
     at_anchor(anchor_key, Placement::BottomStart, 6.0, ui::overlay::grow(panel, Placement::BottomStart, t), layer);
 }
 

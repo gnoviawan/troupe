@@ -192,7 +192,7 @@ fn unsaved_files_are_asked_about_and_cancel_keeps_the_app() {
     let mut rt = with_a_dirty_file();
     assert_eq!(quit(&mut rt), QuitStep::Asking);
     assert!(present(&rt, "quit-unsaved-dialog"), "the dialog shows");
-    let said = rt.elements().into_iter().any(|e| e.text.as_deref() == Some("You have 1 unsaved file. Save changes before closing?"));
+    let said = rt.elements().into_iter().any(|e| e.text.as_deref() == Some("Save 1 unsaved file before closing?"));
     assert!(said);
     assert_eq!(quit(&mut rt), QuitStep::Asking, "asked again, it still asks");
     tap(&mut rt, "cancel");

@@ -357,7 +357,13 @@ impl State {
             return;
         }
         self.note_failing(&event.agent_id, session_id);
-        self.end_prompt_tracking(&event.agent_id, session_id);
+        // The host runs one turn at a time. Where another device's ran, that one failed, and a
+        // prompt of this client that is still on its way keeps the chat busy.
+        let sent_here = session_id.is_some_and(|id| self.book.reconcile.others.contains_key(id) && self.book.active_wire_turns.contains_key(id));
+        match session_id {
+            Some(id) if sent_here => self.set_other_turn(id, None),
+            _ => self.end_prompt_tracking(&event.agent_id, session_id),
+        }
         let detail = ErrorDetail::of(&event);
         let Some(id) = session_id else {
             self.agent_status
@@ -400,8 +406,10 @@ impl State {
         session.last_error = detail.describe(event.message.as_deref());
         session.last_error_code = Some(detail.code);
         session.last_error_data = detail.data.clone().map(Some);
-        session.active_turn = false;
-        session.open_turn_id = None;
+        if !sent_here {
+            session.active_turn = false;
+            session.open_turn_id = None;
+        }
         finalize_streaming(self.messages.get_mut(id));
         self.persist_if_indexed(Some(id), fx);
     }

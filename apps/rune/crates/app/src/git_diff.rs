@@ -170,7 +170,7 @@ pub fn diff_body(s: &State, t: &'static Tokens, id: &str, cwd: &str, path: &str,
             let (cwd, path, staged) = (cwd.to_owned(), path.to_owned(), staged);
             crate::git_diff_pane::failure(t, format!("diff-retry-{id}"), &error, move |s: &mut State| s.read_diff(cwd.clone(), path.clone(), staged))
         }
-        (None, None) => note(t, "Loading diff..."),
+        (None, None) => note(t, "Loading diff…"),
     }
 }
 

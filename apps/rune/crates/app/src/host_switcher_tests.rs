@@ -416,7 +416,7 @@ fn remove_requires_confirmation_and_leaves_other_host_record_cache_and_credentia
 
     assert!(present(&rt, "host-remove-dialog"));
     let dialog_texts = texts(&rt);
-    assert!(dialog_texts.iter().any(|t| t == "Remove host"));
+    assert!(dialog_texts.iter().any(|t| t == "Remove this host?"));
     assert!(dialog_texts.iter().any(|t| t.contains("Other hosts are not affected.")));
 
     tap(&mut rt, "cancel");

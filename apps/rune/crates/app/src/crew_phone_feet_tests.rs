@@ -160,8 +160,8 @@ fn a_question_higher_than_a_small_phone_scrolls_between_its_title_and_its_button
         let whole = rect(&rt, dialog);
         let bottom = |at: [f32; 4]| at[1] + at[3];
         assert!(whole[1] >= 15.5 && bottom(whole) <= high - 15.5, "{main}: {whole:?} is on the screen");
-        let header = inside(&rt, dialog).into_iter().find(|e| e.key.as_deref() == Some("header")).expect("a header").rect;
-        let (middle, main_at, quiet_at) = (rect(&rt, "middle"), rect(&rt, main), rect(&rt, quiet));
+        let part = |key: &str| inside(&rt, dialog).into_iter().find(|e| e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("no {key}")).rect;
+        let (header, middle, main_at, quiet_at) = (part("header"), part("content"), rect(&rt, main), rect(&rt, quiet));
         assert!((header[1] - whole[1] - 25.0).abs() < 0.5, "{main}: {header:?} in {whole:?}");
         assert!(bottom(header) <= middle[1] && bottom(middle) <= main_at[1], "{main}: {header:?}, {middle:?}, {main_at:?}");
         assert!(bottom(main_at) <= quiet_at[1] && bottom(quiet_at) <= bottom(whole) - 24.5, "{main}: {main_at:?}, {quiet_at:?} in {whole:?}");
