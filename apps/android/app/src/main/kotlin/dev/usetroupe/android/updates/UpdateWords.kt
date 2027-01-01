@@ -35,7 +35,7 @@ internal object UpdatesCopy {
 
     /** [of], where no title says that this is about updates. */
     fun onHome(update: Update): UpdateWords = when (update) {
-        is Update.NeedsPermission -> of(update).copy(detail = "Let Troupe install it. Android asks once.", button = "Allow")
+        is Update.NeedsPermission -> of(update).copy(detail = "Let Troupe install its updates. Android asks once.", button = "Allow")
         else -> of(update)
     }
 
