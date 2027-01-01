@@ -18,6 +18,7 @@ use theme::icons as i;
 use ui::ThinBar as _;
 use ui::chat::attachments::Stands;
 use ui::chat::picture::Pictures;
+use ui::markdown::Kept;
 use ui::{Button, ButtonSize, ButtonVariant};
 
 /// The face beside what a teammate said.
@@ -48,7 +49,7 @@ pub fn view(
     // Work that is only to read is opened to see how it went, so nothing of it is left out.
     let read = s.only_reads(session);
     let all = read || s.crew.detailed;
-    let hooks = super::group_transcript::hooks(s, t, session, look.prose());
+    let hooks = Kept::new(&super::group_transcript::hooks(s, t, session, look.prose()));
     let crew: Vec<&CrewMemberView> = s.crew.members.iter().collect();
     // A growth stack, as the Code transcript is: each row's place follows the drawn height of the
     // rows above. In a plain column a streamed line draws at once while the rows below still
@@ -223,15 +224,14 @@ pub fn view(
         let prose = if is_elsewhere {
             super::written::elsewhere(s, look, &words, &crew)
         } else {
-            let linked = model::crew_mentions::linked(&words, &crew);
-            ui::markdown::prose(t, &format!("md-{}", message.id), &linked, message.streaming, &hooks.for_message(&message.id))
+            super::group_transcript::prose(s, t, &message.id, &words, message.streaming, &hooks)
         };
         let items = model::chat_media::attachments(&message.blocks);
         let media = ui::chat::attachments::media_blocks(
             t,
             &format!("media-{}", message.id),
             &items,
-            Pictures::of(&hooks, phone),
+            Pictures::of(hooks.hooks(), phone),
             if message.role == Role::User { Stands::Own } else { Stands::Reply },
         );
         let key = format!("crew-message-{}", message.id);

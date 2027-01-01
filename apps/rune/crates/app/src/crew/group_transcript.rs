@@ -17,7 +17,7 @@ use rune::{El, col, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 use ui::ThinBar as _;
-use ui::markdown::{Hooks, LinkTarget, Mentions};
+use ui::markdown::{Hooks, Kept, LinkTarget, Mentions};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use super::made::Homes;
@@ -51,7 +51,7 @@ pub(super) struct Page<'a> {
     /// The turn with the last answer, on a phone.
     pub last: Option<String>,
     /// Markdown hooks by the chat a member wrote in: its files and images are that chat's.
-    hooks: RefCell<BTreeMap<String, Hooks<State>>>,
+    hooks: RefCell<BTreeMap<String, Kept<State>>>,
     /// Which answer has the files of a turn that this page leaves out.
     homes: OnceCell<Homes>,
 }
@@ -130,18 +130,23 @@ impl<'a> Page<'a> {
         )
     }
 
-    /// A member's Markdown, with the names in it as chips. `open` while more words come.
+    /// A member's Markdown, with the files and images of their chat and the names in it as chips.
+    /// `open` while more words come.
     pub fn markdown(&self, turn: &Turn, said: &str, open: bool) -> El {
-        let crew: Vec<&CrewMemberView> = self.s.crew.members.iter().collect();
-        self.prose(turn.chat_id.as_deref().unwrap_or_default(), &turn.id, &crew_mentions::linked(said, &crew), open)
-    }
-
-    /// Markdown with the files and images of `chat`.
-    fn prose(&self, chat: &str, id: &str, markdown: &str, open: bool) -> El {
+        let chat = turn.chat_id.as_deref().unwrap_or_default();
         let mut cache = self.hooks.borrow_mut();
-        let hooks = cache.entry(chat.to_owned()).or_insert_with(|| hooks(self.s, self.t, chat, self.look().prose()));
-        ui::markdown::prose(self.t, &format!("md-{id}"), markdown, open, &hooks.for_message(id))
+        let hooks = cache.entry(chat.to_owned()).or_insert_with(|| Kept::new(&hooks(self.s, self.t, chat, self.look().prose())));
+        prose(self.s, self.t, &turn.id, said, open, hooks)
     }
+}
+
+/// What somebody on the crew said, with the names in it as chips. It is kept while it would look the
+/// same.
+pub(super) fn prose(s: &State, t: &'static Tokens, id: &str, said: &str, open: bool, hooks: &Kept<State>) -> El {
+    let names: Vec<(&str, &str)> = s.crew.members.iter().map(|m| (m.id.as_str(), m.name.as_str())).collect();
+    ui::markdown::kept_prose(t, &format!("md-{id}"), (said, names), open, &hooks.for_message(id), || {
+        crew_mentions::linked(said, &s.crew.members.iter().collect::<Vec<_>>())
+    })
 }
 
 /// The member's face as pixels, for a chip in running text.
