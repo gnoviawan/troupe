@@ -31,5 +31,5 @@ object QuietPhone : Phone {
 
     override fun closeSignIn() = Unit
 
-    override fun followTheme(darkStatusBar: Boolean, darkNavigationBar: Boolean) = Unit
+    override fun followTheme(dark: Boolean, darkStatusBar: Boolean, darkNavigationBar: Boolean) = Unit
 }

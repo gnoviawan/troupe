@@ -107,7 +107,7 @@ class PictureFileTest {
 
     @Test
     fun aPictureCountsByWhatItTakesUnpacked() {
-        fun fits(width: Int, height: Int, depth: Int) = PictureWords(IntSize(width, height), orientation = 1, hasPlace = false, depth).fits
+        fun fits(width: Int, height: Int, depth: Int) = !PictureWords(IntSize(width, height), orientation = 1, hasPlace = false, depth).isTooLarge(byteArrayOf(), "public.heic")
         assertTrue(fits(8064, 6048, 8), "the finest photo of an iPhone")
         assertTrue(fits(8064, 6048, 10), "and one with more colours")
         assertTrue(fits(16_382, 3_628, 8), "a panorama")

@@ -16,6 +16,9 @@ internal expect fun pictureSize(head: ByteArray): IntSize?
 /** The pixels of a picture file at about [maxPx] on the long edge, so a 4000px photo never lands in memory at full size. */
 expect fun decodeSampledImage(bytes: ByteArray, maxPx: Int): ImageBitmap?
 
+/** Whether this phone does not unpack a picture because of its pixels: a small file can name more than the memory holds. */
+expect fun isTooLargeToUnpack(bytes: ByteArray): Boolean
+
 /** A picture file's pixels, at most about [maxPx] on the long edge; an SVG is drawn at [maxPx], or [mostSvgPx]. Null when it is no picture. */
 fun decodePicture(bytes: ByteArray, maxPx: Int): ImageBitmap? = decodeSampledImage(bytes, maxPx) ?: drawPictureSvg(bytes, minOf(maxPx, mostSvgPx))
 
