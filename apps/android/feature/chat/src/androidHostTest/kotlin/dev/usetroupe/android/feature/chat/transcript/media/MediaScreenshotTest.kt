@@ -17,6 +17,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -26,6 +27,8 @@ import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeTheme
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -138,6 +141,25 @@ class MediaScreenshotTest {
         composeRule.onNodeWithContentDescription("Video: Recording of the fixed flow, 0:24").performClick()
         assertEquals(listOf(0, 2, 5), opened)
         assertEquals(video, lightboxItems(images + video + audio)[5])
+    }
+
+    @Test
+    fun aPictureWithTooManyPixelsSaysSoAndOpens() {
+        val tooLarge = object : MediaLoader by loader {
+            override fun follow(url: String, maxPx: Int, works: Boolean): Flow<MediaImageState> =
+                flowOf(MediaImageState.Failed(if ("map" in url) MediaFailure.TooManyPixels else MediaFailure.Broken))
+        }
+        val opened = mutableListOf<String>()
+        reply {
+            CompositionLocalProvider(LocalMediaLoader provides tooLarge) {
+                listOf("map", "plan").forEach { name ->
+                    ReplyMediaBlock(listOf(replyMediaItem("https://example.test/$name.png", "The $name")), onOpen = { opened += name })
+                }
+            }
+        }
+        composeRule.onNodeWithContentDescription("The map is too large to show here").performClick()
+        composeRule.onNodeWithContentDescription("The plan couldn't be read").assertHasNoClickAction()
+        assertEquals(listOf("map"), opened)
     }
 
     @Test

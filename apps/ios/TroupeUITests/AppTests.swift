@@ -134,6 +134,23 @@ final class AppTests: XCTestCase {
             try picture("15-chat-light")
             rest(1)
         }
+        // A picture that would take more memory than the phone gives an app.
+        step("too large") {
+            try press("Message")
+            app.typeText("Draw me a map of all pages.")
+            rest(0.5)
+            try press("Send message")
+            try need("The map is too large to show here", within: 30)
+            rest(1)
+            try picture("16-too-large")
+            try press("The map is too large to show here")
+            try need("Close")
+            rest(1)
+            try picture("17-too-large-open")
+            try press("Close")
+            try need("Chat menu")
+            rest(1)
+        }
         XCTAssertEqual(missed, [])
     }
 

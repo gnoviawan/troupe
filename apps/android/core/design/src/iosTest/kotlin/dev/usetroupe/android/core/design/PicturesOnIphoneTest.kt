@@ -7,6 +7,7 @@ import kotlin.math.abs
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -132,8 +133,13 @@ class PicturesOnIphoneTest {
 
     @Test
     fun aPictureThatIsUnpackedWholeHasALimit() {
-        assertNull(decodePicture(assertNotNull(painted(8001, 8000, "org.webmproject.webp")), 1024))
-        assertNotNull(decodePicture(assertNotNull(painted(8001, 8000, "public.png")), 1024))
+        val whole = assertNotNull(painted(8001, 8000, "org.webmproject.webp"))
+        assertNull(decodePicture(whole, 1024))
+        assertTrue(isTooLargeToUnpack(whole), "the person reads that it is too large")
+        val streamed = assertNotNull(painted(8001, 8000, "public.png"))
+        assertNotNull(decodePicture(streamed, 1024))
+        assertFalse(isTooLargeToUnpack(streamed))
+        assertFalse(isTooLargeToUnpack("words".encodeToByteArray()), "no picture at all")
     }
 
     /** A thousand bars of any colour, as a file of that type. Null where this system cannot write one. */

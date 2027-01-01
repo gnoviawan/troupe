@@ -23,6 +23,9 @@ actual fun decodeSampledImage(bytes: ByteArray, maxPx: Int): ImageBitmap? {
     return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.asImageBitmap()
 }
 
+/** BitmapFactory makes every kind small while it reads it. */
+actual fun isTooLargeToUnpack(bytes: ByteArray): Boolean = false
+
 internal actual fun decodeMimeBase64(text: String): ByteArray? = try {
     Base64.getMimeDecoder().decode(text)
 } catch (_: IllegalArgumentException) {

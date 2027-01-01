@@ -74,11 +74,17 @@ private fun statedSize(source: CGImageSourceRef): IntSize? {
     }
 }
 
+actual fun isTooLargeToUnpack(bytes: ByteArray): Boolean = bytes.asPicture { bytes.isTooLarge(it) } == true
+
+private fun ByteArray.isTooLarge(source: CGImageSourceRef): Boolean {
+    val size = statedSize(source) ?: return false
+    val most = if (isStreamed(CFBridgingRelease(CFRetain(CGImageSourceGetType(source))))) MOST_STREAMED_PIXELS else MOST_PIXELS
+    return size.width.toLong() * size.height > most
+}
+
 /** ImageIO reads what the phone's own photos are in, HEIC too, and makes them small while it unpacks them. */
 actual fun decodeSampledImage(bytes: ByteArray, maxPx: Int): ImageBitmap? = bytes.asPicture { source ->
-    val size = statedSize(source) ?: return@asPicture null
-    val most = if (bytes.isStreamed(CFBridgingRelease(CFRetain(CGImageSourceGetType(source))))) MOST_STREAMED_PIXELS else MOST_PIXELS
-    if (size.width.toLong() * size.height > most) return@asPicture null
+    if (bytes.isTooLarge(source)) return@asPicture null
     val options = CFDictionaryCreateMutable(null, 3, kCFTypeDictionaryKeyCallBacks.ptr, kCFTypeDictionaryValueCallBacks.ptr)
     val longEdge = CFBridgingRetain(NSNumber(int = maxPx))
     CFDictionaryAddValue(options, kCGImageSourceCreateThumbnailFromImageAlways, kCFBooleanTrue)

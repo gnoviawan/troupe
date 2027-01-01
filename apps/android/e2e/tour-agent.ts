@@ -9,8 +9,21 @@
  */
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
+import { writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { type AgentKey, ASKED, CHATS, COMMANDS, type Edit, MODELS, type Step, texts } from './tour-world'
+import { crc32, deflateSync } from 'node:zlib'
+import {
+  type AgentKey,
+  ASKED,
+  ASKED_LARGE,
+  CHATS,
+  COMMANDS,
+  type Edit,
+  MODELS,
+  type Step,
+  texts
+} from './tour-world'
 
 type Json = string | number | boolean | null | Json[] | { [key: string]: Json }
 type Fields = Record<string, Json>
@@ -39,6 +52,7 @@ function request(method: string, params: Json): Promise<Message> {
 const turns = new Map<string, Message['id']>()
 const picks = new Map<string, Record<string, string>>()
 const troupe = new Map<string, Program>()
+const folders = new Map<string, string>()
 
 /** The last plan of each chat, sent again while it works. */
 const plans = new Map<string, Fields>()
@@ -95,6 +109,7 @@ function opened(id: Message['id'], sessionId: string, params: Fields): void {
   const servers = (params.mcpServers ?? []) as unknown as (Program & { name: string })[]
   const own = servers.find((server) => server.name === 'troupe' && server.command)
   if (own) troupe.set(sessionId, own)
+  folders.set(sessionId, String(params.cwd))
   respond(id, { sessionId, modes: modes(sessionId), configOptions: options(sessionId) })
   setTimeout(
     () =>
@@ -194,6 +209,44 @@ function startSubagent(sessionId: string, name: string): void {
   })
 }
 
+/**
+ * A black PNG of 67 million pixels in 9 KB. Its lines come in seven rounds, so a phone has to unpack
+ * all of it.
+ */
+function largePicture(): Buffer {
+  const side = 8200
+  const number = (value: number) => {
+    const bytes = Buffer.alloc(4)
+    bytes.writeUInt32BE(value)
+    return bytes
+  }
+  const part = (name: string, data: Buffer) => {
+    const body = Buffer.concat([Buffer.from(name), data])
+    return Buffer.concat([number(data.length), body, number(crc32(body))])
+  }
+  const rounds = [
+    [0, 0, 8, 8],
+    [4, 0, 8, 8],
+    [0, 4, 4, 8],
+    [2, 0, 4, 4],
+    [0, 2, 2, 4],
+    [1, 0, 2, 2],
+    [0, 1, 1, 2]
+  ] as const
+  const size = rounds
+    .map(([x, y, right, down]) => {
+      const width = Math.ceil((side - x) / right)
+      return Math.ceil((side - y) / down) * (1 + Math.ceil(width / 8))
+    })
+    .reduce((sum, bytes) => sum + bytes)
+  return Buffer.concat([
+    Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'),
+    part('IHDR', Buffer.concat([number(side), number(side), Buffer.from([1, 0, 0, 0, 1])])),
+    part('IDAT', deflateSync(Buffer.alloc(size))),
+    part('IEND', Buffer.alloc(0))
+  ])
+}
+
 /** Runs one step, and returns when the next one may start: never, for the work that goes on. */
 async function run(sessionId: string, step: Step): Promise<void> {
   if ('say' in step) {
@@ -210,6 +263,12 @@ async function run(sessionId: string, step: Step): Promise<void> {
       })
       await sleep(WORD_MS)
     }
+  } else if ('large' in step) {
+    await writeFile(join(folders.get(sessionId) ?? '', step.large), largePicture())
+    update(sessionId, {
+      sessionUpdate: 'agent_message_chunk',
+      content: { type: 'text', text: `![The map](${step.large})` }
+    })
   } else if ('read' in step) {
     for (let n = 1; n <= step.read; n++) {
       const path = `src/part-${n}.ts`
@@ -362,7 +421,7 @@ function handle({ id, method, params, result, error }: Message): void {
     case 'session/prompt': {
       const text = JSON.stringify(p.prompt)
       const marked = CHATS[/\[TOUR:(\w+)\]/.exec(text)?.[1] ?? '']
-      const chat = marked ?? [ASKED, ...Object.values(CHATS)].find(({ you }) => text.includes(you))
+      const chat = marked ?? [ASKED, ASKED_LARGE, ...Object.values(CHATS)].find(({ you }) => text.includes(you))
       turns.set(sessionId, id)
       const steps = chat?.steps ?? [{ say: 'Done. The change is small and the tests pass.' }]
       play(sessionId, steps).catch((failure) => {
