@@ -485,11 +485,13 @@ async function twoInARow() {
       await poll('the talk of Shop team', { key: 'crew-group-transcript' }, 20_000)
       await groupAtRest()
       const team = ['ana', 'bo']
-      const from = await send(`[FITS:couriers] [PASS_AFTER:15] [ANSWER_AFTER:15] ${KEYS}`)
+      const from = await send(
+        `[FITS:couriers] [PASS_AFTER:15] [ANSWER_AFTER:15] [REPLY:60] ${KEYS}`
+      )
       await readBy('Ana and Bo are')
       for (const end = Date.now() + 10_000; asked(KEYS).length < 2; await sleep(100))
         if (Date.now() > end) throw new Error('not both were asked')
-      const next = await send(`[FITS:captions] [PASS_AFTER:2] [ANSWER_AFTER:2] ${SIGN}`)
+      const next = await send(`[FITS:captions] [PASS_AFTER:2] [ANSWER_AFTER:2] [REPLY:60] ${SIGN}`)
       await poll('the second message', { role: 'text', contains: SIGN }, 10_000)
       const [first, second] = after(from, await talk())
       if (first?.id !== next || !second?.words.includes(SIGN))
