@@ -439,12 +439,7 @@ final class AppTests: XCTestCase {
             if !file.waitForExistence(timeout: 3) { try touch(app.cells, "label CONTAINS %@", "On My iPhone") }
         }
         try touch(app.cells, "label BEGINSWITH %@", name) { try picture("18-files") }
-        guard file.waitForNonExistence(timeout: 30) else {
-            try picture("18-files-stay")
-            file.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).tap()
-            let second = file.waitForNonExistence(timeout: 30)
-            throw Missing(words: "The app, which the picker of files still covers. A tap on the picture of the file closes it: \(second)")
-        }
+        guard file.waitForNonExistence(timeout: 30) else { throw Missing(words: "The app, which the picker of files still covers") }
     }
 
     /// Scrolls down to it.
