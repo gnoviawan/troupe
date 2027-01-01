@@ -34,7 +34,7 @@ fn send_dispatches_the_composed_prompt_through_the_model() {
     let (mut s, host) = chat();
     let draft = s.draft_mut(&host);
     draft.edit.insert("Run /mat");
-    let t = trigger(&draft.edit).expect("slash");
+    let t = trigger(&draft.edit, false).expect("slash");
     put_pill(
         &mut draft.edit,
         t.range,
@@ -559,7 +559,7 @@ fn a_send_during_a_turn_shows_in_the_queue_and_edit_takes_it_back() {
     s.draft_mut(&host).edit.insert("first");
     s.composer_send(&host);
     s.draft_mut(&host).edit.insert("Use /mat");
-    let t = trigger(&s.draft(&host).expect("draft").edit).expect("slash");
+    let t = trigger(&s.draft(&host).expect("draft").edit, false).expect("slash");
     put_pill(
         &mut s.draft_mut(&host).edit,
         t.range,

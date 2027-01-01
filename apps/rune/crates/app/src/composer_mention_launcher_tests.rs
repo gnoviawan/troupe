@@ -25,7 +25,7 @@ fn send_waiting(rt: &mut Runtime<State>) -> Host {
     let s = &mut rt.state;
     let draft = s.draft_mut(&host);
     draft.edit.insert("see @");
-    let t = ui::composer::field::trigger(&draft.edit).expect("mention");
+    let t = ui::composer::field::trigger(&draft.edit, false).expect("mention");
     let pill = ui::composer::Pill::Conversation { title: "Build fix".into(), session_id: "chat-2".into() };
     ui::composer::field::put_pill(&mut draft.edit, t.range, &pill);
     s.composer_send(&host);

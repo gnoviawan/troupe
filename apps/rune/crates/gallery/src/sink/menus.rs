@@ -10,8 +10,8 @@ use theme::Tokens;
 use ui::composer::connectors::{ConnectorRow, Connectors, ConnectorsAct, Footnote};
 use ui::composer::controls::{ControlAct, ModeRow, ModeView};
 use ui::composer::menu::{
-    CanvasListing, CanvasPage, CanvasPick, ChatRef, Entry, LISTING_EMPTY, Listing, MENTION_EMPTY, MENTION_SEARCHING, NoteRef, Panel, Section, Skill, mention_sections,
-    option_sections, slash_sections,
+    CanvasListing, CanvasPage, CanvasPick, ChatRef, Entry, LISTING_EMPTY, Listing, MENTION_EMPTY, MENTION_SEARCHING, NoteRef, Panel, SKILLS_EMPTY, Section, Skill, mention_sections,
+    command_sections, option_sections, skill_sections, slash_sections,
 };
 use ui::composer::view::{Hooks, MenuView, TOOLS_CLOSE, TOOLS_HOVER};
 
@@ -23,6 +23,9 @@ pub const STATES: &[(&str, f32)] = &[
     ("slash", 290.0),
     ("slash modes", 290.0),
     ("no commands", 60.0),
+    ("dollar skills", 160.0),
+    ("dollar commands", 290.0),
+    ("no skills", 60.0),
     ("mention root", 210.0),
     ("mention search", 290.0),
     ("mention ignored", 130.0),
@@ -103,6 +106,9 @@ pub fn state(t: &'static Tokens, s: &State, name: &str) -> El {
         _ if menu.is_none() => "",
         "slash" | "slash modes" => "/",
         "no commands" => "/deploy-everything",
+        "dollar skills" => "$",
+        "dollar commands" => "/",
+        "no skills" => "$deploy-everything",
         "mention search" | "mention ignored" => "@comp",
         "mention searching" | "no files" | "no chats" | "no notes" | "canvas no match" => "@zzz",
         _ => "@",
@@ -113,6 +119,7 @@ pub fn state(t: &'static Tokens, s: &State, name: &str) -> El {
         spec.menu = menu;
         spec.add_open = open("add");
         spec.tools_open = open("tools");
+        spec.skills_by_dollar = name.starts_with("dollar");
         spec.mode = Some(modes(open("mode")));
         spec.connectors = connectors(name, open("connectors"));
     })
@@ -171,7 +178,10 @@ fn slash(name: &str) -> Vec<Section> {
     ];
     let modes = json!({ "currentModeId": "default", "availableModes": [{ "id": "default", "name": "Default" }, { "id": "plan", "name": "Plan" }] });
     let (commands, skills) = if name == "slash modes" { (commands().split_off(2), &skills[..0]) } else { (commands(), &skills[..]) };
-    let mut sections = slash_sections(&commands, skills, "");
+    if name == "dollar skills" {
+        return skill_sections(&commands, skills, "");
+    }
+    let mut sections = if name == "dollar commands" { command_sections(&commands, skills, "") } else { slash_sections(&commands, skills, "") };
     sections.extend(option_sections(&[], &BTreeMap::new(), Some(&modes), ""));
     sections
 }
@@ -201,7 +211,8 @@ fn listed(name: &str) -> Option<MenuView> {
         mention(Panel::Root, "comp", None, &hits, &[], CanvasListing::Loading)
     };
     let (title, crumb, empty, sections) = match name {
-        "slash" | "slash modes" => (None, "", "", slash(name)),
+        "slash" | "slash modes" | "dollar skills" | "dollar commands" => (None, "", "", slash(name)),
+        "no skills" => (None, "", SKILLS_EMPTY, Vec::new()),
         "no commands" => (None, "", "No commands match. Try another name.", Vec::new()),
         "mention root" => (None, "", "", mention(Panel::Root, "", None, &[], &[], CanvasListing::Loading)),
         "mention search" => {

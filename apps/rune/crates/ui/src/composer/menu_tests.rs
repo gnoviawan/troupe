@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 
 use super::connectors::{Brand, brand_of};
-use super::menu::{Row, Section, Skill, option_sections, rank_sections, slash_sections};
+use super::menu::{Row, Section, Skill, command_sections, option_sections, rank_sections, skill_sections, slash_sections};
 
 fn effort() -> Value {
     json!({ "id": "effort", "name": "Effort", "category": "thought_level", "type": "select", "currentValue": "low",
@@ -107,6 +107,19 @@ fn an_empty_filter_keeps_the_listed_order() {
     rank_sections(&mut sections);
     assert_eq!(headings(&sections), ["Skills", "Commands", "Thinking Level"]);
     assert_eq!(labels(&sections), [vec!["/review", "/investigate"], vec!["/zeta", "/alpha"], vec!["Low", "High"]]);
+}
+
+#[test]
+fn with_the_dollar_menu_each_menu_lists_its_own_kind() {
+    let commands = [json!({ "name": "clear" }), json!({ "name": "Review" }), json!({ "name": "skill:review" }), json!({ "name": "skill:tidy", "description": "Tidy up" })];
+    let skills = [skill("review", "Review code")];
+    assert_eq!(labels(&command_sections(&commands, &skills, "")), [["/clear"]]);
+    let listed = skill_sections(&commands, &skills, "");
+    assert_eq!(headings(&listed), ["Skills"]);
+    assert_eq!(labels(&listed), [["$review", "$tidy"]]);
+    assert!(matches!(&listed[0].items[1].row, Row::Command { name, .. } if name == "skill:tidy"), "a skill only the agent knows is its command");
+    assert_eq!(labels(&skill_sections(&commands, &skills, "tid")), [["$tidy"]]);
+    assert!(skill_sections(&commands, &skills, "clear").is_empty());
 }
 
 #[test]

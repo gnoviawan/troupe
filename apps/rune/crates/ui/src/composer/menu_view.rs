@@ -19,9 +19,10 @@ use crate::type_::{TEXT_TOUCH, TEXT_TOUCH_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM};
 const LIST_MAX: f32 = 256.0;
 const GAP: f32 = 10.0;
 
-fn glyph_of(item: &Row) -> &'static Icon {
-    match item {
+fn glyph_of(Item { label, row, .. }: &Item) -> &'static Icon {
+    match row {
         Row::Skill(_) => &i::SPARKLES,
+        Row::Command { .. } if label.starts_with('$') => &i::SPARKLES,
         Row::Command { .. } => &glyphs::SLASH,
         Row::Notes | Row::Note(_) => &i::NOTE,
         Row::Conversations | Row::Chat(_) => &i::MESSAGE_SQUARE,
@@ -46,7 +47,7 @@ fn menu_row<S: 'static>(t: &'static Tokens, key: &str, n: usize, item: &Item, li
     let quiet = if lit { c.foreground } else { c.muted_foreground };
     let small = small(coarse);
     let detail = |s: &str| text(s.to_owned()).font(small).color(quiet).truncate();
-    let glyph = icon(glyph_of(&item.row), 14.0);
+    let glyph = icon(glyph_of(item), 14.0);
     let mut e = row()
         .key(format!("{key}-row-{n}"))
         .w_full()

@@ -1,6 +1,7 @@
 //! What the slash and mention menus list (`slash-menu-model.ts` `buildSlashSections`,
 //! `mention-menu-model.ts` `buildMentionSections`): sections of rows filtered by the query.
-//! The slash menu lists the agent's skills and commands; the mention menu's root lists the two
+//! The slash menu lists the agent's skills and commands (while `$` calls the skills, each has a
+//! menu of its own); the mention menu's root lists the two
 //! categories, its Conversations panel the project's other chats, and its Explorer panel one
 //! folder of the project (`/fs/ls`).
 
@@ -151,6 +152,14 @@ const MAX_RECENTS: usize = 20;
 
 pub(super) const FILES: &str = "Files";
 pub(super) const FOLDERS: &str = "Folders";
+
+pub const SLASH_EMPTY: &str = "No commands match. Try another name.";
+/// The `/` and `$` menus with nothing to list, while `$` calls the skills: each names the other.
+pub const COMMANDS_EMPTY: &str = "No commands match. Type $ for skills.";
+pub const COMMANDS_LATER: &str = "Commands are listed once the chat starts. Type $ for skills.";
+pub const SKILLS_LOADING: &str = "Loading skills…";
+pub const SKILLS_NONE: &str = "No skills found. Type / for commands.";
+pub const SKILLS_EMPTY: &str = "No skills match. Type / for commands.";
 
 pub const MENTION_SEARCHING: &str = "Searching files and folders…";
 pub const MENTION_EMPTY: &str = "No files or folders match. Try another name.";
@@ -385,61 +394,84 @@ pub fn rank_sections(sections: &mut [Section]) {
 /// [`rank_sections`] orders the lot once a filter scores them.
 pub fn slash_sections(commands: &[Value], skills: &[Skill], filter: &str) -> Vec<Section> {
     let filter = super::js_trim(filter);
-    let installed: Vec<String> = skills
-        .iter()
-        .map(|s| super::js_trim(&s.name).to_lowercase())
-        .filter(|n| !n.is_empty())
-        .collect();
-    let names_skill = |name: &str| {
-        let bare = super::js_trim(name).to_lowercase();
-        let promoted = bare.strip_prefix("skill:").map(|s| super::js_trim(s).to_owned());
-        installed.contains(&bare) || promoted.is_some_and(|p| !p.is_empty() && installed.contains(&p))
-    };
-    let skill_items: Vec<(f64, Item)> = skills
+    let commands = command_items(commands, filter, '/', |name| !names_installed(skills, name));
+    [ranked_section("Skills", skill_items(skills, filter, '/')), ranked_section("Commands", commands)].into_iter().flatten().collect()
+}
+
+/// The `/` menu's commands while `$` calls the skills: none that is a skill, installed or not.
+pub fn command_sections(commands: &[Value], skills: &[Skill], filter: &str) -> Vec<Section> {
+    let items = command_items(commands, super::js_trim(filter), '/', |name| promoted(name).is_none() && !names_installed(skills, name));
+    ranked_section("Commands", items).into_iter().collect()
+}
+
+/// The `$` menu: the installed skills, then those only the agent knows, which it lists as
+/// `skill:` commands. A pick of one of these is that command.
+pub fn skill_sections(commands: &[Value], skills: &[Skill], filter: &str) -> Vec<Section> {
+    let filter = super::js_trim(filter);
+    let mut items = skill_items(skills, filter, '$');
+    items.extend(command_items(commands, filter, '$', |name| promoted(name).is_some() && !names_installed(skills, name)));
+    ranked_section("Skills", items).into_iter().collect()
+}
+
+/// The skill a `skill:` command names, as it is spelled.
+fn promoted(name: &str) -> Option<&str> {
+    let name = super::js_trim(name);
+    let head = name.get(..SKILL_COMMAND.len()).filter(|head| head.eq_ignore_ascii_case(SKILL_COMMAND))?;
+    Some(super::js_trim(&name[head.len()..])).filter(|skill| !skill.is_empty())
+}
+
+const SKILL_COMMAND: &str = "skill:";
+
+/// Whether the command `name` is one of `skills`, by its own name or its `skill:` one.
+fn names_installed(skills: &[Skill], name: &str) -> bool {
+    let bare = super::js_trim(name).to_lowercase();
+    let skill = promoted(&bare);
+    skills.iter().map(|s| super::js_trim(&s.name).to_lowercase()).any(|n| !n.is_empty() && (n == bare || skill == Some(n.as_str())))
+}
+
+fn skill_items(skills: &[Skill], filter: &str, mark: char) -> Vec<(f64, Item)> {
+    skills
         .iter()
         .filter_map(|s| {
             let score = match_score(filter, &[&s.name], &[&s.description])?;
             Some((
                 score,
                 Item {
-                    label: format!("/{}", s.name),
+                    label: format!("{mark}{}", s.name),
                     description: (!s.description.is_empty()).then(|| s.description.clone()),
                     row: Row::Skill(s.clone()),
                 },
             ))
         })
-        .collect();
-    let command_items: Vec<(f64, Item)> = commands
+        .collect()
+}
+
+/// The agent's commands that `keep` takes. Under `$` a `skill:` command goes by its skill's name.
+fn command_items(commands: &[Value], filter: &str, mark: char, keep: impl Fn(&str) -> bool) -> Vec<(f64, Item)> {
+    commands
         .iter()
         .filter_map(|c| {
             let name = c.get("name")?.as_str()?.to_owned();
-            if names_skill(&name) {
+            if !keep(&name) {
                 return None;
             }
+            let shown = if mark == '$' { promoted(&name).unwrap_or(&name) } else { &name };
             let description = c.get("description").and_then(Value::as_str).map(str::to_owned);
             let hint = c
                 .pointer("/input/hint")
                 .and_then(Value::as_str)
                 .map(|h| super::js_trim(h).to_owned())
                 .filter(|h| !h.is_empty());
-            let score = match_score(filter, &[&name], &[description.as_deref().unwrap_or("")])?;
+            let score = match_score(filter, &[shown], &[description.as_deref().unwrap_or("")])?;
             Some((
                 score,
                 Item {
-                    label: format!("/{name}"),
+                    label: format!("{mark}{shown}"),
                     description: description.clone(),
-                    row: Row::Command {
-                        name,
-                        description,
-                        hint,
-                    },
+                    row: Row::Command { name, description, hint },
                 },
             ))
         })
-        .collect();
-    [ranked_section("Skills", skill_items), ranked_section("Commands", command_items)]
-        .into_iter()
-        .flatten()
         .collect()
 }
 

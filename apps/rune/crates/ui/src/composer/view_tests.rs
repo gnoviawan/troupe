@@ -148,6 +148,7 @@ fn view(s: &App, _: &mut rune::Cx<App>) -> rune::El {
         menu: s.menu.clone(),
         menu_in_page: false,
         add_open: s.add_open,
+        skills_by_dollar: false,
         tools_open: false,
         matched: None,
         queue: s.queue.iter().map(|q| QueueRow { id: (*q).into(), summary: (*q).into(), editable: true }).collect(),
@@ -527,4 +528,16 @@ fn a_press_beside_the_text_focuses_the_field() {
     rt.frame(0.1);
     let focused = rt.elements().into_iter().find(|e| e.focused).and_then(|e| e.key);
     assert_eq!(focused.as_deref(), Some("c-field"));
+}
+
+#[test]
+fn a_skill_pill_is_the_accent_and_a_command_pill_has_no_glyph_beside_its_slash() {
+    let look = |pill: super::Pill| super::input::pill_look(theme::tokens("termul", true), &super::field::pill_id(&pill));
+    let c = &theme::tokens("termul", true).colors;
+    let command = look(super::Pill::Command { name: "compact".into() });
+    assert!(command.icon.is_none() && command.ring.is_some());
+    assert_eq!(command.fg, Some(c.foreground));
+    let skill = look(super::Pill::Skill { name: "review".into(), path: String::new() });
+    assert_eq!((skill.fg, skill.bg), (Some(c.primary), Some(c.primary.alpha(0.1))));
+    assert_eq!(skill.icon.map(|icon| icon.name), Some("Sparkles"));
 }
