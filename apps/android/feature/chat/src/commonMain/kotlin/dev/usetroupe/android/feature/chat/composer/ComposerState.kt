@@ -475,7 +475,7 @@ data class ComposerUiState(
         else -> "Message $agentName"
     }
     val sendMode: SendMode get() {
-        val typed = !draft.isBlank
+        val typed = !draft.isBlank && assist.local.adding.isEmpty()
         // Words that answer a request go out now. An empty field still offers Stop.
         return sendMode(busy = busy && !((answers || answering) && typed), hasDraft = typed, enabled = enabled, sending = sending || answering)
     }
