@@ -16,6 +16,7 @@ import dev.usetroupe.android.session.HostWorkspace
 import dev.usetroupe.android.ui.ChatViewModel
 import dev.usetroupe.android.ui.backBefore
 import dev.usetroupe.android.ui.withMentionedChats
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -69,6 +70,7 @@ class Outbox internal constructor(
     private val scope: CoroutineScope,
     /** Keeps the connection from sending this message by itself, now or after the next start of the app. False when it is on its way. */
     private val drop: suspend (hostId: String, id: String) -> Boolean,
+    private val compute: CoroutineDispatcher,
 ) {
     /** What a message that is not on its way waits for. */
     enum class Wait {
@@ -502,7 +504,7 @@ class Outbox internal constructor(
     private suspend fun goOn(ws: HostWorkspace, typedIn: DraftKey.Chat, chat: DraftKey.Chat, messages: List<Message>, behind: String?) {
         val id = SessionId(chat.chatId)
         for (message in messages) {
-            val whole = message.prompt?.let { ws.withMentionedChats(it) }
+            val whole = message.prompt?.let { ws.withMentionedChats(it, compute) }
             val agent = ws.readyAgent(id)
             // Without an agent, or with a skill that is gone, the person decides. What comes after it waits too.
             if (agent == null || whole == null) return hold(typedIn, messages, Wait.Person)
