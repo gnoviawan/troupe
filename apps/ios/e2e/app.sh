@@ -62,8 +62,6 @@ result=$?
 grep -E "Test Case|TEST EXECUTE|error:|measured" "$OUT/app.log"
 # The touches that reached the app. Only a Debug build writes them.
 xcrun simctl spawn "$UDID" log show --last 30m --style compact --predicate 'subsystem == "dev.usetroupe.ios" AND category == "touches"' >"$OUT/touches.log" 2>&1
-xcrun simctl spawn "$UDID" log show --last 15m --style compact --info --debug --predicate 'process == "Troupe" OR process CONTAINS[c] "document"' 2>/dev/null | tail -c 60000000 | gzip >"$OUT/troupe.log.gz"
-xcrun simctl spawn "$UDID" log show --last 15m --style compact --info --debug --predicate '(process == "backboardd" OR process == "SpringBoard" OR process == "filecoordinationd") AND (eventMessage CONTAINS[c] "touch" OR eventMessage CONTAINS[c] "gesture" OR eventMessage CONTAINS[c] "cancel" OR eventMessage CONTAINS[c] "digitizer" OR process == "filecoordinationd")' 2>/dev/null | tail -c 30000000 | gzip >"$OUT/system.log.gz"
 if [ -e "$walk/no-file" ]; then
   # A simulator can list a file that iOS then cannot open, and the app never hears of the pick. iOS says so in its log.
   why="$(xcrun simctl spawn "$UDID" log show --last 30m --style compact --predicate 'process == "Troupe" AND subsystem == "com.apple.DocumentManager" AND eventMessage BEGINSWITH "Failed to create a url from bookmarkableString"' 2>/dev/null | grep -m1 -o "Failed to create a url.*")"

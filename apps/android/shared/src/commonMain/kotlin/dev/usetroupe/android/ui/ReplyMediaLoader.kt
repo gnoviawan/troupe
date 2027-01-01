@@ -4,6 +4,7 @@ import androidx.collection.LruCache
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.ImageBitmapConfig
 import dev.usetroupe.android.core.design.decodePicture
+import dev.usetroupe.android.core.design.isTooLargeToUnpack
 import dev.usetroupe.android.core.design.parseDataUrl
 import dev.usetroupe.android.core.design.pictureRatio
 import dev.usetroupe.android.feature.chat.transcript.media.ComputerFile
@@ -104,8 +105,8 @@ class ReplyMediaLoader(
 
     override suspend fun image(url: String, maxPx: Int): ImageBitmap? {
         val file = ComputerFile.of(url)
-        if (file != null) return (bytesOf(file) as? ComputerFiles.Answer.Got)?.let { decoded(url, maxPx, it) }
-        return shown(url, maxPx) ?: addressed(url, maxPx) {}
+        if (file != null) return (bytesOf(file) as? ComputerFiles.Answer.Got)?.let { decoded(url, maxPx, it).picture }
+        return shown(url, maxPx) ?: addressed(url, maxPx) {}.picture
     }
 
     /** [file] as the computer has it, or as the phone kept it while that is not there or the file is being written. */
@@ -131,16 +132,16 @@ class ReplyMediaLoader(
 
     /** What an address answers does not change while it is read here, so it is fetched once. */
     private fun followAddress(url: String, maxPx: Int): Flow<MediaImageState> = channelFlow {
-        val bitmap = shown(url, maxPx) ?: addressed(url, maxPx) { trySend(MediaImageState.Loading(it)) }
-        send(if (bitmap == null) MediaImageState.Failed(MediaFailure.Unreadable) else MediaImageState.Ready(bitmap))
+        send(shown(url, maxPx)?.let { MediaImageState.Ready(it) } ?: addressed(url, maxPx) { trySend(MediaImageState.Loading(it)) })
     }
 
     private fun followFile(file: ComputerFile, maxPx: Int, works: Boolean): Flow<MediaImageState> = channelFlow {
         val url = file.address
         // What the phone has shows at once. The computer is asked below whether it has the same.
-        var drawn = shown(url, maxPx) ?: files.stored(file)?.let { decoded(url, maxPx, it) }
-        drawn?.let { send(MediaImageState.Ready(it)) }
-        var said: MediaFailure? = null
+        val kept = shown(url, maxPx)?.let { MediaImageState.Ready(it) } ?: files.stored(file)?.let { decoded(url, maxPx, it) }
+        var drawn = kept?.picture
+        var said = (kept as? MediaImageState.Failed)?.why?.takeIf { it == MediaFailure.TooManyPixels }
+        if (kept != null && (drawn != null || said != null)) send(kept)
         // Beside the reading: what was asked before the connection went has its answer only when it is back.
         val link = launch {
             reach(file.hostId).collect { now ->
@@ -170,13 +171,13 @@ class ReplyMediaLoader(
             val why = when (answer) {
                 is ComputerFiles.Answer.Missing -> answer.why
                 is ComputerFiles.Answer.Got -> {
-                    val bitmap = decoded(url, maxPx, answer)
-                    if (bitmap != null) {
-                        if (bitmap !== drawn) send(MediaImageState.Ready(bitmap))
-                        drawn = bitmap
+                    val now = decoded(url, maxPx, answer)
+                    if (now is MediaImageState.Ready) {
+                        if (now.bitmap !== drawn) send(now)
+                        drawn = now.bitmap
                     }
                     when {
-                        bitmap == null -> MediaFailure.Broken
+                        now is MediaImageState.Failed -> now.why
                         !answer.compared -> MediaFailure.NoAnswer
                         !works || looks++ > 0 -> break
                         else -> {
@@ -201,31 +202,40 @@ class ReplyMediaLoader(
         link.cancel()
     }
 
-    private suspend fun decoded(url: String, maxPx: Int, got: ComputerFiles.Answer.Got): ImageBitmap? = withContext(ioDispatcher) {
+    private suspend fun decoded(url: String, maxPx: Int, got: ComputerFiles.Answer.Got): MediaImageState = withContext(ioDispatcher) {
         val key = Key(url, maxPx)
-        images.get(key)?.takeIf { it.version == got.version }?.let { return@withContext it.bitmap }
+        images.get(key)?.takeIf { it.version == got.version }?.let { return@withContext MediaImageState.Ready(it.bitmap) }
         decode(url, maxPx) {
             try {
                 disk.read(got.file) { readByteArray() }
             } catch (_: IOException) {
                 null
             }
-        }?.also { keep(key, it, got.version) }
+        }.also { state -> state.picture?.let { keep(key, it, got.version) } }
     }
 
-    private suspend fun decode(url: String, maxPx: Int, bytes: () -> ByteArray?): ImageBitmap? =
-        (if (mediaMime(url) == "image/svg+xml") drawings else photos).withPermit { bytes()?.let { decodePicture(it, maxPx) } }
+    private suspend fun decode(url: String, maxPx: Int, bytes: () -> ByteArray?): MediaImageState =
+        (if (mediaMime(url) == "image/svg+xml") drawings else photos).withPermit {
+            val file = bytes()
+            val bitmap = file?.let { decodePicture(it, maxPx) }
+            when {
+                bitmap != null -> MediaImageState.Ready(bitmap)
+                file != null && isTooLargeToUnpack(file) -> MediaImageState.Failed(MediaFailure.TooManyPixels)
+                else -> MediaImageState.Failed(MediaFailure.Broken)
+            }
+        }
 
-    private suspend fun addressed(url: String, maxPx: Int, onRatio: (Float) -> Unit): ImageBitmap? {
+    private suspend fun addressed(url: String, maxPx: Int, onRatio: (Float) -> Unit): MediaImageState {
         val data = parseDataUrl(url)
-        val bitmap = withContext(ioDispatcher) {
+        val state = withContext(ioDispatcher) {
             when {
                 data == null -> fetchImage(url, onRatio)?.let { bytes -> decode(url, maxPx) { bytes } }
                 data.mime.startsWith("image/") -> decode(url, maxPx) { data.bytes() }
                 else -> null
             }
         }
-        return bitmap?.also { keep(Key(url, maxPx), it, version = 0) }
+        state?.picture?.let { keep(Key(url, maxPx), it, version = 0) }
+        return state ?: MediaImageState.Failed(MediaFailure.Unreadable)
     }
 
     private fun keep(key: Key, bitmap: ImageBitmap, version: Long) {
@@ -334,6 +344,8 @@ class ReplyMediaLoader(
         return httpsUrl(url)?.let { videoReader.ofAddress(it) }
     }
 }
+
+private val MediaImageState.picture: ImageBitmap? get() = (this as? MediaImageState.Ready)?.bitmap
 
 private fun httpsUrl(url: String): String? = url.trim().takeIf { it.startsWith("https://", ignoreCase = true) }
 

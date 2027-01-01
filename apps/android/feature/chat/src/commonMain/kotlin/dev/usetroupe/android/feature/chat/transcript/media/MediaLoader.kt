@@ -34,6 +34,9 @@ sealed interface MediaFailure {
 
     data class TooLarge(val size: Long?, val limit: Long?) : MediaFailure
 
+    /** Its pixels would take more memory than this phone gives an app. The file itself is there to save. */
+    data object TooManyPixels : MediaFailure
+
     /** The bytes came and are no picture. A file the agent is still writing looks the same. */
     data object Broken : MediaFailure
 
@@ -65,6 +68,7 @@ fun mediaFailureText(name: String, why: MediaFailure, plays: Boolean = false): S
         val sizes = if (why.size != null && why.limit != null) " (${formatFileSize(why.size)}, limit ${formatFileSize(why.limit)})" else ""
         "$name is too large to ${if (plays) "play" else "show"} inline$sizes"
     }
+    MediaFailure.TooManyPixels -> "$name is too large to show here"
     MediaFailure.HostTooOld -> "Update Troupe on this computer to ${if (plays) "play" else "see"} $name"
     MediaFailure.Away -> "$name ${if (plays) "plays" else "shows"} here once this computer is connected"
     MediaFailure.NoPlayer -> "This phone can't play $name"
@@ -88,7 +92,7 @@ fun retryPause(why: MediaFailure, tries: Int, works: Boolean): Long? = when (why
     MediaFailure.NoAnswer -> OfflinePauses[tries.coerceAtMost(OfflinePauses.lastIndex)]
     // Nothing is sent for it: only the phone's own connection is looked at.
     MediaFailure.Away -> AWAY_PAUSE
-    is MediaFailure.TooLarge, MediaFailure.Unreadable, MediaFailure.HostTooOld, MediaFailure.NoPlayer -> null
+    is MediaFailure.TooLarge, MediaFailure.TooManyPixels, MediaFailure.Unreadable, MediaFailure.HostTooOld, MediaFailure.NoPlayer -> null
 }
 
 /** The tries for one picture in a row. One that stays [MediaFailure.Locked] is left alone until it is looked at anew. */
@@ -202,6 +206,9 @@ sealed interface MediaImageState {
     data class Failed(val why: MediaFailure) : MediaImageState {
         /** It comes by itself, so its place is held as while it loads. */
         val isAway: Boolean get() = why == MediaFailure.Away
+
+        /** It opens in the viewer all the same: to wait for it there, or to save its file. */
+        val opens: Boolean get() = isAway || why == MediaFailure.TooManyPixels
     }
 }
 
