@@ -55,6 +55,8 @@ impl Host {
         match self {
             Host::Chat(id) => format!("composer-chat-{}", redact_session_id(id)),
             Host::Launcher(id) => format!("composer-launcher-{}", redact_session_id(id)),
+            Host::Group(id) => format!("crew-group-box-{}", redact_session_id(id)),
+            Host::Today => self.key(),
         }
     }
 }
