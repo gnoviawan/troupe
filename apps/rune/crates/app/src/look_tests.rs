@@ -118,3 +118,30 @@ fn a_reset_returns_the_look_and_an_unreadable_one_is_ignored() {
     store.set_item(STORE_KEY, "not json").unwrap();
     assert_eq!(on(LOCAL_HOST_ID, &store).theme, "termul");
 }
+
+#[test]
+fn a_save_keeps_what_another_tab_stored_meanwhile() {
+    let store = Arc::new(MemoryStore::default());
+    let mut a = on(LOCAL_HOST_ID, &store);
+    let mut b = on(LOCAL_HOST_ID, &store);
+    a.apply_theme("nord");
+    b.set_setting("glass", json!(true));
+    assert_eq!(kept(&store)["colorTheme"], json!("nord"));
+    assert_eq!(kept(&store)["glass"], json!(true));
+    assert_eq!(b.theme, "nord");
+}
+
+#[test]
+fn a_pick_that_could_not_be_stored_outlives_an_unrelated_storage_event() {
+    let store = Arc::new(MemoryStore::default());
+    let mut s = on(LOCAL_HOST_ID, &store);
+    s.apply_theme("dracula");
+    store.set_fail_writes(true);
+    s.apply_theme("nord");
+    s.look.reread();
+    s.look_tick();
+    assert_eq!(s.theme, "nord");
+    store.set_fail_writes(false);
+    s.set_setting("glass", json!(true));
+    assert_eq!(kept(&store)["colorTheme"], json!("nord"), "the next save stores it");
+}

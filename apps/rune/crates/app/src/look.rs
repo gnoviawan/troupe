@@ -39,10 +39,16 @@ pub(crate) fn is_field(key: &str) -> bool {
 pub(crate) struct Look {
     store: Arc<dyn KeyValueStore>,
     saved: RefCell<Map<String, Value>>,
+    /// What the store held when this app last read or wrote it. A pick that could not be stored
+    /// is in `saved` alone.
+    stored: RefCell<Map<String, Value>>,
     /// Counts the changes, so each window sees one it did not make.
     revision: Cell<u64>,
     /// The open windows by key: a change in one redraws the others.
     windows: RefCell<BTreeMap<String, Waker>>,
+    /// The browser's `storage` events reach [`Self::reread`].
+    #[cfg(target_arch = "wasm32")]
+    following: Cell<bool>,
 }
 
 /// What one `State` has done with the [`Look`].
@@ -61,22 +67,45 @@ impl Look {
 
     pub(crate) fn with_store(store: Arc<dyn KeyValueStore>) -> Rc<Self> {
         let saved = read(store.as_ref());
-        Rc::new(Self { store, saved: RefCell::new(saved), revision: Cell::new(0), windows: RefCell::default() })
+        Rc::new(Self {
+            store,
+            stored: RefCell::new(saved.clone()),
+            saved: RefCell::new(saved),
+            revision: Cell::new(0),
+            windows: RefCell::default(),
+            #[cfg(target_arch = "wasm32")]
+            following: Cell::new(false),
+        })
     }
 
     fn get(&self, key: &str) -> Option<Value> {
         self.saved.borrow().get(key).cloned()
     }
 
+    /// Takes the fields another tab or process stored since the last look at the store. Returns
+    /// whether there were any.
+    fn pull(&self) -> bool {
+        let now = read(self.store.as_ref());
+        let was = self.stored.replace(now.clone());
+        let mut saved = self.saved.borrow_mut();
+        let mut changed = false;
+        for (key, value) in now {
+            if was.get(&key) != Some(&value) && saved.get(&key) != Some(&value) {
+                saved.insert(key, value);
+                changed = true;
+            }
+        }
+        changed
+    }
+
     /// Saves `updates` over what is there. One that cannot be stored holds until the app closes.
     fn save(&self, updates: Map<String, Value>) {
-        let text = {
-            let mut saved = self.saved.borrow_mut();
-            saved.extend(updates);
-            Value::Object(saved.clone()).to_string()
-        };
-        if let Err(why) = self.store.set_item(STORE_KEY, &text) {
-            log::warn!("[look] could not save the look on this device: {why}");
+        self.pull();
+        self.saved.borrow_mut().extend(updates);
+        let saved = self.saved.borrow().clone();
+        match self.store.set_item(STORE_KEY, &Value::Object(saved.clone()).to_string()) {
+            Ok(()) => drop(self.stored.replace(saved)),
+            Err(why) => log::warn!("[look] could not save the look on this device: {why}"),
         }
         self.changed();
     }
@@ -91,9 +120,7 @@ impl Look {
     /// Another tab of this browser saved a look.
     #[cfg(any(target_arch = "wasm32", test))]
     pub(crate) fn reread(&self) {
-        let saved = read(self.store.as_ref());
-        if !saved.is_empty() && saved != *self.saved.borrow() {
-            self.saved.replace(saved);
+        if self.pull() {
             self.changed();
         }
     }
@@ -187,6 +214,10 @@ impl State {
 pub(crate) fn follow_other_tabs(look: &Rc<Look>) {
     use wasm_bindgen::JsCast;
     let Some(window) = web_sys::window() else { return };
+    // A reload inside the app sets up again on the same look.
+    if look.following.replace(true) {
+        return;
+    }
     let look = look.clone();
     let reread = wasm_bindgen::closure::Closure::<dyn Fn()>::new(move || look.reread());
     if window.add_event_listener_with_callback("storage", reread.as_ref().unchecked_ref()).is_err() {
