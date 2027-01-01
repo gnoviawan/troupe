@@ -389,7 +389,7 @@ describe('ShellRail', () => {
       expect(tooltip.parentElement).toHaveAttribute('data-side', 'bottom')
     })
 
-    it('has an icon-only footer: four 32px buttons in one row at the left (Paper 2.2)', () => {
+    it('has an icon-only footer: four 32px buttons at the left, Collapse all at the right end', () => {
       renderRail()
       const settings = screen.getByRole('button', { name: 'Settings' })
       expect(settings).toHaveClass('size-8')
@@ -398,9 +398,12 @@ describe('ShellRail', () => {
 
       const footer = settings.parentElement as HTMLElement
       // 12px start: the first 32px button is centred on the icon column (x = 28).
-      expect(footer).toHaveClass('gap-0.5', 'pl-3', 'pr-1.5', 'pt-1', 'pb-2')
-      // No spacer pushes Theme and Shortcuts to the right.
-      expect(footer.querySelector('.flex-1')).toBeNull()
+      expect(footer).toHaveClass('gap-0.5', 'pl-3', 'pt-1', 'pb-2')
+      // Only Collapse all sits at the right end; Theme and Shortcuts stay at the left.
+      const end = footer.querySelector('.flex-1') as HTMLElement
+      expect(within(end).getAllByRole('button')).toEqual([
+        screen.getByRole('button', { name: 'Collapse all sections' })
+      ])
       for (const button of within(footer).getAllByRole('button')) {
         expect(button).toHaveClass('size-8')
       }
@@ -411,7 +414,8 @@ describe('ShellRail', () => {
         'Settings',
         'Report a bug',
         'Color themes',
-        'Open keyboard shortcuts menu'
+        'Open keyboard shortcuts menu',
+        'Collapse all sections'
       ])
       expect(
         within(footer).queryByRole('button', { name: 'Expand or collapse projects' })

@@ -1,5 +1,6 @@
 import { toast } from 'sonner'
 import { ChevronDown, ChevronRight } from '@/components/icons'
+import { forgetCollapsedSections } from '@/components/shell/rail/rail-folds'
 import { FOCUS_RING_CLASS } from '@/components/ui/panel-styles'
 import { useUpdatePanelVisibility } from '@/hooks/use-app-settings'
 import { cn } from '@/lib/utils'
@@ -21,6 +22,7 @@ export function SSHSectionChevron({
   const updatePanelVisibility = useUpdatePanelVisibility()
 
   const handleToggle = async (): Promise<void> => {
+    forgetCollapsedSections()
     try {
       await updatePanelVisibility('sshPanelVisible', !expanded)
     } catch (error) {

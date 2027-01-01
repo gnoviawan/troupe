@@ -265,6 +265,84 @@ async fn a_command_is_whole_only_in_the_folder_of_its_chat() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// Saved chat folders are canonical. A command may name that folder through a
+/// symlink or another alias of the same path.
+#[tokio::test(start_paused = true)]
+async fn a_command_is_whole_when_its_folder_is_an_alias_of_the_chat() {
+    let root = std::env::temp_dir().join(format!(
+        "troupe-chat-details-alias-{}",
+        uuid::Uuid::new_v4()
+    ));
+    let chat = root.join("chat");
+    let alias = root.join("alias");
+    std::fs::create_dir_all(chat.join("sub")).unwrap();
+    link_dir(&chat, &alias);
+
+    let persistence = crate::acp::SessionPersistence::open(root.join("sessions"))
+        .await
+        .unwrap();
+    persistence
+        .register_session(crate::acp::SessionRegistration {
+            session_id: SESSION.to_string(),
+            runtime_agent_id: Some(AGENT.to_string()),
+            cwd: chat.clone(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let relay = Arc::new(WsRelaySink::with_persistence(8, persistence.clone()));
+    let acp = Arc::new(AcpManager::new(vec![relay.clone()]));
+    relay.set_rendezvous(Arc::new(PermissionRendezvous::new(Arc::clone(&acp))));
+    let host = Host::from_parts(relay, acp, HistoryMode::Server);
+    let mut watcher = host.connect();
+    watcher.authenticate().await;
+    watch_details(&mut watcher.peer, "w").await;
+
+    let missing = alias.join("gone");
+    let mut alias_slash = alias.clone().into_os_string();
+    alias_slash.push(std::path::MAIN_SEPARATOR.to_string());
+    for (id, cwd, cut) in [
+        ("perm-alias", alias.clone(), false),
+        (
+            "perm-alias-slash",
+            std::path::PathBuf::from(alias_slash),
+            false,
+        ),
+        ("perm-sub", alias.join("sub"), true),
+        ("perm-parent", root.clone(), true),
+        ("perm-missing", missing, true),
+    ] {
+        let input = json!({ "command": "rm -rf *", "cwd": cwd });
+        ask_with(&host, AGENT, id, input);
+        watcher.peer.read_for(INSTANT).await;
+        let mut ask = run_ask(AGENT, id, "rm -rf *", 1);
+        ask["cut"] = json!(cut);
+        assert_eq!(details(&watcher.peer), only("ask", ask), "{id}");
+        host.relay.release_session_tickets(SESSION, None);
+        watcher.peer.read_for(INSTANT).await;
+        assert_eq!(details(&watcher.peer), None);
+    }
+    persistence.shutdown().await.unwrap();
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A symlink on Unix, a junction on Windows: both name the same folder.
+fn link_dir(target: &std::path::Path, link: &std::path::Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).unwrap();
+    #[cfg(windows)]
+    {
+        let status = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(link)
+            .arg(target)
+            .stdout(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert!(status.success(), "mklink /J failed");
+    }
+}
+
 /// An answered question and released tickets come with no session event.
 #[tokio::test(start_paused = true)]
 async fn an_answered_or_released_request_leaves_at_once() {

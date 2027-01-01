@@ -2,6 +2,8 @@
 //! `ProjectSidebar.test.tsx` cover React).
 
 use client::ws::Output;
+use model::sidebar_layout::Op;
+use model::sidebar_layout::ops::FoldTarget;
 use rune::{Key, KeyEvent, Mods, Runtime};
 use serde_json::{Value, json};
 use troupe_protocol::ws::WsWatchName;
@@ -137,6 +139,107 @@ fn quick_chats_fold_with_left_and_right_and_keep_their_needs_you() {
     press(&mut rt, Key::Right);
     assert!(present(&rt, "rail-chat-q1"));
     assert!(!present(&rt, "rail-section-needs-you-quick-chats"));
+}
+
+#[test]
+fn collapse_all_folds_every_open_section_then_opens_the_ones_it_folded() {
+    let mut rt = runtime_with(shared_layout_state(2), (1280.0, 800.0));
+    tap(&mut rt, "rail-section-toggle-quick-chats");
+    settle(&mut rt);
+    let at = element(&rt, "rail-collapse-sections");
+    assert_eq!(at.label.as_deref(), Some("Collapse all sections"));
+
+    tap(&mut rt, "rail-collapse-sections");
+    settle(&mut rt);
+    assert!(!present(&rt, "project-item-p-a"));
+    assert_eq!(element(&rt, "rail-section-toggle-projects").expanded, Some(false));
+    let shown = rt.state.session.sidebar.shown().expect("layout");
+    assert_eq!(shown.sections.get("projects").and_then(|e| e.collapsed), Some(true), "on every device");
+    let again = element(&rt, "rail-collapse-sections");
+    assert_eq!(again.label.as_deref(), Some("Show sections again"));
+    assert_eq!(again.rect, at.rect, "the button stays put");
+    assert_eq!(again.fill, rt.state.tokens().colors.rail_keycap_fill, "a keycap, not the hover wash");
+
+    tap(&mut rt, "rail-collapse-sections");
+    settle(&mut rt);
+    assert_eq!(element(&rt, "rail-section-toggle-projects").expanded, Some(true));
+    assert_eq!(element(&rt, "rail-section-toggle-quick-chats").expanded, Some(false), "folded by hand before");
+}
+
+#[test]
+fn show_sections_again_opens_every_section_after_a_header_press() {
+    let mut rt = runtime_with(shared_layout_state(1), (1280.0, 800.0));
+    for key in ["rail-section-toggle-quick-chats", "rail-collapse-sections", "rail-section-toggle-projects", "rail-section-toggle-projects", "rail-collapse-sections"] {
+        tap(&mut rt, key);
+        settle(&mut rt);
+    }
+    assert_eq!(element(&rt, "rail-section-toggle-projects").expanded, Some(true));
+    assert_eq!(element(&rt, "rail-section-toggle-quick-chats").expanded, Some(true));
+}
+
+/// A fold whose save failed, or another device, opens a section with no press on its header.
+#[test]
+fn collapsing_again_keeps_the_sections_the_first_press_folded() {
+    let mut rt = runtime_with(shared_layout_state(1), (1280.0, 800.0));
+    tap(&mut rt, "rail-collapse-sections");
+    settle(&mut rt);
+    rt.update(|s, _| {
+        s.sidebar_apply(Op::SetCollapsed { target: FoldTarget::Section, id: "projects".into(), collapsed: false });
+    });
+    settle(&mut rt);
+    for _ in 0..2 {
+        tap(&mut rt, "rail-collapse-sections");
+        settle(&mut rt);
+    }
+    assert_eq!(element(&rt, "rail-section-toggle-projects").expanded, Some(true));
+    assert_eq!(element(&rt, "rail-section-toggle-quick-chats").expanded, Some(true));
+}
+
+#[test]
+fn collapse_all_leaves_the_projects_chat_folds_alone() {
+    let mut rt = runtime_with(shared_layout_state(2), (1280.0, 800.0));
+    for _ in 0..2 {
+        tap(&mut rt, "rail-collapse-sections");
+        settle(&mut rt);
+        assert!(rt.state.project_chats_expanded("p-a"));
+    }
+    assert!(present(&rt, "rail-chat-chat-0"));
+}
+
+#[test]
+fn collapse_all_waits_for_the_filter_and_is_not_on_the_collapsed_rail() {
+    let mut rt = runtime_with(shared_layout_state(1), (1280.0, 800.0));
+    rt.update(|s, _| s.rail.filter = Some(rune::TextEdit::new("")));
+    settle(&mut rt);
+    assert!(element(&rt, "rail-collapse-sections").disabled);
+    rt.update(|s, _| s.toggle_all_rail_sections());
+    assert!(!rt.state.rail_section_folded("projects"));
+
+    rt.state.rail.filter = None;
+    rt.state.layout.record.rail_expanded = false;
+    rt.invalidate();
+    settle(&mut rt);
+    assert!(!present(&rt, "rail-collapse-sections"));
+}
+
+/// The section headers' chevrons show at rest, and Collapse all keeps to the `+` column at the
+/// default width and inside the rail at its 180 px minimum.
+#[test]
+fn the_fold_controls_show_at_rest_and_fit_the_narrowest_rail() {
+    let centre = |e: &rune::ElementInfo| e.rect[0] + e.rect[2] / 2.0;
+    let mut rt = runtime_with(shared_layout_state(1), (1280.0, 800.0));
+    settle(&mut rt);
+    let chevron = element(&rt, "rail-section-toggle-projects-chevron");
+    assert!((chevron.opacity - 1.0).abs() < 0.01, "{}", chevron.opacity);
+    assert!((centre(&element(&rt, "rail-collapse-sections")) - centre(&element(&rt, "rail-add-project"))).abs() < 1.0);
+
+    let mut s = shared_layout_state(1);
+    s.layout.record.rail_width = 180.0;
+    let mut rt = runtime_with(s, (1280.0, 800.0));
+    settle(&mut rt);
+    let (shortcuts, all) = (element(&rt, "rail-shortcuts").rect, element(&rt, "rail-collapse-sections").rect);
+    assert!(shortcuts[0] + shortcuts[2] <= all[0] && all[0] + all[2] <= 180.0, "{shortcuts:?} {all:?}");
+    assert_eq!(all[2], 28.0);
 }
 
 #[test]
@@ -439,15 +542,4 @@ fn a_projects_chats_are_indented_behind_a_line_from_its_icon() {
     settle(&mut rt);
     settle(&mut rt);
     assert!(!present(&rt, "rail-chats-guide-p-a"), "folded, the line goes with the chats");
-}
-
-/// An open section's chevron shows at rest, not only under the pointer.
-#[test]
-fn an_open_sections_chevron_shows_without_hover() {
-    let mut rt = runtime_with(chats_state(1), (1280.0, 800.0));
-    settle(&mut rt);
-    for id in [super::PROJECTS, super::QUICK_CHATS] {
-        let chevron = element(&rt, &format!("rail-section-toggle-{id}-chevron"));
-        assert_eq!(chevron.opacity, 1.0, "{id}'s chevron at rest");
-    }
 }

@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef } from 'react'
-import { Bug, Palette, SlidersHorizontal } from '@/components/icons'
+import { Bug, ChevronsDownUp, Palette, SlidersHorizontal } from '@/components/icons'
 import { RailButton, type RailButtonSize, railButtonClass } from '@/components/shell/rail-button'
 import { useShortcutLabel } from '@/components/shell/use-shortcut-label'
 import { TitleBarShortcutsPopover } from '@/components/TitleBarShortcutsPopover'
@@ -7,6 +7,7 @@ import { cn } from '@/lib/utils'
 import { useReportBugStore } from '@/stores/report-bug-store'
 import { useSettingsModalStore, useSettingsModalView } from '@/stores/settings-modal-store'
 import { useRailCollapsed } from './rail/rail-density'
+import { useAllRailSectionsFold } from './rail/rail-folds'
 import { RAIL_BLOCK_FADE_CLASS } from './rail/rail-motion'
 
 interface RailFooterProps {
@@ -81,9 +82,34 @@ export function RailUtilityButtons({
 }
 
 /**
+ * Collapse all at the footer's right end, centred under the section headers'
+ * `+` buttons. The space after it gives way first, so the 180px minimum Rail
+ * holds all five buttons. The collapsed Rail has none: it shows every section.
+ */
+function CollapseSectionsButton(): React.JSX.Element {
+  const { folded, disabled, toggle } = useAllRailSectionsFold()
+  const label = folded ? 'Show sections again' : 'Collapse all sections'
+  return (
+    <div className="flex min-w-0 flex-1 justify-end">
+      <RailButton
+        label={label}
+        size="base"
+        aria-label={label}
+        active={folded}
+        disabled={disabled}
+        onClick={toggle}
+      >
+        <ChevronsDownUp size={14} />
+      </RailButton>
+      <span aria-hidden="true" className="w-3.5 shrink" />
+    </div>
+  )
+}
+
+/**
  * Rail footer (Paper 2.2 "Rail footer"). Expanded: one row of 32px icon
  * buttons at the left, 2px apart: Settings, Report a bug, Theme picker,
- * Shortcuts. Collapsed: the same buttons stack upward from the bottom
+ * Shortcuts, then Collapse all at the right end. Collapsed: the first four stack upward from the bottom
  * (column-reverse, 4px apart, 6px top and bottom). Both start 12px from the
  * Rail edge, so each 32px button is centred on the icon column (x = 28) and
  * Settings keeps its place at the bottom left. The footer fades out while
@@ -138,9 +164,7 @@ export function RailFooter({
       }}
       className={cn(
         'flex shrink-0 items-center',
-        collapsed
-          ? 'flex-col-reverse items-start gap-1 py-1.5 pl-3'
-          : 'gap-0.5 pb-2 pl-3 pr-1.5 pt-1',
+        collapsed ? 'flex-col-reverse items-start gap-1 py-1.5 pl-3' : 'gap-0.5 pb-2 pl-3 pt-1',
         RAIL_BLOCK_FADE_CLASS
       )}
       data-testid="rail-footer"
@@ -171,6 +195,7 @@ export function RailFooter({
         size="base"
         className={collapsed ? 'flex-col-reverse gap-1' : 'gap-0.5'}
       />
+      {!collapsed && <CollapseSectionsButton />}
     </div>
   )
 }
