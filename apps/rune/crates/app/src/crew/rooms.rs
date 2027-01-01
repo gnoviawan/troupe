@@ -11,7 +11,7 @@ use model::crew_groups::CrewGroupView;
 use model::crew_groups_told::{self, Told};
 use model::crew_mentions;
 use model::crew_requests::unknown_command;
-use model::crew_rooms::{self, GROUPS_SCOPE, MAX_MENTIONS, MAX_TEXT_BYTES, Room, Step, Turn};
+use model::crew_rooms::{self, GROUPS_SCOPE, MAX_MENTIONS, MAX_TEXT_BYTES, Room};
 use model::crew_routines::Status;
 use model::crew_talks::Talk;
 use rune::TextEdit;
@@ -28,14 +28,12 @@ use crate::State;
 use crate::ids::now_ms;
 use crate::sync::{CLOSED, Pending};
 
+#[path = "room_steps.rs"]
+mod steps;
+use steps::Steps;
+
 /// How many entries one older page has.
 const PAGE: u32 = 50;
-/// How many reads of tool steps run at once.
-const STEP_READS: usize = 4;
-/// How often a turn's steps are asked for before the page shows none.
-const STEP_TRIES: u8 = 3;
-/// How long after a failed read of steps the next one is, times the tries so far.
-const STEP_RETRY_MS: f64 = 5_000.0;
 pub(super) const NOT_ANSWERED: &str = "The connection dropped before this finished. Try again.";
 
 /// What a request about a group is for.
@@ -69,32 +67,6 @@ pub(crate) enum Act {
     StopAndEdit,
     Retry,
     Continue,
-}
-
-/// What a turn did in the member's chat, as far as it was read.
-#[derive(Default)]
-pub(crate) struct Steps {
-    pub rows: Vec<Step>,
-    reading: bool,
-    /// The turn's `rev` when they were last read.
-    read: Option<i64>,
-    /// Reads that failed since the last good one, and when the next may go.
-    failed: u8,
-    again_at: f64,
-}
-
-impl Steps {
-    /// Nothing was read yet, or the turn has changed since.
-    fn due(&self, rev: i64, now: f64) -> bool {
-        self.read != Some(rev) && !self.reading && self.failed < STEP_TRIES && now >= self.again_at
-    }
-
-    /// What was read stays until a newer read is here.
-    fn read_again(&mut self) {
-        self.read = None;
-        self.failed = 0;
-        self.again_at = 0.0;
-    }
 }
 
 /// One group's conversation and what is open or half typed in it.
@@ -203,10 +175,6 @@ impl GroupRoom {
             steps.read_again();
         }
     }
-
-    pub fn steps(&self, turn: &str) -> &[Step] {
-        self.steps.get(turn).map_or(&[], |steps| steps.rows.as_slice())
-    }
 }
 
 #[derive(Default)]
@@ -269,9 +237,7 @@ impl RoomsUi {
                 group.status = Status::Loading;
             }
             for steps in group.steps.values_mut() {
-                steps.reading = false;
-                steps.failed = 0;
-                steps.again_at = 0.0;
+                steps.relink();
             }
         }
     }
@@ -528,33 +494,6 @@ impl State {
         true
     }
 
-    /// The steps of `every` turn, as a group shows them in Detailed, or only those of an open
-    /// hand-off. Each is read when it shows, and again when its turn changed.
-    fn read_shown_steps(&mut self, id: &str, every: bool) {
-        let rooms = &mut self.crew_ui.rooms;
-        if rooms.no_steps || rooms.unsupported {
-            return;
-        }
-        let Some(group) = rooms.groups.get_mut(id) else { return };
-        let free = STEP_READS.saturating_sub(group.steps.values().filter(|steps| steps.reading).count());
-        let now = now_ms();
-        let due = |turn: &&Turn| {
-            turn.started_at.is_some()
-                && (every || group.open_rows.contains(&turn.id))
-                && group.steps.get(&turn.id).is_none_or(|steps| steps.due(turn.rev, now))
-        };
-        let reads: Vec<(String, i64)> =
-            group.room.turns().filter(due).take(free).map(|turn| (turn.id.clone(), turn.rev)).collect();
-        for (turn, _) in &reads {
-            group.steps.entry(turn.clone()).or_default().reading = true;
-        }
-        for (turn, rev) in reads {
-            let payload = json!({"turnId": turn});
-            let call = RoomCall::Steps { group: id.to_owned(), turn, rev };
-            self.raw_call_with("crew_turn_steps", payload, |_| Pending::Crew(Call::Room(call, 0)));
-        }
-    }
-
     /// Who answers in a group when nobody is mentioned, if that member is still here.
     pub(super) fn group_lead(&self, group: &CrewGroupView) -> Option<&CrewMemberView> {
         let lead = group.lead.as_ref().filter(|id| group.members.contains(id))?;
@@ -730,27 +669,6 @@ impl State {
     pub(crate) fn crew_rooms_keep(&mut self, tx: &mut rune::Tx) {
         if let Some(key) = self.crew_ui.rooms.keep.take() {
             tx.keep_on_screen(key);
-        }
-    }
-
-    fn steps_read(&mut self, id: &str, turn: &str, rev: i64, result: Result<Option<Value>, WsError>, closed: bool) {
-        let rooms = &mut self.crew_ui.rooms;
-        // A host without the command shows no steps, and no error.
-        rooms.no_steps |= matches!(&result, Err(e) if unknown(e) || e.code == "forbidden");
-        let Some(group) = rooms.groups.get_mut(id) else { return };
-        let steps = group.steps.entry(turn.to_owned()).or_default();
-        steps.reading = false;
-        match result {
-            Ok(value) => {
-                steps.read = Some(rev);
-                steps.failed = 0;
-                steps.rows = value.as_ref().map(crew_rooms::parse_steps).unwrap_or_default();
-            }
-            Err(_) if closed => {}
-            Err(_) => {
-                steps.failed += 1;
-                steps.again_at = now_ms() + STEP_RETRY_MS * f64::from(steps.failed);
-            }
         }
     }
 

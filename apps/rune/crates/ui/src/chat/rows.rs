@@ -7,7 +7,7 @@ use theme::icons as i;
 use std::rc::Rc;
 
 use super::attachments::Stands;
-use super::crew_post::{hired, host_post, is_hired_marker};
+use super::crew_post::{self, hired, host_post, is_hired_marker};
 use super::timeline::{Activity, Item, Row, RowKind, message_text, tool_id, turn_text};
 use super::{Ctx, MessageSheet, message_key, sizes, tool_call, turn};
 use crate::markdown::{self, Waits, classify};
@@ -60,9 +60,9 @@ pub(super) fn build<S: 'static>(ctx: &Ctx<S>, s: &S, r: &Row, n: usize) -> El {
             let beside = ctx.hooks.beside.as_ref().filter(|_| tail).map_or([None, None], |draw| draw(s, ctx.t, &m.id, last, ctx.phone));
             let inputs = ("reply", stamp(ctx, s, *index), streaming, tail, last, retry, turn_stamps, (beside.each_ref().map(Option::is_some), ctx.hooks.worker.clone(), Shown::of(ctx, s, &m.id)));
             let draw = |left: Option<El>| {
-                let words = message_text(m);
-                // The tail's Copy takes the whole turn's text (`agentCopyText = turnText ?? text`).
-                let copy = turn_text(messages, turn).unwrap_or_else(|| words.clone());
+                if let Some(line) = crew_post::passed(ctx, m) { return line }
+                let words = crew_post::words(ctx, m);
+                let copy = turn_text(messages, turn).map_or_else(|| words.clone(), |text| crew_post::readable(ctx, text, false));
                 reply(ctx, s, m, &words, &copy, left, beside, streaming, tail, last, retry)
             };
             // What the answer left behind stands close under its words, over its actions. It has
@@ -763,7 +763,7 @@ fn step<S: 'static>(ctx: &Ctx<S>, s: &S, item: &Item, active: bool, live_tail: b
         Item::Message(i) => {
             let Some(m) = messages.get(*i) else { return el() };
             scan_message(ctx, m);
-            markdown::prose(t, &format!("md-{}", m.id), &message_text(m), active && m.streaming, &ctx.hooks.for_message(&m.id))
+            markdown::prose(t, &format!("md-{}", m.id), &crew_post::words(ctx, m), active && m.streaming, &ctx.hooks.for_message(&m.id))
         }
         Item::Switch(_) => el(),
     }

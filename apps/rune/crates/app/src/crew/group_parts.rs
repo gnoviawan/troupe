@@ -16,11 +16,12 @@ use super::groups::Draft;
 use super::member_view::older_words;
 use crate::State;
 
-pub(super) const ANSWERS: &str = "Who answers";
-pub(super) const ANSWERS_NOTE: &str = "When you don't @mention anyone";
+#[path = "group_answers.rs"]
+mod answers;
+pub(super) use answers::{ANSWERS, ANSWERS_NOTE, Answerers, At, LEAD};
+
 pub(super) const ACTS: &str = "Before anyone acts";
 pub(super) const ACTS_NOTE: &str = "For this group only. A teammate set to Ask me first still asks.";
-const ONLY_MENTIONED: &str = "Only who I @mention";
 
 pub(super) const HOPS: &str = "Ask me after they pass work on";
 pub(super) const HOPS_NOTE: &str = "Then it waits until you say go on.";
@@ -36,34 +37,6 @@ pub(super) fn back_to(t: &Tokens, group: &CrewGroupView, phone: bool) -> El {
         return ui::mobile::icon_button(t, &i::CHEVRON_LEFT, &words).shrink_by(0.0);
     }
     Button::icon_only(&i::CHEVRON_LEFT, words, ButtonSize::IconXs).variant(ButtonVariant::Ghost).build(t).min_w(28.0).min_h(28.0)
-}
-
-/// Who can answer a message that mentions nobody: each teammate, then nobody.
-pub(super) struct Answerers {
-    pub ids: Vec<Option<String>>,
-    pub labels: Vec<String>,
-    pub picked: Option<usize>,
-}
-
-impl Answerers {
-    pub fn of(s: &State, members: &[String], lead: Option<&String>) -> Self {
-        let named = members.iter().filter_map(|id| s.crew.members.iter().find(|m| m.id == *id));
-        let (mut ids, mut labels): (Vec<_>, Vec<_>) =
-            named.map(|m| (Some(m.id.clone()), format!("{} decides", m.name))).unzip();
-        ids.push(None);
-        labels.push(ONLY_MENTIONED.to_owned());
-        let picked = ids.iter().position(|id| id.as_ref() == lead);
-        Self { ids, labels, picked }
-    }
-
-    /// The picker's words.
-    pub fn value(&self) -> &str {
-        self.picked.map_or(ONLY_MENTIONED, |n| self.labels[n].as_str())
-    }
-
-    pub fn options(&self) -> Vec<&str> {
-        self.labels.iter().map(String::as_str).collect()
-    }
 }
 
 /// The answers to [`HOPS`]: "1 time" to "10 times".
