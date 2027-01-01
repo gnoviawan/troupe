@@ -604,6 +604,9 @@ export interface PersistenceWriteOpts {
   // Such a conflict is not reported on the error bus; set it on every attempt
   // except the last one, so only the final failure reaches the user.
   retrying?: boolean
+  // Device keys: refuse the write (`STORE_CAS_FAILED`) when the record changed
+  // since this page last read or wrote it. An older host writes it anyway.
+  ifUnchanged?: boolean
 }
 
 // A read that also reports the host's per-key revision stamp.

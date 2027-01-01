@@ -79,6 +79,32 @@ fn listed_tree() -> rune::Runtime<State> {
     rt
 }
 
+/// A long file name must not push the tree wider than its panel: it is cut, and the rows keep the panel's width.
+#[test]
+fn a_long_file_name_is_cut_and_does_not_widen_the_explorer() {
+    let mut rt = listed_tree();
+    let row = |rt: &rune::Runtime<State>, name: &str| {
+        let text = rt.elements().into_iter().find(|e| !e.exiting && e.text.as_deref() == Some(name)).unwrap_or_else(|| panic!("{name} is not listed"));
+        let row = rt.elements().into_iter().filter(|e| e.role == "treeitem" && text.path.starts_with(&e.path)).last().expect("its row").rect;
+        (text, row)
+    };
+    let (short, before) = row(&rt, "a.rs");
+    assert!(!short.text_cut);
+    let long = format!("{}.rs", "a-very-long-name-".repeat(20));
+    rt.update_if(|s, _tx| {
+        let root = s.active_project().and_then(|p| p.path.clone()).expect("the project has a folder");
+        let file = |name: &str| Entry { name: name.into(), path: format!("{root}/{name}"), dir: false, ignored: false };
+        s.session.explorer.step(Tree::Listed { dir: root.clone(), result: Ok(vec![file("a.rs"), file(&long)]) });
+        true
+    });
+    rt.frame(0.05);
+    rt.frame(0.1);
+    let (name, wide) = row(&rt, &long);
+    assert_eq!((wide[0], wide[2]), (before[0], before[2]), "the long row is as wide as the others");
+    assert_eq!(row(&rt, "a.rs").1[2], before[2], "and the others stay as they were");
+    assert!(name.text_cut && name.rect[0] + name.rect[2] <= wide[0] + wide[2], "the name ends in its row: {:?} {wide:?}", name.rect);
+}
+
 fn shortcut(rt: &mut rune::Runtime<State>, key: Key) {
     rt.update_if(|s, tx| crate::keys::on_key(s, &KeyEvent { key: key.clone(), mods: Mods::default() }, tx));
     rt.frame(0.2);

@@ -28,7 +28,7 @@ fn color(t: &Tokens, note: &ThreadNote) -> Color {
 
 fn source_of(s: &State, chat: &str, note: &ThreadNote) -> notes::NoteSource {
     let messages = s.session.chat.acp.messages.get(chat).map_or(&[][..], Vec::as_slice);
-    notes::resolve_source(note, messages, s.session.chat.acp.history_complete(chat))
+    notes::resolve_source(note, messages, s.session.chat.acp.history_complete(chat), chat)
 }
 
 fn note_card(s: &State, t: &'static Tokens, chat: &str, note: &ThreadNote, phone: bool, wide: bool) -> El {

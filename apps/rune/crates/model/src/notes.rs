@@ -279,13 +279,20 @@ pub fn merge_stored(live: &[ThreadNote], stored: &[ThreadNote], known: &std::col
 }
 
 /// `resolveNoteSource`: id first, then exact alphanumeric text match against loaded messages,
-/// newest first. `history_complete` decides missing versus unloaded.
+/// newest first. `history_complete` decides missing versus unloaded. `shown_in` is the chat the
+/// messages are of: after an agent switch not always the note's own, and then only a copy made
+/// from the note's chat can be its source.
 pub fn resolve_source(
     note: &ThreadNote,
     messages: &[crate::acp::types::ChatMessage],
     history_complete: bool,
+    shown_in: &str,
 ) -> NoteSource {
+    use crate::acp::splice::SPLICE_PREFIX;
     use crate::acp::types::Role;
+    let own = note.chat_id == shown_in;
+    // The source was a copy itself: its id names one message in every later chat.
+    let of_copy = note.source_message_id.as_ref().is_some_and(|id| id.starts_with(SPLICE_PREFIX));
     if note.kind != NoteKind::Excerpt || (note.source_message_id.is_none() && note.excerpt.is_none()) {
         return NoteSource::None;
     }
@@ -295,14 +302,16 @@ pub fn resolve_source(
     if let Some(id) = &note.source_message_id {
         // An agent switch copies the message into the next chat under a spliced id.
         let spliced = |m: &&crate::acp::types::ChatMessage| crate::acp::splice::is_splice_of(&m.id, &note.chat_id, id);
-        if let Some(m) = messages.iter().find(|m| &m.id == id).or_else(|| messages.iter().find(spliced)) {
+        if let Some(m) = messages.iter().find(|m| (own || of_copy) && &m.id == id).or_else(|| messages.iter().find(spliced)) {
             return NoteSource::Live { message_id: m.id.clone() };
         }
     }
     let key = match_key(note.excerpt.as_deref().unwrap_or(""));
     if key.chars().count() >= MIN_REANCHOR_CHARS {
+        let chat = format!("{SPLICE_PREFIX}{}:", note.chat_id);
         for message in messages.iter().rev() {
-            if message.role == Role::Thought {
+            let copy = message.id.contains(&chat) || (of_copy && message.id.starts_with(SPLICE_PREFIX));
+            if message.role == Role::Thought || !(own || copy) {
                 continue;
             }
             let role = match message.role {
@@ -334,10 +343,11 @@ pub fn note_marks(
     notes: &[ThreadNote],
     messages: &[crate::acp::types::ChatMessage],
     history_complete: bool,
+    shown_in: &str,
 ) -> std::collections::HashMap<String, NoteColor> {
     let mut marks = std::collections::HashMap::new();
     for note in notes.iter().filter(|n| n.excerpt.as_deref().is_some_and(|e| !e.is_empty())) {
-        if let NoteSource::Live { message_id } = resolve_source(note, messages, history_complete) {
+        if let NoteSource::Live { message_id } = resolve_source(note, messages, history_complete, shown_in) {
             marks.entry(message_id).or_insert(note.color);
         }
     }

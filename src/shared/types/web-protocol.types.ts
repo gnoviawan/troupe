@@ -118,6 +118,7 @@ export type {
 export {
   MAX_CLIENT_ID_LEN,
   MAX_COMMAND_ID_LEN,
+  STORE_VALUE_MAX_BYTES,
   WS_PROTOCOL_VERSION
 } from './generated/protocol'
 

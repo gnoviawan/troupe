@@ -62,33 +62,57 @@ const hydrated = new Set<string>()
 const stored = new Map<string, ReadonlySet<string>>()
 /** Chats an agent switch ended; see `noteEndedChats`. */
 const ended = new Set<string>()
-/** The last save of each ended chat's record, so they run one after another. */
-const endedSaves = new Map<string, Promise<void>>()
+/** Chats whose record another window changed before this one's save arrived. */
+const behind = new Set<string>()
+/** The last save of each chat, so they run one after another. */
+const saves = new Map<string, Promise<void>>()
+/** How often one save is tried while other windows keep saving first. */
+const MAX_TRIES = 4
 let nonce = 0
 
 const idsOf = (notes: readonly ThreadNote[]): ReadonlySet<string> => new Set(notes.map((n) => n.id))
 
-function persist(chatId: string, notes: ThreadNote[]): void {
+function persist(chatId: string): void {
   // A write before the first read would replace the persisted list: the
   // hydration writes the merged list once it lands.
   if (!hydrated.has(chatId)) return
-  const saved = ended.has(chatId)
-    ? (endedSaves.get(chatId) ?? Promise.resolve()).then(() => saveEnded(chatId))
-    : write(chatId, notes)
-  const settled = saved.catch((err: unknown) => {
-    void logFrontendError({
-      level: 'warn',
-      source: LOG_SOURCE,
-      message: `Could not save the notes of chat ${chatId}: ${err instanceof Error ? err.message : String(err)}`
+  const before = saves.get(chatId)
+  const run = (before ? before.then(() => save(chatId)) : save(chatId))
+    .catch((err: unknown) => {
+      void logFrontendError({
+        level: 'warn',
+        source: LOG_SOURCE,
+        message: `Could not save the notes of chat ${chatId}: ${err instanceof Error ? err.message : String(err)}`
+      })
     })
-  })
-  if (ended.has(chatId)) endedSaves.set(chatId, settled)
+    .finally(() => {
+      if (saves.get(chatId) === run) saves.delete(chatId)
+    })
+  saves.set(chatId, run)
 }
 
-async function write(chatId: string, notes: ThreadNote[]): Promise<void> {
-  const record: PersistedThreadNotes = { version: 1, notes }
-  const result = await persistenceApi.write(PersistenceKeys.threadNotes(chatId), record)
-  if (result?.success) stored.set(chatId, idsOf(notes))
+/**
+ * Save the chat's notes as they are now. When another window saved first, its
+ * record is merged in and the save tried again. A save that fails leaves the
+ * notes here, and the next one saves them too.
+ */
+async function save(chatId: string): Promise<void> {
+  for (let left = MAX_TRIES; left > 0; left--) {
+    if (ended.has(chatId) || behind.has(chatId)) await mergeRecord(chatId)
+    const notes = useThreadNotesStore.getState().byChat[chatId] ?? []
+    const record: PersistedThreadNotes = { version: 1, notes }
+    const result = await persistenceApi.write(PersistenceKeys.threadNotes(chatId), record, {
+      ifUnchanged: true,
+      retrying: left > 1
+    })
+    if (result.success) {
+      stored.set(chatId, idsOf(notes))
+      return
+    }
+    if (result.code !== 'STORE_CAS_FAILED') throw new Error(result.error)
+    behind.add(chatId)
+  }
+  throw new Error('another window kept changing them')
 }
 
 /** The record's notes, or null when the chat has none yet. */
@@ -99,15 +123,15 @@ async function readRecord(chatId: string): Promise<ThreadNote[] | null> {
   return null
 }
 
-/** Save an ended chat's notes over its record as it is now. */
-async function saveEnded(chatId: string): Promise<void> {
+/** Read the chat's record again and merge it into the notes here. */
+async function mergeRecord(chatId: string): Promise<void> {
   const record = await readRecord(chatId)
   const live = useThreadNotesStore.getState().byChat[chatId] ?? []
   const known = (record && stored.get(chatId)) || new Set<string>()
   const merged = retainNewestNotes(mergeStoredNotes(live, record ?? [], known))
   stored.set(chatId, idsOf(record ?? []))
+  behind.delete(chatId)
   useThreadNotesStore.setState((state) => ({ byChat: { ...state.byChat, [chatId]: merged } }))
-  await write(chatId, merged)
 }
 
 /**
@@ -133,7 +157,7 @@ export const useThreadNotesStore = create<ThreadNotesState>((set, get) => {
     // Over the cap, the oldest note goes, wherever the user has moved it.
     const capped = retainNewestNotes(next)
     set((state) => ({ byChat: { ...state.byChat, [chatId]: capped } }))
-    persist(chatId, capped)
+    persist(chatId)
   }
   const patch = (chatId: string, noteId: string, fn: (note: ThreadNote) => ThreadNote): void =>
     update(chatId, (notes) => {
@@ -263,7 +287,7 @@ export function hydrateThreadNotes(chatId: string): Promise<boolean> {
       const liveIds = new Set(live.map((n) => n.id))
       const merged = retainNewestNotes([...live, ...persisted.filter((n) => !liveIds.has(n.id))])
       useThreadNotesStore.setState((state) => ({ byChat: { ...state.byChat, [chatId]: merged } }))
-      if (live.length > 0) persist(chatId, merged)
+      if (live.length > 0) persist(chatId)
       return true
     })
     .catch((err: unknown) => {
@@ -294,7 +318,8 @@ export function _resetThreadNotesForTesting(): void {
   hydrated.clear()
   stored.clear()
   ended.clear()
-  endedSaves.clear()
+  behind.clear()
+  saves.clear()
   nonce = 0
   useThreadNotesStore.setState({ byChat: {}, jumpRequest: null, mentionRequest: null })
 }

@@ -131,7 +131,8 @@ impl Default for StorePolicy {
 /// What a `store_write` / `store_delete` asserts about the key's current state.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Precondition {
-    /// shared/lww: the revision the client derived its value from.
+    /// shared/lww: the revision the client derived its value from. device: optional, the
+    /// revision the key must still be at for a write.
     pub base_revision: Option<u64>,
     /// shared/cas: the whole current value; `Some(Null)` = key must be absent.
     pub expected: Option<Value>,
@@ -171,7 +172,7 @@ const MAX_DATA_BYTES: usize = 10 * 1024 * 1024;
 /// Per-value serialized size cap for `store_write` (CAP-11). The whole-file
 /// cap above still applies; this bound rejects a single oversized value BEFORE
 /// it reaches the store so the on-disk file stays untouched.
-pub const STORE_VALUE_MAX_BYTES: usize = 256 * 1024;
+pub use troupe_protocol::version::STORE_VALUE_MAX_BYTES;
 
 /// Where a host kept the retired per-project workspace manifests under its
 /// data directory (`<app data dir>` on desktop, `<state dir>` for
@@ -559,16 +560,19 @@ impl WebStore {
             );
             let cid = identity.client_instance_id.clone();
             let (record, outcome) = match scope {
-                KeyScope::Device => (
-                    Record {
-                        v: value,
-                        rev: next_rev,
-                        cid,
-                        cmd: None,
-                        fields: None,
-                    },
-                    WriteOutcome::Device { revision: next_rev },
-                ),
+                KeyScope::Device => {
+                    check_base(current, pre.base_revision)?;
+                    (
+                        Record {
+                            v: value,
+                            rev: next_rev,
+                            cid,
+                            cmd: None,
+                            fields: None,
+                        },
+                        WriteOutcome::Device { revision: next_rev },
+                    )
+                }
                 KeyScope::SharedLww => {
                     let base = match (current, pre.base_revision) {
                         (Some(_), None) => return Err(StoreError::BaseRequired),
@@ -742,6 +746,17 @@ fn cas_preconditions(pre: &Precondition) -> Result<(&Value, &str), StoreError> {
             StoreError::Invalid("a shared/cas operation needs a valid `commandId`".to_string())
         })?;
     Ok((expected, command_id))
+}
+
+/// A device write that names the revision it was made over is refused when the record is at another
+/// one (0 = absent): another window of the device wrote it since. Without one the last arrival wins.
+fn check_base(current: Option<&Record>, base: Option<u64>) -> Result<(), StoreError> {
+    match base {
+        Some(base) if base != current.map_or(0, |record| record.rev) => Err(StoreError::CasFailed(
+            "store write rejected: the value changed since baseRevision".to_string(),
+        )),
+        _ => Ok(()),
+    }
 }
 
 fn check_expected(current: Option<&Record>, expected: &Value) -> Result<(), StoreError> {

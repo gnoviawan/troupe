@@ -1,4 +1,4 @@
-import { isSpliceOf } from '@/lib/session-chain'
+import { isSpliceOf, SWITCH_SPLICE_ID_PREFIX } from '@/lib/session-chain'
 import type { ChatMessage } from '@/stores/acp-store'
 
 /**
@@ -239,21 +239,27 @@ export function messageText(message: Pick<ChatMessage, 'blocks'>): string {
 /**
  * Resolve an excerpt note against the loaded messages. `historyComplete` is
  * true when the loaded messages are the whole chat (nothing older to load),
- * so a note that matches nothing is gone rather than unloaded.
+ * so a note that matches nothing is gone rather than unloaded. `shownIn` is the
+ * chat the messages are of: after an agent switch not always the note's own, and
+ * then only a copy made from the note's chat can be its source.
  */
 export function resolveNoteSource(
   note: Pick<ThreadNote, 'kind' | 'excerpt' | 'sourceMessageId' | 'sourceRole' | 'sourceGone'> &
     Partial<Pick<ThreadNote, 'chatId'>>,
   messages: readonly ChatMessage[] | undefined,
-  historyComplete: boolean
+  historyComplete: boolean,
+  shownIn: string | undefined = note.chatId
 ): NoteSourceState {
   if (note.kind !== 'excerpt' || (!note.sourceMessageId && !note.excerpt)) return { status: 'none' }
   if (!messages || messages.length === 0) {
     return note.sourceGone ? { status: 'gone' } : { status: 'unloaded' }
   }
   const { chatId, sourceMessageId } = note
+  const own = chatId === shownIn
+  // The source was a copy itself: its id names one message in every later chat.
+  const ofCopy = sourceMessageId?.startsWith(SWITCH_SPLICE_ID_PREFIX) ?? false
   if (sourceMessageId) {
-    if (messages.some((m) => m.id === sourceMessageId)) {
+    if ((own || ofCopy) && messages.some((m) => m.id === sourceMessageId)) {
       return { status: 'live', messageId: sourceMessageId }
     }
     // An agent switch copies the message into the next chat under a spliced id.
@@ -266,6 +272,10 @@ export function resolveNoteSource(
       const m = messages[i]
       if (m.role === 'thought') continue
       if (note.sourceRole && m.role !== note.sourceRole) continue
+      const copy =
+        m.id.includes(`${SWITCH_SPLICE_ID_PREFIX}${chatId}:`) ||
+        (ofCopy && m.id.startsWith(SWITCH_SPLICE_ID_PREFIX))
+      if (!own && !copy) continue
       if (matchKey(messageText(m)).includes(key)) return { status: 'live', messageId: m.id }
     }
   }

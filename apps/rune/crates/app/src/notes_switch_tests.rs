@@ -19,6 +19,16 @@ struct App {
     started: Vec<String>,
     /// The next read or write of a note record fails.
     fails: Option<WsRequestType>,
+    /// The revision of each record, and the record it is of.
+    revisions: BTreeMap<String, (Value, u64)>,
+    /// What another window saves right before this one's next write of a record arrives.
+    meanwhile: Vec<(String, Value)>,
+    /// A host from before it checked the revision of these records.
+    old_host: bool,
+    /// How many writes came too late.
+    refused: usize,
+    /// The saved history of a chat, by chat.
+    histories: BTreeMap<String, Value>,
 }
 
 const NAMES: [&str; 3] = ["one", "two", "three"];
@@ -47,7 +57,7 @@ impl App {
         s.session.host = Some(crate::host::Host::quiet());
         let mut rt = Runtime::new(s, crate::view, (1280.0, 800.0), Env::new(true, 1.0));
         rt.frame(0.0);
-        Self { rt, records, answered: BTreeSet::new(), started: Vec::new(), fails: None }
+        Self { rt, records, answered: BTreeSet::new(), started: Vec::new(), fails: None, revisions: BTreeMap::new(), meanwhile: Vec::new(), old_host: false, refused: 0, histories: BTreeMap::new() }
     }
 
     /// Answers what the app asked until it asks nothing more. Each message is answered at once.
@@ -72,6 +82,15 @@ impl App {
         }
     }
 
+    fn revision(&mut self, chat: &str) -> u64 {
+        let Some(now) = self.records.get(chat) else { return 0 };
+        let known = self.revisions.entry(chat.to_owned()).or_insert_with(|| (now.clone(), 1));
+        if known.0 != *now {
+            *known = (now.clone(), known.1 + 1);
+        }
+        known.1
+    }
+
     fn reply(&mut self, call: u64, kind: WsRequestType, payload: &Value) -> Option<Result<Value, WsError>> {
         let key = payload["key"].as_str().filter(|key| key.contains("thread-notes/"));
         let record = key.map(|key| key.rsplit('/').next().unwrap_or_default().to_owned());
@@ -80,13 +99,24 @@ impl App {
             return Some(Err(WsError { code: "STORE".into(), message: "the disk is full".into(), details: None }));
         }
         Some(Ok(match (kind, record) {
-            (WsRequestType::StoreRead, Some(chat)) => match self.records.get(&chat) {
-                Some(value) => json!({ "revision": 1, "value": value }),
-                None => json!({ "revision": 0, "value": null }),
-            },
+            (WsRequestType::StoreRead, Some(chat)) => json!({ "revision": self.revision(&chat), "value": self.records.get(&chat) }),
             (WsRequestType::StoreWrite, Some(chat)) => {
-                self.records.insert(chat, model::persistence::unwrap_stored(payload["value"].clone()));
-                json!({ "revision": 2 })
+                if let Some(at) = self.meanwhile.iter().position(|(of, _)| *of == chat) {
+                    self.revision(&chat);
+                    let (_, theirs) = self.meanwhile.remove(at);
+                    self.records.insert(chat.clone(), theirs);
+                }
+                let now = self.revision(&chat);
+                if !self.old_host && payload["baseRevision"].as_u64().is_some_and(|base| base != now) {
+                    self.refused += 1;
+                    return Some(Err(WsError { code: "STORE_CAS_FAILED".into(), message: "changed".into(), details: None }));
+                }
+                self.records.insert(chat.clone(), model::persistence::unwrap_stored(payload["value"].clone()));
+                json!({ "revision": self.revision(&chat) })
+            }
+            (WsRequestType::GetSessionPayload | WsRequestType::GetSessionPayloadBefore, _) => {
+                let chat = payload["sessionId"].as_str().unwrap_or_default();
+                self.histories.get(chat)?.clone()
             }
             (WsRequestType::SpawnAgent, _) => json!({ "agentId": format!("agent-{call}"), "capabilities": {}, "authMethods": [] }),
             // Started ahead of a pick, never shown.
@@ -478,4 +508,98 @@ fn a_note_from_before_the_switch_can_be_mentioned() {
     });
     let sent = sent.expect("a message");
     assert!(sent.contains("\"two\"") && sent.contains("remember the milk"), "{sent}");
+}
+
+/// Another window adds a note in the very moment this one saves. Both stay, for the chat on screen and for the ended one.
+#[test]
+fn two_windows_that_save_at_once_keep_both_notes() {
+    let mut app = switched_elsewhere();
+    app.opens("two");
+    app.meanwhile.push(("two".into(), record(&[note("two", "t1", "theirs", 7), note("two", "n3", "third", 3)])));
+    app.writes_note("mine");
+    assert_eq!(app.record("two"), ["theirs", "mine", "third"]);
+    assert_eq!(app.notes(), ["theirs", "mine", "third", "second", "first"]);
+
+    app.meanwhile.push(("one".into(), record(&[note("one", "t2", "theirs too", 8), note("one", "n2", "second", 2), note("one", "n1", "first", 1)])));
+    app.presses("first", "Delete note");
+    assert_eq!(app.record("one"), ["theirs too", "second"], "what was deleted here stays deleted");
+    assert_eq!(app.refused, 2);
+}
+
+/// The other window saves before each try. This one gives up, says so, and keeps the note for the next save.
+#[test]
+fn a_note_that_never_gets_through_stays_on_screen() {
+    let mut app = switched_elsewhere();
+    app.opens("two");
+    for n in 10..30 {
+        app.meanwhile.push(("two".into(), record(&[note("two", &format!("t{n}"), &format!("theirs {n}"), n), note("two", "n3", "third", 3)])));
+    }
+    app.writes_note("mine");
+    assert!((2..=5).contains(&app.refused), "a few tries: {}", app.refused);
+    assert!(app.rt.state.toasts.visible().iter().any(|t| t.title == "Failed to save notes"));
+    let shown: Vec<String> = app.rt.state.notes_of("two").iter().map(|n| n.comment.clone()).collect();
+    assert!(shown.contains(&"mine".to_owned()), "{shown:?}");
+    app.meanwhile.clear();
+    let (theirs, refused) = (app.record("two")[0].clone(), app.refused);
+    app.writes_note("more");
+    assert_eq!(app.refused, refused, "the next save reads first");
+    let saved = app.record("two");
+    for text in ["more", "mine", "third", theirs.as_str()] {
+        assert!(saved.contains(&text.to_owned()), "{text}: {saved:?}");
+    }
+}
+
+/// Two notes in a row: the second waits for the first one's answer, so this window is never in its own way.
+#[test]
+fn notes_written_in_a_row_do_not_collide_with_each_other() {
+    let mut app = switched_elsewhere();
+    app.opens("two");
+    app.rt.update_if(|s, _| {
+        for text in ["a", "b", "c"] {
+            s.session.chat.notes.draft_mut("two").insert(text);
+            s.submit_note("two");
+        }
+        true
+    });
+    app.run();
+    assert_eq!((app.record("two"), app.refused), (["c", "b", "a", "third"].map(str::to_owned).to_vec(), 0));
+}
+
+/// A host from before this takes every write, as it always did.
+#[test]
+fn an_older_host_still_saves_notes() {
+    let mut app = switched_elsewhere();
+    app.old_host = true;
+    app.opens("two");
+    app.writes_note("a");
+    app.presses("first", "Delete note");
+    assert_eq!((app.record("two"), app.record("one")), (vec!["a".to_owned(), "third".to_owned()], vec!["second".to_owned()]));
+}
+
+fn said(id: &str, text: &str, seq: u32) -> Value {
+    json!({ "id": id, "role": "user", "streaming": false, "timestamp": seq, "seq": seq, "blocks": [{ "type": "text", "text": text }] })
+}
+
+/// The excerpt's message is further up than what is loaded, and the chat that goes on has one with the same id. The jump must
+/// load on until the copy comes.
+#[test]
+fn an_excerpt_leads_to_its_message_once_that_is_loaded() {
+    let mut app = switched_elsewhere();
+    let excerpt = json!({ "id": "e1", "chatId": "one", "kind": "excerpt", "color": "amber", "comment": "", "excerpt": "hi", "sourceMessageId": "m1", "createdAt": 1, "updatedAt": 1 });
+    app.records.insert("one".into(), record(&[excerpt]));
+    app.opens("two");
+    for (chat, text) in [("one", "hi"), ("two", "something else")] {
+        app.histories.insert(chat.into(), json!({ "metadata": { "id": chat, "lastSeq": 1 }, "messages": [said("m1", text, 1)], "toolCalls": [] }));
+    }
+    app.rt.update_if(|s, _| {
+        let acp = &mut s.session.chat.acp;
+        acp.messages.insert("two".into(), vec![serde_json::from_value(said("m1", "something else", 1)).expect("a message")]);
+        acp.agent_switches.insert("two".into(), vec![json!({ "id": "switch-splice:one:switch:seq-2", "seq": 0, "newSessionId": "two" })]);
+        true
+    });
+    app.run();
+    assert!(!crate::tests::present(&app.rt, "note-rail-dot-e1"), "the other message is not its source");
+    app.tap("note-excerpt-e1");
+    let flash = app.rt.state.session.chat.notes.flash.clone();
+    assert_eq!(flash.map(|(message, _)| message).as_deref(), Some("switch-splice:one:m1"));
 }

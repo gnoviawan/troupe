@@ -4090,6 +4090,7 @@
   "x-constants": {
     "MAX_CLIENT_ID_LEN": 128,
     "MAX_COMMAND_ID_LEN": 128,
+    "STORE_VALUE_MAX_BYTES": 262144,
     "WS_PROTOCOL_VERSION": 7
   }
 }

@@ -125,6 +125,8 @@ pub(crate) mod splice;
 #[cfg(test)]
 mod queue_props_tests;
 #[cfg(test)]
+mod reload_props_tests;
+#[cfg(test)]
 mod turn_state_props_tests;
 pub mod steer;
 #[cfg(test)]

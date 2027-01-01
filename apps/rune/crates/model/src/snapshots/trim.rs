@@ -7,8 +7,7 @@
 use serde::Serialize;
 use serde_json::{Value, json};
 
-/// The largest serialized value the host store accepts (`STORE_VALUE_MAX_BYTES`).
-pub const STORE_VALUE_MAX_BYTES: usize = 256 * 1024;
+pub use troupe_protocol::version::STORE_VALUE_MAX_BYTES;
 
 /// The granularity of the output share a trimmed terminal keeps (1/`KEEP_STEPS`).
 const KEEP_STEPS: usize = 1024;
