@@ -58,7 +58,7 @@ fn removing_a_pill_leaves_the_caret_at_the_same_text() {
 
 #[test]
 fn a_slash_opens_only_at_a_word_start() {
-    let t = trigger(&typed("hi /rev"), false).expect("slash");
+    let t = trigger(&typed("hi /rev")).expect("slash");
     assert_eq!((t.kind, t.range, t.query.as_str()), (TriggerKind::Slash, 3..7, "rev"));
     assert_eq!(trigger(&typed("a/b")), None);
     assert_eq!(trigger(&typed("/rev ")), None);
