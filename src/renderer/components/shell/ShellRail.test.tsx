@@ -399,8 +399,11 @@ describe('ShellRail', () => {
       const footer = settings.parentElement as HTMLElement
       // 12px start: the first 32px button is centred on the icon column (x = 28).
       expect(footer).toHaveClass('gap-0.5', 'pl-3', 'pr-1.5', 'pt-1', 'pb-2')
-      // No spacer pushes Theme and Shortcuts to the right.
-      expect(footer.querySelector('.flex-1')).toBeNull()
+      // Only Collapse all sits at the right end; Theme and Shortcuts stay at the left.
+      const end = footer.querySelector('.flex-1') as HTMLElement
+      expect(within(end).getAllByRole('button')).toEqual([
+        screen.getByRole('button', { name: 'Collapse all sections' })
+      ])
       for (const button of within(footer).getAllByRole('button')) {
         expect(button).toHaveClass('size-8')
       }
