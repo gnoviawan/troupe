@@ -625,8 +625,8 @@ struct Wire {
 }
 
 impl Wire {
-    /// This process on v2 behind a bridge. Otherwise it is gone when this
-    /// returns, with the reason.
+    /// This process on v2 behind a bridge. Otherwise it ends as after any
+    /// connection, with the reason.
     async fn offer_v2(mut self, offer: &Offer) -> Result<Self, String> {
         let started = std::time::Instant::now();
         let answer = Box::pin(wire::offer(offer, &mut self.outgoing, &mut self.incoming));

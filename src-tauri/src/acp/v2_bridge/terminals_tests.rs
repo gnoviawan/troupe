@@ -81,6 +81,29 @@ fn a_snapshot_longer_than_what_is_kept_still_adds_its_end() {
     assert_eq!(snapshot(&mut terminals, &output), "end");
 }
 
+/// Claude sends the last 8 KiB of a command that writes fast, and the whole
+/// output once it is over.
+#[test]
+fn output_shown_from_its_end_is_not_shown_again() {
+    let lines: String = (0..4000).map(|line| format!("line {line}\n")).collect();
+    let (start, rest) = lines.split_at(100);
+    let (middle, end) = rest.split_at(20_000);
+    let tail = &middle[middle.len() - 8192..];
+    for cut in ["", "\u{fffd}"] {
+        let mut terminals = shown();
+        assert_eq!(chunk(&mut terminals, start.as_bytes()), start);
+        let shown = format!("{cut}{tail}");
+        assert_eq!(
+            snapshot(&mut terminals, shown.as_bytes()),
+            format!("\n{shown}")
+        );
+        assert_eq!(chunk(&mut terminals, &end.as_bytes()[..50]), end[..50]);
+        assert_eq!(snapshot(&mut terminals, lines.as_bytes()), end[50..]);
+        let longer = format!("{lines}more");
+        assert_eq!(snapshot(&mut terminals, longer.as_bytes()), "more");
+    }
+}
+
 /// Claude reports the terminal before the tool call that shows it.
 #[test]
 fn what_came_before_the_tool_call_follows_it() {

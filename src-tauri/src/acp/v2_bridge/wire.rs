@@ -10,6 +10,7 @@ use parking_lot::Mutex;
 use serde_json::{json, Value};
 
 use super::Bridge;
+use crate::acp::config::{resolve_runtime_executable, runtime_resolution_path};
 
 pub(crate) type Lines = Pin<Box<dyn Stream<Item = std::io::Result<String>> + Send>>;
 pub(crate) type LineSink = Pin<Box<dyn Sink<String, Error = std::io::Error> + Send>>;
@@ -61,7 +62,7 @@ pub(crate) async fn offer(
             if let Some(error) = message.get("error").filter(|error| !error.is_null()) {
                 return Err(format!("it answered error {}", error["code"]));
             }
-            let bridge = Bridge::for_agent(&message["result"]).ok_or_else(|| {
+            let bridge = Bridge::for_agent(&message["result"], find_program).ok_or_else(|| {
                 format!(
                     "it answered protocol {}",
                     message["result"]["protocolVersion"]
@@ -74,6 +75,10 @@ pub(crate) async fn offer(
     tokio::time::timeout(offer.limit, talk)
         .await
         .unwrap_or_else(|_| Err(format!("no answer in {:?}", offer.limit)))
+}
+
+fn find_program(name: &str) -> Option<std::path::PathBuf> {
+    resolve_runtime_executable(name, &runtime_resolution_path())
 }
 
 /// The agent's lines as a v1 connection reads and writes them.

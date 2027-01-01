@@ -11,6 +11,9 @@ use super::Object;
 /// The clients keep this much of an output.
 const KEPT_BYTES: usize = 64 * 1024;
 
+/// A snapshot at least this long is not in a later one by chance.
+const TAIL_BYTES: usize = 1024;
+
 #[derive(Debug, Default)]
 pub(super) struct Terminals(HashMap<String, Terminal>);
 
@@ -102,10 +105,35 @@ impl Terminal {
         if bytes.len() >= self.sent && bytes.starts_with(&self.head) {
             return self.take(&bytes[self.sent..]);
         }
+        if let Some(new) = self.after_tail(bytes) {
+            let output = self.decoder.push(&bytes[new..]);
+            self.head = bytes[..bytes.len().min(KEPT_BYTES)].to_vec();
+            self.sent = bytes.len();
+            return output;
+        }
         let rest = self.decoder.finish();
         self.head = Vec::new();
         self.sent = 0;
         format!("{rest}\n{}", self.take(bytes))
+    }
+
+    /// Where `bytes` goes on after the snapshot sent before, when that was
+    /// only the end of the output: Claude sends the last 8 KiB of a command
+    /// that writes fast, and the whole output once it is over.
+    fn after_tail(&self, bytes: &[u8]) -> Option<usize> {
+        // Its first character may be cut.
+        let cut = self
+            .head
+            .chunks(3)
+            .take_while(|part| *part == "\u{fffd}".as_bytes())
+            .count()
+            * 3;
+        let tail = &self.head[cut..];
+        if tail.len() < TAIL_BYTES {
+            return None;
+        }
+        let end = memchr::memmem::rfind(bytes, tail)? + self.sent - cut;
+        (end <= bytes.len()).then_some(end)
     }
 
     fn tell(&mut self, id: &str, output: String, exit: Option<Value>) -> Option<(String, Object)> {

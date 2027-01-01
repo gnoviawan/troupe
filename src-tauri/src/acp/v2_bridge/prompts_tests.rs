@@ -66,6 +66,30 @@ fn a_failure_after_insertion_is_the_error_v1_had_on_the_answer() {
     assert_eq!(answer["error"]["code"], -32603);
 }
 
+/// The connection would drop such an answer, and the turn would hang.
+#[test]
+fn a_failure_that_is_not_well_formed_still_answers() {
+    for (details, message) in [
+        (json!({ "code": "overloaded", "message": "Busy" }), "Busy"),
+        (
+            json!({ "code": 5_000_000_000_i64, "message": "Busy" }),
+            "Busy",
+        ),
+        (json!({ "message": "Busy" }), "Busy"),
+        (
+            json!({ "code": -32000 }),
+            "The agent stopped because of an error",
+        ),
+        (json!("Busy"), "The agent stopped because of an error"),
+    ] {
+        let end = json!({ "state": "idle", "stopReason": "error", "error": details });
+        assert_eq!(
+            state(&mut at_work(1), end),
+            [json!({ "jsonrpc": "2.0", "id": 1, "error": { "code": -32603, "message": message } })]
+        );
+    }
+}
+
 #[test]
 fn waiting_for_the_user_does_not_end_a_turn() {
     let mut prompts = at_work(1);
@@ -144,6 +168,73 @@ fn the_end_of_cancelled_work_is_not_the_end_of_the_next_prompt() {
     assert_eq!(idle(&mut prompts, "cancelled"), [stopped(1, "cancelled")]);
     running(&mut prompts);
     assert_eq!(idle(&mut prompts, "end_turn"), [stopped(2, "end_turn")]);
+}
+
+/// The cancelled work was the agent's own, so no prompt was cancelled.
+#[test]
+fn the_end_of_cancelled_background_work_is_not_the_end_of_the_next_prompt() {
+    for is_reported_first in [false, true] {
+        let mut prompts = Prompts::default();
+        running(&mut prompts);
+        prompts.cancel();
+        prompts.sent(json!(1));
+        if is_reported_first {
+            prompts.joined("m");
+            assert!(idle(&mut prompts, "cancelled").is_empty());
+            assert_eq!(prompts.inserted(&json!(1), "m"), None);
+        } else {
+            assert_eq!(prompts.inserted(&json!(1), "m"), None);
+            assert!(idle(&mut prompts, "cancelled").is_empty());
+        }
+        running(&mut prompts);
+        assert_eq!(idle(&mut prompts, "end_turn"), [stopped(1, "end_turn")]);
+    }
+}
+
+/// A cancel that came before the agent started ended nothing.
+#[test]
+fn a_cancel_that_stopped_nothing_ends_every_prompt_with_the_work() {
+    let mut prompts = Prompts::default();
+    prompts.sent(json!(1));
+    assert_eq!(prompts.inserted(&json!(1), "m1"), None);
+    prompts.cancel();
+    prompts.sent(json!(2));
+    assert_eq!(prompts.inserted(&json!(2), "m2"), None);
+    running(&mut prompts);
+    assert_eq!(
+        idle(&mut prompts, "end_turn"),
+        [stopped(1, "end_turn"), stopped(2, "end_turn")]
+    );
+    assert!(!prompts.is_working());
+}
+
+/// The cancelled prompt's own end can come before the agent answers it.
+#[test]
+fn a_cancelled_prompt_ends_when_its_message_joined_before_the_answer() {
+    let mut prompts = Prompts::default();
+    prompts.sent(json!(1));
+    prompts.cancel();
+    running(&mut prompts);
+    prompts.joined("m1");
+    assert!(idle(&mut prompts, "cancelled").is_empty());
+    assert_eq!(
+        prompts.inserted(&json!(1), "m1"),
+        Some(stopped(1, "cancelled"))
+    );
+}
+
+/// An old cancel says nothing about a later stop.
+#[test]
+fn a_cancel_that_refused_a_prompt_is_over() {
+    let mut prompts = Prompts::default();
+    prompts.sent(json!(1));
+    prompts.cancel();
+    let refused = json!({ "jsonrpc": "2.0", "id": 1, "error": { "code": -32800 } });
+    assert_eq!(prompts.refused(refused), Some(stopped(1, "cancelled")));
+    prompts.sent(json!(2));
+    assert_eq!(prompts.inserted(&json!(2), "m2"), None);
+    running(&mut prompts);
+    assert_eq!(idle(&mut prompts, "cancelled"), [stopped(2, "cancelled")]);
 }
 
 #[test]
