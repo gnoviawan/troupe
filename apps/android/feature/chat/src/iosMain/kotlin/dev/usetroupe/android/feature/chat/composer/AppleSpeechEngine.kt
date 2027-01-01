@@ -15,8 +15,8 @@ import platform.Speech.SFSpeechRecognitionTask
 import platform.Speech.SFSpeechRecognitionTaskHintDictation
 import platform.Speech.SFSpeechRecognizer
 
-/** What is said while no session listens waits for the next one, up to about five seconds of it. */
-private const val WAITING_BUFFERS = 50
+/** What is said while no session listens waits for the next one, up to about eight seconds of it. */
+private const val WAITING_BUFFERS = 100
 
 /** Apple's service ends a session after a minute, one on the phone goes on. */
 private const val LONGEST_ONLINE_MS = 50_000L
@@ -88,8 +88,8 @@ internal class AppleSpeechEngine : SpeechEngine {
         private val audio = SFSpeechAudioBufferRecognitionRequest()
         private var task: SFSpeechRecognitionTask? = null
         private val opened = TimeSource.Monotonic.markNow()
-        private val pace = SpeechPace(longest = if (offline) Long.MAX_VALUE else LONGEST_ONLINE_MS)
-        private var heard = ""
+        private val pace = if (offline) SpeechPace() else SpeechPace(longest = LONGEST_ONLINE_MS, answer = SpeechPace.ONLINE_ANSWER_MS)
+        private val text = SpeechText()
 
         /** Until it was asked for the rest. What is said after that is none of its words. */
         var listens = true
@@ -124,7 +124,7 @@ internal class AppleSpeechEngine : SpeechEngine {
                     audio.endAudio()
                 }
                 SpeechPace.Next.Silence -> end(SpeechEvent.Failed(SpeechError.Silence))
-                SpeechPace.Next.Over -> end(SpeechEvent.Result(heard))
+                SpeechPace.Next.Over -> end(SpeechEvent.Result(text.heard))
             }
         }
 
@@ -134,11 +134,9 @@ internal class AppleSpeechEngine : SpeechEngine {
                 return
             }
             val words = result.bestTranscription.formattedString.trim()
-            if (words.isNotEmpty() && words != heard) pace.heard(now())
-            if (result.final) return end(SpeechEvent.Result(words))
-            if (startsAnew(heard, words)) onEvent(SpeechEvent.Segment(heard))
-            heard = words
-            onEvent(SpeechEvent.Partial(words))
+            if (words.isNotEmpty() && words != text.heard) pace.heard(now())
+            text.next(words)?.let(onEvent)
+            if (result.final) end(SpeechEvent.Result(words)) else onEvent(SpeechEvent.Partial(words))
         }
 
         /** Tells [last] and nothing after it. */
@@ -158,18 +156,18 @@ internal class AppleSpeechEngine : SpeechEngine {
 /** The languages iOS recognizes, by the tags the app uses. */
 private fun recognized(): Set<String> = SFSpeechRecognizer.supportedLocales().mapNotNullTo(HashSet()) { (it as? NSLocale)?.localeIdentifier?.replace('_', '-') }
 
-/** When a session is over that iOS would leave open. All times are in milliseconds from its start. */
-internal class SpeechPace(private val longest: Long) {
+/** When a session is over that iOS would leave open, and how long its last [answer] may take. All times are in milliseconds from its start. */
+internal class SpeechPace(private val longest: Long = Long.MAX_VALUE, private val answer: Long = ANSWER_MS) {
     enum class Next {
         Listen,
 
-        /** The person paused: the recognizer should say what it still has. */
+        /** The person paused, or nothing came so far: the recognizer should say what it still has. */
         AskForTheRest,
 
-        /** Nobody said a word. */
+        /** It was asked, and nobody had said a word. */
         Silence,
 
-        /** The recognizer was asked and stays silent. */
+        /** It was asked, and no more words come. */
         Over,
     }
 
@@ -185,9 +183,8 @@ internal class SpeechPace(private val longest: Long) {
         val asked = askedAt
         val heard = heardAt
         return when {
-            asked != null -> if (now - asked >= ANSWER_MS) Next.Over else Next.Listen
-            heard == null && now >= SILENCE_MS -> Next.Silence
-            heard != null && now - heard >= PAUSE_MS || now >= longest -> Next.AskForTheRest.also { askedAt = now }
+            asked != null -> if (now - maxOf(asked, heard ?: 0) < answer) Next.Listen else if (heard == null) Next.Silence else Next.Over
+            now >= longest || (if (heard == null) now >= SILENCE_MS else now - heard >= PAUSE_MS) -> Next.AskForTheRest.also { askedAt = now }
             else -> Next.Listen
         }
     }
@@ -196,7 +193,19 @@ internal class SpeechPace(private val longest: Long) {
         const val PAUSE_MS = 1_500L
         const val SILENCE_MS = 6_000L
         const val ANSWER_MS = 2_000L
+
+        /** The words are still on their way to Apple and back. */
+        const val ONLINE_ANSWER_MS = 5_000L
     }
+}
+
+/** The text of a session. iOS sends all of it every time. */
+internal class SpeechText {
+    var heard = ""
+        private set
+
+    /** Takes [words], and gives what stood there before them if they are a new sentence. */
+    fun next(words: String): SpeechEvent.Segment? = heard.takeIf { startsAnew(it, words) }?.let { SpeechEvent.Segment(it) }.also { heard = words }
 }
 
 /**
