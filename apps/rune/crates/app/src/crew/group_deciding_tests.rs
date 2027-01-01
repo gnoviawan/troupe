@@ -499,6 +499,14 @@ fn who_had_nothing_to_add_says_so_in_plain_words() {
         let mut rt = drawn(of, size);
         let has = |rt: &Runtime<State>, words: &str| rt.elements().iter().any(|e| !e.exiting && e.text.as_deref().is_some_and(|text| text.contains(words)));
         assert!(has(&rt, "Read it and had nothing to add") && !has(&rt, "<pass"), "{size:?}");
+        // An AI writes the sign in more than one way.
+        for sign in ["`<pass/>`", "<PASS/>", "< pass/>", "```xml\n<pass/>\n```"] {
+            update(&mut rt, |s| {
+                let messages = s.session.chat.acp.messages.get_mut("shop-raka").expect("the chat");
+                messages.last_mut().expect("the answer").blocks = vec![json!({"type": "text", "text": sign})];
+            });
+            assert!(has(&rt, "Read it and had nothing to add") && !has(&rt, "pass"), "{size:?}: {sign}");
+        }
         // While it comes, a part of the sign is no word of theirs either.
         update(&mut rt, |s| {
             let messages = s.session.chat.acp.messages.get_mut("shop-raka").expect("the chat");

@@ -99,7 +99,7 @@ pub(super) fn words<S: 'static>(ctx: &Ctx<S>, m: &ChatMessage) -> String {
 
 /// `text` without that sign, as a person reads and copies it.
 pub(super) fn readable<S: 'static>(ctx: &Ctx<S>, text: String, open: bool) -> String {
-    if ctx.hooks.worker.is_some() { model::crew_hearing::said(&text, open).words.to_owned() } else { text }
+    if ctx.hooks.worker.is_some() { model::crew_hearing::said(&text, open).words } else { text }
 }
 
 /// The line in place of an answer that is only that sign.
