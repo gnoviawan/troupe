@@ -78,6 +78,9 @@ final class AppTests: XCTestCase {
             part("at sunset too").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 1)
             try need("Copy as Markdown")
             try covered("Chat menu")
+            // The answer is taller than the page, and the menu keeps out from behind the clock all the same.
+            let first = app.windows.firstMatch.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Copy")).firstMatch
+            XCTAssertGreaterThan(first.frame.minY, 60)
             try picture("10-message-menu")
             swipeBack()
             try need("Chat menu")
