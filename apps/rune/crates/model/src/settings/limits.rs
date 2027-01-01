@@ -43,7 +43,9 @@ impl RateLimit {
         self.resets_at.is_some_and(|at| at * 1000.0 <= now_ms)
     }
 
-    fn rejected(&self) -> bool {
+    /// The agent was refused for it, and not only warned.
+    #[must_use]
+    pub fn rejected(&self) -> bool {
         self.status == "rejected"
     }
 }

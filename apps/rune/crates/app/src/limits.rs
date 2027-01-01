@@ -179,7 +179,8 @@ impl State {
         // Resets are wall-clock times.
         let now_ms = crate::ids::now_ms();
         let live = self.session.chat.acp.session_usage.get(session).and_then(|u| u.rate_limit.as_ref());
-        let limit = lim::display_limit(provider, live, group.usage.get(&runs_on), now_ms)?;
+        let limit = lim::display_limit(provider, live, group.usage.get(&runs_on), now_ms)
+            .or_else(|| live.and_then(RateLimit::from_value).filter(|limit| limit.passed(now_ms) && self.stays_when_over(session, limit)))?;
         if self.session.composer.limits.dismissed.contains(&lim::dismiss_key(session, &limit)) {
             return None;
         }
@@ -635,6 +636,12 @@ impl State {
         }
     }
 
+    /// A teammate's notice stays when the limit that stopped them is over: it says that they can go
+    /// on now, with the button for it.
+    fn stays_when_over(&self, session: &str, limit: &RateLimit) -> bool {
+        limit.rejected() && self.crew_chat_member(session).is_some()
+    }
+
     /// Drops the limits whose window has reset. A Codex rejection names no reset, so it takes
     /// the one of the window it names while that is known. Returns whether one went, and when
     /// the next resets.
@@ -645,11 +652,11 @@ impl State {
         let mut passed = false;
         for session in limited {
             let shown = self.limit_ctx(&session).map(|c| (c.provider, c.limit.resets_at));
-            let teammate = self.crew_chat_member(&session).is_some();
+            let live = self.session.chat.acp.session_usage.get(&session).and_then(|u| RateLimit::from_value(u.rate_limit.as_ref()?));
+            let stays = live.is_some_and(|limit| self.stays_when_over(&session, &limit));
             let Some(limit) = self.session.chat.acp.session_usage.get_mut(&session).map(|u| &mut u.rate_limit) else { continue };
             let Some(read) = limit.as_ref().and_then(RateLimit::from_value) else { continue };
-            // A teammate's notice stays: it says that they can go on now, with the button for it.
-            if teammate && read.passed(now_ms) {
+            if stays && read.passed(now_ms) {
                 passed |= read.resets_at.is_some_and(|at| now_ms - at * 1000.0 < JUST_RESET_MS);
                 continue;
             }
