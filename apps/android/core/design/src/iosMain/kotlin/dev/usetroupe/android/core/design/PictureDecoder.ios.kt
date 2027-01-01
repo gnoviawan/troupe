@@ -54,7 +54,7 @@ internal actual val mostSvgPx = 1024
 internal const val MOST_PIXELS = 64_000_000L
 
 /** ImageIO makes these small while it reads them: 64 million pixels took 30 MB. */
-private const val MOST_STREAMED_PIXELS = 4 * MOST_PIXELS
+internal const val MOST_STREAMED_PIXELS = 4 * MOST_PIXELS
 
 /** Whether the lines come once and from top to bottom. Else they have to be gathered whole first. Byte 28 of a PNG says it. */
 private fun ByteArray.isStreamed(type: Any?): Boolean = when (type) {
