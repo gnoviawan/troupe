@@ -207,6 +207,13 @@ fn collapse_sections(s: &State, t: &'static Tokens) -> El {
         .disabled(filtering)
         .opacity(if filtering { 0.4 } else { 1.0 })
         .on_press(|s: &mut State| s.toggle_all_rail_sections());
+    // `rail_button` draws pressed as the hover wash, which cannot say "folded" under a pointer.
+    let keycap = t.colors.rail_keycap_fill;
+    let button = if folded {
+        ui::paint::shadows(button.fill(keycap).hover(keycap), &t.shadows.rail_keycap_shadow)
+    } else {
+        button
+    };
     row().grow(1.0).min_w(0.0).child(el().grow(1.0)).child(button).child(el().w(12.0).shrink().min_w(0.0))
 }
 

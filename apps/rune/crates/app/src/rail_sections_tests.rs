@@ -156,6 +156,7 @@ fn collapse_all_folds_every_open_section_then_opens_the_ones_it_folded() {
     let again = element(&rt, "rail-collapse-sections");
     assert_eq!(again.label.as_deref(), Some("Show sections again"));
     assert_eq!(again.rect, at.rect, "the button stays put");
+    assert_eq!(again.fill, rt.state.tokens().colors.rail_keycap_fill, "a keycap, not the hover wash");
 
     tap(&mut rt, "rail-collapse-sections");
     settle(&mut rt);
