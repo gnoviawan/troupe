@@ -78,6 +78,14 @@ start_fixture
 ready_device
 sdk=$(adb shell getprop ro.build.version.sdk | tr -d '\r')
 say "Android $(adb shell getprop ro.build.version.release | tr -d '\r'), API $sdk, $(adb shell getprop ro.build.fingerprint | tr -d '\r')"
+# The emulator starts on mobile data at times, where the app looks for nothing.
+adb shell svc data disable
+adb shell svc wifi enable
+for _ in $(seq 1 60); do
+  adb shell dumpsys connectivity | grep -qE 'ni\{WIFI CONNECTED|type: WIFI.*CONNECTED/CONNECTED' && break
+  sleep 2
+done
+say "network: $(adb shell dumpsys connectivity | grep -oE 'Active default network: [0-9a-z]+|ni\{[A-Z]+ [A-Z]+' | sort -u | tr -d '\r' | paste -sd ' ')"
 adb install -r -g "$APKS/a.apk"
 clear_system_error_dialogs
 adb shell appops set "$APP_ID" REQUEST_INSTALL_PACKAGES default
