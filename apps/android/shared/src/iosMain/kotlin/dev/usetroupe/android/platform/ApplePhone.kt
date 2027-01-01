@@ -55,7 +55,7 @@ internal class ApplePhone(
         controller.presentViewController(page, animated = true, completion = null)
     }
 
-    override suspend fun share(item: ReplyMediaItem, loader: ReplyMediaLoader): Boolean = shareMedia(controller, item, loader)
+    override suspend fun share(item: ReplyMediaItem, loader: ReplyMediaLoader): Boolean = shareMedia(item, loader, ::present)
 
     override suspend fun save(item: ReplyMediaItem, loader: ReplyMediaLoader): SaveResult = saveMedia(item, loader)
 
