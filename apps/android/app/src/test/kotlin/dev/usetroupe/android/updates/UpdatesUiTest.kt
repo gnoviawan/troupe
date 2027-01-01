@@ -3,6 +3,7 @@ package dev.usetroupe.android.updates
 import android.provider.Settings
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
@@ -176,7 +177,7 @@ class UpdatesUiTest {
     fun allowOpensAndroidsPageForThisApp() {
         val updates = Updates(Update.NeedsPermission(new))
         settings(updates)
-        composeRule.onNodeWithText("Lets Troupe install them. Android asks once.").assertExists()
+        composeRule.onNodeWithText("Lets Troupe install updates. Android asks once.").assertExists()
         composeRule.onNode(hasText("Allow updates") and hasClickAction()).performClick()
         val page = startedActivity()
         assertEquals(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, page.action)
@@ -209,7 +210,7 @@ class UpdatesUiTest {
     fun homeInLargeText() {
         open(Updates(Update.NeedsPermission(new)), textScale = 2f)
         shot("u-home_dark_200")
-        composeRule.onNode(hasText("Allow") and hasClickAction()).assertTouchHeightIsEqualTo(48.dp)
+        composeRule.onNode(hasText("Allow") and hasClickAction()).assertHeightIsAtLeast(48.dp)
     }
 
     @Test

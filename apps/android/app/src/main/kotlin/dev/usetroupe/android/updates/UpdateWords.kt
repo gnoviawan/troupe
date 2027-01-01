@@ -15,7 +15,7 @@ internal object UpdatesCopy {
     const val UPDATE = "Update now"
     private const val CHECK = "Check now"
     private const val AGAIN = "Try again"
-    private const val ALLOW_DETAIL = "Lets Troupe install them. Android asks once."
+    private const val ALLOW_DETAIL = "Lets Troupe install updates. Android asks once."
 
     fun of(update: Update): UpdateWords = when (update) {
         Update.UpToDate -> UpdateWords("Up to date", "This is the newest version.", CHECK)
