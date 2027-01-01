@@ -4,6 +4,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.unit.IntSize
 import kotlin.math.abs
+import kotlin.math.sqrt
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -23,6 +24,7 @@ import org.jetbrains.skia.Rect
 import platform.CoreFoundation.CFDataCreateMutable
 import platform.CoreFoundation.CFDataGetBytePtr
 import platform.CoreFoundation.CFDataGetLength
+import platform.CoreFoundation.CFDictionaryRef
 import platform.CoreFoundation.CFRelease
 import platform.CoreFoundation.CFStringRef
 import platform.CoreGraphics.CGBitmapContextCreate
@@ -32,6 +34,7 @@ import platform.CoreGraphics.CGImageAlphaInfo
 import platform.CoreGraphics.kCGBitmapByteOrder32Little
 import platform.Foundation.CFBridgingRetain
 import platform.Foundation.NSFileManager
+import platform.Foundation.NSNumber
 import platform.Foundation.NSTemporaryDirectory
 import platform.Foundation.NSUUID
 import platform.ImageIO.CGImageDestinationAddImage
@@ -40,6 +43,9 @@ import platform.ImageIO.CGImageDestinationFinalize
 
 /** As much of a file as the app has when it asks for the shape of a picture. */
 private const val HEAD_BYTES = 64 * 1024
+
+/** A JPEG in many scans, each finer than the one before. */
+private const val PROGRESSIVE = "progressive JPEG"
 
 class PicturesOnIphoneTest {
     private fun file(width: Int, height: Int, format: EncodedImageFormat): ByteArray {
@@ -113,34 +119,38 @@ class PicturesOnIphoneTest {
         assertNull(pictureSize("words".encodeToByteArray()))
     }
 
-    /** Whole, each takes 256 MB. The app has room for that, and the loader unpacks two at a time. */
+    /** The app has room for 600 MB, and the loader unpacks two at a time. */
     @Test
-    fun theLargestPictureOfAReplyFitsInMemory() {
-        for (type in listOf("public.png", "public.jpeg", "org.webmproject.webp", "com.compuserve.gif", "public.heic")) {
-            val file = painted(8000, 8000, type)
+    fun theLargestPictureOfEachKindFitsInMemoryAndALargerOneIsRefused() {
+        val side = sqrt(MOST_PIXELS.toDouble()).toInt()
+        for ((type, isStreamed) in listOf("public.png" to true, "public.jpeg" to true, PROGRESSIVE to false, "org.webmproject.webp" to false, "com.compuserve.gif" to false, "public.heic" to false)) {
+            val file = painted(side, side, type)
             if (file == null) {
                 println("this system writes no $type")
                 continue
             }
-            for (side in listOf(1024, 2048)) {
-                val (picture, peak) = memoryOf { decodePicture(file, side) }
-                println("$type of 8000 x 8000 and ${file.size shr 10} KB, at $side: at most ${peak shr 20} MB")
-                assertEquals(side to side, assertNotNull(picture, type).let { it.width to it.height })
-                assertTrue(peak < 600L shl 20, "$type at $side took ${peak shr 20} MB")
+            for (small in listOf(1024, 2048)) {
+                val (picture, peak) = memoryOf { decodePicture(file, small) }
+                println("$type of $side x $side and ${file.size shr 10} KB, at $small: at most ${peak shr 20} MB")
+                assertEquals(small to small, assertNotNull(picture, type).let { it.width to it.height })
+                assertTrue(peak < 600L shl 20, "$type at $small took ${peak shr 20} MB")
+            }
+            val larger = assertNotNull(painted(side + 1, side, type))
+            assertEquals(!isStreamed, isTooLargeToUnpack(larger), type)
+            assertEquals(isStreamed, decodePicture(larger, 1024) != null, type)
+            if (type == "public.jpeg") {
+                val frame = larger.indexOfMarker(0xC0)
+                assertTrue(isTooLargeToUnpack(larger.copyOf().also { it[frame + 1] = 0xC2.toByte() }), "the same, called progressive")
+                val scan = larger.indexOfMarker(0xDA)
+                assertTrue(isTooLargeToUnpack(larger.copyOf().also { it[scan + 4] = 1 }), "the same, with one colour in its first scan")
             }
         }
     }
 
     @Test
-    fun aPictureThatIsUnpackedWholeHasALimit() {
-        val whole = assertNotNull(painted(8001, 8000, "org.webmproject.webp"))
-        assertNull(decodePicture(whole, 1024))
-        assertTrue(isTooLargeToUnpack(whole), "the person reads that it is too large")
-        val streamed = assertNotNull(painted(8001, 8000, "public.png"))
-        assertNotNull(decodePicture(streamed, 1024))
-        assertFalse(isTooLargeToUnpack(streamed))
-        assertFalse(isTooLargeToUnpack("words".encodeToByteArray()), "no picture at all")
-    }
+    fun whatIsNoPictureIsNotTooLarge() = assertFalse(isTooLargeToUnpack("words".encodeToByteArray()))
+
+    private fun ByteArray.indexOfMarker(marker: Int): Int = (0 until size - 1).first { this[it] == 0xFF.toByte() && this[it + 1] == marker.toByte() }
 
     /** A thousand bars of any colour, as a file of that type. Null where this system cannot write one. */
     private fun painted(width: Int, height: Int, type: String): ByteArray? {
@@ -152,13 +162,15 @@ class PicturesOnIphoneTest {
                 repeat(1000) { drawRect(Rect.makeXYWH(0f, it * height / 1000f, width * colours.nextFloat(), height / 1000f), Paint().apply { color = colours.nextInt() or (0xFF shl 24) }) }
             }
             if (type == "org.webmproject.webp") return Image.makeFromBitmap(bitmap).encodeToData(EncodedImageFormat.WEBP)?.bytes
-            return written(bitmap, type)
+            if (type != PROGRESSIVE) return written(bitmap, type)
+            val says = CFBridgingRetain(mapOf("{JFIF}" to mapOf("IsProgressive" to NSNumber(bool = true)))) as CFDictionaryRef?
+            return written(bitmap, "public.jpeg", says).also { CFRelease(says) }?.takeIf { file -> file.take(HEAD_BYTES).windowed(2).any { it[0] == 0xFF.toByte() && it[1] == 0xC2.toByte() } }
         } finally {
             bitmap.close()
         }
     }
 
-    private fun written(bitmap: Bitmap, type: String): ByteArray? {
+    private fun written(bitmap: Bitmap, type: String, says: CFDictionaryRef? = null): ByteArray? {
         val pixels = assertNotNull(bitmap.peekPixels())
         val space = CGColorSpaceCreateDeviceRGB()
         val order = CGImageAlphaInfo.kCGImageAlphaNoneSkipFirst.value or kCGBitmapByteOrder32Little
@@ -169,7 +181,7 @@ class PicturesOnIphoneTest {
         val file = CGImageDestinationCreateWithData(data, name, 1u, null)
         try {
             if (file == null) return null
-            CGImageDestinationAddImage(file, image, null)
+            CGImageDestinationAddImage(file, image, says)
             if (!CGImageDestinationFinalize(file)) return null
             return CFDataGetBytePtr(data)?.readBytes(CFDataGetLength(data).toInt())
         } finally {
