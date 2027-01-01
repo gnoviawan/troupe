@@ -22,6 +22,7 @@ use super::group_parts::{
     TOLD_NOTE, asks_notes,
     at_once, back_to, before_acting, fold, hop_labels, setting, under_words,
 };
+use super::group_turn::deciding;
 use super::groups::{ADD, ANSWERS, FULL, HOPS, LEAD, name_ok};
 use super::member_view::{BACK_AT, how_to_update};
 use super::page::Page;
@@ -536,18 +537,22 @@ fn put_away(s: &State, t: &'static Tokens, group: &CrewGroupView, off: bool, pho
     actions
 }
 
-/// "Mia is" or "Mia and Raka are", for whoever works in the group now. The rail counts them before
-/// the conversation is read.
+/// "Mia is" or "Mia and Raka are", for whoever works in the group now, and does not only read a
+/// message. The rail counts all of them before the conversation is read.
 fn working_now(s: &State, group: &str) -> Option<String> {
     let mut names: Vec<&str> = Vec::new();
-    let turns = s.crew_ui.rooms.group(group).into_iter().flat_map(|room| room.room.turns());
-    for turn in turns.filter(|turn| turn.state == TurnState::Running) {
-        if !names.contains(&turn.member_name.as_str()) {
-            names.push(&turn.member_name);
+    let mut read = 0;
+    if let Some(room) = s.crew_ui.rooms.group(group) {
+        for turn in room.room.turns().filter(|turn| turn.state == TurnState::Running) {
+            if deciding::only_reads(s, room, turn) {
+                read += 1;
+            } else if !names.contains(&turn.member_name.as_str()) {
+                names.push(&turn.member_name);
+            }
         }
     }
     match names.len() {
-        0 => (s.crew_ui.rooms.running(group) > 0).then(|| "Somebody is".to_owned()),
+        0 => (s.crew_ui.rooms.running(group) > read).then(|| "Somebody is".to_owned()),
         1 => Some(format!("{} is", names[0])),
         2 | 3 => Some(format!("{} are", name_list(&names))),
         n => Some(format!("{n} teammates are")),

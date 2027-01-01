@@ -484,6 +484,21 @@ fn trying_again_takes_the_place_of_who_was_stopped_after_a_step() {
     }
 }
 
+/// Delete names who works, and nobody who only reads a message.
+#[test]
+fn who_only_reads_is_not_said_to_work_when_the_group_is_deleted() {
+    for size in [DESKTOP, PHONE] {
+        let mut s = live(scenes::three);
+        s.open_group_about("shop-team");
+        s.crew_ui.groups.delete = Some("shop-team".into());
+        let mut rt = runtime_with(s, size);
+        let asks = |rt: &Runtime<State>| rt.elements().into_iter().filter(|e| !e.exiting).find_map(|e| e.text.filter(|text| text.contains("Work under way here stops."))).expect("the question");
+        assert!(asks(&rt).starts_with("Work under way"), "{size:?}: {}", asks(&rt));
+        update(&mut rt, |s| hears(s, &[], &[("t-raka", "The post is ")]));
+        assert!(asks(&rt).starts_with("Raka is working in it now."), "{size:?}: {}", asks(&rt));
+    }
+}
+
 #[test]
 fn who_writes_already_goes_on_when_the_others_are_stopped() {
     let mut rt = drawn(scenes::three, DESKTOP);
