@@ -7,8 +7,13 @@
 //!    equals the oldest goes first.
 //! 4. What the host starts by itself (work from teammates, own ideas, news of
 //!    sub-agents) leaves one place free, of its member's and of the host's, so
-//!    it is never what a person's message waits for. So does a member that only
-//!    heard a message of a group and may pass, unless it leads the group.
+//!    it is never what a person's message waits for. Who only heard a message of
+//!    a group and may pass, and does not lead it, leaves one free on the host
+//!    too, but may take the second place of its member: who works somewhere else
+//!    still hears the group. Only for the host does such a turn wait. When its
+//!    member has no place (it works in this very chat, runs [`PER_MEMBER`] turns,
+//!    or does one thing at a time and is busy) or is paused, it is let go, and
+//!    the message is read with the next turn.
 //! 5. A turn that waits for the person does not count: it gave its place back.
 //!    With the answer it goes on at once, before all that is queued, and there
 //!    may be more at work than the limit until one of them is done.
@@ -45,8 +50,10 @@ pub(crate) const fn most_with(memory: Option<u64>) -> usize {
 pub(crate) struct Ask<'a> {
     pub(crate) member: &'a str,
     pub(crate) place: &'a Place,
-    /// A person asked for it, not the host, and its member has to answer.
+    /// A person asked for it, not the host.
     pub(crate) by_person: bool,
+    /// Its member only heard a message of a group that names nobody.
+    pub(crate) only_hears: bool,
     /// Its member does one thing at a time.
     pub(crate) one_at_a_time: bool,
     /// It is a round of a job that goes on by itself.
@@ -103,8 +110,10 @@ pub(crate) fn may_start(ask: &Ask<'_>, at_work: &[AtWork], most: usize) -> Resul
 
     // One place is for everybody, or what the host starts would never run
     // where there is only one.
-    let left_free = usize::from(!ask.by_person);
-    let may_take = |limit: usize| limit.saturating_sub(left_free).max(1);
+    let may_take = |limit: usize, leaves_one: bool| {
+        let left_free = usize::from(leaves_one);
+        limit.saturating_sub(left_free).max(1)
+    };
 
     let limit = if ask.one_at_a_time { 1 } else { PER_MEMBER };
     let counted: Vec<&Place> = its
@@ -112,14 +121,15 @@ pub(crate) fn may_start(ask: &Ask<'_>, at_work: &[AtWork], most: usize) -> Resul
         .filter(|work| ask.one_at_a_time || work.takes_a_place())
         .map(|work| &work.place)
         .collect();
-    if counted.len() >= may_take(limit) {
+    if counted.len() >= may_take(limit, !ask.by_person) {
         // The same one each time, so the reason does not change by itself.
         let named = counted.into_iter().min_by_key(|place| named_first(place));
         return Err(Blocked::Member(named.unwrap_or(ask.place).clone()));
     }
 
     let working = at_work.iter().filter(|work| work.takes_a_place()).count();
-    if !is_own_chat && working >= may_take(most) {
+    let leaves_one = !ask.by_person || ask.only_hears;
+    if !is_own_chat && working >= may_take(most, leaves_one) {
         return Err(Blocked::Host { working });
     }
     Ok(())

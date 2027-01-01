@@ -4,7 +4,7 @@
 use super::*;
 use crate::acp::limit_runtime::send_notice;
 use crate::crew::rooms::test_install;
-use crate::crew::CrewMember;
+use crate::crew::{Answers, CrewMember};
 use crate::web::permissions::QuestionRendezvous;
 use crate::web::prompt_turn::PromptTurnError;
 use crate::web::sink::EventSink;
@@ -126,6 +126,48 @@ async fn a_third_group_turn_says_where_its_member_is_and_the_own_chat_goes_on() 
     assert!(third.started_at >= host.ended(&in_ads.id).await.finished_at);
     assert_eq!(host.turn(&in_shop.id).state, TurnState::Running);
     release_first.send(()).unwrap();
+}
+
+/// Members are aware of the group while they are busy somewhere else. Only who has
+/// no place for it is let go.
+#[tokio::test]
+async fn who_works_in_one_other_place_hears_what_is_said_to_the_group() {
+    let host = host_for(8, &["ana", "ben", "cleo", "dan"]);
+    let mut talk = host.crew.state().group(GROUP).cloned().unwrap();
+    talk.answers = Answers::Everyone;
+    host.crew.upsert_group(talk).unwrap();
+    host.change("dan", |member| member.one_at_a_time = true);
+    let mut never_end = Vec::new();
+    for (member, places) in [
+        ("ben", &[SHOP][..]),
+        ("cleo", &[SHOP, ADS]),
+        ("dan", &[SHOP]),
+    ] {
+        let (turns, ends) = holds(places.len());
+        host.agent_in_teams(member, turns);
+        never_end.push(ends);
+        for place in places {
+            let turn = host.send_in(place, "Count the boxes", member);
+            host.until(&turn.id, |turn| turn.state == TurnState::Running)
+                .await;
+        }
+    }
+    let ana = host.agent("ana", vec![]);
+
+    let turns = host.send("Who has the keys?", &[]);
+    for turn in &turns {
+        let turn = host.ended(&turn.id).await;
+        let has_heard = ["ana", "ben"].contains(&turn.member_id.as_str());
+        let state = if has_heard {
+            TurnState::Done
+        } else {
+            TurnState::Stopped
+        };
+        assert_eq!(turn.state, state, "{}", turn.member_id);
+        assert_eq!(turn.started_at.is_some(), has_heard);
+    }
+    assert_eq!(turns.len(), 4);
+    assert!(times(&ana, "Who has the keys?") > 0);
 }
 
 #[tokio::test]

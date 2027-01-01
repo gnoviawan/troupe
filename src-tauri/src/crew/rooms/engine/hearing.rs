@@ -60,7 +60,13 @@ fn names(message: &str, name: &str) -> bool {
 /// Whether `turn` goes before what the host starts by itself. Who only hears a
 /// message does not, or it would hold up what a person asked somebody for.
 pub(super) fn goes_first(crew: &CrewState, turn: &Turn) -> bool {
-    turn.is_by_person() && (!turn.may_pass || leads(crew, turn))
+    turn.is_by_person() && !only_hears(crew, turn)
+}
+
+/// Whether the member of `turn` only heard the message. Not so the lead, whose
+/// answer the person counts on.
+pub(super) fn only_hears(crew: &CrewState, turn: &Turn) -> bool {
+    turn.may_pass && !leads(crew, turn)
 }
 
 fn leads(crew: &CrewState, turn: &Turn) -> bool {
@@ -69,8 +75,9 @@ fn leads(crew: &CrewState, turn: &Turn) -> bool {
 }
 
 /// Whether `turn` ends instead of waiting: its member only heard the message and
-/// is busy or paused. It reads the message with its next turn. One that waits for
-/// a free place on the host stays in the queue.
+/// is paused, or has no place for it ([`crate::crew::rooms::who_first`]). Work in
+/// one other place is no reason. It reads the message with its next turn. One that
+/// waits for a free place on the host stays in the queue.
 pub(super) fn lets_go(turn: &Turn, wait: &Wait) -> bool {
     let waits_for_member =
         wait.waiting == Waiting::Paused || matches!(wait.waits_for, Some(WaitsFor::Place(_)));
