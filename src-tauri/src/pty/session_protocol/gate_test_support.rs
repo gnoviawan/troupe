@@ -275,17 +275,26 @@ pub(super) async fn rpc_terminal() -> (Arc<crate::pty::PtyManager>, String, std:
 pub(crate) async fn silent_terminal(
     pty: &crate::pty::PtyManager,
 ) -> (crate::pty::manager::SpawnedTerminal, std::io::PipeWriter) {
+    adopted_with(pty, Arc::new(|_, _| Ok(())), (80, 24)).await
+}
+
+/// As [`silent_terminal`], with what takes its sizes and the first one.
+pub(crate) async fn adopted_with(
+    pty: &crate::pty::PtyManager,
+    resizer: crate::pty::manager::ExternalResizer,
+    (cols, rows): (u16, u16),
+) -> (crate::pty::manager::SpawnedTerminal, std::io::PipeWriter) {
     let (reader, keep_alive) = std::io::pipe().unwrap();
     let spawned = pty
         .adopt_external(crate::pty::manager::ExternalTerminal {
             reader: Box::new(reader),
             writer: Box::new(SharedWriter(Arc::new(Mutex::new(Vec::new())))),
             child: Box::new(RunningChild::default()),
-            resizer: Arc::new(|_, _| Ok(())),
+            resizer,
             shell: "test".into(),
             cwd: "/repo".into(),
-            cols: 80,
-            rows: 24,
+            cols,
+            rows,
         })
         .await
         .unwrap();
