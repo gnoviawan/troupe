@@ -19,7 +19,8 @@ const BATCH: usize = 50;
 /// What the member may find: its own turns that began, and from inside a group
 /// what was posted there. Not a row that only stands for the user's own turn
 /// in a chat, which the chat has itself, and not the turn that looks. That of
-/// an idea the member began by itself is one of its turns, as in `elsewhere`.
+/// an idea the member began by itself is one of its turns, as in `elsewhere`. One
+/// in which the member passed is nothing it did.
 /// A message only once a turn told this chat of it, as in [`RoomStore::recent`]:
 /// until then the user can take it back as read by nobody. A running turn only
 /// once a chat took it, for the same reason: one that is busy after all gives it
@@ -27,6 +28,7 @@ const BATCH: usize = 50;
 const FOUND: &str = "(
      (kind = 'turn' AND member_id = :member AND hire = :hire
          AND NOT (group_id IS NULL AND cause = 'message' AND chat_turn_id NOT LIKE 'idea-%-self')
+         AND NOT quiet
          AND (state = 'done' OR (state = 'failed' AND started_at IS NOT NULL)
              OR (state = 'running' AND chat_id IS NOT NULL AND chat_id IS NOT :chat)))
      OR (group_id = :group

@@ -6,7 +6,9 @@ use troupe_crew_words::talks::Talk;
 use super::{files, read_entry, read_mark, read_posted, unseen, Page, Result, RoomStore, Summary};
 
 impl RoomStore {
-    /// The newest `limit` entries of `group`, or those before `before`.
+    /// The newest entries of `group`, or those before `before`: `limit` that show,
+    /// and the quiet turns between them. Otherwise a few messages that everyone
+    /// heard would fill a page with nothing to read.
     pub fn page(&self, group: &str, before: Option<i64>, limit: usize) -> Result<Page> {
         if self.is_hidden(group) {
             return Ok(Page {
@@ -15,20 +17,25 @@ impl RoomStore {
             });
         }
         let db = self.db.lock();
-        let mut query = db.prepare_cached(
-            "SELECT * FROM entry WHERE group_id = ?1 AND seq < ?2 ORDER BY seq DESC LIMIT ?3",
-        )?;
-        let fetch = i64::try_from(limit.saturating_add(1)).unwrap_or(i64::MAX);
-        let mut entries = query
-            .query_map(
-                params![group, before.unwrap_or(i64::MAX), fetch],
-                read_entry,
+        let before = before.unwrap_or(i64::MAX);
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let next: Option<i64> = db
+            .prepare_cached(
+                "SELECT seq FROM entry WHERE group_id = ?1 AND seq < ?2 AND NOT quiet
+                 ORDER BY seq DESC LIMIT 1 OFFSET ?3",
             )?
+            .query_row(params![group, before, limit], |row| row.get(0))
+            .optional()?;
+        let mut query = db.prepare_cached(
+            "SELECT * FROM entry WHERE group_id = ?1 AND seq < ?2 AND seq > ?3 ORDER BY seq",
+        )?;
+        let entries = query
+            .query_map(params![group, before, next.unwrap_or(0)], read_entry)?
             .collect::<Result<Vec<_>>>()?;
-        let has_more = entries.len() > limit;
-        entries.truncate(limit);
-        entries.reverse();
-        Ok(Page { entries, has_more })
+        Ok(Page {
+            entries,
+            has_more: next.is_some(),
+        })
     }
 
     pub fn summary(&self, group: &str) -> Result<Summary> {

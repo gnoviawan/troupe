@@ -368,6 +368,14 @@ pub struct Turn {
     /// turn began a new topic. The person is told once, here.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub commands_stopped: bool,
+    /// The member heard a message that names nobody, and decides by itself
+    /// whether to answer. It stays when the member answered.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub may_pass: bool,
+    /// Nothing of the turn belongs in the talk: the member passed, or its turn
+    /// ended before anybody could read something of it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub quiet: bool,
     pub question: Option<Value>,
     pub can_continue: bool,
     pub retry_of: Option<String>,
@@ -514,6 +522,8 @@ pub struct NewTurn {
     pub command_id: Option<String>,
     /// See [`Turn::routine`].
     pub routine: Option<ByRoutine>,
+    /// See [`Turn::may_pass`].
+    pub may_pass: bool,
 }
 
 impl NewTurn {
@@ -537,6 +547,7 @@ impl NewTurn {
             work_id: None,
             command_id: None,
             routine: None,
+            may_pass: false,
         }
     }
 
@@ -560,10 +571,12 @@ impl NewTurn {
             work_id: None,
             command_id: None,
             routine: None,
+            may_pass: false,
         }
     }
 
-    /// The same work as `turn` again, asked for by `command`.
+    /// The same work as `turn` again, asked for by `command`. Who asked for it
+    /// waits for an answer now, so the member does not pass.
     #[must_use]
     pub fn again(turn: &Turn, target: Target, command: Option<&str>) -> Self {
         Self {
@@ -583,6 +596,7 @@ impl NewTurn {
             work_id: turn.work_id.clone(),
             command_id: command.map(str::to_string),
             routine: turn.routine.clone(),
+            may_pass: false,
         }
     }
 }
@@ -592,10 +606,16 @@ impl NewTurn {
 pub enum End {
     /// With what the member said, if anything.
     Done(Option<String>),
+    /// The member said that it has nothing to add ([`super::pass`]).
+    Passed,
     Failed(&'static str),
     /// It failed: the host stopped it when the same step came so many times.
     InCircles(u32),
+    /// By a person, or with what it was for.
     Stopped,
+    /// By nobody: the member was busy or paused and had only heard the message,
+    /// or its AI broke off by itself.
+    LetGo,
 }
 
 /// Why the host refused a group request.

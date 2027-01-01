@@ -101,8 +101,8 @@ use troupe_protocol::ws::CrewRetainedChat;
 pub use check::read_saved_talks;
 pub use made::look_after_a_cut;
 pub use model::{
-    CrewError, CrewGroup, CrewGroupEdit, CrewMember, CrewState, Initiative, MemberBrain, MemberId, Notify,
-    PendingMove, RetainedChat,
+    Answers, CrewError, CrewGroup, CrewGroupEdit, CrewMember, CrewState, Initiative, MemberBrain, MemberId,
+    Notify, PendingMove, RetainedChat,
 };
 pub(crate) use open_agents::{
     edit_goes_first, is_for_places, room_to_reopen, IDLE_WINDOW as PLACE_IDLE_WINDOW,

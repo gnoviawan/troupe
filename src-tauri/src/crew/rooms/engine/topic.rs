@@ -84,9 +84,14 @@ impl RoomsEngine {
         if let Scope::Turn(id) = scope {
             turns.extend(self.store.turn(id)?);
         }
+        // Before the turns end: the next look would have the lead answer.
+        let let_be = match scope {
+            Scope::Request(message) => self.store.let_be(message),
+            _ => Ok(()),
+        };
         let stopped = self.stop(scope);
         self.lets_topics_begin(&turns);
-        stopped
+        let_be.and(stopped)
     }
 
     /// Ends what still works in the chats that the members of `turns` have from

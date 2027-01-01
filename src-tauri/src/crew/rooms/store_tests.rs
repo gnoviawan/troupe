@@ -3,7 +3,7 @@
 //! changes of a turn's state that may happen once.
 
 use super::*;
-use crate::crew::rooms::model::Waiting;
+use crate::crew::rooms::model::{End, Waiting, MAX_REPLY_BYTES};
 
 const GROUP: &str = "launch";
 const CHAT: &str = "a-chat";

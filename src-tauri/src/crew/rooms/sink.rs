@@ -827,14 +827,18 @@ impl RoomsSink {
         // What the agent says without a turn may be the end of what it said in
         // the turn before. That is seen once it is over.
         let is_hidden = |late: LateWork| late.entry.is_none() && !late.unprompted;
-        if !text.trim().is_empty() && self.late(chat).is_some_and(is_hidden) {
+        let is_shown = !self.late(chat).is_some_and(is_hidden);
+        let Some(text) = self.live.to_show(chat, text, is_shown) else {
+            return;
+        };
+        if !is_shown {
             if let Some(engine) = self.engine() {
                 engine.late_entry(chat);
             }
         }
         if let Some(turn) = self.shown_turn(chat) {
             let group_of = |turn: &str| self.engine()?.group_of_running(turn);
-            self.live.add(chat, &turn, text, group_of);
+            self.live.add(chat, &turn, &text, group_of);
         }
     }
 

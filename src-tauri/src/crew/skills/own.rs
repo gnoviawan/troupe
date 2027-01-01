@@ -9,7 +9,7 @@ use super::{tell, Book, Lesson, NotDone, Skill, SkillError, Wish};
 use crate::crew::model::CrewMember;
 use crate::crew::place::Place;
 use crate::crew::rooms::{
-    at_work_in, began_on_phone, chat_turn_of, unseen_in, unseen_without_a_turn,
+    at_work_in, began_on_phone, chat_turn_of, left_something_in, unseen_in, unseen_without_a_turn,
 };
 use crate::crew::store::CrewStore;
 
@@ -178,6 +178,7 @@ impl CrewStore {
             }
             Ok::<Lesson, NotDone>(lesson)
         })?;
+        left_something_in(chat);
         Ok(learned)
     }
 }

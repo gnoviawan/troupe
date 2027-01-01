@@ -203,6 +203,7 @@ pub(super) async fn handle_cancel_prompt(
     };
     let agent_id = crate::acp::AgentId(parsed.agent_id);
     let session_id = crate::acp::SessionId::new(parsed.session_id);
+    crate::crew::rooms::stopped_in_chat(&session_id.0);
     let stopped = match parsed.turn_id {
         Some(turn_id) => acp.cancel_turn(&agent_id, session_id, turn_id).await,
         None => acp

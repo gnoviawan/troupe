@@ -157,6 +157,7 @@ impl RoomStore {
                 work_id: None,
                 command_id: None,
                 routine: None,
+                may_pass: false,
             };
             let id = insert_turn(&tx, &new, now)?;
             if let Some(refused) = refused {

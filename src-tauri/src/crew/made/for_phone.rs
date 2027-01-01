@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use troupe_crew_words::notices::{self, Says};
-use troupe_protocol::ws::CrewMadeState;
+use troupe_protocol::ws::{CrewMadeState, CrewNoteFrom};
 
 use super::at_work::is_of;
 use super::hand_out::{hand_out, Handed, Wanted};
@@ -36,6 +36,12 @@ impl TurnsOf {
             chat: chat.to_string(),
             turns: vec![turn.to_string()],
         }
+    }
+
+    /// Whether what comes from `from` was done in one of them, or in a turn that
+    /// goes on with one.
+    pub(crate) fn has(&self, from: &CrewNoteFrom) -> bool {
+        is_of(from, &self.chat, &self.turns)
     }
 }
 
@@ -155,6 +161,11 @@ impl MadeFiles {
     /// Whether it is still to be found out what these turns made.
     pub(crate) fn is_looked_for(&self, TurnsOf { chat, turns }: &TurnsOf) -> bool {
         self.works.are_open(chat, turns)
+    }
+
+    /// Whether a file of these turns has a row in Troupe.
+    pub(crate) fn has_rows(&self, turns: &TurnsOf) -> bool {
+        !self.rows(|record, _| turns.has(&record.from)).is_empty()
     }
 
     /// What these turns made, as far as is known. Of a file that two of them
