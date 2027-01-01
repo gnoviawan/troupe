@@ -48,6 +48,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -160,8 +161,10 @@ class HostSessionManager(
             }
         }
         scope.launch {
-            networks.network.drop(1).distinctUntilChanged().collect { network ->
-                if (network != null) onNetworkChanged()
+            var before: String? = NETWORK_UNKNOWN
+            networks.network.collect { network ->
+                if (before != NETWORK_UNKNOWN && network != null) onNetworkChanged()
+                before = network
             }
         }
         scope.launch {
@@ -449,6 +452,8 @@ class HostSessionManager(
             DataLog.warn("host $hostId has no usable pin", e)
             return null
         }
+        // A moment, for the hint of this network.
+        withTimeoutOrNull(NETWORK_ANSWER_MS) { networks.network.first { it != NETWORK_UNKNOWN } }
         val first = RoutePlanner.plan(saved.routes, hintFor(saved.lastRouteByNetwork)).firstOrNull()?.route
         val initialRoute = first?.toHostRoute(hostId, relayBearer(), cleartext)
             ?: HostRoute.Direct(saved.routes.firstOrNull()?.url.orEmpty())
@@ -485,7 +490,7 @@ class HostSessionManager(
                 host.rerouting = false
                 host.route?.let { route ->
                     host.policy.noteHealthy(route.url, clock())
-                    networks.network.value?.let { network ->
+                    networkKey?.let { network ->
                         runCatching { directory.recordLastGoodRoute(host.hostId, network, route.url) }
                             .onFailure { DataLog.warn("could not record the route hint for ${host.hostId}", it) }
                     }
@@ -623,7 +628,9 @@ class HostSessionManager(
         return plan
     }
 
-    private fun hintFor(hints: Map<String, String>): String? = networks.network.value?.let { hints[it] }
+    private val networkKey: String? get() = networks.network.value.takeUnless { it == NETWORK_UNKNOWN }
+
+    private fun hintFor(hints: Map<String, String>): String? = networkKey?.let { hints[it] }
 
     private fun applyWinner(host: Host, winner: StoredRoute) {
         if (!host.running) return
@@ -869,6 +876,8 @@ class HostSessionManager(
     private fun log(hostId: String?, message: String) = ConnectionLog.record(hostId, "manager $message")
 
     private companion object {
+        const val NETWORK_ANSWER_MS = 100L
+
         fun describe(route: StoredRoute): String = "${route.kind.wire} ${route.url}"
 
         fun secretKind(secret: EnrollmentSecret?): String = when (secret) {
