@@ -76,7 +76,7 @@ class PicturesOnIphoneTest {
         try {
             SvgNotes(folder)
             val hash = SvgNotes.hashOf(reply(curve).decodeToString())
-            for (time in 1..2) files.createFileAtPath("$folder/$hash.$time", contents = null, attributes = null)
+            for (start in 1..2) files.createFileAtPath("$folder/$hash.$start.note", contents = null, attributes = null)
             SvgNotes.ofApp = SvgNotes(folder)
             assertNull(decodePicture(reply(curve), 2048), "the app ended twice while it drew this one")
         } finally {
