@@ -165,7 +165,7 @@ async function journey() {
     const sheet = await snapSettled('sheet')
     await clickKey('crew-projects-add-go')
     await pollGone('the sheet', SHEET, 15_000)
-    await pollWithin('what goes on there', ROASTERY, { text: '1 at work' }, 30_000)
+    await pollWithin('what goes on there', ROASTERY, { text: '1 chat at work' }, 30_000)
     await notOnPage(NEVER)
     await goesRed('Roastery as one that is not there', /the page has roastery/, () =>
       notOnPage(['roastery'])
@@ -206,7 +206,7 @@ async function journey() {
     await goesRed('Roastery, which was taken away', /timed out/, () => poll('', ROASTERY, 300))
     const taken = await snap('taken')
     await clickElement(await poll('Undo', { text: 'Undo', role: 'button' }, 2_000))
-    await pollWithin('Roastery again', ROASTERY, { text: '1 at work' }, 15_000)
+    await pollWithin('Roastery again', ROASTERY, { text: '1 chat at work' }, 15_000)
     await pollGone('that there is none', NONE, 5_000)
     return `${taken}, ${await snapSettled('back')}`
   })
