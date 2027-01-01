@@ -59,6 +59,7 @@ the renderer.
 | `pty-flood` | T terminals running the canned flood script (ANSI/wide/block lines + resize churn) | `--terminals 3 --lines-per-sec 200 --with-agent-stream` |
 | `soak` | Long stream + periodic switches (memory slope) | `--minutes 30 --yes` (ask-first: >15 min needs consent) |
 | `browser` | CAP-7 secondary lane vs troupe-server (stream-storm/project-switch) | `--server http://127.0.0.1:3000` |
+| `run --clients rune-desktop --rune-bin <troupe-rune> --server-bin <troupe-server>` | The real Rune app on Xvfb against a seeded server. Baselines and commands: `docs/quality/perf-baselines.md` | `--scenarios launch,idle,stream-storm,pty-flood,project-switch,soak --runs 5` |
 | `agent-latency` | Headless: one ACP agent's cold start (spawn, `session/new` cold/warm) and `/ws` streaming cost through a fresh troupe-server, plus the host's boundary logs. No browser. | `--runs 3 --agent-command $(command -v opencode) --agent-args acp` |
 
 Shared: `--seed` (determinism), `--exe`, `--keep-state` (debugging),

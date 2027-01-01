@@ -1,5 +1,6 @@
 import {
   act,
+  configure,
   fireEvent,
   type RenderResult,
   render,
@@ -7,6 +8,7 @@ import {
   waitFor,
   within
 } from '@testing-library/react'
+import { MotionGlobalConfig } from 'framer-motion'
 import { HashRouter, MemoryRouter, type NavigateFunction, useNavigate } from 'react-router-dom'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { logFrontendError } from '@/lib/log-api'
@@ -527,13 +529,23 @@ function renderLayout(): RenderResult {
 
 const initialWorkspace = useWorkspaceStore.getState()
 
-describe('WorkspaceLayout mobile branch', () => {
-  // GitPanel is React.lazy. Under full-suite load the first cold transform of
-  // its chunk can outlast findBy timeouts, so load it once up front.
-  beforeAll(async () => {
-    await import('@/components/git/GitPanel')
-  }, 60000)
+// On a busy machine a sheet can take longer to show than the 1 s that findBy waits.
+configure({ asyncUtilTimeout: 10_000 })
+// Focus returns only if a closed confirm has faded out within 500 ms, which such a machine can miss.
+// `confirm-focus-return.test.ts` covers the wait for the fade.
+MotionGlobalConfig.skipAnimations = true
 
+// The shell and these parts of it are React.lazy. Under full-suite load the
+// first cold transform of a chunk can outlast any wait, so load them up front.
+beforeAll(async () => {
+  await Promise.all([
+    import('@/components/mobile/MobileChatShell'),
+    import('@/components/git/GitPanel'),
+    import('@/components/bug-report/ReportBugDialog')
+  ])
+}, 60000)
+
+describe('WorkspaceLayout mobile branch', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     useGitSheetStore.setState({ open: false, cwd: '', projectId: '' })
@@ -577,7 +589,6 @@ describe('WorkspaceLayout mobile branch', () => {
 
     // MobileChatShell is React.lazy — wait for it to load before asserting.
     await waitFor(() => expect(document.querySelector('[data-mobile-chat-shell]')).toBeTruthy(), {
-      // The first test pays the cold React.lazy import of the whole shell.
       timeout: 15000
     })
     expect(screen.queryByLabelText('Command palette')).not.toBeInTheDocument()
@@ -663,9 +674,7 @@ describe('WorkspaceLayout mobile branch', () => {
     })
 
     async function chooseTerminalItem(name: string): Promise<void> {
-      // Run alone, this is the file's first test and pays the cold React.lazy
-      // import of the whole shell.
-      fireEvent.click(await screen.findByLabelText('Terminal actions', {}, { timeout: 5000 }))
+      fireEvent.click(await screen.findByLabelText('Terminal actions'))
       fireEvent.click(await screen.findByRole('button', { name }))
     }
 
@@ -790,9 +799,7 @@ describe('WorkspaceLayout mobile branch', () => {
     await chooseMoreItem('Git changes')
     // GitPanel mobile branch renders the file-list filter input (full-width).
     // First test to load the lazy GitPanel chunk: a cold transform can pass 1s.
-    expect(
-      await screen.findByPlaceholderText('Filter changes', {}, { timeout: 5000 })
-    ).toBeInTheDocument()
+    expect(await screen.findByPlaceholderText('Filter changes')).toBeInTheDocument()
   })
 
   // a11y floor: the header ⋯ row that opens the Git sheet is a plain button that
@@ -934,7 +941,7 @@ describe('WorkspaceLayout mobile branch', () => {
     renderLayout()
 
     await chooseMoreItem('Git changes')
-    const filter = await screen.findByPlaceholderText('Filter changes', {}, { timeout: 5000 })
+    const filter = await screen.findByPlaceholderText('Filter changes')
 
     // The ⋯ sheet may still be unmounting; pick the Git sheet itself.
     const sheetContent = filter.closest('[data-sheet]')
@@ -1725,7 +1732,7 @@ describe('WorkspaceLayout mobile branch', () => {
 
       // The drawer is gone, so its overlay no longer covers the confirm.
       await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Troupe' })).toBeNull())
-      expect(await screen.findByText('Close Terminal')).toBeVisible()
+      await waitFor(() => expect(screen.getByText('Close Terminal')).toBeVisible())
       expect(screen.getByRole('button', { name: 'Cancel' })).toBeVisible()
       expect(tabIds()).toEqual(['term-t1'])
 
@@ -1770,7 +1777,7 @@ describe('WorkspaceLayout mobile branch', () => {
       fireEvent.click(within(drawer).getByRole('button', { name: 'Close a.ts' }))
 
       await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Troupe' })).toBeNull())
-      expect(await screen.findByText('Unsaved Changes')).toBeVisible()
+      await waitFor(() => expect(screen.getByText('Unsaved Changes')).toBeVisible())
       fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
       await waitFor(() => expect(screen.queryByText('Unsaved Changes')).toBeNull())
       expect(tabIds()).toEqual(['edit-/demo/a.ts'])

@@ -788,6 +788,8 @@ mod terminal;
 mod terminal_view;
 mod theme_picker;
 #[cfg(test)]
+mod tab_close_motion_tests;
+#[cfg(test)]
 mod turn_motion_tests;
 mod updater;
 mod updater_toast;

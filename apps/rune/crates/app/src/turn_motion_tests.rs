@@ -320,3 +320,54 @@ fn a_tool_result_glides_shut() {
     settle(&mut rt);
     assert!(!present(&rt, "tool-out-1-detail"), "then it is gone");
 }
+
+/// A running turn whose reply, longer than the window, streamed in at the end of its steps.
+fn long_reply(reduced: bool) -> (Runtime<State>, FixedClock, String) {
+    let (mut rt, clock) = chat(reduced);
+    for n in 0..40 {
+        narrate(&mut rt, &format!("Paragraph number {n} of the answer.\n\n"));
+    }
+    settle(&mut rt);
+    let key = key_starting(&rt, "md-");
+    (rt, clock, key)
+}
+
+/// Where the reply ends and how opaque it is, of the one that is not leaving.
+fn reply_end(rt: &Runtime<State>, key: &str) -> (f32, f32) {
+    let (rect, opacity) = rt.presented(key).expect("the reply is drawn");
+    (rect[1] + rect[3], opacity)
+}
+
+#[test]
+fn a_finished_reply_stays_in_place_as_its_turn_folds() {
+    let (mut rt, _clock, key) = long_reply(false);
+    let (streamed, _) = reply_end(&rt, &key);
+    host(&mut rt, WsEventType::PromptComplete, json!({ "agentId": "agent-1", "sessionId": CHAT, "turnId": "t1", "stopReason": "end_turn" }));
+    let mut ends = Vec::new();
+    for n in 0..60 {
+        rt.frame(if n == 0 { 0.0 } else { 0.016 });
+        assert!(!rt.elements().iter().any(|e| e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("activity-body-"))), "frame {n}: the steps fold at once");
+        let (end, opacity) = reply_end(&rt, &key);
+        assert_eq!(opacity, 1.0, "frame {n}: the reply shows whole");
+        ends.push(end);
+    }
+    assert!(!body_shown(&rt), "the turn folded");
+    let rest = ends[59];
+    assert!(ends.iter().all(|end| (end - rest).abs() < 0.5), "the reply never slides: {ends:?}");
+    assert!((0.0..90.0).contains(&(streamed - rest)), "and ends where it was read, over its actions: {streamed} then {rest}");
+}
+
+#[test]
+fn the_next_turn_keeps_its_motion_after_a_reply_landed() {
+    let (mut rt, _clock, _key) = long_reply(false);
+    host(&mut rt, WsEventType::PromptComplete, json!({ "agentId": "agent-1", "sessionId": CHAT, "turnId": "t1", "stopReason": "end_turn" }));
+    settle(&mut rt);
+    host(&mut rt, WsEventType::UserPrompt, json!({ "agentId": "agent-1", "sessionId": CHAT, "turnId": "t2", "content": [{ "type": "text", "text": "again" }] }));
+    narrate(&mut rt, "first");
+    settle(&mut rt);
+    thought(&mut rt, "a new thought");
+    rt.frame(0.0);
+    rt.frame(0.03);
+    let key = key_starting(&rt, "step-activity:");
+    assert!(opacity(&rt, &key) < 0.99, "a step that arrives live still fades in");
+}
