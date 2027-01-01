@@ -4,7 +4,13 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import type { ClientDriver } from './clients/client.ts'
 
-export type ScenarioName = 'launch' | 'idle' | 'stream-storm' | 'pty-flood' | 'soak'
+export type ScenarioName =
+  | 'launch'
+  | 'idle'
+  | 'stream-storm'
+  | 'pty-flood'
+  | 'project-switch'
+  | 'soak'
 export type Flags = Record<string, number>
 
 /** One measured window. The runner wraps it with proc, byte and page capture. */
@@ -49,6 +55,8 @@ export const DEFAULTS: Record<ScenarioName, Flags> = {
     measure: 15,
     'burst-lines': 20000
   },
+  // Projects with a streaming chat each, shown in turn.
+  'project-switch': { projects: 3, cycles: 20, 'rest-ms': 1000, rate: 20, measure: 10 },
   // stream-storm load held for a long window with periodic chat switches
   // (the desktop soak's shape). Long: pass --minutes for a short smoke.
   soak: {
@@ -192,6 +200,31 @@ async function ptyFlood({ driver, clock, flags, seed, scratch }: ScenarioEnv): P
   })
 }
 
+/** The id of the seeded project `n`, from 0. */
+export const perfProjectId = (n: number) => `perf-project-${String(n + 1).padStart(4, '0')}`
+
+/** One streaming chat in each project, then every project shown in turn, `cycles` times. */
+async function projectSwitch({ driver, clock, flags }: ScenarioEnv): Promise<void> {
+  const show = driver.switchToProject
+  if (!show) throw new Error('this client has no project switch in the client lane')
+  const ids = Array.from({ length: flags.projects }, (_, n) => perfProjectId(n))
+  await clock.phase('warmup', async () => {
+    for (const id of ids) {
+      if (id !== ids[0]) await show(id)
+      await driver.startChat(`perf ${id}`)
+    }
+  })
+  await clock.phase('switch-cycles', async () => {
+    for (let cycle = 0; cycle < flags.cycles; cycle++) {
+      for (const id of ids) {
+        await show(id).catch((err) => clock.error(`switch to ${id}: ${err}`))
+        await sleep(flags['rest-ms'])
+      }
+    }
+  })
+  await clock.phase('measure', () => sleep(flags.measure * 1000))
+}
+
 /**
  * stream-storm load held for `minutes` with a chat switch every
  * `switch-every-sec` — the browser-lane shape of the desktop `soak`.
@@ -226,5 +259,6 @@ export const SCENARIOS: Record<ScenarioName, (env: ScenarioEnv) => Promise<void>
   idle,
   'stream-storm': streamStorm,
   'pty-flood': ptyFlood,
+  'project-switch': projectSwitch,
   soak
 }
