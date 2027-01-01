@@ -221,8 +221,40 @@ pub fn glyph_of<'a>(tool: &'a model::acp::types::Object, chat_agent: &'a str) ->
     if chat_agent.is_empty() { Glyph::Bot } else { Glyph::Chat(chat_agent) }
 }
 
-/// The wall clock, in epoch milliseconds, that running subagents' timers read.
+thread_local! {
+    static FIXED_MS: std::cell::Cell<Option<f64>> = const { std::cell::Cell::new(None) };
+}
+
+/// The clock that the chat's timers read ([`now_ms`]), held still for a test: it moves only when
+/// the test moves it, so a slow machine changes nothing. Holds for this thread, until dropped.
+#[must_use]
+pub struct FixedClock(());
+
+impl FixedClock {
+    pub fn at(ms: f64) -> Self {
+        FIXED_MS.set(Some(ms));
+        Self(())
+    }
+
+    /// Lets `ms` go by.
+    pub fn pass(&self, ms: f64) {
+        FIXED_MS.set(FIXED_MS.get().map(|now| now + ms));
+    }
+}
+
+impl Drop for FixedClock {
+    fn drop(&mut self) {
+        FIXED_MS.set(None);
+    }
+}
+
+/// The wall clock, in epoch milliseconds, that the chat's timers read: subagents' elapsed times,
+/// reveal rings, the tap guard and the enter window.
 pub fn now_ms() -> f64 {
+    FIXED_MS.get().unwrap_or_else(wall_ms)
+}
+
+fn wall_ms() -> f64 {
     #[cfg(target_arch = "wasm32")]
     {
         js_sys::Date::now()

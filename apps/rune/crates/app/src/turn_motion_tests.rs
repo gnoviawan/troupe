@@ -9,6 +9,7 @@ use client::ws::Output;
 use rune::{App, AppSpec, Env, Runtime};
 use serde_json::{Value, json};
 use troupe_protocol::ws::{WsEvent, WsEventType};
+use ui::chat::subagents::FixedClock;
 
 use crate::State;
 use crate::tests::{present, tap};
@@ -16,7 +17,9 @@ use crate::tests::{present, tap};
 const CHAT: &str = "chat-1";
 
 /// A chat whose turn `t1` runs one tool call, through the real `poll` and `view`.
-fn chat(reduced: bool) -> Runtime<State> {
+fn chat(reduced: bool) -> (Runtime<State>, FixedClock) {
+    // The enter window, among others, reads it.
+    let clock = FixedClock::at(1_000_000.0);
     let mut s = crate::tests::showing_alpha();
     s.apply(Output::Reply { call: 8, result: Ok(None) });
     s.apply(Output::Reply { call: 9, result: Ok(None) });
@@ -26,15 +29,10 @@ fn chat(reduced: bool) -> Runtime<State> {
     let spec = AppSpec { poll: Some(crate::poll), ..AppSpec::new("Troupe", (1280.0, 800.0), State::default, crate::view) };
     let mut rt = App::new(spec).init(move || slot.take().expect("one state")).headless_runtime((1280.0, 800.0), Env::new(true, 1.0));
     rt.set_system_reduced_motion(reduced);
-    // The enter window runs on a fixed clock the tests step (`Reader::enter_clock`).
-    rt.update_if(|s, _| {
-        s.session.chat.reader.enter_clock = Some(0.0);
-        true
-    });
     host(&mut rt, WsEventType::UserPrompt, json!({ "agentId": "agent-1", "sessionId": CHAT, "turnId": "t1", "content": [{ "type": "text", "text": "run the tests" }] }));
     tool(&mut rt, "run-0");
     settle(&mut rt);
-    rt
+    (rt, clock)
 }
 
 fn settle(rt: &mut Runtime<State>) {
@@ -104,7 +102,7 @@ fn body_shown(rt: &Runtime<State>) -> bool {
 
 #[test]
 fn the_reader_folds_a_running_turn_and_its_chevron_turns_back_over_time() {
-    let mut rt = chat(false);
+    let (mut rt, _clock) = chat(false);
     assert!(body_shown(&rt), "a running turn opens");
     assert!(!chevron(&rt).moving(), "its chevron rests pointing down");
     assert_no_turned_layer(&rt);
@@ -123,7 +121,7 @@ fn the_reader_folds_a_running_turn_and_its_chevron_turns_back_over_time() {
 
 #[test]
 fn a_turn_folded_while_running_stays_folded_when_it_ends_with_no_reply() {
-    let mut rt = chat(false);
+    let (mut rt, _clock) = chat(false);
     let toggle = header(&rt);
     tap(&mut rt, &toggle);
     settle(&mut rt);
@@ -134,7 +132,7 @@ fn a_turn_folded_while_running_stays_folded_when_it_ends_with_no_reply() {
 
 #[test]
 fn under_reduced_motion_the_chevron_turns_at_once() {
-    let mut rt = chat(true);
+    let (mut rt, _clock) = chat(true);
     let toggle = header(&rt);
     tap(&mut rt, &toggle);
     assert!(!chevron(&rt).moving(), "no turn under reduced motion");
@@ -142,7 +140,7 @@ fn under_reduced_motion_the_chevron_turns_at_once() {
 
 #[test]
 fn the_fold_glides_shut_on_the_accordion_tween() {
-    let mut rt = chat(false);
+    let (mut rt, _clock) = chat(false);
     for n in 0..4 {
         thought(&mut rt, &format!("thinking {n}"));
         narrate(&mut rt, &format!("step {n}"));
@@ -162,7 +160,7 @@ fn the_fold_glides_shut_on_the_accordion_tween() {
 
 #[test]
 fn a_running_turn_shows_the_compaction_and_retry_line() {
-    let mut rt = chat(false);
+    let (mut rt, _clock) = chat(false);
     host(&mut rt, WsEventType::SessionInfoUpdate, json!({ "sessionId": CHAT, "compaction": { "status": "started" } }));
     settle(&mut rt);
     assert!(present(&rt, "think/Compacting context"), "the turn says Compacting context");
@@ -173,7 +171,7 @@ fn a_running_turn_shows_the_compaction_and_retry_line() {
 
 #[test]
 fn a_long_turn_windows_its_steps() {
-    let mut rt = chat(true);
+    let (mut rt, _clock) = chat(true);
     // The run (its first thought joins it), then 44 thought/narration pairs and a last
     // narration: 90 steps.
     for n in 0..45 {
@@ -197,7 +195,7 @@ fn a_long_turn_windows_its_steps() {
 
 #[test]
 fn a_new_thought_rises_into_the_turn() {
-    let mut rt = chat(false);
+    let (mut rt, _clock) = chat(false);
     narrate(&mut rt, "first");
     settle(&mut rt);
     thought(&mut rt, "a new thought");
@@ -214,7 +212,7 @@ fn a_new_thought_rises_into_the_turn() {
 
 #[test]
 fn under_reduced_motion_a_new_thought_shows_whole() {
-    let mut rt = chat(true);
+    let (mut rt, _clock) = chat(true);
     narrate(&mut rt, "first");
     settle(&mut rt);
     thought(&mut rt, "a new thought");
@@ -224,21 +222,13 @@ fn under_reduced_motion_a_new_thought_shows_whole() {
     assert_eq!(rt.presented(&key).expect("the new step is drawn").1, 1.0);
 }
 
-/// Moves the enter window's clock to `ms`.
-fn clock(rt: &mut Runtime<State>, ms: f64) {
-    rt.update_if(|s, _| {
-        s.session.chat.reader.enter_clock = Some(ms);
-        true
-    });
-}
-
 fn opacity(rt: &Runtime<State>, key: &str) -> f32 {
     rt.presented(key).unwrap_or_else(|| panic!("{key} is drawn")).1
 }
 
 #[test]
 fn a_turn_reopened_after_the_enter_window_does_not_replay_its_steps() {
-    let mut rt = chat(false);
+    let (mut rt, clock) = chat(false);
     narrate(&mut rt, "first");
     settle(&mut rt);
     thought(&mut rt, "a new thought");
@@ -247,7 +237,7 @@ fn a_turn_reopened_after_the_enter_window_does_not_replay_its_steps() {
     let toggle = header(&rt);
     tap(&mut rt, &toggle);
     settle(&mut rt);
-    clock(&mut rt, 1500.0);
+    clock.pass(1500.0);
     tap(&mut rt, &toggle);
     rt.frame(0.0);
     rt.frame(0.03);
@@ -256,10 +246,10 @@ fn a_turn_reopened_after_the_enter_window_does_not_replay_its_steps() {
 
 #[test]
 fn a_member_that_joined_a_folded_run_mounts_in_place_when_it_opens() {
-    let mut rt = chat(false);
+    let (mut rt, clock) = chat(false);
     tool(&mut rt, "run-1");
     settle(&mut rt);
-    clock(&mut rt, 1500.0);
+    clock.pass(1500.0);
     tap(&mut rt, "run-run-0-toggle");
     rt.frame(0.0);
     rt.frame(0.03);
@@ -268,7 +258,7 @@ fn a_member_that_joined_a_folded_run_mounts_in_place_when_it_opens() {
 
 #[test]
 fn steps_leaving_the_window_go_at_once() {
-    let mut rt = chat(false);
+    let (mut rt, _clock) = chat(false);
     // The run (with the first thought), then 41 more steps: 42, two hidden.
     for n in 0..21 {
         thought(&mut rt, &format!("thinking {n}"));
@@ -300,7 +290,7 @@ fn launch_subagent(rt: &mut Runtime<State>) {
 #[test]
 fn a_turn_with_a_subagent_draws_no_card_for_it_folded_or_open() {
     for still in [false, true] {
-        let mut rt = chat(still);
+        let (mut rt, _clock) = chat(still);
         launch_subagent(&mut rt);
         let toggle = header(&rt);
         let cards = |rt: &Runtime<State>| rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.key).filter(|k| k.starts_with("turn-subagents-") || k.starts_with("subagent-group-") || k.starts_with("subagent-row-")).count();
@@ -314,7 +304,7 @@ fn a_turn_with_a_subagent_draws_no_card_for_it_folded_or_open() {
 
 #[test]
 fn a_tool_result_glides_shut() {
-    let mut rt = chat(false);
+    let (mut rt, _clock) = chat(false);
     let output = (0..12).map(|n| format!("line {n}")).collect::<Vec<_>>().join("\n");
     host(&mut rt, WsEventType::ToolCall, json!({ "agentId": "agent-1", "sessionId": CHAT, "toolCall": { "toolCallId": "out-1", "title": "Run tests", "kind": "execute", "status": "completed", "rawOutput": output } }));
     settle(&mut rt);

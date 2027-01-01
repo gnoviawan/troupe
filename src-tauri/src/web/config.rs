@@ -309,7 +309,8 @@ pub fn default_sessions_dir() -> Option<PathBuf> {
 /// [`ServerConfig::service_account_state_dir`]); an empty value falls
 /// through to the next branch or the `None` outcome. A RELATIVE
 /// `XDG_STATE_HOME` is likewise ignored (the XDG base-dir spec requires an
-/// absolute path), falling through to the `$HOME/.local/state` fallback.
+/// absolute path), falling through to the `$HOME/.local/state` fallback, and
+/// so is a relative `HOME`.
 ///
 /// `None` is returned only when no platform state dir is discoverable and
 /// the env var is unset; `ServerConfig::from_args` then leaves
@@ -336,7 +337,7 @@ pub fn default_projects_file() -> Option<PathBuf> {
         }
         std::env::var_os("HOME")
             .map(PathBuf::from)
-            .filter(|p| !p.as_os_str().is_empty())
+            .filter(|p| !p.as_os_str().is_empty() && p.is_absolute())
             .map(|home| {
                 home.join(".local")
                     .join("state")
@@ -649,16 +650,17 @@ impl ServerConfig {
         #[cfg(unix)]
         {
             // Patch 15: filter out empty-string env vars so an empty
-            // `XDG_STATE_HOME` or `HOME` does not produce a relative path.
+            // `XDG_STATE_HOME` or `HOME` does not produce a relative path. A relative value
+            // would: it is ignored too, as for sessions and projects (#3296).
             if let Some(base) = std::env::var_os("XDG_STATE_HOME")
                 .map(PathBuf::from)
-                .filter(|p| !p.as_os_str().is_empty())
+                .filter(|p| !p.as_os_str().is_empty() && p.is_absolute())
             {
                 return base.join("termul");
             }
             if let Some(home) = std::env::var_os("HOME")
                 .map(PathBuf::from)
-                .filter(|p| !p.as_os_str().is_empty())
+                .filter(|p| !p.as_os_str().is_empty() && p.is_absolute())
             {
                 return home.join(".local").join("state").join("termul");
             }

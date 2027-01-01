@@ -632,6 +632,20 @@ fn the_new_chat_keeps_the_files_of_an_edited_message() {
     let _ = std::fs::remove_file(path);
 }
 
+/// The agent was switched in another window, and the chat that goes on is open here in a second pane.
+#[test]
+fn a_chat_switched_elsewhere_shows_once_when_its_new_session_is_open_here_too() {
+    let mut rt = claude_chat();
+    rt.update_if(|s, _| {
+        let pane = s.session.workspace.tree().active_pane_id.clone();
+        let new = model::workspace::Tab::AgentChat { id: "chat-chat-2".into(), session_id: "chat-2".into(), mount_key: None };
+        s.session.workspace.step(model::workspace::Event::SplitPane(pane, model::workspace::Direction::Horizontal, new, None, None));
+        s.run_agent_command(model::acp::Effect::RemapChatTab { from: CHAT.into(), to: "chat-2".into() });
+        true
+    });
+    assert_eq!(rt.state.open_chat_tabs(), ["chat-2"]);
+}
+
 fn delete_the_chat(rt: &mut Runtime<State>) {
     event(rt, json!({ "deleteHistorySession": CHAT }));
     answer(rt, WsRequestType::DeleteSession, Value::Null);

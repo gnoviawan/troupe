@@ -131,7 +131,11 @@ describe('prepareLaunchWorktree on the web client', () => {
       },
       {
         path: '/worktree/copy-include-files',
-        body: { projectPath: '/work', worktreePath: '/work/.termul/worktrees/abcd1234' }
+        body: {
+          projectPath: '/work',
+          worktreePath: '/work/.termul/worktrees/abcd1234',
+          symlinkDirs: []
+        }
       },
       { path: '/worktree/list', body: { projectPath: '/work' } }
     ])
@@ -147,6 +151,27 @@ describe('prepareLaunchWorktree on the web client', () => {
     const stored = useProjectStore.getState().projects[0]?.worktrees ?? []
     expect(stored.map((w) => [w.path, w.branch])).toEqual([
       ['/work/.termul/worktrees/abcd1234', 'chat/abcd1234']
+    ])
+  })
+
+  // A file copied into a folder that should be a link would make a real folder of it, and the
+  // link would never come.
+  it('names the linked folders of the launched project with the include copy', async () => {
+    useProjectStore.setState((s) => ({
+      projects: [
+        { ...s.projects[0]!, id: 'other', symlinkDirs: ['dist'] },
+        { ...s.projects[0]!, symlinkDirs: ['node_modules', '.venv'] }
+      ]
+    }))
+    serve({
+      '/worktree/create': [createdResult('abcd1234')],
+      '/worktree/copy-include-files': [includeCopied],
+      '/worktree/list': [listing('abcd1234')]
+    })
+    await launch()
+    const copies = worktreeCalls().filter((c) => c.path === '/worktree/copy-include-files')
+    expect(copies.map((c) => c.body)).toEqual([
+      expect.objectContaining({ symlinkDirs: ['node_modules', '.venv'] })
     ])
   })
 

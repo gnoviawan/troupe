@@ -196,9 +196,16 @@ export async function prepareLaunchWorktree(
   // Symlink/path-escape/already-present defenses run on the host.
   // Best-effort: a copy failure must not orphan the freshly created
   // worktree + branch — log and continue launching into it.
+  // The host first links the folders the project shares with its worktrees: a
+  // file copied into one would make it a real folder, and the link never comes.
   if (progressId) progressStore?.appendLine(progressId, 'Copying .worktree-include files…')
   try {
-    const includeResult = await worktreeApi.copyIncludeFiles(projectRoot, worktreePathResult)
+    const project = useProjectStore.getState().projects.find((p) => p.id === projectId)
+    const includeResult = await worktreeApi.copyIncludeFiles(
+      projectRoot,
+      worktreePathResult,
+      project?.symlinkDirs ?? []
+    )
     if (!includeResult.success) {
       void logFrontendError({
         level: 'warn',

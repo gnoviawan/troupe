@@ -191,7 +191,50 @@ pub(crate) fn project_scoped_members(entries: &[Object], id: &str) -> Vec<String
     ChainIndex::new(&scoped).members(id)
 }
 
+/// A row's project; a quick or older chat's empty id and the host's sentinel both name none.
+fn project_of(entry: &Object) -> &str {
+    let project = entry.get("projectId").and_then(Value::as_str).unwrap_or_default();
+    if project == crate::chats::UNASSIGNED_PROJECT { "" } else { project }
+}
+
 impl State {
+    /// The live switches of this run: the new session and the one it continues.
+    pub fn live_switches(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.book.switch.live_sources.iter().map(|(target, (source, _))| (target.as_str(), source.as_str()))
+    }
+
+    /// `conversationMemberIds`: the sessions of `id`'s conversation, oldest first, among its
+    /// own project's. The index names the chats opened here and `listed` the host's; a live
+    /// switch links its two sessions before any row carries the edge.
+    #[must_use]
+    pub fn conversation_member_ids(&self, id: &str, listed: &[Object]) -> Vec<String> {
+        let mut rows: BTreeMap<&str, (ChainNode<'_>, &str)> = BTreeMap::new();
+        for entry in self.session_index.iter().chain(listed) {
+            let Some(node) = ChainNode::of(entry) else { continue };
+            let row = rows.entry(node.id).or_insert((node, ""));
+            row.0.source = row.0.source.or(node.source);
+            row.0.created_at = row.0.created_at.or(node.created_at);
+            if row.1.is_empty() {
+                row.1 = project_of(entry);
+            }
+        }
+        let projects: BTreeMap<&str, &str> = rows.iter().map(|(id, row)| (*id, row.1)).collect();
+        let mut nodes: BTreeMap<&str, ChainNode<'_>> = rows.into_iter().map(|(id, row)| (id, row.0)).collect();
+        for node in nodes.values_mut() {
+            node.source = node.source.filter(|source| projects.get(source) == projects.get(node.id));
+        }
+        for (target, source) in self.live_switches() {
+            for id in [target, source] {
+                nodes.entry(id).or_insert(ChainNode { id, source: None, created_at: None });
+            }
+            if let Some(node) = nodes.get_mut(target) {
+                node.source = Some(source);
+            }
+        }
+        let nodes: Vec<ChainNode<'_>> = nodes.into_values().collect();
+        ChainIndex::new(&nodes).members(id)
+    }
+
     /// `conversationDeleteIds`: every session deleting `id`'s chat removes,
     /// its project-scoped chain plus the target of any live switch out of a
     /// member whose index edge has not landed yet. Read at confirm time.

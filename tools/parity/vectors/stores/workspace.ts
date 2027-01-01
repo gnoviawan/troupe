@@ -336,7 +336,8 @@ export const workspaceScenarios: Scenario[] = [
       ev('remapAgentChatSession', 's11', 's11'),
       ev('remapAgentChatSession', 's10', 's12'),
       ev('remapAgentChatSession', 'gone', 's13'),
-      ev('remapAgentChatSession', 's12', 's9')
+      // Not a session that is open in another pane: Rune shows it once then, React twice.
+      ev('remapAgentChatSession', 's12', 's14')
     ]
   },
   {

@@ -372,6 +372,7 @@ impl State {
         if !self.session.terms.editor.lines.contains_key(id) {
             return false;
         }
+        self.session.terms.sessions.used(id);
         match ime {
             rune::Ime::Preedit(text, ..) if text.is_empty() => self.session.terms.editor.preedit.remove(id).is_some(),
             rune::Ime::Preedit(text, ..) => {
@@ -389,6 +390,7 @@ impl State {
 
     /// Text pasted into terminal `id`'s editor.
     pub(crate) fn command_paste(&mut self, id: &str, text: &str) {
+        self.session.terms.sessions.used(id);
         if text.len() > crate::term_input::MAX_PASTE {
             log::warn!("[term] paste of {} bytes refused; the most is {}", text.len(), crate::term_input::MAX_PASTE);
             return;
@@ -402,6 +404,7 @@ impl State {
     /// A key while terminal `id`'s editor has focus. True when the editor took it.
     pub(crate) fn command_editor_key(&mut self, id: &str, key: &KeyEvent, tx: &mut Tx) -> bool {
         self.session.terms.focused = Some(id.to_owned());
+        self.session.terms.sessions.used(id);
         if self.session.terms.editor.sessions.read(id).phase == Phase::Submitting {
             return true;
         }
@@ -775,4 +778,4 @@ mod tests;
 
 #[cfg(test)]
 #[path = "command_editor_paste_tests.rs"]
-mod paste_tests;
+pub(crate) mod paste_tests;

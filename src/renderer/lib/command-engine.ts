@@ -33,6 +33,7 @@ import { WS_ERROR_CODES } from '@shared/types/web-protocol.types'
 import {
   AcpTransportError,
   COMMAND_ACCEPTED_CODE,
+  COMMAND_IN_PROGRESS_CODE,
   type CommandCallOptions,
   isOutcomeUncertainError
 } from './acp-transport/types'
@@ -45,6 +46,7 @@ import {
   resolveCommand
 } from './command-journal'
 import { logFrontendError } from './log-api'
+import { HARMFUL_TWICE, resendLapsed } from './resend-window'
 
 export type CommandPhase = 'pending' | 'accepted' | 'rejected' | 'pending-reconcile'
 
@@ -110,6 +112,14 @@ function errorCode(error: unknown): string | undefined {
 /** The host no longer knows whether the command ran (and will not run it again). */
 function isOutcomeUnknown(error: unknown): boolean {
   return errorCode(error) === WS_ERROR_CODES.OUTCOME_UNKNOWN
+}
+
+/** The command can be older than the host's memory of its id, and must not run twice. */
+function lapsedError(): AcpTransportError {
+  const error = new AcpTransportError(WS_ERROR_CODES.OUTCOME_UNKNOWN, '')
+  error.message =
+    'Troupe was offline too long to know whether this went through. Check before you try again.'
+  return error
 }
 
 /** Resolve a command: record the phase and drop its journal entry. */
@@ -185,13 +195,15 @@ function claimCommandId(
   kind: string,
   entityKey: string,
   fresh: boolean
-): { commandId: string; reused: boolean } {
+): { commandId: string; reused: boolean; createdAt: number } {
   const unresolved = fresh ? null : findUnresolvedCommand(kind, entityKey, Date.now(), activeRuns)
   if (unresolved && !unresolved.outcomeUnknown) {
-    return { commandId: unresolved.commandId, reused: true }
+    const { commandId, createdAt } = unresolved
+    return { commandId, reused: true, createdAt }
   }
   if (unresolved) resolveCommand(unresolved.commandId)
-  return { commandId: openCommand(kind, entityKey).commandId, reused: false }
+  const { commandId, createdAt } = openCommand(kind, entityKey)
+  return { commandId, reused: false, createdAt }
 }
 
 /** A newer accepted outcome supersedes older unresolved ids of the same intent. */
@@ -218,14 +230,14 @@ export async function runCommand<T>(options: RunCommandOptions<T>): Promise<Comm
   if (!isTauriContext()) {
     await authenticatedHostReady()
   }
-  const { commandId, reused } = claimCommandId(
+  const { commandId, reused, createdAt } = claimCommandId(
     options.kind,
     options.entityKey,
     options.fresh === true
   )
   activeRuns.add(commandId)
   try {
-    return await runClaimed(options, commandId, reused)
+    return await runClaimed(options, commandId, reused, createdAt)
   } finally {
     activeRuns.delete(commandId)
   }
@@ -234,7 +246,8 @@ export async function runCommand<T>(options: RunCommandOptions<T>): Promise<Comm
 async function runClaimed<T>(
   options: RunCommandOptions<T>,
   commandId: string,
-  reused: boolean
+  reused: boolean,
+  createdAt: number
 ): Promise<CommandRun<T>> {
   const { kind, entityKey } = options
   const delays = options.delaysMs ?? AWAITED_RESEND_DELAYS_MS
@@ -247,9 +260,12 @@ async function runClaimed<T>(
     attempts: 0
   })
   let visibleAt: number | undefined
+  // The host remembers the command at least from here on.
+  let knownAt = createdAt
   for (let attempt = 0; ; attempt++) {
     state = setState({ ...state, phase: 'pending', attempts: state.attempts + 1 })
     try {
+      if (HARMFUL_TWICE.has(kind) && resendLapsed(knownAt)) throw lapsedError()
       const result = await options.send({
         commandId,
         onVisibleAt: (value) => {
@@ -279,6 +295,7 @@ async function runClaimed<T>(
       // Lost reply / timeout / token halt / outcome_unknown / in_progress: the
       // command may or may not have run — never `rejected`.
       const unknown = isOutcomeUnknown(error)
+      if (errorCode(error) === COMMAND_IN_PROGRESS_CODE) knownAt = Date.now()
       state = setState({ ...state, phase: 'pending-reconcile', outcomeUnknown: unknown })
       if (unknown) markOutcomeUnknown(commandId)
       if (unknown || attempt >= delays.length) {
