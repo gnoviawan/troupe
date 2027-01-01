@@ -11,7 +11,6 @@ import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.sizeOf
 import kotlinx.cinterop.value
 import platform.darwin.DISPATCH_TIME_FOREVER
-import platform.darwin.QOS_CLASS_USER_INTERACTIVE
 import platform.darwin.TASK_VM_INFO
 import platform.darwin.dispatch_async
 import platform.darwin.dispatch_get_global_queue
@@ -23,6 +22,7 @@ import platform.darwin.mach_msg_type_number_tVar
 import platform.darwin.mach_task_self_
 import platform.darwin.task_info
 import platform.darwin.task_vm_info_data_t
+import platform.posix.QOS_CLASS_USER_INTERACTIVE
 import platform.posix.usleep
 
 @Volatile
