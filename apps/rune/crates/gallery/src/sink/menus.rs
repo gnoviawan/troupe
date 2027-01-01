@@ -11,7 +11,7 @@ use ui::composer::connectors::{ConnectorRow, Connectors, ConnectorsAct, Footnote
 use ui::composer::controls::{ControlAct, ModeRow, ModeView};
 use ui::composer::menu::{
     CanvasListing, CanvasPage, CanvasPick, ChatRef, Entry, LISTING_EMPTY, Listing, MENTION_EMPTY, MENTION_SEARCHING, NoteRef, Panel, SKILLS_EMPTY, Section, Skill, mention_sections,
-    command_sections, option_sections, skill_sections, slash_sections,
+    commands_first, option_sections, skill_sections, slash_sections,
 };
 use ui::composer::view::{Hooks, MenuView, TOOLS_CLOSE, TOOLS_HOVER};
 
@@ -181,7 +181,7 @@ fn slash(name: &str) -> Vec<Section> {
     if name == "dollar skills" {
         return skill_sections(&commands, skills, "");
     }
-    let mut sections = if name == "dollar commands" { command_sections(&commands, skills, "") } else { slash_sections(&commands, skills, "") };
+    let mut sections = if name == "dollar commands" { commands_first(&commands, skills, "") } else { slash_sections(&commands, skills, "") };
     sections.extend(option_sections(&[], &BTreeMap::new(), Some(&modes), ""));
     sections
 }

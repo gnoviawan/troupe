@@ -1,6 +1,7 @@
-//! Skills called with `$` instead of `/` (#4221): the setting, the `$` menu, and the skills a
+//! Skills called with `$` (#4221): the setting, the `$` menu, and the skills a
 //! draft names in full without the menu. An experiment of this client, off until the reader
-//! turns it on; while off a `$` is plain text and the skills are under `/`.
+//! turns it on; while off a `$` is plain text. The `/` menu lists the skills either way, under the commands
+//! while this is on.
 
 use rune::{El, Key, KeyEvent, Tx};
 use serde_json::{Value, json};
@@ -30,7 +31,7 @@ impl State {
     pub(crate) fn skill_and_command_sections(&self, kind: TriggerKind, commands: &[Value], skills: &[Skill], query: &str) -> Vec<Section> {
         match kind {
             TriggerKind::Skill => menu::skill_sections(commands, skills, query),
-            _ if self.skills_by_dollar() => menu::command_sections(commands, skills, query),
+            _ if self.skills_by_dollar() => menu::commands_first(commands, skills, query),
             _ => menu::slash_sections(commands, skills, query),
         }
     }
@@ -42,9 +43,7 @@ impl State {
             TriggerKind::Skill if self.skills_loading(host) => menu::SKILLS_LOADING,
             TriggerKind::Skill if blank => menu::SKILLS_NONE,
             TriggerKind::Skill => menu::SKILLS_EMPTY,
-            _ if !self.skills_by_dollar() => menu::SLASH_EMPTY,
-            _ if blank && matches!(host, Host::Launcher(_)) => menu::COMMANDS_LATER,
-            _ => menu::COMMANDS_EMPTY,
+            _ => menu::SLASH_EMPTY,
         }
     }
 
@@ -109,7 +108,7 @@ pub(crate) fn settings_group(s: &State, t: &'static Tokens) -> El {
         t,
         "skills-by-dollar",
         "Call skills with $",
-        "Type $ to pick a skill, or its full name to call it. The / menu then lists commands only. While this is off, skills are in the / menu.",
+        "Type $ for a menu of skills alone, or a skill's full name to call it, such as $review. The / menu keeps both, with commands first.",
         on,
         move |e| e.on_press(move |s: &mut State| s.set_setting(SETTING, json!(!on))),
     );

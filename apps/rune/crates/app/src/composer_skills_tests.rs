@@ -63,10 +63,10 @@ fn off_by_default_skills_are_under_the_slash_and_a_dollar_is_text() {
 }
 
 #[test]
-fn each_menu_lists_its_own_kind() {
+fn the_slash_keeps_both_with_commands_first_and_the_dollar_lists_skills_alone() {
     let (mut s, host) = chat();
     typed(&mut s, &host, "/");
-    assert_eq!(rows(&s, &host), ["/compact"]);
+    assert_eq!(rows(&s, &host), ["/compact", "/review", "/tidy"]);
     s.draft_mut(&host).edit.clear();
     typed(&mut s, &host, "$");
     assert_eq!(rows(&s, &host), ["$review", "$tidy"]);
@@ -127,7 +127,7 @@ fn money_alone_never_waits_or_changes() {
 }
 
 #[test]
-fn an_empty_menu_names_the_other_key() {
+fn an_empty_skills_menu_names_the_other_key() {
     let (mut s, host) = chat();
     let says = |s: &mut State, host: &Host, text: &str| {
         s.draft_mut(host).edit.clear();
@@ -135,9 +135,7 @@ fn an_empty_menu_names_the_other_key() {
         s.menu_view(host).map(|v| v.empty)
     };
     assert_eq!(says(&mut s, &host, "$zzz"), Some(menu::SKILLS_EMPTY));
-    assert_eq!(says(&mut s, &host, "/zzz"), Some(menu::COMMANDS_EMPTY));
-    let launcher = Host::Launcher("p-a".into());
-    assert_eq!(says(&mut s, &launcher, "/"), Some(menu::COMMANDS_LATER));
+    assert_eq!(says(&mut s, &host, "/zzz"), Some(menu::SLASH_EMPTY));
 }
 
 #[test]

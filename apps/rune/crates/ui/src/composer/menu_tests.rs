@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 
 use super::connectors::{Brand, brand_of};
-use super::menu::{Row, Section, Skill, command_sections, option_sections, rank_sections, skill_sections, slash_sections};
+use super::menu::{Row, Section, Skill, commands_first, option_sections, rank_sections, skill_sections, slash_sections};
 
 fn effort() -> Value {
     json!({ "id": "effort", "name": "Effort", "category": "thought_level", "type": "select", "currentValue": "low",
@@ -110,10 +110,12 @@ fn an_empty_filter_keeps_the_listed_order() {
 }
 
 #[test]
-fn with_the_dollar_menu_each_menu_lists_its_own_kind() {
+fn with_the_dollar_menu_the_slash_lists_commands_first() {
     let commands = [json!({ "name": "clear" }), json!({ "name": "Review" }), json!({ "name": "skill:review" }), json!({ "name": "skill:tidy", "description": "Tidy up" })];
     let skills = [skill("review", "Review code")];
-    assert_eq!(labels(&command_sections(&commands, &skills, "")), [["/clear"]]);
+    let slash = commands_first(&commands, &skills, "");
+    assert_eq!(headings(&slash), ["Commands", "Skills"]);
+    assert_eq!(labels(&slash), [vec!["/clear", "/skill:tidy"], vec!["/review"]]);
     let listed = skill_sections(&commands, &skills, "");
     assert_eq!(headings(&listed), ["Skills"]);
     assert_eq!(labels(&listed), [["$review", "$tidy"]]);

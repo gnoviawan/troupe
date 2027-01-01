@@ -1,7 +1,7 @@
 //! What the slash and mention menus list (`slash-menu-model.ts` `buildSlashSections`,
 //! `mention-menu-model.ts` `buildMentionSections`): sections of rows filtered by the query.
-//! The slash menu lists the agent's skills and commands (while `$` calls the skills, each has a
-//! menu of its own); the mention menu's root lists the two
+//! The slash menu lists the agent's skills and commands, and the `$` menu, where it is on, the
+//! skills alone; the mention menu's root lists the two
 //! categories, its Conversations panel the project's other chats, and its Explorer panel one
 //! folder of the project (`/fs/ls`).
 
@@ -154,9 +154,7 @@ pub(super) const FILES: &str = "Files";
 pub(super) const FOLDERS: &str = "Folders";
 
 pub const SLASH_EMPTY: &str = "No commands match. Try another name.";
-/// The `/` and `$` menus with nothing to list, while `$` calls the skills: each names the other.
-pub const COMMANDS_EMPTY: &str = "No commands match. Type $ for skills.";
-pub const COMMANDS_LATER: &str = "Commands are listed once the chat starts. Type $ for skills.";
+/// The `$` menu with nothing to list.
 pub const SKILLS_LOADING: &str = "Loading skills…";
 pub const SKILLS_NONE: &str = "No skills found. Type / for commands.";
 pub const SKILLS_EMPTY: &str = "No skills match. Type / for commands.";
@@ -398,10 +396,11 @@ pub fn slash_sections(commands: &[Value], skills: &[Skill], filter: &str) -> Vec
     [ranked_section("Skills", skill_items(skills, filter, '/')), ranked_section("Commands", commands)].into_iter().flatten().collect()
 }
 
-/// The `/` menu's commands while `$` calls the skills: none that is a skill, installed or not.
-pub fn command_sections(commands: &[Value], skills: &[Skill], filter: &str) -> Vec<Section> {
-    let items = command_items(commands, super::js_trim(filter), '/', |name| promoted(name).is_none() && !names_installed(skills, name));
-    ranked_section("Commands", items).into_iter().collect()
+/// The `/` menu while `$` calls the skills too: the same rows, the commands first.
+pub fn commands_first(commands: &[Value], skills: &[Skill], filter: &str) -> Vec<Section> {
+    let mut sections = slash_sections(commands, skills, filter);
+    sections.reverse();
+    sections
 }
 
 /// The `$` menu: the installed skills, then those only the agent knows, which it lists as

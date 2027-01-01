@@ -136,12 +136,11 @@ fn root_view(s: &State, t: &Tokens) -> Vec<El> {
         sheet_row(t, key, well_text(t, c), title, subtitle, false)
             .on_press(move |s: &mut State, tx: &mut Tx| s.sheet_add(c, tx))
     };
-    let dollar = s.skills_by_dollar();
     let mut triggers = vec![
         trigger("add-mention", "@", "Mention a file or conversation", "Attach project files or another chat as context"),
-        trigger("add-commands", "/", "Commands", if dollar { "Agent commands" } else { "Agent commands and skills" }),
+        trigger("add-commands", "/", "Commands", "Agent commands and skills"),
     ];
-    if dollar {
+    if s.skills_by_dollar() {
         triggers.push(trigger("add-skills", "$", "Skills", "Skills in this project and your home folder"));
     }
     vec![
