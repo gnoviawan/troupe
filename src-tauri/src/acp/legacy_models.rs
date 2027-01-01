@@ -21,7 +21,7 @@
 use agent_client_protocol::schema::v1::{
     SessionConfigKind, SessionConfigOption, SessionConfigOptionCategory,
 };
-use agent_client_protocol::{Agent, ConnectionTo, JsonRpcRequest, JsonRpcResponse, UntypedMessage};
+use agent_client_protocol::{Agent, ConnectionTo, JsonRpcResponse, UntypedMessage};
 use serde_json::Value;
 
 use crate::acp::events::{models_from_config_options, SessionModel, SessionModelState};
@@ -156,22 +156,12 @@ pub(crate) fn resolve_models(
     }
 }
 
-/// Send a typed `session/new|load|resume` request as raw JSON-RPC and return
-/// the typed response (parsed from the raw `Value` exactly as the SDK would,
-/// so agent/parse error behavior is unchanged) together with the legacy
-/// `models` list the typed response type cannot carry.
-pub(crate) async fn send_with_legacy_models<Req>(
-    cx: &ConnectionTo<Agent>,
-    request: Req,
-) -> Result<WithLegacyModels<Req::Response>, agent_client_protocol::Error>
-where
-    Req: JsonRpcRequest,
-{
-    send_untyped_with_legacy_models(cx, request.to_untyped_message()?).await
-}
-
-/// The same for a request that carries a field the typed schema does not know.
-pub(crate) async fn send_untyped_with_legacy_models<Res: JsonRpcResponse>(
+/// Send a `session/new|load|resume` request as raw JSON-RPC, since it may carry
+/// a field the typed schema does not know, and return the typed response
+/// (parsed from the raw `Value` exactly as the SDK would, so agent/parse error
+/// behavior is unchanged) together with the legacy `models` list the typed
+/// response type cannot carry.
+pub(crate) async fn send_with_legacy_models<Res: JsonRpcResponse>(
     cx: &ConnectionTo<Agent>,
     message: UntypedMessage,
 ) -> Result<WithLegacyModels<Res>, agent_client_protocol::Error> {

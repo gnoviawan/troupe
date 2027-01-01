@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 
 use crate::acp::host_mcp::contract::{contract, Told};
 use crate::acp::host_mcp::{CHILD_ARG, ENV_CARDS};
-use crate::acp::legacy_models::{send_untyped_with_legacy_models, WithLegacyModels};
+use crate::acp::legacy_models::{send_with_legacy_models, WithLegacyModels};
 
 /// Where a client takes text for the system prompt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,16 +102,16 @@ pub(super) async fn send_briefed<Req: JsonRpcRequest>(
         briefing.add_to(&mut briefed.params);
     }
     if briefed.params == plain.params {
-        return send_untyped_with_legacy_models::<Req::Response>(cx, plain).await;
+        return send_with_legacy_models::<Req::Response>(cx, plain).await;
     }
-    match send_untyped_with_legacy_models::<Req::Response>(cx, briefed).await {
+    match send_with_legacy_models::<Req::Response>(cx, briefed).await {
         Err(error) if refuses_system_prompt(&error) => {
             log::warn!(
                 "[acp] {} refused the system prompt, sent again without it: {}",
                 plain.method,
                 error.message
             );
-            send_untyped_with_legacy_models::<Req::Response>(cx, plain).await
+            send_with_legacy_models::<Req::Response>(cx, plain).await
         }
         sent => sent,
     }

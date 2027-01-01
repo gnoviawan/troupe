@@ -2,7 +2,7 @@ use super::*;
 use agent_client_protocol::schema::v1::{
     NewSessionRequest, NewSessionResponse, SessionConfigSelectOption,
 };
-use agent_client_protocol::{Agent, ConnectionTo};
+use agent_client_protocol::{Agent, ConnectionTo, JsonRpcMessage};
 use serde_json::json;
 
 fn model_select(
@@ -192,7 +192,7 @@ async fn session_new_against(
     let outcome = Client
         .builder()
         .connect_with(client_channel, async |cx: ConnectionTo<Agent>| {
-            send_with_legacy_models(&cx, NewSessionRequest::new("/work")).await
+            send_with_legacy_models(&cx, NewSessionRequest::new("/work").to_untyped_message()?).await
         })
         .await
         .map_err(|error| error.to_string());
