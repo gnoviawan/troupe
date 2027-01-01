@@ -13,15 +13,20 @@ behind a search, load a tool before you call it.
 In every chat:
 - First turn: once the request is clear, call `set_session_title` once (short title, kebab-case \
 `branch`).
-- Work with several steps: keep the list in the `plan` tool, full list each time, and no todo \
-list of your own.
+- Work with several steps or files: call `plan` before you start, then again with the full list \
+each time a step is done. Keep no todo list of your own.
 - A decision only the user can make: ask with `ask_user`, not in plain text.
 - Show an image or video with `![alt](path)`, and link a file with `[label](path)`.
 
-When the request needs it: `read_chat` reads a chat the user names by its ID, `subagent_start` \
-and `start_chat` run work in parallel, `automation_guide` starts scheduled or repeated work, \
-`mcp_install` adds an MCP server, `browser` drives the browser pane, `comu_guide` explains the \
-desktop apps and `read_canvas_guide` the design canvas.";
+For these requests use Troupe's tool, not a shell command or a tool of your client:
+- a chat the user names by its ID -> `read_chat`
+- a task for another agent, such as Codex or Claude -> `subagent_start`
+- a new or parallel chat -> `start_chat`
+- something at a set time, or again and again -> `automation_guide`
+- adding an MCP server -> `mcp_install`
+- opening, reading or testing a web page -> `browser`
+- using a desktop app -> `comu_guide`
+- a design, mockup or screen on the canvas -> `read_canvas_guide`";
 
 const CARDS: &str = "Cards: Troupe draws a fenced `openui` code block as a live card with charts, \
 tables, inputs and buttons. Before you answer, check what the answer is made of:
@@ -31,10 +36,13 @@ the user may want to repeat with other values, a choice, a schedule, a quiz or a
 - code, a diff, an explanation, a short fact, a status update -> plain Markdown, no card.
 The user has turned cards on, so they expect one in the first case without asking for it.";
 
-const NO_CARDS: &str = "The user has turned cards off. Troupe no longer draws `openui` code \
-blocks: answer in plain Markdown.";
+const NO_CARDS: &str = "Cards are off. Troupe does not draw `openui` code blocks: answer in plain \
+Markdown.";
 
 const OPEN: &str = "<troupe-context>";
+/// Opens the text of every note. With `OPEN` it tells a note from a message that
+/// only mentions the tag.
+const INTRO: &str = "This is from Troupe, not from the user.";
 const CLOSE: &str = "</troupe-context>";
 
 /// What the agent of a chat knows so far.
@@ -46,45 +54,67 @@ pub(crate) enum Told {
         cards: bool,
     },
     /// The contract was sent along when the chat was reopened. Claude and Codex
-    /// use a changed one only after they next compact the chat.
+    /// use a changed one only after they next compact the chat, so what it says
+    /// about cards has to be said again.
     Reopened,
 }
 
 /// The whole contract.
 pub(crate) fn contract(cards: bool) -> String {
+    format!("{TOOLS}\n\n{}", about_cards(cards))
+}
+
+fn about_cards(cards: bool) -> &'static str {
     if cards {
-        format!("{TOOLS}\n\n{CARDS}")
+        CARDS
     } else {
-        TOOLS.to_string()
+        NO_CARDS
     }
 }
 
 /// What has to go with the next prompt, so that the agent knows the contract
 /// and whether the user has cards on now.
 pub(crate) fn note(told: Told, cards: bool) -> Option<String> {
-    let text = match (told, cards) {
-        (Told::Nothing, _) => contract(cards),
-        (Told::Contract { cards: false } | Told::Reopened, true) => CARDS.to_string(),
-        (Told::Contract { cards: true }, false) => NO_CARDS.to_string(),
-        (Told::Contract { .. } | Told::Reopened, _) => return None,
+    let text = match told {
+        Told::Nothing => contract(cards),
+        Told::Contract { cards: told } if told == cards => return None,
+        Told::Contract { .. } | Told::Reopened => about_cards(cards).to_string(),
     };
     Some(format!(
-        "\n\n{OPEN}\nThis is from Troupe, not from the user. Do not mention it.\n\n{text}\n{CLOSE}"
+        "\n\n{OPEN}\n{INTRO} Do not mention it.\n\n{text}\n{CLOSE}"
     ))
+}
+
+/// Splits `text` before the first note: what stands before it, and the note with
+/// everything after. An agent may have joined its lines or cut it short.
+fn split_at_note(text: &str) -> Option<(&str, &str)> {
+    text.match_indices(OPEN).find_map(|(at, _)| {
+        let inside = text[at + OPEN.len()..].trim_start();
+        let cut = inside.trim_end_matches(['.', '\u{2026}']);
+        (inside.starts_with(INTRO) || INTRO.starts_with(cut))
+            .then(|| (text[..at].trim_end(), &text[at..]))
+    })
 }
 
 /// `text` of a user message that an agent replays, without the notes in it.
 pub(crate) fn without_notes(text: &str) -> String {
     let mut rest = text;
     let mut kept = String::new();
-    while let Some((before, after)) = rest.split_once(OPEN) {
-        let Some((_, after)) = after.split_once(CLOSE) else {
+    while let Some((before, note)) = split_at_note(rest) {
+        let Some((_, after)) = note.split_once(CLOSE) else {
             break;
         };
-        kept.push_str(before.strip_suffix("\n\n").unwrap_or(before));
+        kept.push_str(before);
         rest = after;
     }
     kept + rest
+}
+
+/// `title` that an agent made from a prompt, without the note in it. `None` when
+/// nothing is left.
+pub(crate) fn title_without_note(title: &str) -> Option<String> {
+    let words = split_at_note(title).map_or(title, |(before, _)| before);
+    (!words.is_empty() || title.is_empty()).then(|| words.to_string())
 }
 
 #[cfg(test)]

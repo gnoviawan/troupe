@@ -7,7 +7,7 @@ fn text(text: &str) -> Vec<ContentBlock> {
 #[test]
 fn the_note_follows_the_users_words_until_the_agent_took_it() {
     let mut state = DriverState::default();
-    state.set_told("s", Told::Nothing);
+    state.note_opened("s", Told::Nothing);
 
     let mut failed = text("Fix it");
     assert!(state.brief_prompt("s", &mut failed, false).is_some());
@@ -28,7 +28,7 @@ fn the_note_follows_the_users_words_until_the_agent_took_it() {
 #[test]
 fn a_command_goes_out_as_typed() {
     let mut state = DriverState::default();
-    state.set_told("s", Told::Nothing);
+    state.note_opened("s", Told::Nothing);
     let mut command = text("/compact");
     assert_eq!(state.brief_prompt("s", &mut command, true), None);
     assert_eq!(command, text("/compact"));
@@ -39,8 +39,19 @@ fn a_session_without_host_tools_gets_no_note() {
     let mut state = DriverState::default();
     let mut content = text("Fix it");
     assert_eq!(state.brief_prompt("s", &mut content, true), None);
-    state.set_told("s", Told::Nothing);
+    state.note_opened("s", Told::Nothing);
     state.remove_session_root("s");
     assert_eq!(state.brief_prompt("s", &mut content, true), None);
     assert_eq!(content, text("Fix it"));
+}
+
+#[test]
+fn a_session_opened_again_in_place_still_hears_that_cards_went_off() {
+    let mut state = DriverState::default();
+    state.note_opened("s", Told::Contract { cards: true });
+    state.note_opened("s", Told::Reopened);
+    let mut same = text("Fix it");
+    assert_eq!(state.brief_prompt("s", &mut same, true), None);
+    let mut off = text("Fix it");
+    assert!(state.brief_prompt("s", &mut off, false).is_some());
 }

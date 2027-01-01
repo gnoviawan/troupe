@@ -55,6 +55,7 @@ use crate::acp::events::{
     ApiKeyShape, AuthMethodInfo, ConfigOptionsUpdateEvent, PromptCompleteEvent, SessionClosedEvent,
     SessionCreatedEvent, SessionInfoUpdateEvent, SessionModelState,
 };
+use crate::acp::host_mcp::contract::title_without_note;
 use crate::acp::session::{
     DriverState, HeldReopen, ReopenReservation, ReplayWindowGuard, ReportedControls,
 };
@@ -2548,6 +2549,9 @@ impl AcpManager {
             listed
                 .sessions
                 .retain(|info| !persistence.is_temporary_session(&info.session_id.0));
+        }
+        for info in &mut listed.sessions {
+            info.title = info.title.as_deref().and_then(title_without_note);
         }
         Ok(listed)
     }

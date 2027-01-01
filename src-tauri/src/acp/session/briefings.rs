@@ -6,8 +6,10 @@ use super::DriverState;
 use crate::acp::host_mcp::contract::{note, Told};
 
 impl DriverState {
-    pub(crate) fn set_told(&mut self, session_id: &str, told: Told) {
-        self.told.insert(session_id.to_string(), told);
+    /// The session was opened. One that is opened again where it is keeps what
+    /// its agent knew.
+    pub(crate) fn note_opened(&mut self, session_id: &str, told: Told) {
+        self.told.entry(session_id.to_string()).or_insert(told);
     }
 
     /// The agent took the prompt. Its session may have been closed meanwhile.

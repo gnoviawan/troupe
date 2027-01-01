@@ -257,7 +257,7 @@ pub(super) async fn run_command_loop(
                     log::debug!(
                         "[acp] {req_agent_id} session/new sent, awaiting reply (timeout {timeout:?})"
                     );
-                    match tokio::time::timeout(timeout, send_briefed(&req_cx, request, briefing))
+                    match tokio::time::timeout(timeout, send_briefed(&req_cx, request, briefing.as_ref()))
                         .await
                     {
                         Ok(Ok(sent)) => {
@@ -357,8 +357,8 @@ pub(super) async fn run_command_loop(
                                 let mut state = req_state.lock();
                                 state.set_session_root(session_id.0.clone(), PathBuf::from(&cwd));
                                 state.set_ask_rules(&session_id.0, ask_rules);
-                                if let Some(briefing) = briefing {
-                                    state.set_told(&session_id.0, briefing.told_by_new());
+                                if let Some(briefing) = &briefing {
+                                    state.note_opened(&session_id.0, briefing.told_by_new());
                                 }
                                 if !quota_probe {
                                     state
@@ -601,11 +601,11 @@ pub(super) async fn run_command_loop(
                     } else {
                         ReopenLimit::Total(reopen_timeout)
                     };
-                    let import_request = KeptRequest::new();
                     let briefing = mcp_servers
                         .as_deref()
                         .and_then(|servers| Briefing::of(channel, servers))
                         .filter(|_| child_origin.is_none());
+                    let import_request = KeptRequest::new();
                     let mut result = run_session_reopen_with_recovery(
                         ReopenRequest {
                             op: "session/load",
@@ -626,7 +626,7 @@ pub(super) async fn run_command_loop(
                             if let Some(meta) = session_meta(&profile, ask_rules, None) {
                                 request = request.meta(meta);
                             }
-                            let answer = send_briefed(&req_cx, request, briefing);
+                            let answer = send_briefed(&req_cx, request, briefing.as_ref());
                             let answer = reopen_reservation.unless_closed(answer);
                             // Only an import outlives its limit.
                             if import_history {
@@ -685,10 +685,10 @@ pub(super) async fn run_command_loop(
                     drop(import_request);
                     if let Ok(outcome) = &result {
                         req_state.lock().set_ask_rules(&session_id.0, ask_rules);
-                        if let Some(briefing) = briefing {
+                        if let Some(briefing) = &briefing {
                             req_state
                                 .lock()
-                                .set_told(&session_id.0, briefing.told_by_reopen());
+                                .note_opened(&session_id.0, briefing.told_by_reopen());
                         }
                         if let Some(id) =
                             events::model_config_id_from_options(outcome.config_options.as_deref())
@@ -920,15 +920,15 @@ pub(super) async fn run_command_loop(
                             if let Some(meta) = session_meta(&profile, ask_rules, None) {
                                 request = request.meta(meta);
                             }
-                            let answer = send_briefed(&req_cx, request, briefing);
+                            let answer = send_briefed(&req_cx, request, briefing.as_ref());
                             reopen_reservation.unless_closed(answer)
                         },
                     )
                     .await;
-                    if let (Ok(_), Some(briefing)) = (&result, briefing) {
+                    if let (Ok(_), Some(briefing)) = (&result, &briefing) {
                         req_state
                             .lock()
-                            .set_told(&session_id.0, briefing.told_by_reopen());
+                            .note_opened(&session_id.0, briefing.told_by_reopen());
                     }
                     match &result {
                         Ok(_) => req_state.lock().set_ask_rules(&session_id.0, ask_rules),
@@ -1312,9 +1312,6 @@ pub(super) async fn run_command_loop(
                     )
                     .await;
 
-                    if let (Ok(_), Some(told)) = (&outcome, told) {
-                        turn_state.lock().note_heard(&log_session.0, told);
-                    }
                     match &outcome {
                         Ok(stop_reason) => log::info!(
                             "[acp] session {} turn complete: stop_reason={stop_reason:?}",
@@ -1336,6 +1333,15 @@ pub(super) async fn run_command_loop(
                     let is_replaced =
                         turn_state.lock().is_turn_replaced(&session_id.0, turn_number);
                     if !is_replaced {
+                        // A stopped turn may have ended before the agent took
+                        // the prompt, and a refused one leaves its history.
+                        let taken = matches!(
+                            &outcome,
+                            Ok(reason) if !matches!(reason, StopReason::Cancelled | StopReason::Refusal)
+                        );
+                        if let (true, Some(told)) = (taken, told) {
+                            turn_state.lock().note_heard(&session_id.0, told);
+                        }
                         turn_plan_server.end_turn(&turn_agent_id.0, &session_id.0);
                         // Issue #784: an `ask_user` call still open when the turn ends
                         // resolves as cancelled, like the `_session/question` path below.
