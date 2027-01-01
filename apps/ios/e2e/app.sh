@@ -58,6 +58,8 @@ result=$?
 grep -E "Test Case|TEST EXECUTE|error:|measured" "$OUT/app.log"
 # The touches that reached the app. Only a Debug build writes them.
 xcrun simctl spawn "$UDID" log show --last 30m --style compact --predicate 'subsystem == "dev.usetroupe.ios" AND category == "touches"' >"$OUT/touches.log" 2>&1
+xcrun simctl spawn "$UDID" log show --last 15m --style compact --info --debug --predicate 'process == "Troupe" OR process CONTAINS[c] "document" OR process CONTAINS[c] "fileprovider" OR process == "filecoordinationd"' 2>&1 |
+  grep -iE "document|picker|fileprov|coordinat|sandbox|dismiss|url" | tail -c 20000000 | gzip >"$OUT/picker.log.gz"
 
 cp "$walk"/*.png "$walk"/*.txt "$OUT/" 2>/dev/null
 cp ~/Library/Logs/DiagnosticReports/Troupe-*.ips "$OUT/" 2>/dev/null
