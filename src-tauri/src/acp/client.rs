@@ -21,6 +21,7 @@ use agent_client_protocol::schema::v1::{
 };
 
 use crate::acp::config::AgentId;
+use crate::acp::host_mcp::contract::title_without_note;
 use crate::acp::events::{
     self, ChunkRole, CommandsUpdateEvent, ConfigOptionsUpdateEvent, MessageChunkEvent,
     ModeUpdateEvent, PlanUpdateEvent, SessionInfoUpdateEvent, ToolCallEvent, ToolCallUpdateEvent,
@@ -417,7 +418,7 @@ pub fn emit_session_update(
             let title = match update.title.as_opt_ref() {
                 None => None,
                 Some(None) => Some(None),
-                Some(Some(title)) => Some(Some(title.clone())),
+                Some(Some(title)) => title_without_note(title).map(Some),
             };
             let notices = events::opencode_notices(update.meta.as_ref());
             if title.is_some() || notices.compaction.is_some() || notices.retry.is_some() {

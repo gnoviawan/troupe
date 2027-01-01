@@ -31,6 +31,7 @@ pub mod cards_guide;
 pub mod chat_reader;
 pub mod child;
 pub mod comu_tools;
+pub(crate) mod contract;
 pub mod crew_tools;
 pub mod mcp_install;
 pub mod parent;
@@ -84,7 +85,7 @@ pub const ENV_PORT: &str = "TERMUL_PLAN_PORT";
 pub const ENV_TOKEN: &str = "TERMUL_PLAN_TOKEN";
 pub const ENV_SESSION_ID: &str = "TERMUL_PLAN_SESSION_ID";
 pub const ENV_AGENT_ID: &str = "TERMUL_PLAN_AGENT_ID";
-/// Set to `1` when the chat may write cards (`cards_guide`).
+/// Set to `1` when the user has cards on as the chat opens (`cards_guide`).
 pub const ENV_CARDS: &str = "TERMUL_PLAN_CARDS";
 
 /// Opens the session `instructions`: names the host tools an agent should

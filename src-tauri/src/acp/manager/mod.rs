@@ -55,6 +55,7 @@ use crate::acp::events::{
     ApiKeyShape, AuthMethodInfo, ConfigOptionsUpdateEvent, PromptCompleteEvent, SessionClosedEvent,
     SessionCreatedEvent, SessionInfoUpdateEvent, SessionModelState,
 };
+use crate::acp::host_mcp::contract::title_without_note;
 use crate::acp::session::{
     DriverState, HeldReopen, ReopenReservation, ReplayWindowGuard, ReportedControls,
 };
@@ -66,6 +67,7 @@ use crate::crew::host_tools::only_the_hosts;
 use crate::web::EventSink;
 
 mod ask_rules;
+mod briefing;
 mod chat_mcp;
 mod command_loop;
 mod driver;
@@ -128,6 +130,7 @@ mod worktree_branch;
 
 use crate::telemetry::catalog::{AgentFailure, AgentFailureClass, AgentKind, AgentStage};
 use ask_rules::session_meta;
+use briefing::{send_briefed, Briefing, Channel};
 use close::*;
 use command_loop::*;
 use driver::*;
@@ -2545,6 +2548,9 @@ impl AcpManager {
             listed
                 .sessions
                 .retain(|info| !persistence.is_temporary_session(&info.session_id.0));
+        }
+        for info in &mut listed.sessions {
+            info.title = info.title.as_deref().and_then(title_without_note);
         }
         Ok(listed)
     }

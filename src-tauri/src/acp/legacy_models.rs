@@ -21,7 +21,7 @@
 use agent_client_protocol::schema::v1::{
     SessionConfigKind, SessionConfigOption, SessionConfigOptionCategory,
 };
-use agent_client_protocol::{Agent, ConnectionTo, JsonRpcRequest, JsonRpcResponse, UntypedMessage};
+use agent_client_protocol::{Agent, ConnectionTo, JsonRpcResponse, UntypedMessage};
 use serde_json::Value;
 
 use crate::acp::events::{models_from_config_options, SessionModel, SessionModelState};
@@ -156,24 +156,21 @@ pub(crate) fn resolve_models(
     }
 }
 
-/// Send a typed `session/new|load|resume` request as raw JSON-RPC and return
-/// the typed response (parsed from the raw `Value` exactly as the SDK would,
-/// so agent/parse error behavior is unchanged) together with the legacy
-/// `models` list the typed response type cannot carry.
-pub(crate) async fn send_with_legacy_models<Req>(
+/// Send a `session/new|load|resume` request as raw JSON-RPC, since it may carry
+/// a field the typed schema does not know, and return the typed response
+/// (parsed from the raw `Value` exactly as the SDK would, so agent/parse error
+/// behavior is unchanged) together with the legacy `models` list the typed
+/// response type cannot carry.
+pub(crate) async fn send_with_legacy_models<Res: JsonRpcResponse>(
     cx: &ConnectionTo<Agent>,
-    request: Req,
-) -> Result<WithLegacyModels<Req::Response>, agent_client_protocol::Error>
-where
-    Req: JsonRpcRequest,
-{
-    let method = request.method().to_string();
-    let message = request.to_untyped_message()?;
+    message: UntypedMessage,
+) -> Result<WithLegacyModels<Res>, agent_client_protocol::Error> {
+    let method = message.method.clone();
     let sent_at = std::time::Instant::now();
     let value = cx.send_request(message).block_task().await?;
     let agent_elapsed = sent_at.elapsed();
     let legacy = legacy_models_from_value(&value);
-    let response = <Req::Response as JsonRpcResponse>::from_value(&method, value)?;
+    let response = Res::from_value(&method, value)?;
     Ok(WithLegacyModels {
         response,
         legacy,

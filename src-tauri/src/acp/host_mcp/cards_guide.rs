@@ -1,6 +1,7 @@
 //! How an agent writes cards: the `openui` blocks of a reply that Troupe draws
-//! as tables, charts, inputs and forms. Served by `read_cards_guide`, only to
-//! chats that start while the user has cards on.
+//! as tables, charts, inputs and forms. Served by `read_cards_guide` in
+//! every chat, because cards can be turned on while one is running. Only the
+//! instructions of a chat with cards on tell the agent to use it.
 //!
 //! The Markdown lives in `resources/cards-guide/`. Its component and function
 //! lists come from OpenUI (MIT, `LICENSE-openui.txt` there) and must name what
@@ -15,11 +16,11 @@ const SETTING: &str = "openUiCards";
 const SETTINGS_KEY: &str = "shared/lww/settings/app";
 
 /// Names the tool, for a chat with cards on. Part of the instructions' budget.
-pub const INSTRUCTIONS: &str = "Cards: an `openui` code block in your reply draws as a live card \
-with charts, tables, inputs and forms. When the user would compare, calculate, choose or explore \
-something, call `read_cards_guide` first, then write one. Otherwise answer in Markdown.";
+pub const INSTRUCTIONS: &str = "Cards: an `openui` code block in your reply draws as a live card. \
+For data, a comparison, a calculation, a choice or a form, call `read_cards_guide`, then write \
+one without being asked. Otherwise answer in Markdown.";
 
-pub const DESCRIPTION: &str = "How to write a card in your reply: a fenced `openui` block that \
+pub const DESCRIPTION: &str = "Only when Troupe says cards are on. How to write a card in your reply: a fenced `openui` block that \
 Troupe draws with charts, tables, inputs, forms and drawings. Call it with no topic before your \
 first card in a session: it returns the language, the rules and the list of topics. Then read \
 `tool` for a card the user works with, or `report` for one that shows findings, and `functions` \

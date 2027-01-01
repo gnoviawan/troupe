@@ -678,7 +678,7 @@ fn without_a_host_the_browser_tool_is_advertised_fail_closed() {
     }
 }
 
-const HOST_TOOLS: [&str; 32] = [
+const HOST_TOOLS: [&str; 33] = [
     "ask_user",
     "mcp_install",
     "message_parent",
@@ -698,6 +698,7 @@ const HOST_TOOLS: [&str; 32] = [
     "list_started_chats",
     "plan",
     "read_canvas_guide",
+    "read_cards_guide",
     "read_chat",
     "send_to_chat",
     "set_session_title",
@@ -1354,15 +1355,46 @@ fn the_caller_waits_longer_than_the_host_may_save_a_proposal() {
     assert!(PROPOSAL_SAVED_WITHIN < waits);
 }
 
-/// Cards are taught only to a chat that may write them.
+/// Cards can go on while a chat is running, so the guide is always there. Only
+/// a chat that may write cards is told to read it.
 #[tokio::test]
-async fn the_cards_guide_is_served_only_with_cards_on() {
-    let served = |tools: Vec<serde_json::Value>| {
-        tools.iter().any(|tool| tool["name"] == "read_cards_guide")
-    };
-    assert!(!served(list_tools(handshake_config()).await));
-    let config = ChildConfig { cards: true, ..handshake_config() };
-    assert!(served(list_tools(config).await));
+async fn the_cards_guide_is_served_to_every_chat_and_named_only_with_cards_on() {
+    let tools = list_tools(handshake_config()).await;
+    assert!(tools.iter().any(|tool| tool["name"] == "read_cards_guide"));
     assert!(!crate::acp::host_mcp::session_instructions(false).contains("read_cards_guide"));
     assert!(crate::acp::host_mcp::session_instructions(true).contains("read_cards_guide"));
+}
+
+/// Every tool the contract names has to exist, or the agent looks for nothing.
+#[tokio::test]
+async fn the_contract_names_only_served_tools() {
+    let tools = list_tools(handshake_config()).await;
+    let words = crate::acp::host_mcp::contract::contract(true);
+    let named: Vec<&str> = words
+        .split('`')
+        .skip(1)
+        .step_by(2)
+        .filter(|word| word.contains('_') && !word.contains('('))
+        // The parent describes these to the child, and none runs here.
+        .filter(|word| *word != "comu_guide")
+        .collect();
+    assert!(named.len() >= 9, "{named:?}");
+    for name in named {
+        assert!(tools.iter().any(|tool| tool["name"] == name), "{name} is not served");
+    }
+}
+
+/// A client may ask the user, or a second model, about a tool that says nothing
+/// about what it changes. That held up `set_session_title` in Codex.
+#[tokio::test]
+async fn the_everyday_tools_say_that_they_destroy_nothing() {
+    let tools = list_tools(handshake_config()).await;
+    for name in ["plan", "set_session_title", "ask_user", "mcp_install"] {
+        let tool = tools.iter().find(|tool| tool["name"] == name).expect(name);
+        let hints = &tool["annotations"];
+        assert!(
+            hints["readOnlyHint"] == true || hints["destructiveHint"] == false,
+            "{name}: {hints}"
+        );
+    }
 }
