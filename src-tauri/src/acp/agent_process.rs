@@ -39,7 +39,7 @@ use crate::acp::v2_bridge::wire::{self, LineSink, Lines, Offer};
 mod bounded_lines;
 mod spare_null;
 mod stderr;
-mod stdio_env;
+pub(crate) mod stdio_env;
 
 use stderr::drain_stderr;
 use stdio_env::apply_stdio_env;
