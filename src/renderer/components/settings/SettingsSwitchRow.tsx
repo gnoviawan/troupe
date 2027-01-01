@@ -10,6 +10,7 @@ interface SettingsSwitchRowProps {
   description?: string
   checked: boolean
   disabled?: boolean
+  className?: string
   onToggle: (enabled: boolean) => void
 }
 
@@ -20,6 +21,7 @@ export function SettingsSwitchRow({
   description,
   checked,
   disabled,
+  className,
   onToggle
 }: SettingsSwitchRowProps): React.JSX.Element {
   // Phone: the iPhone-size switch (51x31) a thumb can hit; desktop keeps 36x20.
@@ -32,6 +34,7 @@ export function SettingsSwitchRow({
       description={description}
       layout="inline"
       disabled={disabled}
+      className={className}
     >
       <Switch
         id={id}

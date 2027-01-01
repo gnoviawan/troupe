@@ -7,13 +7,14 @@ use ui::overlay::FieldMenu as _;
 use std::collections::{BTreeMap, BTreeSet};
 
 use model::selector::{SupportedEntry, resolve_catalog_entries};
+use model::settings::acp_v2;
 use model::settings::agents::{self as rules, CheckReason, CtaStatus, Origin, Registry, Step, ToastTone, Updates};
 use rune::{El, TextEdit, col, row, text};
 use serde_json::{Value, json};
 use theme::Tokens;
 use troupe_protocol::ws::{WsError, WsRequestType};
 use ui::overlay::{ConfirmDialog, ConfirmVariant, ToastKind};
-use ui::settings::{StatusTone, card, described, filter, status_word};
+use ui::settings::{StatusTone, card, described, filter, status_word, switch_row};
 use ui::type_::{MONO_XS, TEXT_SM_MEDIUM, TEXT_XS};
 use ui::{Button, ButtonSize, ButtonVariant, Input};
 
@@ -601,6 +602,9 @@ fn agent_row(s: &State, t: &'static Tokens, entry: &SupportedEntry, drift: &rule
     if let Some(expected) = rules::manual_expected(entry, catalog) {
         body = body.child(text(expected).key("expected").font(MONO_XS).color(c.muted_foreground).wrap().mt(4.0));
     }
+    if acp_v2::is_offered(&entry.id) {
+        body = body.child(acp_v2_switch(s, t, entry));
+    }
     if rules::is_custom(entry)
         && let Some(config) = &entry.config
     {
@@ -634,6 +638,23 @@ fn agent_row(s: &State, t: &'static Tokens, entry: &SupportedEntry, drift: &rule
         .items_start()
         .child(tile)
         .child(body)
+}
+
+/// `AcpV2Switch`.
+fn acp_v2_switch(s: &State, t: &'static Tokens, entry: &SupportedEntry) -> El {
+    let agents = s.settings.get(acp_v2::SETTING);
+    let on = acp_v2::is_on(agents, &entry.config_id);
+    let next = acp_v2::with(agents, &entry.config_id, !on);
+    let help = format!(
+        "Talk to {} with the next version of the Agent Client Protocol. Applies the next time the agent starts.",
+        entry.agent_name
+    );
+    switch_row(t, &format!("acp-v2-{}", entry.id), "ACP v2 (preview)", &help, on, move |e| {
+        e.on_press(move |s: &mut State| s.set_setting(acp_v2::SETTING, next.clone()))
+    })
+    .px(0.0)
+    .pt(8.0)
+    .pb(0.0)
 }
 
 /// `AgentPathEditor`: the binary's path, Save path and (for a registry agent) Clear saved path.
