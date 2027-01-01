@@ -90,11 +90,12 @@ fn no_spelling_of_a_path_leads_off_the_list() {
     const PIECES: [&str; 13] = ["/", ".", "..", "%2e", "%2F", "\\", "?", "#", "server", "oauth", "s", "call", "projects"];
     let listed = |folders: &[String]| {
         let names: Vec<&str> = folders.iter().map(String::as_str).collect();
-        match names[..] {
-            ["fs" | "projects" | "skills", ..] | ["mcp-servers", "call", ..] => true,
-            ["mcp-servers", "oauth", "start" | "complete" | "status" | "disconnect", ..] => true,
-            _ => false,
-        }
+        matches!(
+            names[..],
+            ["fs" | "projects" | "skills", ..]
+                | ["mcp-servers", "call", ..]
+                | ["mcp-servers", "oauth", "start" | "complete" | "status" | "disconnect", ..]
+        )
     };
     let (mut paths, mut allowed) = (0u32, 0u32);
     for start in ["", "/fs", "/projects", "/skills", "/mcp-servers", "/mcp-servers/call"] {
