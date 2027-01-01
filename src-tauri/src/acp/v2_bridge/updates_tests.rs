@@ -14,7 +14,7 @@ fn what_v1_has_no_words_for_is_dropped() {
         "_vendor/new",
         "",
     ] {
-        let told = bridge.from_agent(update("s", json!({ "sessionUpdate": kind, "x": 1 })));
+        let told = bridge.agent_says(update("s", json!({ "sessionUpdate": kind, "x": 1 })));
         assert!(told.is_empty(), "{kind}");
     }
     for broken in [
@@ -32,7 +32,7 @@ fn what_v1_has_no_words_for_is_dropped() {
         ),
         update("s", json!({ "sessionUpdate": "state_update" })),
     ] {
-        assert!(bridge.from_agent(broken.clone()).is_empty(), "{broken}");
+        assert!(bridge.agent_says(broken.clone()).is_empty(), "{broken}");
     }
 }
 
@@ -44,7 +44,7 @@ fn a_cleared_or_unknown_tool_call_field_reads_as_v1() {
         call.as_object_mut()
             .unwrap()
             .extend(fields.as_object().unwrap().clone());
-        bridge.from_agent(update("s", call))[0]["params"]["update"].clone()
+        bridge.agent_says(update("s", call))[0]["params"]["update"].clone()
     };
     let text =
         |text: &str| json!({ "type": "content", "content": { "type": "text", "text": text } });
@@ -75,14 +75,14 @@ fn a_content_chunk_sends_the_whole_content_again() {
     let call = json!({
         "sessionUpdate": "tool_call_update", "toolCallId": "t", "content": [text("a")],
     });
-    bridge.from_agent(update("s", call));
+    bridge.agent_says(update("s", call));
     for (added, whole) in [("b", vec!["a", "b"]), ("c", vec!["a", "b", "c"])] {
         let chunk = json!({
             "sessionUpdate": "tool_call_content_chunk", "toolCallId": "t", "content": text(added),
         });
         let whole: Vec<Value> = whole.into_iter().map(text).collect();
         assert_eq!(
-            bridge.from_agent(update("s", chunk)),
+            bridge.agent_says(update("s", chunk)),
             [update(
                 "s",
                 json!({
@@ -103,7 +103,7 @@ fn a_permission_without_a_tool_call_still_says_what_it_asks() {
             .as_object_mut()
             .unwrap()
             .extend(more.as_object().unwrap().clone());
-        let told = bridge.from_agent(request(9, "session/request_permission", params));
+        let told = bridge.agent_says(request(9, "session/request_permission", params));
         assert_eq!(told[0]["params"]["options"], options);
         told[0]["params"]["toolCall"].clone()
     };
@@ -130,7 +130,7 @@ fn a_whole_message_after_its_chunks_adds_only_the_rest() {
     let mut tell = |kind: &str, content: Value| -> Vec<String> {
         let message = json!({ "sessionUpdate": kind, "messageId": "m", "content": content });
         bridge
-            .from_agent(update("s", message))
+            .agent_says(update("s", message))
             .iter()
             .map(|told| {
                 assert_eq!(
@@ -162,7 +162,7 @@ fn a_checklist_is_shown_until_it_is_removed() {
     });
     let shown = |status: &str, content: &str| json!({ "content": content, "priority": "medium", "status": status });
     assert_eq!(
-        bridge.from_agent(update(
+        bridge.agent_says(update(
             "s",
             json!({ "sessionUpdate": "plan_update", "plan": plan })
         )),
@@ -180,9 +180,9 @@ fn a_checklist_is_shown_until_it_is_removed() {
             json!({ "sessionUpdate": "plan_removed", "planId": plan }),
         )
     };
-    assert!(bridge.from_agent(removed("another")).is_empty());
+    assert!(bridge.agent_says(removed("another")).is_empty());
     assert_eq!(
-        bridge.from_agent(removed("p")),
+        bridge.agent_says(removed("p")),
         [update(
             "s",
             json!({ "sessionUpdate": "plan", "entries": [] })
@@ -199,7 +199,7 @@ fn usage_carries_what_did_not_change() {
             .as_object_mut()
             .unwrap()
             .extend(fields.as_object().unwrap().clone());
-        bridge.from_agent(update("s", usage))
+        bridge.agent_says(update("s", usage))
     };
     assert!(
         tell(json!({ "used": 5 })).is_empty(),
