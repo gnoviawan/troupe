@@ -73,7 +73,7 @@ async fn choosing_a_signed_out_account_leaves_the_store_unchanged() {
     assert_eq!(
         strip_signed_out_tag(&error),
         Some(
-            "The Codex account \"Work\" is not signed in. Sign in to it in Settings → Provider, then choose it again."
+            "The Codex account \"Work\" is not signed in. Sign in to it in Settings → Accounts, then choose it again."
         )
     );
     assert!(service

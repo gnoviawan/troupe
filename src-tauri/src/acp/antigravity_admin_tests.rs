@@ -22,7 +22,7 @@ fn run(service: &AntigravityAgentService, args: &[&str]) -> ExitCode {
 #[test]
 fn the_login_hint_points_to_the_troupe_ui() {
     let hint = login_hint();
-    assert!(hint.contains("Settings → Provider → Antigravity"), "{hint}");
+    assert!(hint.contains("Settings → Accounts → Antigravity"), "{hint}");
     assert!(
         !hint.contains("troupe-server antigravity account login"),
         "{hint}"
