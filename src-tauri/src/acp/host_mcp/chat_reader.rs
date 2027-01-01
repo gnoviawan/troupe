@@ -214,6 +214,23 @@ pub async fn last_reply(
     .map_err(|error| ReadChatError::Failed(error.to_string()))
 }
 
+/// The newest assistant message of `chat_id`, read from the end of what it
+/// saved only. `None` also when it cannot be read.
+pub(crate) async fn newest_answer(
+    persistence: &Arc<SessionPersistence>,
+    chat_id: &str,
+) -> Option<String> {
+    /// A turn may end with many messages of other kinds.
+    const TAIL: usize = 20;
+    // What is not saved yet is missing then, and that is all.
+    let _ = persistence.flush_session(chat_id).await;
+    let metadata = persistence.metadata(chat_id).ok()?;
+    let records = persistence.replay_tail_async(chat_id.to_string(), TAIL);
+    let records = records.await.ok()?;
+    let newest = tokio::task::spawn_blocking(move || newest_reply(&metadata, &records));
+    newest.await.ok().flatten()
+}
+
 /// The newest assistant message of the turn `turn_id` in `chat_id`, or `None`
 /// when the turn left none: an earlier turn's reply is never answered.
 pub async fn turn_reply(
@@ -388,18 +405,17 @@ pub(crate) fn names(
         .project_id
         .as_deref()
         .and_then(|id| registry?.get(id).map(|project| project.name));
-    let agent = metadata
-        .stable_agent_namespace
-        .as_deref()
-        .and_then(|namespace| namespace.strip_prefix("config:"))
-        .and_then(|config_id| {
-            crate::automation::service::installed()?
-                .engine()
-                .agents()
-                .resolve(config_id)
-                .map(|config| config.name)
-        });
+    let agent = agent_name(metadata.stable_agent_namespace.as_deref());
     Names { project, agent }
+}
+
+/// The name of the agent that a saved `namespace` stands for, if this host has
+/// launched it.
+pub(crate) fn agent_name(namespace: Option<&str>) -> Option<String> {
+    let id = namespace?.strip_prefix("config:")?;
+    let service = crate::automation::service::installed()?;
+    let config = service.engine().agents().resolve(id);
+    config.map(|config| config.name)
 }
 
 #[cfg(test)]

@@ -72,6 +72,7 @@ pub(super) fn call_words(tool: &Object) -> String {
     match ours.as_deref() {
         Some("crew_hand_off") => return "asking a teammate".to_owned(),
         Some("crew_look_back") => return "looking through earlier work".to_owned(),
+        Some("crew_projects") => return "looking at the projects".to_owned(),
         Some("crew_skill_read") => return "looking up how to do it".to_owned(),
         Some("crew_note_change") => return "updating notes".to_owned(),
         Some("crew_skill_save") => return "writing down how to do it".to_owned(),

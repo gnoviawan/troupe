@@ -478,6 +478,38 @@ Each setting saves on its own, with the revision the host last answered with. A 
 
 The `initiative` watch starts when Today, Crew Settings, About a member or the own chat of a teammate who began an idea alone opens, never at boot, so the tab is whole in its first frame. An older host shows neither block on Today, the tab says "Your computer has an older Troupe" and the Settings page has its own line. Snapshot scenes: `crew-ideas`, `crew-ideas-starting`, `crew-ideas-notes`, `crew-ideas-menu`, `crew-ideas-edit`, `crew-ideas-hard`, `crew-looking-around`, `crew-idea-marker`, `crew-initiative`, `crew-initiative-quiet`, `crew-initiative-hours`, `crew-initiative-light`, `crew-initiative-limit`, `crew-initiative-limits`, `crew-initiative-unasked`, `crew-initiative-plan-unknown`, `crew-initiative-failing`, `crew-initiative-muted`, `crew-initiative-look`, `crew-settings-initiative`, `crew-offers`, `crew-offers-view-only`, `crew-offers-answered`, `crew-done-alone`, `crew-done-alone-menu`, `crew-done-alone-page` and `crew-initiative-own`.
 
+## Projects the crew knows
+
+A person picks the projects that everybody in the crew knows. Nothing is picked by itself. A project that was not picked is never named to a teammate, neither in what it is told nor by a tool.
+
+**What app and computer say to each other**
+
+- The Crew view has `projects: [<project id>]`, in the order the person picked them, and no such field while there are none. At most 12. They are the ids of the projects list; the view says nothing else about them.
+- `takesProjects: true` in the view says that this computer takes the list. An older one says nothing and knows no such request, so the app keeps the older page there.
+- `crew_projects_set` with `{ "projects": ["<id>", …] }` replaces the whole list and answers `{ "projects": […] }`, as it is now. It is idempotent: the same list again changes nothing. An empty list takes all away. An id that is there twice counts once.
+- A device that may not approve adds no project, as it gives no folder: `APPROVE_NOT_ALLOWED`. It may take some away, and change their order.
+- Refusals, each one sentence that a page can show: `CREW_PROJECTS_LIMIT` "The crew can know 12 projects. Take one away first." and `CREW_PROJECT_UNKNOWN` "This project is not in Troupe any more." for an id that is new in the list and that the computer has no project for. One that was picked before and is gone since may stay in the list, so an app can take away another one.
+- `crew_member_upsert` changes nothing of it, and a teammate's own `worksIn` stays as it is. What a teammate knows is both, the crew's first and each project once. Wherever `worksIn` counts, a project of the crew counts for everybody: its folder opens with the session, and a teammate who gets one of the crew's projects in `worksIn` too has not got more.
+
+**What a teammate is told** comes with a turn, in a block that nobody sees: of each project the name and the folder, the branch and how many files changed, whether there is an AGENTS.md or a CLAUDE.md to read first, and the chats there that work, wait for the person or ended in the last 48 hours, with title, AI, state and id. It is 3 KB at most, and what has no room is counted. It is told once, and again when a project was picked, went or moved, when its branch changed, and when a chat began, ended or waits. More or fewer changed files alone don't tell it again. For the rest there is the tool `crew_projects`.
+
+What is never in it: a chat of the crew itself, one the person archived or deleted, and whatever looks like a password or a key. Of such a title it says that it is left out.
+
+| What is so | What the teammate reads |
+|---|---|
+| the project was taken out of Troupe | "1 project that the user picked is not in Troupe any more." |
+| it was archived | "The user archived it." and nothing of what goes on there |
+| it has no folder | "It has no folder." |
+| its folder is gone, or its disk | "Its folder is not there right now." |
+| it is the person's whole home folder | "It is the user's whole home folder, so it is not opened for you." |
+| its folder belongs to Troupe or holds passwords | "Its folder is closed to you." |
+| the computer does not let Troupe open it | "This computer does not let Troupe open its folder." |
+| the disk or git did not answer in half a second | what was known last, "as of 14:05", or "Troupe has not seen its folder yet." |
+
+**The tool `crew_projects`** gives the same fresh. With the name or the id of one project it gives more: the last answer of each chat in short, the newest commits, the changed files by name and the automations that run. It only reads, asks nobody and starts nothing. A whole chat is read with `read_chat`.
+
+**Where the answer is read.** A teammate brings up a project, a folder or a chat only when it helps with what was asked. In an answer that goes to a phone messenger it does so only when the person asked about it there, because others may see that screen.
+
 ## Apps
 
 Crew Settings → Apps lists the MCP servers of the user's computer as apps. **Installed** shows what is in, **All** searches the MCP catalog; there are no categories, because the catalog has none. A card carries one state: On with the teammates who use the app, Add, Sign in, Not answering, or Off. A card shows the catalog's title without the words of our trade ("Canva MCP" is Canva, `model::crew_apps::plain_name`). The registry keeps that title beside the server's saved name (`google-calendar`), and a server the user renames shows its own name. An app without a logo gets its letter on a tile in the app's own bright colour (`model::crew_apps::KNOWN_TINTS`), or in one of eight quiet ones that its name always gets. The letter is white, and black where white can't be read. Google's apps have the letter of their own word: S for Google Sheets. A card opens a side sheet with the sign-in and a switch per teammate, which edits that teammate's `mcpServers`. Under a teammate on "Without asking" the row says "Uses it without asking", or "Would use it without asking" while the switch is off. The last step of an install has the same rows.

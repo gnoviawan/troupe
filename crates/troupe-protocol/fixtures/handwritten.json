@@ -2235,6 +2235,19 @@
   },
   {
     "file": "ws-request.json",
+    "name": "crew_projects_set",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_projects.rs",
+    "frame": {
+      "id": "req-crew_projects_set",
+      "type": "crew_projects_set",
+      "payload": {
+        "projects": ["fixture-proj-a", "fixture-proj-b"]
+      }
+    }
+  },
+  {
+    "file": "ws-request.json",
     "name": "crew_group_upsert",
     "_handwritten": true,
     "source": "src-tauri/src/web/ws/crew.rs",
@@ -2616,6 +2629,33 @@
           "ana": "You answer customer email kindly.\n"
         },
         "readOnly": false
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_projects_set",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_projects.rs",
+    "frame": {
+      "id": "req-crew_projects_set",
+      "ok": true,
+      "payload": {
+        "projects": ["fixture-proj-a", "fixture-proj-b"]
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_projects_set.limit",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_projects.rs",
+    "frame": {
+      "id": "req-crew_projects_set",
+      "ok": false,
+      "err": {
+        "code": "CREW_PROJECTS_LIMIT",
+        "message": "The crew can know 12 projects. Take one away first."
       }
     }
   },
@@ -3013,7 +3053,9 @@
           "ana": "You answer customer email kindly.\n",
           "ben": ""
         },
+        "projects": ["fixture-proj-a"],
         "takesFolders": true,
+        "takesProjects": true,
         "readOnly": false
       }
     }
