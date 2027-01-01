@@ -260,6 +260,40 @@ fn a_refusal_for_the_current_attach_loses_the_terminal() {
     assert!(matches!(&out[..], [Output::Lost { terminal_id, .. }] if terminal_id == "term-1"));
 }
 
+/// A host after an update can answer in a way this client can't read. The request ends all the
+/// same, and says that nobody knows whether it ran.
+#[test]
+fn a_terminal_reply_no_type_reads_still_ends_its_request() {
+    for (reply, result) in [
+        (json!({ "success": true }), Ok(Value::Null)),
+        (json!({ "success": "no", "code": "NEW_CODE", "error": "why" }), Err("NEW_CODE")),
+        (json!({ "success": false }), Err("OUTCOME_UNKNOWN")),
+        (json!({}), Err("OUTCOME_UNKNOWN")),
+    ] {
+        let mut host = Host::new();
+        host.connect();
+        let kind = troupe_protocol::terminal::WebTerminalRequestType::CommandEditorSubmit;
+        host.step(Event::Command(Command::Call { call: 7, kind, payload: json!({}), ledgered: false }));
+        let mut frame = reply.clone();
+        frame["id"] = host.request("command_editor_submit")["id"].clone();
+        let out = host.frame(frame);
+        let [Output::Reply { call: 7, result: got }] = &out[..] else { panic!("{reply}: {out:?}") };
+        assert_eq!(got.as_ref().map_err(|error| error.code.as_str()), result.as_ref().map_err(|code| *code), "{reply}");
+    }
+}
+
+/// The terminal's output came before the answer: it is attached.
+#[test]
+fn an_attach_answered_without_data_still_counts() {
+    let mut host = Host::new();
+    host.connect();
+    let id = host.attach();
+    assert_eq!(host.frame(json!({ "id": id, "success": true })), vec![]);
+    let sent = host.sent.len();
+    host.frame(json!({ "type": "gap", "terminalId": "term-1", "lastSeq": 3 }));
+    assert_eq!(host.sent.len(), sent + 1, "and it can ask for what it missed");
+}
+
 /// The app attaches a lost terminal again from where its output stands, or the text would show twice.
 #[test]
 fn a_lost_terminal_says_where_its_output_stands() {

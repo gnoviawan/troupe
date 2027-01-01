@@ -280,7 +280,19 @@ function recordSubmit(
   logSubmit(`submit reply: result=${result}`)
   if (result === 'PreWrite' || result === 'NotStarted') {
     if (current.phase !== 'Submitting') return false
-    write(ctx, id, { ...current, mode: 'Editor', phase: 'AtPrompt', committedSubmit: false })
+    const refused = { ...current, phase: 'AtPrompt', committedSubmit: false } as const
+    // A full-screen program keeps the keys. Its end opens the editor, as when it
+    // starts over a mounted one.
+    write(
+      ctx,
+      id,
+      refused.alternateScreen
+        ? {
+            ...refused,
+            heldPromptGeneration: refused.heldPromptGeneration ?? refused.promptGeneration
+          }
+        : { ...refused, mode: 'Editor' }
+    )
     return true
   }
   if (result === 'Partial') {
