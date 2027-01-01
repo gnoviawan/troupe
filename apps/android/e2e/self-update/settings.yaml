@@ -1,0 +1,9 @@
+# From Home to the Updates section of Settings.
+appId: ${APP_ID}
+---
+- runFlow: ../flows/common/open-settings.yaml
+- scrollUntilVisible:
+    element: "About"
+    direction: DOWN
+- waitForAnimationToEnd
+- assertVisible: "Update automatically"

@@ -27,9 +27,10 @@ import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
  * Settings, one page: who you are, then the computer with its name on top, then this phone, then help.
  *
  * @param rows the rows that open a page, with what stands at their end; a link that is not in it has no row
+ * @param updates a section of its own in a build that updates itself
  */
 @Composable
-fun SettingsScreen(state: SettingsUiState, rows: Map<SettingsLink, SettingsRow>, onEvent: (SettingsEvent) -> Unit) {
+fun SettingsScreen(state: SettingsUiState, rows: Map<SettingsLink, SettingsRow>, updates: @Composable () -> Unit = {}, onEvent: (SettingsEvent) -> Unit) {
     var choosingTheme by rememberSaveable { mutableStateOf(false) }
     Box(Modifier.fillMaxSize()) {
         SettingsPageFrame(SettingsCopy.TITLE, onBack = { onEvent(SettingsEvent.Back) }) {
@@ -72,6 +73,8 @@ fun SettingsScreen(state: SettingsUiState, rows: Map<SettingsLink, SettingsRow>,
                     onClick = { onEvent(SettingsEvent.OpenDictationLanguage) },
                 )
             }
+
+            updates()
 
             SectionLabel(SettingsCopy.HELP, top = 20.dp)
             SheetRow(SettingsCopy.REPORT_BUG, icon = TroupeIcons.Bug, chevron = true, onClick = { onEvent(SettingsEvent.OpenBugReport) })

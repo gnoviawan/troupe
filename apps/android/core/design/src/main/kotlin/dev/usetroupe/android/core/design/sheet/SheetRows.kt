@@ -22,14 +22,17 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -73,6 +76,8 @@ import dev.usetroupe.android.core.design.sizeOf
  * @param warning the pick is a risk: words and icon in `warning`, and [subtitle] says why
  * @param reason why the row is not [enabled], in place of [subtitle]. A row that is off says why
  * @param end a control of its own after the value: a `TroupeSwitch`, a small button
+ * @param action a small button that is what the row is for: before [end], or under the words when the text is large or the phone narrow
+ * @param turnsInto what else the row can say while it is on the screen: it has the room for that from the start, so nothing moves
  * @param onLongClickLabel what a long press does, for a screen reader ("Project actions")
  */
 @Composable
@@ -91,6 +96,8 @@ fun SheetRow(
     warning: Boolean = false,
     reason: String? = null,
     end: (@Composable () -> Unit)? = null,
+    action: (@Composable () -> Unit)? = null,
+    turnsInto: List<RowWords> = emptyList(),
     onLongClick: (() -> Unit)? = null,
     onLongClickLabel: String? = null,
     onClick: (() -> Unit)? = null,
@@ -126,9 +133,15 @@ fun SheetRow(
         enabled = enabled,
         danger = danger,
         warning = warning,
+        action = action,
+        turnsInto = turnsInto,
         end = end,
     )
 }
+
+/** The title and the subtitle of a [SheetRow]. */
+@Immutable
+data class RowWords(val title: String, val subtitle: String)
 
 /**
  * A [SheetRow] that is one switch: a tap anywhere on it turns it over, and a screen reader reads the
@@ -190,6 +203,7 @@ private fun RowBody(
     danger: Boolean = false,
     warning: Boolean = false,
     action: (@Composable () -> Unit)? = null,
+    turnsInto: List<RowWords> = emptyList(),
     end: (@Composable () -> Unit)? = null,
 ) {
     val colors = TroupeTheme.colors
@@ -236,8 +250,14 @@ private fun RowBody(
                 icon != null -> Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(20.dp))
             }
             Column(Modifier.weight(1f)) {
-                NameLine(title, nameStyle, ink)
-                if (subtitle != null) Text(subtitle.annotated(), style = second, color = colors.mutedForeground, maxLines = subtitleLines, overflow = TextOverflow.Ellipsis)
+                Box {
+                    turnsInto.forEach { NameLine(it.title, nameStyle, Color.Transparent, Modifier.clearAndSetSemantics {}) }
+                    NameLine(title, nameStyle, ink)
+                }
+                Box {
+                    turnsInto.forEach { Text(it.subtitle, Modifier.clearAndSetSemantics {}, style = second, color = Color.Transparent, maxLines = subtitleLines) }
+                    if (subtitle != null) Text(subtitle.annotated(), style = second, color = colors.mutedForeground, maxLines = subtitleLines, overflow = TextOverflow.Ellipsis)
+                }
                 if (valueUnder && value != null) Text(value.annotated(), style = second, color = colors.mutedForeground)
                 if (actionUnder && action != null) Box(Modifier.padding(top = 8.dp)) { action() }
             }

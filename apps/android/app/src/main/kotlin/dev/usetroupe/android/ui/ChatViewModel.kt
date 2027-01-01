@@ -1432,6 +1432,7 @@ class ChatViewModel(
             // A pick or a skip can take the place of words.
             else -> return if (question.submitting) Unit else keepAnswer(ws, id, question)
         }
+        if (values != null) outbox?.submits(question.requestId)
         local.update { it.answersAgain().copy(questions = it.questions.with(question.copy(submitting = true))) }
         viewModelScope.launch {
             val asked = transcriptModel()?.pendingQuestions?.firstOrNull { it.questionId == question.requestId }

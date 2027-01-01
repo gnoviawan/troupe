@@ -1,0 +1,26 @@
+# The person does not wait for the version ${NEXT}.
+appId: ${APP_ID}
+---
+- runFlow: ../flows/common/workspace.yaml
+- runFlow: settings.yaml
+- runFlow:
+    when:
+      visible: "Check now"
+    commands:
+      - tapOn: "Check now"
+- extendedWaitUntil:
+    visible: "Version ${NEXT} is ready"
+    timeout: 90000
+- takeScreenshot: 07-by-hand-ready
+- tapOn: "Update now"
+# Android 11 and older ask.
+- runFlow:
+    when:
+      platform: Android
+      true: ${SDK < 31}
+    commands:
+      - extendedWaitUntil:
+          visible: "(?i)update|install"
+          timeout: 30000
+      - takeScreenshot: 08-android-asks-to-update
+      - tapOn: "(?i)update|install"

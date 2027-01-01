@@ -13,6 +13,7 @@ on:
     types: [opened, synchronize, reopened]
     branches: [feat/android]
     paths:
+      - '.github/scripts/android-nightly-json.sh'
       - '.github/workflows/android-e2e.yml'
       - 'apps/android/**'
       - 'tests/e2e/fake-longrun-agent.ts'
@@ -32,7 +33,7 @@ on:
   workflow_dispatch:
     inputs:
       flows:
-        description: 'Flow names in apps/android/e2e/flows, space separated, or terminal-live. Empty runs every flow but the picture tour (tour-*), and terminal-live.'
+        description: 'Flow names in apps/android/e2e/flows, space separated, or terminal-live, or self-update. Empty runs every flow but the picture tour (tour-*), and terminal-live.'
         default: ''
         type: string
 
@@ -180,7 +181,7 @@ jobs:
 
   apk:
     name: Build the staging APK
-    if: ${{ github.event_name != 'push' }}
+    if: ${{ github.event_name != 'push' && inputs.flows != 'self-update' }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     defaults:
@@ -231,12 +232,32 @@ jobs:
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
       any: ${{ steps.plan.outputs.any }}
+      self-update: ${{ steps.self-update.outputs.apis }}
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
           sparse-checkout: apps/android/e2e
+          fetch-depth: 2
+
+      # The update of the nightly by itself takes three builds and half an hour, so a pull request runs
+      # it only when it changes how that works. By name it runs on all three.
+      - name: Whether the nightly updates itself
+        id: self-update
+        env:
+          EVENT: ${{ github.event_name }}
+          FLOWS: ${{ inputs.flows }}
+        run: |
+          apis='[]'
+          if [ "$EVENT" = pull_request ]; then
+            if git diff --name-only HEAD^1 HEAD | grep -qE '^(apps/android/app/src/selfUpdate/|apps/android/app/src/main/kotlin/dev/usetroupe/android/updates/|apps/android/e2e/self-update|\.github/scripts/android-nightly-json\.sh)'; then
+              apis='[34]'
+            fi
+          elif [[ " $FLOWS " == *" self-update "* ]]; then
+            apis='[30, 34, 36]'
+          fi
+          echo "apis=$apis" | tee -a "$GITHUB_OUTPUT"
 
       - name: Test the split
         run: python3 apps/android/e2e/shards_test.py
@@ -355,6 +376,137 @@ jobs:
           path: |
             ${{ runner.temp }}/android-e2e-out/
             !${{ runner.temp }}/android-e2e-out/*/*.png
+          if-no-files-found: warn
+
+  # Three versions of the nightly with one key, which look for the next one on the runner.
+  update-apks:
+    name: Build three versions of the nightly
+    needs: [plan]
+    if: ${{ needs.plan.outputs.self-update != '[]' && github.event_name != 'push' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: apps/android
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-read-only: true
+
+      - name: Assemble the staging APK three times
+        run: |
+          mkdir -p "$RUNNER_TEMP/apks"
+          n=0
+          for name in a b c; do
+            n=$((n + 1))
+            ./gradlew :app:assembleStaging "-Ptroupe.versionCode=$((9000 + n))" "-Ptroupe.buildNumber=$((8000 + n))" \
+              "-Ptroupe.commit=${GITHUB_SHA:0:7}" -Ptroupe.updateFeed=http://10.0.2.2:8191
+            cp app/build/outputs/apk/staging/app-staging.apk "$RUNNER_TEMP/apks/$name.apk"
+          done
+
+      - name: Upload the three APKs
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: android-e2e-update-apks
+          path: ${{ runner.temp }}/apks/
+          if-no-files-found: error
+          retention-days: 3
+
+  self-update:
+    name: The nightly updates itself (API ${{ matrix.api }})
+    needs: [plan, server, update-apks]
+    if: ${{ needs.plan.outputs.self-update != '[]' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        api: ${{ fromJSON(needs.plan.outputs.self-update) }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 50
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Install Linux runtime libraries
+        run: bash apps/android/e2e/packages.sh libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libdbus-1-dev
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.3.x
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Download troupe-server
+        uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
+        with:
+          name: android-e2e-troupe-server
+          path: ${{ runner.temp }}/server
+
+      - name: Download the three APKs
+        uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
+        with:
+          name: android-e2e-update-apks
+          path: ${{ runner.temp }}/apks
+
+      - name: Install Maestro
+        run: |
+          curl -fsSL "https://get.maestro.mobile.dev" | bash
+          echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Update on the emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        env:
+          TROUPE_SERVER_BIN: ${{ runner.temp }}/server/troupe-server
+          APKS: ${{ runner.temp }}/apks
+          E2E_OUT: ${{ runner.temp }}/self-update
+        with:
+          api-level: ${{ matrix.api }}
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          cores: 4
+          ram-size: 4096M
+          disable-animations: true
+          emulator-options: ${{ env.EMULATOR_OPTIONS }}
+          script: chmod +x "$TROUPE_SERVER_BIN" && bash apps/android/e2e/self-update.sh
+
+      - name: Job summary
+        if: ${{ always() }}
+        run: |
+          { echo '```'; cat "$RUNNER_TEMP/self-update/timeline.txt" || echo "It did not start."; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload pictures and logs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: self-update-api-${{ matrix.api }}
+          path: |
+            ${{ runner.temp }}/self-update/
+            !${{ runner.temp }}/self-update/feed/*.apk
           if-no-files-found: warn
 
   # One table of every flow across the shards, and the evidence under the artifact names the

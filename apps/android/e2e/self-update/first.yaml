@@ -1,0 +1,29 @@
+# A fresh install that may not install apps: a paired computer, words typed on Home and not sent, and
+# what the app says about the version ${NEXT} that is out.
+appId: ${APP_ID}
+---
+- runFlow: ../flows/common/paired.yaml
+- tapOn: "Start a task"
+- inputText: "Kept over the update"
+- runScript:
+    file: ../flows/scripts/control.js
+    env:
+      PATH_AND_QUERY: /wait?ms=2000
+- runFlow: ../flows/common/workspace.yaml
+- extendedWaitUntil:
+    visible: "Version ${NEXT} is out"
+    timeout: 20000
+- assertVisible: "Kept over the update"
+- takeScreenshot: 01-home-line
+- runFlow: settings.yaml
+- assertVisible: "Version ${NEXT} is out"
+- takeScreenshot: 02-settings-not-allowed
+- tapOn: "Allow updates"
+- extendedWaitUntil:
+    visible: "(?i).*Allow from this source.*"
+    timeout: 15000
+- takeScreenshot: 03-android-asks
+- back
+- extendedWaitUntil:
+    visible: "Allow updates"
+    timeout: 15000

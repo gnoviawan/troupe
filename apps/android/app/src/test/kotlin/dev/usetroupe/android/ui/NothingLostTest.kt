@@ -1254,6 +1254,71 @@ class NothingLostTest {
         assertEquals("write the release notes", after.field.text)
     }
 
+    /** An update ends the app, so it waits while something typed is on its way. */
+    @Test
+    fun theAppIsNotDoneWhileAMessageIsOnItsWay() = runTest(main.dispatcher) {
+        val app = App(this, computer("c2"))
+        app.open("c2")
+        assertFalse(app.keeper.unfinished)
+        app.on(ComposerEvent.DraftChanged(ComposerDraft("did it")))
+        assertTrue("the disk does not have it yet", app.keeper.unfinished)
+        app.passes()
+        assertFalse("a draft can wait for good", app.keeper.unfinished)
+        app.send("did it get there")
+        app.passes()
+        assertTrue("the computer has not said that it has it", app.keeper.unfinished)
+        app.then { app.ws.has("c2", app.ws.promptFlow("c2").value.turnId!!.value, "did it get there") }
+        app.passes()
+        assertFalse(app.keeper.unfinished)
+    }
+
+    @Test
+    fun theAppIsNotDoneWhileAMessageWaitsForItsTurn() = runTest(main.dispatcher) {
+        val app = App(this, computer().apply { works("c2", "t-now") })
+        app.open("c2")
+        app.send("first")
+        app.passes()
+        assertTrue(app.keeper.unfinished)
+    }
+
+    @Test
+    fun theAppIsNotDoneWhileAnAgentStarts() = runTest(main.dispatcher) {
+        val up = CompletableDeferred<Unit>()
+        val app = App(this, computer().apply { agentStart = up::await; newChatResult = NewChatResult.Failed("spawn_failed", "npx not found") })
+        app.startChat("p-web", "write the release notes")
+        app.passes()
+        assertTrue(app.keeper.unfinished)
+        app.then { up.complete(Unit) }
+        app.passes()
+        assertEquals("write the release notes", app.homeField)
+        assertFalse("its words are a draft again", app.keeper.unfinished)
+    }
+
+    @Test
+    fun theAppIsDoneWithAnAnswerThatIsNotSubmitted() = runTest(main.dispatcher) {
+        val app = App(this, computer("c2"), questionOf = twoSteps)
+        app.open("c2")
+        app.then { app.ws.asksInWords("c2") }
+        app.send("the blue one")
+        app.passes()
+        assertEquals("the blue one", app.card.ownWords().text)
+        assertFalse(app.keeper.unfinished)
+    }
+
+    @Test
+    fun theAppIsDoneWithAMessageThatWaitsForItsPerson() = runTest(main.dispatcher) {
+        val before = App(this, computer().apply { works("c2", "t-now") })
+        before.open("c2")
+        before.send("first")
+        before.kill()
+
+        val after = App(this, computer("c2").apply { unreadable += "c2" })
+        after.open("c2")
+        after.passes()
+        assertTrue(after.chat.composer.value.queue.single().doubt)
+        assertFalse(after.keeper.unfinished)
+    }
+
     /** The agent of [chat] asks something that is answered in the person's own words. */
     private fun FakeWorkspace.asksInWords(chat: String) {
         val flow = transcriptOf(chat)

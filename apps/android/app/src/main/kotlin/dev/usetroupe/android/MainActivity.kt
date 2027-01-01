@@ -50,6 +50,7 @@ import dev.usetroupe.android.ui.SettingsViewModel
 import dev.usetroupe.android.ui.ShellMapping
 import dev.usetroupe.android.ui.ShellViewModel
 import dev.usetroupe.android.ui.TerminalViewModel
+import dev.usetroupe.android.updates.LocalAppUpdates
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -160,6 +161,7 @@ class MainActivity : ComponentActivity() {
                     LocalDictationSettings provides c.dictation,
                     LocalMediaLoader provides vms.chat.mediaLoader,
                     LocalDarkBars provides darkBars,
+                    LocalAppUpdates provides (application as TroupeApplication).updates,
                 ) {
                     TroupeApp(
                         vms = vms,
