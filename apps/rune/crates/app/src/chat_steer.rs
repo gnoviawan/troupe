@@ -28,7 +28,7 @@ impl State {
             // Nothing else ever runs in it.
             return self.command(WsRequestType::CancelPrompt, payload, failed);
         }
-        if matches!(self.session.status, Status::Connecting | Status::Reconnecting { .. } | Status::HostOffline) {
+        if self.session.status != Status::Live {
             log::warn!("[chat] the link is down; a stop that names no turn was not sent");
             return self.toast_error(STOP_FAILED, "");
         }
