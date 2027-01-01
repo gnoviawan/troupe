@@ -12,6 +12,8 @@ import { check, commitOfBuild, compareBuildNumbers, distribute, plan } from './t
 const pair = generateKeyPairSync('ec', { namedCurve: 'P-256' })
 const P8 = pair.privateKey.export({ type: 'pkcs8', format: 'pem' })
 const NOW = Date.parse('2027-02-01T20:00:00Z')
+const KEY_ID = '2X9R4HXF34'
+const ISSUER_ID = '57246542-96fe-1a63-e053-0824d011072a'
 const HOUR = 60 * 60 * 1000
 const DAY = 24 * HOUR
 const APP = {
@@ -135,7 +137,7 @@ function world(setup = {}) {
       clock += ms
     },
     say: (line) => said.push(line),
-    fetch: async (url, { method = 'GET', body } = {}) => {
+    fetch: async (url, { method = 'GET', body, headers } = {}) => {
       const { hostname, pathname, searchParams } = new URL(url)
       if (hostname === 'api.github.com') {
         const workflow_runs = Object.entries(runs)
@@ -148,7 +150,7 @@ function world(setup = {}) {
       requests.push({ name, query: searchParams, body: parsed })
       const entry = table[name]
       if (!entry) return Response.json(refuse(404, 'NOT_FOUND', name).body, { status: 404 })
-      const answer = typeof entry === 'function' ? entry(searchParams, parsed) : entry
+      const answer = typeof entry === 'function' ? entry(searchParams, parsed, headers) : entry
       return answer.status
         ? Response.json(answer.body, { status: answer.status })
         : Response.json(answer)
@@ -157,6 +159,12 @@ function world(setup = {}) {
   const sent = (name) => requests.filter((r) => r.name === name).map((r) => r.body)
   return { io, said, sent, text: () => said.join('\n') }
 }
+
+const claims = (token) => JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString())
+
+/** Apple's side of a key: it refuses the team token, and answers the individual one with this. */
+const teamTokenRefused = (toIndividual) => (_query, _body, headers) =>
+  claims(headers.Authorization).sub === 'user' ? toIndividual : refuse(401, 'NOT_AUTHORIZED')
 
 test('the token is an ES256 JWT that Apple can verify and that lives under 20 minutes', () => {
   const token = createToken({ keyId: 'K', issuerId: 'I', key: readKey(P8) }, 1000)
@@ -173,6 +181,11 @@ test('the token is an ES256 JWT that Apple can verify and that lives under 20 mi
     ),
     true
   )
+})
+
+test('the token of an individual key has the subject "user" and no issuer', () => {
+  const token = createToken({ keyId: 'K', key: readKey(P8) }, 1000)
+  assert.deepEqual(claims(token), { sub: 'user', iat: 1000, exp: 1900, aud: 'appstoreconnect-v1' })
 })
 
 test('a read is tried again when Apple is busy, a refusal is not', async () => {
@@ -241,7 +254,11 @@ test('check accepts secrets pasted with spaces and newlines around them', async 
 })
 
 for (const [name, answer, words] of [
-  ['a refused key', refuse(401, 'NOT_AUTHORIZED'), /MISSING: The key does not work/],
+  [
+    'a key that may not list apps',
+    refuse(403, 'FORBIDDEN_ERROR', 'no'),
+    /MISSING: The key may not do this\. Apple answered 403/
+  ],
   [
     'an agreement that only a person can accept',
     refuse(403, 'FORBIDDEN.REQUIRED_AGREEMENTS_MISSING_OR_EXPIRED'),
@@ -254,6 +271,142 @@ for (const [name, answer, words] of [
     assert.match(text(), words)
   })
 }
+
+/** The lines of a check in which Apple refuses the team token, after the four "is set" lines. */
+async function refusedCheck(env, toIndividual = refuse(401, 'NOT_AUTHORIZED')) {
+  const { io, said, sent } = world({
+    env: { ASC_KEY_ID: KEY_ID, ASC_ISSUER_ID: ISSUER_ID, ...env },
+    answers: { 'GET /v1/apps': teamTokenRefused(toIndividual) }
+  })
+  assert.equal(await check(io), null)
+  const text = said.join('\n')
+  for (const value of [...Object.values(io.env).slice(0, 4), KEY_ID, ISSUER_ID]) {
+    assert.ok(!text.includes(value.trim()), 'the public log holds a secret')
+  }
+  return { lines: said.slice(4), asked: sent('GET /v1/apps').length }
+}
+
+const CORRECT_IT = '- NOTE: Apple refuses the key. Correct the above and run the check again.'
+const NOT_A_KEY_ID = '- MISSING: a usable ASC_KEY_ID: it must be 10 letters or digits, but it '
+const NOT_AN_ISSUER_ID =
+  '- MISSING: a usable ASC_ISSUER_ID: it must be a UUID, 36 characters with dashes, but it '
+
+for (const [name, env, lines] of [
+  [
+    'the two ids swapped',
+    { ASC_KEY_ID: ISSUER_ID, ASC_ISSUER_ID: KEY_ID },
+    [
+      '- MISSING: a usable ASC_KEY_ID: it holds a UUID, which is what an Issuer ID looks like. It looks swapped with ASC_ISSUER_ID.',
+      '- MISSING: a usable ASC_ISSUER_ID: it holds 10 letters or digits, which is what a Key ID looks like. It looks swapped with ASC_KEY_ID.'
+    ]
+  ],
+  [
+    'an Issuer ID as the key id',
+    { ASC_KEY_ID: ISSUER_ID },
+    [`${NOT_A_KEY_ID}holds a UUID, which is what an Issuer ID looks like.`]
+  ],
+  [
+    'the Team ID as the key id',
+    { ASC_KEY_ID: 'TEAMID1234' },
+    [
+      '- MISSING: a usable ASC_KEY_ID: it holds the same value as APPLE_TEAM_ID. The Key ID is another one.'
+    ]
+  ],
+  [
+    'a file name as the key id',
+    { ASC_KEY_ID: `AuthKey_${KEY_ID}.p8` },
+    [`${NOT_A_KEY_ID}holds a file name. The Key ID is only the part between AuthKey_ and .p8.`]
+  ],
+  [
+    'quotes around the key id',
+    { ASC_KEY_ID: `"${KEY_ID}"` },
+    [`${NOT_A_KEY_ID}has quotes, spaces or line breaks in it. The rest looks right.`]
+  ],
+  [
+    'the .p8 text as the key id',
+    { ASC_KEY_ID: P8 },
+    [`${NOT_A_KEY_ID}holds the text of a .p8 file.`]
+  ],
+  ['a key id that is too short', { ASC_KEY_ID: 'SHORT' }, [`${NOT_A_KEY_ID}is too short.`]],
+  [
+    'a key id with another sign in it',
+    { ASC_KEY_ID: '2X9R4-XF34' },
+    [`${NOT_A_KEY_ID}holds something else.`]
+  ],
+  [
+    'the Team ID as the issuer',
+    { ASC_ISSUER_ID: 'TEAMID1234' },
+    [
+      '- MISSING: a usable ASC_ISSUER_ID: it holds the same value as APPLE_TEAM_ID. The Issuer ID is a UUID, 36 characters with dashes.'
+    ]
+  ],
+  [
+    'the key id as the issuer',
+    { ASC_ISSUER_ID: KEY_ID },
+    [
+      `${NOT_AN_ISSUER_ID}holds 10 letters or digits, which is what a Key ID or a Team ID looks like.`
+    ]
+  ],
+  [
+    'a space inside the issuer',
+    { ASC_ISSUER_ID: ISSUER_ID.replace('-', '- ') },
+    [`${NOT_AN_ISSUER_ID}has quotes, spaces or line breaks in it. The rest looks right.`]
+  ]
+]) {
+  test(`check finds ${name}`, async () => {
+    assert.deepEqual((await refusedCheck(env)).lines, [...lines, CORRECT_IT])
+  })
+}
+
+for (const [name, answer] of [
+  ['gives the list', { data: [] }],
+  ['answers 403', refuse(403, 'FORBIDDEN_ERROR')]
+]) {
+  test(`check asks for a Team Key when Apple ${name} to the token of an individual key`, async () => {
+    const { lines } = await refusedCheck({}, answer)
+    assert.equal(lines.length, 1)
+    assert.match(
+      lines[0],
+      /^- MISSING: a Team Key\. ASC_KEY_ID and ASC_KEY_P8 belong together, but Apple takes them only as an individual key/
+    )
+  })
+}
+
+test('an individual key is found also when the issuer is wrong', async () => {
+  const { lines } = await refusedCheck({ ASC_ISSUER_ID: 'none' }, { data: [APP] })
+  assert.equal(lines[0], `${NOT_AN_ISSUER_ID}is too short.`)
+  assert.match(lines[1], /^- MISSING: a Team Key\./)
+})
+
+test('check lists what is left when Apple refuses both tokens, and asks only twice', async () => {
+  const { lines, asked } = await refusedCheck({})
+  assert.equal(lines.length, 1)
+  assert.match(lines[0], /refuses this one as a team key and as an individual key/)
+  assert.match(lines[0], /ASC_KEY_P8 is the file of another key than ASC_KEY_ID/)
+  assert.match(lines[0], /The key was revoked/)
+  assert.match(lines[0], /ASC_ISSUER_ID is from another account/)
+  assert.equal(asked, 2)
+})
+
+test('check claims nothing about the key when Apple fails on the individual token', async () => {
+  const { lines } = await refusedCheck({}, refuse(503, 'UNAVAILABLE'))
+  assert.deepEqual(lines, [
+    '- MISSING: a key that Apple accepts. Apple refuses this one as a team key, and gave no clear answer to whether it is an individual key. Run the check again.'
+  ])
+})
+
+test('check names a wrong id together with a broken .p8 text', async () => {
+  const { io, said } = world({ env: { ASC_KEY_ID: ISSUER_ID, ASC_KEY_P8: 'AuthKey_X.p8' } })
+  assert.equal(await check(io), null)
+  assert.match(said[4], /MISSING: a usable ASC_KEY_ID: .* holds a UUID/)
+  assert.match(said.at(-1), /MISSING: a usable ASC_KEY_P8/)
+})
+
+test('an id of an unknown shape is fine when Apple accepts it', async () => {
+  const { io, text } = world({ env: { ASC_KEY_ID: 'NEWSHAPE-1234' } })
+  assert.equal((await check(io)).id, 'app1')
+  assert.doesNotMatch(text(), /ASC_KEY_ID:/)
+})
 
 test('check reports a weak key and a missing app record together', async () => {
   const { io, text } = world({

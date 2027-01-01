@@ -30,11 +30,12 @@ export function readKey(p8) {
   return key
 }
 
+/** A team key signs with its issuer. Without an `issuerId` this is the token of an individual key. */
 export function createToken({ keyId, issuerId, key }, nowSeconds) {
   const part = (value) => Buffer.from(JSON.stringify(value)).toString('base64url')
   const head = part({ alg: 'ES256', kid: keyId, typ: 'JWT' })
   const body = part({
-    iss: issuerId,
+    ...(issuerId === undefined ? { sub: 'user' } : { iss: issuerId }),
     iat: nowSeconds,
     exp: nowSeconds + TOKEN_SECONDS,
     aud: 'appstoreconnect-v1'
