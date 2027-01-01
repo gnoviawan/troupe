@@ -1123,6 +1123,95 @@ async fn start_failure_detail_embeds_the_masked_stderr_tail() {
     assert!(classify_spawn_error(&error).is_none(), "{error}");
 }
 
+/// Troupe quits while an agent is still starting. The start is refused, and the
+/// agent's process ends with the host instead of running on with nobody to stop it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_that_is_still_starting_when_the_host_ends_does_not_stay() {
+    let Some(python) = find_python() else {
+        assert_eq!(
+            std::env::var(SKIP_ENV).as_deref(),
+            Ok("1"),
+            "this test needs python3 or python on PATH"
+        );
+        return;
+    };
+    let _serial = TIMEOUT_TEST_LOCK.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    // It answers `initialize` only once told to, and then ignores that its input closes.
+    let script = "import json, os, sys, time\n\
+        ask = json.loads(sys.stdin.readline())\n\
+        folder = sys.argv[1]\n\
+        with open(os.path.join(folder, 'pid.part'), 'w') as f: f.write(str(os.getpid()))\n\
+        os.rename(os.path.join(folder, 'pid.part'), os.path.join(folder, 'pid'))\n\
+        while not os.path.exists(os.path.join(folder, 'answer')): time.sleep(0.01)\n\
+        print(json.dumps({'jsonrpc': '2.0', 'id': ask['id'], 'result': {\n\
+            'protocolVersion': 1, 'agentCapabilities': {}, 'authMethods': []}}), flush=True)\n\
+        time.sleep(600)\n";
+    let config = AgentConfig {
+        config_id: None,
+        name: "slow-start".to_string(),
+        command: python.to_string(),
+        args: vec![
+            "-c".to_string(),
+            script.to_string(),
+            dir.path().to_string_lossy().into_owned(),
+        ],
+        env: std::collections::HashMap::new(),
+        allow_terminal: false,
+    };
+    let acp = Arc::new(AcpManager::new(vec![]));
+    let start = {
+        let (acp, config) = (acp.clone(), config.clone());
+        tokio::spawn(async move { acp.spawn(config).await })
+    };
+    let pid_file = dir.path().join("pid");
+    tokio::time::timeout(RUN_TIMEOUT, async {
+        while !pid_file.exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the agent is asked to initialize");
+
+    acp.kill_all_checked().await.expect("the host ends");
+    std::fs::write(dir.path().join("answer"), "").unwrap();
+    let refused = tokio::time::timeout(RUN_TIMEOUT, start)
+        .await
+        .expect("the start ends")
+        .expect("start joined")
+        .map(|outcome| outcome.agent_id)
+        .expect_err("a start that ends after the host is refused");
+    assert!(refused.contains("process is shutting down"), "{refused}");
+    assert!(acp.list_agents().is_empty(), "nobody would stop it");
+
+    #[cfg(target_os = "linux")]
+    {
+        let pid = std::fs::read_to_string(&pid_file).unwrap();
+        // A zombie has died and only waits to be reaped.
+        let runs = || {
+            std::fs::read_to_string(format!("/proc/{pid}/stat"))
+                .is_ok_and(|stat| !stat.contains(") Z"))
+        };
+        tokio::time::timeout(RUN_TIMEOUT, async {
+            while runs() {
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .expect("its process ends");
+    }
+
+    // The next one is refused before anything runs.
+    std::fs::remove_file(&pid_file).unwrap();
+    let refused = acp
+        .spawn(config)
+        .await
+        .map(|outcome| outcome.agent_id)
+        .expect_err("no start after the end");
+    assert!(refused.contains("process is shutting down"), "{refused}");
+    assert!(!pid_file.exists(), "it never ran");
+}
+
 /// A wedged agent hits the idle deadline: typed timeout → `timeout`
 /// terminator (not `error`), still exactly one, and the next prompt is
 /// accepted.
