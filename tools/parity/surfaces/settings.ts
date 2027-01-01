@@ -15,6 +15,26 @@ const pref = (id: string, name: string, text: string, settled: Check[] = []): Su
   steps: [DASHBOARD, PREFERENCES, step('c-page', [page(name)], [...see(text), ...settled])]
 })
 
+const AGENTS_PAGE = pref(
+  'ai-agents',
+  'Agents',
+  'The agents Troupe can start, and how long their chats may run.'
+)
+
+/** The Agents page, then the ACP v2 switch of one agent, off and on. */
+const ACP_V2_SWITCH: Surface = {
+  ...AGENTS_PAGE,
+  steps: [
+    ...AGENTS_PAGE.steps,
+    step(
+      'd-one-agent',
+      [click(css('input[aria-label="Filter agents"]')), type('codex')],
+      see('ACP v2 (preview)')
+    ),
+    step('e-acp-v2-on', [click(label('ACP v2 (preview)', 'switch'))], see('ACP v2 (preview)'))
+  ]
+}
+
 const openProjectSettings = [
   rclick(css('[data-testid="project-item-matrix-beta"]')),
   click(label('Settings', 'menuitem'))
@@ -104,7 +124,7 @@ export const SETTINGS: Surface[] = [
   ),
   pref('terminal', 'Terminal', 'How terminals draw text, and what new terminals start with.'),
   pref('terminal-profiles', 'Profiles', 'No terminal profiles'),
-  pref('ai-agents', 'Agents', 'The agents Troupe can start, and how long their chats may run.'),
+  ACP_V2_SWITCH,
   pref(
     'subagents',
     'Sub-agents',
