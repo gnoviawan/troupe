@@ -35,6 +35,7 @@ pub mod github;
 pub mod image_zoom;
 pub mod import_chats;
 pub mod link_previews;
+pub mod log_ids;
 pub mod login_terminal;
 pub mod new_project;
 pub mod notify;

@@ -7,6 +7,7 @@
 //! request. Session events are judged against the cursor so the app sees each
 //! seq once and in order; a hole installs a snapshot instead of waiting.
 
+use model::log_ids::redact_session_id;
 use std::collections::{BTreeMap, BTreeSet};
 
 use rune_core::machine::{Attempt, Effects};
@@ -1267,7 +1268,7 @@ impl WsClient {
         };
         let payload = match result {
             Err(e) if e.code == WsErrorCode::Stale.as_str() => {
-                log::info!("[client] session {session_id} cursor is stale; installing a snapshot");
+                log::info!("[client] session {session_id} cursor is stale; installing a snapshot", session_id = redact_session_id(&session_id));
                 return self.recover(socket, &session_id, held, fx);
             }
             Err(error) => return self.lose(session_id, error, fx),
@@ -1291,7 +1292,8 @@ impl WsClient {
                 .is_some_and(|e| *e != reply.log_epoch)
         {
             log::info!(
-                "[client] session {session_id} log epoch changed under the cursor; installing a snapshot"
+                "[client] session {session_id} log epoch changed under the cursor; installing a snapshot",
+                session_id = redact_session_id(&session_id)
             );
             *cursor = Cursor::default();
             return self.recover(socket, &session_id, held, fx);
@@ -1371,7 +1373,7 @@ impl WsClient {
     }
 
     fn lose(&mut self, session_id: String, error: WsError, fx: &mut Fx) {
-        log::warn!("[client] session {session_id} refused: {}", error.code);
+        log::warn!("[client] session {session_id} refused: {}", error.code, session_id = redact_session_id(&session_id));
         self.sessions.remove(&session_id);
         fx.push(Effect::Output(Output::SessionLost { session_id, error }));
     }
@@ -1423,7 +1425,7 @@ impl WsClient {
             Sync::Live => {}
         }
         let Some(seq) = item.seq() else {
-            log::info!("[client] session {session_id} gap frame; installing a snapshot");
+            log::info!("[client] session {session_id} gap frame; installing a snapshot", session_id = redact_session_id(&session_id));
             return self.recover(socket, session_id, Held::default(), fx);
         };
         match session.cursor.judge(seq) {
@@ -1431,7 +1433,8 @@ impl WsClient {
             Verdict::Gap => {
                 log::info!(
                     "[client] session {session_id} seq {seq} after {}; installing a snapshot",
-                    session.cursor.last_seq.max(session.cursor.head_seq)
+                    session.cursor.last_seq.max(session.cursor.head_seq),
+                    session_id = redact_session_id(&session_id)
                 );
                 let mut held = Held::default();
                 held.push(item);

@@ -2,6 +2,7 @@
 //! send (`set_mode`, `set_model`, `set_config_option`), the saved picks a model pick reads
 //! first, and the wait for the agent to advertise its options again after a model switch.
 
+use model::log_ids::redact_session_id;
 use client::CallId;
 use model::acp::{Effect, Event, RunId};
 use serde_json::{Value, json};
@@ -309,14 +310,14 @@ impl State {
                 let Host::Chat(session) = host else { return self.launcher_mode_pick(host, mode_id) };
                 // An armed switch takes the pick for its target (`handleSetMode`).
                 if self.armed_config(session).is_some() {
-                    log::info!("[composer] chat {session} picks mode {mode_id} for its switch");
+                    log::info!("[composer] chat {session} picks mode {mode_id} for its switch", session = redact_session_id(&session));
                     match serde_json::from_value(serde_json::json!({ "modeId": mode_id })) {
                         Ok(picks) => self.acp_step(Event::SetSwitchPendingOption(session.clone(), picks)),
                         Err(e) => log::warn!("[composer] unreadable switch pick: {e}"),
                     }
                     return;
                 }
-                log::info!("[composer] chat {session} mode: {mode_id}");
+                log::info!("[composer] chat {session} mode: {mode_id}", session = redact_session_id(&session));
                 self.acp_step(Event::SetMode(session.clone(), mode_id));
             }
         }

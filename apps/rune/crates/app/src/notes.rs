@@ -10,6 +10,7 @@ use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+use model::log_ids::{redact_in, redact_session_id};
 use model::notes::{self, NoteColor, NoteKind, ThreadNote};
 use rune::TextEdit;
 use serde_json::{Value, json};
@@ -264,11 +265,11 @@ impl State {
                     return;
                 }
                 if self.session.chat.notes.unsaved.remove(&chat) {
-                    log::warn!("[notes] reading {chat} to save a change failed: {}: {}", e.code, e.message);
+                    log::warn!("[notes] reading {chat} to save a change failed: {}: {}", e.code, redact_in(&e.message, &chat), chat = redact_session_id(&chat));
                     self.toast_error("Failed to save notes", &e.message);
                     return;
                 }
-                log::warn!("[notes] reading {chat} failed: {}: {}", e.code, e.message);
+                log::warn!("[notes] reading {chat} failed: {}: {}", e.code, redact_in(&e.message, &chat), chat = redact_session_id(&chat));
                 self.session.chat.notes.unreadable.insert(chat.clone());
             }
         }
@@ -309,7 +310,7 @@ impl State {
             }
             (Ok(_), None) => {}
             (Err(e), _) => {
-                log::warn!("[notes] writing {chat} failed: {}: {}", e.code, e.message);
+                log::warn!("[notes] writing {chat} failed: {}: {}", e.code, redact_in(&e.message, &chat), chat = redact_session_id(&chat));
                 self.toast_error("Failed to save notes", &e.message);
             }
         }
