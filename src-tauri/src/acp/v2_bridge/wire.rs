@@ -81,7 +81,7 @@ pub(crate) fn bridged(taken: Taken, outgoing: LineSink, mut incoming: Lines) -> 
     let Taken { mut bridge, early } = taken;
     let (to_host, mut ready) = futures::channel::mpsc::unbounded::<String>();
     for message in early {
-        pass_on(&to_host, bridge.from_agent(message));
+        pass_on(&to_host, bridge.agent_says(message));
     }
     let bridge = Arc::new(Mutex::new(bridge));
 
@@ -89,7 +89,7 @@ pub(crate) fn bridged(taken: Taken, outgoing: LineSink, mut incoming: Lines) -> 
     let outgoing = futures::sink::unfold(outgoing, move |mut outgoing, line: String| {
         let lines = match serde_json::from_str(&line) {
             Ok(message) => {
-                let out = sink_bridge.lock().from_host(message);
+                let out = sink_bridge.lock().host_says(message);
                 pass_on(&sink_to_host, out.to_host);
                 out.to_agent.iter().map(Value::to_string).collect()
             }
@@ -109,7 +109,7 @@ pub(crate) fn bridged(taken: Taken, outgoing: LineSink, mut incoming: Lines) -> 
         }
         match incoming.poll_next_unpin(cx) {
             Poll::Ready(Some(Ok(line))) => match serde_json::from_str(&line) {
-                Ok(message) => pass_on(&to_host, bridge.lock().from_agent(message)),
+                Ok(message) => pass_on(&to_host, bridge.lock().agent_says(message)),
                 Err(_) => return Poll::Ready(Some(Ok(line))),
             },
             other => return other,

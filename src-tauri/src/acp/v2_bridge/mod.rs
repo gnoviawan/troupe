@@ -149,7 +149,7 @@ impl Bridge {
     }
 
     /// One message of the host.
-    pub(crate) fn from_host(&mut self, mut message: Value) -> Out {
+    pub(crate) fn host_says(&mut self, mut message: Value) -> Out {
         let Some(method) = message["method"].as_str().map(str::to_owned) else {
             return Out::agent(message);
         };
@@ -250,7 +250,7 @@ impl Bridge {
     }
 
     /// One message of the agent: what the host reads instead.
-    pub(crate) fn from_agent(&mut self, mut message: Value) -> Vec<Value> {
+    pub(crate) fn agent_says(&mut self, mut message: Value) -> Vec<Value> {
         match message["method"].as_str() {
             None => self.answered(message),
             Some("session/update") => self.updated(message),

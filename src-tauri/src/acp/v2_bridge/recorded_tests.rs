@@ -37,7 +37,7 @@ fn replay(recording: &str) -> Replayed {
     for mut line in lines {
         let message = line["m"].take();
         if line["from"] == "agent" {
-            replayed.to_host.extend(bridge.from_agent(message));
+            replayed.to_host.extend(bridge.agent_says(message));
             continue;
         }
         if let Some(method) = message["method"].as_str() {
@@ -45,7 +45,7 @@ fn replay(recording: &str) -> Replayed {
                 .asked
                 .push((message["id"].clone(), method.to_owned()));
         }
-        let out = bridge.from_host(message);
+        let out = bridge.host_says(message);
         replayed.to_host.extend(out.to_host);
         replayed.to_agent.extend(out.to_agent);
     }
