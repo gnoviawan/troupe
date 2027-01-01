@@ -398,7 +398,7 @@ describe('ShellRail', () => {
 
       const footer = settings.parentElement as HTMLElement
       // 12px start: the first 32px button is centred on the icon column (x = 28).
-      expect(footer).toHaveClass('gap-0.5', 'pl-3', 'pr-1.5', 'pt-1', 'pb-2')
+      expect(footer).toHaveClass('gap-0.5', 'pl-3', 'pt-1', 'pb-2')
       // Only Collapse all sits at the right end; Theme and Shortcuts stay at the left.
       const end = footer.querySelector('.flex-1') as HTMLElement
       expect(within(end).getAllByRole('button')).toEqual([

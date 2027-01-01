@@ -88,10 +88,12 @@ impl State {
         let open: Vec<&'static str> = sections.iter().copied().filter(|id| !self.rail_section_folded(id)).collect();
         if !open.is_empty() {
             log::info!("[rail] collapse all sections ({})", open.len());
+            // A section can open again without its header: a failed save, or another device.
+            let before = std::mem::take(&mut self.rail.reopen_sections);
             for id in &open {
                 self.set_rail_section_open(id, false);
             }
-            self.rail.reopen_sections = open;
+            self.rail.reopen_sections = sections.into_iter().filter(|id| open.contains(id) || before.contains(id)).collect();
             return;
         }
         let mut reopen = std::mem::take(&mut self.rail.reopen_sections);

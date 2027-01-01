@@ -101,7 +101,7 @@ function CollapseSectionsButton(): React.JSX.Element {
       >
         <ChevronsDownUp size={14} />
       </RailButton>
-      <span aria-hidden="true" className="w-2 shrink" />
+      <span aria-hidden="true" className="w-3.5 shrink" />
     </div>
   )
 }
@@ -164,9 +164,7 @@ export function RailFooter({
       }}
       className={cn(
         'flex shrink-0 items-center',
-        collapsed
-          ? 'flex-col-reverse items-start gap-1 py-1.5 pl-3'
-          : 'gap-0.5 pb-2 pl-3 pr-1.5 pt-1',
+        collapsed ? 'flex-col-reverse items-start gap-1 py-1.5 pl-3' : 'gap-0.5 pb-2 pl-3 pt-1',
         RAIL_BLOCK_FADE_CLASS
       )}
       data-testid="rail-footer"

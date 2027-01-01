@@ -141,6 +141,11 @@ export function setRailSectionFolded(section: RailSectionId, folded: boolean): v
   if (!shared) logRailEvent(`section ${section} fold kept on this device (no shared layout)`)
 }
 
+/** A section folded or unfolded by its own header: Show sections again opens every section. */
+export function forgetCollapsedSections(): void {
+  useLocalSectionFolds.setState({ reopen: [] })
+}
+
 export interface AllRailSectionsFold {
   /** No section is open. */
   folded: boolean
@@ -179,7 +184,10 @@ export function useAllRailSectionsFold(): AllRailSectionsFold {
     if (open.length > 0) {
       logRailEvent(`collapse all sections (${open.length})`)
       for (const section of open) setOpen(section, false)
-      useLocalSectionFolds.setState({ reopen: open })
+      // A section can open again without its header: a failed save, or another device.
+      useLocalSectionFolds.setState({
+        reopen: sections.filter((section) => open.includes(section) || reopen.includes(section))
+      })
       return
     }
     const known = reopen.filter((section) => sections.includes(section))

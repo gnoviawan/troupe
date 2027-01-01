@@ -2,6 +2,8 @@
 //! `ProjectSidebar.test.tsx` cover React).
 
 use client::ws::Output;
+use model::sidebar_layout::Op;
+use model::sidebar_layout::ops::FoldTarget;
 use rune::{Key, KeyEvent, Mods, Runtime};
 use serde_json::{Value, json};
 use troupe_protocol::ws::WsWatchName;
@@ -169,6 +171,24 @@ fn show_sections_again_opens_every_section_after_a_header_press() {
     let mut rt = runtime_with(shared_layout_state(1), (1280.0, 800.0));
     for key in ["rail-section-toggle-quick-chats", "rail-collapse-sections", "rail-section-toggle-projects", "rail-section-toggle-projects", "rail-collapse-sections"] {
         tap(&mut rt, key);
+        settle(&mut rt);
+    }
+    assert_eq!(element(&rt, "rail-section-toggle-projects").expanded, Some(true));
+    assert_eq!(element(&rt, "rail-section-toggle-quick-chats").expanded, Some(true));
+}
+
+/// A fold whose save failed, or another device, opens a section with no press on its header.
+#[test]
+fn collapsing_again_keeps_the_sections_the_first_press_folded() {
+    let mut rt = runtime_with(shared_layout_state(1), (1280.0, 800.0));
+    tap(&mut rt, "rail-collapse-sections");
+    settle(&mut rt);
+    rt.update(|s, _| {
+        s.sidebar_apply(Op::SetCollapsed { target: FoldTarget::Section, id: "projects".into(), collapsed: false });
+    });
+    settle(&mut rt);
+    for _ in 0..2 {
+        tap(&mut rt, "rail-collapse-sections");
         settle(&mut rt);
     }
     assert_eq!(element(&rt, "rail-section-toggle-projects").expanded, Some(true));

@@ -4,6 +4,7 @@ import { TooltipProvider } from '@/components/ui/tooltip'
 import { useProjectStore } from '@/stores/project-store'
 import { useShellLayoutStore } from '@/stores/shell-layout-store'
 import { useSidebarLayoutStore } from '@/stores/sidebar-layout-store'
+import { SSHSectionChevron } from '../ssh/SSHSectionChevron'
 import { RailFooter } from './RailFooter'
 import { type RailDensity, RailDensityProvider } from './rail/rail-density'
 import { useRailFilterStore } from './rail/rail-filter'
@@ -11,6 +12,10 @@ import { setRailSectionFolded, useLocalSectionFolds } from './rail/rail-folds'
 
 const tauri = vi.hoisted(() => ({ on: false }))
 vi.mock('@/lib/log-api', () => ({ logFrontendError: vi.fn(), logFrontendInfo: vi.fn() }))
+vi.mock('@/hooks/use-app-settings', () => ({
+  useUpdatePanelVisibility: () => async (_panel: string, visible: boolean) =>
+    useShellLayoutStore.getState().setSshSectionVisible(visible)
+}))
 vi.mock('@/lib/tauri-runtime', async (original) => ({
   ...(await original<typeof import('@/lib/tauri-runtime')>()),
   isTauriContext: () => tauri.on
@@ -118,6 +123,42 @@ describe('RailFooter Collapse all', () => {
     expect(setSshSectionVisible).toHaveBeenLastCalledWith(false)
     fireEvent.click(button('Show sections again'))
     expect(setSshSectionVisible).toHaveBeenLastCalledWith(true)
+  })
+
+  it('opens every section once the SSH header was pressed by hand', () => {
+    tauri.on = true
+    useShellLayoutStore.setState({
+      sshSectionVisible: true,
+      setSshSectionVisible: (visible) =>
+        useShellLayoutStore.setState({ sshSectionVisible: visible })
+    })
+    act(() => setRailSectionFolded('quick-chats', true))
+    const withSsh = (expanded: boolean): React.JSX.Element => (
+      <>
+        {footer('expanded')}
+        <SSHSectionChevron expanded={expanded} />
+      </>
+    )
+    const { rerender } = render(withSsh(true))
+    fireEvent.click(button('Collapse all sections'))
+    rerender(withSsh(false))
+    fireEvent.click(button('Expand SSH section'))
+    rerender(withSsh(true))
+    fireEvent.click(button('Collapse SSH section'))
+
+    fireEvent.click(button('Show sections again'))
+    expect(folded()).toEqual({ projects: false, 'quick-chats': false })
+  })
+
+  it('keeps the sections the first press folded when one opened without its header', () => {
+    render(footer('expanded'))
+    fireEvent.click(button('Collapse all sections'))
+    // A fold whose save failed, or another device.
+    act(() => useLocalSectionFolds.setState({ folded: { projects: false, 'quick-chats': true } }))
+
+    fireEvent.click(button('Collapse all sections'))
+    fireEvent.click(button('Show sections again'))
+    expect(folded()).toEqual({ projects: false, 'quick-chats': false })
   })
 
   it('is disabled while the filter holds the sections open, and absent on the collapsed Rail', () => {
