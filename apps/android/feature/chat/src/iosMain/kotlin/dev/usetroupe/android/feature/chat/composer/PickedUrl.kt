@@ -1,5 +1,8 @@
 package dev.usetroupe.android.feature.chat.composer
 
+import dev.usetroupe.android.core.data.composer.guessMimeType
+import dev.usetroupe.android.core.data.composer.isImageMime
+import dev.usetroupe.android.core.data.composer.isTextLike
 import dev.usetroupe.android.core.design.PictureFile
 import kotlin.math.max
 import kotlinx.cinterop.addressOf
@@ -27,8 +30,8 @@ import platform.posix.memcpy
 private const val SOME_BYTES = "application/octet-stream"
 
 /**
- * A picked file as the [AttachmentReader] reads it. Its name, size and kind are there at once; a file in a cloud
- * comes to the phone when it is opened, so one that is refused for those is never fetched.
+ * A picked file as the [AttachmentReader] reads it. Its name, its size and what iOS takes it for are there at once; a
+ * file in a cloud comes to the phone when it is opened, so one that is refused for those is never fetched.
  */
 internal class PickedUrl(private val url: NSURL, name: String? = null, private val fetch: FileFetch = Coordinated) : PickedFile {
     private val says: Map<Any?, *> = url.resourceValuesForKeys(listOf(NSURLContentTypeKey, NSURLFileSizeKey), error = null).orEmpty()
@@ -36,13 +39,21 @@ internal class PickedUrl(private val url: NSURL, name: String? = null, private v
     override val name: String? = name ?: url.lastPathComponent
     override val size: Long? = (says[NSURLFileSizeKey] as? NSNumber)?.longLongValue
 
-    /** Only the kinds it can tell better than the name: to iOS a `.ts` file is a video. */
-    override val mime: String = (says[NSURLContentTypeKey] as? UTType).let { type ->
-        val own = type?.preferredMIMEType
+    private val type = says[NSURLContentTypeKey] as? UTType
+    private val picture: PictureFile? by lazy { open(PictureFile::at) }
+
+    /**
+     * What is code or text by its name is that: to iOS a `.ts` file is a video. What iOS knows as another kind is not
+     * fetched for a look. Of the rest the bytes say whether it is a picture, since iOS does not name every file's type.
+     */
+    override val mime: String by lazy {
+        val named = type?.preferredMIMEType
+        val image = type?.conformsToType(UTTypeImage) == true
         when {
-            type?.conformsToType(UTTypeImage) == true -> own ?: "image/x-unknown"
-            own?.startsWith("text/") == true -> own
-            else -> SOME_BYTES
+            isTextLike(this.name.orEmpty(), null) -> SOME_BYTES
+            named?.startsWith("text/") == true -> named
+            named != null && named != SOME_BYTES && !image -> SOME_BYTES
+            else -> picture?.mime ?: if (image || isImageMime(guessMimeType(this.name.orEmpty()))) "image/x-unknown" else SOME_BYTES
         }
     }
 
@@ -55,7 +66,7 @@ internal class PickedUrl(private val url: NSURL, name: String? = null, private v
         }
     }
 
-    override fun picture(jpeg: Boolean): PickedPicture? = open(PictureFile::at)?.let { file ->
+    override fun picture(jpeg: Boolean): PickedPicture? = picture?.let { file ->
         object : PickedPicture {
             override val longEdge = max(file.size.width, file.size.height)
             override val plain = file.plain

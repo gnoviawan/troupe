@@ -7,8 +7,10 @@ import platform.CoreFoundation.CFDataCreateMutable
 import platform.CoreFoundation.CFDataGetBytePtr
 import platform.CoreFoundation.CFDataGetLength
 import platform.CoreFoundation.CFRelease
+import platform.CoreFoundation.CFRetain
 import platform.CoreGraphics.CGImageRef
 import platform.CoreGraphics.CGImageRelease
+import platform.Foundation.CFBridgingRelease
 import platform.Foundation.CFBridgingRetain
 import platform.Foundation.NSNumber
 import platform.Foundation.NSURL
@@ -16,6 +18,7 @@ import platform.ImageIO.CGImageDestinationAddImage
 import platform.ImageIO.CGImageDestinationCreateWithData
 import platform.ImageIO.CGImageDestinationFinalize
 import platform.ImageIO.CGImageSourceCreateWithURL
+import platform.ImageIO.CGImageSourceGetType
 import platform.ImageIO.CGImageSourceRef
 import platform.ImageIO.kCGImageDestinationLossyCompressionQuality
 
@@ -29,7 +32,10 @@ private const val MOST_BYTES = 400_000_000L
  * A picture in a file, in any format the phone reads, HEIC too. ImageIO takes of the file what it needs and
  * makes the picture small while it unpacks it.
  */
-class PictureFile private constructor(private val url: NSURL, says: PictureWords) {
+class PictureFile private constructor(private val url: NSURL, says: PictureWords, type: String?) {
+    /** What it is by its bytes, whatever its name or the phone says of the file. */
+    val mime: String = MIMES[type] ?: "image/x-unknown"
+
     /** As it stands upright. */
     val size: IntSize = says.size
 
@@ -43,9 +49,12 @@ class PictureFile private constructor(private val url: NSURL, says: PictureWords
 
     companion object {
         /** Null when the phone knows no picture in it, or one too large to unpack. */
-        fun at(url: NSURL): PictureFile? = url.asPicture(::pictureWords)
-            ?.takeIf { it.fits }
-            ?.let { PictureFile(url, it) }
+        fun at(url: NSURL): PictureFile? = url.asPicture { source ->
+            pictureWords(source)?.takeIf { it.fits }?.let { PictureFile(url, it, CFBridgingRelease(CFRetain(CGImageSourceGetType(source))) as? String) }
+        }
+
+        /** Those an agent reads as they are. */
+        private val MIMES = mapOf("public.png" to "image/png", "public.jpeg" to "image/jpeg", "com.compuserve.gif" to "image/gif", "org.webmproject.webp" to "image/webp")
     }
 }
 

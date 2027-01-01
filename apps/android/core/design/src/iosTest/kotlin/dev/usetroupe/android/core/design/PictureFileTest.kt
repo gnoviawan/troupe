@@ -77,13 +77,13 @@ class PictureFileTest {
     fun aPhotoOfThePhoneBecomesASmallUprightJpeg() {
         // Turned by a quarter to the right, as a phone held upright writes it: what was left is then on top.
         val photo = assertNotNull(PictureFile.at(photo(png(800, 400), "public.heic", orientation = 6, place = true)))
-        assertEquals(IntSize(400, 800), photo.size)
+        assertEquals(IntSize(400, 800) to "image/x-unknown", photo.size to photo.mime)
         assertFalse(photo.plain)
 
         val jpeg = assertNotNull(photo.jpeg(maxEdge = 200, quality = 85))
         assertEquals(listOf(0xFF, 0xD8, 0xFF), jpeg.take(3).map { it.toInt() and 0xFF })
         val sent = assertNotNull(PictureFile.at(save("sent.jpg", jpeg)))
-        assertEquals(IntSize(100, 200), sent.size)
+        assertEquals(IntSize(100, 200) to "image/jpeg", sent.size to sent.mime)
         assertTrue(sent.plain, "it still says where it was taken, or lies on its side")
         val pixels = assertNotNull(decodeSampledImage(jpeg, 200)).toPixelMap()
         assertTrue(pixels[50, 20].red > 0.9f && pixels[50, 20].blue < 0.1f, "the top is ${pixels[50, 20]}")
