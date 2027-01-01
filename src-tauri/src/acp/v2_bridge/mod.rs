@@ -34,7 +34,8 @@ mod updates_tests;
 #[cfg(all(test, unix))]
 mod wire_tests;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 
 use serde_json::{json, Map, Value};
 
@@ -97,7 +98,11 @@ pub(crate) struct Bridge {
     agent: Agent,
     calls: HashMap<String, Call>,
     sessions: HashMap<String, Session>,
+    find_program: FindProgram,
 }
+
+/// The program a bare command name stands for, as the agent would find it.
+type FindProgram = fn(&str) -> Option<PathBuf>;
 
 /// What the bridge must know about the agent it talks to.
 #[derive(Debug, Clone, Copy)]
@@ -130,7 +135,7 @@ impl Agent {
 impl Bridge {
     /// The bridge for an agent that answered the v2 offer with `result`, or
     /// `None` when it did not take protocol 2.
-    pub(crate) fn for_agent(result: &Value) -> Option<Self> {
+    pub(crate) fn for_agent(result: &Value, find_program: FindProgram) -> Option<Self> {
         if result["protocolVersion"].as_u64() != Some(PROTOCOL_VERSION) {
             return None;
         }
@@ -140,6 +145,7 @@ impl Bridge {
             agent,
             calls: HashMap::new(),
             sessions: HashMap::new(),
+            find_program,
         })
     }
 
@@ -267,26 +273,47 @@ impl Bridge {
         self.calls.insert(id.to_string(), call);
     }
 
+    /// The MCP servers as v2 wants them. An agent refuses the whole session
+    /// for one server it cannot take, so such a server stays out.
     fn open(&self, message: &mut Value) {
+        let cwd = message.pointer("/params/cwd").and_then(Value::as_str);
+        let cwd = cwd.unwrap_or_default().to_owned();
         let servers = message.pointer_mut("/params/mcpServers");
         let Some(servers) = servers.and_then(Value::as_array_mut) else {
             return;
         };
-        let asked = servers.len();
-        servers.retain_mut(|server| match server["type"].as_str() {
-            None | Some("stdio") => {
-                server["type"] = json!("stdio");
-                self.agent.takes_stdio_mcp
+        let mut names = HashSet::new();
+        servers.retain_mut(|server| {
+            let name = server["name"].as_str().unwrap_or_default().to_owned();
+            let problem = match server["type"].as_str() {
+                None | Some("stdio") if self.agent.takes_stdio_mcp => {
+                    server["type"] = json!("stdio");
+                    self.name_program(server, &cwd).err()
+                }
+                Some("http") if self.agent.takes_http_mcp => None,
+                _ => Some("the agent does not take its transport"),
+            };
+            let problem = problem
+                .or_else(|| (!names.insert(name.clone())).then_some("another one has its name"));
+            if let Some(problem) = problem {
+                log::warn!("[acp-v2] MCP server {name:?} left out: {problem}");
             }
-            Some("http") => self.agent.takes_http_mcp,
-            Some(_) => false,
+            problem.is_none()
         });
-        if servers.len() < asked {
-            log::warn!(
-                "[acp-v2] {} of {asked} MCP servers left out: the agent does not take their transport",
-                asked - servers.len()
-            );
-        }
+    }
+
+    /// v2 takes only the full path of a stdio server's program.
+    fn name_program(&self, server: &mut Value, cwd: &str) -> Result<(), &'static str> {
+        let command = server["command"].as_str().unwrap_or_default();
+        let found = if command.contains(std::path::is_separator) {
+            Some(Path::new(cwd).join(command))
+        } else {
+            (self.find_program)(command)
+        };
+        let found = found.filter(|path| path.has_root());
+        let found = found.ok_or("its program was not found")?;
+        server["command"] = json!(found.to_string_lossy());
+        Ok(())
     }
 
     fn answered(&mut self, mut message: Value) -> Vec<Value> {

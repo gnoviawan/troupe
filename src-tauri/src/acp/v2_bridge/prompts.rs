@@ -16,6 +16,8 @@ pub(super) struct Prompts {
     held: Vec<Held>,
     /// The agent said it works, and has not said it stopped.
     is_active: bool,
+    /// The host sent a cancel for the work that runs or is about to.
+    is_cancelling: bool,
     /// User messages that joined since the work began. An agent may report
     /// one, and even end its work, before it answers the prompt.
     joined: HashSet<String>,
@@ -31,9 +33,15 @@ struct Held {
     is_cancelled: bool,
 }
 
-/// An idle `state_update`.
+/// The end of some work.
 #[derive(Debug, Clone)]
-struct Ended(Object);
+struct Ended {
+    /// The idle `state_update`.
+    update: Object,
+    /// The agent stopped because of a cancel. The next prompt can join before
+    /// that, and it is not over.
+    spares_new: bool,
+}
 
 impl Prompts {
     pub(super) fn sent(&mut self, id: Value) {
@@ -45,6 +53,7 @@ impl Prompts {
     }
 
     pub(super) fn cancel(&mut self) {
+        self.is_cancelling = self.is_working();
         for held in &mut self.held {
             held.is_cancelled = true;
         }
@@ -63,10 +72,11 @@ impl Prompts {
     /// gets an answer only when that message's work is over already.
     pub(super) fn inserted(&mut self, id: &Value, message: &str) -> Option<Value> {
         let at = self.held.iter().position(|held| held.id == *id)?;
-        let Some(ended) = self.ended.remove(message) else {
-            self.held[at].is_inserted = true;
+        self.held[at].is_inserted = true;
+        let ended = self.ended.remove(message)?;
+        if !ended.ends(&self.held[at]) {
             return None;
-        };
+        }
         self.held.remove(at);
         Some(ended.answer(id, true))
     }
@@ -79,6 +89,7 @@ impl Prompts {
             .iter()
             .position(|held| held.id == response["id"])?;
         self.held.remove(at);
+        self.is_cancelling &= self.is_working();
         if response["error"]["code"] == REQUEST_CANCELLED {
             return Some(cancelled(&response["id"]));
         }
@@ -101,34 +112,28 @@ impl Prompts {
     }
 
     fn idle(&mut self, update: &Object) -> Vec<Value> {
-        let has_reason = update
-            .get("stopReason")
-            .is_some_and(|reason| !reason.is_null());
-        if !self.is_active && !has_reason {
-            // The current state again, sent when background work ends.
+        let reason = update.get("stopReason").filter(|reason| !reason.is_null());
+        if !self.is_active && reason.is_none() {
+            // The current state again, sent when background work ends. With a
+            // reason it counts: work can fail before the agent calls it
+            // running, and a turn must not hang.
             return Vec::new();
         }
         self.is_active = false;
-        let ended = Ended(update.clone());
-        // After a cancel the next prompt can join before the cancelled work
-        // reports its end, which is not the end of that prompt.
-        let only_cancelled = self
-            .held
-            .iter()
-            .any(|held| held.is_inserted && held.is_cancelled);
-        if !only_cancelled {
-            let messages = self.joined.drain();
-            self.ended
-                .extend(messages.map(|message| (message, ended.clone())));
-        }
+        let ended = Ended {
+            update: update.clone(),
+            spares_new: std::mem::take(&mut self.is_cancelling)
+                && reason == Some(&json!("cancelled")),
+        };
+        let messages = self.joined.drain();
+        self.ended
+            .extend(messages.map(|message| (message, ended.clone())));
         if self.held.iter().all(|held| held.is_inserted) {
             self.ended.clear();
         }
         let (over, held) = std::mem::take(&mut self.held)
             .into_iter()
-            .partition::<Vec<_>, _>(|held| {
-                held.is_inserted && (held.is_cancelled || !only_cancelled)
-            });
+            .partition::<Vec<_>, _>(|held| held.is_inserted && ended.ends(held));
         self.held = held;
         // The usage of the work counts once.
         let last = over.len().saturating_sub(1);
@@ -148,15 +153,14 @@ impl Prompts {
 }
 
 impl Ended {
+    fn ends(&self, held: &Held) -> bool {
+        held.is_cancelled || !self.spares_new
+    }
+
     fn answer(&self, id: &Value, with_usage: bool) -> Value {
-        let reason = self.0.get("stopReason").and_then(Value::as_str);
+        let reason = self.update.get("stopReason").and_then(Value::as_str);
         if reason == Some("error") {
-            return match self.0.get("error") {
-                Some(Value::Object(details)) => {
-                    json!({ "jsonrpc": "2.0", "id": id, "error": details })
-                }
-                _ => error(id, INTERNAL_ERROR, "The agent stopped because of an error"),
-            };
+            return self.failure(id);
         }
         let reason = match reason {
             Some(
@@ -172,20 +176,35 @@ impl Ended {
             if let Some(usage) = self.usage() {
                 answer["usage"] = usage;
             }
-            if let Some(meta) = self.0.get("_meta").filter(|meta| meta.is_object()) {
+            if let Some(meta) = self.update.get("_meta").filter(|meta| meta.is_object()) {
                 answer["_meta"] = meta.clone();
             }
         }
         result(id, answer)
     }
 
+    /// The connection drops an answer whose error is not well formed, and the
+    /// turn would hang.
+    fn failure(&self, id: &Value) -> Value {
+        let details = self.update.get("error").unwrap_or(&Value::Null);
+        let code = details["code"].as_i64().map(i32::try_from);
+        match (code, details["message"].as_str()) {
+            (Some(Ok(_)), Some(_)) => json!({ "jsonrpc": "2.0", "id": id, "error": details }),
+            (_, message) => error(
+                id,
+                INTERNAL_ERROR,
+                message.unwrap_or("The agent stopped because of an error"),
+            ),
+        }
+    }
+
     /// The `usage` v1 agents put on the prompt answer. v2 has no such field;
     /// Claude still counts the turn in `_meta.quota`.
     fn usage(&self) -> Option<Value> {
-        if let Some(usage) = self.0.get("usage").filter(|usage| usage.is_object()) {
+        if let Some(usage) = self.update.get("usage").filter(|usage| usage.is_object()) {
             return Some(usage.clone());
         }
-        let count = self.0.get("_meta")?.pointer("/quota/token_count")?;
+        let count = self.update.get("_meta")?.pointer("/quota/token_count")?;
         Some(json!({
             "totalTokens": count["totalTokens"].as_u64()?,
             "inputTokens": count["inputTokens"].as_u64()?,

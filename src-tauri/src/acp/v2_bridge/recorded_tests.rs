@@ -28,7 +28,7 @@ fn replay(recording: &str) -> Replayed {
         .lines()
         .map(|line| serde_json::from_str::<Value>(line).expect("a JSON line"));
     let initialized = lines.next().expect("the initialize answer");
-    let mut bridge = Bridge::for_agent(&initialized["m"]["result"]).expect("a v2 agent");
+    let mut bridge = Bridge::for_agent(&initialized["m"]["result"], |_| None).expect("a v2 agent");
     let mut replayed = Replayed {
         to_host: Vec::new(),
         to_agent: Vec::new(),

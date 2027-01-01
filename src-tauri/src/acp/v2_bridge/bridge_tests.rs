@@ -1,4 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
+use std::path::{Path, PathBuf};
+
 use serde_json::{json, Value};
 
 use super::{Bridge, Out};
@@ -29,7 +31,12 @@ fn initialized(name: &str) -> Value {
 }
 
 fn bridge(name: &str) -> Bridge {
-    Bridge::for_agent(&initialized(name)).expect("a v2 agent")
+    Bridge::for_agent(&initialized(name), find_program).expect("a v2 agent")
+}
+
+/// A computer where `npx` is the only program.
+fn find_program(name: &str) -> Option<PathBuf> {
+    (name == "npx").then(|| PathBuf::from("/usr/bin/npx"))
 }
 
 pub(super) const CLAUDE: &str = "@agentclientprotocol/claude-agent-acp";
@@ -78,9 +85,9 @@ pub(super) fn opened(name: &str) -> Bridge {
 #[test]
 fn only_an_answer_of_protocol_2_makes_a_bridge() {
     for version in [json!(1), json!(3), json!("2"), json!(null)] {
-        assert!(Bridge::for_agent(&json!({ "protocolVersion": version })).is_none());
+        assert!(Bridge::for_agent(&json!({ "protocolVersion": version }), find_program).is_none());
     }
-    assert!(Bridge::for_agent(&json!("no object")).is_none());
+    assert!(Bridge::for_agent(&json!("no object"), find_program).is_none());
 }
 
 #[test]
@@ -194,6 +201,40 @@ fn each_mcp_server_says_its_transport() {
         out.to_agent[0]["params"]["mcpServers"],
         json!([typed, http])
     );
+}
+
+/// The agents refuse the whole session for a server they cannot take.
+#[test]
+fn an_mcp_server_the_agent_would_refuse_stays_out() {
+    let stdio = |name: &str, command: &str| json!({ "name": name, "command": command, "args": [] });
+    let http = |name: &str| json!({ "type": "http", "name": name, "url": "https://b" });
+    let params = json!({ "cwd": "/w", "mcpServers": [
+        stdio("lost", "no-such-program"),
+        stdio("lost", "npx"),
+        stdio("near", "./bin/serve"),
+        http("lost"),
+        http("far"),
+        stdio("far", "npx"),
+        { "name": "empty" },
+    ] });
+    for method in ["session/new", "session/load", "session/resume"] {
+        let out = bridge("other").host_says(request(1, method, params.clone()));
+        let servers = out.to_agent[0]["params"]["mcpServers"].as_array().unwrap();
+        let taken: Vec<_> = servers
+            .iter()
+            .map(|server| (server["name"].as_str().unwrap(), server["command"].as_str()))
+            .collect();
+        let near = Path::new("/w").join("./bin/serve");
+        assert_eq!(
+            taken,
+            [
+                ("lost", Some("/usr/bin/npx")),
+                ("near", near.to_str()),
+                ("far", None),
+            ],
+            "{method}"
+        );
+    }
 }
 
 #[test]
