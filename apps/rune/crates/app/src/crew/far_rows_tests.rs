@@ -152,7 +152,9 @@ fn what_is_read_in_the_middle_stays_while_words_come_and_a_card_comes_and_goes()
             });
             assert!(present(&rt, &row(of, 0)), "{of:?}: the card is in the talk");
             stays(&rt, &seen, "a card that comes");
-            update_in_place(&mut rt, |s| s.crew_ui.approvals.apply(&json!({"requests": []})).expect("none"));
+            update_in_place(&mut rt, |s| {
+                s.crew_ui.approvals.apply(&json!({"requests": []})).expect("none");
+            });
             stays(&rt, &seen, "a card that goes");
             assert!(!present(&rt, &row(of, 0)));
         }

@@ -251,7 +251,7 @@ mod tests {
         let earlier = (0..30).map(|n| json!({"chatId": format!("topic-{n}"), "place": personal, "ended": true, "newTopic": true}));
         raka["chats"] = std::iter::once(json!({"chatId": "crew-raka", "place": personal, "ended": false})).chain(earlier).collect();
         s.crew.apply_watch(crew).expect("a crew");
-        let after = |s: &State, pages: u32| s.jump_place(&Jump { page: CrewPage::Member { id: "raka".into() }, turn: "u-old".into(), pages, found: false });
+        let after = |s: &State, pages: u32| s.jump_place(&Jump { page: CrewPage::Member { id: "raka".into() }, turn: "u-old".into(), pages, found: false, went: false });
         assert!(matches!(after(&s, 29), Place::Wait), "it reads on");
         assert!(matches!(after(&s, 50), Place::Gone), "and ends");
     }
