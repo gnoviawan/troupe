@@ -26,6 +26,7 @@ pub mod selector;
 pub mod send;
 pub mod skills;
 pub mod talk;
+pub mod typed_skill;
 pub mod view;
 pub mod viewer;
 
@@ -58,6 +59,8 @@ mod mode_menu_tests;
 mod queue_tests;
 #[cfg(test)]
 mod serialize_tests;
+#[cfg(test)]
+mod typed_skill_tests;
 #[cfg(test)]
 mod view_tests;
 

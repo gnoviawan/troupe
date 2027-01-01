@@ -218,6 +218,8 @@ pub struct ComposerUi {
     pub skills: BTreeMap<String, Vec<Skill>>,
     /// The folders whose `/skills` read is out.
     pub skills_loading: std::collections::BTreeSet<String>,
+    /// The folders a send with a typed `$name` asked for again, after their read failed.
+    pub(crate) skills_asked_again: std::collections::BTreeSet<String>,
     /// The folders the mention menu's Explorer read, by absolute path.
     pub listings: BTreeMap<String, Listing>,
     /// Mention recents by the raw `(project, cwd)` partition React stores under.
@@ -374,6 +376,14 @@ impl State {
         session.and_then(|id| acp.commands.get(id)).cloned().unwrap_or_default()
     }
 
+    /// The commands a composer offers; a launcher's agent has not started.
+    pub(crate) fn host_commands(&self, host: &Host) -> Vec<Value> {
+        match host {
+            Host::Chat(id) => self.slash_commands(id),
+            Host::Launcher(_) | Host::Group(_) | Host::Today => Vec::new(),
+        }
+    }
+
     pub(crate) fn project_of(&self, host: &Host) -> Option<String> {
         match host {
             Host::Launcher(id) => Some(id.clone()),
@@ -442,22 +452,21 @@ impl State {
     /// The trigger at the draft's caret, unless Escape closed it there.
     pub(crate) fn open_trigger(&self, host: &Host) -> Option<Trigger> {
         let draft = self.draft(host)?;
-        let trigger = field::trigger(&draft.edit)?;
+        let trigger = field::trigger(&draft.edit, self.skills_by_dollar())?;
         (draft.dismissed != Some(trigger.range.start)).then_some(trigger)
     }
 
     fn sections(&self, host: &Host, trigger: &Trigger) -> Vec<menu::Section> {
         match trigger.kind {
-            TriggerKind::Slash => {
-                let commands = match host {
-                    Host::Chat(id) => self.slash_commands(id),
-                    Host::Launcher(_) | Host::Group(_) | Host::Today => Vec::new(),
-                };
+            TriggerKind::Slash | TriggerKind::Skill => {
+                let commands = self.host_commands(host);
                 let root = self.skills_root(host);
                 let skills = self.session.composer.skills.get(&root).cloned().unwrap_or_default();
-                let mut sections = menu::slash_sections(&commands, &skills, &trigger.query);
-                sections.extend(self.slash_option_sections(host, &trigger.query));
-                menu::rank_sections(&mut sections);
+                let mut sections = self.skill_and_command_sections(trigger.kind, &commands, &skills, &trigger.query);
+                if trigger.kind == TriggerKind::Slash {
+                    sections.extend(self.slash_option_sections(host, &trigger.query));
+                    menu::rank_sections(&mut sections);
+                }
                 sections
             }
             TriggerKind::Mention => {
@@ -543,9 +552,7 @@ impl State {
             menu::MENTION_EMPTY
         };
         let (title, crumb, empty) = match (trigger.kind, &draft.panel) {
-            (TriggerKind::Slash, _) => {
-                (None, String::new(), "No commands match. Try another name.")
-            }
+            (TriggerKind::Slash | TriggerKind::Skill, _) => (None, String::new(), self.nothing_listed(host, &trigger)),
             (TriggerKind::Mention, Panel::Conversations) => (
                 Some("Conversations".to_owned()),
                 String::new(),
@@ -601,7 +608,7 @@ impl State {
         self.session.composer.attach.last_host = Some(host.clone());
         self.end_stale_history(host);
         self.suggestion_edited(host);
-        let trigger = self.draft(host).and_then(|d| field::trigger(&d.edit));
+        let trigger = self.caret_trigger(host);
         let draft = self.draft_mut(host);
         draft.highlight = 0;
         if trigger
@@ -616,9 +623,12 @@ impl State {
         {
             draft.dismissed = None;
         }
+        // A pasted `$name` opens no menu, and its send needs the list too.
+        let names_skills = |d: &Draft| d.edit.text.contains('$');
         if trigger
             .as_ref()
-            .is_some_and(|t| t.kind == TriggerKind::Slash)
+            .is_some_and(|t| matches!(t.kind, TriggerKind::Slash | TriggerKind::Skill))
+            || (self.skills_by_dollar() && self.draft(host).is_some_and(names_skills))
         {
             self.fetch_skills(host);
         }
@@ -663,6 +673,7 @@ impl State {
         match result.map(serde_json::from_value::<Vec<Skill>>) {
             Ok(Ok(list)) => {
                 log::info!("[composer] {} skills for {root:?}", list.len());
+                self.session.composer.skills_asked_again.remove(&root);
                 self.session.composer.skills.insert(root, list);
             }
             Ok(Err(e)) => {
@@ -685,9 +696,12 @@ impl State {
         };
         let items: Vec<Item> = menu::flat(&view.sections).into_iter().cloned().collect();
         let plain = !key.mods.shift && !key.mods.cmd && !key.mods.ctrl && !key.mods.alt;
-        let query_empty = self
-            .draft(host)
-            .and_then(|d| field::trigger(&d.edit))
+        if self.skill_space_key(host, &items, key, tx) {
+            return true;
+        }
+        let trigger = self.caret_trigger(host);
+        let query_empty = trigger
+            .as_ref()
             .is_some_and(|t| t.query.is_empty());
         let can_back = self.draft(host).is_some_and(|d| d.panel != Panel::Root);
         let draft = self.draft_mut(host);
@@ -709,7 +723,7 @@ impl State {
             // starts the next open at the root.
             Key::Escape => {
                 draft.reset_panels();
-                draft.dismissed = field::trigger(&draft.edit).map(|t| t.range.start);
+                draft.dismissed = trigger.map(|t| t.range.start);
             }
             Key::Left | Key::Backspace if plain && query_empty && can_back => self.panel_back(host),
             Key::Right if plain => match items.get(view.highlight) {
@@ -729,7 +743,7 @@ impl State {
     }
 
     pub(crate) fn composer_pick(&mut self, host: &Host, item: &Item, tx: &mut Tx) {
-        let Some(trigger) = self.draft(host).and_then(|d| field::trigger(&d.edit)) else {
+        let Some(trigger) = self.caret_trigger(host) else {
             return;
         };
         let recent_entry = match &item.row {
@@ -811,7 +825,7 @@ impl State {
             self.read_canvas_listing(host);
         }
         let draft = self.draft_mut(host);
-        if let Some(t) = field::trigger(&draft.edit).filter(|t| !t.query.is_empty()) {
+        if let Some(t) = field::trigger(&draft.edit, false).filter(|t| !t.query.is_empty()) {
             draft.edit.set_selection(t.range.start + 1, t.range.end);
             draft.edit.insert("");
         }
@@ -898,7 +912,7 @@ impl State {
         draft.add_open = false;
         draft.tools_open = false;
         match what {
-            "@" | "/" => {
+            "@" | "/" | "$" => {
                 let (a, _) = draft.edit.range();
                 let before = draft.edit.text[..a].chars().next_back();
                 let lead = if before.is_some_and(|c| !ui::composer::is_js_space(c)) {
@@ -1017,6 +1031,9 @@ impl State {
         }
         if !self.session.chat.loaded.contains(session) {
             log::warn!("[composer] send to {session} before its transcript loaded; kept the draft", session = redact_session_id(&session));
+            return;
+        }
+        if !self.typed_skills_ready(host) {
             return;
         }
         if self.topic_next(host) {

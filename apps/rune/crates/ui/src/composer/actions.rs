@@ -140,7 +140,9 @@ pub(super) fn add_button<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Ho
                 .on_select_tx(pick("attach")),
         )
         .item(MenuItem::new("Mention").icon(&i::AT_SIGN).shortcut("@").on_select_tx(pick("@")))
-        .item(MenuItem::new("Slash commands").icon(&super::glyphs::SLASH).shortcut("/").on_select_tx(pick("/")))
+        .item(MenuItem::new("Slash commands").icon(&super::glyphs::SLASH).shortcut("/").on_select_tx(pick("/")));
+    let menu = if spec.skills_by_dollar { menu.item(MenuItem::new("Skills").icon(&i::SPARKLES).shortcut("$").on_select_tx(pick("$"))) } else { menu };
+    let menu = menu
         .separator()
         .item(
             MenuItem::new("Troupe tools")

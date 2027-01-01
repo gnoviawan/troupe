@@ -77,6 +77,7 @@ pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El 
     // (`ChatInputBar`'s placeholder): a read-only, stopped or starting chat keeps its own.
     let ordinary = [view::PLACEHOLDER, view::PHONE_PLACEHOLDER, view::FOLLOW_UP].contains(&placeholder);
     let suggestion = if ordinary && !reopening { s.offered_suggestion(host) } else { None };
+    let placeholder = if placeholder == view::PLACEHOLDER && s.skills_by_dollar() { view::DOLLAR_PLACEHOLDER } else { placeholder };
     let queue = s.queue_rows(host);
     let mut spec = Spec {
         chat: matches!(host, Host::Chat(_)),
@@ -124,6 +125,7 @@ pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El 
         menu: s.menu_view(host),
         menu_in_page: false,
         add_open: draft.add_open,
+        skills_by_dollar: s.skills_by_dollar(),
         tools_open: draft.tools_open,
         skills: s.box_skills(host),
         // The composer flies from the launcher or the start screen into the chat. A closed tab

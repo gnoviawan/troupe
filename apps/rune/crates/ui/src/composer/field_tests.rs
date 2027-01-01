@@ -1,7 +1,12 @@
 use rune::TextEdit;
 
-use super::field::{TriggerKind, doc_of, edit_of, put_pill, remove_pills, trigger};
+use super::field::{self, Trigger, TriggerKind, doc_of, edit_of, put_pill, remove_pills};
 use super::{Doc, Part, Pill};
+
+/// The trigger at the caret while skills are under `/`.
+fn trigger(edit: &TextEdit) -> Option<Trigger> {
+    field::trigger(edit, false)
+}
 
 fn typed(text: &str) -> TextEdit {
     let mut edit = TextEdit::new("").rich();
@@ -53,7 +58,7 @@ fn removing_a_pill_leaves_the_caret_at_the_same_text() {
 
 #[test]
 fn a_slash_opens_only_at_a_word_start() {
-    let t = trigger(&typed("hi /rev")).expect("slash");
+    let t = trigger(&typed("hi /rev"), false).expect("slash");
     assert_eq!((t.kind, t.range, t.query.as_str()), (TriggerKind::Slash, 3..7, "rev"));
     assert_eq!(trigger(&typed("a/b")), None);
     assert_eq!(trigger(&typed("/rev ")), None);

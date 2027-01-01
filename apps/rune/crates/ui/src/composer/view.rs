@@ -92,7 +92,7 @@ pub struct Hooks<S> {
     pub add_menu: OnFlag<S>,
     /// The phone's + opens the host's Add to chat sheet instead of the menu.
     pub add_sheet: Act<S>,
-    /// An add-menu row: `@`, `/`, a tool id, or `attach`; `tools` opens the Troupe tools
+    /// An add-menu row: `@`, `/`, `$`, a tool id, or `attach`; `tools` opens the Troupe tools
     /// submenu with focus in it, [`TOOLS_HOVER`] opens it under the pointer, [`TOOLS_CLOSE`]
     /// closes it. The words of [`super::skills`] do so for its submenu.
     pub add: OnAdd<S>,
@@ -221,6 +221,8 @@ pub struct Spec<'a> {
     /// A sample's menu: drawn over its composer in the page, whether or not the field has focus.
     pub menu_in_page: bool,
     pub add_open: bool,
+    /// `$` calls the skills: the add menu offers it.
+    pub skills_by_dollar: bool,
     pub tools_open: bool,
     /// What the teammate that gets the words knows how to do. Empty for everybody else.
     pub skills: super::skills::Skills,
@@ -264,6 +266,8 @@ pub struct Spec<'a> {
 }
 
 pub const PLACEHOLDER: &str = "Ask anything… (/ for commands, @ for files and chats)";
+/// [`PLACEHOLDER`] while `$` calls the skills.
+pub const DOLLAR_PLACEHOLDER: &str = "Ask anything… (/ for commands, $ for skills, @ for files and chats)";
 pub const PHONE_PLACEHOLDER: &str = "Ask anything…";
 /// While a turn runs.
 pub const FOLLOW_UP: &str = "Add a follow-up…";
