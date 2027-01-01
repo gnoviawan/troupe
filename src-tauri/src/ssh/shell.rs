@@ -9,6 +9,7 @@
 use super::connect::{ConnectError, ConnectErrorKind};
 use super::connection::SshConnection;
 use russh::ChannelMsg;
+use std::collections::VecDeque;
 use std::future::Future;
 use std::io::{ErrorKind, Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -241,8 +242,14 @@ async fn write_until_closed(
 ) -> bool {
     let mut close_at = None;
     let mut input_ended = false;
+    // What came while a resize was on its way.
+    let mut waiting = VecDeque::new();
     while close_at.is_none() || !input_ended {
-        let Some(command) = until(close_at, commands.recv()).await.flatten() else {
+        let command = match waiting.pop_front() {
+            Some(command) => Some(command),
+            None => until(close_at, commands.recv()).await.flatten(),
+        };
+        let Some(command) = command else {
             break;
         };
         match command {
@@ -277,18 +284,52 @@ async fn write_until_closed(
                     }
                 }
                 let _ = taken.send(());
-                if let Some((cols, rows)) = size {
-                    remote.resize(cols, rows).await;
+                if let Some(size) = size {
+                    if !resize(remote, size, commands, &mut waiting, &mut close_at).await {
+                        break;
+                    }
                 }
             }
             ShellCmd::InputEnd => input_ended = true,
-            ShellCmd::Resize(cols, rows) => remote.resize(cols, rows).await,
+            ShellCmd::Resize(cols, rows) => {
+                if !resize(remote, (cols, rows), commands, &mut waiting, &mut close_at).await {
+                    break;
+                }
+            }
             ShellCmd::Close => {
                 close_at.get_or_insert_with(|| Instant::now() + CLOSE_TIMEOUT);
             }
         }
     }
     true
+}
+
+/// Pass one resize on. It too takes as long as the remote side doesn't read, so a close that comes
+/// meanwhile limits it; anything else that comes is left in `waiting`. `false` when time ran out.
+async fn resize(
+    remote: &impl Remote,
+    (cols, rows): (u16, u16),
+    commands: &mut mpsc::UnboundedReceiver<ShellCmd>,
+    waiting: &mut VecDeque<ShellCmd>,
+    close_at: &mut Option<Instant>,
+) -> bool {
+    let resizing = remote.resize(cols, rows);
+    tokio::pin!(resizing);
+    loop {
+        let deadline = *close_at;
+        tokio::select! {
+            done = until(deadline, &mut resizing) => {
+                if done.is_none() {
+                    log::info!("[SSH] Closed before the remote side took a resize");
+                }
+                return done.is_some();
+            }
+            command = commands.recv(), if deadline.is_none() => match command {
+                Some(ShellCmd::Close) | None => *close_at = Some(Instant::now() + CLOSE_TIMEOUT),
+                Some(command) => waiting.push_back(command),
+            }
+        }
+    }
 }
 
 /// `work`, or `None` when it isn't done at `deadline`.
