@@ -438,7 +438,7 @@ fn member_list_toggles_edit_only_ids_and_keep_unknown_fields() {
 }
 
 #[test]
-fn member_field_and_brain_config_edits_preserve_the_round_trip() {
+fn member_field_edits_preserve_the_round_trip() {
     let member: CrewMemberView = serde_json::from_value(json!({
         "id":"mia",
         "name":"Mia",
@@ -449,11 +449,6 @@ fn member_field_and_brain_config_edits_preserve_the_round_trip() {
     let quiet = set_member_field(&member, "notify", json!("quiet"));
     assert_eq!(quiet["notify"], json!("quiet"));
     assert_eq!(quiet["brain"]["extra"], json!(1));
-
-    let high = set_brain_config(&member, "thought_level", "high");
-    assert_eq!(high["brain"]["agentId"], json!("assistant"));
-    assert_eq!(high["brain"]["configOptions"]["thought_level"], json!("high"));
-    assert_eq!(brain_config_value(&member, "thought_level"), Some("low"));
 }
 
 #[test]

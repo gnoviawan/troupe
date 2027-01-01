@@ -63,7 +63,7 @@ impl Editor {
         if self.agent == profile.agent_id && self.model == profile.model {
             self.agent = agent.to_owned();
             self.model.clear();
-            self.thinking = None;
+            self.options = None;
         }
     }
 
@@ -136,7 +136,7 @@ impl State {
         e.fill_title("");
         e.agent = profile.agent_id.clone();
         e.model.clone_from(&profile.model);
-        e.thinking = None;
+        e.options = None;
         e.fill_role(&profile.description);
         e.profile = Some(profile);
         e.on_form = true;
@@ -188,8 +188,8 @@ impl State {
         }
         let editor = self.crew_ui.editor.as_ref();
         let hire = editor.is_some_and(|e| e.id.is_none());
-        if let Some(agent) = editor.filter(|e| e.brain || e.id.is_none()).map(|e| e.agent.clone()) {
-            self.agent_models_read(&agent);
+        if let Some(agent) = editor.filter(|_| hire).map(|e| e.agent.clone()) {
+            self.read_catalog(&agent);
             self.sign_in_read(&agent);
         }
         let home = self.crew_ui.code_tabs.pick == Start::Profile && self.code_home_on();

@@ -15,7 +15,9 @@ pub use address_scenes::{
     chat_failed_scene, chat_opening_scene, chat_paused_scene, from_code_scene, new_hire_opening_scene, people_empty_scene,
     people_menu_scene, routine_chat_closed_scene, routine_chat_scene, settings_list_scene, steps_menu_scene,
 };
+mod ai_pick;
 mod another_ai;
+pub mod brain_pick_scenes;
 mod another_ai_view;
 mod apart;
 pub(crate) use apart::dock as apart_dock;
@@ -355,13 +357,10 @@ pub use schedule_scenes::{
 mod scenes;
 pub use scenes::{
     about_scene, approval_rule_scene, approval_settings_empty_scene, approval_settings_free_scene, approval_settings_scene,
-    approval_settings_sometimes_scene, approval_settings_waiting_scene, code_collapsed_scene,
-    code_expanded_scene, detailed_scene, faces_done_scene,
-    edit_brain_scene, edit_name_scene, faces_idle_scene, faces_working_scene, first_scene, hire_form_scene, hire_jobs_scene,
+    approval_settings_sometimes_scene, approval_settings_waiting_scene, code_collapsed_scene, code_expanded_scene, detailed_scene, faces_done_scene,
+    edit_name_scene, faces_idle_scene, faces_working_scene, first_scene, hire_form_scene, hire_jobs_scene,
     hire_instead_scene, hire_reconnected_scene, hire_refused_scene, hire_light_scene, hire_scene, hire_signed_out_scene, hire_throw_away_scene,
-    let_go_scene, member_window_buttons_scene, members_scene,
-    pause_scene, paused_scene, phone_scene, simple_scene, switch_scene,
-    working_scene,
+    let_go_scene, member_window_buttons_scene, members_scene, pause_scene, paused_scene, phone_scene, simple_scene, switch_scene, working_scene,
 };
 mod rule_sheet;
 mod settings_rail;

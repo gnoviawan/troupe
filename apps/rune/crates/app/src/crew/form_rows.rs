@@ -68,6 +68,11 @@ pub(super) fn picker(
     phone: bool,
     press: impl Fn(&mut State) + 'static,
 ) -> El {
+    pressed(picker_box(t, key, name, value, open, locked, phone), locked, press)
+}
+
+/// [`picker`] before it opens anything.
+pub(super) fn picker_box(t: &'static Tokens, key: &str, name: &str, value: &str, open: bool, locked: bool, phone: bool) -> El {
     let c = &t.colors;
     let size = if phone { 15.0 } else { 12.0 };
     let out = row()
@@ -97,12 +102,11 @@ pub(super) fn picker(
         )
         .child(icon(&i::CHEVRONS_UP_DOWN, 14.0).color(c.muted_foreground).a11y_hidden());
     let out = if open { out.fill(c.foreground.alpha(0.06)) } else { out };
-    let out = if locked {
+    if locked {
         out.disabled(true).opacity(0.6)
     } else {
         out.hover(c.foreground.alpha(0.04)).press(c.foreground.alpha(0.04))
-    };
-    pressed(out, locked, press)
+    }
 }
 
 /// The menu a [`picker`] opens: one of `options`, the current one on the neutral fill.

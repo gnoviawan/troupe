@@ -36,7 +36,7 @@ pub use favorites::{
     favorite_row_name, options_signature, parse_favorites, resolve_favorites, same_favorite,
     snapshot_effort_label, snapshot_matches,
 };
-pub use list::{ListModel, ListRow, ListSection};
+pub use list::{ListModel, ListRow, ListSection, PROVIDERS, Unlisted, Usual};
 pub use options::{
     ChoiceSection, ComposerOptionControls, EffortGrid, FlatConfigValue, MODE_CATEGORY,
     MODEL_CATEGORY, MODEL_CONFIG_CATEGORY, OptionChoice, PartitionedConfigOptions,

@@ -31,7 +31,7 @@ use super::account_chip::{AccountAct, AccountChipView};
 use crate::agent_icon::{AgentIconData, AgentIcons};
 
 pub(super) use chip::chip_size;
-pub use chip::{ChipRoom, handoff_line, pin_panel, selector_chip};
+pub use chip::{ChipRoom, chip_words, handoff_line, pin_panel, selector_chip, selector_popover};
 pub use flyout::flyout_focus_keys;
 pub use list::row_key;
 pub use panel::{PANEL_HEIGHT, PANEL_WIDTH, selector_panel};
@@ -92,6 +92,15 @@ pub struct SetupView<'a> {
     pub phase: SetupPhase,
     pub command: Option<String>,
     pub sign_in: Option<SignInView<'a>>,
+}
+
+/// A selector that picks for a teammate of Crew, and not for a chat.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PicksFor {
+    /// Crew's pages call an agent an AI. Code keeps its own words.
+    pub crew_words: bool,
+    /// The agent's options are known, so a model without effort levels has none.
+    pub options_known: bool,
 }
 
 /// Everything the selector's chip and its desktop panel draw.
@@ -157,9 +166,25 @@ pub struct SelectorSpec<'a> {
     /// The trigger's agent (`AgentGlyph`'s `templateId`/`icon`): the armed target, else the
     /// composer's own agent.
     pub chip_icon: Option<AgentIconData>,
+    /// Set where no chat is picked for.
+    pub picks_for: Option<PicksFor>,
 }
 
 impl SelectorSpec<'_> {
+    fn crew_words(&self) -> bool {
+        self.picks_for.as_ref().is_some_and(|picks| picks.crew_words)
+    }
+
+    /// What one of the agents is called, with its article.
+    fn a_provider(&self) -> &'static str {
+        if self.crew_words() { "an AI" } else { "a provider" }
+    }
+
+    /// What the agents are called.
+    fn providers(&self) -> &'static str {
+        if self.crew_words() { "AIs" } else { "providers" }
+    }
+
     /// The account to show with the models: none while a switch waits, since it belongs to the
     /// agent that runs the chat now, not to the armed one.
     fn shown_account(&self) -> Option<&AccountChipView> {

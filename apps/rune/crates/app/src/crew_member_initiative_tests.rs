@@ -192,7 +192,7 @@ fn each_control_sends_its_own_setting_on_the_hosts_revision() {
         (|rt| pick(rt, "crew-initiative-stop-pick", "crew-initiative-stop-item2"), json!({"stopAtPercent": 70})),
         (|rt| tap(rt, "crew-initiative-per-day-inc"), json!({"maxLooksPerDay": 13})),
         // Its usual model comes before the ones the AI offers.
-        (|rt| pick(rt, "crew-initiative-model-pick", "crew-initiative-model-item2"), json!({"model": "opus"})),
+        (|rt| pick(rt, "crew-initiative-model-pick", "crew-looks-model-opus"), json!({"model": "opus"})),
     ];
     for (press, setting) in cases {
         let mut s = limits();

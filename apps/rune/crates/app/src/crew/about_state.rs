@@ -496,16 +496,6 @@ impl State {
         self.upsert_about_member(id, value);
     }
 
-    /// Pick one string brain config option while preserving the rest of the brain.
-    pub(crate) fn set_member_brain_config(&mut self, id: &str, key: &str, pick: &str) {
-        if self.crew.read_only || self.crew_ui.mutation_pending {
-            return;
-        }
-        let Some(member) = self.crew.members.iter().find(|m| m.id == id) else { return };
-        let value = crew::set_brain_config(member, key, pick);
-        self.upsert_about_member(id, value);
-    }
-
     pub(super) fn upsert_about_member(&mut self, id: &str, value: Value) {
         self.crew_ui.mutation_pending = true;
         log::info!("[crew.about] updating a member preference");

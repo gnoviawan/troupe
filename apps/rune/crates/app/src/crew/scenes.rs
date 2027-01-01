@@ -165,23 +165,6 @@ pub fn edit_name_scene(s: &mut State) {
     s.edit_crew_member(Some("mia"));
 }
 
-/// `--scene crew-edit-brain`: what Mia thinks with, on an AI with two models.
-pub fn edit_brain_scene(s: &mut State) {
-    about_scene(s);
-    s.session.composer.agents = vec![crate::composer::AgentConfig {
-        id: "assistant".into(),
-        name: "Assistant".into(),
-        raw: json!({"id":"assistant","name":"Assistant"}),
-    }];
-    let models = json!([{"modelId": "large", "name": "Large"}, {"modelId": "small", "name": "Small"}]);
-    s.session
-        .chat
-        .acp
-        .agent_options_cache
-        .insert("assistant".into(), json!({"models": {"availableModels": models, "currentModelId": "large"}}));
-    s.edit_crew_brain("mia");
-}
-
 /// Six teammates, one of each character, all acting out `state` in the rail and on Today.
 fn faces_scene(s: &mut State, state: FaceState) {
     super::shell_scene(s);

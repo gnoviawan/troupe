@@ -24,15 +24,17 @@ use super::rows::{blank, button, detail, leads, older, part, says, shell, title}
 use crate::State;
 use crate::crew::about_state::AboutTab;
 use crate::crew::approval_settings::always_asks_words;
-use crate::crew::form_rows::{FADE, choices, error, line, picker, pressed, under, value};
+use crate::crew::ai_pick::{opens, pick_line};
+use crate::crew::form_rows::{FADE, choices, error, line, picker, picker_box, pressed, under, value};
 use crate::crew::initiative_settings::{FROM, HoursEdit, Spot, TO, edit_from, edit_to};
 use crate::crew::local_time;
 use crate::crew::routine_parts::{device_zone, held, time};
+use crate::model_picker::PickFor;
 
 const EVERY: &str = "crew-initiative-every";
 const STOP: &str = "crew-initiative-stop";
-const MODEL: &str = "crew-initiative-model";
 const LOOK_MENU: &str = "crew-look-menu";
+const LOOKS_WITH: &str = "Looks with";
 
 /// What always asks, in the few words this page has room for.
 const ASKS_FIRST: &str = "Paying, deleting and writing to many people always asks you first.";
@@ -543,10 +545,17 @@ impl Draw<'_> {
         let plan = col().w_full().child(self.line(title).child(stop)).children(unknown).children(self.field_fault(Field::StopAt));
         let looks = self.line("At most").child(self.looks_a_day()).child(self.quiet_words("looks a day"));
         let looks = col().w_full().child(looks).children(self.field_fault(Field::LooksPerDay));
-        let offered = super::brain::models(self.s, self.m, super::brain::USUAL.to_owned(), self.x.model.as_deref());
-        let model = self.pick(MODEL, "crew-initiative-model-pick", "Looks with", offered, &self.x.model, Setting::Model, layer);
-        let model = col().w_full().child(self.line("Looks with").child(model)).children(self.field_fault(Field::Model));
+        let model = col().w_full().child(self.line(LOOKS_WITH).children(self.looks_with())).children(self.field_fault(Field::Model));
         vec![plan, looks, model]
+    }
+
+    /// The model of the looks, picked as the one of the talk is: from the same AI.
+    fn looks_with(&self) -> Option<El> {
+        let of = PickFor::Looks(self.m.id.clone());
+        let spec = self.s.teammate_spec(&of, self.phone)?;
+        let words = pick_line(&spec);
+        let line = picker_box(self.t, "crew-initiative-model-pick", LOOKS_WITH, &words, spec.open, spec.disabled, self.phone);
+        Some(opens(self.t, &of, &spec, line, format!("{LOOKS_WITH}: {words}"), self.phone))
     }
 
     fn looks_a_day(&self) -> El {
