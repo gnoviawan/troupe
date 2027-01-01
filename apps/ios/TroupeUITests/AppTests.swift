@@ -95,6 +95,8 @@ final class AppTests: XCTestCase {
             if sendsFile { try need("Dark mode follows the phone.") }
             rest(2)
             try picture("20-sent")
+            try press("Back")
+            try need("Search chats")
         }
         step("keep") {
             // Opened afresh, the chat stands at its end without the keyboard, which pushes the picture under the bar.
