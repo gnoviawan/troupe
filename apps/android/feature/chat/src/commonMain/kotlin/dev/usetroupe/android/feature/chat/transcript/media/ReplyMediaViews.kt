@@ -613,7 +613,7 @@ internal fun CellPictures(items: List<ReplyMediaItem>, onOpen: (ReplyMediaItem) 
                     contentAlignment = Alignment.Center,
                 ) { PlayGlyph(18.dp, TroupeTheme.colors.foreground) }
                 else -> when (val state = rememberMediaImage(item.url, CELL_IMAGE_PX)) {
-                    is MediaImageState.Failed -> if (state.isAway) ImageTile(item, state, tile, small = true) { onOpen(item) } else MediaFailedChip(item.name, state.why)
+                    is MediaImageState.Failed -> if (state.opens) ImageTile(item, state, tile, small = true) { onOpen(item) } else MediaFailedChip(item.name, state.why)
                     else -> ImageTile(item, state, tile) { onOpen(item) }
                 }
             }

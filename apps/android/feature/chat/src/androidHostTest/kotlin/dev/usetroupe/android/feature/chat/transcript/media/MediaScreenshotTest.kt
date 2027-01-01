@@ -153,13 +153,17 @@ class MediaScreenshotTest {
         reply {
             CompositionLocalProvider(LocalMediaLoader provides tooLarge) {
                 listOf("map", "plan").forEach { name ->
-                    ReplyMediaBlock(listOf(replyMediaItem("https://example.test/$name.png", "The $name")), onOpen = { opened += name })
+                    val address = "https://example.test/$name.png"
+                    ReplyMediaBlock(listOf(replyMediaItem(address, "The $name")), onOpen = { opened += name })
+                    CellPictures(listOf(replyMediaItem(address, "The $name of a cell")), onOpen = { opened += it.alt })
                 }
             }
         }
-        composeRule.onNodeWithContentDescription("The map is too large to show here").performClick()
-        composeRule.onNodeWithContentDescription("The plan couldn't be read").assertHasNoClickAction()
-        assertEquals(listOf("map"), opened)
+        listOf("", " of a cell").forEach { place ->
+            composeRule.onNodeWithContentDescription("The map$place is too large to show here").performClick()
+            composeRule.onNodeWithContentDescription("The plan$place couldn't be read").assertHasNoClickAction()
+        }
+        assertEquals(listOf("map", "The map of a cell"), opened)
     }
 
     @Test
