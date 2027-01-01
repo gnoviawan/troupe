@@ -5,6 +5,7 @@ use troupe_protocol::ws::{WsError, WsRequestType};
 
 use super::PAGE;
 use crate::State;
+use crate::model_picker::PickFor;
 use model::selector::ChoiceSection;
 use ui::composer::selector::SelectorAct;
 use crate::tests::{present, runtime_at, tap};
@@ -249,7 +250,7 @@ fn a_failed_model_list_read_is_not_asked_again_every_frame() {
         edit(&mut rt, State::subagents_tick);
     }
     assert_eq!(catalog_reads(&rt, "claude-acp").len(), 1, "the open row does not read the store again each frame");
-    edit(&mut rt, |s| s.subagents_model_menu("claude", true));
+    act(&mut rt, "claude", SelectorAct::Open(true));
     assert_eq!(catalog_reads(&rt, "claude-acp").len(), 2, "opening the model menu asks again");
 }
 
@@ -300,7 +301,7 @@ fn each_group_has_its_description() {
 /// One act on a profile's selector, as its chip and panel send it.
 fn act(rt: &mut Runtime<State>, id: &'static str, act: SelectorAct) {
     rt.update_if(move |s, tx| {
-        s.subagent_selector_act(id, act, tx);
+        s.picker_act(&PickFor::Profile(id.to_owned()), act, tx);
         true
     });
     rt.frame(0.016);
@@ -366,7 +367,7 @@ fn a_profiles_chip_is_the_composer_pill_with_its_model_and_thinking_level() {
     assert!(words.iter().any(|w| w == "Medium"), "and the effort its own: {words:?}");
 
     tap(&mut rt, "subagent-profile-claude-agent");
-    assert_eq!(rt.state.subagents_ui.model_menu.as_deref(), Some("claude"), "the pill opens the panel");
+    assert_eq!(rt.state.model_picker.open, Some(PickFor::Profile("claude".into())), "the pill opens the panel");
     assert!(present(&rt, "subagent-profile-claude-selector-search"), "the panel is the composer's, with its search");
     act(&mut rt, "claude", set_option("thought_level", "high"));
     assert_eq!(
@@ -385,7 +386,7 @@ fn a_model_on_the_profiles_own_tab_saves_it_with_its_values() {
         last_upsert(&rt),
         json!({ "id": "claude", "agentId": "claude-acp", "enabled": true, "model": "opus", "mode": null, "configOptions": {}, "approvals": "ask", "description": null })
     );
-    assert_eq!(rt.state.subagents_ui.model_menu.as_deref(), Some("claude"), "the panel stays open, as the composer's does");
+    assert_eq!(rt.state.model_picker.open, Some(PickFor::Profile("claude".into())), "the panel stays open, as the composer's does");
     act(&mut rt, "claude", pick(Some("claude-acp"), "sonnet", Some(&[("thought_level", "high")])));
     assert_eq!(rt.state.subagents_view().unwrap()["profiles"][0]["model"], json!("sonnet"));
     assert_eq!(rt.state.subagents_view().unwrap()["profiles"][0]["configOptions"], json!({ "thought_level": "high" }), "a favorite's values come with it");
@@ -493,7 +494,7 @@ fn a_profiles_flyout_closes_when_focus_leaves_it() {
     assert!(!tick(&mut rt, "subagent-profile-claude-opt-flyout-web_search-on"), "focus inside keeps it open");
     assert!(!tick(&mut rt, "subagent-profile-claude-opt-web_search"), "its own trigger keeps it open");
     assert!(tick(&mut rt, "subagent-profile-claude-selector-search"), "focus elsewhere closes it");
-    assert_eq!(rt.state.subagents_ui.panel.open_flyout, None);
+    assert_eq!(rt.state.model_picker.panel.open_flyout, None);
 }
 
 #[test]
