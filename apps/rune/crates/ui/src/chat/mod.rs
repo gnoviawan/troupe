@@ -260,6 +260,9 @@ pub struct Reader {
     marks: marks::Marks,
     /// Per tool card: whether the view last saw its call settled, and when it saw it settle.
     tool_settles: std::cell::RefCell<BTreeMap<String, (bool, Option<f64>)>>,
+    /// Per session, the key of the last reply drawn in a row of its own, and the commit it got
+    /// that row in ([`Reader::reply_moved`]).
+    last_reply: std::cell::RefCell<BTreeMap<String, (Option<String>, Option<u64>)>>,
 }
 
 impl Reader {
@@ -1069,7 +1072,13 @@ pub fn transcript_mode_on<S: 'static>(
         Some(watch) => (watch.list)(viewport),
         None => viewport,
     };
-    let frame = el()
+    // The turn's end moves its reply out of the steps into a row of its own while the steps fold.
+    // Animated, the reply the reader just watched arrive leaves the screen and slides up again
+    // from under the composer, so that commit lands at once.
+    let reply_moved = (lenses.reader)(state).reply_moved(session_id, &ctx.rows);
+    let frame = el();
+    let frame = if reply_moved { frame.instant_changes() } else { frame };
+    let frame = frame
         .key(format!("chat-transcript-{session_id}"))
         .w_full()
         .grow(1.0)

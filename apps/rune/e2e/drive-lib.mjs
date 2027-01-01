@@ -5,8 +5,16 @@
  */
 
 import { execFile, spawn } from 'node:child_process'
-import { appendFileSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
+import { basename, join } from 'node:path'
 import { promisify } from 'node:util'
 import { connect, session } from '../../../scripts/rune/drive.mjs'
 
@@ -332,6 +340,67 @@ export async function step(name, fn) {
   }
 }
 
+let reds = []
+
+/** A step whose note also has what its checks said of what is not so. */
+export const proves = (name, run) =>
+  step(name, async () => {
+    reds = []
+    const note = await run()
+    return [note, ...reds.map((red) => `red for ${red}`)].join('; ')
+  })
+
+/** Fails when `check` is content with `what`, which is not so, or fails for another reason than `why`. */
+export async function goesRed(what, why, check) {
+  try {
+    await check()
+  } catch (error) {
+    if (!why.test(error.message)) throw error
+    reds.push(`${what} (“${error.message.slice(0, 160)}”)`)
+    return
+  }
+  throw new Error(`the check says yes to ${what}`)
+}
+
+const failedParts = []
+
+/** Runs a part of a journey in a window of `size`. What goes wrong in it ends the part alone. */
+export async function part(name, size, run) {
+  try {
+    await run()
+  } catch (error) {
+    failedParts.push(`${name}: ${error.message}`)
+    log(`PART FAIL ${name}`)
+    for (let n = 0; n < 3; n += 1) await keyPress('Escape').catch(() => {})
+    await resizeWindow(...size).catch(() => {})
+  }
+}
+
+/** Fails at the end of a journey when one of its parts did. */
+export function noPartFailed() {
+  if (failedParts.length > 0)
+    throw new Error(`${failedParts.length} part(s) failed. ${failedParts.join('; ')}`)
+}
+
+/**
+ * The prompts with `words` in them that teammates got, the oldest first, from ASKED_LOG of
+ * tests/e2e/fake-longrun-agent.ts. `hears`: it was theirs to answer or to pass.
+ */
+export function asked(words) {
+  const path = process.env.E2E_ASKED_LOG
+  if (!existsSync(path)) return []
+  const prompts = readFileSync(path, 'utf8').trim().split('\n').filter(Boolean)
+  const those = prompts.map((line) => JSON.parse(line)).filter(({ text }) => text.includes(words))
+  return those.map(({ home, ...prompt }) => ({ who: basename(home), ...prompt }))
+}
+
+/** Fails unless exactly `people` got a prompt with `words`, in any order, each as often as named. */
+export function onlyAsked(words, people) {
+  const got = asked(words).map(({ who }) => who)
+  if (String(got.sort()) !== String([...people].sort()))
+    throw new Error(`“${words}” went to ${got.join(', ') || 'nobody'}, not to ${people.join(', ')}`)
+}
+
 export async function openHire() {
   const deadline = Date.now() + 20_000
   let clicks = 0
@@ -392,14 +461,21 @@ export async function openMenu(key, menu) {
   }
 }
 
-export async function fillHireForm(name = 'Ana', runsOn = 'Fake Longrun') {
+export async function fillHireForm(name = 'Ana', runsOn = 'Fake Longrun', job = 'Writer') {
   await typeInto('crew-hire-name', name)
   // One press on a job card writes the job, what they will do and the face.
-  await clickKey('crew-job-Writer')
-  await clickKey('crew-runs-on')
+  await clickKey(`crew-job-${job}`)
   // The installed agents are the fixture's fakes.
-  const item = await poll(`${runsOn} in the menu`, { text: runsOn, role: 'menuitemradio' }, 10_000)
-  await clickElement(item)
+  await pickAi('crew-runs-on', runsOn)
+}
+
+/** Opens the picker of AIs at `row` and takes `ai` with its usual model. */
+export async function pickAi(row, ai) {
+  await clickKey(row)
+  await clickElement(await poll(`${ai} in the picker`, { role: 'tab', contains: ai }, 10_000))
+  await clickElement(await poll('its usual model', { keySuffix: '-usual' }, 10_000))
+  await keyPress('Escape')
+  await pollGone('the picker', { keySuffix: '-usual' }, 10_000)
 }
 
 export async function composerFieldKey() {
@@ -455,6 +531,9 @@ export async function pollStill(description, match, timeoutMs) {
   }
   throw new Error(`timed out waiting for ${description} to hold still`)
 }
+
+/** That `name` leads the group in the form for a new one. */
+export const leads = (name) => ({ key: 'crew-group-new-lead-pick', text: `Lead: ${name}` })
 
 export const GROUP_TURN = { keyPrefix: 'crew-group-turn-' }
 
@@ -543,6 +622,17 @@ export async function restartApp() {
   process.env.E2E_APP_PID = String(restarted.pid)
   driver = session(await connect(sock, { timeoutMs: 60_000 }))
   await poll('the first painted window after the restart', {}, 60_000)
+}
+
+/** Takes the server of the fixture off or starts it again, and waits until that is done. */
+export async function server(is) {
+  const state = join(process.env.E2E_SERVER_DIR, 'server-is')
+  process.kill(Number(process.env.E2E_FIXTURE_PID), 'SIGUSR2')
+  const deadline = Date.now() + 90_000
+  while (!existsSync(state) || readFileSync(state, 'utf8') !== is) {
+    if (Date.now() >= deadline) throw new Error(`the server is not ${is} after 90 s`)
+    await sleep(200)
+  }
 }
 
 async function writeSummary(finalError) {

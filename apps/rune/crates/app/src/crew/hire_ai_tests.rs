@@ -6,7 +6,7 @@ use troupe_protocol::ws::WsRequestType;
 
 use crate::State;
 use crate::crew;
-use crate::tests::{present, runtime_with, tap};
+use crate::tests::{present, runtime_with, tap, tap_settled};
 
 const CLAUDE: &str = "acp-registry:claude-acp";
 const CODEX: &str = "acp-registry:codex-acp";
@@ -64,8 +64,8 @@ fn the_last_pick_read_after_the_form_opened_still_counts_unless_the_person_chose
     s.edit_crew_member(None);
     s.crew_job("Writer");
     let mut rt = runtime_with(s, SIZES[0]);
-    tap(&mut rt, "crew-runs-on");
-    tap(&mut rt, "crew-runs-on-menu-item0");
+    tap_settled(&mut rt, "crew-runs-on");
+    tap(&mut rt, "crew-hire-usual");
     rt.update(|s, _| read(s));
     assert_eq!(thinks_with(&rt.state), CLAUDE, "they pressed Claude");
 }

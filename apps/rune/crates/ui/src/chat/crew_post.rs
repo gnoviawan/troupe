@@ -91,6 +91,23 @@ pub(super) fn is_hired_marker(m: &ChatMessage) -> bool {
     m.role == Role::User && !model::crew_via::is_elsewhere(m) && model::crew_intro::hired_marker(&message_text(m)).is_some()
 }
 
+/// What an answer says. A crew member's sign that they have nothing to add to a group's message is not
+/// for a person.
+pub(super) fn words<S: 'static>(ctx: &Ctx<S>, m: &ChatMessage) -> String {
+    readable(ctx, message_text(m), m.streaming)
+}
+
+/// `text` without that sign, as a person reads and copies it.
+pub(super) fn readable<S: 'static>(ctx: &Ctx<S>, text: String, open: bool) -> String {
+    if ctx.hooks.worker.is_some() { model::crew_hearing::said(&text, open).words } else { text }
+}
+
+/// The line in place of an answer that is only that sign.
+pub(super) fn passed<S: 'static>(ctx: &Ctx<S>, m: &ChatMessage) -> Option<El> {
+    let has_passed = ctx.hooks.worker.is_some() && model::crew_hearing::said(&message_text(m), m.streaming).passed;
+    has_passed.then(|| col().w_full().py(super::sizes::ROW).child(line(ctx.t, &i::CHECK, model::crew_hearing::PASSED.to_owned(), ctx.phone).key("passed")))
+}
+
 /// What the host wrote in a crew member's chat, with Copy as the only action.
 pub(super) fn host_post<S: 'static>(ctx: &Ctx<S>, m: &ChatMessage, last: bool) -> Option<El> {
     // A limit notice is in ordinary chats too, and only a member's shows it as a post.

@@ -22,9 +22,11 @@
  * - CHUNK_CHARS (default 200): text length per chunk.
  * - WIRE_LOG: when set, every inbound line is appended to that file (via
  *   stderr-style fs append; useful for debugging protocol mismatches).
- * - ASKED_LOG: when set, each prompt adds a line `{"home", "text"}` to that
- *   file: the folder its session works in, which is a crew member's own, and
- *   the prompt without what the host added. So a drive knows who was asked.
+ * - ASKED_LOG: when set, each prompt adds a line to that file, so a drive
+ *   knows who was asked: `home` is the folder its session works in, which is a
+ *   crew member's own, `text` the prompt without what the host added, `told`
+ *   the blocks the host added, `hears` and `stepsIn` how it asked in a group
+ *   (`fake-group-turns.ts`).
  *
  * Prompt markers (crash-recovery suite): `[DURATION:n]` overrides the turn
  * length for that prompt, and `[CRASH]`/`[CRASH:<seconds>]` makes the agent
@@ -176,17 +178,21 @@
  * `[FAIL]` (only in a crew member's chat): the prompt ends with an error. When the
  * host says that the member tries it again, it ends well instead.
  *
+ * A crew member that hears a message to its group which names nobody decides first
+ * whether it answers, and passes when it does not, see `fake-group-turns.ts`.
+ *
  * No marker counts inside a `<troupe-…>…</troupe-…>` block. The host writes
  * those, and they quote what others wrote, with the markers of earlier prompts.
  */
 
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { appendFileSync, mkdirSync, unlinkSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { type AsksLike, type CheckStep, checkTurn, runCheckTurn } from './fake-check-turns'
 import { type CrewTurn, crewTurn, hostBlocks, toldOf } from './fake-crew-turns'
-import { madeTurn } from './fake-made-turns'
+import { type Choice, choiceOf, heardAs, PASS } from './fake-group-turns'
+import { madeTurn, writeLikeClaude } from './fake-made-turns'
 import { phoneTurn } from './fake-phone-turns'
 
 type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue }
@@ -250,6 +256,8 @@ interface InFlight {
   awaitingElicitation?: boolean
   /** `[SUBAGENTS]` turns run on their own timers, not the chunk clock. */
   scripted?: boolean
+  /** Nothing was said yet, so a cancel says nothing either. */
+  silent?: boolean
 }
 
 /** What the host adds for the agent only. */
@@ -1146,6 +1154,56 @@ async function runCrewTurn(id: number | string, sessionId: string, turn: CrewTur
   respond(id, { stopReason: 'end_turn' })
 }
 
+/** The ROLE.md in the folder of the session, empty when it has none. */
+function roleOf(sessionId: string): string {
+  try {
+    return readFileSync(join(cwdBySession.get(sessionId) ?? '', 'ROLE.md'), 'utf8')
+  } catch {
+    return ''
+  }
+}
+
+/** Prompts whose member has read them and answers, so they run as any other one. */
+const answering = new Set<number | string>()
+
+/** Reads as long as `choice` says, writes its file, and then passes, answers `msg` or just ends. */
+async function runChoice(
+  msg: JsonRpcMessage & { id: number | string },
+  sessionId: string,
+  choice: Choice
+): Promise<void> {
+  const inFlight = {
+    id: msg.id,
+    sessionId,
+    startedAt: Date.now(),
+    chunks: 0,
+    scripted: true,
+    silent: true
+  }
+  inFlightBySession.set(sessionId, inFlight)
+  const isOver = (): boolean => inFlightBySession.get(sessionId) !== inFlight
+  await new Promise((done) => setTimeout(done, choice.seconds * 1000))
+  if (isOver()) return
+  if (choice.file) {
+    const path = join(cwdBySession.get(sessionId) ?? '', choice.file)
+    const update = (update: JsonValue): void => notify('session/update', { sessionId, update })
+    writeLikeClaude(path, `${choice.file}\n`, update)
+  }
+  if (choice.end === 'answers') {
+    inFlightBySession.delete(sessionId)
+    answering.add(msg.id)
+    handle(msg)
+    return
+  }
+  for (const piece of choice.end === 'passes' ? PASS : []) {
+    sayText(sessionId, piece)
+    await new Promise((done) => setTimeout(done, 700))
+    if (isOver()) return
+  }
+  inFlightBySession.delete(sessionId)
+  respond(msg.id, { stopReason: 'end_turn' })
+}
+
 const ASKS_LIKE: AsksLike = process.env.ASKS_LIKE === 'codex' ? 'codex' : 'claude'
 /** Who waits for the answer to a request of `fake-check-turns.ts`, by its id. */
 const appAnswers = new Map<string, (answer: JsonRpcMessage) => void>()
@@ -1646,12 +1704,26 @@ function handle(msg: JsonRpcMessage): void {
         return
       }
       const whole = wholePromptText(p.prompt)
-      const told = [...(hostBlocksBySession.get(sessionId) ?? []), ...hostBlocks(whole)]
-      hostBlocksBySession.set(sessionId, told)
-      if (ASKED_LOG) {
-        const asked = { home: cwdBySession.get(sessionId) ?? '', text: promptText(p.prompt) }
-        appendFileSync(ASKED_LOG, `${JSON.stringify(asked)}\n`)
+      // One that its member has read comes here a second time, to be answered.
+      if (id === undefined || !answering.delete(id)) {
+        const blocks = hostBlocks(whole)
+        hostBlocksBySession.set(sessionId, [
+          ...(hostBlocksBySession.get(sessionId) ?? []),
+          ...blocks
+        ])
+        const text = promptText(p.prompt)
+        if (ASKED_LOG) {
+          const home = cwdBySession.get(sessionId) ?? ''
+          const asked = { home, text, ...heardAs(whole), told: blocks }
+          appendFileSync(ASKED_LOG, `${JSON.stringify(asked)}\n`)
+        }
+        const choice = choiceOf(text, whole, roleOf(sessionId))
+        if (choice && id !== undefined) {
+          void runChoice({ ...msg, id }, sessionId, choice)
+          return
+        }
       }
+      const told = hostBlocksBySession.get(sessionId) ?? []
       // First: a nested message may carry any other marker.
       const handOffs = takeHandOffs(sessionId, promptText(p.prompt))
       if (handOffs.length > 0 && id !== undefined) {
@@ -1812,13 +1884,7 @@ function handle(msg: JsonRpcMessage): void {
       }
       const inFlight = inFlightBySession.get(sessionId)
       if (inFlight) {
-        notify('session/update', {
-          sessionId,
-          update: {
-            sessionUpdate: 'agent_message_chunk',
-            content: { type: 'text', text: `[CANCELLED after ${inFlight.chunks} chunks]` }
-          }
-        })
+        if (!inFlight.silent) sayText(sessionId, `[CANCELLED after ${inFlight.chunks} chunks]`)
         respond(inFlight.id, { stopReason: 'cancelled' })
         inFlightBySession.delete(sessionId)
         // A cancelled turn drops its held elicitation — a late client

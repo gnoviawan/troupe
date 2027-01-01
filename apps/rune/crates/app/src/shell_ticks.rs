@@ -1,6 +1,6 @@
 //! The poll steps of the shell's small surfaces: the "Switching project…" pill, the SSH host
-//! editor's key inspection and the update toasts. One call from the app's poll, so the shared
-//! poll function takes one line for all three.
+//! editor's key inspection, the update toasts and the look. One call from the app's poll, so the
+//! shared poll function takes one line for all of them.
 
 use rune::Tx;
 
@@ -20,6 +20,7 @@ impl State {
         next.extend(keys_next);
         changed |= self.updater_toast_sync();
         self.updater_install_tick(tx);
+        changed |= self.look_tick();
         self.glass_tick(tx);
         changed |= self.terminal_paste_tick(tx.focused());
         (changed, next.into_iter().reduce(f64::min))

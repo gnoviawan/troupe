@@ -19,6 +19,9 @@ use super::rooms::Act;
 use super::talk::{self, NameLine};
 use crate::State;
 
+#[path = "group_deciding.rs"]
+pub(super) mod deciding;
+
 const WRITING: &str = "· writing…";
 
 pub(super) fn view(p: &Page, turn: &Turn) -> El {

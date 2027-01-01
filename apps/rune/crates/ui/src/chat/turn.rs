@@ -165,6 +165,26 @@ impl Reader {
         log::debug!("[chat] a turn shows {next} steps");
     }
 
+    /// Whether this commit of `session`'s transcript gives a reply its own row: its last visible
+    /// reply is another than in the last commit drawn. A session's first draw answers false.
+    /// Rune can build one commit more than once, and every build of it answers the same.
+    pub fn reply_moved(&self, session: &str, rows: &[super::Row]) -> bool {
+        let commit = rune::commit_generation();
+        let last = rows.iter().rev().find(|row| matches!(row.kind, super::RowKind::Reply { .. })).map(|row| row.key.as_str());
+        let mut replies = self.last_reply.borrow_mut();
+        match replies.get_mut(session) {
+            None => {
+                replies.insert(session.to_owned(), (last.map(str::to_owned), None));
+                false
+            }
+            Some((shown, moved)) if shown.as_deref() == last => *moved == Some(commit),
+            Some(entry) => {
+                *entry = (last.map(str::to_owned), last.is_some().then_some(commit));
+                last.is_some()
+            }
+        }
+    }
+
     /// The transcript of `session` draws `ids` in timeline order (`useEnterTracker`): the first
     /// draw of a session takes them all as history; later ones note the live arrivals.
     pub fn track_enter(&self, session: &str, ids: &[String]) {

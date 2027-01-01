@@ -204,9 +204,6 @@ pub(super) fn project_rows(
             let shown = s.rail.focused_project.as_deref() == Some(project.id.as_str()) || menu_open_on(s, &project.id);
             // While the filter holds the list open, the chevron shows it open and folds nothing.
             let forced = narrowed.is_some();
-            // A foldable row's icon is its fold toggle: hovered or focused, it turns into the
-            // chevron (`fold_lead`). The collapsed rail keeps the plain icon.
-            let lead = if !collapsed && has_rows { fold_lead(t, project, icon, !hidden, forced, still) } else { icon };
             let folded_count = (!collapsed && has_rows && hidden).then_some(chats.len());
             let status = crate::rail_live_view::row_status(ix, project, &rows, &archived, forced, hidden);
             let marks = crate::rail_live_view::status_marks(t, project, &status);
@@ -223,13 +220,13 @@ pub(super) fn project_rows(
             let mut project_row = shell::project_row(
                 t,
                 &project.name,
-                lead,
+                icon,
                 // Under a quick chat or the SSH workspace the project is not on screen.
                 is_active && !s.rail_covered(),
                 collapsed,
                 trailing,
                 worktree,
-                (!collapsed).then_some(shown),
+                (!collapsed).then(|| shell::RowActions { shown, fold: has_rows.then(|| fold_toggle(t, project, !hidden, forced)) }),
                 move |s: &mut State| s.open_worktree_switcher(&switch),
             )
             .key(key)
@@ -256,7 +253,7 @@ pub(super) fn project_rows(
             }
             let key_id = project.id.clone();
             let expanded = !hidden;
-            // Left and Right fold what the icon toggle folds, and not while the filter holds it open.
+            // Left and Right fold what the chevron folds, and not while the filter holds it open.
             let folds = has_rows && !forced;
             let row_key = format!("project-item-{}", project.id);
             s.rail.rows.drew(row_key.clone());
@@ -356,7 +353,7 @@ fn menu_open_on(s: &State, project: &str) -> bool {
 }
 
 /// The muted count of chats a folded list holds, at the row's end where React keeps it: it is
-/// information, not a control (the fold is the icon, [`fold_lead`]).
+/// information, not a control (the fold is the chevron, [`fold_toggle`]).
 fn fold_count(t: &'static Tokens, project: &Project, count: usize) -> El {
     text(count.to_string())
         .key(format!("project-chats-count-{}", project.id))
@@ -365,34 +362,12 @@ fn fold_count(t: &'static Tokens, project: &Project, count: usize) -> El {
         .single_line()
 }
 
-/// How far the icon toggle's hit area reaches past the 16 px icon on each side: 24 x 24 in
-/// all, inside the row's 12 px inset and 8 px gap, so it meets no other control.
-const LEAD_HIT: f32 = 4.0;
-
-/// The icon crossfade's seconds (`duration-150 ease-out`).
-const LEAD_FADE: f32 = 0.15;
-
-/// A foldable project's icon (`ProjectItem`'s icon toggle): a button over the 16 px icon
-/// column that folds or unfolds the project's chats. At rest it is the project icon; the
-/// pointer on it, or keyboard focus, crossfades the icon for the chevron (right when folded,
-/// down when open), as the section headers show theirs, in the same box so nothing moves.
-/// `forced`: the filter holds the list open, so the chevron shows it open and folds nothing.
-fn fold_lead(t: &'static Tokens, project: &Project, lead: El, open: bool, forced: bool, still: bool) -> El {
+/// A foldable project's chevron (`ProjectItem`'s fold toggle), right after the name: a button
+/// that folds or unfolds the project's chats, pointing right when folded and down when open. The
+/// row shows it while hovered or focused ([`shell::RowActions`]). `forced`: the filter holds the
+/// list open, so the chevron shows it open and folds nothing.
+fn fold_toggle(t: &'static Tokens, project: &Project, open: bool, forced: bool) -> El {
     let c = &t.colors;
-    let fade = if still {
-        rune::Anim::INSTANT
-    } else {
-        rune::Anim::new(rune::Curve::tween(LEAD_FADE, rune::Easing::cubic(0.0, 0.0, 0.58, 1.0)))
-    };
-    let icon_face = row()
-        .key(format!("project-icon-face-{}", project.id))
-        .absolute(LEAD_HIT, LEAD_HIT)
-        .size(16.0, 16.0)
-        .center()
-        .a11y_hidden()
-        .group_opacity(1.0, 0.0)
-        .group_motion(fade, fade)
-        .child(lead);
     // One glyph turned, as React's `rotate-90`, so a fold under the pointer turns it.
     let chevron = icon(glyph("ChevronRight"), 12.0)
         .key(format!("project-chats-chevron-{}", project.id))
@@ -400,31 +375,20 @@ fn fold_lead(t: &'static Tokens, project: &Project, lead: El, open: bool, forced
         .color(c.muted_foreground)
         .a11y_hidden();
     let chevron = if forced { chevron } else { chevron.group_color(c.foreground) };
-    let chevron_face = row()
-        .key(format!("project-chats-chevron-face-{}", project.id))
-        .absolute(LEAD_HIT, LEAD_HIT)
-        .size(16.0, 16.0)
-        .center()
-        .radius(4.0)
-        // The focused toggle's ring hugs the 16 px box, as React's on its 16 px button.
-        .focus_ring(2.0, 0.0, c.focus_ring)
-        .a11y_hidden()
-        .group_opacity(0.0, 1.0)
-        .group_motion(fade, fade)
-        .child(chevron);
     let id = project.id.clone();
+    // The 12 px glyph starts 4 px after the name, in a 20 x 24 hit area.
     let toggle = row()
         .key(format!("project-chats-toggle-{}", project.id))
         .role("button")
         .label(format!("{} chats in {}", if open { "Hide" } else { "Show" }, project.name))
         .expanded(open)
-        .size(16.0 + 2.0 * LEAD_HIT, 16.0 + 2.0 * LEAD_HIT)
-        .mx(-LEAD_HIT)
-        .my(-LEAD_HIT)
+        .size(20.0, 24.0)
+        .center()
+        .radius(4.0)
         .focusable(true)
+        .focus_ring(2.0, 0.0, c.focus_ring)
         .hover_group()
-        .child(icon_face)
-        .child(chevron_face)
+        .child(chevron)
         .disabled(forced);
     if forced { toggle } else { toggle.on_press(move |s: &mut State| s.toggle_project_chats(&id)) }
 }

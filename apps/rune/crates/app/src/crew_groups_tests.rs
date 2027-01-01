@@ -135,7 +135,7 @@ fn a_new_group_is_sent_once_and_its_page_opens() {
     tap(&mut rt, "crew-group-pick-mia");
     tap(&mut rt, "crew-group-create");
     assert!(says(&rt, "Give the group a name.") && calls(&rt.state, UPSERT).is_empty(), "it has no name yet");
-    assert!(says(&rt, "Raka decides"), "the first one picked answers");
+    assert!(tells(&rt, "Raka steps in when nobody does."), "the first one picked leads");
     update(&mut rt, |s| s.crew_ui.groups.draft.as_mut().expect("the form").name = TextEdit::new(" Shop team "));
     tap(&mut rt, "crew-group-create");
     tap(&mut rt, "crew-group-create");
@@ -143,7 +143,7 @@ fn a_new_group_is_sent_once_and_its_page_opens() {
     assert_eq!(sent.len(), 1);
     let group = json!({
         "id": "shop-team", "name": "Shop team", "members": ["raka", "mia"], "lead": "raka", "brief": "",
-        "hopCap": 3, "approvals": "ask", "archived": false,
+        "hopCap": 3, "approvals": "ask", "answers": "everyone", "archived": false,
     });
     assert_eq!(sent[0].1, json!({ "group": group }));
     assert!(sent[0].2.is_some(), "a command id");
@@ -161,7 +161,7 @@ fn a_new_group_is_sent_once_and_its_page_opens() {
 fn the_form_sends_who_answers_when_to_ask_and_without_asking() {
     let mut rt = runtime_with(filled(), DESKTOP);
     tap_settled(&mut rt, "crew-group-new-answers-pick");
-    // Raka, Mia, then nobody.
+    // Everyone, the lead, then only who is mentioned.
     tap_settled(&mut rt, "crew-group-new-answers-item2");
     tap_settled(&mut rt, "crew-group-new-hops-pick");
     tap_settled(&mut rt, "crew-group-new-hops-item0");
@@ -265,7 +265,7 @@ fn a_member_is_added_and_made_lead() {
     tap_settled(&mut rt, "crew-group-more-leo");
     tap_settled(&mut rt, "crew-group-member-menu-item0");
     assert_eq!(calls(&rt.state, UPSERT)[1].1["group"]["lead"], "leo");
-    assert!(says(&rt, "Leo decides"));
+    assert!(says(&rt, "Only Leo"));
 }
 
 #[test]

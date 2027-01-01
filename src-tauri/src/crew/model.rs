@@ -192,6 +192,26 @@ pub struct CrewMember {
     pub created_at: u64,
 }
 
+/// Who answers a message that names nobody, in a group with a lead. A word that
+/// only a newer host knows is read as the default, so it costs no group.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", from = "Option<serde_json::Value>")]
+pub enum Answers {
+    /// Everyone hears it and decides by itself.
+    #[default]
+    Everyone,
+    Lead,
+}
+
+impl From<Option<serde_json::Value>> for Answers {
+    fn from(word: Option<serde_json::Value>) -> Self {
+        match word.as_ref().and_then(serde_json::Value::as_str) {
+            Some("lead") => Self::Lead,
+            _ => Self::Everyone,
+        }
+    }
+}
+
 /// A named set of members with an optional lead.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -218,6 +238,8 @@ pub struct CrewGroup {
     /// Its members do not bring up in their own chats what was said here.
     #[serde(default)]
     pub keeps_to_itself: bool,
+    #[serde(default)]
+    pub answers: Answers,
     /// Grows with every change. Set by the host only; 0 in a record from
     /// before it had one.
     #[serde(default)]
@@ -249,6 +271,8 @@ pub struct CrewGroupEdit {
     pub archived: Option<bool>,
     #[serde(default)]
     pub keeps_to_itself: Option<bool>,
+    #[serde(default)]
+    pub answers: Option<Answers>,
     /// The revision the edit was made over, from beside the group in the
     /// request. Without one the edit replaces whatever is stored.
     #[serde(skip)]
@@ -269,6 +293,9 @@ impl CrewGroupEdit {
             keeps_to_itself: self
                 .keeps_to_itself
                 .unwrap_or_else(|| stored.is_some_and(|group| group.keeps_to_itself)),
+            answers: self
+                .answers
+                .unwrap_or_else(|| stored.map_or_else(Default::default, |group| group.answers)),
             revision: stored.map_or(0, |group| group.revision),
             ..self.group
         }
@@ -281,6 +308,7 @@ impl From<CrewGroup> for CrewGroupEdit {
             approvals: Some(group.approvals),
             archived: Some(group.archived),
             keeps_to_itself: Some(group.keeps_to_itself),
+            answers: Some(group.answers),
             base_revision: None,
             group,
         }
@@ -318,6 +346,10 @@ pub struct CrewState {
     /// Who worked in the deleted groups that kept to themselves.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub private_work: Vec<super::private::PrivateWork>,
+    /// The ids of the projects that everybody knows ([`super::projects`]). An
+    /// older host drops them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub projects: Vec<String>,
 }
 
 impl Default for CrewState {
@@ -332,6 +364,7 @@ impl Default for CrewState {
             retained_chats: Vec::new(),
             place_chats: Vec::new(),
             private_work: Vec::new(),
+            projects: Vec::new(),
         }
     }
 }

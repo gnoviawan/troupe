@@ -32,7 +32,7 @@ mod filter_limit_tests;
 #[cfg(test)]
 mod filter_tests;
 #[cfg(test)]
-mod gate_test_support;
+pub(crate) mod gate_test_support;
 #[cfg(test)]
 mod gate_tests;
 #[cfg(test)]

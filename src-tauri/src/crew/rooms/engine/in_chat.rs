@@ -508,6 +508,9 @@ impl RoomsEngine {
         let Some(turn) = entry else {
             return;
         };
+        if self.relay.waits_for_user(chat) {
+            self.did_more(&turn);
+        }
         let changed = {
             // Whoever stores last has read last.
             let _one_at_a_time = self.questions.lock();

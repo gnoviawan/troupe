@@ -23,7 +23,8 @@ use super::learned::group_of;
 use super::lines::{above, digest, is_note, lines, swapped, words, Change, Line};
 use super::row::Row;
 use super::tidying::Tidying;
-use super::Hire;
+use super::{Hire, Remembered};
+use crate::crew::made::TurnsOf;
 use crate::crew::memory::{entry, fits, note, note_words, Rewritten};
 use crate::crew::model::{CrewError, MemberId};
 use crate::crew::place::Place;
@@ -31,6 +32,15 @@ use crate::crew::private::can_be_of;
 use crate::crew::skills::{NotDone, Said};
 use crate::crew::store::CrewStore;
 use troupe_protocol::ws::{CrewNoteBy, CrewNoteFrom};
+
+impl Remembered {
+    /// Whether the notes of a member changed in these turns, as the line under the
+    /// answer says.
+    pub(crate) fn changed_in(&self, turns: &TurnsOf) -> bool {
+        let held = self.held.lock();
+        held.saved.changes.iter().any(|row| turns.has(&row.from))
+    }
+}
 
 /// What became of the note.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

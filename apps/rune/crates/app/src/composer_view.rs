@@ -126,7 +126,10 @@ pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El 
         add_open: draft.add_open,
         tools_open: draft.tools_open,
         skills: s.box_skills(host),
+        // The composer flies from the launcher or the start screen into the chat. A closed tab
+        // is no launch: the composer that shows next is in its place at once.
         matched: match host {
+            _ if ui::workspace::tab_closed(&s.session.workspace) => None,
             Host::Launcher(id) => Some(morph_id(id)),
             Host::Group(_) | Host::Today => None,
             Host::Chat(id) => s.session.composer.morphed.get(id).map(|project| morph_id(project)).or_else(|| crate::chat_start::morph_id(s, id)),

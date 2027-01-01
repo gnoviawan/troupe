@@ -224,6 +224,7 @@ fn project_panel_search_and_more() {
         update_agent_ids: &updates,
         known_catalog: &|id| (id == "acp-registry:codex-acp").then(|| codex_cat.clone()),
         cached_options_of: &|_| Vec::new(),
+        usual: None,
     });
     assert_eq!(highlight_announcement(&proj).as_deref(), Some("Enter picks GPT-5 · Codex"), "a search starts on its first match, which names its agent");
     match proj.view {
@@ -260,6 +261,7 @@ fn project_panel_search_and_more() {
         update_agent_ids: &updates,
         known_catalog: &|_| None,
         cached_options_of: &|_| Vec::new(),
+        usual: None,
     });
     assert_eq!(highlight_announcement(&proj_more), None, "nothing is highlighted until an arrow is pressed");
     match proj_more.view {

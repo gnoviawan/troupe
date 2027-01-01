@@ -78,3 +78,39 @@ fn archive_too_large_message_names_size_and_cap() {
         "archive is larger than the 1024 MiB download cap"
     );
 }
+
+#[test]
+fn download_kind_accepts_archives_and_the_bare_executable() {
+    let archive = Some(DownloadKind::Archive);
+    assert_eq!(download_kind("https://e.com/a.zip", "./a"), archive);
+    assert_eq!(download_kind("https://e.com/a.tar.gz?t=1", "./a"), archive);
+    assert_eq!(download_kind("https://e.com/A.TGZ", "./a"), archive);
+
+    let executable = Some(DownloadKind::Executable);
+    assert_eq!(
+        download_kind(
+            "https://e.com/x64/cli_windows_x64.exe",
+            "./cli_windows_x64.exe"
+        ),
+        executable
+    );
+    assert_eq!(
+        download_kind("https://e.com/duo-linux-x64?t=1", "./duo-linux-x64"),
+        executable
+    );
+}
+
+#[test]
+fn download_kind_rejects_what_the_host_cannot_install() {
+    for (url, cmd) in [
+        ("http://e.com/a.zip", "./a"),
+        ("http://e.com/a.exe", "./a.exe"),
+        ("https://e.com/goose.tar.bz2", "./goose"),
+        ("https://e.com/setup.exe", "./agent.exe"),
+        ("https://e.com/download/", "./muse"),
+        ("https://e.com/agent.exe", "./bin/agent.exe"),
+        ("https://e.com/agent.exe", ""),
+    ] {
+        assert_eq!(download_kind(url, cmd), None, "{url} for {cmd}");
+    }
+}

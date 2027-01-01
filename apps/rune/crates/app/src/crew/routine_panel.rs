@@ -114,12 +114,12 @@ fn heading(t: &Tokens, words: &str, touch: bool) -> El {
     text(words.to_owned()).font(sans(if touch { 15.0 } else { 12.0 }, 400.0, if touch { 20.0 } else { 16.0 })).color(t.colors.muted_foreground)
 }
 
-/// Who answers in its group: the one picked for it, or whoever leads the group picks. Nothing while
+/// Who answers in its group: the one picked for it, or whoever leads the group. Nothing while
 /// nobody does, which is said over the buttons.
 fn answers_words(s: &State, routine: &CrewRoutine, owner: Owner) -> Option<String> {
     owner.group()?;
     let who = &whose::answers(s, routine)?.name;
-    Some(if routine.answers.is_some() { format!("{who} answers") } else { format!("{who} picks who answers") })
+    Some(if routine.answers.is_some() { format!("{who} answers") } else { format!("{who} answers, as the lead") })
 }
 
 /// What it waits for before anything comes of it.

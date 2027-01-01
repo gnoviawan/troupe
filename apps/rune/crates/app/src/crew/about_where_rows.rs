@@ -124,6 +124,21 @@ impl Place {
     }
 }
 
+/// A whole row that adds a place, as the last one of a card. `said` is its name for who can't see where
+/// it stands.
+pub(in crate::crew) fn adds(t: &'static Tokens, key: &str, label: &str, said: &str, phone: bool, off: bool) -> El {
+    let c = &t.colors;
+    let words = text(label.to_owned()).font(sans(if phone { 15.0 } else { 12.0 }, 500.0, if phone { 20.0 } else { 16.0 })).color(c.foreground);
+    let line = shell(key, phone)
+        .role("button")
+        .label(said.to_owned())
+        .focusable(!off)
+        .focus_ring(2.0, -2.0, c.focus_ring)
+        .child(icon(&i::PLUS, 16.0).color(c.muted_foreground).a11y_hidden())
+        .child(words.wrap().grow(1.0).min_w(0.0));
+    if off { line.disabled(true).opacity(0.6) } else { line.hover(c.row_hover).press(c.row_hover) }
+}
+
 /// "+ Folder" and "+ Project" of Code.
 pub(in crate::crew) fn plus(t: &'static Tokens, key: &str, label: &str, said: &str, phone: bool, off: bool) -> El {
     Button::new(label)

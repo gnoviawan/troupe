@@ -402,6 +402,7 @@ pub fn spec<'a>(sample: Sample, key: &str, fields: &'a Fields) -> SelectorSpec<'
             _ => None,
         },
         cached_options_of: &|_| Vec::new(),
+        usual: None,
     });
 
     let options = !matches!(sample, S::NoOptions | S::Loading | S::Error | S::NoModelChoice | S::Install | S::Installing | S::Unavailable);
@@ -479,6 +480,7 @@ pub fn spec<'a>(sample: Sample, key: &str, fields: &'a Fields) -> SelectorSpec<'
         phone_sheet: false,
         agent_icons: None,
         chip_icon: Some(tab_icon_data(&tab(chip))),
+        picks_for: None,
         projection,
     }
 }

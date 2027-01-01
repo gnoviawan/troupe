@@ -23,6 +23,7 @@ pub struct Missed {
 pub struct Asked {
     /// The turn that answers it.
     pub turn: String,
+    pub member: String,
     pub name: String,
     /// `None` when it had not answered as the asking turn started.
     pub answer: Option<Read>,
@@ -87,11 +88,15 @@ impl RoomStore {
     /// `chat`, since that chat last had a turn there, with the newest `limit` of
     /// it. Left out are the message it answers or goes on with, those its member
     /// still has to answer, the member's own replies in this chat, and the
-    /// replies the turn reports anyway. After a new topic a chat hears only what
-    /// was posted since.
+    /// replies the turn reports anyway. A message that waited for the member while
+    /// that chat had its last turn, and was let go then, comes now. After a new topic
+    /// a chat hears only what was posted since.
     pub fn recent(&self, turn: &Turn, chat: &str, limit: usize) -> Result<Missed> {
         const MISSED: &str = "FROM entry
-             WHERE group_id = ?1 AND posted_rev > ?2 AND posted_rev < ?3 AND id <> ?4
+             WHERE group_id = ?1 AND posted_rev < ?3 AND id <> ?4 AND posted_rev > ?10
+             AND (posted_rev > ?2 OR id IN (
+                 SELECT request_id FROM entry WHERE group_id = ?1 AND member_id = ?5 AND quiet
+                 AND may_pass AND chat_turn_id IS NULL AND rev > ?2))
              AND ((kind = 'message' AND id NOT IN (
                        SELECT request_id FROM entry WHERE member_id = ?5 AND state = 'queued'))
                   OR (state = 'done' AND text IS NOT NULL
@@ -106,7 +111,8 @@ impl RoomStore {
                           SELECT id FROM told)))";
         let db = self.db.lock();
         let topic = topic_of(&db, turn)?;
-        let seen = seen(&db, turn, chat)?.max(topic.map_or(0, |topic| topic.posted_rev - 1));
+        let before_topic = topic.map_or(0, |topic| topic.posted_rev - 1);
+        let seen = seen(&db, turn, chat)?.max(before_topic);
         // Only a turn on a message has it in its own text, and one that goes on
         // with that in a chat without it.
         let has_message = match turn.cause {
@@ -129,12 +135,13 @@ impl RoomStore {
                 turn.id,
                 turn.request_id,
                 turn.hire,
-                chat
+                chat,
+                before_topic
             ],
             |row| row.get(0),
         )?;
         let mut query = db.prepare_cached(&format!(
-            "SELECT * {MISSED} ORDER BY posted_rev DESC LIMIT ?10"
+            "SELECT * {MISSED} ORDER BY posted_rev DESC LIMIT ?11"
         ))?;
         let mut posted = query
             .query_map(
@@ -148,6 +155,7 @@ impl RoomStore {
                     turn.request_id,
                     turn.hire,
                     chat,
+                    before_topic,
                     i64::try_from(limit).unwrap_or(i64::MAX)
                 ],
                 read_posted,
@@ -173,7 +181,7 @@ impl RoomStore {
         let db = self.db.lock();
         let seen = seen(&db, turn, chat)?;
         let mut query = db.prepare_cached(
-            "SELECT id, member_name, posted_rev FROM entry
+            "SELECT id, member_id, member_name, posted_rev FROM entry
              WHERE request_id = ?1 AND cause = 'message' AND follows IS NULL AND member_id <> ?2
              AND (state IN ('queued', 'running') OR (state = 'done' AND text IS NOT NULL))
              ORDER BY seq",
@@ -183,6 +191,7 @@ impl RoomStore {
                 let posted: Option<i64> = row.get("posted_rev")?;
                 Ok(Asked {
                     turn: row.get("id")?,
+                    member: row.get("member_id")?,
                     name: row.get("member_name")?,
                     answer: posted.filter(|rev| *rev < turn.start_rev).map(|rev| {
                         if rev > seen {

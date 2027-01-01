@@ -14,6 +14,22 @@
 //! | 7 | The turn ends, also after the host moved the chat to another account | `done` and the last words, or `failed` or `stopped` | The answer is in the chat only; as 2 |
 //! | 8 | The chat goes on: a sub-agent reports, an edited draft goes out | An entry of its own ([`super::late`]), from its first words or question on | Fails that entry. An owed report comes again and gets a new one |
 //!
+//! A message that names nobody is heard by everyone in the group, and each member
+//! may pass ([`super::hearing`]). For such a turn (`may_pass`) the steps are the
+//! same, with these besides:
+//!
+//! | # | What | Told | A host that stops here |
+//! |---|------|------|------------------------|
+//! | 0 | The message is posted with a turn for each who hears it | `answer_due` on the message, `may_pass` on the turns, all at once | Starts the turns that are queued |
+//! | 1 | The member is paused or has no place for it: it is let go and reads the message later. Work in one other place is no reason, and neither is the message before it, as long as the member decides on that. Then it waits, as for a place on the host | `stopped` and `quiet`, without `started_at` | As 0 for the others |
+//! | 6 | A person can read its first words, or it does something a person should see: asks, suggests a skill or a routine, changes something without asking | `spoke`, `did_more` | As 2. The turn is `quiet` when it has neither, handed nothing on and began no job |
+//! | 7 | It ends without words. What it made and noted is looked for, for a moment | `did_more` when there is something | As 6. Files that are found only at the next start leave it `quiet` |
+//! | 7 | It passed, or ended before it said or did anything | `quiet`, with no text and no `posted_rev` | - |
+//! | 9 | All of them are over and nobody took the message: one ordinary turn for the lead | `answer_due` goes as that turn is queued, in one transaction | Queues it at its next start. It runs as in the table above and is queued once |
+//!
+//! A person's Stop on one of them, or on the message, takes `answer_due` away with
+//! the end of the turn, and so does taking the message back.
+//!
 //! How many of these run at once is in [`crate::crew::rooms::who_first`]: one per
 //! chat, two per member, and as many on the host as its memory allows. The
 //! member's personal chat takes no part in it and answers meanwhile. A taken

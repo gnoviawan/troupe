@@ -747,6 +747,11 @@ fn main() -> ExitCode {
             &cfg.service_account_state_dir(),
             Arc::clone(&ws_relay),
         );
+        crew_store.know_projects(
+            Arc::clone(&registry),
+            Arc::clone(&ws_relay),
+            Arc::clone(&store),
+        );
         termul_manager_lib::crew::rooms::install(
             &cfg.service_account_state_dir(),
             Arc::clone(&acp),

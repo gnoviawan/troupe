@@ -47,6 +47,7 @@ pub(super) fn main_pane(s: &State, t: &'static Tokens, phone: bool, layer: &mut 
             SettingsPage::Approvals => super::approval_settings_view::pane(s, t, phone),
             SettingsPage::Apps => super::apps_view::pane(s, t, phone),
             SettingsPage::Initiative => super::initiative_page::pane(s, t, phone, layer),
+            SettingsPage::Projects => super::projects::pane(s, t, phone),
             SettingsPage::Phone => super::phone_view::pane(s, t, phone, layer),
         },
         CrewPage::Member { id } => super::member_view::pane(s, t, id, phone, layer),
@@ -144,7 +145,7 @@ fn today_pane(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -
     }
     let page = Page::new("crew-today");
     let page = if phone { page } else { page.bar(today_bar(s, t)) };
-    // The people Nina suggests, opened from the empty Today, until they are hired.
+    // The people Master Crew suggests, opened from the empty Today, until they are hired.
     if let Some(meet) = super::first_run_view::in_crew(s, t, phone) {
         return page.child(meet);
     }

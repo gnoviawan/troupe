@@ -65,15 +65,18 @@ describe('thread notes store', () => {
     expect(dropped?.color).toBe('amber')
   })
 
-  it('edits a note and persists the list under the chat key', () => {
+  it('edits a note and persists the list under the chat key', async () => {
     const note = store().addFreeformNote('chat-a', '- [ ] ship')
     if (!note) throw new Error('note not added')
     store().updateNoteComment('chat-a', note.id, '- [x] ship')
     expect(notesOf('chat-a')[0]?.comment).toBe('- [x] ship')
-    expect(mockWrite).toHaveBeenLastCalledWith(PersistenceKeys.threadNotes('chat-a'), {
-      version: 1,
-      notes: notesOf('chat-a')
-    })
+    await vi.waitFor(() =>
+      expect(mockWrite).toHaveBeenLastCalledWith(
+        PersistenceKeys.threadNotes('chat-a'),
+        { version: 1, notes: notesOf('chat-a') },
+        expect.objectContaining({ ifUnchanged: true })
+      )
+    )
   })
 
   it('deletes a note and restores it in place on undo', () => {
@@ -130,7 +133,7 @@ describe('thread notes store', () => {
     expect(notesOf('chat-c').map((n) => n.comment)).toEqual(['live', 'saved'])
   })
 
-  it('evicts the oldest note over the cap, not the bottom one, keeping the panel order', () => {
+  it('evicts the oldest note over the cap, not the bottom one, keeping the panel order', async () => {
     let clock = 1_000
     const now = vi.spyOn(Date, 'now').mockImplementation(() => ++clock)
     try {
@@ -149,10 +152,13 @@ describe('thread notes store', () => {
       expect(after.at(-1)?.id).toBe(newest.id)
       expect(after.some((n) => n.comment === 'n0')).toBe(false)
       expect(after[after.length - 2]?.comment).toBe('n1')
-      expect(mockWrite).toHaveBeenLastCalledWith(PersistenceKeys.threadNotes('chat-a'), {
-        version: 1,
-        notes: after
-      })
+      await vi.waitFor(() =>
+        expect(mockWrite).toHaveBeenLastCalledWith(
+          PersistenceKeys.threadNotes('chat-a'),
+          { version: 1, notes: after },
+          expect.anything()
+        )
+      )
     } finally {
       now.mockRestore()
     }
@@ -233,6 +239,25 @@ describe('note source detection', () => {
     expect(resolveNoteSource({ ...excerpt, sourceGone: true }, messages, false)).toEqual({
       status: 'gone'
     })
+  })
+
+  it('finds only copies from its own chat in a later one', () => {
+    const words = excerpt.excerpt
+    const found = (sourceMessageId: string, ids: string[], shownIn: string, text = words) => {
+      const note = { ...excerpt, chatId: 'chat', sourceMessageId }
+      const messages = ids.map((id) => message(id, 'agent', text))
+      const source = resolveNoteSource(note, messages, false, shownIn)
+      return source.status === 'live' ? source.messageId : null
+    }
+    expect(found('m1', ['m1'], 'chat')).toBe('m1')
+    expect(found('m1', ['m1'], 'next')).toBeNull()
+    expect(found('m1', ['switch-splice:between:m1'], 'next')).toBeNull()
+    const copies = ['switch-splice:chat:m1', 'm1']
+    expect(found('m1', copies, 'next')).toBe(copies[0])
+    expect(found('live-id', copies, 'next')).toBe(copies[0])
+    // An excerpt of a message that was a copy already.
+    const older = 'switch-splice:before:m1'
+    expect(found(older, [older, 'm1'], 'next', 'changed since')).toBe(older)
   })
 
   it('has no source for a freeform note', () => {

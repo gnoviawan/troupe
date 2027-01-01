@@ -22,6 +22,8 @@ pub const NEW_GROUP_MEMBERS: usize = 2;
 
 const JUST_DO_IT: &str = "allowAll";
 const ASK_FIRST: &str = "ask";
+const EVERYONE: &str = "everyone";
+const ONLY_LEAD: &str = "lead";
 const KEEPS_TO_ITSELF: &str = "keepsToItself";
 
 /// Whether an `approvals` of a member or a group is "Ask me first". None when it says neither.
@@ -34,6 +36,18 @@ pub fn asks_first(approvals: Option<&str>) -> Option<bool> {
     }
 }
 
+/// Who answers a message that names nobody.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Answers {
+    /// Everybody reads it and answers by their role. The lead steps in when nobody does.
+    #[default]
+    Everyone,
+    /// The lead alone.
+    Lead,
+    /// Nobody: a message has to name somebody.
+    Named,
+}
+
 /// A host-owned group. A field the host leaves out, or sends in another shape, reads as its
 /// default, so one odd group never hides the crew.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -42,8 +56,11 @@ pub struct CrewGroupView {
     pub id: String,
     pub name: String,
     pub members: Vec<String>,
-    /// Who answers a message that mentions nobody.
+    /// Who answers a message that mentions nobody, or steps in when nobody else does.
     pub lead: Option<String>,
+    /// The host's own word, or none from a host where the lead alone answers ([`Answers`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub answers: Option<String>,
     /// What every member of the group is told.
     pub brief: String,
     /// How many hand-offs a request may take before the members ask.
@@ -65,6 +82,7 @@ impl From<BTreeMap<String, Value>> for CrewGroupView {
         take(&mut raw, "name", &mut group.name);
         take(&mut raw, "members", &mut group.members);
         take(&mut raw, "lead", &mut group.lead);
+        take(&mut raw, "answers", &mut group.answers);
         take(&mut raw, "brief", &mut group.brief);
         take(&mut raw, "approvals", &mut group.approvals);
         take(&mut raw, "archived", &mut group.archived);
@@ -106,6 +124,7 @@ pub(crate) fn read<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<CrewGroupVi
 pub enum Change {
     Name(String),
     Lead(Option<String>),
+    Answers(Answers),
     Hops(u8),
     JustDoIt(bool),
     Archived(bool),
@@ -128,6 +147,7 @@ impl CrewGroupView {
             name,
             members,
             lead: None,
+            answers: None,
             brief: String::new(),
             hop_cap: DEFAULT_HOPS,
             approvals: None,
@@ -140,6 +160,15 @@ impl CrewGroupView {
     #[must_use]
     pub fn revision(&self) -> Option<i64> {
         self.rest.get("revision").and_then(Value::as_i64)
+    }
+
+    #[must_use]
+    pub fn who_answers(&self) -> Answers {
+        match (&self.lead, self.answers.as_deref()) {
+            (None, _) => Answers::Named,
+            (Some(_), None | Some(ONLY_LEAD)) => Answers::Lead,
+            (Some(_), Some(_)) => Answers::Everyone,
+        }
     }
 
     /// Whether members act without asking, unless one is set to ask.
@@ -167,6 +196,18 @@ impl CrewGroupView {
                 if lead.as_ref().is_none_or(|id| self.members.contains(id)) {
                     self.lead.clone_from(lead);
                     self.rest.remove("lead");
+                }
+            }
+            Change::Answers(Answers::Named) => self.apply(&Change::Lead(None)),
+            Change::Answers(answers) => {
+                // A host that does not say it has the lead answer alone.
+                if *answers == Answers::Everyone || self.answers.is_some() {
+                    self.answers = Some(if *answers == Answers::Everyone { EVERYONE } else { ONLY_LEAD }.to_owned());
+                    self.rest.remove("answers");
+                }
+                // Both need somebody who leads.
+                if self.lead.is_none() {
+                    self.apply(&Change::Lead(self.members.first().cloned()));
                 }
             }
             Change::Hops(hops) => {
@@ -246,6 +287,12 @@ impl CrewGroupView {
 #[must_use]
 pub fn host_knows_approvals(groups: &[CrewGroupView]) -> Option<bool> {
     (!groups.is_empty()).then(|| groups.iter().any(|group| group.approvals.is_some()))
+}
+
+/// Whether everybody can answer in a group here. None until the host has listed a group.
+#[must_use]
+pub fn host_knows_answers(groups: &[CrewGroupView]) -> Option<bool> {
+    (!groups.is_empty()).then(|| groups.iter().any(|group| group.answers.is_some()))
 }
 
 /// The groups the rail lists, then the archived ones.

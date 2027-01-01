@@ -207,7 +207,7 @@ impl State {
             if item.epoch != self.host_mount_epoch(&item.host) {
                 log::info!(
                     "[composer] ignored a late drop read for unmounted {}",
-                    item.host.key()
+                    item.host.log_key()
                 );
                 continue;
             }

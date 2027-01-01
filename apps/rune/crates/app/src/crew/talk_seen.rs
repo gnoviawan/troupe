@@ -48,6 +48,8 @@ pub(crate) struct TalkUi {
     /// Whether a talk on screen was long when it opened (`crew_long_talk_tick`).
     pub(super) long: BTreeMap<crate::composer::Host, bool>,
     pub(super) steady: super::talk::steady::Steady,
+    /// Whether this computer draws the signs of who reads a message (`ui::base::emoji::can_draw`).
+    pub(super) draws_signs: std::cell::OnceCell<bool>,
     beat: f64,
 }
 
@@ -127,6 +129,7 @@ impl State {
     pub(crate) fn crew_talk_tick(&mut self, now: f64) -> (bool, Option<f64>) {
         self.app_notice_tick();
         let shown = self.talks_on_screen();
+        let looks = self.next_look_at_steps().map_or(f64::INFINITY, |wait| now + wait);
         let near = self.crew_ui.talk.near_top.clone().filter(|chat| self.crew_member_for_chat(chat).is_some());
         let mut changed = near.is_some_and(|chat| self.read_older_in(&chat));
         changed |= self.crew_brains_tick();
@@ -155,7 +158,7 @@ impl State {
             ui.beat = now + BEAT;
             changed = true;
         }
-        (changed, Some(ui.beat))
+        (changed, Some(ui.beat.min(looks)))
     }
 }
 

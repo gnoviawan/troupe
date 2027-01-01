@@ -149,7 +149,12 @@ const SCENES: Array<{ words: string; steps: CheckStep[] }> = [
     words: 'which cups should we take',
     steps: [asks('Which cups shall it be?', ['Paper', 'Glass'], (cups) => `I order ${cups}.`)]
   },
-  { words: 'what is new in the shop', steps: [{ say: 'The new grinder is here.' }] },
+  {
+    // The whole group is asked. Who begins after another one's answer counts as told what that one was
+    // told on the phone, and then asks where it would act. So all have begun before the first answer.
+    words: 'what is new in the shop',
+    steps: [{ works: 3 }, { say: 'The new grinder is here.' }]
+  },
   { words: 'count the beans slowly', steps: [{ works: 400 }, { say: 'There are 61 bags.' }] },
   { words: 'first the milk', steps: [{ say: 'The milk is on the list.' }] },
   {

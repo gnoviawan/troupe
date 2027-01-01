@@ -6,10 +6,12 @@
 # pair drives one that sends mails and money, where a wrong address is seen
 # before it goes out. A fifth pair, with a stand-in for the messenger, drives a
 # person who writes with the crew from the phone. A sixth drives a teammate that
-# makes files, and a seventh a group with routines of its own and a reply in it. A
-# failure in any fails the script. The caller normally runs this under xvfb-run. Usage:
+# makes files, a seventh a group with routines of its own, a reply in it and who answers
+# what names nobody, and an eighth the projects that the crew knows. A failure in any
+# fails the script. The caller normally runs this under xvfb-run. Usage:
 #   apps/rune/e2e/run-crew-e2e.sh <troupe-server-bin> <troupe-rune-bin> <out-dir>
-# E2E_JOURNEY=crew, first-run, until-done, check, phone, made or group drives only that one,
+# E2E_JOURNEY=crew, first-run, until-done, check, phone, made, group or projects drives only
+# that one,
 # and E2E_JOURNEY=until-done,check those two.
 set -uo pipefail
 
@@ -21,7 +23,7 @@ PORT=${E2E_PORT:-8288}
 JOURNEY=${E2E_JOURNEY:-all}
 for name in ${JOURNEY//,/ }; do
   case "$name" in
-    all | crew | first-run | until-done | check | phone | made | group) ;;
+    all | crew | first-run | until-done | check | phone | made | group | projects) ;;
     *)
       echo "unknown E2E_JOURNEY: $name" >&2
       exit 2
@@ -83,7 +85,7 @@ keep_logs() {
   mkdir -p "$OUT/app-logs"
   if [[ -d "$OUT/app-data/logs" ]]; then cp -a "$OUT/app-data/logs/." "$OUT/app-logs/" 2>/dev/null || true; fi
   local name
-  for name in first-run until-done check phone made group; do
+  for name in first-run until-done check phone made group projects; do
     if [[ -d "$OUT/$name/app-data/logs" ]]; then
       mkdir -p "$OUT/app-logs/$name"
       cp -a "$OUT/$name/app-data/logs/." "$OUT/app-logs/$name/" 2>/dev/null || true
@@ -300,8 +302,9 @@ drive_made() {
   return "$drove"
 }
 
-# A group that has routines of its own, and a reply to one message in it. Each
-# prompt that a teammate's AI gets is noted in asked.jsonl.
+# A group that has routines of its own, a reply to one message in it, and who answers
+# a message that names nobody. Each prompt that a teammate's AI gets is noted in
+# asked.jsonl.
 drive_group() {
   local dir="$OUT/group" port=$((PORT + 6))
   rm -f "$OUT/group-summary.md" "$dir/asked.jsonl"
@@ -309,9 +312,25 @@ drive_group() {
   export E2E_ASKED_LOG="$dir/asked.jsonl"
   start_fixture "$dir/server" "$port" "$OUT/group-fixture.log" 0 || return 1
   start_app "$dir/app-data" "$port" "$dir/driver.sock" "$OUT/group-app-stdout.log"
-  # The drive restarts the app in the middle, and ends that one itself.
+  # The drive restarts the app and the server, and ends that app itself.
   env "${app_env[@]}" E2E_APP_BIN="$APP_BIN" E2E_APP_PID="$app_pid" \
+    E2E_SERVER_DIR="$dir/server" E2E_FIXTURE_PID="$fixture_pid" \
     node "$REPO_ROOT/apps/rune/e2e/drive-crew-group.mjs" "$dir/driver.sock" "$OUT"
+}
+
+# Two projects of Code with chats in them, of which the crew may know one. What a
+# teammate's AI is given is in asked.jsonl, as for the group.
+drive_projects() {
+  local dir="$OUT/projects" port=$((PORT + 7)) chats
+  rm -rf "$dir" "$OUT/projects-summary.md"
+  mkdir -p "$dir"
+  export E2E_ASKED_LOG="$dir/asked.jsonl"
+  start_fixture "$dir/server" "$port" "$OUT/projects-fixture.log" 0 || return 1
+  chats=$(E2E_PORT="$port" bun "$REPO_ROOT/apps/rune/e2e/project-chats.ts" "$dir/person") || return 1
+  start_app "$dir/app-data" "$port" "$dir/driver.sock" "$OUT/projects-app-stdout.log"
+  env "${app_env[@]}" E2E_APP_BIN="$APP_BIN" E2E_APP_PID="$app_pid" E2E_CHATS="$chats" \
+    E2E_SERVER_DIR="$dir/server" E2E_FIXTURE_PID="$fixture_pid" \
+    node "$REPO_ROOT/apps/rune/e2e/drive-crew-projects.mjs" "$dir/driver.sock" "$OUT"
 }
 
 # journey <name> <function>: drives it on a clean start, unless another one was asked for.
@@ -333,4 +352,5 @@ journey check drive_check
 journey phone drive_phone
 journey made drive_made
 journey group drive_group
+journey projects drive_projects
 status=$failed

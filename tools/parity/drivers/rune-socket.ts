@@ -86,7 +86,10 @@ export async function openRuneSocket(path: string, timeoutMs = 60_000): Promise<
     closed = true
     for (const p of pending.splice(0)) p.reject(error)
   }
-  createInterface({ input: socket }).on('line', (line) => {
+  const lines = createInterface({ input: socket })
+  // readline passes the socket's errors on, and one nobody listens to ends the process.
+  lines.on('error', fail)
+  lines.on('line', (line) => {
     const p = pending.shift()
     if (!p) return
     try {

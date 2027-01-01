@@ -115,7 +115,7 @@ impl RoomStore {
         let mut news = Elsewhere::default();
 
         let mut query = db.prepare_cached(&format!(
-            "SELECT {COLUMNS} FROM entry WHERE {ELSEWHERE} AND state = 'done'
+            "SELECT {COLUMNS} FROM entry WHERE {ELSEWHERE} AND state = 'done' AND NOT quiet
              AND posted_rev > ?4 AND finished_at >= ?5 ORDER BY posted_rev DESC"
         ))?;
         let since = now.saturating_sub(MAX_AGE_MS);
@@ -134,7 +134,7 @@ impl RoomStore {
         let mut query = db.prepare_cached(&format!(
             "SELECT {COLUMNS} FROM entry AS tried WHERE {ELSEWHERE}
              AND ((state = 'running' AND started_at IS NOT NULL)
-                 OR (state = 'failed' AND finished_at >= ?4 AND NOT EXISTS (
+                 OR (state = 'failed' AND NOT quiet AND finished_at >= ?4 AND NOT EXISTS (
                      SELECT 1 FROM entry AS again WHERE again.request_id = tried.request_id
                      AND again.retry_of = tried.id)))
              ORDER BY state <> 'running', seq DESC"

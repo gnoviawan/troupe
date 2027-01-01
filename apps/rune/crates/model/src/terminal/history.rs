@@ -10,8 +10,7 @@ use crate::persistence::stored;
 
 pub const MAX_ENTRIES: usize = 500;
 
-/// The largest serialized value the host store accepts (`STORE_VALUE_MAX_BYTES`).
-pub const STORE_VALUE_MAX_BYTES: usize = 256 * 1024;
+pub use troupe_protocol::version::STORE_VALUE_MAX_BYTES;
 
 /// One sent command (`CommandHistoryEntry`). Field order is the web client's, so the stored
 /// value is the same bytes.

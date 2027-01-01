@@ -74,7 +74,7 @@ impl State {
     }
 
     /// The user is looking at the list of what waits for them: Today, or Crew's page in Code. That
-    /// page has no list before the crew loads, and Today has none under the people Nina suggests.
+    /// page has no list before the crew loads, and Today has none under the people Master Crew suggests.
     pub(super) fn crew_lists_requests(&self) -> bool {
         let home = || {
             self.code_home_on()
@@ -118,7 +118,7 @@ impl State {
     /// no member's own. False when it is not Crew's.
     pub(crate) fn open_crew_notice(&mut self, session: &str) -> bool {
         if self.crew.only_to_read(session) {
-            log::info!("[crew] a notification click opens the place of {session}");
+            log::info!("[crew] a notification click opens the place of {session}", session = model::log_ids::redact_session_id(session));
             self.route = crate::Route::Workspace;
             let opened = self.open_chat_in_place(session);
             let asked = self.crew_ui.approvals.pending().find(|r| r.session_id == session);

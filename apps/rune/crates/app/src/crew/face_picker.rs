@@ -215,7 +215,7 @@ impl State {
             self.close(FACE_POPOVER);
             return;
         }
-        self.close(super::editor::RUNS_MENU);
+        self.picker_close();
         self.crew_ui.face_taps = self.crew_ui.face_taps.wrapping_add(1).max(1);
         self.overlays.open(FACE_POPOVER);
         log::info!("[crew] opened the face picker");

@@ -740,3 +740,25 @@ async fn desktop_flow_returns_502_html_when_token_exchange_fails() {
     let err = flow_task.await.unwrap().unwrap_err();
     assert_eq!(err.code(), "OAUTH_EXCHANGE_FAILED");
 }
+
+/// Sign-in tokens stay in one place, whatever folder the server is started from (#3296).
+#[test]
+fn the_token_folder_is_never_relative() {
+    let base = |values: &[(&str, &str)]| {
+        token_base_dir(|name| {
+            let found = values.iter().find(|(key, _)| *key == name);
+            found.map(|(_, value)| std::ffi::OsString::from(value))
+        })
+    };
+    let home = std::env::temp_dir();
+    let home = home.to_str().expect("a UTF-8 path");
+    for state in ["", "relative/state"] {
+        let found = base(&[("XDG_STATE_HOME", state), ("HOME", home)]);
+        assert_eq!(found.as_deref(), Some(std::path::Path::new(home)), "{state:?}");
+        assert_eq!(base(&[("HOME", state)]), None, "{state:?}");
+    }
+    let state = std::env::temp_dir().join("state");
+    let state = state.to_str().expect("a UTF-8 path");
+    let found = base(&[("XDG_STATE_HOME", state), ("HOME", home)]);
+    assert_eq!(found.as_deref(), Some(std::path::Path::new(state)));
+}

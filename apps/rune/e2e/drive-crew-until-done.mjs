@@ -22,8 +22,10 @@ import {
   findElement,
   firstTurn,
   keyPress,
+  leads,
   log,
   openHire,
+  pickAi,
   poll,
   pollAny,
   pollGone,
@@ -506,7 +508,7 @@ async function privateGroup() {
     await typeInto('crew-group-name', GROUP)
     await clickKey('crew-group-pick-ana')
     await clickKey('crew-group-pick-bo')
-    await poll('the first one picked as the lead', { text: 'Ana decides' }, 10_000)
+    await poll('the first one picked as the lead', leads('Ana'), 10_000)
     await clickKey('crew-group-create')
     await pollGone('the new group form', { key: 'crew-group-form-dialog' }, 15_000)
     await clickKey('crew-rail-group-shop-team')
@@ -549,13 +551,8 @@ async function privateGroup() {
     await clickKey('crew-member-bo')
     await clickKey('crew-member-about')
     await clickKey('crew-about-tab-brain')
-    await clickKey('crew-brain-change')
-    await clickKey('crew-runs-on')
-    const other = { role: 'menuitemradio', text: 'Fake Second' }
-    await clickElement(await poll('the other AI', other, 10_000))
+    await pickAi('crew-brain-agent', 'Fake Second')
     const pick = await snapSettled('other-ai')
-    await clickKey('crew-hire-save')
-    await pollGone('the form', { key: 'crew-hire-dialog' }, 30_000)
     const runs = { key: 'crew-brain-agent' }
     await pollWithin('the other AI on his page', runs, { contains: 'Fake Second' }, 20_000)
     await openGroup()

@@ -16,8 +16,8 @@ use crate::acp::manager::FakeTurn;
 use crate::acp::session_persistence::{SessionPersistence, SessionRegistration};
 use crate::acp::{AgentId, SessionId};
 use crate::crew::place::Place;
-use crate::crew::rooms::model::{chat_turn_id, Cause};
-use crate::crew::rooms::store::DB_FILE_NAME;
+use crate::crew::rooms::model::{chat_turn_id, Cause, Entry, NewTurn, Wrote, MAX_MESSAGE_BYTES};
+use crate::crew::rooms::store::{Sent, DB_FILE_NAME};
 use crate::crew::{test_member, CrewGroup, MemberId};
 use crate::web::prompt_turn::{run_prompt_turn, PromptTurnRequest};
 use crate::web::watch::WatchKind;
@@ -104,10 +104,12 @@ fn agent_of(member: &str) -> AgentId {
     AgentId(format!("{member}-agent"))
 }
 
+/// In the group of a test the lead answers what names nobody. What happens when
+/// everyone hears it is in `hearing_tests`.
 fn group(members: &[&str], lead: Option<&str>) -> CrewGroup {
     serde_json::from_value(json!({
         "id": GROUP, "name": "Launch", "members": members, "lead": lead,
-        "brief": "We ship on Friday."
+        "brief": "We ship on Friday.", "answers": "lead"
     }))
     .unwrap()
 }

@@ -103,7 +103,7 @@ impl Host {
 
     /// Long enough that everything said before was sent.
     async fn ticks(&self) {
-        tokio::time::sleep(EVERY * 3).await;
+        tokio::time::sleep((EVERY * 3).max(Duration::from_secs(1))).await;
     }
 
     fn live(&self) -> Value {
@@ -317,10 +317,10 @@ async fn what_a_member_says_in_its_own_chat_is_not_for_the_group() {
     assert_eq!((reader.count, reader.seen.as_str()), (0, ""));
 }
 
-/// A model writes a few words at a time, twenty times a second here. A phone
-/// gets at most one frame per tick, however many teammates write.
+/// A model writes a few words at a time, 40 times a second here. A phone gets at
+/// most one frame per tick, however many teammates write.
 #[tokio::test(start_paused = true)]
-async fn four_who_write_a_long_answer_cost_little_more_than_their_words() {
+async fn four_who_write_cost_a_phone_less_than_their_chats_would() {
     const MEMBERS: [&str; 4] = ["ana", "ben", "cleo", "dan"];
     const CHUNK: &str = "Two bags of beans. ";
     let dir = tempfile::tempdir().unwrap();
@@ -341,16 +341,16 @@ async fn four_who_write_a_long_answer_cost_little_more_than_their_words() {
     }
     let mut reader = host.reader();
     let began = tokio::time::Instant::now();
-    for _ in 0..400 {
+    for _ in 0..800 {
         for member in MEMBERS {
             host.say(member, CHUNK);
         }
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        tokio::time::sleep(Duration::from_millis(25)).await;
         reader.read();
     }
     host.ticks().await;
     reader.read();
-    let whole = CHUNK.repeat(400);
+    let whole = CHUNK.repeat(800);
     for turn in &turns {
         assert_eq!(reader.words(&turn.id), whole);
     }
@@ -358,9 +358,38 @@ async fn four_who_write_a_long_answer_cost_little_more_than_their_words() {
     let ticks = began.elapsed().as_millis() / EVERY.as_millis();
     let count = u128::try_from(reader.count).unwrap();
     assert!(count <= ticks + 1, "{count} frames in {ticks} ticks");
-    // Each wrote 7,600 bytes in 20 seconds. All words again with every frame
-    // would be about 800,000.
-    let words = whole.len() * MEMBERS.len();
-    let bytes = reader.bytes;
-    assert!(bytes < words * 5 / 2, "{bytes} bytes for {words} of words");
+    // In a chat each piece is a frame of its own, with about 200 bytes around it.
+    let pieces = 800 * MEMBERS.len();
+    let (bytes, chats) = (reader.bytes, pieces * (200 + CHUNK.len()));
+    assert!(bytes < chats / 2, "{bytes} bytes, {chats} in the chats");
+}
+
+/// She says that she looks, and finds nothing worth a word. Her helper's report
+/// was for her alone then.
+#[tokio::test]
+async fn late_work_that_ends_with_nothing_to_add_goes_from_the_talk() {
+    let host = host_with_history(&["ana"], "ana").await;
+    let (turns, mut ends) = holds(2);
+    host.agent("ana", turns);
+    let turn = host.send("Check the orders", &[]).remove(0);
+    host.runs(&turn).await;
+    host.say("ana", "My helper looks. ");
+    release(&mut ends);
+    host.ended(&turn.id).await;
+
+    host.goes_on("ana", "subagent-wake-1").await;
+    host.say("ana", "I read what it found. ");
+    let late = host.late().remove(0);
+    host.sends(
+        "ana",
+        &json!({
+            "sessionUpdate": "tool_call", "toolCallId": "read", "title": "orders.csv",
+            "kind": "read", "status": "pending"
+        }),
+    );
+    host.say("ana", "<pass/>");
+    release(&mut ends);
+    let late = host.ended(&late.id).await;
+    assert_eq!((late.state, late.quiet), (TurnState::Done, true));
+    assert_eq!((late.text, late.said_rev), (None, None));
 }

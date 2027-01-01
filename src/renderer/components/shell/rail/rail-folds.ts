@@ -1,9 +1,11 @@
 import { useState } from 'react'
 import { create } from 'zustand'
 import { isProjectExpanded, ownEntry } from '@/lib/sidebar-layout'
-import { useActiveProjectId } from '@/stores/project-store'
+import { isTauriContext } from '@/lib/tauri-runtime'
+import { useActiveProjectId, useProjectStore } from '@/stores/project-store'
 import { useProjectChatsHidden, useShellLayoutStore } from '@/stores/shell-layout-store'
 import { dispatchSidebarOp, useSidebarLayout } from '@/stores/sidebar-layout-store'
+import { setSSHPanelVisible, useSSHPanelVisible } from '@/stores/ssh-panel-store'
 import { logRailEvent } from '../shell-log'
 import { useRailCollapsed } from './rail-density'
 import { useRailFilterStore } from './rail-filter'
@@ -78,9 +80,17 @@ export type RailSectionId = 'groups' | 'projects' | 'quick-chats'
  * when it cannot be). Shared by every header and list of one section, so the
  * Projects header outside the list and the list itself agree.
  */
-export const useLocalSectionFolds = create<{ folded: Partial<Record<RailSectionId, boolean>> }>(
-  () => ({ folded: {} })
-)
+export const useLocalSectionFolds = create<{
+  folded: Partial<Record<RailSectionId, boolean>>
+  /**
+   * The sections the footer's Collapse all folded, which its next press opens
+   * again. Empty once a section is folded or unfolded by its own header.
+   */
+  reopen: FoldableSection[]
+}>(() => ({ folded: {}, reopen: [] }))
+
+/** What Collapse all folds: the Rail sections, and the desktop SSH section (its own saved flag). */
+type FoldableSection = RailSectionId | 'ssh'
 
 export interface RailSectionFold {
   /** The list shows: not folded, or held open (collapsed Rail, active filter). */
@@ -124,8 +134,69 @@ export function setRailSectionFolded(section: RailSectionId, folded: boolean): v
     collapsed: folded
   })
   // Kept here too, so a record that never set the fold keeps this device's choice.
-  useLocalSectionFolds.setState((state) => ({ folded: { ...state.folded, [section]: folded } }))
+  useLocalSectionFolds.setState((state) => ({
+    folded: { ...state.folded, [section]: folded },
+    reopen: []
+  }))
   if (!shared) logRailEvent(`section ${section} fold kept on this device (no shared layout)`)
+}
+
+/** A section folded or unfolded by its own header: Show sections again opens every section. */
+export function forgetCollapsedSections(): void {
+  useLocalSectionFolds.setState({ reopen: [] })
+}
+
+export interface AllRailSectionsFold {
+  /** No section is open. */
+  folded: boolean
+  /** The filter holds every section open: a press would do nothing. */
+  disabled: boolean
+  /**
+   * Fold every open section, or with none open, open the ones the last press
+   * folded (every section when that is not known, as after a reload).
+   */
+  toggle: () => void
+}
+
+/** The footer's Collapse all. Projects' chat lists keep their own folds. */
+export function useAllRailSectionsFold(): AllRailSectionsFold {
+  const layout = useSidebarLayout()
+  const { folded: local, reopen } = useLocalSectionFolds()
+  const hasGroups = useProjectStore((state) => state.groups.length > 0 && state.projects.length > 0)
+  const sshOpen = useSSHPanelVisible()
+  const disabled = useRailFilterStore((state) => state.open)
+
+  const sections: FoldableSection[] = ['projects', 'quick-chats']
+  if (hasGroups) sections.unshift('groups')
+  if (isTauriContext()) sections.push('ssh')
+  const isOpen = (section: FoldableSection): boolean =>
+    section === 'ssh'
+      ? sshOpen
+      : !((layout && ownEntry(layout.sections, section)?.collapsed) ?? local[section] ?? false)
+  const setOpen = (section: FoldableSection, open: boolean): void => {
+    if (section === 'ssh') setSSHPanelVisible(open)
+    else setRailSectionFolded(section, !open)
+  }
+  const open = sections.filter(isOpen)
+
+  const toggle = (): void => {
+    if (disabled) return
+    if (open.length > 0) {
+      logRailEvent(`collapse all sections (${open.length})`)
+      for (const section of open) setOpen(section, false)
+      // A section can open again without its header: a failed save, or another device.
+      useLocalSectionFolds.setState({
+        reopen: sections.filter((section) => open.includes(section) || reopen.includes(section))
+      })
+      return
+    }
+    const known = reopen.filter((section) => sections.includes(section))
+    const again = known.length > 0 ? known : sections
+    logRailEvent(`show sections again (${again.length})`)
+    for (const section of again) setOpen(section, true)
+    useLocalSectionFolds.setState({ reopen: [] })
+  }
+  return { folded: open.length === 0, disabled, toggle }
 }
 
 /** The `sections` key of a project's Archived shelf. */

@@ -137,6 +137,9 @@ fn every_ws_request_round_trips() {
             WsRequestType::CrewFolderRemove => {
                 drop(round_trip::<CrewFolderRemovePayload>(&label, body));
             }
+            WsRequestType::CrewProjectsSet => {
+                drop(round_trip::<CrewProjectsSetPayload>(&label, body));
+            }
             WsRequestType::CrewMessengerConnect => {
                 drop(round_trip::<CrewMessengerConnectPayload>(&label, body));
             }
@@ -198,6 +201,7 @@ fn check_reply_payload(name: &str, label: &str, body: &Value) {
             }
         }
         "crew_folder_add" | "crew_folder_remove" => drop(round_trip::<CrewFolders>(label, body)),
+        "crew_projects_set" => drop(round_trip::<CrewProjects>(label, body)),
         "crew_messenger_connect" | "crew_messenger_set" | "crew_messenger_disconnect" => {
             drop(round_trip::<CrewMessengerReply>(label, body));
         }

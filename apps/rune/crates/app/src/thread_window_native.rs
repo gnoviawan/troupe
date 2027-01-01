@@ -171,6 +171,7 @@ pub(super) fn state_for(s: &State, session: &str) -> Option<State> {
     config.client_instance_id = format!("rune-{}", crate::ids::uuid());
     config.seed = crate::seed();
     let mut fresh = State::default();
+    fresh.share_look(s);
     fresh.theme = s.theme;
     fresh.dark = s.dark;
     fresh.zoom = s.zoom;

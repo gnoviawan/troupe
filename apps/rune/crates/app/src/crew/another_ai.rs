@@ -516,7 +516,7 @@ impl State {
         let said: Vec<String> = brought.extract_if(.., |chat, words| self.is_said_in(words, chat)).map(|(chat, _)| chat).collect();
         self.crew_ui.other_ai.brought = brought;
         for chat in &said {
-            log::info!("[crew] the words in the box of {chat} were sent already");
+            log::info!("[crew] the words in the box of {chat} were sent already", chat = model::log_ids::redact_session_id(chat));
             let host = Host::Chat(chat.clone());
             *self.draft_mut(&host) = Default::default();
             self.composer_changed(&host);
@@ -571,7 +571,7 @@ impl State {
     fn put_in_place(&mut self, over: Over) {
         let Over { member, from, to, again, topic, sends, .. } = over;
         let (from, to) = (from.as_str(), to.as_str());
-        log::info!("[crew] the chat {to} takes the place of {from}");
+        log::info!("[crew] the chat {to} takes the place of {from}", to = model::log_ids::redact_session_id(to), from = model::log_ids::redact_session_id(from));
         if let MemberChat::Open { chat_id, .. } = &mut self.crew.member_chat
             && chat_id == from
         {

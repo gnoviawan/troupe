@@ -3,7 +3,8 @@
 //! here, so there is one judge of [`request_words::Missing`] and one of [`changed::Changed`].
 //! [`work_words`] does the same for a job that a teammate goes on with, [`quote`] for somebody else's
 //! words in a message of a person, and [`notices`] for the notifications about a teammate, which begin
-//! like the answer they tell of ([`first_words`]). [`sent_by_app`] has the messages that nobody wrote.
+//! like the answer they tell of ([`first_words`]). [`sent_by_app`] has the messages that nobody wrote,
+//! and [`pass`] finds the word of a teammate who has nothing to add to one.
 
 pub mod changed;
 pub mod files;
@@ -12,6 +13,7 @@ pub mod first_words;
 pub mod letters;
 pub mod names;
 pub mod notices;
+pub mod pass;
 pub mod programs;
 pub mod quote;
 pub mod request_words;

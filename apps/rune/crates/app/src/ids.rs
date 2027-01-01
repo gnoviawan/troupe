@@ -209,16 +209,22 @@ pub(crate) fn local_zone() -> chrono::Local {
     chrono::Local
 }
 
-/// A test run that begins near midnight takes a zone six hours on. "Twelve minutes ago" is yesterday
-/// just after midnight, and a scene then has a line for another day in it.
+/// A test run that begins near midnight takes a zone six hours away. "Twelve minutes ago" is yesterday
+/// just after midnight, and a scene then has a line for another day in it. It is a zone that exists:
+/// from twelve hours ahead on, noon in Greenwich is the next day, and tests have days that are fixed.
 #[cfg(all(not(target_arch = "wasm32"), test))]
 pub(crate) fn local_zone() -> chrono::FixedOffset {
     use chrono::Timelike;
     static ZONE: std::sync::OnceLock<chrono::FixedOffset> = std::sync::OnceLock::new();
     *ZONE.get_or_init(|| {
         let now = chrono::Local::now();
-        let ahead = if (4..22).contains(&now.hour()) { 0 } else { 6 * 3_600 };
-        chrono::FixedOffset::east_opt(now.offset().local_minus_utc() + ahead).expect("under a day")
+        let (here, away) = (now.offset().local_minus_utc(), 6 * 3_600);
+        let zone = match now.hour() {
+            4..22 => here,
+            _ if here < away => here + away,
+            _ => here - away,
+        };
+        chrono::FixedOffset::east_opt(zone).expect("under a day")
     })
 }
 

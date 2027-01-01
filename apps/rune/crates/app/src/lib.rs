@@ -31,6 +31,8 @@ mod agent_icons_tests;
 mod agent_switch;
 #[cfg(test)]
 mod agent_switch_tests;
+#[cfg(test)]
+mod quick_chat_switch_tests;
 mod answers;
 #[cfg(test)]
 mod answers_tests;
@@ -451,6 +453,8 @@ mod git_history_view;
 mod git_tests;
 mod git_view;
 mod first_run_agents;
+#[cfg(test)]
+mod followed_switch_tests;
 mod github;
 mod github_checks_view;
 mod github_handoff;
@@ -508,6 +512,7 @@ mod launcher_saved_picks;
 mod limits;
 #[cfg(test)]
 mod limits_tests;
+mod look;
 mod mcp_card;
 #[cfg(test)]
 mod mcp_card_tests;
@@ -521,6 +526,7 @@ mod mcp_icons;
 mod mcp_install;
 mod mcp_install_view;
 mod media_read;
+mod model_picker;
 mod model_sheet;
 #[cfg(test)]
 mod model_sheet_install_tests;
@@ -534,6 +540,8 @@ mod new_project;
 mod new_project_tests;
 mod new_project_view;
 mod notes;
+#[cfg(test)]
+mod notes_switch_tests;
 mod notes_view;
 mod notify;
 #[cfg(test)]
@@ -781,6 +789,8 @@ mod terminal;
 mod terminal_view;
 mod theme_picker;
 #[cfg(test)]
+mod tab_close_motion_tests;
+#[cfg(test)]
 mod turn_motion_tests;
 mod updater;
 mod updater_toast;
@@ -901,7 +911,10 @@ pub struct State {
     pub route: Route,
     /// A snapshot scene shows the window's own buttons over the view (`window_caption`).
     pub(crate) draws_caption: bool,
-    /// The colour theme family (`settings/app` `colorTheme`) and its appearance.
+    /// This app's look, one for every window and computer.
+    pub(crate) look: std::rc::Rc<look::Look>,
+    pub(crate) look_ui: look::LookUi,
+    /// The colour theme family of the look (`colorTheme`) and its appearance.
     pub theme: &'static str,
     pub dark: bool,
     /// The theme id the picker previews while it is open.
@@ -948,6 +961,7 @@ pub struct State {
     /// Resolved MCP server icons (`POST /mcp-servers/icons`).
     pub mcp_icons: mcp_icons::Icons,
     pub subagents_ui: settings_subagents::SubagentsUi,
+    pub(crate) model_picker: model_picker::ModelPicker,
     pub agents_ui: settings_agents::AgentsUi,
     pub accounts_ui: settings_accounts::AccountsUi,
     pub(crate) codex_auth: codex_auth::CodexAuth,
@@ -1101,6 +1115,8 @@ impl Default for State {
             asks_where: false,
             route: launch.route,
             draws_caption: false,
+            look: look::Look::load(),
+            look_ui: look::LookUi::default(),
             theme: theme::DEFAULT_FAMILY,
             dark: true,
             preview: None,
@@ -1130,6 +1146,7 @@ impl Default for State {
             mcp_ui: settings_mcp::McpUi::default(),
             mcp_icons: mcp_icons::Icons::default(),
             subagents_ui: settings_subagents::SubagentsUi::default(),
+            model_picker: model_picker::ModelPicker::default(),
             agents_ui: settings_agents::AgentsUi::default(),
             accounts_ui: settings_accounts::AccountsUi::default(),
             codex_auth: codex_auth::CodexAuth::default(),
@@ -1160,6 +1177,8 @@ impl Default for State {
         // The Rune client draws the server's browser pane on desktop and on the
         // web, so an agent tab opens here the way the desktop store opens it.
         state.session.chat.acp.book.desktop = true;
+        // The first frame already has this device's theme.
+        state.read_look();
         state
     }
 }
@@ -1280,7 +1299,10 @@ pub fn reload(state: &mut State) {
         thread_window::native::reload(state, &session, wake);
         return;
     }
-    *state = State::default();
+    let mut fresh = State::default();
+    // Open thread windows go on sharing it.
+    fresh.share_look(state);
+    *state = fresh;
     setup(state, wake);
 }
 
@@ -1343,6 +1365,8 @@ fn setup_with_config(state: &mut State, wake: Waker, config: Option<Config>) {
         state.push_start(&launch.search);
     }
     state.whats_new_start();
+    #[cfg(target_arch = "wasm32")]
+    look::follow_other_tabs(&state.look);
     ui::overlay::history::install(wake.clone());
     ui::markdown::wake_on_web_diagrams(wake.clone());
     state.formulas.set_waker(wake.clone());
@@ -1481,6 +1505,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= state.selector_flyout_focus_tick(focused.as_deref());
     changed |= state.selector_setup_tick();
     changed |= state.selector_search_tick();
+    changed |= state.model_picker_tick();
     changed |= state.drain_attachments();
     if let Some((row, tile)) = state.take_added_tile() {
         tx.scroll_into_view_in(row, tile);
@@ -1887,6 +1912,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-about-folders-full", crew::where_scenes::folders_full_scene),
             ("crew-about-folders-cannot", crew::where_scenes::folders_cannot_scene),
             ("crew-about-folders-pick", crew::where_scenes::folders_pick_scene),
+            ("crew-about-projects", crew::projects::scenes::about_scene),
             ("crew-about-job-full", crew::about_job_full_scene),
             ("crew-about-job-saved", crew::about_job_saved_scene),
             ("crew-about-job-shared", crew::about_job_shared_scene),
@@ -1909,6 +1935,19 @@ fn window_spec() -> AppSpec<State> {
             ("crew-rail-phone", crew::rail_phone_scene),
             ("crew-people-menu", crew::people_menu_scene),
             ("crew-people-empty", crew::people_empty_scene),
+            ("crew-projects", crew::projects::scenes::scene),
+            ("crew-projects-light", crew::projects::scenes::light_scene),
+            ("crew-projects-none", crew::projects::scenes::none_scene),
+            ("crew-projects-gone", crew::projects::scenes::gone_scene),
+            ("crew-projects-full", crew::projects::scenes::full_scene),
+            ("crew-projects-cannot", crew::projects::scenes::cannot_scene),
+            ("crew-projects-older", crew::projects::scenes::older_scene),
+            ("crew-projects-adding", crew::projects::scenes::adding_scene),
+            ("crew-projects-taken", crew::projects::scenes::taken_scene),
+            ("crew-projects-failed", crew::projects::scenes::failed_scene),
+            ("crew-projects-add", crew::projects::scenes::add_scene),
+            ("crew-projects-add-light", crew::projects::scenes::add_light_scene),
+            ("crew-projects-add-folder", crew::projects::scenes::add_folder_scene),
             ("crew-settings-list", crew::settings_list_scene),
             ("crew-member-menu", crew::steps_menu_scene),
             ("crew-from-code", crew::from_code_scene),
@@ -1941,7 +1980,9 @@ fn window_spec() -> AppSpec<State> {
             ("code-crew-home-empty", crew::code_home_empty_scene),
             ("code-crew-home", crew::code_home_scene),
             ("code-crew-home-light", crew::code_home_light_scene),
+            ("code-crew-home-projects", crew::projects::scenes::code_home_scene),
             ("code-crew-about-folders", crew::where_scenes::code_folders_scene),
+            ("code-crew-about-projects", crew::projects::scenes::code_about_scene),
             ("code-crew-hire-folders", crew::where_scenes::code_hire_folders_scene),
             ("code-crew-hire-profile", crew::code_hire_profile_scene),
             ("code-crew-chat-apps", crew::code_chat_apps_scene),
@@ -1959,7 +2000,24 @@ fn window_spec() -> AppSpec<State> {
             ("crew-hire-signed-out", crew::hire_signed_out_scene),
             ("crew-hire-throw-away", crew::hire_throw_away_scene),
             ("crew-hire-instead", crew::hire_instead_scene),
-            ("crew-edit-brain", crew::edit_brain_scene),
+            ("crew-brain-pick", crew::brain_pick_scenes::open_scene),
+            ("crew-brain-pick-effort", crew::brain_pick_scenes::effort_scene),
+            ("crew-brain-pick-favorites", crew::brain_pick_scenes::favorites_scene),
+            ("crew-brain-pick-gone", crew::brain_pick_scenes::gone_scene),
+            ("crew-brain-pick-light", crew::brain_pick_scenes::light_scene),
+            ("crew-brain-pick-loading", crew::brain_pick_scenes::loading_scene),
+            ("crew-brain-pick-other", crew::brain_pick_scenes::other_scene),
+            ("crew-brain-pick-failed", crew::brain_pick_scenes::failed_scene),
+            ("crew-brain-pick-read-only", crew::brain_pick_scenes::read_only_scene),
+            ("crew-brain-pick-saving", crew::brain_pick_scenes::saving_scene),
+            ("crew-brain-pick-search", crew::brain_pick_scenes::search_scene),
+            ("crew-brain-pick-unlisted", crew::brain_pick_scenes::unlisted_scene),
+            ("crew-brain-pick-usual", crew::brain_pick_scenes::usual_scene),
+            ("crew-hire-pick", crew::brain_pick_scenes::hire_scene),
+            ("crew-initiative-pick", crew::brain_pick_scenes::looks_scene),
+            ("code-crew-hire-pick", crew::brain_pick_scenes::code_hire_scene),
+            ("code-model-picker", crew::brain_pick_scenes::composer_scene),
+            ("code-model-sheet", crew::brain_pick_scenes::composer_sheet_scene),
             ("crew-edit-name", crew::edit_name_scene),
             ("crew-hire-apps", crew::hire_apps_scene),
             ("crew-hire-no-apps", crew::hire_no_apps_scene),
@@ -2060,6 +2118,8 @@ fn window_spec() -> AppSpec<State> {
             ("crew-today-checking", crew::today_checking_scene),
             ("crew-today-group-routine", crew::today_group_routine_scene),
             ("crew-today-hello", crew::today_hello_scene),
+            ("crew-today-projects", crew::projects::scenes::today_scene),
+            ("crew-today-projects-offer", crew::projects::scenes::today_offer_scene),
             ("crew-today-link-back", crew::today_link_back_scene),
             ("crew-today-menu", crew::today_menu_scene),
             ("crew-today-paused", crew::today_paused_scene),
@@ -2210,6 +2270,8 @@ fn window_spec() -> AppSpec<State> {
             ("crew-first-apps-offer", crew::first_apps_offer_scene),
             ("crew-first-apps-offers", crew::first_apps_offers_scene),
             ("crew-first-apps-offers-light", crew::first_apps_offers_light_scene),
+            ("crew-first-apps-projects", crew::projects::scenes::first_run_scene),
+            ("crew-first-apps-projects-none", crew::projects::scenes::first_run_none_scene),
             ("crew-first-apps-waiting", crew::apps_waiting_scene),
             ("crew-zero", crew::zero_scene),
             ("crew-apps", crew::apps_scene),
@@ -2253,6 +2315,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-group-new-at-once", crew::group_new_at_once_scene),
             ("crew-group-throw-away", crew::group_throw_away_scene),
             ("crew-group", crew::group_chat_scene),
+            ("crew-group-master", crew::master_in_group_scene),
             ("crew-group-phone", crew::group_chat_phone_scene),
             ("crew-group-window-buttons", crew::group_window_buttons_scene),
             ("crew-group-detailed", crew::group_detailed_scene),
@@ -2293,6 +2356,24 @@ fn window_spec() -> AppSpec<State> {
             ("crew-group-writing", crew::group_writing_scene),
             ("crew-group-writing-held", crew::group_writing_held_scene),
             ("crew-group-writing-two", crew::group_writing_two_scene),
+            ("crew-group-deciding", crew::deciding_scenes::three),
+            ("crew-group-deciding-light", crew::deciding_scenes::three_light),
+            ("crew-group-deciding-many", crew::deciding_scenes::many),
+            ("crew-group-deciding-many-light", crew::deciding_scenes::many_light),
+            ("crew-group-deciding-pair", crew::deciding_scenes::two),
+            ("crew-group-deciding-answered", crew::deciding_scenes::one_answered),
+            ("crew-group-deciding-two", crew::deciding_scenes::two_answer),
+            ("crew-group-deciding-nobody", crew::deciding_scenes::lead_steps_in),
+            ("crew-group-deciding-stopped", crew::deciding_scenes::stopped),
+            ("code-crew-group-deciding", crew::deciding_scenes::three_code),
+            ("code-crew-group-deciding-light", crew::deciding_scenes::three_code_light),
+            ("code-crew-group-deciding-many", crew::deciding_scenes::many_code),
+            ("code-crew-group-deciding-answered", crew::deciding_scenes::one_answered_code),
+            ("code-crew-group-deciding-two", crew::deciding_scenes::two_answer_code),
+            ("code-crew-group-deciding-nobody", crew::deciding_scenes::lead_steps_in_code),
+            ("crew-group-answers-menu", crew::deciding_scenes::answers_menu),
+            ("crew-group-answers-lead", crew::deciding_scenes::answers_lead),
+            ("crew-group-answers-older", crew::deciding_scenes::answers_older),
             ("crew-group-failed", crew::group_failed_scene),
             ("crew-group-empty", crew::group_empty_scene),
             ("crew-group-unsupported", crew::group_unsupported_scene),
@@ -2309,6 +2390,8 @@ fn window_spec() -> AppSpec<State> {
             ("code-crew-apart-open", crew::apart_open_code_scene),
             ("crew-work", crew::work_scene),
             ("crew-work-waiting", crew::work_waiting_scene),
+            ("crew-work-passed", crew::work_passed_scene),
+            ("code-crew-work-passed", crew::code_work_passed_scene),
             ("crew-work-asked", crew::work_asked_scene),
             ("code-crew-work", crew::code_work_scene),
             ("crew-member-detailed-apps", crew::member_detailed_apps_scene),

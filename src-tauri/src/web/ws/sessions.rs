@@ -594,12 +594,13 @@ pub(super) async fn handle_recover_session_snapshot(
     {
         Ok(result) => result,
         Err(error) => {
-            if relay.persistence().is_some_and(|persistence| {
+            let not_saved = relay.persistence().is_some_and(|persistence| {
                 matches!(
                     persistence.metadata(&parsed.session_id),
                     Err(crate::acp::SessionPersistenceError::SessionNotFound)
                 )
-            }) {
+            });
+            if not_saved || !relay.knows_session(&parsed.session_id) {
                 return WsReply::err(id, WsErrorCode::NotFound, "session snapshot not found");
             }
             tracing::warn!(

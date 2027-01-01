@@ -10,6 +10,7 @@ use crate::crew::circles::ended_so;
 use crate::crew::made::TurnsOf;
 use crate::crew::messenger::store::ReadUpTo;
 use crate::crew::rooms::model::{Turn, TurnState};
+use crate::crew::rooms::pass::without_word;
 use crate::crew::rooms::works::Work;
 use crate::crew::routine_chat::{is_routine_turn, routine_line, routine_title};
 
@@ -88,7 +89,8 @@ impl RoomsEngine {
 
     /// What was said in the turn `turn` of a job in `chat`.
     pub(crate) async fn said_in_job(&self, chat: &str, turn: &str) -> Option<String> {
-        if let Some(said) = self.reply(chat, turn.to_string()).await {
+        let said = self.reply(chat, turn.to_string()).await;
+        if let Some(said) = without_word(said) {
             return Some(said);
         }
         // The member may have another chat for the group by now.

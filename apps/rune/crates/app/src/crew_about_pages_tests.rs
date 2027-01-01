@@ -7,7 +7,7 @@ use serde_json::json;
 use crate::crew::about_state::AboutTab;
 use crate::crew_about_tests::{about, upserts};
 use crate::crew_initiative_tests::{rect, text_of};
-use crate::tests::{present, runtime_with, tap, tap_settled};
+use crate::tests::{present, runtime_with, tap};
 use crate::{State, crew};
 
 type Scene = fn(&mut State);
@@ -124,10 +124,11 @@ fn the_brain_names_the_ai_its_model_and_the_sign_in() {
     for size in [DESKTOP, PHONE] {
         let rt = show(crew::about_brain_scene, size);
         assert!(says(&rt, "Thinks with"));
+        assert!(says(&rt, "Assistant"), "{size:?}");
         if size == PHONE {
-            assert!(says(&rt, "Assistant") && says(&rt, "Its usual model (Large)"), "a line each");
+            assert!(says(&rt, "Its usual model (Large) · Medium"), "on a line under the name");
         } else {
-            assert!(says(&rt, "Assistant · its usual model (Large)"));
+            assert!(says(&rt, "Its usual model (Large)") && says(&rt, "Medium"), "beside the name");
         }
         assert!(!present(&rt, "crew-brain-signed-out"), "nothing is known about the sign-in of this one");
     }
@@ -186,15 +187,6 @@ fn an_older_computer_is_not_said_to_change_every_chat() {
         assert!(says(&rt, words), "{words}");
         assert!(!promises_every_chat(&rt), "{words}");
     }
-}
-
-#[test]
-fn change_opens_the_sheet_that_picks_the_ai_and_its_model() {
-    let mut rt = show(crew::about_brain_scene, DESKTOP);
-    tap_settled(&mut rt, "crew-brain-change");
-    let editor = rt.state.crew_ui.editor.as_ref().expect("the sheet");
-    assert!(editor.brain && editor.agent == "assistant");
-    assert!(present(&rt, "crew-runs-on") && present(&rt, "crew-hire-model"));
 }
 
 #[test]

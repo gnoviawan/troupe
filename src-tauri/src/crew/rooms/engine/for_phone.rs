@@ -24,7 +24,8 @@ use crate::crew::rooms::store::STILL_WORKING;
 
 /// So long an answer waits until it is known what the turn made. The app waits
 /// as long before it says that somebody is done.
-const WAITS_FOR_FILES: Duration = Duration::from_millis(if cfg!(test) { 300 } else { 2_000 });
+pub(super) const WAITS_FOR_FILES: Duration =
+    Duration::from_millis(if cfg!(test) { 300 } else { 2_000 });
 const LONGEST_LOOK: Duration = Duration::from_secs(60);
 /// How often to look for that.
 const LOOKS_EVERY: Duration = Duration::from_millis(if cfg!(test) { 10 } else { 50 });
@@ -135,7 +136,7 @@ impl RoomsEngine {
     }
 
     /// Waits until it is known what `turns` made, for `most` at the longest.
-    async fn files_are_known(&self, turns: &TurnsOf, most: Duration) {
+    pub(super) async fn files_are_known(&self, turns: &TurnsOf, most: Duration) {
         let looked = async {
             while self.crew.made.is_looked_for(turns) {
                 tokio::time::sleep(LOOKS_EVERY).await;
@@ -258,13 +259,15 @@ impl RoomsEngine {
         let Some(message) = message else {
             return Ok(found);
         };
-        let turns = self.store.turns_for(&message)?;
+        let turns = self.store.turns_for(&message)?.into_iter();
+        // The user hears nothing of who passed.
+        let turns = turns.filter(|turn| !turn.quiet);
         // The rounds of a job are not waited for: the job says when it is over.
         let (later, turns): (Vec<Turn>, Vec<Turn>) = turns
-            .into_iter()
             .filter(|turn| turn.work_id.is_none())
             .partition(|turn| turn.follows.is_some());
-        found.is_open = turns.iter().any(is_open);
+        // Somebody answers also when all who heard it passed.
+        found.is_open = self.store.is_answer_due(&message)? || turns.iter().any(is_open);
         let works = |turn: &Turn| turn.state == TurnState::Running && turn.question.is_none();
         found.is_at_work = turns.iter().any(works);
         for member in &asked {

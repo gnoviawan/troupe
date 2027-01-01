@@ -1,5 +1,6 @@
 //! The line under a message box: who gets the words, and what they wait for.
 
+use crate::crew_hearing::{who, Hears};
 use crate::crew_room_words::name_list;
 
 /// What a press on "+" says in a group, and a file that is pasted or dropped there.
@@ -27,7 +28,7 @@ pub fn stays(read_by: &[&str]) -> String {
         [_] => "has",
         _ => "have",
     };
-    let who = name_list(read_by);
+    let who = who(read_by);
     format!("{who} {has} read it already. It stays in the group.")
 }
 
@@ -36,7 +37,7 @@ pub fn stays(read_by: &[&str]) -> String {
 pub fn stays_short(read_by: &[&str]) -> String {
     match read_by {
         [] => stays(read_by),
-        _ => format!("{} read it, so it stays", name_list(read_by)),
+        _ => format!("{} read it, so it stays", who(read_by)),
     }
 }
 
@@ -88,41 +89,55 @@ pub fn other_chat(name: &str, state: Chat) -> String {
     }
 }
 
-/// Under a group's box. `named` are the people the draft names, else `lead` picks. `busy` are
-/// those of them who work now.
+/// Under a group's box. `named` are the people the draft names, else `hears` says who gets it. `busy`
+/// are those of them who read it later: they work now, or, where everybody hears it, are paused. While
+/// the whole crew is paused the host lets go everybody who only hears it, and then the lead answers.
 #[must_use]
-pub fn group(named: &[&str], lead: Option<&str>, busy: &[&str], paused: bool) -> String {
-    let who = match (named, lead) {
-        ([], None) => return format!("Nobody gets this yet. {NAME_SOMEBODY}"),
-        ([], Some(lead)) => format!("{lead} picks who answers"),
+pub fn group(named: &[&str], hears: Hears<'_>, busy: &[&str], paused: bool) -> String {
+    let to_all = named.is_empty() && hears == Hears::Everyone;
+    let goes = match (named, hears) {
+        ([], Hears::Nobody) => return format!("Nobody gets this yet. {NAME_SOMEBODY}"),
+        ([], Hears::Everyone) if paused => "Only the lead answers while your crew is paused".to_owned(),
+        ([], Hears::Everyone) if busy.is_empty() => "Everyone reads it, and whoever it fits answers".to_owned(),
+        // One line in a narrow pane of Code too.
+        ([], Hears::Everyone) => format!("Everyone reads it, {} later", who(busy)),
+        ([], Hears::Lead(lead)) => format!("{lead} picks who answers"),
         _ => format!("Goes to {}", name_list(named)),
     };
     let wait = match busy {
         [] => None,
+        _ if to_all && !paused => None,
         [one] => Some(format!("{one} is busy and gets to it after that.")),
         more => Some(format!(
             "{} are busy and get to it after that.",
-            name_list(more)
+            who(more)
         )),
     };
-    let paused = paused.then(|| "While your crew is paused, nobody passes work on.".to_owned());
+    let paused = (paused && !to_all).then(|| "While your crew is paused, nobody passes work on.".to_owned());
     let more: Vec<String> = wait.into_iter().chain(paused).collect();
     if more.is_empty() {
-        who
+        goes
     } else {
-        format!("{who}. {}", more.join(" "))
+        format!("{goes}. {}", more.join(" "))
     }
 }
 
 /// The same in short: what the words wait for goes before who gets them, whom the draft names.
 #[must_use]
-pub fn group_short(named: &[&str], lead: Option<&str>, busy: &[&str], paused: bool) -> String {
+pub fn group_short(named: &[&str], hears: Hears<'_>, busy: &[&str], paused: bool) -> String {
+    if named.is_empty() && hears == Hears::Nobody {
+        return NAME_SOMEBODY.to_owned();
+    }
+    let to_all = named.is_empty() && hears == Hears::Everyone;
     match busy {
-        _ if named.is_empty() && lead.is_none() => NAME_SOMEBODY.to_owned(),
+        [] if to_all && paused => "Paused, only the lead answers".to_owned(),
+        [] if to_all => "Everyone reads it".to_owned(),
+        [one] if to_all && !paused => format!("{one} reads it later"),
+        more if to_all && !paused => format!("{} read it later", who(more)),
         [] if paused => "Paused, nobody passes it on".to_owned(),
-        [] => group(named, lead, busy, paused),
+        [] => group(named, hears, busy, paused),
         [one] => format!("{one} gets it later"),
-        more => format!("{} get it later", name_list(more)),
+        more => format!("{} get it later", who(more)),
     }
 }
 

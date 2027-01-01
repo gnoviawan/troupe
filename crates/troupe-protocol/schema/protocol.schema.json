@@ -1572,6 +1572,34 @@
         }
       ]
     },
+    "CrewProjects": {
+      "description": "The reply to `crew_projects_set`.",
+      "properties": {
+        "projects": {
+          "description": "The project ids as they are now, each once.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": ["projects"],
+      "type": "object"
+    },
+    "CrewProjectsSetPayload": {
+      "description": "Payload of `crew_projects_set`: the projects everybody in the crew knows\nfrom then on, instead of all it had.",
+      "properties": {
+        "projects": {
+          "description": "Project ids, in the order the person picked them. At most 12.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": ["projects"],
+      "type": "object"
+    },
     "CrewRemembered": {
       "description": "One change of one note of a member: an entry of `changes` in the\n`remembered` scope of the `crew` watch, and the reply to\n`crew_remembered_set`.",
       "properties": {
@@ -5669,6 +5697,7 @@
         "crew_member_let_go",
         "crew_folder_add",
         "crew_folder_remove",
+        "crew_projects_set",
         "crew_group_upsert",
         "crew_group_delete",
         "crew_group_messages",
@@ -5934,6 +5963,7 @@
   "x-constants": {
     "MAX_CLIENT_ID_LEN": 128,
     "MAX_COMMAND_ID_LEN": 128,
+    "STORE_VALUE_MAX_BYTES": 262144,
     "WS_PROTOCOL_VERSION": 7
   }
 }

@@ -191,7 +191,7 @@ fn a_group_and_a_teammate_have_the_same_box_in_the_same_place() {
 #[test]
 fn a_groups_line_follows_the_draft() {
     let mut rt = drawn(crew::group_empty_scene, DESKTOP);
-    assert!(says(&rt, "Nina picks who answers"));
+    assert!(says(&rt, "Everyone reads it, and whoever it fits answers"));
     for (who, words) in [("raka", "Goes to Raka"), ("mia", "Goes to Raka and Mia")] {
         rt.update_if(|s, _| {
             s.crew_ui.rooms.group_mut(GROUP).draft.insert("@");
@@ -206,8 +206,25 @@ fn a_groups_line_follows_the_draft() {
             "{words}"
         );
     }
-    // The panel beside it goes on saying who leads.
-    assert!(!says(&rt, "Nina picks who answers"));
+    assert!(!says(&rt, "Everyone reads it, and whoever it fits answers"));
+}
+
+/// The host lets go who only hears a message while they are paused.
+#[test]
+fn a_groups_line_says_who_answers_while_the_crew_or_one_of_it_is_paused() {
+    for size in [DESKTOP, PHONE] {
+        let line = |pause: fn(&mut State), long: &str, short: &str| {
+            let mut s = scene(crew::group_empty_scene);
+            pause(&mut s);
+            let rt = runtime_with(s, size);
+            // A phone has the long words where they fit.
+            assert!(says(&rt, long) || size == PHONE && says(&rt, short), "{size:?}: {long}");
+        };
+        let all = |s: &mut State| s.crew.paused_until = Some(crate::ids::now_ms() as u64 + 3_600_000);
+        line(all, "Only the lead answers while your crew is paused", "Paused, only the lead answers");
+        let raka = |s: &mut State| s.crew.members.iter_mut().find(|m| m.id == "raka").expect("Raka").paused = true;
+        line(raka, "Everyone reads it, Raka later", "Raka reads it later");
+    }
 }
 
 /// Raka is named in the group while these of Raka's chats work.

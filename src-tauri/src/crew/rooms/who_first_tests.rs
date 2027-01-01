@@ -36,6 +36,7 @@ fn person<'a>(member: &'a str, place: &'a Place) -> Ask<'a> {
         member,
         place,
         by_person: true,
+        only_hears: false,
         one_at_a_time: false,
         is_round: false,
     }
@@ -278,4 +279,34 @@ fn work_from_teammates_runs_on_the_smallest_host_when_nothing_else_does() {
     assert_eq!(may_start(&host("raka", &team), &[], small), Ok(()));
     let waits = may_start(&host("raka", &team), &others(1), small);
     assert_eq!(waits, Err(Blocked::Host { working: 1 }));
+}
+
+/// Who is busy somewhere else still hears the group.
+#[test]
+fn who_only_hears_a_message_may_take_its_members_second_place_but_not_the_hosts_last() {
+    let (ads, shop, launch) = (group("ads"), group("shop"), group("launch"));
+    let hears = Ask {
+        only_hears: true,
+        ..person("ana", &launch)
+    };
+    let one = [at_work("ana", ads.clone())];
+    assert_eq!(may_start(&hears, &one, MOST), Ok(()));
+    let blocked = may_start(&host("ana", &launch), &one, MOST);
+    assert_eq!(blocked, Err(Blocked::Member(ads.clone())));
+
+    let two = [at_work("ana", ads.clone()), at_work("ana", shop)];
+    let blocked = may_start(&hears, &two, MOST);
+    assert!(matches!(blocked, Err(Blocked::Member(_))));
+    let here = [at_work("ana", launch.clone())];
+    let blocked = may_start(&hears, &here, MOST);
+    assert_eq!(blocked, Err(Blocked::Member(launch.clone())));
+    let blocked = may_start(&only_one(hears), &one, MOST);
+    assert_eq!(blocked, Err(Blocked::Member(ads)));
+
+    let working = MOST - 1;
+    let others = others(working);
+    let blocked = may_start(&hears, &others, MOST);
+    assert_eq!(blocked, Err(Blocked::Host { working }));
+    let named = person("ana", &launch);
+    assert_eq!(may_start(&named, &others, MOST), Ok(()));
 }

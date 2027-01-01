@@ -538,7 +538,7 @@ impl State {
         }
         let holds_message = self.draft(host).is_some_and(|d| !d.edit.text.is_empty() || !d.attachments.is_empty());
         if holds_message && self.session.composer.saved.by_host.get(host).is_some_and(|s| s.returned) {
-            log::info!("[composer] {} closes with a message that came back", host.key());
+            log::info!("[composer] {} closes with a message that came back", host.log_key());
             return;
         }
         if self
@@ -550,7 +550,7 @@ impl State {
         {
             log::debug!(
                 "[composer] seeded chat unmounted; resetting draft suppression for {}",
-                host.key()
+                host.log_key()
             );
             self.invalidate_pending_attach_reads(host);
             self.cleanup_draft_attachments(host);

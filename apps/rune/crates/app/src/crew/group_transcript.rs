@@ -9,6 +9,7 @@ use std::rc::Rc;
 
 use model::crew::CrewMemberView;
 use model::crew_groups::CrewGroupView;
+use model::crew_hearing::Hears;
 use model::crew_mentions;
 use model::crew_requests::ApprovalRequest;
 use model::crew_room_words as words;
@@ -17,9 +18,10 @@ use rune::{El, col, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 use ui::ThinBar as _;
-use ui::markdown::{Hooks, LinkTarget, Mentions};
+use ui::markdown::{Hooks, Kept, LinkTarget, Mentions};
 use ui::{Button, ButtonSize, ButtonVariant};
 
+use super::group_turn::deciding;
 use super::made::Homes;
 use super::rooms::GroupRoom;
 use super::routines::posted;
@@ -51,7 +53,7 @@ pub(super) struct Page<'a> {
     /// The turn with the last answer, on a phone.
     pub last: Option<String>,
     /// Markdown hooks by the chat a member wrote in: its files and images are that chat's.
-    hooks: RefCell<BTreeMap<String, Hooks<State>>>,
+    hooks: RefCell<BTreeMap<String, Kept<State>>>,
     /// Which answer has the files of a turn that this page leaves out.
     homes: OnceCell<Homes>,
 }
@@ -130,18 +132,23 @@ impl<'a> Page<'a> {
         )
     }
 
-    /// A member's Markdown, with the names in it as chips. `open` while more words come.
+    /// A member's Markdown, with the files and images of their chat and the names in it as chips.
+    /// `open` while more words come.
     pub fn markdown(&self, turn: &Turn, said: &str, open: bool) -> El {
-        let crew: Vec<&CrewMemberView> = self.s.crew.members.iter().collect();
-        self.prose(turn.chat_id.as_deref().unwrap_or_default(), &turn.id, &crew_mentions::linked(said, &crew), open)
-    }
-
-    /// Markdown with the files and images of `chat`.
-    fn prose(&self, chat: &str, id: &str, markdown: &str, open: bool) -> El {
+        let chat = turn.chat_id.as_deref().unwrap_or_default();
         let mut cache = self.hooks.borrow_mut();
-        let hooks = cache.entry(chat.to_owned()).or_insert_with(|| hooks(self.s, self.t, chat, self.look().prose()));
-        ui::markdown::prose(self.t, &format!("md-{id}"), markdown, open, &hooks.for_message(id))
+        let hooks = cache.entry(chat.to_owned()).or_insert_with(|| Kept::new(&hooks(self.s, self.t, chat, self.look().prose())));
+        prose(self.s, self.t, &turn.id, said, open, hooks)
     }
+}
+
+/// What somebody on the crew said, with the names in it as chips. It is kept while it would look the
+/// same.
+pub(super) fn prose(s: &State, t: &'static Tokens, id: &str, said: &str, open: bool, hooks: &Kept<State>) -> El {
+    let names: Vec<(&str, &str)> = s.crew.members.iter().map(|m| (m.id.as_str(), m.name.as_str())).collect();
+    ui::markdown::kept_prose(t, &format!("md-{id}"), (said, names), open, &hooks.for_message(id), || {
+        crew_mentions::linked(said, &s.crew.members.iter().collect::<Vec<_>>())
+    })
 }
 
 /// The member's face as pixels, for a chip in running text.
@@ -188,7 +195,9 @@ pub(super) fn hooks(s: &State, t: &'static Tokens, chat: &str, font: rune::TextS
 }
 
 pub(super) fn reading<'a>(s: &State, room: &'a GroupRoom) -> Reading<'a> {
-    let mut out = room.room.read(s.crew.detailed, &room.open_chains, |turn| s.turn_shows(turn));
+    // What somebody began and then tried again has its steps with the newer turn.
+    let begun = |turn: &Turn| deciding::has_begun(s, room, turn) && !room.room.retried(&turn.id);
+    let mut out = room.room.read(s.crew.detailed, &room.open_chains, |turn| s.turn_shows(turn) || begun(turn));
     if !s.crew.detailed {
         super::works_rounds::leave_out(s, &room.room, &mut out);
     }
@@ -201,7 +210,15 @@ fn key(item: &Item) -> String {
         Item::Message(message) => format!("crew-group-message-{}", message.id),
         Item::Turn(turn) => format!("crew-group-turn-{}", turn.id),
         Item::Chain { cap, .. } => format!("crew-group-chain-{}", cap.id),
+        Item::Deciding(_) => deciding::ROW.to_owned(),
+        Item::Stopped(turns) => format!("crew-group-stopped-{}", turns[0].id),
     }
+}
+
+/// The row `key` of the talk named `talk`, for a scroll that takes the talk there. It names the column
+/// of the rows too, as a row that is far away is laid out only for a scroll that does.
+pub(super) fn place(talk: &str, key: &str) -> String {
+    format!("{}/{ENTRIES}/{key}", ui::chat::scroll_key(talk))
 }
 
 /// The keys of what a group's transcript shows, from the top, without what came before `from`.
@@ -209,13 +226,14 @@ pub(super) fn shown_keys(s: &State, group: &str, from: i64) -> Vec<String> {
     let seq = |item: &&Item| match item {
         Item::Message(message) => message.seq,
         Item::Turn(turn) | Item::Chain { cap: turn, .. } => turn.seq,
+        Item::Deciding(turns) | Item::Stopped(turns) => turns[0].seq,
     };
     let Some(room) = s.crew_ui.rooms.group(group) else { return Vec::new() };
     reading(s, room).items.iter().filter(|item| seq(item) >= from).map(key).collect()
 }
 
 pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &GroupRoom, phone: bool) -> El {
-    let page = Page {
+    let mut page = Page {
         s,
         t,
         group,
@@ -225,10 +243,13 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
         phone,
         own: false,
         talk: crew_rooms::scope(&group.id),
-        last: last_answer(room).filter(|_| phone),
+        last: None,
         hooks: RefCell::default(),
         homes: OnceCell::new(),
     };
+    if phone {
+        page.last = deciding::last(&page).unwrap_or_else(|| last_answer(room));
+    }
     let look = page.look();
     let (top, bottom) = look.ends();
     let mut content = col()
@@ -252,6 +273,11 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
                 (turn.started_at.unwrap_or(turn.created_at), said, super::group_turn::view(&page, turn))
             }
             Item::Chain { cap, turns, open } => (cap.created_at, None, chain(&page, cap, turns, *open)),
+            Item::Deciding(turns) => {
+                stands.push(Stand::row(deciding::ROW));
+                (turns[0].created_at, None, deciding::view(&page, turns))
+            }
+            Item::Stopped(turns) => (turns[0].created_at, None, deciding::stopped(&page, turns)),
         };
         let lines = match new_at {
             Some(new_at) => marks.lines(at as f64, new_at == Some(n)),
@@ -261,7 +287,7 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
         let drawn = match item {
             Item::Message(message) => super::unseen::message(s, drawn, &page.talk, &message.id),
             Item::Turn(turn) => super::reply::marked(s, look, &turn.id, drawn),
-            Item::Chain { .. } => drawn,
+            Item::Chain { .. } | Item::Deciding(_) | Item::Stopped(_) => drawn,
         };
         let topic = match item {
             Item::Message(message) if message.new_topic => {
@@ -288,13 +314,16 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
     let held = ui::workspace::swapped("crew-group-held", s.crew_ui.rooms.held());
     // The end of an answer and what it made come in one frame, and nothing under them glides.
     let made = ui::workspace::swapped("crew-group-made", s.made_shape());
-    if asks || news || held || made || room.room.keeps_words() {
+    // So do an answer and the row of those who decide, which gives it its place.
+    let decide = ui::workspace::swapped("crew-group-decided", deciding::shape(s));
+    if asks || news || held || made || decide || room.room.keeps_words() {
         content = content.instant_changes();
     }
     stands.extend(strays.iter().map(|request| Stand::card(&request.request_id)));
     content = content
         .children(strays.into_iter().map(|request| stray(&page, request)))
         .children(waiting.iter().map(|seat| super::work_view::stray_chat(&page, seat)));
+    content = talk::near(s, content, &stands);
 
     let session = page.talk.clone();
     // Code's talks go on as every chat of Troupe does.
@@ -374,7 +403,7 @@ pub(super) fn last_answer(room: &GroupRoom) -> Option<String> {
     let works = |turn: &Turn| turn.state == TurnState::Running || room.room.writing(turn).is_some();
     let is_busy = turns().any(|turn| turn.state == TurnState::Running);
     let answers = turns().filter(|turn| turn.said().is_some() || works(turn));
-    let last = answers.max_by_key(|turn| turn.started_at.unwrap_or(turn.created_at));
+    let last = answers.max_by_key(|turn| (turn.started_at.unwrap_or(turn.created_at), turn.seq));
     last.filter(|turn| !is_busy || works(turn)).map(|turn| turn.id.clone())
 }
 
@@ -386,7 +415,7 @@ fn empty(p: &Page) -> El {
         let (id, member) = (id.clone(), member.id.clone());
         move |s: &mut State, tx: &mut rune::Tx| s.start_group_message(&id, idea.words, Some(member.as_str()).filter(|_| asks), tx)
     });
-    let say = text(words::empty(lead.map(|m| m.name.as_str()))).font(p.body(400.0)).color(p.t.colors.muted_foreground).wrap();
+    let say = text(words::empty(Hears::of(p.group, lead.map(|m| m.name.as_str())))).font(p.body(400.0)).color(p.t.colors.muted_foreground).wrap();
     let faces = super::group_faces::faces(p.s, p.group, 48.0, p.t.colors.background);
     talk::nothing_yet("crew-group-empty", faces, [say].into_iter().chain(ideas.filter(|_| !p.locked)))
 }
@@ -484,3 +513,11 @@ impl State {
         self.group_draft_changed(id);
     }
 }
+
+#[cfg(test)]
+#[path = "words_cost_tests.rs"]
+mod words_cost;
+
+#[cfg(test)]
+#[path = "far_rows_tests.rs"]
+mod far_rows;

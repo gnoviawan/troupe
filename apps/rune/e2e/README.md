@@ -16,7 +16,7 @@ The drive turns Ana from Quiet to Suggest in About → Initiative, which asks fo
 
 Near the end Ana asks five times to read ROLE.md in her own folder (`[ASK:permission-read]`), and the drive says yes on each card. Today then asks if she should do it without asking, the drive says yes, and the sixth request goes without a card and is counted under Done without asking. The drive stops the rule from that row's menu and looks at it in About → Initiative. The driver cannot scroll, so the phone's page of the same rows is shot by the snapshot scenes only. The step comes after the phone pass, which needs Settings → Approvals without a rule.
 
-After it, `run-crew-e2e.sh` stops both processes and starts a second server (`E2E_FIRST_RUN=1`, one port up, with no project and no profile) and a second app, each with its own data folder. `drive-crew-first-run.mjs` goes from the welcome screen to a hired crew: Crew, the fake agent, a sentence for Nina, one person switched off, the hires, Open Crew. The runner then restarts the app and the script checks that onboarding stays away. Either drive failing fails the job.
+After it, `run-crew-e2e.sh` stops both processes and starts a second server (`E2E_FIRST_RUN=1`, one port up, with no project and no profile) and a second app, each with its own data folder. `drive-crew-first-run.mjs` goes from the welcome screen to a hired crew: Crew, the fake agent, a sentence for Master Crew, one person switched off, the hires, Open Crew. The runner then restarts the app and the script checks that onboarding stays away. Either drive failing fails the job.
 
 ## Until it is done, and skills
 
@@ -56,21 +56,26 @@ The journey has nine parts: an invoice (open, keep, changed, changed while it is
 
 `tests/e2e/made-answers.json` has those: made up in the manner of real AIs, in four languages, each with the files that such a turn leaves and the rows a person would look for. `made-answers.md` has what the host found beside it. The part doesn't fail when they differ, because five differ today: a script that the answer names and a draft that it doesn't wait behind "1 more file", and a note that nobody asked for has a row.
 
-## A routine of a group, and a reply
+## A group: a routine, a reply, and who answers
 
 A seventh server and app (six ports up) run `drive-crew-group.mjs`. Ana leads two groups with the same two people in them, so that what goes to Bo did not get there by itself, and what is for one group would show in the other. The fake agent notes each prompt it gets in `group/asked.jsonl`, with the folder of the teammate who got it (`ASKED_LOG`). So the drive compares what stands on screen with who was really asked. `[FAIL]` in a message ends the turn with an error, until the host says that the teammate tries it again.
 
-The journey has three parts:
+The journey has four parts:
 
 - A routine is made on the group's page and read back after an app restart, there and on Schedule. Run now brings one answer from Bo, and nothing of it is in the other group or in anybody's own chat.
 - One that starts by the clock, two minutes later, fails by the name of Ana, and Try again brings her answer.
 - A reply to a message of Bo reaches him alone, and a press on the quote leads to that message.
+- A message that names nobody (`group-hears.mjs`), in a third group that has Cici too. Everybody is asked, and `[FITS:<words>]` in the message says whose role it is for (`tests/e2e/fake-group-turns.ts`); the others pass. It fits one, two or nobody, one makes a file and says nothing, somebody is mentioned, the person presses Stop, Bo works in his own chat, only Ana may answer, and the rows are the same after a restart of the server and the app. In Shop team a second message comes while both still read the first one, and each gets its own answer. The word with which a teammate passes comes in two pieces, and may be on screen in none of them.
 
 After most checks the drive asks the same check for something that is not so: another teammate, another group, another time. The step fails when the check says yes to that, and `summary.md` has what it said.
 
+## The projects that the crew knows
+
+An eighth server and app (seven ports up) run `drive-crew-projects.mjs`. `project-chats.ts` makes the projects Roastery and Cellar with chats in them. The crew gets to know Roastery alone, on its page. `projects/asked.jsonl` has what the host gave to Ana's AI with each prompt, so the drive reads there that the next one has the project with its chats, and that none ever had a word of Cellar. Take away, Undo, and a restart of the server and the app follow.
+
 ## Artifacts
 
-The workflow drives the seven journeys in four jobs side by side, `crew,first-run,group`, `until-done,check`, `phone` and `made`. Each job always uploads its own artifact, `rune-crew-e2e-<journeys>`:
+The workflow drives the eight journeys in four jobs side by side, `crew,first-run,group`, `until-done,check,projects`, `phone` and `made`. Each job always uploads its own artifact, `rune-crew-e2e-<journeys>`:
 
 - numbered PNG screenshots for every verified state;
 - `summary.md` with the pass/fail status of each named step;
@@ -83,6 +88,7 @@ The workflow drives the seven journeys in four jobs side by side, `crew,first-ru
 - `phone-NN-*.png` and the same logs with `phone-` before their names, from the fifth drive, `phone-messenger.log`, and `phone/sent/`. A part that fails leaves `failure-phone-part-N-talk.json`, with all that the stand-in saw.
 - `made-NN-*.png` and the same logs with `made-` before their names, from the sixth drive, `made-chrome-page*.png` and `made-firefox-page*.png` from the browsers, `made-portal.log`, and `made/sent/`.
 - `group-NN-*.png` and the same logs with `group-` before their names, from the seventh drive, and `group/asked.jsonl`.
+- `projects-NN-*.png` and the same logs with `projects-` before their names, from the eighth drive, and `projects/asked.jsonl`.
 - `failure-tree.json` and `failure-elements.txt` with the accessibility tree when a step fails (`failure-until-done-tree.json` and so on from the third drive).
 
 The app's data dir is not uploaded: it holds the run's throwaway device key.
@@ -105,7 +111,7 @@ VK_ICD_FILENAMES="$icd" RUNE_CPU_FIRST=off xvfb-run -a -s '-screen 0 1500x1200x2
 
 ## How to add a flow
 
-Every step of the main journey lives in `drive-crew.mjs`, one file, as a `step('name', async () => { ... })` block in run order. The helpers are in `drive-lib.mjs`, which the until-done, check, phone, made and group journeys use too:
+Every step of the main journey lives in `drive-crew.mjs`, one file, as a `step('name', async () => { ... })` block in run order. The helpers are in `drive-lib.mjs`, which the until-done, check, phone, made, group and projects journeys use too:
 
 1. Drive with the helpers: `clickKey` for a keyed control (it clicks again while a row that is still moving covers the control), `typeInto` for a keyed field (it verifies the text landed), `keyPress` for a chord, `poll`/`pollGone` for an assertion, `snap` for the screenshot. The wire protocol is serde-tagged `cmd`: `tree`, `click` (by `key` or `x`/`y`), `type`, `key` (`name` + `mods`), `snap`. `tree` answers `{ elements: [...] }` where each element is `{ key, role, label, text, rect: [x, y, w, h], focused }`.
 2. Assert on stable keys and labels, never pixel positions. Crew keys are in `apps/rune/crates/app/src/crew/` (`crew-member-{id}`, `crew-hire-save`, `crew-mode-Simple`, ...); a chat composer's field and send are `composer-chat-{sessionId}-field`/`-send`.

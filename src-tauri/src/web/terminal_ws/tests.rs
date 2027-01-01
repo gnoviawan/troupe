@@ -1534,6 +1534,46 @@ async fn audit_f1_dead_socket_releases_once_and_never_another_viewers_attachment
     let _ = state.pty.force_kill(&id).await;
 }
 
+/// A connection exchanges the claim while another waits for output with the old one. What the
+/// terminal prints from then on is not for the other any more.
+#[tokio::test]
+async fn a_connection_that_lost_the_claim_gets_no_more_output() {
+    let state = gate_test_state(None);
+    let (spawned, _keep_alive) =
+        crate::pty::session_protocol::gate_test_support::silent_terminal(&state.pty).await;
+    let (id, claim) = (spawned.info.id, spawned.claim);
+    let (tx_a, mut rx_a) = mpsc::channel(256);
+    let (tx_b, _rx_b) = mpsc::channel(256);
+    let (mut a, mut b) = (gate_test_ctx(true), gate_test_ctx(true));
+    attach_terminal(&state, &tx_a, &mut a, &id, &claim).await;
+    let instance = state.pty.get(&id).unwrap();
+    let print = |seq, text: &str| {
+        let data = text.as_bytes().to_vec();
+        let _ = instance.broadcast_tx.send(crate::pty::manager::TerminalOutputChunk { seq, data });
+    };
+    let mut printed = async || {
+        for _ in 0..10 {
+            tokio::task::yield_now().await;
+        }
+        let mut seqs = Vec::new();
+        while let Ok(Message::Text(text)) = rx_a.try_recv() {
+            let frame: Value = serde_json::from_str(&text).unwrap();
+            if frame["type"] == "data" {
+                seqs.push(frame["seq"].as_u64().unwrap());
+            }
+        }
+        seqs
+    };
+    print(1, "before");
+    assert_eq!(printed().await, [1]);
+
+    let rotate = gate_request("r", "rotate_claim", json!({"terminalId": id, "claim": claim}));
+    handle(rotate, &state, &tx_b, &mut b).await.expect("rotate");
+    print(2, "after");
+    assert!(printed().await.is_empty(), "the output after the exchange went to the old holder");
+    assert_eq!(live_attachments(&state, &id), 0, "and its attachment has ended");
+}
+
 // ---------------------------------------------------------------------------
 // Capabilities (view-only matrix) + presence
 // ---------------------------------------------------------------------------

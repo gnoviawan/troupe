@@ -51,7 +51,7 @@ fn the_switch_puts_the_workspace_in_a_card_and_takes_it_out() {
     });
     rt.frame(0.5);
     tap(&mut rt, "glass-switch");
-    assert_eq!(rt.state.settings.get("glass"), &json!(true));
+    assert_eq!(rt.state.look_value("glass"), json!(true));
     rt.frame(0.5);
     assert!(present(&rt, "glass-card"));
     tap(&mut rt, "glass-switch");

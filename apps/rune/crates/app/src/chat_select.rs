@@ -246,10 +246,11 @@ pub fn message_sheet(s: &State, t: &'static Tokens, window: (f32, f32), layer: &
         .build(t, window, layer);
 }
 
-/// Records where the visible chat's Notes list and cards stand, for the chip's drop.
+/// Records where the visible chat's Notes list and cards stand, for the chip's drop. Only its own
+/// cards: a new note goes into its record, so above the notes of the sessions before a switch.
 fn note_zone(s: &State, cx: &rune::Cx<State>, chat: &str) -> Option<NoteZone> {
     let list = cx.layout(&format!("notes-list-{chat}"))?;
-    let cards = s.notes_of(chat).iter().filter_map(|note| cx.layout(&format!("note-card-{}", note.id))).collect();
+    let cards = s.own_notes(chat).iter().filter_map(|note| cx.layout(&format!("note-card-{}", note.id))).collect();
     Some(NoteZone { chat: chat.to_owned(), list, cards })
 }
 

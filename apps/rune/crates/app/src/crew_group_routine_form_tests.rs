@@ -49,7 +49,7 @@ fn text(rt: &Runtime<State>, key: &str) -> String {
     found.and_then(|e| e.text).unwrap_or_else(|| panic!("no words {key}")).to_string()
 }
 
-/// What the picker of who answers is called: "Who answers: Raka decides".
+/// What the picker of who answers is called: "Who answers: Raka, as the lead".
 fn answers(rt: &Runtime<State>) -> String {
     let found = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some("crew-routine-answers-pick"));
     found.and_then(|e| e.label).expect("the row of who answers").to_string()
@@ -85,7 +85,7 @@ fn a_new_routine_goes_to_a_group_and_nothing_moves() {
             assert!(before.iter().zip(now).all(|(was, now)| (was - now).abs() < 1.0), "{size:?} {key}: {before:?} {now:?}");
         }
         assert!(!present(&rt, "crew-routine-start/0"), "a group has no apps to start it");
-        assert_eq!(answers(&rt), "Who answers: Raka decides");
+        assert_eq!(answers(&rt), "Who answers: Raka, as the lead");
         tap_settled(&mut rt, "crew-routine-save");
         let sent = &calls(&rt.state, "crew_routine_save")[0].1;
         assert_eq!(sent["groupId"], "shop-team");
@@ -99,7 +99,7 @@ fn one_teammate_of_the_group_can_be_picked_to_answer() {
         let mut rt = runtime_with(new_for_leo(), size);
         give_to(&mut rt, SHOP);
         tap_settled(&mut rt, "crew-routine-answers-pick");
-        // "Raka decides", then the others of the group: Leo and Bima.
+        // "Raka, as the lead", then the others of the group: Leo and Bima.
         assert!(!present(&rt, "crew-routine-answers-item3"), "Raka is in it once");
         tap_settled(&mut rt, "crew-routine-answers-item2");
         assert_eq!(answers(&rt), "Who answers: Bima");
@@ -286,7 +286,7 @@ fn the_panel_says_which_group_and_who_answers() {
     for size in SIZES {
         let mut rt = runtime_with(live(scenes::panel_scene), size);
         let line = text(&rt, "crew-routine-panel-when");
-        assert!(line.starts_with("Shop team · ") && line.contains("Raka picks who answers"), "{line}");
+        assert!(line.starts_with("Shop team · ") && line.contains("Raka answers, as the lead"), "{line}");
         tap_settled(&mut rt, "crew-routine-panel-run-p1");
         assert!(rt.state.crew_ui.routines.panel.is_none(), "{size:?}");
         assert_eq!(rt.state.crew.crew_page, CrewPage::Group { id: "shop-team".into() });

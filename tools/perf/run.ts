@@ -11,7 +11,7 @@
  * `perf compare` runs two clients interleaved and prints the report.
  */
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -22,6 +22,7 @@ import {
   DEFAULTS,
   type Flags,
   type PhaseClock,
+  perfProjectId,
   SCENARIOS,
   type ScenarioName
 } from './client-scenarios.ts'
@@ -40,6 +41,7 @@ import {
   runeDesktopRole,
   runeWebDriver
 } from './clients/rune.ts'
+import { launchRuneShell, runeShellDriver } from './clients/rune-shell.ts'
 import {
   chromiumRole,
   type MachineSample,
@@ -52,9 +54,15 @@ import {
 } from './sampling/proc-sampler.ts'
 import { type ScreenLog, startScreenLog, summarizeScreen } from './sampling/screen-frames.ts'
 import { snapshotThreads, type ThreadSnapshot, threadCpu } from './sampling/thread-sampler.ts'
-import { defaultServerBinary, type PerfServer, seedPerfWorld, startPerfServer } from './server.ts'
+import {
+  addProject,
+  defaultServerBinary,
+  type PerfServer,
+  seedPerfWorld,
+  startPerfServer
+} from './server.ts'
 import { aggregate, median, type Numbers, summarizePage, summarizeProc } from './stats.ts'
-import { type PageMetrics, type PerfRunResult, summarize } from './types.ts'
+import { type PageMetrics, type PerfRunResult, percentile, summarize } from './types.ts'
 
 export const TOOLKIT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)))
 export const REPO_ROOT = path.resolve(TOOLKIT_ROOT, '..', '..')
@@ -92,6 +100,8 @@ interface Options {
   distWeb: string
   /** The Rune app the Rune clients open (`--rune-app`). */
   runeApp: RuneAppName
+  /** The real app (`troupe-rune`) for `rune-desktop`, in place of a sample app. */
+  runeBin: string | null
   outDir: string
   overrides: Flags
 }
@@ -143,6 +153,7 @@ export function parseRunArgs(argv: string[]): Options {
     ),
     distWeb: path.resolve(take('dist-web', DIST_WEB)),
     runeApp: take('rune-app', 'hello') as RuneAppName,
+    runeBin: take('rune-bin', '') || null,
     outDir: path.resolve(take('out', path.join(TOOLKIT_ROOT, 'results', `linux-${stamp}`))),
     overrides: {}
   }
@@ -310,6 +321,10 @@ async function runOnce(
     xvfb.kill()
     throw err
   })
+  for (let n = 1; n < (flags.projects ?? 1); n++) {
+    const id = perfProjectId(n)
+    await addProject(server, { id, name: id, path: path.join(server.stateDir, id), color: 'blue' })
+  }
   const serverSampler = server.pid !== null ? startProcSampler(server.pid, serverRole) : null
   const machineSampler = startMachineSampler()
   let driver: ClientDriver | null = null
@@ -346,6 +361,19 @@ async function runOnce(
         break
       }
       case 'rune-desktop': {
+        if (opts.runeBin) {
+          // The first start with an empty folder is another case than the ones after it.
+          notes.firstStart = !existsSync(path.join(scratch, 'client'))
+          const handle = await launchRuneShell({
+            ...launchOpts,
+            bin: opts.runeBin,
+            token: opts.token,
+            stateDir: path.join(scratch, 'client')
+          })
+          sampler = startProcSampler(handle.rootPid, runeDesktopRole)
+          driver = runeShellDriver(handle, perfProjectId(0))
+          break
+        }
         const handle = await launchRuneDesktop(launchOpts)
         sampler = startProcSampler(handle.rootPid, runeDesktopRole)
         driver = runeDesktopDriver(handle, opts.runeApp)
@@ -420,6 +448,7 @@ async function runOnce(
     }
     await SCENARIOS[scenario]({ driver: d, clock, flags, seed: opts.seed, scratch })
     notes.chatStartParts = d.chatStartParts()
+    notes.latencies = d.latencies?.()
   } catch (err) {
     errors.push(`fatal: ${err instanceof Error ? err.stack : String(err)}`)
   } finally {
@@ -502,6 +531,13 @@ async function runOnce(
     metrics['chat.typeUnderLoadP50Ms'] = median(parts.slice(1).map((p) => p.typeMs))
     metrics['chat.openUnderLoadP50Ms'] = median(parts.slice(1).map((p) => p.openMs))
   }
+  for (const [name, all] of Object.entries((notes.latencies ?? {}) as Record<string, number[]>)) {
+    if (!all.length) continue
+    metrics[`${name}Count`] = all.length
+    metrics[`${name}P50Ms`] = Math.round(percentile(all, 0.5) * 10) / 10
+    metrics[`${name}P95Ms`] = Math.round(percentile(all, 0.95) * 10) / 10
+    metrics[`${name}MaxMs`] = Math.round(Math.max(...all) * 10) / 10
+  }
   if (typeof notes.switches === 'number') metrics['chat.switches'] = notes.switches
   return {
     machine,
@@ -514,7 +550,7 @@ async function runOnce(
       backend: notes.backend,
       gl: opts.gl,
       pageMetrics: client.kind !== 'rune-desktop' && !opts.noPageMetrics,
-      runeApp: client.kind === 'chromium' ? undefined : opts.runeApp,
+      runeApp: client.kind === 'chromium' ? undefined : (opts.runeBin ?? opts.runeApp),
       screenFrames: screen !== null,
       seed: opts.seed,
       flags,

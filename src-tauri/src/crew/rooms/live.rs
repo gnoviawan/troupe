@@ -5,7 +5,8 @@
 //! (`newest_reply` in [`crate::acp::host_mcp::chat_reader`]): the member's own
 //! words since its last tool call. So the saved answer takes the place of the
 //! same words. A tool's output, the thinking and the words of a sub-agent are
-//! never here.
+//! never here. The word with which a member passes ([`pass`]) is held back, and so
+//! is all that can still become it.
 //!
 //! The watchers of a group get what was added since they last heard, all its
 //! turns in one delta, at most once every [`EVERY`].
@@ -24,11 +25,17 @@ use tokio::sync::Notify;
 use super::engine::RoomsEngine;
 use super::model::{TurnState, MAX_REPLY_BYTES};
 use super::store::cut;
-use super::watch;
+use super::{pass, watch};
 use crate::crew::secrets::contains_secret;
 
-/// The least time between two deltas with words.
-pub(super) const EVERY: Duration = Duration::from_millis(400);
+/// The least time between two deltas with words. So short that they come in
+/// like those of a chat, which sends each piece as the agent gives it: a fast
+/// one gives 30 a second. A delta has about 210 bytes around its words, and a
+/// piece of a chat about 200, so a group costs a phone no more than the chat.
+///
+/// The check does not depend on it: no word is sent before it is whole and was
+/// read with what stands before it ([`Words::check`]).
+pub(super) const EVERY: Duration = Duration::from_millis(50);
 
 /// How far before new words the check for a secret begins, in bytes. A secret
 /// is known by the few words before it.
@@ -53,6 +60,8 @@ struct Words {
     is_held: bool,
     /// The entry has ended, or never was one that runs in a group.
     is_over: bool,
+    /// Somebody could read words of the entry, perhaps others than these.
+    was_read: bool,
 }
 
 impl Words {
@@ -92,6 +101,10 @@ impl Words {
         if self.is_held || end <= self.checked {
             return;
         }
+        let end = end.min(pass::may_show(&self.text));
+        if end <= self.checked {
+            return;
+        }
         let before = cut(&self.text, self.checked.saturating_sub(CHECK_FROM));
         let from = before.rfind(char::is_whitespace).unwrap_or(0);
         if contains_secret(&self.text[from..end]) {
@@ -117,6 +130,14 @@ impl Words {
     }
 }
 
+/// What a look at the words of all chats found.
+struct News {
+    /// The groups that have some.
+    groups: BTreeSet<String>,
+    /// The turns whose first words these are.
+    spoke: Vec<String>,
+}
+
 /// How much of `text`, which is still being written, ends with a whole word.
 /// The start of a key looks like any other word, so the last word waits until
 /// it can be checked.
@@ -137,6 +158,8 @@ fn whole_words(text: &str) -> usize {
 pub(super) struct Live {
     /// By chat.
     chats: Mutex<HashMap<String, Words>>,
+    /// What a chat said in late work that has no entry yet, by chat.
+    held: Mutex<HashMap<String, String>>,
     /// Somebody said something, or it does not count any more.
     due: Arc<Notify>,
 }
@@ -180,8 +203,22 @@ impl Live {
         self.due.notify_one();
     }
 
+    /// What `chat` said in late work, with `text`. `None` as long as nothing of it
+    /// may be read: then it gets no entry, for its member may pass. With an entry
+    /// (`is_shown`) the words hold back by themselves.
+    pub(super) fn to_show(&self, chat: &str, text: &str, is_shown: bool) -> Option<String> {
+        let mut held = self.held.lock();
+        let all = held.remove(chat).unwrap_or_default() + text;
+        if !is_shown && pass::shows_nothing(&all) {
+            held.insert(chat.to_string(), all);
+            return None;
+        }
+        Some(all)
+    }
+
     /// What `chat` said does not count any more: it used a tool.
     pub(super) fn clear(&self, chat: &str) {
+        self.held.lock().remove(chat);
         if let Some(words) = self.chats.lock().get_mut(chat) {
             words.clear();
         }
@@ -223,12 +260,20 @@ impl Live {
             .collect()
     }
 
-    /// Checks what is new, and answers the groups that have news.
-    fn check(&self) -> BTreeSet<String> {
+    /// Checks what is new.
+    fn check(&self) -> News {
         let mut chats = self.chats.lock();
-        chats.values_mut().for_each(Words::check);
+        let mut spoke = Vec::new();
+        for words in chats.values_mut() {
+            words.check();
+            if words.checked > 0 && !words.was_read {
+                words.was_read = true;
+                spoke.push(words.turn.clone());
+            }
+        }
         let news = chats.values().filter(|words| words.has_news());
-        news.map(|words| words.group.clone()).collect()
+        let groups = news.map(|words| words.group.clone()).collect();
+        News { groups, spoke }
     }
 
     /// What is new in `group` for those who watch it.
@@ -267,7 +312,14 @@ pub(super) async fn keep_sending(engine: Weak<RoomsEngine>, due: Arc<Notify>) {
         let Some(engine) = engine.upgrade() else {
             return;
         };
-        for group in engine.live().check() {
+        let news = engine.live().check();
+        // Before anybody reads them: what a person has read stays in the talk.
+        for turn in &news.spoke {
+            if let Err(error) = engine.store().spoke(turn) {
+                log::warn!("[crew-rooms] that turn {turn} said something was not saved: {error}");
+            }
+        }
+        for group in news.groups {
             watch::send_live(engine.relay(), engine.live(), &group);
         }
         drop(engine);

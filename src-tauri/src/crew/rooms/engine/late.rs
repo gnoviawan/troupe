@@ -11,8 +11,10 @@
 use std::sync::Arc;
 
 use super::{hire, log_turn, now, Outcome, RoomsEngine, Tried};
+use crate::crew::made::TurnsOf;
 use crate::crew::rooms::installed;
 use crate::crew::rooms::model::{turn_of_chat_turn, End, Target, Turn};
+use crate::crew::rooms::pass::{self, Reply};
 use crate::crew::rooms::sink::{EndedLate, How, LateWork};
 use crate::crew::rooms::store::{Late, Scope};
 
@@ -116,6 +118,8 @@ impl RoomsEngine {
             How::Done => self.said_late(&work).await,
             _ => None,
         };
+        let is_pass = said.as_ref().is_some_and(|said| said.is_pass);
+        let said = said.and_then(|said| said.text);
         let entry = match (work.entry.clone(), &said) {
             (Some(entry), _) => entry,
             (None, None) if !self.ends_long_run(&work) => return,
@@ -124,7 +128,13 @@ impl RoomsEngine {
                 None => return,
             },
         };
+        if is_pass && said.is_none() {
+            let turns = TurnsOf::one(&work.chat, &work.turn);
+            self.look_for_more_in(&entry, &turns).await;
+        }
         let end = match how {
+            // It said something before, used a tool, and has nothing to add.
+            How::Done if is_pass && said.is_none() => End::Passed,
             How::Done => End::Done(said),
             How::Cancelled => End::Stopped,
             How::Failed if self.is_shutting_down() => End::Failed("host_stopped"),
@@ -137,10 +147,10 @@ impl RoomsEngine {
 
     /// The words of late work. An agent that went on by itself wrote them into
     /// the turn before, right behind what the group has of that already.
-    async fn said_late(&self, work: &LateWork) -> Option<String> {
+    async fn said_late(&self, work: &LateWork) -> Option<Reply> {
         let said = self.reply(&work.chat, work.turn.clone()).await?;
         if !work.unprompted {
-            return Some(said);
+            return Some(pass::read(&said));
         }
         let posted = match self.sink.told(&work.chat, &work.turn) {
             Some(told) => Some(told),
@@ -160,7 +170,7 @@ impl RoomsEngine {
             .and_then(|posted| said.strip_prefix(posted))
             .unwrap_or(&said)
             .trim_start();
-        (!new.is_empty()).then(|| new.to_string())
+        (!new.is_empty()).then(|| pass::read(new))
     }
 
     fn end_entry(&self, entry: String, end: End) {

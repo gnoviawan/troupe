@@ -1,5 +1,5 @@
-//! A group's conversation: the entries the host sends, how newer copies of them merge, and what
-//! each turn draws as. Words for them are in `crew_room_words.rs`.
+//! A group's conversation: the entries the host sends and how newer copies of them merge. How they
+//! are laid out is in `crew_reading.rs`, and words for them are in `crew_room_words.rs`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -12,6 +12,11 @@ use crate::crew_group_files::GroupFile;
 use crate::crew_live::Live;
 use crate::crew_requests::ApprovalRequest;
 use crate::crew_routines::ByRoutine;
+
+#[path = "crew_reading.rs"]
+mod reading;
+
+pub use reading::{Item, Reading};
 
 /// The watch scope with every group's activity.
 pub const GROUPS_SCOPE: &str = "groups";
@@ -270,6 +275,12 @@ pub struct Turn {
     /// It began the member's chat for a new topic, and a command left running in the old one was stopped.
     #[serde(default)]
     pub commands_stopped: bool,
+    /// Its member heard the message with the others and decides whether to answer.
+    #[serde(default)]
+    pub may_pass: bool,
+    /// Its member had nothing to say. Nothing of it is in the talk, and [`Room`] does not tell of it.
+    #[serde(default)]
+    pub quiet: bool,
 }
 
 /// The AI and the model a turn ran on.
@@ -422,38 +433,6 @@ impl Entry {
     }
 }
 
-/// One thing the transcript draws, in reading order.
-#[derive(Debug, PartialEq, Eq)]
-pub enum Item<'a> {
-    Message(&'a Message),
-    Turn(&'a Turn),
-    /// The hand-offs that led to a cap turn, oldest first, as one line. `open` also shows what
-    /// they said.
-    Chain { cap: &'a Turn, turns: Vec<&'a Turn>, open: bool },
-}
-
-/// The transcript, laid out.
-#[derive(Debug, Default)]
-pub struct Reading<'a> {
-    pub items: Vec<Item<'a>>,
-    /// Every turn's hand-offs, in the order it asked.
-    handed: BTreeMap<&'a str, Vec<&'a Turn>>,
-    /// Hand-offs one collapsed line stands for.
-    folded: BTreeSet<&'a str>,
-}
-
-impl<'a> Reading<'a> {
-    /// The plan card's rows under a turn: what it handed to others.
-    pub fn plan(&self, id: &str) -> impl Iterator<Item = &'a Turn> {
-        self.asked(id).filter(|t| t.state != TurnState::Refused && !self.folded.contains(t.id.as_str()))
-    }
-
-    /// Everything a turn asked of others, what the host turned down included.
-    pub fn asked(&self, id: &str) -> impl Iterator<Item = &'a Turn> {
-        self.handed.get(id).into_iter().flatten().copied()
-    }
-}
-
 /// One group's conversation, as far as it is read.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Room {
@@ -567,7 +546,7 @@ impl Room {
     /// The host took the message `id` back, and with it the turns that waited on it. None when
     /// that was known already.
     pub fn taken_back(&mut self, id: &str) -> Option<Message> {
-        let turns = self.turns().filter(|turn| turn.request_id == id).map(|turn| turn.id.clone());
+        let turns = self.all_turns().filter(|turn| turn.request_id == id).map(|turn| turn.id.clone());
         let ids = turns.chain([id.to_owned()]).collect();
         self.forget(ids).pop()
     }
@@ -654,7 +633,7 @@ impl Room {
     #[must_use]
     pub fn turn(&self, id: &str) -> Option<&Turn> {
         match self.entries.get(id)? {
-            Entry::Turn(turn) => Some(turn),
+            Entry::Turn(turn) => Some(turn.as_ref()).filter(|turn| !turn.quiet),
             Entry::Message(_) => None,
         }
     }
@@ -679,7 +658,12 @@ impl Room {
         messages
     }
 
+    /// Every turn that is in the talk.
     pub fn turns(&self) -> impl Iterator<Item = &Turn> {
+        self.all_turns().filter(|turn| !turn.quiet)
+    }
+
+    fn all_turns(&self) -> impl Iterator<Item = &Turn> {
         self.entries.values().filter_map(|entry| match entry {
             Entry::Turn(turn) => Some(turn.as_ref()),
             Entry::Message(_) => None,
@@ -725,43 +709,6 @@ impl Room {
         self.turns().any(|t| t.retry_of.as_deref() == Some(id))
     }
 
-    /// The hand-off that led to this one. A turn that read the replies follows the last of them.
-    fn before(&self, turn: &Turn) -> Option<&Turn> {
-        let from = self.turn(turn.from_turn_id.as_deref()?)?;
-        match from.cause {
-            Cause::Handoff => Some(from),
-            Cause::Replies => {
-                let asked = self.handed(from.from_turn_id.as_deref()?);
-                asked.into_iter().rfind(|t| t.seq < from.seq)
-            }
-            _ => None,
-        }
-    }
-
-    /// The hand-offs that led to a cap turn, oldest first. Fewer than two are no chain.
-    #[must_use]
-    pub fn chain(&self, cap: &Turn) -> Vec<&Turn> {
-        if cap.cause != Cause::Cap {
-            return Vec::new();
-        }
-        let ran = |t: &&Turn| {
-            t.cause == Cause::Handoff
-                && t.state != TurnState::Refused
-                && t.request_id == cap.request_id
-                && t.seq < cap.seq
-        };
-        // The host need not say which turn hit the limit: it is the deepest one before it.
-        let named = cap.from_turn_id.as_deref().and_then(|id| self.turn(id)).filter(ran);
-        let mut next = named.or_else(|| self.turns().filter(ran).max_by_key(|t| (t.hop, t.seq)));
-        let mut chain: Vec<&Turn> = Vec::new();
-        while let Some(turn) = next.filter(|turn| chain.iter().all(|seen| seen.id != turn.id)) {
-            chain.push(turn);
-            next = self.before(turn);
-        }
-        chain.reverse();
-        if chain.len() < 2 { Vec::new() } else { chain }
-    }
-
     /// The newest request that still has work in it.
     #[must_use]
     pub fn running_request(&self) -> Option<&str> {
@@ -769,80 +716,13 @@ impl Room {
     }
 
     /// The message behind the newest request while every turn of it still waits, so nobody has
-    /// read it yet.
+    /// read it yet. Who read it and said nothing has it too.
     #[must_use]
     pub fn unread_request(&self) -> Option<&Message> {
         let request = self.running_request()?;
-        let waits = self.turns().filter(|t| t.request_id == request).all(|t| t.state == TurnState::Queued);
+        let waits = |t: &Turn| t.state == TurnState::Queued || t.quiet && t.started_at.is_none();
+        let waits = self.all_turns().filter(|t| t.request_id == request).all(waits);
         self.message(request).filter(|_| waits)
-    }
-
-    /// Lay the conversation out: messages by when they were written, turns by when they started.
-    /// `opened` has the cap turns whose chain is open. `shows` says that a turn has
-    /// something of the user's in it, a request or a question, so it always shows.
-    pub fn read<'a>(&'a self, detailed: bool, opened: &BTreeSet<String>, shows: impl Fn(&Turn) -> bool) -> Reading<'a> {
-        let mut reading = Reading::default();
-        let mut entries: Vec<&Entry> = self.entries.values().collect();
-        entries.sort_by_key(|entry| entry.place());
-        let retried: BTreeSet<&str> = self.turns().filter_map(|t| t.retry_of.as_deref()).collect();
-        for turn in self.turns().filter(|t| t.cause == Cause::Handoff && !retried.contains(t.id.as_str())) {
-            if let Some(from) = turn.from_turn_id.as_deref() {
-                reading.handed.entry(from).or_default().push(turn);
-            }
-        }
-        for turns in reading.handed.values_mut() {
-            turns.sort_by_key(|t| t.seq);
-        }
-        // Detailed lists every hand-off where it was made, so nothing collapses there.
-        let mut chains: BTreeMap<&str, (&Turn, Vec<&Turn>)> = BTreeMap::new();
-        for cap in self.turns().filter(|t| !detailed && t.cause == Cause::Cap) {
-            let chain = self.chain(cap);
-            let Some(first) = chain.first() else { continue };
-            if !opened.contains(&cap.id) {
-                reading.folded.extend(chain.iter().map(|t| t.id.as_str()));
-            }
-            chains.insert(first.id.as_str(), (cap, chain));
-        }
-        for entry in entries {
-            let turn = match entry {
-                Entry::Message(message) => {
-                    reading.items.push(Item::Message(message));
-                    continue;
-                }
-                Entry::Turn(turn) => turn.as_ref(),
-            };
-            if let Some((cap, turns)) = chains.remove(turn.id.as_str()) {
-                let open = opened.contains(&cap.id);
-                reading.items.push(Item::Chain { cap, turns, open });
-            }
-            let folded = reading.folded.contains(turn.id.as_str());
-            let retried = retried.contains(turn.id.as_str());
-            if shows(turn) || (!folded && self.stands_alone(&reading, turn, retried, detailed)) {
-                reading.items.push(Item::Turn(turn));
-            }
-        }
-        reading
-    }
-
-    /// Whether a turn has something of its own to show, and not only a row under who asked.
-    fn stands_alone(&self, reading: &Reading<'_>, turn: &Turn, retried: bool, detailed: bool) -> bool {
-        if turn.state == TurnState::Refused {
-            return false;
-        }
-        if turn.said().is_some() || self.live.spoke(&turn.id) || reading.plan(&turn.id).next().is_some() {
-            return true;
-        }
-        if retried {
-            return false;
-        }
-        let quiet = !turn.open() && turn.state != TurnState::Failed;
-        match turn.cause {
-            Cause::Replies if quiet => false,
-            Cause::Handoff if turn.from_turn_id.as_deref().is_some_and(|id| self.turn(id).is_some()) => {
-                detailed && turn.state != TurnState::Queued
-            }
-            _ => true,
-        }
     }
 }
 

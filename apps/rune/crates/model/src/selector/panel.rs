@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use super::aliases::same_config;
 use super::catalog::{CatalogModel, CatalogSource, ModelCatalog, catalog_models};
-use super::list::{ListInputs, ListModel, ListRow, ListSection, list_sections};
+use super::list::{ListInputs, ListModel, ListRow, ListSection, Unlisted, Usual, list_sections};
 use super::favorites::{
     FavoriteKey, FavoriteModel, favorite_key, resolve_favorites, snapshot_matches,
 };
@@ -149,7 +149,7 @@ pub struct FavoriteHit {
 }
 
 /// Status of the composer agent's own model list (`SelectorModelStatus`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelStatus {
     pub loading: bool,
@@ -206,6 +206,8 @@ pub enum PanelView {
     Loading {
         title: String,
     },
+    /// Nobody knows the agent's models and nothing reads them ([`Usual::unlisted`]).
+    Unlisted(Unlisted),
 }
 
 /// Mutable state owned by one open selector panel instance.
@@ -465,6 +467,8 @@ pub struct PanelInputs<'a> {
     pub update_agent_ids: &'a BTreeSet<String>,
     pub known_catalog: &'a dyn Fn(&str) -> Option<ModelCatalog>,
     pub cached_options_of: &'a dyn Fn(&str) -> Vec<Value>,
+    /// Set where a pick may also be no model.
+    pub usual: Option<&'a Usual>,
 }
 
 /// Pure projection of `useSelectorPanelState`.
@@ -533,6 +537,8 @@ pub fn project_panel(inp: &PanelInputs<'_>) -> PanelProjection {
         options: model_choices.clone(),
         current_value: None,
     });
+
+    let unlisted = inp.usual.and_then(|usual| usual.unlisted.clone());
 
     let install_view = |entry: SupportedEntry, tab: AgentTab, blocked: bool| -> PanelView {
         let installing = inp.installing_config_id == Some(entry.config_id.as_str());
@@ -637,6 +643,11 @@ pub fn project_panel(inp: &PanelInputs<'_>) -> PanelProjection {
         )
     {
         install_view(entry, tab, false)
+    } else if view_kind == "effective"
+        && inp.model_option.is_none()
+        && let Some(unlisted) = &unlisted
+    {
+        PanelView::Unlisted(unlisted.clone())
     } else if view_kind == "effective" {
         let status = inp.model_status;
         if inp.model_option.is_some()
@@ -680,6 +691,8 @@ pub fn project_panel(inp: &PanelInputs<'_>) -> PanelProjection {
             catalog,
             confirming,
         }
+    } else if let Some(unlisted) = unlisted {
+        PanelView::Unlisted(unlisted)
     } else if let Some(err) = inp.other_error {
         let sign_in_tab = if err.is_auth() && !inp.is_draft {
             view_tab.clone().map(Box::new)
@@ -709,6 +722,7 @@ pub fn project_panel(inp: &PanelInputs<'_>) -> PanelProjection {
             all_tabs: &all_tabs,
             folds: &inp.ui.folds,
             late: &inp.ui.late,
+            usual: inp.usual,
         },
     );
     // A list that lost its last rows (a favorite taken out) keeps the highlight on its last one.

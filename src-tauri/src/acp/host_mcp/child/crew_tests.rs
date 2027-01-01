@@ -1,4 +1,4 @@
-//! `crew_hand_off` and `crew_look_back` as an agent calls them: an MCP client on the child's stdio
+//! `crew_hand_off`, `crew_look_back` and `crew_projects` as an agent calls them: an MCP client on the child's stdio
 //! transport, through the real parent.
 
 use serde_json::{json, Value};
@@ -84,6 +84,36 @@ fn a_member_hands_off_in_its_own_chat_and_nowhere_else() {
     assert!(refused, "{reply}");
     assert_eq!(reply["code"], "CREW_ROOMS_UNAVAILABLE");
     assert!(!reply["message"].as_str().unwrap().is_empty());
+}
+
+#[test]
+fn only_a_member_hears_of_the_projects_and_it_is_told_when_there_are_none() {
+    let crew = crate::crew::installed_for_test();
+    let member = crate::crew::test_member("mcp-projects");
+    let view = crew.upsert_member(member, None).unwrap();
+    let hire = view.state.member("mcp-projects").unwrap().created_at;
+    let member = crate::crew::MemberId::parse("mcp-projects").unwrap();
+    crew.set_member_chat(&member, hire, Some("mcp-projects-chat"))
+        .unwrap();
+    let (harness, configs) = Harness::new(&[
+        ("mcp-projects-chat", None),
+        ("mcp-projects-of-nobody", Some("proj-1")),
+    ]);
+    let ask = |at: usize| {
+        let input = json!({ "project": "Shop" });
+        let asked = call(configs[at].clone(), "crew_projects", input);
+        harness.runtime.block_on(asked)
+    };
+    let (refused, reply) = ask(1);
+    assert!(refused, "{reply}");
+    assert_eq!(reply["code"], "not_a_member_chat");
+    let (refused, reply) = ask(0);
+    assert!(refused, "{reply}");
+    let says = "The user picked no projects for you to know.";
+    assert_eq!(
+        (&reply["code"], &reply["message"]),
+        (&json!("not_found"), &json!(says))
+    );
 }
 
 #[test]

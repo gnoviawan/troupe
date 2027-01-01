@@ -18,6 +18,7 @@ use theme::icons as i;
 use ui::ThinBar as _;
 use ui::chat::attachments::Stands;
 use ui::chat::picture::Pictures;
+use ui::markdown::Kept;
 use ui::{Button, ButtonSize, ButtonVariant};
 
 /// The face beside what a teammate said.
@@ -48,7 +49,7 @@ pub fn view(
     // Work that is only to read is opened to see how it went, so nothing of it is left out.
     let read = s.only_reads(session);
     let all = read || s.crew.detailed;
-    let hooks = super::group_transcript::hooks(s, t, session, look.prose());
+    let hooks = Kept::new(&super::group_transcript::hooks(s, t, session, look.prose()));
     let crew: Vec<&CrewMemberView> = s.crew.members.iter().collect();
     // A growth stack, as the Code transcript is: each row's place follows the drawn height of the
     // rows above. In a plain column a streamed line draws at once while the rows below still
@@ -219,19 +220,23 @@ pub fn view(
         }
         // What a phone's message quotes is drawn by `written`.
         let (reply, typed) = if theirs || is_elsewhere { (None, words.as_str()) } else { model::crew_via::split(&words) };
-        let words = typed.to_owned();
-        let prose = if is_elsewhere {
+        // They read a message of a group, and the sign that they have nothing to add is not for a person.
+        let answer = (message.role != Role::User).then(|| model::crew_hearing::said(typed, message.streaming));
+        let has_passed = answer.as_ref().is_some_and(|answer| answer.passed);
+        let words = answer.map_or_else(|| typed.to_owned(), |answer| answer.words);
+        let prose = if has_passed {
+            marker_row(look, &i::CHECK, model::crew_hearing::PASSED.to_owned(), false).key("passed")
+        } else if is_elsewhere {
             super::written::elsewhere(s, look, &words, &crew)
         } else {
-            let linked = model::crew_mentions::linked(&words, &crew);
-            ui::markdown::prose(t, &format!("md-{}", message.id), &linked, message.streaming, &hooks.for_message(&message.id))
+            super::group_transcript::prose(s, t, &message.id, &words, message.streaming, &hooks)
         };
         let items = model::chat_media::attachments(&message.blocks);
         let media = ui::chat::attachments::media_blocks(
             t,
             &format!("media-{}", message.id),
             &items,
-            Pictures::of(&hooks, phone),
+            Pictures::of(hooks.hooks(), phone),
             if message.role == Role::User { Stands::Own } else { Stands::Reply },
         );
         let key = format!("crew-message-{}", message.id);
@@ -364,6 +369,7 @@ pub fn view(
     let made = ui::workspace::swapped("crew-chat-made", format!("{session} {}", s.made_shape()));
     let content = if swapped || answers || words || made || s.chat_card_waits(session) { content.instant_changes() } else { content };
     let typed = shown.iter().rfind(|m| steady::is_persons(m)).map(|m| m.id.as_str());
+    let content = talk::near(s, content, &stands);
     let content = steady::keep(s, look, session, &rows_key(session), content, stands, &steady::at(s, typed));
     let (id, top) = (session.to_owned(), session.to_owned());
     let list = super::card_places::scrolls(col(), session)

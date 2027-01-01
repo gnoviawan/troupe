@@ -3,6 +3,7 @@
 //! whole `State` with its links, projects, chats and terminals. Showing it again
 //! is a swap, not a reload.
 
+use model::log_ids::redact_session_id;
 use model::remote_cache::LOCAL_HOST_ID;
 
 use super::*;
@@ -122,6 +123,7 @@ impl State {
     pub(crate) fn focus(&mut self, mut incoming: State) {
         self.trade_window(&mut incoming);
         incoming.fleet = std::mem::take(&mut self.fleet);
+        incoming.share_look(self);
         let outgoing = std::mem::replace(self, incoming);
         // The account may have changed while this computer was parked. Its composer offers the
         // account's repositories of now, and drops a launch target the account no longer has.
@@ -262,6 +264,7 @@ impl State {
         // The window's storage, and the native notification preference `push_start` reads
         // from it for the shown host.
         fresh.push.store = self.push.store.clone();
+        fresh.share_look(self);
         fresh.push_load_native_prefs();
         // The window fields are lent while the links start: the route race reads the
         // saved hosts.
@@ -298,10 +301,10 @@ impl State {
     /// Opens the saved chat `chat_id` of the offline computer `host_id`, read only.
     pub(crate) fn read_saved_chat(&mut self, host_id: &str, chat_id: &str) {
         let Some(chat) = self.offline_chats.get_chat(host_id, chat_id) else {
-            log::warn!("[fleet] saved chat {chat_id} of {host_id} is no longer cached");
+            log::warn!("[fleet] saved chat {chat_id} of {host_id} is no longer cached", chat_id = redact_session_id(&chat_id));
             return;
         };
-        log::info!("[fleet] read saved chat {chat_id} of {host_id}");
+        log::info!("[fleet] read saved chat {chat_id} of {host_id}", chat_id = redact_session_id(&chat_id));
         self.offline_chats.touch(host_id, chat_id);
         crate::remote_hosts::touch_offline_chat(host_id, chat_id);
         self.fleet.reading = Some(SavedChatRead { host_id: host_id.to_owned(), chat });
@@ -311,7 +314,7 @@ impl State {
     /// Closes the saved chat dialog.
     pub(crate) fn close_saved_chat(&mut self) {
         if let Some(read) = self.fleet.reading.take() {
-            log::info!("[fleet] closed saved chat {} of {}", read.chat.chat_id, read.host_id);
+            log::info!("[fleet] closed saved chat {} of {}", redact_session_id(&read.chat.chat_id), read.host_id);
         }
         self.overlays.close(crate::saved_chat_view::KEY);
     }

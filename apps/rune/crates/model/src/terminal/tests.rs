@@ -104,3 +104,51 @@ fn a_terminal_refused_twice_is_asked_for_when_it_is_looked_at_anew_or_the_link_w
     assert_eq!(twice(&Terminals::linked).to_reclaim(&shown).len(), 1, "the link was lost in between");
     assert_eq!(twice(&|t| t.attached("pty-a")).to_reclaim(&shown).len(), 1, "the host had accepted the fresh claim");
 }
+
+/// The host refuses a submit just as a program takes the whole screen, for example one that another
+/// device started. The program keeps the keys, and the draft is there again when it ends.
+#[test]
+fn a_refused_submit_does_not_open_the_editor_over_a_full_screen_program() {
+    use super::session::{Mode, Phase};
+    use super::store::{Lifecycle, RpcResult, Store};
+    let frame = |kind: &str, generation| Lifecycle {
+        kind: kind.into(),
+        session_id: Some("s1".into()),
+        nonce: Some(Some("n1".into())),
+        prompt_generation: generation,
+        line_empty: Some(true),
+        prompt_suppressed: Some(true),
+        cwd: Some("/repo".into()),
+        exit_code: None,
+    };
+    for (newer_prompt, shown) in [(false, 1), (true, 2)] {
+        let mut store = Store::default();
+        store.apply("t1", &frame("InitShell", None));
+        store.apply("t1", &frame("PromptReady", Some(1)));
+        store.offer("t1", Mode::Editor, "ls");
+        let token = store.begin_submit("t1").expect("a mounted editor");
+        store.apply_screen("t1", true);
+        if newer_prompt {
+            store.apply("t1", &frame("PromptReady", Some(2)));
+        }
+        assert!(store.record_submit("t1", RpcResult::NotStarted, token.epoch));
+        assert_eq!(store.read("t1").mode, Mode::Pty, "the program has the screen");
+
+        store.apply_screen("t1", false);
+        let session = store.read("t1");
+        assert_eq!((session.mode, session.phase, session.prompt_generation), (Mode::Editor, Phase::AtPrompt, Some(shown)));
+        assert_eq!(store.draft("t1"), "ls", "nothing was sent");
+        assert!(store.begin_submit("t1").is_some(), "Return works again");
+    }
+}
+
+/// Nobody knows whether the shell got the command: it is not offered again, or Return would run it
+/// a second time.
+#[test]
+fn a_submit_with_an_unknown_outcome_may_have_run() {
+    use super::routes::read_result;
+    use super::store::RpcResult;
+    assert_eq!(read_result(&Err("OUTCOME_UNKNOWN".into())), RpcResult::Partial);
+    assert_eq!(read_result(&Ok(serde_json::Value::Null)), RpcResult::Partial);
+    assert_eq!(read_result(&Err("UNAUTHORIZED".into())), RpcResult::PreWrite, "the host refused it");
+}

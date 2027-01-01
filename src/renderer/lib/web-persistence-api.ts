@@ -547,6 +547,8 @@ export function createWebPersistenceApi(opts?: {
           payload.commandId = casCommandId(kind, intent, writeOpts?.commandId)
         })
         if (!prepared.success) return prepared
+      } else if (writeOpts?.ifUnchanged) {
+        payload.baseRevision = revisions.get(logicalKey)
       }
       watchTracker.sendStarted(hostKey, { exists: true, data })
       let result = await toResult(() => socket.request<StoreWriteReply>('store_write', payload))

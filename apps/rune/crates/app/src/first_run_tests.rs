@@ -165,6 +165,25 @@ fn a_first_run_with_no_projects_shows_onboarding_and_skip_lands_on_the_workspace
 }
 
 #[test]
+fn the_project_choices_keep_their_words_inside_the_card() {
+    let mut s = connected();
+    s.first_run.latched = Some(model::setup::Decision::Show);
+    s.onboarding_step(model::setup::PROJECT_STEP);
+    let mut rt = Runtime::new(s, view, (1280.0, 800.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt.frame(0.016);
+    let elements = rt.elements();
+    for (key, detail) in [("onboarding-open", "A project already on this computer"), ("onboarding-create", "An empty folder or a template, with Git")] {
+        let card = elements.iter().find(|e| e.key.as_deref() == Some(key)).expect(key).rect;
+        let words = elements.iter().find(|e| e.text.as_deref() == Some(detail)).expect(detail).rect;
+        assert!(words[0] + words[2] <= card[0] + card[2] - 11.5, "{detail}: {words:?} in {card:?}");
+    }
+    // The longer line wraps: on one line it drew past the card's padding.
+    let long = elements.iter().find(|e| e.text.as_deref() == Some("An empty folder or a template, with Git")).expect("the detail").rect;
+    assert_eq!(long[3], 32.0, "two 16 px lines");
+}
+
+#[test]
 fn the_token_screen_and_the_wizard_draw_in_place_of_the_shell() {
     let mut s = web();
     s.first_run_replied(Ask::Health, Ok(json!({ "setupRequired": true })));

@@ -18,10 +18,12 @@ use ui::{Button, ButtonSize, ButtonVariant, Switch, SwitchSize, Textarea};
 use super::form_rows::pressed;
 use super::about::{COLUMN, PAD, column_width, in_place, part};
 use super::group_parts::{
-    ACTS, ACTS_NOTE, ANSWERS as WHO_ANSWERS, ANSWERS_NOTE, Answerers, HOPS as ASK_AFTER, HOPS_NOTE, Note, TOLD, TOLD_NOTE, asks_notes,
+    ACTS, ACTS_NOTE, ANSWERS as WHO_ANSWERS, ANSWERS_NOTE, Answerers, At, HOPS as ASK_AFTER, HOPS_NOTE, LEAD as WHO_LEADS, Note, TOLD,
+    TOLD_NOTE, asks_notes,
     at_once, back_to, before_acting, fold, hop_labels, setting, under_words,
 };
-use super::groups::{ADD, ANSWERS, FULL, HOPS, name_ok};
+use super::group_turn::deciding;
+use super::groups::{ADD, ANSWERS, FULL, HOPS, LEAD, name_ok};
 use super::member_view::{BACK_AT, how_to_update};
 use super::page::Page;
 use super::routine_parts::{FADE, choices, picker};
@@ -317,30 +319,16 @@ fn row_menu(s: &State, t: &'static Tokens, group: &CrewGroupView, off: bool, pho
 
 fn how_it_works(s: &State, t: &'static Tokens, group: &CrewGroupView, off: bool, phone: bool, layer: &mut Vec<El>) -> El {
     let c = &t.colors;
-    let who = Answerers::of(s, &group.members, group.lead.as_ref());
-    let answers =
-        picker(
-            t,
-            "crew-group-answers-pick",
-            WHO_ANSWERS,
-            who.value(),
-            s.overlays.is_open(ANSWERS),
-            off,
-            phone,
-            |s| s.overlays.open(ANSWERS),
-        );
-    let (id, ids) = (group.id.clone(), who.ids.clone());
-    choices(
-        s,
-        t,
-        ANSWERS,
-        "crew-group-answers-pick",
-        WHO_ANSWERS,
-        &who.options(),
-        who.picked,
-        layer,
-        move |s, n| s.change_group(&id, Change::Lead(ids[n].clone())),
-    );
+    let who = Answerers::of(s, &group.members, group.who_answers(), group.lead.as_ref());
+    let at = |menu, key| At { menu, key, locked: off, phone };
+    let id = group.id.clone();
+    let answers = who.pick(s, t, at(ANSWERS, "crew-group-answers-pick"), layer, move |s, answers| {
+        s.change_group(&id, Change::Answers(answers));
+    });
+    let id = group.id.clone();
+    let lead = who.pick_lead(s, t, at(LEAD, "crew-group-lead-pick"), layer, move |s, lead| {
+        s.change_group(&id, Change::Lead(Some(lead)));
+    });
     let labels = hop_labels();
     let options: Vec<&str> = labels.iter().map(String::as_str).collect();
     let picked = usize::from(group.hop_cap.saturating_sub(MIN_HOPS));
@@ -350,10 +338,10 @@ fn how_it_works(s: &State, t: &'static Tokens, group: &CrewGroupView, off: bool,
     choices(s, t, HOPS, "crew-group-hops-pick", ASK_AFTER, &options, Some(picked), layer, move |s, n| {
         s.change_group(&id, Change::Hops(MIN_HOPS + n as u8));
     });
-    let mut rows = vec![
-        setting(t, "crew-group-answers-row", WHO_ANSWERS, ANSWERS_NOTE, under_words(answers, phone), true, phone),
-        setting(t, "crew-group-hops-row", ASK_AFTER, HOPS_NOTE, under_words(hops, phone), true, phone),
-    ];
+    let note = format!("{ANSWERS_NOTE}.\n{}", who.note());
+    let mut rows = vec![setting(t, "crew-group-answers-row", WHO_ANSWERS, &note, under_words(answers, phone), true, phone)];
+    rows.extend(lead.map(|lead| setting(t, "crew-group-lead-row", WHO_LEADS, who.lead_note(), under_words(lead, phone), true, phone)));
+    rows.push(setting(t, "crew-group-hops-row", ASK_AFTER, HOPS_NOTE, under_words(hops, phone), true, phone));
     let mut under = Vec::new();
     if s.group_approvals_offered() {
         let id = group.id.clone();
@@ -549,18 +537,22 @@ fn put_away(s: &State, t: &'static Tokens, group: &CrewGroupView, off: bool, pho
     actions
 }
 
-/// "Mia is" or "Mia and Raka are", for whoever works in the group now. The rail counts them before
-/// the conversation is read.
+/// "Mia is" or "Mia and Raka are", for whoever works in the group now, and does not only read a
+/// message. The rail counts all of them before the conversation is read.
 fn working_now(s: &State, group: &str) -> Option<String> {
     let mut names: Vec<&str> = Vec::new();
-    let turns = s.crew_ui.rooms.group(group).into_iter().flat_map(|room| room.room.turns());
-    for turn in turns.filter(|turn| turn.state == TurnState::Running) {
-        if !names.contains(&turn.member_name.as_str()) {
-            names.push(&turn.member_name);
+    let mut read = 0;
+    if let Some(room) = s.crew_ui.rooms.group(group) {
+        for turn in room.room.turns().filter(|turn| turn.state == TurnState::Running) {
+            if deciding::only_reads(s, room, turn) {
+                read += 1;
+            } else if !names.contains(&turn.member_name.as_str()) {
+                names.push(&turn.member_name);
+            }
         }
     }
     match names.len() {
-        0 => (s.crew_ui.rooms.running(group) > 0).then(|| "Somebody is".to_owned()),
+        0 => (s.crew_ui.rooms.running(group) > read).then(|| "Somebody is".to_owned()),
         1 => Some(format!("{} is", names[0])),
         2 | 3 => Some(format!("{} are", name_list(&names))),
         n => Some(format!("{n} teammates are")),

@@ -41,6 +41,10 @@ impl Stand {
     pub fn row(id: &str) -> Self {
         Self { id: id.to_owned(), is_card: false }
     }
+
+    pub fn is_card(&self) -> bool {
+        self.is_card
+    }
 }
 
 #[derive(Debug, Default)]
@@ -82,7 +86,7 @@ struct Now<'a> {
     view: f32,
     talk: f32,
     commit: u64,
-    /// How much higher than a card what goes can be: the line with a name.
+    /// How much higher than a card what goes can be: the space over it and the line with a name.
     beside: f32,
 }
 
@@ -191,7 +195,7 @@ pub(in crate::crew) fn keep(s: &State, look: Look, talk: &str, key: &str, rows: 
         view: rune::memo::layout_size(&ui::chat::scroll_key(talk)).map_or(f32::INFINITY, |[_, height]| height),
         talk: if look.phone { TALK_PHONE } else { TALK },
         commit: rune::commit_generation(),
-        beside: look.first_word(),
+        beside: look.gap() + look.first_word(),
     };
     let room = known.build(now);
     // Words that fill the room land at once: they push nothing up, and what they take of it goes in
