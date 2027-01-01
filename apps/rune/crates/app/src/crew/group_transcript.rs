@@ -300,6 +300,7 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
     content = content
         .children(strays.into_iter().map(|request| stray(&page, request)))
         .children(waiting.iter().map(|seat| super::work_view::stray_chat(&page, seat)));
+    content = talk::near(s, content, &stands);
 
     let session = page.talk.clone();
     // Code's talks go on as every chat of Troupe does.

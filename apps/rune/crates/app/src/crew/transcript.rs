@@ -364,6 +364,7 @@ pub fn view(
     let made = ui::workspace::swapped("crew-chat-made", format!("{session} {}", s.made_shape()));
     let content = if swapped || answers || words || made || s.chat_card_waits(session) { content.instant_changes() } else { content };
     let typed = shown.iter().rfind(|m| steady::is_persons(m)).map(|m| m.id.as_str());
+    let content = talk::near(s, content, &stands);
     let content = steady::keep(s, look, session, &rows_key(session), content, stands, &steady::at(s, typed));
     let (id, top) = (session.to_owned(), session.to_owned());
     let list = super::card_places::scrolls(col(), session)

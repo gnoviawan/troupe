@@ -41,6 +41,10 @@ impl Stand {
     pub fn row(id: &str) -> Self {
         Self { id: id.to_owned(), is_card: false }
     }
+
+    pub fn is_card(&self) -> bool {
+        self.is_card
+    }
 }
 
 #[derive(Debug, Default)]
