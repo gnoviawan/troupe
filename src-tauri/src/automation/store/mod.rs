@@ -5,7 +5,10 @@
 //! automation is armed and has a schedule with a future slot.
 
 mod events;
+mod acts;
 mod initiative;
+mod origin;
+mod pages;
 mod readable;
 mod runs;
 mod secret_names;
@@ -19,10 +22,11 @@ use rusqlite::{params, Connection, OptionalExtension};
 use super::graph;
 use super::model::{wire_name, Automation, AutomationId, Issue, Layout, Purpose, Schedule};
 use super::schedule::{compute_next_run, ScheduleError};
-use super::scope::MEMBER_PREFIX;
+use super::scope::CREW_PREFIX;
 use readable::{from_i64, read_automation};
 
 pub use events::PollOutcome;
+pub(in crate::automation) use pages::PageOutcome;
 pub use initiative::{EndedLook, IdeaRefusal, LookFacts, StoredInitiative};
 pub use runs::{ParkEnd, RunFilter, ScopedRun, SettleOutcome, HOST_STOPPED_REASON};
 
@@ -174,7 +178,13 @@ CREATE TABLE crew_topic_muted (
     topic TEXT NOT NULL,
     PRIMARY KEY (member_id, hire, topic)
 );
-"#];
+"#, r#"
+ALTER TABLE crew_idea ADD COLUMN acted_at INTEGER;
+ALTER TABLE crew_initiative ADD COLUMN act_refusals INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE crew_initiative ADD COLUMN dropped_back_at INTEGER;
+"#, r#"
+ALTER TABLE automation ADD COLUMN suggested_in_json TEXT;
+"#, pages::TABLE];
 
 #[derive(Debug)]
 pub enum StoreError {
@@ -353,9 +363,9 @@ impl AutomationStore {
         get_live(&*self.conn()?, id)
     }
 
-    /// The member's key `id` belongs to, deleted automations included;
-    /// `None` for a project's and for one of another purpose.
-    pub fn member_scope_of(
+    /// The key of the member or group `id` belongs to, deleted automations
+    /// included; `None` for a project's and for one of another purpose.
+    pub fn crew_scope_of(
         &self,
         id: &AutomationId,
         purpose: Purpose,
@@ -368,8 +378,8 @@ impl AutomationStore {
                 params![
                     id.as_str(),
                     wire_name(&purpose),
-                    MEMBER_PREFIX,
-                    MEMBER_PREFIX.len() as i64
+                    CREW_PREFIX,
+                    CREW_PREFIX.len() as i64
                 ],
                 |r| r.get(0),
             )
@@ -410,8 +420,8 @@ impl AutomationStore {
         Ok(usize::try_from(count).unwrap_or(0))
     }
 
-    /// Every live routine and look of every member.
-    pub fn list_member_scopes(&self) -> StoreResult<Vec<Automation>> {
+    /// Every live routine and look of every member and every group.
+    pub fn list_crew_scopes(&self) -> StoreResult<Vec<Automation>> {
         let db = self.conn()?;
         let mut stmt = db.prepare(
             "SELECT * FROM automation
@@ -420,7 +430,7 @@ impl AutomationStore {
         )?;
         self.unreadable.collect(
             &mut stmt,
-            params![MEMBER_PREFIX, MEMBER_PREFIX.len() as i64],
+            params![CREW_PREFIX, CREW_PREFIX.len() as i64],
             read_automation,
         )
     }

@@ -98,7 +98,12 @@ pub(crate) fn sanitize_wire_blocks(blocks: &[Value]) -> Vec<Value> {
         .iter()
         .map(|block| match block.get("text").and_then(Value::as_str) {
             Some(text) if block.get("type").and_then(Value::as_str) == Some("text") => {
-                json!({ "type": "text", "text": sanitize_wire_text(text) })
+                let mut swept = json!({ "type": "text", "text": sanitize_wire_text(text) });
+                // Who wrote it.
+                if let Some(meta) = block.get("_meta") {
+                    swept["_meta"] = meta.clone();
+                }
+                swept
             }
             _ => block.clone(),
         })
@@ -770,5 +775,18 @@ pub fn build_conversation_context(
         format!("{intro}\n\n(This chat has no messages yet.)")
     } else {
         format!("{intro}\n\n{body}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_message_for_the_next_agent_still_says_who_wrote_it() {
+        let card = troupe_protocol::ws::written_by_ai("Pay it");
+        let typed = json!({ "type": "text", "text": "Pay it" });
+        let blocks = [card, typed];
+        assert_eq!(sanitize_wire_blocks(&blocks), blocks);
     }
 }

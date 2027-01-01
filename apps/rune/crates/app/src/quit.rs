@@ -122,10 +122,12 @@ impl State {
     /// tick that does.
     pub(crate) fn continue_saves(&mut self, now: f64) {
         self.composer_drafts_tick();
+        self.group_drafts_tick();
         self.terminal_layout_tick();
         for parked in self.fleet.parked.values_mut() {
             parked.now = now;
             parked.composer_drafts_tick();
+            parked.group_drafts_tick();
             parked.terminal_layout_tick();
         }
     }
@@ -135,6 +137,7 @@ impl State {
         self.flush_drafts();
         self.flush_workspace_record();
         self.flush_composer_drafts();
+        self.flush_group_drafts();
         self.flush_terminal_layout();
         self.flush_hidden_terminal_layouts();
         if self.prefs_save_held() {
@@ -176,6 +179,8 @@ impl State {
                 + usize::from(s.prefs_save_held())
                 // The prefs are written once their secrets are stored.
                 + usize::from(s.session.secrets.committing())
+                // What was just pressed or sent in Crew, and what is half written in its groups.
+                + usize::from(s.crew_has_unanswered() || s.crew_ui.rooms.unsaved())
         };
         own(self) + self.fleet.parked.values().map(|parked| own(parked)).sum::<usize>()
     }

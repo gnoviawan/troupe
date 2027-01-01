@@ -20,6 +20,11 @@ pub fn uuid() -> String {
     )
 }
 
+/// 64 random bits, for picks such as a new teammate's face.
+pub fn random_u64() -> u64 {
+    (u64::from(random_u32()) << 32) | u64::from(random_u32())
+}
+
 #[cfg(target_arch = "wasm32")]
 fn random_u32() -> u32 {
     (js_sys::Math::random() * f64::from(u32::MAX)) as u32
@@ -85,7 +90,7 @@ pub fn clock_time(ms: f64) -> String {
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        clock_time_in(ms, &chrono::Local)
+        clock_time_in(ms, &local_zone())
     }
 }
 
@@ -102,7 +107,7 @@ pub fn day_start(ms: f64) -> f64 {
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        day_start_in(ms, &chrono::Local)
+        day_start_in(ms, &local_zone())
     }
 }
 
@@ -143,7 +148,7 @@ pub fn short_date(ms: f64, now_ms: f64) -> String {
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        short_date_in(ms, now_ms, &chrono::Local)
+        short_date_in(ms, now_ms, &local_zone())
     }
 }
 
@@ -161,7 +166,7 @@ pub fn short_date_with_year(ms: f64) -> String {
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        short_date_with_year_in(ms, &chrono::Local)
+        short_date_with_year_in(ms, &local_zone())
     }
 }
 
@@ -182,7 +187,7 @@ pub fn long_datetime(ms: f64) -> String {
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        long_datetime_in(ms, &chrono::Local)
+        long_datetime_in(ms, &local_zone())
     }
 }
 
@@ -196,6 +201,31 @@ fn default_locale_string(date: &js_sys::Date, method: &str, options: &js_sys::Ob
         return String::new();
     };
     f.call2(date, &wasm_bindgen::JsValue::UNDEFINED, options).ok().and_then(|v| v.as_string()).unwrap_or_default()
+}
+
+/// The zone every day and hour of the app is told in.
+#[cfg(all(not(target_arch = "wasm32"), not(test)))]
+pub(crate) fn local_zone() -> chrono::Local {
+    chrono::Local
+}
+
+/// A test run that begins near midnight takes a zone six hours away. "Twelve minutes ago" is yesterday
+/// just after midnight, and a scene then has a line for another day in it. It is a zone that exists:
+/// from twelve hours ahead on, noon in Greenwich is the next day, and tests have days that are fixed.
+#[cfg(all(not(target_arch = "wasm32"), test))]
+pub(crate) fn local_zone() -> chrono::FixedOffset {
+    use chrono::Timelike;
+    static ZONE: std::sync::OnceLock<chrono::FixedOffset> = std::sync::OnceLock::new();
+    *ZONE.get_or_init(|| {
+        let now = chrono::Local::now();
+        let (here, away) = (now.offset().local_minus_utc(), 6 * 3_600);
+        let zone = match now.hour() {
+            4..22 => here,
+            _ if here < away => here + away,
+            _ => here - away,
+        };
+        chrono::FixedOffset::east_opt(zone).expect("under a day")
+    })
 }
 
 #[cfg(not(target_arch = "wasm32"))]

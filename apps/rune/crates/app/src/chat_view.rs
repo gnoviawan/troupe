@@ -13,7 +13,7 @@ use ui::overlay::dialog::{Dialog, DialogKind};
 use ui::overlay::{Menu, MenuItem};
 use ui::{Button, ButtonSize, ButtonVariant};
 use model::link_previews::{self, Peek};
-use ui::markdown::{Hooks, LinkChipView, LinkTarget, TABLE_ZOOM};
+use ui::markdown::{Hooks, LinkChipView, LinkTarget, TABLE_ZOOM, Waits};
 use ui::type_::{MONO_XS, TEXT_SM};
 
 use crate::State;
@@ -37,7 +37,8 @@ pub(crate) fn lenses() -> Lenses<State> {
         },
         edit_message: |s: &mut State, session_id, typed, tx| s.seed_composer(session_id, &typed, tx),
         can_retry: |s: &State, session_id| {
-            s.can_retry_failed_launch(session_id) || (!s.session.chat.acp.is_failed_launch(session_id) && (s.can_offer_retry(session_id) || s.can_retry_stopped(session_id)))
+            !s.only_reads(session_id)
+                && (s.can_retry_failed_launch(session_id) || (!s.session.chat.acp.is_failed_launch(session_id) && (s.can_offer_retry(session_id) || s.can_retry_stopped(session_id))))
         },
         retry: |s: &mut State, session_id| {
             if s.session.chat.acp.is_failed_launch(session_id) {
@@ -50,7 +51,10 @@ pub(crate) fn lenses() -> Lenses<State> {
         },
         worktree_card: |s: &State, t, session_id| s.session_worktree_card(t, session_id),
         select: |s: &mut State, session_id, selected| s.transcript_selected(session_id, selected),
-        note_flash: |s: &State, _| s.session.chat.notes.flash.clone(),
+        note_flash: |s: &State, _| {
+            let note = s.session.chat.notes.flash.clone().map(|(id, color)| (id, Some(color)));
+            note.or_else(|| Some((s.marked_message()?.to_owned(), None)))
+        },
         note_marks: |s: &State, session_id| {
             let messages = s.session.chat.acp.messages.get(session_id).map_or(&[][..], Vec::as_slice);
             model::notes::note_marks(&s.notes_of(session_id), messages, s.session.chat.acp.history_complete(session_id), session_id)
@@ -129,6 +133,7 @@ pub(crate) fn hooks_pane(s: &State, session: Option<&str>, workspace: Option<&st
     Hooks {
         chat_media: Some(ui::markdown::ChatMedia {
             open: crate::chat_lightbox::opener(),
+            again: crate::chat_lightbox::again(s),
             cwd,
             workspace: workspace.map(str::to_owned),
             clips: Some(ui::chat::playable::Clips {
@@ -266,9 +271,30 @@ pub(crate) fn hooks_pane(s: &State, session: Option<&str>, workspace: Option<&st
             Some(LinkChipView { label, icon })
         })),
         on_link_secondary: Some(Rc::new(|s, url, at, _tx| s.open_link_menu(url, at))),
+        hired: session
+            .and_then(|id| s.crew_home_member(id))
+            .map(|_| Rc::new(crate::crew::hired_words) as Rc<dyn Fn(f64) -> String>),
+        speaker: crate::crew::member_speaker(s, session),
+        noted: crate::crew::member_noted(s, session),
+        end_open: session.is_some_and(|id| s.made_end_open(id)),
+        beside: crate::crew::reply::in_code(s, session),
+        replied: crate::crew::reply::quote_in_code(s, session),
+        topics: session.map(|id| s.topics_in(id)).unwrap_or_default(),
+        // Of somebody an older host kept no name of there is nobody to name.
+        worker: session.and_then(|id| s.crew_chat_member(id)).map(|m| m.name.clone()).filter(|name| name != model::crew_activity::PAST),
+        worker_waits: match session.filter(|id| s.crew_chat_member(id).is_some() && s.chat_waiting(id) > 0) {
+            None => Waits::No,
+            // A request has the line that says so under its card (`apart_dock`), and the sheet of a
+            // question or a form, which takes the place of that line, names who asks.
+            Some(id) if s.only_reads(id) => Waits::Beside,
+            Some(_) => Waits::InRow,
+        },
+        folds: None,
+        watched: session.and_then(|id| s.crew_home_member(id)).and(session).map(crate::crew::unseen::in_code),
         scope,
         href_as_written: false,
         body_font: None,
+        mentions: None,
     }
 }
 
@@ -285,9 +311,11 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, place: ui::composer::v
     }
     let phone = place == ui::composer::view::Place::Phone;
     s.session.chat.motion.observe_phone(phone);
+    let member_chat = s.crew_member_for_chat(session_id).is_some();
+    let simple = member_chat && !s.crew.detailed;
     // The pane this view is drawn in: a table or diagram it opens becomes that pane's.
     let pane = model::workspace::find_pane_containing_tab(s.session.workspace.root(), tab.id()).map(|leaf| leaf.id.clone());
-    let start = crate::chat_start::shown(s, t, session_id);
+    let start = !member_chat && crate::chat_start::shown(s, t, session_id);
     let loaded = s.session.chat.loaded.contains(session_id);
     if start || loaded {
         s.session.chat.opens.shown(session_id);
@@ -295,7 +323,12 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, place: ui::composer::v
     let body = if start {
         crate::chat_start::start_screen(s, t, session_id, phone)
     } else if loaded {
-        let transcript = ui::chat::transcript_on(t, s, session_id, lenses(), hooks_pane(s, Some(session_id), None, pane.as_deref()), place == ui::composer::view::Place::Phone);
+        let transcript = if let Some(member) = s.crew_member_for_chat(session_id) {
+            crate::crew::member_transcript(s, t, member, session_id, phone)
+        } else {
+            let hooks = Hooks { folds: crate::crew::chat_folds(s, session_id), ..hooks_pane(s, Some(session_id), None, pane.as_deref()) };
+            ui::chat::transcript_mode_on(t, s, session_id, lenses(), hooks, phone, simple)
+        };
         crate::chat_start::stage(s, session_id, transcript)
     } else {
         crate::chat_restore::unloaded_body(s, t, session_id, phone)
@@ -306,10 +339,12 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, place: ui::composer::v
     if start && glow {
         chat = chat.child(crate::chat_start::glow(t, session_id));
     }
+    chat = chat.children(crate::crew::member_card(s, t, session_id, phone));
+    chat = chat.children(crate::crew::apart_top(s, t, session_id, phone));
     if let Some(banner) = crate::chat_notices::pending_restart_banner(s, t, session_id, phone) {
         chat = chat.child(banner);
     }
-    if let Some(plan) = plan_panel(s, t, session_id, phone) {
+    if let Some(plan) = (!member_chat && !simple).then(|| plan_panel(s, t, session_id, phone)).flatten() {
         chat = chat.child(plan);
     }
     // The notes minimap rail on the chat's left edge (`NoteMinimapRail`).
@@ -317,7 +352,7 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, place: ui::composer::v
         Some(rail) => col().key(format!("chat-notes-rail-{session_id}")).w_full().grow(1.0).min_h(0.0).child(body).child(rail),
         None => body,
     };
-    let body = match s.transport_pill_shown() {
+    let body = match s.transport_pill_shown().filter(|_| !crate::crew::told_over_talk(s)) {
         Some(host_offline) => col()
             .key(format!("chat-body-{session_id}"))
             .w_full()
@@ -335,8 +370,9 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, place: ui::composer::v
     // The desktop start block holds the composer itself.
     let chat = if start && !phone { chat } else { chat.child(crate::chat_docks::bottom(s, t, session_id, place)) };
     let frame = row().key(format!("tab-body-{}", tab.id())).w_full().grow(1.0).min_h(0.0);
+    let frame = if s.crew_chat_member(session_id).is_some() { crate::crew::watched_talk(frame, session_id.clone()) } else { frame };
     let title = tab_title(s, tab).unwrap_or_default();
-    Some(match crate::subagent_panel_view::subagent_panel(s, t, session_id, phone, &title) {
+    Some(match (!member_chat && !simple).then(|| crate::subagent_panel_view::subagent_panel(s, t, session_id, phone, &title)).flatten() {
         Some(panel) if phone => frame.child(panel.w_full()),
         // The detail covers the chat column, composer and all; the chat stays mounted under it.
         Some(panel) => frame.child(crate::subagent_panel_view::chat_column(chat, session_id, true)).child(panel),
@@ -349,8 +385,9 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, place: ui::composer::v
 /// resumes on input) and no card standing in its place.
 pub(crate) fn composer_shown(s: &State, session_id: &str) -> bool {
     let Some(session) = s.session.chat.acp.sessions.get(session_id) else { return false };
-    (session.status != model::acp::types::SessionStatus::Closed || s.resumable_stop(session_id))
-        && !s.session.chat.acp.pending_elicitations.values().any(|e| e.session_id == session_id)
+    !s.only_reads(session_id)
+        && (session.status != model::acp::types::SessionStatus::Closed || s.resumable_stop(session_id) || s.goes_on_elsewhere(session_id))
+        && crate::chat_docks::pending_elicitation(s, session_id).is_none()
         && s.pending_mcp_install(session_id).is_none()
         && crate::chat_docks::pending_question(s, session_id).is_none()
 }
@@ -376,13 +413,32 @@ fn mcp_install_menus(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
     }
 }
 
+/// A turn of the person that can go out again.
+pub(crate) struct UserTurn {
+    display: Vec<serde_json::Value>,
+    /// The skills it names, with the path of each.
+    skills: Vec<(String, String)>,
+    /// The host's id of the turn.
+    pub(crate) turn: Option<String>,
+}
+
 impl State {
+    /// The message that opened the chat's last turn.
+    pub(crate) fn last_turn(&self, session_id: &str) -> Option<&model::acp::types::ChatMessage> {
+        self.session.chat.acp.messages.get(session_id)?.iter().rev().find(|m| model::acp::queries::opens_turn(m))
+    }
+
+    /// Whether this message of the chat must not go again as the person's own words.
+    pub(crate) fn not_typed(&self, session_id: &str, message: &str) -> bool {
+        model::crew_posts::not_typed(message, self.crew_chat_member(session_id).is_some())
+    }
+
     /// The last user message's display blocks, when one has something to send again
     /// (`canRetryLastUserTurn`). Its pill tokens go back on the wire through
-    /// [`ui::composer::retry_wire_blocks`].
+    /// [`ui::composer::retry_wire_blocks`]. None when the host wrote it: sent again, it would be
+    /// the person's message.
     pub(crate) fn last_user_blocks(&self, session_id: &str) -> Option<Vec<serde_json::Value>> {
-        let messages = self.session.chat.acp.messages.get(session_id)?;
-        let last = messages.iter().rev().find(|m| model::acp::queries::opens_turn(m))?;
+        let last = self.last_turn(session_id).filter(|m| !self.not_typed(session_id, &m.id))?;
         let text = |b: &serde_json::Value| b.get("text").and_then(serde_json::Value::as_str).unwrap_or("").to_owned();
         let sendable = last.blocks.iter().any(|b| b.get("type").and_then(serde_json::Value::as_str) != Some("text") || !text(b).trim().is_empty());
         sendable.then(|| last.blocks.clone())
@@ -408,7 +464,10 @@ impl State {
             return log::info!("[chat] Edit ignored: the composer holds a message that is on its way");
         }
         self.composer_draft_seeded(&host);
+        self.note_sent_before(&host, typed);
+        let (reply, typed) = self.split_reply(session_id, typed);
         let draft = self.draft_mut(&host);
+        draft.reply = reply;
         draft.edit = ui::composer::field::edit_of(&ui::composer::parse_display(typed));
         let end = draft.edit.text.len();
         draft.edit.set_caret(end);
@@ -418,45 +477,56 @@ impl State {
 
     /// Retry for a live chat (the error notice's and a reply's): send the last user turn again.
     pub(crate) fn retry_last_turn(&mut self, session_id: &str) {
-        if !self.can_offer_retry(session_id) {
-            return;
+        if self.can_offer_retry(session_id) {
+            if let Some(turn) = self.last_user_turn(session_id) {
+                self.send_turn_again(turn, session_id);
+            }
         }
-        let Some(display) = self.last_user_blocks(session_id) else { return };
+    }
+
+    /// The last turn of the person in this chat, to be sent again: there, or in the chat that takes
+    /// its place.
+    pub(crate) fn last_user_turn(&self, session_id: &str) -> Option<UserTurn> {
+        let display = self.last_user_blocks(session_id)?;
+        // A restored prompt keeps the paths its original wire framed its skills with.
+        let last = self.last_turn(session_id);
+        let skills = last.map(model::acp::queries::wire_skills).unwrap_or_default();
+        let turn = last.and_then(|message| model::crew_posts::turn_id(&message.id));
+        Some(UserTurn { display, skills, turn })
+    }
+
+    /// `turn` goes out in this chat. Whether it is on its way, or waits for what it mentions.
+    pub(crate) fn send_turn_again(&mut self, turn: UserTurn, session_id: &str) -> bool {
+        let UserTurn { display, skills: kept, .. } = turn;
         if !self.notes_ready_for(session_id, &ui::composer::send::display_token_text(&display)) {
-            return;
+            return false;
         }
         // Skill paths are not kept with the message: frame the pills from the agent's skills
         // list as the composer's send does, and stop if one no longer resolves.
-        // A restored prompt keeps the paths its original wire framed its skills with.
-        let kept = self
-            .session
-            .chat
-            .acp
-            .messages
-            .get(session_id)
-            .and_then(|messages| messages.iter().rev().find(|m| model::acp::queries::opens_turn(m)))
-            .map(model::acp::queries::wire_skills)
-            .unwrap_or_default();
         let skills = [kept.clone(), self.skill_paths(&crate::composer::Host::Chat(session_id.to_owned()))].concat();
         let framed = match ui::composer::retry_skills(&display, &skills) {
             Ok(framed) => framed,
             Err(e) => {
                 self.toast_error(&e.to_string(), "");
-                return;
+                return false;
             }
         };
         // `retryWireBlocks` reads the mentioned canvas layers again; Retry runs once they are back.
-        let Some(canvas) = self.retry_canvas(session_id, false, &display) else { return };
-        let wire = ui::composer::retry_wire_blocks_with_notes(&display, &framed, &self.notes_of(session_id), canvas.as_ref());
+        let Some(canvas) = self.retry_canvas(session_id, false, &display) else { return true };
+        // A hello shows only its marker, so its hidden prompt is built again.
+        let hello = crate::crew::intro::hidden_wire(self, session_id, &display);
+        let record_display = hello.is_some();
+        let wire = hello.unwrap_or_else(|| ui::composer::retry_wire_blocks_with_notes(&display, &framed, &self.notes_of(session_id), canvas.as_ref()));
         if wire.is_empty() {
             self.toast_error("Nothing left to retry", "The prompt only mentioned a note that was deleted.");
-            return;
+            return false;
         }
-        if let Some(error) = self.session.chat.acp.sessions.get(session_id).and_then(|s| s.last_error.clone().flatten()) {
-            self.session.chat.reader.dismissed_error.insert(session_id.to_owned(), error);
-        }
-        log::info!("[chat] retry the last turn of {session_id}", session_id = redact_session_id(&session_id));
-        self.acp_step(model::acp::Event::SendPromptBlocks(session_id.to_owned(), wire, Some(model::acp::prompt::SendOptions { display_blocks: Some(display), ..Default::default() })));
+        self.dismiss_error(session_id);
+        log::info!("[chat] send the last turn again in {session_id}", session_id = redact_session_id(session_id));
+        // What was held back in this chat waits for this turn.
+        let leads_queue = self.session.chat.acp.book.awaiting_launch.contains(session_id);
+        let options = model::acp::prompt::SendOptions { display_blocks: Some(display), record_display, leads_queue };
+        self.acp_step(model::acp::Event::SendPromptBlocks(session_id.to_owned(), wire, Some(options)));
         // The new bubble shows pathless chips: it keeps the restored paths for the next Retry.
         let last = self.session.chat.acp.messages.get_mut(session_id).and_then(|messages| {
             messages.iter_mut().rev().find(|m| model::acp::queries::opens_turn(m))
@@ -464,6 +534,7 @@ impl State {
         if let (false, Some(last)) = (kept.is_empty(), last) {
             model::acp::turn::carry_wire_skills(last, kept);
         }
+        true
     }
 }
 
@@ -475,7 +546,7 @@ pub(crate) fn elicitation_prompt(s: &State, t: &'static Tokens, e: &model::acp::
         request_link: |s: &mut State, url: &str| s.request_link_open(url),
         form: |s: &mut State, id: &str| s.session.chat.reader.form(id),
     };
-    ui::chat::elicitation::prompt(t, e, form, phone, lenses(), hooks, layer)
+    ui::chat::elicitation::prompt(t, e, form, phone, lenses(), hooks, layer, crate::chat_docks::asker(s, &e.session_id))
 }
 
 /// The open list of an elicitation form's select, which floats over the window.
@@ -487,12 +558,19 @@ fn elicitation_menus(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec
     }
 }
 
-/// A chat tab's label (`AgentChatTabInline`): the live session's title, then the session
-/// index's title, then the agent's name for a chat nobody has named yet.
+/// A chat tab's label (`AgentChatTabInline`): the teammate it belongs to, the live session's
+/// title, then the session index's title, then the agent's name for a chat nobody has named yet.
 pub fn tab_title(s: &State, tab: &Tab) -> Option<String> {
     let Tab::AgentChat { session_id, .. } = tab else {
         return None;
     };
+    // It is in no list, and the host names it after nothing the user wrote.
+    if let Some(title) = s.work_title(session_id) {
+        return Some(title);
+    }
+    if let Some(member) = s.crew_home_member(session_id) {
+        return Some(member.name.clone());
+    }
     let nonempty = |title: Option<&str>| title.filter(|title| !title.trim().is_empty()).map(str::to_owned);
     if let Some(title) = nonempty(s.session.chat.acp.sessions.get(session_id).and_then(|session| session.title.as_deref())) {
         return Some(title);

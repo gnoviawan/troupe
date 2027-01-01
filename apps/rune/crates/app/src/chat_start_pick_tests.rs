@@ -746,7 +746,11 @@ fn a_failed_launch_in_another_project_brings_the_empty_chat_back() {
 
 #[test]
 fn a_failed_launch_leaves_what_was_opened_meanwhile_on_screen() {
-    let opened: [fn(&mut State); 2] = [|s| s.open_snapshots(), |s| s.new_chat.quick = Some(crate::new_chat::QuickView::Launcher)];
+    let opened: [fn(&mut State); 3] = [
+        |s| s.open_snapshots(),
+        |s| s.new_chat.quick = Some(crate::new_chat::QuickView::Launcher),
+        |s| s.crew.mode = model::crew::WorkspaceMode::Crew,
+    ];
     for open in opened {
         let mut s = empty_chat("/w/alpha");
         s.launch_workspace_act(&host(), WorkspaceAct::Mode(Mode::Existing));

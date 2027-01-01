@@ -41,6 +41,7 @@ use futures::StreamExt;
 use serde::{Deserialize, Serialize};
 
 pub use server_info::{McpServerInfo, McpServerInfoIcon};
+pub(crate) use sources::registrable_domain;
 
 use cache::IconStore;
 use sources::{data_uri, Fetchers, IconInput};

@@ -14,6 +14,7 @@ pub mod initiative;
 pub mod looks;
 pub mod mcp;
 pub mod model;
+pub mod page;
 pub mod policy;
 pub mod routine_events;
 pub mod routines;
@@ -38,6 +39,10 @@ mod events_tests;
 mod graph_fixture_tests;
 #[cfg(test)]
 mod graph_tests;
+#[cfg(test)]
+mod group_routines_tests;
+#[cfg(test)]
+mod looks_act_tests;
 #[cfg(test)]
 mod looks_safety_tests;
 #[cfg(test)]

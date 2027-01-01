@@ -29,6 +29,12 @@ pub struct UserPromptEvent {
     pub turn_id: Option<String>,
     #[serde(default)]
     pub content: Option<Vec<Value>>,
+    /// What a crew member was told with it of their work elsewhere (`crew_knows`).
+    #[serde(default)]
+    pub knows: Option<Value>,
+    /// The messenger on the person's phone it was written in (`crew_via`).
+    #[serde(default)]
+    pub via: Option<Value>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -410,14 +416,17 @@ impl State {
             self.mark_handoff(&session_id);
             return;
         }
-        let (guard, blocks) = split_read_only_guard(event.content.unwrap_or_default());
+        let content = event.content.unwrap_or_default();
+        // No client framed what was typed on a phone, so nothing of it is taken for a frame.
+        let framed = event.via.is_none();
+        let (guard, blocks) = if framed { split_read_only_guard(content) } else { (None, content) };
         // The echo carries the WIRE blocks; the display blocks are what the dedup below
         // compares and what the bubble draws as chips.
-        let (display, wire_skills) = wire_blocks_to_display_with_skills(blocks);
+        let (display, wire_skills) = if framed { wire_blocks_to_display_with_skills(blocks) } else { (blocks, Vec::new()) };
         let mut content: Vec<Value> = display.into_iter().map(clamp::content_block).collect();
         if let Some(first) = content
             .first()
-            .filter(|first| is_text(first) && first.get("text").is_some_and(Value::is_string))
+            .filter(|first| framed && is_text(first) && first.get("text").is_some_and(Value::is_string))
         {
             let text = text_of(first).to_owned();
             match strip_handoff_preamble(&text) {
@@ -444,24 +453,28 @@ impl State {
         let turn_message_id = turn_id.as_ref().map(|id| format!("turn:{id}"));
         let trailing_user = list
             .iter()
-            .rev()
-            .find(|message| {
+            .rposition(|message| {
                 message.role == Role::User
                     && !is_splice(message)
                     && message.rest.get("steered").and_then(Value::as_bool) != Some(true)
             });
-        let duplicate = turn_message_id
+        // The row that shows this prompt already.
+        let shown = turn_message_id
             .as_ref()
-            .is_some_and(|id| list.iter().any(|message| message.id == *id))
+            .and_then(|id| list.iter().rposition(|message| message.id == *id))
             // A row stamped with another turn is another prompt, even with the
             // same text (a second device sending it again): only a row with no
             // turn of its own (an unconfirmed draft) is matched by its text.
-            || trailing_user.is_some_and(|user| {
-                let other_turn = turn_message_id
-                    .as_ref()
-                    .is_some_and(|id| user.id.starts_with("turn:") && user.id != *id);
-                !other_turn && user.blocks == content
+            .or_else(|| {
+                trailing_user.filter(|&at| {
+                    let user = &list[at];
+                    let other_turn = turn_message_id
+                        .as_ref()
+                        .is_some_and(|id| user.id.starts_with("turn:") && user.id != *id);
+                    !other_turn && user.blocks == content
+                })
             });
+        let duplicate = shown.is_some();
         // Replayed echoes are history, no proof that a turn runs.
         let live = session.replaying().is_none() && session.status != SessionStatus::Closed;
         let mark_turn_active = !duplicate && !session.turn_busy() && live;
@@ -493,9 +506,16 @@ impl State {
             }
         }
         self.book.history.turn_began(&session_id, turn_id.as_deref());
-        if duplicate {
+        if let Some(at) = shown {
+            // The bubble this client drew when it sent the prompt cannot have it.
+            if let Some(row) = self.messages.get_mut(&session_id).and_then(|rows| rows.get_mut(at)) {
+                crate::crew_knows::keep(&mut row.rest, event.knows);
+                crate::crew_via::keep(&mut row.rest, event.via);
+            }
             return;
         }
+        crate::crew_knows::keep(&mut message.rest, event.knows);
+        crate::crew_via::keep(&mut message.rest, event.via);
         self.messages
             .entry(session_id.clone())
             .or_default()
@@ -505,6 +525,7 @@ impl State {
             session.last_error_code = Some(None);
             session.last_error_data = None;
         }
+        self.leave_circles(&session_id);
         if mark_turn_active && let Some(session) = self.sessions.get_mut(&session_id) {
             session.active_turn = true;
             if turn_message_id.is_some() {

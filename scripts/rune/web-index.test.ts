@@ -1430,7 +1430,34 @@ describe('Rune web push bridge', () => {
     unsubscribe: (expectedEndpoint?: string) => Promise<string>
     onNavigate: (cb: (payloadJson: string) => void) => void
     navigateTo: (url: string) => boolean
+    hasCome: (id: string) => boolean
+    isShown: (id: string, notice: unknown) => void
   }
+
+  test('one news is one notice, whichever of the push and the page is first', () => {
+    let messageHandler: ((event: unknown) => void) | undefined
+    const bridge = installPushBridge({
+      navigator: {
+        serviceWorker: {
+          addEventListener: (event: string, fn: (event: unknown) => void) => {
+            if (event === 'message') messageHandler = fn
+          }
+        }
+      }
+    })
+    const comes = (eventId: string) =>
+      messageHandler?.({ data: { type: 'troupe:push-received', eventId } })
+    let closed = 0
+    bridge.isShown('routine-1', { close: () => closed++ })
+    comes('routine-2')
+    expect(closed).toBe(0)
+    expect(bridge.hasCome('routine-2')).toBe(true)
+    comes('routine-1')
+    expect(closed).toBe(1)
+    comes('routine-1')
+    expect(closed).toBe(1)
+    expect(bridge.hasCome('routine-3')).toBe(false)
+  })
 
   test('detectJson reports secure context, iOS standalone, SW, PushManager and permission without prompting', () => {
     let prompted = false

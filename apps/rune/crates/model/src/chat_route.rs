@@ -4,6 +4,8 @@
 //! session id is percent-encoded in the hash, so an id holding `?`, `#`, `/` or `%` reads back
 //! whole.
 
+use crate::code_route::CrewAt;
+
 /// The path part of a URL hash: `#/c/a?x#y` reads `/c/a`.
 #[must_use]
 pub fn hash_path(hash: &str) -> &str {
@@ -15,11 +17,11 @@ fn kept(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b"-._~:@!$&'()*+,;=".contains(&b)
 }
 
-fn encode(id: &str) -> String {
+pub(crate) fn encode(id: &str) -> String {
     id.bytes().map(|b| if kept(b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
 }
 
-fn decode(raw: &str) -> String {
+pub(crate) fn decode(raw: &str) -> String {
     let bytes = raw.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -57,6 +59,17 @@ pub enum Write {
     Push(String),
     /// The current entry, changed in place.
     Replace(String),
+    /// The browser's own Back, to the newest entry before this one that is at this address.
+    Back(String),
+}
+
+impl Write {
+    /// The address the URL has after this change.
+    #[must_use]
+    pub fn hash(&self) -> &str {
+        let (Write::Push(hash) | Write::Replace(hash) | Write::Back(hash)) = self;
+        hash
+    }
 }
 
 /// `navigateToChatSession`: the chat's route on the URL, unless it is there already. With
@@ -75,10 +88,13 @@ pub fn navigate(current: &str, session_id: &str, replace_if_on: Option<&str>) ->
     })
 }
 
-/// `clearChatRoute`: leave a chat route for the workspace root. With `session_id`, only when
-/// the URL still names that chat.
+/// `clearChatRoute`: leave a chat route, or one of Crew in Code, for the workspace root. With `session_id`,
+/// only when the URL still names that chat.
 #[must_use]
 pub fn clear(current: &str, session_id: Option<&str>) -> Option<Write> {
+    if session_id.is_none() && CrewAt::of(current).is_some() {
+        return Some(Write::Push("#/".into()));
+    }
     let on = session_of(current)?;
     (session_id.is_none_or(|id| id == on)).then(|| Write::Push("#/".into()))
 }

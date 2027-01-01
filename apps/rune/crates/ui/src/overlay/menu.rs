@@ -106,9 +106,9 @@ pub const MENU_HIGHLIGHT: f32 = 0.06;
 pub const MENU_PICKED: f32 = 0.1;
 
 /// A panel's edge, and a row's inset inside it: text starts 16 px in.
-pub(crate) const PANEL_PAD: f32 = 6.0;
-pub(crate) const PANEL_ROW_PX: f32 = 10.0;
-pub(crate) const PANEL_ROW_RADIUS: f32 = 6.0;
+pub const PANEL_PAD: f32 = 6.0;
+pub const PANEL_ROW_PX: f32 = 10.0;
+pub const PANEL_ROW_RADIUS: f32 = 6.0;
 /// A panel row with a second line.
 pub(crate) const PANEL_ROW_TALL: f32 = 44.0;
 
@@ -120,7 +120,7 @@ fn label_font(touch: bool) -> rune::TextStyle {
     if touch { TEXT_TOUCH_MEDIUM } else { LABEL_SECTION }
 }
 
-pub(crate) fn panel_label(t: &Tokens, label: String, touch: bool) -> El {
+pub fn panel_label(t: &Tokens, label: String, touch: bool) -> El {
     row().h(28.0).px(PANEL_ROW_PX).items_center().child(text(label).font(label_font(touch)).color(t.colors.muted_foreground).single_line().truncate().min_w(0.0))
 }
 
@@ -173,12 +173,14 @@ pub struct MenuItem {
 
 /// Between a menu and its submenu.
 const SUBMENU_GAP: f32 = 4.0;
+/// Between a surface and the edge of the window.
+const WINDOW_EDGE: f32 = 8.0;
 
 /// Whether a submenu `width` wide has room on either side of the surface keyed `menu`, as the
 /// window last laid out. Without it the submenu opens over the menu, not past the window's edge.
 fn fits_beside(menu: &str, width: f32) -> bool {
     let (Some([window, _]), Some([x, _, w, _])) = (rune::memo::layout_size("overlay-root"), rune::memo::window_layout(menu)) else { return true };
-    let need = width + SUBMENU_GAP + 8.0;
+    let need = width + SUBMENU_GAP + WINDOW_EDGE;
     x >= need || window - x - w >= need
 }
 
@@ -404,7 +406,7 @@ impl MenuItem {
                     .shrink()
                     .min_w(0.0)
                     .child(label)
-                    .child(text(d).key("description").font(small(touch)).color(detail_ink).wrap().a11y_hidden()),
+                    .child(text(d).key("description").font(small(touch)).color(detail_ink).wrap_anywhere().a11y_hidden()),
             ),
             None => e.child(label),
         };
@@ -432,6 +434,11 @@ impl MenuItem {
                 let mut deeper = Vec::new();
                 let mut sub = sub.touch(touch);
                 sub.panel |= panel;
+                // Beside its row nothing else cuts it to the window, and the rows past the edge are out of reach.
+                if let Some(window) = super::window_height() {
+                    let room = window - 2.0 * WINDOW_EDGE;
+                    sub.max_height = Some(sub.max_height.map_or(room, |h| h.min(room)));
+                }
                 let (placement, beside) = match sub.placement {
                     _ if !fits_beside(menu, sub.width.unwrap_or(sub.min_width)) => (Placement::BottomEnd, key.clone()),
                     Placement::RightEnd => (Placement::RightEnd, menu.to_owned()),
@@ -664,7 +671,7 @@ impl Menu {
                     .child(text(l).font(label_font(look.touch)).color(c.muted_foreground)),
                 MenuEntry::Note(n) => crate::paint::pad(col(), [4.0, PANEL_ROW_PX, 6.0, PANEL_ROW_PX])
                     .key(format!("note{i}"))
-                    .child(text(n).font(small(look.touch)).color(c.muted_foreground).wrap()),
+                    .child(text(n).font(small(look.touch)).color(c.muted_foreground).wrap_anywhere()),
                 MenuEntry::Separator if look.panel => panel_divider(t).key(format!("sep{i}")),
                 MenuEntry::Separator => el().key(format!("sep{i}")).h(0.5).mt(4.0).mb(4.0).ml(-4.0).mr(-4.0).fill(c.border).role("separator"),
                 MenuEntry::Item(item) => {

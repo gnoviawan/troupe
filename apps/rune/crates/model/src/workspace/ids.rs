@@ -34,6 +34,10 @@ pub fn automations(project_id: &str) -> String {
     format!("automations-{project_id}")
 }
 
+pub fn crew_group(group_id: &str) -> String {
+    format!("crew-group-{group_id}")
+}
+
 pub fn agent_chat(session_id: &str) -> String {
     format!("chat-{session_id}")
 }

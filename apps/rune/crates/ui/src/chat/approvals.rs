@@ -70,6 +70,13 @@ pub struct Asking<'a> {
     pub glyph: El,
 }
 
+/// The teammate whose chat asks. With their `face` the card is theirs, as every other request in Crew
+/// is; without it, in Code, only its words say who it is.
+pub struct Asker<'a> {
+    pub name: &'a str,
+    pub face: Option<El>,
+}
+
 /// The command a call would run, for the terminal block: its input's `command`, joined when the
 /// agent sends it as words.
 fn command(call: Option<&model::acp::types::Object>) -> Option<String> {
@@ -112,9 +119,21 @@ fn terminal(t: &Tokens, words: String, prompt: bool, phone: bool) -> El {
 /// `PermissionPrompt`, the card above the composer: "Approval needed" and what the agent wants
 /// to run (or which sub-agent asks), the command in full, and a button per option, allows first
 /// and rejects at the right edge; with no reject option, "Cancel request". On a phone a tap in
-/// the request's first 400 ms on screen is ignored.
-pub fn permission_prompt<S: 'static>(t: &'static Tokens, p: &PendingPermission, asking: Option<Asking<'_>>, phone: bool, lenses: Lenses<S>) -> El {
+/// the request's first 400 ms on screen is ignored. `asker` is the teammate whose chat it is: the
+/// card then says in a sentence what they want. In Crew the head is theirs too, and the answers stand
+/// in the order their AI gave, a no in quiet ink like "Don't send" on the other cards there.
+pub fn permission_prompt<S: 'static>(
+    t: &'static Tokens,
+    p: &PendingPermission,
+    asking: Option<Asking<'_>>,
+    phone: bool,
+    lenses: Lenses<S>,
+    asker: Option<Asker<'_>>,
+) -> El {
     let c = &t.colors;
+    let (asker, face) = asker.map_or((None, None), |asker| (Some(asker.name), asker.face));
+    let in_crew = face.is_some();
+    let refuse = if in_crew { Weight::Quiet } else { Weight::Refuse };
     let choices = choices(&p.options);
     let primary = primary_allow(&choices).map(str::to_owned);
     let respond = |option: Option<String>| {
@@ -135,32 +154,42 @@ pub fn permission_prompt<S: 'static>(t: &'static Tokens, p: &PendingPermission, 
         let weight = if primary.as_deref() == Some(choice.id.as_str()) {
             Weight::Primary
         } else if choice.rejects() {
-            Weight::Refuse
+            refuse
         } else {
             Weight::Secondary
         };
         let mut b = answer(t, choice.name.clone(), weight, phone).wrap();
-        if choice.allows() {
+        // No other card in Crew has a shield.
+        if choice.allows() && !in_crew {
             b = b.icon(&i::SHIELD_CHECK);
-        } else if choice.rejects() {
+        } else if choice.rejects() && !in_crew {
             b = b.icon(&i::SHIELD_ALERT);
         }
         b.build(t).key(format!("permission-option-{}", choice.id)).on_press(respond(Some(choice.id.clone())))
     };
-    let allows = choices.iter().filter(|c| c.allows());
-    let others = choices.iter().filter(|c| !c.allows() && !c.rejects());
-    let start: Vec<El> = allows.chain(others).map(button).collect();
-    let mut end: Vec<El> = choices.iter().filter(|c| c.rejects()).map(button).collect();
-    let has_reject = !end.is_empty();
-    if !has_reject {
-        end.push(answer(t, "Cancel request", Weight::Refuse, phone).icon(&i::SHIELD_ALERT).build(t).key("permission-cancel").on_press(respond(None)));
-    }
+    let has_reject = choices.iter().any(Choice::rejects);
+    let cancel = (!has_reject).then(|| {
+        let cancel = answer(t, "Cancel request", refuse, phone);
+        let cancel = if in_crew { cancel } else { cancel.icon(&i::SHIELD_ALERT) };
+        cancel.build(t).key("permission-cancel").on_press(respond(None))
+    });
+    let (start, end): (Vec<El>, Vec<El>) = if in_crew {
+        (choices.iter().map(button).chain(cancel).collect(), Vec::new())
+    } else {
+        let allows = choices.iter().filter(|c| c.allows());
+        let others = choices.iter().filter(|c| !c.allows() && !c.rejects());
+        let rejects = choices.iter().filter(|c| c.rejects());
+        (allows.chain(others).map(button).collect(), rejects.map(button).chain(cancel).collect())
+    };
 
     let title = permission_tool_title(p.tool_call.as_ref());
     let block = detail(&title, command(p.tool_call.as_ref()));
-    let lead = match &asking {
-        Some(a) => format!("{} sub-agent wants to run", a.child.name),
-        None => "The agent is waiting for permission to run".to_owned(),
+    // A command is no sentence, and a long title is in the block.
+    let does = asker.filter(|_| asking.is_none() && block.is_none()).zip(model::crew_activity::act(&title));
+    let lead = match (&asking, asker) {
+        (Some(a), _) => format!("{} sub-agent wants to run", a.child.name),
+        (None, Some(name)) => format!("{name} wants to run"),
+        (None, None) => "The agent is waiting for permission to run".to_owned(),
     };
     let body = if phone { TEXT_TOUCH } else { TEXT_SM };
     let said = |words: String| text(words).font(body).color(c.muted_foreground).wrap().min_w(0.0).shrink();
@@ -168,20 +197,27 @@ pub fn permission_prompt<S: 'static>(t: &'static Tokens, p: &PendingPermission, 
     // The block below says it in full; without one the chip wraps instead of cutting.
     let name = if block.is_some() { name.single_line().truncate() } else { name.wrap_anywhere() };
     let chip = row().min_w(0.0).shrink().px(6.0).py(2.0).radius(4.0).fill(c.muted).child(name);
-    let line = row()
-        .w_full()
-        .gap(4.0)
-        .items_center()
-        .flex_wrap()
-        .child(said(lead))
-        .child(row().min_w(0.0).max_w_full().items_center().child(chip).children((!in_worktree(&asking)).then(|| said(".".to_owned()))))
-        .children(in_worktree(&asking).then(|| said("in its worktree.".to_owned())));
+    let line = match does {
+        Some((name, does)) => said(format!("{name} wants to {}.", does.trim_end_matches('.'))).color(c.foreground),
+        None => row()
+            .w_full()
+            .gap(4.0)
+            .items_center()
+            .flex_wrap()
+            .child(said(lead))
+            .child(row().min_w(0.0).max_w_full().items_center().child(chip))
+            .children(in_worktree(&asking).then(|| said("in its worktree.".to_owned()))),
+    };
+    let head_words = match asker {
+        Some(name) if in_crew => format!("{name} asks"),
+        _ => "Approval needed".to_owned(),
+    };
     let mut heading = row()
         .w_full()
         .gap(6.0)
         .items_center()
         .flex_wrap()
-        .child(text("Approval needed").font(if phone { TEXT_TOUCH_MEDIUM } else { TEXT_SM_MEDIUM }).color(c.foreground));
+        .child(text(head_words.clone()).font(if phone { TEXT_TOUCH_MEDIUM } else { TEXT_SM_MEDIUM }).color(c.foreground));
     if let Some(a) = asking {
         // "Approval needed · <glyph> <dispatch title>" (`AskingChild`).
         heading = heading.child(text("·").font(small(phone)).color(c.muted_foreground).a11y_hidden()).child(
@@ -195,15 +231,16 @@ pub fn permission_prompt<S: 'static>(t: &'static Tokens, p: &PendingPermission, 
                 .child(text(a.child.title.clone()).font(small(phone)).color(c.muted_foreground).single_line().truncate().min_w(0.0).shrink()),
         );
     }
+    let shield = || row().size(36.0, 36.0).center().radius(10.0).fill(c.warning.alpha(0.1)).child(icon(&i::SHIELD_ALERT, 18.0).color(c.warning));
     let head = row()
         .w_full()
         .gap(12.0)
         .items_start()
         .px(INSET)
         .pt(16.0)
-        .child(row().size(36.0, 36.0).center().radius(10.0).fill(c.warning.alpha(0.1)).child(icon(&i::SHIELD_ALERT, 18.0).color(c.warning)).a11y_hidden())
+        .child(face.unwrap_or_else(shield).shrink_by(0.0).a11y_hidden())
         .child(col().grow(1.0).min_w(0.0).gap(2.0).child(heading).child(line));
-    let mut card = col().key(format!("permission-{}", p.request_id)).role("region").label("Approval needed").w_full().shrink().min_h(0.0);
+    let mut card = col().key(format!("permission-{}", p.request_id)).role("region").label(head_words).w_full().shrink().min_h(0.0);
     // In a window too short for the card what is asked scrolls, and the answers stay, a gap under it.
     let answers_gap = if block.is_some() { 16.0 } else { 12.0 };
     let mut asked = col().key("permission-asked").w_full().gap(12.0).shrink().min_h(0.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(head);
@@ -212,10 +249,14 @@ pub fn permission_prompt<S: 'static>(t: &'static Tokens, p: &PendingPermission, 
     }
     let note = |words: &str| text(words.to_owned()).color(c.muted_foreground).wrap();
     if choices.is_empty() {
-        asked = asked.child(note("The agent provided no choices. Cancel the request to keep this action blocked.").font(body).pl(64.0).pr(INSET));
+        let words = match asker {
+            Some(name) => format!("There is no answer to pick. Cancel the request, and {name} does not do it."),
+            None => "The agent provided no choices. Cancel the request to keep this action blocked.".to_owned(),
+        };
+        asked = asked.child(note(&words).font(body).pl(64.0).pr(INSET));
     }
-    card = card.child(asked.thin_bar(t)).child(col().w_full().px(INSET).pt(answers_gap).pb(if has_reject { 8.0 } else { 16.0 }).child(actions(phone, start, end)));
-    if has_reject {
+    card = card.child(asked.thin_bar(t)).child(col().w_full().px(INSET).pt(answers_gap).pb(if has_reject && asker.is_none() { 8.0 } else { 16.0 }).child(actions(phone, start, end)));
+    if has_reject && asker.is_none() {
         card = card.child(note("Choose an option to resume the agent. This request stays here until you respond.").font(small(phone)).px(INSET).pb(12.0));
     }
     panel(t, card)

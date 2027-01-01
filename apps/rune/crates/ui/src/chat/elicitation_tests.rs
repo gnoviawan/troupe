@@ -140,7 +140,7 @@ fn long_enum_and_multi_enum_options_wrap_within_narrow_width() {
             request_link: |_, _| {},
             form: |s: &mut S, _| &mut s.form,
         };
-        let card = prompt(t, &pending(), &s.form, false, lenses, hooks, &mut layer);
+        let card = prompt(t, &pending(), &s.form, false, lenses, hooks, &mut layer, None);
         root(col().w_full().padding(16.0).child(card), layer)
     }
 

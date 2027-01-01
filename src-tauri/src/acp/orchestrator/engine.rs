@@ -26,7 +26,7 @@ use crate::acp::orchestrator::wake::WakeRegistry;
 use crate::acp::subagents::{SubagentAgent, SubagentWorkspace, SubagentWorkspaceMode};
 use crate::acp::work_turn::WorkTurn;
 use crate::automation::agents::{self, AgentRegistry};
-use crate::crew::child_asking::ask_first;
+use crate::crew::session_asking::ask_first;
 use crate::web::{EventSink, WsRelaySink};
 
 /// How long `start` may take end to end; every step below it has its own
@@ -119,6 +119,15 @@ impl OrchestratorEngine {
             .run_with_session(caller)
             .map(|run| run.root.clone())
             .unwrap_or_else(|| caller.session.0.clone())
+    }
+
+    /// The chat that the session `session` of the agent `agent` works for: the
+    /// root of its run, else the session itself.
+    pub(crate) fn root_of(&self, agent: &str, session: &str) -> String {
+        self.caller_root(&CallerRef {
+            agent: AgentId(agent.to_string()),
+            session: SessionId(session.to_string()),
+        })
     }
 
     /// The child session of `run` when the caller session started it.
@@ -379,6 +388,7 @@ impl OrchestratorEngine {
                 root: checks.root.clone(),
                 parent_agent: checks.parent_agent.clone(),
                 parent_run: checks.parent_run.clone(),
+                work: checks.work.clone(),
                 cancel: cancel.clone(),
             },
         );
@@ -628,10 +638,8 @@ impl OrchestratorEngine {
         if let Some(entry) = self.ledger.lock().runs.get_mut(&run) {
             entry.model = model;
         }
-        if work.asking().is_some() {
-            let asks = ask_first(&self.manager, &child_agent, &session);
-            asks.await.map_err(StartError::SpawnFailed)?;
-        }
+        let asks = ask_first(&self.manager, &child_agent, &session, &work);
+        asks.await.map_err(StartError::SpawnFailed)?;
 
         // Announce: from here on, failures settle through the card path,
         // even while the announce itself is still queued on the driver.

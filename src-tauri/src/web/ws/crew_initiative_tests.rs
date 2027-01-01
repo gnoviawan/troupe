@@ -31,6 +31,9 @@ use crate::web::prompt_turn::{
 use crate::web::ws::protocol_fixture_tests::assert_refusal;
 use crate::web::ws::tests::{test_env, test_outbound, test_policy};
 
+#[path = "crew_act_tests.rs"]
+mod act_tests;
+
 pub(super) struct Host {
     te: TestEngine,
     pub(super) service: Arc<AutomationService>,
@@ -150,6 +153,7 @@ impl Host {
             text: "Draft an answer to Sam".to_string(),
             why: "He asked twice".to_string(),
             topic: "replies".to_string(),
+            rules: Vec::new(),
         };
         let hire = hired(&self.crew, &MemberId::parse(member).unwrap()).unwrap();
         let kept = self
@@ -157,7 +161,7 @@ impl Host {
             .store
             .finish_look(&hire, &id, &run.id, vec![draft], now)
             .unwrap();
-        assert_eq!(kept, 1);
+        assert_eq!(kept.len(), 1);
         self.view(member).await["ideas"][0]["id"]
             .as_str()
             .unwrap()
@@ -188,14 +192,26 @@ impl Host {
 
     /// Starts a turn in the chat of `member`, as another device would.
     async fn prompt(&self, member: &str, turn_id: &str) -> PromptAdmission {
+        let chat = format!("{member}-chat");
+        self.prompt_in(member, &chat, turn_id, TurnOrigin::User)
+            .await
+    }
+
+    async fn prompt_in(
+        &self,
+        member: &str,
+        chat: &str,
+        turn_id: &str,
+        origin: TurnOrigin,
+    ) -> PromptAdmission {
         let content = vec![ContentBlock::Text(TextContent::new("hello"))];
         let request = PromptTurnRequest {
             agent_id: AgentId(format!("{member}-agent")),
-            session_id: SessionId(format!("{member}-chat")),
+            session_id: SessionId(chat.to_string()),
             content: content.clone(),
             record_content: content,
             turn_id: Some(turn_id.to_string()),
-            origin: TurnOrigin::User,
+            origin,
         };
         match accept_prompt_turn(&self.env.acp, &self.env.relay, request).await {
             Ok(admission) => admission,
@@ -203,28 +219,45 @@ impl Host {
         }
     }
 
-    /// A member with an idea whose chat is busy until the sender fires.
-    async fn busy(&self, member: &str) -> (String, IdeaHost, oneshot::Sender<()>) {
-        let idea = self.idea(member).await;
+    /// Keeps the chat of `member` busy until the sender fires.
+    async fn works(&self, member: &str) -> oneshot::Sender<()> {
         let chat = format!("{member}-chat");
         self.home_chat(member, &chat);
+        self.works_in(member, &chat, TurnOrigin::User).await
+    }
+
+    /// The same for `chat`, which `member` has already.
+    pub(super) async fn works_in(
+        &self,
+        member: &str,
+        chat: &str,
+        origin: TurnOrigin,
+    ) -> oneshot::Sender<()> {
         let (release, held) = oneshot::channel();
         let (entered, running) = oneshot::channel();
         self.env.acp.install_test_agent_with_turns(
             AgentId(format!("{member}-agent")),
-            HashSet::from([chat]),
+            HashSet::from([chat.to_string()]),
             vec![FakeTurn::Hold {
                 release: held,
                 entered,
             }],
             false,
         );
-        let PromptAdmission::Running(turn) = self.prompt(member, "another").await else {
+        let turn = self.prompt_in(member, chat, "another", origin).await;
+        let PromptAdmission::Running(turn) = turn else {
             panic!("a new turn runs");
         };
         let acp = Arc::clone(&self.env.acp);
         tokio::spawn(async move { complete_prompt_turn(&acp, turn).await });
         running.await.unwrap();
+        release
+    }
+
+    /// A member with an idea whose chat is busy until the sender fires.
+    async fn busy(&self, member: &str) -> (String, IdeaHost, oneshot::Sender<()>) {
+        let idea = self.idea(member).await;
+        let release = self.works(member).await;
         let host = IdeaHost {
             acp: Arc::clone(&self.env.acp),
             relay: Arc::clone(&self.env.relay),
@@ -263,7 +296,7 @@ async fn a_member_is_quiet_until_a_person_sets_it() {
         (&quiet["looks"], &quiet["looksToday"]),
         (&json!([]), &json!(0))
     );
-    for absent in ["model", "holding", "planUnknown"] {
+    for absent in ["model", "holding", "planUnknown", "droppedBack"] {
         assert!(quiet.get(absent).is_none(), "{absent}");
     }
     assert_eq!(view["ideas"], json!([]));
@@ -295,11 +328,6 @@ async fn a_member_is_quiet_until_a_person_sets_it() {
         )
     );
     for (command, code, more) in [
-        (
-            "in-set-3",
-            "CREW_ACT_UNAVAILABLE",
-            json!({ "level": "act" }),
-        ),
         ("in-set-4", "VALIDATION_ERROR", json!({ "everyMs": 60_000 })),
         (
             "in-set-5",

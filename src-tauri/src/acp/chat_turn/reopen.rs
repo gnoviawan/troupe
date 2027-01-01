@@ -19,6 +19,8 @@ use crate::acp::{AcpManager, LaunchChat, SpawnScope};
 use crate::automation::agents::{AgentRegistry, FILE_NAME};
 use crate::logging::redact_session_id;
 
+const NOT_RESTORED: &str = "the agent could not restore the saved session";
+
 /// The step of a reopen that failed, for the caller-safe reason.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ReopenStep {
@@ -35,7 +37,8 @@ pub(crate) enum ReopenStep {
 #[must_use]
 pub(crate) fn caller_safe_reason(detail: &str, step: ReopenStep) -> &'static str {
     let lower = detail.to_ascii_lowercase();
-    if detail.starts_with(ACP_AUTH_REQUIRED_PREFIX)
+    // A failed restore names both of its calls before what they answered.
+    if detail.contains(ACP_AUTH_REQUIRED_PREFIX)
         || [
             "authentication",
             "unauthorized",
@@ -63,15 +66,57 @@ pub(crate) fn caller_safe_reason(detail: &str, step: ReopenStep) -> &'static str
     }
     match step {
         ReopenStep::Spawn => "agent failed to start",
-        ReopenStep::Restore => "the agent could not restore the saved session",
+        ReopenStep::Restore => NOT_RESTORED,
         ReopenStep::Settings => "the saved model or mode could not be restored",
+    }
+}
+
+/// Why a stopped chat got no agent. Its text is safe to show.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum RecoverError {
+    /// The agent does not have the chat's session, or cannot open one again.
+    SessionGone,
+    /// It waits: as many agents are open as may be ([`crate::crew::room_to_reopen`]).
+    NoRoom,
+    /// The agent runs and did not open the session. It may at the next try, or
+    /// it has lost the session and does not say so in words the host knows.
+    NotRestored,
+    /// Any other reason, a sign-in, an agent that ended or a full disk for
+    /// example. It says nothing about the session.
+    Failed(String),
+}
+
+impl std::fmt::Display for RecoverError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::SessionGone | Self::NotRestored => f.write_str(NOT_RESTORED),
+            Self::NoRoom => {
+                f.write_str("too many agents are open; the chat waits for a free place")
+            }
+            Self::Failed(reason) => f.write_str(reason),
+        }
+    }
+}
+
+impl From<String> for RecoverError {
+    fn from(reason: String) -> Self {
+        Self::Failed(reason)
+    }
+}
+
+impl From<&str> for RecoverError {
+    fn from(reason: &str) -> Self {
+        Self::Failed(reason.to_string())
     }
 }
 
 /// The live agent that holds `chat`, reopening it from its saved session when
 /// it stopped. A live owner with a healthy writer is returned without taking
 /// the chat's host-move gate, so client agent listings are not held up.
-pub(crate) async fn owner_for_send(acp: &AcpManager, chat: &SessionId) -> Result<AgentId, String> {
+pub(crate) async fn owner_for_send(
+    acp: &AcpManager,
+    chat: &SessionId,
+) -> Result<AgentId, RecoverError> {
     if let Some(owner) = super::live_owner(acp, chat).await {
         // A host without persistence has no writer to check.
         let healthy = acp
@@ -81,27 +126,32 @@ pub(crate) async fn owner_for_send(acp: &AcpManager, chat: &SessionId) -> Result
             return Ok(owner);
         }
     }
-    let moving = acp.begin_host_move(chat).await;
+    // Only what opens such a chat itself needs to know where it goes, and a busy
+    // group reopens them all the time.
+    let moving = if crate::crew::is_place_chat(&chat.0) {
+        acp.begin_unlisted_move(chat).await
+    } else {
+        acp.begin_host_move(chat).await
+    };
     let result = recover(acp, chat, &moving).await;
     if let Err(reason) = &result {
         log::warn!(
             "[chat-send] chat {} recovery refused: {}",
             redact_session_id(&chat.0),
-            crate::acp::limit_runtime::scrub(reason, chat)
+            crate::acp::limit_runtime::scrub(&reason.to_string(), chat)
         );
     }
     result
 }
 
 /// Log the raw failure (masked) and return the caller-safe reason.
-fn refuse(chat: &SessionId, step: ReopenStep, detail: &str) -> String {
-    let reason = caller_safe_reason(detail, step);
+fn refuse(chat: &SessionId, step: ReopenStep, detail: &str) -> &'static str {
     log::warn!(
         "[chat-send] chat {} reopen failed at {step:?}: {}",
         redact_session_id(&chat.0),
         redact_line(&crate::acp::limit_runtime::scrub(detail, chat))
     );
-    reason.to_string()
+    caller_safe_reason(detail, step)
 }
 
 /// Log a persistence failure and return the caller-safe reason.
@@ -143,7 +193,11 @@ async fn heal_writer(
         .map_err(|error| persistence_refusal(chat, &error))
 }
 
-async fn recover(acp: &AcpManager, chat: &SessionId, moving: &HostMove) -> Result<AgentId, String> {
+async fn recover(
+    acp: &AcpManager,
+    chat: &SessionId,
+    moving: &HostMove,
+) -> Result<AgentId, RecoverError> {
     let persistence = acp.persistence();
     if let Some(owner) = super::live_owner(acp, chat).await {
         if let Some(persistence) = &persistence {
@@ -172,7 +226,7 @@ async fn reopen_on_new_agent(
     chat: &SessionId,
     moving: &HostMove,
     mut metadata: SessionMetadata,
-) -> Result<AgentId, String> {
+) -> Result<AgentId, RecoverError> {
     // A crew chat reopens where the crew says (its member's home, or a
     // let-go member's parked folder), never where it was first recorded.
     // The answer stays bound to the member it was worked out for, and is
@@ -211,6 +265,10 @@ async fn reopen_on_new_agent(
                 .ok_or_else(|| format!("the saved agent configuration {key} is unavailable"))?
         }
     };
+    // Kept until the agent has the chat and counts by itself.
+    let _room = crate::crew::room_to_reopen(acp, &chat.0)
+        .await
+        .map_err(|_| RecoverError::NoRoom)?;
     log::info!(
         "[chat-send] reopening stopped chat {}",
         redact_session_id(&chat.0)
@@ -252,12 +310,22 @@ async fn reopen_on_new_agent(
             },
         };
         if let Some(crew) = &crew {
+            // About the member, not the session.
             crew.verify()
                 .map_err(|detail| refuse(chat, ReopenStep::Restore, &detail))?;
         }
         crate::acp::limit_runtime::reopen(acp, moving, &agent, chat, &recipe, "chat-send")
             .await
-            .map_err(|detail| refuse(chat, ReopenStep::Restore, &detail))?;
+            .map_err(|failure| {
+                let reason = refuse(chat, ReopenStep::Restore, &failure.to_string());
+                if failure.session_is_gone() {
+                    RecoverError::SessionGone
+                } else if reason == NOT_RESTORED && failure.is_unexplained() {
+                    RecoverError::NotRestored
+                } else {
+                    reason.into()
+                }
+            })?;
         let settings = async {
             if let Some(model) = saved_model.0.clone() {
                 acp.set_model(&agent, chat.clone(), model).await?;
@@ -271,9 +339,11 @@ async fn reopen_on_new_agent(
             persistence
                 .restore_session_model(&chat.0, saved_model.0.clone(), saved_model.1.clone())
                 .await;
-            return Err(refuse(chat, ReopenStep::Settings, &detail));
+            return Err(refuse(chat, ReopenStep::Settings, &detail).into());
         }
-        writer_ready(persistence, chat, &agent).await
+        writer_ready(persistence, chat, &agent)
+            .await
+            .map_err(RecoverError::from)
     }
     .await;
     if let Err(reason) = reopened {

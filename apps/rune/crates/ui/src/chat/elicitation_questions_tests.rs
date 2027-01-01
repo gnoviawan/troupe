@@ -91,7 +91,7 @@ fn skip_next_and_submit_walk_the_batch() {
     assert_eq!(steps(&shape, &form), [Step::Skipped, Step::Pending]);
     form.question_pick(&shape.questions[1], "a", 2);
     assert_eq!(steps(&shape, &form), [Step::Skipped, Step::Answered]);
-    assert_eq!(submit_label(&steps(&shape, &form)), "Submit 1 answer");
+    assert_eq!(submit_label(&steps(&shape, &form), None), "Submit 1 answer");
     let sent = form.question_skip(&shape).expect("Skip on the last step submits");
     assert!(sent.is_empty(), "without the skipped question");
     let sent = form.question_primary(&shape).expect("Submit on the last step");
@@ -100,9 +100,11 @@ fn skip_next_and_submit_walk_the_batch() {
 
 #[test]
 fn submit_counts_answers_only_for_a_batch() {
-    assert_eq!(submit_label(&[Step::Answered]), "Submit");
-    assert_eq!(submit_label(&[Step::Pending, Step::Skipped]), "Submit");
-    assert_eq!(submit_label(&[Step::Answered, Step::Answered, Step::Pending]), "Submit 2 answers");
+    assert_eq!(submit_label(&[Step::Answered], None), "Submit");
+    assert_eq!(submit_label(&[Step::Pending, Step::Skipped], None), "Submit");
+    assert_eq!(submit_label(&[Step::Answered, Step::Answered, Step::Pending], None), "Submit 2 answers");
+    assert_eq!(submit_label(&[Step::Answered], Some("Leo")), "Answer", "a teammate asks");
+    assert_eq!(submit_label(&[Step::Answered, Step::Answered], Some("Leo")), "Send 2 answers");
 }
 
 #[test]
@@ -213,7 +215,7 @@ fn long_field_title_wraps_within_narrow_width() {
         let mut q = question("scope", "enum", Some(LONG_TITLE));
         q.description = Some("Choose a scope".into());
         let shape = question_shape(&[q]).expect("question batch");
-        let card = stepper(t, "q-wrap", shape, None, false, &s.form, false, lenses, hooks);
+        let card = stepper(t, "q-wrap", shape, None, false, &s.form, false, lenses, hooks, None);
         root(col().w_full().padding(16.0).child(card), layer)
     }
 

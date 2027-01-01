@@ -71,6 +71,8 @@ mod mcp_list;
 mod model;
 mod normalize;
 mod open_work;
+mod sent_prompts;
+pub(crate) use sent_prompts::SENT;
 mod progress;
 mod session_cache;
 mod sweep;

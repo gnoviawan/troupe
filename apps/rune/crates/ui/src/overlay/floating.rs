@@ -22,7 +22,7 @@ use std::time::Duration;
 use rune::{Align, El, Side, Tx, col, row, text};
 use theme::Tokens;
 
-use super::{Close, OverlayMotion, animate, placement_anchor, popover_surface};
+use super::{Close, OverlayMotion, animate, grow, placement_anchor, popover_surface};
 use crate::type_::TEXT_SM;
 
 /// The radius of a popover and a hover card: the menus' 12 with their 4 px of padding.
@@ -195,6 +195,28 @@ impl Popover {
             layer.push(anchor(surface, &anchor_key, self.placement, 4.0));
         }
         trigger
+    }
+
+    /// The open surface anchored to an element another view already drew, as [`Menu`](super::Menu)'s
+    /// `overlay` does for a menu whose state lives above the trigger's view. Escape and a press
+    /// outside close it through `on_close`, and focus returns to `anchor_to`.
+    pub fn overlay(self, t: &Tokens, layer: &mut Vec<El>, anchor_to: &str) {
+        if !self.open {
+            return;
+        }
+        let Some(close) = self.close else { return };
+        let mut surface = col()
+            .key(format!("{}-content", self.key))
+            .role("dialog")
+            .w(self.width)
+            .padding(self.padding + 1.0)
+            .focus_return(anchor_to)
+            .children(self.body);
+        if let Some(l) = self.label {
+            surface = surface.label(l);
+        }
+        let surface = grow(popover_surface(t, surface, 6.0), self.placement, t);
+        layer.push(anchor(close.surface(surface), anchor_to, self.placement, 4.0));
     }
 }
 

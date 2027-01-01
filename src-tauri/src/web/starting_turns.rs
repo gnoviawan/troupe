@@ -49,7 +49,7 @@ pub struct StartingTurns {
 impl StartingTurns {
     /// `turn` of `chat` is being made ready for `agent` until the answer is
     /// dropped.
-    pub(super) fn begin(
+    pub(crate) fn begin(
         self: &Arc<Self>,
         agent: &AgentId,
         chat: &str,
@@ -97,6 +97,12 @@ impl StartingTurns {
             .any(|entry| entry.chat == chat && entry.agent == *agent)
     }
 
+    /// How many turns are being made ready for `agent`, in any chat.
+    pub(crate) fn on(&self, agent: &AgentId) -> usize {
+        let entries = self.entries.lock();
+        entries.iter().filter(|entry| entry.agent == *agent).count()
+    }
+
     /// Whether `turn` was stopped before the agent got it.
     pub(super) fn was_stopped(&self, chat: &str, turn: &str) -> bool {
         let stopped = self.stopped.lock();
@@ -140,7 +146,7 @@ impl FirstTry {
     }
 }
 
-pub(super) struct StartingTurn {
+pub(crate) struct StartingTurn {
     turns: Arc<StartingTurns>,
     id: u64,
     stop: CancellationToken,

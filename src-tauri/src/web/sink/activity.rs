@@ -4,9 +4,9 @@
 //! every `chat_activity` watcher.
 //!
 //! Lock order: the activity table is taken before the ticket tables, the
-//! read markers and the persisted session catalog it reads, and after the
-//! watch hub (whose state closure reads it). Nothing here holds the table
-//! while calling into the hub.
+//! read markers, the persisted session catalog and the crew's chat index it
+//! reads, and after the watch hub (whose state closure reads it). Nothing here
+//! holds the table while calling into the hub.
 
 use serde_json::Value;
 
@@ -32,6 +32,12 @@ impl WsRelaySink {
             event,
             ActivityEvent::Prompt { .. } | ActivityEvent::TurnEnded | ActivityEvent::Closed { .. }
         );
+        let event = match event {
+            ActivityEvent::TurnEnded if crate::crew::rooms::tells_later(sid) => {
+                ActivityEvent::TurnEndedQuietly
+            }
+            event => event,
+        };
         let changed = self
             .chat_activity
             .observe(sid, seq, event, || self.activity_inputs(sid));
@@ -39,6 +45,23 @@ impl WsRelaySink {
         if questions_changed {
             announce_question(sid);
         }
+    }
+
+    /// What `sid` did is there to read now, after turns whose end was held back
+    /// ([`crate::crew::rooms::tells_later`]).
+    pub(crate) fn tell_turn_end(&self, sid: &str) {
+        let Some(head) = self.log_head(sid) else {
+            return;
+        };
+        let changed = self
+            .chat_activity
+            .tell_turn_end(sid, head.head_seq, || self.activity_inputs(sid));
+        self.announce_activity(sid, changed);
+    }
+
+    /// The title that the chat `sid` is saved with.
+    pub(crate) fn saved_title(&self, sid: &str) -> Option<String> {
+        self.persistence()?.metadata(sid).ok()?.title
     }
 
     /// Re-derive the activity of `sid` (its read marker moved, its log
@@ -90,9 +113,13 @@ impl WsRelaySink {
         self.forget_activity(sid);
     }
 
-    /// Whether `sid` has a pending prompt, its read marker, its log epoch and
-    /// its project.
-    fn activity_inputs(&self, sid: &str) -> ActivityInputs {
+    /// Whether something in `sid` ended that no surface has read.
+    pub(crate) fn has_unread(&self, sid: &str) -> bool {
+        self.chat_activity.get(sid).unread
+    }
+
+    /// Whether `sid` asked the user something that has no answer yet.
+    pub(crate) fn waits_for_user(&self, sid: &str) -> bool {
         let permission = self
             .rendezvous()
             .is_some_and(|rendezvous| !rendezvous.pending_requests(sid).is_empty());
@@ -102,16 +129,23 @@ impl WsRelaySink {
         };
         let elicitation = || !self.elicitations.pending_requests(sid).is_empty();
         let mcp_install = || !self.mcp_installs.pending_requests(sid).is_empty();
+        permission || question() || elicitation() || mcp_install()
+    }
+
+    /// Whether `sid` has a pending prompt, its read marker, its log epoch and
+    /// its project.
+    fn activity_inputs(&self, sid: &str) -> ActivityInputs {
         let project_id = self
             .persistence
             .as_ref()
             .and_then(|persistence| persistence.metadata(sid).ok())
             .and_then(|metadata| metadata.project_id);
         ActivityInputs {
-            needs_you: permission || question() || elicitation() || mcp_install(),
+            needs_you: self.waits_for_user(sid),
             read: self.chat_reads.get(sid),
             log_epoch: self.log_head(sid).map(|head| head.log_epoch),
             project_id,
+            never_unread: crate::crew::is_place_chat(sid),
         }
     }
 
@@ -130,9 +164,11 @@ impl WsRelaySink {
     }
 }
 
-/// The turn a crew member works on in `sid` shows the question it waits on.
+/// The turn a crew member works on in `sid` shows the question it waits on, and
+/// lends its place meanwhile.
 fn announce_question(sid: &str) {
     if let Some(rooms) = crate::crew::rooms::installed() {
         rooms.question_changed(sid);
     }
+    crate::crew::messenger::look();
 }

@@ -138,7 +138,8 @@ impl CanvasErrorCode {
             ),
             (Self::CanvasTimeout, Some("export")) => Some(
                 "The export is larger than the canvas can render in time. Do not retry it as \
-                 is: export at a smaller `scale` or `size`, or fewer layers. If a small export \
+                 is: export at a smaller `scale` or `size`, or fewer layers. A PDF of every \
+                 frame takes neither: export its frames one by one with `ids`. If a small export \
                  times out too, ask the user to check that the Canvas tab is open and responsive.",
             ),
             (Self::CanvasTimeout, Some("screenshot")) => Some(

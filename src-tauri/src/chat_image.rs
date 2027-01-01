@@ -96,7 +96,7 @@ fn client() -> Result<&'static reqwest::Client, Refuse> {
         .ok_or(Refuse::Network)
 }
 
-fn mime_of(bytes: &[u8], content_type: Option<&str>) -> Option<String> {
+pub(crate) fn mime_of(bytes: &[u8], content_type: Option<&str>) -> Option<String> {
     if let Some(kind) = sniff(bytes) {
         return Some(kind.mime().to_owned());
     }

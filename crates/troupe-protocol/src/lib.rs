@@ -19,6 +19,11 @@ pub use literal::{False, True};
 /// on the desktop app's own HTTP calls. Never log its value.
 pub const HOST_LOCAL_HEADER: &str = "x-troupe-host-local";
 
+/// How the host ends an `app_items_invalid` message about an app that answered with too many
+/// items. The code also stands for paths that do not fit, and the way out differs, so a client
+/// tells the two apart by these words.
+pub const ASK_FOR_FEWER: &str = "ask it for fewer";
+
 #[cfg(test)]
 mod fixtures_tests;
 #[cfg(test)]

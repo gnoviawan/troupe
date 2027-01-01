@@ -36,7 +36,8 @@ impl Default for ActivityClock {
 /// own driver thread.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AgentActivity {
-    /// Sessions with an in-flight prompt turn (including cancel grace).
+    /// Sessions with an in-flight prompt turn (including cancel grace), and the
+    /// turns the host makes ready for the agent.
     pub active_turns: usize,
     /// Permission requests waiting for an answer.
     pub pending_permissions: usize,

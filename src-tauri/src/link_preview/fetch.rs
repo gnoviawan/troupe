@@ -27,7 +27,7 @@ const ICON_ACCEPT: &str = "image/*";
 
 /// Whether an `http(s)` URL may be requested: IP-literal hosts must be public
 /// (the guarded resolver never sees them); names are checked at DNS time.
-pub(super) fn allowed(url: &Url) -> bool {
+pub(crate) fn allowed(url: &Url) -> bool {
     if !matches!(url.scheme(), "http" | "https") {
         return false;
     }

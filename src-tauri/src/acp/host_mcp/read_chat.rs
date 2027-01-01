@@ -21,7 +21,8 @@ use crate::acp::session_persistence::{
 pub const DESCRIPTION: &str = "Read another Troupe chat's conversation by its chat ID, such \
 as one the user pasted from Copy Chat Reference. Returns the title, project, folder and \
 messages, oldest first, as plain text; page with offset and limit. Any chat on this Troupe \
-host can be read, in any project.";
+host can be read, in any project, but a Troupe Crew member cannot read the other chats of the \
+crew.";
 
 pub const DEFAULT_LIMIT: u32 = 50;
 pub const MAX_LIMIT: u32 = 200;

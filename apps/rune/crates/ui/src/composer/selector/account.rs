@@ -32,18 +32,18 @@ pub(super) fn chip_dot(t: &Tokens, view: &AccountChipView) -> Option<El> {
 }
 
 /// The account's status: its dot, or a spinner while it changes.
-fn status(t: &Tokens, view: &AccountChipView) -> El {
+pub fn status(t: &Tokens, view: &AccountChipView) -> El {
     let c = &t.colors;
     if view.switching { Spinner::new().size(14.0).decorative().build(c.muted_foreground, false) } else { dot(t, view.dot) }
 }
 
 /// The mark of an account picked for this chat only.
-fn pin(t: &Tokens) -> El {
+pub fn pin(t: &Tokens) -> El {
     icon(&i::PIN, 12.0).color(t.colors.muted_foreground).a11y_hidden()
 }
 
 /// A calm reading is muted; one near its limit takes its tone.
-pub(super) fn reading_ink(t: &Tokens, tone: UsageTone) -> rune::Color {
+pub fn reading_ink(t: &Tokens, tone: UsageTone) -> rune::Color {
     match tone {
         UsageTone::Normal => t.colors.muted_foreground,
         UsageTone::Warning => t.colors.warning,

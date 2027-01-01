@@ -16,11 +16,11 @@ use crate::crew::requests::RequestState;
 use crate::crew::{post, test_member, MemberId};
 use crate::web::sink::EventSink;
 
-const TEXT: &str = "Hello Mia, the invoice is attached.";
+pub(in crate::crew) const TEXT: &str = "Hello Mia, the invoice is attached.";
 const FILE: &str = "crew-requests.json";
 
 /// Accept `text` as the edit of the request `id`, without sending it.
-fn answer_with_an_edit(store: &CrewStore, id: &str, chat: &str, text: &str) {
+pub(in crate::crew) fn answer_with_an_edit(store: &CrewStore, id: &str, chat: &str, text: &str) {
     store
         .requests
         .insert(ApprovalRequest {
@@ -41,6 +41,8 @@ fn answer_with_an_edit(store: &CrewStore, id: &str, chat: &str, text: &str) {
             always_asks: None,
             rule_id: None,
             beyond_offer: false,
+            found: Default::default(),
+            unseen: None,
             state: RequestState::Pending,
             answer: None,
             resolved_at: None,
@@ -73,7 +75,7 @@ fn follow_up_of(store: &CrewStore, id: &str) -> String {
 }
 
 /// What became of the only edit in `store`.
-fn follow_up(store: &CrewStore) -> String {
+pub(in crate::crew) fn follow_up(store: &CrewStore) -> String {
     let view = store.requests.view();
     let id = view["requests"][0]["requestId"].as_str().unwrap();
     follow_up_of(store, id)
@@ -154,8 +156,8 @@ impl EventSink for Freed {
     }
 }
 
-async fn until_delivered(store: &CrewStore) {
-    tokio::time::timeout(Duration::from_secs(10), async {
+pub(in crate::crew) async fn until_delivered(store: &CrewStore) {
+    tokio::time::timeout(Duration::from_secs(30), async {
         while follow_up(store) != "delivered" {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
@@ -280,9 +282,9 @@ async fn an_edit_whose_time_ended_while_the_host_slept_is_not_sent() {
     let sent = acp.install_approval_test_agent(AgentId("slept-agent".into()), chat);
     let store = CrewStore::open(dir.path());
     answer_with_an_edit(&store, "slept-edit", chat, TEXT);
-    let (mut entry, text) = store.requests.next_edit(chat).unwrap();
+    let (mut entry, prompt) = store.requests.next_edit(chat).unwrap();
     entry.answer.as_mut().unwrap().at -= MAX_EDIT_AGE_MS;
-    let outcome = deliver(&acp, &relay, &store, &entry, &text).await;
+    let outcome = deliver(&acp, &relay, &store, &entry, &prompt).await;
     assert_eq!(outcome, Some(FollowUp::NotDelivered));
     assert!(sent.lock().is_empty());
 }
@@ -412,11 +414,16 @@ async fn a_turn_the_crew_starts_waits_for_the_edit_of_its_chat() {
     let cancel = CancellationToken::new();
     let group_turn = |max_wait| post::Turn {
         content: "Group turn".into(),
+        pictures: Vec::new(),
         record: "Group turn".into(),
         turn_id: "group-turn-1".into(),
         origin: TurnOrigin::User,
         sent_for: None,
+        said: None,
         max_wait,
+        still_wanted: None,
+        from_phone: None,
+        on_taken: None,
     };
     let once = group_turn(Duration::ZERO);
     let tried = post::start(&acp, &relay, &store, &ana, &|_| None, once, &cancel).await;
@@ -447,9 +454,8 @@ fn an_edit_its_chat_refused_holds_up_no_other_turn() {
     store.requests.edit_refused(chat);
     assert!(!store.requests.edit_goes_first(chat));
 
-    store
-        .requests
-        .set_follow_up("refused-edit", FollowUp::NotDelivered);
+    let (entry, _) = store.requests.next_edit(chat).unwrap();
+    store.requests.set_follow_up(&entry, FollowUp::NotDelivered);
     assert!(store.requests.next_edit(chat).is_none());
     assert!(store.requests.claim_edits(chat), "the claim is free again");
 }

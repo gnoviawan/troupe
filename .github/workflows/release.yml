@@ -469,6 +469,11 @@ jobs:
           tauriScript: bun run tauri
           args: ${{ matrix.args }} --config src-tauri/tauri.conf.prod.json --config scripts/telemetry/tauri.symbols.json${{ matrix.platform == 'linux-x64' && ' --config scripts/telemetry/tauri.symbols.linux.json' || '' }} --features rune-web
 
+      # One platform stands for all: what is left out depends on the kind of build alone.
+      - name: Assert the app has no stand-in for the messenger
+        if: matrix.platform == 'linux-x64'
+        run: scripts/check-release-has-no-stand-in.sh src-tauri/target/x86_64-unknown-linux-gnu/release/troupe
+
       # A failure here must not stop a release that already built. The upload
       # job reports missing symbols.
       - name: Collect the dSYM
@@ -847,6 +852,9 @@ jobs:
         run: |
           file target/release/troupe-server
           file target/release/troupe-server | grep -F "$ELF_MACHINE"
+
+      - name: Assert the server has no stand-in for the messenger
+        run: scripts/check-release-has-no-stand-in.sh src-tauri/target/release/troupe-server
 
       - name: Split off the debug symbols
         run: node scripts/telemetry/collect-symbols.mjs native src-tauri/target/release/troupe-server

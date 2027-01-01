@@ -9,8 +9,9 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::events::{AppItems, EventTrigger, RunEvent};
+use super::events::{EventTrigger, RunEvent};
 use super::scope::{default_chat_timeout_ms, Missed};
+use troupe_protocol::ws::{CrewNoteFrom, CrewPageProblem};
 
 /// The serde name of a unit enum variant, e.g. `RunStatus::CatchUp` -> `catch_up`.
 pub fn wire_name<T: Serialize>(value: &T) -> String {
@@ -182,6 +183,11 @@ pub struct Automation {
     pub missed: Missed,
     #[serde(skip)]
     pub purpose: Purpose,
+    /// The answer in which a crew member proposed it. Written only by
+    /// `AutomationStore::set_suggested_in` and no part of the revision, so an
+    /// approval and an edit keep it.
+    #[serde(skip)]
+    pub suggested_in: Option<CrewNoteFrom>,
     pub next_run_at: Option<i64>,
     pub consecutive_errors: u32,
     pub schedule_error_count: u32,
@@ -207,6 +213,7 @@ impl Automation {
             isolation: Isolation::SharedInRoot,
             missed: Missed::RunOnce,
             purpose: Purpose::Routine,
+            suggested_in: None,
             next_run_at: None,
             consecutive_errors: 0,
             schedule_error_count: 0,
@@ -229,21 +236,22 @@ impl Automation {
         }
     }
 
-    pub fn event(&self) -> Option<&AppItems> {
+    /// What starts it, when that is no time. Whoever asks says what it does for
+    /// each kind: one left out would be taken for a schedule, and start the
+    /// member's agent each time the host only has to look.
+    pub fn event(&self) -> Option<&EventTrigger> {
         match &self.trigger {
-            Trigger::Event {
-                event: EventTrigger::AppItems(source),
-            } => Some(source),
+            Trigger::Event { event } => Some(event),
             Trigger::Manual | Trigger::Schedule { .. } => None,
         }
     }
 
-    /// When the host has to look at it: its schedule, or how often its app
-    /// is checked.
+    /// When the host has to look at it: its schedule, or how often its app or
+    /// its page is checked.
     pub fn cadence(&self) -> Option<Schedule> {
         match self.event() {
-            Some(source) => Some(Schedule::Every {
-                every_ms: source.every_ms,
+            Some(event) => Some(Schedule::Every {
+                every_ms: event.every_ms(),
                 anchor_ms: self.created_at,
             }),
             None => self.schedule().cloned(),
@@ -411,6 +419,11 @@ pub enum NodeSpec {
         message: Template,
         #[serde(default = "default_chat_timeout_ms")]
         timeout_ms: u64,
+        /// The member who answers in a group's routine. Left out when the group
+        /// decides, and in a member's; no schema offers it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(skip)]
+        answers: Option<String>,
     },
     /// Thinks about what is new in a crew member's app and leaves ideas.
     /// Only in a look, which the host makes itself; no schema offers it.
@@ -744,6 +757,9 @@ pub enum IssueCode {
     /// answer that can be read, or its answer has no such items.
     AppCheckFailed,
     AppItemsInvalid,
+    /// Why a web page cannot be watched.
+    #[serde(untagged)]
+    Page(CrewPageProblem),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]

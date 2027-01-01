@@ -64,12 +64,14 @@ pub enum Command {
         payload: Value,
         ledgered: bool,
     },
-    /// Send one unledgered request whose `type` name is not in `WsRequestType`
-    /// (for example the browser host's `browser_tab_*` pane requests).
+    /// Send one request whose `type` name is not in `WsRequestType` (for example
+    /// the browser host's `browser_tab_*` pane requests). One with a `command_id`
+    /// is ledgered and resent with that id after a reconnect, as a typed command is.
     RawCall {
         call: CallId,
         kind: String,
         payload: Value,
+        command_id: Option<String>,
     },
     /// Cancel a pending device enrollment or rejected state: forget stored
     /// device trust for the pending host and halt the socket.
@@ -168,6 +170,27 @@ pub enum Output {
 }
 
 type Fx = Effects<Effect<Output>>;
+
+/// A ledgered `/ws` request: either a type the protocol enum knows or a raw type
+/// name the host added before this client's schema did.
+#[derive(Clone, Debug, PartialEq)]
+enum WsLedgerKind {
+    Typed(WsRequestType),
+    Raw(String),
+}
+
+impl WsLedgerKind {
+    /// Nobody decided on a name that this client's schema does not have, so it counts as harm.
+    fn does_harm_twice(&self) -> bool {
+        match self {
+            Self::Typed(kind) => runs_twice_with_harm(*kind),
+            Self::Raw(name) => {
+                let known = WsRequestType::ALL.iter().find(|kind| kind.as_str() == name);
+                known.is_none_or(|kind| runs_twice_with_harm(*kind))
+            }
+        }
+    }
+}
 
 /// CAP-3 lifecycle frames: id-less, unanswered, read by the host's watchdog only.
 pub const BACKGROUND_FRAME: &str = r#"{"type":"background"}"#;
@@ -290,7 +313,7 @@ pub struct WsClient {
     inflight: BTreeMap<String, Purpose>,
     sessions: BTreeMap<String, Session>,
     watches: BTreeMap<WatchKey, WatchSync>,
-    ledger: Ledger<WsRequestType>,
+    ledger: Ledger<WsLedgerKind>,
     auth: AuthState,
     /// Host id of the active/last pending or rejected device-auth attempt so
     /// `Command::CancelPendingDevice` stays scoped to this host even after the
@@ -604,6 +627,30 @@ impl WsClient {
         id
     }
 
+    /// Send a raw-type ledger frame. Unlike a one-off raw call, its reply wakes the
+    /// ledger through `Purpose::Call`, so a socket loss requeues it rather than failing it.
+    fn send_raw(
+        &mut self,
+        socket: Attempt,
+        purpose: Purpose,
+        kind: String,
+        payload: Value,
+        command_id: Option<String>,
+        fx: &mut Fx,
+    ) -> String {
+        self.next_request += 1;
+        let id = format!("r{}", self.next_request);
+        let frame = raw_frame(&id, &kind, payload, command_id);
+        match serde_json::to_string(&frame) {
+            Ok(text) => {
+                self.inflight.insert(id.clone(), purpose);
+                fx.push(Effect::Send { socket, text });
+            }
+            Err(e) => log::error!("[client] could not encode {kind}: {e}"),
+        }
+        id
+    }
+
     fn command(&mut self, command: Command, now: f64, fx: &mut Fx) {
         match command {
             Command::Subscribe { session_id, cursor } => {
@@ -652,7 +699,9 @@ impl WsClient {
                 payload,
                 ledgered,
             } => {
-                let added = match prompt_command_id(kind, &payload, ledgered) {
+                let prompted = prompt_command_id(kind, &payload, ledgered);
+                let kind = WsLedgerKind::Typed(kind);
+                let added = match prompted {
                     Some(turn_id) => self.ledger.add_as(call, kind, payload, turn_id),
                     None => self.ledger.add(call, kind, payload, ledgered),
                 };
@@ -672,7 +721,25 @@ impl WsClient {
                 call,
                 kind,
                 payload,
+                command_id,
             } => {
+                if let Some(command_id) = command_id {
+                    let added = self
+                        .ledger
+                        .add_as(call, WsLedgerKind::Raw(kind), payload, command_id);
+                    if !added {
+                        log::error!("[client] call handle {call} is already in use");
+                        let error = WsError {
+                            code: "duplicate_call".into(),
+                            message: format!("call handle {call} is already in use"),
+                            details: None,
+                        };
+                        let result = Err(error);
+                        return fx.push(Effect::Output(Output::Reply { call, result }));
+                    }
+                    self.flush_calls(now, fx);
+                    return;
+                }
                 let Some(socket) = self.link.live() else {
                     let error = WsError {
                         code: "closed".into(),
@@ -686,7 +753,7 @@ impl WsClient {
                 };
                 self.next_request += 1;
                 let id = format!("r{}", self.next_request);
-                let frame = json!({ "id": id, "type": kind, "payload": payload });
+                let frame = raw_frame(&id, &kind, payload, None);
                 match serde_json::to_string(&frame) {
                     Ok(text) => {
                         self.inflight
@@ -763,10 +830,15 @@ impl WsClient {
         let Some(socket) = self.link.live() else {
             return;
         };
-        for call in self.ledger.lapsed(|kind| runs_twice_with_harm(*kind)) {
+        for (call, given_up) in self.ledger.lapsed(WsLedgerKind::does_harm_twice) {
             log::warn!("[client] a request was not sent again: the host may have forgotten that it had it");
+            // Who sends by name knows `closed` as "it may have happened".
+            let code = match given_up.kind {
+                WsLedgerKind::Typed(_) => WsErrorCode::OutcomeUnknown.as_str(),
+                WsLedgerKind::Raw(_) => "closed",
+            };
             let error = WsError {
-                code: WsErrorCode::OutcomeUnknown.as_str().into(),
+                code: code.into(),
                 message: "Troupe was offline too long to know whether this went through. Check before you try again.".into(),
                 details: None,
             };
@@ -776,9 +848,20 @@ impl WsClient {
             let Some(c) = self.ledger.get(call) else {
                 continue;
             };
-            let (kind, command_id) = (c.kind, c.command_id.clone());
-            let payload = cas_payload(kind, c.payload.clone(), command_id.as_deref());
-            let request = self.send(socket, Purpose::Call(call), kind, payload, command_id, fx);
+            let (kind, payload, command_id) = (
+                c.kind.clone(),
+                c.payload.clone(),
+                c.command_id.clone(),
+            );
+            let request = match kind {
+                WsLedgerKind::Typed(kind) => {
+                    let payload = cas_payload(kind, payload, command_id.as_deref());
+                    self.send(socket, Purpose::Call(call), kind, payload, command_id, fx)
+                }
+                WsLedgerKind::Raw(kind) => {
+                    self.send_raw(socket, Purpose::Call(call), kind, payload, command_id, fx)
+                }
+            };
             self.ledger.mark_sent(call, request);
         }
     }
@@ -1006,7 +1089,8 @@ impl WsClient {
             Purpose::Call(call) => {
                 let still_running =
                     self.ledger.get(call).is_some_and(|c| {
-                        c.command_id.is_some() && c.kind != WsRequestType::SendPrompt
+                        c.command_id.is_some()
+                            && !matches!(&c.kind, WsLedgerKind::Typed(WsRequestType::SendPrompt))
                     }) && matches!(&result, Ok(p) if is_in_progress_receipt(p.as_ref()));
                 if still_running {
                     let retry_at = self.ledger.mark_in_progress(call, now);
@@ -1471,6 +1555,14 @@ impl WsClient {
     }
 }
 
+fn raw_frame(id: &str, kind: &str, payload: Value, command_id: Option<String>) -> Value {
+    let mut frame = json!({ "id": id, "type": kind, "payload": payload });
+    if let Some(command_id) = command_id {
+        frame["command_id"] = json!(command_id);
+    }
+    frame
+}
+
 /// The host takes a prompt's `turnId` as its `commandId` and refuses any other.
 fn prompt_command_id(kind: WsRequestType, payload: &Value, ledgered: bool) -> Option<String> {
     if !ledgered || kind != WsRequestType::SendPrompt {
@@ -1495,6 +1587,18 @@ pub(crate) fn runs_twice_with_harm(kind: WsRequestType) -> bool {
         StartCodexAccountLogin | StartAntigravityAccountLogin | AuthenticateAgent | SshSessionOpen => true,
         // By then another file can be at the path.
         SftpUpload | SftpDownload | SftpDelete | SftpRename => true,
+        // A teammate does it twice, or is asked twice.
+        CrewRoutineRunNow | CrewRoutineAsk | CrewIdeaStart | CrewMemberMemoryTidy => true,
+        // A second one is there, or one that somebody removed since is back.
+        CrewRoutineSave | CrewLookSave | CrewSkillWrite | CrewSkillGive | CrewMemberMemoryAdd => true,
+        // What somebody decided since is taken back: what a teammate may do alone, what it reaches,
+        // whether it works at all.
+        CrewRuleSetEnabled | CrewRoutineApprove | CrewRoutineSetEnabled | CrewAddressForget => true,
+        CrewFolderAdd | CrewFolderRemove | CrewProjectsSet | DeviceSetCanApprove | CrewSetPaused => true,
+        CrewTopicUnmute => true,
+        CrewMemberUpsert | CrewMemberLetGo | CrewGroupUpsert | CrewSkillSet | CrewSkillUndo => true,
+        CrewMemberMemoryRemove | CrewMemberMemoryEverywhere | CrewRememberedSet => true,
+        CrewMessengerConnect | CrewMessengerSet | CrewMessengerDisconnect => true,
         _ => false,
     }
 }

@@ -66,6 +66,7 @@ pub struct Segmented<'a> {
     items: &'a [&'a str],
     active: usize,
     icons: Option<&'a [&'static Icon]>,
+    counts: Option<&'a [Option<String>]>,
     options: Option<&'a [bool]>,
     helps: Option<&'a [Option<&'a str>]>,
     touch: Option<rune::TextStyle>,
@@ -78,10 +79,19 @@ impl<'a> Segmented<'a> {
             items,
             active,
             icons: None,
+            counts: None,
             options: None,
             helps: None,
             touch: None,
         }
+    }
+
+    /// A page's own switch, as Crew's pages draw it: a `muted` strip with no border and 24 px
+    /// segments. `counts[i]`, when there is one, is drawn after item `i`; an empty slice
+    /// draws none.
+    pub fn page(mut self, counts: &'a [Option<String>]) -> Self {
+        self.counts = Some(counts);
+        self
     }
 
     /// A setting's values rather than views: a `radiogroup` as wide as its parent with equal
@@ -124,16 +134,17 @@ impl<'a> Segmented<'a> {
         let c = &t.colors;
         // React's `p-0.5` sits inside a 1 px border, so a segment starts 3 px in from the track's
         // outer edge. A Rune border is drawn inside the padding box and takes no layout space, so
-        // the 1 px border joins the padding here: 3, not 2.
-        let (seg_h, font) = self.touch.map_or((SEGMENT_H, TEXT_XS_MEDIUM), |font| (TOUCH_TARGET - 2.0 * TRACK_INSET, font));
+        // the 1 px border joins the padding here: 3, not 2. A page's track has no border: 2.
+        let page = self.counts.is_some();
+        let (seg_h, seg_px, inset) = if page { (24.0, 10.0, 2.0) } else { (SEGMENT_H, 8.0, TRACK_INSET) };
+        let (seg_h, font) = self.touch.map_or((seg_h, TEXT_XS_MEDIUM), |font| (TOUCH_TARGET - 2.0 * inset, font));
         let mut track = row()
             .role(if self.options.is_some() { "radiogroup" } else { "tablist" })
             .label(self.label)
             .gap(2.0)
-            .padding(3.0)
-            .radius(8.0)
-            .fill(c.card)
-            .border(1.0, c.border);
+            .padding(inset)
+            .radius(8.0);
+        track = if page { track.fill(c.muted) } else { track.fill(c.card).border(1.0, c.border) };
         if self.options.is_some() {
             track = track.w_full();
         }
@@ -142,13 +153,15 @@ impl<'a> Segmented<'a> {
             let enabled = self.options.is_none_or(|on| on.get(i).copied().unwrap_or(false));
             let active = i == self.active;
             let name = if capitalize { capitalized(item) } else { (*item).to_owned() };
+            let count = self.counts.and_then(|counts| counts.get(i)).and_then(Option::as_deref);
             let mut seg = row()
                 .key(Self::segment_key(key, i))
                 .role(if self.options.is_some() { "radio" } else { "tab" })
-                .label(name.clone())
+                .label(count.map_or_else(|| name.clone(), |n| format!("{name} {n}")))
                 .checked(active)
                 .h(seg_h)
-                .px(8.0)
+                .px(seg_px)
+                .gap(6.0)
                 .center()
                 .radius(6.0)
                 .focusable(enabled)
@@ -182,6 +195,9 @@ impl<'a> Segmented<'a> {
                 seg = seg.hover_group_pointer().press(c.foreground.alpha(0.06));
             }
             seg = seg.child(label);
+            if let Some(n) = count {
+                seg = seg.child(text(n.to_owned()).font(font).color(c.muted_foreground));
+            }
             if active {
                 seg = shadows(seg.fill(c.keycap_fill), &t.shadows.keycap_shadow);
             }
@@ -209,7 +225,7 @@ impl<'a> Segmented<'a> {
             // height presses; the strips stay inside the track, so they never cover what sits
             // above or below it. The width stays the segment's, so neighbours' hit boxes never
             // overlap. (React has no reach here at all; a mouse gets none.)
-            let hit_h = if coarse() { seg_h + 2.0 * TRACK_INSET } else { 0.0 };
+            let hit_h = if coarse() { seg_h + 2.0 * inset } else { 0.0 };
             seg = reach_press(seg, 0.0, seg_h, 0.0, hit_h, move |s: &mut S, _: &mut Tx| pick(s, i));
             track = track.child(seg);
         }
@@ -300,9 +316,7 @@ pub fn panel_field_h(t: &Tokens, edit: &TextEdit, placeholder: &str, coarse: boo
 }
 
 /// [`panel_field`] that may be off: while `disabled` it takes the [`panel_field_disabled`] look
-/// and never the hover edge. Prefer this to `.disabled(..)` on a built field: Rune paints a hover
-/// border whether or not the element is disabled, so a field built live and then disabled would
-/// still light up under the pointer.
+/// from the start. Prefer this to `.disabled(..)` on a built field, which keeps the live edge.
 pub fn panel_field_state(t: &Tokens, edit: &TextEdit, placeholder: &str, coarse: bool, disabled: bool) -> El {
     field(t, edit, placeholder, coarse, if coarse { 44.0 } else { 32.0 }, disabled)
 }
@@ -323,26 +337,21 @@ fn field(t: &Tokens, edit: &TextEdit, placeholder: &str, coarse: bool, h: f32, d
     if disabled {
         return e.disabled(true).border(1.0, c.border).opacity(0.6);
     }
-    e.border(1.0, c.border.alpha(0.6))
-        // `not-disabled:not-focus-within:hover:border-field-border`: the focus ring draws over
-        // the edge while focused, so the hover edge only shows at rest.
-        .hover_border(c.field_border)
-        .focus_within_ring(1.0, -1.0, c.focus_ring)
+    field_edge(t, e)
 }
 
-/// The edge of a text field that stands on a card: 3:1 against it at rest, the focus ring over it
-/// while it is typed in.
+/// The edge of every text field: 3:1 against a card at rest, the focus ring over it while it is
+/// typed in (`docs/design/forms.md`).
 pub(crate) fn field_edge(t: &Tokens, field: El) -> El {
     field.border(1.0, t.colors.field_border).focus_within_ring(1.0, -1.0, t.colors.focus_ring)
 }
 
 /// A [`panel_field`] (or [`panel_field_h`]) that is disabled: `disabled:border-border
-/// disabled:opacity-60`, a full `border` edge under 60 % opacity so it still reads as a field,
-/// with no hover edge (the hover border is repainted in `border`, since the built field already
-/// carries one). [`panel_field_state`] builds it disabled from the start.
+/// disabled:opacity-60`, a full `border` edge under 60 % opacity so it still reads as a field.
+/// [`panel_field_state`] builds it disabled from the start.
 pub fn panel_field_disabled(t: &Tokens, field: El) -> El {
     let c = &t.colors;
-    field.disabled(true).border(1.0, c.border).hover_border(c.border).opacity(0.6)
+    field.disabled(true).border(1.0, c.border).opacity(0.6)
 }
 
 /// A quiet icon button: a muted glyph and a faint foreground wash on hover, a deeper one while

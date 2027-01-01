@@ -28,6 +28,11 @@ fn provider_tags_map_to_their_codes_without_the_prefix() {
             "provider_request_rejected",
             "status 400",
         ),
+        (
+            "ACP_WENT_IN_CIRCLES: The same step gave the same answer 5 times.",
+            "went_in_circles",
+            "The same step gave the same answer 5 times.",
+        ),
     ] {
         let err = err_of(raw);
         assert_eq!(err.code, code, "{raw}");

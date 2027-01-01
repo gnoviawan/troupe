@@ -32,6 +32,11 @@ fn a_touch_button_is_44_with_its_label_padded_and_its_icon_square() {
     assert!(one[2] >= 44.0 && one[3] == 44.0, "a one-letter touch button is still 44 wide: {}", one[2]);
     let word = info(&run(|| Button::new("Paste").size(ButtonSize::Touch))).rect;
     assert!(word[2] >= 16.0 * 2.0 + 30.0, "a label keeps 16 px each side: {}", word[2]);
+    let line = |build: fn() -> Button| {
+        let rt = run(build);
+        rt.elements().into_iter().find(|e| e.text.as_deref() == Some("Paste")).expect("the label").rect[3]
+    };
+    assert_eq!((line(|| Button::new("Paste").size(ButtonSize::Touch)), line(|| Button::new("Paste"))), (24.0, 20.0), "15/24 on a phone, 14/20 elsewhere");
 }
 
 #[test]
@@ -157,4 +162,14 @@ fn a_wrapping_button_grows_instead_of_leaving_its_container() {
     let long = rect("b");
     assert!(long[2] <= 200.0 && long[3] > 36.0, "the long label wraps inside 200 points: {long:?}");
     assert_eq!(rect("short")[3], 36.0, "one line keeps the size's own height");
+}
+
+/// Dim, and it does not answer the pointer. What it holds back is its owner's to say.
+#[test]
+fn a_settling_button_is_dim_and_still_takes_the_focus() {
+    let settles = info(&run(|| Button::new("Allow").settling(true)));
+    let stands = info(&run(|| Button::new("Allow").settling(false)));
+    assert!((settles.opacity - super::SETTLING_OPACITY).abs() < 0.01 && (stands.opacity - 1.0).abs() < 0.01);
+    assert!(settles.focusable && !settles.disabled);
+    assert_eq!(settles.rect, stands.rect);
 }

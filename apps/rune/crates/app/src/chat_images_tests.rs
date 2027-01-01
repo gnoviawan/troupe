@@ -13,6 +13,26 @@ fn a_web_image_is_fetched_through_the_same_origin_route() {
 }
 
 #[test]
+fn a_picture_that_could_not_be_read_is_asked_for_again_when_somebody_wants_it() {
+    let images = super::ChatImages::new(std::sync::Arc::new(|| {}));
+    let key = "/w/shot.png";
+    assert!(images.get(key).is_none() && !images.has_failed(key), "on its way");
+    assert_eq!(images.take_wanted().files, [key]);
+    images.loaded(key, None);
+    assert!(images.get(key).is_none() && images.has_failed(key));
+    assert!(images.take_wanted().files.is_empty(), "nobody asked");
+
+    images.ask_again(key);
+    assert!(images.get(key).is_none() && !images.has_failed(key));
+    assert_eq!(images.take_wanted().files, [key]);
+    images.loaded(key, Some(include_bytes!("../../ui/src/viewers/fixtures/red-4x3.png").to_vec()));
+    let here = images.get(key).expect("a picture");
+    here.wait().expect("it decodes");
+    images.ask_again(key);
+    assert!(images.get(key).is_some(), "one that is here stays");
+}
+
+#[test]
 fn a_malformed_image_data_url_fails_decoding_without_a_panic() {
     let images = super::ChatImages::new(std::sync::Arc::new(|| {}));
     let image = images.get("data:image/png;base64,AAAA").expect("the malformed bytes still make a pending image");

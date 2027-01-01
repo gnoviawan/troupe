@@ -496,6 +496,7 @@ impl State {
     /// warm slots go, its chats close, and its prompts and sign-in drop.
     fn on_agent_killed(&mut self, agent_id: &str) {
         self.book.stopping_agents.remove(agent_id);
+        self.note_history_owner_disconnected(agent_id);
         self.forget_agent_auth(agent_id);
         self.agents.remove(agent_id);
         self.agent_status.remove(agent_id);

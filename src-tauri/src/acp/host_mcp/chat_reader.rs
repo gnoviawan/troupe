@@ -15,9 +15,15 @@ use crate::acp::session_persistence::{
 };
 use crate::logging::redact_session_id;
 
+mod talks;
+pub use talks::{talks, Talk};
+
 /// How many agent-switch links one read follows before it stops, so a
 /// corrupt chain cannot replay every session on the host.
 const MAX_LINKED_SEGMENTS: usize = 20;
+
+/// The note of a chat that goes on in one its reader may not read.
+const CONTINUES_ELSEWHERE: &str = "the chat continues in a chat that you may not read";
 
 /// One rendered page of a chat and how many messages the chat holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,6 +47,18 @@ pub async fn read_page(
     offset: Option<u32>,
     limit: Option<u32>,
 ) -> Result<ReadPage, ReadChatError> {
+    read_page_within(persistence, chat_id, offset, limit, |_| true).await
+}
+
+/// [`read_page`] for a reader that `may_read` some chats only: a chat that goes
+/// on in one it may not read ends there.
+pub async fn read_page_within(
+    persistence: &Arc<SessionPersistence>,
+    chat_id: &str,
+    offset: Option<u32>,
+    limit: Option<u32>,
+    may_read: impl Fn(&str) -> bool,
+) -> Result<ReadPage, ReadChatError> {
     let target = redact_session_id(chat_id);
     let first = match load(persistence, chat_id).await {
         Ok(first) => first,
@@ -62,6 +80,10 @@ pub async fn read_page(
         else {
             break;
         };
+        if !may_read(&linked) {
+            continuation = Some(CONTINUES_ELSEWHERE.to_string());
+            break;
+        }
         visited.insert(linked.clone());
         match load(persistence, &linked).await {
             Ok(segment) => segments.push((switch_at, segment)),
@@ -192,6 +214,23 @@ pub async fn last_reply(
     .map_err(|error| ReadChatError::Failed(error.to_string()))
 }
 
+/// The newest assistant message of `chat_id`, read from the end of what it
+/// saved only. `None` also when it cannot be read.
+pub(crate) async fn newest_answer(
+    persistence: &Arc<SessionPersistence>,
+    chat_id: &str,
+) -> Option<String> {
+    /// A turn may end with many messages of other kinds.
+    const TAIL: usize = 20;
+    // What is not saved yet is missing then, and that is all.
+    let _ = persistence.flush_session(chat_id).await;
+    let metadata = persistence.metadata(chat_id).ok()?;
+    let records = persistence.replay_tail_async(chat_id.to_string(), TAIL);
+    let records = records.await.ok()?;
+    let newest = tokio::task::spawn_blocking(move || newest_reply(&metadata, &records));
+    newest.await.ok().flatten()
+}
+
 /// The newest assistant message of the turn `turn_id` in `chat_id`, or `None`
 /// when the turn left none: an earlier turn's reply is never answered.
 pub async fn turn_reply(
@@ -239,6 +278,19 @@ pub async fn turn_records(
         }
     }
     Ok((Vec::new(), None))
+}
+
+/// Everything `chat_id` saved. An error also when the newest may be missing.
+pub(crate) async fn saved_records(
+    persistence: &Arc<SessionPersistence>,
+    chat_id: &str,
+) -> Result<Vec<PersistedEventRecord>, ReadChatError> {
+    match load_after(persistence, chat_id, 0).await {
+        Ok(chat) if chat.stale => Err(ReadChatError::Failed("records may be missing".to_string())),
+        Ok(chat) => Ok(chat.records),
+        Err(SessionPersistenceError::SessionNotFound) => Err(ReadChatError::NotFound),
+        Err(error) => Err(ReadChatError::Failed(error.to_string())),
+    }
 }
 
 fn is_prompt(record: &PersistedEventRecord) -> bool {
@@ -353,18 +405,17 @@ pub(crate) fn names(
         .project_id
         .as_deref()
         .and_then(|id| registry?.get(id).map(|project| project.name));
-    let agent = metadata
-        .stable_agent_namespace
-        .as_deref()
-        .and_then(|namespace| namespace.strip_prefix("config:"))
-        .and_then(|config_id| {
-            crate::automation::service::installed()?
-                .engine()
-                .agents()
-                .resolve(config_id)
-                .map(|config| config.name)
-        });
+    let agent = agent_name(metadata.stable_agent_namespace.as_deref());
     Names { project, agent }
+}
+
+/// The name of the agent that a saved `namespace` stands for, if this host has
+/// launched it.
+pub(crate) fn agent_name(namespace: Option<&str>) -> Option<String> {
+    let id = namespace?.strip_prefix("config:")?;
+    let service = crate::automation::service::installed()?;
+    let config = service.engine().agents().resolve(id);
+    config.map(|config| config.name)
 }
 
 #[cfg(test)]

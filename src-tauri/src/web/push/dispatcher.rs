@@ -12,6 +12,7 @@ use parking_lot::Mutex;
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
+use crate::crew::in_push::{words, Words};
 use crate::web::auth::principal::{normalized_state_dir, RemoteAuth};
 use crate::web::auth::registry::{Access, Approval, DeviceOrigin, DeviceRegistry};
 use crate::web::host_policy::{self, RemotePolicy};
@@ -30,6 +31,10 @@ pub const DEFAULT_MAX_BACKOFF_MS: u64 = 60_000;
 pub const DEFAULT_DEVICE_RATE_LIMIT: usize = 20;
 pub const DEFAULT_DEVICE_RATE_WINDOW_MS: u64 = 60_000;
 const MAX_SEEN_ENTRIES: usize = 4096;
+/// So long a push for a turn without words waits until it is known what that
+/// made, and how often it looks.
+const WAITS_FOR_FILES_MS: u64 = 2_000;
+const LOOKS_FOR_FILES_MS: u64 = 100;
 
 pub trait Clock: Send + Sync {
     fn now_ms(&self) -> u64;
@@ -163,7 +168,7 @@ enum AuthSource {
     },
 }
 
-fn push_file_exists(dir: &Path) -> bool {
+pub(super) fn push_file_exists(dir: &Path) -> bool {
     std::fs::symlink_metadata(dir.join("remote").join("push.json")).is_ok()
 }
 
@@ -290,7 +295,7 @@ pub struct Dispatcher {
     notify: Notify,
 }
 
-fn device_is_eligible(
+pub(super) fn device_is_eligible(
     registry: &DeviceRegistry,
     expected_host_id: &str,
     expected_generation: u64,
@@ -649,6 +654,15 @@ impl Dispatcher {
             };
             job.subscription = live_sub;
 
+            let words = words(&job.event);
+            let waited_ms = now_ms.saturating_sub(job.event.created);
+            if matches!(words, Words::Waits(_)) && waited_ms < WAITS_FOR_FILES_MS {
+                job.next_attempt_at = now_ms.saturating_add(LOOKS_FOR_FILES_MS);
+                let mut state = self.state.lock();
+                state.insert_ordered(job, self.config.max_queue_len);
+                continue;
+            }
+
             let rate_deferred_to = {
                 let mut state = self.state.lock();
                 if self.config.device_rate_limit > 0 {
@@ -719,12 +733,13 @@ impl Dispatcher {
                     }
                 }
             };
-            let encoded = match payload::encode_with_answer(
-                &job.host_id,
-                &job.event,
-                job.subscription.hide_content,
-                mint,
-            ) {
+            let hides = job.subscription.hide_content;
+            let says = match &words {
+                Words::AsEver => None,
+                Words::Waits(says) | Words::Are(says) => Some(says),
+            };
+            let encoded = payload::encode_saying(&job.host_id, &job.event, hides, says, mint);
+            let encoded = match encoded {
                 Ok(bytes) => bytes,
                 Err(code) => {
                     tracing::warn!(target: "termul::web::push", code, "failed to encode push payload");

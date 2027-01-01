@@ -106,7 +106,7 @@ fn a_finished_turn_pings_once_with_the_project_and_chat_names() {
     s.notify_tick(2.0, true);
     assert_eq!(
         s.notify.sent,
-        vec![Notice { title: "alpha".into(), body: "Deploy — finished".into(), target: Some(Target::Chat("s1".into())) }]
+        vec![Notice { title: "alpha".into(), body: "Deploy — finished".into(), target: Some(Target::Chat("s1".into())), id: None }]
     );
 }
 
@@ -173,7 +173,7 @@ fn a_long_terminal_burst_pings_once_it_goes_quiet() {
     s.notify_tick(last + QUIET, true);
     assert_eq!(
         s.notify.sent,
-        vec![Notice { title: "alpha".into(), body: "Terminal 1 — agent finished".into(), target: Some(Target::Terminal("pty-1".into())) }]
+        vec![Notice { title: "alpha".into(), body: "Terminal 1 — agent finished".into(), target: Some(Target::Terminal("pty-1".into())), id: None }]
     );
 }
 
@@ -216,6 +216,17 @@ fn clicking_a_terminal_ping_selects_its_tab() {
     assert!(matches!(active(&s), Some(Tab::Terminal { terminal_id, .. }) if terminal_id == "pty-9"));
     s.notification_clicked(&Target::Terminal("pty-1".into()).encode());
     assert!(matches!(active(&s), Some(Tab::Terminal { terminal_id, .. }) if terminal_id == "pty-1"));
+    assert_eq!(s.session.terms.focused.as_deref(), Some("pty-1"));
+}
+
+#[test]
+fn clicking_a_terminal_ping_comes_out_from_behind_crew() {
+    let mut s = with_terminal();
+    s.session.workspace.step(WorkspaceEvent::AddTerminalTab("pty-1".into(), None));
+    s.crew.enter(model::crew::CrewPage::Today);
+    assert!(s.in_crew());
+    s.notification_clicked(&Target::Terminal("pty-1".into()).encode());
+    assert!(!s.in_crew());
     assert_eq!(s.session.terms.focused.as_deref(), Some("pty-1"));
 }
 

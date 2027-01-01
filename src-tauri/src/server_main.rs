@@ -747,6 +747,11 @@ fn main() -> ExitCode {
             &cfg.service_account_state_dir(),
             Arc::clone(&ws_relay),
         );
+        crew_store.know_projects(
+            Arc::clone(&registry),
+            Arc::clone(&ws_relay),
+            Arc::clone(&store),
+        );
         termul_manager_lib::crew::rooms::install(
             &cfg.service_account_state_dir(),
             Arc::clone(&acp),
@@ -760,6 +765,16 @@ fn main() -> ExitCode {
             &tokio::runtime::Handle::current(),
         );
         termul_manager_lib::crew::rule_uses::save_regularly(
+            &crew_store,
+            &tokio::runtime::Handle::current(),
+        );
+        termul_manager_lib::crew::look_after_a_cut(
+            &acp,
+            &crew_store,
+            &tokio::runtime::Handle::current(),
+        );
+        termul_manager_lib::crew::read_saved_talks(
+            &acp,
             &crew_store,
             &tokio::runtime::Handle::current(),
         );

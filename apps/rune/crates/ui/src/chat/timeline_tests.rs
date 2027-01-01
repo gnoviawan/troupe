@@ -95,6 +95,19 @@ fn a_switch_marker_is_a_row_of_its_own_between_turns() {
 }
 
 #[test]
+fn a_line_that_nothing_stands_over_yet_waits_for_what_comes_before_it() {
+    let line = |id: &str, seq: f64| json!({ "id": format!("switch-splice:{id}:switch:fabricated:1"), "seq": seq, "newSessionId": "s2", "readsOn": true });
+    let switches = [line("s1", -9.0), line("s2", 0.0)];
+    let here = message("switch-splice:s2:u2", "user", "Something else", -1.0, 5_000.0);
+    let next = message("u3", "user", "And this", 1.0, 6_000.0);
+    let out = rows(&[here.clone(), next.clone()], &[], &switches, false);
+    assert_eq!(keys(&out), ["switch-splice:s2:u2", "switch-splice:s2:switch:fabricated:1", "u3"]);
+    let earlier = message("switch-splice:s1:u1", "user", "Fix it", -10.0, 1_000.0);
+    let out = rows(&[earlier, here, next], &[], &switches, false);
+    assert_eq!(out[1].kind, RowKind::Switch(0), "it is there once the chat before it is");
+}
+
+#[test]
 fn the_handoff_card_drops_the_wire_headline_and_preamble() {
     let wire = "# Conversation handoff\n\nYou are taking over a conversation previously handled by Claude. Summary of the prior conversation:\n\nUser: fix it";
     assert_eq!(super::strip_handoff_header(wire), "User: fix it");

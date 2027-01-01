@@ -16,6 +16,9 @@ use crate::web::capabilities::{ws_requirement, Requirement};
 use crate::web::ws::protocol_fixture_tests::assert_refusal;
 use crate::web::ws::tests::{test_env, test_outbound};
 
+#[path = "crew_group_routines_tests.rs"]
+mod group_tests;
+
 struct Host {
     service: Arc<AutomationService>,
     crew: Arc<CrewStore>,
@@ -274,7 +277,10 @@ async fn letting_a_member_go_deletes_their_routines() {
         } else {
             digest("rt-gone")
         };
-        assert_eq!(code(env, request, Some(command), payload).await, "not_found");
+        assert_eq!(
+            code(env, request, Some(command), payload).await,
+            "not_found"
+        );
     }
 }
 
@@ -401,7 +407,9 @@ async fn a_crew_record_that_did_not_load_whole_deletes_nothing_at_start() {
             std::fs::write(dir.join("crew.json"), "{ not json").unwrap();
         }),
         ("an invalid entry", |dir| {
-            edit_record(dir, |record| record["members"][0]["id"] = json!("Not An Id"));
+            edit_record(dir, |record| {
+                record["members"][0]["id"] = json!("Not An Id")
+            });
         }),
         ("a newer version", |dir| {
             edit_record(dir, |record| record["version"] = json!(9_999));
@@ -556,6 +564,7 @@ async fn an_app_that_is_down_blocks_only_a_change_of_what_is_watched() {
                 message: "Sum up my inbox.".into(),
                 when: serde_json::from_value(mail["when"].clone()).unwrap(),
                 missed: crate::automation::scope::Missed::RunOnce,
+                answers: None,
             },
             Some(true),
         )

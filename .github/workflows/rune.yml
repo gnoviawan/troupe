@@ -28,13 +28,14 @@ name: Rune
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    branches: [main, develop, dev, "rune/r4b-fix-*", "rune/r4c-overlays*", "rune/r6a-acp-model-*", "rune/r6a2-acp-model-*", "rune/r7a-terminal-*", "rune/r7b-terminal-*", "rune/r8a-editor-*", "rune/r10a-*", "rune/r9c-*"]
+    branches: [main, develop, dev, feat/crew, "rune/r4b-fix-*", "rune/r4c-overlays*", "rune/r6a-acp-model-*", "rune/r6a2-acp-model-*", "rune/r7a-terminal-*", "rune/r7b-terminal-*", "rune/r8a-editor-*", "rune/r10a-*", "rune/r9c-*"]
     paths:
       - '.github/workflows/rune.yml'
       - 'apps/rune/**'
       - 'scripts/rune/**'
       - 'scripts/ci/native-legs*'
       - 'scripts/ci/pr-base.sh'
+      - 'crates/troupe-crew-words/**'
       - 'crates/troupe-fuzzy/**'
       # A test holds the masks of Rune's bug report to these.
       - 'src-tauri/src/acp/manager/stderr_ring.rs'
@@ -199,6 +200,7 @@ on:
       - 'scripts/rune/**'
       - 'scripts/ci/native-legs*'
       - 'scripts/ci/pr-base.sh'
+      - 'crates/troupe-crew-words/**'
       - 'crates/troupe-fuzzy/**'
       - 'crates/troupe-protocol/**'
       - 'crates/troupe-update/**'
@@ -329,7 +331,7 @@ jobs:
           while IFS= read -r -d '' file; do
             [ -n "$file" ] || continue
             case "$file" in
-              apps/rune/*|scripts/rune/*|crates/troupe-protocol/*|crates/troupe-update/*|crates/troupe-fuzzy/*|.github/workflows/rune.yml)
+              apps/rune/*|scripts/rune/*|crates/troupe-protocol/*|crates/troupe-update/*|crates/troupe-crew-words/*|crates/troupe-fuzzy/*|.github/workflows/rune.yml)
                 echo "rune code path: $file"
                 rune_code=true
                 ;;
@@ -506,6 +508,26 @@ jobs:
         run: |
           icd=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)
           VK_ICD_FILENAMES="$icd" ./target/debug/troupe-dev --snap troupe-dev-Linux.png
+
+      - name: Snapshot Crew scenes (Linux)
+        if: runner.os == 'Linux'
+        working-directory: apps/rune
+        run: |
+          icd=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)
+          mkdir -p crew-scenes
+          while read -r scene sizes; do
+            case "$scene" in ''|'#'*) continue ;; esac
+            for size in ${sizes:-1440x900 390x844}; do
+              VK_ICD_FILENAMES="$icd" ./target/debug/troupe-dev --scene "$scene" --size "$size" --settle --snap "crew-scenes/$scene-$size.png" </dev/null
+            done
+          done <crew-scenes.txt
+
+      - name: Upload Crew scenes (Linux)
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: crew-scenes-Linux
+          path: apps/rune/crew-scenes/*.png
 
       # The desktop app (troupe-rune). A headless run starts no server, so this
       # draws the shell unconnected at the desktop window's 1200x800 default.

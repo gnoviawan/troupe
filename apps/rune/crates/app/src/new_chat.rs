@@ -4,7 +4,7 @@
 //! session is created here. With no project, New chat opens the quick chat launcher in the
 //! main area (`openNewQuickChat`, `QuickChatMain`).
 
-use model::workspace::{Query, Reply, Tab};
+use model::workspace::{CrewTab, Query, Reply, Tab};
 use rune::Tx;
 
 use crate::composer::Host;
@@ -23,6 +23,10 @@ pub enum QuickView {
     Starting,
     /// A quick chat the launcher started, by session.
     Chat(String),
+    /// A Crew group's conversation, by its id: with no project there are no panes for its tab.
+    Group(String),
+    /// One of Crew's pages, for the same reason.
+    Crew(CrewTab),
 }
 
 #[derive(Default)]
@@ -159,7 +163,7 @@ impl State {
                 self.leave_quick_view("agentLauncher.dismiss");
                 return true;
             }
-            Some(QuickView::Chat(_)) => return false,
+            Some(QuickView::Chat(_) | QuickView::Group(_) | QuickView::Crew(_)) => return false,
             None => {}
         }
         if self.session.workspace.launcher_pane().is_none() {
@@ -185,8 +189,16 @@ impl State {
         }
     }
 
-    /// `closeTab`: the active tab, unless the launcher is open.
+    /// `closeTab`: the active tab, unless the launcher is open. A page or a group of Crew over the
+    /// panes closes as one.
     pub(crate) fn close_active_tab(&mut self) {
+        self.crew_hire_asks();
+        if matches!(self.new_chat.quick, Some(QuickView::Group(_) | QuickView::Crew(_))) {
+            if !self.ask_to_close_hire_page() {
+                self.leave_quick_view("close-tab");
+            }
+            return;
+        }
         if self.session.workspace.tree().agent_launcher_pane_id.is_some() {
             return;
         }

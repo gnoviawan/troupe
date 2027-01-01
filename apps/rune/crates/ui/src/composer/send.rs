@@ -245,7 +245,12 @@ fn retry_wire(display: &[Value], skills: &[(String, String)], canvas: Option<&Ca
     let wire_text = wire::wire_text(&token_text, skills, None, canvas.map(|(_, gaps)| gaps));
     let mut blocks = Vec::new();
     if !js_trim(&wire_text).is_empty() {
-        blocks.push(json!({ "type": "text", "text": wire_text }));
+        let mut block = json!({ "type": "text", "text": wire_text });
+        // Who wrote the words goes with them.
+        if let Some(meta) = display.iter().filter(|b| b["type"] == "text").find_map(|b| b.get("_meta")) {
+            block["_meta"] = meta.clone();
+        }
+        blocks.push(block);
     }
     blocks.extend(display.iter().filter(|b| b["type"] != "text").cloned());
     blocks.extend(file_mention_blocks(&token_text));

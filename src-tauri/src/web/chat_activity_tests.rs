@@ -28,6 +28,7 @@ fn inputs(needs_you: bool, read: Option<ReadMark>) -> ActivityInputs {
         read,
         log_epoch: Some("e1".to_string()),
         project_id: None,
+        never_unread: false,
     }
 }
 
@@ -318,6 +319,26 @@ async fn a_turn_end_before_registration_is_read_under_the_persisted_epoch() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// What a member did for a group is read in the group.
+#[test]
+fn a_members_chat_for_a_group_is_never_unread() {
+    use crate::web::sink::{AcpEvent, EventSink, WsRelaySink};
+
+    crate::crew::place::test_place_chat("activity-raka", "chat-activity-raka");
+    let relay = WsRelaySink::new();
+    for (chat, unread) in [("chat-activity-raka", false), ("chat-activity-own", true)] {
+        relay.emit(&AcpEvent {
+            sid: Some(chat.to_string()),
+            type_: "acp:prompt_complete",
+            payload: json!({ "sessionId": chat, "stopReason": "end_turn" }),
+        });
+        let activity = relay.chat_activity().get(chat);
+        assert_eq!(activity.unread, unread, "{chat}");
+        // A turn end is remembered only while it is unread.
+        assert_eq!(activity.turn_end.is_some(), unread, "{chat}");
+    }
+}
+
 /// Two threads can observe one session's events out of seq order: a turn end
 /// numbered before the next turn opened must not close that turn.
 #[test]
@@ -384,4 +405,18 @@ fn a_new_agent_opening_a_turn_takes_the_chat_over() {
     assert!(!ended.busy, "a1's work did not outlive the move");
     assert_eq!(table.agent_ended("a1"), Vec::<String>::new());
     assert_eq!(table.agent_ended("a2"), vec![SID.to_string()]);
+}
+
+#[test]
+fn turns_that_end_quietly_are_one_unread_mark_once_they_are_told() {
+    let table = ChatActivities::default();
+    table.observe(SID, 1, opened(), no_inputs);
+    let quiet = table.observe(SID, 7, ActivityEvent::TurnEndedQuietly, no_inputs);
+    assert!(quiet.expect("changed").is_idle());
+    let told = table.tell_turn_end(SID, 8, no_inputs).expect("changed");
+    assert!(told.unread && !told.busy);
+    assert_eq!(told.turn_end, Some(end(8)));
+
+    table.forget(SID);
+    assert_eq!(table.tell_turn_end(SID, 9, no_inputs), None);
 }

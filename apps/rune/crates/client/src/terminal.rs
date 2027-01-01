@@ -537,7 +537,7 @@ impl TerminalClient {
             return;
         };
         // Only a write does harm when it runs twice.
-        for call in self.ledger.lapsed(|kind| *kind == WebTerminalRequestType::Write) {
+        for (call, _) in self.ledger.lapsed(|kind| *kind == WebTerminalRequestType::Write) {
             log::warn!("[client] input was not sent again: the host may have forgotten that it had it");
             let error = TermError {
                 code: WebTerminalErrorCode::OutcomeUnknown.as_str().into(),

@@ -59,8 +59,12 @@ pub fn set_openers(openers: Openers) {
     let _ = OPENERS.set(openers);
 }
 
+pub(crate) fn local_openers_offered(s: &State) -> bool {
+    openers_offered(OPENERS.get().is_some(), s.host_is_local())
+}
+
 pub(crate) fn hooks(s: &State) -> Hooks<State> {
-    let desktop = openers_offered(OPENERS.get().is_some(), s.host_is_local());
+    let desktop = local_openers_offered(s);
     Hooks {
         file_drag,
         open_terminal,

@@ -65,7 +65,8 @@ impl State {
         let request = RESUME_BASE + ui.resume_seq;
         ui.resumes.insert(request, session_id.to_owned());
         log::info!("[chat] resume a stopped chat");
-        self.acp_step(Event::OpenHistorySession(model::acp::OpenHistoryRequest(session_id.to_owned(), None, request)));
+        let options = model::acp::OpenHistoryOptions { one_earlier: self.crew.is_own_talk(session_id), ..Default::default() };
+        self.acp_step(Event::OpenHistorySession(model::acp::OpenHistoryRequest(session_id.to_owned(), Some(options), request)));
     }
 
     /// Whether an action answer is a resume's.
@@ -107,14 +108,24 @@ impl State {
         }
     }
 
-    /// The Retry of a stopped chat: a failed resume reopens; otherwise the chat starts again
-    /// on a new process and its last prompt goes again.
+    /// Whether a stopped chat can only be reopened: the host opened its last turn, so there is no
+    /// prompt of the person's to send again.
+    pub(crate) fn can_only_reopen(&self, session_id: &str) -> bool {
+        let acp = &self.session.chat.acp;
+        acp.sessions.get(session_id).is_some_and(|session| {
+            matches!(session.status, SessionStatus::Closed | SessionStatus::Error) && !session.turn_busy()
+        }) && !acp.is_retrying_crashed(session_id)
+            && !acp.is_failed_launch(session_id)
+            && self.last_turn(session_id).is_some_and(|m| self.not_typed(session_id, &m.id))
+    }
+
+    /// The Retry of a stopped chat: a failed resume reopens, and so does a turn the host opened;
+    /// otherwise the chat starts again on a new process and its last prompt goes again.
     pub(crate) fn retry_stopped(&mut self, session_id: &str) {
         let Some(session) = self.session.chat.acp.sessions.get(session_id) else { return };
         let resume_failed = session.status == SessionStatus::Closed
             && model::acp::queries::is_resume_failure_error(session.last_error.as_ref().and_then(Option::as_deref));
-        let error = session.last_error.clone().flatten();
-        if resume_failed {
+        if resume_failed || self.can_only_reopen(session_id) {
             self.session.chat.reader.dismissed_error.remove(session_id);
             return self.resume_stopped_chat(session_id);
         }
@@ -151,9 +162,7 @@ impl State {
             return;
         }
         self.session.chat.reader.dismissed_error.remove(session_id);
-        if let Some(error) = error {
-            self.session.chat.reader.dismissed_error.insert(session_id.to_owned(), error);
-        }
+        self.dismiss_error(session_id);
         self.acp_step(Event::RetryCrashedSession(session_id.to_owned(), wire));
     }
 
@@ -163,10 +172,9 @@ impl State {
     pub(crate) fn stopped_retry_wire(&self, session_id: &str, canvas: Option<&ui::composer::CanvasRetry>) -> Option<model::acp::RetryWire> {
         let last = model::acp::queries::last_own_user_prompt(self.session.chat.acp.messages.get(session_id)?)?;
         let skills = model::acp::queries::wire_skills(last);
-        Some(model::acp::RetryWire {
-            display: last.blocks.clone(),
-            wire: ui::composer::retry_wire_blocks_with_notes(&last.blocks, &skills, &self.notes_of(session_id), canvas),
-        })
+        let wire = crate::crew::intro::hidden_wire(self, session_id, &last.blocks)
+            .unwrap_or_else(|| ui::composer::retry_wire_blocks_with_notes(&last.blocks, &skills, &self.notes_of(session_id), canvas));
+        Some(model::acp::RetryWire { display: last.blocks.clone(), wire })
     }
 
     /// The stopped dock's action: Sign in for a signed-out Codex chat opens the launcher;

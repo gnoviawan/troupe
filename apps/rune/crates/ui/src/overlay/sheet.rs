@@ -5,12 +5,14 @@
 //! `MobileSheet`; this is the shell it is built on. It slides in from its edge by its own size
 //! (`OverlayMotion::Sheet`) while the scrim fades.
 
-use rune::{Edge, El, col, row, text};
+use rune::{Edge, El, col, el, row, text};
 use theme::Tokens;
 
 use super::{Close, OverlayMotion, animate, scrim_animated};
+use crate::ThinBar as _;
 use crate::paint::shadows;
-use crate::type_::{TEXT_SM, TITLE_LG};
+use crate::shell::TOP_ROW;
+use crate::type_::{TEXT_SM, TEXT_XS_MEDIUM, TITLE_LG, sans};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SheetSide {
@@ -51,10 +53,15 @@ pub struct Sheet {
     side: SheetSide,
     title: String,
     description: Option<String>,
+    over: Option<El>,
     body: Vec<El>,
+    wire_body: Option<Box<dyn FnOnce(El) -> El>>,
     footer: Vec<El>,
     open: bool,
     close: Option<Close>,
+    pane: Option<f32>,
+    page: Option<(f32, f32)>,
+    touch: bool,
 }
 
 impl Sheet {
@@ -64,10 +71,15 @@ impl Sheet {
             side: SheetSide::Right,
             title: title.into(),
             description: None,
+            over: None,
             body: Vec::new(),
+            wire_body: None,
             footer: Vec::new(),
             open: false,
             close: None,
+            pane: None,
+            page: None,
+            touch: false,
         }
     }
     pub fn side(mut self, s: SheetSide) -> Self {
@@ -95,9 +107,120 @@ impl Sheet {
         self
     }
 
+    /// A side pane up to `width` px wide: a 44 px title bar like the page's own, then parts that
+    /// draw their own padding, 20 px at the sides like the bar and the foot. A line stands over
+    /// every part but the first. The page behind stays half visible.
+    pub fn pane(mut self, width: f32) -> Self {
+        self.pane = Some(width);
+        self
+    }
+
+    /// Stands between the title bar and the sections of a [`Sheet::pane`], and does not scroll.
+    pub fn over(mut self, e: El) -> Self {
+        self.over = Some(e);
+        self
+    }
+
+    /// What the scrolling part of a [`Sheet::pane`] does besides, such as asking for more at its end.
+    pub fn wire_body(mut self, wire: impl FnOnce(El) -> El + 'static) -> Self {
+        self.wire_body = Some(Box::new(wire));
+        self
+    }
+
+    /// Where the page's content starts, from the window's left and top edges. A [`Sheet::pane`]
+    /// then dims only that, at half, and leaves the rail and the page's title bar as they are.
+    pub fn page(mut self, left: f32, top: f32) -> Self {
+        self.page = Some((left, top));
+        self
+    }
+
+    /// A [`Sheet::pane`] over the whole of a phone's window: its bar is as tall as a phone page's,
+    /// with a page's title that starts where the sections' words do, and it has no line at its left.
+    pub fn touch(mut self, on: bool) -> Self {
+        self.touch = on;
+        self
+    }
+
     pub fn build(self, t: &Tokens, layer: &mut Vec<El>) {
         let (Some(close), true) = (self.close, self.open) else { return };
         let c = &t.colors;
+        // Where the window's caption buttons lie over the view, a sheet at the right edge starts
+        // under them: a pane's title bar ends before them, another sheet's words begin below. Its ✕ is
+        // pressed from 6 points above what is drawn (8 with a finger), and that part is below too.
+        let caption = crate::shell::caption_width();
+        if let Some(width) = self.pane {
+            let (high, font, line) = if self.touch {
+                (crate::mobile::HEADER, sans(16.0, 500.0, 24.0), 0.0)
+            } else {
+                (TOP_ROW, TEXT_XS_MEDIUM, 1.0)
+            };
+            let drag = || el().h(high).window_drag();
+            let bar = row()
+                .key("header")
+                .w_full()
+                .h(high)
+                .pl(20.0)
+                // The cross itself, not its button, ends where the parts do.
+                .pr(if caption > 0.0 { 0.0 } else { 11.0 })
+                .items_center()
+                .border_sides([0.0, 0.0, 1.0, 0.0], c.border)
+                .child(text(self.title.clone()).key("title").font(font).color(c.foreground).single_line().truncate().min_w(0.0))
+                .child(drag().grow(1.0))
+                .child(close.press(super::close_button(t, "Close", 28.0)).shrink_by(0.0))
+                .children((caption > 0.0).then(|| drag().ml(8.0).w(caption).min_w(caption)));
+            let body = col()
+                .key("body")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(rune::ScrollSpec { stick_bottom: false })
+                .children(self.body.into_iter().enumerate().flat_map(|(n, part)| {
+                    let line = || el().key(format!("rule-{n}")).h(0.5).w_full().shrink_by(0.0).fill(c.border).a11y_hidden();
+                    (n > 0).then(line).into_iter().chain([part])
+                }));
+            // Before the bar, whose box is another element.
+            let body = match self.wire_body {
+                Some(wire) => wire(body),
+                None => body,
+            };
+            let mut panel = col()
+                .key(format!("{}-dialog", self.key))
+                .role("dialog")
+                .label(self.title)
+                // Pinned like the sheets below, so it slides out by its own size too.
+                .pin(None, Some(0.0), Some(0.0), Some(0.0))
+                .w_full()
+                .max_w(width)
+                .fill(c.background)
+                .border_sides([0.0, 0.0, 0.0, line], c.border)
+                .child(bar)
+                .children(self.over)
+                .child(body.thin_bar(t));
+            if !self.footer.is_empty() {
+                panel = panel.child(
+                    row()
+                        .key("footer")
+                        .w_full()
+                        .px(20.0)
+                        .py(12.0)
+                        .gap(8.0)
+                        .border_sides([1.0, 0.0, 0.0, 0.0], c.border)
+                        .children(self.footer),
+                );
+            }
+            let slide = OverlayMotion::Sheet { edge: Edge::Trailing };
+            let panel = close.surface(animate(shadows(panel, &t.shadows.elevation_lg), slide, t));
+            let key = format!("{}-scrim", self.key);
+            layer.push(match self.page {
+                Some((left, top)) => {
+                    let dim = el().key(key).pin(Some(left), Some(top), Some(0.0), Some(0.0));
+                    animate(dim.fill(c.background.alpha(0.5)).a11y_hidden(), OverlayMotion::Scrim, t)
+                }
+                None => scrim_animated(t, key, c.overlay.alpha(0.5)),
+            });
+            layer.push(panel);
+            return;
+        }
         let mut header = col()
             .key("header")
             .w_full()
@@ -113,6 +236,9 @@ impl Sheet {
             SheetSide::Bottom => ([1.0, 0.0, 0.0, 0.0], [25.0, 24.0, 24.0, 24.0]),
             SheetSide::Left => ([0.0, 1.0, 0.0, 0.0], [24.0, 25.0, 24.0, 24.0]),
         };
+        let under = caption > 0.0 && matches!(self.side, SheetSide::Top | SheetSide::Right);
+        let drop = if under { TOP_ROW - 2.0 } else { 0.0 };
+        let pad = [pad[0] + drop, pad[1], pad[2], pad[3]];
         let mut panel = crate::paint::pad(col(), pad)
             .key(format!("{}-dialog", self.key))
             .role("dialog")
@@ -127,7 +253,10 @@ impl Sheet {
             panel = panel.child(row().key("footer").w_full().justify_end().gap(8.0).children(self.footer));
         }
         let button = close.press(super::close_button(t, "Close", 28.0));
-        panel = panel.child(row().key("corner").absolute(0.0, 10.0).w_full().pr(10.0).justify_end().child(button));
+        panel = panel.child(row().key("corner").absolute(0.0, 10.0 + drop).w_full().pr(10.0).justify_end().child(button));
+        if let Some(band) = crate::shell::caption_band().filter(|_| under) {
+            panel = panel.child(band.pin(Some(0.0), Some(0.0), Some(0.0), None));
+        }
         // Pinned to its edge with no wrapper around it, so it slides out by its own size too.
         let panel = match self.side {
             SheetSide::Left => panel.pin(Some(0.0), Some(0.0), None, Some(0.0)).w_frac(0.75).max_w(384.0),

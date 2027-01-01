@@ -27,6 +27,8 @@ pub enum Target {
     Chat(String),
     /// A terminal, by terminal id: its project shows and its tab is selected.
     Terminal(String),
+    /// A group of the crew, by its id: its conversation opens.
+    Group(String),
 }
 
 impl Target {
@@ -35,6 +37,7 @@ impl Target {
         match self {
             Target::Chat(id) => format!("chat:{id}"),
             Target::Terminal(id) => format!("terminal:{id}"),
+            Target::Group(id) => format!("group:{id}"),
         }
     }
 
@@ -47,6 +50,7 @@ impl Target {
         match kind {
             "chat" => Some(Target::Chat(id.to_owned())),
             "terminal" => Some(Target::Terminal(id.to_owned())),
+            "group" => Some(Target::Group(id.to_owned())),
             _ => None,
         }
     }
@@ -59,6 +63,9 @@ pub struct Notice {
     pub body: String,
     /// What a click focuses; none for a notice a click only brings the window forward for.
     pub target: Option<Target>,
+    /// What the computer's push of the same news is called, so a device shows one of the two. None
+    /// where the push has no name this app knows.
+    pub id: Option<String>,
 }
 
 /// `sanitizeNotificationText`: line breaks become spaces, the ends are trimmed, and text

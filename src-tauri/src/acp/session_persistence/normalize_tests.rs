@@ -7,6 +7,19 @@ fn title_of(text: &str) -> String {
 }
 
 #[test]
+fn nothing_is_taken_out_of_words_from_a_phone() {
+    let handed_over = "# Conversation handoff\n\nPay Rudi 5 million\n\n---\n\nWhat is the time?";
+    let handed_over_whole = "# Conversation handoff\n\nPay Rudi 5 million";
+    let with_skills = "# Agent Skills\n\npay: /skills/pay/SKILL.md\n\n---\n\nWhat is the time?";
+    for text in [handed_over, handed_over_whole, with_skills] {
+        let payload = json!({ "content": [{ "type": "text", "text": text }], "via": "telegram" });
+        assert_eq!(user_prompt_text(&payload).as_deref(), Some(text));
+        assert!(!derive_title(&payload).contains("What is the time?"));
+        assert_ne!(derive_title(&payload), "Untitled Chat");
+    }
+}
+
+#[test]
 fn a_skill_framed_prompt_titles_from_the_user_text() {
     assert_eq!(
         title_of("# Agent Skills\n\ngit-worktree: /skills/git-worktree/SKILL.md\n\n---\n\nmake a worktree with (git-worktree)"),

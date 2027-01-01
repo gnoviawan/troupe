@@ -92,11 +92,13 @@ pub(super) fn parse_steering_reply(
 }
 
 /// The driver side of [`AcpCommand::Steer`]: answer `promptRequired` locally
-/// when no steerable turn is open, otherwise send `_session/steering`.
+/// when no steerable turn is open, or another one than `only`, otherwise send
+/// `_session/steering`.
 pub(super) fn run_steer(
     cx: &ConnectionTo<Agent>,
     driver_state: &Arc<Mutex<DriverState>>,
     session_id: SessionId,
+    only: Option<String>,
     content: Vec<ContentBlock>,
     reply: oneshot::Sender<Result<SteerResult, String>>,
 ) {
@@ -107,13 +109,20 @@ pub(super) fn run_steer(
             state.active_turn_id(&session_id.0),
         )
     };
-    if !steerable {
+    let refusal = if !steerable {
+        Some("noRunningTurn")
+    } else if only.is_some() && only != turn_id {
+        Some("anotherTurn")
+    } else {
+        None
+    };
+    if let Some(reason) = refusal {
         log::debug!(
-            "[acp] session {} steer: no running turn, prompt required",
+            "[acp] session {} steer not sent, prompt required ({reason})",
             crate::logging::redact_session_id(&session_id.0)
         );
         let _ = reply.send(Ok(SteerResult::PromptRequired {
-            reason: Some("noRunningTurn".to_string()),
+            reason: Some(reason.to_string()),
         }));
         return;
     }
@@ -156,11 +165,13 @@ pub(super) fn run_steer(
 
 impl AcpManager {
     /// Send `content` into the running turn of `session_id`. Errors with
-    /// [`STEERING_UNSUPPORTED`] when the agent does not advertise steering.
+    /// [`STEERING_UNSUPPORTED`] when the agent does not advertise steering. The
+    /// driver compares `only`, so a turn that began meanwhile does not take it.
     pub(crate) async fn steer_prompt(
         &self,
         agent_id: &AgentId,
         session_id: SessionId,
+        only: Option<String>,
         content: Vec<ContentBlock>,
     ) -> Result<SteerResult, String> {
         if !supports_steering(&self.capabilities(agent_id)?) {
@@ -171,6 +182,7 @@ impl AcpManager {
         let tx = self.command_tx(agent_id)?;
         send_command(&tx, |reply| AcpCommand::Steer {
             session_id,
+            turn_id: only,
             content,
             reply,
         })

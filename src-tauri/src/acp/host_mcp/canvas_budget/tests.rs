@@ -255,3 +255,18 @@ async fn other_calls_keep_the_call_timeout() {
     .await;
     assert_eq!(vector, BASE);
 }
+
+/// Its size is not a layer's size, and it takes no smaller `scale`.
+#[tokio::test]
+async fn a_pdf_of_every_frame_gets_the_ceiling() {
+    let mounts = CanvasPersistence::default();
+    let budget = call_budget(
+        &mounts,
+        "none",
+        "engine.execute",
+        Some(&json!({"command": "file.exportFramesPdf", "params": {"cmyk": true}})),
+        BASE,
+    )
+    .await;
+    assert_eq!(budget, MAX_RENDER_BUDGET);
+}

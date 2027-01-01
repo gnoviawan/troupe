@@ -21,7 +21,7 @@ use crate::web::WsRelaySink;
 
 /// How long a steer waits for the agent's reply while the session's events
 /// are held. OpenCode answers in milliseconds.
-const STEER_REPLY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+pub(crate) const STEER_REPLY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// One `steer_prompt` request, already parsed by the carrier.
 pub struct SteerRequest {
@@ -35,6 +35,9 @@ pub struct SteerRequest {
 /// Why a steer was not delivered.
 #[derive(Debug)]
 pub enum SteerError {
+    /// A crew member works for a group in this chat, and only the host writes
+    /// there.
+    NotThePersonalChat,
     /// The session does not belong to the supplied live agent.
     NotOwned,
     /// The agent does not advertise steering.
@@ -57,6 +60,13 @@ pub async fn steer_turn(
         steer_id,
     } = request;
     let steer_id = steer_id.filter(|id| !id.is_empty());
+    if crate::crew::is_place_chat(&session_id.0) {
+        info!(
+            "[steer] refused: the host keeps crew chat {}",
+            crate::logging::redact_session_id(&session_id.0)
+        );
+        return Err(SteerError::NotThePersonalChat);
+    }
     match acp.owns_session(&agent_id, session_id.clone()).await {
         Ok(true) => {}
         Ok(false) => return Err(SteerError::NotOwned),
@@ -72,7 +82,7 @@ pub async fn steer_turn(
     let hold = (!ephemeral).then(|| relay.hold_for_steer(&session_id.0));
     let reply = tokio::time::timeout(
         STEER_REPLY_TIMEOUT,
-        acp.steer_prompt(&agent_id, session_id.clone(), content.clone()),
+        acp.steer_prompt(&agent_id, session_id.clone(), None, content.clone()),
     )
     .await;
     let result = match reply {
@@ -94,6 +104,12 @@ pub async fn steer_turn(
     let SteerResult::Injected { turn_id } = &result else {
         return Ok(result);
     };
+    if let Some(crew) = crate::crew::installed() {
+        crew.user_adds(&session_id.0, &content);
+    }
+    if let Some(rooms) = crate::crew::rooms::installed() {
+        rooms.person_adds(&session_id.0);
+    }
     let Some(hold) = hold else {
         return Ok(result);
     };

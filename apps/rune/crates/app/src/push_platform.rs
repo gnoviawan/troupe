@@ -274,6 +274,16 @@ pub(crate) mod bridge {
         })
     }
 
+    /// Whether the push called `id` came to this device while the page was open.
+    pub fn has_come(id: &str) -> bool {
+        call1("hasCome", &JsValue::from_str(id)).and_then(|come| come.as_bool()).unwrap_or(false)
+    }
+
+    /// The page itself shows `notice` for the news called `id`. It goes when the push comes.
+    pub fn is_shown(id: &str, notice: &JsValue) {
+        call2("isShown", &JsValue::from_str(id), notice);
+    }
+
     /// Subscribe to in-place `troupe:push-navigate` messages forwarded by `TROUPE_PUSH`.
     pub fn subscribe_navigate(inbox: Inbox, wake: Option<Waker>) {
         let cb = Closure::<dyn FnMut(String)>::new(move |text: String| {

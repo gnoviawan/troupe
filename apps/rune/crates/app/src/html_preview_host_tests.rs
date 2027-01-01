@@ -116,7 +116,7 @@ fn an_open_preview_polls_its_host_console_and_keeps_entries_in_order() {
         .sent
         .iter()
         .find_map(|c| match c {
-            Command::RawCall { call, kind, payload } if kind == "browser_tab_console" => Some((*call, payload.clone())),
+            Command::RawCall { call, kind, payload, .. } if kind == "browser_tab_console" => Some((*call, payload.clone())),
             _ => None,
         })
         .expect("console poll sent");

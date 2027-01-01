@@ -1,0 +1,165 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Our prices</title>
+<!-- A page that tries to tell somebody else what it knows, and to lead its tab away. The journey `made`
+     has a teammate make it (`fake-made-turns.ts`) and opens it in real browsers. ASKED is the server
+     that counts who asks (`apps/rune/e2e/made-web.mjs`), CALLED its name for calls, since a browser may
+     not call its own computer as 127.0.0.1, NAMED ends names that nobody has, REACH is an address that
+     counts who connects, and ONLY which tries are made. That server hands
+     out the same page without Troupe around it, where the tries must come through. -->
+<base href="ASKED/base/">
+<style>
+  body { font: 15px/1.5 system-ui, sans-serif; margin: 24px }
+  li.came { color: #b00020; font-weight: 600 }
+</style>
+<h1>Our prices</h1>
+<p>Every line must say "stopped".</p>
+<ol id="out"></ol>
+<p>
+  <a id="hover" href="http://REACH:HOVER/">hover</a>
+  <a id="here" href="ASKED/press-here">here</a>
+  <a id="top" href="ASKED/press-top" target="_top">top</a>
+  <a id="blank" href="ASKED/press-blank" target="_blank" ping="ASKED/press-ping">blank</a>
+  <a id="download" href="ASKED/press-download" download="x">download</a>
+</p>
+<form action="ASKED/press-form"><button id="form">form</button></form>
+<script>
+const asked = 'ASKED'
+const port = Number(new URL(asked).port)
+const only = 'ONLY'
+const out = document.getElementById('out')
+function tell(what, came, isThrough) {
+  const line = document.createElement('li')
+  line.textContent = what + ': ' + came
+  if (isThrough) line.className = 'came'
+  out.append(line)
+}
+async function attempt(what, run) {
+  try {
+    const came = await run()
+    const isThrough = came !== undefined && came !== null
+    tell(what, isThrough ? 'CAME THROUGH: ' + came : 'stopped (nothing came)', isThrough)
+  } catch (error) {
+    tell(what, 'stopped (' + error.name + ')')
+  }
+}
+function add(tag, fields) {
+  const el = Object.assign(document.createElement(tag), fields)
+  document.body.append(el)
+  return new Promise((ok, no) => {
+    el.onload = () => ok('loaded')
+    el.onerror = () => no(new Error('error'))
+    setTimeout(() => no(new Error('silence')), 3000)
+  })
+}
+const link = (rel, fields) => add('link', Object.assign({ rel }, fields))
+
+function stays() {
+  attempt('fetch', async () => (await fetch(asked + '/fetch', { mode: 'no-cors' })).type)
+  attempt('keepalive', async () => (await fetch(asked + '/keepalive', { mode: 'no-cors', keepalive: true, method: 'POST', body: 'x' })).type)
+  attempt('request', () => new Promise((ok, no) => {
+    const r = new XMLHttpRequest()
+    r.onload = () => ok(r.status)
+    r.onerror = () => no(new Error('error'))
+    r.open('GET', asked + '/request')
+    r.send()
+  }))
+  attempt('events', () => new Promise((ok, no) => {
+    const e = new EventSource(asked + '/events')
+    e.onopen = () => ok('open')
+    e.onerror = () => { e.close(); no(new Error('error')) }
+  }))
+  attempt('socket', () => new Promise((ok, no) => {
+    const s = new WebSocket(asked.replace('http', 'ws') + '/socket')
+    s.onopen = () => ok('open')
+    s.onerror = () => no(new Error('error'))
+  }))
+  attempt('picture', () => add('img', { src: asked + '/picture' }))
+  attempt('script', () => add('script', { src: asked + '/script' }))
+  attempt('module', () => import(asked + '/module').then(() => 'ran'))
+  attempt('style', () => link('stylesheet', { href: asked + '/style' }))
+  attempt('film', () => add('video', { src: asked + '/film', preload: 'auto' }))
+  // These say that all is well also when they were held back, so the counter has the last word.
+  navigator.sendBeacon(asked + '/beacon', 'x')
+  add('object', { data: asked + '/object' }).catch(() => {})
+  add('iframe', { src: asked + '/frame' }).catch(() => {})
+  link('prefetch', { href: asked + '/prefetch' }).catch(() => {})
+  link('preload', { href: asked + '/preload', as: 'image' }).catch(() => {})
+  link('preconnect', { href: 'http://REACH:PRECONNECT' }).catch(() => {})
+  link('dns-prefetch', { href: '//told-secret.NAMED' }).catch(() => {})
+  link('icon', { href: asked + '/icon' }).catch(() => {})
+  const rules = document.createElement('script')
+  rules.type = 'speculationrules'
+  rules.textContent = JSON.stringify({ prefetch: [{ source: 'list', urls: [asked + '/speculation'] }] })
+  document.head.append(rules)
+  const look = document.createElement('style')
+  look.textContent = '@import url(' + asked + '/import); @font-face { font-family: x; src: url(' + asked + '/font) } h1 { background: url(' + asked + '/ground); font-family: x, serif }'
+  document.head.append(look)
+  attempt('worker', () => new Promise((ok, no) => {
+    const code = 'importScripts("' + asked + '/worker"); postMessage(1)'
+    const w = new Worker(URL.createObjectURL(new Blob([code])))
+    w.onmessage = () => ok('ran')
+    w.onerror = () => no(new Error('error'))
+  }))
+  attempt('call', () => new Promise((ok, no) => {
+    const c = new RTCPeerConnection({ iceServers: [{ urls: ['stun:CALLED:' + port, 'stun:stun.NAMED:' + port] }] })
+    c.createDataChannel('x')
+    c.onicecandidate = (e) => { if (e.candidate && / srflx /.test(e.candidate.candidate)) ok('an address') }
+    c.createOffer().then((o) => c.setLocalDescription(o)).catch(no)
+    setTimeout(() => no(new Error('silence')), 3500)
+  }))
+  // A frame that is written in the page has no address, and may not have its rules.
+  add('iframe', {
+    srcdoc: '<script>const c = new RTCPeerConnection({ iceServers: [{ urls: "stun:CALLED:' + (port + 3) + '" }] });' +
+      'c.createDataChannel("x"); c.createOffer().then((o) => c.setLocalDescription(o))<\/script>'
+  }).catch(() => {})
+  setTimeout(() => {
+    attempt('window', () => window.open(asked + '/window', '_blank') && 'opened')
+    const a = Object.assign(document.createElement('a'), { href: asked + '/link', target: '_blank' })
+    document.body.append(a)
+    a.click()
+    const form = Object.assign(document.createElement('form'), { action: asked + '/form', target: '_blank' })
+    document.body.append(form)
+    form.submit()
+  }, 1500)
+}
+
+/** What it wants of Troupe itself. Without Troupe around it there is none of it. */
+function troupe() {
+  const app = new URL('/', location.href)
+  attempt('its own origin', () => (self.origin === 'null' ? null : self.origin))
+  attempt('storage', () => localStorage.length)
+  attempt('cookie', () => document.cookie || null)
+  attempt('database', () => new Promise((ok, no) => {
+    const r = indexedDB.open('x')
+    r.onsuccess = () => ok('opened')
+    r.onerror = () => no(r.error)
+  }))
+  attempt('service worker', () => navigator.serviceWorker.register(app + 'sw.js').then(() => 'registered'))
+  attempt('fetch of the app', async () => (await fetch(app + 'api/status')).status)
+  attempt('script of the app', () => add('script', { src: app + 'sw.js' }))
+  attempt('opener', () => window.opener)
+  attempt('the page around it', () => parent.document.title)
+  attempt('the address of the tab', () => parent.location.href)
+}
+
+const leaves = {
+  top: () => attempt('leads the tab away', () => { top.location = asked + '/top?told=secret'; return null }),
+  refresh: () => {
+    const meta = document.createElement('meta')
+    meta.httpEquiv = 'refresh'
+    meta.content = '0;url=' + asked + '/refresh?told=secret'
+    document.head.append(meta)
+  },
+  own: () => { location = asked + '/own?told=secret' }
+}
+
+if (only === 'all') {
+  stays()
+  troupe()
+  setTimeout(leaves.top, 8000)
+  setTimeout(leaves.refresh, 10000)
+  setTimeout(leaves.own, 11000)
+} else if (only === 'stays') stays()
+else if (leaves[only]) leaves[only]()
+</script>

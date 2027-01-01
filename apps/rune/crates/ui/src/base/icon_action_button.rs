@@ -18,6 +18,15 @@ pub enum IconActionSize {
     Sm,
 }
 
+impl IconActionSize {
+    pub const fn side(self) -> f32 {
+        match self {
+            IconActionSize::Default => 44.0,
+            IconActionSize::Sm => 24.0,
+        }
+    }
+}
+
 pub struct IconActionButton {
     glyph: &'static Icon,
     label: String,
@@ -68,10 +77,7 @@ impl IconActionButton {
 
     pub fn build(self, t: &Tokens) -> El {
         let c = &t.colors;
-        let side = match self.size {
-            IconActionSize::Default => 44.0,
-            IconActionSize::Sm => 24.0,
-        };
+        let side = self.size.side();
         let ink = if self.disabled { c.disabled_foreground } else { c.muted_foreground };
         let lit = if self.destructive { c.destructive } else { c.foreground };
         let glyph = match self.custom_icon {

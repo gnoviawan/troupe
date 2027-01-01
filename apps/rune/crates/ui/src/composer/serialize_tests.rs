@@ -253,6 +253,11 @@ fn a_retry_rebuilds_the_wire_from_a_sent_message_with_pills() {
             json!({ "type": "resource_link", "uri": "file:///w/README.md", "name": "README.md", "mimeType": "text/markdown" }),
         ]
     );
+    // What the block says of its words goes along.
+    let mut noted = display.clone();
+    noted[0]["_meta"] = json!({ "by": "somebody" });
+    let again = super::retry_wire_blocks(&noted, &[]);
+    assert_eq!((&again[0]["text"], &again[0]["_meta"]), (&wire[0]["text"], &noted[0]["_meta"]));
     // A message without pills goes again as it was, its blocks in their order.
     let plain = vec![json!({ "type": "text", "text": "Describe this:" }), image_block(), json!({ "type": "text", "text": "Answer briefly." })];
     assert_eq!(super::retry_wire_blocks(&plain, &[]), plain);

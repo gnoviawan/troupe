@@ -109,6 +109,7 @@ impl State {
         log::info!("{LOG} accepted");
         let draft = self.draft_mut(host);
         draft.edit = field::edit_of(&ui::composer::parse_display(&text));
+        draft.from_ai.push(text);
         let end = draft.edit.text.len();
         draft.edit.set_caret(end);
         // A suggestion that starts with a `/command` opens the slash menu, as typed text would.

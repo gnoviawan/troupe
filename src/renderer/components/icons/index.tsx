@@ -4,12 +4,14 @@ import {
   ArchiveIcon,
   ArchiveRestoreIcon,
   ArrowDown02Icon,
+  ArrowDownLeft02Icon,
   ArrowExpandIcon,
   ArrowLeft02Icon,
   ArrowLeftRightIcon,
   ArrowRight02Icon,
   ArrowUp02Icon,
   AtIcon,
+  BanknoteIcon,
   BellIcon,
   Bookmark02Icon,
   BotIcon,
@@ -18,6 +20,7 @@ import {
   Bug01Icon,
   Calendar01Icon,
   CalendarClockIcon,
+  CalendarXIcon,
   Camera01Icon,
   CancelCircleIcon,
   CanvasIcon,
@@ -44,6 +47,7 @@ import {
   Clock01Icon,
   CodeIcon,
   Comment01Icon,
+  CompassIcon,
   ComputerPhoneSyncIcon,
   ComputerTerminal01Icon,
   CopyIcon,
@@ -90,7 +94,9 @@ import {
   HistoryIcon,
   Home01Icon,
   HourglassIcon,
+  Idea01Icon,
   Image02Icon,
+  InboxIcon,
   InformationCircleIcon,
   KeyboardIcon,
   KeyRoundIcon,
@@ -106,6 +112,7 @@ import {
   Loading02Icon,
   LockIcon,
   MapsIcon,
+  Megaphone01Icon,
   Menu01Icon,
   MessageBlockedIcon,
   MessageQuestionIcon,
@@ -114,6 +121,8 @@ import {
   MinimizeIcon,
   MinusIcon,
   MonitorIcon,
+  MonitorSmartphoneIcon,
+  Moon02Icon,
   MoreHorizontalIcon,
   MusicNote01Icon,
   NetworkIcon,
@@ -144,6 +153,7 @@ import {
   ScissorsIcon,
   Search01Icon,
   SearchList01Icon,
+  Sent02Icon,
   ServerIcon,
   Settings01Icon,
   ShieldAlertIcon,
@@ -156,14 +166,19 @@ import {
   SquareArrowUpRightIcon,
   SquareTerminalIcon,
   StarIcon,
+  SunIcon,
   Tablet01Icon,
   Tag01Icon,
   TriangleAlertIcon,
   TypeIcon,
+  UnavailableIcon,
   Undo02Icon,
+  UnfoldMoreIcon,
   Unlink01Icon,
   Upload01Icon,
   UserIcon,
+  UserPlusIcon,
+  UsersIcon,
   Video01Icon,
   WholeWordIcon,
   Wifi01Icon,
@@ -237,6 +252,11 @@ export const Settings = hugeIcon('Settings', Settings01Icon)
 export const Download = hugeIcon('Download', Download01Icon)
 export const Upload = hugeIcon('Upload', Upload01Icon)
 export const User = hugeIcon('User', UserIcon)
+export const UserPlus = hugeIcon('UserPlus', UserPlusIcon)
+export const Users = hugeIcon('Users', UsersIcon)
+export const Sun = hugeIcon('Sun', SunIcon)
+export const Moon = hugeIcon('Moon', Moon02Icon)
+export const Lightbulb = hugeIcon('Lightbulb', Idea01Icon)
 export const X = hugeIcon('X', XIconData)
 export const Plus = hugeIcon('Plus', PlusIcon)
 export const Minus = hugeIcon('Minus', MinusIcon)
@@ -245,6 +265,7 @@ export const Eye = hugeIcon('Eye', EyeIcon)
 export const Grid3X3 = hugeIcon('Grid3X3', Grid3X3Icon)
 export const MessageOff = hugeIcon('MessageOff', MessageBlockedIcon)
 export const MessageSquare = hugeIcon('MessageSquare', MessageSquareIcon)
+export const Inbox = hugeIcon('Inbox', InboxIcon)
 export const Info = hugeIcon('Info', InformationCircleIcon)
 export const Sliders = hugeIcon('Sliders', SlidersHorizontalIcon)
 export const Bookmark = hugeIcon('Bookmark', Bookmark02Icon)
@@ -266,10 +287,12 @@ export const AlignLeft = hugeIcon('AlignLeft', AlignLeftIcon)
 export const Archive = hugeIcon('Archive', ArchiveIcon)
 export const ArchiveRestore = hugeIcon('ArchiveRestore', ArchiveRestoreIcon)
 export const ArrowDown = hugeIcon('ArrowDown', ArrowDown02Icon)
+export const ArrowDownLeft = hugeIcon('ArrowDownLeft', ArrowDownLeft02Icon)
 export const ArrowRight = hugeIcon('ArrowRight', ArrowRight02Icon)
 export const ArrowRightLeft = hugeIcon('ArrowRightLeft', ArrowLeftRightIcon)
 export const ArrowUp = hugeIcon('ArrowUp', ArrowUp02Icon)
 export const ArrowUpCircle = hugeIcon('ArrowUpCircle', CircleArrowUp02Icon)
+export const Ban = hugeIcon('Ban', UnavailableIcon)
 export const Bell = hugeIcon('Bell', BellIcon)
 export const Bot = hugeIcon('Bot', BotIcon)
 export const Braces = hugeIcon('Braces', BracesIcon)
@@ -287,6 +310,7 @@ export const ChevronUp = hugeIcon('ChevronUp', ChevronUpIcon)
 export const ChevronsDownUp = hugeIcon('ChevronsDownUp', ChevronsDownUpIcon)
 export const ChevronsLeft = hugeIcon('ChevronsLeft', ChevronsLeftIcon)
 export const ChevronsRight = hugeIcon('ChevronsRight', ChevronsRightIcon)
+export const ChevronsUpDown = hugeIcon('ChevronsUpDown', UnfoldMoreIcon)
 export const Circle = hugeIcon('Circle', CircleIcon)
 export const CircleDot = hugeIcon('CircleDot', CircleDotIcon)
 export const Clipboard = hugeIcon('Clipboard', ClipboardIcon)
@@ -375,6 +399,7 @@ export const Ruler = hugeIcon('Ruler', RulerIcon)
 export const Smartphone = hugeIcon('Smartphone', SmartPhone01Icon)
 export const Tablet = hugeIcon('Tablet', Tablet01Icon)
 export const Scissors = hugeIcon('Scissors', ScissorsIcon)
+export const Send = hugeIcon('Send', Sent02Icon)
 export const Server = hugeIcon('Server', ServerIcon)
 export const ShieldAlert = hugeIcon('ShieldAlert', ShieldAlertIcon)
 export const ShieldCheck = hugeIcon('ShieldCheck', ShieldCheckIcon)
@@ -449,9 +474,16 @@ export const ChatEdit = hugeIcon('ChatEdit', ChatEdit01Icon)
 export const SearchList = hugeIcon('SearchList', SearchList01Icon)
 export const Canvas = hugeIcon('Canvas', CanvasIcon)
 export const CalendarClock = hugeIcon('CalendarClock', CalendarClockIcon)
+export const CalendarX = hugeIcon('CalendarX', CalendarXIcon)
 export const Note = hugeIcon('Note', Note01Icon)
 // Drawn by the Rune client only: its icon catalog is generated from this module.
 export const Remote = hugeIcon('Remote', ComputerPhoneSyncIcon)
+
+// Crew settings glyphs.
+export const Banknote = hugeIcon('Banknote', BanknoteIcon)
+export const Compass = hugeIcon('Compass', CompassIcon)
+export const Megaphone = hugeIcon('Megaphone', Megaphone01Icon)
+export const MonitorSmartphone = hugeIcon('MonitorSmartphone', MonitorSmartphoneIcon)
 export const AtSign = hugeIcon('AtSign', AtIcon)
 export const Folder2 = hugeIcon('Folder2', Folder02Icon)
 export const QrCode = hugeIcon('QrCode', QrCodeIcon)

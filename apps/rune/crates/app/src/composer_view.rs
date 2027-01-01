@@ -31,6 +31,10 @@ pub(crate) fn placeholder(older: bool, stopped: bool, launching: Option<bool>, b
 
 /// The composer of `host`.
 pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El {
+    let member = match host {
+        Host::Chat(id) => s.crew_member_for_chat(id),
+        Host::Launcher(_) | Host::Group(_) | Host::Today => None,
+    };
     let draft = s.draft(host).unwrap_or(&s.session.composer.empty);
     if let Host::Chat(id) = host {
         s.session.chat.restore.note_draft(id, s.resumable_stop(id) && draft.edit.text.is_empty() && draft.attachments.is_empty());
@@ -38,26 +42,27 @@ pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El 
     s.session.composer.attach.shown.borrow_mut().push(host.clone());
     let busy = match host {
         Host::Chat(id) => s.chat_busy(id),
-        Host::Launcher(_) => false,
+        Host::Launcher(_) | Host::Group(_) | Host::Today => false,
     };
     // A stopped chat's field waits for Resume chat (`disabledPlaceholder`).
     let stopped = match host {
         Host::Chat(id) => crate::chat_notices::stopped_dock(s, t, id, place == Place::Phone),
-        Host::Launcher(_) => None,
+        Host::Launcher(_) | Host::Group(_) | Host::Today => None,
     };
     let closed = match host {
         Host::Chat(id) => s.session.chat.acp.sessions.get(id).is_some_and(|x| x.status == model::acp::types::SessionStatus::Closed),
-        Host::Launcher(_) => false,
+        Host::Launcher(_) | Host::Group(_) | Host::Today => false,
     };
     let codex = match host {
         Host::Chat(id) => s.session.chat.acp.sessions.get(id).and_then(|x| x.last_error.clone().flatten()).as_deref() == Some(crate::chat_lifecycle::CODEX_SIGNED_OUT),
-        Host::Launcher(_) => false,
+        Host::Launcher(_) | Host::Group(_) | Host::Today => false,
     };
     // The launcher waits while a chat starts: its own launch, or another project's.
     let launching = match host {
         Host::Launcher(id) => s.session.composer.launching.as_ref().map(|l| &l.project_id == id),
         // An empty chat starting again elsewhere, or a message on its way to another agent.
         Host::Chat(_) => s.composer_locked(host).then_some(true),
+        Host::Group(_) | Host::Today => None,
     };
     // An older chat opens read-only (`olderReadOnly`): its composer is off and says why.
     let older = matches!(host, Host::Chat(id) if s.session.chat.acp.is_older_chat(id));
@@ -66,7 +71,7 @@ pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El 
     let placeholder = placeholder(older, stopped.is_some() && !codex, launching, busy, narrow || place == Place::Phone);
     let (reopening, resuming) = match host {
         Host::Chat(id) => (s.chat_reopening(id), s.chat_resuming_shown(id)),
-        Host::Launcher(_) => (false, false),
+        Host::Launcher(_) | Host::Group(_) | Host::Today => (false, false),
     };
     // The agent's predicted next prompt takes the ordinary placeholder's place
     // (`ChatInputBar`'s placeholder): a read-only, stopped or starting chat keeps its own.
@@ -80,8 +85,10 @@ pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El 
         place,
         // A narrow pane also holds the mode chip in the card, a phone's suggestion its Use button
         // and its reopening chat when a queued prompt goes: none leaves the prompt a readable line.
+        // A teammate's box is two lines on a computer, as a group's and Today's are.
         one_row: match place {
             Place::Start => false,
+            Place::Chat if member.is_some() => false,
             Place::Chat => !narrow && !draft.has_content(),
             Place::Phone => suggestion.is_none() && !draft.has_content() && !(reopening && !queue.is_empty()),
         },
@@ -97,7 +104,8 @@ pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El 
                 // A clean stop keeps its field: the first keystroke resumes it.
                 // One starting again elsewhere, or on another agent, keeps the draft it sent until
                 // the new chat takes its tab: edits made meanwhile would be lost.
-                Host::Chat(id) => !s.session.chat.loaded.contains(id) || older || s.chat_waits_for_resume(id) || s.composer_locked(host),
+                Host::Chat(id) => !s.session.chat.loaded.contains(id) || older || (s.chat_waits_for_resume(id) && member.is_none()) || s.composer_locked(host),
+                Host::Group(_) | Host::Today => false,
             },
         placeholder: if suggestion.is_some() { String::new() } else { placeholder.to_owned() },
         agent: s.agent_label(host),
@@ -117,11 +125,13 @@ pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El 
         menu_in_page: false,
         add_open: draft.add_open,
         tools_open: draft.tools_open,
+        skills: s.box_skills(host),
         // The composer flies from the launcher or the start screen into the chat. A closed tab
         // is no launch: the composer that shows next is in its place at once.
         matched: match host {
             _ if ui::workspace::tab_closed(&s.session.workspace) => None,
             Host::Launcher(id) => Some(morph_id(id)),
+            Host::Group(_) | Host::Today => None,
             Host::Chat(id) => s.session.composer.morphed.get(id).map(|project| morph_id(project)).or_else(|| crate::chat_start::morph_id(s, id)),
         },
         queue,
@@ -130,7 +140,7 @@ pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El 
         queue_announcement: draft.queue_announcement.clone(),
         queue_steer_joins_turn: match host {
             Host::Chat(id) => (!closed).then(|| s.session.chat.acp.session_can_steer(id)),
-            Host::Launcher(_) => None,
+            Host::Launcher(_) | Host::Group(_) | Host::Today => None,
         },
         resuming,
         // Prompt recall is off on the phone (`enabled: !isMobileShell`).
@@ -150,11 +160,35 @@ pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El 
             }
             // On the desktop [`launcher`] draws it under the composer.
             Host::Launcher(id) => s.launcher_worktree_card(t, id).filter(|_| place == Place::Phone).into_iter().collect(),
+            Host::Group(_) | Host::Today => Vec::new(),
         },
         mode: s.mode_view(host).map(|mode| ui::composer::controls::ModeView { disabled: older || starting, ..mode }),
         usage: s.usage_view(host),
+        strips: crate::crew::new_topic::strips(s, t, host, place == Place::Phone),
+        holds: s.topic_waits(host),
         cta: s.launcher_update_cta(t, host, place == Place::Phone),
+        talk: match (member, host) {
+            (Some(member), Host::Chat(id)) => Some(s.crew_talk(member, id, place == Place::Phone)),
+            _ => None,
+        },
     };
+    if member.is_some() {
+        spec.mode = None;
+    }
+    // A member's home chat names the member and their folder in Code too, where the composer
+    // keeps its mode and its context. What a member runs on and works with is in About them.
+    let home = match host {
+        Host::Chat(id) => member.or_else(|| s.crew_home_member(id)),
+        Host::Launcher(_) | Host::Group(_) | Host::Today => None,
+    };
+    if let Some(home) = home {
+        spec.foot = view::Foot::Member { name: home.name.clone() };
+        (spec.agent, spec.agent_visual, spec.agents, spec.agent_open) = (None, None, Vec::new(), false);
+        (spec.switch, spec.selector) = (None, None);
+        if ordinary && spec.suggestion.is_none() {
+            spec.placeholder = format!("Message {}", home.name);
+        }
+    }
     // A field that takes no input offers nothing (`enabled: !disabled`).
     if spec.disabled && spec.suggestion.is_some() {
         spec.suggestion = None;

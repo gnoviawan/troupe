@@ -9,12 +9,13 @@
 use super::moves::MOVE_FAILED;
 use super::{hired, log_turn, now, target, RoomsEngine};
 use crate::crew::rooms::model::{
-    turn_of_chat_turn, Cause, End, HandedOff, Refused, RoomError, Target, Turn, TurnState,
-    MAX_ASK_BYTES, MAX_TITLE_CHARS, OWN_HOP_CAP,
+    is_engine_turn, turn_of_chat_turn, Cause, End, HandedOff, Refused, RoomError, Target, Turn,
+    TurnState, MAX_ASK_BYTES, MAX_TITLE_CHARS, OWN_HOP_CAP,
 };
 use crate::crew::rooms::sink::{EndedWork, How};
 use crate::crew::rooms::store::{Ask, Scope};
 use crate::crew::rooms::text;
+use crate::crew::rooms::works::send_works;
 use crate::crew::{CrewError, CrewGroup, CrewMember, CrewState};
 
 /// Why a hand-off was not even looked at. One the limits turned down is a
@@ -28,7 +29,8 @@ pub enum HandOffError {
     LostTurn,
     /// It is, or may be, for a group that the new turn would not be in.
     GroupWork,
-    /// A sub-agent that works for such a group runs in the chat's agent and
+    /// A sub-agent that works for such a group, or for others who ask more
+    /// strictly than the new turn would, runs in the chat's agent and
     /// may be who asks.
     GroupHelper,
     Room(RoomError),
@@ -66,7 +68,7 @@ impl std::fmt::Display for HandOffError {
                  group",
             ),
             Self::GroupHelper => f.write_str(
-                "a sub-agent in this chat still does work of a group, and Troupe cannot tell \
+                "a sub-agent in this chat still does other work, and Troupe cannot tell \
                  whether it or you asked, so nothing was handed off; this works again once that \
                  sub-agent has ended, so try again then, do it yourself, or tell the user",
             ),
@@ -96,7 +98,7 @@ impl From<rusqlite::Error> for HandOffError {
 }
 
 impl RoomsEngine {
-    /// The member whose home chat is `chat` asks the member `to`, by id or
+    /// The member whose chat is `chat` asks the member `to`, by id or
     /// name, to do `message`. Answers at once; a refused hand-off is an
     /// answer too.
     pub fn hand_off(
@@ -108,7 +110,7 @@ impl RoomsEngine {
     ) -> Result<HandedOff, HandOffError> {
         let asker = self
             .crew
-            .member_of_chat(chat)
+            .member_working_in(chat)
             .ok_or(HandOffError::NotAMemberChat)?;
         self.crew.writable()?;
         if !self.is_open() {
@@ -118,9 +120,7 @@ impl RoomsEngine {
         let root = running.root.clone().ok_or(HandOffError::LostTurn)?;
         let goes_on = running.turn != root;
         let crew = self.crew.state();
-        let asker = crew
-            .member(asker.as_str())
-            .ok_or(HandOffError::NotAMemberChat)?;
+        let asker = crew.member(&asker.id).ok_or(HandOffError::NotAMemberChat)?;
         let to = named(&crew, to.trim())?;
         if to.id == asker.id {
             return Err(invalid("you cannot hand work to yourself; do it now").into());
@@ -161,7 +161,7 @@ impl RoomsEngine {
                 }
                 Some(_) => return Err(HandOffError::NoTurn),
                 // A group's turn whose group is gone.
-                None if is_group_turn(&root) => return Err(HandOffError::NoTurn),
+                None if is_engine_turn(&root) => return Err(HandOffError::NoTurn),
                 None => self.store.open_own_turn(
                     target(&crew, &asker.id)?,
                     chat,
@@ -178,12 +178,30 @@ impl RoomsEngine {
                 return Err(HandOffError::NoTurn);
             }
             let group = group_of(&crew, &from)?;
+            let barred = barred(group, asker, to);
+            // A turn that ended has no more reply that could say it instead,
+            // and nobody outside the group gets one.
+            let answers = from.state == TurnState::Running && barred != Some(Refused::NotInGroup);
+            if answers && self.store.waits_for(&from)?.as_ref() == Some(&to.id) {
+                log::info!(
+                    "[crew-rooms] turn {} of {} may not go back to {}, who waits for it",
+                    from.id,
+                    asker.id,
+                    to.id
+                );
+                return Ok(HandedOff {
+                    turn: None,
+                    refused: Some(Refused::WaitsForYou),
+                    left: self.store.hand_offs_left(&from, hop_cap(group))?,
+                    dropped: Vec::new(),
+                });
+            }
             let ask = Ask {
                 target: target(&crew, &to.id)?,
                 title,
                 message,
                 chat_turn: &running.turn,
-                barred: barred(group, asker, to),
+                barred,
             };
             let handed = self.store.hand_off(&from, ask, hop_cap(group), now())?;
             (from, handed)
@@ -239,6 +257,9 @@ impl RoomsEngine {
         };
         log_turn("queued", &turn);
         self.send_changes(&changed);
+        if let Err(error) = self.jobs_may_hand_off(&cap.request_id) {
+            log::warn!("[crew-rooms] a work still stands still after its limit: {error}");
+        }
         self.wake();
         Ok(turn)
     }
@@ -261,22 +282,26 @@ impl RoomsEngine {
     }
 
     /// Marks the work in `scope` that [`Self::end_open`] does not cancel: that
-    /// of the members' own turns and of turns that ended and go on. Answers
-    /// its chats and first turns.
+    /// of the members' own turns, of turns that ended and go on, and late work.
+    /// Answers its chats and first turns.
     fn stop_works(&self, scope: Scope<'_>) -> rusqlite::Result<Vec<(String, String)>> {
+        if let Scope::Job { work, answers_on } = scope {
+            return self.stop_works_of(work, answers_on);
+        }
         let mut works = Vec::new();
         // Under the lock: what such a turn hands off is stored before this
         // and stops too, or is refused.
         let _active = self.active.lock();
         for (chat, root) in self.sink.open_works() {
+            if self.is_late_in_scope(&chat, scope)? {
+                self.sink.stop(&chat, &root);
+                works.push((chat, root));
+                continue;
+            }
             let Some(turn) = self.turn_of(&chat, &root)? else {
                 continue;
             };
-            // Its end may not be saved yet while the chat goes on with it.
-            let waited_for = turn.state == TurnState::Running
-                && !turn.is_own()
-                && !self.sink.goes_on(&chat, &root);
-            if !waited_for && self.store.is_in(scope, &turn)? {
+            if !self.waits_for(&turn, &chat, &root) && self.store.is_in(scope, &turn)? {
                 self.sink.stop(&chat, &root);
                 works.push((chat, root));
             }
@@ -284,9 +309,16 @@ impl RoomsEngine {
         Ok(works)
     }
 
+    /// Whether the engine waits for `turn`, which began the work `root` of
+    /// `chat`, and so cancels it itself. Its end may not be saved yet while the
+    /// chat goes on with it.
+    pub(super) fn waits_for(&self, turn: &Turn, chat: &str, root: &str) -> bool {
+        turn.state == TurnState::Running && !turn.is_own() && !self.sink.goes_on(chat, root)
+    }
+
     /// The row of the turn `root` of `chat`: one of the engine's, or one that
     /// began in the member's own chat and handed work off.
-    fn turn_of(&self, chat: &str, root: &str) -> rusqlite::Result<Option<Turn>> {
+    pub(super) fn turn_of(&self, chat: &str, root: &str) -> rusqlite::Result<Option<Turn>> {
         if let Some(id) = turn_of_chat_turn(root) {
             if let Some(turn) = self.store.turn(id)? {
                 return Ok(Some(turn));
@@ -296,11 +328,27 @@ impl RoomsEngine {
     }
 
     /// A retry is refused where nobody could be told about it: outside its
-    /// request's limits, or in a member's own chat.
+    /// request's limits, or in a member's own chat. Late work has no text that
+    /// could be sent again, and what follows a round is on the card of its job.
     pub(super) fn check_retry(&self, turn: &Turn) -> Result<(), RoomError> {
+        if turn.work_id.is_some() {
+            return Err(RoomError::TurnState(
+                "this is a round of a job; let the job go on from its card",
+            ));
+        }
         if turn.is_own() {
             return Err(RoomError::TurnState(
                 "this turn began in the member's own chat; write there again",
+            ));
+        }
+        if turn.follows.is_some() {
+            return Err(RoomError::TurnState(
+                "nobody asked for this; it only went on with an earlier turn",
+            ));
+        }
+        if turn.quiet {
+            return Err(RoomError::TurnState(
+                "the member had only heard the message, and nothing of this turn is shown",
             ));
         }
         let capped = self.store.is_capped(&turn.request_id)?;
@@ -321,27 +369,47 @@ impl RoomsEngine {
         let done = self
             .end_own_turns()
             .and_then(|()| self.tell_askers(crew))
-            .and_then(|()| self.tell_limits(crew));
+            .and_then(|()| self.tell_limits(crew))
+            .and_then(|()| self.see_to_answers(crew));
         if let Err(error) = &done {
             log::warn!("[crew-rooms] what follows the ended turns was not saved: {error}");
         }
         done.is_ok()
     }
 
-    /// Ends the rows of the turns that ended in the members' own chats, and
-    /// stops what a cancelled turn asked for.
+    /// Ends the rows of the turns that ended in the members' own chats, stops
+    /// what a cancelled turn asked for, and tells the jobs that go on there.
     fn end_own_turns(&self) -> rusqlite::Result<()> {
         let mut done = Ok(());
-        for ended in self.sink.take_ended() {
-            match self.end_work(&ended) {
-                Ok(true) => {}
-                Ok(false) => self.sink.keep_ended(ended),
-                Err(error) => {
-                    self.sink.keep_ended(ended);
-                    done = Err(error);
+        let mut kept: Vec<EndedWork> = Vec::new();
+        let mut left = self.sink.take_ended().into_iter();
+        while let Some(mut ended) = left.next() {
+            if ended.followed {
+                match self.end_work(&ended) {
+                    Ok(is_saved) => ended.followed = !is_saved,
+                    Err(error) => done = Err(error),
                 }
             }
+            // The chat went on with it since: only its last end counts, unless a
+            // person stopped it before.
+            let mut later = left.as_slice().iter();
+            let is_same = |other: &EndedWork| other.chat == ended.chat && other.root == ended.root;
+            if ended.how != How::Cancelled && later.any(|other| !other.heard && is_same(other)) {
+                ended.heard = true;
+            }
+            // In order: a job hears of no turn before it heard of the one before.
+            let waits = |other: &EndedWork| other.chat == ended.chat && !other.heard;
+            if !ended.heard && !kept.iter().any(waits) {
+                ended.heard = self.job_hears(&ended).unwrap_or_else(|error| {
+                    log::warn!("[crew-rooms] a work did not hear of a turn's end: {error}");
+                    false
+                });
+            }
+            if ended.followed || !ended.heard {
+                kept.push(ended);
+            }
         }
+        self.sink.keep_ended(kept);
         done
     }
 
@@ -355,6 +423,7 @@ impl RoomsEngine {
                 How::Done => End::Done(None),
                 How::Cancelled => End::Stopped,
                 How::Failed => End::Failed("turn_failed"),
+                How::InCircles(times) => End::InCircles(times),
                 How::MoveFailed => End::Failed(MOVE_FAILED),
             };
             let saved = self
@@ -387,6 +456,17 @@ impl RoomsEngine {
         loop {
             let mut skipped = false;
             for asker in self.store.to_tell()? {
+                // First a job there hears how it ended: the answers are its
+                // next round.
+                let chat = asker.chat_id.as_ref();
+                // The transcript waits two hours for a round, which may take
+                // longer.
+                let is_open = |chat: &String| {
+                    asker.work_id.is_some() && self.sink.open_root(chat) == asker.chat_turn_id
+                };
+                if chat.is_some_and(|chat| is_open(chat) || self.sink.has_unheard(chat)) {
+                    continue;
+                }
                 let Some(member) = still_there(crew, &asker) else {
                     self.store.tell_nobody(&asker.id)?;
                     skipped = true;
@@ -420,13 +500,25 @@ impl RoomsEngine {
         Ok(())
     }
 
-    fn queued(&self, turn: &Turn) {
+    pub(super) fn queued(&self, turn: &Turn) {
         log_turn("queued", turn);
         self.send_changes(std::slice::from_ref(turn));
+        if let Some(work) = &turn.work_id {
+            send_works(
+                &self.relay,
+                &self.store,
+                std::slice::from_ref(work),
+                Vec::new(),
+            );
+        }
     }
 
-    /// What the agent reads, and what the chat's transcript keeps.
-    pub(super) fn texts(&self, turn: &Turn) -> Result<(String, String), &'static str> {
+    /// What the agent reads in `chat`, and what its transcript keeps. The agent
+    /// gets the whole request also when it is tried again, because nobody can
+    /// know what it kept of the first try; the transcript has it already. A chat
+    /// that did not get the first try, or has nothing of the work the turn goes
+    /// on with, is told all of it.
+    pub(super) fn texts(&self, turn: &Turn, chat: &str) -> Result<(String, String), &'static str> {
         let unreadable = |error: rusqlite::Error| {
             log::warn!("[crew-rooms] turn {} could not be read: {error}", turn.id);
             "turn_failed"
@@ -438,7 +530,12 @@ impl RoomsEngine {
             .store
             .hand_offs_left(turn, hop_cap(group))
             .map_err(unreadable)?;
-        let may_ask = text::may_ask(left, &askable(&crew, group, &turn.member_id));
+        let waits = self.store.waits_for(turn).map_err(unreadable)?;
+        let mut others = askable(&crew, group, &turn.member_id);
+        others.retain(|other| waits.as_ref() != Some(&other.id));
+        let may_ask = text::may_ask(left, &others);
+        let round = self.round_of(turn).map_err(unreadable)?;
+        let job = (turn.cause == Cause::Message).then(|| self.job_text(chat));
         let (told, record) = match turn.cause {
             Cause::Message => {
                 let message = self
@@ -450,7 +547,14 @@ impl RoomsEngine {
                     Some(name) => text::message_text(name, &message),
                     None => message,
                 };
-                (text::hand_offs_block(&[&may_ask]), record)
+                let by_routine = text::by_routine(turn);
+                let who_answers = self
+                    .who_answers_text(turn, chat, &crew, group)
+                    .map_err(unreadable)?;
+                let mut lines: Vec<&str> = by_routine.as_deref().into_iter().collect();
+                lines.push(&may_ask);
+                lines.extend(who_answers.as_deref());
+                (text::hand_offs_block(&lines), record)
             }
             Cause::Handoff => (
                 text::hand_offs_block(&[&text::asked_by(turn), &may_ask]),
@@ -458,14 +562,21 @@ impl RoomsEngine {
             ),
             Cause::Replies => {
                 let answers = self.store.reported_by(turn).map_err(unreadable)?;
-                (
-                    format!(
-                        "{}\n{}",
-                        text::hand_offs_block(&[text::ANSWERS_ARE_IN, &may_ask]),
-                        text::answers(&answers)
+                match &round {
+                    // Nothing was handed off before it.
+                    Some(round) if answers.is_empty() => (
+                        text::hand_offs_block(&[&may_ask]),
+                        text::round_text(name, &round.work),
                     ),
-                    text::replies_text(name, &answers),
-                )
+                    _ => (
+                        format!(
+                            "{}\n{}",
+                            text::hand_offs_block(&[text::answers_are_in(group), &may_ask]),
+                            text::answers(&answers)
+                        ),
+                        text::replies_text(name, &answers),
+                    ),
+                }
             }
             Cause::Cap => {
                 let answers = self.store.reported_by(turn).map_err(unreadable)?;
@@ -484,21 +595,60 @@ impl RoomsEngine {
                 text::go_on_text(name, turn.hop_cap.saturating_sub(turn.hop)),
             ),
         };
-        let Some(group) = group else {
-            return Ok((format!("{told}\n{record}"), record));
+        let about = match group {
+            Some(group) => {
+                let topic = self.topic_text(turn, chat).map_err(unreadable)?;
+                let missed = self
+                    .store
+                    .recent(turn, chat, text::MAX_RECENT)
+                    .map_err(unreadable)?;
+                let also_asked = if turn.may_pass {
+                    // Who decides by itself is told more of them, below.
+                    Vec::new()
+                } else {
+                    self.store.also_asked(turn, chat).map_err(unreadable)?
+                };
+                let block = text::group_block(group, &missed, &also_asked);
+                format!("{topic}{block}\n")
+            }
+            None => String::new(),
         };
-        let recent = self
-            .store
-            .recent(turn, text::MAX_RECENT)
-            .map_err(unreadable)?;
-        let block = text::group_block(group, &crew, &recent);
-        Ok((format!("{block}\n{told}\n{record}"), record))
+        let first = self.store.goes_on_with(turn, chat).map_err(unreadable)?;
+        let first = match first {
+            Some(first) => self.first_request(&first, name).map_err(unreadable)?,
+            None => String::new(),
+        };
+        let job = round.as_ref().map(text::round_block).or(job.flatten());
+        let job = job.map_or_else(String::new, |job| format!("{job}\n"));
+        let content = format!("{about}{first}{job}{told}\n{record}");
+        let tried_in = self.store.tried_in(turn).map_err(unreadable)?;
+        if tried_in.as_deref() != Some(chat) {
+            return Ok((content, record));
+        }
+        let again = text::hand_offs_block(&[text::TRY_AGAIN]);
+        Ok((format!("{again}\n{content}"), text::tried_again_text(name)))
     }
-}
 
-/// Whether `root` has the form of the id of a turn the engine started.
-fn is_group_turn(root: &str) -> bool {
-    turn_of_chat_turn(root).is_some_and(|id| uuid::Uuid::parse_str(id).is_ok())
+    /// What `first`, which began the work, was asked, for a chat without it.
+    /// Empty for work of the member's own chat, whose text is only there.
+    fn first_request(&self, first: &Turn, group: Option<&str>) -> rusqlite::Result<String> {
+        let asked = match first.cause {
+            Cause::Handoff => {
+                let from = text::asked_by(first);
+                let block = text::hand_offs_block(&[text::NOT_IN_THIS_CHAT, &from]);
+                format!("{block}\n{}\n", text::hand_off_text(group, first))
+            }
+            _ => match (self.store.message_text(&first.request_id)?, group) {
+                (Some(message), Some(group)) => format!(
+                    "{}\n{}\n",
+                    text::hand_offs_block(&[text::NOT_IN_THIS_CHAT]),
+                    text::message_text(group, &message)
+                ),
+                _ => String::new(),
+            },
+        };
+        Ok(asked)
+    }
 }
 
 fn invalid(message: impl Into<String>) -> RoomError {
@@ -523,7 +673,10 @@ fn named<'a>(crew: &'a CrewState, to: &str) -> Result<&'a CrewMember, RoomError>
 }
 
 /// The group `turn` belongs to, if any.
-fn group_of<'a>(crew: &'a CrewState, turn: &Turn) -> Result<Option<&'a CrewGroup>, CrewError> {
+pub(super) fn group_of<'a>(
+    crew: &'a CrewState,
+    turn: &Turn,
+) -> Result<Option<&'a CrewGroup>, CrewError> {
     let Some(id) = &turn.group_id else {
         return Ok(None);
     };
@@ -549,7 +702,7 @@ pub(super) fn check_group(crew: &CrewState, turn: &Turn) -> Result<(), RoomError
 }
 
 /// How many hand-offs in a row a request takes.
-fn hop_cap(group: Option<&CrewGroup>) -> u32 {
+pub(super) fn hop_cap(group: Option<&CrewGroup>) -> u32 {
     group.map_or(OWN_HOP_CAP, |group| u32::from(group.hop_cap))
 }
 
@@ -580,7 +733,7 @@ fn askable<'a>(
 }
 
 /// The member of `turn`, unless that hire was let go or left the group.
-fn still_there(crew: &CrewState, turn: &Turn) -> Option<Target> {
+pub(super) fn still_there(crew: &CrewState, turn: &Turn) -> Option<Target> {
     let member = hired(crew, turn)?;
     let group = group_of(crew, turn).ok()?;
     if group.is_some_and(|group| !group.members.contains(&member.id)) {

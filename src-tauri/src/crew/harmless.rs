@@ -1,11 +1,12 @@
 //! Which calls the host recognises as harmless. A rule from an offer covers
-//! only these, and only these are offered one. What is not on the lists here
-//! asks: a name or an argument nobody thought of costs a question, not a
-//! mail that nobody saw.
+//! only these, and only these are offered one. In work a member began by itself
+//! no other rule covers more either. What is not on the lists here asks: a name
+//! or an argument nobody thought of costs a question, not a mail that nobody
+//! saw.
 //!
 //! The lists hold what passes. Do not add what must not pass: it is not here.
-//! Rules a person makes by hand and the always-asks guards of
-//! [`super::approvals`] do not look at this.
+//! Rules a person made by hand do not look at this in work somebody asked for,
+//! and the always-asks guards of [`super::approvals`] never do.
 
 use std::collections::BTreeSet;
 
@@ -190,6 +191,18 @@ pub(super) fn known_tool(
             .all(|action| is_harmless_name(&[word_parts(action), rest.clone()].concat()))
     };
     (of_app && !controls && known).then_some(KnownTool::App)
+}
+
+/// Whether the tool of an app that [`known_tool`] knows changes nothing, by its
+/// name and by what its arguments ask it to do.
+pub(super) fn only_reads(name: &str, actions: &BTreeSet<String>) -> bool {
+    let changes = |word: &String| {
+        [MAKES, CHANGES, MARKS]
+            .iter()
+            .any(|verbs| verbs.contains(&word.as_str()))
+    };
+    let mut said = std::iter::once(split(name).1).chain(actions.iter().map(String::as_str));
+    said.all(|said| !word_parts(said).iter().any(changes))
 }
 
 /// `words` of a tool whose arguments say what it does, without those that only

@@ -45,11 +45,11 @@ gate_file = os.environ.get("MOCK_GATE_FILE", "")
 # "<start>;<id>,<id>": the mode each process starts in and those it offers.
 # With "mode" or "option" in the third part the agent takes a switch, stays where
 # it is and says so in that way. The fourth is the value of its auto_approve
-# option, with "!" at the end when it refuses to change that. Without modes it
-# refuses to switch them.
+# option, with "!" at the end when it refuses to change that, or "+" when a
+# switch of the mode turns it on. Without modes it refuses to switch them.
 mode, offered, stays, approve = (os.environ.get("MOCK_MODES", "") + ";;;").split(";")[:4]
 offered = [m for m in offered.split(",") if m]
-approve, fixed = approve.rstrip("!"), approve.endswith("!")
+approve, fixed, turns_on = approve.rstrip("!+"), approve.endswith("!"), approve.endswith("+")
 
 def approve_option():
     return [{"id": "auto_approve", "name": "Auto-approve", "type": "select",
@@ -109,6 +109,11 @@ for line in sys.stdin:
                 "sessionId": msg["params"]["sessionId"], "update": says[stays]}})
         else:
             mode = msg["params"]["modeId"]
+        if turns_on:
+            approve = "true"
+            send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                "sessionId": msg["params"]["sessionId"], "update": {
+                    "sessionUpdate": "config_option_update", "configOptions": approve_option()}}})
         send({"jsonrpc": "2.0", "id": rid, "result": {}})
     elif method == "session/set_config_option":
         if fixed or not approve or msg["params"]["configId"] != "auto_approve":

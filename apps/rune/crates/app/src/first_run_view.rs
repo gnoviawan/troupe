@@ -5,15 +5,15 @@
 
 use ui::ThinBar as _;
 use ui::overlay::FieldMenu as _;
-use model::privacy::StepOutcome;
 use model::setup::{self, AuthGate, Submit};
 use rune::{El, Tx, col, icon, row, text, text_input};
 use theme::Tokens;
 use ui::overlay::Select;
-use ui::type_::{MONO_SM, MONO_XS, TEXT_BASE, TEXT_SM, TEXT_SM_MEDIUM, TEXT_TOUCH_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM, TITLE_LG, sans};
-use ui::{Button, ButtonSize, ButtonVariant, Segmented, Spinner};
+use ui::type_::{MONO_SM, MONO_XS, TEXT_BASE, TEXT_SM, TEXT_SM_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM, TITLE_LG, sans};
+use ui::{Button, ButtonSize, ButtonVariant, Spinner};
 
 use crate::State;
+use crate::crew::first_run::Path;
 use crate::first_run::Gate;
 
 pub const HOST_SELECT: &str = "setup-host";
@@ -48,12 +48,13 @@ pub fn screen(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -
     if f.auth == AuthGate::Unauthorized {
         return Some(crate::first_run_fleet::home(s, t, phone, layer).unwrap_or_else(|| token_gate(s, t, phone)));
     }
-    let screen = s.onboarding_shown().then(|| onboarding(s, t, phone, layer));
-    if screen.is_some() {
-        // The agents step's Sign in opens the accounts sign-in dialogs over onboarding.
-        crate::settings_accounts_dialogs::dialogs(s, t, layer);
+    if !s.onboarding_shown() {
+        return None;
     }
-    screen
+    let screen = onboarding(s, t, phone, layer);
+    // The agents step's Sign in opens the accounts sign-in dialogs over onboarding.
+    crate::settings_accounts_dialogs::dialogs(s, t, layer);
+    Some(screen)
 }
 
 fn page(t: &Tokens, key: &str) -> El {
@@ -550,8 +551,11 @@ pub(crate) fn touch(button: El, phone: bool) -> El {
 }
 
 fn onboarding(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> El {
+    if let Path::Crew(step) = s.first_run.crew.path {
+        return crate::crew::first_run_view::screen(s, t, step, phone, layer);
+    }
     let body = match s.first_run.step {
-        0 => welcome(s, t, phone),
+        0 => return crate::crew::first_run_view::welcome(s, t, phone),
         setup::AGENTS_STEP => crate::first_run_agents::step(s, t, phone),
         setup::PRIVACY_STEP => crate::first_run_privacy::step(s, t, phone, layer),
         _ => project(s, t, phone),
@@ -563,84 +567,6 @@ fn onboarding(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -
         .fill(t.colors.background)
         .child(col().w_full().grow(1.0).min_h(0.0).px(24.0).py(40.0).items_center().justify_center().child(body))
         .scroll(rune::ScrollSpec { stick_bottom: false }).thin_bar(t)
-}
-
-fn welcome(s: &State, t: &'static Tokens, phone: bool) -> El {
-    let c = &t.colors;
-    let mut outline = col().w_full().radius(8.0).clip_rounded(8.0).border(1.0, c.border).fill(c.card);
-    for (i, item) in setup::OUTLINE.iter().enumerate() {
-        let mut line = row()
-            .w_full()
-            .min_h(40.0)
-            .px(12.0)
-            .py(8.0)
-            .gap(12.0)
-            .items_center()
-            .child(
-                // `center()` places children, not a text's own glyphs, so the badge is a box.
-                row()
-                    .key(format!("onboarding-outline-{}", i + 1))
-                    .size(20.0, 20.0)
-                    .radius(10.0)
-                    .fill(c.muted)
-                    .center()
-                    .child(text(format!("{}", i + 1)).font(TEXT_XS).color(c.muted_foreground)),
-            )
-            .child(text((*item).to_owned()).font(TEXT_XS).color(c.foreground).wrap().grow(1.0).min_w(0.0));
-        if i > 0 {
-            line = line.border_sides([1.0, 0.0, 0.0, 0.0], c.border);
-        }
-        outline = outline.child(line);
-    }
-    let mut track = Segmented::new("Appearance", &["Dark", "Light"], usize::from(!s.dark)).options(&[true, true]);
-    if phone {
-        track = track.touch(TEXT_TOUCH_MEDIUM);
-    }
-    let track = track.build(t, "onboarding-appearance", false, |s: &mut State, i: usize| {
-        s.set_setting("appearanceMode", serde_json::json!(if i == 0 { "dark" } else { "light" }));
-    });
-    // An options track fills its parent, so the parent sets its width.
-    let track = row().w(if phone { 148.0 } else { 120.0 }).child(track);
-    col()
-        .key("onboarding-welcome")
-        .w_full()
-        .max_w(420.0)
-        .gap(32.0)
-        .items_center()
-        .child(
-            col()
-                .gap(20.0)
-                .items_center()
-                .child(icon(&ui::shell::TROUPE_MARK, 56.0).color(c.secondary_foreground))
-                .child(
-                    col()
-                        .gap(8.0)
-                        .items_center()
-                        .child(title(t, "Welcome to Troupe"))
-                        .child(
-                            text("Run Claude Code, Codex and other coding agents side by side, in your own projects. Setup takes about a minute.")
-                                .font(TEXT_SM)
-                                .color(c.muted_foreground)
-                                .align(rune::Align::Center)
-                                .wrap()
-                                .w_full(),
-                        ),
-                ),
-        )
-        .child(outline)
-        .child(
-            row()
-                .w_full()
-                .flex_wrap()
-                .gap(12.0)
-                .items_center()
-                .justify_between()
-                .child(row().gap(12.0).items_center().child(text("Appearance").font(TEXT_XS).color(c.muted_foreground)).child(track))
-                .child(touch(
-                    Button::new("Get started").size(ButtonSize::Sm).build(t).key("onboarding-start").on_press(|s: &mut State| s.leave_onboarding_step(StepOutcome::Completed)),
-                    phone,
-                )),
-        )
 }
 
 pub(crate) fn frame(t: &Tokens, index: usize, heading: &str, body: &str, wide: bool, content: El, footer: El) -> El {

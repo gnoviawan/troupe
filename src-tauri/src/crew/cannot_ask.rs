@@ -28,6 +28,9 @@ pub enum CannotAskWhy {
     /// The chat is in a mode that never asks. It offers others, but the host
     /// cannot tell whether they ask.
     UnclearModes,
+    /// No mode the chat can be put in is known to ask about everything. Only
+    /// work the member began by itself needs one.
+    NotKnownToAsk,
     /// This option of the chat turns every question off.
     OptionNeverAsks(String),
     /// The same, and the option is saved for the member: turned off only in
@@ -77,12 +80,30 @@ impl CannotAsk {
                 format!("The group {group} has {member} ask first, so this was not sent")
             }
             Some(AsksFor::Helper(Some(group))) => format!(
-                "A sub-agent of {member} still works for the group {group}, which has it ask \
+                "A helper of {member} still works for the group {group}, which has it ask \
                  first, so this was not sent"
             ),
             Some(AsksFor::Helper(None)) => format!(
-                "A sub-agent of {member} still works, and Troupe cannot tell whether it has to \
+                "A helper of {member} still works, and Troupe cannot tell whether it has to \
                  ask first, so this was not sent"
+            ),
+            Some(AsksFor::Teammate(name)) => format!(
+                "This came from {name}, who asks first, so {member} has to ask too, and this was \
+                 not sent"
+            ),
+            Some(AsksFor::Alone) => {
+                format!("{member} asks first in work it starts by itself, so this was not sent")
+            }
+            Some(AsksFor::Phone) => format!(
+                "{member} asks first in work that you wrote on your phone, so this was not sent"
+            ),
+            Some(AsksFor::Unseen(Some(_))) => format!(
+                "You haven't seen what was written in Telegram, so {member} has to ask first, and \
+                 this was not sent"
+            ),
+            Some(AsksFor::Unseen(None)) => format!(
+                "Troupe cannot tell whether you have seen what was written in Telegram, so \
+                 {member} has to ask first, and this was not sent"
             ),
             Some(AsksFor::Unknown) => format!(
                 "Troupe cannot tell which work this goes on with, so {member} has to ask first, \
@@ -101,6 +122,10 @@ impl CannotAsk {
             CannotAskWhy::UnclearModes => format!(
                 "{member}'s chat is in a mode that never asks. Pick another mode there, or \
                  {instead}."
+            ),
+            CannotAskWhy::NotKnownToAsk => format!(
+                "Troupe does not know a mode of {member}'s agent that asks about everything. \
+                 Give {member} another agent, or {instead}."
             ),
             CannotAskWhy::OptionNeverAsks(option) => format!(
                 "the option {option} lets {member}'s agent act without asking. Turn it off in \
@@ -143,8 +168,15 @@ impl CannotAsk {
                 format!("set both the group {group} and {member} to \"Just do it\"")
             }
             Some(AsksFor::Group(group)) => format!("set the group {group} to \"Just do it\""),
-            Some(AsksFor::Helper(_)) => "wait until that sub-agent is done".to_string(),
-            Some(AsksFor::Unknown) => format!("send {member} a new message"),
+            Some(AsksFor::Teammate(name)) if self.member_asks => {
+                format!("set both {name} and {member} to \"Just do it\"")
+            }
+            Some(AsksFor::Teammate(name)) => format!("set {name} to \"Just do it\""),
+            Some(AsksFor::Helper(_)) => "wait until that helper is done".to_string(),
+            Some(AsksFor::Phone) => format!("write to {member} in Troupe"),
+            Some(AsksFor::Unseen(Some(_))) => "read that in Troupe first".to_string(),
+            Some(AsksFor::Unseen(None)) => "restart Troupe".to_string(),
+            Some(AsksFor::Alone | AsksFor::Unknown) => format!("send {member} a new message"),
         }
     }
 }
@@ -160,7 +192,7 @@ fn what_runs(work: &BackgroundWork) -> String {
         _ => parts.push(format!("{more} more commands")),
     }
     if work.sub_agent {
-        parts.push("a sub-agent".to_string());
+        parts.push("a helper".to_string());
     }
     let Some(last) = parts.pop() else {
         return "something in the background".to_string();

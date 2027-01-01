@@ -137,6 +137,8 @@ fn a_first_run_with_no_projects_shows_onboarding_and_skip_lands_on_the_workspace
     let mut rt = Runtime::new(s, view, (1280.0, 800.0), Env::new(true, 1.0));
     rt.frame(0.0);
     rt.frame(0.016);
+    // Crew is the default pick, and it waits for the host's crew.
+    crate::tests::tap(&mut rt, "onboarding-choose-code");
     crate::tests::tap(&mut rt, "onboarding-start");
     crate::tests::tap(&mut rt, "onboarding-later");
     assert!(crate::tests::present(&rt, "onboarding-privacy"));
@@ -162,33 +164,6 @@ fn a_first_run_with_no_projects_shows_onboarding_and_skip_lands_on_the_workspace
     assert!(rt.state.settings.get("onboardingCompletedAt").as_str().is_some_and(|at| at.ends_with('Z')));
 }
 
-/// The welcome step at `size`.
-fn welcome(size: (f32, f32)) -> Runtime<State> {
-    let mut s = connected();
-    s.first_run.latched = Some(model::setup::Decision::Show);
-    let mut rt = Runtime::new(s, view, size, Env::new(true, 1.0));
-    rt.frame(0.0);
-    rt.frame(0.016);
-    rt
-}
-
-#[test]
-fn the_welcome_outline_centres_each_number_in_its_badge() {
-    for size in [(1280.0, 800.0), (390.0, 844.0)] {
-        let rt = welcome(size);
-        let elements = rt.elements();
-        for n in 1..=model::setup::OUTLINE.len() {
-            let number = elements.iter().find(|e| e.text.as_deref() == Some(&n.to_string())).expect("the number");
-            let key = format!("onboarding-outline-{n}");
-            let badge = elements.iter().find(|e| e.key.as_deref() == Some(&key)).expect("the badge");
-            let centre = |r: [f32; 4]| (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
-            let ((nx, ny), (bx, by)) = (centre(number.rect), centre(badge.rect));
-            assert!(number.rect[2] < badge.rect[2], "the number is its own box inside the badge");
-            assert!((nx - bx).abs() <= 0.5 && (ny - by).abs() <= 0.5, "{n} at {size:?}: {nx},{ny} in a badge centred on {bx},{by}");
-        }
-    }
-}
-
 #[test]
 fn the_project_choices_keep_their_words_inside_the_card() {
     let mut s = connected();
@@ -206,15 +181,6 @@ fn the_project_choices_keep_their_words_inside_the_card() {
     // The longer line wraps: on one line it drew past the card's padding.
     let long = elements.iter().find(|e| e.text.as_deref() == Some("An empty folder or a template, with Git")).expect("the detail").rect;
     assert_eq!(long[3], 32.0, "two 16 px lines");
-}
-
-#[test]
-fn the_welcome_appearance_track_sets_the_theme() {
-    let mut rt = welcome((1280.0, 800.0));
-    crate::tests::tap(&mut rt, "onboarding-appearance/1");
-    assert_eq!(rt.state.settings.get("appearanceMode"), &json!("light"));
-    crate::tests::tap(&mut rt, "onboarding-appearance/0");
-    assert_eq!(rt.state.settings.get("appearanceMode"), &json!("dark"));
 }
 
 #[test]

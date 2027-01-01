@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::frames::WsEvent;
+use super::knows::PromptKnows;
 use super::names::HistoryMode;
 use crate::literal::present;
 use crate::{False, True};
@@ -307,6 +308,14 @@ pub struct UserPromptEvent {
     /// hosts have none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<PromptOrigin>,
+    /// Only on what a person wrote in a messenger on their phone, by its id:
+    /// "telegram". A client shows one that it does not know as any other.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<String>,
+    /// Only on a turn in a crew member's own chat that told the member of its
+    /// work in its other chats.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub knows: Option<PromptKnows>,
 }
 
 /// The payload of a `user_steer` event: user input the agent took into its
@@ -323,6 +332,10 @@ pub struct UserSteerEvent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub steer_id: Option<String>,
     pub content: Vec<Value>,
+    /// The messenger a person wrote it in, `telegram`: what they typed there
+    /// into a question of the running turn. Absent for what came from Troupe.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<String>,
 }
 
 /// `cancel_prompt` request payload.

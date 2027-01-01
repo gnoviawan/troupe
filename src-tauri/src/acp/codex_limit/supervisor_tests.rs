@@ -3,7 +3,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use agent_client_protocol::schema::v1::{ContentBlock, TextContent};
+use agent_client_protocol::schema::v1::{ContentBlock, StopReason, TextContent};
 use serde_json::Value;
 
 use super::super::{CodexLimitHandle, CODEX_CONFIG_ID};
@@ -11,7 +11,7 @@ use super::Supervisor;
 use crate::acp::claude_limit::schedule::Schedule;
 use crate::acp::codex_agent::CodexLaunchAuth;
 use crate::acp::config::{AgentConfig, AgentId, SessionId};
-use crate::acp::manager::AgentLaunch;
+use crate::acp::manager::{AgentLaunch, FakeTurn};
 use crate::acp::AcpManager;
 use crate::web::sink::{AcpEvent, EventSink};
 use crate::web::WsRelaySink;
@@ -281,4 +281,56 @@ async fn a_resume_due_after_a_restart_marks_the_chat_for_its_client() {
     );
     assert_eq!(Schedule::open(Some(path), "codex-limit").next_at(), None);
     drop(handle);
+}
+
+/// The chat is at other work at the first try, and nobody else would send this
+/// turn.
+#[tokio::test]
+async fn a_chat_that_does_not_take_the_turn_is_tried_again_before_it_is_said_to_go_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let actions = Arc::new(Recorded::default());
+    let relay = Arc::new(WsRelaySink::new());
+    let (handle, inbox) = CodexLimitHandle::channel();
+    let acp = Arc::new(AcpManager::new(vec![
+        relay.clone(),
+        handle.sink(),
+        actions.clone(),
+    ]));
+    acp.set_codex_limit(handle);
+    let agent = AgentId("agent-c".to_string());
+    let turns = vec![FakeTurn::Refuse, FakeTurn::Stop(StopReason::EndTurn)];
+    let prompts = acp.install_scripted_agent(agent.clone(), "c", turns);
+    let account = CodexLaunchAuth::Account("default".to_string());
+    acp.record_launch_for_test(&agent, "c", launch(CODEX_CONFIG_ID, account));
+    let mut supervisor = Supervisor::new(
+        acp.clone(),
+        relay,
+        Schedule::open(Some(dir.path().join(SCHEDULE_FILE)), "codex-limit"),
+        Duration::ZERO,
+        inbox.clock,
+        inbox.limited,
+    );
+    let chat = SessionId("c".to_string());
+    supervisor
+        .set_resume(&chat, Some(SystemTime::now()))
+        .unwrap();
+    let said = || -> Vec<String> {
+        let actions = actions.0.lock();
+        let names = actions.iter().map(|action| action["action"].as_str());
+        names.map(|name| name.unwrap().to_string()).collect()
+    };
+
+    let due = supervisor.schedule.take_next_due(i64::MAX).unwrap();
+    supervisor.resume(due).await;
+    assert_eq!(said(), ["resume_scheduled", "resume_scheduled"]);
+    assert!(acp.launch_recipe(&chat).is_some());
+
+    let due = supervisor.schedule.take_next_due(i64::MAX).unwrap();
+    supervisor.resume(due).await;
+    assert_eq!(said(), ["resume_scheduled", "resume_scheduled", "resumed"]);
+    assert_eq!(supervisor.schedule.next_at(), None);
+    // The refused one is counted too, with the same words.
+    let prompts = prompts.lock();
+    assert_eq!(prompts.len(), 2);
+    assert_eq!(prompts[0], prompts[1]);
 }

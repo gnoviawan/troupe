@@ -3,9 +3,11 @@
 //! stopping, repeating or continuing a turn. Changes reach watchers through
 //! the `groups` and `group:<id>` scopes of the `crew` watch.
 
+use troupe_crew_words::talks::{Talk, UnseenTalk};
+
 use super::*;
-use crate::crew::rooms::model::{Entry, RoomError, Turn, DEFAULT_PAGE, MAX_PAGE};
-use crate::crew::rooms::RoomsEngine;
+use crate::crew::rooms::model::{Entry, RoomError, Turn, Wrote, DEFAULT_PAGE, MAX_PAGE};
+use crate::crew::rooms::{RoomsEngine, Upload};
 use crate::crew::CrewError;
 
 #[derive(Deserialize)]
@@ -22,6 +24,39 @@ struct SendPayload {
     group_id: String,
     text: String,
     mentions: Vec<String>,
+    /// The ids of files sent before with `crew_group_file`.
+    #[serde(default)]
+    files: Vec<String>,
+    /// The person begins a new topic with it.
+    #[serde(default)]
+    new_topic: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct FilePayload {
+    group_id: String,
+    file_id: String,
+    name: String,
+    mime_type: String,
+    size: u64,
+    offset: u64,
+    data: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct MarkReadPayload {
+    group_id: String,
+    rev: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct TalkSeenPayload {
+    member_id: Option<String>,
+    group_id: Option<String>,
+    rev: i64,
 }
 
 #[derive(Deserialize)]
@@ -29,6 +64,13 @@ struct SendPayload {
 struct StopPayload {
     turn_id: Option<String>,
     request_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct TakeBackPayload {
+    group_id: String,
+    message_id: String,
 }
 
 #[derive(Deserialize)]
@@ -51,19 +93,20 @@ pub(super) fn unavailable(id: String) -> WsReply {
     WsReply::err_with_code(id, error.code(), error.to_string())
 }
 
-/// `crew_group_messages`, `crew_group_send`, `crew_turn_stop`,
-/// `crew_turn_retry`, `crew_turn_continue` and `crew_handoffs`. What a
-/// command stored keeps its id, so a resend after a restart does nothing
-/// twice.
+fn no_crew(id: String) -> WsReply {
+    let message = "Crew is not available on this host";
+    WsReply::err(id, WsErrorCode::Unsupported, message)
+}
+
+/// `crew_group_messages`, `crew_group_send`, `crew_group_mark_read`,
+/// `crew_talk_seen`, `crew_message_take_back`, `crew_turn_stop`, `crew_turn_retry`,
+/// `crew_turn_continue` and `crew_handoffs`. What a command stored keeps its id, so a resend after a
+/// restart does nothing twice.
 pub(super) fn handle_crew_rooms(id: String, request: &WsRequest) -> WsReply {
     let (payload, command) = (&request.payload, request.command_id.as_deref());
     let request = request.type_.as_str();
     let Some(crew) = crate::crew::installed() else {
-        return WsReply::err(
-            id,
-            WsErrorCode::Unsupported,
-            "Crew is not available on this host",
-        );
+        return no_crew(id);
     };
     let Some(rooms) = crate::crew::rooms::installed() else {
         return unavailable(id);
@@ -71,6 +114,9 @@ pub(super) fn handle_crew_rooms(id: String, request: &WsRequest) -> WsReply {
     let answer = match request {
         "crew_group_messages" => messages(&crew, &rooms, payload),
         "crew_group_send" => send(&rooms, payload, command),
+        "crew_group_mark_read" => mark_read(&rooms, payload),
+        "crew_talk_seen" => talk_seen(&rooms, payload),
+        "crew_message_take_back" => take_back(&rooms, payload),
         "crew_turn_stop" => stop(&rooms, payload),
         "crew_turn_retry" => parse(payload, "turnId")
             .and_then(|turn: TurnPayload| turn_value(rooms.retry(&turn.turn_id, command)?)),
@@ -85,12 +131,37 @@ pub(super) fn handle_crew_rooms(id: String, request: &WsRequest) -> WsReply {
             )
         }
     };
+    reply(id, request, answer)
+}
+
+/// `crew_group_file`, on a thread that may wait: a part is decoded and written,
+/// and with the last one the whole file is looked at, up to 10 MB.
+pub(super) async fn take_group_file(id: String, payload: Value) -> WsReply {
+    if crate::crew::installed().is_none() {
+        return no_crew(id);
+    }
+    let Some(rooms) = crate::crew::rooms::installed() else {
+        return unavailable(id);
+    };
+    let taking = tokio::task::spawn_blocking(move || take_file(&rooms, &payload));
+    let answer = taking.await.unwrap_or_else(|error| {
+        log::error!("[crew-rooms] a file was not taken: {error}");
+        Err(RoomError::Unavailable)
+    });
+    reply(id, "crew_group_file", answer)
+}
+
+fn reply(id: String, request: &str, answer: Result<Value, RoomError>) -> WsReply {
     match answer {
         Ok(value) => WsReply::ok(id, Some(value)),
         Err(error) => {
             info!("[crew-rooms] {request} refused: {}", error.code());
-            if let RoomError::Store(cause) = &error {
-                log::warn!("[crew-rooms] the store failed: {cause}");
+            match &error {
+                RoomError::Store(cause) => log::warn!("[crew-rooms] the store failed: {cause}"),
+                RoomError::Disk(cause) => {
+                    log::warn!("[crew-rooms] a file was not saved: {}", cause.kind());
+                }
+                _ => {}
             }
             WsReply::err_with_code(id, error.code(), error.to_string())
         }
@@ -98,7 +169,7 @@ pub(super) fn handle_crew_rooms(id: String, request: &WsRequest) -> WsReply {
 }
 
 fn parse<T: serde::de::DeserializeOwned>(payload: &Value, want: &str) -> Result<T, RoomError> {
-    serde_json::from_value(payload.clone())
+    T::deserialize(payload)
         .map_err(|error| RoomError::Invalid(format!("malformed payload (want {want}): {error}")))
 }
 
@@ -137,9 +208,36 @@ fn hand_offs(rooms: &RoomsEngine, payload: &Value) -> Result<Value, RoomError> {
 }
 
 fn send(rooms: &RoomsEngine, payload: &Value, command: Option<&str>) -> Result<Value, RoomError> {
-    let parsed: SendPayload = parse(payload, "groupId, text, mentions")?;
-    let entries = rooms.send(&parsed.group_id, &parsed.text, &parsed.mentions, command)?;
+    let parsed: SendPayload = parse(payload, "groupId, text, mentions, files?, newTopic?")?;
+    let entries = rooms.send_message(Wrote {
+        group: &parsed.group_id,
+        text: &parsed.text,
+        mentions: &parsed.mentions,
+        files: &parsed.files,
+        command,
+        via: None,
+        new_topic: parsed.new_topic,
+    })?;
     Ok(json!({ "entries": entries }))
+}
+
+fn take_file(rooms: &RoomsEngine, payload: &Value) -> Result<Value, RoomError> {
+    let want = "groupId, fileId, name, mimeType, size, offset, data";
+    let parsed: FilePayload = parse(payload, want)?;
+    let received = rooms.take_part(&Upload {
+        group: &parsed.group_id,
+        id: &parsed.file_id,
+        name: &parsed.name,
+        mime_type: &parsed.mime_type,
+        size: parsed.size,
+        offset: parsed.offset,
+        data: &parsed.data,
+    })?;
+    let mut answer = json!({ "received": received.bytes });
+    if let Some(file) = received.file {
+        answer["file"] = json!(file);
+    }
+    Ok(answer)
 }
 
 /// The reply of a command that ran before, from what it stored.
@@ -150,12 +248,43 @@ pub(super) fn stored_reply(request: &str, payload: &Value, command: &str) -> Opt
         let entries = rooms.store().sent(id("groupId")?, command).ok()?;
         return (!entries.is_empty()).then(|| json!({ "entries": entries }));
     }
+    if request == "crew_work_answer" {
+        return super::crew_works::stored_answer(&rooms, id("workId")?, command);
+    }
     let turn = id("turnId")?;
     let turn = match request {
         "crew_turn_continue" => rooms.store().went_on(turn, command),
         _ => rooms.store().retried(turn, command),
     };
     Some(json!({ "turn": entry(turn.ok()??) }))
+}
+
+fn mark_read(rooms: &RoomsEngine, payload: &Value) -> Result<Value, RoomError> {
+    let parsed: MarkReadPayload = parse(payload, "groupId, rev")?;
+    let read_rev = rooms.mark_read(&parsed.group_id, parsed.rev)?;
+    Ok(json!({ "groupId": parsed.group_id, "readRev": read_rev }))
+}
+
+fn talk_seen(rooms: &RoomsEngine, payload: &Value) -> Result<Value, RoomError> {
+    let what = "rev and one of memberId, groupId";
+    let parsed: TalkSeenPayload = parse(payload, what)?;
+    let talk = match (parsed.member_id, parsed.group_id) {
+        (Some(member), None) => Talk::Member(member),
+        (None, Some(group)) => Talk::Group(group),
+        _ => return Err(RoomError::Invalid(format!("send {what}"))),
+    };
+    let at = UnseenTalk::up_to(talk, parsed.rev);
+    Ok(json!({ "seen": rooms.talk_seen(&at)? }))
+}
+
+fn take_back(rooms: &RoomsEngine, payload: &Value) -> Result<Value, RoomError> {
+    let parsed: TakeBackPayload = parse(payload, "groupId, messageId")?;
+    let read_by: Vec<Value> = rooms
+        .take_back(&parsed.group_id, &parsed.message_id)?
+        .into_iter()
+        .map(|by| json!({ "memberId": by.id, "memberName": by.name }))
+        .collect();
+    Ok(json!({ "takenBack": read_by.is_empty(), "readBy": read_by }))
 }
 
 fn stop(rooms: &RoomsEngine, payload: &Value) -> Result<Value, RoomError> {
@@ -174,7 +303,7 @@ fn stop(rooms: &RoomsEngine, payload: &Value) -> Result<Value, RoomError> {
 
 /// A turn with its `kind`, as in a transcript.
 fn entry(turn: Turn) -> Entry {
-    Entry::Turn(Box::new(turn))
+    Entry::Turn(Box::new(turn.as_told()))
 }
 
 fn turn_value(turn: Turn) -> Result<Value, RoomError> {

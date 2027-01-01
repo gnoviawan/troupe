@@ -82,6 +82,7 @@ fn the_empty_composer_offers_the_suggestion_and_tab_fills_it_without_sending() {
     let sent = prompts(&rt.state);
     press(&mut rt, Key::Tab);
     assert_eq!(draft(&rt), "Run the tests", "Tab fills the field");
+    assert!(rt.state.draft(&host()).is_some_and(|draft| draft.is_of_ai()), "and the agent wrote it");
     assert_eq!(prompts(&rt.state), sent, "and sends nothing");
     assert!(!shown(&rt, HINT));
     assert!(rt.state.session.composer.suggestions.is_empty(), "a used suggestion is gone");

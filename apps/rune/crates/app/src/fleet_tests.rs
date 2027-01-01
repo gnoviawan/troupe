@@ -1047,6 +1047,18 @@ fn preferences_offer_background_sync_on_the_desktop() {
     assert!(crate::tests::present(&rt, "select-background-sync-trigger"));
 }
 
+/// The permission changed while another computer was on screen.
+#[test]
+fn the_notification_permission_follows_the_window() {
+    let mut s = shown(LOCAL_HOST_ID);
+    s.notify.permission = Some(crate::NotificationPermission::Denied);
+    s.focus(fresh("host-b"));
+    assert_eq!(s.notify.permission, Some(crate::NotificationPermission::Denied));
+    s.notify.permission = Some(crate::NotificationPermission::Allowed);
+    assert!(s.focus_parked(LOCAL_HOST_ID));
+    assert_eq!(s.notify.permission, Some(crate::NotificationPermission::Allowed));
+}
+
 #[test]
 fn a_desktop_switching_away_keeps_the_id_it_knew_from_the_start() {
     let mut s = desktop_with_own_record();

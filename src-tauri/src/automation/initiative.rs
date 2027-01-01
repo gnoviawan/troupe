@@ -29,6 +29,9 @@ pub const MAX_TOPIC_CHARS: usize = 40;
 pub const MAX_EDITED_TEXT_BYTES: usize = 2 * 1024;
 /// Looks that failed in a row before the member waits for the next day.
 pub const MAX_FAILURES: u32 = 3;
+/// What a member started by itself and a person stopped or refused, in a row,
+/// before the member only suggests again.
+pub const REFUSALS_IN_A_ROW: u32 = 2;
 pub const IDEA_LIFETIME_MS: i64 = 3 * DAY_MS;
 /// An idea that comes back unsent waits at least this long for another start.
 pub const IDEA_RETRY_MS: i64 = DAY_MS;
@@ -63,7 +66,7 @@ pub enum Level {
     Quiet,
     /// Looks around and suggests; a person starts.
     Suggest,
-    /// Not available yet: refused when set.
+    /// Also starts what its rules cover by itself (`crew::act`).
     Act,
 }
 
@@ -484,6 +487,10 @@ pub struct IdeaBody {
     /// How many starts a person stopped before the agent got the turn.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub stopped_starts: u32,
+    /// The member started it by itself, not a person. In a waiting idea it
+    /// did, if [`Self::maybe_sent`] was.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_member: bool,
 }
 
 fn is_zero(count: &u32) -> bool {
@@ -494,13 +501,35 @@ impl Idea {
     /// The id of the turn a start sends: `idea-<ideaId>`, the same for each
     /// start, so the idea runs once. A turn that was stopped never runs, so
     /// the start after that one gets an id of its own: `idea-<ideaId>-<n>`
-    /// after `n` stopped starts. Clients know these turns by `idea-`.
+    /// after `n` stopped starts. The one turn of a start by the member itself
+    /// ends in [`BY_MEMBER`], so what it does asks by its own rules however
+    /// the idea goes on. Clients know these turns by `idea-`.
     pub fn turn_id(&self) -> String {
+        if self.body.by_member {
+            return format!("{IDEA_TURN}{}{BY_MEMBER}", self.id);
+        }
         match self.body.stopped_starts {
-            0 => format!("idea-{}", self.id),
-            n => format!("idea-{}-{n}", self.id),
+            0 => format!("{IDEA_TURN}{}", self.id),
+            n => format!("{IDEA_TURN}{}-{n}", self.id),
         }
     }
+}
+
+const IDEA_TURN: &str = "idea-";
+const BY_MEMBER: &str = "-self";
+
+/// Whether `turn_id` is that of an idea a member started by itself.
+#[must_use]
+pub fn is_begun_alone(turn_id: &str) -> bool {
+    turn_id.starts_with(IDEA_TURN) && turn_id.ends_with(BY_MEMBER)
+}
+
+/// An idea a look left, with the rules it says it needs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeptIdea {
+    pub id: String,
+    /// Ids as the model wrote them.
+    pub rules: Vec<String>,
 }
 
 /// How the start of an idea ended.
@@ -534,6 +563,9 @@ pub struct Draft {
     #[serde(default)]
     pub why: String,
     pub topic: String,
+    /// The ids of the rules that cover all of it.
+    #[serde(default)]
+    pub rules: Vec<String>,
 }
 
 impl Draft {
@@ -551,6 +583,7 @@ impl Draft {
             text: one_line(&self.text),
             why: one_line(&self.why),
             topic: topic_key(&self.topic),
+            rules: self.rules,
         };
         let filled = !draft.title.is_empty() && !draft.text.is_empty() && !draft.topic.is_empty();
         (filled

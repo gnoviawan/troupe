@@ -75,8 +75,9 @@ pub(super) fn field<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Hooks<S
     // React's placeholder is one line, clipped with an ellipsis (`::before` out of flow,
     // `white-space: nowrap; text-overflow: ellipsis`); a wrapped field would instead wrap the
     // hint over several lines, a character or two per line in a narrow pane. The field is
-    // unwrapped only while it is empty, so typed text keeps its soft wrapping.
-    let input = if spec.edit.text.is_empty() { input.nowrap() } else { input };
+    // unwrapped only while it is empty, so typed text keeps its soft wrapping. A word longer than
+    // the line, a link say, breaks (`overflow-wrap: anywhere`).
+    let input = if spec.edit.text.is_empty() { input.nowrap() } else { input.wrap_anywhere() };
     rune::auto_grow(input, 1, 8).min_h(min_h).max_h(max_h)
 }
 
@@ -111,7 +112,7 @@ pub fn phone_newline(k: &KeyEvent) -> bool {
 
 /// `ComposerHistoryHint`: "History 2/6" over the field while a recalled prompt shows, a 12/16
 /// muted caption.
-pub(super) fn history_hint(t: &Tokens, key: &str, (index, total): (usize, usize)) -> El {
+pub fn history_hint(t: &Tokens, key: &str, (index, total): (usize, usize)) -> El {
     let ink = t.colors.muted_foreground;
     pad(row().key(format!("{key}-history")).w_full(), [10.0, 16.0, 0.0, 16.0])
         .gap(6.0)
@@ -150,15 +151,16 @@ pub(super) fn placeholder_line(t: &Tokens, spec: &Spec) -> Option<El> {
 /// "Resuming chat…" in the placeholder's place while a stopped chat reopens.
 pub(super) fn resuming_line(t: &Tokens, spec: &Spec) -> El {
     let ink = t.colors.muted_foreground;
+    let words = spec.talk.as_ref().map_or_else(|| "Resuming chat…".to_owned(), |talk| format!("Opening {}'s chat…", talk.name));
     let blur = if reduced_motion() { 0.0 } else { SWAP_BLUR };
     overlay_line(spec, "resuming")
         .gap(8.0)
         .role("status")
-        .label("Resuming chat…")
+        .label(words.clone())
         .transition(Transition::asymmetric(Transition::blur(blur), Transition::none()))
         .transition_motion(quick(t), tween(0.0, t.easings.ease_out))
         .child(Spinner::new().size(12.0).decorative().build(ink, false))
-        .child(text("Resuming chat…").font(field_font(spec)).color(ink).single_line().truncate().shrink().min_w(0.0))
+        .child(text(words).font(field_font(spec)).color(ink).single_line().truncate().shrink().min_w(0.0))
 }
 
 /// The blur of the placeholder's swap.

@@ -91,6 +91,8 @@ fn dock(s: &S, at_limit: bool) -> El {
         body: Some("Resets in 28m.".into()),
         scheduled: None,
         next,
+        teammate: None,
+        pick_ai: false,
         phone: s.place == Place::Phone,
     };
     limit_dock(t, &dock, &(Rc::new(|_: &mut S, _| {}) as OnLimit<S>))
@@ -135,6 +137,7 @@ fn view(s: &S, _: &mut rune::Cx<S>) -> El {
         menu_in_page: false,
         add_open: matches!(s.open, "add" | "tools"),
         tools_open: s.open == "tools",
+        skills: crate::composer::skills::Skills::default(),
         matched: None,
         queue: Vec::new(),
         queue_open: true,
@@ -142,6 +145,8 @@ fn view(s: &S, _: &mut rune::Cx<S>) -> El {
         queue_steer_joins_turn: None,
         resuming: false,
         history: None,
+        strips: None,
+        holds: false,
         suggestion: None,
         prompt: s.dock.map(|at_limit| dock(s, at_limit)).into_iter().collect(),
         mode: Some(ModeView {
@@ -153,6 +158,7 @@ fn view(s: &S, _: &mut rune::Cx<S>) -> El {
         }),
         usage: Some(UsageView { used: 50.0, size: 100.0, baseline: 0.0, open: s.open == "context", compact: None, cost: None }),
         cta: None,
+        talk: None,
     };
     let pane = col()
         .w(width)

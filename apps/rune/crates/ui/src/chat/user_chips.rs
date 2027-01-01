@@ -50,6 +50,11 @@ pub(super) struct Inline {
     pub chips: Vec<BubbleChip>,
 }
 
+/// `words` as they are, without chips.
+pub(super) fn plain(words: &str) -> Inline {
+    Inline { text: words.to_owned(), spans: Vec::new(), links: Vec::new(), chips: Vec::new() }
+}
+
 /// `commandSkillName`: a command's skill, with the `skill:` prefix (any case) dropped.
 pub(super) fn command_skill_name(command: &str) -> &str {
     let n = PROMOTED_SKILL_COMMAND_PREFIX.len();

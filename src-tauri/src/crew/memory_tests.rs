@@ -137,12 +137,14 @@ fn injected_memory_keeps_the_newest_end_and_says_it_is_truncated() {
         member: id,
         hire: member.created_at,
     };
-    let block = store.role_block(&admitted).unwrap();
+    let block = store.role_block(&admitted).unwrap().whole();
     assert!(!block.contains("FIRST"), "{block}");
     assert!(block.contains("SENTINEL"), "{block}");
     assert!(block.contains("Memory is truncated"), "{block}");
     assert!(block.contains("never store secrets"));
-    assert!(block.len() < MAX_MEMORY_BYTES + 1024);
+    let notes = block.split_once("<troupe-memory>").unwrap().1;
+    let notes = notes.split_once("</troupe-memory>").unwrap().0;
+    assert!(notes.len() < MAX_MEMORY_BYTES + 1024, "{}", notes.len());
 }
 
 #[test]
@@ -164,12 +166,12 @@ fn troupe_tags_in_injected_memory_are_escaped_case_insensitively() {
         member: id,
         hire: member.created_at,
     };
-    let block = store.role_block(&admitted).unwrap();
+    let block = store.role_block(&admitted).unwrap().whole();
     assert!(block.contains("&lt;/troupe-memory>"), "{block}");
     assert!(block.contains("&lt;/TROUPE-MEMORY>"), "{block}");
     assert!(block.contains("&lt;troupe-role member=\"x\">"), "{block}");
     assert_eq!(block.matches("</troupe-memory>").count(), 1, "{block}");
-    assert_eq!(block.matches("<troupe-role").count(), 0, "{block}");
+    assert_eq!(block.matches("<troupe-role member=\"x\"").count(), 0, "{block}");
 }
 
 #[cfg(unix)]
@@ -240,7 +242,7 @@ fn a_note_added_after_an_unfinished_line_is_a_line_of_its_own() {
         adds += 1;
         append_as_member(&path, "- unfinished");
     });
-    let notes = view(&added.unwrap()).notes;
+    let notes = view(&added.unwrap().0).notes;
     assert_eq!(adds, 1);
     let texts: Vec<_> = notes.iter().map(|note| note.text.as_str()).collect();
     assert_eq!(texts, ["- first", "- unfinished", "from the host"]);
@@ -326,4 +328,24 @@ fn a_file_that_is_not_utf8_is_shown_and_never_written() {
         assert!(error.to_string().contains("UTF-8"), "{error}");
     }
     assert_eq!(std::fs::read(&path).unwrap(), bytes);
+}
+
+/// From 60 notes or 16 KiB on, while the file can be changed.
+#[test]
+fn a_member_with_much_to_read_can_tidy() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = open_store_with_member(&dir, "ana");
+    let file = memory_path(&store, "ana");
+    let can = |text: &str| {
+        std::fs::write(&file, text).unwrap();
+        let view = store.member_memory("ana").unwrap();
+        let told = serde_json::to_value(&view).unwrap();
+        assert_eq!(told.get("canTidy").is_some(), view.can_tidy, "left out");
+        view.can_tidy
+    };
+    assert!(!can("") && !can(&"- a\n".repeat(59)));
+    assert!(can(&"- a\n".repeat(60)));
+    let long = |bytes: usize| "x".repeat(bytes);
+    assert!(!can(&long(16 * 1024 - 1)) && can(&long(16 * 1024)));
+    assert!(can(&long(MAX_MEMORY_BYTES)) && !can(&long(MAX_MEMORY_BYTES + 1)));
 }

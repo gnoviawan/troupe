@@ -162,7 +162,7 @@ pub(super) fn sweep_interrupted_turn(root: &Path, metadata: &mut SessionMetadata
     if gate.may_be_open {
         let before = (metadata.last_seq, metadata.last_activity_at);
         let shared = Arc::new(Mutex::new(metadata.clone()));
-        append_interrupted_marker_if_open(root, &shared, &mut TailState::default(), None);
+        append_interrupted_marker_if_open(root, &shared, &mut TailState::default(), None, false);
         let updated = shared.lock().clone();
         if updated.last_seq != before.0 {
             *metadata = updated;

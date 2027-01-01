@@ -19,9 +19,11 @@ use theme::Tokens;
 use super::Hooks;
 
 /// One question a build asked the hooks.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 enum Query {
     Image(String),
+    /// Whether the read of a message's picture failed.
+    Failed(String),
     Chip(String, bool),
     Copied(String),
     Skill(String),
@@ -30,6 +32,8 @@ enum Query {
     Card(String),
     /// The formulas the card of this key drew before they were ready.
     Formulas(String),
+    /// Whether the rasters of a drawing that was left out, until all of them are there, are ready.
+    Rasters(Vec<Image>),
     /// How a card's page stands. Asking again also keeps it running.
     Page(super::CardPage),
     /// A clip's face holds an element, which has no digest: a subtree that asked for one
@@ -171,6 +175,14 @@ pub(crate) fn recording<S: 'static>(hooks: &Hooks<S>) -> Hooks<S> {
             face
         });
     }
+    if let Some(again) = out.chat_media.as_mut().and_then(|media| media.again.as_mut()) {
+        let failed = again.failed.clone();
+        again.failed = Rc::new(move |src: &str| {
+            let is = failed(src);
+            record(|| Query::Failed(src.to_owned()), u64::from(is));
+            is
+        });
+    }
     if let Some(clips) = out.chat_media.as_mut().and_then(|media| media.clips.as_mut()) {
         let face = clips.face.clone();
         clips.face = Rc::new(move |clip: &model::chat_media::ChatClip, message: &str| {
@@ -190,10 +202,19 @@ pub(super) fn with_formulas<R>(key: &str, build: impl FnOnce() -> R) -> R {
     built
 }
 
+/// The builds running now left a drawing out, because one of its `rasters` is not ready: they are
+/// built again when all are.
+pub(crate) fn until_ready(rasters: Vec<Image>) {
+    record(|| Query::Rasters(rasters), 0);
+}
+
 /// What the hooks answer to `query` now, or None when it has no digest to compare.
 fn answer<S>(hooks: &Hooks<S>, query: &Query) -> Option<u64> {
     match query {
         Query::Image(src) => Some(image_answer((hooks.images)(src.as_str()).as_ref())),
+        Query::Failed(src) => {
+            hooks.chat_media.as_ref().and_then(|media| media.again.as_ref()).map(|again| u64::from((again.failed)(src.as_str())))
+        }
         Query::Chip(url, resolve) => hooks.link_chips.as_ref().map(|chips| chip_answer(chips(url.as_str(), *resolve).as_ref())),
         Query::Copied(key) => hooks.copied.as_ref().map(|copied| u64::from(copied(key.as_str()))),
         Query::Skill(name) => hooks.chips.as_ref().map(|chips| hash_of(&(chips.skill_file)(name.as_str()))),
@@ -202,17 +223,19 @@ fn answer<S>(hooks: &Hooks<S>, query: &Query) -> Option<u64> {
         Query::Card(key) => hooks.cards.as_ref().map(|cards| hash_of(&(cards.view)(key.as_str()))),
         Query::Page(page) => hooks.cards.as_ref().map(|cards| page_answer((cards.page)(page))),
         Query::Formulas(key) => Some(rune_kit::math::version(key)),
+        Query::Rasters(rasters) => Some(u64::from(rasters.iter().all(Image::is_ready))),
         Query::Clip => None,
     }
 }
 
 /// What a subtree reads from `hooks` besides their answers: which hooks are set, the folders
-/// media resolve in, whether the clip picture is ready, and what the handlers capture. The
+/// media resolve in, whether the clip picture is ready, how members' chips and the body's font
+/// look, and what the handlers capture. The
 /// debug region check compares elements without their handlers, so `scope` is the only guard
 /// against a reused handler naming an old pane.
 fn hooks_inputs<S>(hooks: &Hooks<S>) -> u64 {
     let media = hooks.chat_media.as_ref().map(|m| {
-        (&m.cwd, &m.workspace, &m.message_id, m.clips.is_some(), m.mark.as_ref().map(|i| (i.id(), i.is_ready())))
+        (&m.cwd, &m.workspace, &m.message_id, m.again.is_some(), m.clips.is_some(), m.mark.as_ref().map(|i| (i.id(), i.is_ready())))
     });
     let set = [
         hooks.on_link_secondary.is_some(),
@@ -226,7 +249,8 @@ fn hooks_inputs<S>(hooks: &Hooks<S>) -> u64 {
         hooks.diagrams.is_some(),
         hooks.cards.is_some(),
     ];
-    hash_of(&(media, set, &*hooks.scope))
+    let look = (hooks.mentions.as_ref().map(|names| names.key), hooks.body_font, hooks.formulas, hooks.href_as_written);
+    hash_of(&(media, set, look, &*hooks.scope))
 }
 
 /// The subtree `build` returns, reused while `inputs` hold and `hooks` still answer as they did

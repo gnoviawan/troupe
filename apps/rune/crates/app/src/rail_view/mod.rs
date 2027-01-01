@@ -132,6 +132,7 @@ pub fn body(
         .grow(1.0)
         .min_h(0.0)
         .child(nav)
+        .children(crate::crew::code_rail_section(s, t, collapsed, false))
         .child(cached);
     if !collapsed {
         body = body.children(crate::ssh_view::rail_section(s, t, still));
@@ -189,7 +190,7 @@ pub fn body(
     col()
         .w_full()
         .h_full()
-        .child(shell::rail_header(t, collapsed, toggle, lights))
+        .child(crate::crew::code_rail_header(s, t, collapsed, toggle, lights, layer))
         // The rail scrolls with no bar, open or collapsed.
         .child(body.key("rail-scroll").no_bar())
         .child(footer)

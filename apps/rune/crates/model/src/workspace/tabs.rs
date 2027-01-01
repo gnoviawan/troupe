@@ -5,7 +5,7 @@ use super::tree::{
     activate_tab, close_tab_in_workspace, find_leaf, leaves, neighbour_after_removal, pane_of_tab,
     resolve_active_pane_id, update_leaf,
 };
-use super::{Direction, GithubItem, Leaf, Position, SplitOptions, State, Tab, ids};
+use super::{CrewTab, Direction, GithubItem, Leaf, Position, SplitOptions, State, Tab, ids};
 use crate::{Effect, Ids, Level};
 
 const AGENT_BROWSER_SPLIT_SIZES: [f64; 2] = [33.3, 66.7];
@@ -304,6 +304,41 @@ pub fn add_commit_diff_tab(
         old_path: old_path
             .filter(|old| !old.is_empty())
             .map(ids::repo_relative),
+    };
+    focus_or_add(state, tab, target);
+}
+
+pub fn add_crew_group_tab(state: &mut State, group_id: &str, target: Option<&str>) {
+    let tab = Tab::CrewGroup {
+        id: ids::crew_group(group_id),
+        group_id: group_id.to_owned(),
+    };
+    focus_or_add(state, tab, target);
+}
+
+/// One of Crew's pages. An open About tab goes to the other teammate where it stands.
+pub fn add_crew_page_tab(state: &mut State, page: CrewTab, target: Option<&str>) {
+    let id = page.tab_id();
+    if let Some(existing) = pane_of_tab(&state.tree.root, id) {
+        state.tree.root = update_leaf(&state.tree.root, &existing, &mut |leaf| Leaf {
+            id: leaf.id.clone(),
+            active_tab_id: leaf.active_tab_id.clone(),
+            tabs: leaf
+                .tabs
+                .iter()
+                .map(|tab| match tab {
+                    Tab::CrewPage { id: open, .. } if open == id => Tab::CrewPage {
+                        id: open.clone(),
+                        page: page.clone(),
+                    },
+                    other => other.clone(),
+                })
+                .collect(),
+        });
+    }
+    let tab = Tab::CrewPage {
+        id: id.to_owned(),
+        page,
     };
     focus_or_add(state, tab, target);
 }

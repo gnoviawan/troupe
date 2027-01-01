@@ -20,7 +20,7 @@ use crate::acp::orchestrator::tasks::TaskRunOutcome;
 use crate::acp::orchestrator::wake::WakeNotice;
 use crate::acp::subagents::{Subagent, SubagentWorkspaceMode};
 use crate::acp::work_turn::WorkTurn;
-use crate::crew::child_asking::ask_first;
+use crate::crew::session_asking::ask_first;
 
 /// After a stop, how long the cancel has to settle before the child is
 /// killed outright.
@@ -286,12 +286,8 @@ impl OrchestratorEngine {
                     )];
                     // It may have come from a group that asks, to a run that
                     // had other work until now.
-                    let ready = if work.asking().is_some() {
-                        ask_first(&self.manager, &child_agent, &session).await
-                    } else {
-                        Ok(())
-                    };
-                    let next = match ready {
+                    let ready = ask_first(&self.manager, &child_agent, &session, &work);
+                    let next = match ready.await {
                         Ok(()) => {
                             self.manager
                                 .start_prompt(&child_agent, session.clone(), content, None, None)
@@ -435,7 +431,7 @@ impl OrchestratorEngine {
             )
         };
         if wake_draft.is_none() {
-            // Stopped, or its chat closed, while the end was being saved.
+            // Stopped, or its chat or job ended, while the end was being saved.
             self.clear_owed_wakes(&[(run.0.clone(), pending.at_ms)]);
         }
         let graph_line = graph_effects.wake_line();
@@ -509,13 +505,14 @@ impl OrchestratorEngine {
             crate::logging::redact_session_id(run.as_str())
         );
         if let Some((root, mut notice)) = wake_draft {
-            let closed_meanwhile = self
+            let is_dropped = self
                 .ledger
                 .lock()
                 .runs
                 .get(run)
-                .is_some_and(|entry| entry.stop_origin == Some(StopOrigin::ChatClosed));
-            if !closed_meanwhile && !later_end() {
+                .and_then(|entry| entry.stop_origin)
+                .is_some_and(StopOrigin::tells_nobody);
+            if !is_dropped && !later_end() {
                 if let WakeNotice::Settled {
                     workspace,
                     graph_line: notice_graph_line,

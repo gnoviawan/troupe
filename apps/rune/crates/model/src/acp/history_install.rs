@@ -11,6 +11,7 @@ use super::subagent::Reader;
 use super::transcript::HistoryPayload;
 use super::types::{ChatMessage, LogPoint, Object, PlanEntry, Role, Session, SessionStatus};
 use super::{Effect, State, js};
+use crate::crew_circles::Circles;
 
 /// What the install learned for the rest of the open.
 pub(crate) struct Installed {
@@ -443,7 +444,7 @@ impl State {
             opencode_notice: None,
             last_error: Some(last_error),
             last_error_code: Some(last_error_code),
-            last_error_data: None,
+            last_error_data: meta.get("lastTurnError").and_then(Circles::of).map(|circles| Some(circles.data())),
             background_commands: None,
             rest,
         };

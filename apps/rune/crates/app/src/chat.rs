@@ -22,6 +22,9 @@ use crate::sync::Uuid;
 /// `AGENT_DEAD_MARKERS`: a refusal that means the agent process went away.
 const AGENT_DEAD: [&str; 2] = ["agent thread is no longer running", "agent thread dropped the reply"];
 
+/// The host's words for a prompt to an agent that does not have the chat any more.
+const AGENT_GONE: &str = "session does not belong to the supplied live agent";
+
 /// `isPromptTurnInProgressError`: the relay reports a busy turn as `rate_limited`, its message
 /// keeping the `ACP_TURN_IN_PROGRESS` prefix or not.
 fn is_turn_in_progress(e: &WsError) -> bool {
@@ -53,6 +56,15 @@ pub(crate) struct MermaidDownloadMenu {
     pub session: Option<String>,
 }
 
+/// A history follow waiting for the owner lookup that decides its cursor.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct DeferredHistoryFollow {
+    pub(crate) session_id: String,
+    pub(crate) log_epoch: Option<String>,
+    pub(crate) generation: u64,
+    pub(crate) indexed: bool,
+}
+
 /// The chat side of the app state.
 #[derive(Default)]
 pub struct ChatUi {
@@ -63,8 +75,9 @@ pub struct ChatUi {
     /// The open chat tabs at the last `sync_chats` (`open_chat_tabs`), kept while they walk
     /// the same.
     open_tabs: Vec<String>,
-    /// Sessions whose payload is in.
+    /// Sessions whose transcript is in and shows.
     pub loaded: BTreeSet<String>,
+    pub(crate) deferred_history_follows: BTreeMap<u64, DeferredHistoryFollow>,
     /// Copy buttons showing their tick, by copy key, until this frame-clock second.
     pub copy_ticks: BTreeMap<String, f64>,
     /// A chat to open once its project's workspace is showing.
@@ -230,7 +243,9 @@ impl State {
     pub(crate) fn show_chat(&mut self, session_id: &str) {
         self.open_stopped_chat(session_id);
         self.show_workspace();
-        if self.lives_in_quick_view(session_id) {
+        // A quick chat belongs to no project: its one home is the quick chat view. A crew's chat has
+        // its place in the crew (`show_home_chat_in_code`).
+        if self.is_quick_chat(session_id) {
             return self.show_quick_chat(session_id);
         }
         // The chat opens as a tab: the quick chat view covering the panes closes
@@ -250,11 +265,6 @@ impl State {
             }
             _ => self.add_chat_tab(session_id),
         }
-    }
-
-    /// A quick chat and a crew's chat belong to no project: their one home is the quick chat view.
-    fn lives_in_quick_view(&self, session_id: &str) -> bool {
-        self.is_quick_chat(session_id) || self.session.chats.get(session_id).is_some_and(model::chats::Chat::is_crew)
     }
 
     fn show_quick_chat(&mut self, session_id: &str) {
@@ -500,6 +510,12 @@ impl State {
             self.prompt_suggestions_event(&event);
             return;
         }
+        if event.kind == WsEventType::UserPrompt
+            && let Some(turn) = event.payload.get("turnId").and_then(Value::as_str)
+        {
+            self.first_send_accepted(turn);
+        }
+        self.follow_host_turn(&event);
         if let Some(event) = self.hold_for_reopen(event) {
             self.apply_chat_event(event);
         }
@@ -647,9 +663,17 @@ impl State {
 
     /// The prompt command's reply: the receipt, a busy host, or a refusal.
     pub(crate) fn prompt_settled(&mut self, session_id: String, turn_id: String, result: Result<Option<Value>, WsError>) {
+        let mut reopens = None;
         let outcome = match result {
             Ok(reply) => DispatchOutcome::Answered(reply.unwrap_or(Value::Null)),
             Err(e) if is_turn_in_progress(&e) => DispatchOutcome::Busy,
+            // The host closed the chat's agent, for one because the teammate lost an app: the
+            // message waits for the chat to open again.
+            Err(e) if e.message.contains(AGENT_GONE) && self.resumable_stop(&session_id) => {
+                log::info!("[chat] the agent of {session_id} was closed before the prompt; opening it again", session_id = redact_session_id(&session_id));
+                reopens = Some(session_id.clone());
+                DispatchOutcome::Busy
+            }
             Err(e) if is_outcome_uncertain(&e) => {
                 log::info!("[chat] the prompt for {session_id} lost its reply: {}", e.code, session_id = redact_session_id(&session_id));
                 DispatchOutcome::Uncertain { message: e.message, outcome_unknown: e.code == "outcome_unknown" }
@@ -663,7 +687,16 @@ impl State {
         let failed = matches!(outcome, DispatchOutcome::Failed { .. });
         let busy = matches!(outcome, DispatchOutcome::Busy);
         self.limit_notice_settled(&session_id, &turn_id, failed, busy);
-        self.acp_step(Event::PromptSettled(PromptSettled { session_id, turn_id, outcome }));
+        // An uncertain send may still be answered under the same turn id, so its record stays.
+        let settled = !matches!(outcome, DispatchOutcome::Uncertain { .. });
+        let first = if settled { self.crew_ui.intro.sent.remove(&turn_id) } else { None };
+        self.acp_step(Event::PromptSettled(PromptSettled { session_id, turn_id: turn_id.clone(), outcome }));
+        if let Some(first) = first.filter(|_| failed) {
+            self.first_send_failed(&turn_id, first);
+        }
+        if let Some(chat) = reopens {
+            self.start_auto_resume(&chat);
+        }
     }
 
     /// Fires the busy-queue retries and one-shot timers that came due; returns when the next

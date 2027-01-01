@@ -27,10 +27,14 @@ fn a_long_unbroken_error_wraps_inside_the_notice() {
     }
 }
 
+const SHORT: &str = "Conflicts with \"Rename file\".";
+
 fn with_action(_: &S, _: &mut Cx<S>) -> El {
     let t = theme::tokens("termul", true);
-    let action = rune::row().key("fix").w(60.0).h(20.0);
-    col().w_full().child(super::toned_notice_with(t, "notice", Tone::Danger, "Conflicts with \"Rename file\".", Some(action)))
+    let action = |key: &str| Some(rune::row().key(key.to_owned()).w(60.0).h(28.0));
+    let long = super::toned_notice_with(t, "long", Tone::Danger, LONG, action("fix-long"));
+    let short = super::toned_notice_with(t, "notice", Tone::Danger, SHORT, action("fix"));
+    col().w_full().child(short).child(long)
 }
 
 #[test]
@@ -45,5 +49,10 @@ fn an_action_sits_at_the_notices_right_edge() {
     // `px-3` (the edge takes no layout room): the action ends 12 px inside the right edge,
     // centred on the notice's height (`self-center`).
     assert!(((notice[0] + notice[2]) - (fix[0] + fix[2]) - 12.0).abs() < 0.5, "notice {notice:?} action {fix:?}");
-    assert!(((fix[1] + fix[3] / 2.0) - (notice[1] + notice[3] / 2.0)).abs() < 0.5, "notice {notice:?} action {fix:?}");
+    let middle = |rect: [f32; 4]| rect[1] + rect[3] / 2.0;
+    assert!((middle(fix) - middle(notice)).abs() < 0.5, "notice {notice:?} action {fix:?}");
+    // One line stands at the button's height. Many keep their place at the top.
+    let said = |words: &str| elements.iter().find(|e| e.text.as_deref() == Some(words)).expect("the words").rect;
+    assert!((middle(said(SHORT)) - middle(fix)).abs() < 0.5, "{:?} beside {fix:?}", said(SHORT));
+    assert!((said(LONG)[1] - rect("long")[1] - 10.0).abs() < 0.5, "{:?} in {:?}", said(LONG), rect("long"));
 }

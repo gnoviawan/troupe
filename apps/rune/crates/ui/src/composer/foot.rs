@@ -27,6 +27,8 @@ const DETACHED_SHORT: &str = "Detached HEAD";
 const DOWNLOAD: &str = "Download & start";
 /// Between the working copy's items.
 pub(super) const GAP: f32 = 2.0;
+/// Around a label's words on a desktop, and between them and the picture before them.
+pub(super) const LABEL: f32 = 6.0;
 /// How tall a menu grows before it scrolls.
 const MENU_MAX_H: f32 = 384.0;
 
@@ -122,6 +124,8 @@ pub struct Workspace {
 /// The working copy a composer shows under its card.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Foot {
+    /// A Crew member's home folder in Code, which has no checkout and no connectors of its own.
+    Member { name: String },
     /// A running chat's, read-only (`ComposerWorktreeLabel`): "Current checkout · branch", or
     /// the worktree folder's name in its place for a chat in a worktree.
     Chat { worktree: Option<String>, branch: Option<String> },
@@ -259,7 +263,7 @@ impl Trigger {
 /// for its `words` it shows its icon; its tooltip says all of it.
 fn read_only<'a>(t: &'a Tokens, key: String, lead: &'static rune::Icon, words: String, full: String, phone: bool) -> Item<'a> {
     let c = &t.colors;
-    let (gap, px, font) = if phone { (4.0, 4.0, TEXT_TOUCH) } else { (6.0, 6.0, TEXT_XS) };
+    let (gap, px, font) = if phone { (4.0, 4.0, TEXT_TOUCH) } else { (LABEL, LABEL, TEXT_XS) };
     let name = Name::label(&words, font);
     let draw = move |shown: Shown, _: &mut Vec<El>| {
         let label = row().key(key).h(28.0).px(px).gap(gap).items_center().role("group").label(full.clone()).help(full);
@@ -407,6 +411,10 @@ fn strip<'a, S: 'static>(t: &'a Tokens, key: &str, branch: Option<&str>, w: &Wor
 /// leaves the branch to its tooltip. The phone shows none for a chat.
 pub(super) fn working_copy<'a, S: 'static>(t: &'a Tokens, key: &str, foot: &Foot, narrow: bool, phone: bool, locked: bool, on: &OnWorkspace<S>) -> WorkingCopy<'a> {
     match foot {
+        Foot::Member { name } if !phone => {
+            let words = format!("{name}'s folder");
+            WorkingCopy { picks: vec![read_only(t, "crew-member-folder".to_owned(), &i::FOLDER, words.clone(), words, false)], place: Vec::new() }
+        }
         Foot::Chat { worktree, branch } if !phone => {
             let name = worktree.as_deref().unwrap_or("Current checkout").to_owned();
             let full = match branch {

@@ -35,6 +35,7 @@ mod run;
 mod send;
 mod settings;
 mod sinks;
+mod stop_work;
 mod stored_agents;
 mod task_engine;
 mod tasks;
@@ -42,7 +43,7 @@ mod wake;
 mod worktree;
 
 #[cfg(test)]
-mod work_turn_tests;
+pub(crate) mod work_turn_tests;
 
 #[cfg(test)]
 pub(crate) use engine::engine_with_installed;

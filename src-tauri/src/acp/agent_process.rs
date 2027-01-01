@@ -62,12 +62,7 @@ pub(super) fn apply_stdio_env(
     // process env): expand `$VAR`/`${VAR}`/`%VAR%` against the host process
     // env, the same expansion the PTY spawn path applies in
     // `merge_environment`, so an ACP agent does not receive a literal `$HOME`.
-    // Non-Unicode entries are skipped: they cannot be named by a reference.
-    let base: HashMap<String, String> = std::env::vars_os()
-        .filter_map(|(key, value)| {
-            Some((key.to_str()?.to_string(), value.to_str()?.to_string()))
-        })
-        .collect();
+    let base = host_env();
     for env_var in env {
         if strip_codex && is_stripped_codex_credential(&env_var.name) {
             continue;
@@ -93,6 +88,16 @@ pub(super) fn apply_stdio_env(
             command.env_remove(name);
         }
     }
+}
+
+/// The process env that references in the env of an agent are expanded with.
+/// Non-Unicode entries are skipped: they cannot be named by a reference.
+pub(super) fn host_env() -> HashMap<String, String> {
+    std::env::vars_os()
+        .filter_map(|(key, value)| {
+            Some((key.to_str()?.to_string(), value.to_str()?.to_string()))
+        })
+        .collect()
 }
 
 fn is_stripped_codex_credential(name: &str) -> bool {

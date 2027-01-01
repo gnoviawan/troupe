@@ -249,6 +249,32 @@ impl World {
     }
 }
 
+/// The first message fails while another device's turn runs, and the second waits in the queue. The
+/// snapshot that shows that turn as over sends the second, which goes below the first.
+#[test]
+fn a_refused_message_stays_above_the_one_the_queue_sends_next() -> Result<(), TestCaseError> {
+    use Step::{Drop, Finish, Miss, OtherDevice, Refuse, Send, Snapshot, Take};
+    let mut world = World::new();
+    let steps = [Miss, Send, OtherDevice, Snapshot, Send, Miss, Drop { taken: false }, Send, Finish, Refuse];
+    for step in &steps {
+        world.step(step)?;
+    }
+    world.step(&Snapshot)?;
+    let order = world.order();
+    let acp = &world.s.session.chat.acp;
+    let texts: Vec<String> = order
+        .iter()
+        .map(|id| json!(acp.messages[CHAT].iter().find(|message| message.id == *id).expect("it shows").blocks).to_string())
+        .collect();
+    prop_assert_eq!(texts.len(), 2, "{:?}", texts);
+    prop_assert!(texts[0].contains("message-0;") && texts[1].contains("message-1;"), "{:?}", texts);
+    prop_assert!(acp.sessions[CHAT].last_error.clone().flatten().is_none(), "the refused message is not the last one");
+    for step in &[OtherDevice, Finish, Take { lost: false }, Snapshot] {
+        world.step(step)?;
+    }
+    Ok(())
+}
+
 proptest! {
     #![proptest_config(ProptestConfig { cases: 512, ..ProptestConfig::default() })]
 

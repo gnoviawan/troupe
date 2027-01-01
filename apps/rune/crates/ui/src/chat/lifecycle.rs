@@ -90,17 +90,19 @@ pub fn stopped_notice<S: 'static>(t: &'static Tokens, spec: Stopped, on_action: 
 }
 
 /// `PromptReconcileNotice`: "Waiting to confirm…" while the same turn is resent, "Outcome
-/// unknown — check" once the host no longer knows, "Checking…" during a manual re-check.
-pub fn reconcile_notice<S: 'static>(t: &'static Tokens, key: String, checking: bool, outcome_unknown: bool, phone: bool, on_recheck: impl Fn(&mut S) + 'static) -> El {
+/// unknown — check" once the host no longer knows, "Checking…" during a manual re-check. In Crew
+/// it names the `teammate` the message is for.
+#[allow(clippy::too_many_arguments)]
+pub fn reconcile_notice<S: 'static>(t: &'static Tokens, key: String, checking: bool, outcome_unknown: bool, teammate: Option<&str>, phone: bool, on_recheck: impl Fn(&mut S) + 'static) -> El {
     let c = &t.colors;
-    let words = if checking {
-        "Checking…"
-    } else if outcome_unknown {
-        "Outcome unknown — check"
-    } else {
-        "Waiting to confirm…"
+    let words = match teammate {
+        _ if checking => "Checking…".to_owned(),
+        Some(name) if outcome_unknown => format!("Did {name} get this? Not sure yet."),
+        Some(name) => format!("Making sure {name} got your message…"),
+        None if outcome_unknown => "Outcome unknown — check".to_owned(),
+        None => "Waiting to confirm…".to_owned(),
     };
-    let button = Button::new(if outcome_unknown { "Re-check" } else { "Check now" })
+    let button = Button::new(if outcome_unknown && teammate.is_none() { "Re-check" } else { "Check now" })
         .variant(ButtonVariant::Secondary)
         .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
         .disabled(checking)
@@ -113,7 +115,7 @@ pub fn reconcile_notice<S: 'static>(t: &'static Tokens, key: String, checking: b
     } else {
         (Spinner::new().size(13.0).decorative().build(c.muted_foreground, false), c.muted_foreground)
     };
-    strip_bar(t, phone).key(key).child(mark).child(strip_text(words, phone).color(ink)).child(button)
+    strip_bar(t, phone).key(key).child(mark).child(strip_text(&words, phone).color(ink)).child(button)
 }
 
 /// `PendingRestartBanner`: this chat keeps the old version; the next chat with the agent takes

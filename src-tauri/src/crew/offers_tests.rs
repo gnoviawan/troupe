@@ -78,6 +78,7 @@ impl Crew {
             device_id: None,
             device_name: None,
             edited: false,
+            check_at: None,
             follow_up: None,
         };
         ApprovalRequest {

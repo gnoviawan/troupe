@@ -12,7 +12,7 @@ use serde_json::{Map, Value};
 
 use super::look::LookGate;
 use super::{mcp, new_run, nodes, Engine};
-use crate::automation::events::{self, AppItems, Found};
+use crate::automation::events::{self, AppItems, EventTrigger, Found};
 use crate::automation::mcp::{is_literal, literal_argument, Literal, McpFailure, McpServerEntry};
 use crate::automation::model::{Automation, Purpose, RunTrigger};
 use crate::automation::scope::{Scope, MISSED_AFTER_MS};
@@ -32,6 +32,25 @@ pub(in crate::automation) const APP_UNAVAILABLE: &str = "app_unavailable";
 pub(in crate::automation) const APP_CHECK_FAILED: &str = "app_check_failed";
 
 impl Engine {
+    /// Looks in the background when `automation` waits for something to happen.
+    /// `false` when it runs at a time, and so runs now. A new kind of event does
+    /// not build until it is named here: taken for a time, it would start the
+    /// agent at every look.
+    pub(super) fn only_looks(
+        self: &Arc<Self>,
+        automation: &Automation,
+        scheduled_for: i64,
+    ) -> bool {
+        match automation.event() {
+            None => return false,
+            Some(EventTrigger::AppItems(_)) => self.start_poll(automation.clone(), scheduled_for),
+            Some(EventTrigger::Page(_)) => {
+                self.start_page_look(automation.clone(), scheduled_for);
+            }
+        }
+        true
+    }
+
     /// Checks `automation`'s app in the background; `scheduled_for` is the
     /// slot that was claimed.
     pub(super) fn start_poll(self: &Arc<Self>, automation: Automation, scheduled_for: i64) {
@@ -51,7 +70,7 @@ impl Engine {
         scheduled_for: i64,
     ) -> StoreResult<()> {
         let id = &automation.id;
-        let Some(source) = automation.event() else {
+        let Some(EventTrigger::AppItems(source)) = automation.event() else {
             return Ok(());
         };
         let now = self.now_ms();
@@ -267,9 +286,8 @@ impl Engine {
                 LookGate::Open => false,
             }
         } else {
-            automation
-                .event()
-                .is_some_and(|source| !source.active_at(now))
+            let hours = automation.event().and_then(EventTrigger::active_hours);
+            hours.is_some_and(|hours| !hours.contains(now))
         };
         // Read again: another check may have been the first one meanwhile.
         if (busy || over) && self.store.event_state(id)?.baselined_at.is_some() {

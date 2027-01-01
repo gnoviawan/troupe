@@ -1,34 +1,7 @@
 //! What a tool's name says it does. Agents report kind `other` for every app
 //! (MCP) tool, so the name is the only signal for those.
 
-/// The lowercase words of an identifier: `sendDirectMessage`,
-/// `send-direct-message` and `SEND_DIRECT_MESSAGE` all give
-/// `send`, `direct`, `message`. Digits are words of their own.
-pub(crate) fn word_parts(name: &str) -> Vec<String> {
-    let mut parts: Vec<String> = Vec::new();
-    let mut part = String::new();
-    let mut previous: Option<char> = None;
-    let mut chars = name.chars().peekable();
-    while let Some(c) = chars.next() {
-        let starts_word = previous.is_some_and(|before| {
-            (c.is_uppercase()
-                && (before.is_lowercase()
-                    || (before.is_uppercase() && chars.peek().is_some_and(|next| next.is_lowercase()))))
-                || c.is_numeric() != before.is_numeric()
-        });
-        if (starts_word || !c.is_alphanumeric()) && !part.is_empty() {
-            parts.push(std::mem::take(&mut part));
-        }
-        if c.is_alphanumeric() {
-            part.extend(c.to_lowercase());
-            previous = Some(c);
-        } else {
-            previous = None;
-        }
-    }
-    if !part.is_empty() { parts.push(part); }
-    parts
-}
+pub(crate) use troupe_crew_words::names::word_parts;
 
 /// `mcp__server__tool` as (`server`, `tool`); any other name is all tool.
 pub(super) fn split(name: &str) -> (&str, &str) {
@@ -177,7 +150,7 @@ pub(super) fn deletes_as(verb: &str, tool_name: &str) -> bool {
 }
 
 /// Words that mean sending wherever they stand in the name.
-const SEND_WORDS: [&str; 12] = [
+pub(super) const SEND_WORDS: [&str; 12] = [
     "send", "reply", "respond", "post", "dm", "tweet", "broadcast", "announce",
     "sendmessage", "sendemail", "sendmail", "postmessage",
 ];
@@ -235,7 +208,7 @@ pub(super) fn comments(tool_name: &str) -> bool {
 }
 
 /// Verbs that make a new post, wherever they stand before the post.
-const POST_MAKERS: [&str; 14] = [
+pub(super) const POST_MAKERS: [&str; 14] = [
     "create", "creation", "add", "new", "make", "submit", "schedule", "compose", "upload", "send", "quote",
     "post", "share", "publish",
 ];
@@ -259,7 +232,7 @@ const THREAD_APPS: [&str; 9] = [
 /// Apps that post to networks. Their names mean something else in a tool's name.
 const SCHEDULERS: [&str; 2] = ["buffer", "hootsuite"];
 /// What only looks. On a public network a name has to start with one of these.
-const READ_WORDS: [&str; 13] = [
+pub(super) const READ_WORDS: [&str; 13] = [
     "get", "list", "search", "find", "read", "count", "fetch", "browse", "query", "view", "show", "lookup", "retrieve",
 ];
 /// Words of a tool that leave it to an action to say what happens.

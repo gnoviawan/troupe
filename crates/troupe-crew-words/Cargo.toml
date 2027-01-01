@@ -1,0 +1,16 @@
+[package]
+name = "troupe-crew-words"
+version = "0.1.0"
+# The words came from the Rune model, which is written in this edition.
+edition = "2024"
+rust-version = "1.97"
+description = "What a crew approval request and a job of the crew say, shared by the host and the Rune client"
+license = "MIT"
+publish = false
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+# The facts of a request stand in the order its tool call has them.
+serde_json = { version = "1", features = ["preserve_order"] }
+# A job as the host sends it.
+troupe-protocol = { path = "../troupe-protocol" }

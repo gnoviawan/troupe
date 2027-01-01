@@ -21,6 +21,7 @@ pub mod asking;
 #[cfg(test)]
 mod asking_tests;
 mod auth_retry;
+pub(crate) use auth_retry::SIGNED_IN_AGAIN;
 #[cfg(test)]
 mod auth_retry_tests;
 mod chain;
@@ -52,8 +53,10 @@ pub mod mention_transcript;
 mod mention_transcript_tests;
 mod history;
 mod history_owner;
+#[cfg(test)]
+mod history_owner_tests;
 mod history_install;
-mod host_error;
+pub(crate) mod host_error;
 mod import;
 #[cfg(test)]
 mod import_tests;
@@ -78,7 +81,7 @@ mod older;
 pub mod older_chat;
 #[cfg(test)]
 mod older_chat_tests;
-mod older_band;
+pub(crate) mod older_band;
 mod older_calls;
 #[cfg(test)]
 mod older_tests;
@@ -117,7 +120,7 @@ pub mod roster;
 pub mod session;
 #[cfg(test)]
 mod session_tests;
-mod setup_error;
+pub(crate) mod setup_error;
 #[cfg(test)]
 mod setup_error_tests;
 mod spawn_env;
@@ -175,6 +178,7 @@ pub use event::Event;
 pub use oneshot::BugReportInput;
 pub use chain::{ChainNode, fold_nodes, fold_rows, index_entry_from_summary};
 pub use handoff::{build_conversation_context, cap_context_fragment};
+pub use older_band::{does_read_on, splice_origin};
 pub use switch::agent_wide_values;
 pub use warm::{PrepareOptions, PrepareRequest, PrepareStatus};
 pub use history::{OpenHistoryOptions, OpenHistoryRequest};
@@ -357,6 +361,15 @@ pub struct Book {
     /// Turn ids whose end already applied, oldest first, capped.
     #[serde(skip)]
     pub ended_prompt_turns: VecDeque<String>,
+    /// Per session, the host's id of the last turn that ended and was not only the rest of another.
+    #[serde(skip)]
+    pub last_ended_turns: BTreeMap<String, String>,
+    /// Chats whose turn an error ended, until the end of that turn comes.
+    #[serde(skip)]
+    pub(crate) failing: BTreeSet<String>,
+    /// How the last turn of a chat failed, for those where one did.
+    #[serde(skip)]
+    pub(crate) failed: BTreeMap<String, turn::Failed>,
     /// The newest host report per (session, agent).
     #[serde(skip)]
     pub host_reports: BTreeMap<(String, String), HostReports>,
@@ -371,7 +384,8 @@ pub struct Book {
     /// Dispatched prompts waiting for their command to settle, by turn id.
     #[serde(skip)]
     pub dispatches: BTreeMap<String, Dispatch>,
-    /// Chats whose launch has yet to send their first prompt: what is sent meanwhile queues.
+    /// Chats that have yet to get the prompt that goes first, as from their launch: what is sent
+    /// meanwhile queues.
     #[serde(skip)]
     pub awaiting_launch: BTreeSet<String>,
     #[serde(skip)]
@@ -852,6 +866,11 @@ pub fn step(state: &mut State, event: Event, env: &mut Env<'_>) -> Vec<Effect> {
         Event::TurnEnd(end) => state.on_turn_end(end, env, &mut fx),
         Event::HoldForLaunch(session_id) => {
             state.book.awaiting_launch.insert(session_id);
+        }
+        Event::LetQueueGo(session_id) => {
+            if state.book.awaiting_launch.remove(&session_id) {
+                state.flush_next_queued_prompt(&session_id, env, &mut fx);
+            }
         }
         Event::SendPrompt(session_id, text) => {
             let blocks = vec![serde_json::json!({ "type": "text", "text": text })];

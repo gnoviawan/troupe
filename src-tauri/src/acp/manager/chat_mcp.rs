@@ -280,28 +280,28 @@ impl AcpManager {
         agent_id: Option<&AgentId>,
     ) -> Option<Vec<McpServer>> {
         let persistence = self.persistence.as_deref()?;
-        let member = crate::crew::installed().and_then(|store| {
-            let id = store.member_of_chat(session_id)?;
-            store.state().member(id.as_str()).cloned()
-        });
-        let ids = if let Some(member) = member {
-            let ids = member.mcp_servers;
-            if persistence.set_chat_mcp_server_ids(session_id, Some(ids.clone())).await.is_err() {
-                log::warn!("[crew] could not refresh a member chat's saved apps");
-            }
-            ids
-        } else {
-            persistence.chat_mcp_server_ids(session_id).ok()??
-        };
+        if let Some(apps) = self.member_apps(session_id) {
+            return Some(self.servers_of_apps(session_id, &apps, agent_id).await);
+        }
+        let ids = persistence.chat_mcp_server_ids(session_id).ok()??;
         Some(self.resolve_chat_mcp_ids(session_id, &ids, agent_id))
     }
 
     /// Resolve registry ids in memory using the same path as a saved chat list.
-    pub fn mcp_servers_for_ids(&self, ids: &[String], agent_id: Option<&AgentId>) -> Vec<McpServer> {
+    pub fn mcp_servers_for_ids(
+        &self,
+        ids: &[String],
+        agent_id: Option<&AgentId>,
+    ) -> Vec<McpServer> {
         self.resolve_chat_mcp_ids("crew-selection", ids, agent_id)
     }
 
-    fn resolve_chat_mcp_ids(&self, session_id: &str, ids: &[String], agent_id: Option<&AgentId>) -> Vec<McpServer> {
+    pub(super) fn resolve_chat_mcp_ids(
+        &self,
+        session_id: &str,
+        ids: &[String],
+        agent_id: Option<&AgentId>,
+    ) -> Vec<McpServer> {
         if ids.is_empty() {
             return Vec::new();
         }

@@ -366,6 +366,7 @@ pub fn chat_notice(
         title: HIDDEN_TITLE.to_owned(),
         body: body.to_owned(),
         target: Some(Target::Chat(event.session_id().to_owned())),
+        id: None,
     }
 }
 

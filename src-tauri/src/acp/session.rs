@@ -30,11 +30,13 @@ use crate::acp::events::SessionModelState;
 use crate::acp::session_persistence::SessionRegistration;
 
 mod activity;
+mod app_call;
 mod ask_rules;
 mod background_commands;
 mod commands;
 mod drained;
 mod mode_switches;
+mod own_prompt;
 mod quota_hits;
 mod reopening;
 pub(crate) mod replay_import;
@@ -57,11 +59,12 @@ pub(crate) use sign_in::{RequestElicitationRoute, SignInPrompt, SignInSlot};
 pub(crate) use subagents::ChildRoute;
 pub use tool_policy::ToolAllowlist;
 pub(crate) use tool_policy::{
-    claude_tool_name, ToolDecision, PROTECTED_DIRS, PROTECTED_FILES, SUBAGENT_TOOL,
+    claude_tool_name, is_protected, CrewArguments, ToolDecision, PROTECTED_DIRS, PROTECTED_FILES,
+    SUBAGENT_TOOL,
 };
-pub(crate) use unprompted::UnpromptedWork;
 #[cfg(test)]
 pub(crate) use unprompted::UNPROMPTED_QUIET;
+pub(crate) use unprompted::{UnpromptedWork, UNPROMPTED_STALE};
 
 /// A permission request awaiting the user's decision.
 ///
@@ -117,6 +120,11 @@ struct ActiveTurn {
     number: u64,
     /// The cancel signal, taken once a cancel has been signalled.
     cancel: Option<(oneshot::Sender<()>, CancellationToken)>,
+    /// The texts of its prompt (`own_prompt`).
+    prompt: Vec<String>,
+    /// The host stopped it when the same step came so many times
+    /// (`stop_in_circles`).
+    in_circles: Option<u32>,
 }
 
 /// Mutable state shared across a single agent's driver thread.
@@ -224,8 +232,8 @@ pub(crate) struct DriverState {
     quota_hits: quota_hits::QuotaHits,
     mode_switches: mode_switches::ModeSwitches,
     turn_models: turn_models::TurnModels,
-    /// What each session was opened to ask about.
-    ask_rules: HashMap<String, crate::acp::manager::AskRules>,
+    /// The ask rules and folders each session was opened with.
+    opened_with: HashMap<String, crate::acp::manager::OpenedWith>,
     /// How many reopens of a live session are on their way (`HeldReopen`).
     held_reopens: HashMap<String, usize>,
 }
@@ -607,21 +615,37 @@ impl DriverState {
         let paths = |locations: &[agent_client_protocol::schema::v1::ToolCallLocation]| locations.iter().map(|l| l.path.clone()).collect::<Vec<_>>();
         match &notification.update {
             SessionUpdate::ToolCall(call) => {
-                self.tool_policies.note_crew_call(session, call.tool_call_id.0.as_ref(), Some(call.kind), claude_tool_name(call.meta.as_ref()), Some(&call.title), call.raw_input.as_ref());
+                self.tool_policies.note_crew_report(session, call.tool_call_id.0.as_ref(), call.meta.as_ref(), Some(call.kind), Some(&call.title), call.raw_input.as_ref());
                 self.tool_policies.note_crew_paths(session, call.tool_call_id.0.as_ref(), Some(paths(&call.locations)));
             }
             SessionUpdate::ToolCallUpdate(call) => {
-                self.tool_policies.note_crew_call(session, call.tool_call_id.0.as_ref(), call.fields.kind, claude_tool_name(call.meta.as_ref()), call.fields.title.as_deref(), call.fields.raw_input.as_ref());
+                self.tool_policies.note_crew_report(session, call.tool_call_id.0.as_ref(), call.meta.as_ref(), call.fields.kind, call.fields.title.as_deref(), call.fields.raw_input.as_ref());
                 self.tool_policies.note_crew_paths(session, call.tool_call_id.0.as_ref(), call.fields.locations.as_deref().map(paths));
             }
             _ => {}
         }
     }
 
+    /// What the permission request `call` with this `meta` says that no report did.
+    pub(crate) fn note_crew_question(&mut self, session: &str, meta: Option<&agent_client_protocol::schema::v1::Meta>, call: &agent_client_protocol::schema::v1::ToolCallUpdate) {
+        self.tool_policies.note_crew_question(session, meta, call);
+    }
+
     pub(crate) fn crew_tool_details(&self, session: &str, call: &agent_client_protocol::schema::v1::ToolCallUpdate) -> (Option<agent_client_protocol::schema::v1::ToolKind>, Option<String>, Option<String>, crate::crew::approvals::GuardContext) {
         let mut details = self.tool_policies.details(session, call);
         details.3.in_own_folder = self.tool_policies.crew_paths_permitted(session, self.canonical_root(session).as_deref(), call);
         details
+    }
+
+    /// The arguments with which a crew member asks for `call`.
+    pub(crate) fn crew_arguments(&self, session: &str, call: &agent_client_protocol::schema::v1::ToolCallUpdate) -> CrewArguments {
+        self.tool_policies.crew_arguments(session, call)
+    }
+
+    /// Put the arguments of a crew member's call into the request for it, when the agent left them
+    /// out. The devices and the phone show what stands there, and a yes counts for that.
+    pub(crate) fn fill_in_arguments(&self, session: &str, call: &mut agent_client_protocol::schema::v1::ToolCallUpdate) {
+        if let Some(arguments) = self.tool_policies.arguments_left_out(session, call) { call.fields.raw_input = Some(arguments); }
     }
 
     fn canonical_root(&self, session_id: &str) -> Option<PathBuf> {
@@ -718,11 +742,12 @@ impl DriverState {
     /// Forget a session's workspace root (on explicit close).
     pub(crate) fn remove_session_root(&mut self, session_id: &str) {
         self.session_roots.remove(session_id);
-        self.ask_rules.remove(session_id);
+        self.opened_with.remove(session_id);
         self.ephemeral_sessions.remove(session_id);
         self.model_config_ids.remove(session_id);
         self.legacy_models.remove(session_id);
         self.turn_models.forget(session_id);
+        self.mode_switches.forget(session_id);
         self.promotable_sessions.remove(session_id);
         self.tool_policies.forget(session_id);
         self.last_commands.forget(session_id);
@@ -973,6 +998,8 @@ impl DriverState {
         let turn = ActiveTurn {
             number: self.last_turn,
             cancel: Some((cancel_tx, cancel_token.clone())),
+            prompt: Vec::new(),
+            in_circles: None,
         };
         self.active_turns.insert(session_id.to_string(), turn);
         self.idle_resets.insert(session_id.to_string(), idle_tx);
@@ -1060,14 +1087,37 @@ impl DriverState {
 
     /// Signal the active turn for a session to wind down (a cancel was
     /// requested). Keeps the session marked active (so no concurrent turn can
-    /// start during the grace window). No-op if there is no active turn.
+    /// start during the grace window). No-op if there is no active turn. A
+    /// person's stop that comes after the host's own ends the turn as theirs.
     pub(crate) fn signal_cancel(&mut self, session_id: &str) {
         if let Some(turn) = self.active_turns.get_mut(session_id) {
+            turn.in_circles = None;
             if let Some((tx, token)) = turn.cancel.take() {
                 token.cancel();
                 let _ = tx.send(());
             }
         }
+    }
+
+    /// [`Self::signal_cancel`] by the host itself, because the member did the
+    /// same step `times` times. `false` when the turn winds down already:
+    /// whoever stopped it first says why it ended.
+    pub(crate) fn stop_in_circles(&mut self, session_id: &str, times: u32) -> bool {
+        if !self.is_turn_steerable(session_id) {
+            return false;
+        }
+        self.signal_cancel(session_id);
+        if let Some(turn) = self.active_turns.get_mut(session_id) {
+            turn.in_circles = Some(times);
+        }
+        true
+    }
+
+    /// How many times the same step came, when [`Self::stop_in_circles`] ended
+    /// the session's active turn.
+    #[must_use]
+    pub(crate) fn went_in_circles(&self, session_id: &str) -> Option<u32> {
+        self.active_turns.get(session_id)?.in_circles
     }
 
     /// Nudge the active turn's idle deadline — the agent produced activity (a

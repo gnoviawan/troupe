@@ -208,7 +208,7 @@ pub(super) fn sign_in_form<S: 'static>(
                     .gap(6.0)
                     .child(text("Factory API key").font(small(phone)).color(c.foreground))
                     .child(input)
-                    .child(row().gap(8.0).child(save).child(cancel)),
+                    .child(row().w_full().gap(8.0).flex_wrap().child(save).child(cancel)),
             );
         } else {
             let name = method.name.clone();

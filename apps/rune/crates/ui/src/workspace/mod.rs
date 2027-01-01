@@ -45,6 +45,7 @@ use rune::{PointerPress, TextEdit, Tx};
 
 pub use browser_mark::{BrowserTab, TabStop};
 pub use bulk_close::BulkClose;
+pub use chrome::{open_tab_fill, tab_identity};
 use closing::ClosingTab;
 pub use chat_drag::ChatDrag;
 pub use dnd::{DropTarget, Geometry, Side, zone_at, zone_rect};
@@ -86,6 +87,8 @@ pub enum Request {
     /// close them all. Nothing closes when one save fails. The token ties this request to one
     /// pending dialog, so a late completion from another project cannot close its tabs.
     SaveAndCloseBulk { token: u64, tabs: Vec<Tab> },
+    /// The tab in [`Workspace::asks`] was about to close: ask about what is typed in it.
+    AskToClose { tab: String },
 }
 
 /// A shell the "New terminal with" submenu offers (`ShellInfo`).
@@ -249,6 +252,9 @@ pub struct Workspace {
     pub confirm_terminal_close: bool,
     /// The terminal tab whose close waits for "Close Terminal" (`closeConfirmTerminal`).
     pub confirm_terminal: Option<String>,
+    /// The tab that holds words nobody has saved, which the app keeps in step. Closing it asks the
+    /// app, and closing others leaves it open.
+    pub asks: Option<String>,
     pub requests: Vec<Request>,
     /// Files closed since the app last took them. Their unsaved text was discarded (Discard,
     /// Don't Save) or already written, so a save that project still holds for one must not
@@ -260,9 +266,36 @@ pub struct Workspace {
     pub logs: Vec<Effect>,
     /// Bumped by every change the record could see.
     pub revision: u64,
+    /// Bumped when a tab or the launcher is asked for, the one already in front included, so a
+    /// page drawn over the panes knows to leave.
+    pub opened: u64,
     /// The active tab each pane was last revealed to, so a change scrolls it into view once.
     seen_active_tabs: BTreeMap<String, Option<String>>,
     ids: Box<dyn Ids>,
+}
+
+/// Whether an event puts a tab or the launcher in front.
+fn opens(event: &Event) -> bool {
+    matches!(
+        event,
+        Event::ShowAgentLauncher(..)
+            | Event::SplitPane(..)
+            | Event::AddTabToPane(..)
+            | Event::SetActiveTab(..)
+            | Event::AddTerminalTab(..)
+            | Event::AddEditorTab(..)
+            | Event::AddBrowserTab(..)
+            | Event::AddAgentChatTab(..)
+            | Event::AddGitTab(..)
+            | Event::AddGitHistoryTab(..)
+            | Event::AddGithubItemTab(..)
+            | Event::AddDiffTab(..)
+            | Event::AddCommitDiffTab(..)
+            | Event::AddCanvasTab(..)
+            | Event::AddAutomationsTab(..)
+            | Event::AddCrewGroupTab(..)
+            | Event::AddCrewPageTab(..)
+    )
 }
 
 impl Workspace {
@@ -287,11 +320,13 @@ impl Workspace {
             closing: Vec::new(),
             confirm_terminal_close: true,
             confirm_terminal: None,
+            asks: None,
             requests: Vec::new(),
             closed_files: Vec::new(),
             parked_changed: Vec::new(),
             logs: Vec::new(),
             revision: 0,
+            opened: 0,
             seen_active_tabs: BTreeMap::new(),
             ids,
         }
@@ -320,6 +355,7 @@ impl Workspace {
 
     /// Run one store action and follow it with the open-file list.
     pub fn step(&mut self, event: Event) -> store::Out {
+        self.opened += u64::from(opens(&event));
         let before = self.closing_panes();
         let renamed = match &event {
             Event::RenameEditorTab(from, to) if from != to => Some((from.clone(), to.clone())),
@@ -437,6 +473,10 @@ impl Workspace {
         let Some(tab) = self.tab_in(pane, tab_id) else {
             return;
         };
+        if self.asks.as_deref() == Some(tab_id) {
+            self.requests.push(Request::AskToClose { tab: tab_id.to_owned() });
+            return;
+        }
         if matches!(tab, Tab::Terminal { .. }) && self.confirm_terminal_close {
             self.confirm_terminal = Some(tab_id.to_owned());
             return;

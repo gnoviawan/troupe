@@ -73,6 +73,7 @@ fn policy_off_refuses_remote_session_admission() {
 fn post_queries_remain_read_only_and_unknown_posts_require_write_access() {
     assert!(!is_write_request(&axum::http::Method::POST, "/git/status"));
     assert!(!is_write_request(&axum::http::Method::POST, "/github/item"));
+    assert!(!is_write_request(&axum::http::Method::POST, "/html-preview/alone"));
     assert!(is_write_request(&axum::http::Method::POST, "/fs/write"));
     assert!(is_write_request(&axum::http::Method::POST, "/canvas/read-document"));
     assert!(is_write_request(&axum::http::Method::POST, "/new-route"));

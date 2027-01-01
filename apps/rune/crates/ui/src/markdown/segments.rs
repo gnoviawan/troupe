@@ -208,14 +208,19 @@ fn written_definition(label: &str, dest: &str, title: Option<&str>) -> String {
     out
 }
 
+/// The table card's margin above and below (`my-1`).
+pub(super) const TABLE_MARGIN: f32 = 4.0;
+
 /// The space a code run and the prose beside it would have had as one document: the toolkit
 /// collapses a block's margins only inside one `Markdown`, and Troupe's code blocks have none
 /// of their own (`code_margin(0, 0)`; the card carries its `my-4`), so the seam takes the
-/// prose's last bottom margin above a fence, or its first top margin below one.
+/// prose's last bottom margin above a fence, or its first top margin below one. Below a table prose
+/// begins as far away as below a paragraph, the card's own margin counted in.
 pub(super) fn seam_margin(prev: Option<&Segment>, part: &Segment) -> f32 {
     match (prev, part) {
         (Some(Segment::Prose(p)), Segment::Code(_)) => edge_margin(p, false),
         (Some(Segment::Code(_)), Segment::Prose(p)) => edge_margin(p, true),
+        (Some(Segment::Table(_)), Segment::Prose(p)) => edge_margin(p, true).max(own_margins(&Node::Para, 0, false).1) - TABLE_MARGIN,
         _ => 0.0,
     }
 }

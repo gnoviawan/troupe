@@ -33,6 +33,7 @@ pub(super) fn approve_before_ledger(request: &WsRequest, env: &HandlerEnv) -> Op
     match request.type_.as_str() {
         "respond_permission"
         | "crew_request_edit"
+        | "crew_request_check"
         | "crew_rule_from_request"
         | "answer_mcp_install" => approve_capability_refusal(&request.id, env),
         // Turning a rule off, or deleting it, only makes approval stricter.
@@ -41,6 +42,9 @@ pub(super) fn approve_before_ledger(request: &WsRequest, env: &HandlerEnv) -> Op
         }
         // An offer that is refused makes no rule.
         "crew_rule_offer_answer" if !super::crew_offers::keeps_asking(&request.payload) => {
+            approve_capability_refusal(&request.id, env)
+        }
+        "crew_initiative_set" if super::crew_initiative::lets_act(&request.payload) => {
             approve_capability_refusal(&request.id, env)
         }
         _ => None,
@@ -460,6 +464,9 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
         "crew_request_edit" => {
             super::crew_approvals::handle_crew_approvals(id, &req.type_, &req.payload, env).await
         }
+        "crew_request_check" => {
+            super::crew_approvals::handle_crew_approvals(id, &req.type_, &req.payload, env).await
+        }
         "crew_rule_set_enabled" => {
             super::crew_approvals::handle_crew_approvals(id, &req.type_, &req.payload, env).await
         }
@@ -469,9 +476,35 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
         "crew_rule_from_request" => {
             super::crew_approvals::handle_crew_approvals(id, &req.type_, &req.payload, env).await
         }
+        "crew_addresses" => super::crew_addresses::handle_crew_addresses(id, req.payload).await,
+        "crew_address_forget" => super::crew_addresses::handle_crew_address_forget(id, req.payload).await,
         "crew_rule_offers" => super::crew_offers::handle_crew_offers(id, &req.type_, &req.payload, env),
         "crew_rule_offer_answer" => super::crew_offers::handle_crew_offers(id, &req.type_, &req.payload, env),
         "crew_done_alone" => super::crew_offers::handle_crew_offers(id, &req.type_, &req.payload, env),
+        "crew_skill_get" => {
+            super::crew_skills::handle_crew_skills(id, &req.type_, req.payload).await
+        }
+        "crew_skill_write" => {
+            super::crew_skills::handle_crew_skills(id, &req.type_, req.payload).await
+        }
+        "crew_skill_set" => {
+            super::crew_skills::handle_crew_skills(id, &req.type_, req.payload).await
+        }
+        "crew_skill_answer" => {
+            super::crew_skills::handle_crew_skills(id, &req.type_, req.payload).await
+        }
+        "crew_skill_undo" => {
+            super::crew_skills::handle_crew_skills(id, &req.type_, req.payload).await
+        }
+        "crew_skill_file" => {
+            super::crew_skills::handle_crew_skills(id, &req.type_, req.payload).await
+        }
+        "crew_skill_give" => {
+            super::crew_skills::handle_crew_skills(id, &req.type_, req.payload).await
+        }
+        "crew_skill_delete" => {
+            super::crew_skills::handle_crew_skills(id, &req.type_, req.payload).await
+        }
         "crew_routines" => {
             super::crew_routines::handle_crew_routines(id, &req.type_, &req.payload, env).await
         }
@@ -529,20 +562,42 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
         "crew_app_sample" => {
             super::crew_app_checks::handle_crew_app_checks(id, &req.type_, &req.payload).await
         }
+        "crew_page_try" => {
+            super::crew_pages::handle_crew_pages(id, &req.type_, &req.payload).await
+        }
+        "crew_page_look" => {
+            super::crew_pages::handle_crew_pages(id, &req.type_, &req.payload).await
+        }
         "crew_list" => handle_crew_list(id),
         "crew_member_upsert" => {
             let refusal = approve_capability_refusal(&id, env);
             handle_crew_member_upsert(id, &req.payload, acp, refusal).await
         }
+        "crew_folder_add" => {
+            super::crew_folders::handle_crew_folder_add(id, req.payload, env).await
+        }
+        "crew_folder_remove" => {
+            super::crew_folders::handle_crew_folder_remove(id, req.payload, env).await
+        }
+        "crew_projects_set" => {
+            super::crew_projects::handle_crew_projects_set(id, req.payload, env).await
+        }
         "crew_member_memory" => {
-            handle_crew_member_memory(id, &req.type_, &req.payload)
+            handle_crew_member_memory(id, &req.type_, &req.payload).await
         }
         "crew_member_memory_add" => {
-            handle_crew_member_memory(id, &req.type_, &req.payload)
+            handle_crew_member_memory(id, &req.type_, &req.payload).await
+        }
+        "crew_member_memory_everywhere" => {
+            handle_crew_member_memory(id, &req.type_, &req.payload).await
         }
         "crew_member_memory_remove" => {
-            handle_crew_member_memory(id, &req.type_, &req.payload)
+            handle_crew_member_memory(id, &req.type_, &req.payload).await
         }
+        "crew_member_memory_tidy" => {
+            super::crew_tidy::handle_crew_member_memory_tidy(id, &req.payload, env).await
+        }
+        "crew_remembered_set" => handle_crew_remembered_set(id, &req.payload).await,
         "crew_member_let_go" => handle_crew_member_let_go(id, &req.payload),
         "crew_group_upsert" => {
             let refusal = approve_capability_refusal(&id, env);
@@ -551,13 +606,29 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
         "crew_group_delete" => handle_crew_group_delete(id, &req.payload),
         "crew_turn_steps" => super::crew_steps::handle_crew_turn_steps(id, &req.payload).await,
         "crew_group_messages" => super::crew_rooms::handle_crew_rooms(id, &req),
+        "crew_group_file" => super::crew_rooms::take_group_file(id, req.payload).await,
         "crew_group_send" => super::crew_rooms::handle_crew_rooms(id, &req),
+        "crew_group_mark_read" => super::crew_rooms::handle_crew_rooms(id, &req),
+        // A device that may not approve cannot say that a person looked: with
+        // that a member may work without asking again.
+        "crew_talk_seen" => match approve_capability_refusal(&id, env) {
+            Some(refusal) => refusal,
+            None => super::crew_rooms::handle_crew_rooms(id, &req),
+        },
+        "crew_message_take_back" => super::crew_rooms::handle_crew_rooms(id, &req),
         "crew_turn_stop" => super::crew_rooms::handle_crew_rooms(id, &req),
         "crew_turn_retry" => super::crew_rooms::handle_crew_rooms(id, &req),
         "crew_turn_continue" => super::crew_rooms::handle_crew_rooms(id, &req),
+        "crew_work_answer" => super::crew_works::handle_crew_work_answer(id, &req),
+        "crew_messenger_connect" => super::crew_messenger::handle_connect(id, &req.payload, env).await,
+        "crew_messenger_set" => super::crew_messenger::handle_set(id, &req.payload, env),
+        "crew_messenger_disconnect" => super::crew_messenger::handle_disconnect(id).await,
         "crew_handoffs" => super::crew_rooms::handle_crew_rooms(id, &req),
         "crew_set_paused" => handle_crew_set_paused(id, &req.payload),
-        "crew_member_open_chat" => handle_crew_member_open_chat(id, &req.payload, acp).await,
+        "crew_member_open_chat" => {
+            let refusal = approve_capability_refusal(&id, env);
+            handle_crew_member_open_chat(id, &req.payload, acp, refusal).await
+        }
         "set_mode" => match super::approval_gate::set_mode_refusal(&id, &req.payload, env).await {
             Some(refusal) => refusal,
             None => handle_set_mode(id, &req.payload, acp).await,

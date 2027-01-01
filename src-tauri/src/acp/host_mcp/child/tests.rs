@@ -102,6 +102,7 @@ pub(super) fn handshake_config() -> ChildConfig {
         session_id: "sess".to_string(),
         agent_id: "agent".to_string(),
         cards: false,
+        member: false,
     }
 }
 
@@ -453,6 +454,7 @@ async fn a_client_cancelled_ask_user_ends_the_parked_call_in_the_parent() {
         session_id: provisional,
         agent_id: "agent-1".to_string(),
         cards: false,
+        member: false,
     };
 
     let (server_io, client_io) = tokio::io::duplex(64 * 1024);
@@ -553,6 +555,7 @@ fn the_browser_tool_is_served_from_the_parents_describe_reply() {
         session_id: provisional,
         agent_id: "agent-1".to_string(),
         cards: false,
+        member: false,
     }));
     let browser = tools
         .iter()
@@ -625,6 +628,7 @@ fn without_a_host_the_browser_tool_is_advertised_fail_closed() {
         session_id: provisional,
         agent_id: "agent-1".to_string(),
         cards: false,
+        member: false,
     };
     let runtime = tokio::runtime::Runtime::new().unwrap();
 
@@ -678,7 +682,7 @@ fn without_a_host_the_browser_tool_is_advertised_fail_closed() {
     }
 }
 
-const HOST_TOOLS: [&str; 32] = [
+const HOST_TOOLS: [&str; 34] = [
     "ask_user",
     "mcp_install",
     "message_parent",
@@ -693,6 +697,8 @@ const HOST_TOOLS: [&str; 32] = [
     "browser",
     "comu_guide",
     "crew_hand_off",
+    "crew_look_back",
+    "crew_projects",
     "crew_routine_propose",
     "get_canvas_style",
     "list_started_chats",
@@ -810,6 +816,13 @@ async fn tools_list_carries_figcraft_tools_by_name_with_the_canvas_tag() {
             let mut input_schema = definition["inputSchema"].clone();
             if let Some(properties) = input_schema["properties"].as_object_mut() {
                 properties.remove("document");
+                if definition["name"] == "export" {
+                    for option in ["framesPdf", "page"] {
+                        let served = &tool["inputSchema"]["properties"][option];
+                        assert!(served.is_object(), "export takes {option}");
+                        properties.insert(option.to_string(), served.clone());
+                    }
+                }
             }
             assert_eq!(
                 tool["inputSchema"], input_schema,
@@ -1093,6 +1106,7 @@ async fn canvas_tools_answer_canvas_closed_with_the_way_to_open_it() {
         session_id: provisional,
         agent_id: "agent-1".to_string(),
         cards: false,
+        member: false,
     };
     with_mcp_session(config, |mut writer, mut reader| async move {
         send_line(
@@ -1151,6 +1165,7 @@ async fn mcp_install_lists_and_a_declined_call_returns_declined() {
         session_id: provisional,
         agent_id: "agent-1".to_string(),
         cards: false,
+        member: false,
     };
     let parent_for_call = std::sync::Arc::clone(&parent);
     with_mcp_session(config, move |mut writer, mut reader| async move {
@@ -1280,6 +1295,7 @@ fn a_member_proposes_a_routine_in_its_own_chat_and_nowhere_else() {
 
 #[test]
 fn a_member_proposes_a_routine_that_watches_one_of_its_apps() {
+    use crate::automation::events::EventTrigger;
     use crate::automation::mcp::test_support::{registry, server, tool, FakeMcp};
     use crate::automation::mcp::{McpFailure, ToolSchema};
     use crate::automation::service::AutomationService;
@@ -1339,7 +1355,10 @@ fn a_member_proposes_a_routine_that_watches_one_of_its_apps() {
     ));
     let routines = service.routines().unwrap();
     assert_eq!(routines.len(), 1);
-    assert_eq!(routines[0].event().unwrap().server_id, "srv-mail");
+    let Some(EventTrigger::AppItems(source)) = routines[0].event() else {
+        panic!("it watches an app")
+    };
+    assert_eq!(source.server_id, "srv-mail");
     assert_eq!(routines[0].approved_revision, None);
     assert_eq!(routines[0].next_run_at, None);
 }

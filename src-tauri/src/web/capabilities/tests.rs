@@ -284,6 +284,7 @@ fn view_only_may_read_but_not_mutate() {
         "get_chat_mcp_servers",
         "store_read",
         "mark_chat_read",
+        "crew_group_mark_read",
     ] {
         assert!(
             ws_request_permitted(read, &json!({}), VIEW_ONLY, Some(&id)),
@@ -292,6 +293,7 @@ fn view_only_may_read_but_not_mutate() {
     }
     for mutation in [
         "store_migrate_legacy_device",
+        "crew_talk_seen",
         "spawn_agent",
         "kill_agent",
         "create_session",
@@ -318,6 +320,8 @@ fn view_only_may_read_but_not_mutate() {
         // Reads that start a member's apps and show what is in them.
         "crew_app_checks",
         "crew_app_sample",
+        "crew_page_try",
+        "crew_page_look",
         "set_default_claude_account",
         "set_project_claude_account",
         "set_chat_claude_account",

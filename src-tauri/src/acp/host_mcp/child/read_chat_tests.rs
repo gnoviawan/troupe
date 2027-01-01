@@ -258,3 +258,37 @@ fn an_agent_switch_cycle_stops_instead_of_looping_forever() {
         },
     ));
 }
+
+#[test]
+fn a_crew_member_reads_the_users_chats_and_no_other_chat_of_the_crew() {
+    crate::crew::place::test_place_chat("mcp-reads-raka", "mcp-reads-raka-chat");
+    crate::crew::place::test_place_chat("mcp-reads-bo", "mcp-reads-bo-chat");
+    let chats = ["mcp-reads-raka-chat", "mcp-reads-bo-chat", "mcp-reads-user"];
+    let (harness, configs) = Harness::new(&chats.map(|chat| (chat, None)));
+    let persistence = harness.persistence();
+    for chat in chats {
+        let words = json!({ "content": [{ "type": "text", "text": "The code word" }] });
+        let record = record_in(chat, 1, "user_prompt", words);
+        persistence.enqueue_event(record).unwrap();
+    }
+    let read = |reader: usize, chat: &'static str| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let caller = configs[reader].clone();
+        harness.runtime.block_on(with_mcp_session(
+            caller,
+            |mut writer, mut input| async move {
+                let asked = json!({ "chat_id": chat });
+                let _ = tx.send(read_chat(&mut writer, &mut input, 2, asked).await);
+            },
+        ));
+        rx.recv().unwrap()
+    };
+    let refused = (true, crate::crew::NOT_YOURS_TO_READ.to_string());
+    assert_eq!(read(0, chats[1]), refused);
+    assert_eq!(read(1, chats[0]), refused);
+    for (reader, chat) in [(0, chats[2]), (0, chats[0]), (2, chats[0]), (2, chats[1])] {
+        let (is_error, text) = read(reader, chat);
+        assert!(!is_error, "{text}");
+        assert!(text.contains("The code word"), "{text}");
+    }
+}

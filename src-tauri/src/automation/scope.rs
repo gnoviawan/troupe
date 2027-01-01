@@ -1,19 +1,24 @@
-//! Whose automation it is. `Automation.project_id` holds either a project id
-//! or `crew:<memberId>`: a crew member's routine. The key is parsed here and
-//! nowhere else.
+//! Whose automation it is. `Automation.project_id` holds a project id, or
+//! `crew:<memberId>` for a crew member's routine, or `crew:group:<groupId>` for
+//! a group's. The key is parsed here and nowhere else. Whoever only wants to know
+//! that a key is no project's asks [`Scope::is_crews`]: a question for the member
+//! lets a call of a project reach a group's routine.
 
-use serde::{Deserialize, Serialize};
+use serde::ser::SerializeMap;
+use serde::{Deserialize, Serialize, Serializer};
 
 use super::model::{
     Automation, Isolation, Issue, IssueCode, Node, NodeKind, NodeSpec, Op, Purpose, Trigger,
 };
-use crate::crew::model::MemberId;
+use crate::crew::model::{validate_slug, MemberId};
 
-/// What a member's key starts with. Project ids never do: [`create`] refuses
-/// one that does.
+/// What the key of a member or a group starts with. Project ids never do:
+/// [`create`] refuses one that does.
 ///
 /// [`create`]: super::service::AutomationService::create
-pub const MEMBER_PREFIX: &str = "crew:";
+pub const CREW_PREFIX: &str = "crew:";
+/// What a group's key starts with. No member's does: its id has no colon.
+const GROUP_PREFIX: &str = "crew:group:";
 
 pub const CHAT_DEFAULT_TIMEOUT_MS: u64 = 2 * 60 * 60 * 1000;
 pub const CHAT_MIN_TIMEOUT_MS: u64 = 60_000;
@@ -26,29 +31,93 @@ pub(super) fn default_chat_timeout_ms() -> u64 {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Scope {
     Project(String),
+    Crew(Owner),
+}
+
+/// Who of the crew has an automation. On the wire it is `memberId` or
+/// `groupId`, whichever it is.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Owner {
     Member(MemberId),
+    /// The id of a group. It owns the routine and not who leads it.
+    Group(String),
 }
 
 impl Scope {
     /// Reads an automation's `project_id`. A `crew:` key with an invalid
-    /// member id reads as a project no host has.
+    /// id reads as a project no host has.
     pub fn parse(project_id: &str) -> Self {
-        project_id
-            .strip_prefix(MEMBER_PREFIX)
-            .and_then(|id| MemberId::parse(id).ok())
-            .map_or_else(|| Self::Project(project_id.to_string()), Self::Member)
+        Owner::of(project_id).map_or_else(|| Self::Project(project_id.to_string()), Self::Crew)
     }
 
     /// The `project_id` of `member`'s automations.
     pub fn member_key(member: &MemberId) -> String {
-        format!("{MEMBER_PREFIX}{member}")
+        format!("{CREW_PREFIX}{member}")
     }
 
+    /// The member who has it; `None` also for a group's. See
+    /// [`Self::is_crews`].
     pub fn member(project_id: &str) -> Option<MemberId> {
         match Self::parse(project_id) {
-            Self::Member(member) => Some(member),
-            Self::Project(_) => None,
+            Self::Crew(Owner::Member(member)) => Some(member),
+            Self::Crew(Owner::Group(_)) | Self::Project(_) => None,
         }
+    }
+
+    /// Whether it is the crew's, and so no project's, also when the id behind
+    /// the prefix is no longer one.
+    #[must_use]
+    pub fn is_crews(project_id: &str) -> bool {
+        project_id.starts_with(CREW_PREFIX)
+    }
+}
+
+impl Owner {
+    /// Who of the crew has the automations of `project_id`.
+    pub fn of(project_id: &str) -> Option<Self> {
+        if let Some(group) = project_id.strip_prefix(GROUP_PREFIX) {
+            return validate_slug("group", group)
+                .is_ok()
+                .then(|| Self::Group(group.to_string()));
+        }
+        let member = project_id.strip_prefix(CREW_PREFIX)?;
+        MemberId::parse(member).ok().map(Self::Member)
+    }
+
+    /// The `project_id` of its automations.
+    #[must_use]
+    pub fn key(&self) -> String {
+        match self {
+            Self::Member(member) => Scope::member_key(member),
+            Self::Group(group) => format!("{GROUP_PREFIX}{group}"),
+        }
+    }
+
+    /// The id by itself, for a log.
+    #[must_use]
+    pub fn id(&self) -> &str {
+        match self {
+            Self::Member(member) => member.as_str(),
+            Self::Group(group) => group,
+        }
+    }
+}
+
+impl From<&MemberId> for Owner {
+    fn from(member: &MemberId) -> Self {
+        Self::Member(member.clone())
+    }
+}
+
+impl Serialize for Owner {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let name = match self {
+            Self::Member(_) => "memberId",
+            Self::Group(_) => "groupId",
+        };
+        let mut map = serializer.serialize_map(Some(1))?;
+        map.serialize_entry(name, self.id())?;
+        map.end()
     }
 }
 
@@ -73,11 +142,13 @@ impl Missed {
 
 pub const MISSED_AFTER_MS: i64 = 15 * 60 * 1000;
 
-/// The rules that depend on the scope: a `chat` node needs a member, a `look`
-/// node needs a member's look, and a member's routine runs only nodes that
-/// keep the member's role, apps and approvals.
+/// The rules that depend on the scope: a `chat` node needs a member or a group,
+/// a `look` node needs a member's look, and a routine runs only nodes that keep
+/// the member's role, apps and approvals.
 pub(super) fn check(automation: &Automation, issues: &mut Vec<Issue>) {
-    let member = Scope::member(&automation.project_id).is_some();
+    let owner = Owner::of(&automation.project_id);
+    let is_crews = owner.is_some();
+    let may_look = matches!(owner, Some(Owner::Member(_))) && automation.purpose == Purpose::Look;
     let mut push = |node: Option<&Node>, code, message: String| {
         issues.push(Issue {
             node_id: node.map(|n| n.id.clone()),
@@ -87,7 +158,7 @@ pub(super) fn check(automation: &Automation, issues: &mut Vec<Issue>) {
     };
     for node in &automation.graph.nodes {
         let kind = node.spec.kind();
-        if kind == NodeKind::Chat && !member {
+        if kind == NodeKind::Chat && !is_crews {
             push(
                 Some(node),
                 IssueCode::ChatOutsideCrew,
@@ -97,13 +168,13 @@ pub(super) fn check(automation: &Automation, issues: &mut Vec<Issue>) {
                 ),
             );
         }
-        if kind == NodeKind::Look && !(member && automation.purpose == Purpose::Look) {
+        if kind == NodeKind::Look && !may_look {
             push(
                 Some(node),
                 IssueCode::NodeNotAllowedInRoutine,
                 format!("{} is a look node; only Troupe makes those", node.id),
             );
-        } else if member && !allowed(kind, automation.purpose) {
+        } else if is_crews && !allowed(kind, automation.purpose) {
             push(
                 Some(node),
                 IssueCode::NodeNotAllowedInRoutine,
@@ -125,7 +196,7 @@ pub(super) fn check(automation: &Automation, issues: &mut Vec<Issue>) {
             }
         }
     }
-    if member && automation.isolation == Isolation::WorktreePerRun {
+    if is_crews && automation.isolation == Isolation::WorktreePerRun {
         push(
             None,
             IssueCode::WorktreeInRoutine,

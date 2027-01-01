@@ -545,12 +545,24 @@ impl TaskGraph {
     /// Cancel every task the callers in `sessions` created that has no run
     /// yet. Returns how many.
     pub(crate) fn cancel_unstarted_of(&mut self, sessions: &HashSet<String>, at_ms: u64) -> usize {
+        self.cancel_unstarted(at_ms, |task| sessions.contains(&task.caller.session.0))
+    }
+
+    /// The same for the tasks whose work `is_its` names.
+    pub(crate) fn cancel_unstarted_for(
+        &mut self,
+        is_its: impl Fn(&WorkTurn) -> bool,
+        at_ms: u64,
+    ) -> usize {
+        self.cancel_unstarted(at_ms, |task| is_its(&task.work))
+    }
+
+    fn cancel_unstarted(&mut self, at_ms: u64, wanted: impl Fn(&GraphTask) -> bool) -> usize {
         let unstarted: Vec<TaskId> = self
             .tasks
             .iter()
             .filter(|(_, task)| {
-                matches!(task.state, TaskState::Waiting | TaskState::Queued)
-                    && sessions.contains(&task.caller.session.0)
+                matches!(task.state, TaskState::Waiting | TaskState::Queued) && wanted(task)
             })
             .map(|(id, _)| id.clone())
             .collect();

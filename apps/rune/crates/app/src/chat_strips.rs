@@ -88,17 +88,22 @@ fn post(path: &str, body: Value) -> HttpRequest {
     HttpRequest { method: Method::Post, path: path.to_owned(), body: Some(body), command_id: None }
 }
 
-/// The IANA time zone the host groups asks by (`Intl.DateTimeFormat().resolvedOptions().timeZone`).
-pub(crate) fn user_timezone() -> String {
+/// This device's IANA time zone, or None when it cannot be read.
+pub(crate) fn device_timezone() -> Option<String> {
     #[cfg(target_arch = "wasm32")]
     {
         let options = js_sys::Intl::DateTimeFormat::new(&js_sys::Array::new(), &js_sys::Object::new()).resolved_options();
-        js_sys::Reflect::get(&options, &"timeZone".into()).ok().and_then(|v| v.as_string()).unwrap_or_else(|| "UTC".into())
+        js_sys::Reflect::get(&options, &"timeZone".into()).ok().and_then(|v| v.as_string())
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        iana_time_zone::get_timezone().unwrap_or_else(|_| "UTC".into())
+        iana_time_zone::get_timezone().ok()
     }
+}
+
+/// The IANA time zone the host groups asks by (`Intl.DateTimeFormat().resolvedOptions().timeZone`).
+pub(crate) fn user_timezone() -> String {
+    device_timezone().unwrap_or_else(|| "UTC".into())
 }
 
 /// React's `CHAT_GUTTER_X` column around a dock, `pt` above and `pb` below it.

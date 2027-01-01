@@ -382,3 +382,23 @@ fn updates_of_one_call_add_up() {
     assert!(!judge(note, "other", &[to, title, nothing]));
     assert!(!judge(note, "other", &[]), "its arguments are not known");
 }
+
+#[test]
+fn only_what_changes_nothing_is_read_only() {
+    let reads = |tool: &str, kind: &str, arguments: &Value| {
+        GuardContext::from_raw(Some(arguments)).only_reads(&request(tool, kind))
+    };
+    let (limit, file) = (json!({ "limit": 5 }), json!({ "file_path": "/a.md" }));
+    assert!(reads("mcp__work__list_notes", "other", &limit));
+    assert!(reads("Read", "read", &file));
+    assert!(!reads(
+        "Read",
+        "read",
+        &json!({ "file_path": "/a", "more": "/b" })
+    ));
+    assert!(!reads("Write", "edit", &file));
+    assert!(!reads("mcp__work__create_note", "other", &limit));
+    let archives = json!({ "action": "archive", "id": "7" });
+    assert!(!reads("mcp__work__manage_mail", "other", &archives));
+    assert!(!reads("mcp__work__do_it", "other", &limit));
+}

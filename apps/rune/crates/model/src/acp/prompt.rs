@@ -64,6 +64,10 @@ pub struct PromptSettled {
 pub struct SendOptions {
     #[serde(default)]
     pub display_blocks: Option<Vec<Value>>,
+    /// Record `display_blocks` on the host as the prompt, so a reload and every other client
+    /// show them too and never the wire text.
+    #[serde(default)]
+    pub record_display: bool,
     /// A launch's first prompt (`leadsQueue`): it goes ahead of what was sent since the chat
     /// opened.
     #[serde(default)]
@@ -98,6 +102,7 @@ pub struct Dispatch {
     pub(crate) session_id: String,
     user_blocks: Vec<Value>,
     display_blocks: Option<Vec<Value>>,
+    record_display: bool,
     queued_origin: Option<Value>,
     previous_open_turn_id: Option<String>,
     pub(crate) open_turn_id: String,
@@ -130,6 +135,7 @@ struct Turn {
     caller: Caller,
     blocks: Vec<Value>,
     display: Option<Vec<Value>>,
+    record_display: bool,
     queued_origin: Option<Value>,
 }
 
@@ -149,6 +155,7 @@ impl State {
             caller: if options.leads_queue { Caller::Launch } else { Caller::User },
             blocks,
             display: options.display_blocks,
+            record_display: options.record_display,
             queued_origin: None,
         };
         self.run_prompt_turn(session_id, turn, env, fx);
@@ -167,6 +174,7 @@ impl State {
         let turn = Turn {
             caller: Caller::Resend,
             display: Some(display),
+            record_display: true,
             blocks,
             queued_origin: None,
         };
@@ -188,6 +196,7 @@ impl State {
             caller: Caller::Switch(switch),
             blocks,
             display: Some(display),
+            record_display: true,
             queued_origin: None,
         };
         self.run_prompt_turn(session_id, turn, env, fx);
@@ -251,10 +260,7 @@ impl State {
             .busy_retries
             .get(session_id)
             .is_some_and(|retry| retry.armed.is_some());
-        let queued_before = self
-            .prompt_queues
-            .get(session_id)
-            .is_some_and(|queue| !queue.is_empty());
+        let queued_before = self.queued_to_go(session_id) > 0;
         // A Retry's resend is never held here: it goes straight to the host, which
         // puts it at the back of its queue when the turn is busy (as React's does).
         let awaiting_launch = self.book.awaiting_launch.contains(session_id);
@@ -267,7 +273,10 @@ impl State {
             let drain = !busy && !awaiting_agent && !retry_armed;
             let item = match turn.queued_origin {
                 Some(origin) => Some((origin, true)),
-                None => Some((queue_item(&turn.blocks, turn.display.as_ref(), env), turn.caller == Caller::Launch)),
+                None => {
+                    let item = queue_item(&turn.blocks, turn.display.as_ref(), turn.record_display, env);
+                    Some((item, turn.caller == Caller::Launch))
+                }
             };
             if let Some((item, front)) = item {
                 let queue = self.prompt_queues.entry(session_id.to_owned()).or_default();
@@ -361,13 +370,8 @@ impl State {
             }
             None => (
                 turn.blocks.clone(),
-                // A send-now and a handoff pass their display blocks to the
-                // host; a summary-only handoff passes none.
-                turn.display.clone().filter(|display| match turn.caller {
-                    Caller::SendNow | Caller::Resend => true,
-                    Caller::Switch(_) => !display.is_empty(),
-                    Caller::User | Caller::Launch | Caller::QueueFlush => false,
-                }),
+                // A summary-only handoff has no display blocks to pass to the host.
+                turn.display.clone().filter(|display| turn.record_display && !display.is_empty()),
             ),
         };
         // The host records this override as the prompt, and every reader reads a recorded prompt
@@ -393,6 +397,7 @@ impl State {
                 session_id: session_id.to_owned(),
                 user_blocks: turn.blocks,
                 display_blocks: turn.display,
+                record_display: turn.record_display,
                 queued_origin: turn.queued_origin,
                 previous_open_turn_id,
                 open_turn_id,
@@ -541,7 +546,13 @@ impl State {
         });
         let item = match &dispatch.queued_origin {
             Some(origin) => origin.clone(),
-            None => queue_item(&dispatch.user_blocks, dispatch.display_blocks.as_ref(), env),
+            None => queue_item(
+                &dispatch.user_blocks,
+                dispatch.display_blocks.as_ref(),
+                // Only a send that asked for it: a handoff's item stays as React writes it.
+                dispatch.record_display && matches!(dispatch.caller, Caller::User | Caller::Launch),
+                env,
+            ),
         };
         // What waits in the queue was sent after it.
         self.prompt_queues.entry(session_id.to_owned()).or_default().insert(0, item);
@@ -649,22 +660,35 @@ impl State {
             let queue = self.prompt_queues.entry(session_id.to_owned()).or_default();
             queue.splice(0..0, parked);
         }
-        let Some(queue) = self
-            .prompt_queues
-            .get_mut(session_id)
-            .filter(|q| !q.is_empty())
-        else {
+        let next = self.prompt_queues.get_mut(session_id).and_then(|queue| {
+            let at = queue.iter().position(|item| !waits_for_person(item))?;
+            Some(queue.remove(at))
+        });
+        let Some(next) = next else {
             self.clear_busy_retry(session_id);
             return;
         };
-        let next = queue.remove(0);
         let turn = Turn {
             caller: Caller::QueueFlush,
             blocks: item_blocks(&next, "blocks"),
             display: next.get("displayBlocks").and_then(Value::as_array).cloned(),
+            record_display: next.get(RECORD_DISPLAY) == Some(&json!(true)),
             queued_origin: Some(next),
         };
         self.run_prompt_turn(session_id, turn, env, fx);
+    }
+
+    /// What waits in this chat was meant for another talk. It stays in the queue, where the person
+    /// sees it, and goes out only when they say so.
+    pub fn leave_queue_to_person(&mut self, session_id: &str) {
+        for item in self.prompt_queues.get_mut(session_id).into_iter().flatten() {
+            item[LEFT_TO_PERSON] = json!(true);
+        }
+    }
+
+    /// How many queued prompts go out by themselves.
+    pub fn queued_to_go(&self, session_id: &str) -> usize {
+        self.prompt_queues.get(session_id).into_iter().flatten().filter(|item| !waits_for_person(item)).count()
     }
 
     /// `queuedFileUris`: the files that the prompts still waiting in a session link to: held
@@ -746,11 +770,11 @@ impl State {
         env: &mut Env<'_>,
         fx: &mut Vec<Effect>,
     ) {
-        let item = self
-            .prompt_queues
-            .get(session_id)
-            .and_then(|queue| queue.iter().find(|item| item.get("id") == Some(queue_id)))
-            .cloned();
+        let queue = self.prompt_queues.get_mut(session_id).into_iter().flatten();
+        let item = queue.filter_map(Value::as_object_mut).find(|item| item.get("id") == Some(queue_id)).map(|item| {
+            item.remove(LEFT_TO_PERSON);
+            Value::Object(item.clone())
+        });
         let Some(item) = item else {
             return fx.push(Effect::rejected("queued prompt not found"));
         };
@@ -803,6 +827,7 @@ impl State {
             caller: Caller::SendNow,
             blocks: item_blocks(&item, "blocks"),
             display: item.get("displayBlocks").and_then(Value::as_array).cloned(),
+            record_display: true,
             queued_origin: Some(item),
         };
         let dispatches = self.book.dispatches.len();
@@ -901,11 +926,29 @@ fn item_blocks(item: &Value, key: &str) -> Vec<Value> {
         .unwrap_or_default()
 }
 
+/// A queued item's mark that the host records its display blocks ([`SendOptions::record_display`]).
+pub const RECORD_DISPLAY: &str = "recordDisplay";
+
+/// A queued item's mark that only the person sends it ([`State::leave_queue_to_person`]).
+const LEFT_TO_PERSON: &str = "leftToPerson";
+
+pub fn waits_for_person(item: &Value) -> bool {
+    item.get(LEFT_TO_PERSON) == Some(&json!(true))
+}
+
 /// `appendQueuedPrompt`'s item.
-fn queue_item(blocks: &[Value], display: Option<&Vec<Value>>, env: &mut Env<'_>) -> Value {
+fn queue_item(
+    blocks: &[Value],
+    display: Option<&Vec<Value>>,
+    record_display: bool,
+    env: &mut Env<'_>,
+) -> Value {
     let mut item = json!({ "id": env.new_id("queue"), "blocks": blocks, "createdAt": env.now });
     if let Some(display) = display {
         item["displayBlocks"] = json!(display);
+        if record_display {
+            item[RECORD_DISPLAY] = json!(true);
+        }
     }
     item
 }

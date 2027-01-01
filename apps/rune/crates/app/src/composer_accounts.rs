@@ -157,7 +157,7 @@ impl State {
     fn chip_scope(&self, host: &Host) -> Option<(Provider, String, Option<String>)> {
         let (config, session) = match host {
             Host::Chat(id) => (self.chat_config_id(id)?, Some(id.clone())),
-            Host::Launcher(_) => (self.shown_agent_id(host)?, None),
+            Host::Launcher(_) | Host::Group(_) | Host::Today => (self.shown_agent_id(host)?, None),
         };
         let provider = chip::provider_for_config(&config)?;
         let project = self.project_of(host).filter(|p| !p.is_empty())?;
@@ -165,13 +165,18 @@ impl State {
     }
 
     /// The managed providers the composers on screen run on: every open chat tab, the current
-    /// project's launcher, and any composer with a draft.
+    /// project's launcher, any composer with a draft, and the chat a teammate's Brain page is about.
     pub(crate) fn composer_providers(&self) -> Vec<Provider> {
         let chats = self.session.chat.acp.book.open_chat_tabs.iter().map(|id| Host::Chat(id.clone()));
         let launcher = self.session.workspace.project().map(|p| Host::Launcher(p.to_owned()));
         let drafts = self.session.composer.drafts.keys().cloned();
+        let on_brain = self.about_member_id().is_some() && self.crew_ui.about_tab == crate::crew::about_state::AboutTab::Brain;
+        let brain = match &self.crew.member_chat {
+            model::crew::MemberChat::Open { chat_id, .. } if on_brain => Some(Host::Chat(chat_id.clone())),
+            _ => None,
+        };
         let mut out = Vec::new();
-        for host in chats.chain(launcher).chain(drafts) {
+        for host in chats.chain(launcher).chain(drafts).chain(brain) {
             if let Some((provider, _, _)) = self.chip_scope(&host)
                 && !out.contains(&provider)
             {

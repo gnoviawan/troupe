@@ -11,9 +11,10 @@ use serde_json::{Value, json};
 use super::turn::finalize_streaming;
 use super::types::{Object, SessionStatus, Usage};
 use super::{Effect, Env, State, js};
+use crate::crew_circles::Circles;
 
 /// JSON-RPC `code` of an agent that wants the user to sign in.
-const AUTH_REQUIRED_RPC_CODE: f64 = -32000.0;
+pub(crate) const AUTH_REQUIRED_RPC_CODE: f64 = -32000.0;
 /// The early browser-open buffer holds this many agents.
 const MAX_EARLY_BROWSER_OPENS: usize = 32;
 
@@ -45,6 +46,9 @@ pub struct AgentFailureEvent {
     pub data: Option<Value>,
     #[serde(default)]
     pub provider_code: Option<Value>,
+    /// How often the same step gave the same answer, when that is why.
+    #[serde(default)]
+    pub times: Option<Value>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -129,7 +133,8 @@ pub(crate) fn describe_provider_failure(provider: Option<&str>, own: &str) -> Op
 impl ErrorDetail {
     fn of(event: &AgentFailureEvent) -> Self {
         let code = js::finite(event.code.as_ref()).filter(|code| code.fract() == 0.0);
-        let data = event.data.clone().filter(|data| !data.is_null());
+        let circles = Circles::of(&json!({"providerCode": event.provider_code, "times": event.times}));
+        let data = circles.map(Circles::data).or_else(|| event.data.clone().filter(|data| !data.is_null()));
         let provider = event.provider_code.as_ref().and_then(Value::as_str);
         let provider = PROVIDER_FAILURES
             .iter()
@@ -351,6 +356,7 @@ impl State {
         if self.collector_failed(session_id, &event, "The ACP agent reported an error") {
             return;
         }
+        self.note_failing(&event.agent_id, session_id);
         // The host runs one turn at a time. Where another device's ran, that one failed, and a
         // prompt of this client that is still on its way keeps the chat busy.
         let sent_here = session_id.is_some_and(|id| self.book.reconcile.others.contains_key(id) && self.book.active_wire_turns.contains_key(id));
@@ -420,6 +426,7 @@ impl State {
         if self.collector_failed(session_id, &event, "The ACP agent crashed") {
             return;
         }
+        self.note_failing(agent_id, session_id);
         self.end_prompt_tracking(agent_id, session_id);
         let detail = ErrorDetail::of(&event);
         self.agent_status
@@ -461,6 +468,7 @@ impl State {
         fx: &mut Vec<Effect>,
     ) {
         let agent_id = event.agent_id.as_str();
+        self.note_history_owner_disconnected(agent_id);
         for session_id in self.oneshot_sessions_of(agent_id) {
             let gone = Err("Error: The ACP agent disconnected".to_owned());
             self.settle_collector(&session_id, gone);

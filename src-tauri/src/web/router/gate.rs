@@ -412,7 +412,8 @@ fn is_write_request(method: &axum::http::Method, path: &str) -> bool {
         "/worktree/parse-gitignore" | "/search/content" |
         "/mcp-servers/oauth/status" |
         "/api/automations/preview-schedule" | "/api/automation-suggestions/match" |
-        "/server/tunnel/status" | "/mcp-catalog/install/form"
+        "/server/tunnel/status" | "/mcp-catalog/install/form" |
+        "/html-preview/alone"
     ) && !(path.starts_with("/api/automations/") && path.ends_with("/ops/preview"))
 }
 

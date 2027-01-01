@@ -106,7 +106,7 @@ impl WakeNotice {
         }
     }
 
-    fn work(&self) -> &WorkTurn {
+    pub(super) fn work(&self) -> &WorkTurn {
         match self {
             Self::Settled { run, .. } | Self::Message { run, .. } | Self::Question { run, .. } => {
                 &run.work
@@ -209,9 +209,9 @@ impl EventSink for WakeSink {
 }
 
 /// A settled run, or one stopped because its chat closed, must not recreate
-/// the closed chat's mailbox.
+/// the closed chat's mailbox. Nobody hears of a stopped job either.
 fn accepts_notices(entry: &ChildRun) -> bool {
-    entry.is_live() && entry.stop_origin != Some(StopOrigin::ChatClosed)
+    entry.is_live() && !entry.stop_origin.is_some_and(StopOrigin::tells_nobody)
 }
 
 /// The run ends among `notices` the ledger owes a wake for.
@@ -384,11 +384,36 @@ impl OrchestratorEngine {
         });
     }
 
+    /// Whether `root` is about to get a wake, so its agent is needed.
+    pub(crate) fn wakes_soon(&self, root: &str) -> bool {
+        self.wake.wakes_soon(root)
+    }
+
+    /// Whether a sub-agent of `root` works, or what it did is about to be told.
+    pub(crate) fn has_work_for(&self, root: &str) -> bool {
+        self.wakes_soon(root) || !self.ledger.lock().live_runs_of_root(root).is_empty()
+    }
+
+    /// `root` is a crew member's chat that takes no new turn, so nobody would
+    /// ever read what its sub-agents did.
+    fn drop_wakes_of_ended(&self, root: &str) {
+        self.wake.dispose_root(root);
+        self.forget_owed_wakes_of(root);
+        log::info!(
+            "[orchestrator] chat {} has ended; its sub-agent updates are dropped",
+            crate::logging::redact_session_id(root)
+        );
+    }
+
     async fn try_deliver(self: Arc<Self>, root: String) {
         let Some(relay) = self.relay.clone() else {
             return;
         };
         loop {
+            if crate::crew::is_over(&root) {
+                self.drop_wakes_of_ended(&root);
+                return;
+            }
             if !self.wake.begin_delivery(&root) {
                 return;
             }
@@ -516,6 +541,10 @@ impl OrchestratorEngine {
                         "[orchestrator] wake prompt for chat {chat} was not accepted ({})",
                         error.kind()
                     );
+                    if matches!(error, PromptTurnError::Ended(_)) {
+                        self.drop_wakes_of_ended(&root);
+                        return;
+                    }
                     // The chat says why; the updates go with its next turn. A
                     // retry would only say it again. Others may be for work
                     // that need not ask.
@@ -792,3 +821,7 @@ mod wake_groups_tests;
 #[cfg(test)]
 #[path = "wake_owed_tests.rs"]
 mod wake_owed_tests;
+
+#[cfg(test)]
+#[path = "stop_work_tests.rs"]
+mod stop_work_tests;

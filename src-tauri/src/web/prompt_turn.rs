@@ -18,12 +18,19 @@
 //! pre-receipt behaviour. Logs carry session context only — never prompt
 //! content.
 //!
-//! Every turn, whoever starts it, passes here, so this is where a crew
-//! member's chat gets its role, where a paused member refuses the host's
-//! turns (see [`crate::crew::turns`]), and where its chat is put in the mode
-//! its setting stands for (see [`crate::crew::asking`]). That may take a
-//! while: until the agent has the prompt, [`super::starting_turns`] lets a
-//! Stop end it and tells a resend how it went.
+//! Every turn, whoever starts it, passes here, so this is where a paused crew
+//! member refuses the host's turns (see [`crate::crew::turns`]), where one that
+//! would take the last place from a person's is refused as busy (see
+//! [`crate::crew::rooms::who_first`]), and where its chat gets what was changed
+//! for the member (see [`crate::crew::picks`]) and is put in the mode its
+//! setting stands for (see [`crate::crew::asking`]). That may take a while:
+//! until the agent has the prompt, [`super::starting_turns`] lets a Stop end it
+//! and tells a resend how it went. Then the session is told what it does not
+//! hold yet of the member's role, notes and place (see [`crate::crew::told`]).
+//! Last, a turn in a member's own chat gets what the member did in its other
+//! chats (see [`crate::crew::rooms`]). From there to its end the notes of the
+//! member are watched (see [`crate::crew::remembered`]), and what the user wrote
+//! for it is the proof of what the member learns (see [`crate::crew::skills`]).
 
 use std::sync::Arc;
 
@@ -36,8 +43,15 @@ use troupe_protocol::ws::PromptOrigin;
 
 use super::starting_turns::StartingTurn;
 use crate::acp::events::{self, AcpErrorDetail};
+use crate::acp::limit_runtime::is_notice_turn;
 use crate::acp::manager::{PromptAcceptHook, StartedPrompt};
 use crate::acp::{AcpManager, AgentId, SessionId};
+use crate::crew::from_phone::FromPhone;
+use crate::crew::made::Making;
+use crate::crew::remembered::Remembering;
+use crate::crew::rooms::{goes_on_with, news_for, news_of_cut_off, News};
+use crate::crew::skills::{typed, Answering};
+use crate::crew::told::{AgentSession, Telling};
 use crate::web::permissions::TurnClaim;
 use crate::web::WsRelaySink;
 
@@ -88,19 +102,37 @@ pub enum TurnOrigin {
 pub enum PromptTurnError {
     /// The session does not belong to the supplied live agent.
     NotOwned,
-    /// A different turn is running for this session.
-    Busy { session_id: String },
+    /// A different turn is running for this session, or it is a crew member's
+    /// and the host has no place for a turn of its own now.
+    Busy {
+        session_id: String,
+        /// Its member has other apps now, and something still runs in the chat
+        /// with one that was taken away. That may take as long as it likes.
+        keeps_app: bool,
+    },
     /// A host turn to a crew member's chat while the member or the crew is
     /// paused.
     Paused(crate::crew::PausedTurn),
+    /// Any turn to a crew member's chat that is only there to be read.
+    Ended(crate::crew::EndedChat),
     /// The turn must ask first, and the agent of the crew member could not be
     /// put in a mode that does.
     CannotAsk(crate::crew::asking::CannotAsk),
-    /// Someone stopped the turn before the agent got the prompt.
+    /// Someone stopped the turn before the agent got the prompt, or the host
+    /// did not want its own any more ([`StillWanted`]).
     Stopped,
     /// The driver/manager rejected or failed the prompt (carries the manager
     /// error string, e.g. `ACP_TURN_IN_PROGRESS: …` or an RPC failure).
     Failed(String),
+}
+
+impl From<crate::crew::NotAdmitted> for PromptTurnError {
+    fn from(refused: crate::crew::NotAdmitted) -> Self {
+        match refused {
+            crate::crew::NotAdmitted::Paused(paused) => Self::Paused(paused),
+            crate::crew::NotAdmitted::Ended(ended) => Self::Ended(ended),
+        }
+    }
 }
 
 impl PromptTurnError {
@@ -116,6 +148,7 @@ impl PromptTurnError {
             Self::NotOwned => "not_owned",
             Self::Busy { .. } => "busy",
             Self::Paused(_) => "paused",
+            Self::Ended(_) => "ended",
             Self::CannotAsk(_) => "cannot_ask",
             Self::Stopped => "stopped",
             Self::Failed(_) => "failed",
@@ -128,8 +161,9 @@ impl PromptTurnError {
     pub fn into_message(self) -> String {
         match self {
             Self::NotOwned => "session does not belong to the supplied live agent".to_string(),
-            Self::Busy { session_id } => format!("ACP_TURN_IN_PROGRESS: session {session_id}"),
+            Self::Busy { session_id, .. } => format!("ACP_TURN_IN_PROGRESS: session {session_id}"),
             Self::Paused(paused) => format!("{}: {paused}", crate::crew::PausedTurn::CODE),
+            Self::Ended(ended) => format!("{}: {ended}", crate::crew::EndedChat::CODE),
             Self::CannotAsk(refusal) => {
                 format!("{}: {refusal}", crate::crew::asking::CannotAsk::CODE)
             }
@@ -152,6 +186,7 @@ pub(crate) fn tell_refused(
     let why = match error {
         PromptTurnError::CannotAsk(refusal) => refusal.to_string(),
         PromptTurnError::Stopped => PromptTurnError::STOPPED_MESSAGE.to_string(),
+        PromptTurnError::Ended(ended) => ended.to_string(),
         _ => return,
     };
     tell(acp, agent, chat, why);
@@ -181,6 +216,27 @@ pub struct PromptTurnRequest {
     /// string is normalized to `None` by [`accept_prompt_turn`].
     pub turn_id: Option<String>,
     pub origin: TurnOrigin,
+}
+
+/// Whether the host still wants a turn it starts, asked right before the agent
+/// gets it: getting the chat ready can take many seconds.
+pub(crate) type StillWanted = Arc<dyn Fn() -> bool + Send + Sync>;
+
+/// What the host adds to a turn it starts.
+#[derive(Default)]
+pub(crate) struct HostPart {
+    /// What the record of the turn says it was sent for.
+    pub sent_for: Option<PromptOrigin>,
+    pub still_wanted: Option<StillWanted>,
+    /// Runs once the agent took the turn, right before its prompt is recorded:
+    /// what it says stands before the first word of the turn. Dropped when the
+    /// turn does not start.
+    pub on_taken: Option<PromptAcceptHook>,
+    /// The user's own words, when the user wrote this turn. The origin alone
+    /// says less: the host also writes some that count as a person's.
+    pub said: Option<String>,
+    /// The user wrote it in a messenger on their phone.
+    pub from_phone: Option<FromPhone>,
 }
 
 /// Holds the session turn claim while the prompt runs.
@@ -219,10 +275,21 @@ impl Drop for PromptClaim {
     }
 }
 
-/// A prompt the driver accepted and is running.
+/// A prompt the driver accepted and is running. Most are no crew member's, so
+/// what such a turn tells is boxed.
 pub struct RunningPrompt {
     started: StartedPrompt,
     claim: PromptClaim,
+    /// What the turn tells a crew member of its role, notes and place.
+    telling: Option<Box<Telling>>,
+    /// What the turn tells a crew member of its other chats.
+    news: Option<Box<News>>,
+    /// Finds what a crew member wrote into its notes.
+    remembering: Option<Box<Remembering>>,
+    /// What the user wrote for it, while a crew member answers.
+    answering: Option<Box<Answering>>,
+    /// Looks at the files that a crew member made.
+    making: Option<Making>,
 }
 
 pub enum PromptAdmission {
@@ -241,6 +308,23 @@ pub async fn accept_prompt_turn(
     accept_turn_for(acp, relay, request, None).await
 }
 
+/// [`accept_prompt_turn`] for what the user typed in the chat.
+pub(crate) async fn accept_typed_turn(
+    acp: &Arc<AcpManager>,
+    relay: &Arc<WsRelaySink>,
+    mut request: PromptTurnRequest,
+) -> Result<PromptAdmission, PromptTurnError> {
+    if let Some(crew) = crate::crew::installed() {
+        crew.mark_proposed(&request.session_id.0, &mut request.content);
+        crew.mark_proposed(&request.session_id.0, &mut request.record_content);
+    }
+    let part = HostPart {
+        said: Some(typed(&request.record_content)),
+        ..HostPart::default()
+    };
+    accept_host_turn(acp, relay, request, part).await
+}
+
 /// [`accept_prompt_turn`] for a turn whose record says what the host sent it
 /// for. Only the crew passes `sent_for`: nothing a client sends, its turn id
 /// included, can make its own turn look like one of these.
@@ -250,10 +334,26 @@ pub(crate) async fn accept_turn_for(
     request: PromptTurnRequest,
     sent_for: Option<PromptOrigin>,
 ) -> Result<PromptAdmission, PromptTurnError> {
+    let part = HostPart {
+        sent_for,
+        ..HostPart::default()
+    };
+    accept_host_turn(acp, relay, request, part).await
+}
+
+/// [`accept_turn_for`] with everything the host may add. The turn ends as
+/// [`PromptTurnError::Stopped`] when it is not `still_wanted` once the chat is
+/// ready for it.
+pub(crate) async fn accept_host_turn(
+    acp: &Arc<AcpManager>,
+    relay: &Arc<WsRelaySink>,
+    request: PromptTurnRequest,
+    part: HostPart,
+) -> Result<PromptAdmission, PromptTurnError> {
     let PromptTurnRequest {
         agent_id,
         session_id,
-        mut content,
+        content,
         record_content,
         turn_id,
         origin,
@@ -262,28 +362,38 @@ pub(crate) async fn accept_turn_for(
     // (no dedupe, nothing recorded) rather than claiming a turn called "".
     let turn_id = turn_id.filter(|id| !id.is_empty());
 
+    // Before the agent is asked anything: from here on it is not stopped for
+    // being idle, or it is gone and the question below fails.
+    let turns = acp.starting_turns();
+    let named = turn_id.as_deref();
+    let first_try = named.and_then(|turn| turns.find(&session_id.0, turn));
+    let starting = turns.begin(&agent_id, &session_id.0, named);
+
     match acp.owns_session(&agent_id, session_id.clone()).await {
         Ok(true) => {}
         Ok(false) => return Err(PromptTurnError::NotOwned),
         Err(error) => return Err(PromptTurnError::Failed(error)),
     }
 
-    // A crew member's chat: the role rides as a hidden block the agent
-    // reads; `record_content`, what the transcript shows, stays as sent.
+    // Refused here, the turn never was: nothing is claimed yet.
     if let Some(crew) = crate::crew::installed() {
-        if let Some(role) = crew
-            .admit_turn(&session_id.0, origin)
-            .await
-            .map_err(PromptTurnError::Paused)?
-        {
-            content.push(ContentBlock::Text(TextContent::new(role)));
-        }
+        crew.admit_turn_at(&session_id.0, origin, super::store::unix_ms())?;
     }
-
-    let turns = acp.starting_turns();
-    let named = turn_id.as_deref();
-    let first_try = named.and_then(|turn| turns.find(&session_id.0, turn));
-    let starting = turns.begin(&agent_id, &session_id.0, named);
+    // Held until the chat has the turn. A chat of a member that works elsewhere
+    // is busy for the host, and whoever starts this tries it again. What goes on
+    // after an account limit had its place already, and nobody tries it again.
+    let after_limit = named.is_some_and(is_notice_turn);
+    let _place = match origin {
+        TurnOrigin::User => None,
+        TurnOrigin::Host if after_limit => None,
+        TurnOrigin::Host => {
+            let place = crate::crew::rooms::place_for_turn_in(&session_id.0);
+            place.map_err(|_| PromptTurnError::Busy {
+                session_id: session_id.0.clone(),
+                keeps_app: false,
+            })?
+        }
+    };
 
     // After a host restart the completed turns exist only on disk: restore
     // them before claiming, or a resend of a completed turn would run again.
@@ -328,6 +438,7 @@ pub(crate) async fn accept_turn_for(
         TurnClaim::DuplicateInFlight | TurnClaim::Busy => {
             return Err(PromptTurnError::Busy {
                 session_id: session_id.0,
+                keeps_app: false,
             });
         }
     }
@@ -373,7 +484,7 @@ pub(crate) async fn accept_turn_for(
             record_content,
             turn_id,
             origin,
-            sent_for,
+            part,
         )
         .await;
         let refused = outcome.as_ref().err().cloned();
@@ -389,6 +500,8 @@ pub(crate) async fn accept_turn_for(
         let by_host = origin == TurnOrigin::Host;
         match refused {
             Some(PromptTurnError::Stopped) if by_host => {}
+            // Whoever sent it tells the clients itself.
+            Some(_) if after_limit => {}
             Some(error) if by_host || unheard => tell_refused(&acp, &agent, &chat, &error),
             _ => {}
         }
@@ -414,12 +527,19 @@ async fn start_claimed_prompt(
     starting: &StartingTurn,
     agent_id: AgentId,
     session_id: SessionId,
-    content: Vec<ContentBlock>,
+    mut content: Vec<ContentBlock>,
     record_content: Vec<ContentBlock>,
     turn_id: Option<String>,
     origin: TurnOrigin,
-    sent_for: Option<PromptOrigin>,
+    part: HostPart,
 ) -> Result<RunningPrompt, PromptTurnError> {
+    let HostPart {
+        sent_for,
+        still_wanted,
+        on_taken,
+        said,
+        from_phone,
+    } = part;
     let ephemeral = acp
         .is_ephemeral_session(&agent_id, session_id.clone())
         .await
@@ -431,6 +551,8 @@ async fn start_claimed_prompt(
             .await
             .map_err(PromptTurnError::Failed)?;
         let turn = turn_id.as_deref();
+        crate::crew::rooms::turn_begins(&session_id.0, turn, origin);
+        crate::crew::picks::before_turn(acp, &agent_id, &session_id, turn, origin).await?;
         crate::crew::asking::before_turn(acp, &agent_id, &session_id, turn, origin)
             .await
             .map_err(PromptTurnError::CannotAsk)
@@ -454,12 +576,80 @@ async fn start_claimed_prompt(
         return Err(PromptTurnError::NotOwned);
     }
     let _asks = ready?;
+    let after_limit = turn_id.as_deref().is_some_and(is_notice_turn);
+    // Again: the chat may just have been reopened, and a person may have paused
+    // the member or lowered its level meanwhile.
+    let (telling, remembering, answering, making) = match crate::crew::installed() {
+        None => (None, None, None, None),
+        Some(crew) => match crew.admit_turn_at(&session_id.0, origin, super::store::unix_ms())? {
+            None => (None, None, None, None),
+            Some(admitted) => {
+                let session = AgentSession::of(acp, &agent_id);
+                let earlier = turn_id.as_deref();
+                let earlier = earlier.and_then(|turn| goes_on_with(&session_id.0, turn, origin));
+                let cut_off = earlier.as_deref().filter(|_| after_limit);
+                let turn = turn_id.as_deref();
+                let answering = crew.answers(&session_id.0, turn, cut_off, said.as_deref());
+                if said.is_some() {
+                    crew.user_presses(&session_id.0, &record_content);
+                }
+                let making = crew.makes(&admitted, turn, earlier.as_deref());
+                let remembering = crew.remembers(admitted.clone(), turn_id.clone(), earlier);
+                let remembering = remembering.await;
+                let telling =
+                    crew.tell(admitted, session, is_command(&content), from_phone.as_ref());
+                let telling = telling.await;
+                (telling, remembering, Some(answering), making)
+            }
+        },
+    };
+    // Hidden blocks: `record_content`, what the transcript shows, stays as sent.
+    if let Some(text) = telling.as_ref().and_then(|telling| telling.text.clone()) {
+        content.push(ContentBlock::Text(TextContent::new(text)));
+    }
+    if telling.as_ref().is_some_and(Telling::is_whole) {
+        let before = crate::crew::another_ai::said_before(acp, &session_id.0).await;
+        content.extend(before.map(|text| ContentBlock::Text(TextContent::new(text))));
+    }
+    if still_wanted.is_some_and(|wanted| !wanted()) {
+        if let Some(remembering) = remembering {
+            remembering.never_began();
+        }
+        return Err(PromptTurnError::Stopped);
+    }
+    // Here, with the claim held: no other turn of the chat can be told the same.
+    // One that goes on after an account limit is still the answer that the turn
+    // before it began, which was told.
+    let news = match (ephemeral, after_limit) {
+        (true, _) => None,
+        (false, true) => news_of_cut_off(&session_id.0),
+        (false, false) => news_for(&session_id.0),
+    };
+    let knows = news.as_ref().and_then(|news| news.knows.as_ref());
+    if let Some(knows) = knows {
+        content.push(ContentBlock::Text(TextContent::new(knows.text.clone())));
+    }
+    if origin == TurnOrigin::User && !ephemeral {
+        if let Some(job) = crate::crew::rooms::job_in(&session_id.0, turn_id.as_deref()) {
+            content.push(ContentBlock::Text(TextContent::new(job)));
+        }
+    }
+    let begins = crate::crew::rooms::Starting::of(&session_id.0, turn_id.as_deref());
+    let begins = match begins {
+        Ok(begins) => begins,
+        Err(error) => {
+            if let Some(remembering) = remembering {
+                remembering.never_began();
+            }
+            return Err(PromptTurnError::Failed(error));
+        }
+    };
     starting.hand_over();
 
     // Durable `user_prompt`: sequenced + fanned out on the driver thread the
     // moment the driver accepts (never before, never after a chunk of its
     // turn). Ephemeral sessions have no durable history, so no record.
-    let on_accept: Option<PromptAcceptHook> = (!ephemeral).then(|| {
+    let record: Option<PromptAcceptHook> = (!ephemeral).then(|| {
         let mut payload = json!({
             "agentId": agent_id.clone(),
             "sessionId": session_id.clone(),
@@ -468,6 +658,12 @@ async fn start_claimed_prompt(
         });
         if let Some(sent_for) = sent_for {
             payload["origin"] = json!(sent_for);
+        }
+        if let Some(from) = from_phone {
+            payload["via"] = json!(from.kind.id());
+        }
+        if let Some(knows) = knows {
+            payload["knows"] = json!(knows);
         }
         let relay = Arc::clone(relay);
         let sinks = acp.sinks().to_vec();
@@ -480,11 +676,29 @@ async fn start_claimed_prompt(
             }
         }) as PromptAcceptHook
     });
+    let on_accept = match (on_taken, record) {
+        (Some(taken), Some(record)) => Some(Box::new(move || {
+            taken();
+            record();
+        }) as PromptAcceptHook),
+        (taken, record) => taken.or(record),
+    };
 
     let started = acp
         .start_prompt(&agent_id, session_id.clone(), content, turn_id, on_accept)
-        .await
-        .map_err(PromptTurnError::Failed)?;
+        .await;
+    let started = match started {
+        Ok(started) => started,
+        Err(error) => {
+            if let Some(remembering) = remembering {
+                remembering.never_began();
+            }
+            return Err(PromptTurnError::Failed(error));
+        }
+    };
+    if let Some(begins) = begins {
+        begins.began();
+    }
     // A Stop that reached the driver just before the prompt ended nothing. The
     // claim is still held, so this is the turn it meant.
     if starting.is_stopped()
@@ -518,7 +732,23 @@ async fn start_claimed_prompt(
         // prompt titled it).
         relay.notify_prompt_recorded(&session_id.0);
     }
-    Ok(RunningPrompt { started, claim })
+    Ok(RunningPrompt {
+        started,
+        claim,
+        telling: telling.map(Box::new),
+        news: news.map(Box::new),
+        remembering: remembering.map(Box::new),
+        answering: answering.map(Box::new),
+        making,
+    })
+}
+
+/// Whether the agent may take this prompt as one of its own commands.
+fn is_command(content: &[ContentBlock]) -> bool {
+    let Some(ContentBlock::Text(first)) = content.first() else {
+        return false;
+    };
+    first.text.trim_start().starts_with('/')
 }
 
 /// Wait for the accepted turn and release its claim on ANY terminal outcome
@@ -527,15 +757,50 @@ pub async fn complete_prompt_turn(
     acp: &Arc<AcpManager>,
     running: RunningPrompt,
 ) -> Result<StopReason, String> {
-    let RunningPrompt { started, claim } = running;
-    let release_session = claim.turn_id.is_none().then(|| claim.session_id.clone());
+    let RunningPrompt {
+        started,
+        claim,
+        telling,
+        news,
+        remembering,
+        answering,
+        making,
+    } = running;
+    let has_no_id = claim.turn_id.is_none();
+    let chat = claim.session_id.clone();
     let result = acp.wait_prompt(started).await;
+    // Before the claim goes: the next turn is not told the same. Every other end
+    // leaves open what the session kept of the prompt.
+    let is_well = matches!(result, Ok(StopReason::EndTurn));
+    match news {
+        Some(news) if is_well => news.told(),
+        Some(news) => news.cut_off(),
+        None => {}
+    }
+    if let Some(telling) = telling.filter(|_| is_well) {
+        telling.told();
+    }
+    match answering {
+        Some(answering) if is_well => answering.end(),
+        cut_off => drop(cut_off),
+    }
+    // However it ended: what was written stays written. Before the claim goes,
+    // so the next turn of the chat gets none of it.
+    if let Some(remembering) = remembering {
+        remembering.end().await;
+    }
     claim.complete();
-    if let Some(sid) = release_session {
+    // The end of a turn with an id was told before the claim went, and what
+    // waited for a member then found its chat still taken.
+    let is_members =
+        crate::crew::installed().is_some_and(|crew| crew.member_of_chat(&chat).is_some());
+    if has_no_id || is_members {
         for sink in acp.sinks() {
-            sink.note_turn_claim_released(&sid);
+            sink.note_turn_claim_released(&chat);
         }
     }
+    Making::over(making);
+    crate::crew::picks::close_for_apps(acp, &chat);
     result
 }
 

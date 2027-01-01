@@ -360,6 +360,21 @@ fn arrow_up_on_a_wrapped_line_with_a_pill_moves_by_the_visual_line_first() {
 }
 
 #[test]
+fn arrow_up_in_a_link_longer_than_the_line_moves_by_the_visual_line_first() {
+    let mut rt = desktop();
+    with_history(&mut rt);
+    crate::tests::tap(&mut rt, FIELD);
+    let link = "https://example.com/".to_owned() + &"ordersofthisweek".repeat(60);
+    typed(&mut rt, &link);
+    let (line, lines) = rt.input_visual_line(FIELD).expect("the field is laid out");
+    assert!(lines > 1 && line + 1 == lines, "the link breaks, and the caret is on its last line");
+    let end = caret_at(&rt);
+    assert!(!recall(&mut rt, Key::Up), "ArrowUp moves up a visual line");
+    assert_eq!(draft(&rt), link, "history stays put");
+    assert!(caret_at(&rt) < end, "the caret left the last visual line");
+}
+
+#[test]
 fn arrow_up_on_a_soft_wrapped_line_moves_by_the_visual_line_first() {
     let mut rt = desktop();
     with_history(&mut rt);

@@ -131,20 +131,24 @@ impl State {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn save_bytes(s: &mut State, title: String, name: String, bytes: Vec<u8>, error: String, mime: String, tx: &mut rune::Tx) {
-    let _ = (s, &mime);
+    let _ = &mime;
+    s.asks_where = true;
     let options = rune::FileDialogOptions { title, file_name: Some(name), ..Default::default() };
-    tx.save_file(options, move |s: &mut State, answer, _tx| match answer {
-        Ok(Some(dest)) => match std::fs::write(&dest, &bytes) {
-            Ok(()) => log::info!("[chat] saved a chat download"),
+    tx.save_file(options, move |s: &mut State, answer, _tx| {
+        s.asks_where = false;
+        match answer {
+            Ok(Some(dest)) => match std::fs::write(&dest, &bytes) {
+                Ok(()) => log::info!("[chat] saved a chat download"),
+                Err(e) => {
+                    log::warn!("[chat] could not save a chat download: {}", e.kind());
+                    s.toast_error(&error, "");
+                }
+            },
+            Ok(None) => log::info!("[chat] download cancelled"),
             Err(e) => {
-                log::warn!("[chat] could not save a chat download: {}", e.kind());
+                log::warn!("[chat] the save dialog did not open: {e}");
                 s.toast_error(&error, "");
             }
-        },
-        Ok(None) => log::info!("[chat] download cancelled"),
-        Err(e) => {
-            log::warn!("[chat] the save dialog did not open: {e}");
-            s.toast_error(&error, "");
         }
     });
 }
@@ -187,6 +191,15 @@ pub(crate) fn opener() -> ui::chat::attachments::OnImageOpen<State> {
     Rc::new(|s: &mut State, images: Vec<ChatImage>, at: usize| s.open_lightbox(images, at))
 }
 
+/// What a press on a message's picture that could not be read does.
+pub(crate) fn again(s: &State) -> Option<ui::chat::picture::Again<State>> {
+    let (store, asked) = (s.session.chat.images.clone()?, s.session.chat.images.clone()?);
+    Some(ui::chat::picture::Again {
+        failed: Rc::new(move |key: &str| store.has_failed(key)),
+        ask: Rc::new(move |_: &mut State, key: &str| asked.ask_again(key)),
+    })
+}
+
 /// The viewer, when it is open.
 pub fn layer(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
     let Some(viewer) = s.session.chat.lightbox.as_ref().filter(|_| s.overlays.is_open(LIGHTBOX)) else { return };
@@ -197,7 +210,8 @@ pub fn layer(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
         zoom_key: Rc::new(|s: &State, key: &rune::KeyEvent| zoom_shortcut(s, key)),
         download: Rc::new(State::download_chat_image),
     };
-    lightbox::view(t, viewer, picture, phone, actions, layer);
+    lightbox::view(t, viewer, picture, phone, actions, crate::crew::viewer_picture_note(s, t, phone), layer);
+    crate::crew::viewer_picture_coming(s, t, phone, layer);
 }
 
 /// The whole-UI zoom shortcut `key` is bound to, which zooms the picture while the viewer is

@@ -238,9 +238,9 @@ pub fn grow(e: El, placement: Placement, t: &Tokens) -> El {
 }
 
 /// The full-width layer that centres a dialog `top` points down the window. It is as tall as its
-/// card, so the card scales about its own middle.
+/// card, so the card scales about its own middle. It is never beside the window's caption buttons.
 pub fn top_layer(key: &str, top: f32, card: El, t: &Tokens) -> El {
-    let layer = rune::col().key(key).pin(Some(0.0), Some(top), Some(0.0), None).items_center().px(16.0).child(card);
+    let layer = rune::col().key(key).pin(Some(0.0), Some(top.max(crate::shell::caption_height())), Some(0.0), None).items_center().px(16.0).child(card);
     animate(layer, OverlayMotion::Dialog, t)
 }
 
@@ -297,10 +297,19 @@ pub(crate) fn window_height() -> Option<f32> {
     rune::memo::layout_size("overlay-root").map(|[_, h]| h).filter(|h| *h > 0.0)
 }
 
-/// The full-window layer a centred modal sits in, 16 px in from every edge. It carries the
-/// dialog's motion ([`animate`]); its middle is the card's.
-pub(crate) fn centred_layer(t: &Tokens, key: String, card: El) -> El {
-    animate(rune::col().key(key).absolute(0.0, 0.0).w_full().h_full().padding(16.0).center().child(card), OverlayMotion::Dialog, t)
+/// The room over a centred card `width` wide: 16 px, or the height of the window's caption buttons
+/// where the window is so narrow that the card reaches them.
+pub(crate) fn above_card(width: f32) -> f32 {
+    let reaches = rune::memo::layout_size("overlay-root")
+        .is_some_and(|[w, _]| (w + width.min(w - 32.0)) / 2.0 > w - crate::shell::caption_width());
+    if reaches { crate::shell::caption_height().max(16.0) } else { 16.0 }
+}
+
+/// The full-window layer a centred modal `width` wide sits in, 16 px in from every edge but the one
+/// over it ([`above_card`]). It carries the dialog's motion ([`animate`]); its middle is the card's.
+pub(crate) fn centred_layer(t: &Tokens, key: String, card: El, width: f32) -> El {
+    let layer = rune::col().key(key).absolute(0.0, 0.0).w_full().h_full();
+    animate(crate::paint::pad(layer, [above_card(width), 16.0, 16.0, 16.0]).center().child(card), OverlayMotion::Dialog, t)
 }
 
 /// The theme's popover shadow without the 1px line some themes put in it: a popover draws its edge.

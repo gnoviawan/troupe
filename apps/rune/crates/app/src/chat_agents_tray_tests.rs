@@ -283,7 +283,7 @@ fn on_the_phone_the_strip_opens_the_sheet_and_stop_asks_before_it_stops() {
     tap_settled(&mut rt, "agents-sheet-stop-a");
     assert_eq!(rt.state.session.chat.subagent_stop_ask, Some(ui::chat::agents_tray::StopAsk { session: CHAT.into(), subagent_id: "sub-a".into() }));
     assert!(texts(&rt).iter().any(|t| t == "Stop agent?") && texts(&rt).iter().any(|t| t == "Its work so far is kept."));
-    tap(&mut rt, "cancel");
+    tap_settled(&mut rt, "cancel");
     assert_eq!(rt.state.session.chat.subagent_stop_ask, None);
     tap(&mut rt, "agents-sheet-row-a");
     assert_eq!(rt.state.session.chat.reader.subagent_panel(CHAT), Some("a"), "a row opens the subagent");

@@ -270,7 +270,7 @@ fn is_letter_or_number(c: char) -> bool {
 }
 
 /// `n.toLocaleString('en-US')`: groups of three with commas.
-fn grouped(n: usize) -> String {
+pub(crate) fn grouped(n: usize) -> String {
     let digits = n.to_string();
     let mut out = String::with_capacity(digits.len() + digits.len() / 3);
     for (i, c) in digits.chars().enumerate() {

@@ -3,12 +3,19 @@
 pub mod accordion;
 #[cfg(test)]
 mod accordion_tests;
+pub mod avatar;
+#[cfg(test)]
+mod avatar_tests;
 pub mod badge;
 pub mod bubble;
 pub mod button;
 pub mod collapsible;
+pub mod content_tabs;
+#[cfg(test)]
+mod content_tabs_tests;
 pub mod count_badge;
 pub mod diff_stat_counts;
+pub mod emoji;
 pub mod icon_action_button;
 pub mod icon_swap;
 pub mod input;
@@ -16,6 +23,7 @@ pub mod kbd;
 pub mod label;
 pub mod marker;
 pub mod marquee_text;
+pub mod mention_chip;
 pub mod message;
 pub mod panel_styles;
 pub mod resizable;
@@ -34,19 +42,25 @@ pub mod toggle;
 pub mod write_gate;
 
 pub use accordion::{Accordion, AccordionItem};
+pub use avatar::{Avatar, AvatarSize, AvatarStatus};
 pub use badge::{Badge, BadgeVariant};
-pub use bubble::{Bubble, BubbleAlign, BubbleChip, BubbleLink, BubbleVariant, ChipGlyph, ChipLink, ChipPaint, bubble_group, bubble_reactions};
+pub use bubble::{
+    bubble_group, bubble_reactions, Bubble, BubbleAlign, BubbleChip, BubbleLink, BubbleVariant,
+    ChipGlyph, ChipLink, ChipPaint,
+};
 pub use button::{Button, ButtonPin, ButtonSize, ButtonVariant};
 pub use collapsible::Collapsible;
+pub use content_tabs::{ContentTab, ContentTabs};
 pub use count_badge::CountBadge;
 pub use diff_stat_counts::diff_stat_counts;
-pub use icon_action_button::{IconActionButton, IconActionSize, icon_action_group};
+pub use icon_action_button::{icon_action_group, IconActionButton, IconActionSize};
 pub use icon_swap::{icon_swap, icon_swap_hover};
 pub use input::Input;
 pub use kbd::{Kbd, KbdKey, KbdSize, KbdSurface, kbd};
 pub use label::{label, label_for};
 pub use marker::{Marker, MarkerVariant};
 pub use marquee_text::{marquee_text, marquee_text_paused};
+pub use mention_chip::{MentionChip, mention_pill};
 pub use message::{Message, MessageAlign};
 pub(crate) use panel_styles::field_edge;
 pub use panel_styles::{

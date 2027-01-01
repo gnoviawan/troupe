@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changes to know about
+
+- **An automation step only runs an agent that asks before it uses a tool.** Until now such a step could go on in a mode that never asks, so its list of allowed tools was not checked. These steps now fail, with a message that says why: **OpenCode and Kilo** steps that may not run commands, because both run commands unasked, Kilo those that only read; **Codex** steps that may fetch from the network or use MCP and other tools but not run commands, because Codex reads any file unasked (its own web search and the apps connected to your ChatGPT account are off in steps that may not run commands); **Cline** steps that may use MCP and other tools, because Cline's sub-agents ask about nothing, and all Cline steps while its `auto_approve` option is on; and steps that may edit files or run commands on **Cursor, Devin and nca**, or edit files on Kilo, which only answer in the mode that asks. Goose steps still fail. Cline steps run in `act` instead of `plan`, and Troupe checks the mode again before each prompt of a step.
+
 ## [0.8.0] - 2026-12-30
 
 **Troupe now opens in Rune, its new native client.** This release makes Rune the default on macOS, Windows, Linux x64 and in the browser. It also adds Troupe Connect, all your computers in one window, and push notifications.

@@ -16,10 +16,9 @@ use url::Url;
 #[cfg(test)]
 pub(crate) use cache::FetchIcon;
 pub(crate) use cache::IconCache;
-#[cfg(test)]
-pub(crate) use fetch::Lookup;
 pub(crate) use fetch::{
-    guarded_resolver, is_public, sniff, system_lookup, IconClient, Policy, Refused,
+    embedded_v4, guarded_resolver, is_public, sniff, system_lookup, IconClient, Lookup, Policy,
+    Refused,
 };
 pub(crate) use pick::pick;
 

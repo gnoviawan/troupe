@@ -18,6 +18,7 @@ pub mod approvals;
 pub mod attachments;
 pub mod audio;
 pub mod page;
+pub mod picture;
 pub mod playable;
 pub mod prompt_card;
 pub mod question;
@@ -26,8 +27,10 @@ pub mod background;
 mod cache;
 pub mod comu_consent;
 pub mod consent;
+pub mod crew_post;
 pub mod diff;
 pub mod enter;
+pub mod folds;
 pub mod latest;
 pub mod elicitation;
 pub mod elicitation_questions;
@@ -36,11 +39,14 @@ pub mod lightbox;
 mod marks;
 pub mod notice;
 pub mod plan;
-mod older_status;
+pub mod older_status;
 mod past_agents;
 mod reveal;
 mod rows;
+pub mod sizes;
 pub mod user_chips;
+pub mod via;
+pub mod watched;
 pub mod selection;
 pub mod subagent_detail;
 pub mod subagent_panel;
@@ -50,9 +56,13 @@ pub mod suggestion;
 pub mod subagents;
 mod switch;
 pub mod thought;
+pub use rows::FLASH;
 pub use switch::strip_handoff_header;
 pub mod timeline;
 pub mod tool_call;
+mod simple;
+#[cfg(test)]
+mod simple_tests;
 mod tool_call_background;
 pub mod tool_names;
 pub mod tool_results;
@@ -139,6 +149,11 @@ pub const OLDER_PAGE: usize = 50;
 /// The scroll viewport's key; a chat's is `chat-scroll-{session}`.
 pub fn scroll_key(session_id: &str) -> String {
     format!("chat-scroll-{session_id}")
+}
+
+/// The column of all rows of a transcript, in its scroller.
+pub fn rows_key(session_id: &str) -> String {
+    format!("chat-rows-{session_id}")
 }
 
 /// A detail line the tray shows, and the newest one it is holding back.
@@ -662,8 +677,9 @@ pub struct Lenses<S> {
     /// The transcript's text selection changed (`SelectionContextLayer`): the session and
     /// what it would add to the composer, None once it clears or holds nothing to add.
     pub select: fn(&mut S, &str, Option<Selected>),
-    /// The message a note jump is flashing, and its note colour (`NOTE_FLASH_MS`).
-    pub note_flash: fn(&S, &str) -> Option<(String, model::notes::NoteColor)>,
+    /// The message a note jump is flashing, and its note colour (`NOTE_FLASH_MS`). Without one a
+    /// quote led there.
+    pub note_flash: fn(&S, &str) -> Option<(String, Option<model::notes::NoteColor>)>,
     /// The colour each message's live excerpt note paints over it (`useThreadNoteHighlights`),
     /// by message id. Read once per transcript build.
     pub note_marks: fn(&S, &str) -> std::collections::HashMap<String, model::notes::NoteColor>,
@@ -897,25 +913,33 @@ pub fn transcript_on<S: 'static>(
     hooks: Hooks<S>,
     phone: bool,
 ) -> El {
+    transcript_mode_on(t, state, session_id, lenses, hooks, phone, false)
+}
+
+/// The same transcript, with tool activity and thoughts omitted in Simple mode.
+pub fn transcript_mode_on<S: 'static>(
+    t: &'static Tokens, state: &S, session_id: &str, lenses: Lenses<S>,
+    hooks: Hooks<S>, phone: bool, simple: bool,
+) -> El {
     let acp_state = (lenses.acp)(state);
     let messages = acp_state.messages.get(session_id).map_or(&[][..], Vec::as_slice);
     let tools = acp_state.tool_calls.get(session_id).map_or(&[][..], Vec::as_slice);
     let switches = acp_state.agent_switches.get(session_id).map_or(&[][..], Vec::as_slice);
     let active = turn_active(acp_state, session_id);
-    let worktree = (lenses.worktree_card)(state, t, session_id).is_some();
+    let worktree = !simple && (lenses.worktree_card)(state, t, session_id).is_some();
+    let runs = hooks.folds.as_ref().map_or(&[][..], |folds| folds.runs.as_slice());
     let listed = cache::listed(
         acp_state,
         session_id,
-        active,
-        worktree,
+        cache::Form { active, worktree, simple, folds: crate::markdown::probe::hash_of(&runs) },
         || {
-            let mut rows = rows(messages, tools, switches, active);
+            let mut rows = if simple { simple::rows(messages) } else { rows(messages, tools, switches, active) };
             if worktree {
                 // `AgentChatPanel`: right after the first user message, else first.
                 let at = rows.iter().position(|r| matches!(r.kind, RowKind::User(_))).map_or(0, |n| n + 1);
                 rows.insert(at, Row { key: format!("worktree:{session_id}"), kind: RowKind::Worktree });
             }
-            rows
+            folds::fold(rows, messages, runs)
         },
         |rows| rows::enter_ids_of(rows, messages, tools),
     );
@@ -939,7 +963,7 @@ pub fn transcript_on<S: 'static>(
     let sources = std::rc::Rc::new(message_sources(messages));
     let selecting = session_id.to_owned();
     let list = col()
-        .key(format!("chat-rows-{session_id}"))
+        .key(rows_key(session_id))
         // The messages' text is one selection, as a web page's paragraphs are.
         .selection_group(true)
         .on_selection_change(move |s: &mut S, change: &rune::SelectionChange, tx: &mut rune::Tx| {
@@ -966,7 +990,7 @@ pub fn transcript_on<S: 'static>(
             120.0,
             move |_s: &S, n| Cow::Owned(keys.rows.get(n).map_or_else(String::new, |r| r.key.clone())),
             move |s: &S, n| match build.rows.get(n) {
-                Some(row) => rows::build(&build, s, row, n),
+                Some(row) => watched::row(&build, s, row, rows::build(&build, s, row, n)),
                 None => el(),
             },
         )
@@ -1008,20 +1032,46 @@ pub fn transcript_on<S: 'static>(
             }
             changed
         });
-    let fade = |top: bool| {
-        let e = el()
-            .w_full()
-            .h(LIST_PADDING_Y)
-            .linear_gradient(if top { 180.0 } else { 0.0 }, [(0.0, t.colors.terminal_bg), (1.0, t.colors.terminal_bg.alpha(0.0))])
-            .a11y_hidden();
-        if top { e.pin(Some(0.0), Some(0.0), Some(0.0), None) } else { e.pin(Some(0.0), None, Some(0.0), Some(0.0)) }
-    };
     let session = session_id.to_owned();
     let measured = session.clone();
+    let watch = ctx.hooks.watched.clone();
     let laid_out = session.clone();
     // The painted fades need a solid ground; on glass the rows themselves fade out.
     let glass = crate::glass::on();
-    let edge = move |viewport: El| if glass { viewport.scroll_edge_fade(LIST_PADDING_Y) } else { viewport };
+    let viewport = if glass { col().scroll_edge_fade(LIST_PADDING_Y) } else { col() };
+    let viewport = viewport
+        .key(scroll_key(session_id))
+        .role("log")
+        .label("Messages")
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .px(sizes::SIDE)
+        .scroll(ScrollSpec { stick_bottom: true })
+        .on_at_bottom_if(move |s: &mut S, at_end| {
+            let changed = (lenses.reader_mut)(s).set_at_end(&session, at_end);
+            // Back at the live edge: the next flush trims the window to its bound again.
+            if changed && at_end {
+                (lenses.step)(s, acp::Event::ClearSessionBackfill(session.clone()));
+            }
+            changed
+        })
+        .on_scroll_offset_state(move |s: &mut S, at: ScrollPos, tx: &mut rune::Tx| {
+            let fits = at.max[1] < 1.0;
+            let changed = (lenses.reader_mut)(s).set_fits(&measured, fits);
+            if changed && fits && fills_itself((lenses.acp)(s), &measured) {
+                (lenses.step)(s, acp::Event::LoadOlderMessages(measured.clone(), OLDER_PAGE));
+            } else {
+                tx.live_only();
+            }
+        })
+        .child(col().w_full().pt(LIST_PADDING_Y).pb(LIST_PADDING_Y).child(list))
+        .thin_bar(t);
+    // On the viewport and not on the frame, which has a layout handler of its own.
+    let viewport = match watch {
+        Some(watch) => (watch.list)(viewport),
+        None => viewport,
+    };
     // The turn's end moves its reply out of the steps into a row of its own while the steps fold.
     // Animated, the reply the reader just watched arrive leaves the screen and slides up again
     // from under the composer, so that commit lands at once.
@@ -1038,44 +1088,28 @@ pub fn transcript_on<S: 'static>(
                 tx.live_only();
             }
         })
-        .child(
-            edge(col())
-                .key(scroll_key(session_id))
-                .role("log")
-                .label("Messages")
-                .w_full()
-                .h_full()
-                .min_h(0.0)
-                .px(20.0)
-                .scroll(ScrollSpec { stick_bottom: true })
-                .on_at_bottom_if(move |s: &mut S, at_end| {
-                    let changed = (lenses.reader_mut)(s).set_at_end(&session, at_end);
-                    // Back at the live edge: the next flush trims the window to its bound again.
-                    if changed && at_end {
-                        (lenses.step)(s, acp::Event::ClearSessionBackfill(session.clone()));
-                    }
-                    changed
-                })
-                .on_scroll_offset_state(move |s: &mut S, at: ScrollPos, tx: &mut rune::Tx| {
-                    let fits = at.max[1] < 1.0;
-                    let changed = (lenses.reader_mut)(s).set_fits(&measured, fits);
-                    if changed && fits && fills_itself((lenses.acp)(s), &measured) {
-                        (lenses.step)(s, acp::Event::LoadOlderMessages(measured.clone(), OLDER_PAGE));
-                    } else {
-                        tx.live_only();
-                    }
-                })
-                .child(col().w_full().pt(LIST_PADDING_Y).pb(LIST_PADDING_Y).child(list))
-                .thin_bar(t),
-        )
-        .children((!glass).then(|| fade(true)))
-        .children((!glass).then(|| fade(false)))
+        .child(viewport)
+        .children((!glass).then(|| edges(t)).into_iter().flatten())
         .children(strip);
     let frame = if away { frame.child(latest::scroll_to_latest::<S>(t, session_id, new)) } else { frame };
     match older_status::older_banner_kind(acp_state, session_id) {
         Some(kind) => frame.child(older_status::banner(t, kind, session_id, step)),
         None => frame,
     }
+}
+
+/// What a transcript in Code has over its upper and its lower edge, so that rows fade there.
+pub fn edges(t: &Tokens) -> [El; 2] {
+    let ground = t.colors.terminal_bg;
+    [true, false].map(|top| {
+        let e = el()
+            .key(if top { "chat-fade-top" } else { "chat-fade-bottom" })
+            .w_full()
+            .h(LIST_PADDING_Y)
+            .linear_gradient(if top { std::f32::consts::PI } else { 0.0 }, [(0.0, ground), (1.0, ground.alpha(0.0))])
+            .a11y_hidden();
+        if top { e.pin(Some(0.0), Some(0.0), Some(0.0), None) } else { e.pin(Some(0.0), None, Some(0.0), Some(0.0)) }
+    })
 }
 
 /// Whether a chat too short to scroll pages older messages in by itself: its history is cut, and

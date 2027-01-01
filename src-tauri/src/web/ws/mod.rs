@@ -77,13 +77,21 @@ mod codex_accounts;
 mod commands;
 mod connect;
 mod crew;
+mod crew_addresses;
 mod crew_app_checks;
 mod crew_approvals;
 mod crew_initiative;
+mod crew_folders;
+mod crew_projects;
+mod crew_messenger;
 mod crew_offers;
+mod crew_pages;
 mod crew_rooms;
 mod crew_routines;
+mod crew_skills;
 mod crew_steps;
+mod crew_tidy;
+mod crew_works;
 mod devices;
 mod http_invoke;
 mod push;
@@ -632,7 +640,8 @@ pub(super) fn elapsed_ms(epoch: tokio::time::Instant) -> u64 {
 /// `ResourceNotFound` (-32002, tagged `"ACP_RESOURCE_NOT_FOUND: …"`) → `NotFound`;
 /// capability-gate failures (`"agent does not support …"`) → `Unsupported`;
 /// `"ACP_PROVIDER_*: …"` provider failures → `provider_quota_exceeded` /
-/// `provider_session_limit` / `provider_request_rejected`.
+/// `provider_session_limit` / `provider_request_rejected`;
+/// `"ACP_WENT_IN_CIRCLES: …"` → `went_in_circles`.
 /// Unrecognized errors fall back to `NotImplemented` (preserves the human
 /// message verbatim).
 pub(super) fn acp_err_to_reply(id: String, err: String) -> WsReply {
@@ -657,6 +666,9 @@ pub(super) fn acp_err_to_reply(id: String, err: String) -> WsReply {
             ProviderErrorKind::QuotaExceeded => WsErrorCode::ProviderQuotaExceeded,
             ProviderErrorKind::SessionLimit => WsErrorCode::ProviderSessionLimit,
             ProviderErrorKind::RequestRejected => WsErrorCode::ProviderRequestRejected,
+            ProviderErrorKind::WentInCircles => {
+                return WsReply::err_with_code(id, kind.code(), message);
+            }
         };
         return WsReply::err(id, code, message.to_string());
     }

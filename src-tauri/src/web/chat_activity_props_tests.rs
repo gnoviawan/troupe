@@ -154,6 +154,7 @@ impl Chat {
             }),
             log_epoch: Some(EPOCH.to_owned()),
             project_id: Some("project".to_owned()),
+            never_unread: false,
         }
     }
 }

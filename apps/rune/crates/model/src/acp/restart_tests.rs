@@ -209,7 +209,7 @@ fn a_retry_of_a_chat_another_device_runs_opens_it_there_and_sends_nothing() {
         });
         s.agent_status.insert("phone".into(), json!("connected"));
         let retry = || Event::RetryCrashedSession("s1".into(), None);
-        let forced = OpenHistoryOptions { force_new_agent: true, mcp_servers: None };
+        let forced = OpenHistoryOptions { force_new_agent: true, ..Default::default() };
         let open = Event::OpenHistorySession(OpenHistoryRequest("s1".into(), Some(forced), 7));
         let fx = run(&mut s, if pressed_late { open } else { retry() });
         let fx = run(&mut s, Event::SessionPayloadRead(take(fx, read), Ok(Some(payload))));
@@ -229,6 +229,36 @@ fn a_retry_of_a_chat_another_device_runs_opens_it_there_and_sends_nothing() {
         assert!(!s.is_retrying_crashed("s1"));
         assert!(!s.suppress_queue_flush.contains_key("s1"), "the queue goes on");
     }
+}
+
+/// The refusal names an agent this client never heard of, so the open asks the host again.
+#[test]
+fn a_retry_pressed_while_a_refused_open_asks_again_sends_nothing() {
+    let mut s = state(json!({ "s1": session("s1", "agent-1", json!({ "status": "closed", "lastError": "Error: crashed" })) }));
+    s.agent_configs.push(serde_json::from_value(json!({ "id": "config", "name": "Agent", "command": "agent", "args": [] })).expect("a config"));
+    let take = |fx: Vec<Effect>, wanted: fn(&Effect) -> bool| fx.into_iter().find(wanted).expect("the next call of the open");
+    let read = |e: &Effect| matches!(e, Effect::ReadSessionPayload { .. });
+    let list = |e: &Effect| matches!(e, Effect::ListHostAgents { .. });
+    let payload = json!({
+        "metadata": { "id": "s1", "agentId": "agent-1", "agentConfigId": "config", "cwd": "/work", "lastSeq": 1 },
+        "messages": [{ "id": "turn:t0", "role": "user", "seq": 1, "timestamp": 1, "streaming": false, "blocks": [{ "type": "text", "text": "hello" }] }],
+        "toolCalls": []
+    });
+    let fx = run(&mut s, Event::OpenHistorySession(OpenHistoryRequest("s1".into(), None, 7)));
+    let fx = run(&mut s, Event::SessionPayloadRead(take(fx, read), Ok(Some(payload.clone()))));
+    let fx = run(&mut s, Event::AgentCommandDone(take(fx, list), json!([])));
+    let started = json!({ "agentId": "fresh", "capabilities": { "sessionCapabilities": { "resume": {} } } });
+    let fx = run(&mut s, Event::AgentCommandDone(take(fx, |e| matches!(e, Effect::SpawnAgent { .. })), started));
+    let resume = take(fx, |e| matches!(e, Effect::ResumeSession { .. }));
+    run(&mut s, Event::RetryCrashedSession("s1".into(), None));
+    let refusal = "ACP_SESSION_OWNED_BY_OTHER: session s1 is owned by live agent phone with a turn in flight";
+    let fx = run(&mut s, Event::AgentCommandFailed(resume, refusal.into(), Some("session_owned_by_other".into())));
+    let fx = run(&mut s, Event::SessionPayloadRead(take(fx, read), Ok(Some(payload))));
+    let fx = run(&mut s, Event::AgentCommandDone(take(fx, list), json!([{ "id": "phone", "configId": "config", "ownsSession": ["s1"] }])));
+
+    assert_eq!((s.sessions["s1"].agent_id.as_str(), s.sessions["s1"].status), ("phone", SessionStatus::Active));
+    assert!(dispatched(&fx).is_none(), "the phone's prompt does not run again: {fx:?}");
+    assert_eq!(toast(&fx), Some("Could not retry. Try again."));
 }
 
 #[test]
@@ -361,7 +391,7 @@ fn a_retry_sends_nothing_when_the_chat_went_on_after_the_failed_prompt() {
 
 /// A prompt that this client did not send reaches it.
 fn prompt_arrives(s: &mut State, turn_id: &str, block: Value) {
-    let event = UserPromptEvent { session_id: "s1".into(), turn_id: Some(turn_id.into()), content: Some(vec![block]) };
+    let event = UserPromptEvent { session_id: "s1".into(), turn_id: Some(turn_id.into()), content: Some(vec![block]), knows: None, via: None };
     run(s, Event::UserPrompt(event, None));
 }
 
@@ -399,6 +429,28 @@ fn a_retry_does_not_run_a_prompt_that_another_device_sent_while_the_chat_was_sto
     let fx = finish_retry(&mut s);
     assert!(dispatched(&fx).is_none(), "{fx:?}");
     assert_eq!(toast(&fx), Some("Could not retry. Try again."));
+}
+
+/// The app opens a stopped chat again when a turn begins in it, and follows that turn.
+#[test]
+fn a_retry_sends_the_prompt_of_another_device_whose_turn_was_followed_here() {
+    let mut s = continued_elsewhere();
+    let take = |fx: Vec<Effect>, wanted: fn(&Effect) -> bool| fx.into_iter().find(wanted).expect("the next call of the open");
+    let saved = s.messages["s1"].clone();
+    let payload = json!({
+        "metadata": { "id": "s1", "agentId": "agent-1", "agentConfigId": "config", "cwd": "/work", "lastSeq": 2, "turnActive": true },
+        "messages": saved, "toolCalls": []
+    });
+    let attach = OpenHistoryOptions { attach_only: true, ..Default::default() };
+    let fx = run(&mut s, Event::OpenHistorySession(OpenHistoryRequest("s1".into(), Some(attach), 7)));
+    let fx = run(&mut s, Event::SessionPayloadRead(take(fx, |e| matches!(e, Effect::ReadSessionPayload { .. })), Ok(Some(payload))));
+    let owner = json!([{ "id": "phone", "configId": "config", "ownsSession": ["s1"] }]);
+    let fx = run(&mut s, Event::AgentCommandDone(take(fx, |e| matches!(e, Effect::ListHostAgents { .. })), owner));
+    assert!(s.sessions["s1"].active_turn);
+    run(&mut s, Event::ReplayEnd(take(fx, |e| matches!(e, Effect::EndReplay { .. }))));
+
+    let (_, blocks, _) = dispatched(&retry_again(&mut s, saved)).expect("the resend");
+    assert_eq!(blocks, [from_the_phone()]);
 }
 
 #[test]

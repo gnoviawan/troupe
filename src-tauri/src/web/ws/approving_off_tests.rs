@@ -121,6 +121,11 @@ async fn a_member_can_be_edited_and_made_stricter_but_not_looser() {
     assert!(refused(send(&phone.env, "crew_member_upsert", "gate-hire", upsert(&hired)).await));
     assert!(store.state().member("gate-hired").is_none());
 
+    // Its agent opens the folder of a project the member works in.
+    let mut with_project = member.clone();
+    with_project.works_in = vec!["shop".into()];
+    assert!(refused(send(&phone.env, "crew_member_upsert", "gate-project", upsert(&with_project)).await));
+
     member.name = "Renamed".into();
     assert_eq!(send(&phone.env, "crew_member_upsert", "gate-name", upsert(&member)).await, None);
     assert_eq!(store.state().member("gate-member").unwrap().name, "Renamed");
@@ -206,6 +211,8 @@ async fn a_rule_can_be_turned_off_or_deleted_but_not_on() {
         always_asks: None,
         rule_id: None,
         beyond_offer: false,
+        found: Default::default(),
+        unseen: None,
         state: RequestState::Pending,
         answer: None,
         resolved_at: None,
@@ -494,4 +501,136 @@ async fn a_rule_offer_can_be_turned_down_but_not_accepted() {
     assert!(approve_before_ledger(&frame(kind, "x", &keep), &phone.env).is_none());
     assert_eq!(send(&phone.env, kind, "gate-offer-no", keep).await, None);
     assert!(offers().is_empty());
+}
+
+#[tokio::test]
+async fn a_member_can_be_let_act_less_but_not_more() {
+    use crate::automation::service::AutomationService;
+    use crate::automation::test_support::{no_history, test_engine_with_chats, test_install, FakeChats};
+    let phone = phone();
+    let store = crate::crew::installed_for_test();
+    store.upsert_member(crate::crew::test_member("gate-acts"), None).unwrap();
+    let te = test_engine_with_chats(Some(FakeChats::delivering()));
+    let service = Arc::new(AutomationService::new(te.engine.clone(), no_history()));
+    let _installed = test_install::install(service);
+    let kind = "crew_initiative_set";
+    let set = |revision: u64, more: Value| {
+        let mut payload = json!({ "memberId": "gate-acts", "baseRevision": revision });
+        for (name, value) in more.as_object().unwrap() { payload[name] = value.clone(); }
+        payload
+    };
+    let env = &phone.env;
+    let act = set(0, json!({ "level": "act" }));
+    assert!(refused(send(env, kind, "gate-act", act.clone()).await));
+    assert!(approve_before_ledger(&frame(kind, "x", &act), env).is_some());
+    let more = set(0, json!({ "level": "suggest", "maxActsPerDay": 11 }));
+    assert!(refused(send(env, kind, "gate-more", more).await));
+    // Over another revision nothing is saved, so the form says so.
+    let stale = set(7, json!({ "level": "act" }));
+    assert_eq!(send(env, kind, "gate-stale", stale).await.as_deref(), Some("REVISION_CONFLICT"));
+
+    let fewer = set(0, json!({ "level": "suggest", "maxActsPerDay": 5 }));
+    assert_eq!(send(env, kind, "gate-fewer", fewer).await, None);
+    let back = set(1, json!({ "maxActsPerDay": 6 }));
+    assert!(refused(send(env, kind, "gate-back", back).await));
+
+    // Allowed by the owner: this device may leave it, and lower it.
+    phone.auth.registry.write().set_can_approve(phone.auth.dir(), "off-phone", true).unwrap();
+    let act = set(1, json!({ "level": "act" }));
+    assert_eq!(send(env, kind, "gate-owner", act).await, None);
+    phone.auth.registry.write().set_can_approve(phone.auth.dir(), "off-phone", false).unwrap();
+    // In another zone the day begins again, and what it counts with it.
+    let zone = |zone: &str| json!({ "days": ["mon"], "from": "08:00", "to": "20:00", "timezone": zone });
+    let moved = set(2, json!({ "hours": zone("Pacific/Kiritimati") }));
+    assert!(refused(send(env, kind, "gate-zone", moved).await));
+    let same = set(2, json!({ "level": "act", "maxActsPerDay": 5, "maxLooksPerDay": 3 }));
+    assert_eq!(send(env, kind, "gate-same", same).await, None);
+    let quiet = set(3, json!({ "level": "quiet", "maxActsPerDay": 1 }));
+    assert_eq!(send(env, kind, "gate-quiet", quiet).await, None);
+    let moved = set(4, json!({ "hours": zone("Pacific/Kiritimati") }));
+    assert_eq!(send(env, kind, "gate-zone-quiet", moved).await, None);
+}
+
+/// The agent reads in such a folder without asking from then on.
+#[tokio::test]
+async fn a_folder_can_be_taken_from_a_member_but_not_given_or_put_back() {
+    let phone = phone();
+    let env = &phone.env;
+    let store = crate::crew::installed_for_test();
+    let id = "gate-folders";
+    store.upsert_member(crate::crew::test_member(id), None).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().to_str().unwrap();
+    let add = json!({ "memberId": id, "path": path });
+    assert!(refused(send(env, "crew_folder_add", "folder-1", add.clone()).await));
+    let count = || store.state().member(id).unwrap().folders.len();
+    assert_eq!(count(), 0);
+
+    let added = store.add_folder(serde_json::from_value(add).unwrap()).await.unwrap();
+    let remove = |undone: bool| json!({ "memberId": id, "folderId": added.folder_id, "undone": undone });
+    assert_eq!(send(env, "crew_folder_remove", "folder-2", remove(false)).await, None);
+    assert_eq!(count(), 0);
+    assert!(refused(send(env, "crew_folder_remove", "folder-3", remove(true)).await));
+    assert_eq!(count(), 0);
+}
+
+/// Everybody's agent opens its folder from then on.
+#[tokio::test]
+async fn no_project_can_be_given_to_the_crew() {
+    let phone = phone();
+    let env = &phone.env;
+    let store = crate::crew::installed_for_test();
+    let add = json!({ "projects": ["gate-project"] });
+    assert!(refused(send(env, "crew_projects_set", "projects-1", add).await));
+    assert!(store.state().projects.is_empty());
+    let none = json!({ "projects": [] });
+    assert_eq!(send(env, "crew_projects_set", "projects-2", none).await, None);
+}
+
+/// Who connects a phone gives somebody a way to write. Ending that, or making
+/// it quiet, is open to every device that may change something.
+#[tokio::test]
+async fn a_messenger_can_be_ended_and_made_quiet_but_not_connected() {
+    use crate::crew::messenger::{test_host::TestHost, test_install, test_server};
+
+    let phone = phone();
+    let telegram = test_server::StandIn::start().await;
+    let host = TestHost::with_dina(&telegram).await;
+    let _installed = test_install::install(Arc::clone(&host.messenger));
+    let env = &phone.env;
+    let asked = telegram.calls_of("getMe").len();
+    let connect = json!({ "kind": "telegram", "key": test_server::KEY });
+    assert!(refused(send(env, "crew_messenger_connect", "phone-connect", connect).await));
+    let again = json!({ "kind": "telegram" });
+    assert!(refused(send(env, "crew_messenger_connect", "phone-again", again).await));
+    assert_eq!(telegram.calls_of("getMe").len(), asked, "nobody was asked");
+
+    let tells = |tells: bool| json!({ "tells": tells });
+    assert_eq!(send(env, "crew_messenger_set", "phone-quiet", tells(false)).await, None);
+    assert!(refused(send(env, "crew_messenger_set", "phone-loud", tells(true)).await));
+    assert!(!host.messenger.view().unwrap().tells);
+    assert_eq!(send(env, "crew_messenger_disconnect", "phone-end", json!({})).await, None);
+    assert!(host.messenger.view().unwrap().contact.is_none());
+}
+
+/// With a look a member works without asking again, so it takes a device that
+/// may approve.
+#[tokio::test]
+async fn a_look_from_here_does_not_count() {
+    let phone = phone();
+    let _groups = groups(&phone);
+    let rooms = crate::crew::rooms::installed().unwrap();
+    // Of a member who is not there the words are forgotten.
+    let member = crate::crew::test_member("gate-look");
+    crate::crew::installed_for_test().upsert_member(member, None).unwrap();
+    let talk = troupe_crew_words::talks::Talk::Member("gate-look".into());
+    rooms.store().wrote_for_test(&talk, "turn:1");
+    let listed = || rooms.store().unseen(|_, _| true).unwrap();
+    let unseen = listed();
+    let look = json!({ "memberId": "gate-look", "rev": unseen[0].rev });
+    assert!(refused(send(&phone.env, "crew_talk_seen", "look-1", look.clone()).await));
+    assert_eq!(listed(), unseen);
+    phone.auth.registry.write().set_can_approve(phone.auth.dir(), "off-phone", true).unwrap();
+    assert_eq!(send(&phone.env, "crew_talk_seen", "look-2", look).await, None);
+    assert!(listed().is_empty());
 }

@@ -166,7 +166,7 @@ fn catalog_provenance(value: Option<&Value>) -> Option<Value> {
     if v.get("source") != Some(&json!("mcp-registry")) || !v.get("index").is_some_and(Value::is_number) {
         return None;
     }
-    Some(json!({
+    let mut kept = json!({
         "source": "mcp-registry",
         "name": string("name")?,
         "version": string("version")?,
@@ -174,7 +174,12 @@ fn catalog_provenance(value: Option<&Value>) -> Option<Value> {
         "index": v["index"],
         "repositoryId": repository,
         "launchDigest": string("launchDigest")?,
-    }))
+    });
+    // Only this client saves the listing's title. React drops it, and Crew then reads the catalog.
+    if let Some(title) = string("title") {
+        kept["title"] = title.clone();
+    }
+    Some(kept)
 }
 
 /// `normalizeStoredServer`: a valid entry with `enabled` filled in, else None.

@@ -4,7 +4,8 @@
 //!
 //! Commands, one JSON object per line, one reply per line (`{"ok": ..., "us": ...}`):
 //! `tree`, `a11y`, `find {key|text}`, `wait {key|text, timeout_ms}`, `click {key|x,y}`,
-//! `type {text}`, `key {name, mods}`, `snap {path}`.
+//! `type {text}`, `key {name, mods}`, `snap {path}`. A `click` by key fails while another
+//! element would take the press.
 //!
 //! Everything is behind the `tooling` feature and Unix; elsewhere `install` is the identity.
 

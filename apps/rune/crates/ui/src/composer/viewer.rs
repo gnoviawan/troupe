@@ -80,7 +80,7 @@ pub fn viewer<S: 'static>(
             ),
         )
         .child(row().w(72.0).justify_end().child(remove_button));
-    let (w, h) = (window.0 - 16.0, (window.1 - 112.0).max(44.0));
+    let (w, h) = (window.0 - 16.0, (window.1 - 112.0 - crate::shell::caption_height()).max(44.0));
     let picture = super::view::picture(item.image.as_ref(), w.max(44.0), h);
     let area = col()
         .key("viewer-area")
@@ -105,6 +105,7 @@ pub fn viewer<S: 'static>(
         .w_full()
         .h_full()
         .fill(c.overlay)
+        .children(crate::shell::caption_band())
         .child(top)
         .child(area)
         .child(foot);

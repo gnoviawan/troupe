@@ -209,6 +209,7 @@ pub(super) fn draw(t: &'static Tokens, icons: &AgentIcons, key: &str, name: &str
         menu_in_page: true,
         add_open: false,
         tools_open: false,
+        skills: ui::composer::skills::Skills::default(),
         matched: None,
         queue: composer_notices::queue(queued),
         queue_open: true,
@@ -216,6 +217,8 @@ pub(super) fn draw(t: &'static Tokens, icons: &AgentIcons, key: &str, name: &str
         queue_steer_joins_turn: (!resuming).then_some(true),
         resuming,
         history: (name == "history").then_some((2, 5)),
+        strips: None,
+        holds: false,
         suggestion,
         prompt: composer_notices::notice(t, name, phone).into_iter().collect(),
         mode: Some(ModeView {
@@ -234,6 +237,7 @@ pub(super) fn draw(t: &'static Tokens, icons: &AgentIcons, key: &str, name: &str
             cost: context.then(|| "$1.84".to_owned()),
         }),
         cta: None,
+        talk: None,
     };
     change(&mut spec);
     composer(t, spec, hooks)

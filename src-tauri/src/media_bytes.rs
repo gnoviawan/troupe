@@ -63,6 +63,10 @@ pub enum MediaErrorCode {
     ReadError,
     InvalidPath,
     PathTraversal,
+    /// Something else is there than what was asked for.
+    CrewFileChanged,
+    /// The disk with the file cannot be reached now.
+    CrewFileAway,
 }
 
 impl MediaErrorCode {
@@ -75,6 +79,8 @@ impl MediaErrorCode {
             MediaErrorCode::ReadError => "READ_ERROR",
             MediaErrorCode::InvalidPath => "INVALID_PATH",
             MediaErrorCode::PathTraversal => "PATH_TRAVERSAL",
+            MediaErrorCode::CrewFileChanged => "CREW_FILE_CHANGED",
+            MediaErrorCode::CrewFileAway => "CREW_FILE_AWAY",
         }
     }
 }
@@ -121,7 +127,11 @@ impl MediaReadError {
     }
 
     fn too_large(kind: MediaKind, size: u64) -> Self {
-        let limit = kind.max_bytes();
+        Self::over(kind.max_bytes(), size)
+    }
+
+    /// A file of `size` bytes, where `limit` are the most.
+    pub fn over(limit: u64, size: u64) -> Self {
         Self {
             too_large: Some(MediaSizeLimit { size, limit }),
             ..Self::new(
@@ -222,11 +232,38 @@ pub fn read_media_window(
     length: u64,
 ) -> Result<MediaWindow, MediaReadError> {
     let OpenedMedia {
-        mut file,
-        mime,
-        size,
-        ..
+        file, mime, size, ..
     } = open_media(path)?;
+    window_in(file, mime, size, offset, length)
+}
+
+/// [`read_media_window`] of a file the host keeps itself and knows the type of.
+/// Its name says nothing.
+pub fn read_stored_window(
+    path: &Path,
+    mime: &'static str,
+    offset: u64,
+    length: u64,
+) -> Result<MediaWindow, MediaReadError> {
+    let metadata = fs::symlink_metadata(path).map_err(|e| MediaReadError::io(&e))?;
+    if !metadata.is_file() {
+        return Err(MediaReadError::new(
+            MediaErrorCode::NotAFile,
+            "path is not a regular file",
+        ));
+    }
+    let file = fs::File::open(path).map_err(|e| MediaReadError::io(&e))?;
+    window_in(file, mime, metadata.len(), offset, length)
+}
+
+/// The window of a `file` that is open already and has `size` bytes.
+pub fn window_in(
+    mut file: fs::File,
+    mime: &'static str,
+    size: u64,
+    offset: u64,
+    length: u64,
+) -> Result<MediaWindow, MediaReadError> {
     let mut bytes = Vec::new();
     if offset < size {
         let want = length.min(size - offset);
@@ -243,6 +280,14 @@ pub fn read_media_window(
         offset,
         size,
     })
+}
+
+/// The type of a picture that the host found by its bytes, when it is one that is
+/// served as such.
+pub fn picture_type(found: &str) -> Option<&'static str> {
+    let mut types = MEDIA_TYPES.iter();
+    let picture = types.find(|(_, kind, mime)| *kind == MediaKind::Image && *mime == found);
+    picture.map(|(_, _, mime)| *mime)
 }
 
 #[cfg(test)]

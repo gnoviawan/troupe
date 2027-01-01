@@ -49,6 +49,18 @@ impl Row {
     }
 }
 
+/// The name the host saves a listing's server under (`slug` in its `mcp_catalog::plan`): its
+/// title, else the end of its registry name, in lower case with dashes.
+#[must_use]
+pub fn saved_name(title: &str, name: &str) -> String {
+    let slug = |text: &str| {
+        let words: Vec<&str> = text.split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()).collect();
+        words.join("-").to_ascii_lowercase()
+    };
+    let titled = slug(title);
+    if titled.is_empty() { slug(name.rsplit('/').next().unwrap_or(name)) } else { titled }
+}
+
 /// One page of `/mcp-catalog/search` (`McpCatalogPage`).
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]

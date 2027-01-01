@@ -5,13 +5,21 @@ use rune::{El, col, row};
 use theme::Tokens;
 
 use crate::State;
+use crate::crew::failures::{Failure, in_circles};
 
 /// The error the chat shows (`activeError`): its last error, unless dismissed or the
-/// signed-out Codex note the stopped dock words itself.
+/// signed-out Codex note the stopped dock words itself. A teammate's chat has no such dock.
 fn active_error(s: &State, session_id: &str) -> Option<String> {
     let session = s.session.chat.acp.sessions.get(session_id)?;
     let raw = session.last_error.clone().flatten().filter(|e| !e.is_empty())?;
-    (raw != crate::chat_lifecycle::CODEX_SIGNED_OUT && s.session.chat.reader.dismissed_error.get(session_id) != Some(&raw)).then_some(raw)
+    let docked = raw == crate::chat_lifecycle::CODEX_SIGNED_OUT && s.crew_member_for_chat(session_id).is_none();
+    let dismissed = || s.session.chat.reader.dismissed_error.get(session_id).is_some_and(|old| *old == s.error_mark(session_id, raw.clone()));
+    (!docked && !dismissed()).then_some(raw)
+}
+
+/// Whether the chat shows an error that nobody dismissed.
+pub(crate) fn has_failed(s: &State, session_id: &str) -> bool {
+    active_error(s, session_id).is_some()
 }
 
 /// `StoppedChatDock`: a stopped chat that is not reopening says why and offers Resume chat
@@ -23,6 +31,11 @@ pub(crate) fn stopped_dock(s: &State, t: &'static Tokens, session_id: &str, phon
         return None;
     }
     let codex = session.last_error.as_ref().and_then(Option::as_deref) == Some(crate::chat_lifecycle::CODEX_SIGNED_OUT);
+    // A teammate's box stays open and says what a closed chat does with the words (`message_box`).
+    // Signing in is on their failure notice.
+    if s.crew_member_for_chat(session_id).is_some() {
+        return None;
+    }
     let reason = if codex {
         Some(crate::chat_lifecycle::CODEX_SIGNED_OUT.to_owned())
     } else {
@@ -49,8 +62,17 @@ pub(crate) fn stopped_dock(s: &State, t: &'static Tokens, session_id: &str, phon
 pub(crate) fn error_notice(s: &State, t: &'static Tokens, session_id: &str, phone: bool) -> Option<El> {
     let session = s.session.chat.acp.sessions.get(session_id)?;
     let raw = active_error(s, session_id)?;
+    let member = s.crew_member_for_chat(session_id);
+    // Their chat opens again now: the failure it is about is over.
+    if member.is_some() && s.chat_reopening(session_id) {
+        return None;
+    }
     use model::acp::types::SessionStatus;
-    let closed = session.status == SessionStatus::Closed;
+    let other_ai = s.goes_on_with(session_id);
+    if other_ai.is_none() && let Some(circles) = s.chat_in_circles(session_id) {
+        return in_circles::notice(s, t, session_id, circles, phone);
+    }
+    let closed = session.status == SessionStatus::Closed && other_ai.is_none();
     // A failed launch has no agent to resume: its Retry starts the launch again
     // (`isFailedLaunch`, and `retryLabel` reading `Retry` when `launchConfigId` is set).
     let failed_launch = s.session.chat.acp.is_failed_launch(session_id);
@@ -59,19 +81,42 @@ pub(crate) fn error_notice(s: &State, t: &'static Tokens, session_id: &str, phon
     let can = if failed_launch {
         true
     } else if stopped {
-        s.can_retry_stopped(session_id)
+        s.can_retry_stopped(session_id) || s.can_only_reopen(session_id)
     } else {
         s.can_offer_retry(session_id)
     };
-    let retry = (!busy && can).then_some(if stopped { "Resume chat" } else { "Retry" });
+    let retry = match member {
+        Some(_) => "Try again",
+        None if stopped => "Resume chat",
+        None => "Retry",
+    };
+    let retry = (!busy && can && other_ai.is_none()).then_some(retry);
+    let title = match member {
+        Some(_) if closed && s.crew_home_member(session_id).is_none() => "This chat didn't open.".to_owned(),
+        Some(m) if closed => format!("{}'s chat didn't open.", m.name),
+        Some(m) => format!("{} didn't finish.", m.name),
+        None if closed => "This chat stopped.".to_owned(),
+        None => "The last turn did not finish.".to_owned(),
+    };
     let (details, retried, dismissed) = (session_id.to_owned(), session_id.to_owned(), session_id.to_owned());
-    let error = raw.clone();
+    let code = session.last_error_code.flatten();
+    let data = session.last_error_data.as_ref().and_then(Option::as_ref);
+    let failure = member.map(|m| s.member_failure(m, &raw, code, data));
     let spec = ui::chat::notice::Spec {
         key: format!("chat-error-{session_id}"),
-        title: if closed { "This chat stopped." } else { "The last turn did not finish." },
-        message: ui::chat::notice::format_agent_error(&raw),
-        code: session.last_error_code.flatten(),
-        data: session.last_error_data.as_ref().and_then(Option::as_ref),
+        title: &title,
+        message: match (member, &other_ai) {
+            (Some(m), Some(ai)) => format!("{} goes on with {ai} in a moment.", m.name),
+            (Some(m), None) => {
+                let words = s.member_failure_words(failure.unwrap_or(Failure::Other), &m.name, session_id, retry.is_some());
+                s.another_ai_refused(session_id).map_or(words.clone(), |why| format!("{why} {words}"))
+            }
+            (None, _) => ui::chat::notice::format_agent_error(&raw),
+        },
+        code,
+        data,
+        // A teammate's failure is told in words. What a developer needs is under Details.
+        raw: member.map(|_| raw.as_str()),
         details_open: s.session.chat.reader.error_details.contains(session_id),
         retry,
         phone,
@@ -92,8 +137,12 @@ pub(crate) fn error_notice(s: &State, t: &'static Tokens, session_id: &str, phon
                 s.retry_stopped(&retried)
             }
         }),
-        dismiss: Box::new(move |s: &mut State| {
-            s.session.chat.reader.dismissed_error.insert(dismissed.clone(), error.clone());
+        dismiss: Box::new(move |s: &mut State| s.dismiss_error(&dismissed)),
+        fix: failure.filter(|failure| other_ai.is_none() && s.offers_fix(*failure)).zip(member).and_then(|(failure, m)| {
+            let (id, chat) = (m.id.clone(), session_id.to_owned());
+            let button = format!("chat-error-{session_id}-fix");
+            let press = move |s: &mut State| s.fix_member_failure(&id, &chat, failure, button.clone());
+            Some((failure.fix()?, Box::new(press) as Box<dyn Fn(&mut State)>))
         }),
     };
     Some(ui::chat::notice::error_notice(t, spec, actions))
@@ -114,7 +163,10 @@ pub(crate) fn pending_restart_banner(s: &State, t: &'static Tokens, session_id: 
 pub(crate) fn reconcile_notice(s: &State, t: &'static Tokens, session_id: &str, phone: bool) -> Option<El> {
     let (checking, unknown) = s.reconcile_shown(session_id)?;
     let id = session_id.to_owned();
-    let notice = ui::chat::lifecycle::reconcile_notice(t, format!("prompt-reconcile-{session_id}"), checking, unknown, phone, move |s: &mut State| s.recheck_prompt(&id));
+    let member = s.crew_member_for_chat(session_id);
+    let name = member.map(|m| m.name.as_str());
+    let notice = ui::chat::lifecycle::reconcile_notice(t, format!("prompt-reconcile-{session_id}"), checking, unknown, name, phone, move |s: &mut State| s.recheck_prompt(&id));
+    let width = if member.is_some() { crate::chat_docks::MEMBER_COLUMN } else { ui::chat::COLUMN_MAX_W };
     Some(
         col()
             .key(format!("prompt-reconcile-row-{session_id}"))
@@ -122,6 +174,6 @@ pub(crate) fn reconcile_notice(s: &State, t: &'static Tokens, session_id: &str, 
             .items_center()
             .px(if phone { 16.0 } else { 20.0 })
             .pt(6.0)
-            .child(row().w_full().max_w(ui::chat::COLUMN_MAX_W).child(notice)),
+            .child(row().w_full().max_w(width).child(notice)),
     )
 }

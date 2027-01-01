@@ -166,6 +166,93 @@ fn detect_cwd_mismatch_matches_opencode_shapes_and_ignores_unrelated_errors() {
     assert_eq!(detect_cwd_mismatch(&unrelated_param), None);
 }
 
+/// The refusals of the agents that are offered here, each as its code sends it.
+#[test]
+fn a_session_the_agent_does_not_have_is_told_whatever_code_it_sends() {
+    let id = "Ses_4f";
+    let refusal = |code: i32, message: &str, data: Option<Value>| {
+        let error = agent_client_protocol::Error::new(code, message);
+        let error = match data {
+            Some(data) => error.data(data),
+            None => error,
+        };
+        reopen_err_wire_string(error, id)
+    };
+    let lost = [
+        (-32002, "Resource not found", None),
+        (
+            -32602,
+            "Invalid params: session not found: Ses_4f",
+            Some(json!({ "sessionId": id })),
+        ),
+        (
+            -32602,
+            "Invalid params",
+            Some(json!({ "message": "Session \"Ses_4f\" not found" })),
+        ),
+        (
+            -32603,
+            "Internal error",
+            Some(json!(
+                "cannot load session Ses_4f: session 'Ses_4f' not found; run it again"
+            )),
+        ),
+        (
+            -32603,
+            "Internal error",
+            Some(json!({ "details": "Invalid session identifier \"Ses_4f\". Use a listed one." })),
+        ),
+        (
+            -32603,
+            "Internal error",
+            Some(json!({ "details": "No previous sessions found for this project." })),
+        ),
+        (
+            -32603,
+            "Internal error",
+            Some(json!({ "details": "ACP session not found: Ses_4f" })),
+        ),
+        (-32603, "Session not found", None),
+    ];
+    for (code, message, data) in lost {
+        let wire = refusal(code, message, data.clone());
+        assert!(
+            wire.starts_with(ACP_RESOURCE_NOT_FOUND_PREFIX),
+            "{code} {message} {data:?}: {wire}"
+        );
+    }
+
+    let other = [
+        (-32000, "Session not found: Ses_4f", None),
+        (-32603, "Internal error", None),
+        (-32603, "Session not found: Ses_other", None),
+        (-32603, "Login session not found, sign in again", None),
+        (
+            -32603,
+            "Internal error",
+            Some(json!("cannot load session Ses_4f: disk quota exceeded")),
+        ),
+        (
+            -32603,
+            "Failed to load session \"Ses_4f\": file not found",
+            None,
+        ),
+        (-32602, "Model not found", None),
+        (
+            -32602,
+            "Invalid params: session Ses_4f does not belong to cwd: /repo",
+            None,
+        ),
+    ];
+    for (code, message, data) in other {
+        let wire = refusal(code, message, data.clone());
+        assert!(
+            !wire.starts_with(ACP_RESOURCE_NOT_FOUND_PREFIX),
+            "{code} {message} {data:?}: {wire}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn recovers_from_error_data_directory_and_recomputes_additional_directories() {
     let base = std::env::temp_dir().join(format!("troupe-reopen-data-{}", uuid::Uuid::new_v4()));

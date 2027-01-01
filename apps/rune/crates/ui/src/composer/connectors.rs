@@ -146,6 +146,8 @@ fn letter(t: &Tokens, name: &str, line: f32) -> El {
 }
 
 const TILE: f32 = 20.0;
+/// How tall a list of what somebody has grows before it scrolls.
+pub(super) const MENU_MAX_H: f32 = 416.0;
 
 /// A server's mark in the menu: its logo or letter on a small tile, so every row starts alike.
 fn server_tile(t: &Tokens, name: &str, icon: Option<&Image>) -> El {
@@ -191,7 +193,7 @@ pub(super) fn button<S: 'static>(t: &Tokens, key: &str, model: &Connectors, on: 
         .name("Connectors")
         .width(320.0)
         .panel()
-        .max_height(416.0)
+        .max_height(MENU_MAX_H)
         .placement(Placement::TopEnd)
         .label(format!("MCP servers · {on_count} on"));
     if model.rows.is_empty() {

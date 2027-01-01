@@ -55,6 +55,18 @@ pub fn field_text(value: Minute) -> String {
     )
 }
 
+/// `17 Dec 2026, 15:00`, for a caller that writes days first on a 24-hour clock.
+pub fn day_first_text(value: Minute) -> String {
+    format!(
+        "{} {} {}, {:02}:{:02}",
+        value.day,
+        &MONTHS[value.month as usize - 1][..3],
+        value.year,
+        value.hour,
+        value.minute
+    )
+}
+
 /// `MM/DD/YYYY`, a `date` field's text.
 fn date_text(value: Minute) -> String {
     format!("{:02}/{:02}/{:04}", value.month, value.day, value.year)
@@ -120,6 +132,7 @@ pub struct DateTimeField {
     label: String,
     open: bool,
     touch: bool,
+    day_first: bool,
     toggle: Option<Box<dyn FnOnce(El) -> El>>,
     change: Option<Change>,
     close: Option<Close>,
@@ -156,6 +169,7 @@ impl DateTimeField {
             label: String::new(),
             open: false,
             touch: false,
+            day_first: false,
             toggle: None,
             change: None,
             close: None,
@@ -189,6 +203,12 @@ impl DateTimeField {
         self
     }
 
+    /// Show the day before the month and a 24-hour clock, in the field and in its panel.
+    pub fn day_first(mut self) -> Self {
+        self.day_first = true;
+        self
+    }
+
     pub fn on_open<S: 'static>(mut self, f: impl Fn(&mut S) + 'static) -> Self {
         self.toggle = Some(Box::new(move |e: El| e.on_press(f)));
         self
@@ -210,11 +230,10 @@ impl DateTimeField {
     pub fn build(mut self, t: &Tokens, layer: &mut Vec<El>) -> El {
         let c = &t.colors;
         // One that picks a day sits in a form, beside inputs.
-        let (height, edge) = match (self.touch, self.date_only.is_some()) {
-            (true, true) => (44.0, c.field_border),
-            (false, true) => (40.0, c.field_border),
-            (true, false) => (44.0, c.border.alpha(0.6)),
-            (false, false) => (36.0, c.border.alpha(0.6)),
+        let height = match (self.touch, self.date_only.is_some()) {
+            (true, _) => 44.0,
+            (false, true) => 40.0,
+            (false, false) => 36.0,
         };
         let font = if self.touch { TEXT_TOUCH } else { TEXT_SM };
         let calendar = theme::icons::named("Calendar").expect("bundled icon");
@@ -232,10 +251,11 @@ impl DateTimeField {
             .justify_between()
             .radius(8.0)
             .fill(c.card)
-            .border(1.0, edge)
+            .border(1.0, c.field_border)
             .focusable(true)
             .child(
                 text(match self.date_only {
+                    None if self.day_first => day_first_text(self.value),
                     None => field_text(self.value),
                     Some(DateOnly { set: true, .. }) => date_text(self.value),
                     Some(_) => "Choose a date".to_owned(),
@@ -389,12 +409,14 @@ impl DateTimeField {
 
     fn time_row(&self, t: &Tokens, change: &Change) -> El {
         let value = self.value;
-        let hour = if value.hour == 0 {
-            12
+        let hour = if self.day_first {
+            format!("{:02}", value.hour)
+        } else if value.hour == 0 {
+            "12".to_owned()
         } else if value.hour > 12 {
-            value.hour - 12
+            (value.hour - 12).to_string()
         } else {
-            value.hour
+            value.hour.to_string()
         };
         let half = if value.hour < 12 { "AM" } else { "PM" };
         let next_hour = Minute {
@@ -417,13 +439,13 @@ impl DateTimeField {
             hour: (value.hour + 12) % 24,
             ..value
         };
-        row()
+        let out = row()
             .w_full()
             .gap(8.0)
             .items_center()
             .child(self.step(t, change, "Earlier hour", prev_hour, "ChevronLeft"))
             .child(
-                text(format!("{hour}"))
+                text(hour)
                     .font(TEXT_SM_MEDIUM)
                     .color(t.colors.foreground),
             )
@@ -439,8 +461,9 @@ impl DateTimeField {
                     .font(TEXT_SM_MEDIUM)
                     .color(t.colors.foreground),
             )
-            .child(self.step(t, change, "Later minute", next_minute, "ChevronRight"))
-            .child(self.word(t, change, half, flipped))
+            .child(self.step(t, change, "Later minute", next_minute, "ChevronRight"));
+        // A 24-hour clock has no halves to switch between.
+        if self.day_first { out } else { out.child(self.word(t, change, half, flipped)) }
     }
 
     fn word(&self, t: &Tokens, change: &Change, name: &str, next: Minute) -> El {

@@ -5,6 +5,7 @@ pub mod events;
 pub mod payload;
 pub mod dispatcher;
 pub mod lifecycle;
+pub(crate) mod phones;
 pub mod crypto;
 pub mod sender;
 pub mod vapid;
@@ -17,6 +18,8 @@ mod events_tests;
 mod payload_tests;
 #[cfg(test)]
 mod dispatcher_tests;
+#[cfg(test)]
+pub(crate) mod test_phone;
 #[cfg(test)]
 mod lifecycle_tests;
 #[cfg(test)]

@@ -109,6 +109,8 @@ pub struct FirstRun {
     pub agent: Option<String>,
     /// The project the project step picked: one created from its new project modal.
     pub project: Option<String>,
+    /// The welcome screen's Crew path, and the suggestions Crew's empty Today opens.
+    pub crew: crate::crew::first_run::CrewRun,
     /// The agents step's catalog read, toggle and row runs.
     pub agents_step: crate::first_run_agents::AgentsStep,
     /// The projects there were when the step opened the modal; a new one becomes the pick.
@@ -279,6 +281,8 @@ impl State {
         changed |= self.policy_off_halted();
         changed |= self.onboarding_latch();
         changed |= self.onboarding_pick_created();
+        changed |= self.crew_hire_next();
+        changed |= self.crew_ai_goes_on();
         let next = [self.first_run.retry_at, self.first_run.wizard.poll_at].into_iter().flatten().reduce(f64::min);
         (changed, next)
     }

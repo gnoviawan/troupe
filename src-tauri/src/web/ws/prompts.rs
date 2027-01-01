@@ -4,8 +4,9 @@
 use super::*;
 use troupe_protocol::ws::CancelPromptPayload;
 
+use crate::crew::picks::{Pick, PickedInChat};
 use crate::web::prompt_turn::{
-    accept_prompt_turn, complete_prompt_turn, PromptAdmission, PromptReply, PromptTurnError,
+    accept_typed_turn, complete_prompt_turn, PromptAdmission, PromptReply, PromptTurnError,
     PromptTurnRequest, RunningPrompt, TurnOrigin,
 };
 
@@ -66,6 +67,13 @@ pub(super) async fn accept_send_prompt(
             format!("malformed send_prompt payload (want agentId, sessionId, text|content, turnId?): {error}"),
         )
     })?;
+    if crate::crew::is_place_chat(&parsed.session_id.0) {
+        return Err(WsReply::err_with_code(
+            id,
+            crate::crew::NOT_THE_PERSONAL_CHAT,
+            crate::crew::ONLY_THE_HOST_WRITES,
+        ));
+    }
     let content = match (parsed.content, parsed.text) {
         (Some(blocks), _) if !blocks.is_empty() => blocks,
         (_, Some(text)) if !text.trim().is_empty() => {
@@ -91,7 +99,7 @@ pub(super) async fn accept_send_prompt(
         .filter(|d| !d.is_empty())
         .unwrap_or_else(|| content.clone());
 
-    match accept_prompt_turn(
+    match accept_typed_turn(
         acp,
         relay,
         PromptTurnRequest {
@@ -121,6 +129,11 @@ pub(super) async fn accept_send_prompt(
             id,
             crate::crew::PausedTurn::CODE,
             paused.to_string(),
+        )),
+        Err(PromptTurnError::Ended(ended)) => Err(WsReply::err_with_code(
+            id,
+            crate::crew::EndedChat::CODE,
+            ended.to_string(),
         )),
         Err(PromptTurnError::CannotAsk(refusal)) => Err(WsReply::err_with_code(
             id,
@@ -190,6 +203,7 @@ pub(super) async fn handle_cancel_prompt(
     };
     let agent_id = crate::acp::AgentId(parsed.agent_id);
     let session_id = crate::acp::SessionId::new(parsed.session_id);
+    crate::crew::rooms::stopped_in_chat(&session_id.0);
     let stopped = match parsed.turn_id {
         Some(turn_id) => acp.cancel_turn(&agent_id, session_id, turn_id).await,
         None => acp
@@ -260,11 +274,18 @@ pub(super) async fn handle_set_model(
             )
         }
     };
+    let pick = Pick::Model(&parsed.model_id);
+    let picked = PickedInChat::of(acp, &parsed.session_id, pick).await;
     match acp
         .set_model(&parsed.agent_id, parsed.session_id, parsed.model_id)
         .await
     {
-        Ok(()) => WsReply::ok(id, Some(json!({}))),
+        Ok(()) => {
+            if let Some(picked) = picked {
+                picked.note();
+            }
+            WsReply::ok(id, Some(json!({})))
+        }
         Err(e) => acp_err_to_reply(id, e),
     }
 }
@@ -296,11 +317,18 @@ pub(super) async fn handle_set_config_option(
             return WsReply::err(id, WsErrorCode::Unsupported, error);
         }
     };
+    let pick = Pick::Option(&parsed.config_id, &value);
+    let picked = PickedInChat::of(acp, &parsed.session_id, pick).await;
     match acp
         .set_config_option(&parsed.agent_id, parsed.session_id, parsed.config_id, value)
         .await
     {
-        Ok(options) => ok_with_payload(id, &options),
+        Ok(options) => {
+            if let Some(picked) = picked {
+                picked.note();
+            }
+            ok_with_payload(id, &options)
+        }
         Err(e) => acp_err_to_reply(id, e),
     }
 }

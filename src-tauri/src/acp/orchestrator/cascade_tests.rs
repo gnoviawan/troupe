@@ -55,6 +55,7 @@ fn starting_below(test: &EngineTest, parent: &RunId) -> CancellationToken {
             root: CHAT.to_string(),
             parent_agent: AgentId("agent-parent".to_string()),
             parent_run: Some(parent.clone()),
+            work: Default::default(),
             cancel: cancel.clone(),
         },
     );

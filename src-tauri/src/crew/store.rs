@@ -5,23 +5,35 @@
 //! store, then announce. Listeners are called under that lock too, so the
 //! snapshots they see follow the order of the writes.
 
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use parking_lot::Mutex;
-use serde::Serialize;
 
 use super::approvals::asks_less;
-use super::asking::{Asking, AsksView};
+use super::asking::Asking;
+use super::check::{Known, Looks};
+use super::failed_opens::FailedOpens;
+use super::folders::Folders;
 use super::home::{CrewHomes, LET_GO_DIR};
 use super::load::{load, settle_moves, Loaded};
+use super::long_talk::LongTalks;
+use super::made::MadeFiles;
 use super::model::{
     validate_group, validate_member, validate_role, CrewError, CrewGroupEdit, CrewMember,
-    CrewState, MemberId, PendingMove, RetainedChat, CREW_SCHEMA_VERSION, MAX_GROUPS, MAX_MEMBERS,
-    MAX_PENDING_MOVES, MAX_RETAINED_CHATS,
+    CrewState, MemberId, PendingMove, CREW_SCHEMA_VERSION, MAX_GROUPS, MAX_MEMBERS,
+    MAX_PENDING_MOVES,
 };
-use super::turns::ChatIndex;
+use super::open_agents::OpenAgents;
+use super::place::OpenLocks;
+use super::private::Retired;
+use super::projects::Projects;
+use super::remembered::Remembered;
+use super::rooms::who_first;
+use super::seats::ChatIndex;
+use super::skills::Skills;
+use super::told::Told;
+use super::view::{build_view, CrewView};
 use crate::acp::atomic_file;
 use crate::acp::orchestrator::SubagentApprovals;
 
@@ -29,27 +41,6 @@ use crate::acp::orchestrator::SubagentApprovals;
 pub const FILE_NAME: &str = "crew.json";
 /// The folder of the member homes, in the data dir.
 pub const HOMES_DIR: &str = "crew";
-
-/// What `crew_list`, every change reply and the `crew` watch carry: the
-/// record plus each member's ROLE.md text by member id.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CrewView {
-    #[serde(flatten)]
-    pub state: CrewState,
-    pub roles: BTreeMap<String, String>,
-    /// How much "Ask me first" asks, by member and by agent.
-    pub asks: AsksView,
-    /// Members whose ROLE.md is longer than the read cap; their `roles`
-    /// entry is the start of the file.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub truncated_roles: Vec<String>,
-    /// The record is kept as found: every change is refused.
-    pub read_only: bool,
-    /// Why the record is read-only.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub read_only_reason: Option<String>,
-}
 
 type Listener = Box<dyn Fn(&CrewView) + Send + Sync>;
 
@@ -62,22 +53,56 @@ pub struct CrewStore {
     read_only: Option<String>,
     /// The record was there at boot and all of it loaded.
     pub(super) whole: bool,
+    /// See [`super::load::may_miss_some`].
+    may_miss_some: bool,
     pub(super) writer: Mutex<()>,
     pub(super) state: Mutex<CrewState>,
     /// `state` counts rule uses the file does not (see [`super::rule_uses`]).
     pub(super) unsaved_uses: AtomicBool,
     /// Derived from `state` each time it is stored.
     chats: Mutex<ChatIndex>,
+    pub(super) opening: OpenLocks,
+    pub(super) open_agents: OpenAgents,
+    /// How many turns run at once outside the personal chats
+    /// ([`super::rooms::who_first`]).
+    pub(super) turns_at_once: usize,
+    pub(super) failed_opens: FailedOpens,
+    pub(super) told: Told,
+    pub(super) long: LongTalks,
+    pub(super) looks: Looks,
+    pub(super) folders: Folders,
+    pub(super) projects: Projects,
+    /// What the members wrote into their notes, and the way back.
+    pub remembered: Remembered,
+    /// The files that the members made with their answers.
+    pub(crate) made: MadeFiles,
+    /// What the members know how to do.
+    pub skills: Skills,
+    /// The addresses the user wrote or allowed something to.
+    pub(super) known: Known,
     /// The newest `createdAt` handed out, so a member re-hired in the same
     /// millisecond it was let go still gets a new one: an open bound to the
     /// old hire can never commit to the new one.
     last_hire: Mutex<u64>,
     committed_view: Mutex<CrewView>,
     pub(super) asking: Asking,
+    pub(super) given: super::given::GivenChats,
+    pub(super) picked: super::for_group::Picked,
     listeners: Mutex<Vec<Listener>>,
     /// Fields because the store that tests share has room for all of them.
     pub(super) max_members: usize,
     pub(super) max_groups: usize,
+}
+
+/// As many as the memory of this machine allows. A test sets the number it is
+/// about, so none depends on where it runs.
+fn turns_at_once() -> usize {
+    if cfg!(test) {
+        return usize::MAX;
+    }
+    let most = who_first::most_with(crate::machine_memory::total_bytes());
+    log::info!("[crew] up to {most} turns may run at once outside personal chats");
+    most
 }
 
 pub(super) fn now_ms() -> u64 {
@@ -106,6 +131,7 @@ impl CrewStore {
             read_only,
             whole,
         } = load(&path);
+        let may_miss_some = super::load::may_miss_some(&path, whole, &homes);
         if read_only.is_none()
             && !state.pending_moves.is_empty()
             && matches!(persist(&path, &state), Ok(Durability::Durable))
@@ -133,16 +159,40 @@ impl CrewStore {
         let asking = Asking::open(data_dir, &state);
         let asks = asking.view(&state);
         let committed_view = Mutex::new(build_view(&state, &homes, &read_only, asks));
-        Self {
+        let is_read_only = read_only.is_some();
+        let is_whole = !is_read_only && !may_miss_some;
+        // First, because they say where a skill counts.
+        let remembered = Remembered::open(data_dir, &state, is_read_only);
+        let groups = remembered.groups();
+        let skills = Skills::open(data_dir, &state, &groups, &homes, is_whole, is_read_only);
+        let known = Known::open(data_dir, &state, &groups, is_whole, is_read_only);
+        let made = MadeFiles::open(data_dir, &state, groups, &homes, is_whole);
+        let store = Self {
             asking,
+            given: super::given::GivenChats::open(data_dir, &state),
+            picked: Default::default(),
             committed_view,
             requests: super::requests::RequestStore::open(data_dir),
             path,
             homes,
             read_only,
             whole,
+            may_miss_some,
             writer: Mutex::new(()),
             chats: Mutex::new(ChatIndex::of(&state)),
+            opening: OpenLocks::default(),
+            open_agents: OpenAgents::here(),
+            turns_at_once: turns_at_once(),
+            failed_opens: FailedOpens::default(),
+            told: Told::default(),
+            long: LongTalks::default(),
+            looks: Looks::default(),
+            folders: Folders::default(),
+            projects: Projects::default(),
+            remembered,
+            made,
+            skills,
+            known,
             last_hire: Mutex::new(
                 state
                     .members
@@ -156,7 +206,10 @@ impl CrewStore {
             listeners: Mutex::new(Vec::new()),
             max_members: MAX_MEMBERS,
             max_groups: MAX_GROUPS,
-        }
+        };
+        store.retire_older();
+        store.read_after_a_cut();
+        store
     }
 
     #[must_use]
@@ -176,7 +229,7 @@ impl CrewStore {
     /// Store `next` as the record and derive the chat index from it. Call
     /// with the writer lock held.
     fn store_state(&self, next: CrewState) {
-        *self.chats.lock() = ChatIndex::of(&next);
+        self.chats.lock().follow(&next);
         *self.state.lock() = next;
     }
 
@@ -190,10 +243,14 @@ impl CrewStore {
     fn refresh_view(&self) {
         let state = self.state();
         let asks = self.asking.view(&state);
-        *self.committed_view.lock() = build_view(&state, &self.homes, &self.read_only, asks);
+        let mut view = build_view(&state, &self.homes, &self.read_only, asks);
+        self.folders.mark(&mut view.state.members);
+        view.long = self.long.own_chats(&state);
+        *self.committed_view.lock() = view;
     }
 
-    /// Call `listener` with the new view after every change.
+    /// Call `listener` with the new view after every change. The writer stays
+    /// locked meanwhile, so a listener must not change this store.
     pub fn on_change(&self, listener: impl Fn(&CrewView) + Send + Sync + 'static) {
         self.listeners.lock().push(Box::new(listener));
     }
@@ -206,6 +263,12 @@ impl CrewStore {
                 reason: reason.clone(),
             }),
         }
+    }
+
+    /// Whether a member or group that the record does not name is gone. A record
+    /// that could not be read, or not all of it, names nobody it lost.
+    pub(super) fn names_everybody(&self) -> bool {
+        self.read_only.is_none() && !self.may_miss_some
     }
 
     /// The record to edit, with finished let-go moves cleared. Refused
@@ -262,6 +325,15 @@ impl CrewStore {
     pub(super) fn announce(&self) -> CrewView {
         self.refresh_view();
         let view = self.view();
+        if self.read_only.is_none() {
+            self.remembered.follow(&view.state);
+            self.follow_skills(&view.state);
+            let groups = self.remembered.groups();
+            let is_whole = self.names_everybody();
+            self.made
+                .follow(&view.state, groups.clone(), is_whole, &self.homes);
+            self.known.follow(&view.state, groups, is_whole);
+        }
         for listener in self.listeners.lock().iter() {
             listener(&view);
         }
@@ -280,7 +352,7 @@ impl CrewStore {
 
     /// Add or replace the member with `member.id`. `role`, when given,
     /// becomes ROLE.md. The first upsert creates the home folder. The
-    /// stored `createdAt` and `chatId` are kept. A new member may not take
+    /// stored `createdAt`, `chatId` and `folders` are kept. A new member may not take
     /// an id a let-go member still uses (see `refuse_a_let_go_id`).
     pub fn upsert_member(
         &self,
@@ -314,7 +386,7 @@ impl CrewStore {
             validate_role(role)?;
         }
         let existing = next.member(&member.id).cloned();
-        if !may_approve && asks_less(existing.as_ref(), &member, &next.rules) {
+        if !may_approve && asks_less(existing.as_ref(), &member, &next) {
             return Err(CrewError::ApproveNotAllowed);
         }
         let hired = existing.is_none();
@@ -330,11 +402,15 @@ impl CrewStore {
         member.created_at = existing
             .as_ref()
             .map_or_else(|| self.next_hire(), |stored| stored.created_at);
-        member.chat_id = existing.and_then(|stored| stored.chat_id);
+        let kept = existing.map(|stored| (stored.chat_id, stored.folders));
+        (member.chat_id, member.folders) = kept.unwrap_or_default();
         let new_role = role.as_deref().filter(|role| {
             let current = self.homes.read_role(&id);
             current.truncated || *role != current.text
         });
+        if let Some(role) = new_role {
+            self.user_wrote(None, role, &self.homes.read_role(&id).text);
+        }
         match next
             .members
             .iter_mut()
@@ -370,7 +446,7 @@ impl CrewStore {
     }
 
     /// Remove the member from the record, its groups and every `canAsk`,
-    /// and park its home folder under `.let-go/`. The member's chat stays.
+    /// and park its home folder under `.let-go/`. The member's chats stay.
     ///
     /// Crash-safe in three steps: one save removes the member and records
     /// the move as pending; the folder moves; a second save clears the
@@ -383,12 +459,13 @@ impl CrewStore {
         let Ok(member_id) = MemberId::parse(id) else {
             return Err(CrewError::UnknownMember(id.to_string()));
         };
-        if next.member(id).is_none() {
+        let Some(member) = next.member(id).cloned() else {
             return Err(CrewError::UnknownMember(id.to_string()));
-        }
+        };
+        let now = now_ms();
         let parked = self
             .homes
-            .plan_let_go(&member_id, now_ms())
+            .plan_let_go(&member_id, now)
             .map_err(|error| io_error("planning let-go", &error))?;
         if parked.is_some() && next.pending_moves.len() >= MAX_PENDING_MOVES {
             return Err(CrewError::TooLarge {
@@ -396,24 +473,9 @@ impl CrewStore {
                 limit: MAX_PENDING_MOVES,
             });
         }
-        let chat = next.member(id).and_then(|member| member.chat_id.clone());
-        if !next.remove_member(id) {
-            return Err(CrewError::UnknownMember(id.to_string()));
-        }
-        if let Some(chat_id) = chat {
-            // The chat stays: it reopens in the parked folder from now on.
-            next.retained_chats.retain(|kept| kept.chat_id != chat_id);
-            next.retained_chats.push(RetainedChat {
-                chat_id,
-                member_id: id.to_string(),
-                home: parked.clone(),
-            });
-            let over = next.retained_chats.len().saturating_sub(MAX_RETAINED_CHATS);
-            if over > 0 {
-                log::warn!("[crew] forgot the {over} oldest let-go chats; they no longer reopen");
-                next.retained_chats.drain(..over);
-            }
-        }
+        next.remove_member(id);
+        // The chats stay: they reopen in the parked folder from now on.
+        next.keep_chats_of(&member, parked.as_deref(), now);
         if let Some(name) = &parked {
             next.pending_moves.push(PendingMove {
                 id: id.to_string(),
@@ -473,6 +535,11 @@ impl CrewStore {
                     "that chat is the home chat of {}, who was let go",
                     kept.member_id
                 )));
+            }
+            if next.place_chats.iter().any(|other| other.chat_id == chat) {
+                return Err(CrewError::Invalid(
+                    "that chat is a crew member's chat for something else".into(),
+                ));
             }
         }
         let member = next
@@ -566,7 +633,17 @@ impl CrewStore {
         if changes {
             group.touch();
         }
+        let is_new = stored.is_none();
+        let before = stored.map_or_else(Vec::new, |group| group.members.clone());
+        let id = group.id.clone();
         let full = next.groups.len() >= self.max_groups;
+        if is_new && !full {
+            // Before the group is there, so nothing of an earlier one with its
+            // id can ever be taken for its own.
+            let gone = Retired::new(&id);
+            next.group_deleted(&gone, now_ms());
+            self.retire(&gone)?;
+        }
         match next.groups.iter_mut().find(|stored| stored.id == group.id) {
             Some(stored) => *stored = group,
             None if full => {
@@ -577,15 +654,27 @@ impl CrewStore {
             }
             None => next.groups.push(group),
         }
+        next.group_changed(&id, &before, now_ms());
         self.finish(next)
     }
 
-    /// Delete a group; deleting one that is gone changes nothing.
+    /// Delete a group; deleting one that is gone changes nothing. The same
+    /// save marks its members' chats there, which are deleted after that
+    /// ([`super::gone`]): this runs under the writer lock and may not wait.
     pub fn delete_group(&self, id: &str) -> Result<CrewView, CrewError> {
         let _writer = self.writer.lock();
         let mut next = self.prepare()?;
-        next.groups.retain(|group| group.id != id);
-        self.finish(next)
+        let gone = Retired::new(id);
+        next.group_deleted(&gone, now_ms());
+        let view = self.finish(next)?;
+        if let Err(error) = self.retire(&gone) {
+            log::warn!(
+                "[crew] what was learned in a deleted group keeps its id until another \
+                 group gets it ({})",
+                error.code()
+            );
+        }
+        Ok(view)
     }
 
     /// Pause the whole crew until `until` (epoch ms), or resume it (`None`).
@@ -648,34 +737,6 @@ fn make_missing_homes(state: &CrewState, homes: &CrewHomes) {
                 );
             }
         }
-    }
-}
-
-fn build_view(
-    state: &CrewState,
-    homes: &CrewHomes,
-    read_only: &Option<String>,
-    asks: AsksView,
-) -> CrewView {
-    let mut roles = BTreeMap::new();
-    let mut truncated_roles = Vec::new();
-    for member in &state.members {
-        let Ok(id) = MemberId::parse(&member.id) else {
-            continue;
-        };
-        let role = homes.read_role(&id);
-        if role.truncated {
-            truncated_roles.push(member.id.clone());
-        }
-        roles.insert(member.id.clone(), role.text);
-    }
-    CrewView {
-        state: state.clone(),
-        roles,
-        asks,
-        truncated_roles,
-        read_only: read_only.is_some(),
-        read_only_reason: read_only.clone(),
     }
 }
 

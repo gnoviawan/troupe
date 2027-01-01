@@ -12,7 +12,10 @@
 //!   or MCP install card of the session (the list a subscribing client installs).
 //! - `unread`: the newest turn end this host saw is past the shared last-read
 //!   marker ([`crate::web::chat_reads`]). `turnEnd` is that turn end, so the
-//!   surface showing the chat can mark it read.
+//!   surface showing the chat can mark it read. The chats a crew member has
+//!   besides its personal one are never unread: no chat list shows them. While
+//!   a crew member goes on with a job by itself, its rounds are nothing to read
+//!   either, until the job is over or needs the person.
 //! - `projectId`: the project the session was created in (its persisted
 //!   record), so a surface can count a chat it never opened under its
 //!   project. Absent for a session with no persisted record.
@@ -89,6 +92,9 @@ pub enum ActivityEvent {
     TurnOpened { agent_id: Option<String> },
     /// The turn ended (`prompt_complete`).
     TurnEnded,
+    /// The same, and nothing for a person to read yet: a crew member goes on
+    /// with the job by itself. [`ChatActivities::tell_turn_end`] follows.
+    TurnEndedQuietly,
     /// `agent_working` (work outside a prompt turn).
     Working {
         agent_id: Option<String>,
@@ -154,6 +160,9 @@ pub struct ActivityInputs {
     pub log_epoch: Option<String>,
     /// The project in the session's persisted record.
     pub project_id: Option<String>,
+    /// A turn end here is nothing to read: what the chat works on is told
+    /// where it was asked for.
+    pub never_unread: bool,
 }
 
 /// The facts the relay saw for one chat, and the record last published.
@@ -178,6 +187,7 @@ impl Entry {
                 self.turn_open = false;
                 self.turn_end = Some(seq);
             }
+            ActivityEvent::TurnEndedQuietly => self.turn_open = false,
             // A chat resumed on another live agent: the previous agent can
             // still report its work on the chat ended, which is not the new
             // agent's work.
@@ -232,9 +242,10 @@ impl Entry {
         ChatActivity {
             busy: self.turn_open || self.agent_working,
             needs_you: inputs.needs_you,
-            unread: turn_end
-                .as_ref()
-                .is_some_and(|end| !end.read_by(inputs.read.as_ref())),
+            unread: !inputs.never_unread
+                && turn_end
+                    .as_ref()
+                    .is_some_and(|end| !end.read_by(inputs.read.as_ref())),
             turn_end,
             project_id: inputs.project_id,
         }
@@ -294,6 +305,24 @@ impl ChatActivities {
         if !table.entries.contains_key(session_id) {
             return None;
         }
+        Self::rederive(&mut table.entries, session_id, inputs)
+    }
+
+    /// What `session_id` did up to `seq` is there to read now, after turns that
+    /// [ended quietly](ActivityEvent::TurnEndedQuietly). Returns the record
+    /// when it changed.
+    pub fn tell_turn_end(
+        &self,
+        session_id: &str,
+        seq: u64,
+        inputs: impl FnOnce() -> ActivityInputs,
+    ) -> Option<ChatActivity> {
+        let mut table = self.table.lock();
+        if table.applied.get(session_id) == Some(&DELETED) {
+            return None;
+        }
+        let entry = table.entries.entry(session_id.to_string()).or_default();
+        entry.turn_end = Some(seq);
         Self::rederive(&mut table.entries, session_id, inputs)
     }
 

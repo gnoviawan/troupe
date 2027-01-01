@@ -17,6 +17,7 @@ mod fences;
 mod formulas;
 mod gallery;
 mod highlight;
+mod kept;
 mod links;
 mod mermaid;
 pub(crate) mod probe;
@@ -29,6 +30,8 @@ mod table;
 mod action_tests;
 #[cfg(test)]
 mod fences_tests;
+#[cfg(test)]
+mod kept_tests;
 #[cfg(test)]
 mod links_tests;
 #[cfg(test)]
@@ -70,6 +73,7 @@ pub use cards::{CardAsk, CardCall, CardEdit, CardHooks, CardPage, CardPageFace, 
 pub use chips::{EXPLICIT_SCHEME, LinkChipView, bare_urls, rewrite_chips};
 pub use fences::{PLAN_LANGUAGE, agent_prose, normalize_plan_fence_boundary, strip_empty_fences, strip_plan_fences};
 pub use highlight::{highlighter, recut};
+pub use kept::{Kept, kept_prose};
 pub use links::{FILE_SCHEME, LinkTarget, classify, find_paths, link_file_paths};
 pub use mermaid::{DIAGRAM_ZOOM, DiagramHooks, ZoomedDiagram, diagram_svg, diagram_zoom, fullscreen_fit, wake_on_web_diagrams};
 pub(crate) use mermaid::diagram_controls;
@@ -103,6 +107,14 @@ pub type VisibleRows<S> = Rc<dyn Fn(&mut S, &str, Vec<String>) -> bool>;
 pub type OnDownload<S> = Rc<dyn Fn(&mut S, Download, &mut rune::Tx)>;
 /// Whether one Copy button is showing its Copied tick in this frame.
 pub type Copied = Rc<dyn Fn(&str) -> bool>;
+/// How a link to a crew member draws as a mention chip.
+#[derive(Clone)]
+pub struct Mentions {
+    /// The chip for a link's destination, or None for any other link.
+    pub pill: Rc<dyn Fn(&str) -> Option<(rune::PillStyle, Option<rune::Pixels>)>>,
+    /// Changes when a chip would look different, so a drawn reply is not drawn again before.
+    pub key: u64,
+}
 /// Copies text and starts the Copy button's tick (`useMessageCopy`).
 pub type OnCopy<S> = Rc<dyn Fn(&mut S, &str, String, &mut rune::Tx)>;
 /// Opens a table Download menu anchored to its trigger.
@@ -138,6 +150,17 @@ pub struct MermaidDownload {
     pub source: String,
 }
 
+/// Whether the worker of a chat waits for the person, for the work row of a turn that runs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Waits {
+    #[default]
+    No,
+    /// The row says so in place of "is working".
+    InRow,
+    /// A line beside what the person can press says so, and the row tells what was done.
+    Beside,
+}
+
 /// What a reply's Markdown hands back to the app.
 pub struct Hooks<S> {
     pub on_link: OnLink<S>,
@@ -167,6 +190,30 @@ pub struct Hooks<S> {
     pub chat_media: Option<ChatMedia<S>>,
     /// The bubble chips' skill index and note colours. Chat transcripts set it.
     pub chips: Option<crate::chat::user_chips::ChipHooks>,
+    /// The words of a crew member's "Hired" row, from its host time. A member's chat sets it;
+    /// without it the marker reads as the user's message.
+    pub hired: Option<Rc<dyn Fn(f64) -> String>>,
+    /// Who answers in the chat, over the first row of each answer. A member's chat sets it.
+    pub speaker: Option<Speaker<S>>,
+    /// What stands under each answer once its turn left something. A member's chat sets it.
+    pub noted: Option<Noted<S>>,
+    /// What stands under the last answer is not known yet, so its actions wait and come in one frame
+    /// with that.
+    pub end_open: bool,
+    /// The presses in the line of Copy under an answer. The chat a member has with the person sets it.
+    pub beside: Option<Beside<S>>,
+    /// What a person's message answers. A member's chat sets it.
+    pub replied: Option<Replied<S>>,
+    /// The switch markers, by id, where a new topic began and no agent changed. A member's chat has some.
+    pub topics: Vec<String>,
+    /// Whose chat this is, when a crew member has it: a turn's work row says their name.
+    pub worker: Option<String>,
+    pub worker_waits: Waits,
+    /// What of the chat stands somewhere else as well, one line for each run. A member's chat sets
+    /// it.
+    pub folds: Option<crate::chat::folds::Folds<S>>,
+    /// Where the chat and some of its messages are in the window. A member's chat sets it.
+    pub watched: Option<crate::chat::watched::Watched<S>>,
     /// Mermaid pan, zoom and full-window views. Chat transcripts set it.
     pub diagrams: Option<DiagramHooks<S>>,
     /// Cards drawn from `openui` fences. Chat transcripts set it while the setting is on.
@@ -184,14 +231,34 @@ pub struct Hooks<S> {
     /// The body's size and line, where a surface sets its own (the subagent detail's 15/24);
     /// None keeps the chat's.
     pub body_font: Option<rune::TextStyle>,
+    /// Members named in a reply. A group's conversation sets it.
+    pub mentions: Option<Mentions>,
     /// Whether TeX between `$$` or in a `math` fence draws as a formula. A card's own text does.
     pub formulas: bool,
 }
+
+/// Draws who answers: from the id of the message it answers and the host time the answer began,
+/// when they are known, and whether this is the phone shell.
+pub type Speaker<S> = Rc<dyn Fn(&S, &'static Tokens, Option<&str>, Option<f64>, bool) -> El>;
+
+/// Draws what an answer left behind, from the id of the message it answers and whether this is the
+/// phone shell. None when there is nothing.
+pub type Noted<S> = Rc<dyn Fn(&S, &'static Tokens, &str, bool) -> Option<El>>;
+
+/// Draws the press that goes beside Copy and the one that ends the line, from the id of the answer,
+/// whether it is the last row and whether this is the phone shell.
+pub type Beside<S> = Rc<dyn Fn(&S, &'static Tokens, &str, bool, bool) -> [Option<El>; 2]>;
+
+/// Draws what a person's message answers, as a quote, with the id of the message it leads to where
+/// that has a row. None when it answers nothing.
+pub type Replied<S> = Rc<dyn Fn(&S, &'static Tokens, &model::acp::types::ChatMessage, &dyn Fn(&str) -> bool, bool) -> Option<(El, Option<String>)>>;
 
 /// How a chat reply's images resolve and open.
 pub struct ChatMedia<S> {
     /// Opens the image viewer (`ImageLightbox`).
     pub open: crate::chat::attachments::OnImageOpen<S>,
+    /// What a press on a message's picture that could not be read does.
+    pub again: Option<crate::chat::picture::Again<S>>,
     /// The chat's folder: a relative image path reads from it.
     pub cwd: Option<String>,
     /// A subagent's own checkout, while its panel shows: its file links resolve there
@@ -210,6 +277,7 @@ impl<S> Clone for ChatMedia<S> {
     fn clone(&self) -> Self {
         ChatMedia {
             open: self.open.clone(),
+            again: self.again.clone(),
             cwd: self.cwd.clone(),
             workspace: self.workspace.clone(),
             clips: self.clips.clone(),
@@ -236,12 +304,24 @@ impl<S> Clone for Hooks<S> {
             visible_rows: self.visible_rows.clone(),
             chat_media: self.chat_media.clone(),
             chips: self.chips.clone(),
+            hired: self.hired.clone(),
+            speaker: self.speaker.clone(),
+            noted: self.noted.clone(),
+            end_open: self.end_open,
+            beside: self.beside.clone(),
+            replied: self.replied.clone(),
+            topics: self.topics.clone(),
+            worker: self.worker.clone(),
+            worker_waits: self.worker_waits,
+            folds: self.folds.clone(),
+            watched: self.watched.clone(),
             diagrams: self.diagrams.clone(),
             cards: self.cards.clone(),
             mcp_icon: self.mcp_icon.clone(),
             scope: self.scope.clone(),
             href_as_written: self.href_as_written,
             body_font: self.body_font,
+            mentions: self.mentions.clone(),
             formulas: self.formulas,
         }
     }
@@ -264,12 +344,24 @@ impl<S> Default for Hooks<S> {
             visible_rows: None,
             chat_media: None,
             chips: None,
+            hired: None,
+            speaker: None,
+            noted: None,
+            end_open: false,
+            beside: None,
+            replied: None,
+            topics: Vec::new(),
+            worker: None,
+            worker_waits: Waits::No,
+            folds: None,
+            watched: None,
             diagrams: None,
             cards: None,
             mcp_icon: Rc::new(|_| None),
             scope: Rc::from(""),
             href_as_written: false,
             body_font: None,
+            mentions: None,
             formulas: false,
         }
     }
@@ -454,6 +546,12 @@ pub(crate) fn markdown<S: 'static>(t: &'static Tokens, src: String, streaming: b
                 let span = rune::Span::new(0, 0).color(accent).underline(accent).weight(500.0);
                 Some((span, rune::LinkPaint::new().color(accent).underline(accent)))
             });
+    }
+    if let Some(mentions) = hooks.mentions.clone() {
+        let pill = mentions.pill;
+        // A talk of the crew. A long word or link breaks at the edge of its column, and code and
+        // tables keep their lines and scroll sideways.
+        md = md.link_pill(move |url| pill(url)).link_pill_key(mentions.key).wrap_anywhere(true).scroll_wide(true);
     }
     md
 }

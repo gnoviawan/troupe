@@ -23,10 +23,11 @@ use crate::automation::events::EventTrigger;
 use crate::automation::mcp::ServerTools;
 use crate::automation::model::{AutomationId, Op, Trigger};
 use crate::automation::routines::{RoutineDraft, RoutineWhen};
-use crate::automation::scope::Missed;
+use crate::automation::scope::{Missed, Owner};
 use crate::automation::service::{AutomationDetail, AutomationService, ServiceError};
-use crate::crew::model::MemberId;
+use crate::crew::model::{CrewGroup, MemberId};
 use crate::crew::CrewStore;
+use troupe_protocol::ws::CrewNoteFrom;
 
 /// One proposal is saved at a time, so a second try finds the first.
 static PROPOSING: Mutex<()> = Mutex::new(());
@@ -94,6 +95,15 @@ struct ProposedRoutine {
     when: RoutineWhen,
     #[serde(default)]
     missed: Option<Missed>,
+    #[serde(default)]
+    for_group: Option<bool>,
+}
+
+/// A routine as it is saved, and whose it is.
+#[derive(Clone)]
+struct Proposal {
+    owner: Owner,
+    draft: RoutineDraft,
 }
 
 /// One line per automation in `automation_list`.
@@ -323,12 +333,24 @@ fn answer(
 fn not_a_member_chat() -> Refusal {
     Refusal::new(
         "not_a_member_chat",
-        "only a Troupe Crew member can propose a routine, in its own chat; use the automation tools here",
+        "only a Troupe Crew member can propose a routine; use the automation tools here",
     )
 }
 
-/// `crew_routine_propose`: a routine of the member whose home chat is
-/// `session_id`, waiting for a person's approval.
+/// `for_group` where there is no group to suggest one for. The one a person picked is
+/// forgotten when the host restarts, so the member hears what to tell them.
+fn no_group() -> Refusal {
+    Refusal::new(
+        "no_group",
+        "for_group works in a group you are in, or after the user picked a group and asked you \
+         for its routine. If they did, Troupe no longer knows which group: tell them plainly \
+         to pick the group and ask you again. Leave for_group out for a routine of your own",
+    )
+}
+
+/// `crew_routine_propose`: a routine of the member whose chat is
+/// `session_id`, or of the group it may suggest one for, waiting for a person's
+/// approval.
 async fn propose_routine(
     service: Arc<AutomationService>,
     session_id: &str,
@@ -337,16 +359,19 @@ async fn propose_routine(
     let asked = Instant::now();
     let session = crate::logging::redact_session_id(session_id);
     let member = crate::crew::installed().and_then(|crew| {
-        let member = crew.member_of_chat(session_id)?;
-        let name = crew.state().member(member.as_str())?.name.clone();
-        Some((crew, member, name))
+        let member = crew.member_working_in(session_id)?;
+        let id = MemberId::parse(&member.id).ok()?;
+        // Read now: the turn can end while an app is asked.
+        let from = crew.works_from(session_id);
+        let group = crew.may_suggest_for(session_id);
+        Some((crew, id, member.name, from, group))
     });
-    let Some((crew, member, name)) = member else {
+    let Some((crew, member, name, from, group)) = member else {
         log::warn!("[host-mcp] crew_routine_propose refused for session {session}: not_a_member_chat");
         return not_a_member_chat().reply();
     };
-    let draft = match read_proposal(&service, &member, input).await {
-        Ok(draft) => draft,
+    let proposal = match read_proposal(&service, &member, group, input).await {
+        Ok(proposal) => proposal,
         Err(refusal) => {
             log::warn!(
                 "[host-mcp] crew_routine_propose refused for session {session}: {}",
@@ -356,7 +381,7 @@ async fn propose_routine(
         }
     };
     let answered = tokio::task::spawn_blocking(move || {
-        save_proposal(&service, &crew, &member, name, draft, asked)
+        save_proposal(&service, &crew, &member, name, proposal, from, asked)
     })
     .await;
     match answered {
@@ -378,44 +403,57 @@ async fn propose_routine(
     }
 }
 
-/// Saves what the member called `name` proposed at `asked`, and tells the
-/// user.
+/// Saves what the member called `name` proposed at `asked` in the answer
+/// `from`, and tells the user.
 fn save_proposal(
     service: &AutomationService,
     crew: &CrewStore,
     member: &MemberId,
     name: String,
-    draft: RoutineDraft,
+    proposal: Proposal,
+    from: Option<CrewNoteFrom>,
     asked: Instant,
 ) -> Result<Value, Refusal> {
+    let Proposal { owner, draft } = proposal;
     let next_runs = match &draft.when {
         RoutineWhen::Schedule(schedule) => service.preview(schedule)?,
         RoutineWhen::Event(_) => Vec::new(),
     };
     let one_at_a_time = PROPOSING.lock();
-    let waiting = match &draft.when {
-        // Asking the app takes time: the caller may be gone, or trying again.
-        RoutineWhen::Event(_) => {
-            if asked.elapsed() > PROPOSAL_SAVED_WITHIN {
-                return Err(Refusal::new(
-                    "unavailable",
-                    "the app took too long to answer; nothing was proposed, so try again",
-                ));
-            }
-            service.waiting_routine(member, &draft)?
-        }
-        RoutineWhen::Schedule(_) => None,
-    };
+    // Asking the app takes time: the caller may be gone, or trying again.
+    if matches!(draft.when, RoutineWhen::Event(_)) && asked.elapsed() > PROPOSAL_SAVED_WITHIN {
+        return Err(Refusal::new(
+            "unavailable",
+            "the app took too long to answer; nothing was proposed, so try again",
+        ));
+    }
+    let waiting = service.waiting_routine(owner.clone(), &draft)?;
     let is_new = waiting.is_none();
     let proposed = match waiting {
         Some(waiting) => waiting,
-        None => service.create_routine(member, draft)?,
+        None => service.create_routine(owner.clone(), draft)?,
     };
     drop(one_at_a_time);
     // Let go since the check above: that cleanup may have missed this one.
     if crew.state().member(member.as_str()).is_none() {
         service.delete_routine(&proposed.id, None)?;
         return Err(not_a_member_chat());
+    }
+    if matches!(&owner, Owner::Group(id) if crew.state().group(id).is_none()) {
+        service.delete_routine(&proposed.id, None)?;
+        return Err(no_group());
+    }
+    if let Some(from) = from {
+        // The routine is saved: without the link it waits in Schedule alone.
+        if let Err(error) = service.suggested_in(&proposed.id, &from) {
+            log::warn!(
+                "[host-mcp] no link to where routine {} was proposed: {error}",
+                proposed.id
+            );
+        }
+        if let Some(chat) = &from.chat_id {
+            crate::crew::rooms::left_something_in(chat);
+        }
     }
     if is_new {
         service.announce_proposal(&proposed, name);
@@ -433,18 +471,50 @@ fn save_proposal(
 async fn read_proposal(
     service: &AutomationService,
     member: &MemberId,
+    group: Option<CrewGroup>,
     input: Option<Value>,
-) -> Result<RoutineDraft, Refusal> {
+) -> Result<Proposal, Refusal> {
     let mut draft: ProposedRoutine = parse(input.unwrap_or(Value::Null))?;
-    if let RoutineWhen::Event(EventTrigger::AppItems(source)) = &mut draft.when {
-        service.name_to_app(member, source);
-        service.check_app(member, source).await?;
+    let group = if draft.for_group == Some(true) {
+        Some(group.ok_or_else(no_group)?)
+    } else {
+        None
+    };
+    if group.is_some() && matches!(draft.when, RoutineWhen::Event(_)) {
+        return Err(Refusal::new(
+            "invalid_input",
+            "a routine of a group runs at set times; to watch an app or a page, leave for_group out",
+        ));
     }
-    Ok(RoutineDraft {
-        name: draft.name,
-        message: draft.message,
-        when: draft.when,
-        missed: draft.missed.unwrap_or_default(),
+    match &mut draft.when {
+        RoutineWhen::Event(EventTrigger::AppItems(source)) => {
+            service.name_to_app(member, source);
+            service.check_app(member, source).await?;
+        }
+        // Its address is checked when it is saved. The page is not fetched before
+        // a person turns the routine on: a member may have read the address in a
+        // text from outside.
+        RoutineWhen::Event(EventTrigger::Page(_)) | RoutineWhen::Schedule(_) => {}
+    }
+    // Who suggests it would do it. The one who leads answers without being picked,
+    // so that goes on with whoever leads after it.
+    let answers = group
+        .as_ref()
+        .filter(|group| group.lead.as_deref() != Some(member.as_str()))
+        .map(|_| member.to_string());
+    let owner = match group {
+        Some(group) => Owner::Group(group.id),
+        None => Owner::Member(member.clone()),
+    };
+    Ok(Proposal {
+        owner,
+        draft: RoutineDraft {
+            name: draft.name,
+            message: draft.message,
+            when: draft.when,
+            missed: draft.missed.unwrap_or_default(),
+            answers,
+        },
     })
 }
 

@@ -16,7 +16,9 @@
 //!
 //! Claude reads the rules when a session starts. When what a chat has to ask
 //! about changes, the host reopens its session where it is, right before the
-//! next turn ([`AcpManager::hold_ask_rules`]), or that turn does not start.
+//! next turn ([`AcpManager::hold_ask_rules`]), or that turn does not start. It
+//! does the same when the member has other folders than the session was opened
+//! with, but a turn does not wait for those.
 //!
 //! The options are pinned in `ask_rules_options.json`. The CI job "Claude asks
 //! first" gives that file to the real adapter.
@@ -128,6 +130,14 @@ impl AskRules {
         }
         Some(settings)
     }
+}
+
+/// What the host opened a session with that no event of the agent tells.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OpenedWith {
+    pub rules: AskRules,
+    /// The folders beside its own.
+    pub directories: Vec<PathBuf>,
 }
 
 /// The `_meta` that opens a session, the same for `session/new`,
@@ -242,16 +252,21 @@ impl AcpManager {
         agent: &AgentId,
         chat: &SessionId,
     ) -> Result<Option<AskRules>, String> {
-        // The host keeps no launch of a sub-agent's own agent.
-        let claude = match self.agent_launch(agent) {
-            Some(launch) => is_claude_agent_acp(&launch.config),
-            None => self.agent_config_id(agent).as_deref() == Some("acp-registry:claude-acp"),
-        };
-        if !claude {
+        let opened = self.opened_with(agent, chat).await?;
+        Ok(opened.map(|opened| opened.rules))
+    }
+
+    /// The same with its folders.
+    async fn opened_with(
+        &self,
+        agent: &AgentId,
+        chat: &SessionId,
+    ) -> Result<Option<OpenedWith>, String> {
+        if !self.is_claude(agent) {
             return Ok(None);
         }
         let tx = self.command_tx(agent)?;
-        send_command(&tx, |reply| AcpCommand::AskRulesOf {
+        send_command(&tx, |reply| AcpCommand::OpenedWithOf {
             session_id: chat.clone(),
             reply,
         })
@@ -259,8 +274,45 @@ impl AcpManager {
         .map(Some)
     }
 
+    /// Whether a session of `chat` that was opened with `directories` has the
+    /// folders its member has now. One nobody wrote in counts as that: no agent
+    /// can open it again.
+    async fn has_folders_now(
+        &self,
+        agent: &AgentId,
+        chat: &SessionId,
+        rules: AskRules,
+        directories: &[PathBuf],
+    ) -> bool {
+        let now = self.member_directories(agent, &chat.0, Some(rules)).await;
+        let (Some(now), Some(recipe)) = (now, self.launch_recipe(chat)) else {
+            return true;
+        };
+        let Ok(caps) = self.capabilities(agent) else {
+            return true;
+        };
+        let now = filter_additional_directories(&caps, &recipe.cwd, &now);
+        let is_same =
+            now.len() == directories.len() && now.iter().all(|folder| directories.contains(folder));
+        is_same || !crate::crew::picks::is_used(self, &chat.0)
+    }
+
+    /// Whether `agent` is Claude, which takes ask rules and a new session in
+    /// place of a live one.
+    pub(crate) fn is_claude(&self, agent: &AgentId) -> bool {
+        // The host keeps no launch of a sub-agent's own agent.
+        match self.agent_launch(agent) {
+            Some(launch) => is_claude_agent_acp(&launch.config),
+            None => self.agent_config_id(agent).as_deref() == Some("acp-registry:claude-acp"),
+        }
+    }
+
     /// What the agent of `chat` does in the background.
-    async fn background_work_of(&self, agent: &AgentId, chat: &SessionId) -> BackgroundWork {
+    pub(super) async fn background_work_of(
+        &self,
+        agent: &AgentId,
+        chat: &SessionId,
+    ) -> BackgroundWork {
         let Ok(tx) = self.command_tx(agent) else {
             return BackgroundWork::default();
         };
@@ -276,26 +328,34 @@ impl AcpManager {
     /// it had. One that asks more than wanted and still does something keeps
     /// its rules. Answers the rules the session has. Call it with the turn
     /// claimed, before the agent gets it, and then set [`Self::lost_mode`].
+    ///
+    /// The same reopen gives a session the folders its member has now. When only
+    /// those differ and it can't be reopened, it goes on with the ones it has,
+    /// and the next turn tries again.
     pub(crate) async fn hold_ask_rules(
         &self,
         agent: &AgentId,
         chat: &SessionId,
         wanted: AskRules,
     ) -> Result<AskRules, NoAskRules> {
-        let Some(has) = self.ask_rules_of(agent, chat).await? else {
+        let Some(OpenedWith {
+            rules: has,
+            directories,
+        }) = self.opened_with(agent, chat).await?
+        else {
             return Ok(AskRules::None);
         };
         let mut rules = has;
         let mut starts_with = None;
-        if has != wanted {
-            let mark = self.begin_in_place(agent, chat)?;
-            let picks = mark.picks.clone();
-            let kept = self.lost_in_reopen.lock().get(chat).cloned();
-            self.note_lost(chat, &picks).await?;
+        let is_held = has == wanted;
+        if !is_held
+            || !self
+                .has_folders_now(agent, chat, wanted, &directories)
+                .await
+        {
             let started = std::time::Instant::now();
-            match self.reopen_with(agent, chat, wanted, mark).await {
-                Ok(outcome) => {
-                    self.change_lost(chat, |lost| lost.replace_picked(&picks));
+            match self.reopen_in_place(agent, chat, wanted).await {
+                Ok(options) => {
                     log::info!(
                         "[acp] session {} reopened in {} ms to ask about {wanted:?}, was {has:?}",
                         crate::logging::redact_session_id(&chat.0),
@@ -305,19 +365,18 @@ impl AcpManager {
                         return Err(NoAskRules::Reopening);
                     }
                     rules = wanted;
-                    starts_with = outcome.config_options;
+                    starts_with = options;
                 }
                 Err(error) => {
-                    // The record still has what the session had.
-                    let kept = kept.map(|mut lost| {
-                        lost.replace_picked(&picks);
-                        lost
-                    });
-                    self.put_lost(chat, kept);
-                    if !error.starts_with(ACP_SESSION_WORKING) {
+                    // A reopen that began leaves nobody sure of the rules.
+                    if is_held && self.ask_rules_of(agent, chat).await? == Some(wanted) {
+                        log::info!(
+                            "[acp] session {} goes on with the folders it has",
+                            crate::logging::redact_session_id(&chat.0)
+                        );
+                    } else if !error.starts_with(ACP_SESSION_WORKING) {
                         return Err(error.into());
-                    }
-                    if has < wanted {
+                    } else if has < wanted {
                         let work = self.background_work_of(agent, chat).await;
                         return Err(NoAskRules::Working(work));
                     }
@@ -335,6 +394,42 @@ impl AcpManager {
         lost.get(chat).and_then(|lost| lost.mode.clone())
     }
 
+    /// Reopen the live session of `chat` on the agent that has it, with the ask
+    /// rules `rules` and what its record says now. The mode and options it had
+    /// are kept for [`Self::lost_mode`] and [`Self::set_lost_options`]. Answers
+    /// the options it starts with.
+    pub(super) async fn reopen_in_place(
+        &self,
+        agent: &AgentId,
+        chat: &SessionId,
+        rules: AskRules,
+    ) -> Result<Option<Vec<SessionConfigOption>>, String> {
+        let mark = self.begin_in_place(agent, chat)?;
+        let picks = mark.picks.clone();
+        let kept = self.lost_in_reopen.lock().get(chat).cloned();
+        let had_apps = self.opened_apps_of(agent, chat).unwrap_or_default();
+        self.note_lost(chat, &picks).await?;
+        match self.reopen_with(agent, chat, rules, mark).await {
+            Ok(outcome) => {
+                self.change_lost(chat, |lost| lost.replace_picked(&picks));
+                // Another reopen, which a stopped turn began, is not over yet.
+                if self.ask_rules_of(agent, chat).await? != Some(rules) {
+                    self.doubt_opened_apps(agent, chat, had_apps);
+                }
+                Ok(outcome.config_options)
+            }
+            Err(error) => {
+                // The record still has what the session had.
+                let kept = kept.map(|mut lost| {
+                    lost.replace_picked(&picks);
+                    lost
+                });
+                self.put_lost(chat, kept);
+                Err(error)
+            }
+        }
+    }
+
     async fn reopen_with(
         &self,
         agent: &AgentId,
@@ -347,13 +442,28 @@ impl AcpManager {
             .ok_or("the host has no launch recipe for this chat")?;
         let caps = self.capabilities(agent)?;
         gate_resume_session(&caps)?;
+        let directories = self
+            .member_directories(agent, &chat.0, Some(ask_rules))
+            .await;
+        let directories = directories.unwrap_or(recipe.additional_directories);
         let additional_directories =
-            filter_additional_directories(&caps, &recipe.cwd, &recipe.additional_directories);
-        let saved = self.mcp_servers_for_chat(&chat.0, Some(agent)).await;
+            filter_additional_directories(&caps, &recipe.cwd, &directories);
+        let apps = self.member_apps(&chat.0);
+        let saved = match &apps {
+            Some(apps) => Some(self.servers_of_apps(&chat.0, apps, Some(agent)).await),
+            None => self.mcp_servers_for_chat(&chat.0, Some(agent)).await,
+        };
         let tx = self.command_tx(agent)?;
         let (mcp_servers, token) = self
-            .prepare_reopen_mcp(agent, &chat.0, &caps, saved.or(recipe.mcp_servers))
+            .prepare_reopen_mcp(
+                agent,
+                &chat.0,
+                &recipe.cwd,
+                &caps,
+                saved.or(recipe.mcp_servers),
+            )
             .await?;
+        let opening = self.begin_opening(agent, chat, apps);
         let outcome = send_command(&tx, |reply| AcpCommand::ResumeSession {
             session_id: chat.clone(),
             cwd: recipe.cwd,
@@ -365,6 +475,7 @@ impl AcpManager {
         })
         .await;
         self.settle_reopen_plan_token(&chat.0, token.as_deref(), reached_agent(&outcome));
+        self.end_opening(agent, chat, opening, &outcome);
         outcome
     }
 
@@ -483,7 +594,7 @@ impl AcpManager {
 
     /// Set the options a reopen in place lost. `now` is what the session starts
     /// with, where that is known.
-    async fn set_lost_options(
+    pub(super) async fn set_lost_options(
         &self,
         agent: &AgentId,
         chat: &SessionId,

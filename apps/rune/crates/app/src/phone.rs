@@ -491,6 +491,7 @@ pub(crate) fn drawer(s: &State, t: &'static Tokens) -> El {
         Section::Editors => crate::phone_editors::list(s, t),
         Section::Chats => list,
     };
+    let crew_switch = crate::crew::phone_code_switch_row(s, t);
     let footer = row()
         .key("drawer-footer")
         .w_full()
@@ -538,6 +539,7 @@ pub(crate) fn drawer(s: &State, t: &'static Tokens) -> El {
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .offset(s.phone.swipe.offset(), 0.0)
         .fill(c.background)
+        .children(ui::shell::caption_band())
         .child(swipe_region(head))
         .child(swipe_region(host_row))
         .child(swipe_region(tabs))
@@ -551,12 +553,14 @@ pub(crate) fn drawer(s: &State, t: &'static Tokens) -> El {
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
+                .children(crate::crew::code_rail_section(s, t, false, true))
                 .child(list)
                 .scroll(rune::ScrollSpec {
                     stick_bottom: false,
                 })
                 .no_bar(),
         ))
+        .child(swipe_region(crew_switch))
         .child(swipe_region(footer))
         // The drawer is modal, so the toasts (and THIS device's "View only
         // for now" banner under them) draw inside it while it is open.
@@ -584,11 +588,16 @@ pub fn sheets(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mut Vec
             crate::phone_terminal_sheet::TERMINAL_SHEET => {
                 crate::phone_terminal_sheet::actions_sheet(s, t, window, layer)
             }
-            crate::composer_sheet::ADD_SHEET => {
+            // A window that was made wide meanwhile has the menu at the button.
+            crate::composer_sheet::ADD_SHEET if window.0 <= ui::shell::PHONE_MAX_WIDTH => {
                 crate::composer_sheet::add_sheet(s, t, window, layer)
             }
             ui::chat::agents_tray_sheet::KEY => crate::chat_agents_tray::agents_sheet(s, t, window, layer),
             crate::model_sheet::MODEL_SHEET => crate::model_sheet::model_sheet(s, t, window, layer),
+            // A window that was made wide meanwhile has the panel at the field.
+            crate::model_picker::SHEET if window.0 <= ui::shell::PHONE_MAX_WIDTH => {
+                crate::model_picker::sheet(s, t, window, layer)
+            }
             ui::explorer::FILES => crate::phone_files::files_sheet(s, t, window, layer),
             crate::phone_files::FILE_ACTIONS => {
                 crate::phone_files::actions_sheet(s, t, window, layer)

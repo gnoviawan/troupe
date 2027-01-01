@@ -28,6 +28,36 @@ const GIVEN_UP: &[WsRequestType] = &[
     SftpDownload,
     SftpDelete,
     SftpRename,
+    CrewRoutineRunNow,
+    CrewRoutineAsk,
+    CrewIdeaStart,
+    CrewMemberMemoryTidy,
+    CrewRoutineSave,
+    CrewLookSave,
+    CrewSkillWrite,
+    CrewSkillGive,
+    CrewMemberMemoryAdd,
+    CrewRuleSetEnabled,
+    CrewRoutineApprove,
+    CrewRoutineSetEnabled,
+    CrewAddressForget,
+    CrewFolderAdd,
+    CrewFolderRemove,
+    CrewProjectsSet,
+    DeviceSetCanApprove,
+    CrewSetPaused,
+    CrewTopicUnmute,
+    CrewMemberUpsert,
+    CrewMemberLetGo,
+    CrewGroupUpsert,
+    CrewSkillSet,
+    CrewSkillUndo,
+    CrewMemberMemoryRemove,
+    CrewMemberMemoryEverywhere,
+    CrewRememberedSet,
+    CrewMessengerConnect,
+    CrewMessengerSet,
+    CrewMessengerDisconnect,
 ];
 
 /// The host knows them without the id, refuses the second run, or ends up the same after it.
@@ -68,6 +98,36 @@ const SENT_AGAIN: &[WsRequestType] = &[
     RecordAgentSwitch,
     // It only looks.
     CheckAntigravityUsage,
+    // The host keeps the id with the message, the turn or the work.
+    CrewGroupSend,
+    CrewTurnRetry,
+    CrewTurnContinue,
+    CrewWorkAnswer,
+    // One question, one answer.
+    CrewRequestEdit,
+    CrewRequestCheck,
+    CrewRuleFromRequest,
+    CrewRuleOfferAnswer,
+    CrewSkillAnswer,
+    CrewIdeaAnswer,
+    // Refused when it was changed since.
+    CrewInitiativeSet,
+    CrewSkillFile,
+    // By id, and gone or stopped is gone or stopped.
+    CrewRuleDelete,
+    CrewSkillDelete,
+    CrewRoutineCancelRun,
+    CrewRoutineDelete,
+    CrewLookDelete,
+    CrewGroupDelete,
+    CrewMessageTakeBack,
+    CrewTurnStop,
+    // The same file, the same mark, the same chat.
+    CrewGroupFile,
+    CrewRoutineSeen,
+    CrewGroupMarkRead,
+    CrewTalkSeen,
+    CrewMemberOpenChat,
 ];
 
 /// The host keeps an id for them, and this app doesn't send them. Decide when it does.
@@ -76,36 +136,19 @@ const NOT_SENT_YET: &[WsRequestType] = &[
     PairingCreate,
     DevicesApprove,
     DevicesRequestChanges,
-    DeviceSetCanApprove,
     CommitMcpInstall,
     ProjectsEnsureRepo,
-    CrewRequestEdit,
-    CrewRuleSetEnabled,
-    CrewRuleDelete,
-    CrewRuleFromRequest,
-    CrewRuleOfferAnswer,
-    CrewRoutineSave,
-    CrewRoutineApprove,
-    CrewRoutineRunNow,
-    CrewRoutineAsk,
-    CrewInitiativeSet,
-    CrewLookSave,
-    CrewIdeaStart,
-    CrewMemberMemoryAdd,
-    CrewMemberMemoryRemove,
-    CrewMemberLetGo,
-    CrewGroupSend,
-    CrewTurnRetry,
-    CrewTurnContinue,
 ];
 
-/// The names the host's table classes as `create` or `command`: it keeps their ids.
+/// The names the host's table classes as `create` or `command`: it keeps their ids. And Crew's
+/// `idempotent` ones, which the app sends by name and with an id.
 fn ledgered_by_the_host() -> Vec<&'static str> {
     let table = include_str!("../../../../../src-tauri/src/web/command_ledger/class.rs");
     let flat: String = table.split_whitespace().collect();
     let kept = |row: &str| {
         let (name, class) = row.split_once("\",")?;
-        let kept = class.starts_with("CommandClass::create(") || class.starts_with("CommandClass::command(");
+        let by_name = name.starts_with("crew_") && class.starts_with("CommandClass::idempotent(");
+        let kept = by_name || class.starts_with("CommandClass::create(") || class.starts_with("CommandClass::command(");
         WsRequestType::ALL.iter().map(|kind| kind.as_str()).find(|known| kept && *known == name)
     };
     flat.split("(\"").skip(1).filter_map(kept).collect()
@@ -158,7 +201,7 @@ fn every_request_the_app_sends_with_a_command_id_is_decided_on() {
     }
     let model = code_of("model");
     for kind in NOT_SENT_YET {
-        let used = app.contains(&format!("::{kind:?},")) || app.contains(&format!("::{kind:?})")) || model.contains(&format!("kind:\"{}\"", kind.as_str()));
+        let used = app.contains(&format!("::{kind:?},")) || app.contains(&format!("::{kind:?})")) || model.contains(&format!("kind:\"{}\"", kind.as_str())) || app.contains(&format!("\"{}\"", kind.as_str()));
         assert!(!used, "{kind:?} is sent now. Does a second run after an hour do harm?");
     }
 }
@@ -183,6 +226,23 @@ fn a_request_that_does_harm_twice_is_given_up_after_50_minutes() {
         assert_eq!(again, 0, "{kind:?}");
         assert!(matches!(&replies[..], [Output::Reply { call: 9, result: Err(error) }] if error.code == "outcome_unknown"), "{kind:?}: {replies:?}");
     }
+}
+
+/// The app sends most of Crew's requests by name.
+#[test]
+fn a_request_sent_by_name_is_given_up_like_the_others() {
+    let sent_again = |name: &str| {
+        let mut host = Host::new();
+        host.connect();
+        host.command(Command::RawCall { call: 9, kind: name.into(), payload: json!({}), command_id: Some("press-1".into()) });
+        pass_minutes(51);
+        let out = host.reconnect();
+        let is_unknown = |output: &Output| matches!(output, Output::Reply { call: 9, result: Err(error) } if error.code == "closed");
+        (host.requests(name).len() - 1, out.iter().any(is_unknown))
+    };
+    assert_eq!(sent_again("crew_routine_run_now"), (0, true));
+    assert_eq!(sent_again("crew_group_send"), (1, false));
+    assert_eq!(sent_again("a_name_of_a_newer_host"), (0, true));
 }
 
 #[test]

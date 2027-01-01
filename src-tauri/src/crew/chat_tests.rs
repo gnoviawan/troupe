@@ -8,8 +8,9 @@
 use std::sync::Arc;
 
 use super::*;
-use crate::acp::claude_limit::real_loop_tests::Host;
+use crate::acp::claude_limit::real_loop_tests::{has_config_dir_chunk, texts, Host};
 use crate::acp::session_persistence::SessionKind;
+use crate::acp::SignInCheck;
 use crate::crew::test_member;
 
 fn hire(store: &CrewStore, id: &str) {
@@ -143,6 +144,130 @@ async fn a_used_chat_whose_agent_died_is_still_the_members_chat() {
         "answering a saved chat starts no agent"
     );
     assert!(host.persistence.metadata(&used).unwrap().message_count > 0);
+}
+
+fn save_shop(store: &CrewStore, members: &[&str]) {
+    let group = serde_json::json!({ "id": "shop", "name": "Shop team", "members": members });
+    let group: crate::crew::CrewGroup = serde_json::from_value(group).unwrap();
+    store.upsert_group(group).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_member_gets_one_chat_for_its_group_beside_its_own() {
+    let Some(host) = Host::start(&[("default", 10.0)], "default").await else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let store = CrewStore::open(dir.path());
+    hire(&store, "ana");
+    save_shop(&store, &["ana"]);
+    let shop = Place::Group { id: "shop".into() };
+    let config = host.mock_agent_config(&[("MOCK_SESSION_IDS", "unique")]);
+    let resolve = move |agent: &str| (agent == "claude-acp").then(|| config.clone());
+    let open = || open_place_chat(&host.acp, &store, "ana", &shop, &resolve);
+
+    let own = open_member_chat(&host.acp, &store, "ana", &resolve);
+    let (own, first, again) = tokio::join!(own, open(), open());
+    let (own, first) = (own.unwrap(), first.unwrap());
+    assert_eq!(again.unwrap(), first, "a repeat starts no second chat");
+    assert_ne!(own, first);
+    assert_eq!(host.acp.list_agents().len(), 2);
+    let ana = || store.state().member("ana").cloned().unwrap();
+    assert_eq!(ana().chat_id.as_deref(), Some(own.as_str()));
+    let saved = host.persistence.metadata(&first).unwrap();
+    assert_eq!(saved.title.as_deref(), Some("Member ana in Shop team"));
+
+    // Nobody said anything in it and its agent is gone.
+    kill_all(&host).await;
+    let second = open().await.unwrap();
+    assert_ne!(second, first);
+    assert_eq!(
+        store.gone_chats(),
+        [first],
+        "nothing in it is worth keeping"
+    );
+    assert_eq!(open().await.unwrap(), second);
+
+    // With work in it, only another agent takes the place away from it.
+    let chat = SessionId(second.clone());
+    let agent = live_owner(&host.acp, &chat).await.unwrap();
+    host.prompt(&agent, &chat, "ok").await;
+    host.persistence.flush_session(&second).await.unwrap();
+    kill_all(&host).await;
+    assert_eq!(open().await.unwrap(), second);
+    let mut other = host.mock_agent_config(&[("MOCK_SESSION_IDS", "unique")]);
+    other.config_id = Some("another-agent".into());
+    let other = move |_: &str| Some(other.clone());
+    let third = open_place_chat(&host.acp, &store, "ana", &shop, &other);
+    let third = third.await.unwrap();
+    assert_ne!(third, second);
+    let chats = store.state().chats_of(&ana());
+    let chats = chats.iter().map(|chat| (chat.chat_id.as_str(), chat.ended));
+    let wanted = [
+        (own.as_str(), false),
+        (second.as_str(), true),
+        (third.as_str(), false),
+    ];
+    assert_eq!(chats.collect::<Vec<_>>(), wanted);
+    kill_all(&host).await;
+}
+
+/// The account a person picked in the member's own chat also pays for what the
+/// member does in a group.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_new_chat_for_a_group_runs_on_the_account_picked_in_the_members_own() {
+    let usage = [("default", 10.0), ("Spare", 10.0)];
+    let Some(host) = Host::start(&usage, "default").await else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let store = CrewStore::open(dir.path());
+    hire(&store, "ana");
+    save_shop(&store, &["ana"]);
+    let config = host.mock_agent_config(&[("MOCK_SESSION_IDS", "unique")]);
+    let resolve = move |_: &str| Some(config.clone());
+    let own = open_member_chat(&host.acp, &store, "ana", &resolve);
+    let own = own.await.unwrap();
+    let claude = host.acp.claude_agent();
+    let spare = host.accounts["Spare"].as_str();
+    let picked = claude.set_chat_account("", &own, Some(spare), None, SignInCheck::Skip);
+    picked.await.unwrap();
+
+    let shop = Place::Group { id: "shop".into() };
+    let chat = open_place_chat(&host.acp, &store, "ana", &shop, &resolve);
+    let chat = SessionId(chat.await.unwrap());
+    let agent = live_owner(&host.acp, &chat).await.unwrap();
+    host.prompt(&agent, &chat, "Troupe asks").await;
+    let records = host.log_until(&chat, has_config_dir_chunk).await;
+    let folder = host.state().join("claude-accounts").join(spare);
+    let folder = format!("config_dir={}", folder.display());
+    assert_eq!(texts(&records, "message_chunk"), [folder.as_str()]);
+    kill_all(&host).await;
+}
+
+/// The group is deleted while the agent of the new chat starts.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_chat_that_opens_for_a_group_that_goes_is_deleted() {
+    let Some(host) = Host::start(&[("default", 10.0)], "default").await else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let store = CrewStore::open(dir.path());
+    hire(&store, "ana");
+    save_shop(&store, &["ana"]);
+    let saved_before = host.persistence.list_sessions().len();
+    let config = host.mock_agent_config(&[("MOCK_SESSION_IDS", "unique")]);
+    let resolve = |_: &str| {
+        store.delete_group("shop").unwrap();
+        Some(config.clone())
+    };
+    let shop = Place::Group { id: "shop".into() };
+    let lost = open_place_chat(&host.acp, &store, "ana", &shop, &resolve).await;
+    let lost = lost.unwrap_err();
+    assert_eq!(lost.code(), "not_found", "{lost:?}");
+    assert!(host.acp.list_agents().is_empty());
+    assert_eq!(host.persistence.list_sessions().len(), saved_before);
+    assert!(store.state().place_chats.is_empty());
 }
 
 #[tokio::test]

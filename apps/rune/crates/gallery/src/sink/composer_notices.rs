@@ -39,7 +39,7 @@ pub fn queue(count: usize) -> Vec<QueueRow> {
     [("a", "Then run the typecheck"), ("b", "If it passes, update the parity matrix")]
         .iter()
         .take(count)
-        .map(|(id, summary)| QueueRow { id: (*id).into(), summary: (*summary).into(), editable: true })
+        .map(|(id, summary)| QueueRow { id: (*id).into(), summary: (*summary).into(), editable: true, left: false })
         .collect()
 }
 
@@ -57,11 +57,12 @@ pub fn notice(t: &'static Tokens, name: &str, phone: bool) -> Option<El> {
                 message: if data.is_some() { "Internal error" } else { "The agent closed the connection." }.into(),
                 code,
                 data,
+                raw: None,
                 details_open: open,
                 retry: Some("Retry"),
                 phone,
             },
-            Actions { details: Box::new(|_: &mut State| {}), retry: Box::new(|_: &mut State| {}), dismiss: Box::new(|_: &mut State| {}) },
+            Actions { details: Box::new(|_: &mut State| {}), retry: Box::new(|_: &mut State| {}), dismiss: Box::new(|_: &mut State| {}), fix: None },
         )
     };
     let details = serde_json::json!({ "details": "overloaded_error" });
@@ -94,9 +95,9 @@ fn limit(t: &Tokens, name: &str, phone: bool) -> Option<LimitDock> {
     let (title, body, scheduled, next) = match name {
         "limit" => (LIMIT, format!("{RESETS} Your draft is kept."), None, chosen(false)),
         "limit menu" => (LIMIT, format!("{RESETS} Your draft is kept."), None, chosen(true)),
-        "limit no room" => (LIMIT, format!("{RESETS} No other account has room left right now."), None, Next::NoRoom { add_account: true, resume: true }),
+        "limit no room" => (LIMIT, format!("{RESETS} No other account has room left right now."), None, Next::NoRoom { add_account: true, resume: true, passed: false }),
         "limit switching" => (LIMIT, format!("{RESETS} Your draft is kept."), None, Next::Switching("Work".into())),
-        "limit scheduled" => (LIMIT, format!("{RESETS} Your draft is kept."), Some(("14:05".to_owned(), false)), Next::None),
+        "limit scheduled" => (LIMIT, format!("{RESETS} Your draft is kept."), Some(("Continues at 14:05".to_owned(), false)), Next::None),
         "limit one account" => (
             LIMIT,
             format!("{RESETS} Switch to Work (12% used) and continue?"),
@@ -111,14 +112,14 @@ fn limit(t: &Tokens, name: &str, phone: bool) -> Option<LimitDock> {
         ),
         _ => return None,
     };
-    Some(LimitDock { key: "n".into(), at_limit: name != "near limit notice", title: title.into(), body: Some(body), scheduled, next, phone })
+    Some(LimitDock { key: "n".into(), at_limit: name != "near limit notice", title: title.into(), body: Some(body), scheduled, next, teammate: None, pick_ai: false, phone })
 }
 
 /// One of [`STRIPS`].
 pub fn strip(t: &'static Tokens, name: &str) -> El {
     match name {
-        "reconcile" => reconcile_notice(t, "r".into(), false, true, false, |_: &mut State| {}),
-        "waiting" => reconcile_notice(t, "r".into(), false, false, false, |_: &mut State| {}),
+        "reconcile" => reconcile_notice(t, "r".into(), false, true, None, false, |_: &mut State| {}),
+        "waiting" => reconcile_notice(t, "r".into(), false, false, None, false, |_: &mut State| {}),
         "browser" => session_strip(t, Strip::Browser, "s", false, false, false, |_: &mut State, _| {}),
         "computer" => session_strip(t, Strip::Comu, "s", false, false, false, |_: &mut State, _| {}),
         "reconnecting" => transport_pill(t, "p".into(), false, false),

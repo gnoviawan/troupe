@@ -257,6 +257,53 @@ fn retry_resends_the_last_user_prompt_not_a_subagent_wake() {
 }
 
 #[test]
+fn an_answer_to_a_post_of_the_hosts_offers_no_retry() {
+    for id in ["turn:crew-1", "switch-splice:old:turn:crew-1", "turn:codex-limit-1"] {
+        let mut rt = chat();
+        set(&mut rt, |s| {
+            // The notice after a limit is held back in a member's chat only.
+            if id.contains("limit") {
+                s.crew.members = vec![serde_json::from_value(json!({ "id": "mia", "name": "Mia", "chatId": "chat-1" })).expect("a member")];
+            }
+            let messages = s.session.chat.acp.messages.entry("chat-1".into()).or_default();
+            for (id, at) in [("turn:t0", 1.0), (id, 2.0)] {
+                let message = json!({ "id": id, "role": "user", "blocks": [{ "type": "text", "text": "From Nina" }], "streaming": false, "timestamp": at });
+                messages.push(serde_json::from_value(message).expect("a message"));
+            }
+        });
+        assert!(!rt.state.can_offer_retry("chat-1"), "{id}");
+        let sent = calls(&rt.state, WsRequestType::SendPrompt).len();
+        set(&mut rt, |s| s.retry_last_turn("chat-1"));
+        assert_eq!(calls(&rt.state, WsRequestType::SendPrompt).len(), sent, "{id}: it would go as the person's message");
+        set(&mut rt, |s| {
+            let session = s.session.chat.acp.sessions.get_mut("chat-1").expect("the chat");
+            session.status = SessionStatus::Error;
+            session.last_error = Some(Some("Error: agent crashed".into()));
+        });
+        assert!(!rt.state.can_retry_stopped("chat-1"), "{id}: nor after a crash");
+        // The chat can still be opened again, which sends nothing.
+        tap(&mut rt, "chat-error-chat-1-retry");
+        assert!(rt.state.session.chat.lifecycle_resume_for_test("chat-1").is_some(), "{id}");
+        assert!(!rt.state.session.chat.acp.is_retrying_crashed("chat-1"), "{id}");
+        assert_eq!(calls(&rt.state, WsRequestType::SendPrompt).len(), sent, "{id}");
+    }
+}
+
+#[test]
+fn an_ordinary_chat_keeps_retry_on_the_notice_after_a_limit() {
+    let mut rt = chat();
+    set(&mut rt, |s| {
+        let message = json!({ "id": "turn:codex-limit-1", "role": "user", "blocks": [{ "type": "text", "text": "Troupe moved this chat. Continue the task." }], "streaming": false, "timestamp": 1.0 });
+        s.session.chat.acp.messages.entry("chat-1".into()).or_default().push(serde_json::from_value(message).expect("a message"));
+    });
+    assert!(rt.state.can_offer_retry("chat-1"));
+    assert!(!rt.state.can_only_reopen("chat-1"));
+    let sent = calls(&rt.state, WsRequestType::SendPrompt).len();
+    set(&mut rt, |s| s.retry_last_turn("chat-1"));
+    assert_eq!(calls(&rt.state, WsRequestType::SendPrompt).len(), sent + 1, "the notice goes again");
+}
+
+#[test]
 fn live_retry_resends_the_turns_prompt_not_a_steer_into_it() {
     let mut rt = chat();
     set(&mut rt, |s| {

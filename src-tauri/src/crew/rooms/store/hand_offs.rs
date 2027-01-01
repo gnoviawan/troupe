@@ -14,7 +14,8 @@
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
 use super::{
-    change_turn, insert_turn, prune, read_turn, read_turn_row, word, Result, RoomStore, Scope,
+    change_turn, insert_turn, prune, read_turn, read_turn_row, word, works, Result, RoomStore,
+    Scope,
 };
 use crate::automation::model::wire_name;
 use crate::crew::rooms::model::{
@@ -153,7 +154,10 @@ impl RoomStore {
                 title: Some(ask.title.to_string()),
                 ask: Some(ask.message.to_string()),
                 retry_of: None,
+                work_id: None,
                 command_id: None,
+                routine: None,
+                may_pass: false,
             };
             let id = insert_turn(&tx, &new, now)?;
             if let Some(refused) = refused {
@@ -183,6 +187,28 @@ impl RoomStore {
     /// that has no hand-off yet.
     pub fn hand_offs_left(&self, turn: &Turn, hop_cap: u32) -> Result<u32> {
         Ok(Limits::read(&self.db.lock(), turn, hop_cap)?.left(turn))
+    }
+
+    /// The id of the member that waits for what `turn` answers: who handed over
+    /// the work it is on. `None` when no member does, or was told already, and
+    /// when the request reached its limit: the user is told then.
+    pub fn waits_for(&self, turn: &Turn) -> Result<Option<String>> {
+        let asker = self
+            .db
+            .lock()
+            .query_row(
+                "WITH RECURSIVE up(id) AS (
+                     SELECT ?1
+                     UNION SELECT entry.from_turn_id FROM entry JOIN up ON entry.id = up.id
+                         WHERE entry.cause = 'replies')
+                 SELECT from_member_id FROM entry WHERE id IN (SELECT id FROM up)
+                 AND cause = 'handoff' AND reported_to IS NULL
+                 AND request_id NOT IN (SELECT id FROM request WHERE capped IS NOT NULL)",
+                params![turn.id],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()?;
+        Ok(asker.flatten())
     }
 
     /// The row of the turn `chat_turn` that someone else than the engine
@@ -235,38 +261,24 @@ impl RoomStore {
     }
 
     /// Queues the turn that tells `asker`, as `target`, how its hand-offs
-    /// ended. `None` when there is nothing to tell any more.
+    /// ended. It is the next round when `asker` works at a job that goes on.
+    /// `None` when there is nothing to tell any more.
     pub fn queue_replies(&self, asker: &Turn, target: Target, now: i64) -> Result<Option<Turn>> {
         let db = self.db.lock();
         let tx = db.unchecked_transaction()?;
         if askers_to_tell(&tx, Some(&asker.id))?.is_empty() {
             return Ok(None);
         }
-        let (hop, hop_cap) = tx.query_row(
-            &format!(
-                "{BELOW} SELECT MAX(hop), (SELECT hop_cap FROM request WHERE id = ?2) FROM entry
-                 WHERE id IN (SELECT id FROM below) AND state <> 'refused'"
-            ),
-            params![asker.id, asker.request_id],
-            |row| Ok((row.get(0)?, row.get::<_, Option<u32>>(1)?)),
-        )?;
+        let work = works::next_round_of(&tx, asker)?;
+        let (hop, hop_cap) = hops_after(&tx, asker)?;
         let new = NewTurn {
-            group_id: asker.group_id.clone(),
-            request_id: asker.request_id.clone(),
-            target,
-            from_turn_id: Some(asker.id.clone()),
-            from_member_id: Some(asker.member_id.clone()),
-            from_member_name: Some(asker.member_name.clone()),
-            from_chat_turn_id: asker.chat_turn_id.clone(),
-            cause: Cause::Replies,
-            hop,
-            hop_cap: hop_cap.unwrap_or(asker.hop_cap),
-            title: None,
-            ask: None,
-            retry_of: None,
-            command_id: None,
+            work_id: work.as_ref().map(|work| work.id.clone()),
+            ..NewTurn::after(asker, target, hop, hop_cap)
         };
         let id = insert_turn(&tx, &new, now)?;
+        if let Some(work) = work {
+            works::begin_round(&tx, work, &id, now)?;
+        }
         prune(&tx, asker.group_id.as_deref())?;
         let queued = read_turn(&tx, &id)?;
         tx.commit()?;
@@ -314,6 +326,7 @@ impl RoomStore {
                     .to_string(),
                 id,
             ),
+            Scope::Job { work, .. } => return self.forget_job(work),
             // Their rows go, or their members do.
             Scope::Group(_) | Scope::All => return Ok(()),
         };
@@ -334,6 +347,10 @@ impl RoomStore {
             ),
             Scope::Request(id) => Ok(turn.request_id == id),
             Scope::Group(id) => Ok(turn.group_id.as_deref() == Some(id)),
+            Scope::Job { work, .. } => {
+                let turns = self.turns_of_job(work)?;
+                Ok(turns.iter().any(|its| its.id == turn.id))
+            }
             Scope::All => Ok(true),
         }
     }
@@ -455,7 +472,7 @@ impl RoomStore {
             changed.extend(change_turn(
                 &tx,
                 &id,
-                "can_continue = 0, waiting = NULL,
+                "can_continue = 0, waiting = NULL, waits_for = NULL,
                  finished_at = CASE state WHEN 'queued' THEN ?3 ELSE finished_at END,
                  state = CASE state WHEN 'queued' THEN 'stopped' ELSE state END",
                 "can_continue",
@@ -497,6 +514,7 @@ impl RoomStore {
             };
             hand_off.state = last.state;
             hand_off.reason = last.reason;
+            hand_off.times = last.times;
             hand_off.started_at = last.started_at;
             if last.text.is_some() {
                 hand_off.text = last.text;
@@ -558,16 +576,19 @@ impl RoomStore {
 }
 
 /// `turn` was claimed: what it tells about is decided, and with it its hop.
-/// A replies turn that has nothing to tell is stopped.
-pub(super) fn begin_report(tx: &Transaction<'_>, turn: &Turn) -> Result<()> {
+/// A replies turn that has nothing to tell is stopped, unless it is a round.
+pub(super) fn begin_report(tx: &Transaction<'_>, turn: &Turn, now: i64) -> Result<()> {
     let taken = take(tx, turn)?;
     if turn.cause != Cause::Replies {
         return Ok(());
     }
     if taken == 0 {
+        if turn.work_id.is_some() {
+            return Ok(());
+        }
         tx.execute(
-            "UPDATE entry SET state = 'stopped', finished_at = started_at WHERE id = ?1",
-            params![turn.id],
+            "UPDATE entry SET state = 'stopped', finished_at = ?2 WHERE id = ?1",
+            params![turn.id, now],
         )?;
         return Ok(());
     }
@@ -581,6 +602,20 @@ pub(super) fn begin_report(tx: &Transaction<'_>, turn: &Turn) -> Result<()> {
         params![turn.id, turn.request_id],
     )?;
     Ok(())
+}
+
+/// The hops of a turn that goes on with `turn` and all it led to: how many
+/// there were, and how many there may be.
+pub(super) fn hops_after(db: &Connection, turn: &Turn) -> Result<(u32, u32)> {
+    let (hop, hop_cap) = db.query_row(
+        &format!(
+            "{BELOW} SELECT MAX(hop), (SELECT hop_cap FROM request WHERE id = ?2) FROM entry
+             WHERE id IN (SELECT id FROM below) AND state <> 'refused'"
+        ),
+        params![turn.id, turn.request_id],
+        |row| Ok((row.get(0)?, row.get::<_, Option<u32>>(1)?)),
+    )?;
+    Ok((hop, hop_cap.unwrap_or(turn.hop_cap)))
 }
 
 /// Has `turn` tell about every hand-off that is its to tell and that is
@@ -679,7 +714,7 @@ pub(super) fn give_back(tx: &Transaction<'_>, turn: &Turn, now: i64) -> Result<(
     }
     if matches!(turn.cause, Cause::Handoff | Cause::Replies) && is_capped(tx, &turn.request_id)? {
         tx.execute(
-            "UPDATE entry SET state = 'stopped', waiting = NULL, finished_at = ?2 WHERE id = ?1",
+            "UPDATE entry SET state = 'stopped', waiting = NULL, waits_for = NULL, finished_at = ?2 WHERE id = ?1",
             params![turn.id, now],
         )?;
     }
@@ -704,7 +739,7 @@ fn cap(tx: &Transaction<'_>, request: &str, limit: Refused, now: i64) -> Result<
         dropped.extend(change_turn(
             tx,
             &id,
-            "state = 'stopped', waiting = NULL, finished_at = ?3",
+            "state = 'stopped', waiting = NULL, waits_for = NULL, finished_at = ?3",
             "state = 'queued'",
             &[&now],
         )?);

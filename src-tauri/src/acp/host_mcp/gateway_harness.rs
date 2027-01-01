@@ -59,6 +59,7 @@ impl Harness {
                     session_id: provisional,
                     agent_id,
                     cards: false,
+                    member: false,
                 }
             })
             .collect();

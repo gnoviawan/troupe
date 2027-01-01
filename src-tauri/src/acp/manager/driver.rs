@@ -374,6 +374,17 @@ pub(super) async fn handle_session_notification(
             return Ok(());
         }
     }
+    // Before it is recorded: the host did that when it sent the prompt.
+    if state
+        .lock()
+        .is_copy_of_prompt(&session_id, &notification.update)
+    {
+        log::debug!(
+            "[acp] session {}: dropped the agent's copy of a prompt",
+            crate::logging::redact_session_id(&session_id)
+        );
+        return Ok(());
+    }
     // Antigravity reports a used-up quota as turn text. Mark the session so
     // the turn's end becomes a plan-limit error (`command_loop`).
     if state
@@ -834,29 +845,51 @@ pub(super) async fn drive_connection(
                         _cx| {
                 let agent_client_protocol::schema::v1::RequestPermissionRequest {
                     session_id,
-                    tool_call,
+                    mut tool_call,
                     options,
+                    meta,
                     ..
                 } = request;
                 let session_string = perm_state.lock().chat_session_for(session_id.0.as_ref());
                 let crew = crate::crew::installed();
                 // A member's `subagent_start` children resolve through their
                 // parent and root chat, so the always-asks guard holds for them.
-                let member_id = crew.as_ref().and_then(|store| {
-                    let chats = perm_state.lock().crew_chat_candidates(session_id.0.as_ref());
-                    store.member_for_chats(&chats)
-                }).map(|id| id.to_string());
+                let chats = perm_state.lock().crew_chat_candidates(session_id.0.as_ref());
+                let member_id = crew.as_ref().and_then(|store| store.member_for_chats(&chats)).map(|id| id.to_string());
+                // Looked at after the member: one let go in between counts.
+                let member_left = member_id.is_none() && crew.as_ref().is_some_and(|store| store.member_left(&chats));
+                let place_asks = crew.as_ref().is_some_and(|store| chats.iter().any(|chat| store.asks_for_its_place(chat)));
+                let is_own_idea = crew.as_ref().is_some_and(|store| chats.iter().any(|chat| store.is_for_own_ideas(chat)));
+                let for_a_teammate = crew.as_ref().is_some_and(|store| chats.iter().any(|chat| store.asks_without_a_turn(chat)));
                 // The turn that began the work: a sub-agent's own, or that of
                 // what the chat does or did last, for the host goes on with a
                 // turn under other ids and work outlives its turn.
-                let (child_work, active) = {
+                let (child_work, beside, active) = {
                     let state = perm_state.lock();
-                    (state.subagent_work(session_id.0.as_ref()), state.active_turn_id(&session_string))
+                    let session = session_id.0.as_ref();
+                    (state.subagent_work(session), state.works_beside(session), state.active_turn_id(&session_string))
                 };
-                let child_asks = child_work.as_deref().is_some_and(crate::crew::rooms::asks_first);
+                // It asks when any work asks that it may be doing.
+                let child_asks = child_work.iter().chain(&beside).any(|turn| crate::crew::rooms::must_ask(turn));
                 let turn_id = child_work.or_else(|| crate::crew::rooms::work_turn(&session_string, active));
-                let asks_first = member_id.is_some() && turn_id.as_deref().is_some_and(crate::crew::rooms::asks_first);
-                let (kind, tool_name, title, mut guard_context) = perm_state.lock().crew_tool_details(session_id.0.as_ref(), &tool_call);
+                // Without a look at what the user wrote on their phone, and with it.
+                let asks_anyway = member_id.is_some()
+                    && (place_asks || turn_id.is_none() && for_a_teammate
+                        || turn_id.iter().chain(&beside).any(|turn| crate::crew::rooms::asks_first(turn)));
+                let unseen = turn_id.iter().chain(&beside).find_map(|turn| crate::crew::rooms::unseen_in(turn))
+                    .or_else(|| crate::crew::rooms::unseen_without_a_turn(&session_string))
+                    .filter(|_| member_id.is_some());
+                let asks_first = asks_anyway || unseen.is_some();
+                let (kind, tool_name, title, mut guard_context) = {
+                    let mut state = perm_state.lock();
+                    state.note_crew_question(session_id.0.as_ref(), meta.as_ref(), &tool_call);
+                    state.crew_tool_details(session_id.0.as_ref(), &tool_call)
+                };
+                guard_context.began_alone = member_id.is_some()
+                    && (is_own_idea || beside.iter().any(|turn| crate::crew::rooms::may_be_alone(turn, for_a_teammate))
+                        || turn_id.as_deref().map_or_else(crate::crew::rooms::cannot_tell_work, crate::crew::rooms::began_alone));
+                guard_context.on_phone = turn_id.iter().chain(&beside).any(|turn| crate::crew::rooms::began_on_phone(turn));
+                guard_context.unseen = unseen.map(|talk| crate::crew::approvals::BecauseUnseen { talk, asks_anyway });
                 guard_context.own_tool = crate::crew::host_tools::never_asks(tool_call.meta.as_ref());
                 let kind = kind.and_then(|k| serde_json::to_value(k).ok()).and_then(|v| v.as_str().map(str::to_string));
                 let raw_title = title.unwrap_or_default();
@@ -882,10 +915,26 @@ pub(super) async fn drive_connection(
                     always_asks: None,
                     rule_id: None,
                     beyond_offer: false,
+                    found: Default::default(),
+                    unseen: None,
                     state: crate::crew::requests::RequestState::Pending,
                     answer: None,
                     resolved_at: None,
                 };
+                // Before anybody is told of it. The host's own tools send
+                // nothing to anybody.
+                if let Some(store) = crew.as_ref().filter(|_| crew_request.member_id.is_some() && !guard_context.own_tool) {
+                    let asked = perm_state.lock().crew_arguments(session_id.0.as_ref(), &tool_call);
+                    crew_request.found = if asked.are_gone {
+                        log::warn!("[crew-approvals] the arguments of a call are gone, so it asks without a look into them");
+                        crate::crew::check::Found::unread()
+                    } else {
+                        store.look_into(&crew_request, asked.arguments.as_ref())
+                    };
+                    guard_context.looks_wrong = crew_request.found.needs_screen();
+                    // After that, so a rule lets a call with a picture through.
+                    store.name_files(&mut crew_request, asked.arguments.as_ref());
+                }
                 // Crew policy is authoritative: a guard refusal must not fall
                 // through to a profile's broader auto-approval policy.
                 let approved = if crew_request.member_id.is_some() {
@@ -898,9 +947,9 @@ pub(super) async fn drive_connection(
                             None
                         }
                     })
-                } else if child_asks {
-                    // Its member was let go since, and a group's work still
-                    // asks, whatever the sub-agent's profile says.
+                } else if member_left || child_asks {
+                    // Work of a member who was let go asks, whatever the
+                    // sub-agent's profile says.
                     None
                 } else {
                     perm_state.lock().auto_approval(session_id.0.as_ref(), &tool_call, &options)
@@ -987,12 +1036,24 @@ pub(super) async fn drive_connection(
                 crew_request.request_id = request_id.clone();
                 crew_request.state = crate::crew::requests::RequestState::Pending;
                 crew_request.resolved_at = None;
+                if crew_request.member_id.is_some() {
+                    perm_state.lock().fill_in_arguments(session_id.0.as_ref(), &mut tool_call);
+                }
                 crew_request.attach_draft(tool_call.fields.raw_input.as_ref());
                 // History only: a ledger failure never keeps the card from the
                 // user. A turn that ended between registering and recording
                 // drained an id the ledger did not hold yet; expire it now.
                 if let Some(store) = &crew {
+                    // What a group's chat asks in late work shows there, not at
+                    // the turn that ended.
+                    if let Some(entry) = crate::crew::rooms::shown_in(&session_string) {
+                        store.requests.show_in(&request_id, entry);
+                    }
+                    if crew_request.member_id.is_some() {
+                        store.requests.keep_checks(&request_id, guard_context);
+                    }
                     store.requests.record_delivery(crew_request, || perm_state.lock().has_pending_permission(&request_id));
+                    store.look_at_files(&request_id);
                 }
                 let event = events::PermissionRequestEvent {
                     agent_id: perm_agent_id.clone(),

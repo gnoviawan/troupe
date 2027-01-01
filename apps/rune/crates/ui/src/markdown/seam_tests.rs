@@ -41,6 +41,28 @@ fn texts(whole: bool) -> Vec<String> {
         .collect()
 }
 
+fn reply(s: &&'static str, _: &mut Cx<&'static str>) -> El {
+    prose(theme::tokens("termul", true), "reply", s, false, &Hooks::<&'static str>::default())
+}
+
+#[test]
+fn what_follows_a_table_stands_as_far_away_as_after_a_paragraph() {
+    // As the toolkit has them after a paragraph: 12, or the heading's own space when that is more.
+    for (words, space) in [
+        ("| A |\n| --- |\n| cell |\n\n## Next\n", 24.0),
+        ("| A |\n| --- |\n| cell |\n\n### Next\n", 20.0),
+        ("| A |\n| --- |\n| cell |\n\nNext\n", 12.0),
+        ("| A |\n| --- |\n| cell |\n\n- one\n- two\n", 12.0),
+    ] {
+        let mut rt = Runtime::new(words, reply, (760.0, 900.0), Env::new(true, 1.0));
+        rt.frame(1.0 / 30.0);
+        let all = rt.elements();
+        let [table, next] = ["seg0", "seg1"].map(|key| all.iter().find(|e| e.key.as_deref() == Some(key)).expect("a segment").rect);
+        let got = next[1] - table[1] - table[3];
+        assert!((got - space).abs() < 0.6, "{got} after a table and not {space}: {words:?}");
+    }
+}
+
 #[test]
 fn code_segments_lay_out_as_one_document() {
     let (want, got) = (texts(true), texts(false));

@@ -126,6 +126,26 @@ fn every_ws_request_round_trips() {
             WsRequestType::DevicesRestore => drop(round_trip::<DevicesRestorePayload>(&label, body)),
             WsRequestType::DevicesForget => drop(round_trip::<DevicesForgetPayload>(&label, body)),
             WsRequestType::HttpInvoke => drop(round_trip::<HttpInvokeRequest>(&label, body)),
+            WsRequestType::CrewWorkAnswer => {
+                drop(round_trip::<CrewWorkAnswerPayload>(&label, body));
+            }
+            WsRequestType::CrewPageTry => drop(round_trip::<CrewPageTryPayload>(&label, body)),
+            WsRequestType::CrewPageLook => drop(round_trip::<CrewPageLookPayload>(&label, body)),
+            WsRequestType::CrewFolderAdd => {
+                drop(round_trip::<CrewFolderAddPayload>(&label, body));
+            }
+            WsRequestType::CrewFolderRemove => {
+                drop(round_trip::<CrewFolderRemovePayload>(&label, body));
+            }
+            WsRequestType::CrewProjectsSet => {
+                drop(round_trip::<CrewProjectsSetPayload>(&label, body));
+            }
+            WsRequestType::CrewMessengerConnect => {
+                drop(round_trip::<CrewMessengerConnectPayload>(&label, body));
+            }
+            WsRequestType::CrewMessengerSet => {
+                let _ = round_trip::<CrewMessengerSetPayload>(&label, body);
+            }
             WsRequestType::SshSessionRespondHostKey => {
                 drop(round_trip::<SshHostKeyAnswer>(&label, body));
             }
@@ -172,6 +192,19 @@ fn check_reply_payload(name: &str, label: &str, body: &Value) {
         }
         "watch" => drop(round_trip::<WsWatchReply>(label, body)),
         "mark_chat_read" => drop(round_trip::<ChatReadMarkReply>(label, body)),
+        "crew_work_answer" => drop(round_trip::<CrewWorkReply>(label, body)),
+        "crew_page_try" => drop(round_trip::<CrewPageTried>(label, body)),
+        "crew_routines" => {
+            let routines = body["routines"].as_array().into_iter().flatten();
+            for page in routines.filter_map(|routine| routine.get("page")) {
+                drop(round_trip::<CrewRoutinePage>(label, page));
+            }
+        }
+        "crew_folder_add" | "crew_folder_remove" => drop(round_trip::<CrewFolders>(label, body)),
+        "crew_projects_set" => drop(round_trip::<CrewProjects>(label, body)),
+        "crew_messenger_connect" | "crew_messenger_set" | "crew_messenger_disconnect" => {
+            drop(round_trip::<CrewMessengerReply>(label, body));
+        }
         "canvas_mount" => drop(round_trip::<WsCanvasMountReply>(label, body)),
         "http.invoke" => drop(round_trip::<HttpInvokeReply>(label, body)),
         _ => {}
@@ -207,6 +240,10 @@ fn every_ws_reply_round_trips() {
                 let known = WsErrorCode::ALL.iter().any(|known| known.as_str() == code);
                 let domain = code.bytes().all(|b| b.is_ascii_uppercase() || b == b'_');
                 assert!(known || domain, "{label}: unknown error code {code}");
+                let of_a_job = reply.err.details.as_ref();
+                if let Some(details) = of_a_job.filter(|_| code.starts_with("CREW_WORK_")) {
+                    round_trip::<CrewWorkReply>(&label, details);
+                }
             }
         }
     }
@@ -247,7 +284,10 @@ fn every_ws_event_round_trips() {
         let label = format!("ws-event {name}");
         round_trip::<WsServerFrame>(&label, frame);
         let event: WsEvent = round_trip(&label, frame);
-        assert_eq!(event.kind.as_str(), name);
+        // `user_prompt.knows` is one more `user_prompt`.
+        let kind = event.kind.as_str();
+        let variant = name.strip_prefix(kind).expect("named after its type");
+        assert!(variant.is_empty() || variant.starts_with('.'), "{label}");
         if event.kind == WsEventType::UserPrompt {
             round_trip::<UserPromptEvent>(&label, &event.payload);
         }
@@ -305,6 +345,11 @@ fn check_watch_body(name: &str, label: &str, body: &Value) {
         }
         agents if agents.starts_with("agents.delta.") => {
             drop(round_trip::<AgentsWatchDelta>(label, body));
+        }
+        "crew.works.state" => drop(round_trip::<CrewWorksWatchState>(label, body)),
+        "crew.works.delta" => drop(round_trip::<CrewWorksWatchDelta>(label, body)),
+        "crew.messenger.state" | "crew.messenger.delta" => {
+            drop(round_trip::<CrewMessengerWatchState>(label, body));
         }
         "ssh.state" => drop(round_trip::<SshWatchState>(label, body)),
         ssh if ssh.starts_with("ssh.delta.") => {
@@ -565,4 +610,131 @@ fn authenticate_reply_debug_redacts_credential() {
 fn p1b_push_contract_fixtures() {
     every_ws_request_round_trips();
     every_ws_reply_round_trips();
+}
+
+/// The chats of the members on the crew and of the ones who were let go.
+#[test]
+fn the_crew_view_names_every_chat_with_its_place() {
+    let frames = fixtures("ws-reply.json");
+    let view = &frames["crew_list.chats"]["payload"];
+    let list = |value: &Value| value.as_array().expect("a list").clone();
+    let mut places = Vec::new();
+    for member in list(&view["members"]) {
+        for chat in list(&member["chats"]) {
+            places.push(round_trip::<CrewMemberChat>("a member's chat", &chat).place);
+        }
+    }
+    assert_eq!(
+        places,
+        [
+            CrewPlace::Personal,
+            CrewPlace::Group {
+                id: "front-desk".into()
+            },
+            CrewPlace::Teammates,
+            CrewPlace::Initiative,
+            CrewPlace::Group {
+                id: "night-desk".into()
+            },
+        ]
+    );
+    for chat in list(&view["retainedChats"]) {
+        round_trip::<CrewRetainedChat>("a retained chat", &chat);
+    }
+}
+
+#[test]
+fn the_changes_of_notes_keep_every_field() {
+    let watch = fixtures("ws-watch.json");
+    let state = &watch["crew.remembered.state"]["state"]["changes"];
+    let delta = &watch["crew.remembered.delta"]["delta"]["changes"];
+    let mut changes = Vec::new();
+    for of in [state, delta] {
+        for change in of.as_array().expect("a list") {
+            changes.push(round_trip::<CrewRemembered>("a change of a note", change));
+        }
+    }
+    assert_eq!(changes[0].from.by, CrewNoteBy::Unclear);
+    assert_eq!(changes[0].text, None);
+    assert_eq!(changes[1].only_in, ["shop"]);
+    assert!(changes[2].undone && changes[2].rev > changes[1].rev);
+    let set = &fixtures("ws-request.json")["crew_remembered_set"]["payload"];
+    round_trip::<CrewRememberedSetPayload>("take a change back", set);
+}
+
+#[test]
+fn the_skills_of_members_keep_every_field() {
+    let watch = fixtures("ws-watch.json");
+    let skills = &watch["crew.skills.state"]["state"];
+    let skills = round_trip::<CrewSkills>("the skills", skills);
+    assert_eq!(skills.members[1].read_only, Some(true));
+    round_trip::<CrewSkills>("later skills", &watch["crew.skills.delta"]["delta"]);
+
+    let requests = fixtures("ws-request.json");
+    let request = |name: &str| &requests[name]["payload"];
+    round_trip::<CrewSkillPayload>("get", request("crew_skill_get"));
+    round_trip::<CrewSkillWritePayload>("write", request("crew_skill_write"));
+    round_trip::<CrewSkillSetPayload>("set", request("crew_skill_set"));
+    round_trip::<CrewSkillAnswerPayload>("answer", request("crew_skill_answer"));
+    round_trip::<CrewSkillUndoPayload>("undo", request("crew_skill_undo"));
+    let file = round_trip::<CrewSkillFilePayload>("file", request("crew_skill_file"));
+    let give = round_trip::<CrewSkillGivePayload>("give", request("crew_skill_give"));
+    round_trip::<CrewSkillPayload>("delete", request("crew_skill_delete"));
+
+    let replies = fixtures("ws-reply.json");
+    let reply = |name: &str| &replies[name]["payload"];
+    round_trip::<CrewSkillDetail>("a skill", reply("crew_skill_get"));
+    let changed = reply("crew_skill_get.file_changed");
+    let changed = round_trip::<CrewSkillDetail>("a file", changed);
+    assert!(file.seen.is_some() && file.seen == changed.file_hash);
+    round_trip::<CrewSkillDetail>("a written skill", reply("crew_skill_write"));
+    round_trip::<CrewMemberSkills>("a member", reply("crew_skill_set"));
+    round_trip::<CrewSkillOffer>("an answered offer", reply("crew_skill_answer"));
+    round_trip::<CrewSkillChange>("an undo", reply("crew_skill_undo"));
+    round_trip::<CrewSkillDetail>("a taken file", reply("crew_skill_file"));
+    let given = round_trip::<CrewSkillGiven>("given", reply("crew_skill_give"));
+    let to: Vec<_> = given.gifts.iter().map(|gift| &gift.member_id).collect();
+    assert_eq!(to, give.to.iter().collect::<Vec<_>>());
+    assert_eq!(given.gifts[0].on, Some(false));
+    assert!(given.gifts[0].change_id.is_some());
+    assert_eq!(given.gifts[1].state, CrewSkillGiftState::SameName);
+    assert_eq!(given.gifts[2].reason, Some(CrewSkillRefusal::Full));
+    round_trip::<CrewSkillChange>("a deleted skill", reply("crew_skill_delete"));
+    let details = |name: &str| &replies[name]["err"]["details"];
+    let refused = "crew_skill_write.changed_since";
+    let refused: CrewSkillRefused = round_trip(refused, details(refused));
+    assert!(refused.current.is_some());
+    let taken = "crew_skill_write.name_taken";
+    round_trip::<CrewSkillRefused>(taken, details(taken));
+}
+
+/// A host that is newer than the client may say a word the client never heard,
+/// and send a field it does not know. The rest of the list still shows.
+#[test]
+fn a_new_word_about_a_skill_does_not_cost_the_list() {
+    let watch = fixtures("ws-watch.json");
+    let mut newer = watch["crew.skills.state"]["state"].clone();
+    newer["changes"][0]["kind"] = "merged".into();
+    newer["changes"][1]["shared"] = true.into();
+    let offer = &mut newer["members"][0]["offers"][1];
+    offer["why"] = "tooFar".into();
+    offer["state"] = "asleep".into();
+    offer["text"]["steps"][0]["by"] = "teacher".into();
+
+    let skills: CrewSkills = serde_json::from_value(newer).expect("the list still parses");
+    assert_eq!(skills.changes[0].kind, CrewSkillChangeKind::Unknown);
+    assert_eq!(skills.changes[1].kind, CrewSkillChangeKind::Changed);
+    let offer = &skills.members[0].offers[1];
+    assert_eq!(offer.why, CrewSkillWhy::Unknown);
+    // Neither can be pressed, nor changed without asking.
+    assert_eq!(offer.state, CrewSkillOfferState::Gone);
+    assert_eq!(offer.text.steps[0].by, CrewSkillLineBy::User);
+}
+
+/// What a host from before the places wrote still reads.
+#[test]
+fn a_retained_chat_without_a_place_still_parses() {
+    let old = serde_json::json!({ "chatId": "s-1", "memberId": "ana", "home": null });
+    let chat: CrewRetainedChat = round_trip("an old retained chat", &old);
+    assert_eq!((chat.place, chat.name, chat.left_at), (None, None, None));
 }

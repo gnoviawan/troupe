@@ -11,7 +11,7 @@ use crate::glass::Float as _;
 use rune::{El, Shadow, col, row, text};
 use theme::Tokens;
 
-use super::{Close, centred_layer, scrim_animated, window_height};
+use super::{Close, above_card, centred_layer, scrim_animated, window_height};
 use crate::ThinBar as _;
 use crate::paint::{pad, shadows};
 use crate::type_::{TEXT_SM, sans};
@@ -38,10 +38,12 @@ pub struct Dialog {
     kind: DialogKind,
     title: String,
     title_icon: Option<El>,
+    header: Option<El>,
     eyebrow: Option<El>,
     description: Option<String>,
     body: Vec<El>,
     footer: Vec<El>,
+    stacked: bool,
     open: bool,
     width: f32,
     max_h: Option<f32>,
@@ -56,10 +58,12 @@ impl Dialog {
             kind: DialogKind::Dialog,
             title: title.into(),
             title_icon: None,
+            header: None,
             eyebrow: None,
             description: None,
             body: Vec::new(),
             footer: Vec::new(),
+            stacked: false,
             open: false,
             width: 512.0,
             max_h: None,
@@ -74,6 +78,13 @@ impl Dialog {
     /// A glyph before the title, as `DialogTitle`'s flex row carries (the bug report's).
     pub fn title_icon(mut self, icon: El) -> Self {
         self.title_icon = Some(icon);
+        self
+    }
+    /// The caller's own header in place of the title, the description and the ✕, on the popover
+    /// fill so a settings card inside it stands out. The title still names the dialog to
+    /// assistive tech, and the footer must offer the way out.
+    pub fn header(mut self, header: El) -> Self {
+        self.header = Some(header);
         self
     }
     /// A line above the title (a step line such as "Step 1 of 3"). It keeps clear of the ✕.
@@ -92,6 +103,12 @@ impl Dialog {
     /// A footer button, right-aligned in order (Cancel, then the action).
     pub fn footer(mut self, e: El) -> Self {
         self.footer.push(e);
+        self
+    }
+    /// The dialog of a phone: each button over the whole width, the action over Cancel. When the
+    /// screen is too low for it, the body scrolls between the header and the buttons.
+    pub fn stacked(mut self, on: bool) -> Self {
+        self.stacked = on;
         self
     }
     /// The widest the panel grows (`max-w-lg`, 512, by default).
@@ -142,10 +159,18 @@ impl Dialog {
         if let Some(d) = &self.description {
             header = header.child(text(d.clone()).key("description").font(TEXT_SM).color(c.muted_foreground).wrap());
         }
+        let own_header = self.header.is_some();
+        let header = self.header.unwrap_or(header);
         let fit = self.max_h.or_else(window_height);
         // A Rune border takes no room: 24 px of padding plus the 1 px border.
         let below = if self.footer.is_empty() { 25.0 } else { 16.0 };
-        let content = pad(col(), [25.0, 25.0, below, 25.0]).key("content").gap(16.0).child(header).children(self.body);
+        let (above, content) = if self.stacked {
+            let body = pad(col(), [16.0, 25.0, below, 25.0]).children(self.body);
+            (Some(pad(col(), [25.0, 25.0, 0.0, 25.0]).key("above").w_full().child(header)), body)
+        } else {
+            (None, pad(col(), [25.0, 25.0, below, 25.0]).child(header).children(self.body))
+        };
+        let content = content.key("content").gap(16.0);
         let mut panel = col()
             .key(format!("{}-dialog", self.key))
             .role(role)
@@ -154,16 +179,22 @@ impl Dialog {
             .w_full()
             .max_w(self.width)
             .radius(16.0)
-            .float_fill(t, c.card)
+            .float_fill(t, if own_header { c.popover } else { c.card })
             .border(1.0, c.border)
+            .children(above)
             .child(scrolled(t, content));
         if let Some(h) = fit {
-            panel = panel.max_h(h - 32.0);
+            panel = panel.max_h((h - above_card(self.width) - 16.0).max(0.0));
         }
         if !self.footer.is_empty() {
-            panel = panel.child(pad(row(), [0.0, 25.0, 25.0, 25.0]).key("footer").w_full().justify_end().gap(8.0).children(self.footer));
+            let footer = if self.stacked {
+                col().children(self.footer.into_iter().rev().map(|button| button.w_full().radius(10.0)))
+            } else {
+                row().justify_end().children(self.footer)
+            };
+            panel = panel.child(pad(footer, [0.0, 25.0, 25.0, 25.0]).key("footer").w_full().gap(8.0));
         }
-        if !alert {
+        if !alert && !own_header {
             // A 28 px ghost ✕, its 16 px glyph 17 in from the top and the right edge. Its hit box
             // is 40 with a mouse and 44 for a finger ([`super::close_button`]).
             let button = close.press(super::close_button(t, "Close", 28.0));
@@ -171,7 +202,7 @@ impl Dialog {
         }
         let panel = close.surface_outside(shadows(panel, &t.shadows.elevation_lg), !self.typed);
         layer.push(scrim_animated(t, format!("{}-scrim", self.key), c.overlay.alpha(SCRIM)).backdrop_blur(4.0));
-        layer.push(centred_layer(t, format!("{}-layer", self.key), panel));
+        layer.push(centred_layer(t, format!("{}-layer", self.key), panel, self.width));
     }
 }
 
@@ -381,7 +412,7 @@ impl ConfirmDialog {
             .child(scrolled(t, pad(words.key("content"), [20.0, 20.0, 16.0, 20.0])))
             .child(pad(col(), [0.0, 20.0, 20.0, 20.0]).w_full().child(footer.key("footer").w_full()));
         let card = match self.max_h.or_else(window_height) {
-            Some(h) => card.max_h(h - 32.0),
+            Some(h) => card.max_h((h - above_card(f32::MAX) - 16.0).max(0.0)),
             None => card,
         };
         let card = shadows(card, &[Shadow { spread: 0.5, color: c.popover_edge, ..Shadow::default() }, Shadow { y: 12.0, blur: 32.0, color: rune::Color::BLACK.alpha(0.6), ..Shadow::default() }]);
@@ -389,6 +420,6 @@ impl ConfirmDialog {
         layer.push(scrim_animated(t, format!("{}-scrim", self.key), c.overlay.alpha(SCRIM)).backdrop_blur(4.0));
         // The layer's 16 and 16 more: 32 in from the sides.
         let card = row().w_full().px(16.0).child(card);
-        layer.push(centred_layer(t, format!("{}-layer", self.key), card));
+        layer.push(centred_layer(t, format!("{}-layer", self.key), card, f32::MAX));
     }
 }

@@ -62,7 +62,7 @@ fn migrates_once_and_reopens_with_data() {
         .unwrap()
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 8);
+    assert_eq!(version, 11);
 }
 
 #[test]
@@ -844,7 +844,7 @@ fn a_row_this_build_cannot_read_is_left_out_and_left_as_it_is() {
     assert_eq!(ids(&store.list(None).unwrap()), ["good"]);
     assert_eq!(ids(&store.list(Some("crew:ana")).unwrap()), ["good"]);
     assert_eq!(store.count("crew:ana", None).unwrap(), 2);
-    assert_eq!(ids(&store.list_member_scopes().unwrap()), ["good"]);
+    assert_eq!(ids(&store.list_crew_scopes().unwrap()), ["good"]);
     assert!(matches!(
         store.claim_due(&"newer".to_string().into(), due, due),
         Err(StoreError::Json(_))
@@ -894,14 +894,14 @@ fn a_run_this_build_cannot_read_stops_no_other_run() {
     assert_eq!(parked[0].0.id.as_str(), "parked");
     let of_automation: Vec<Run> = store.list_runs(&a.id, 50).unwrap();
     assert_eq!(of_automation.len(), 2);
-    let of_members = store.list_member_runs(&RunFilter::default(), 50).unwrap();
+    let of_members = store.list_crew_runs(&RunFilter::default(), 50).unwrap();
     assert_eq!(of_members.len(), 2);
     // Those left out take no place on a page, wherever they stand.
     for limit in 0..4 {
         let page = store.list_runs(&a.id, limit).unwrap();
         assert_eq!(page, of_automation[..limit.min(2)]);
         let page = store
-            .list_member_runs(&RunFilter::default(), limit)
+            .list_crew_runs(&RunFilter::default(), limit)
             .unwrap();
         assert_eq!(page, of_members[..limit.min(2)]);
     }
@@ -959,4 +959,28 @@ fn a_delete_at_a_stale_revision_deletes_nothing() {
     assert_eq!(store.get(&a.id).unwrap(), Some(a.clone()));
     assert!(store.soft_delete_at(&a.id, a.revision, NOW).unwrap());
     assert!(!store.soft_delete_at(&a.id, a.revision, NOW).unwrap());
+}
+
+#[test]
+fn a_link_to_an_answer_outlives_a_restart_and_a_bad_one_hides_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("automations.sqlite");
+    let a = every_minute();
+    let from = serde_json::json!({ "by": "member", "at": 5, "chatId": "c", "turnId": "t" });
+    let from = serde_json::from_value(from).unwrap();
+    let store = AutomationStore::open(&path).unwrap();
+    store.create(&a, NOW).unwrap();
+    store.set_suggested_in(&a.id, &from).unwrap();
+    drop(store);
+
+    let link = |store: &AutomationStore| store.get(&a.id).unwrap().unwrap().suggested_in;
+    let reopened = AutomationStore::open(&path).unwrap();
+    assert_eq!(link(&reopened), Some(from));
+    drop(reopened);
+
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute("UPDATE automation SET suggested_in_json = '{\"by\":9}'", [])
+        .unwrap();
+    assert_eq!(link(&AutomationStore::open(&path).unwrap()), None);
 }

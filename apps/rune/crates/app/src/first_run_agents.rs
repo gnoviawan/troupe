@@ -21,6 +21,7 @@ use ui::type_::{TEXT_SM_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM, TEXT_XS_RELAXED};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
+use crate::crew::first_run::{Path, Step};
 use crate::first_run_view::{back, frame, touch};
 use crate::settings_accounts::Target;
 use crate::settings_agents::AgentsCall;
@@ -34,6 +35,8 @@ pub struct AgentsStep {
     pub show_all: bool,
     /// Rows running an install, by agent id, with the word they show meanwhile.
     pub busy: BTreeMap<String, String>,
+    /// Installs that failed, by agent id, with the host's words. Crew's step draws them.
+    pub failed: BTreeMap<String, String>,
     /// Rows whose "How to install" guide is open, by agent id.
     pub guides: BTreeSet<String>,
     /// A Codex or Antigravity sign-in waiting for its config's save (`await saveSupportedAgentConfig`).
@@ -42,6 +45,8 @@ pub struct AgentsStep {
     pub(crate) remember_after_save: Option<String>,
     /// The landing waiting for its pick's save (`landOnboarding` awaits it): the project it lands in.
     pub(crate) land_after_save: Option<Option<String>>,
+    /// Crew's Continue waiting for its pick's save: a hire names that config, so Master Crew waits.
+    pub(crate) meet_after_save: bool,
     /// Configs whose onboarding save is still out: present in `composer.agents` only optimistically.
     pub(crate) saving: BTreeSet<String>,
 }
@@ -68,6 +73,11 @@ fn provider_of(agent_id: &str) -> Option<Provider> {
         "antigravity-acp" => Some(Provider::Antigravity),
         _ => None,
     }
+}
+
+/// Whether Settings has the sign-in of this AI.
+pub(crate) fn has_accounts(agent_id: &str) -> bool {
+    provider_of(agent_id).is_some()
 }
 
 impl State {
@@ -99,7 +109,7 @@ impl State {
 
     /// `signIn.of`: a list still loading is Checking; a failed list or one with no default
     /// account says nothing, so the row stays Ready.
-    fn onboarding_sign_in(&self, agent_id: &str) -> Option<SignIn> {
+    pub(crate) fn onboarding_sign_in(&self, agent_id: &str) -> Option<SignIn> {
         let group = self.account_group(provider_of(agent_id)?);
         if group.loading && group.snapshot.is_none() {
             return Some(SignIn::Checking);
@@ -116,7 +126,7 @@ impl State {
     }
 
     /// `signIn.providerOf`: the default account a row's Sign in acts on.
-    fn onboarding_account(&self, agent_id: &str) -> Option<Target> {
+    pub(crate) fn onboarding_account(&self, agent_id: &str) -> Option<Target> {
         let provider = provider_of(agent_id)?;
         let account = default_account(self.account_group(provider).snapshot.as_ref()?)?;
         let id = account.get("id").and_then(Value::as_str)?.to_owned();
@@ -124,36 +134,43 @@ impl State {
         Some(Target { provider, id, name })
     }
 
-    fn onboarding_status(&self, entry: &SupportedEntry) -> rules::Status {
+    pub(crate) fn onboarding_status(&self, entry: &SupportedEntry) -> rules::Status {
         rules::status(entry, self.onboarding_sign_in(&entry.id))
     }
 
+    /// Install: the host installs the agent, and `onboarding_installed` settles it.
+    pub(crate) fn onboarding_install(&mut self, agent_id: &str) {
+        if self.first_run.agents_step.busy.contains_key(agent_id) {
+            return;
+        }
+        self.first_run.agents_step.failed.remove(agent_id);
+        self.first_run.agents_step.busy.insert(agent_id.to_owned(), "Installing…".to_owned());
+        self.command(WsRequestType::InstallAcpAgent, json!({ "agentId": agent_id }), Pending::Agents(AgentsCall::Onboarding(agent_id.to_owned())));
+    }
+
+    /// Sign in, on the default account of the agent's provider.
+    pub(crate) fn onboarding_open_sign_in(&mut self, agent_id: &str) {
+        let Some(target) = self.onboarding_account(agent_id) else { return };
+        // Codex and Antigravity sign in through their saved launch config
+        // (`saveSupportedAgentConfig` in `AgentSetupRow`); a failed save stops here.
+        if target.provider == Provider::Claude {
+            return self.accounts_sign_in(target);
+        }
+        if self.first_run.agents_step.sign_in_after_save.is_some() {
+            return;
+        }
+        match self.onboarding_save_config(agent_id, true) {
+            Saved::Already => self.accounts_sign_in(target),
+            Saved::Pending => self.first_run.agents_step.sign_in_after_save = Some(target),
+            Saved::Failed => {}
+        }
+    }
+
     /// A row's action.
-    fn onboarding_act(&mut self, agent_id: &str, act: Action, tx: &mut Tx) {
+    pub(crate) fn onboarding_act(&mut self, agent_id: &str, act: Action, tx: &mut Tx) {
         match act {
-            Action::Install => {
-                if self.first_run.agents_step.busy.contains_key(agent_id) {
-                    return;
-                }
-                self.first_run.agents_step.busy.insert(agent_id.to_owned(), "Installing…".to_owned());
-                self.command(WsRequestType::InstallAcpAgent, json!({ "agentId": agent_id }), Pending::Agents(AgentsCall::Onboarding(agent_id.to_owned())));
-            }
-            Action::SignIn => {
-                let Some(target) = self.onboarding_account(agent_id) else { return };
-                // Codex and Antigravity sign in through their saved launch config
-                // (`saveSupportedAgentConfig` in `AgentSetupRow`); a failed save stops here.
-                if target.provider == Provider::Claude {
-                    return self.accounts_sign_in(target);
-                }
-                if self.first_run.agents_step.sign_in_after_save.is_some() {
-                    return;
-                }
-                match self.onboarding_save_config(agent_id, true) {
-                    Saved::Already => self.accounts_sign_in(target),
-                    Saved::Pending => self.first_run.agents_step.sign_in_after_save = Some(target),
-                    Saved::Failed => {}
-                }
-            }
+            Action::Install => self.onboarding_install(agent_id),
+            Action::SignIn => self.onboarding_open_sign_in(agent_id),
             Action::GetRuntime(runtime) => {
                 if tx.open_url(runtime.help_url()).is_err() {
                     log::warn!("[onboarding] Could not open the {} download page", runtime.name());
@@ -192,12 +209,19 @@ impl State {
         let step = &mut self.first_run.agents_step;
         step.saving.clear();
         let (sign_in, remember, land) = (step.sign_in_after_save.take(), step.remember_after_save.take(), step.land_after_save.take());
+        let meet = std::mem::take(&mut step.meet_after_save);
         if result.is_ok() {
             if let Some(target) = sign_in {
                 self.accounts_sign_in(target);
             }
             if let Some(id) = remember {
                 self.onboarding_remember(id);
+            }
+        }
+        if meet {
+            match result {
+                Ok(()) => self.crew_step(Step::Meet),
+                Err(why) => self.toast_error("Could not save your AI", why),
             }
         }
         if let Some(project_id) = land {
@@ -229,6 +253,32 @@ impl State {
         false
     }
 
+    /// Crew's Continue: the picked agent is saved, then Master Crew opens. A failed save stays here,
+    /// because the host would not know the agent the hires name.
+    pub(crate) fn onboarding_crew_agent(&mut self, agent_id: &str) {
+        if self.first_run.agents_step.meet_after_save {
+            return;
+        }
+        let Some(entry) = self.onboarding_entries().into_iter().find(|e| e.id == agent_id) else { return };
+        if self.onboarding_status(&entry) != rules::Status::Ready {
+            return;
+        }
+        let id = entry.config.as_ref().map_or(entry.config_id.clone(), |c| c.id.clone());
+        log::info!("[onboarding] Agent chosen for the crew: {agent_id}");
+        self.first_run.agent = Some(id.clone());
+        match self.onboarding_save_config(agent_id, false) {
+            Saved::Already => {
+                self.onboarding_remember(id);
+                self.crew_step(Step::Meet);
+            }
+            Saved::Pending => {
+                self.first_run.agents_step.remember_after_save = Some(id);
+                self.first_run.agents_step.meet_after_save = true;
+            }
+            Saved::Failed => self.toast_error("Could not save your AI", "Try again."),
+        }
+    }
+
     /// An install from a row answered: the catalog reads again, so the row turns ready.
     pub(crate) fn onboarding_installed(&mut self, agent_id: &str, result: Result<Option<Value>, WsError>) {
         self.first_run.agents_step.busy.remove(agent_id);
@@ -239,6 +289,10 @@ impl State {
             }
             Err(e) => {
                 log::warn!("[onboarding] An agent install failed");
+                self.first_run.agents_step.failed.insert(agent_id.to_owned(), e.message.clone());
+                if self.first_run.crew.path != Path::Code {
+                    return;
+                }
                 let name = self.onboarding_entries().into_iter().find(|e| e.id == agent_id).map_or_else(|| agent_id.to_owned(), |e| e.agent_name);
                 self.toasts.push(self.now, ToastKind::Error, format!("Could not install {name}: {}", e.message), None);
             }
@@ -246,11 +300,22 @@ impl State {
     }
 }
 
-fn tone(t: Tone) -> StatusTone {
+pub(crate) fn tone(t: Tone) -> StatusTone {
     match t {
         Tone::Success => StatusTone::Success,
         Tone::Warning => StatusTone::Warning,
         Tone::Muted => StatusTone::Muted,
+    }
+}
+
+/// Which logo an entry wears.
+pub(crate) fn icon_data(entry: &SupportedEntry) -> ui::agent_icon::AgentIconData {
+    ui::agent_icon::AgentIconData {
+        agent_id: Some(entry.config_id.clone()),
+        template_id: Some(entry.id.clone()),
+        name: Some(entry.agent_name.clone()),
+        icon: entry.config.as_ref().and_then(|c| c.icon.clone()),
+        definition_icon: None,
     }
 }
 
@@ -259,26 +324,32 @@ fn agent_row(s: &State, t: &'static Tokens, entry: &SupportedEntry, chosen: bool
     let c = &t.colors;
     let status = s.onboarding_status(entry);
     let busy = s.first_run.agents_step.busy.get(&entry.id);
-    let word = busy.map_or_else(|| rules::word(status), |label| rules::Word::busy(label));
-    let selectable = status == rules::Status::Ready;
-    let icon_data = ui::agent_icon::AgentIconData {
-        agent_id: Some(entry.config_id.clone()),
-        template_id: Some(entry.id.clone()),
-        name: Some(entry.agent_name.clone()),
-        icon: entry.config.as_ref().and_then(|c| c.icon.clone()),
-        definition_icon: None,
+    let word = match busy {
+        Some(label) => rules::Word::busy(label),
+        None => rules::word(status),
     };
-    let tile = row().key("icon").size(32.0, 32.0).center().radius(8.0).fill(c.muted).child(crate::agent_icons::view(s, t, &icon_data, 16.0));
+    let selectable = status == rules::Status::Ready;
+    let tile = row()
+        .key("icon")
+        .size(32.0, 32.0)
+        .radius(8.0)
+        .fill(c.muted)
+        .center()
+        .child(crate::agent_icons::view(s, t, &icon_data(entry), 16.0));
+    let name = row()
+        .w_full()
+        .min_w(0.0)
+        .gap(4.0)
+        .child(text(entry.agent_name.clone()).font(TEXT_XS_MEDIUM).color(c.foreground).single_line().truncate());
     let words = col()
         .key("words")
         .grow(1.0)
         .min_w(0.0)
-        .child(text(entry.agent_name.clone()).font(TEXT_XS_MEDIUM).color(c.foreground).single_line().truncate())
+        .child(name)
         .child(text(rules::detail(entry, status)).key("detail").font(TEXT_XS).color(c.muted_foreground).single_line().truncate());
     let lead = row().key("lead").grow(1.0).min_w(192.0).gap(12.0).items_center().child(tile).child(words);
     let mut end = row().key("end").gap(12.0).items_center().child(status_word(t, "status", tone(word.tone), &word.label, word.pending));
-    let has_account = s.onboarding_account(&entry.id).is_some();
-    if let Some(act) = rules::action(status, busy.is_some(), has_account) {
+    if let Some(act) = rules::action(status, busy.is_some(), s.onboarding_account(&entry.id).is_some()) {
         let id = entry.id.clone();
         let variant = if matches!(act, Action::Install | Action::SignIn) { ButtonVariant::Secondary } else { ButtonVariant::Ghost };
         let mut button = Button::new(act.label()).variant(variant).size(ButtonSize::Xs).build(t).key(format!("onboarding-agent-action-{}", entry.id));
@@ -325,7 +396,7 @@ fn agent_row(s: &State, t: &'static Tokens, entry: &SupportedEntry, chosen: bool
     card
 }
 
-/// The step: its group of rows, then Back and Continue.
+/// Code's step (`AgentsStep.tsx`): its group of rows, then its way on.
 pub(crate) fn step(s: &State, t: &'static Tokens, phone: bool) -> El {
     let c = &t.colors;
     let ui = &s.first_run.agents_step;
@@ -333,8 +404,10 @@ pub(crate) fn step(s: &State, t: &'static Tokens, phone: bool) -> El {
     let saved: Vec<String> = s.session.composer.agents.iter().map(|a| a.id.clone()).collect();
     let (featured, rest) = rules::featured(&entries, &saved);
     let ready: Vec<&SupportedEntry> = entries.iter().filter(|e| s.onboarding_status(e) == rules::Status::Ready).collect();
-    let chosen = rules::chosen(&ready, s.first_run.agent.as_deref());
     let loading = ui.checking && entries.is_empty();
+    let picked = s.first_run.agent.as_deref();
+    let chosen = rules::chosen(&ready, picked);
+    let title = rules::heading(loading, ready.len());
     let check_again = Button::new("Check again")
         .variant(ButtonVariant::Ghost)
         .size(ButtonSize::Xs)
@@ -350,7 +423,7 @@ pub(crate) fn step(s: &State, t: &'static Tokens, phone: bool) -> El {
         .gap(12.0)
         .items_center()
         .justify_between()
-        .child(text(rules::heading(loading, ready.len())).key("onboarding-agents-heading").font(TEXT_SM_MEDIUM).color(c.foreground).role("heading"))
+        .child(text(title).key("onboarding-agents-heading").font(TEXT_SM_MEDIUM).color(c.foreground).role("heading"))
         .child(touch(check_again, phone));
     let body = if loading {
         row()
@@ -368,13 +441,12 @@ pub(crate) fn step(s: &State, t: &'static Tokens, phone: bool) -> El {
             .child(text("Looking for agents on this computer").font(TEXT_XS).color(c.muted_foreground))
             .child(status_word(t, "status", StatusTone::Muted, "Checking…", true))
     } else {
-        let mut list = col().key("onboarding-agents-list").w_full().gap(8.0).role("listbox").label("Agents");
         let visible = featured.iter().chain(if ui.show_all { rest.iter() } else { [].iter() });
-        for &i in visible {
+        let rows = visible.map(|&i| {
             let entry = &entries[i];
-            list = list.child(agent_row(s, t, entry, chosen.is_some_and(|c| c.config_id == entry.config_id), phone));
-        }
-        list
+            agent_row(s, t, entry, chosen.is_some_and(|c| c.config_id == entry.config_id), phone)
+        });
+        col().key("onboarding-agents-list").w_full().gap(8.0).children(rows).role("listbox").label("Agents")
     };
     let mut content = col().w_full().gap(12.0).child(head).child(body);
     if !rest.is_empty() {
@@ -407,18 +479,15 @@ pub(crate) fn step(s: &State, t: &'static Tokens, phone: bool) -> El {
     let next = chosen.map_or("Continue".to_owned(), |a| format!("Continue with {}", a.agent_name));
     let chosen_id = chosen.map(|a| (a.config_id.clone(), a.id.clone()));
     end = end.child(touch(
-        Button::new(next)
-            .size(ButtonSize::Sm)
-            .disabled(chosen.is_none())
-            .build(t)
-            .key("onboarding-continue")
-            .on_press(move |s: &mut State| {
-                if let Some((config_id, id)) = chosen_id.clone() {
+        Button::new(next).size(ButtonSize::Sm).disabled(chosen.is_none()).build(t).key("onboarding-continue").on_press(
+            move |s: &mut State| {
+                if let Some((config_id, id)) = &chosen_id {
                     log::info!("[onboarding] Agent chosen: {id}");
-                    s.first_run.agent = Some(config_id);
+                    s.first_run.agent = Some(config_id.clone());
                     s.leave_onboarding_step(StepOutcome::Completed);
                 }
-            }),
+            },
+        ),
         phone,
     ));
     let buttons = row().w_full().justify_between().items_center().child(back(t, 0, phone)).child(end);

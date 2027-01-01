@@ -1120,8 +1120,29 @@ function installPushBridge(global = globalThis) {
 
     let navigateListener = null;
     const pendingNavigations = [];
+    // The names of the pushes that came while this page was open, and the page's own notices for the
+    // same news. A browser does not replace the one with the other, although both have the same tag.
+    const MOST_NAMES = 100;
+    const come = new Set();
+    const shown = new Map();
+    const keepNewest = (names) => {
+        while (names.size > MOST_NAMES) names.delete(names.keys().next().value);
+    };
+    const pushCame = (id) => {
+        come.add(id);
+        keepNewest(come);
+        try { shown.get(id)?.close?.(); } catch {}
+        shown.delete(id);
+    };
 
     const bridge = {
+        hasCome(id) {
+            return come.has(id);
+        },
+        isShown(id, notice) {
+            shown.set(id, notice);
+            keepNewest(shown);
+        },
         detectJson() {
             return JSON.stringify(detect());
         },
@@ -1349,6 +1370,10 @@ function installPushBridge(global = globalThis) {
     const swContainer = global.navigator?.serviceWorker;
     if (swContainer && typeof swContainer.addEventListener === 'function') {
         swContainer.addEventListener('message', (event) => {
+            if (event?.data?.type === 'troupe:push-received' && typeof event.data.eventId === 'string') {
+                pushCame(event.data.eventId);
+                return;
+            }
             const target = parseNavigateMessage(event?.data);
             if (!target) return;
             const replyPort = event?.ports?.[0];

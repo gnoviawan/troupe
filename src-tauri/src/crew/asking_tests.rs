@@ -12,7 +12,7 @@ use super::super::chat_modes::ChatMode;
 use super::*;
 use crate::acp::chat_turn::{live_owner, owner_for_send};
 use crate::acp::claude_limit::real_loop_tests::{texts, Host};
-use crate::acp::limit_runtime::{relaunch, send_notice, Relaunch};
+use crate::acp::limit_runtime::{relaunch, send_notice, NotTaken, Relaunch};
 use crate::crew::requests::{ApprovalRequest, RequestState};
 use crate::crew::{chat::open_member_chat, installed_for_test, test_member};
 use crate::web::prompt_turn::{run_prompt_turn, PromptTurnError, PromptTurnRequest, TurnOrigin};
@@ -390,6 +390,46 @@ async fn an_own_turn_whose_modes_cannot_be_read_is_shown() {
     assert_eq!(not_set(), Some(missing));
 }
 
+/// A group's turn runs in the mode that asks most. Work nobody asked for does
+/// not run in one that is not known to ask about everything.
+#[tokio::test]
+async fn work_a_member_began_alone_needs_a_mode_that_is_known_to_ask() {
+    let id = "asking-alone";
+    let (store, chat) = member_in(id, &["default"]);
+    let member = store.state().member(id).unwrap().clone();
+    let (acp, _relay, _notices) = host_that_notices();
+    let agent = AgentId("asking-alone-agent".into());
+    acp.install_approval_test_agent(agent.clone(), &chat.0);
+    let runs = async |of: &str, modes: &[&str], asks_for: AsksFor| {
+        let offered: Vec<_> = modes.iter().map(|mode| json!({ "id": mode })).collect();
+        let modes = json!({ "currentModeId": modes.first(), "availableModes": offered });
+        let modes = Modes::read(of, Some(&modes), None);
+        let turn = Turn {
+            needs: Needs::AskingGroup,
+            asks_for: Some(asks_for),
+            opened: false,
+        };
+        let ready = store.prepare_chat(&acp, &member, &agent, &chat, Ok(modes), turn);
+        ready.await.map_err(|refusal| refusal.why)
+    };
+    let group = || AsksFor::Group("Launch".into());
+    let cases: [(&str, &[&str], bool); 6] = [
+        ("claude-acp", &["default", "acceptEdits"], true),
+        ("claude-acp", &["acceptEdits"], false),
+        ("claude-acp", &["house-rules"], false),
+        ("claude-acp", &[], false),
+        // The host does not know the agent, and a name proves nothing.
+        ("house-agent", &["ask"], false),
+        ("house-agent", &["default"], false),
+    ];
+    for (of, modes, is_known) in cases {
+        assert_eq!(runs(of, modes, group()).await, Ok(()), "{of} {modes:?}");
+        let alone = runs(of, modes, AsksFor::Alone).await;
+        let wanted = is_known.then_some(()).ok_or(CannotAskWhy::NotKnownToAsk);
+        assert_eq!(alone, wanted, "{of} {modes:?}");
+    }
+}
+
 /// Two turns at the same moment, while the agent takes its time to switch.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_group_and_an_own_turn_at_the_same_moment_do_not_swap_modes() {
@@ -511,7 +551,7 @@ fn the_view_names_what_an_unset_member_gets_on_each_agent() {
         json!({
             "antigravity-acp": { "level": "some", "mode": "default" },
             "claude-acp": { "level": "some", "mode": "default", "hooksOff": true },
-            "cline": { "level": "first", "mode": "act" },
+            "cline": { "level": "some", "mode": "act" },
             "codex-acp": { "level": "first", "mode": "read-only" },
             "cursor": { "level": "some", "mode": "ask" },
             "devin": { "level": "some", "mode": "ask" },
@@ -595,6 +635,70 @@ fn the_view_says_how_much_each_member_asks_in_an_asking_group() {
             "opencode": { "level": "never", "mode": "build" },
         } })
     );
+}
+
+/// A member has a chat of its own and one for its group. What the host saw in
+/// one of them says nothing about the other.
+#[test]
+fn what_a_member_does_for_a_group_does_not_change_what_its_own_chat_says() {
+    let mut ana = test_member("ana");
+    ana.created_at = 7;
+    ana.chat_id = Some("own".into());
+    let shop: CrewGroup =
+        serde_json::from_value(json!({ "id": "shop", "name": "Shop", "members": ["ana"] }))
+            .unwrap();
+    let mut state = CrewState {
+        members: vec![ana],
+        groups: vec![shop],
+        ..CrewState::default()
+    };
+    let asking = Asking::default();
+    let saw = |chat: &str, for_group: bool, mode: &str| {
+        let asks = asks(AskLevel::Some, mode);
+        let seen = Seen { chosen: None, asks };
+        asking.note(chat, for_group, seen);
+    };
+    let modes = |state: &CrewState| {
+        let view = asking.view(state);
+        let own = view.members["ana"].mode.clone();
+        (own, view.groups["shop"]["ana"].mode.clone())
+    };
+    saw("own", false, "own-turn");
+    saw("own", true, "group-turn");
+    let seen = |own: &str, group: &str| (own.to_string(), group.to_string());
+    let before = modes(&state);
+    assert_eq!(before.0, "own-turn");
+    assert_ne!(before.1, "group-turn", "its own chat is not the group's");
+
+    state.place_chats.push(crate::crew::place::PlaceChat {
+        chat_id: "for-shop".into(),
+        member_id: "ana".into(),
+        hire: 7,
+        place: Place::Group { id: "shop".into() },
+        opened_at: 1,
+        ended_at: None,
+        gone: false,
+        new_topic: false,
+    });
+    saw("for-shop", true, "shop-turn");
+    assert_eq!(modes(&state), seen("own-turn", "shop-turn"));
+    asking.forget("for-shop");
+    assert_eq!(modes(&state), before);
+
+    state.members[0].approvals = SubagentApprovals::AllowAll;
+    let not_set = |mode: &str| NotSet {
+        mode: None,
+        wanted: mode.to_string(),
+    };
+    asking.note_not_set("for-shop", Some(not_set("plan")));
+    asking.note_hooks("for-shop", true);
+    let view = asking.view(&state);
+    assert!(view.own_mode_not_set.is_empty() && view.hooks_still_off.is_empty());
+    asking.note_not_set("own", Some(not_set("edit")));
+    asking.note_hooks("own", true);
+    let view = asking.view(&state);
+    assert_eq!(view.own_mode_not_set["ana"], not_set("edit"));
+    assert_eq!(view.hooks_still_off, ["ana"]);
 }
 
 /// No mode of OpenCode asks about commands, so the member does not run, also
@@ -701,7 +805,7 @@ async fn an_option_that_turns_every_question_off_stops_the_turn_too() {
     crew.set("asking-cline", cline);
     let chat = crew.open("asking-cline", &env("false")).await;
     assert_eq!(crew.turn(&chat).await.unwrap(), "act");
-    assert_eq!(crew.asks("asking-cline"), asks(AskLevel::First, "act"));
+    assert_eq!(crew.asks("asking-cline"), asks(AskLevel::Some, "act"));
 
     let id = "asking-cline-auto";
     crew.set(id, cline);
@@ -719,6 +823,118 @@ async fn an_option_that_turns_every_question_off_stops_the_turn_too() {
     assert_eq!(crew.asks(id), asks(AskLevel::Never, "act"));
     crew.set(id, |member| member.approvals = SubagentApprovals::AllowAll);
     assert_eq!(crew.turn(&chat).await.unwrap(), "act");
+    crew.stop_agents().await;
+}
+
+/// The option was off before the turn. The agent turns it on when the host
+/// sets the mode.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_option_that_comes_on_with_the_switch_stops_the_turn() {
+    let Some(crew) = Crew::start().await else {
+        return;
+    };
+    let id = "asking-comes-on";
+    crew.set(id, |member| {
+        member.brain.agent_id = "cline".into();
+        member.approvals = SubagentApprovals::AllowAll;
+    });
+    let env = [
+        ("MOCK_MODES", "act;act,plan"),
+        ("MOCK_AUTO_APPROVE", "false"),
+        ("MOCK_SWITCH_APPROVES", "1"),
+    ];
+    let chat = crew.open(id, &env).await;
+    crew.set(id, |member| member.approvals = SubagentApprovals::Ask);
+    match crew.turn(&chat).await {
+        Err(PromptTurnError::CannotAsk(refusal)) => {
+            let option = "auto_approve".to_string();
+            assert_eq!(refusal.why, CannotAskWhy::OptionNeverAsks(option));
+        }
+        other => panic!("the turn was not refused: {other:?}"),
+    }
+    assert_eq!(crew.sent(&chat).await, 0);
+    crew.stop_agents().await;
+}
+
+/// Factory Droid answers a new value for an option without its options. The
+/// record of the chat has the value all the same, also when the agent named no
+/// options for the chat it reopened.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_option_answered_with_nothing_is_in_the_record_of_the_chat() {
+    let Some(crew) = Crew::start().await else {
+        return;
+    };
+    let id = "asking-droid-option";
+    crew.set(id, |member| {
+        member.brain.agent_id = "acp-registry:factory-droid".into();
+    });
+    let env = [
+        ("MOCK_MODES", "default;default,plan"),
+        ("MOCK_AUTO_APPROVE", "false"),
+        ("MOCK_OPTION_ACK", "bare"),
+        ("MOCK_RESUME_BARE", "1"),
+    ];
+    let chat = crew.open(id, &env).await;
+    let set = async |value: &str| {
+        let agent = owner_for_send(&crew.host.acp, &chat).await.unwrap();
+        let (acp, option) = (&crew.host.acp, "auto_approve".to_string());
+        let text = ConfigOptionValue::Text(value.into());
+        acp.set_config_option(&agent, chat.clone(), option, text)
+            .await
+            .unwrap();
+        crew.host.persistence.flush_session(&chat.0).await.unwrap();
+        let saved = crew.host.persistence.last_controls_async(&chat.0).await;
+        let options = saved.unwrap().unwrap().config_options.unwrap();
+        assert_eq!(options[0]["name"], "Auto-approve");
+        options[0]["currentValue"].clone()
+    };
+    for reopened in [false, true] {
+        if reopened {
+            crew.stop_agents().await;
+        }
+        assert_eq!(set("true").await, "true", "{reopened}");
+        let sent = crew.sent(&chat).await;
+        let error = crew.turn(&chat).await.unwrap_err().into_message();
+        assert!(error.contains("the option auto_approve"), "{error}");
+        assert_eq!(crew.sent(&chat).await, sent, "{reopened}");
+        assert_eq!(set("false").await, "false", "{reopened}");
+        assert_eq!(crew.turn(&chat).await.unwrap(), "default", "{reopened}");
+    }
+    crew.stop_agents().await;
+}
+
+/// The host does not take the member's mode for the one the chat is in when
+/// the agent refused it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_mode_the_agent_refused_for_a_new_chat_is_shown_and_tried_again() {
+    let Some(crew) = Crew::start().await else {
+        return;
+    };
+    let id = "asking-refused-at-start";
+    let hold = Hold::in_dir(crew.host.state().as_path());
+    let path = hold.0.to_string_lossy().to_string();
+    let env = [
+        (
+            "MOCK_MODES",
+            "default;default,acceptEdits,bypassPermissions",
+        ),
+        ("MOCK_SET_MODE_HOLD", path.as_str()),
+    ];
+    crew.set(id, just_does_it);
+    std::fs::write(hold.beside("fail"), "").unwrap();
+    let chat = crew.open(id, &env).await;
+    let not_set = || crew.store.view().asks.own_mode_not_set.get(id).cloned();
+    let refused = NotSet {
+        mode: Some("default".into()),
+        wanted: "bypassPermissions".into(),
+    };
+    assert_eq!(not_set(), Some(refused.clone()));
+    assert_eq!(crew.turn(&chat).await.unwrap(), "default");
+    assert_eq!(not_set(), Some(refused));
+
+    std::fs::remove_file(hold.beside("fail")).unwrap();
+    assert_eq!(crew.turn(&chat).await.unwrap(), "bypassPermissions");
+    assert_eq!(not_set(), None);
     crew.stop_agents().await;
 }
 
@@ -980,6 +1196,8 @@ fn accept_edit(store: &CrewStore, id: &str, chat: &SessionId) {
         always_asks: None,
         rule_id: None,
         beyond_offer: false,
+        found: Default::default(),
+        unseen: None,
         state: RequestState::Pending,
         answer: None,
         resolved_at: None,
@@ -987,7 +1205,7 @@ fn accept_edit(store: &CrewStore, id: &str, chat: &SessionId) {
     store.requests.insert(request).unwrap();
     let no = Some("no".to_string());
     store.requests.answer(id, no, None, Some("Hi")).unwrap();
-    assert!(store.requests.is_edit_queued(id));
+    assert_eq!(follow_up(store, id), "queued");
 }
 
 /// Wait until the edit of `id` is given up, and for as long as several more
@@ -1000,7 +1218,7 @@ async fn edit_is_given_up(store: &CrewStore, id: &str) {
 
 async fn edit_is_settled(store: &CrewStore, id: &str) {
     let began = std::time::Instant::now();
-    while store.requests.is_edit_queued(id) {
+    while follow_up(store, id) == "queued" {
         assert!(began.elapsed() < Duration::from_secs(10), "still queued");
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
@@ -1013,10 +1231,10 @@ fn follow_up(store: &CrewStore, id: &str) -> serde_json::Value {
     request["answer"]["followUp"].clone()
 }
 
-/// Nobody waits for the answer of a turn the host starts, so the chat says why
-/// it did not run. A client that sent the turn itself gets it as the reply.
+/// A client that sent the turn itself gets the refusal as the reply, and so does
+/// what sends the turn after an account limit: that tells the clients itself.
 #[tokio::test]
-async fn a_refused_turn_of_the_host_says_why_in_the_chat() {
+async fn a_refusal_that_someone_waits_for_is_not_said_in_the_chat_too() {
     let (_store, chat) = member_in("asking-told", &["yolo"]);
     let (acp, relay, notices) = host_that_notices();
     let agent = AgentId("asking-told-agent".into());
@@ -1025,13 +1243,33 @@ async fn a_refused_turn_of_the_host_says_why_in_the_chat() {
     let own = ask_for_mode(&agent, &chat, "own", TurnOrigin::User);
     let refused = run_prompt_turn(&acp, &relay, own).await;
     assert!(matches!(refused, Err(PromptTurnError::CannotAsk(_))));
-    assert!(notices.0.lock().is_empty());
 
     // This host does not know the work that the chat goes on with.
-    send_notice(&acp, &relay, &agent, &chat, "Go on", "claude-limit").await;
+    let taken = send_notice(&acp, &relay, &agent, &chat, "Go on", "claude-limit", None).await;
+    let Err(NotTaken::Refused(why)) = taken else {
+        panic!("the turn was not refused: {taken:?}");
+    };
     let words = "Troupe cannot tell which work this goes on with, so Member asking-told has to";
-    notices.are_one(&chat, words);
+    assert!(why.starts_with(words), "{why}");
+    assert!(notices.0.lock().is_empty());
     assert!(prompts.lock().is_empty());
+}
+
+/// Tried again, it would only be refused again, and a person can end this.
+#[tokio::test]
+async fn work_after_a_limit_does_not_wait_for_a_member_that_is_paused() {
+    let id = "asking-paused";
+    let (store, chat) = member_in(id, &["default"]);
+    let mut member = store.state().member(id).cloned().unwrap();
+    member.paused = true;
+    store.upsert_member(member, None).unwrap();
+    let (acp, relay, _notices) = host_that_notices();
+    let agent = AgentId("asking-paused-agent".into());
+    acp.install_scripted_agent(agent.clone(), &chat.0, vec![]);
+    let taken = send_notice(&acp, &relay, &agent, &chat, "Go on", "claude-limit", None).await;
+    let words = "Member asking-paused is paused. Resume Member asking-paused, then send a \
+                 message to continue.";
+    assert_eq!(taken, Err(NotTaken::Refused(words.to_string())));
 }
 
 /// An edited draft waits for a busy chat, but not for a member that cannot
@@ -1086,6 +1324,50 @@ async fn a_stopped_edit_is_never_sent_again() {
     assert!(asked.try_recv().is_err(), "it was tried again");
     assert_eq!(*prompts.lock(), 0);
     notices.are_one(&chat, PromptTurnError::STOPPED_MESSAGE);
+}
+
+/// The user refused what member `id` asked in `chat` and wants it looked at
+/// again.
+fn wants_another_look(store: &CrewStore, id: &str, chat: &SessionId) {
+    let request = json!({
+        "requestId": id, "agentId": "agent-gone", "sessionId": chat.0, "memberId": id,
+        "createdAt": 1, "toolCallId": "call", "title": "Send email", "preview": "",
+        "options": [{ "kind": "reject_once", "optionId": "no" }], "state": "pending",
+    });
+    let mut request: ApprovalRequest = serde_json::from_value(request).unwrap();
+    request.found = crate::crew::check::one_to_check();
+    store.requests.insert(request).unwrap();
+    store.requests.look_again(id).unwrap();
+    store.answered(id, Some("no".into())).unwrap();
+}
+
+/// A pause holds back what the crew starts by itself, and this is a person's
+/// press.
+#[tokio::test]
+async fn a_paused_member_looks_again_and_one_that_was_let_go_does_not() {
+    let id = "asking-look-paused";
+    let (store, chat) = member_in(id, &["default"]);
+    let mut member = store.state().member(id).cloned().unwrap();
+    member.paused = true;
+    store.upsert_member(member, None).unwrap();
+    let (acp, relay, _notices) = host_that_notices();
+    let agent = AgentId("asking-look-paused-agent".into());
+    let prompts = acp.install_scripted_agent(agent, &chat.0, vec![]);
+    wants_another_look(&store, id, &chat);
+    crate::crew::follow_up::queue_edit(&acp, &relay, &store, &chat.0);
+    edit_is_settled(&store, id).await;
+    assert_eq!(follow_up(&store, id), "delivered");
+    assert_eq!(prompts.lock().len(), 1);
+
+    let id = "asking-look-left";
+    let (store, chat) = member_in(id, &["default"]);
+    let agent = AgentId("asking-look-left-agent".into());
+    let prompts = acp.install_scripted_agent(agent, &chat.0, vec![]);
+    wants_another_look(&store, id, &chat);
+    store.let_go(id).unwrap();
+    crate::crew::follow_up::queue_edit(&acp, &relay, &store, &chat.0);
+    edit_is_given_up(&store, id).await;
+    assert!(prompts.lock().is_empty());
 }
 
 #[test]

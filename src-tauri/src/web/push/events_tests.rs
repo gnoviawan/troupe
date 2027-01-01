@@ -187,6 +187,29 @@ fn fan_out_and_pairing_publish_to_registered_listener() {
         .any(|(host, dev)| host == &auth.host().id && dev == &device.id));
 }
 
+/// What a member does for a group is told in the group.
+#[test]
+fn a_members_chat_for_a_group_pushes_only_what_waits_for_the_user() {
+    let chat = "chat-push-raka";
+    crate::crew::place::test_place_chat("push-raka", chat);
+    let listener = CaptureListener::new();
+    let dyn_listener: Arc<dyn Listener> = listener.clone();
+    events::register(&dyn_listener);
+
+    let sinks: Vec<Arc<dyn EventSink>> = vec![Arc::new(CaptureSink)];
+    let finished = json!({ "stopReason": "end_turn", "turnId": "push-raka-turn" });
+    fan_out(&sinks, Some(chat), EVENT_PROMPT_COMPLETE, &finished);
+    let asks = json!({ "requestId": "push-raka-asks" });
+    fan_out(&sinks, Some(chat), EVENT_PERMISSION_REQUEST, &asks);
+
+    let events = listener.events.lock();
+    let of_chat = events.iter().filter(|event| event.chat.as_deref() == Some(chat));
+    let of_chat: Vec<_> = of_chat
+        .map(|event| (event.kind, event.chat_title.as_deref()))
+        .collect();
+    assert_eq!(of_chat, [(Kind::PermissionNeeded, Some("Raka in Shop team"))]);
+}
+
 #[test]
 fn agent_event_sanitizes_and_truncates_oversized_chat_title_once() {
     let huge = format!("  \n\t{}  ", "A".repeat(100 * 1024));

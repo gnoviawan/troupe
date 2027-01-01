@@ -133,7 +133,7 @@ impl World {
         let mut messages = vec![message("reply", "agent", "reply")];
         let plain = chat(&messages);
         messages.extend(prompts.iter().enumerate().map(|(at, text)| message(&at.to_string(), "user", text)));
-        let entries = model::prompt_history::entries(&messages);
+        let entries = model::prompt_history::entries(&messages, false);
         let mut rt = chat(&messages);
         let mut edit = field::edit_of(&ui::composer::parse_display(&draft));
         edit.set_caret(edit.text.len());

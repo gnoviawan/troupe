@@ -63,6 +63,7 @@ fn a_strip_lays_out_112_point_tiles_that_share_one_viewer() {
                 open: Rc::new(|s: &mut S, images: Vec<ChatImage>, at| {
                     s.viewer = Some((at, images.len()))
                 }),
+                again: None,
                 cwd: None,
                 workspace: None,
                 clips: None,
@@ -136,6 +137,7 @@ fn hidden_image_destinations_still_open_the_viewer() {
                 open: Rc::new(|s: &mut S, images: Vec<ChatImage>, at| {
                     s.viewer = Some((at, images.len()))
                 }),
+                again: None,
                 cwd: None,
                 workspace: None,
                 clips: None,
@@ -181,6 +183,7 @@ fn a_reference_before_the_images_still_links() {
         let hooks = Hooks {
             chat_media: Some(ChatMedia {
                 open: Rc::new(|_: &mut (), _, _| {}),
+                again: None,
                 cwd: None,
                 workspace: None,
                 clips: None,

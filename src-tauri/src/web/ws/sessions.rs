@@ -46,6 +46,14 @@ pub(super) async fn handle_delete_session(
             "persisted history is unavailable",
         );
     };
+    if crate::crew::is_place_chat(&parsed.session_id) {
+        info!("[ws] delete_session refused: the host keeps this crew chat");
+        return WsReply::err_with_code(
+            id,
+            crate::crew::NOT_THE_PERSONAL_CHAT,
+            crate::crew::ONLY_THE_HOST_DELETES,
+        );
+    }
     if parsed.only_if_empty {
         // #2529: the empty-chat discard. A chat another client has sent to
         // stays; the reply says so and nothing else changes.
@@ -474,6 +482,13 @@ pub(super) async fn handle_record_agent_switch(
             id,
             WsErrorCode::Unsupported,
             "sessionId and toConfigId are required",
+        );
+    }
+    if crate::crew::is_place_chat(&parsed.session_id) {
+        return WsReply::err_with_code(
+            id,
+            crate::crew::NOT_THE_PERSONAL_CHAT,
+            crate::crew::ONLY_THE_HOST_WRITES,
         );
     }
     let Some(persistence) = relay.persistence() else {

@@ -219,7 +219,7 @@ impl TroupeMcpServer {
             read_only_hint = false,
             destructive_hint = false,
             idempotent_hint = false,
-            open_world_hint = false
+            open_world_hint = true
         )
     )]
     async fn start_thread(
@@ -249,7 +249,7 @@ impl TroupeMcpServer {
             read_only_hint = false,
             destructive_hint = false,
             idempotent_hint = false,
-            open_world_hint = false
+            open_world_hint = true
         )
     )]
     async fn send_to_thread(
@@ -274,7 +274,7 @@ impl TroupeMcpServer {
             read_only_hint = false,
             destructive_hint = true,
             idempotent_hint = true,
-            open_world_hint = false
+            open_world_hint = true
         )
     )]
     async fn cancel_thread(
@@ -319,7 +319,7 @@ impl TroupeMcpServer {
             read_only_hint = false,
             destructive_hint = true,
             idempotent_hint = false,
-            open_world_hint = false
+            open_world_hint = true
         )
     )]
     async fn respond_approval(

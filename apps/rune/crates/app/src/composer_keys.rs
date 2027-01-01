@@ -16,9 +16,31 @@ use crate::composer::Host;
 /// and the composer text that means "the recalled prompt, unedited".
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Browse {
-    nav: Nav,
-    entries: Vec<String>,
-    shown: String,
+    pub(crate) nav: Nav,
+    pub(crate) entries: Vec<String>,
+    pub(crate) shown: String,
+}
+
+/// A queued prompt's typed text (its display blocks, else its blocks), and whether it is
+/// text only, so Edit can take it back. A prompt recorded under other words cannot: Edit would
+/// send those words in its place.
+pub(crate) fn queued_text(item: &Value) -> (String, bool) {
+    let blocks = item
+        .get("displayBlocks")
+        .and_then(Value::as_array)
+        .or_else(|| item.get("blocks").and_then(Value::as_array));
+    let blocks = blocks.map(Vec::as_slice).unwrap_or_default();
+    let text = blocks
+        .iter()
+        .filter(|b| b.get("type").and_then(Value::as_str) == Some("text"))
+        .filter_map(|b| b.get("text").and_then(Value::as_str))
+        .collect();
+    let editable = !blocks.is_empty()
+        && item.get(model::acp::prompt::RECORD_DISPLAY) != Some(&Value::Bool(true))
+        && blocks
+            .iter()
+            .all(|b| b.get("type").and_then(Value::as_str) == Some("text"));
+    (text, editable)
 }
 
 impl State {
@@ -97,12 +119,13 @@ impl State {
             (draft.history.nav.clone(), draft.history.entries.clone())
         } else {
             let messages = self.session.chat.acp.messages.get(session).map(Vec::as_slice).unwrap_or_default();
-            (Nav::default(), prompt_history::entries(messages))
+            (Nav::default(), prompt_history::entries(messages, self.crew_chat_member(session).is_some()))
         };
         let Some(step) = prompt_history::step(&nav, &entries, direction, &current) else {
             return false;
         };
         let Some(text) = step.text else { return self.history_took(host) };
+        self.note_sent_before(host, &text);
         if !browsing {
             log::info!("[composer-prompt-history] browse started ({} prompts)", entries.len());
         } else if step.nav.index.is_none() {
@@ -164,7 +187,7 @@ impl State {
 /// The caret is collapsed on the first visual line (ArrowUp) or the last (ArrowDown) of the field
 /// keyed `field`, soft wraps and pills included. A field without a layout has hard lines only, as
 /// in React when it cannot measure.
-fn caret_on_edge_line(edit: &rune::TextEdit, field: &str, direction: Direction, tx: &Tx) -> bool {
+pub(crate) fn caret_on_edge_line(edit: &rune::TextEdit, field: &str, direction: Direction, tx: &Tx) -> bool {
     let (a, b) = edit.range();
     if a != b {
         return false;

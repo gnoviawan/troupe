@@ -4,6 +4,8 @@
 use serde_json::{Value, json};
 
 use super::history::{OpenId, SOURCE, text};
+use super::reuse_key::agent_reuse_key;
+use super::spawn_env::resolve_spawn_project;
 use super::{Effect, State, js};
 
 impl State {
@@ -20,6 +22,7 @@ impl State {
         if !self.open_current(&open) {
             return self.finish_open(id, None, fx);
         }
+        let of_crew = open.of_crew();
         let session_id = open.session_id;
         let agents = agents.unwrap_or_else(|message| {
             fx.push(Effect::warn(
@@ -28,6 +31,9 @@ impl State {
             ));
             Value::Null
         });
+        if let Some(open) = self.book.history.opens.get_mut(&id) {
+            open.list_failed = !agents.is_array();
+        }
         let config_id = open.payload.pointer("/metadata/agentConfigId");
         let lists = |agent: &Value, key: &str| {
             let ids = agent.get(key).and_then(Value::as_array);
@@ -38,11 +44,15 @@ impl State {
         let failed = |agent: &Value| {
             text(agent, "id").is_some_and(|id| self.agent_status.get(&id) == Some(&json!("error")))
         };
+        // One that went away since, or that is being stopped here, has the chat no longer.
+        let leaves = |agent: &Value| {
+            text(agent, "id").is_some_and(|id| open.disconnected.contains(&id) || self.book.stopping_agents.contains(&id))
+        };
         let owner = agents
             .as_array()
             .into_iter()
             .flatten()
-            .filter(|agent| lists(agent, "ownsSession") && !failed(agent))
+            .filter(|agent| lists(agent, "ownsSession") && !failed(agent) && !leaves(agent))
             .min_by_key(|agent| agent.get("configId") != config_id);
         if let Some(owner) = owner
             && let Some(agent_id) = text(owner, "id")
@@ -79,10 +89,39 @@ impl State {
                 session.agent_working = Some(working);
                 session.background_commands = Some(commands);
             }
+            if of_crew {
+                // The host chose its model, which no pick for another chat may change.
+                self.book.reopened.keep(&session_id);
+                if owner.get("configId") == config_id {
+                    self.name_crew_agent(&open.payload["metadata"], &session_id, &agent_id);
+                }
+            }
             if let Some(open) = self.book.history.opens.get_mut(&id) {
+                if of_crew {
+                    open.selection = None;
+                }
                 open.owner = Some(agent_id);
             }
         }
         self.find_history_agent(id, fx);
+    }
+
+    /// The host starts the agents of Crew, so nothing here says which agent it is: its name at a
+    /// sign-in and the options it is asked for come from this key.
+    fn name_crew_agent(&mut self, meta: &Value, session_id: &str, agent_id: &str) {
+        let config_id = js::string_of(meta.get("agentConfigId"));
+        let cwd = js::string_of(meta.get("cwd"));
+        let project = resolve_spawn_project(&self.book.projects, cwd.trim(), meta["projectId"].as_str());
+        let project_id = project.as_ref().and_then(|project| project["id"].as_str());
+        let scope = self.book.own_account_chats.contains(session_id).then_some(session_id);
+        let key = agent_reuse_key(&config_id, cwd.trim(), project_id, scope);
+        self.config_to_live_agent.insert(key, json!(agent_id));
+    }
+
+    /// A disconnect that arrives while the host is asked wins over its answer.
+    pub(crate) fn note_history_owner_disconnected(&mut self, agent_id: &str) {
+        for open in self.book.history.opens.values_mut() {
+            open.disconnected.insert(agent_id.to_owned());
+        }
     }
 }

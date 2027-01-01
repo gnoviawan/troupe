@@ -15,7 +15,7 @@ use crate::path_validation::strip_verbatim_prefix;
 /// Directory name under `~/.troupe`. Fixed for v1: there is no setting.
 pub const QUICK_CHATS_DIR_NAME: &str = "quick-chats";
 
-const TROUPE_DIR_NAME: &str = ".troupe";
+pub(crate) const TROUPE_DIR_NAME: &str = ".troupe";
 const MAX_CHAT_ID_BYTES: usize = 80;
 
 /// Why a client cwd is or is not a quick-chat folder.

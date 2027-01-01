@@ -10,6 +10,8 @@ use super::transcript::{split_read_only_guard, strip_handoff_preamble};
 use super::types::{ChatMessage, PlanEntry, Role};
 use super::wire_display::{SkillPaths, wire_blocks_to_display_with_skills};
 use super::{Effect, Env, State, js};
+use crate::crew_circles::Circles;
+use crate::notify::chat::is_failure;
 
 /// `ENDED_PROMPT_TURN_LIMIT`.
 const ENDED_PROMPT_TURNS: usize = 256;
@@ -23,6 +25,22 @@ pub struct PromptCompleteEvent {
     pub stop_reason: String,
     #[serde(default)]
     pub turn_id: Option<String>,
+    /// What went wrong, when something did.
+    #[serde(default)]
+    pub error: Option<Value>,
+}
+
+/// What is known of the turns of a chat that failed.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Failed {
+    /// How many left no turn-end notice: their error came first and closed them.
+    unnoted: u64,
+    /// Whether the last turn failed.
+    is_last: bool,
+    /// Whether that was because of the limit of its AI.
+    pub at_limit: bool,
+    /// The host stopped it, because its teammate did the same step again and again.
+    pub in_circles: Option<Circles>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -149,9 +167,9 @@ fn append_plan_snapshot(messages: &mut [ChatMessage], plan: &[PlanEntry]) {
 
 /// `normalizeUserMessageBlocks`: the read-only guard and a handoff preamble come off, and the
 /// wire framing of the prompt (skill paths, file markers, chat envelopes) reads as the chips
-/// the sender's bubble showed.
+/// the sender's bubble showed. What was typed on a phone has none of them.
 pub(crate) fn normalize_user_message(message: &mut ChatMessage) {
-    if message.role != Role::User {
+    if message.role != Role::User || crate::crew_via::is_elsewhere(message) {
         return;
     }
     let (guard, blocks) = split_read_only_guard(std::mem::take(&mut message.blocks));
@@ -221,6 +239,12 @@ pub(crate) fn finalize_streaming(messages: Option<&mut Vec<ChatMessage>>) {
     }
 }
 
+/// Whether the host began this turn to go on with the one before it, as its AI had reached a limit or
+/// a sub-agent of it reported.
+fn goes_on(turn_id: &str) -> bool {
+    ["claude-limit-", "codex-limit-", "antigravity-limit-", "subagent-wake-"].iter().any(|start| turn_id.starts_with(start))
+}
+
 impl State {
     /// `claimPromptTurnEnd`: true the first time a turn id ends.
     pub(crate) fn claim_turn_end(&mut self, turn_id: &str) -> bool {
@@ -233,6 +257,21 @@ impl State {
             ended.pop_front();
         }
         true
+    }
+
+    /// The host's id of the last turn of a chat that this client heard the end of. One with which the
+    /// host goes on with an answer counts to the turn that the answer began in.
+    #[must_use]
+    pub fn ended_turn(&self, session_id: &str) -> Option<&str> {
+        self.book.last_ended_turns.get(session_id).map(String::as_str)
+    }
+
+    /// The host's id of the turn that runs in a chat, whoever began it. See [`State::ended_turn`].
+    #[must_use]
+    pub fn running_turn(&self, session_id: &str) -> Option<&str> {
+        let own = self.book.active_wire_turns.get(session_id);
+        let turn = own.or_else(|| self.book.reconcile.others.get(session_id)).map(String::as_str);
+        if turn.is_some_and(goes_on) { self.ended_turn(session_id) } else { turn }
     }
 
     /// `lastErrorAfterStop`: a failed turn keeps the specific error an
@@ -293,10 +332,14 @@ impl State {
                 self.flush_next_queued_prompt(session_id, env, fx);
                 return;
             }
+            if !goes_on(turn_id) {
+                self.book.last_ended_turns.insert(session_id.to_owned(), turn_id.to_owned());
+            }
         }
         if self.settle_collector(session_id, Ok(event.stop_reason.clone())) {
             return;
         }
+        self.note_failure(&event);
         let live_plan = self.plans.get(session_id);
         let settled = live_plan.and_then(|plan| settle_running_plan(plan));
         if let (Some(live), Some(settled)) = (live_plan, settled) {
@@ -364,6 +407,61 @@ impl State {
             stop_reason: Some(event.stop_reason),
             turn_id,
         }));
+    }
+
+    /// An error ends the open turns of `session_id`, or of every chat of the agent. The end of each
+    /// follows, and finds its chat closed already.
+    pub(super) fn note_failing(&mut self, agent_id: &str, session_id: Option<&str>) {
+        let sessions = self.sessions.values();
+        let named = sessions.filter(|session| match session_id {
+            Some(id) => session.id == id,
+            None => session.agent_id == agent_id,
+        });
+        let busy = named.filter(|session| session.turn_busy());
+        self.book.failing.extend(busy.map(|session| session.id.clone()));
+    }
+
+    fn note_failure(&mut self, event: &PromptCompleteEvent) {
+        let id = event.session_id.as_str();
+        let is_closed = self.book.failing.remove(id)
+            && self.sessions.get(id).is_some_and(|session| !session.turn_busy());
+        let in_circles = event.error.as_ref().and_then(Circles::of);
+        if in_circles.is_none() {
+            self.leave_circles(id);
+        }
+        if !is_failure(Some(&event.stop_reason)) {
+            if let Some(failed) = self.book.failed.get_mut(id) {
+                failed.is_last = false;
+            }
+            return;
+        }
+        let code = event.error.as_ref().and_then(|error| error["providerCode"].as_str());
+        let failed = self.book.failed.entry(id.to_owned()).or_default();
+        failed.unnoted += u64::from(is_closed);
+        failed.is_last = true;
+        failed.at_limit = matches!(code, Some("provider_quota_exceeded" | "provider_session_limit"));
+        failed.in_circles = in_circles;
+    }
+
+    /// The chat went on since the host stopped a turn that went in circles, here or on another device,
+    /// so that is not how it stands any more.
+    pub(super) fn leave_circles(&mut self, session_id: &str) {
+        let Some(session) = self.sessions.get_mut(session_id) else { return };
+        if session.last_error_data.as_ref().and_then(Option::as_ref).and_then(Circles::of).is_some() {
+            session.last_error = Some(None);
+            session.last_error_code = Some(None);
+            session.last_error_data = None;
+        }
+    }
+
+    /// How the last turn of the chat failed. None when it ended well, or nobody here saw its end.
+    pub fn last_failure(&self, session_id: &str) -> Option<&Failed> {
+        self.book.failed.get(session_id).filter(|failed| failed.is_last)
+    }
+
+    /// How many turns of the chat ended without a turn-end notice.
+    pub fn unnoted_ends(&self, session_id: &str) -> u64 {
+        self.book.failed.get(session_id).map_or(0, |failed| failed.unnoted)
     }
 
     /// The deferred close `scheduleTurnEnd` runs: only the turn it was

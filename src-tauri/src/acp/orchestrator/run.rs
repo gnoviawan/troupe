@@ -71,6 +71,15 @@ pub(crate) enum StopOrigin {
     User,
     /// The root chat closed.
     ChatClosed,
+    /// A person stopped the job the run worked for (`stop_work.rs`).
+    JobStopped,
+}
+
+impl StopOrigin {
+    /// Nobody is told anything more of the run, however it ends.
+    pub(crate) const fn tells_nobody(self) -> bool {
+        matches!(self, Self::ChatClosed | Self::JobStopped)
+    }
 }
 
 impl RunEnd {
@@ -590,6 +599,8 @@ pub(crate) struct Starting {
     pub(crate) root: String,
     pub(crate) parent_agent: AgentId,
     pub(crate) parent_run: Option<RunId>,
+    /// The chat turn it is for.
+    pub(crate) work: WorkTurn,
     pub(crate) cancel: tokio_util::sync::CancellationToken,
 }
 

@@ -8,10 +8,12 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use model::acp::types::SessionStatus;
 use model::chat_activity::{ChatActivity, LiveState, live_state};
+use model::crew_requests::{Heard, unknown_command};
 use model::chats::Chat;
 use model::projects::Project;
 use model::workspace::Tab;
 use serde_json::Value;
+use troupe_protocol::ws::WsError;
 
 use crate::State;
 
@@ -26,8 +28,16 @@ const OUTPUT_QUIET: f64 = 2.0;
 pub struct Live {
     /// The host's chat records.
     pub activity: ChatActivity,
+    /// Whether the host has sent those records.
+    pub heard: Heard,
     /// When each terminal last printed, on the frame clock.
     pub output_at: BTreeMap<String, f64>,
+    /// Chats whose turn just ended, and when the frame clock first saw it (none until the next
+    /// tick). A Crew face stays happy for `model::crew_face::DONE_SECS` after.
+    pub turn_ended: BTreeMap<String, Option<f64>>,
+    /// When this window saw the last answer of each chat end (epoch ms). The chat list is told of a
+    /// chat when a turn begins, and Code goes by that order.
+    pub answered_at: BTreeMap<String, i64>,
 }
 
 /// `ProjectRowStatus`, plus the first needs-you chat the count opens.
@@ -49,14 +59,38 @@ impl State {
         let activity = &mut self.rail.live.activity;
         if let Some(state) = state {
             match activity.replace(state) {
-                Ok(n) => log::info!("[rail] chat activity state received for {n} chats"),
-                Err(e) => log::warn!("[rail] unreadable chat_activity state: {e}"),
+                Ok(n) => {
+                    self.rail.live.heard = Heard::Answer;
+                    log::info!("[rail] chat activity state received for {n} chats");
+                }
+                Err(e) => {
+                    self.rail.live.heard.refuse();
+                    log::warn!("[rail] unreadable chat_activity state: {e}");
+                }
             }
         }
-        if let Some(delta) = delta
-            && let Err(e) = activity.apply(delta)
-        {
-            log::warn!("[rail] unreadable chat_activity delta: {e}");
+        if let Some(delta) = delta {
+            let id = delta.get("sessionId").and_then(Value::as_str).map(str::to_owned);
+            let before = id.as_deref().and_then(|id| activity.get(id)).cloned();
+            if let Err(e) = activity.apply(delta) {
+                log::warn!("[rail] unreadable chat_activity delta: {e}");
+            } else if let Some(id) = id
+                && model::crew_face::turn_ended(before.as_ref(), activity.get(&id))
+            {
+                if before.is_some_and(|before| before.busy) {
+                    self.rail.live.answered_at.insert(id.clone(), crate::ids::now_ms() as i64);
+                }
+                self.rail.live.turn_ended.insert(id, None);
+            }
+        }
+    }
+
+    /// The host refused the watch. The link asks again unless the host does not know it.
+    pub(crate) fn chat_activity_refused(&mut self, error: &WsError) {
+        if error.code == "unsupported" || unknown_command(&error.code, &error.message) {
+            self.rail.live.heard = Heard::HasNone;
+        } else {
+            self.rail.live.heard.refuse();
         }
     }
 
@@ -71,7 +105,29 @@ impl State {
         let before = self.rail.live.output_at.len();
         self.rail.live.output_at.retain(|_, at| now < *at + OUTPUT_QUIET);
         let next = self.rail.live.output_at.values().copied().reduce(f64::min).map(|at| at + OUTPUT_QUIET);
-        (self.rail.live.output_at.len() != before, next)
+        let (ended, next_ended) = self.turn_ended_tick(now);
+        let next = [next, next_ended].into_iter().flatten().reduce(f64::min);
+        (self.rail.live.output_at.len() != before || ended, next)
+    }
+
+    /// Stamps newly ended turns and drops those past their happy moment: true when one went.
+    fn turn_ended_tick(&mut self, now: f64) -> (bool, Option<f64>) {
+        let ended = &mut self.rail.live.turn_ended;
+        for at in ended.values_mut() {
+            at.get_or_insert(now);
+        }
+        let before = ended.len();
+        ended.retain(|_, at| at.is_some_and(|at| now < at + model::crew_face::DONE_SECS));
+        let next = ended.values().flatten().copied().reduce(f64::min).map(|at| at + model::crew_face::DONE_SECS);
+        (ended.len() != before, next)
+    }
+
+    /// What a Crew member's home chat shows on its face.
+    pub(crate) fn crew_face_state(&self, chat_id: Option<&str>) -> model::crew_face::FaceState {
+        let Some(id) = chat_id else {
+            return model::crew_face::FaceState::Idle;
+        };
+        model::crew_face::FaceState::of_chat(self.rail.live.activity.get(id), self.rail.live.turn_ended.contains_key(id))
     }
 
     /// This client's own turn on a live chat, before the host echoes it back.
@@ -82,6 +138,10 @@ impl State {
     /// The chats on screen (`viewingSessionIds`): the open quick chat alone, none under its
     /// launcher, else every pane's active chat. A shown chat never shows its own unread dot.
     pub(crate) fn viewing(&self) -> BTreeSet<String> {
+        // Crew covers Code's tabs, and shows one chat at most.
+        if self.in_crew() {
+            return self.crew_viewed_chat().into_iter().collect();
+        }
         match &self.new_chat.quick {
             Some(crate::new_chat::QuickView::Chat(id)) => return BTreeSet::from([id.clone()]),
             Some(_) => return BTreeSet::new(),
@@ -151,7 +211,7 @@ impl State {
     }
 
     /// The chat's project: the host's record, else this client's session (`chatProjectId`).
-    fn chat_project(&self, session_id: &str) -> Option<String> {
+    pub(crate) fn chat_project(&self, session_id: &str) -> Option<String> {
         let record = self.rail.live.activity.get(session_id).and_then(|r| r.project());
         record.or_else(|| self.session.chat.acp.session_project_id(session_id)).map(str::to_owned)
     }

@@ -17,7 +17,7 @@ use theme::icons as i;
 use super::Lenses;
 use super::elicitation::{Field, Form, Hooks};
 use super::prompt_card::{Weight, answer, panel, small};
-use super::question_card::{Choice, Mark, choice, choices, folded, footer, header, no_choices, own_answer, page_button, prompt, resume_button, send, window_button};
+use super::question_card::{Choice, Mark, choice, choices, folded, footer, header, no_choices, own_answer, page_button, prompt, resume_button, send, submit_words, window_button};
 use crate::base::diff_stat_counts::tabular;
 use crate::type_::{TEXT_BASE, TEXT_SM};
 
@@ -187,12 +187,13 @@ pub fn steps(shape: &Shape, form: &Form) -> Vec<Step> {
 }
 
 /// `submitLabel`: "Submit N answers" once a batch of two or more has answers.
-pub fn submit_label(steps: &[Step]) -> String {
+pub fn submit_label(steps: &[Step], asker: Option<&str>) -> String {
     let answered = steps.iter().filter(|s| **s == Step::Answered).count();
     if steps.len() < 2 || answered == 0 {
-        return "Submit".into();
+        return submit_words(asker).into();
     }
-    format!("Submit {answered} {}", if answered == 1 { "answer" } else { "answers" })
+    let verb = if asker.is_some() { "Send" } else { "Submit" };
+    format!("{verb} {answered} {}", if answered == 1 { "answer" } else { "answers" })
 }
 
 /// Whether question `q` takes Other text: the request allows it, or the agent sent a companion.
@@ -327,9 +328,9 @@ impl<S: 'static> Ctx<S> {
     }
 }
 
-/// The question batch of request `id`, at the step `form` holds.
+/// The question batch of request `id`, at the step `form` holds, from `asker` when a teammate asks.
 #[allow(clippy::too_many_arguments)]
-pub fn stepper<S: 'static>(t: &'static Tokens, id: &str, shape: Shape, note: Option<String>, allow_other: bool, form: &Form, phone: bool, lenses: Lenses<S>, hooks: Hooks<S>) -> El {
+pub fn stepper<S: 'static>(t: &'static Tokens, id: &str, shape: Shape, note: Option<String>, allow_other: bool, form: &Form, phone: bool, lenses: Lenses<S>, hooks: Hooks<S>, asker: Option<&str>) -> El {
     let c = &t.colors;
     let total = shape.questions.len();
     let index = form.step.min(total - 1);
@@ -367,7 +368,7 @@ pub fn stepper<S: 'static>(t: &'static Tokens, id: &str, shape: Shape, note: Opt
             (h.form)(s, &rid).minimized = false;
             tx.focus("elicitation-q-minimize".to_owned(), true);
         });
-        return panel(t, shell.child(folded(t, &heading, &marks, (total > 1).then_some(place), resume, phone)));
+        return panel(t, shell.child(folded(t, asker, &heading, &marks, (total > 1).then_some(place), resume, phone)));
     }
 
     let mut controls = Vec::new();
@@ -438,7 +439,7 @@ pub fn stepper<S: 'static>(t: &'static Tokens, id: &str, shape: Shape, note: Opt
     let body = if count > 0 {
         col().w_full().max_h(380.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(asked).child(choices(&heading, multi, rows)).thin_bar(t)
     } else {
-        col().w_full().child(asked).child(no_choices(t, phone))
+        col().w_full().child(asked).child(no_choices(t, asker, phone))
     };
 
     let last = index + 1 == total;
@@ -453,7 +454,7 @@ pub fn stepper<S: 'static>(t: &'static Tokens, id: &str, shape: Shape, note: Opt
     let skip = cx.clone();
     let mut buttons = vec![answer(t, "Skip", Weight::Quiet, phone).build(t).key("elicitation-q-skip").on_press(move |s: &mut S| skip.skip(s))];
     if count > 0 {
-        let label = if last { submit_label(&track) } else { "Next".to_owned() };
+        let label = if last { submit_label(&track, asker) } else { "Next".to_owned() };
         let next = cx.clone();
         buttons.push(send(t, &label, picked.is_empty() && !typed, phone).key("elicitation-q-primary").on_press(move |s: &mut S| next.primary(s)));
     }
@@ -461,7 +462,7 @@ pub fn stepper<S: 'static>(t: &'static Tokens, id: &str, shape: Shape, note: Opt
     // With no options (a text answer only) Skip takes focus: the field would raise a phone's
     // keyboard unasked.
     let first = if q.options.is_empty() { "elicitation-q-skip".to_owned() } else { option_key(&q.name, 0) };
-    let card = shell.child(header(t, &marks, controls, phone)).child(body).child(footer(t, count, status, buttons, phone));
+    let card = shell.child(header(t, asker, &marks, controls, phone)).child(body).child(footer(t, count, status, buttons, phone));
     let (acp, request) = (cx.lenses.acp, id.to_owned());
     let session = move |s: &S| acp(s).pending_elicitations.values().find(|e| e.request_id == request).map(|e| e.session_id.clone());
     panel(t, focus_on_appear(card, format!("elicitation-{id}"), session, first, cx.lenses))

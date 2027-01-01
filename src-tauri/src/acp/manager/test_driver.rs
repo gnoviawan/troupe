@@ -15,6 +15,8 @@ pub(crate) enum FakeTurn {
     Stop(StopReason),
     /// The agent RPC fails: `agent_error` + an `error` terminator.
     Fail(String),
+    /// [`Self::Fail`] with the error of a provider whose limit is reached.
+    AtLimit,
     /// The idle/hard deadline elapses: `agent_error` + a `timeout` terminator.
     Timeout,
     /// The connection closes mid-turn: the teardown appends `crashed`, and
@@ -149,13 +151,36 @@ impl FakeDriver {
     }
 
     /// Mirror of the command loop's `CancelPrompt` arm.
-    pub(crate) fn cancel(&self, session_id: &str, turn_id: Option<&str>) -> bool {
+    pub(crate) fn cancel(
+        &self,
+        session_id: &str,
+        turn_id: Option<&str>,
+        in_circles: Option<u32>,
+    ) -> bool {
         let mut state = self.state.lock();
         if turn_id.is_some() && state.active_turn_id(session_id).as_deref() != turn_id {
             return false;
         }
+        if let Some(times) = in_circles {
+            return state.stop_in_circles(session_id, times);
+        }
         state.signal_cancel(session_id);
         true
+    }
+
+    /// Takes input into the turn that `session_id` runs, as `run_steer` does.
+    pub(crate) fn steer(&self, session_id: &str, only: Option<&str>) -> SteerResult {
+        let state = self.state.lock();
+        if only.is_some() && state.active_turn_id(session_id).as_deref() != only {
+            let reason = Some("anotherTurn".to_string());
+            return SteerResult::PromptRequired { reason };
+        }
+        if !state.is_turn_steerable(session_id) {
+            let reason = Some("noRunningTurn".to_string());
+            return SteerResult::PromptRequired { reason };
+        }
+        let turn_id = state.active_turn_id(session_id);
+        SteerResult::Injected { turn_id }
     }
 
     /// Mirror of the command loop's `SendPrompt` arm.
@@ -258,6 +283,10 @@ impl FakeDriver {
             let outcome: Result<StopReason, events::AcpErrorDetail> = match turn {
                 FakeTurn::Stop(stop_reason) => Ok(stop_reason),
                 FakeTurn::Fail(message) => Err(message.into()),
+                FakeTurn::AtLimit => Err(events::AcpErrorDetail {
+                    code: Some(-32603),
+                    ..events::AcpErrorDetail::from("Session limit reached".to_string())
+                }),
                 FakeTurn::Timeout => Err(timeouts::TurnTimeout {
                     message: "turn idle timeout: no agent activity".to_string(),
                 }
@@ -277,9 +306,17 @@ impl FakeDriver {
                     }
                 }
             };
+            let went_in_circles = state.lock().went_in_circles(&session_id.0);
             state.lock().finish_turn(&session_id.0);
+            let outcome = in_circles_outcome(outcome, went_in_circles);
             emit_turn_outcome(&sinks, &agent_id, &session_id, turn_id, &outcome);
-            let _ = reply.send(outcome.map_err(|detail| detail.message));
+            let _ = reply.send(outcome.map_err(|detail| {
+                if detail.in_circles.is_some() {
+                    crate::acp::provider_errors::tag_provider_error(&detail)
+                } else {
+                    detail.message
+                }
+            }));
         });
     }
 }

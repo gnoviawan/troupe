@@ -71,7 +71,7 @@ pub(super) async fn execute_request(request: WsRequest, env: &HandlerEnv) -> WsR
     };
     let stored = matches!(
         kind,
-        "crew_group_send" | "crew_turn_retry" | "crew_turn_continue"
+        "crew_group_send" | "crew_turn_retry" | "crew_turn_continue" | "crew_work_answer"
     )
     .then(|| request.payload.clone());
     let job_env = env.clone();

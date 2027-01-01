@@ -42,4 +42,18 @@ fn an_asker_learns_what_it_may_still_do() {
     assert_eq!(refused.code.as_deref(), Some("not_in_group"));
     let expected = json!({ "code": "not_in_group", "message": Refused::NotInGroup.advice() });
     assert_eq!(refused.result, Some(expected));
+
+    let goes_back = reply(&HandedOff {
+        turn: None,
+        refused: Some(Refused::WaitsForYou),
+        left: 5,
+        dropped: Vec::new(),
+    });
+    assert!(!goes_back.ok);
+    assert_eq!(goes_back.code.as_deref(), Some("waits_for_you"));
+    let text = goes_back.result.unwrap()["message"].to_string();
+    assert!(
+        text.contains("Your reply goes to them by itself."),
+        "{text}"
+    );
 }

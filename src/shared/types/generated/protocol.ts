@@ -394,6 +394,1336 @@ export type ConnectLinkStatus = {
 }
 
 /**
+ * One of the folders a member was given to work in: an entry of `folders` of a
+ * member in the Crew view, in the order they were added.
+ */
+export type CrewFolder = {
+  /** Epoch ms. */
+  addedAt: number
+  id: string
+  /**
+   * It is not there right now, or cannot be opened. It stays the member's,
+   * and the field goes by itself once the folder is there again.
+   */
+  missing?: boolean
+  /** What to call it on a screen, in one line. */
+  name: string
+  /** Where it really is: absolute, and past every link that led there. */
+  path: string
+}
+
+/** Payload of `crew_folder_add`. */
+export type CrewFolderAddPayload = {
+  /**
+   * The `id` of a folder of the member whose place this one takes, for one
+   * that is no longer where it was. It also works with five of them.
+   */
+  insteadOf?: string
+  memberId: string
+  /** The folder the person picked: absolute, on the host's computer. */
+  path: string
+}
+
+/**
+ * Payload of `crew_folder_remove`: a folder is no longer the member's, or it
+ * is again. Nothing on the disk is touched.
+ */
+export type CrewFolderRemovePayload = {
+  folderId: string
+  memberId: string
+  /**
+   * Puts a folder back that was taken away: the same id and date, at the
+   * place it had. The host knows them until it ends.
+   */
+  undone?: boolean
+}
+
+/** The reply to `crew_folder_add` and `crew_folder_remove`. */
+export type CrewFolders = {
+  /**
+   * The one that was added or put back. A folder the member had already
+   * keeps its id.
+   */
+  folderId?: string
+  /** All folders of the member, as they are now. */
+  folders: Array<CrewFolder>
+  memberId: string
+}
+
+/**
+ * The `made` scope of the `crew` watch. As a state: the newest rows, the
+ * oldest of them first, and the turns that were looked at last. As a delta:
+ * only what is new or changed. The rows of a turn come with its `looked` in one
+ * delta, unless the look took too long.
+ */
+export type CrewMade = {
+  files: Array<CrewMadeFile>
+  looked: Array<CrewMadeLooked>
+  /** The ids of rows that went with their group. Only in a delta. */
+  removed?: Array<string>
+}
+
+/**
+ * One row under an answer: an entry of `files` in the `made` scope of the
+ * `crew` watch.
+ */
+export type CrewMadeFile = {
+  /**
+   * The member whose later answer changed it, with `changed`. Absent when
+   * nobody knows who did.
+   */
+  changedBy?: string
+  /** How many files a `folder` or a `list` stands for. */
+  count?: number
+  /**
+   * It was there before the turn, which changed it. When the host cannot
+   * tell, this is `false` and the client says neither.
+   */
+  edited: boolean
+  /** It is not in the member's own folder. */
+  elsewhere: boolean
+  /** `false` when it is called something that it is not. */
+  fits: boolean
+  /** The chat and the turn whose answer it stands under, and when that was. */
+  from: CrewNoteFrom
+  id: string
+  kind: CrewMadeKind
+  /**
+   * Stands for the very bytes that are there now, as the host last saw them.
+   * `GET /fs/made-file` hands out nothing else. After a `changed` it is that
+   * of the new file.
+   */
+  mark: string
+  memberId: string
+  /** What it is called now. Empty for a `list`. */
+  name: string
+  /**
+   * The group it was made for, while that keeps to itself: the row is shown
+   * only there. Absent for one that may be shown everywhere.
+   */
+  onlyIn?: Array<string>
+  /**
+   * Where it is on the computer, to show it in the file manager there. No
+   * request takes a path back. Absent for a `list`.
+   */
+  path?: string
+  /**
+   * Higher for each later change of any row. Of two with one `id` the higher
+   * one counts.
+   */
+  rev: number
+  /**
+   * In bytes, of what `mark` stands for. Of a `folder` and a `list` all its
+   * files, as the answer left them.
+   */
+  size: number
+  state: CrewMadeState
+  /** What it was called in the answer, when it has another name now. */
+  wasName?: string
+}
+
+/** One file of a `folder` or a `list`. */
+export type CrewMadeItem = {
+  fits: boolean
+  /** What `GET /fs/made-file` takes as `item`. */
+  item: number
+  kind: CrewMadeKind
+  mark: string
+  name: string
+  /** Where it is on the computer, as in [`CrewMadeFile`]. */
+  path: string
+  size: number
+  state: CrewMadeState
+}
+
+/**
+ * What `GET /fs/made-file` answers for a `folder` or a `list` without `item`:
+ * its files as they are at this moment, the first 100.
+ */
+export type CrewMadeItems = {
+  /** All of them, also those that are not in `items`. */
+  count: number
+  items: Array<CrewMadeItem>
+}
+
+/**
+ * What a file is, by its bytes and not only by its name. `folder` is one row
+ * for many files in one folder, `list` one for those that got no row of their
+ * own ("8 more"). `drawing` is SVG, which a client never draws, and `program`
+ * is never opened. A client shows a word it does not know as `other`.
+ */
+export type CrewMadeKind =
+  | 'pdf'
+  | 'picture'
+  | 'drawing'
+  | 'table'
+  | 'document'
+  | 'slides'
+  | 'text'
+  | 'page'
+  | 'video'
+  | 'sound'
+  | 'packed'
+  | 'program'
+  | 'folder'
+  | 'list'
+  | 'other'
+
+export const CrewMadeKindValues = [
+  'pdf',
+  'picture',
+  'drawing',
+  'table',
+  'document',
+  'slides',
+  'text',
+  'page',
+  'video',
+  'sound',
+  'packed',
+  'program',
+  'folder',
+  'list',
+  'other'
+] as const
+
+/**
+ * The host looked at what a turn made. It comes once for each turn of a
+ * member, also when nothing was made or the look failed.
+ */
+export type CrewMadeLooked = {
+  chatId: string
+  /** Absent for a turn without an id. */
+  turnId?: string
+}
+
+/**
+ * How the file fares since the answer. `here`: it is what the answer made.
+ * `changed`: something else is there by now. `gone`: it is no longer there.
+ * `away`: the computer cannot reach it now, such as on a disk that was taken
+ * out; it may come back.
+ */
+export type CrewMadeState = 'here' | 'changed' | 'gone' | 'away'
+
+export const CrewMadeStateValues = ['here', 'changed', 'gone', 'away'] as const
+
+/**
+ * One chat of a member on the crew: an entry of a member's `chats` in the
+ * Crew view. Only this list names a chat that is not the personal one; no
+ * chat list does. Older hosts send no `chats`.
+ */
+export type CrewMemberChat = {
+  chatId: string
+  /**
+   * The chat takes no new turn: the member left the group, or its agent
+   * changed. It can still be read, and a turn that began before goes on.
+   */
+  ended: boolean
+  /**
+   * The talk is long: half of what its AI can hold is in use, the AI had to
+   * cut it down, or the user wrote 60 messages. Only on the personal chat
+   * the member has now. Left out when not, and by older hosts.
+   */
+  isLong?: boolean
+  /**
+   * The user began a new topic after this chat, so the talk goes on under
+   * the line "New topic" in the chat that took its place. Only on a chat
+   * that `ended`. Left out when not, and by older hosts.
+   */
+  newTopic?: boolean
+  place: CrewPlace
+}
+
+/**
+ * The skills of one member: an entry of [`CrewSkills`], and the reply to
+ * `crew_skill_set`.
+ */
+export type CrewMemberSkills = {
+  /** At most the newest 50, the oldest of them first. */
+  lastUses: Array<CrewSkillUse>
+  /** The member may write down by itself how the user wants work done. */
+  learns: boolean
+  memberId: string
+  /**
+   * The open ones, and those that were closed in the last 30 days. The
+   * oldest first.
+   */
+  offers: Array<CrewSkillOffer>
+  /**
+   * `true` when the host cannot read the record of its skills, or a newer
+   * Troupe wrote it: the member has skills that are not listed here, and
+   * each change is refused with `CREW_READ_ONLY`.
+   */
+  readOnly?: boolean
+  /** The oldest first. */
+  skills: Array<CrewSkill>
+}
+
+/**
+ * The connection with the messenger, for every device that may look. Neither
+ * the key nor the code of a hello is ever in it.
+ */
+export type CrewMessenger = {
+  /** What the person made for their crew in the messenger. */
+  contact?: CrewMessengerName
+  /**
+   * The messenger, as in [`CrewMessengerConnectPayload`]. Absent when
+   * nothing is connected, like `contact`.
+   */
+  kind?: string
+  /** The one who may write. Absent until somebody said hello. */
+  person?: CrewMessengerName
+  /**
+   * Higher for each later change, also after the host was started again. Of
+   * two the higher one counts.
+   */
+  rev: number
+  /**
+   * Epoch ms. With `no_line` it says when the connection was lost, else
+   * since when `person` is connected.
+   */
+  since?: number
+  state: CrewMessengerState
+  /**
+   * Whether the crew tells there what nobody asked for there: that somebody
+   * needs the person, or that a routine is done.
+   */
+  tells: boolean
+}
+
+/** How a person says hello. Whoever sends it first is the one who may write. */
+export type CrewMessengerCode = {
+  /** Opens the talk with the contact, with the code in it. */
+  link: string
+  /** The code itself, to type into that talk. */
+  typed: string
+  /** It works until then (epoch ms), and once. */
+  until: number
+}
+
+/** Payload of `crew_messenger_connect`. */
+export type CrewMessengerConnectPayload = {
+  /**
+   * What the person pasted: the key, or a whole message with the key in it.
+   * Without it the key that is kept is used again: for a new code, to take
+   * the contact back from another computer, or to try once more after a
+   * block.
+   */
+  key?: string
+  /** `telegram`. */
+  kind: string
+}
+
+/** What somebody is called in the messenger. */
+export type CrewMessengerName = {
+  name: string
+  /** Without the `@`. A person may have none, a contact always has one. */
+  username?: string
+}
+
+/**
+ * The reply to `crew_messenger_connect`, `crew_messenger_set` and
+ * `crew_messenger_disconnect`.
+ */
+export type CrewMessengerReply = {
+  /**
+   * Only after `crew_messenger_connect`, and only while nobody is
+   * connected. It is in no other answer: whoever lost it asks for a new one.
+   */
+  code?: CrewMessengerCode
+  /**
+   * Only after `crew_messenger_disconnect`: work that was begun from the
+   * messenger is not over. It goes on, and is stopped in its chat.
+   */
+  goesOn?: boolean
+  /**
+   * Only after `crew_messenger_disconnect`: this computer's keychain did not
+   * give the key up. Only a new key made in the messenger ends the old one
+   * for sure then.
+   */
+  keyLeft?: boolean
+  messenger: CrewMessenger
+}
+
+/** Payload of `crew_messenger_set`. */
+export type CrewMessengerSetPayload = {
+  /** See [`CrewMessenger::tells`]. */
+  tells: boolean
+}
+
+/**
+ * How the connection stands. `none`: nothing is connected. `hello`: the key is
+ * good, and nobody said hello with the code yet. `on`: it works. `refused`:
+ * the messenger does not take the key any more. `elsewhere`: another computer
+ * or a service reads what comes in. `blocked`: the person blocked the contact
+ * in the messenger. `no_key`: this computer cannot read the key it kept.
+ * `no_line`: there was no connection for 10 minutes; it goes on by itself.
+ * `turned_off`: an administrator turned remote access off, so nothing is read
+ * there, whether something is connected or not. A client shows `unknown` as a
+ * connection that does not work.
+ */
+export type CrewMessengerState =
+  | 'none'
+  | 'hello'
+  | 'on'
+  | 'refused'
+  | 'elsewhere'
+  | 'blocked'
+  | 'no_key'
+  | 'no_line'
+  | 'turned_off'
+  | 'unknown'
+
+export const CrewMessengerStateValues = [
+  'none',
+  'hello',
+  'on',
+  'refused',
+  'elsewhere',
+  'blocked',
+  'no_key',
+  'no_line',
+  'turned_off',
+  'unknown'
+] as const
+
+/**
+ * State and every delta of the `messenger` scope of the `crew` watch: all of
+ * it each time.
+ */
+export type CrewMessengerWatchState = {
+  messenger: CrewMessenger
+}
+
+/**
+ * Who changed a note, as far as the host can tell: the member, in the chat
+ * that is named beside it, or a person on the page with the notes. `unclear`
+ * when two chats of the member worked in the same moment; only the time is
+ * known then.
+ */
+export type CrewNoteBy = 'member' | 'user' | 'unclear'
+
+export const CrewNoteByValues = ['member', 'user', 'unclear'] as const
+
+/** Where and when a note was written, changed or removed. */
+export type CrewNoteFrom = {
+  /** Epoch ms. */
+  at: number
+  by: CrewNoteBy
+  /**
+   * The chat of the member that did it. Only with `by: "member"`, like all
+   * below.
+   */
+  chatId?: string
+  /** The earlier turn whose work `turnId` goes on with, when it does. */
+  goesOnWith?: string
+  /** What that chat is for. */
+  place?: CrewPlace
+  /**
+   * The turn of that chat, or the newest one before it when the agent went
+   * on by itself.
+   */
+  turnId?: string
+}
+
+/**
+ * Payload of `crew_page_look`: look at the page of a routine now and not only
+ * at its time. It answers `{ routine }` once that look is over.
+ */
+export type CrewPageLookPayload = {
+  routineId: string
+}
+
+/**
+ * Why a watch turned itself off: `reached`, its price fell under the limit and
+ * the member was told, or `gave_up`, there was no good look for seven days.
+ */
+export type CrewPageOver = 'reached' | 'gave_up' | 'unknown'
+
+export const CrewPageOverValues = ['reached', 'gave_up', 'unknown'] as const
+
+/** A price on a page. */
+export type CrewPagePrice = {
+  amount: number
+  /**
+   * The words that tell it from the other prices of the page, for a person to
+   * pick by. Send them back as `beside` of `when`.
+   */
+  beside?: string
+  /** ISO 4217, `IDR`. */
+  currency: string
+  /**
+   * The amount as Troupe read `shown`, for a person: `$3,500` for "$3.500".
+   * Only there when `shown` can be read in another way too. Show both, so that
+   * a person sees a wrong reading before the page is watched.
+   */
+  readAs?: string
+  /**
+   * For a person: `Rp 1.150.000`. In the words of the page, when it is from its
+   * text.
+   */
+  shown: string
+}
+
+/**
+ * Why a page cannot be watched: the issue code of a refused `crew_page_try` or
+ * save, the `stopReason` of a run that says so, and `problem` of a routine's
+ * `page`.
+ *
+ * `page_address_refused` (it is not https, has a name, password or key in it, or
+ * leads into the network of the host's computer), `page_gone`, `page_refuses`
+ * (the site does not want programs to look at it), `page_sign_in_needed`,
+ * `page_needs_browser` (it has almost no text until its own programs run),
+ * `page_unreadable` (too large, or a picture or a PDF file), `page_moved` (it
+ * leads to another site; watch the page there), `page_no_price`,
+ * `page_price_unclear` (it has several prices and none was picked, or another
+ * one appeared at the place of the one that is watched),
+ * `page_other_currency`, `page_already_under` (only when turning it on: the price
+ * is under the limit now) and `page_no_answer`.
+ */
+export type CrewPageProblem =
+  | 'page_address_refused'
+  | 'page_gone'
+  | 'page_refuses'
+  | 'page_sign_in_needed'
+  | 'page_needs_browser'
+  | 'page_unreadable'
+  | 'page_moved'
+  | 'page_no_price'
+  | 'page_price_unclear'
+  | 'page_other_currency'
+  | 'page_already_under'
+  | 'page_no_answer'
+  | 'unknown'
+
+export const CrewPageProblemValues = [
+  'page_address_refused',
+  'page_gone',
+  'page_refuses',
+  'page_sign_in_needed',
+  'page_needs_browser',
+  'page_unreadable',
+  'page_moved',
+  'page_no_price',
+  'page_price_unclear',
+  'page_other_currency',
+  'page_already_under',
+  'page_no_answer',
+  'unknown'
+] as const
+
+/** The reply to `crew_page_try`: what can be watched there. */
+export type CrewPageTried = {
+  /**
+   * Whether `tell: "changes"` works: it does not on a page that only has a
+   * price Troupe can read.
+   */
+  changes: boolean
+  /** Where the page was found, when it led to another address. */
+  foundAt?: string
+  /** The first lines of what Troupe reads there. */
+  preview: Array<string>
+  /**
+   * One is the price; of several a person picks one. None: no price can be
+   * watched there.
+   */
+  prices: Array<CrewPagePrice>
+}
+
+/**
+ * Payload of `crew_page_try`, a person's press: the host looks at the page now.
+ * It saves nothing.
+ */
+export type CrewPageTryPayload = {
+  /** The whole address, as it stands in `when`. */
+  url: string
+}
+
+/**
+ * What one chat of a crew member is for. It never changes for a chat. A
+ * client leaves out a chat whose `kind` it does not know.
+ */
+export type CrewPlace =
+  | {
+      kind: 'personal'
+    }
+  | {
+      id: string
+      kind: 'group'
+    }
+  | {
+      kind: 'teammates'
+    }
+  | {
+      kind: 'initiative'
+    }
+
+/** The reply to `crew_projects_set`. */
+export type CrewProjects = {
+  /** The project ids as they are now, each once. */
+  projects: Array<string>
+}
+
+/**
+ * Payload of `crew_projects_set`: the projects everybody in the crew knows
+ * from then on, instead of all it had.
+ */
+export type CrewProjectsSetPayload = {
+  /** Project ids, in the order the person picked them. At most 12. */
+  projects: Array<string>
+}
+
+/**
+ * One change of one note of a member: an entry of `changes` in the
+ * `remembered` scope of the `crew` watch, and the reply to
+ * `crew_remembered_set`.
+ */
+export type CrewRemembered = {
+  /** What a changed note said before. Absent like `text`. */
+  before?: string
+  /**
+   * The host still has what it takes to set `undone` to the other value. It
+   * never saves the words of a note that looks like a secret, so they are
+   * gone once it restarted.
+   */
+  canUndo: boolean
+  from: CrewNoteFrom
+  id: string
+  kind: CrewRememberedKind
+  memberId: string
+  /**
+   * The groups that keep the note to themselves, as it stands after the
+   * change: it is told only in the one that is there, and nowhere when that
+   * one is gone or there are two. Absent for a note that counts everywhere,
+   * and from older hosts.
+   */
+  onlyIn?: Array<string>
+  /**
+   * Higher for each later change of any entry. Of two with one `id` the
+   * higher one counts.
+   */
+  rev: number
+  /** The note looks like a password or a key. */
+  secret: boolean
+  /**
+   * The words of the note, or those it had when it was removed. Absent when
+   * they look like a secret.
+   */
+  text?: string
+  /** Somebody took the change back. */
+  undone: boolean
+}
+
+/** What happened to a note. */
+export type CrewRememberedKind = 'added' | 'changed' | 'removed'
+
+export const CrewRememberedKindValues = ['added', 'changed', 'removed'] as const
+
+/**
+ * Payload of `crew_remembered_set`: take a change back, or put it in place
+ * again.
+ */
+export type CrewRememberedSetPayload = {
+  /** The `id` of a [`CrewRemembered`]. */
+  changeId: string
+  undone: boolean
+}
+
+/**
+ * A chat of a member who was let go: an entry of `retainedChats` in the Crew
+ * view. The personal one is listed as a quick chat; the others are in no
+ * chat list.
+ */
+export type CrewRetainedChat = {
+  /** The member's `avatar` when it was let go. */
+  avatar?: string
+  chatId: string
+  /** The parked folder's name, `null` when the member had none. */
+  home: string | null
+  /** When the member was let go (epoch ms). Absent when nothing tells it. */
+  leftAt?: number
+  memberId: string
+  /**
+   * The member's name when it was let go. Absent for a member an older
+   * host let go; the chat's own title says it then.
+   */
+  name?: string
+  /** Older hosts send none: then it is the personal chat. */
+  place?: CrewPlace
+}
+
+/**
+ * How a routine that watches a page stands: `page` of a routine. Turning it on
+ * again begins anew. Times are epoch ms.
+ */
+export type CrewRoutinePage = {
+  /** When something last changed that counts. */
+  changedAt?: number
+  /** Where the page is, when `url` of `when` led to another address. */
+  foundAt?: string
+  /** How many lines are left out because they change all the time. */
+  leavesOut?: number
+  /** The last look that worked. Absent until the first one. */
+  lookedAt?: number
+  /**
+   * The next look, which is not a run: `nextRunAt` is left out. Absent while
+   * the routine is off.
+   */
+  nextLookAt?: number
+  /** Set when it turned itself off, with `overAt`. */
+  over?: CrewPageOver
+  overAt?: number
+  /** The price now, of a routine that watches one. */
+  price?: CrewPagePrice
+  /**
+   * With the problem `page_price_unclear`: the prices that may be the one that
+   * is watched, `price` among them when it is still there. A person picks again,
+   * and any save of the routine then begins anew.
+   */
+  prices?: Array<CrewPagePrice>
+  /** Why the page cannot be read, from when it is told until a look works. */
+  problem?: CrewPageProblem
+  /**
+   * Something changed, and it is told later, because the member was told
+   * often enough today.
+   */
+  waits?: boolean
+}
+
+/** One skill in the list of a member, without its steps. */
+export type CrewSkill = {
+  /**
+   * Its file is not as the host wrote it. The words here still count until
+   * `crew_skill_file` says which ones do.
+   */
+  fileChanged: boolean
+  /** Where it was learned, or that a person wrote it. */
+  from: CrewNoteFrom
+  /** The member it is a copy from. */
+  givenBy?: string
+  id: string
+  /** Epoch ms. */
+  lastUsedAt?: number
+  name: string
+  /** The member follows it. */
+  on: boolean
+  /**
+   * The group it is used in and nowhere else: it was learned there, and the
+   * group keeps to itself or was deleted. A deleted one is no longer in the
+   * Crew view, and the skill is off.
+   */
+  onlyIn?: string
+  /** The folder of its SKILL.md, below the home of the member. */
+  path: string
+  /** Higher after each change of its words: the `base` of the next one. */
+  rev: number
+  /** How often the member opened it. */
+  uses: number
+  when: string
+}
+
+/** Payload of `crew_skill_answer`: what a person says to an offer. */
+export type CrewSkillAnswerPayload = {
+  /** The words as the person changed them before keeping it. */
+  fields?: CrewSkillFields
+  keep: boolean
+  memberId: string
+  offerId: string
+}
+
+/**
+ * One change of one skill: an entry of `changes` in [`CrewSkills`], and the
+ * reply to `crew_skill_undo` and `crew_skill_delete`.
+ */
+export type CrewSkillChange = {
+  /**
+   * The lines that are new: all of them on a `learned` one. Empty on a
+   * `deleted` one, when only the order changed, and on all but the newest 20
+   * changes of a member.
+   */
+  added: Array<string>
+  /** What the user wrote that led to it, word for word. */
+  because?: string
+  /**
+   * `undone` can be set to the other value: the skill is as this change left
+   * it, and there is room for it.
+   */
+  canUndo: boolean
+  /** `by` is `user` when a person wrote, kept or deleted it. */
+  from: CrewNoteFrom
+  id: string
+  kind: CrewSkillChangeKind
+  memberId: string
+  /** What the skill was called after the change. */
+  name: string
+  /** The lines that went. Empty like `added`. */
+  removed: Array<string>
+  /** Higher after each undo. Of two with one `id` the higher one counts. */
+  rev: number
+  skillId: string
+  /** Somebody took the change back. */
+  undone: boolean
+}
+
+/** What a change did. */
+export type CrewSkillChangeKind = 'learned' | 'changed' | 'deleted' | 'unknown'
+
+export const CrewSkillChangeKindValues = ['learned', 'changed', 'deleted', 'unknown'] as const
+
+/**
+ * All of one skill: the reply to `crew_skill_get`, `crew_skill_write` and
+ * `crew_skill_file`.
+ */
+export type CrewSkillDetail = {
+  /** What the user wrote when the member learned it, word for word. */
+  because?: string
+  /** At most 5, the newest first. */
+  earlier: Array<CrewSkillVersion>
+  /**
+   * Which bytes of its file that is, for `seen` of `crew_skill_file`. With
+   * `fileChanged`, unless something stands there that is no file.
+   */
+  fileHash?: string
+  /**
+   * What its file says. Only with `fileChanged`, and only when it can be
+   * read as text.
+   */
+  fileText?: string
+  skill: CrewSkill
+  text: CrewSkillText
+}
+
+/**
+ * The words of a skill as a person sends them. The host knows whose each line
+ * is: one that stays as it was keeps its owner, any other is the person's.
+ * Empty lines are left out.
+ */
+export type CrewSkillFields = {
+  lookOut: Array<string>
+  name: string
+  steps: Array<string>
+  when: string
+}
+
+/**
+ * Payload of `crew_skill_file`: which words count after the file was changed
+ * outside.
+ */
+export type CrewSkillFilePayload = {
+  memberId: string
+  /**
+   * The `fileHash` of the [`CrewSkillDetail`] the person looked at. When it
+   * is another one by now nothing is done, and the answer is `changedSince`
+   * with the skill as it is now.
+   */
+  seen?: string
+  skillId: string
+  /** `true` takes the words of the file, `false` writes ours back. */
+  take: boolean
+}
+
+/** One member's part of the reply to `crew_skill_give`. */
+export type CrewSkillGift = {
+  /**
+   * The change that put the words over the ones they had, for
+   * `crew_skill_undo`. Only after a `replace`.
+   */
+  changeId?: string
+  memberId: string
+  /**
+   * Whether they follow it, with `given`. One that they had before stays
+   * switched off when it was off.
+   */
+  on?: boolean
+  /** Why they did not get it, with `refused`. */
+  reason?: CrewSkillRefusal
+  /** Their skill: the copy, or with `sameName` the one that has the name. */
+  skillId?: string
+  state: CrewSkillGiftState
+}
+
+/**
+ * What came of giving a skill to one member. `sameName`: they have one with
+ * that name and other words, and nothing was changed.
+ */
+export type CrewSkillGiftState = 'given' | 'sameName' | 'refused'
+
+export const CrewSkillGiftStateValues = ['given', 'sameName', 'refused'] as const
+
+/**
+ * Payload of `crew_skill_give`: other members get a copy of a skill. Each copy
+ * is its member's own from then on.
+ */
+export type CrewSkillGivePayload = {
+  /** Whose skill it is. */
+  memberId: string
+  /**
+   * Absent, nothing is given to a member who has one with that name, and the
+   * answer says so.
+   */
+  onSame?: CrewSkillOnSame
+  skillId: string
+  /** The members who get it. */
+  to: Array<string>
+}
+
+/** The reply to `crew_skill_give`. */
+export type CrewSkillGiven = {
+  /** One for each member in `to`, in that order. */
+  gifts: Array<CrewSkillGift>
+}
+
+/** One line of a skill: a step, or something to look out for. */
+export type CrewSkillLine = {
+  by: CrewSkillLineBy
+  text: string
+}
+
+/**
+ * Whose words a line of a skill are. A member never changes one of the user's
+ * without asking.
+ */
+export type CrewSkillLineBy = 'member' | 'user'
+
+export const CrewSkillLineByValues = ['member', 'user'] as const
+
+/**
+ * A skill, or a change of one, that a member suggests: an entry of `offers`,
+ * and the reply to `crew_skill_answer`.
+ */
+export type CrewSkillOffer = {
+  /**
+   * The lines that are not in the skill it changes. Empty once it is closed,
+   * like `removed`.
+   */
+  added: Array<string>
+  /** What the user wrote, word for word, when that is what it goes back to. */
+  because?: string
+  /** When it was closed (epoch ms). */
+  closedAt?: number
+  from: CrewNoteFrom
+  id: string
+  /** The lines of that skill that would go. */
+  removed: Array<string>
+  /** The skill it changes. On a new one absent until it is kept. */
+  skillId?: string
+  state: CrewSkillOfferState
+  /**
+   * Those of `added` with an address or a number to call that the user never
+   * wrote, whatever `why` says.
+   */
+  strange?: Array<string>
+  text: CrewSkillText
+  why: CrewSkillWhy
+}
+
+/**
+ * What became of an offer. Only an `open` one can be answered. `gone` when the
+ * skill it is about was changed or deleted meanwhile.
+ */
+export type CrewSkillOfferState = 'open' | 'kept' | 'refused' | 'gone'
+
+export const CrewSkillOfferStateValues = ['open', 'kept', 'refused', 'gone'] as const
+
+/**
+ * What happens where the other member has a skill with that name already.
+ * `replace`: the words take the place of theirs, as a change that can be
+ * undone. `both`: the new one gets another name, "Monthly invoices (from Ana)".
+ */
+export type CrewSkillOnSame = 'replace' | 'both'
+
+export const CrewSkillOnSameValues = ['replace', 'both'] as const
+
+/** Payload of `crew_skill_get` and `crew_skill_delete`. */
+export type CrewSkillPayload = {
+  memberId: string
+  skillId: string
+}
+
+/**
+ * Why a change of a skill was refused. The last three are about giving one:
+ * `onlyInGroup` when it, or the one it would take the place of, counts in one
+ * group only, `memberIsGone` when who was to get it left, and `notSaved` when
+ * their skills could not be written.
+ */
+export type CrewSkillRefusal =
+  | 'missing'
+  | 'tooLong'
+  | 'tooMany'
+  | 'notOneLine'
+  | 'mayHoldSecret'
+  | 'nameTaken'
+  | 'tooManyOn'
+  | 'full'
+  | 'groupIsGone'
+  | 'changedSince'
+  | 'offerClosed'
+  | 'unreadableFile'
+  | 'onlyInGroup'
+  | 'memberIsGone'
+  | 'notSaved'
+  | 'unknown'
+
+export const CrewSkillRefusalValues = [
+  'missing',
+  'tooLong',
+  'tooMany',
+  'notOneLine',
+  'mayHoldSecret',
+  'nameTaken',
+  'tooManyOn',
+  'full',
+  'groupIsGone',
+  'changedSince',
+  'offerClosed',
+  'unreadableFile',
+  'onlyInGroup',
+  'memberIsGone',
+  'notSaved',
+  'unknown'
+] as const
+
+/**
+ * The `details` of a refused skill command, with `VALIDATION_ERROR` or
+ * `REVISION_CONFLICT`.
+ */
+export type CrewSkillRefused = {
+  /**
+   * The skill as it is now, with `changedSince` on `crew_skill_write` and
+   * `crew_skill_file`.
+   */
+  current?: CrewSkillDetail
+  /** The field of [`CrewSkillFields`] it is about. */
+  field?: string
+  reason: CrewSkillRefusal
+  /** The skill that has the name, with `nameTaken`. */
+  skillId?: string
+}
+
+/**
+ * Payload of `crew_skill_set`: exactly one of `on` and `everywhere`, with
+ * `skillId`, or `learns` without it.
+ */
+export type CrewSkillSetPayload = {
+  /** Use it also outside the group in `onlyIn`. */
+  everywhere?: boolean
+  learns?: boolean
+  memberId: string
+  on?: boolean
+  skillId?: string
+}
+
+/** The words of a skill. */
+export type CrewSkillText = {
+  /** At most 6, each of 1 to 240 characters. */
+  lookOut: Array<CrewSkillLine>
+  /** What the work is called, 1 to 60 characters. */
+  name: string
+  /** 1 to 12, each of 1 to 240 characters. */
+  steps: Array<CrewSkillLine>
+  /** When the member uses it, 1 to 120 characters. */
+  when: string
+}
+
+/** Payload of `crew_skill_undo`: take a change back, or put it in place again. */
+export type CrewSkillUndoPayload = {
+  /** The `id` of a [`CrewSkillChange`]. */
+  changeId: string
+  undone: boolean
+}
+
+/** One time a member opened a skill for its work. */
+export type CrewSkillUse = {
+  from: CrewNoteFrom
+  /** What it was called then. */
+  name: string
+  skillId: string
+}
+
+/** The words of a skill before one of its changes. */
+export type CrewSkillVersion = {
+  text: CrewSkillText
+  /** When other words took their place (epoch ms). */
+  until: number
+}
+
+/**
+ * Why the host asks before it saves what a member wants to keep. `tooManyOn`:
+ * it is a new one and as many are on as can be. `secondToday`: the member
+ * learned a new one in this chat today already. `fromPhone`: what the user
+ * wrote in a messenger on their phone began the work. `unseenWords`: the member
+ * knows of such words that the user has not seen in Troupe.
+ */
+export type CrewSkillWhy =
+  | 'ownIdea'
+  | 'yourLine'
+  | 'newAddress'
+  | 'afterUndo'
+  | 'privateGroup'
+  | 'fromPhone'
+  | 'unseenWords'
+  | 'tooManyOn'
+  | 'secondToday'
+  | 'unknown'
+
+export const CrewSkillWhyValues = [
+  'ownIdea',
+  'yourLine',
+  'newAddress',
+  'afterUndo',
+  'privateGroup',
+  'fromPhone',
+  'unseenWords',
+  'tooManyOn',
+  'secondToday',
+  'unknown'
+] as const
+
+/** Payload of `crew_skill_write`: a person writes a new skill, or changes one. */
+export type CrewSkillWritePayload = {
+  /** The `rev` the change was made over. Goes with `skillId`. */
+  base?: number
+  fields: CrewSkillFields
+  memberId: string
+  /** Absent for a new one. */
+  skillId?: string
+}
+
+/**
+ * The `skills` scope of the `crew` watch: the state, and every delta whole. A
+ * member who is not named has no skills, and learns.
+ */
+export type CrewSkills = {
+  /** The newest 100 of each member, the oldest first. */
+  changes: Array<CrewSkillChange>
+  members: Array<CrewMemberSkills>
+}
+
+/**
+ * A job a member goes on with until it is done: an entry of `works` in the
+ * `works` scope of the `crew` watch. Its card stands under the answer
+ * `turnId` of `chatId`.
+ */
+export type CrewWork = {
+  /** The presses the host takes now, the main one first. */
+  answers: Array<CrewWorkAnswer>
+  chatId: string
+  /** Epoch ms, like `endedAt`. */
+  createdAt: number
+  endedAt?: number
+  goal: string
+  /** Only on work for a group. */
+  groupId?: string
+  id: string
+  /**
+   * Only with `why: "stuck"`: Troupe stopped the member, because the same step
+   * gave the same answer again and again. Without it three rounds brought
+   * nothing new.
+   */
+  inCircles?: boolean
+  memberId: string
+  /** When it goes on by itself (epoch ms). */
+  nextAt?: number
+  parts: Array<CrewWorkPart>
+  /** Only while `working`; absent between two rounds. */
+  phase?: CrewWorkPhase
+  /**
+   * Higher for each later change. Of two with one `id` the higher one
+   * counts.
+   */
+  rev: number
+  /** The turns of `chatId` that are rounds of this job, the oldest first. */
+  roundTurns: Array<string>
+  /** Rounds begun, with the one that runs. 0 before the first. */
+  rounds: number
+  /** How many are allowed. The last look may be one more. */
+  roundsMax: number
+  /** One sentence of the member about why it stands still or waits. */
+  said?: string
+  state: CrewWorkState
+  /** How many parts have to be done. Without it all of `parts` have to be. */
+  total?: number
+  /**
+   * The turn of `chatId` that ended with the answer the card stands under.
+   * For a group it is the `chatTurnId` of the group's turn.
+   */
+  turnId: string
+  /** Always on a job that is `halted` or `ended`. */
+  why?: CrewWorkWhy
+  /** The words of the person that started the job without a press. */
+  words?: string
+  /** Time at work in the rounds, without the stretch from `workingSince` on. */
+  workedMs: number
+  /** Set while the member is at work (epoch ms). */
+  workingSince?: number
+}
+
+/**
+ * A press on the card of a job. `go_on`: start, or go on after it stood
+ * still. `no`: leave an offer. `stop`: end the job, with the round that runs.
+ * `look_now`: do not wait for `nextAt`.
+ */
+export type CrewWorkAnswer = 'go_on' | 'no' | 'stop' | 'look_now' | 'unknown'
+
+export const CrewWorkAnswerValues = ['go_on', 'no', 'stop', 'look_now', 'unknown'] as const
+
+/** Payload of `crew_work_answer`. */
+export type CrewWorkAnswerPayload = {
+  answer: CrewWorkAnswer
+  /**
+   * The `rev` of the card that was pressed. When the job changed since,
+   * nothing happens and the answer is `CREW_WORK_CHANGED`. `stop` ends the
+   * job at any `rev`.
+   */
+  rev: number
+  /**
+   * Only with `go_on`: 5, 10 or 25 rounds from here on. Without it 10, or
+   * what is left of the rounds allowed before.
+   */
+  rounds?: number
+  workId: string
+}
+
+/**
+ * What the host found of the proof of a part: `seen`, `unchecked` (it is only
+ * the member's word) or `missing` (the file is not there, so the part is not
+ * done). A client shows `unknown` like `unchecked`.
+ */
+export type CrewWorkFound = 'seen' | 'unchecked' | 'missing' | 'unknown'
+
+export const CrewWorkFoundValues = ['seen', 'unchecked', 'missing', 'unknown'] as const
+
+/** One part of a job. */
+export type CrewWorkPart = {
+  done: boolean
+  /** Epoch ms. */
+  doneAt?: number
+  /** Absent as long as the member has not called the part done. */
+  found?: CrewWorkFound
+  /** Where a person can check it: a file, a link, or the member's words. */
+  proof?: string
+  text: string
+}
+
+/**
+ * What a `working` job does now: `round` (the member works on it), `last_look`
+ * (it checks once more what it calls done), `needs_you` (the round waits for a
+ * yes or an answer), `free_place` (the round waits until the member is free)
+ * or `your_message` (a message of the person goes first).
+ */
+export type CrewWorkPhase =
+  | 'round'
+  | 'last_look'
+  | 'needs_you'
+  | 'free_place'
+  | 'your_message'
+  | 'unknown'
+
+export const CrewWorkPhaseValues = [
+  'round',
+  'last_look',
+  'needs_you',
+  'free_place',
+  'your_message',
+  'unknown'
+] as const
+
+/**
+ * The job as it is now: the reply to `crew_work_answer`, and `err.details` of
+ * `CREW_WORK_CHANGED`. In those of `CREW_WORK_OTHER_RUNS` it is the other job.
+ */
+export type CrewWorkReply = {
+  work: CrewWork
+}
+
+/**
+ * Where a job stands. `offered`: a person has to say yes before anything
+ * starts. `working`: rounds follow each other, see `phase`. `waiting`: it goes
+ * on by itself at `nextAt`. `halted`: it stands still for `why` until a person
+ * answers. `ended`: it is over for `why`. A client shows `unknown` as a job
+ * that stands still.
+ */
+export type CrewWorkState = 'offered' | 'working' | 'waiting' | 'halted' | 'ended' | 'unknown'
+
+export const CrewWorkStateValues = [
+  'offered',
+  'working',
+  'waiting',
+  'halted',
+  'ended',
+  'unknown'
+] as const
+
+/**
+ * Why a job stands still or is over.
+ *
+ * Halted: `limit` (the rounds are used up, or with rounds left the time),
+ * `stuck` (three rounds brought nothing new, or see `inCircles`), `cannot` (the
+ * member says it can't be done), `asks` (the member asked in its reply; the next
+ * message of the person answers it), `ai_limit`, `failed` (two rounds in a row
+ * ended with an error), `restarted` (the host stopped in a round that may have sent
+ * something) and `hand_offs` (the members reached their hand-off limit).
+ *
+ * Ended: `done`, `stopped` (by a person), `declined` (a person said no, or
+ * nobody answered for a week), `left` (the member was let go, or taken out of
+ * the group), `replaced` (by a newer job in the chat) and `chat_gone`.
+ *
+ * A `waiting` job has `ai_limit` when it waits for the AI's limit to pass, and
+ * none when the member waits for something.
+ */
+export type CrewWorkWhy =
+  | 'limit'
+  | 'stuck'
+  | 'cannot'
+  | 'asks'
+  | 'ai_limit'
+  | 'failed'
+  | 'restarted'
+  | 'hand_offs'
+  | 'done'
+  | 'stopped'
+  | 'declined'
+  | 'left'
+  | 'replaced'
+  | 'chat_gone'
+  | 'unknown'
+
+export const CrewWorkWhyValues = [
+  'limit',
+  'stuck',
+  'cannot',
+  'asks',
+  'ai_limit',
+  'failed',
+  'restarted',
+  'hand_offs',
+  'done',
+  'stopped',
+  'declined',
+  'left',
+  'replaced',
+  'chat_gone',
+  'unknown'
+] as const
+
+/**
+ * A `works` delta: the jobs that are new or changed, and the ids of those that
+ * went with their group.
+ */
+export type CrewWorksWatchDelta = {
+  removed: Array<string>
+  works: Array<CrewWork>
+}
+
+/**
+ * `works` watch state: every job that is not over and the newest ones that
+ * are, the oldest first.
+ */
+export type CrewWorksWatchState = {
+  works: Array<CrewWork>
+}
+
+/**
  * `delete_session` request payload. The reply is `true` when the record was
  * deleted and `false` when it was already absent.
  */
@@ -844,6 +2174,35 @@ export type PromptCapabilities = {
   [key: string]: unknown
 }
 
+/**
+ * What the host told the agent of a crew member, with a turn in the member's
+ * own chat, of what it did in its other chats.
+ */
+export type PromptKnows = {
+  /**
+   * Where the finished work was done, the newest first. Empty when the text
+   * only says what goes on now.
+   */
+  places: Array<PromptKnowsPlace>
+  /** What the agent read, word for word. */
+  text: string
+}
+
+/** The finished work of one place that a member was told of. */
+export type PromptKnowsPlace = {
+  /** How many pieces of work, also those the text only counts. */
+  count: number
+  /** Only on work in a group. */
+  groupId?: string
+  /**
+   * The name of the group, or else of the teammate who asked. Absent when
+   * no teammate did.
+   */
+  name?: string
+  /** When the first of them was done (epoch ms). */
+  since: number
+}
+
 /** What a turn the host sent to a crew member's chat is for. */
 export type PromptOrigin = {
   /**
@@ -1279,6 +2638,22 @@ export type TerminalsWatchState = {
   terminals: Array<WsTerminalSetEntry>
 }
 
+/**
+ * What Troupe says of a text block in its `_meta`, in the content of
+ * `send_prompt` and `steer_prompt` and in what the host recorded of them. It is
+ * not how the block is drawn. A host that does not know it takes the words for
+ * the person's.
+ */
+export type TextBlockMeta = {
+  /**
+   * Only on words that the person sent and did not write: they pressed a
+   * button in a card that an AI drew, or took the message that it proposed.
+   * It stays when they changed some of it. A value that the host does not
+   * know says as well that they are not the person's.
+   */
+  'troupe.dev/writtenBy'?: WrittenBy
+}
+
 /** Who named a chat; a local alias wins over every other source. */
 export type TitleSource =
   | 'background_generated'
@@ -1311,6 +2686,11 @@ export type UserPromptEvent = {
   agentId: string
   content: Array<unknown>
   /**
+   * Only on a turn in a crew member's own chat that told the member of its
+   * work in its other chats.
+   */
+  knows?: PromptKnows
+  /**
    * Only on a turn the host sent for a routine, an idea, a group or a
    * hand-off; never on one a person sent from the chat. Records of older
    * hosts have none.
@@ -1318,6 +2698,11 @@ export type UserPromptEvent = {
   origin?: PromptOrigin
   sessionId: string
   turnId?: string
+  /**
+   * Only on what a person wrote in a messenger on their phone, by its id:
+   * "telegram". A client shows one that it does not know as any other.
+   */
+  via?: string
 }
 
 /**
@@ -1332,6 +2717,11 @@ export type UserSteerEvent = {
   steerId?: string
   /** The running turn the input joined (`None` for a turnless prompt). */
   turnId?: string
+  /**
+   * The messenger a person wrote it in, `telegram`: what they typed there
+   * into a question of the running turn. Absent for what came from Troupe.
+   */
+  via?: string
 }
 
 /** The delta the host sends when it could not queue the one before it. */
@@ -1553,6 +2943,11 @@ export type WebTerminalRoutesChanged = {
   payload: RoutesChanged
   type: 'routes.changed'
 }
+
+/** Who wrote the words of a message, when it wasn't the person who sent it. */
+export type WrittenBy = 'ai'
+
+export const WrittenByValues = ['ai'] as const
 
 /** One element of the `list_agents` reply. Older hosts omit the session lists. */
 export type WsAgentSummary = {
@@ -1980,11 +3375,14 @@ export type WsRequestType =
   | 'crew_list'
   | 'crew_requests'
   | 'crew_request_edit'
+  | 'crew_request_check'
   | 'crew_rules'
   | 'crew_rule_set_enabled'
   | 'crew_rule_delete'
   | 'crew_rule_from_request'
   | 'crew_always_asks'
+  | 'crew_addresses'
+  | 'crew_address_forget'
   | 'crew_routines'
   | 'crew_routine_runs'
   | 'crew_routine_save'
@@ -1997,6 +3395,8 @@ export type WsRequestType =
   | 'crew_routine_ask'
   | 'crew_app_checks'
   | 'crew_app_sample'
+  | 'crew_page_try'
+  | 'crew_page_look'
   | 'crew_initiative'
   | 'crew_initiative_set'
   | 'crew_look_save'
@@ -2007,22 +3407,44 @@ export type WsRequestType =
   | 'crew_rule_offers'
   | 'crew_rule_offer_answer'
   | 'crew_done_alone'
+  | 'crew_skill_get'
+  | 'crew_skill_write'
+  | 'crew_skill_set'
+  | 'crew_skill_answer'
+  | 'crew_skill_undo'
+  | 'crew_skill_file'
+  | 'crew_skill_give'
+  | 'crew_skill_delete'
   | 'crew_member_upsert'
   | 'crew_member_let_go'
+  | 'crew_folder_add'
+  | 'crew_folder_remove'
+  | 'crew_projects_set'
   | 'crew_group_upsert'
   | 'crew_group_delete'
   | 'crew_group_messages'
   | 'crew_turn_steps'
+  | 'crew_group_file'
   | 'crew_group_send'
+  | 'crew_group_mark_read'
+  | 'crew_talk_seen'
+  | 'crew_message_take_back'
   | 'crew_turn_stop'
   | 'crew_turn_retry'
   | 'crew_turn_continue'
+  | 'crew_work_answer'
+  | 'crew_messenger_connect'
+  | 'crew_messenger_set'
+  | 'crew_messenger_disconnect'
   | 'crew_handoffs'
   | 'crew_set_paused'
   | 'crew_member_open_chat'
   | 'crew_member_memory'
   | 'crew_member_memory_add'
+  | 'crew_member_memory_everywhere'
   | 'crew_member_memory_remove'
+  | 'crew_member_memory_tidy'
+  | 'crew_remembered_set'
   | 'list_claude_accounts'
   | 'list_claude_usage'
   | 'set_default_claude_account'
@@ -2185,11 +3607,14 @@ export const WsRequestTypeValues = [
   'crew_list',
   'crew_requests',
   'crew_request_edit',
+  'crew_request_check',
   'crew_rules',
   'crew_rule_set_enabled',
   'crew_rule_delete',
   'crew_rule_from_request',
   'crew_always_asks',
+  'crew_addresses',
+  'crew_address_forget',
   'crew_routines',
   'crew_routine_runs',
   'crew_routine_save',
@@ -2202,6 +3627,8 @@ export const WsRequestTypeValues = [
   'crew_routine_ask',
   'crew_app_checks',
   'crew_app_sample',
+  'crew_page_try',
+  'crew_page_look',
   'crew_initiative',
   'crew_initiative_set',
   'crew_look_save',
@@ -2212,22 +3639,44 @@ export const WsRequestTypeValues = [
   'crew_rule_offers',
   'crew_rule_offer_answer',
   'crew_done_alone',
+  'crew_skill_get',
+  'crew_skill_write',
+  'crew_skill_set',
+  'crew_skill_answer',
+  'crew_skill_undo',
+  'crew_skill_file',
+  'crew_skill_give',
+  'crew_skill_delete',
   'crew_member_upsert',
   'crew_member_let_go',
+  'crew_folder_add',
+  'crew_folder_remove',
+  'crew_projects_set',
   'crew_group_upsert',
   'crew_group_delete',
   'crew_group_messages',
   'crew_turn_steps',
+  'crew_group_file',
   'crew_group_send',
+  'crew_group_mark_read',
+  'crew_talk_seen',
+  'crew_message_take_back',
   'crew_turn_stop',
   'crew_turn_retry',
   'crew_turn_continue',
+  'crew_work_answer',
+  'crew_messenger_connect',
+  'crew_messenger_set',
+  'crew_messenger_disconnect',
   'crew_handoffs',
   'crew_set_paused',
   'crew_member_open_chat',
   'crew_member_memory',
   'crew_member_memory_add',
+  'crew_member_memory_everywhere',
   'crew_member_memory_remove',
+  'crew_member_memory_tidy',
+  'crew_remembered_set',
   'list_claude_accounts',
   'list_claude_usage',
   'set_default_claude_account',

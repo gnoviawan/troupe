@@ -138,6 +138,9 @@ pub struct RailUi {
     /// Whether the last frame drew the desktop rail collapsed (the hover panels and the diff
     /// stat watches exist only then).
     pub collapsed_drawn: std::cell::Cell<bool>,
+    /// The height of the window the last frame drew in, for how much of the crew the collapsed
+    /// rail shows.
+    pub window_height: std::cell::Cell<f32>,
     /// A chat row dragged onto the panes (`rail_drag`).
     pub drag: crate::rail_drag::RailDrag,
     /// The working copies the collapsed rail watches for its project cards' diff stat.
@@ -326,6 +329,7 @@ impl State {
                     self.draft_mut(&host).switch_confirm = None;
                 }
             }
+            crate::model_picker::SHEET => self.picker_sheet_closed(),
             crate::theme_picker::KEY => self.picker_closed(),
             crate::host_switcher::KEY => self.host_switcher_closed(),
             // Add a computer's sheet stops watching the account when it goes.
@@ -349,6 +353,7 @@ impl State {
             ui::markdown::TABLE_ZOOM => self.table_zoom_closed(),
             ui::markdown::DIAGRAM_ZOOM => self.diagram_zoom_closed(),
             ui::chat::lightbox::LIGHTBOX => self.lightbox_closed(),
+            crate::crew::viewer::VIEWER => self.crew_ui.viewer.closed(),
             crate::chat_lifecycle::RELOAD_CONFIRM => {
                 if let Some(request) = self.session.chat.lifecycle.reload_confirm.take() {
                     log::info!("[acp.reloadChat] Reload cancelled: {} background agents and {} background commands running", request.agents, request.commands);

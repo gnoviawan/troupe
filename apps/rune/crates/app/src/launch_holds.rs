@@ -92,6 +92,7 @@ impl State {
             Send::Text { text } => (vec![serde_json::json!({ "type": "text", "text": text })], None),
             Send::Blocks { wire, display } => (wire, display),
         };
-        self.acp_step(Event::SendPromptBlocks(session_id, wire, Some(SendOptions { display_blocks, leads_queue: true })));
+        let options = SendOptions { display_blocks, leads_queue: true, ..Default::default() };
+        self.acp_step(Event::SendPromptBlocks(session_id, wire, Some(options)));
     }
 }

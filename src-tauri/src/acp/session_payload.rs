@@ -50,9 +50,9 @@
 //!   [`MAX_RESTORED_CHILD_CALLS`] per subagent, for the subagent panel's
 //!   Activity. The timeline hides them under their dispatch.
 
-use serde::{Deserialize as _, Serialize};
+use serde::{de::DeserializeOwned, Serialize};
 use serde_json::Value;
-use troupe_protocol::ws::PromptOrigin;
+use troupe_protocol::ws::{PromptKnows, PromptOrigin};
 
 use crate::acp::subagents::SUBAGENT_META_KEY;
 
@@ -153,6 +153,9 @@ pub struct LastTurnError {
     pub code: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub provider_code: Option<String>,
+    /// With `went_in_circles`: how many times the same step came.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub times: Option<u64>,
 }
 
 /// The renderer `ChatMessage` shape. camelCase keys; `seq` always present
@@ -181,6 +184,13 @@ pub struct MaterializedChatMessage {
     /// for a person's own prompt and in records of older hosts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<PromptOrigin>,
+    /// The messenger a person wrote this in, as its `user_prompt` says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<String>,
+    /// What this turn told a crew member of its work in its other chats, as
+    /// its `user_prompt` says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub knows: Option<PromptKnows>,
 }
 
 /// One materialized agent-switch marker (CAP-2): rendered by the timeline as
@@ -965,6 +975,9 @@ fn last_turn_error(records: &[PersistedEventRecord]) -> Option<LastTurnError> {
             .and_then(|error| error.get("code"))
             .and_then(Value::as_i64),
         provider_code: text("providerCode"),
+        times: error
+            .and_then(|error| error.get("times"))
+            .and_then(Value::as_u64),
     })
 }
 
@@ -999,10 +1012,16 @@ pub(crate) fn strip_handoff_display_text(text: &str) -> Option<HandoffText> {
     })
 }
 
-/// The `origin` of a `user_prompt` record. One this build cannot read counts
+/// The part `key` of a `user_prompt` record. One this build cannot read counts
 /// as none: the prompt itself is still shown.
-fn prompt_origin(payload: &Value) -> Option<PromptOrigin> {
-    PromptOrigin::deserialize(payload.get("origin")?).ok()
+fn prompt_part<T: DeserializeOwned>(payload: &Value, key: &str) -> Option<T> {
+    T::deserialize(payload.get(key)?).ok()
+}
+
+/// Whether the words of a `user_prompt` came in from a phone. Somebody else may have written them, so
+/// what looks like a frame of Troupe in them is text, and it is never taken out.
+pub(crate) fn is_from_a_phone(payload: &Value) -> bool {
+    payload.get("via").is_some_and(|via| !via.is_null())
 }
 
 /// Fold seq-sorted durable records into renderer bubbles + switch markers
@@ -1075,6 +1094,7 @@ pub(crate) fn fold_session_records(
                 // immutable borrow for the check cannot overlap the `as_object_mut`.
                 let first_text = blocks
                     .first()
+                    .filter(|_| !is_from_a_phone(&record.payload))
                     .filter(|b| {
                         b.get("type")
                             .and_then(Value::as_str)
@@ -1110,6 +1130,8 @@ pub(crate) fn fold_session_records(
                                 handoff_boundary: true,
                                 steered: false,
                                 origin: None,
+                                via: None,
+                                knows: None,
                             });
                             continue;
                         }
@@ -1125,7 +1147,9 @@ pub(crate) fn fold_session_records(
                     seq: record.seq,
                     handoff_boundary: false,
                     steered: false,
-                    origin: prompt_origin(&record.payload),
+                    origin: prompt_part(&record.payload, "origin"),
+                    via: prompt_part(&record.payload, "via"),
+                    knows: prompt_part(&record.payload, "knows"),
                 });
             }
             // Steered input joins the running turn: a user bubble that closes
@@ -1157,6 +1181,8 @@ pub(crate) fn fold_session_records(
                     handoff_boundary: false,
                     steered: true,
                     origin: None,
+                    via: prompt_part(&record.payload, "via"),
+                    knows: None,
                 });
             }
             "message_chunk" if is_subagent_chunk(&record.payload) => {}
@@ -1199,6 +1225,8 @@ pub(crate) fn fold_session_records(
                     handoff_boundary: false,
                     steered: false,
                     origin: None,
+                    via: None,
+                    knows: None,
                 });
             }
             // Split boundaries: a tool card or a completed turn forces the

@@ -39,8 +39,9 @@ pub(crate) struct Rating {
     /// agrees.
     pub(crate) read_only: bool,
     /// Known from the agent's source or its recorded sessions, for commands
-    /// too. If not, only its own words or the name of the mode say so: enough
-    /// to pick the mode, not to tell the user that it asks first.
+    /// too, and for what its sub-agents do. If not, that is enough to pick the
+    /// mode, not to tell the user that it asks first: only its own words or
+    /// the name of the mode say so, or its source shows where it does not.
     pub(crate) shown: bool,
 }
 
@@ -50,7 +51,7 @@ const fn acts(reach: u8) -> Rating {
 
 const ANSWERS: Rating = Rating { reach: ASKS, read_only: true, shown: true };
 
-/// A rating that nothing but words stands for.
+/// A rating that nothing but words stands for, or that has a known gap.
 const fn said(rating: Rating) -> Rating {
     Rating { shown: false, ..rating }
 }
@@ -70,8 +71,9 @@ static AGENT_MODES: [(&str, &[(&str, Rating)]); 11] = [
         ("default", said(acts(ASKS))), ("acceptEdits", acts(PARTLY)), ("auto", acts(SELF_REVIEW)),
         ("bypassPermissions", acts(NEVER_ASKS)), ("dontAsk", said(ANSWERS)),
     ]),
-    // Both ask about every tool while the option `auto_approve` is off.
-    ("cline", &[("act", acts(ASKS)), ("plan", acts(ASKS))]),
+    // Both ask about every tool while the option `auto_approve` is off, also
+    // before a sub-agent starts. But then that one asks about nothing.
+    ("cline", &[("act", said(acts(ASKS))), ("plan", said(acts(ASKS)))]),
     // `read-only` runs commands in a sandbox that cannot write.
     ("codex-acp", &[
         ("read-only", acts(ASKS)), ("workspace-write", acts(PARTLY)),

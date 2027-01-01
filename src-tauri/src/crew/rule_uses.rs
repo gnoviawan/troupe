@@ -19,18 +19,29 @@ use super::store::{now_ms, persist, CrewStore, Durability};
 /// How long a use may stay in memory only.
 pub(super) const SAVE_EVERY: Duration = Duration::from_secs(30);
 
-/// Save the counts of `store` on `handle` for as long as the store lives.
+/// Save the counts of `store` on `handle` for as long as the store lives. The
+/// words of notes and skills a person removed a day ago go at the same time.
 pub fn save_regularly(store: &Arc<CrewStore>, handle: &Handle) {
     let store = Arc::downgrade(store);
     handle.spawn(async move {
         loop {
             tokio::time::sleep(SAVE_EVERY).await;
             let Some(store) = store.upgrade() else { return };
-            if !store.unsaved_uses.load(Ordering::Acquire) {
+            let now = now_ms();
+            store.known.drop_gone(now);
+            if !store.unsaved_uses.load(Ordering::Acquire)
+                && !store.remembered.has_past(now)
+                && !store.skills.has_past(now)
+                && !store.known.is_unsaved()
+            {
                 continue;
             }
-            let saved = tokio::task::spawn_blocking(move || store.save_rule_uses()).await;
-            if saved.is_err() {
+            let saved = tokio::task::spawn_blocking(move || {
+                store.save_rule_uses();
+                store.drop_past(now);
+                store.drop_past_skills(now);
+            });
+            if saved.await.is_err() {
                 log::warn!("[crew-approvals] saving the rule counts did not finish");
             }
         }
@@ -50,9 +61,10 @@ impl CrewStore {
         self.unsaved_uses.store(true, Ordering::Release);
     }
 
-    /// Save the counts that are in memory only. What cannot be saved stays
-    /// for the next try.
+    /// Save the counts and the known addresses that are in memory only. What
+    /// cannot be saved stays for the next try.
     pub fn save_rule_uses(&self) {
+        self.known.save();
         let _writer = self.writer.lock();
         if !self.unsaved_uses.load(Ordering::Acquire) || self.writable().is_err() {
             return;

@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use super::import_load::{KeptRequest, ReopenLimit};
 use super::import_steps::finish_history_import;
+use super::option_ack::options_after_ack;
 use super::option_restore::{publish_approval_options, recorded_options};
 
 use crate::acp::legacy_models::{
@@ -240,6 +241,10 @@ pub(super) async fn run_command_loop(
                     // #2950: cold-start boundary timing for session/new.
                     let new_started = std::time::Instant::now();
                     let mcp_server_count = mcp_servers.len();
+                    let opened_with = OpenedWith {
+                        rules: ask_rules,
+                        directories: additional_directories.clone(),
+                    };
                     let mut request = NewSessionRequest::new(cwd.clone())
                         .mcp_servers(mcp_servers)
                         .additional_directories(additional_directories);
@@ -350,7 +355,12 @@ pub(super) async fn run_command_loop(
                             {
                                 let mut state = req_state.lock();
                                 state.set_session_root(session_id.0.clone(), PathBuf::from(&cwd));
-                                state.set_ask_rules(&session_id.0, ask_rules);
+                                let controls = ReportedControls::opened(
+                                    response.modes.as_ref(),
+                                    response.config_options.as_deref(),
+                                );
+                                state.mode_switches().follow(&session_id.0, controls);
+                                state.set_opened_with(&session_id.0, opened_with);
                                 if !quota_probe {
                                     state
                                         .turn_models()
@@ -372,11 +382,6 @@ pub(super) async fn run_command_loop(
                                 // supplies every id, so no parent walk.
                                 if let Some(origin) = &child_origin {
                                     state.seed_child_route(origin, &session_id.0);
-                                    let controls = ReportedControls::opened(
-                                        response.modes.as_ref(),
-                                        response.config_options.as_deref(),
-                                    );
-                                    state.mode_switches().follow(&session_id.0, controls);
                                     if origin.auto_approve {
                                         state.auto_approve(session_id.0.clone());
                                     }
@@ -582,7 +587,7 @@ pub(super) async fn run_command_loop(
                         return;
                     };
                     // Until the agent answers, nobody knows what it holds to.
-                    req_state.lock().lose_ask_rules(&session_id.0);
+                    req_state.lock().lose_opened_with(&session_id.0);
                     // Bounded like session/new: a wedged agent must not park the
                     // renderer's reconnect forever (the reply sender would be
                     // held indefinitely).
@@ -628,7 +633,7 @@ pub(super) async fn run_command_loop(
                         // The import gave up, the agent did not. Tell the caller
                         // now, and keep the window until the agent is through.
                         req_state.lock().abandon_import(&session_id.0);
-                        req_state.lock().lose_ask_rules(&session_id.0);
+                        req_state.lock().lose_opened_with(&session_id.0);
                         release_failed_claim(
                             req_persistence.as_ref(),
                             &session_id.0,
@@ -671,7 +676,12 @@ pub(super) async fn run_command_loop(
                     }
                     drop(import_request);
                     if let Ok(outcome) = &result {
-                        req_state.lock().set_ask_rules(&session_id.0, ask_rules);
+                        follow_reopened(&req_state, &session_id.0, outcome);
+                        let opened_with = OpenedWith {
+                            rules: ask_rules,
+                            directories: additional_directories,
+                        };
+                        req_state.lock().set_opened_with(&session_id.0, opened_with);
                         if let Some(id) =
                             events::model_config_id_from_options(outcome.config_options.as_deref())
                         {
@@ -687,11 +697,6 @@ pub(super) async fn run_command_loop(
                             let mut state = req_state.lock();
                             state.mark_ephemeral(session_id.0.clone());
                             state.seed_child_route(origin, &session_id.0);
-                            let controls = ReportedControls::opened(
-                                outcome.modes.as_ref(),
-                                outcome.config_options.as_deref(),
-                            );
-                            state.mode_switches().follow(&session_id.0, controls);
                             if origin.auto_approve {
                                 state.auto_approve(session_id.0.clone());
                             }
@@ -699,7 +704,7 @@ pub(super) async fn run_command_loop(
                     } else {
                         // As for session/resume: an earlier one may have
                         // answered meanwhile.
-                        req_state.lock().lose_ask_rules(&session_id.0);
+                        req_state.lock().lose_opened_with(&session_id.0);
                     }
                     if import_history && result.is_ok() {
                         if let Err(error) = finish_history_import(
@@ -878,7 +883,7 @@ pub(super) async fn run_command_loop(
                     };
                     // Whoever waits for this may stop. Until the agent answers,
                     // nobody knows what it holds to.
-                    req_state.lock().lose_ask_rules(&session_id.0);
+                    req_state.lock().lose_opened_with(&session_id.0);
                     let result = run_session_reopen_with_recovery(
                         ReopenRequest {
                             op: "session/resume",
@@ -905,10 +910,17 @@ pub(super) async fn run_command_loop(
                     )
                     .await;
                     match &result {
-                        Ok(_) => req_state.lock().set_ask_rules(&session_id.0, ask_rules),
+                        Ok(outcome) => {
+                            follow_reopened(&req_state, &session_id.0, outcome);
+                            let opened_with = OpenedWith {
+                                rules: ask_rules,
+                                directories: additional_directories,
+                            };
+                            req_state.lock().set_opened_with(&session_id.0, opened_with);
+                        }
                         // The agent may finish it all the same, over an
                         // earlier one that answered meanwhile.
-                        Err(_) => req_state.lock().lose_ask_rules(&session_id.0),
+                        Err(_) => req_state.lock().lose_opened_with(&session_id.0),
                     }
                     if let (Ok(outcome), Some(persistence)) = (&result, &req_persistence) {
                         publish_approval_options(
@@ -1093,9 +1105,11 @@ pub(super) async fn run_command_loop(
                 let cancel_rx = handles.cancel_rx;
                 let cancel_token = handles.cancel_token;
                 let mut idle_rx = handles.idle_rx;
-                driver_state
-                    .lock()
-                    .set_active_turn_id(&session_id.0, turn_id.clone());
+                {
+                    let mut state = driver_state.lock();
+                    state.set_active_turn_id(&session_id.0, turn_id.clone());
+                    state.set_active_prompt(&session_id.0, &content);
+                }
                 // The prompt turn takes over from any work the agent did on
                 // its own in this session.
                 if driver_state.lock().unprompted().end(&session_id.0) {
@@ -1278,6 +1292,9 @@ pub(super) async fn run_command_loop(
                         hard,
                     )
                     .await;
+                    // Read before anything waits: a turn that is over cannot be
+                    // stopped any more, and keeps the end it has.
+                    let went_in_circles = turn_state.lock().went_in_circles(&session_id.0);
 
                     match &outcome {
                         Ok(stop_reason) => log::info!(
@@ -1375,6 +1392,11 @@ pub(super) async fn run_command_loop(
                             );
                         }
                     }
+
+                    // What ended above was cancelled; what is told from here on is
+                    // why. An agent may answer the cancel with any stop reason or
+                    // with an error; see `in_circles_outcome` for the ends it keeps.
+                    let outcome = in_circles_outcome(outcome, went_in_circles);
 
                     let is_ephemeral = turn_state.lock().is_ephemeral(&session_id.0);
                     // Exactly one session-scoped terminator per accepted turn
@@ -1497,8 +1519,8 @@ pub(super) async fn run_command_loop(
                     .is_some()));
             }
 
-            AcpCommand::AskRulesOf { session_id, reply } => {
-                let _ = reply.send(Ok(driver_state.lock().ask_rules(&session_id.0)));
+            AcpCommand::OpenedWithOf { session_id, reply } => {
+                let _ = reply.send(Ok(driver_state.lock().opened_with(&session_id.0)));
             }
 
             AcpCommand::BackgroundWorkOf { session_id, reply } => {
@@ -1717,13 +1739,17 @@ pub(super) async fn run_command_loop(
 
             AcpCommand::Steer {
                 session_id,
+                turn_id,
                 content,
                 reply,
-            } => super::steer::run_steer(&cx, &driver_state, session_id, content, reply),
+            } => {
+                super::steer::run_steer(&cx, &driver_state, session_id, turn_id, content, reply);
+            }
 
             AcpCommand::CancelPrompt {
                 session_id,
                 turn_id,
+                in_circles,
                 reply,
             } => {
                 // Signal the active turn to wind down (bounding its wait) and
@@ -1731,10 +1757,15 @@ pub(super) async fn run_command_loop(
                 // No prompt starts before this arm is done: this loop starts them.
                 let pending = {
                     let mut state = driver_state.lock();
-                    if turn_id.is_some() && state.active_turn_id(&session_id.0) != turn_id {
+                    if (turn_id.is_some() && state.active_turn_id(&session_id.0) != turn_id)
+                        || in_circles
+                            .is_some_and(|times| !state.stop_in_circles(&session_id.0, times))
+                    {
                         None
                     } else {
-                        state.signal_cancel(&session_id.0);
+                        if in_circles.is_none() {
+                            state.signal_cancel(&session_id.0);
+                        }
                         Some(state.drain_session(&session_id.0))
                     }
                 };
@@ -1807,6 +1838,19 @@ pub(super) async fn run_command_loop(
                     Err(refusal) => Err(refusal),
                 };
                 let _ = reply.send(result);
+            }
+
+            AcpCommand::StopSubagentsIn {
+                root_session_id,
+                turns,
+            } => {
+                let children = driver_state.lock().stoppable_in(&root_session_id, &turns);
+                for child in children {
+                    let cancel = CancelNotification::new(&SessionId::new(child.as_str()));
+                    if let Err(error) = cx.send_notification(cancel) {
+                        log::warn!("[acp] a subagent of a stopped job was not told: {error}");
+                    }
+                }
             }
 
             AcpCommand::UpsertSubagent {
@@ -2017,6 +2061,7 @@ pub(super) async fn run_command_loop(
                 let req_cx = cx.clone();
                 let req_sinks = sinks.clone();
                 let req_agent_id = agent_id.clone();
+                let req_persistence = persistence.clone();
                 let req_state = driver_state.clone();
                 let picked_model = match &value {
                     ConfigOptionValue::Text(text)
@@ -2126,6 +2171,27 @@ pub(super) async fn run_command_loop(
                                     .turn_models()
                                     .switch(&session_id.0, &model);
                             }
+                            let known = options_after_ack(
+                                &req_state,
+                                req_persistence.as_ref(),
+                                &session_id.0,
+                                &option,
+                                &asked,
+                            )
+                            .await;
+                            if let Some(config_options) = known {
+                                let event = ConfigOptionsUpdateEvent {
+                                    agent_id: req_agent_id,
+                                    session_id,
+                                    config_options,
+                                };
+                                events::fan_out(
+                                    &req_sinks,
+                                    Some(event.session_id.0.as_str()),
+                                    events::EVENT_CONFIG_OPTIONS_UPDATE,
+                                    &event,
+                                );
+                            }
                             let options = None;
                             let set = OptionSet {
                                 options,
@@ -2167,7 +2233,7 @@ pub(super) async fn run_command_loop(
                             .respond(RequestPermissionResponse::new(outcome));
                         if let Some(store) = crate::crew::installed() {
                             let saved = if result.is_ok() {
-                                store.requests.answer(&request_id, option, None, None)
+                                store.answered(&request_id, option)
                             } else {
                                 store.requests.expire(std::slice::from_ref(&request_id))
                             };

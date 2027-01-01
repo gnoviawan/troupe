@@ -11,7 +11,8 @@
 //!
 //! An agent is reaped only when the host itself saw no sign of life:
 //!
-//! - no running prompt turn,
+//! - no running prompt turn, and none the host makes ready or is about to send
+//!   (after a move to another account, or an edited draft),
 //! - no unanswered permission, question or elicitation,
 //! - no running agent-owned ACP terminal ("reported background work"),
 //! - no running native subagent,
@@ -24,6 +25,10 @@
 //! - `last_active_at` (turn start/end, session updates, ticket
 //!   register/resolve, prompt send, and its orchestrated runs' events and
 //!   settles) is at least one whole window old.
+//!
+//! An agent whose chats are all of crew members, and none of them a personal
+//! one, has a shorter window ([`crate::crew::PLACE_IDLE_WINDOW`]): a member
+//! has such a chat, and so an agent, for each of its groups.
 //!
 //! Connections, subscriptions, presence, tabs and renderer references never
 //! feed the decision: a disconnect never reaps, and an open viewer never pins.
@@ -57,12 +62,7 @@ pub type ShutdownSignal = Pin<Box<dyn Future<Output = ()> + Send>>;
 
 /// Whether the agent is quiet right now: probe it and apply the reap rule.
 /// `false` when the agent is gone (nothing left to stop) or the probe fails.
-async fn is_quiet(
-    acp: &Arc<AcpManager>,
-    agent_id: &AgentId,
-    now: Instant,
-    window: Duration,
-) -> bool {
+async fn is_quiet(acp: &AcpManager, agent_id: &AgentId, now: Instant, window: Duration) -> bool {
     match acp.agent_activity(agent_id).await {
         Ok(activity) => {
             if activity.has_evidence() {
@@ -95,7 +95,7 @@ async fn is_quiet(
 /// process stop releases them). `false` when any disposal could not be
 /// confirmed — the agent is then left for the next sweep, since a failure
 /// means its state changed (a prompt arrived, or it was promoted).
-async fn dispose_ephemeral_sessions(acp: &Arc<AcpManager>, agent_id: &AgentId) -> bool {
+async fn dispose_ephemeral_sessions(acp: &AcpManager, agent_id: &AgentId) -> bool {
     let session_ids = match acp.agent_session_ids(agent_id).await {
         Ok(ids) => ids,
         Err(error) => {
@@ -138,10 +138,66 @@ async fn dispose_ephemeral_sessions(acp: &Arc<AcpManager>, agent_id: &AgentId) -
     true
 }
 
-/// One reaper sweep over every live agent. `now` is the sweep's clock reading;
-/// an agent is reaped only if it is quiet for the whole `window` as of `now`
-/// both at the first probe and again right before the stop. Returns the agent
-/// ids reaped (logged by the caller).
+/// Whether a chat of the agent is about to get a prompt that no probe shows.
+/// Also `true` when the agent does not say which chats it has.
+async fn awaits_prompt(acp: &AcpManager, agent_id: &AgentId) -> bool {
+    let Ok(chats) = acp.agent_session_ids(agent_id).await else {
+        return true;
+    };
+    let gets_a_prompt =
+        |chat: &String| acp.is_host_moving(chat) || crate::crew::edit_goes_first(chat);
+    chats.iter().any(gets_a_prompt)
+}
+
+/// Stop `agent_id` when it is quiet for the whole `window` as of `now`, both at
+/// the first probe and again right before the stop. Answers whether it was
+/// stopped. Crew also closes agents with this, to make room for another.
+pub(crate) async fn close_if_idle(
+    acp: &AcpManager,
+    agent_id: &AgentId,
+    now: Instant,
+    window: Duration,
+) -> bool {
+    if !is_quiet(acp, agent_id, now, window).await
+        || awaits_prompt(acp, agent_id).await
+        || !dispose_ephemeral_sessions(acp, agent_id).await
+    {
+        return false;
+    }
+    // The probe above and the disposals awaited since give a prompt, an
+    // approval request or a reopen time to land; killing on the stale
+    // snapshot would stop a now-active agent mid-turn.
+    if !is_quiet(acp, agent_id, now, window).await {
+        log::debug!(
+            target: LOG_TARGET,
+            "idle reaper: agent {} became active before the stop; keeping it",
+            agent_id.0
+        );
+        return false;
+    }
+    match acp.reap_agent(agent_id).await {
+        Ok(()) => {
+            log::info!(
+                target: LOG_TARGET,
+                "stopped idle agent {} (no activity for at least {}s)",
+                agent_id.0,
+                window.as_secs()
+            );
+            true
+        }
+        Err(error) => {
+            log::warn!(
+                target: LOG_TARGET,
+                "idle agent {} did not stop: {error}",
+                agent_id.0
+            );
+            false
+        }
+    }
+}
+
+/// One reaper sweep over every live agent, with `now` as its clock reading.
+/// Returns the agent ids reaped (logged by the caller).
 pub(crate) async fn reap_idle_agents(
     acp: &Arc<AcpManager>,
     now: Instant,
@@ -149,40 +205,13 @@ pub(crate) async fn reap_idle_agents(
 ) -> Vec<AgentId> {
     let mut reaped = Vec::new();
     for agent_id in acp.list_agents() {
-        if !is_quiet(acp, &agent_id, now, window).await {
-            continue;
-        }
-        if !dispose_ephemeral_sessions(acp, &agent_id).await {
-            continue;
-        }
-        // The probe above and the disposals awaited since give a prompt, an
-        // approval request or a reopen time to land; killing on the stale
-        // snapshot would stop a now-active agent mid-turn.
-        if !is_quiet(acp, &agent_id, now, window).await {
-            log::debug!(
-                target: LOG_TARGET,
-                "idle reaper: agent {} became active before the stop; keeping it",
-                agent_id.0
-            );
-            continue;
-        }
-        match acp.reap_agent(&agent_id).await {
-            Ok(()) => {
-                log::info!(
-                    target: LOG_TARGET,
-                    "idle reaper stopped agent {} (no activity for {}s)",
-                    agent_id.0,
-                    window.as_secs()
-                );
-                reaped.push(agent_id);
-            }
-            Err(error) => {
-                log::warn!(
-                    target: LOG_TARGET,
-                    "idle reaper failed to stop agent {}: {error}; retrying next sweep",
-                    agent_id.0
-                );
-            }
+        let window = if crate::crew::is_for_places(acp, &agent_id).await {
+            window.min(crate::crew::PLACE_IDLE_WINDOW)
+        } else {
+            window
+        };
+        if close_if_idle(acp, &agent_id, now, window).await {
+            reaped.push(agent_id);
         }
     }
     reaped

@@ -136,6 +136,73 @@ fn exact_names_rank_first_then_prefixes_then_name_title_and_description_substrin
 }
 
 #[test]
+fn browsing_starts_with_what_this_host_can_install_on_every_page() {
+    let package = |name: &str| {
+        let mut row = row(name, None, "a package", "active");
+        let server = row["server"].as_object_mut().unwrap();
+        server.remove("remotes");
+        server.insert(
+            "packages".to_string(),
+            json!([{ "registryType": "npm", "identifier": "pkg", "version": "1.0.0", "transport": { "type": "stdio" } }]),
+        );
+        row
+    };
+    let mut source_only = row("io.example/a-source", None, "a source", "active");
+    source_only["server"]
+        .as_object_mut()
+        .unwrap()
+        .remove("remotes");
+    let catalog = catalog(vec![
+        source_only,
+        package("io.example/b-package"),
+        row("io.example/c-remote", None, "a remote", "active"),
+        package("io.example/d-package"),
+        row("io.example/e-remote", None, "a remote", "active"),
+    ]);
+    let browse = |runners: RunnerAvailability| {
+        let mut seen = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let page = search(&catalog, runners, &request("", cursor.as_deref(), Some(2))).unwrap();
+            seen.extend(page.items.into_iter().map(|row| row.name));
+            cursor = page.next_cursor;
+            if cursor.is_none() {
+                return seen;
+            }
+        }
+    };
+    assert_eq!(
+        browse(RunnerAvailability::default()),
+        [
+            "io.example/c-remote",
+            "io.example/e-remote",
+            "io.example/b-package",
+            "io.example/d-package",
+            "io.example/a-source"
+        ]
+    );
+    let npx = RunnerAvailability {
+        npx: true,
+        ..RunnerAvailability::default()
+    };
+    assert_eq!(
+        browse(npx),
+        [
+            "io.example/b-package",
+            "io.example/c-remote",
+            "io.example/d-package",
+            "io.example/e-remote",
+            "io.example/a-source"
+        ]
+    );
+    assert_eq!(
+        names(&catalog, "a-source"),
+        ["io.example/a-source"],
+        "a search still finds what cannot be installed"
+    );
+}
+
+#[test]
 fn title_and_description_hits_outrank_namespace_only_hits() {
     let catalog = catalog(vec![
         row("io.github.aaa/one", None, "a server", "active"),

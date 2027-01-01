@@ -58,6 +58,8 @@ pub struct Spec<'a> {
     pub message: String,
     pub code: Option<f64>,
     pub data: Option<&'a Value>,
+    /// The error as it came, for Details, when `message` says it in other words.
+    pub raw: Option<&'a str>,
     pub details_open: bool,
     /// Retry's label, when a retry is offered.
     pub retry: Option<&'a str>,
@@ -69,14 +71,16 @@ pub struct Actions<S> {
     pub details: Box<dyn Fn(&mut S)>,
     pub retry: Box<dyn Fn(&mut S)>,
     pub dismiss: Box<dyn Fn(&mut S)>,
+    /// The way to where this can be put right, and its label. It takes the first place from Retry.
+    pub fix: Option<(&'static str, Box<dyn Fn(&mut S)>)>,
 }
 
 /// `ChatErrorNotice` in its composer dock.
 pub fn error_notice<S: 'static>(t: &'static Tokens, spec: Spec, actions: Actions<S>) -> El {
     let c = &t.colors;
     let phone = spec.phone;
-    let has_details = spec.code.is_some() || spec.data.is_some();
-    let Actions { details, retry, dismiss } = actions;
+    let has_details = spec.code.is_some() || spec.data.is_some() || spec.raw.is_some();
+    let Actions { details, retry, dismiss, fix } = actions;
     let toggle = has_details.then(|| {
         let (label, chevron) = if spec.details_open { ("Hide details", &i::CHEVRON_UP) } else { ("Details", &i::CHEVRON_DOWN) };
         dock::ghost(phone, label)
@@ -86,6 +90,14 @@ pub fn error_notice<S: 'static>(t: &'static Tokens, spec: Spec, actions: Actions
             .expanded(spec.details_open)
             .on_press(move |s: &mut S| details(s))
     });
+    let again = spec.retry.map(|label| {
+        let button = if fix.is_some() { dock::ghost(phone, label) } else { dock::primary(phone, label) };
+        button.build(t).key(format!("{}-retry", spec.key)).on_press(move |s: &mut S| retry(s))
+    });
+    let fix = fix.map(|(label, press)| {
+        dock::primary(phone, label).build(t).key(format!("{}-fix", spec.key)).on_press(move |s: &mut S| press(s))
+    });
+    let (aside, primary) = if fix.is_some() { (again, fix) } else { (None, again) };
     Dock {
         role: "alert",
         tone: Tone::Destructive,
@@ -93,9 +105,9 @@ pub fn error_notice<S: 'static>(t: &'static Tokens, spec: Spec, actions: Actions
         title: spec.title,
         text: Some(&spec.message),
         phone,
-        secondary: toggle.into_iter().collect(),
+        secondary: toggle.into_iter().chain(aside).collect(),
         hang: dock::size(phone).1,
-        primary: spec.retry.map(|label| dock::primary(phone, label).build(t).key(format!("{}-retry", spec.key)).on_press(move |s: &mut S| retry(s))),
+        primary,
         dismiss: Some(dock::dismiss(t, "Dismiss error", format!("{}-dismiss", spec.key)).on_press(move |s: &mut S| dismiss(s))),
         below: (has_details && spec.details_open).then(|| detail_well(t, &spec)),
         key: spec.key,
@@ -103,7 +115,7 @@ pub fn error_notice<S: 'static>(t: &'static Tokens, spec: Spec, actions: Actions
     .build(t)
 }
 
-/// The error's code and data, on the page's ground.
+/// The error as it came, its code and its data, on the page's ground.
 fn detail_well(t: &Tokens, spec: &Spec) -> El {
     let c = &t.colors;
     let font = if spec.phone { MONO_TOUCH } else { MONO_XS };
@@ -115,6 +127,10 @@ fn detail_well(t: &Tokens, spec: &Spec) -> El {
         .py(10.0)
         .radius(8.0)
         .fill(c.background)
+        .children(spec.raw.map(|raw| {
+            let raw = text(raw.to_owned()).font(font).color(c.muted_foreground).wrap_anywhere();
+            col().max_h(160.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(raw).thin_bar(t)
+        }))
         .children(spec.code.map(|code| text(format!("Code {code}")).font(font).color(c.muted_foreground)))
         .children(pretty.map(|pretty| {
             col().max_h(160.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(text(pretty).font(font).color(c.muted_foreground).wrap_anywhere()).thin_bar(t)

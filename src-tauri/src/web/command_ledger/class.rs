@@ -119,12 +119,23 @@ pub const WS_COMMAND_CLASSES: &[(&str, CommandClass)] = &[
     // The reply lists the pending requests with their drafts, which must not
     // outlive them.
     ("crew_request_edit", CommandClass::command(Replay::ReceiptOnly)),
+    ("crew_request_check", CommandClass::command(Replay::ReceiptOnly)),
     ("crew_rule_set_enabled", CommandClass::command(Replay::Payload)),
     ("crew_rule_delete", CommandClass::command(Replay::Payload)),
     ("crew_rule_from_request", CommandClass::command(Replay::Payload)),
+    ("crew_addresses", CommandClass::read()),
+    ("crew_address_forget", CommandClass::command(Replay::Payload)),
     ("crew_rule_offers", CommandClass::read()),
     ("crew_rule_offer_answer", CommandClass::command(Replay::Payload)),
     ("crew_done_alone", CommandClass::read()),
+    ("crew_skill_get", CommandClass::read()),
+    ("crew_skill_write", CommandClass::command(Replay::Payload)),
+    ("crew_skill_set", CommandClass::idempotent()),
+    ("crew_skill_answer", CommandClass::idempotent()),
+    ("crew_skill_undo", CommandClass::idempotent()),
+    ("crew_skill_file", CommandClass::idempotent()),
+    ("crew_skill_give", CommandClass::command(Replay::Payload)),
+    ("crew_skill_delete", CommandClass::idempotent()),
     ("crew_routines", CommandClass::read()),
     ("crew_routine_runs", CommandClass::read()),
     ("crew_routine_save", CommandClass::command(Replay::Payload)),
@@ -138,6 +149,8 @@ pub const WS_COMMAND_CLASSES: &[(&str, CommandClass)] = &[
     // They change nothing here, but start the member's apps: Write access.
     ("crew_app_checks", CommandClass::read()),
     ("crew_app_sample", CommandClass::read()),
+    ("crew_page_try", CommandClass::read()),
+    ("crew_page_look", CommandClass::read()),
     ("crew_initiative", CommandClass::read()),
     ("crew_initiative_set", CommandClass::command(Replay::Payload)),
     ("crew_look_save", CommandClass::command(Replay::Payload)),
@@ -148,20 +161,37 @@ pub const WS_COMMAND_CLASSES: &[(&str, CommandClass)] = &[
     ("crew_list", CommandClass::read()),
     ("crew_member_memory", CommandClass::read()),
     ("crew_member_memory_add", CommandClass::command(Replay::Payload)),
+    ("crew_member_memory_everywhere", CommandClass::idempotent()),
     ("crew_member_memory_remove", CommandClass::command(Replay::Payload)),
+    ("crew_member_memory_tidy", CommandClass::command(Replay::Payload)),
+    ("crew_remembered_set", CommandClass::idempotent()),
     ("crew_member_upsert", CommandClass::idempotent()),
     // The first run moves the home folder; a resend of the same commandId
     // must replay that outcome, not answer `not_found`.
     ("crew_member_let_go", CommandClass::command(Replay::Payload)),
+    // The member keeps one entry for a folder, and an entry taken away stays so.
+    ("crew_folder_add", CommandClass::idempotent()),
+    ("crew_folder_remove", CommandClass::idempotent()),
+    ("crew_projects_set", CommandClass::idempotent()),
     ("crew_group_upsert", CommandClass::idempotent()),
     ("crew_group_delete", CommandClass::idempotent()),
     ("crew_group_messages", CommandClass::read()),
     ("crew_turn_steps", CommandClass::read()),
+    // The client names the file, so a repeat finds it stored.
+    ("crew_group_file", CommandClass::idempotent()),
     // A resend after a lost reply must not post the message again.
     ("crew_group_send", CommandClass::command(Replay::Payload)),
+    ("crew_group_mark_read", CommandClass::idempotent()),
+    ("crew_talk_seen", CommandClass::idempotent()),
+    ("crew_message_take_back", CommandClass::idempotent()),
     ("crew_turn_stop", CommandClass::idempotent()),
     ("crew_turn_retry", CommandClass::command(Replay::Payload)),
     ("crew_turn_continue", CommandClass::command(Replay::Payload)),
+    ("crew_work_answer", CommandClass::command(Replay::Payload)),
+    // The key goes in and the code of a hello comes out: nothing of it is kept.
+    ("crew_messenger_connect", CommandClass::command(Replay::Never)),
+    ("crew_messenger_set", CommandClass::idempotent()),
+    ("crew_messenger_disconnect", CommandClass::idempotent()),
     ("crew_handoffs", CommandClass::read()),
     ("crew_set_paused", CommandClass::idempotent()),
     // Answers the member's one home chat; a repeat finds the chat the first
@@ -416,7 +446,8 @@ pub fn class_of(request_type: &str) -> Option<(&'static str, CommandClass)> {
 /// urls, tokens or any other content, so a fingerprint derives from nothing
 /// secret. The one url is `projects.ensure_repo`'s `cloneBaseUrl`: it names
 /// which Git host the repository lives on, and a url carrying credentials is
-/// refused before any clone.
+/// refused before any clone. `crew_address_forget`'s `address` is the entry
+/// itself: only its digest is kept, in memory and never logged.
 fn identifying_fields(request_type: &str) -> &'static [&'static str] {
     match request_type {
         "create_session" => &["agentId", "cwd", "projectId", "kind"],
@@ -436,8 +467,9 @@ fn identifying_fields(request_type: &str) -> &'static [&'static str] {
             &["agentId", "sessionId", "cwd", "projectId"]
         }
         "record_agent_switch" => &["sessionId", "fromConfigId", "toConfigId", "newSessionId"],
-        "crew_request_edit" | "crew_rule_from_request" => &["requestId"],
+        "crew_request_edit" | "crew_request_check" | "crew_rule_from_request" => &["requestId"],
         "crew_rule_set_enabled" | "crew_rule_delete" => &["ruleId"],
+        "crew_address_forget" => &["address", "undone"],
         "crew_rule_offer_answer" => &["offerId", "answer"],
         "crew_routine_save" => &["memberId", "routineId", "baseRevision"],
         "crew_routine_approve" => &["routineId", "revision", "enabled"],
@@ -445,6 +477,7 @@ fn identifying_fields(request_type: &str) -> &'static [&'static str] {
         "crew_routine_ask" => &["memberId"],
         "crew_group_send" => &["groupId"],
         "crew_turn_retry" | "crew_turn_continue" => &["turnId"],
+        "crew_work_answer" => &["workId", "rev", "answer", "rounds"],
         "crew_initiative_set" => &["memberId", "baseRevision"],
         "crew_look_save" => &["memberId", "lookId", "baseRevision"],
         "crew_idea_start" => &["ideaId"],

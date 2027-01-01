@@ -15,7 +15,10 @@
 //! - [`registry`] owns the sessions; the transports are thin adapters over
 //!   [`Registry::open`], [`Registry::update`], [`Registry::close`] and
 //!   [`Registry::serve`].
+//! - [`alone`] shows one page that a crew member made in a tab of its own. It
+//!   shares nothing with these sessions.
 
+pub(crate) mod alone;
 mod serve;
 
 #[cfg(test)]

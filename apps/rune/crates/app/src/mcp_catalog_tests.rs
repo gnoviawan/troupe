@@ -1,6 +1,7 @@
 use client::http::HttpError;
 use rune::{Runtime, TextEdit};
 use serde_json::{Value, json};
+use troupe_protocol::ws::DeviceAccess;
 
 use super::{CatalogFetch, CatalogStatus, overflow};
 use crate::State;
@@ -77,6 +78,23 @@ fn install_waits_for_the_server_list_and_never_for_a_project() {
 }
 
 #[test]
+fn a_device_that_only_watches_gets_no_working_install_and_the_reason() {
+    let mut rt = opened();
+    edit(&mut rt, |s| s.session.chat.acp.mcp_servers_loaded = true);
+    let g = generation(&rt);
+    answer(&mut rt, CatalogFetch::Search { generation: g, query: String::new(), append: false }, Ok(page(&["io.github/alpha"], None, 1)));
+    let install_off = |rt: &Runtime<State>| {
+        let install = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("install"));
+        install.expect("the card's Install").disabled
+    };
+    assert!(!install_off(&rt));
+    edit(&mut rt, |s| s.device_trust.list.current_device_access = Some(DeviceAccess::ViewOnly));
+    assert!(install_off(&rt));
+    let words = "This connection can't make changes on the host, so it can't install servers.";
+    assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some(words)));
+}
+
+#[test]
 fn typing_searches_after_the_debounce_and_an_older_answer_is_dropped() {
     let mut rt = opened();
     let first = generation(&rt);
@@ -97,6 +115,27 @@ fn typing_searches_after_the_debounce_and_an_older_answer_is_dropped() {
     let g = generation(&rt);
     answer(&mut rt, CatalogFetch::Search { generation: g, query: "git hub".into(), append: false }, Ok(page(&["io.github/hub"], None, 1)));
     assert!(present(&rt, "catalog-io.github/hub"));
+}
+
+#[test]
+fn a_search_lost_with_its_link_is_sent_again() {
+    let mut rt = opened();
+    edit(&mut rt, |s| s.connect(crate::host::Host::quiet()));
+    assert_eq!(sent(&rt, "/mcp-catalog/search").len(), 1, "the link itself asks nothing of the catalog");
+    edit(&mut rt, |s| {
+        let now = s.now;
+        s.catalog_tick(now);
+        s.catalog_tick(now);
+    });
+    assert_eq!(sent(&rt, "/mcp-catalog/search").len(), 2, "one new search for the lost one");
+    let g = generation(&rt);
+    answer(&mut rt, CatalogFetch::Search { generation: g, query: String::new(), append: false }, Ok(page(&["io.github/alpha"], None, 1)));
+    edit(&mut rt, |s| {
+        s.connect(crate::host::Host::quiet());
+        let now = s.now;
+        s.catalog_tick(now);
+    });
+    assert_eq!(sent(&rt, "/mcp-catalog/search").len(), 2, "answered rows stay through a new link");
 }
 
 #[test]

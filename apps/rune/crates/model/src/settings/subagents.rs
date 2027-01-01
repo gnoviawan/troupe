@@ -113,7 +113,13 @@ pub fn agent_lock_reason(profile: &Object, all: &[Object]) -> Option<&'static st
 /// `profileSkipsPrompts`: Allow everything, or a bypass-type mode.
 #[must_use]
 pub fn skips_prompts(profile: &Object) -> bool {
-    str_of(profile, "approvals") == "allowAll" || matches!(str_of(profile, "mode"), "bypassPermissions" | "agent-full-access")
+    str_of(profile, "approvals") == "allowAll" || mode_skips_prompts(str_of(profile, "mode"))
+}
+
+/// A mode in which the agent itself never asks, whatever Troupe is set to.
+#[must_use]
+pub fn mode_skips_prompts(mode: &str) -> bool {
+    matches!(mode, "bypassPermissions" | "agent-full-access")
 }
 
 /// `upsertProfileView`.

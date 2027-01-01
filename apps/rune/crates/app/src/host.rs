@@ -13,13 +13,9 @@ use serde_json::Value;
 pub use crate::host_fetch::Fetch;
 
 /// `/health` is bare JSON. [`client::http::parse_body`] rejects it as "not a Troupe body".
-pub(crate) fn bare_health(tag: &Fetch) -> bool {
-    matches!(
-        tag,
-        Fetch::HostHealth
-            | Fetch::RelayPlaintextProbe(_)
-            | Fetch::About(crate::settings_server::AboutFetch::TunnelHealth)
-    )
+/// The path decides, not the tag, so every reader of `/health` gets its body.
+pub(crate) fn bare_health(request: &HttpRequest) -> bool {
+    request.path == "/health"
 }
 
 /// Read a `/health` body. The route has no `{success, data}` envelope.
@@ -544,7 +540,7 @@ mod imp {
             let extra = self.extra_headers();
             let refused = self.refused.0.clone();
             let spawned = thread::Builder::new().name("troupe-http".into()).spawn(move || {
-                let result = if bare_health(&tag) {
+                let result = if bare_health(&request) {
                     client::native::http_get_bytes_with(&config, "/health", &extra)
                         .and_then(|bytes| decode_bare_health(&bytes))
                 } else {
@@ -617,6 +613,8 @@ mod imp {
         }
         fn send_media(&mut self, path: String) {
             if !self.live {
+                #[cfg(test)]
+                self.asked.push((self.http.base_url.clone(), path));
                 return;
             }
             let (config, wake, done) =

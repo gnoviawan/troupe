@@ -23,7 +23,8 @@ pub enum ImageSource {
     Data(String),
     /// An `https:` address, fetched as a browser loads an `<img>`.
     Web(String),
-    /// An absolute path, read through the host's file route (`GET /fs/raw`).
+    /// An absolute path, read through the host's file route (`GET /fs/raw`), or a file of the
+    /// crew that is asked for by ids (`crew_sources`).
     File(String),
 }
 
@@ -46,6 +47,9 @@ impl ImageSource {
         }
         if starts_with_ci(key, "https:") {
             return Some(Self::Web(key.to_owned()));
+        }
+        if crate::crew_sources::Source::of_key(key).is_some() {
+            return Some(Self::File(key.to_owned()));
         }
         let b = key.as_bytes();
         let drive = b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'/';

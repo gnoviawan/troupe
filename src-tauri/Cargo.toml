@@ -96,6 +96,9 @@ troupe-protocol = { path = "../crates/troupe-protocol" }
 troupe-update = { path = "../crates/troupe-update" }
 # cmdk's command-score, so file name search ranks as the client menus do.
 troupe-fuzzy = { path = "../crates/troupe-fuzzy" }
+# The words on an approval card, so that the host and the app judge alike whether all of a
+# request is shown.
+troupe-crew-words = { path = "../crates/troupe-crew-words" }
 # Derives JSON Schemas from the serde types for the OpenAPI spec (web::openapi);
 # already in the tree via rmcp.
 schemars = "1"
@@ -110,6 +113,13 @@ url = "2"
 # MCP server icons: the registrable ("main") domain of a server host, from the
 # embedded Public Suffix List (no network lookup).
 psl = "2"
+# The text and the prices of a web page that a routine watches (MIT). In the tree
+# via tauri-utils, as is its parser, which is fed piece by piece here so that it
+# can be stopped.
+dom_query = { version = "0.28", default-features = false }
+html5ever = "0.39"
+# Host names as a person reads them: "xn--" to letters and back. In the tree via url.
+idna = "1"
 
 # ADR-004.6: opt-in, read-only fetch of the ACP Registry (identity/discovery
 # only). rustls-tls matches the backend already pulled in by the updater plugin.
@@ -371,6 +381,8 @@ windows-sys = { version = "0.59", features = [
     # FSCTL_SET_REPARSE_POINT replaces `cmd /C mklink /J`.
     "Win32_System_IO",
     "Win32_System_Ioctl",
+    # GlobalMemoryStatusEx: the memory of the machine (machine_memory).
+    "Win32_System_SystemInformation",
     "Win32_System_SystemServices",
 ] }
 winapi = { version = "0.3", features = [
@@ -409,6 +421,8 @@ debug = "line-tables-only"
 debug = false
 
 # Ours, but outside this workspace, so "*" matches them.
+[profile.dev.package.troupe-crew-words]
+debug = "line-tables-only"
 [profile.dev.package.troupe-fuzzy]
 debug = "line-tables-only"
 [profile.dev.package.troupe-protocol]

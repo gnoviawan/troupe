@@ -12,7 +12,7 @@ mod notice_tests;
 mod filter_tests;
 pub mod pages;
 
-pub use group::{COLUMN, Heading, Layout, SPLIT_FROM, after_lead, column_width, described, group, group_with_meta, is_target, mark, marking, page, section, split, split_heading, split_row};
+pub use group::{COLUMN, HEADING, Heading, Layout, SPLIT_FROM, after_lead, column_width, crew_page, described, group, group_with_meta, is_target, mark, marking, page, section, split, split_gap, split_heading, split_row};
 
 use rune::{El, TextEdit, col, el, icon, row, text, text_input};
 use theme::Tokens;
@@ -153,8 +153,8 @@ pub struct Stepper<'a> {
 }
 
 /// `SettingsStepper`: −, value, + on the field surface, 32 px tall (44 on a coarse pointer), then an optional Reset. The
-/// minus is keyed `{key}-dec`, the plus `{key}-inc`, the reset `{key}-reset`; the caller adds
-/// their handlers through `wire(key, el)`.
+/// minus is keyed `{key}-dec`, the plus `{key}-inc`, the reset `{key}-reset`, the number
+/// `{key}-value`; the caller adds the handlers through `wire(key, el)`.
 pub fn stepper(t: &Tokens, s: Stepper<'_>, wire: impl Fn(&str, El) -> El) -> El {
     let c = &t.colors;
     // `h-8 pointer-coarse:h-11`: the field and its steps reach the touch floor on a finger.
@@ -210,7 +210,7 @@ pub fn stepper(t: &Tokens, s: Stepper<'_>, wire: impl Fn(&str, El) -> El) -> El 
                 .items_center()
                 .justify_center()
                 .border_sides([0.0, 1.0, 0.0, 1.0], c.border)
-                .child(text(s.value).font(TEXT_XS_MEDIUM).color(c.foreground)),
+                .child(text(s.value).key(format!("{}-value", s.key)).font(TEXT_XS_MEDIUM).color(c.foreground)),
         )
         .child(step("Plus", s.increment, format!("{}-inc", s.key), s.at_max));
     let mut out = row().key(s.key.to_owned()).gap(8.0).items_center().child(field);
@@ -278,10 +278,26 @@ pub fn toned_notice(t: &Tokens, key: &str, tone: Tone, body: &str) -> El {
     toned_notice_with(t, key, tone, body, None)
 }
 
-/// [`toned_notice`] with its `action`, a button that resolves it, centred at the right.
+/// [`toned_notice`] with its `action`, a button that resolves it, at the right. The lower of the two
+/// is centred on the other: one line stands beside the button's words, and a button in the middle of
+/// many lines.
 pub fn toned_notice_with(t: &Tokens, key: &str, tone: Tone, body: &str, action: Option<El>) -> El {
-    let c = &t.colors;
-    let (g, ink, edge, wash) = tone_look(t, tone);
+    let words = text(body).font(TEXT_XS_RELAXED).color(t.colors.secondary_foreground).wrap_anywhere();
+    let said = notice_said(t, tone, words);
+    match action {
+        Some(action) => notice_frame(t, key, tone).items_center().child(said).child(row().key("action").child(action)),
+        None => notice_frame(t, key, tone).child(said),
+    }
+}
+
+/// [`toned_notice_with`] for a phone: 15 px words, and the `action` under them.
+pub fn touch_notice(t: &Tokens, key: &str, tone: Tone, body: &str, action: Option<El>) -> El {
+    let words = text(body).font(sans(15.0, 400.0, 20.0)).color(t.colors.secondary_foreground).wrap_anywhere().w_full();
+    notice_frame(t, key, tone).child(notice_said(t, tone, col().key("words").gap(10.0).items_start().child(words).children(action)))
+}
+
+fn notice_frame(t: &Tokens, key: &str, tone: Tone) -> El {
+    let (_, _, edge, wash) = tone_look(t, tone);
     row()
         .key(key.to_owned())
         .role(if tone == Tone::Danger { "alert" } else { "status" })
@@ -292,22 +308,41 @@ pub fn toned_notice_with(t: &Tokens, key: &str, tone: Tone, body: &str, action: 
         .radius(8.0)
         .border(1.0, edge)
         .fill(wash)
+}
+
+/// The tone's glyph beside the first line of `words`.
+fn notice_said(t: &Tokens, tone: Tone, words: El) -> El {
+    let (g, ink, ..) = tone_look(t, tone);
+    row()
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(10.0)
         .items_start()
         .child(icon(g, 14.0).color(ink).mt(2.0).a11y_hidden())
-        .child(
-            text(body)
-                .font(TEXT_XS_RELAXED)
-                .color(c.secondary_foreground)
-                .wrap_anywhere()
-                .grow(1.0)
-                .min_w(0.0),
-        )
-        .children(action.map(|a| row().key("action").self_center().child(a)))
+        .child(words.grow(1.0).min_w(0.0))
 }
 
 /// `SettingsEmptyState`: an icon, what goes here, one line on what it is for, and the button
 /// that adds the first item.
 pub fn empty_state(t: &Tokens, key: &str, glyph: &str, title: &str, description: &str, action: Option<El>) -> El {
+    empty_state_in(t, key, glyph, title, description, action, (TEXT_SM_MEDIUM, TEXT_XS))
+}
+
+/// [`empty_state`] in the sizes of a phone page.
+pub fn touch_empty_state(t: &Tokens, key: &str, glyph: &str, title: &str, description: &str, action: Option<El>) -> El {
+    empty_state_in(t, key, glyph, title, description, action, (sans(16.0, 500.0, 24.0), sans(15.0, 400.0, 20.0)))
+}
+
+/// `fonts` are the title's and the line's.
+fn empty_state_in(
+    t: &Tokens,
+    key: &str,
+    glyph: &str,
+    title: &str,
+    description: &str,
+    action: Option<El>,
+    fonts: (rune::TextStyle, rune::TextStyle),
+) -> El {
     let c = &t.colors;
     let g = theme::icons::named(glyph).expect("bundled icon");
     let mut out = col()
@@ -321,8 +356,8 @@ pub fn empty_state(t: &Tokens, key: &str, glyph: &str, title: &str, description:
         .fill(c.card)
         .border(1.0, c.border)
         .child(row().key("glyph").mb(4.0).a11y_hidden().child(icon(g, 20.0).color(c.muted_foreground)))
-        .child(text(title).font(TEXT_SM_MEDIUM).color(c.foreground))
-        .child(text(description).font(TEXT_XS).color(c.muted_foreground).wrap().max_w(384.0).align(rune::Align::Center));
+        .child(text(title).font(fonts.0).color(c.foreground))
+        .child(text(description).font(fonts.1).color(c.muted_foreground).wrap().max_w(384.0).align(rune::Align::Center));
     if let Some(action) = action {
         out = out.child(row().key("action").pt(8.0).gap(8.0).child(action));
     }
@@ -342,7 +377,25 @@ pub fn filter(
     wire_input: impl FnOnce(El) -> El,
     wire_clear: impl FnOnce(El) -> El,
 ) -> El {
+    filter_tall(t, key, edit, label, placeholder, coarse, 32.0, wire_input, wire_clear)
+}
+
+/// [`filter`] in a bar whose other controls are not 32 px tall: `height` is the field's with a
+/// mouse. It is 44 px on a coarse pointer whatever it says.
+#[allow(clippy::too_many_arguments)]
+pub fn filter_tall(
+    t: &Tokens,
+    key: &str,
+    edit: &TextEdit,
+    label: &str,
+    placeholder: &str,
+    coarse: bool,
+    height: f32,
+    wire_input: impl FnOnce(El) -> El,
+    wire_clear: impl FnOnce(El) -> El,
+) -> El {
     let c = &t.colors;
+    let height = if coarse { 44.0 } else { height };
     let font = if coarse { TEXT_BASE_MEDIUM } else { TEXT_XS_MEDIUM };
     let field = text_input(edit, font)
         .single_line()
@@ -353,7 +406,7 @@ pub fn filter(
         .placeholder(placeholder.to_owned(), c.muted_foreground)
         .color(c.foreground)
         .w_full()
-        .h(if coarse { 44.0 } else { 32.0 })
+        .h(height)
         .pl(32.0)
         .pr(if coarse { 44.0 } else { 32.0 })
         .radius(6.0)
@@ -365,15 +418,15 @@ pub fn filter(
         .key(key.to_owned())
         .min_w(0.0)
         .child(wire_input(field))
-        // `left-2.5 top-1/2 -translate-y-1/2`: centred in the 32 (44) px field.
-        .child(icon(search, 14.0).key("search-icon").color(c.muted_foreground).pin(Some(10.0), Some(if coarse { 15.0 } else { 9.0 }), None, None).a11y_hidden());
+        // `left-2.5 top-1/2 -translate-y-1/2`: centred in the field.
+        .child(icon(search, 14.0).key("search-icon").color(c.muted_foreground).pin(Some(10.0), Some((height - 14.0) / 2.0), None, None).a11y_hidden());
     if !edit.text.is_empty() {
         let x = theme::icons::named("X").expect("bundled icon");
         let side = if coarse { 44.0 } else { 24.0 };
         // `QUIET_ICON_BUTTON_CLASS size-6 pointer-coarse:size-11`.
         let clear = crate::base::panel_styles::quiet_icon_button(t, x, "Clear text", side, 13.0)
             .key("clear")
-            .pin(None, Some(if coarse { 0.0 } else { 4.0 }), Some(if coarse { 0.0 } else { 4.0 }), None);
+            .pin(None, Some((height - side) / 2.0), Some(if coarse { 0.0 } else { 4.0 }), None);
         out = out.child(wire_clear(clear));
     }
     out

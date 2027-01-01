@@ -43,7 +43,7 @@ impl Clock for FakeClock {
     }
 }
 
-struct FakeSender {
+pub(super) struct FakeSender {
     outcomes: Mutex<VecDeque<Result<Outcome, &'static str>>>,
     sent: Mutex<Vec<SendRequest>>,
     notify: tokio::sync::Notify,
@@ -58,11 +58,11 @@ impl FakeSender {
         })
     }
 
-    fn delivered() -> Arc<Self> {
+    pub(super) fn delivered() -> Arc<Self> {
         Self::new([])
     }
 
-    fn sent(&self) -> Vec<SendRequest> {
+    pub(super) fn sent(&self) -> Vec<SendRequest> {
         self.sent.lock().clone()
     }
 }
@@ -80,7 +80,7 @@ impl PushSender for FakeSender {
     }
 }
 
-fn add_device(auth: &RemoteAuth, id: &str, access: Access, approval: Approval) {
+pub(super) fn add_device(auth: &RemoteAuth, id: &str, access: Access, approval: Approval) {
     auth.registry
         .write()
         .upsert(
@@ -105,7 +105,7 @@ fn add_device(auth: &RemoteAuth, id: &str, access: Access, approval: Approval) {
         .unwrap();
 }
 
-fn subscribe_device(
+pub(super) fn subscribe_device(
     auth: &RemoteAuth,
     device_id: &str,
     access: Access,
@@ -116,7 +116,7 @@ fn subscribe_device(
 }
 
 /// `extra` holds more fields of the request, such as `{"kinds": [...]}`.
-fn subscribe_for_kinds(
+pub(super) fn subscribe_for_kinds(
     auth: &RemoteAuth,
     device_id: &str,
     access: Access,
@@ -175,7 +175,7 @@ fn make_event(id: &str, kind: Kind, chat: Option<&str>, created: u64) -> Event {
     }
 }
 
-fn policy_unrestricted() -> super::dispatcher::PolicyFn {
+pub(super) fn policy_unrestricted() -> super::dispatcher::PolicyFn {
     Arc::new(|| RemotePolicy::Unrestricted)
 }
 
@@ -608,6 +608,83 @@ async fn hide_content_payload_sent_equals_literal_json_without_chat_title() {
     );
 }
 
+/// One phone shows what is said and one hides it.
+#[tokio::test]
+async fn a_turn_without_words_is_told_by_what_it_made_once_that_is_known() {
+    const MIA: &str = "mia-on-a-push";
+    let crew = crate::crew::installed_for_test();
+    let id = crate::crew::MemberId::parse(MIA).unwrap();
+    let mut mia = crate::crew::test_member(MIA);
+    mia.name = "Mia".to_string();
+    let view = crew.upsert_member(mia, None).unwrap();
+    let hire = view.state.member(MIA).unwrap().created_at;
+    crew.set_member_chat(&id, hire, Some(MIA)).unwrap();
+
+    let dir = tempfile::tempdir().unwrap();
+    let auth = RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
+    for (phone, hides) in [("shows", false), ("hides", true)] {
+        add_device(&auth, phone, Access::FullControl, Approval::Approved);
+        let endpoint = format!("https://8.8.8.8/{phone}");
+        subscribe_device(&auth, phone, Access::FullControl, &endpoint, hides);
+    }
+    let (sender, clock) = (FakeSender::delivered(), FakeClock::new(10_000));
+    let dispatcher = Dispatcher::with_parts(
+        auth,
+        sender.clone(),
+        clock.clone(),
+        policy_unrestricted(),
+        DispatcherConfig::default(),
+    );
+    let said = || {
+        let sent = sender.sent().into_iter();
+        let mut said: Vec<(String, String)> = sent
+            .map(|sent| {
+                let payload: Payload = serde_json::from_slice(&sent.payload).unwrap();
+                (sent.device_id, payload.body)
+            })
+            .collect();
+        said.sort();
+        said
+    };
+
+    let looking = crate::crew::made::looks_for_test(&crew, MIA, MIA, "turn-1", "");
+    dispatcher.enqueue(make_event("turn-1", Kind::TurnFinished, Some(MIA), 10_000));
+    assert_eq!(dispatcher.process_due().await, 0);
+    let home = crew.homes().checked_home(&id).unwrap();
+    std::fs::write(home.join("invoice-0412.txt"), "Rp 90").unwrap();
+    crate::crew::made::answers_for_test(&crew, MIA, MIA, "turn-1", "invoice-0412.txt");
+    drop(looking);
+    clock.advance(200);
+    assert_eq!(dispatcher.process_due().await, 2);
+    let expected = [
+        ("hides", "Mia made a file."),
+        ("shows", "Mia made invoice-0412.txt"),
+    ];
+    let expected = expected.map(|(phone, body)| (phone.to_string(), body.to_string()));
+    assert_eq!(said(), expected);
+
+    // A look that hangs holds nothing up for long.
+    let _looking = crate::crew::made::looks_for_test(&crew, MIA, MIA, "turn-2", "");
+    dispatcher.enqueue(make_event("turn-2", Kind::TurnFinished, Some(MIA), 10_200));
+    clock.advance(1_900);
+    assert_eq!(dispatcher.process_due().await, 0);
+    clock.advance(100);
+    assert_eq!(dispatcher.process_due().await, 2);
+    let bodies: Vec<String> = said().into_iter().map(|(_, body)| body).collect();
+    // Nobody knows yet that it made nothing.
+    assert_eq!(bodies.iter().filter(|body| *body == "Mia is done.").count(), 2);
+
+    // The words are looked up when the push goes.
+    let words = "# Done\n\nThe *invoice* is paid.";
+    drop(crate::crew::made::looks_for_test(&crew, MIA, MIA, "turn-3", words));
+    dispatcher.enqueue(make_event("turn-3", Kind::TurnFinished, Some(MIA), 12_200));
+    assert_eq!(dispatcher.process_due().await, 2);
+    let bodies: Vec<String> = said().into_iter().map(|(_, body)| body).collect();
+    for answer in ["Done: The invoice is paid.", "Mia answered."] {
+        assert_eq!(bodies.iter().filter(|body| *body == answer).count(), 1);
+    }
+}
+
 #[tokio::test]
 async fn oversized_visible_payload_stays_within_3072_bytes() {
     let dir = tempfile::tempdir().unwrap();
@@ -998,8 +1075,10 @@ async fn permission_pushes_carry_per_device_answer_actions_only_when_the_device_
         end: None,
         permission: Some(PermissionDetails {
             tool_title: Some("Run tests".to_string()),
+            is_as_written: true,
             allow_once: Some("allow-1".to_string()),
             reject_once: Some("reject-1".to_string()),
+            look_first: None,
         }),
     });
 
@@ -1057,8 +1136,10 @@ async fn view_only_policy_sends_the_permission_push_without_answer_actions() {
         end: None,
         permission: Some(PermissionDetails {
             tool_title: Some("Run tests".to_string()),
+            is_as_written: true,
             allow_once: Some("allow-1".to_string()),
             reject_once: Some("reject-1".to_string()),
+            look_first: None,
         }),
     });
 
@@ -1097,8 +1178,10 @@ async fn a_subscription_on_an_origin_this_host_does_not_serve_gets_no_answer_act
         end: None,
         permission: Some(PermissionDetails {
             tool_title: Some("Run tests".to_string()),
+            is_as_written: true,
             allow_once: Some("allow-1".to_string()),
             reject_once: Some("reject-1".to_string()),
+            look_first: None,
         }),
     });
     assert_eq!(dispatcher.process_due().await, 1);
@@ -1134,8 +1217,10 @@ async fn a_host_ticket_push_has_no_answer_actions() {
         end: None,
         permission: Some(PermissionDetails {
             tool_title: Some("Open a page".to_string()),
+            is_as_written: true,
             allow_once: Some("allow-1".to_string()),
             reject_once: Some("reject-1".to_string()),
+            look_first: None,
         }),
     });
     assert_eq!(dispatcher.process_due().await, 1);
@@ -1172,8 +1257,10 @@ async fn hidden_content_offers_reject_without_approve() {
         end: None,
         permission: Some(PermissionDetails {
             tool_title: Some("Run tests".to_string()),
+            is_as_written: true,
             allow_once: Some("allow-1".to_string()),
             reject_once: Some("reject-1".to_string()),
+            look_first: None,
         }),
     });
     assert_eq!(dispatcher.process_due().await, 1);

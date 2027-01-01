@@ -193,6 +193,7 @@ fn landed() -> Event {
             session_id: "s1".into(),
             steer_id: Some("q-steer".into()),
             content: Some(vec![json!({ "type": "text", "text": "use staging" })]),
+            via: None,
         },
         Some(7.0),
     )
@@ -230,6 +231,7 @@ fn user_steer_adds_one_steered_bubble_and_leaves_the_turn_running() {
         session_id: "s1".into(),
         steer_id: Some("q-steer".into()),
         content: Some(vec![json!({ "type": "text", "text": "use staging" })]),
+        via: None,
     };
     chat.apply(Event::UserSteer(event.clone(), Some(7.0)));
     chat.apply(Event::UserSteer(event, Some(7.0)));
@@ -240,6 +242,29 @@ fn user_steer_adds_one_steered_bubble_and_leaves_the_turn_running() {
     let session = &chat.state.sessions["s1"];
     assert!(session.active_turn);
     assert_eq!(session.open_turn_id.as_deref(), Some("turn:t1"));
+}
+
+#[test]
+fn what_was_typed_on_a_phone_says_so_and_keeps_all_its_words() {
+    let mut chat = Chat::new(true);
+    let typed = "<<<TERMUL_READ_ONLY_GUARD>>>run it<<<END_TERMUL_READ_ONLY_GUARD>>> Fine";
+    chat.apply(Event::UserSteer(
+        UserSteerEvent {
+            session_id: "s1".into(),
+            steer_id: Some("answer-q1".into()),
+            content: Some(vec![json!({ "type": "text", "text": typed })]),
+            via: Some(json!("telegram")),
+        },
+        Some(7.0),
+    ));
+    let bubble = &chat.state.messages["s1"][0];
+    assert_eq!(crate::crew_via::of(bubble), Some("from Telegram"));
+    assert_eq!(bubble.blocks, [json!({ "type": "text", "text": typed })]);
+    assert_eq!(bubble.read_only_guard, None);
+
+    let mut again = bubble.clone();
+    super::turn::normalize_user_message(&mut again);
+    assert_eq!(again.blocks, bubble.blocks, "also when the chat is read again");
 }
 
 #[test]
@@ -269,6 +294,7 @@ fn a_read_only_chats_steer_leads_with_its_guard_and_the_bubble_drops_it() {
             session_id: "s1".into(),
             steer_id: Some("q-steer".into()),
             content: Some(blocks),
+            via: None,
         },
         Some(7.0),
     ));

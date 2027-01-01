@@ -134,6 +134,12 @@ pub(super) fn handle_watch(id: String, payload: &Value, env: &HandlerEnv) -> WsR
             if group.is_some() || scope == crate::crew::rooms::watch::GROUPS_SCOPE {
                 return watch_rooms(id, &scope, group, &crew, env);
             }
+            if scope == crate::crew::rooms::works::WORKS_SCOPE {
+                return super::crew_works::watch_works(id, env);
+            }
+            if scope == crate::crew::messenger::link::SCOPE {
+                return super::crew_messenger::watch_messenger(id, env);
+            }
             let of_automations = [
                 crate::crew::routine_watch::ROUTINES_SCOPE,
                 crate::crew::initiative::INITIATIVE_SCOPE,
@@ -146,7 +152,15 @@ pub(super) fn handle_watch(id: String, payload: &Value, env: &HandlerEnv) -> WsR
             } else {
                 None
             };
-            hub.try_subscribe(kind, &scope, &env.out_tx, || {
+            if scope == crate::crew::skills::SKILLS_SCOPE {
+                // What it finds comes as a delta, or is in the state already.
+                let crew = Arc::clone(&crew);
+                tokio::task::spawn_blocking(move || crew.look_at_skill_files());
+            }
+            if scope == crate::crew::made::MADE_SCOPE {
+                crew.look_at_made();
+            }
+            let subscribed = hub.try_subscribe(kind, &scope, &env.out_tx, || {
                 let read = match &service {
                     Some(service) if scope == crate::crew::initiative::INITIATIVE_SCOPE => {
                         crate::crew::initiative::watch_value(service, &crew)
@@ -155,11 +169,20 @@ pub(super) fn handle_watch(id: String, payload: &Value, env: &HandlerEnv) -> WsR
                         crate::crew::routine_watch::watch_value(service, &crew.state())
                     }
                     None if scope == "requests" => Ok(crew.requests.view()),
+                    None if scope == crate::crew::remembered::REMEMBERED_SCOPE => {
+                        Ok(crew.remembered.value())
+                    }
+                    None if scope == crate::crew::skills::SKILLS_SCOPE => Ok(crew.skills.value()),
+                    None if scope == crate::crew::made::MADE_SCOPE => Ok(crew.made.value()),
                     None => Ok(crate::crew::view_value(&crew.view())),
                 };
                 read.inspect_err(|error| log::warn!("[ws] watch crew could not be read: {error}"))
                     .ok()
-            })
+            });
+            if scope.is_empty() {
+                crew.watch_folders(relay);
+            }
+            subscribed
         }
         WatchKind::Fs => {
             let Some(root) = env.registry.canonical_root(&scope) else {
@@ -191,7 +214,7 @@ fn watch_rooms(
     crew: &crate::crew::CrewStore,
     env: &HandlerEnv,
 ) -> WsReply {
-    use crate::crew::rooms::watch::{group_value, groups_value};
+    use crate::crew::rooms::watch::groups_value;
 
     let Some(rooms) = crate::crew::rooms::installed() else {
         return super::crew_rooms::unavailable(id);
@@ -203,7 +226,7 @@ fn watch_rooms(
     let kind = WatchKind::Crew;
     let hub = env.relay.watches();
     let subscribed = hub.subscribe(kind, scope, &env.out_tx, || match group {
-        Some(group) => group_value(rooms.store(), group),
+        Some(group) => rooms.group_state(group),
         None => groups_value(crew, rooms.store()),
     });
     // Again after the subscription: a group deleted from here on ends it, so
@@ -215,7 +238,7 @@ fn watch_rooms(
     watch_reply(id, kind, scope, subscribed)
 }
 
-fn watch_reply(
+pub(super) fn watch_reply(
     id: String,
     kind: WatchKind,
     scope: &str,

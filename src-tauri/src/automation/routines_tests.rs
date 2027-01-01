@@ -11,16 +11,17 @@ use super::model::{
     RunTrigger, Schedule, Trigger,
 };
 use super::routines::{
-    upcoming, CrewRoutine, RoutineDraft, RoutineRef, MAX_ROUTINES_PER_MEMBER,
+    upcoming, CrewRoutine, RoutineDraft, RoutineRef, MAX_ROUTINES_PER_OWNER,
     MAX_ROUTINE_MESSAGE_BYTES, MAX_ROUTINE_NAME_CHARS,
 };
-use super::scope::{Missed, Scope};
+use super::scope::{Missed, Owner, Scope};
 use super::service::{AutomationService, ServiceError};
 use super::store::AutomationStore;
 use super::test_support::{
     hourly, no_history, ops, run_settled, test_engine_with_chats, FakeChats, FakeClock, TestEngine,
 };
 use crate::crew::model::MemberId;
+use troupe_protocol::ws::CrewNoteFrom;
 
 const HOUR: i64 = 3_600_000;
 
@@ -59,7 +60,7 @@ fn change(routine: &Automation) -> Option<RoutineRef> {
 #[test]
 fn a_scope_key_reads_back_as_its_member() {
     assert_eq!(Scope::member_key(&ana()), "crew:ana");
-    assert_eq!(Scope::parse("crew:ana"), Scope::Member(ana()));
+    assert_eq!(Scope::parse("crew:ana"), Scope::Crew(Owner::Member(ana())));
     for project in ["p1", "", "crew:", "crew:../etc", "Crew:ana", "my-crew:ana"] {
         assert_eq!(Scope::parse(project), Scope::Project(project.to_string()));
         assert_eq!(Scope::member(project), None);
@@ -136,10 +137,7 @@ fn a_persons_save_approves_and_arms_the_routine() {
     assert_eq!(saved.next_run_at, Some(HOUR));
 
     let view = CrewRoutine::of(&saved, Some("Ana"), 1_000).unwrap();
-    assert_eq!(
-        (view.name.as_str(), view.member_id.as_str()),
-        ("Digest", "ana")
-    );
+    assert_eq!((view.name.as_str(), view.owner.id()), ("Digest", "ana"));
     assert_eq!(view.message, "Sum up my inbox.");
     assert!(view.armed && view.enabled && !view.proposed);
     assert_eq!(view.proposed_by, None);
@@ -317,7 +315,7 @@ fn a_save_refuses_a_stale_revision_another_member_and_bad_text() {
 #[test]
 fn a_member_has_a_limited_number_of_routines() {
     let host = host(FakeChats::delivering());
-    for n in 0..MAX_ROUTINES_PER_MEMBER {
+    for n in 0..MAX_ROUTINES_PER_OWNER {
         host.service
             .save_routine(&ana(), None, hourly(&format!("R{n}"), "hi"), Some(false))
             .unwrap();
@@ -372,11 +370,7 @@ async fn a_proposal_runs_only_after_its_approval() {
     assert_eq!((off.revision, off.armed()), (approved.revision, false));
     let run = host.service.run_routine_now(&approved.id, None).unwrap();
     assert_eq!(
-        (
-            run.member_id.as_str(),
-            run.routine_name.as_str(),
-            run.trigger
-        ),
+        (run.owner.id(), run.routine_name.as_str(), run.trigger),
         ("ana", "Digest", RunTrigger::Manual)
     );
 }
@@ -397,7 +391,12 @@ async fn runs_are_listed_newest_first_and_outlive_their_routine() {
     }
     let listed = |member: Option<&MemberId>, before: Option<i64>, limit| {
         host.service
-            .routine_runs(member, None, before.map(|at| (at, None)), limit)
+            .routine_runs(
+                member.map(Owner::from).as_ref(),
+                None,
+                before.map(|at| (at, None)),
+                limit,
+            )
             .unwrap()
             .into_iter()
             .map(|run| run.run_id)
@@ -534,10 +533,15 @@ async fn a_one_time_routine_whose_time_passed_cannot_be_turned_on() {
 
 #[tokio::test]
 async fn project_calls_do_not_find_a_routine() {
+    no_project_call_finds_one_of(Owner::Member(ana())).await;
+    no_project_call_finds_one_of(Owner::Group("shop".to_string())).await;
+}
+
+async fn no_project_call_finds_one_of(owner: Owner) {
     let host = host(FakeChats::delivering());
     let service = &host.service;
     let saved = service
-        .save_routine(&ana(), None, hourly("Digest", "hi"), Some(true))
+        .save_routine(owner.clone(), None, hourly("Digest", "hi"), Some(true))
         .unwrap();
     let run = service.run_routine_now(&saved.id, None).unwrap().run_id;
     run_settled(&host.store, &run).await;
@@ -574,7 +578,11 @@ async fn project_calls_do_not_find_a_routine() {
         );
     }
     assert!(matches!(
-        service.list("crew:ana"),
+        service.list(&owner.key()),
+        Err(ServiceError::InvalidInput(_))
+    ));
+    assert!(matches!(
+        service.create(&owner.key(), "Digest"),
         Err(ServiceError::InvalidInput(_))
     ));
     assert_eq!(host.store.get(&saved.id).unwrap(), before);
@@ -722,4 +730,35 @@ fn an_older_database_reads_as_run_once() {
     assert_eq!(old.missed, Missed::RunOnce);
     assert_eq!(old.trigger, Trigger::Manual);
     assert!(serde_json::to_value(&old).unwrap().get("missed").is_none());
+}
+
+fn answer(turn: &str) -> CrewNoteFrom {
+    let from = json!({ "by": "member", "at": 5, "chatId": "ana-chat", "turnId": turn });
+    serde_json::from_value(from).unwrap()
+}
+
+#[test]
+fn a_routine_keeps_the_answer_it_was_suggested_in() {
+    let host = host(FakeChats::delivering());
+    let service = &host.service;
+    let made = service.create_routine(&ana(), hourly("Digest", "hi"));
+    let made = made.unwrap();
+    let shown = |routine: &Automation| CrewRoutine::of(routine, None, 1_000).unwrap();
+    assert_eq!(shown(&made).from, None);
+    assert!(json!(shown(&made)).get("from").is_none());
+
+    service.suggested_in(&made.id, &answer("t-1")).unwrap();
+    let linked = service.suggested_in(&made.id, &answer("t-2")).unwrap();
+    assert_eq!(json!(shown(&linked))["from"]["turnId"], "t-2");
+    assert_eq!(linked.revision, made.revision);
+
+    let on = service.approve_routine(&made.id, made.revision, true);
+    let on = on.unwrap();
+    assert!(on.armed());
+    let edited = service.save_routine(&ana(), change(&on), hourly("Edited", "hi"), None);
+    assert_eq!(shown(&edited.unwrap()).from, Some(answer("t-2")));
+
+    service.delete_routine(&made.id, None).unwrap();
+    let gone = service.suggested_in(&made.id, &answer("t-3"));
+    assert!(matches!(gone, Err(ServiceError::NotFound(_))));
 }

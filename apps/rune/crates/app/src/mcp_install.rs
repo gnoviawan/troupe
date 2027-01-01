@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 
 use client::http::{HttpError, HttpRequest, Method};
 use model::acp::Event;
+use model::crew_apps::plain_name;
 use model::settings::mcp_install::{Failure, Filling, Flow, Probe, Target, missing, split_values};
 use rune::TextEdit;
 use serde_json::{Value, json};
@@ -28,9 +29,22 @@ pub enum InstallFetch {
     Cancel(String),
 }
 
+/// Where Install was pressed, and so who may use the app once it is in.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum For {
+    /// The MCP page of Settings: every chat.
+    #[default]
+    Settings,
+    /// Crew's Apps page: the done step asks who can use it.
+    Crew,
+    /// A member's Abilities: it is switched on for this member.
+    Member(String),
+}
+
 #[derive(Default)]
 pub struct InstallUi {
     pub flow: Flow,
+    pub who: For,
     /// Bumped by each describe and each dismiss; an answer for an older one is dropped.
     generation: u64,
     /// The text of each text-like field, by field id.
@@ -84,11 +98,20 @@ impl State {
 
     /// `start`: Install on a catalog card.
     pub(crate) fn install_start(&mut self, name: &str) {
+        self.install_start_for(name, For::Settings);
+    }
+
+    pub(crate) fn install_start_for(&mut self, name: &str, who: For) {
         if self.mcp_ui.install.flow != Flow::Idle {
             return;
         }
-        let row = self.mcp_ui.catalog.search.shown().and_then(|r| r.rows.iter().find(|r| r.name == name)).cloned();
-        let Some(target) = row.as_ref().and_then(Target::of) else { return };
+        let row = self.mcp_ui.catalog.search.shown().and_then(|r| r.rows.iter().find(|r| r.name == name));
+        let row = row.or_else(|| self.crew_apps.shelf.rows.get(name).filter(|_| who != For::Settings)).cloned();
+        let Some(mut target) = row.as_ref().and_then(Target::of) else { return };
+        if who != For::Settings {
+            target.title = plain_name(row.as_ref().and_then(|row| row.title.as_deref()), name);
+        }
+        self.mcp_ui.install.who = who;
         self.install_describe(target);
     }
 
@@ -169,6 +192,8 @@ impl State {
         let flow = std::mem::take(&mut ui.flow);
         ui.edits.clear();
         ui.choice_open = None;
+        ui.who = For::Settings;
+        self.crew_apps.picks = None;
         if let Flow::Consent { plan, .. } = flow {
             self.install_cancel(plan["planId"].as_str().unwrap_or_default());
         }
@@ -206,8 +231,7 @@ impl State {
     pub(crate) fn install_sign_in(&mut self) {
         let Flow::Done { server, .. } = &self.mcp_ui.install.flow else { return };
         let id = server["id"].as_str().unwrap_or_default().to_owned();
-        let project = self.mcp_project();
-        self.acp_step(Event::ConnectMcpOAuth(project, id));
+        self.connect_mcp(&id);
     }
 
     /// An install answer.
@@ -257,7 +281,7 @@ impl State {
             }
             InstallFetch::Commit => {
                 let Flow::Committing { filling, plan } = self.mcp_ui.install.flow.clone() else { return };
-                let committed = match result {
+                let mut committed = match result {
                     Ok(committed) => committed,
                     Err(e) => {
                         self.install_cancel(plan["planId"].as_str().unwrap_or_default());
@@ -267,6 +291,16 @@ impl State {
                         };
                     }
                 };
+                // The host names the server after a slug of the title; Crew shows the title.
+                let title = filling.target.title;
+                if self.mcp_ui.install.who != For::Settings {
+                    committed["name"] = json!(self.crew_app_name(&title, committed["name"].as_str().unwrap_or_default()));
+                }
+                if committed["name"].as_str() != Some(title.as_str())
+                    && let Some(provenance) = committed.get_mut("provenance").and_then(Value::as_object_mut)
+                {
+                    provenance.insert("title".into(), json!(title));
+                }
                 self.mcp_ui.install.saving = committed["launchDigest"].as_str().map(str::to_owned);
                 self.mcp_write(Action::Install, Event::SaveCatalogInstall(committed));
             }
@@ -293,6 +327,19 @@ impl State {
         let id = server["id"].as_str().unwrap_or_default().to_owned();
         log::info!("{LOG} saved '{}' as {id}; probing", filling.target.name);
         self.install_set(Flow::Probing { target: filling.target, server: Value::Object(server) });
+        if let For::Member(member) = self.mcp_ui.install.who.clone() {
+            self.crew_apps_give(&member, &id);
+        }
+        self.acp_step(Event::ProbeMcpServer(id));
+        self.install_follow();
+    }
+
+    /// "Try again" on the done step of an app that did not answer.
+    pub(crate) fn install_probe_again(&mut self) {
+        let Flow::Done { target, server, probe: Probe::Disconnected(_) } = &self.mcp_ui.install.flow else { return };
+        let (target, server) = (target.clone(), server.clone());
+        let id = server["id"].as_str().unwrap_or_default().to_owned();
+        self.install_set(Flow::Probing { target, server });
         self.acp_step(Event::ProbeMcpServer(id));
         self.install_follow();
     }

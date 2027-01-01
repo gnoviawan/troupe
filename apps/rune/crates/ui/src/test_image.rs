@@ -27,6 +27,27 @@ pub(crate) fn png_sized(w: u32, h: u32) -> Image {
     decoded(grey_png(w, h), [w, h])
 }
 
+/// A 1×1 PNG that is not ready before the function beside it is called, which returns when it is.
+pub(crate) fn late_png() -> (Image, impl FnOnce()) {
+    let (go, gate) = mpsc::channel::<()>();
+    let (woke, wakes) = mpsc::channel();
+    let cache = rune::ImageCache::new(Arc::new(move || {
+        let _ = woke.send(());
+    }));
+    let image = cache.fetch_keyed([1; 32], move |_| {
+        let _ = gate.recv();
+        Ok(Arc::from(PNG.as_slice()))
+    });
+    let late = image.clone();
+    let release = move || {
+        go.send(()).expect("somebody waits for it");
+        while !late.is_ready() {
+            wakes.recv_timeout(Duration::from_secs(30)).expect("the decode worker wakes the cache");
+        }
+    };
+    (image, release)
+}
+
 fn decoded(bytes: Vec<u8>, size: [u32; 2]) -> Image {
     let (woke, wakes) = mpsc::channel();
     let cache = rune::ImageCache::new(Arc::new(move || {

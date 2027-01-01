@@ -501,6 +501,33 @@ fn the_phone_git_sheet_keeps_commit_on_screen() {
 }
 
 #[test]
+fn on_a_phone_commit_and_push_share_a_row_that_fits() {
+    for (ahead, push) in [(2, "Push 2"), (0, "Up to date")] {
+        let long = |path: &str| match path {
+            "/git/commit-context" => {
+                let mut context = context("feature/new-login", 1);
+                context["ahead"] = json!(ahead);
+                context
+            }
+            _ => host(path),
+        };
+        let mut s = on_alpha();
+        answer_all(&mut s, long);
+        s.open_git_sheet(Some("/w/alpha".into()));
+        answer_all(&mut s, long);
+        let rt = runtime_with(s, (360.0, 740.0));
+        let rect = |key: &str| rt.presented(key).unwrap_or_else(|| panic!("no {key}")).0;
+        let words = |words: &str| rt.elements().into_iter().find(|e| e.text.as_deref() == Some(words)).unwrap_or_else(|| panic!("no {words}")).rect;
+        let (commit, right) = (rect("git-commit"), rect("git-push"));
+        let label = words("Commit to feature/new-login");
+        assert!(label[0] >= commit[0] && label[0] + label[2] <= commit[0] + commit[2], "{label:?} in {commit:?}");
+        assert!(label[2] > 80.0, "it still says where: {label:?}");
+        assert!(commit[0] + commit[2] <= right[0], "{commit:?} beside {right:?}");
+        assert!(right[0] + right[2] <= 360.0 && words(push)[2] > 0.0, "{right:?}");
+    }
+}
+
+#[test]
 fn the_phone_sheet_on_a_worktree_ignores_another_working_copys_selected_file() {
     let mut s = on_alpha();
     answer_all(&mut s, host);

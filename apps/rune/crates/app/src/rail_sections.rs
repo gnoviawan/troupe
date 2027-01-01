@@ -25,6 +25,8 @@ pub(crate) const GROUPS: &str = "groups";
 pub(crate) const PROJECTS: &str = "projects";
 pub(crate) const QUICK_CHATS: &str = "quick-chats";
 pub(crate) const SSH: &str = "ssh";
+/// Crew's section. Its fold is in this device's Crew record, not in the shared layout.
+const CREW: &str = "crew";
 
 impl State {
     /// Whether the user folded the section: the shared layout's fold, else this device's.
@@ -69,29 +71,48 @@ impl State {
 
     /// The sections the expanded rail has a header for, top to bottom.
     fn rail_sections(&self) -> Vec<&'static str> {
-        let shown = [(GROUPS, self.rail_has_groups_section()), (PROJECTS, true), (QUICK_CHATS, true), (SSH, self.ssh_available())];
+        let shown = [
+            (CREW, self.crew.code_rail_visible() && self.crew_ui.place_loaded),
+            (GROUPS, self.rail_has_groups_section()),
+            (PROJECTS, true),
+            (QUICK_CHATS, true),
+            (SSH, self.ssh_available()),
+        ];
         shown.into_iter().filter(|(_, shown)| *shown).map(|(id, _)| id).collect()
     }
 
+    fn folded(&self, id: &str) -> bool {
+        if id == CREW { self.crew.code_rail_collapsed } else { self.rail_section_folded(id) }
+    }
+
+    fn set_open(&mut self, id: &str, open: bool) {
+        if id != CREW {
+            self.set_rail_section_open(id, open);
+        } else if self.crew.code_rail_collapsed == open {
+            self.toggle_code_crew();
+        }
+    }
+
     pub(crate) fn all_rail_sections_folded(&self) -> bool {
-        self.rail_sections().iter().all(|id| self.rail_section_folded(id))
+        self.rail_sections().iter().all(|id| self.folded(id))
     }
 
     /// The footer's Collapse all: fold every open section, or with none open, open the ones the
     /// last press folded (every section when that is not known, as after a restart). Projects'
-    /// chat lists keep their own folds. Nothing while the filter holds the sections open.
+    /// chat lists keep their own folds. Nothing while the filter holds the sections open, or while
+    /// Crew's last fold is being saved, which would leave Crew behind.
     pub(crate) fn toggle_all_rail_sections(&mut self) {
-        if self.rail.filter.is_some() {
+        if self.rail.filter.is_some() || self.crew_ui.collapse_pending {
             return;
         }
         let sections = self.rail_sections();
-        let open: Vec<&'static str> = sections.iter().copied().filter(|id| !self.rail_section_folded(id)).collect();
+        let open: Vec<&'static str> = sections.iter().copied().filter(|id| !self.folded(id)).collect();
         if !open.is_empty() {
             log::info!("[rail] collapse all sections ({})", open.len());
             // A section can open again without its header: a failed save, or another device.
             let before = std::mem::take(&mut self.rail.reopen_sections);
             for id in &open {
-                self.set_rail_section_open(id, false);
+                self.set_open(id, false);
             }
             self.rail.reopen_sections = sections.into_iter().filter(|id| open.contains(id) || before.contains(id)).collect();
             return;
@@ -103,7 +124,7 @@ impl State {
         }
         log::info!("[rail] show sections again ({})", reopen.len());
         for id in reopen {
-            self.set_rail_section_open(id, true);
+            self.set_open(id, true);
         }
     }
 }

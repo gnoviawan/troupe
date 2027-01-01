@@ -177,11 +177,16 @@ fn only_creates_and_non_prompt_commands_enter_the_ledger() {
             "crew_member_let_go",
             "crew_member_memory_add",
             "crew_member_memory_remove",
+            "crew_member_memory_tidy",
             "crew_request_edit",
+            "crew_request_check",
             "crew_rule_set_enabled",
             "crew_rule_delete",
             "crew_rule_from_request",
+            "crew_address_forget",
             "crew_rule_offer_answer",
+            "crew_skill_write",
+            "crew_skill_give",
             "crew_routine_save",
             "crew_routine_approve",
             "crew_routine_run_now",
@@ -189,6 +194,7 @@ fn only_creates_and_non_prompt_commands_enter_the_ledger() {
             "crew_group_send",
             "crew_turn_retry",
             "crew_turn_continue",
+            "crew_work_answer",
             "crew_initiative_set",
             "crew_look_save",
             "crew_idea_start",
@@ -213,6 +219,7 @@ fn kinds_with_credentials_or_drafts_are_receipt_only() {
         "listeners_rotate_token",
         // The drafts of every pending request.
         "crew_request_edit",
+        "crew_request_check",
     ] {
         assert!(!class_of(name).unwrap().1.stores_payload(), "{name}");
     }
@@ -380,17 +387,20 @@ fn blank_and_padded_ids_normalize_like_the_handlers_do() {
 }
 
 #[test]
-fn the_mcp_install_commit_is_a_command_kept_out_of_the_ledger() {
-    let (_, class) = class_of("commit_mcp_install").unwrap();
-    assert_eq!(
-        (
-            class.kind,
-            class.replay,
-            class.ledgered(),
-            class.stores_payload()
-        ),
-        (ClassKind::Command, Some(Replay::Never), false, false)
-    );
+fn a_command_that_carries_a_secret_is_kept_out_of_the_ledger() {
+    for name in ["commit_mcp_install", "crew_messenger_connect"] {
+        let (_, class) = class_of(name).unwrap();
+        assert_eq!(
+            (
+                class.kind,
+                class.replay,
+                class.ledgered(),
+                class.stores_payload()
+            ),
+            (ClassKind::Command, Some(Replay::Never), false, false),
+            "{name}"
+        );
+    }
 }
 
 #[test]

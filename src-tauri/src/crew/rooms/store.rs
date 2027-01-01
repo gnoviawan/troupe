@@ -10,27 +10,61 @@
 //! command ledger forgets it when the host restarts; a client that sends the
 //! command again then gets what is stored here, not a second copy.
 
+use std::collections::HashSet;
 use std::path::Path;
 
 use parking_lot::Mutex;
-use rusqlite::types::Type;
+use rusqlite::types::{Type, ValueRef};
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
+use troupe_crew_words::talks::Talk;
 
+mod context;
+pub use context::{Asked, Missed, Read};
+mod elsewhere;
+mod ending;
+pub use elsewhere::{AskedBy, Did, Elsewhere, MAX_QUOTED};
+mod files;
+pub use files::{FileCopy, GroupFile, Waits};
+mod from_phone;
+mod groups;
 mod hand_offs;
 pub use hand_offs::Ask;
-use hand_offs::UNREPORTED;
+mod hearing;
+pub use hearing::ReadBy;
+mod late;
+pub use late::Late;
+mod look_back;
+pub use look_back::{By, Look, Piece, PieceId};
+mod outside;
+mod prune;
+use prune::prune;
+#[cfg(test)]
+use prune::MAX_ENTRIES;
+mod ran_on;
+use ran_on::json;
+mod read_mark;
+mod runs;
+pub use read_mark::ReadMark;
+pub use runs::{command_of_run, STILL_WORKING};
+mod take_back;
+mod topic;
+pub use take_back::TakeBack;
+mod unseen;
+pub use unseen::{Seen, Told, Written};
+mod waits;
+mod works;
+pub use works::Works;
 
+use super::files::{RoomFile, RoomFiles};
 use super::model::{
-    chat_turn_id, Cause, End, Entry, Message, NewTurn, Target, Turn, TurnState, Waiting,
-    MAX_REPLY_BYTES,
+    chat_turn_id, ByRoutine, Cause, Entry, Message, NewTurn, Target, Turn, TurnState, Via, Wait,
 };
 use crate::automation::model::wire_name;
+use crate::crew::rooms::works::Work;
 
 pub const DB_FILE_NAME: &str = "crew-rooms.sqlite";
-/// Entries one group keeps; past it the oldest finished ones go.
-const MAX_ENTRIES: i64 = 5000;
 
 /// Each entry upgrades `user_version` N to N+1. Append only.
 const MIGRATIONS: &[&str] = &[
@@ -106,7 +140,182 @@ CREATE INDEX idx_entry_unreported ON entry(from_turn_id)
 CREATE INDEX idx_entry_hand_off ON entry(created_at) WHERE cause IN ('handoff', 'cap');
 CREATE INDEX idx_entry_hand_off_rev ON entry(rev) WHERE cause IN ('handoff', 'cap');
 "#,
+    // `posted_rev` is the `rev` under which everyone in the group could first
+    // read a message or a reply. A later change of the row leaves it alone, so
+    // nobody is told the same thing as new again. [`fill_posted_rev`] sets it
+    // on the rows that are there.
+    r#"
+ALTER TABLE entry ADD COLUMN posted_rev INTEGER;
+DROP INDEX idx_entry_group_rev;
+CREATE INDEX idx_entry_group_posted ON entry(group_id, posted_rev);
+"#,
+    // Up to which `posted_rev` a member's own chat was told what the member did
+    // in its other chats. A table of its own: `entry` stays as older hosts know
+    // it.
+    r#"
+CREATE TABLE chat_mark (
+    chat_id TEXT PRIMARY KEY,
+    told_rev INTEGER NOT NULL
+);
+CREATE INDEX idx_entry_member_posted ON entry(member_id, posted_rev);
+"#,
+    // `follows` marks late work with the turn it goes on after; empty when that
+    // is not known. `waits_for` says what a busy turn waits for when that is
+    // not its member. Both are columns and no new words: an older host cannot
+    // read a row with a `cause` or a `waiting` it does not know.
+    r#"
+ALTER TABLE entry ADD COLUMN follows TEXT;
+ALTER TABLE entry ADD COLUMN waits_for TEXT;
+"#,
+    // The other places of its member that a group's turn looked in.
+    r#"
+ALTER TABLE entry ADD COLUMN looked_json TEXT;
+"#,
+    // How far each group was read ([`read_mark`]). What is there already counts
+    // as read. `posted_rev` is on failed turns too from here on.
+    r#"
+CREATE TABLE group_read (
+    group_id TEXT PRIMARY KEY,
+    read_rev INTEGER NOT NULL
+);
+INSERT INTO group_read (group_id, read_rev)
+    SELECT DISTINCT group_id, (SELECT value FROM room_rev) FROM entry WHERE group_id IS NOT NULL;
+"#,
+    // Where the member of a busy turn works, `null` for a place that is not
+    // named, and how many work on a full host. They stay when the turn no
+    // longer waits: only a waiting one is read with them. `waits_for` keeps its
+    // one word, because an older host cannot read another.
+    r#"
+ALTER TABLE entry ADD COLUMN waits_in_json TEXT;
+ALTER TABLE entry ADD COLUMN working INTEGER;
+"#,
+    // Files. A row of `file` has no `message_id` until its message is sent.
+    // `files_json` is what clients are told of them, and `only_files` says that
+    // the text of the message only stands for its files. `file_copy` is what the
+    // host put in a member's home.
+    r#"
+ALTER TABLE entry ADD COLUMN files_json TEXT;
+ALTER TABLE entry ADD COLUMN only_files INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE file (
+    id TEXT PRIMARY KEY,
+    group_id TEXT NOT NULL,
+    message_id TEXT,
+    name TEXT NOT NULL,
+    mime TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX idx_file_message ON file(message_id);
+CREATE TABLE file_copy (
+    file_id TEXT NOT NULL,
+    member_id TEXT NOT NULL,
+    chat_id TEXT NOT NULL,
+    PRIMARY KEY (file_id, member_id)
+);
+CREATE INDEX idx_file_copy_member ON file_copy(member_id);
+"#,
+    // Jobs that go on until they are done ([`works`]). `work_json` is the whole
+    // job; the columns are what it is looked up by. A chat has one that goes
+    // on. `work_id` marks a turn that is a round of one. `work_shown` has a row
+    // once a screen that draws the card was connected.
+    r#"
+CREATE TABLE work (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    id TEXT NOT NULL UNIQUE,
+    rev INTEGER NOT NULL,
+    chat_id TEXT NOT NULL,
+    group_id TEXT,
+    state TEXT NOT NULL,
+    work_json TEXT NOT NULL
+);
+CREATE UNIQUE INDEX idx_work_running ON work(chat_id) WHERE state IN ('working', 'waiting');
+CREATE TABLE work_shown (
+    id INTEGER PRIMARY KEY CHECK (id = 0),
+    at INTEGER NOT NULL
+);
+ALTER TABLE entry ADD COLUMN work_id TEXT;
+"#,
+    // `ran_on_json` is what the member's chat ran on, on a turn that it took.
+    r#"
+ALTER TABLE entry ADD COLUMN ran_on_json TEXT;
+"#,
+    // `via` is the messenger the person wrote a message in, `written_at` when.
+    r#"
+ALTER TABLE entry ADD COLUMN via TEXT;
+ALTER TABLE entry ADD COLUMN written_at INTEGER;
+"#,
+    // The talks with words from the messenger that nobody looked at in Troupe,
+    // `member:<id>` or `group:<id>`, and who has worked on them.
+    r#"
+CREATE TABLE unseen_talk (
+    talk TEXT PRIMARY KEY,
+    rev INTEGER NOT NULL
+);
+CREATE TABLE unseen_by (
+    member_id TEXT NOT NULL,
+    talk TEXT NOT NULL,
+    PRIMARY KEY (member_id, talk)
+);
+"#,
+    // Each message of it by itself, with the chat it stands in, and up to which
+    // `rev` a member was told those of a talk. No release had the two before.
+    r#"
+DROP TABLE unseen_talk;
+DROP TABLE unseen_by;
+CREATE TABLE unseen_words (
+    rev INTEGER PRIMARY KEY,
+    talk TEXT NOT NULL,
+    chat TEXT,
+    message TEXT NOT NULL
+);
+CREATE INDEX unseen_words_talk ON unseen_words (talk, rev);
+CREATE TABLE unseen_by (
+    member_id TEXT NOT NULL,
+    talk TEXT NOT NULL,
+    rev INTEGER NOT NULL,
+    PRIMARY KEY (member_id, talk)
+);
+"#,
+    // The routine that posted a message, on that message and on the turn that
+    // answers it. A column and no new word, as above.
+    r#"
+ALTER TABLE entry ADD COLUMN routine_json TEXT;
+CREATE INDEX idx_entry_routine ON entry(group_id, finished_at) WHERE routine_json IS NOT NULL;
+"#,
+    // How many times the same step came, on a turn that went in circles.
+    r#"
+ALTER TABLE entry ADD COLUMN times INTEGER;
+"#,
+    // Set on the message that begins a new topic ([`topic`]).
+    r#"
+ALTER TABLE entry ADD COLUMN new_topic INTEGER NOT NULL DEFAULT 0;
+"#,
+    // The turn began a topic, and a command that was left running stopped with that.
+    r#"
+ALTER TABLE entry ADD COLUMN commands_stopped INTEGER NOT NULL DEFAULT 0;
+"#,
+    // Messages that everyone in the group hears ([`hearing`]). `may_pass` and
+    // `quiet` are on the turns; `spoke` and `did_more` say of a turn with `may_pass`
+    // that a person could read words of it, and that it left something a person
+    // should see: a question, a file, a note. `answer_due`
+    // is on a message as long as nobody is known to have taken it.
+    r#"
+ALTER TABLE entry ADD COLUMN may_pass INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE entry ADD COLUMN quiet INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE entry ADD COLUMN spoke INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE entry ADD COLUMN did_more INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE entry ADD COLUMN answer_due INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX idx_entry_answer_due ON entry(id) WHERE answer_due = 1;
+"#,
+    // To count the quiet turns of a group apart ([`prune`]).
+    r#"
+CREATE INDEX idx_entry_quiet ON entry(group_id, seq) WHERE quiet = 1;
+"#,
 ];
+
+/// The `reason` of a turn that did not fail but began a new chat, see
+/// [`RoomStore::began_new_chat`].
+pub const NEW_CHAT: &str = "new_chat";
 
 type Result<T> = rusqlite::Result<T>;
 
@@ -125,6 +334,12 @@ pub enum Scope<'a> {
     Turn(&'a str),
     Request(&'a str),
     Group(&'a str),
+    /// The turns of a job, see [`RoomStore::turns_of_job`].
+    Job {
+        work: &'a Work,
+        /// Its chat answers the person now, and may finish that.
+        answers_on: bool,
+    },
     All,
 }
 
@@ -138,10 +353,14 @@ pub struct Summary {
 /// Something everyone in the group can read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Posted {
+    pub id: String,
     pub at: i64,
-    /// `None` for a person's message.
+    /// `None` for a person's message, and for a routine's.
     pub member: Option<PostedBy>,
+    pub by_routine: bool,
     pub text: String,
+    /// The member who reads it said it, in another of its chats.
+    pub is_own: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -150,8 +369,32 @@ pub struct PostedBy {
     pub name: String,
 }
 
+/// A person's or a routine's message to store.
+#[derive(Debug, Clone, Copy)]
+pub struct Sent<'a> {
+    pub group: &'a str,
+    pub text: &'a str,
+    pub mentions: &'a [String],
+    pub files: &'a [RoomFile],
+    /// The text only stands for the files.
+    pub only_files: bool,
+    pub command: Option<&'a str>,
+    /// Where it was written, if not in Troupe.
+    pub via: Option<Via<'a>>,
+    /// The routine that posts it, if none of a person.
+    pub routine: Option<&'a ByRoutine>,
+    /// It begins a new topic, if something was said before it.
+    pub new_topic: bool,
+    /// It names nobody: each of its targets decides by itself whether to answer.
+    pub is_for_all: bool,
+}
+
 pub struct RoomStore {
     db: Mutex<Connection>,
+    /// The groups that are gone and whose entries are still to be deleted. No
+    /// other lock is taken while this one is held.
+    hidden: Mutex<HashSet<String>>,
+    files: RoomFiles,
 }
 
 impl RoomStore {
@@ -160,12 +403,21 @@ impl RoomStore {
         db.pragma_update(None, "journal_mode", "WAL")?;
         db.busy_timeout(std::time::Duration::from_secs(5))?;
         migrate(&db)?;
+        fill_posted_rev(&db)?;
+        // The groups are read without the jobs, but not the other way round.
+        if let Err(error) = works::host_started(&db) {
+            log::warn!("[crew-rooms] the works of the host before are as it left them: {error}");
+        }
         log::info!("[crew-rooms] store opened");
-        Ok(Self { db: Mutex::new(db) })
+        Ok(Self {
+            db: Mutex::new(db),
+            hidden: Mutex::default(),
+            files: RoomFiles::beside(path),
+        })
     }
 
-    /// Stores a person's message and one queued turn per target, in order, or
-    /// answers what `command` already stored in the group.
+    /// [`Self::post_message`] without files.
+    #[cfg(test)]
     pub fn post(
         &self,
         group: &str,
@@ -175,6 +427,40 @@ impl RoomStore {
         command: Option<&str>,
         now: i64,
     ) -> Result<Vec<Entry>> {
+        let sent = Sent {
+            group,
+            text,
+            mentions,
+            files: &[],
+            only_files: false,
+            command,
+            via: None,
+            routine: None,
+            new_topic: false,
+            is_for_all: false,
+        };
+        self.post_message(sent, targets, now)
+    }
+
+    /// Stores a message and one queued turn per target, in order, or answers
+    /// what its command already stored in the group.
+    pub fn post_message(
+        &self,
+        sent: Sent<'_>,
+        targets: Vec<Target>,
+        now: i64,
+    ) -> Result<Vec<Entry>> {
+        let Sent {
+            group,
+            text,
+            mentions,
+            command,
+            via,
+            routine,
+            new_topic,
+            is_for_all,
+            ..
+        } = sent;
         let db = self.db.lock();
         let tx = db.unchecked_transaction()?;
         if let Some(command) = command {
@@ -185,8 +471,10 @@ impl RoomStore {
         }
         let id = uuid::Uuid::new_v4().to_string();
         tx.execute(
-            "INSERT INTO entry (id, rev, kind, group_id, request_id, text, mentions_json, created_at, command_id)
-             VALUES (?1, ?2, 'message', ?3, ?1, ?4, ?5, ?6, ?7)",
+            "INSERT INTO entry (id, rev, kind, group_id, request_id, text, mentions_json, created_at, command_id,
+                 posted_rev, via, written_at, routine_json, new_topic, answer_due)
+             VALUES (?1, ?2, 'message', ?3, ?1, ?4, ?5, ?6, ?7, ?2, ?8, ?9, ?10,
+                 ?11 AND EXISTS (SELECT 1 FROM entry WHERE group_id = ?3), ?12)",
             params![
                 id,
                 next_rev(&tx)?,
@@ -194,16 +482,34 @@ impl RoomStore {
                 text,
                 Value::from(mentions.to_vec()).to_string(),
                 now,
-                command
+                command,
+                via.map(|via| via.messenger),
+                via.map(|via| via.written_at),
+                json(routine),
+                new_topic,
+                is_for_all
             ],
         )?;
+        files::attach(&tx, group, &id, sent.files, sent.only_files)?;
+        if routine.is_none() {
+            read_mark::wrote(&tx, group, &id)?;
+        }
+        if via.is_some() {
+            let words = Written {
+                talk: Talk::Group(group.to_string()),
+                chat: None,
+                message: id.clone(),
+            };
+            unseen::wrote(&tx, &words)?;
+        }
         let mut ids = vec![id.clone()];
         for target in targets {
-            ids.push(insert_turn(
-                &tx,
-                &NewTurn::on_message(group, &id, target),
-                now,
-            )?);
+            let turn = NewTurn {
+                routine: routine.cloned(),
+                may_pass: is_for_all,
+                ..NewTurn::on_message(group, &id, target)
+            };
+            ids.push(insert_turn(&tx, &turn, now)?);
         }
         prune(&tx, Some(group))?;
         let entries = read_ids(&tx, &ids)?;
@@ -238,25 +544,6 @@ impl RoomStore {
         Ok(queued)
     }
 
-    /// The newest `limit` entries of `group`, or those before `before`.
-    pub fn page(&self, group: &str, before: Option<i64>, limit: usize) -> Result<Page> {
-        let db = self.db.lock();
-        let mut query = db.prepare_cached(
-            "SELECT * FROM entry WHERE group_id = ?1 AND seq < ?2 ORDER BY seq DESC LIMIT ?3",
-        )?;
-        let fetch = i64::try_from(limit.saturating_add(1)).unwrap_or(i64::MAX);
-        let mut entries = query
-            .query_map(
-                params![group, before.unwrap_or(i64::MAX), fetch],
-                read_entry,
-            )?
-            .collect::<Result<Vec<_>>>()?;
-        let has_more = entries.len() > limit;
-        entries.truncate(limit);
-        entries.reverse();
-        Ok(Page { entries, has_more })
-    }
-
     /// The entries of `ids` that still exist, oldest first.
     pub fn entries(&self, ids: &[String]) -> Result<Vec<Entry>> {
         read_ids(&self.db.lock(), ids)
@@ -278,14 +565,12 @@ impl RoomStore {
             .optional()
     }
 
-    /// Every queued turn in the order they should start: a person's first,
-    /// then the oldest.
+    /// Every queued turn, the oldest first. Who of them goes first is in
+    /// [`super::who_first`].
     pub fn queued(&self) -> Result<Vec<Turn>> {
         let db = self.db.lock();
-        let mut query = db.prepare_cached(
-            "SELECT * FROM entry WHERE state = 'queued'
-             ORDER BY cause NOT IN ('message', 'continue'), seq",
-        )?;
+        let mut query =
+            db.prepare_cached("SELECT * FROM entry WHERE state = 'queued' ORDER BY seq")?;
         let turns = query.query_map([], read_turn_row)?.collect();
         turns
     }
@@ -312,6 +597,7 @@ impl RoomStore {
                 format!("SELECT * FROM entry WHERE group_id = ?1 AND {OPEN} ORDER BY seq"),
                 Some(id),
             ),
+            Scope::Job { work, answers_on } => return self.open_turns_of_job(work, answers_on),
             Scope::All => (
                 format!("SELECT * FROM entry WHERE {OPEN} ORDER BY seq"),
                 None,
@@ -337,15 +623,38 @@ impl RoomStore {
     /// Takes a queued turn to run it: saved before the chat gets it, so a
     /// host that stops in between never sends it twice. `None` when it is no
     /// longer queued. What a turn reports is decided here; a replies turn with
-    /// nothing left to report comes back stopped.
+    /// nothing left to report comes back stopped. It has no `started_at` until
+    /// [`Self::begin`]: first there has to be a place for its member's agent.
+    pub fn take(&self, id: &str, now: i64) -> Result<Option<Turn>> {
+        self.claim_at(id, None, now)
+    }
+
+    /// [`Self::take`] and [`Self::begin`] at once.
+    #[cfg(test)]
     pub fn claim(&self, id: &str, now: i64) -> Result<Option<Turn>> {
+        self.claim_at(id, Some(now), now)
+    }
+
+    fn claim_at(&self, id: &str, started: Option<i64>, now: i64) -> Result<Option<Turn>> {
         self.change_and(
             id,
-            "state = 'running', waiting = NULL, started_at = ?3, start_rev = ?2",
+            "state = 'running', waiting = NULL, waits_for = NULL, started_at = ?3, start_rev = ?2",
             "state = 'queued'",
-            &[&now],
-            hand_offs::begin_report,
+            &[&started],
+            |tx, turn| hand_offs::begin_report(tx, turn, now),
         )
+    }
+
+    /// A taken turn has a place for its member's agent, which is started or
+    /// asked from here on. `None` when the turn is over.
+    pub fn begin(&self, id: &str, now: i64) -> Result<Option<Turn>> {
+        self.change(id, "started_at = ?3", "state = 'running'", &[&now])
+    }
+
+    /// A running turn goes on in a new chat, because the one before it opens no
+    /// more. The turn keeps [`NEW_CHAT`] as its reason unless it fails.
+    pub fn began_new_chat(&self, id: &str) -> Result<Option<Turn>> {
+        self.change(id, "reason = ?3", "state = 'running'", &[&NEW_CHAT])
     }
 
     /// The member's chat took a running turn.
@@ -360,22 +669,20 @@ impl RoomStore {
 
     /// Puts a running turn that never reached the chat back. When its request
     /// reached a limit meanwhile, it ends as the queued ones did.
-    pub fn requeue(&self, id: &str, waiting: Waiting, now: i64) -> Result<Option<Turn>> {
+    pub fn requeue(&self, id: &str, wait: impl Into<Wait>, now: i64) -> Result<Option<Turn>> {
+        let wait = wait.into();
         self.change_and(
             id,
-            "state = 'queued', waiting = ?3, started_at = NULL",
+            "state = 'queued', waiting = ?3, waits_for = ?4, waits_in_json = ?5, working = ?6,
+             started_at = NULL",
             "state = 'running'",
-            &[&wire_name(&waiting)],
+            &[
+                &wire_name(&wait.waiting),
+                &waits::host(&wait),
+                &waits::place(&wait),
+                &wait.working,
+            ],
             |tx, turn| hand_offs::give_back(tx, turn, now),
-        )
-    }
-
-    pub fn set_waiting(&self, id: &str, waiting: Waiting) -> Result<Option<Turn>> {
-        self.change(
-            id,
-            "waiting = ?3",
-            "state = 'queued' AND waiting IS NOT ?3",
-            &[&wire_name(&waiting)],
         )
     }
 
@@ -388,113 +695,6 @@ impl RoomStore {
             "state = 'running' AND question_json IS NOT ?3",
             &[&question.map(Value::to_string)],
         )
-    }
-
-    /// Ends a turn that is in `from`. `None` when it already left it.
-    pub fn finish(&self, id: &str, from: TurnState, end: End, now: i64) -> Result<Option<Turn>> {
-        let (state, text, reason) = match end {
-            End::Done(text) => (TurnState::Done, text, None),
-            End::Failed(reason) => (TurnState::Failed, None, Some(reason)),
-            End::Stopped => (TurnState::Stopped, None, None),
-        };
-        let whole = text.as_deref();
-        let kept = whole.map(|text| cut(text, MAX_REPLY_BYTES));
-        self.change_and(
-            id,
-            "state = ?3, text = ?4, truncated = ?5, reason = ?6, finished_at = ?7, waiting = NULL,
-             question_json = NULL",
-            "state = ?8",
-            &[
-                &wire_name(&state),
-                &kept,
-                &(kept != whole),
-                &reason,
-                &now,
-                &wire_name(&from),
-            ],
-            // A replies turn that ends before it began is not queued again.
-            |tx, turn| match (from, turn.cause) {
-                (TurnState::Queued, Cause::Replies) => hand_offs::take(tx, turn).map(|_| ()),
-                _ => Ok(()),
-            },
-        )
-    }
-
-    pub fn delete_group(&self, group: &str) -> Result<usize> {
-        let db = self.db.lock();
-        db.execute("DELETE FROM request WHERE group_id = ?1", params![group])?;
-        db.execute("DELETE FROM entry WHERE group_id = ?1", params![group])
-    }
-
-    pub fn summary(&self, group: &str) -> Result<Summary> {
-        let db = self.db.lock();
-        let running = db.query_row(
-            "SELECT COUNT(*) FROM entry WHERE state = 'running' AND group_id = ?1",
-            params![group],
-            |row| row.get(0),
-        )?;
-        let last = db
-            .query_row(
-                "SELECT * FROM entry WHERE group_id = ?1
-                 AND (kind = 'message' OR (state = 'done' AND text IS NOT NULL))
-                 ORDER BY rev DESC LIMIT 1",
-                params![group],
-                read_posted,
-            )
-            .optional()?;
-        Ok(Summary { running, last })
-    }
-
-    /// What was posted in the group of `turn`, which was claimed, since its
-    /// member last had a turn there: the newest `limit`, oldest first. The
-    /// message it answers, those it still has to answer, its own replies and
-    /// those the turn reports anyway are left out.
-    pub fn recent(&self, turn: &Turn, limit: usize) -> Result<Vec<Posted>> {
-        let db = self.db.lock();
-        let seen: i64 = db.query_row(
-            "SELECT COALESCE(MAX(start_rev), 0) FROM entry
-             WHERE group_id = ?1 AND member_id = ?2 AND hire = ?3 AND id <> ?4
-             AND chat_turn_id IS NOT NULL",
-            params![turn.group_id, turn.member_id, turn.hire, turn.id],
-            |row| row.get(0),
-        )?;
-        let mut query = db.prepare_cached(
-            "SELECT * FROM entry WHERE group_id = ?1 AND rev > ?2 AND rev < ?3 AND id <> ?4
-             AND ((kind = 'message' AND id NOT IN (
-                       SELECT request_id FROM entry WHERE member_id = ?5 AND state = 'queued'))
-                  OR (state = 'done' AND text IS NOT NULL AND member_id <> ?5
-                      AND id NOT IN (
-                          WITH RECURSIVE told(id) AS (
-                              SELECT id FROM entry WHERE request_id = ?8 AND reported_to = ?7
-                              UNION SELECT entry.id FROM entry
-                                  JOIN told ON entry.from_turn_id = told.id
-                                  WHERE entry.cause = 'replies'
-                          )
-                          SELECT id FROM told)))
-             ORDER BY rev DESC LIMIT ?6",
-        )?;
-        // Only a turn on a message has it in its own text.
-        let answers = match turn.cause {
-            Cause::Message => turn.request_id.as_str(),
-            _ => "",
-        };
-        let mut posted = query
-            .query_map(
-                params![
-                    turn.group_id,
-                    seen,
-                    turn.start_rev,
-                    answers,
-                    turn.member_id,
-                    i64::try_from(limit).unwrap_or(i64::MAX),
-                    turn.id,
-                    turn.request_id
-                ],
-                read_posted,
-            )?
-            .collect::<Result<Vec<_>>>()?;
-        posted.reverse();
-        Ok(posted)
     }
 
     /// [`change_turn`] in a transaction of its own.
@@ -564,6 +764,20 @@ fn migrate(db: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// Gives what was posted without a `posted_rev` its `rev`. At every open: an
+/// older host opens this file too and does not know the column.
+fn fill_posted_rev(db: &Connection) -> Result<()> {
+    let filled = db.execute(
+        "UPDATE entry SET posted_rev = rev
+         WHERE posted_rev IS NULL AND (kind = 'message' OR (state = 'done' AND NOT quiet))",
+        [],
+    )?;
+    if filled > 0 {
+        log::info!("[crew-rooms] {filled} entries from an older host can be told");
+    }
+    Ok(())
+}
+
 fn next_rev(tx: &Transaction<'_>) -> Result<i64> {
     tx.query_row(
         "UPDATE room_rev SET value = value + 1 RETURNING value",
@@ -579,9 +793,10 @@ fn insert_turn(tx: &Transaction<'_>, turn: &NewTurn, now: i64) -> Result<String>
     tx.execute(
         "INSERT INTO entry (id, rev, kind, group_id, request_id, member_id, member_name, hire,
              from_turn_id, from_member_id, from_member_name, from_chat_turn_id, cause, hop,
-             hop_cap, title, ask, state, retry_of, command_id, created_at, can_continue)
+             hop_cap, title, ask, state, retry_of, command_id, created_at, work_id, routine_json,
+             may_pass, can_continue)
          VALUES (?1, ?2, 'turn', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
-             'queued', ?17, ?18, ?19, ?12 = 'cap' AND EXISTS (
+             'queued', ?17, ?18, ?19, ?20, ?21, ?22, ?12 = 'cap' AND EXISTS (
                  SELECT 1 FROM request WHERE id = ?4 AND capped IS NOT NULL))",
         params![
             id,
@@ -602,63 +817,18 @@ fn insert_turn(tx: &Transaction<'_>, turn: &NewTurn, now: i64) -> Result<String>
             turn.ask,
             turn.retry_of,
             turn.command_id,
-            now
+            now,
+            turn.work_id,
+            json(turn.routine.as_ref()),
+            turn.may_pass
         ],
     )?;
     Ok(id)
 }
 
-/// Drops the oldest entries of a group, or of the hand-offs outside one, past
-/// the cap. What belongs to a request with a turn that is not over, or with
-/// something that is still to be told, stays. A message goes with the last of its turns, which need it to be tried again,
-/// so a few entries more than the cap may be left.
-fn prune(tx: &Transaction<'_>, group: Option<&str>) -> Result<()> {
-    let held: i64 = tx.query_row(
-        "SELECT COUNT(*) FROM entry WHERE group_id IS ?1",
-        params![group],
-        |row| row.get(0),
-    )?;
-    if held <= MAX_ENTRIES {
-        return Ok(());
-    }
-    let dropped = tx.execute(
-        &format!(
-            "WITH kept(request_id) AS (
-                 SELECT request_id FROM entry
-                     WHERE state IN ('queued', 'running') AND group_id IS ?1
-                 UNION SELECT request_id FROM entry AS told
-                     WHERE group_id IS ?1 AND {UNREPORTED}
-                     AND EXISTS (SELECT 1 FROM entry AS asker WHERE asker.id = told.from_turn_id
-                                 AND asker.state IN ('done', 'failed'))
-                     AND NOT EXISTS (SELECT 1 FROM request WHERE request.id = told.request_id
-                                     AND capped IS NOT NULL)
-                 UNION SELECT id FROM request
-                     WHERE group_id IS ?1 AND capped IS NOT NULL AND cap_turn IS NULL),
-             old AS (
-                 SELECT seq FROM entry WHERE group_id IS ?1
-                 AND request_id NOT IN (SELECT request_id FROM kept)
-                 ORDER BY seq LIMIT ?2)
-             DELETE FROM entry WHERE seq IN (SELECT seq FROM old)
-             AND NOT (kind = 'message' AND EXISTS (
-                 SELECT 1 FROM entry AS turn WHERE turn.request_id = entry.id
-                 AND turn.kind = 'turn' AND turn.seq NOT IN (SELECT seq FROM old)))"
-        ),
-        params![group, held - MAX_ENTRIES],
-    )?;
-    tx.execute(
-        "DELETE FROM request WHERE group_id IS ?1
-         AND NOT EXISTS (SELECT 1 FROM entry WHERE entry.request_id = request.id)",
-        params![group],
-    )?;
-    log::info!(
-        "[crew-rooms] dropped the {dropped} oldest entries of {}",
-        group.unwrap_or("no group")
-    );
-    Ok(())
-}
-
 fn read_ids(db: &Connection, ids: &[String]) -> Result<Vec<Entry>> {
-    let mut query = db.prepare_cached("SELECT * FROM entry WHERE id = ?1")?;
+    let mut query =
+        db.prepare_cached("SELECT * FROM entry WHERE id = ?1 AND kind IN ('message', 'turn')")?;
     let mut entries = Vec::with_capacity(ids.len());
     for id in ids {
         entries.extend(query.query_row(params![id], read_entry).optional()?);
@@ -671,7 +841,7 @@ fn read_sent(db: &Connection, group: &str, command: &str) -> Result<Vec<Entry>> 
     let mut query = db.prepare_cached(
         "SELECT * FROM entry WHERE request_id = (
              SELECT id FROM entry WHERE command_id = ?1 AND kind = 'message' AND group_id = ?2)
-         AND (kind = 'message' OR (cause = 'message' AND retry_of IS NULL))
+         AND (kind = 'message' OR (cause = 'message' AND retry_of IS NULL AND follows IS NULL))
          ORDER BY seq",
     )?;
     let entries = query
@@ -698,10 +868,11 @@ fn read_turn(db: &Connection, id: &str) -> Result<Option<Turn>> {
     .optional()
 }
 
+/// An entry as clients read it.
 fn read_entry(row: &Row<'_>) -> Result<Entry> {
     let kind: String = row.get("kind")?;
     if kind == "message" {
-        return Ok(Entry::Message(Message {
+        return Ok(Entry::Message(Box::new(Message {
             id: row.get("id")?,
             seq: row.get("seq")?,
             rev: row.get("rev")?,
@@ -709,12 +880,18 @@ fn read_entry(row: &Row<'_>) -> Result<Entry> {
             at: row.get("created_at")?,
             text: row.get("text")?,
             mentions: parse(row, "mentions_json")?.unwrap_or_default(),
-        }));
+            files: files::files_in(row)?,
+            only_files: row.get("only_files")?,
+            via: row.get("via")?,
+            routine: parse_mark(row, "routine_json"),
+            new_topic: row.get("new_topic")?,
+        })));
     }
-    Ok(Entry::Turn(Box::new(read_turn_row(row)?)))
+    Ok(Entry::Turn(Box::new(read_turn_row(row)?.as_told())))
 }
 
 fn read_turn_row(row: &Row<'_>) -> Result<Turn> {
+    let wait = waits::read(row)?;
     Ok(Turn {
         id: row.get("id")?,
         seq: row.get("seq")?,
@@ -734,11 +911,21 @@ fn read_turn_row(row: &Row<'_>) -> Result<Turn> {
         text: row.get("text")?,
         truncated: row.get("truncated")?,
         state: word(row, "state")?.unwrap_or(TurnState::Failed),
-        waiting: word(row, "waiting")?,
+        waiting: wait.as_ref().map(|wait| wait.waiting),
+        working: wait.as_ref().and_then(|wait| wait.working),
+        apps_wait: wait.as_ref().is_some_and(|wait| wait.apps_wait),
+        waits_for: wait.and_then(|wait| wait.waits_for),
         reason: row.get("reason")?,
+        times: row.get("times")?,
+        commands_stopped: row.get("commands_stopped")?,
+        may_pass: row.get("may_pass")?,
+        quiet: row.get("quiet")?,
         question: parse(row, "question_json")?,
         can_continue: row.get("can_continue")?,
         retry_of: row.get("retry_of")?,
+        follows: row.get("follows")?,
+        looked_in: look_back::looked_in(row)?,
+        said_rev: read_mark::said_rev(row)?,
         chat_id: row.get("chat_id")?,
         chat_turn_id: row.get("chat_turn_id")?,
         from_chat_turn_id: row.get("from_chat_turn_id")?,
@@ -747,6 +934,9 @@ fn read_turn_row(row: &Row<'_>) -> Result<Turn> {
         finished_at: row.get("finished_at")?,
         hire: row.get("hire")?,
         start_rev: row.get("start_rev")?,
+        work_id: row.get("work_id")?,
+        ran_on: parse_mark(row, "ran_on_json"),
+        routine: parse_mark(row, "routine_json"),
     })
 }
 
@@ -755,6 +945,7 @@ fn read_posted(row: &Row<'_>) -> Result<Posted> {
     let finished: Option<i64> = row.get("finished_at")?;
     let member: Option<String> = row.get("member_id")?;
     Ok(Posted {
+        id: row.get("id")?,
         at: finished.map_or_else(|| row.get("created_at"), Ok)?,
         member: member
             .map(|id| -> Result<PostedBy> {
@@ -764,8 +955,15 @@ fn read_posted(row: &Row<'_>) -> Result<Posted> {
                 })
             })
             .transpose()?,
+        by_routine: is_by_routine(row)?,
         text: row.get("text")?,
+        is_own: false,
     })
+}
+
+/// Whether a routine posted the message in `row`.
+fn is_by_routine(row: &Row<'_>) -> Result<bool> {
+    Ok(row.get_ref("routine_json")? != ValueRef::Null)
 }
 
 /// A column that holds the wire name of a unit enum.
@@ -782,13 +980,22 @@ fn parse<T: DeserializeOwned>(row: &Row<'_>, column: &str) -> Result<Option<T>> 
         .transpose()
 }
 
+/// [`parse`] of a mark that the entry can do without. One that is damaged costs
+/// only itself, and not the page of the group that the entry is on.
+fn parse_mark<T: DeserializeOwned>(row: &Row<'_>, column: &str) -> Option<T> {
+    parse(row, column).unwrap_or_else(|_| {
+        log::warn!("[crew-rooms] the {column} of an entry is damaged and left out");
+        None
+    })
+}
+
 fn corrupt(error: serde_json::Error) -> rusqlite::Error {
     rusqlite::Error::FromSqlConversionFailure(0, Type::Text, Box::new(error))
 }
 
 /// The start of `text` that fits `max` bytes, cut at a character boundary.
 #[must_use]
-pub(super) fn cut(text: &str, max: usize) -> &str {
+pub(in crate::crew) fn cut(text: &str, max: usize) -> &str {
     if text.len() <= max {
         return text;
     }

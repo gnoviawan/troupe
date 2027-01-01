@@ -4,7 +4,7 @@
 use crate::overlay::FieldMenu as _;
 use std::rc::Rc;
 
-use model::workspace::{Leaf, Tab};
+use model::workspace::{CrewTab, Leaf, Tab};
 use rune::{Beat, Drag, Easing, El, Icon, Key, KeyEvent, Phase, Sequence, Transition, Tx, el, icon, row, text, text_input};
 use theme::icons as i;
 
@@ -37,16 +37,21 @@ pub(super) fn file_name(path: &str) -> &str {
 
 /// A tab's icon and label, as each kind's `*TabInline` draws them before its data loads.
 pub(super) fn identity<S>(ctx: &Ctx<'_, S>, tab: &Tab) -> (&'static Icon, String) {
+    tab_identity(tab, (ctx.title)(tab), ctx.dark)
+}
+
+/// [`identity`] for a view outside the panes. `title` is the app's own name for the tab.
+pub fn tab_identity(tab: &Tab, title: Option<String>, dark: bool) -> (&'static Icon, String) {
     match tab {
         Tab::Editor { file_path, .. } => {
             let name = file_name(file_path);
-            (i::file(name, ctx.dark), name.to_owned())
+            (i::file(name, dark), name.to_owned())
         }
-        Tab::Terminal { terminal_id, .. } => (&i::TERMINAL, (ctx.title)(tab).unwrap_or_else(|| terminal_id.clone())),
-        Tab::Browser { .. } => (&i::GLOBE, (ctx.title)(tab).unwrap_or_else(|| "New Tab".to_owned())),
+        Tab::Terminal { terminal_id, .. } => (&i::TERMINAL, title.unwrap_or_else(|| terminal_id.clone())),
+        Tab::Browser { .. } => (&i::GLOBE, title.unwrap_or_else(|| "New Tab".to_owned())),
         Tab::Git { .. } => (&i::GIT_BRANCH, "Git Changes".to_owned()),
         Tab::GitHistory { .. } => (&i::HISTORY, "Git History".to_owned()),
-        Tab::AgentChat { .. } => (&i::CIRCLE_DOT, (ctx.title)(tab).unwrap_or_else(|| "New chat".to_owned())),
+        Tab::AgentChat { .. } => (&i::CIRCLE_DOT, title.unwrap_or_else(|| "New chat".to_owned())),
         Tab::GithubItem { number, title, .. } => (
             &i::GITHUB,
             if title.is_empty() {
@@ -72,6 +77,13 @@ pub(super) fn identity<S>(ctx: &Ctx<'_, S>, tab: &Tab) -> (&'static Icon, String
         ),
         Tab::Canvas { doc_path, .. } => (&i::CANVAS, file_name(doc_path).to_owned()),
         Tab::Automations { .. } => (&i::CALENDAR_CLOCK, "Automations".to_owned()),
+        Tab::CrewGroup { .. } => (&i::USERS, title.unwrap_or_else(|| "Group".to_owned())),
+        Tab::CrewPage { page, .. } => match page {
+            CrewTab::Home => (&i::USERS, "Crew".to_owned()),
+            CrewTab::Activity => (&i::HISTORY, "Activity".to_owned()),
+            CrewTab::Hire => (&i::USER_PLUS, "Hire someone".to_owned()),
+            CrewTab::About { .. } => (&i::USER, title.unwrap_or_else(|| "About".to_owned())),
+        },
     }
 }
 
@@ -89,7 +101,14 @@ fn plural(tab: &Tab) -> &'static str {
         Tab::AgentChat { .. } => "agent chats",
         Tab::Canvas { .. } => "canvas tabs",
         Tab::Automations { .. } => "automations tabs",
+        Tab::CrewGroup { .. } => "groups",
+        Tab::CrewPage { .. } => "Crew tabs",
     }
+}
+
+/// A conversation: its tab says whether somebody works or waits in it.
+fn talks(tab: &Tab) -> bool {
+    matches!(tab, Tab::AgentChat { .. } | Tab::CrewGroup { .. })
 }
 
 fn same_kind(a: &Tab, b: &Tab) -> bool {
@@ -124,11 +143,11 @@ fn tab_badge<S>(ctx: &Ctx<'_, S>, tab: &Tab) -> Option<El> {
     })
 }
 
-/// The single trailing status slot of an agent chat tab (`AgentChatTabInline`). A live turn
+/// The single trailing status slot of a chat's tab (`AgentChatTabInline`) and of a Crew group's. A live turn
 /// spins, a pending request is the warning CircleDot, and an unread turn end is the primary
 /// dot; their priority is Needs you, then Working, then New activity.
 fn chat_status<S>(ctx: &Ctx<'_, S>, tab: &Tab) -> Option<El> {
-    if !matches!(tab, Tab::AgentChat { .. }) {
+    if !talks(tab) {
         return None;
     }
     let status = (ctx.chat_tab)(tab).status;
@@ -155,7 +174,7 @@ fn chat_status<S>(ctx: &Ctx<'_, S>, tab: &Tab) -> Option<El> {
 /// one leaf control whose name already says the status, so a child there is pruned from the
 /// accessibility tree. It paints nothing, so it needs no opacity (zero opacity also prunes it).
 pub(super) fn chat_status_live<S>(ctx: &Ctx<'_, S>, tab: &Tab) -> Option<El> {
-    if !matches!(tab, Tab::AgentChat { .. }) {
+    if !talks(tab) {
         return None;
     }
     let status = (ctx.chat_tab)(tab).status;
@@ -166,6 +185,12 @@ pub(super) fn chat_status_live<S>(ctx: &Ctx<'_, S>, tab: &Tab) -> Option<El> {
             .size(1.0, 1.0)
             .pin(None, None, Some(0.0), Some(0.0)),
     )
+}
+
+/// The fill of the open tab. Dark themes give it the open chat row's, a quieter step than the
+/// shared keycap.
+pub fn open_tab_fill(t: &theme::Tokens) -> rune::Color {
+    if t.dark { t.colors.rail_keycap_fill } else { t.colors.keycap_fill }
 }
 
 pub(super) fn tab_chrome<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, tab: &Tab, layer: &mut Vec<El>) -> El {
@@ -325,8 +350,9 @@ pub(super) fn tab_chrome<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, tab: &Tab, l
                 .min_w(0.0)
                 .items_center()
                 .gap(8.0)
-                // A fixed box: a long title fades, it never squeezes the icon.
-                .child(row().key(format!("tab-glyph-{}", tab.id())).size(14.0, 14.0).center().child(
+                // A fixed box: a long title fades, it never squeezes the icon. The face of a
+                // teammate is larger than an icon and keeps its size.
+                .child(row().key(format!("tab-glyph-{}", tab.id())).min_w(14.0).min_h(14.0).shrink_by(0.0).center().child(
                     supplied_glyph.unwrap_or_else(|| icon(glyph, 14.0).color(ink).group_color(if active { ink } else { c.foreground }).a11y_hidden()),
                 ))
                 .child(label_view)
@@ -335,15 +361,15 @@ pub(super) fn tab_chrome<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, tab: &Tab, l
                 .children(super::browser_mark::marks(ctx, tab)),
         )
         .child(close_slot);
-    // Dark themes give the open tab the open chat row's fill, a quieter step than the shared
-    // keycap. A hovered tab takes the 3% wash there: `secondary` would come too close to it.
-    let (open_fill, hover_fill) = if t.dark { (c.rail_keycap_fill, c.row_hover) } else { (c.keycap_fill, c.secondary) };
+    // A hovered tab takes the 3% wash in a dark theme: `secondary` would come too close to the
+    // open one.
+    let hover_fill = if t.dark { c.row_hover } else { c.secondary };
     chrome = if active {
-        shadows(chrome.fill(open_fill), &t.shadows.keycap_shadow)
+        shadows(chrome.fill(open_tab_fill(t)), &t.shadows.keycap_shadow)
     } else {
         chrome.hover(hover_fill).press(c.foreground.alpha(crate::base::button::GHOST_PRESS))
     };
-    if matches!(tab, Tab::AgentChat { .. }) && chat.busy {
+    if talks(tab) && chat.busy {
         let edge = el().key(format!("tab-live-{}", tab.id()))
             .h(2.0)
             .radius(1.0)

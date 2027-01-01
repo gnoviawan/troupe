@@ -43,7 +43,9 @@ impl RateLimit {
         self.resets_at.is_some_and(|at| at * 1000.0 <= now_ms)
     }
 
-    fn rejected(&self) -> bool {
+    /// The agent was refused for it, and not only warned.
+    #[must_use]
+    pub fn rejected(&self) -> bool {
         self.status == "rejected"
     }
 }
@@ -227,10 +229,7 @@ fn provider_name(provider: Provider) -> &'static str {
 /// with (sending the last prompt again would make the agent answer it twice).
 #[must_use]
 pub fn switch_notice(provider: Provider, from: &str, to: &str, window: &str) -> String {
-    format!(
-        "You moved this chat from {} account {from} to {to} because {from} reached its {window} limit. Continue the task you were working on. Subagents and background commands that were running before the switch were stopped; restart the ones that are still needed.",
-        provider_name(provider)
-    )
+    troupe_crew_words::sent_by_app::moved(provider_name(provider), from, to, window)
 }
 
 /// `${text[0].toUpperCase()}${text.slice(1)}.`

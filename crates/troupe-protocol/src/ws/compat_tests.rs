@@ -8,7 +8,11 @@
 use proptest::prelude::*;
 use serde_json::{json, Value};
 
-use super::{ConnectLinkStatus, DeleteSessionPayload};
+use super::{
+    ConnectLinkStatus, CrewMessengerCode, CrewMessengerConnectPayload, CrewMessengerReply,
+    CrewMessengerState, CrewWork, CrewWorkAnswer, CrewWorkFound, CrewWorkPhase, CrewWorkState,
+    CrewWorkWhy, DeleteSessionPayload,
+};
 use crate::ws;
 
 fn opt<T: std::fmt::Debug + Clone + 'static>(
@@ -127,6 +131,92 @@ proptest! {
         let back: DeleteSessionPayload = serde_json::from_value(wire).unwrap();
         prop_assert!(!back.only_if_empty);
     }
+}
+
+/// A newer host may stand a job still for a reason this reader has no words
+/// for. What the card says of any job is still there: how far it is and which
+/// buttons it has.
+#[test]
+fn a_job_with_words_of_a_newer_host_still_gives_a_card() {
+    let work: CrewWork = serde_json::from_value(json!({
+        "id": "work-1", "rev": 7, "memberId": "bima", "chatId": "chat-1", "turnId": "turn-1",
+        "goal": "Five suppliers", "total": 5,
+        "parts": [
+            { "text": "Koperasi", "done": true, "found": "seen_by_a_teammate" },
+            { "text": "Second supplier", "done": false }
+        ],
+        "state": "handed_over", "phase": "sleeping", "why": "too_expensive",
+        "rounds": 3, "roundsMax": 10, "roundTurns": [], "workedMs": 1000,
+        "answers": ["go_on", "stop", "ask_someone_else"], "createdAt": 1, "mood": "fine"
+    }))
+    .unwrap();
+    assert_eq!(work.progress(), (1, 5));
+    assert_eq!(
+        work.answers,
+        [
+            CrewWorkAnswer::GoOn,
+            CrewWorkAnswer::Stop,
+            CrewWorkAnswer::Unknown
+        ]
+    );
+    assert_eq!(
+        (work.state, work.phase, work.why),
+        (
+            CrewWorkState::Unknown,
+            Some(CrewWorkPhase::Unknown),
+            Some(CrewWorkWhy::Unknown)
+        )
+    );
+    assert_eq!(work.parts[0].found, Some(CrewWorkFound::Unknown));
+}
+
+/// A newer host may have a word for a trouble that this reader does not know.
+/// Who is connected is still there. `keyLeft` and `goesOn` are there only when
+/// they are so.
+#[test]
+fn a_messenger_with_words_of_a_newer_host_still_says_who_is_connected() {
+    let reply: CrewMessengerReply = serde_json::from_value(json!({
+        "messenger": {
+            "rev": 7, "state": "asleep", "kind": "pigeon", "mood": "fine",
+            "contact": { "name": "Kopi Arunika crew", "username": "kopi_arunika_crew_bot" },
+            "person": { "name": "Dina" }, "since": 5, "tells": true
+        }
+    }))
+    .unwrap();
+    assert_eq!(reply.messenger.state, CrewMessengerState::Unknown);
+    let person = reply.messenger.person.unwrap();
+    assert_eq!((person.name.as_str(), person.username), ("Dina", None));
+    assert!(!reply.key_left && !reply.goes_on);
+}
+
+/// A payload that ends up in a log line by mistake tells neither the key nor
+/// the code of a hello.
+#[test]
+fn the_key_and_the_code_of_a_messenger_do_not_show_themselves() {
+    let connect: CrewMessengerConnectPayload =
+        serde_json::from_value(json!({ "kind": "telegram", "key": "123456789:not-a-real-key" }))
+            .unwrap();
+    let code: CrewMessengerCode = serde_json::from_value(
+        json!({ "link": "https://t.me/a_bot?start=K7QM3XPD", "typed": "K7QM3XPD", "until": 5 }),
+    )
+    .unwrap();
+    let shown = format!("{connect:?} {code:?}");
+    assert!(!shown.contains("not-a-real-key") && !shown.contains("K7QM3XPD"));
+    assert!(shown.contains("has_key: true") && shown.contains("until: 5"));
+}
+
+/// "2 of 5": never more than there have to be, and without a number all parts.
+#[test]
+fn how_far_a_job_is_counts_its_done_parts() {
+    let parts = |done: &[bool]| -> Vec<super::CrewWorkPart> {
+        let part = |done: &bool| json!({ "text": "a part", "done": done });
+        serde_json::from_value(Value::Array(done.iter().map(part).collect())).unwrap()
+    };
+    let far = |done: &[bool], total| super::work_progress(&parts(done), total);
+    assert_eq!(far(&[true, true, false], Some(5)), (2, 5));
+    assert_eq!(far(&[true, true, false], None), (2, 3));
+    assert_eq!(far(&[true, true, true], Some(2)), (2, 2));
+    assert_eq!(far(&[], None), (0, 0));
 }
 
 /// A strict request with only what it must have, read and written again.

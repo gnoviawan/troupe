@@ -80,6 +80,7 @@ pub struct State {
     pub command_query: TextEdit,
     /// Kitchen sink: which motion tiles sit at their far end, one bit per tile.
     pub motion_tiles: u32,
+    pub sink_tab: usize,
     pub sink_when: Minute,
     pub sink_when_open: bool,
     pub sink_name: TextEdit,
@@ -139,6 +140,7 @@ impl Default for State {
             command_inline: TextEdit::new(""),
             command_query: TextEdit::new(""),
             motion_tiles: 0,
+            sink_tab: 1,
             sink_when: Minute { year: 2026, month: 12, day: 21, hour: 9, minute: 30 },
             sink_when_open: false,
             sink_name: TextEdit::new("api-server"),
@@ -324,9 +326,8 @@ pub fn start() {
         poll: Some(poll),
         ..AppSpec::new("Troupe gallery", (1280.0, 900.0), State::default, view)
     };
-    // Chromium's text on Linux: the autohinted outline on whole-pixel pens (R0 measured it the
-    // closest to the web client).
-    let app = rune::App::new(spec).font_smoothing(FontSmoothing::HintedGpu);
+    // As the app draws its text (`troupe_app::app_with`).
+    let app = rune::App::new(spec).font_smoothing(FontSmoothing::WindfoilChromium);
     // `--settle` waits for the agent logos, which decode off the main thread.
     let app = app.settle_ready(std::time::Duration::from_secs(5), |s: &State| !s.icons.is_decoding() && s.icons.revision() == s.drawn_icons);
     // The web target has no system fonts: CJK and emoji glyphs draw as boxes until these arrive.

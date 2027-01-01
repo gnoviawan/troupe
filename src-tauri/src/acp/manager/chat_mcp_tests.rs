@@ -152,6 +152,15 @@ fn install_loading_agent(
     acp: &AcpManager,
     agent_id: &AgentId,
 ) -> tokio::sync::mpsc::UnboundedReceiver<Option<Vec<McpServer>>> {
+    install_agent_to_load(acp, agent_id, false)
+}
+
+/// The same, or one that has the chat already, so that the host answers for it.
+fn install_agent_to_load(
+    acp: &AcpManager,
+    agent_id: &AgentId,
+    answered_by_host: bool,
+) -> tokio::sync::mpsc::UnboundedReceiver<Option<Vec<McpServer>>> {
     let (sent_tx, sent_rx) = tokio::sync::mpsc::unbounded_channel();
     let (command_tx, mut command_rx) = tokio::sync::mpsc::unbounded_channel();
     tokio::spawn(async move {
@@ -165,7 +174,7 @@ fn install_loading_agent(
                         modes: None,
                         models: None,
                         config_options: None,
-                        answered_by_host: false,
+                        answered_by_host,
                         recovered_cwd: None,
                     }));
                 }
@@ -788,4 +797,51 @@ async fn the_set_api_checks_bounds_and_unknown_chats() {
 
     persistence.shutdown().await.unwrap();
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// An agent may build a loaded session anew from its history, without what the
+/// host told it (see [`crate::crew::told`]).
+#[tokio::test]
+async fn a_member_is_told_everything_again_after_its_chat_was_loaded() {
+    use crate::crew::told::AgentSession;
+    use crate::web::prompt_turn::TurnOrigin;
+
+    let (member, chat) = ("told-load", "chat-told-load");
+    let crew = crate::crew::installed_for_test();
+    let view = crew
+        .upsert_member(crate::crew::test_member(member), None)
+        .unwrap();
+    let hire = view.state.member(member).unwrap().created_at;
+    let id = crate::crew::MemberId::parse(member).unwrap();
+    crew.set_member_chat(&id, hire, Some(chat)).unwrap();
+    let agent = AgentId("agent-told-load".to_string());
+    let turn = || async {
+        let admitted = crew.admit_turn_at(chat, TurnOrigin::User, 0).unwrap();
+        let session = AgentSession::Process(agent.clone());
+        let telling = crew
+            .tell(admitted.unwrap(), session, false, None)
+            .await
+            .unwrap();
+        let is_told = telling.text.is_some();
+        telling.told();
+        is_told
+    };
+    assert!(turn().await);
+    assert!(!turn().await);
+
+    for answered_by_host in [true, false] {
+        let acp = AcpManager::new(vec![]);
+        let _loaded = install_agent_to_load(&acp, &agent, answered_by_host);
+        acp.load_session(
+            &agent,
+            SessionId(chat.to_string()),
+            "/tmp".to_string(),
+            Vec::new(),
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(turn().await, !answered_by_host, "only the agent forgets");
+        assert!(!turn().await);
+    }
 }

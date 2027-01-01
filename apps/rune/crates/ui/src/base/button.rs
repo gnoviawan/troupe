@@ -9,12 +9,14 @@ use super::spinner::Spinner;
 use crate::motion::{quick, reduced_motion};
 use crate::paint::shadows;
 use crate::pointer::{TOUCH_TARGET, coarse, hit_area};
-use crate::type_::{TEXT_SM_MEDIUM, TEXT_XS_MEDIUM};
+use crate::type_::{TEXT_SM_MEDIUM, TEXT_TOUCH_MEDIUM, TEXT_XS_MEDIUM};
 
 /// The press squeeze of the main buttons (`active:scale-[0.97]`).
 pub const PRESS_SCALE: f32 = 0.97;
 /// The hit floor of an `icon-xs` button with a mouse; a coarse pointer gets [`TOUCH_TARGET`].
 pub const ICON_XS_HIT: f32 = 40.0;
+/// How much of a control shows while [`Button::settling`] says that it takes no press yet.
+pub const SETTLING_OPACITY: f32 = 0.5;
 /// The leading slot a glyph or spinner takes (`[&_svg]:size-4`).
 const SLOT: f32 = 16.0;
 /// The spinner in place of an icon-only button's glyph.
@@ -67,7 +69,7 @@ pub enum ButtonSize {
     IconXs,
     IconSm,
     IconLg,
-    /// The 44 px phone floor: `default`'s 16 px sides, at least 44 wide, with a 6 px invisible
+    /// The 44 px phone floor, with words of 15/24: `default`'s 16 px sides, at least 44 wide, with a 6 px invisible
     /// slop all round (`after:-inset-1.5`).
     Touch,
 }
@@ -108,7 +110,7 @@ impl ButtonSize {
             ButtonSize::Xs => (28.0, Some(8.0), 6.0, 12.0),
             ButtonSize::Sm => (36.0, Some(12.0), 8.0, 14.0),
             ButtonSize::Lg => (44.0, Some(32.0), 8.0, 14.0),
-            ButtonSize::Touch => (44.0, Some(16.0), 8.0, 14.0),
+            ButtonSize::Touch => (44.0, Some(16.0), 8.0, 15.0),
             ButtonSize::Icon => (40.0, None, 8.0, 14.0),
             ButtonSize::IconLg => (44.0, None, 8.0, 14.0),
             ButtonSize::IconXs => (24.0, None, 6.0, 14.0),
@@ -233,6 +235,7 @@ pub struct Button {
     leading: Option<El>,
     loading: Option<bool>,
     disabled: bool,
+    settling: bool,
     ring: bool,
     show_label: bool,
     role: &'static str,
@@ -246,6 +249,7 @@ pub struct Button {
     trailing: Option<El>,
     round: bool,
     wrap: bool,
+    cut: bool,
 }
 
 impl Button {
@@ -258,6 +262,7 @@ impl Button {
             leading: None,
             loading: None,
             disabled: false,
+            settling: false,
             ring: false,
             show_label: true,
             role: "button",
@@ -271,6 +276,7 @@ impl Button {
             trailing: None,
             round: false,
             wrap: false,
+            cut: false,
         }
     }
 
@@ -303,6 +309,12 @@ impl Button {
         self.wrap = true;
         self
     }
+    /// A label that ends in "…" where a row gives the button less room than its words need. The
+    /// button itself has to give way too, after [`Self::build`] (`.grow(1.0)`, `.shrink()`).
+    pub fn cut(mut self) -> Self {
+        self.cut = true;
+        self
+    }
     /// Only what [`Self::leading`] gives shows; the label stays the accessible name. For a glyph
     /// that is not a bundled [`Icon`].
     pub fn bare(mut self) -> Self {
@@ -325,6 +337,12 @@ impl Button {
     }
     pub fn disabled(mut self, d: bool) -> Self {
         self.disabled = d;
+        self
+    }
+    /// For the moment in which a press does not count, because the button only just came to stand
+    /// here: dim, and no answer to the pointer. It keeps the focus, which [`Self::disabled`] ends.
+    pub fn settling(mut self, on: bool) -> Self {
+        self.settling = on;
         self
     }
     /// The 2 px `ring` edge drawn at rest, as `className="ring-2 ring-ring"` forces it.
@@ -396,6 +414,11 @@ impl Button {
         let mut look = look(t, self.variant, self.disabled);
         let primary = matches!(self.variant, ButtonVariant::Default | ButtonVariant::Composer);
         let live = !self.disabled;
+        let settling = live && self.settling;
+        if settling {
+            (look.hover, look.press, look.hover_ink) = (None, None, None);
+            (look.press_scale, look.hover_underline) = (false, false);
+        }
         // `shadow-emboss hover:shadow-emboss-hover`: Rune has no hover shadow, so a live button
         // keeps its rest emboss under the pointer (the fill still steps); a pinned hover draws the
         // hover emboss. (Fading emboss overlays over the fill does not work: a shadow on an
@@ -431,7 +454,11 @@ impl Button {
             _ => h,
         };
         let radius = if self.round { h / 2.0 } else { radius };
-        let font = if size < 14.0 { TEXT_XS_MEDIUM } else { TEXT_SM_MEDIUM };
+        let font = match size {
+            s if s < 14.0 => TEXT_XS_MEDIUM,
+            s if s > 14.0 => TEXT_TOUCH_MEDIUM,
+            _ => TEXT_SM_MEDIUM,
+        };
         let spinning = self.loading == Some(true);
         let has_lead = self.icon.is_some() || self.leading.is_some() || self.loading.is_some();
         // The size with a hit area larger than the drawing: `icon-xs`, reached at 40 px with a
@@ -548,11 +575,11 @@ impl Button {
         if let Some(i) = self.icon {
             v = v.child(ink(icon(i, self.glyph.unwrap_or(16.0))));
         }
-        let has_trailing = self.trailing.is_some();
+        let gives_way = self.trailing.is_some() || self.cut;
         if self.show_label {
             let label = ink(text(self.label.clone()).font(font));
             // Beside a trailing element the label gives way first, cut with "…".
-            let label = match (self.wrap, has_trailing) {
+            let label = match (self.wrap, gives_way) {
                 (true, _) => label.wrap_anywhere().shrink().min_w(0.0),
                 (false, true) => label.shrink().truncate().min_w(0.0),
                 (false, false) => label,
@@ -594,6 +621,9 @@ impl Button {
         }
         if self.disabled && look.disabled_opacity < 1.0 {
             e = e.opacity(look.disabled_opacity);
+        }
+        if settling {
+            e = e.opacity(SETTLING_OPACITY);
         }
         e
     }

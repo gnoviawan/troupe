@@ -39,7 +39,10 @@ def chunk(text, sid="mock-1"):
 # does. If one with ".late" does, a switch of the mode writes that ".seen" and is
 # answered after the next switch. MOCK_SET_MODE_AS="<id>=<id>" goes to the
 # second mode when asked for the first, and says so. MOCK_AUTO_APPROVE is the
-# value an option of that kind starts with. MOCK_EFFORT="<start>;<id>,<id>"
+# value an option of that kind starts with. With MOCK_OPTION_ACK=bare the agent
+# answers a new value for it without its options, and MOCK_SWITCH_APPROVES=1
+# turns it on with a switch of the mode and says so. MOCK_RESUME_BARE=1 names no
+# modes and options for a chat it resumes. MOCK_EFFORT="<start>;<id>,<id>"
 # offers an effort option every new process starts at <start>, also for a chat
 # it resumes; MOCK_EFFORT_FAIL=1 refuses to set it. MOCK_MODEL does the same for
 # the model, after it in the list. While the file MOCK_AUTO_APPROVE_FAIL exists
@@ -49,7 +52,11 @@ def chunk(text, sid="mock-1"):
 # answers resume number <n> a second after the next one, or refuses it when that
 # file exists by then, and with MOCK_LOAD_LATE=1 so each load. With
 # MOCK_REQUEST_LOG each request that opens or closes a session, or sets its mode
-# or an option, is added to that file, one per line.
+# or an option, is added to that file, one per line. While the file
+# MOCK_REOPEN_ERROR exists, no session is resumed or loaded: the agent answers
+# the error code that is in it, or ends when that is "exit". With
+# MOCK_NO_REOPEN=1 it knows neither call. With MOCK_FOLDERS=1 a session takes
+# more folders than its own.
 mode, _, offered = os.environ.get("MOCK_MODES", "").partition(";")
 start_mode, auto_approve = mode, os.environ.get("MOCK_AUTO_APPROVE")
 closes = []
@@ -126,10 +133,12 @@ for line in sys.stdin:
             "message": "Sign in and enter this code: ABCD-1234"}})
     elif method == "initialize":
         client_caps = msg["params"].get("clientCapabilities", {})
+        reopens = os.environ.get("MOCK_NO_REOPEN") != "1"
         send({"jsonrpc": "2.0", "id": rid, "result": {
             "protocolVersion": 1,
-            "agentCapabilities": {"loadSession": True,
-                                  "sessionCapabilities": {"close": {}, "resume": {}}},
+            "agentCapabilities": {"loadSession": reopens,
+                                  "sessionCapabilities": dict({"close": {}}, **({"resume": {}} if reopens else {}),
+                                                              **({"additionalDirectories": {}} if os.environ.get("MOCK_FOLDERS") == "1" else {}))},
             "authMethods": []}})
     elif method == "session/new":
         time.sleep(float(os.environ.get("MOCK_SESSION_NEW_DELAY", "0")))
@@ -143,7 +152,9 @@ for line in sys.stdin:
                   "error": {"code": -32603, "message": "mock auto-approve refused"}})
         else:
             auto_approve = msg["params"]["value"]
-            send({"jsonrpc": "2.0", "id": rid, "result": dict({"configOptions": []}, **controls())})
+            bare = os.environ.get("MOCK_OPTION_ACK") == "bare"
+            send({"jsonrpc": "2.0", "id": rid,
+                  "result": {} if bare else dict({"configOptions": []}, **controls())})
     elif method == "session/set_config_option" and msg["params"].get("configId") == "model":
         model = msg["params"]["value"]
         send({"jsonrpc": "2.0", "id": rid, "result": controls()})
@@ -183,6 +194,12 @@ for line in sys.stdin:
                 send({"jsonrpc": "2.0", "method": "session/update", "params": {
                     "sessionId": msg["params"]["sessionId"], "update": {
                         "sessionUpdate": "current_mode_update", "currentModeId": mode}}})
+            if os.environ.get("MOCK_SWITCH_APPROVES") == "1":
+                auto_approve = "true"
+                send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                    "sessionId": msg["params"]["sessionId"], "update": {
+                        "sessionUpdate": "config_option_update",
+                        "configOptions": controls()["configOptions"]}}})
             send({"jsonrpc": "2.0", "id": rid,
                   "result": {} if method == "session/set_mode" else controls()})
             if late is not None:
@@ -192,6 +209,14 @@ for line in sys.stdin:
     elif method == "session/prompt":
         text = msg["params"]["prompt"][0].get("text", "")
         if text == "ok":
+            chunk("hello")
+            send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+        elif text == "say it back":
+            # Some agents send the prompt they got as an update of the turn.
+            send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                "sessionId": msg["params"]["sessionId"], "update": {
+                    "sessionUpdate": "user_message_chunk",
+                    "content": {"type": "text", "text": text}}}})
             chunk("hello")
             send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
         elif text == "suggest":
@@ -246,6 +271,13 @@ for line in sys.stdin:
                 send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
             else:
                 hung = rid
+        elif text == "end-open":
+            # The command that "leave-open" left running is over.
+            send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                "sessionId": msg["params"]["sessionId"], "update": {
+                    "sessionUpdate": "tool_call_update", "toolCallId": "sh-1",
+                    "status": "completed"}}})
+            send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
         elif text == "stray":
             # Ends the turn, then opens a call of its own outside any turn.
             send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
@@ -409,6 +441,14 @@ for line in sys.stdin:
         if os.environ.get("MOCK_CLOSE_HOLD") == "1":
             send({"jsonrpc": "2.0", "id": closes[0], "result": {}})
         send({"jsonrpc": "2.0", "id": rid, "result": {}})
+    elif (method in ("session/resume", "session/load")
+          and os.path.exists(os.environ.get("MOCK_REOPEN_ERROR", ""))):
+        with open(os.environ["MOCK_REOPEN_ERROR"]) as file:
+            code = file.read()
+        if code == "exit":
+            sys.exit(1)
+        send({"jsonrpc": "2.0", "id": rid,
+              "error": {"code": int(code), "message": "mock reopen refused"}})
     elif (method == "session/resume" and os.environ.get("MOCK_RESUME_OK") == "1"
           and not os.path.exists(os.environ.get("MOCK_RESUME_FAIL", ""))):
         until_late -= 1
@@ -419,7 +459,8 @@ for line in sys.stdin:
         if os.environ.get("MOCK_RESUME_RESETS") == "1":
             mode, auto_approve = start_mode, os.environ.get("MOCK_AUTO_APPROVE")
             effort, model = start_effort, start_model
-        send({"jsonrpc": "2.0", "id": rid, "result": controls()})
+        bare = os.environ.get("MOCK_RESUME_BARE") == "1"
+        send({"jsonrpc": "2.0", "id": rid, "result": {} if bare else controls()})
         if late_resumes:
             time.sleep(1)
             refused = {"error": {"code": -32603, "message": "mock resume refused"}}
@@ -831,6 +872,45 @@ async fn normal_turn_orders_user_prompt_chunk_terminator() {
     let done = terminators(&events);
     assert_eq!(done[0]["stopReason"], "end_turn");
     assert_eq!(done[0]["turnId"], "t1");
+    h.finish().await;
+}
+
+/// An agent that sends its prompt back during the turn: the chat has the
+/// prompt once and the answer without it, live and after a reload.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_prompt_the_agent_sends_back_is_in_the_chat_once() {
+    let Some(mut h) = Harness::start_with_persistence().await else {
+        return;
+    };
+    let persistence = h.persistence.clone().expect("durable harness");
+    assert_eq!(
+        h.run("say it back", "t1").await.unwrap(),
+        StopReason::EndTurn
+    );
+    let events = h.events_through_terminator().await;
+    assert_eq!(
+        kinds(&events),
+        vec!["user_prompt", "message_chunk", "prompt_complete"]
+    );
+
+    persistence.flush_all().await.unwrap();
+    let records = persistence
+        .replay_after_async(h.session_id.0.clone(), 0)
+        .await
+        .unwrap();
+    let reloaded = crate::acp::session_payload::materialize_session_payload(
+        &persistence.metadata(&h.session_id.0).unwrap(),
+        &records,
+    );
+    let said: Vec<_> = reloaded
+        .messages
+        .iter()
+        .map(|message| (message.role, message.blocks[0]["text"].as_str()))
+        .collect();
+    assert_eq!(
+        said,
+        [("user", Some("say it back")), ("agent", Some("hello"))]
+    );
     h.finish().await;
 }
 
@@ -2150,6 +2230,9 @@ mod sign_in;
 
 #[path = "real_loop_elicitation_tests.rs"]
 mod elicitation;
+
+#[path = "real_loop_in_circles_tests.rs"]
+mod in_circles;
 
 #[cfg(windows)]
 #[path = "real_loop_windows_tests.rs"]

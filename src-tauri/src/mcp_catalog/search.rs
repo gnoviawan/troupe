@@ -102,20 +102,35 @@ impl std::fmt::Display for SearchError {
     }
 }
 
-fn option_status(
-    option: &CatalogOption,
-    runners: RunnerAvailability,
-) -> (McpCatalogState, Option<McpCatalogReason>) {
+fn option_state(option: &CatalogOption, runners: RunnerAvailability) -> McpCatalogState {
     match &option.outcome {
-        Err(reason) => (McpCatalogState::Unsupported, Some(reason.clone())),
-        Ok(Launch::Remote { .. }) => (McpCatalogState::Installable, None),
-        Ok(Launch::Stdio { runner, .. }) if runners.has(*runner) => {
-            (McpCatalogState::Installable, None)
+        Err(_) => McpCatalogState::Unsupported,
+        Ok(Launch::Stdio { runner, .. }) if !runners.has(*runner) => McpCatalogState::NeedsRuntime,
+        Ok(_) => McpCatalogState::Installable,
+    }
+}
+
+fn option_reason(option: &CatalogOption, runners: RunnerAvailability) -> Option<McpCatalogReason> {
+    match &option.outcome {
+        Err(reason) => Some(reason.clone()),
+        Ok(Launch::Stdio { runner, .. }) if !runners.has(*runner) => {
+            Some(McpCatalogReason::NeedsRuntime { runtime: *runner })
         }
-        Ok(Launch::Stdio { runner, .. }) => (
-            McpCatalogState::NeedsRuntime,
-            Some(McpCatalogReason::NeedsRuntime { runtime: *runner }),
-        ),
+        Ok(_) => None,
+    }
+}
+
+/// The state of [`item_status`] alone. It runs for every match of a search, so
+/// it copies nothing.
+fn item_state(item: &CatalogItem, runners: RunnerAvailability) -> McpCatalogState {
+    match &item.parsed {
+        None => McpCatalogState::Unsupported,
+        Some(parsed) => parsed
+            .options
+            .iter()
+            .map(|option| option_state(option, runners))
+            .min()
+            .unwrap_or(McpCatalogState::SourceOnly),
     }
 }
 
@@ -138,17 +153,17 @@ pub(crate) fn item_status(
     };
     let best = options
         .iter()
-        .map(|option| (option_status(option, runners), option))
-        .min_by_key(|((state, _), _)| *state);
+        .map(|option| (option_state(option, runners), option))
+        .min_by_key(|(state, _)| *state);
     match best {
         None => (
             McpCatalogState::SourceOnly,
             Some(McpCatalogReason::NoInstallOptions),
             None,
         ),
-        Some(((state, reason), option)) => (
+        Some((state, option)) => (
             state,
-            reason,
+            option_reason(option, runners),
             Some(McpCatalogDefaultOption {
                 kind: option.kind,
                 index: option.index,
@@ -275,9 +290,13 @@ pub(crate) fn search(
         .iter()
         .filter_map(|item| score(item, &query.terms).map(|score| (score, item.as_ref())))
         .collect();
-    // Items are sorted by name, and the sort is stable, so ties stay in name
-    // order and every page of one query is deterministic.
-    matches.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+    // Equal hits, and the whole catalog when nothing is searched for, start with
+    // what this host can install. Items are sorted by name, and the sort is
+    // stable, so the remaining ties stay in name order and every page of one
+    // query is deterministic.
+    matches.sort_by_cached_key(|(score, item)| {
+        (std::cmp::Reverse(*score), item_state(item, runners))
+    });
     let total = matches.len();
     let offset = query.offset;
     if offset > total {

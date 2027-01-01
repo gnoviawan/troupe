@@ -8,6 +8,7 @@ fn resume(session_id: &str, at: i64) -> ScheduledResume {
         account_id: Some("a1".to_string()),
         window: Some("five_hour".to_string()),
         turn_mark: 0,
+        retry: None,
     }
 }
 

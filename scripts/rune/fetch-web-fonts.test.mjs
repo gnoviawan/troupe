@@ -29,6 +29,31 @@ test('reports a failed download', async () => {
   assert.deepEqual(await fetchFonts(out, [font], serve('', 404)), ['A.ttf'])
 })
 
+test('asks a busy server and a lost line again, and no more often than there are waits', async () => {
+  const out = mkdtempSync(join(tmpdir(), 'web-fonts-'))
+  const answers = (...list) => {
+    const get = async () => {
+      get.asked += 1
+      const next = list.shift()
+      if (next === 'lost') throw new Error('socket hang up')
+      return new Response(next === 200 ? body : '', { status: next })
+    }
+    get.asked = 0
+    return get
+  }
+  const late = answers(429, 'lost', 200)
+  assert.deepEqual(await fetchFonts(out, [font], late, [0, 0, 0]), [])
+  assert.equal(late.asked, 3)
+
+  const busy = answers(429, 503, 429, 200)
+  assert.deepEqual(await fetchFonts(join(out, 'busy'), [font], busy, [0, 0]), ['A.ttf'])
+  assert.equal(busy.asked, 3)
+
+  const gone = answers(404, 200)
+  assert.deepEqual(await fetchFonts(join(out, 'gone'), [font], gone, [0, 0]), ['A.ttf'])
+  assert.equal(gone.asked, 1)
+})
+
 test('keeps a matching file without downloading it again', async () => {
   const out = mkdtempSync(join(tmpdir(), 'web-fonts-'))
   writeFileSync(join(out, 'A.ttf'), body)

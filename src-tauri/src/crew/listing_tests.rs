@@ -153,6 +153,70 @@ async fn a_let_go_members_chat_is_a_quick_chat_again() {
     assert_eq!(listed(&restarted, &sessions, "chat-ana"), quick());
 }
 
+fn save_group(store: &CrewStore, group: &str, member: &str) {
+    let group = json!({ "id": group, "name": "Shop team", "members": [member] });
+    let group: crate::crew::CrewGroup = serde_json::from_value(group).unwrap();
+    store.upsert_group(group).unwrap();
+}
+
+/// The crew's record is the only way to it, whatever became of its member.
+#[tokio::test]
+async fn a_chat_for_a_group_is_in_no_chat_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = CrewStore::open(dir.path());
+    let home = hire(&store, "ana");
+    let sessions = SessionPersistence::open(dir.path().join("sessions"))
+        .await
+        .unwrap();
+    for chat in ["chat-ana", "chat-shop"] {
+        home_chat(&sessions, chat, &home).await;
+        write_in(&sessions, chat).await;
+    }
+    record_chat(&store, "ana", "chat-ana");
+    save_group(&store, "shop", "ana");
+    store.chat_in_group("ana", "shop", "chat-shop");
+    let listed = |store: &CrewStore| -> Vec<(String, SessionKind)> {
+        let entries = store.list_sessions(&sessions).into_iter();
+        entries
+            .map(|entry| (entry.session_id, entry.kind))
+            .collect()
+    };
+    for store in [&store, &CrewStore::open(dir.path())] {
+        assert_eq!(listed(store), [("chat-ana".to_string(), SessionKind::Crew)]);
+    }
+    store.let_go("ana").unwrap();
+    for store in [&store, &CrewStore::open(dir.path())] {
+        assert_eq!(
+            listed(store),
+            [("chat-ana".to_string(), SessionKind::Quick)]
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_chat_recorded_for_a_group_leaves_the_chat_lists_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let relay = Arc::new(WsRelaySink::new());
+    let store = CrewStore::open(dir.path());
+    hire(&store, "ana");
+    save_group(&store, "shop", "ana");
+    crate::crew::attach_watch(&store, Arc::clone(&relay));
+    let (out, mut frames) = outbound_channel(16, 15);
+    relay
+        .watches()
+        .subscribe(WatchKind::ChatHistory, "", &out, || json!([]))
+        .expect("subscribe");
+    frames.try_recv().expect("the state frame comes first");
+    store.chat_in_group("ana", "shop", "chat-shop");
+    let Ok(Outbound::Watch(delta)) = frames.try_recv() else {
+        panic!("the lists hear of it");
+    };
+    assert_eq!(
+        delta.delta_value().unwrap()["changed"],
+        json!(["chat-shop"])
+    );
+}
+
 #[tokio::test]
 async fn a_home_chat_no_member_owns_is_a_quick_chat_only_once_it_was_used() {
     let dir = tempfile::tempdir().unwrap();

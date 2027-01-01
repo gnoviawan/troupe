@@ -2,6 +2,7 @@
 //! refusing host sends after it was finalized.
 
 use super::*;
+use serde_json::json;
 
 fn temp_dir(label: &str) -> PathBuf {
     let path = std::env::temp_dir().join(format!(
@@ -353,5 +354,125 @@ async fn a_chat_is_deleted_also_when_the_index_cannot_be_saved() {
     break_index(&root);
     persistence.delete_session("session-1").await.unwrap();
     assert!(persistence.list_sessions().is_empty() && !folder.exists());
+    let _ = fs::remove_dir_all(root);
+}
+
+fn says(persistence: &SessionPersistence, seq: u64, type_: &str, mut payload: Value) {
+    payload["sessionId"] = json!("session-1");
+    let record = PersistedEventRecord {
+        schema_version: SESSION_SCHEMA_VERSION,
+        session_id: "session-1".to_string(),
+        seq,
+        type_: type_.to_string(),
+        recorded_at: now_millis(),
+        payload,
+    };
+    persistence.enqueue_event(record).unwrap();
+}
+
+/// Closes the host in order, and answers what the end of the open turn says.
+async fn at_close(persistence: &SessionPersistence) -> Value {
+    persistence.shutdown().await.unwrap();
+    let records = persistence.replay_after("session-1", 0).unwrap();
+    let end = records.last().unwrap();
+    assert_eq!(end.payload["stopReason"], "interrupted");
+    end.payload["atClose"].clone()
+}
+
+async fn until(what: &str, is_so: impl Fn() -> bool) {
+    for _ in 0..1000 {
+        if is_so() {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    panic!("never came: {what}");
+}
+
+/// What a job does next goes by that: a step whose record is lost may have sent
+/// something. The writer calls itself healthy again once a mark that could not
+/// be saved is.
+#[tokio::test]
+async fn a_turn_that_lost_a_record_is_not_whole_at_the_close() {
+    for (is_healed, is_next_turn) in [(false, false), (true, false), (true, true)] {
+        let root = temp_dir(&format!("lost-{is_healed}-{is_next_turn}"));
+        let persistence = registered(&root).await;
+        let is_healthy = || persistence.ensure_writer_healthy("session-1").is_ok();
+        says(
+            &persistence,
+            1,
+            "user_prompt",
+            json!({ "turnId": "turn-1", "content": [] }),
+        );
+        persistence.flush_session("session-1").await.unwrap();
+
+        // No file can be written where a folder is.
+        let folder = root
+            .join("store")
+            .join(persistence.metadata("session-1").unwrap().storage_key);
+        let (tools, metadata) = (folder.join(TOOL_CALLS_FILE), folder.join(METADATA_FILE));
+        let _ = fs::remove_file(&tools);
+        fs::create_dir_all(tools.join("blocker")).unwrap();
+        says(
+            &persistence,
+            2,
+            "tool_call",
+            json!({ "toolCall": { "toolCallId": "mail" } }),
+        );
+        until("the failure", || !is_healthy()).await;
+        if is_healed {
+            fs::remove_file(&metadata).unwrap();
+            fs::create_dir_all(metadata.join("blocker")).unwrap();
+            persistence.note_head_ahead_of_durable("session-1");
+            says(&persistence, 3, "usage_update", json!({}));
+            let is_written = || persistence.metadata("session-1").unwrap().last_seq == 3;
+            until("a record after the mark", is_written).await;
+            fs::remove_dir_all(&metadata).unwrap();
+        }
+        fs::remove_dir_all(&tools).unwrap();
+        if is_healed {
+            let end = json!({ "turnId": "turn-1", "stopReason": "end_turn" });
+            let (type_, payload) = if is_next_turn {
+                ("prompt_complete", end)
+            } else {
+                ("usage_update", json!({}))
+            };
+            says(&persistence, 4, type_, payload);
+            until("a healthy writer", is_healthy).await;
+        }
+        if is_next_turn {
+            says(
+                &persistence,
+                5,
+                "user_prompt",
+                json!({ "turnId": "turn-2", "content": [] }),
+            );
+        }
+        assert_eq!(
+            at_close(&persistence).await,
+            is_next_turn,
+            "healed: {is_healed}, next turn: {is_next_turn}"
+        );
+        let _ = fs::remove_dir_all(root);
+    }
+}
+
+/// The writer before may have lost some of it.
+#[tokio::test]
+async fn a_turn_that_another_writer_began_is_not_whole_at_the_close() {
+    let root = temp_dir("two-writers");
+    let persistence = registered(&root).await;
+    says(
+        &persistence,
+        1,
+        "user_prompt",
+        json!({ "turnId": "turn-1", "content": [] }),
+    );
+    persistence
+        .finalize_session("session-1", PersistedSessionStatus::Error)
+        .await
+        .unwrap();
+    persistence.reopen_writer("session-1").await.unwrap();
+    assert_eq!(at_close(&persistence).await, false);
     let _ = fs::remove_dir_all(root);
 }

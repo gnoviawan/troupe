@@ -15,6 +15,49 @@ pub struct ScheduledResume {
     /// the host, so a loaded entry reads 0.
     #[serde(skip)]
     pub turn_mark: u64,
+    /// Set once the chat did not take the turn: `at` is then the next try.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry: Option<Retry>,
+}
+
+/// A turn that the chat did not take yet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Retry {
+    pub tries: u32,
+    /// Epoch seconds.
+    pub until: i64,
+    /// The words the chat goes on with.
+    pub notice: String,
+}
+
+/// The first pause before another try, in seconds. Each one after it is twice
+/// as long, up to [`LONGEST_PAUSE`].
+const FIRST_PAUSE: i64 = 5;
+const LONGEST_PAUSE: i64 = 5 * 60;
+/// How long a chat is tried, as long as a message of a group waits.
+const TRIED_FOR: i64 = 24 * 60 * 60;
+
+impl ScheduledResume {
+    /// The next try after the chat did not take the turn with `notice` at
+    /// `now` (epoch seconds). `None` when it was tried for a day.
+    #[must_use]
+    pub fn again(mut self, notice: String, now: i64) -> Option<Self> {
+        let retry = self.retry.get_or_insert(Retry {
+            tries: 0,
+            until: now + TRIED_FOR,
+            notice,
+        });
+        if now >= retry.until {
+            return None;
+        }
+        let pause = FIRST_PAUSE << retry.tries.min(10);
+        self.at = now + pause.min(LONGEST_PAUSE);
+        retry.tries += 1;
+        // The limit is over. It goes on with whatever account the chat has.
+        self.account_id = None;
+        Some(self)
+    }
 }
 
 #[derive(Serialize, Deserialize)]

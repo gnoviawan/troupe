@@ -1,10 +1,13 @@
 use serde_json::{json, Value};
 
 use super::engine::{
-    Looker, MemberChats, Notes, RoutinePost, RoutinePostError, RoutineTurn, TurnStarted,
+    GroupPost, LookRule, Looker, MemberChats, Notes, RoutinePost, RoutinePostError, RoutineTurn,
+    TurnStarted,
 };
 use super::graph::apply_ops;
-use super::initiative::{Day, Hire, Hours, Level, PlanReading, SettingsChange, StartOutcome};
+use super::initiative::{
+    Day, Hire, Hours, KeptIdea, Level, PlanReading, SettingsChange, StartOutcome,
+};
 use super::model::{
     Automation, AutomationId, Graph, NodeId, Op, Run, RunId, RunStatus, RunTrigger, Schedule,
     Trigger,
@@ -136,9 +139,25 @@ pub(crate) mod test_install {
     }
 }
 
+/// What stands in for the groups of a host.
+pub type InGroups = Box<
+    dyn Fn(
+            GroupPost,
+            RoutinePost,
+            TurnStarted,
+            tokio_util::sync::CancellationToken,
+        ) -> futures::future::BoxFuture<'static, Result<RoutineTurn, RoutinePostError>>
+        + Send
+        + Sync,
+>;
+
 /// Home chats that answer every post with `reply`, or hold it until its run
 /// is cancelled when there is none. Turns run in `chat-ana`.
 pub struct FakeChats {
+    /// Where each post for a group went, next to its place in `posts`.
+    pub to_groups: parking_lot::Mutex<Vec<GroupPost>>,
+    /// Gets what is for a group in place of `posts`, when a test has one.
+    pub in_groups: parking_lot::Mutex<Option<InGroups>>,
     pub home: Option<std::path::PathBuf>,
     pub reply: parking_lot::Mutex<Option<Result<RoutineTurn, RoutinePostError>>>,
     /// `(member id, post)` in order.
@@ -152,11 +171,17 @@ pub struct FakeChats {
     pub plan_reads: std::sync::atomic::AtomicUsize,
     /// What the home chat says about the turn of an unfinished start.
     pub turn: parking_lot::Mutex<StartOutcome>,
+    /// The rules every member has.
+    pub rules: parking_lot::Mutex<Vec<LookRule>>,
+    /// The ideas members got to start by themselves, one entry a look.
+    pub acts: std::sync::Arc<parking_lot::Mutex<Vec<Vec<KeptIdea>>>>,
 }
 
 impl FakeChats {
     pub fn answering(reply: Option<Result<RoutineTurn, RoutinePostError>>) -> std::sync::Arc<Self> {
         std::sync::Arc::new(Self {
+            to_groups: parking_lot::Mutex::default(),
+            in_groups: parking_lot::Mutex::default(),
             home: Some(std::env::temp_dir()),
             reply: parking_lot::Mutex::new(reply),
             posts: parking_lot::Mutex::default(),
@@ -166,6 +191,8 @@ impl FakeChats {
             plan: parking_lot::Mutex::default(),
             plan_reads: std::sync::atomic::AtomicUsize::new(0),
             turn: parking_lot::Mutex::new(StartOutcome::NotSent),
+            rules: parking_lot::Mutex::default(),
+            acts: std::sync::Arc::default(),
         })
     }
 
@@ -181,6 +208,26 @@ impl FakeChats {
 impl MemberChats for FakeChats {
     fn home(&self, _: &MemberId) -> Option<std::path::PathBuf> {
         self.home.clone()
+    }
+
+    fn crew_folder(&self) -> Option<std::path::PathBuf> {
+        self.home.clone()
+    }
+
+    /// As [`Self::post`], under the id of the group.
+    fn post_in_group(
+        &self,
+        to: GroupPost,
+        post: RoutinePost,
+        started: TurnStarted,
+        cancel: tokio_util::sync::CancellationToken,
+    ) -> futures::future::BoxFuture<'_, Result<RoutineTurn, RoutinePostError>> {
+        if let Some(in_groups) = &*self.in_groups.lock() {
+            return in_groups(to, post, started, cancel);
+        }
+        let group = MemberId::parse(&to.group_id).unwrap();
+        self.to_groups.lock().push(to);
+        self.post(&group, post, started, cancel)
     }
 
     fn paused(&self, _: &MemberId) -> bool {
@@ -219,6 +266,15 @@ impl MemberChats for FakeChats {
     fn find_turn(&self, _: &Hire, _: String) -> futures::future::BoxFuture<'static, StartOutcome> {
         let turn = self.turn.lock().clone();
         Box::pin(async move { turn })
+    }
+
+    fn rules(&self, _: &Hire) -> Vec<LookRule> {
+        self.rules.lock().clone()
+    }
+
+    fn act(&self, _: Hire, ideas: Vec<KeptIdea>) -> futures::future::BoxFuture<'static, ()> {
+        let acts = std::sync::Arc::clone(&self.acts);
+        Box::pin(async move { acts.lock().push(ideas) })
     }
 
     fn post(
@@ -326,6 +382,7 @@ pub fn hourly(name: &str, message: &str) -> RoutineDraft {
         }
         .into(),
         missed: Missed::RunOnce,
+        answers: None,
     }
 }
 
@@ -343,6 +400,7 @@ mod engine_support {
     use crate::automation::agents::AgentRegistry;
     use crate::automation::engine::{Clock, Engine, EngineDeps, HttpConfig, MemberChats};
     use crate::automation::mcp::{McpClient, ProjectMcpServers};
+    use crate::automation::page::Door;
     use crate::automation::secrets::{SecretError, SecretVault, Secrets};
     use crate::automation::store::AutomationStore;
 
@@ -424,7 +482,15 @@ mod engine_support {
         mcp_client: Arc<dyn McpClient>,
     ) -> TestEngine {
         let store = Arc::new(AutomationStore::open_in_memory().unwrap());
-        build(store, root, vault, http, mcp_servers, mcp_client, None)
+        build(
+            store,
+            root,
+            vault,
+            http,
+            (mcp_servers, mcp_client),
+            None,
+            Door::shut(),
+        )
     }
 
     /// [`test_engine`] over `store`, so a second engine can stand in for a
@@ -437,7 +503,7 @@ mod engine_support {
     ) -> TestEngine {
         let none: ProjectMcpServers = Arc::new(|_| Vec::new());
         let client = crate::automation::mcp::test_support::FakeMcp::new();
-        build(store, root, vault, http, none, client, None)
+        build(store, root, vault, http, (none, client), None, Door::shut())
     }
 
     /// An engine on an in-memory store that posts routines to `chats`, with
@@ -449,9 +515,9 @@ mod engine_support {
             std::env::temp_dir(),
             Arc::new(MemoryVault::default()),
             HttpConfig::default(),
-            none,
-            crate::automation::mcp::test_support::FakeMcp::new(),
+            (none, crate::automation::mcp::test_support::FakeMcp::new()),
             chats,
+            Door::shut(),
         )
     }
 
@@ -468,9 +534,28 @@ mod engine_support {
             std::env::temp_dir(),
             Arc::new(MemoryVault::default()),
             HttpConfig::default(),
-            servers,
-            client,
+            (servers, client),
             Some(chats),
+            Door::shut(),
+        )
+    }
+
+    /// An engine on `store` whose members have no apps and chat in `chats`, and
+    /// whose routines reach pages through `pages`.
+    pub fn test_engine_with_pages(
+        store: Arc<AutomationStore>,
+        chats: Arc<dyn MemberChats>,
+        pages: Door,
+    ) -> TestEngine {
+        let none: ProjectMcpServers = Arc::new(|_| Vec::new());
+        build(
+            store,
+            std::env::temp_dir(),
+            Arc::new(MemoryVault::default()),
+            HttpConfig::default(),
+            (none, crate::automation::mcp::test_support::FakeMcp::new()),
+            Some(chats),
+            pages,
         )
     }
 
@@ -479,9 +564,9 @@ mod engine_support {
         root: PathBuf,
         vault: Arc<dyn SecretVault>,
         http: HttpConfig,
-        mcp_servers: ProjectMcpServers,
-        mcp_client: Arc<dyn McpClient>,
+        (mcp_servers, mcp_client): (ProjectMcpServers, Arc<dyn McpClient>),
         member_chats: Option<Arc<dyn MemberChats>>,
+        pages: Door,
     ) -> TestEngine {
         let clock = FakeClock::at(1_000);
         let agents = Arc::new(AgentRegistry::in_memory());
@@ -497,6 +582,7 @@ mod engine_support {
             mcp_servers,
             mcp_client,
             member_chats,
+            pages,
         })
         .unwrap();
         TestEngine {

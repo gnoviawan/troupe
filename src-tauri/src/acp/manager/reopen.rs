@@ -35,6 +35,18 @@ pub struct SessionReopenOutcome {
     pub recovered_cwd: Option<String>,
 }
 
+/// Keep what the agent reports of the session from here on.
+pub(super) fn follow_reopened(
+    state: &Mutex<DriverState>,
+    session_id: &str,
+    outcome: &SessionReopenOutcome,
+) {
+    let controls =
+        ReportedControls::opened(outcome.modes.as_ref(), outcome.config_options.as_deref());
+    let mut state = state.lock();
+    state.mode_switches().follow(session_id, controls);
+}
+
 /// Whether a reopen outcome means the agent took the reopen's MCP list. A
 /// reopen the host answered left the agent on its earlier plan token.
 pub(super) fn reached_agent(outcome: &Result<SessionReopenOutcome, String>) -> bool {
@@ -131,6 +143,55 @@ pub(super) fn acp_err_wire_string(error: agent_client_protocol::Error) -> String
         }
         _ => crate::acp::provider_errors::tag_provider_error(&detail),
     }
+}
+
+/// Whether an agent's refusal to reopen `session_id` says that it does not have
+/// that session. Not every agent answers `ErrorCode::ResourceNotFound`: some send
+/// `InvalidParams` or `InternalError` and say it in the message or in `data`. The
+/// words must name this session or be nothing else, so that a missing file or
+/// model is not taken for a missing session.
+fn says_session_is_lost(error: &agent_client_protocol::Error, session_id: &str) -> bool {
+    use agent_client_protocol::ErrorCode;
+    match error.code {
+        ErrorCode::ResourceNotFound => return true,
+        ErrorCode::AuthRequired => return false,
+        _ => {}
+    }
+    let id = session_id.to_ascii_lowercase();
+    if id.is_empty() {
+        return false;
+    }
+    let named = [
+        format!("session not found: {id}"),
+        format!("session {id} not found"),
+        format!("session '{id}' not found"),
+        format!("session \"{id}\" not found"),
+        format!("invalid session identifier \"{id}\""),
+    ];
+    let data = extract_error_data_text(error.data.as_ref());
+    let says_so = |text: &str| {
+        let text = text.to_ascii_lowercase();
+        named.iter().any(|words| text.contains(words))
+            || matches!(
+                text.trim().trim_end_matches('.'),
+                "session not found" | "no previous sessions found for this project"
+            )
+    };
+    says_so(&error.message) || data.as_deref().is_some_and(says_so)
+}
+
+/// [`acp_err_wire_string`] for a refused `session/load` or `session/resume`: a
+/// session the agent does not have gets the [`ACP_RESOURCE_NOT_FOUND_PREFIX`]
+/// tag whatever code the agent sent.
+fn reopen_err_wire_string(error: agent_client_protocol::Error, session_id: &str) -> String {
+    if says_session_is_lost(&error, session_id) {
+        let detail = events::AcpErrorDetail::from(&error);
+        return format!(
+            "{ACP_RESOURCE_NOT_FOUND_PREFIX}: {}",
+            detail.client_message()
+        );
+    }
+    acp_err_wire_string(error)
 }
 
 /// Give back the session writer a failed `session/load` or `session/resume`
@@ -576,9 +637,9 @@ where
     };
 
     let Some(mismatch) = detect_cwd_mismatch(&raw_error) else {
-        return Err(acp_err_wire_string(raw_error));
+        return Err(reopen_err_wire_string(raw_error, req.session_id));
     };
-    let original_wire_error = acp_err_wire_string(raw_error);
+    let original_wire_error = reopen_err_wire_string(raw_error, req.session_id);
     let redacted = crate::logging::redact_session_id(req.session_id);
 
     let (candidate, source) = if let Some(dir) = mismatch.hinted_directory {
@@ -651,7 +712,7 @@ where
             Ok(outcome)
         }
         Ok(Err(retry_error)) => {
-            let wire = acp_err_wire_string(retry_error);
+            let wire = reopen_err_wire_string(retry_error, req.session_id);
             log::warn!(
                 "[acp] session {redacted} {} retry after cwd mismatch failed: {wire}",
                 req.op

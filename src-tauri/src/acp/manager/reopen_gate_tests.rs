@@ -240,3 +240,29 @@ async fn a_dropped_wait_leaves_no_mark() {
     drop(reopen);
     assert!(!manager.is_reopening(&s1));
 }
+
+/// A busy group reopens chats all the time, and a person's own chat opens with
+/// a listing.
+#[tokio::test]
+async fn an_agent_listing_does_not_wait_for_the_reopen_of_a_groups_chat() {
+    crate::crew::place::test_place_chat("listing-raka", "listing-shop-chat");
+    for (chat, waits) in [("listing-shop-chat", false), ("listing-own-chat", true)] {
+        let manager = Arc::new(AcpManager::new(vec![]));
+        // The reopen waits for this one, so it is under way while it is held.
+        let held = manager.reopen_gates.hold(chat).await;
+        let reopen = tokio::spawn({
+            let manager = Arc::clone(&manager);
+            async move {
+                let chat = SessionId(chat.to_string());
+                crate::acp::chat_turn::owner_for_send(&manager, &chat).await
+            }
+        });
+        tokio::time::sleep(SETTLE).await;
+        assert!(!reopen.is_finished(), "{chat}");
+        let listing = manager.list_agent_summaries_with_ownership();
+        let listed = tokio::time::timeout(SETTLE, listing).await;
+        assert_eq!(listed.is_err(), waits, "{chat}");
+        drop(held);
+        let _ = reopen.await;
+    }
+}

@@ -24,7 +24,7 @@ use crate::sync::Pending;
 pub const PAGE: &str = "provider";
 const MENU: &str = "account-menu";
 /// `CLAUDE_USAGE_POLL_MS`, in seconds.
-const USAGE_POLL: f64 = 300.0;
+pub(crate) const USAGE_POLL: f64 = 300.0;
 
 /// How long to wait before a failed first read is tried again: 5 s, then twice as long
 /// each time, up to 5 minutes.
@@ -305,6 +305,30 @@ impl State {
             json!({}),
             Pending::Accounts(AccountsCall::List(p, seq)),
         );
+    }
+
+    /// The window leaves for another computer: the lists are that computer's. The ones read here
+    /// are read again from the next link (`accounts_link_replaced`), and a late reply stays older.
+    pub(crate) fn accounts_left_computer(&mut self) {
+        for p in Provider::ALL {
+            let g = self.account_group_mut(p);
+            *g = Group { loading: g.loading || g.snapshot.is_some(), list_asked: g.list_asked, ..Group::default() };
+        }
+        // The chips ask for the next one's lists, and no longer wait for a pick on the last one.
+        let chips = &mut self.session.composer.account_chips;
+        let restarts = std::mem::take(&mut chips.restarts);
+        *chips = Default::default();
+        chips.restarts = restarts;
+    }
+
+    /// The link was replaced: a first account list still on its way went with it.
+    pub(crate) fn accounts_link_replaced(&mut self) {
+        for p in Provider::ALL {
+            let g = self.account_group(p);
+            if g.loading && g.snapshot.is_none() {
+                self.accounts_reload(p);
+            }
+        }
     }
 
     pub(crate) fn accounts_usage(&mut self, p: Provider, force: bool) {

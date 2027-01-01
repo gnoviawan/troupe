@@ -10,26 +10,32 @@ const ASKER: &str = "room-asks-ana";
 const ASKED: &str = "room-asks-ben";
 
 impl Host {
-    /// The agent of `member` says it is in `mode` and offers `modes`.
+    /// The agent of `member` says it is in `mode` and offers `modes`, in each
+    /// of the member's chats.
     pub(super) fn starts_in(&self, member: &str, mode: &str, modes: &[&str]) {
-        let chat = chat_of(member);
-        let offered = modes.iter();
-        let event = events::ModeUpdateEvent {
-            agent_id: agent_of(member),
-            session_id: SessionId(chat.clone()),
-            current_mode_id: SessionModeId::new(mode),
-            available_modes: offered
-                .map(|id| SessionMode::new(id.to_string(), *id))
-                .collect(),
-        };
-        let sinks = self.acp.sinks();
-        events::fan_out(sinks, Some(&chat), events::EVENT_MODE_UPDATE, &event);
+        for chat in chats_of(member) {
+            let offered = modes.iter();
+            let event = events::ModeUpdateEvent {
+                agent_id: agent_of(member),
+                session_id: SessionId(chat.clone()),
+                current_mode_id: SessionModeId::new(mode),
+                available_modes: offered
+                    .map(|id| SessionMode::new(id.to_string(), *id))
+                    .collect(),
+            };
+            let sinks = self.acp.sinks();
+            events::fan_out(sinks, Some(&chat), events::EVENT_MODE_UPDATE, &event);
+        }
     }
 
-    pub(super) async fn mode(&self, member: &str) -> Option<String> {
+    async fn mode(&self, member: &str) -> Option<String> {
+        self.mode_in(&self.works_in(member)).await
+    }
+
+    pub(super) async fn mode_in(&self, chat: &str) -> Option<String> {
         let history = self.acp.persistence().unwrap();
-        history.flush_session(&chat_of(member)).await.unwrap();
-        history.current_mode_id(&chat_of(member)).await
+        history.flush_session(chat).await.unwrap();
+        history.current_mode_id(chat).await
     }
 }
 

@@ -17,7 +17,7 @@ use theme::icons as i;
 use super::Lenses;
 use super::elicitation_questions::{question_shape, stepper};
 use super::prompt_card::{INSET, Weight, answer, footer, panel, small};
-use super::question_card::check;
+use super::question_card::{check, submit_words};
 use crate::Input;
 use crate::base::button::{GHOST_HOVER, GHOST_PRESS};
 use crate::overlay::Select;
@@ -299,7 +299,7 @@ fn check_row<S: 'static>(t: &Tokens, o: CheckRow, boxed: bool, press: impl Fn(&m
 /// The prompt for `p`, with what the reader entered in `form`. An open select's list goes in
 /// `layer`.
 #[allow(clippy::too_many_arguments)]
-pub fn prompt<S: 'static>(t: &'static Tokens, p: &PendingElicitation, form: &Form, phone: bool, lenses: Lenses<S>, hooks: Hooks<S>, layer: &mut Vec<El>) -> El {
+pub fn prompt<S: 'static>(t: &'static Tokens, p: &PendingElicitation, form: &Form, phone: bool, lenses: Lenses<S>, hooks: Hooks<S>, layer: &mut Vec<El>, asker: Option<&str>) -> El {
     let c = &t.colors;
     let id = p.request_id.clone();
     let mode = p.mode.as_str().unwrap_or("form").to_owned();
@@ -311,7 +311,7 @@ pub fn prompt<S: 'static>(t: &'static Tokens, p: &PendingElicitation, form: &For
         // The wire message often repeats a question's description (Devin sends the first
         // question as the message): no duplicate line then.
         let note = fields.iter().all(|f| f.description.as_deref() != Some(message.as_str())).then(|| message.clone()).filter(|m| !m.is_empty());
-        return stepper(t, &id, shape, note, p.allow_other == Some(true), form, phone, lenses, hooks);
+        return stepper(t, &id, shape, note, p.allow_other == Some(true), form, phone, lenses, hooks, asker);
     }
     let caption = |words: String| text(words).font(small(phone)).color(c.muted_foreground).wrap();
     let head = col()
@@ -320,7 +320,7 @@ pub fn prompt<S: 'static>(t: &'static Tokens, p: &PendingElicitation, form: &For
         .px(INSET)
         .pt(14.0)
         .pb(10.0)
-        .child(caption("Request from the agent".to_owned()))
+        .child(caption(asker.map_or_else(|| "Request from the agent".to_owned(), |name| format!("{name} asks"))))
         .child(text(message.clone()).font(TEXT_BASE_MEDIUM).color(c.foreground).wrap());
     let mut body = col().w_full().px(INSET).pb(14.0).gap(14.0);
     if mode == "url"
@@ -446,7 +446,7 @@ pub fn prompt<S: 'static>(t: &'static Tokens, p: &PendingElicitation, form: &For
     // at the start, its words on the card's text edge; Decline (a refusal) stands beside the
     // primary answer.
     let cancel = button("Cancel", "cancel", Weight::Quiet).ml(if phone { -16.0 } else { -12.0 });
-    let send = button(if mode == "url" { "Done" } else { "Submit" }, "accept", Weight::Primary);
+    let send = button(if mode == "url" { "Done" } else { submit_words(asker) }, "accept", Weight::Primary);
     let foot = footer(t, phone, vec![cancel], vec![button("Decline", "decline", Weight::Refuse), send]);
     let card = col().key(format!("elicitation-{}", p.request_id)).role("dialog").label(message).w_full().child(head).child(body).child(foot);
     panel(t, card)

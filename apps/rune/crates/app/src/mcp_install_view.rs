@@ -16,9 +16,10 @@ use ui::{Button, ButtonSize, ButtonVariant, Input};
 
 use crate::State;
 use crate::mcp_catalog::CatalogStatus;
+use crate::mcp_install::For;
 use crate::settings_mcp_dialog::DIALOG_CHROME;
 
-const KEY: &str = "mcp-install-dialog";
+pub(crate) const KEY: &str = "mcp-install-dialog";
 
 fn verbatim(t: &Tokens, words: &str, muted: bool) -> El {
     if words.is_empty() {
@@ -215,8 +216,12 @@ fn field(s: &State, t: &'static Tokens, form: &FormKey, f: &Field, value: &str, 
 /// `McpInstallForm`: the fields in their groups (Environment, Headers, Arguments, URL).
 pub(crate) fn install_form(s: &State, t: &'static Tokens, form: &FormKey, fields: &[Field], values: &std::collections::BTreeMap<String, String>, errors: &std::collections::BTreeMap<String, String>, disabled: bool, menus: &mut Vec<El>) -> El {
     let mut out = col().key("mcp-install-form").w_full().gap(20.0).items_stretch();
-    // An agent's card asks for a value or two: the group is named only beside another.
-    let lone = matches!(form, FormKey::Card(_)) && rules::FIELD_GROUPS.iter().filter(|(kind, _)| fields.iter().any(|f| f.target.kind == *kind)).count() == 1;
+    // An agent's card asks for a value or two: the group is named only beside another. Crew
+    // never names one, because its people do not know what a header is.
+    let lone = match form {
+        FormKey::Card(_) => rules::FIELD_GROUPS.iter().filter(|(kind, _)| fields.iter().any(|f| f.target.kind == *kind)).count() == 1,
+        FormKey::Catalog => s.mcp_ui.install.who != For::Settings,
+    };
     for (kind, heading) in rules::FIELD_GROUPS {
         let group: Vec<&Field> = fields.iter().filter(|f| f.target.kind == kind).collect();
         if group.is_empty() {
@@ -234,11 +239,16 @@ pub(crate) fn install_form(s: &State, t: &'static Tokens, form: &FormKey, fields
 
 fn step(t: &'static Tokens, title: String, height: f32, body: Vec<El>, footer: Vec<El>, layer: &mut Vec<El>) {
     let content = col().key("install-body").w_full().gap(16.0).items_stretch().children(body);
-    let mut d = Dialog::new(KEY, title).width(512.0).child(col().key("install-scroll").w_full().max_h((height * 0.9 - DIALOG_CHROME).max(160.0)).child(content).scroll(rune::ScrollSpec { stick_bottom: false }).thin_bar(t));
+    let mut d = Dialog::new(KEY, title).width(512.0).child(scroller(t, height, content));
     for f in footer {
         d = d.footer(f);
     }
     d.open(true).on_close(|s: &mut State| s.install_dismiss()).build(t, layer);
+}
+
+/// The part of the dialog that scrolls when a small window has no room for it.
+pub(crate) fn scroller(t: &'static Tokens, height: f32, content: El) -> El {
+    col().key("install-scroll").w_full().max_h((height * 0.9 - DIALOG_CHROME).max(160.0)).child(content).scroll(rune::ScrollSpec { stick_bottom: false }).thin_bar(t)
 }
 
 fn button(t: &Tokens, key: &str, label: &str, outline: bool, disabled: bool, f: fn(&mut State)) -> El {
@@ -252,14 +262,20 @@ fn describe(t: &Tokens, words: &str) -> El {
 }
 
 /// `McpCatalogInstallDialog`: the step the flow is at.
-pub fn install_dialog(s: &State, t: &'static Tokens, _phone: bool, height: f32, layer: &mut Vec<El>) {
+pub fn install_dialog(s: &State, t: &'static Tokens, phone: bool, height: f32, layer: &mut Vec<El>) {
+    // Crew has its own words for the same steps, over the same review and form.
+    if s.mcp_ui.install.who != For::Settings {
+        return crate::crew::apps_install::dialog(s, t, phone, height, layer);
+    }
     let flow = &s.mcp_ui.install.flow;
     match flow {
         Flow::Idle => {}
         Flow::Consent { plan, .. } | Flow::Committing { plan, .. } => {
             let busy = matches!(flow, Flow::Committing { .. });
             let verb = if plan["source"]["kind"] == "import" { "Import" } else { "Install" };
-            let mut body = col().key("consent").w_full().gap(16.0).items_stretch().child(review(t, &plan["consentView"], plan["launchDigest"].as_str().unwrap_or_default()));
+            let view = &plan["consentView"];
+            let mut body = col().key("consent").w_full().gap(16.0).items_stretch();
+            body = body.child(review(t, view, plan["launchDigest"].as_str().unwrap_or_default()));
             let sync_off = matches!(&s.mcp_ui.catalog.status, CatalogStatus::Ready { catalog, .. } if model::settings::mcp_catalog::sync_state(catalog) == "disabled");
             if sync_off {
                 body = body.child(
@@ -275,7 +291,7 @@ pub fn install_dialog(s: &State, t: &'static Tokens, _phone: bool, height: f32, 
             Dialog::new(KEY, format!("{verb} {}", plan["name"].as_str().unwrap_or_default()))
                 .description("Review exactly what will run. Nothing is saved until you approve.")
                 .width(576.0)
-                .child(col().key("install-scroll").w_full().max_h((height * 0.9 - DIALOG_CHROME).max(160.0)).child(body).scroll(rune::ScrollSpec { stick_bottom: false }).thin_bar(t))
+                .child(scroller(t, height, body))
                 .footer(button(t, "cancel", "Cancel", true, busy, State::install_dismiss))
                 .footer(button(t, "approve", if busy { "Installing…" } else { "Approve" }, false, busy, State::install_approve))
                 .open(true)

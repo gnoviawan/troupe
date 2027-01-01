@@ -29,7 +29,7 @@ fn view(s: &S, _cx: &mut Cx<S>) -> El {
             zoom_key: Rc::new(|_: &S, k: &KeyEvent| (k.key == Key::Text("z".into()) && k.mods.alt).then_some(ZoomKey::In)),
             download: Rc::new(|_: &mut S, _: &mut rune::Tx| {}),
         };
-        lightbox::view(t, viewer, Some(PICTURE.with(Clone::clone)), s.phone, actions, &mut layer);
+        lightbox::view(t, viewer, Some(PICTURE.with(Clone::clone)), s.phone, actions, None, &mut layer);
     }
     col().key("root").w_full().h_full().children(layer)
 }

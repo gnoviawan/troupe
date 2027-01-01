@@ -274,7 +274,10 @@ Each PR stays under 50 files, adds its vectors, and is green on its own.
      prompt). Otherwise the host lists its agents (`listHostAgents`,
      `acp/history_owner.rs`), and the one that has the chat keeps it, unless
      it failed in this client: its running turn is attached, an idle chat
-     resumes there, and nothing starts. A turn no agent runs is cleared. With no owner, `ensureLiveAgent`
+     resumes there, and nothing starts. A chat of a crew member always asks, because the host
+     gives it to other agents by itself, and it stays on the model the host runs it on. An open
+     with `attachOnly` starts no agent: with no owner the chat stays stopped, unless a message
+     waits in it. A turn no agent runs is cleared. With no owner, `ensureLiveAgent`
      (`Caller::HistoryOpen`, silent, chat holder) gives the agent, and
      `decideResume` picks `resumeSession`, `loadSession` or nothing. Both
      go through `withAuthRetry` on the text surface. The reply's controls
@@ -282,8 +285,9 @@ Each PR stays under 50 files, adds its vectors, and is green on its own.
      nothing closes its window at once. A failure restores the payload's
      transcript and shows `Resume failed: …`; the host's
      `ACP_REOPEN_TURN_ACTIVE`, or `ACP_SESSION_OWNED_BY_OTHER` from an agent
-     that took the chat after the list, attaches instead; a Retry then sends
-     nothing (`supersede_restart`). A resume that misses the
+     that took the chat after the list, attaches instead; an agent this client
+     does not know is looked for once more in the history and the host's list;
+     a Retry then sends nothing (`supersede_restart`). A resume that misses the
      session falls back to one load. The replay window closes on
      `endReplay`, which the app sends back as `replayEnd` after the queued
      events, and a titled chat in the index is persisted then.

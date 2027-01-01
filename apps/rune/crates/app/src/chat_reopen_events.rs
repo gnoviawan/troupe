@@ -44,6 +44,11 @@ impl HeldEvents {
         self.read_again.remove(session_id);
     }
 
+    /// Whether the chat on screen can lack words that came.
+    pub(crate) fn lacks_words(&self, session_id: &str) -> bool {
+        self.waiting.contains_key(session_id) || self.read_again.contains(session_id)
+    }
+
     #[cfg(test)]
     pub(crate) fn waiting(&self, session_id: &str) -> usize {
         self.waiting.get(session_id).map_or(0, |held| held.events.len())
@@ -72,6 +77,18 @@ impl State {
             && acp.sessions.get(session_id).is_some_and(|session| {
                 matches!(session.status, SessionStatus::Closed | SessionStatus::Error) && session.replaying().is_none()
             })
+    }
+
+    /// The model drops the words of a closed chat, and the host does not say when it opens one
+    /// again: for a routine, an idea or another device. The prompt is the first sign of it.
+    pub(crate) fn follow_host_turn(&mut self, event: &WsEvent) {
+        let Some(id) = event.sid.as_deref().filter(|_| event.kind == WsEventType::UserPrompt) else { return };
+        let chat = &self.session.chat;
+        let closed = chat.acp.sessions.get(id).is_some_and(|s| s.status == SessionStatus::Closed && s.replaying().is_none());
+        let shown = chat.acp.book.history_watermarks.get(id).copied().unwrap_or(0.0);
+        if closed && chat.loaded.contains(id) && !self.chat_reopening(id) && event.seq as f64 > shown {
+            self.open_for_host_turn(id);
+        }
     }
 
     /// Keeps an event that has to wait for the reopen of its chat; any other comes back.
@@ -171,6 +188,11 @@ impl State {
     pub(crate) fn end_opens_for_host_switch(&mut self) {
         // The tabs that asked go with the old window: no toast and no failed restore for them.
         self.session.chat.restore.forget_opens();
+        // A chat that stays on screen without its transcript asks for it again on the next link.
+        let ended: Vec<String> = self.session.chat.acp.history_opening_ids().map(str::to_owned).collect();
+        for id in &ended {
+            self.session.chat.requested.remove(id);
+        }
         self.acp_step(Event::EndHistoryOpens("The computer was changed".into()));
     }
 }

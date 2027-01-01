@@ -214,20 +214,35 @@ wire_enum! {
         // Crew (host-owned members and groups, `src-tauri/src/crew`): `list`
         // `{}` reads the Crew view `{ version, members, groups, pausedUntil,
         // roles, readOnly }`; every change answers the new view and sends it
-        // to each `crew` watcher. `member_upsert` `{ member, role? }` (role
+        // to each `crew` watcher. A member's `chats` ([`super::CrewMemberChat`])
+        // and `retainedChats` ([`super::CrewRetainedChat`]) say whose chat a
+        // session is and what for. `member_upsert` `{ member, role? }` (role
         // writes the member's ROLE.md), `member_let_go` `{ memberId }`,
         // `group_upsert` `{ group }`, `group_delete` `{ groupId }`,
         // `set_paused` `{ pausedUntil | null }`. A refused change is
         // `VALIDATION_ERROR`, `not_found`, `CREW_READ_ONLY` or
-        // `CREW_WRITE_FAILED`.
+        // `CREW_WRITE_FAILED`. `remembered_set`
+        // ([`super::CrewRememberedSetPayload`]) answers the change of a note
+        // ([`super::CrewRemembered`]), or `CREW_NOTE_CHANGED`.
         CrewList = "crew_list",
         CrewRequests = "crew_requests",
         CrewRequestEdit = "crew_request_edit",
+        // `{ requestId }` → `{ requests }`: answers no and asks the member to
+        // look again at what was found, once however often it comes. Of one
+        // whose member could not be asked it tries that again.
+        CrewRequestCheck = "crew_request_check",
         CrewRules = "crew_rules",
         CrewRuleSetEnabled = "crew_rule_set_enabled",
         CrewRuleDelete = "crew_rule_delete",
         CrewRuleFromRequest = "crew_rule_from_request",
         CrewAlwaysAsks = "crew_always_asks",
+        // The addresses Troupe knows. `addresses` `{ query?, after? }` →
+        // `{ addresses: [{ address, how: "wrote" | "went", lastAt, onlyIn?,
+        // stays? }], total, next? }`, newest first, 100 at a time. `forget`
+        // `{ address, undone? }` → `{ total }` takes one out, and with
+        // `undone: true` puts it back as it was: `not_found` after 10 minutes.
+        CrewAddresses = "crew_addresses",
+        CrewAddressForget = "crew_address_forget",
         // A member's routines: `crew_routines` `{ memberId? }` → `{ routines }`,
         // `runs` `{ memberId?, routineId?, limit?, before?, beforeRunId? }` →
         // `{ runs }`, `seen` `{ routineId }` → `{ routine }`,
@@ -257,6 +272,13 @@ wire_enum! {
         // Errors as `crew_routine_save`.
         CrewAppChecks = "crew_app_checks",
         CrewAppSample = "crew_app_sample",
+        // What a routine can watch on a web page, and a look at it now:
+        // [`super::CrewPageTryPayload`] → [`super::CrewPageTried`],
+        // [`super::CrewPageLookPayload`] → `{ routine }`. Both fetch the page, so
+        // they need Write access. A host that knows them says `watchesPages` in
+        // `crew_routines` and in the `routines` scope of the `crew` watch.
+        CrewPageTry = "crew_page_try",
+        CrewPageLook = "crew_page_look",
         // What members suggest by themselves: `crew_initiative` `{ memberId? }`
         // → `{ members, ideas, offers? }`, `set` `{ memberId, baseRevision, level?,
         // everyMs?, hours?, stopAtPercent?, maxLooksPerDay?, maxActsPerDay?,
@@ -265,7 +287,9 @@ wire_enum! {
         // → `{ look }`, `look_delete` `{ lookId, revision }` → `{}`,
         // `idea_start` `{ ideaId, text? }` → `{ chatId }`, `idea_answer`
         // `{ ideaId, answer }` → `{ idea }`. Errors as `crew_routine_save`, and
-        // `CREW_IDEA_CLOSED` (`err.details.state`), `CREW_ACT_UNAVAILABLE`.
+        // `CREW_IDEA_CLOSED` (`err.details.state`). `set` that lets the member do
+        // more by itself (`act`, a higher `maxActsPerDay`) needs the approving
+        // right: `APPROVE_NOT_ALLOWED`.
         CrewInitiative = "crew_initiative",
         CrewInitiativeSet = "crew_initiative_set",
         CrewLookSave = "crew_look_save",
@@ -282,26 +306,80 @@ wire_enum! {
         CrewRuleOffers = "crew_rule_offers",
         CrewRuleOfferAnswer = "crew_rule_offer_answer",
         CrewDoneAlone = "crew_done_alone",
+        // A member's skills (`super::skills`): `get` and `delete`
+        // ([`super::CrewSkillPayload`]), `write`, `set`, `answer`, `undo`,
+        // `file` and `give`, each with its own `CrewSkill…Payload`. `give`
+        // answers a [`super::CrewSkillGiven`], `get`, `write` and
+        // `file` answer a [`super::CrewSkillDetail`], `set` the
+        // [`super::CrewMemberSkills`], `answer` the [`super::CrewSkillOffer`],
+        // `undo` and `delete` the [`super::CrewSkillChange`]. A refusal is
+        // `not_found`, or `VALIDATION_ERROR` or `REVISION_CONFLICT` with
+        // [`super::CrewSkillRefused`] as its `err.details`.
+        CrewSkillGet = "crew_skill_get",
+        CrewSkillWrite = "crew_skill_write",
+        CrewSkillSet = "crew_skill_set",
+        CrewSkillAnswer = "crew_skill_answer",
+        CrewSkillUndo = "crew_skill_undo",
+        CrewSkillFile = "crew_skill_file",
+        CrewSkillGive = "crew_skill_give",
+        CrewSkillDelete = "crew_skill_delete",
         CrewMemberUpsert = "crew_member_upsert",
         CrewMemberLetGo = "crew_member_let_go",
+        // The folders a member works in: [`super::CrewFolderAddPayload`] and
+        // [`super::CrewFolderRemovePayload`], which also puts one back. Both
+        // answer the [`super::CrewFolders`]. An older host does not say
+        // `takesFolders` in its Crew view and knows neither.
+        CrewFolderAdd = "crew_folder_add",
+        CrewFolderRemove = "crew_folder_remove",
+        // The projects the whole crew knows:
+        // [`super::CrewProjectsSetPayload`] → [`super::CrewProjects`]. An older
+        // host does not say `takesProjects` in its Crew view.
+        CrewProjectsSet = "crew_projects_set",
         CrewGroupUpsert = "crew_group_upsert",
         CrewGroupDelete = "crew_group_delete",
         // A group's conversation: `crew_group_messages` `{ groupId, before?,
-        // limit? }` → `{ entries, hasMore }`, `crew_group_send` `{ groupId,
-        // text, mentions }` → `{ entries }` (the message and its turns),
+        // limit? }` → `{ entries, hasMore }`, `crew_group_file` `{ groupId,
+        // fileId, name, mimeType, size, offset, data }` → `{ received, file? }`
+        // (one part of a file for a message that is still to come),
+        // `crew_group_send` `{ groupId, text, mentions,
+        // files? }` → `{ entries }` (the message and its turns),
+        // `crew_group_mark_read` `{ groupId, rev }` → `{ groupId, readRev }`,
+        // `crew_talk_seen` `{ memberId, rev }` or `{ groupId, rev }` → `{ seen }`
+        // (a person looked at a talk of `unseen` in the `groups` scope),
+        // `crew_message_take_back` `{ groupId, messageId }` → `{ takenBack,
+        // readBy }` (who has read it, and then it stays),
         // `crew_turn_steps` `{ turnId }` → `{ steps }` (the tools it used),
         // `crew_turn_stop` `{ turnId }` or `{ requestId }` → `{ stopped }`,
         // `crew_turn_retry` and, after a reached hand-off limit,
         // `crew_turn_continue` `{ turnId }` → `{ turn }`. `crew_handoffs`
         // `{ memberId?, before?, limit? }` → `{ turns }`, newest first.
         // `CREW_GROUP_NEEDS_MENTION`, `CREW_GROUP_ARCHIVED`,
-        // `CREW_TURN_STATE` or `CREW_ROOMS_UNAVAILABLE`.
+        // `CREW_FILE_NOT_FOUND`, `CREW_TURN_STATE` or `CREW_ROOMS_UNAVAILABLE`.
         CrewGroupMessages = "crew_group_messages",
         CrewTurnSteps = "crew_turn_steps",
+        CrewGroupFile = "crew_group_file",
         CrewGroupSend = "crew_group_send",
+        CrewGroupMarkRead = "crew_group_mark_read",
+        CrewTalkSeen = "crew_talk_seen",
+        CrewMessageTakeBack = "crew_message_take_back",
         CrewTurnStop = "crew_turn_stop",
         CrewTurnRetry = "crew_turn_retry",
         CrewTurnContinue = "crew_turn_continue",
+        // A press on the card of a job that goes on until it is done
+        // ([`super::CrewWorkAnswerPayload`]) → [`super::CrewWorkReply`].
+        // `not_found`, `VALIDATION_ERROR`, `CREW_WORK_CHANGED` or
+        // `CREW_WORK_OTHER_RUNS` (both with the job in `err.details`),
+        // `CREW_READ_ONLY`, `CREW_WRITE_FAILED` or `CREW_ROOMS_UNAVAILABLE`.
+        CrewWorkAnswer = "crew_work_answer",
+        // Writing with the crew from a messenger on the phone. `connect`
+        // ([`super::CrewMessengerConnectPayload`]) carries the key and answers
+        // the code of a hello, so it is in no ledger. `set`
+        // ([`super::CrewMessengerSetPayload`]) and `disconnect` `{}`. Each →
+        // [`super::CrewMessengerReply`], or `unsupported` from a host that does
+        // not offer it.
+        CrewMessengerConnect = "crew_messenger_connect",
+        CrewMessengerSet = "crew_messenger_set",
+        CrewMessengerDisconnect = "crew_messenger_disconnect",
         CrewHandoffs = "crew_handoffs",
         CrewSetPaused = "crew_set_paused",
         // `{ memberId }` → `{ memberId, chatId }`: the member's one home chat,
@@ -311,7 +389,15 @@ wire_enum! {
         CrewMemberOpenChat = "crew_member_open_chat",
         CrewMemberMemory = "crew_member_memory",
         CrewMemberMemoryAdd = "crew_member_memory_add",
+        // `{ memberId, noteId }` → the notes: this one counts in every chat,
+        // also when a group that keeps to itself had it to itself.
+        CrewMemberMemoryEverywhere = "crew_member_memory_everywhere",
         CrewMemberMemoryRemove = "crew_member_memory_remove",
+        // `{ memberId }` → `{ chatId }`: a person asks the member to tidy its
+        // notes, in a turn of its own chat. Offered when the reply of
+        // `crew_member_memory` has `canTidy: true`; an older host leaves it out.
+        CrewMemberMemoryTidy = "crew_member_memory_tidy",
+        CrewRememberedSet = "crew_remembered_set",
         // Claude Accounts (ADR-0004): list `{}` → `ClaudeAccountsSnapshot`; choose
         // the Default `{ accountId }` → `{}` or a Project Account `{ projectId,
         // accountId | null, expectedAccountId? }` → `{ applied }`, where
@@ -552,8 +638,14 @@ wire_enum! {
         ChatActivity = "chat_activity",
         ChatDetails = "chat_details",
         // The Crew view (host-wide, empty scope); state and every delta are
-        // the whole view. Scope `requests` carries the approval requests and
-        // scope `routines` every member's routines.
+        // the whole view. Scope `requests` carries the approval requests,
+        // scope `routines` every member's routines and scope `skills`
+        // ([`super::CrewSkills`]) every member's skills. Scope `works` carries
+        // the jobs that go on until they are done
+        // ([`super::CrewWorksWatchState`], [`super::CrewWorksWatchDelta`]),
+        // scope `made` the files under the answers ([`super::CrewMade`]),
+        // and scope `messenger` the connection with a messenger
+        // ([`super::CrewMessengerWatchState`]).
         Crew = "crew",
     }
 }

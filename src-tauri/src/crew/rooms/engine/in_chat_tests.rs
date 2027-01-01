@@ -16,21 +16,26 @@ impl Host {
         self.crew.upsert_group(group).unwrap();
     }
 
-    /// An event of `ana`'s chat.
+    /// An event of the chat its payload names.
     pub(super) fn chat_event(&self, type_: &'static str, payload: Value) {
         self.relay.emit(&AcpEvent {
-            sid: Some(chat_of("ana")),
+            sid: payload["sessionId"].as_str().map(str::to_string),
             type_,
             payload,
         });
     }
 
-    /// A helper of `ana`, on an agent of its own, asks `id`.
+    /// A helper of `ana`, on an agent of its own, asks `id` in the chat she
+    /// works in.
     pub(super) fn raise_question(&self, id: &str) {
+        self.raise_question_in(&self.works_in("ana"), id);
+    }
+
+    pub(super) fn raise_question_in(&self, chat: &str, id: &str) {
         self.chat_event(
             events::EVENT_QUESTION_REQUEST,
             json!({
-                "agentId": "helper", "sessionId": chat_of("ana"), "questionId": id,
+                "agentId": "helper", "sessionId": chat, "questionId": id,
                 "question": "Which plan?", "allowFreeText": true, "multiSelect": false,
                 "options": [
                     { "value": "Basic", "label": "Basic", "description": "Cheap" },
@@ -132,6 +137,9 @@ async fn an_edited_draft_keeps_the_rule_of_the_turn_it_was_made_in() {
     assert!(!asks_first(&of_own));
     assert!(!asks_first(&of_none));
     assert!(asks_first("crew-edit-gone"));
+    // So does a member that looks again.
+    assert!(asks_first(&format!("{of_group}~5")));
+    assert!(!asks_first(&format!("{of_own}~5")));
     // The ledger names the turn the group can show.
     let chat = chat_of("ana");
     assert_eq!(work_turn(&chat, Some(of_group)), Some(in_group));
@@ -206,7 +214,9 @@ async fn a_helper_works_for_the_turn_that_started_it() {
     same.register_subagent("native", "nested").unwrap();
     host.chat_ends(&in_group);
     sink.note_prompt_accepted(&chat, Some("own-1"), TurnOrigin::User);
-    same.register_subagent(&chat, "of-own").unwrap();
+    for helper in ["of-own", "also-own"] {
+        same.register_subagent(&chat, helper).unwrap();
+    }
 
     let group = Some(in_group.clone());
     assert_eq!(apart.subagent_work("helper"), group);
@@ -216,12 +226,41 @@ async fn a_helper_works_for_the_turn_that_started_it() {
     assert_eq!(same.subagent_work("of-own"), own);
     assert_eq!(same.subagent_work(&chat), None);
 
-    // The group's turn gives the user's own helper more to do.
+    // The group's turn gives the user's own helpers more to do, whether the
+    // group asks or not.
     host.chat_ends("own-1");
-    same.end_subagent("of-own").unwrap();
     sink.note_prompt_accepted(&chat, Some(&in_group), TurnOrigin::Host);
-    same.resume_subagent("of-own").unwrap();
-    assert_eq!(same.subagent_work("of-own"), group);
+    for (helper, approvals, for_group) in [
+        ("of-own", SubagentApprovals::Ask, 3),
+        ("also-own", SubagentApprovals::AllowAll, 4),
+    ] {
+        host.set_group_approvals(approvals);
+        same.end_subagent(helper).unwrap();
+        same.resume_subagent(helper).unwrap();
+        assert_eq!(same.subagent_work(helper), group, "{helper}");
+        // With `native` and `nested`, which still run.
+        let mut at_work = sink.helpers_of(&chat);
+        at_work.retain(|turn| *turn == in_group);
+        assert_eq!(at_work.len(), for_group, "{helper}");
+    }
+
+    // Then the group does not ask, but the member's own idea does. Once the
+    // helper asks for that, the group's turn does not end it, nor does the
+    // user's.
+    let alone = Some("idea-1-self".to_string());
+    let mut ended = in_group.as_str();
+    for (turn, origin) in [
+        ("idea-1-self", TurnOrigin::Host),
+        (in_group.as_str(), TurnOrigin::Host),
+        ("own-2", TurnOrigin::User),
+    ] {
+        host.chat_ends(ended);
+        sink.note_prompt_accepted(&chat, Some(turn), origin);
+        same.end_subagent("of-own").unwrap();
+        same.resume_subagent("of-own").unwrap();
+        assert_eq!(same.subagent_work("of-own"), alone, "{turn}");
+        ended = turn;
+    }
 }
 
 #[tokio::test]
@@ -255,7 +294,7 @@ async fn a_turn_shows_the_question_it_waits_on_until_that_is_over() {
     host.raise_question("q-2");
     assert_eq!(host.turn(&turn.id).rev, asking.rev);
     let withdrawn =
-        json!({ "agentId": "helper", "sessionId": chat_of("ana"), "questionId": "q-1" });
+        json!({ "agentId": "helper", "sessionId": group_chat_of("ana"), "questionId": "q-1" });
     host.chat_event(events::EVENT_QUESTION_CANCELLED, withdrawn);
     assert_eq!(host.waits_on(&turn.id), Some(json!("q-2")));
 
@@ -273,36 +312,43 @@ async fn a_question_outside_a_groups_turn_changes_no_turn() {
     let _installed = test_install::install(Arc::clone(&host.engine));
     host.relay
         .set_question_rendezvous(Arc::new(QuestionRendezvous::new(Arc::clone(&host.acp))));
-    let (held, release, runs) = hold();
-    host.agent("ana", vec![held]);
-    let own = host.own_turn("ana");
-    runs.await.unwrap();
-    let waiting = host.send("Go", &[]).remove(0);
-    host.raise_question("q-1");
-    assert_eq!(host.waits_on(&waiting.id), None);
-    release.send(()).unwrap();
-    assert!(own.await.unwrap());
-}
-
-#[tokio::test]
-async fn a_question_left_from_other_work_stays_out_of_the_turn() {
-    let host = host(&["ana"], Some("ana"));
-    let _installed = test_install::install(Arc::clone(&host.engine));
-    host.relay
-        .set_question_rendezvous(Arc::new(QuestionRendezvous::new(Arc::clone(&host.acp))));
     let (own, end_own, own_runs) = hold();
     let (held, release, runs) = hold();
     host.agent("ana", vec![own, held]);
     let own = host.own_turn("ana");
     own_runs.await.unwrap();
-    host.raise_question("q-own");
     let turn = host.send("Go", &[]).remove(0);
+    runs.await.unwrap();
+    host.raise_question_in(&chat_of("ana"), "q-1");
+    assert_eq!(host.waits_on(&turn.id), None);
+    host.raise_question_in(&group_chat_of("ana"), "q-2");
+    assert_eq!(host.waits_on(&turn.id), Some(json!("q-2")));
+    release.send(()).unwrap();
+    host.ended(&turn.id).await;
     end_own.send(()).unwrap();
     assert!(own.await.unwrap());
+}
+
+#[tokio::test]
+async fn a_question_left_from_an_earlier_turn_stays_out_of_the_next() {
+    let host = host(&["ana"], Some("ana"));
+    let _installed = test_install::install(Arc::clone(&host.engine));
+    host.relay
+        .set_question_rendezvous(Arc::new(QuestionRendezvous::new(Arc::clone(&host.acp))));
+    let (first, end_first, first_runs) = hold();
+    let (held, release, runs) = hold();
+    host.agent("ana", vec![first, held]);
+    let first = host.send("Go", &[]).remove(0);
+    first_runs.await.unwrap();
+    host.raise_question("q-first");
+    assert_eq!(host.waits_on(&first.id), Some(json!("q-first")));
+    let turn = host.send("And this", &[]).remove(0);
+    end_first.send(()).unwrap();
     runs.await.unwrap();
     host.until(&turn.id, |turn| turn.chat_id.is_some()).await;
-    host.raise_question("q-group");
-    assert_eq!(host.waits_on(&turn.id), Some(json!("q-group")));
+    assert_eq!(host.waits_on(&turn.id), None);
+    host.raise_question("q-second");
+    assert_eq!(host.waits_on(&turn.id), Some(json!("q-second")));
     release.send(()).unwrap();
     host.ended(&turn.id).await;
 }
@@ -333,7 +379,7 @@ async fn a_turns_steps_are_its_own_and_hold_no_arguments() {
         .unwrap();
     persistence
         .register_session(SessionRegistration {
-            session_id: chat_of("ana"),
+            session_id: group_chat_of("ana"),
             cwd: dir.path().to_path_buf(),
             ..Default::default()
         })
@@ -350,7 +396,7 @@ async fn a_turns_steps_are_its_own_and_hold_no_arguments() {
             "rawInput": { "command": "deploy --key hunter2" }
         });
         let payload =
-            json!({ "agentId": "ana-agent", "sessionId": chat_of("ana"), "toolCall": call });
+            json!({ "agentId": "ana-agent", "sessionId": group_chat_of("ana"), "toolCall": call });
         host.chat_event(events::EVENT_TOOL_CALL, payload);
     };
     let ids = |steps: &[crate::crew::rooms::steps::Step]| {
@@ -388,7 +434,10 @@ async fn a_turns_steps_are_its_own_and_hold_no_arguments() {
         ["call-2"]
     );
 
-    persistence.delete_session(&chat_of("ana")).await.unwrap();
+    persistence
+        .delete_session(&group_chat_of("ana"))
+        .await
+        .unwrap();
     assert_eq!(host.engine.turn_steps(&one.id).await.unwrap(), vec![]);
     let unknown = host.engine.turn_steps("nothing").await.unwrap_err();
     assert_eq!(unknown.code(), "not_found");

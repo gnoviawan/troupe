@@ -25,12 +25,14 @@ pub(super) fn member(id: &str) -> CrewMember {
         },
         approvals: crate::acp::orchestrator::SubagentApprovals::Ask,
         from_profile: None,
+        folders: Vec::new(),
         works_in: Vec::new(),
         mcp_servers: Vec::new(),
         can_ask: Vec::new(),
         notify: Notify::default(),
         initiative: Initiative::default(),
         paused: false,
+        one_at_a_time: false,
         chat_id: None,
         created_at: 0,
     }
@@ -46,6 +48,8 @@ fn group(id: &str, members: &[&str]) -> CrewGroup {
         hop_cap: 3,
         approvals: crate::acp::orchestrator::SubagentApprovals::Ask,
         archived: false,
+        keeps_to_itself: false,
+        answers: crate::crew::Answers::Everyone,
         revision: 0,
     }
 }
@@ -661,6 +665,48 @@ fn an_edit_of_a_group_changed_since_is_refused_and_saves_nothing() {
     assert_eq!(desk(&store).name, "Laptop");
     store.upsert_group(renamed("Old client", None)).unwrap();
     assert_eq!(desk(&store).name, "Old client");
+}
+
+/// A client from before the switch does not flip it.
+#[test]
+fn a_group_keeps_to_itself_until_an_edit_says_otherwise() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = CrewStore::open(dir.path());
+    let edit = |more: serde_json::Value| -> CrewGroupEdit {
+        let mut group = serde_json::json!({ "id": "desk", "name": "Desk" });
+        let fields = more.as_object().unwrap().clone();
+        group.as_object_mut().unwrap().extend(fields);
+        serde_json::from_value(group).unwrap()
+    };
+    store.upsert_group(edit(serde_json::json!({}))).unwrap();
+    assert!(!desk(&store).keeps_to_itself);
+    let on = edit(serde_json::json!({ "keepsToItself": true }));
+    store.upsert_group(on).unwrap();
+    store.upsert_group(edit(serde_json::json!({}))).unwrap();
+    assert!(desk(&CrewStore::open(dir.path())).keeps_to_itself);
+    let off = edit(serde_json::json!({ "keepsToItself": false }));
+    store.upsert_group(off).unwrap();
+    assert!(!desk(&store).keeps_to_itself);
+}
+
+/// A group of an older record hears everything, and the record always says it:
+/// a client sees by that whether this host knows the setting.
+#[test]
+fn everyone_in_a_group_answers_until_an_edit_says_the_lead_does() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = CrewStore::open(dir.path());
+    let saves = |more: &str| {
+        let group = format!(r#"{{ "id": "desk", "name": "Desk"{more} }}"#);
+        let edit: CrewGroupEdit = serde_json::from_str(&group).unwrap();
+        store.upsert_group(edit).unwrap();
+        let kept = desk(&CrewStore::open(dir.path()));
+        serde_json::to_value(kept).unwrap()["answers"].clone()
+    };
+    assert_eq!(saves(""), "everyone");
+    assert_eq!(saves(r#", "answers": "lead""#), "lead");
+    assert_eq!(saves(""), "lead", "an older client does not know it");
+    assert_eq!(saves(r#", "answers": "everyone""#), "everyone");
+    assert_eq!(saves(r#", "answers": "two of them""#), "everyone");
 }
 
 #[test]

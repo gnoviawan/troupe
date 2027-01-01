@@ -96,8 +96,8 @@ describe('web-protocol.types — event/request type registries (AC2)', () => {
     expect(WS_REQUEST_TYPES).toContain('get_session_payload')
   })
 
-  it('exports exactly 203 request types, including Crew approvals, routines, group chats, hand-offs, initiative and per-device approve', () => {
-    expect(WS_REQUEST_TYPES).toHaveLength(203)
+  it('exports exactly 230 request types, including Crew approvals, known addresses, routines, watched pages, skills, folders, group chats and taking a message back, hand-offs, initiative, the messenger and per-device approve', () => {
+    expect(WS_REQUEST_TYPES).toHaveLength(230)
     const expected = [
       'connect.status',
       'connect.link',
@@ -215,11 +215,14 @@ describe('web-protocol.types — event/request type registries (AC2)', () => {
       'crew_list',
       'crew_requests',
       'crew_request_edit',
+      'crew_request_check',
       'crew_rules',
       'crew_rule_set_enabled',
       'crew_rule_delete',
       'crew_rule_from_request',
       'crew_always_asks',
+      'crew_addresses',
+      'crew_address_forget',
       'crew_routines',
       'crew_routine_runs',
       'crew_routine_save',
@@ -232,6 +235,8 @@ describe('web-protocol.types — event/request type registries (AC2)', () => {
       'crew_routine_ask',
       'crew_app_checks',
       'crew_app_sample',
+      'crew_page_try',
+      'crew_page_look',
       'crew_initiative',
       'crew_initiative_set',
       'crew_look_save',
@@ -242,22 +247,46 @@ describe('web-protocol.types — event/request type registries (AC2)', () => {
       'crew_rule_offers',
       'crew_rule_offer_answer',
       'crew_done_alone',
+      'crew_skill_get',
+      'crew_skill_write',
+      'crew_skill_set',
+      'crew_skill_answer',
+      'crew_skill_undo',
+      'crew_skill_file',
+      'crew_skill_give',
+      'crew_skill_delete',
       'crew_member_upsert',
       'crew_member_let_go',
+      'crew_folder_add',
+      'crew_folder_remove',
+      'crew_projects_set',
       'crew_group_upsert',
       'crew_group_delete',
       'crew_group_messages',
       'crew_turn_steps',
+      'crew_group_file',
       'crew_group_send',
+      'crew_group_mark_read',
+      'crew_talk_seen',
+      'crew_message_take_back',
       'crew_turn_stop',
       'crew_turn_retry',
       'crew_turn_continue',
+      'crew_work_answer',
+      'crew_messenger_connect',
+      'crew_messenger_set',
+      'crew_messenger_disconnect',
       'crew_handoffs',
       'crew_set_paused',
       'crew_member_open_chat',
       'crew_member_memory',
       'crew_member_memory_add',
+      'crew_member_memory_everywhere',
       'crew_member_memory_remove',
+      'crew_member_memory_tidy',
+      'crew_remembered_set',
+      'crew_page_try',
+      'crew_page_look',
       // Claude Accounts: view, choose, add, rename, remove and link sign-in.
       'list_claude_accounts',
       'list_claude_usage',
@@ -616,7 +645,8 @@ describe('web-protocol.types — command classes (AD-5)', () => {
       'authenticate_agent',
       'respond_elicitation',
       'acp_deliver_auth_redirect',
-      'crew_request_edit'
+      'crew_request_edit',
+      'crew_request_check'
     ] as const) {
       expect(WS_COMMAND_CLASSES[type]).toEqual(['command', 'receipt-only'])
     }
@@ -627,6 +657,7 @@ describe('web-protocol.types — command classes (AD-5)', () => {
   it('keeps secret-bearing install and pairing commands out of the ledger', () => {
     expect(WS_COMMAND_CLASSES.commit_mcp_install).toEqual(['command', 'never'])
     expect(WS_COMMAND_CLASSES['pairing.create']).toEqual(['command', 'never'])
+    expect(WS_COMMAND_CLASSES.crew_messenger_connect).toEqual(['command', 'never'])
     expect(WS_COMMAND_CLASSES['devices.approve']).toEqual(['command', 'never'])
     expect(WS_COMMAND_CLASSES['devices.request_changes']).toEqual(['command', 'never'])
   })

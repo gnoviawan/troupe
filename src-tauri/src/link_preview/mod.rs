@@ -23,6 +23,8 @@
 mod fetch;
 mod html;
 
+pub(crate) use fetch::allowed;
+
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};

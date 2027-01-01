@@ -45,6 +45,7 @@ impl State {
         match host {
             Host::Chat(id) => self.chat_config_id(id).as_deref().and_then(by_id),
             Host::Launcher(_) => self.session.composer.picked.as_deref().and_then(by_id).or_else(|| agents.first()),
+            Host::Group(_) | Host::Today => None,
         }
     }
 
@@ -133,6 +134,8 @@ impl State {
         match host {
             Host::Launcher(_) => self.session.composer.launching.is_some(),
             Host::Chat(session) => self.restart_pending(session) || self.session.composer.switch_sends.contains_key(session),
+            Host::Group(id) => self.group_box_locked(id),
+            Host::Today => self.routines_locked(),
         }
     }
 
@@ -218,6 +221,7 @@ impl State {
         let configs = self.session.composer.agents.iter().filter_map(|a| a.raw.as_object().cloned()).collect();
         self.acp_step(model::acp::Event::AgentConfigsChanged(configs));
         self.import_agents_changed();
+        self.crew_agents_loaded();
     }
 
     /// `readLastSelectedAgentId`: the saved pick counts only when its mode is `acp`, and never
@@ -235,6 +239,7 @@ impl State {
         self.session.composer.picked = data
             .filter(|v| v.get("mode").and_then(Value::as_str) == Some("acp"))
             .and_then(|v| v.get("agentId").and_then(Value::as_str).map(str::to_owned));
+        self.crew_agents_loaded();
         if folder {
             self.sync_selected_agent();
         }

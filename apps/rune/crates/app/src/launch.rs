@@ -474,8 +474,8 @@ impl State {
     fn launch_left_its_chat(&self, old: &str) -> Option<String> {
         let launch = self.session.composer.launching.as_ref()?;
         let own = self.session.chat.acp.session_project_id(old).filter(|own| *own != launch.project_id)?;
-        // Snapshots or a quick chat opened meanwhile leave the project active, and stay.
-        let in_front = self.route == crate::Route::Workspace && self.new_chat.quick.is_none();
+        // Snapshots, a quick chat or Crew opened meanwhile leave the project active, and stay.
+        let in_front = self.route == crate::Route::Workspace && self.new_chat.quick.is_none() && !self.in_crew();
         (in_front && self.active_project().is_some_and(|p| p.id == launch.project_id)).then(|| own.to_owned())
     }
 

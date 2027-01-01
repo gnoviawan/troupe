@@ -3,7 +3,7 @@
 //! accounts, the options with no room in the strip).
 
 use model::selector::{
-    FavoriteKey, ListModel, ListRow, ListSection, PanelProjection, PanelView, agent_tab_selected, entry_disable_reason, favorite_id,
+    FavoriteKey, ListModel, ListRow, ListSection, PROVIDERS, PanelProjection, PanelView, Unlisted, agent_tab_selected, entry_disable_reason, favorite_id,
     favorite_key, same_config,
 };
 use rune::{El, Tx, col, icon, row, text};
@@ -33,6 +33,9 @@ pub fn row_key(key: &str, p: &PanelProjection, row: &ListRow) -> String {
         ListRow::Model(model) => model,
     };
     let value = &model.model.value;
+    if value.is_empty() {
+        return format!("{key}-usual");
+    }
     match (&p.view, &model.favorite) {
         (_, Some(fav)) => format!("{key}-fav-{}", favorite_id(&fav.favorite)),
         (PanelView::Search { .. }, None) if model.config_id == p.effective_id => format!("{key}-search-own-{value}"),
@@ -73,13 +76,14 @@ fn name_of(p: &PanelProjection, config_id: Option<&str>) -> String {
 /// What the column lists, and when a pick there takes effect.
 fn heading(spec: &SelectorSpec<'_>) -> (String, Option<&'static str>) {
     let p = &spec.projection;
-    let next = if spec.empty_chat { "starts this chat" } else { "from your next message" };
+    // The page a teammate's picker opens from says when a pick counts.
+    let next = spec.picks_for.is_none().then_some(if spec.empty_chat { "starts this chat" } else { "from your next message" });
     let when = match &p.view {
         PanelView::Search { count, .. } => return (if *count == 1 { "1 match".to_owned() } else { format!("{count} matches") }, None),
-        PanelView::Favorites { .. } => return ("Favorites".to_owned(), Some("from every provider")),
+        PanelView::Favorites { .. } => return ("Favorites".to_owned(), Some(if spec.crew_words() { "from every AI" } else { "from every provider" })),
         PanelView::More { .. } => return ("Add provider".to_owned(), None),
-        PanelView::Other { .. } => Some(next),
-        PanelView::Effective { .. } if spec.armed => Some(next),
+        PanelView::Other { .. } => next,
+        PanelView::Effective { .. } if spec.armed => next,
         PanelView::Current { .. } => Some("keeps this agent"),
         _ => None,
     };
@@ -142,11 +146,12 @@ fn body<S: 'static>(t: &'static Tokens, spec: &SelectorSpec<'_>, hooks: &Selecto
     let key = &spec.key;
     let p = &spec.projection;
     let phone = spec.phone_sheet;
-    let only = |e: El| Body { rows: vec![e], below: None };
+    // A state stands under what can be picked all the same.
+    let only = |e: El| Body { rows: rows(t, spec, hooks).into_iter().chain([e]).collect(), below: None };
     match &p.view {
         PanelView::Search { count: 0, .. } => {
             let detail = not_searched(spec).unwrap_or_else(|| "Try another name.".to_owned());
-            let title = if spec.search_loading.is_empty() { "No models or providers match." } else { "No matches yet." };
+            let title = if spec.search_loading.is_empty() { format!("No models or {} match.", spec.providers()) } else { "No matches yet.".to_owned() };
             only(message(t, title, Some(&detail), Lead::None, phone))
         }
         PanelView::Search { .. } => Body {
@@ -156,19 +161,22 @@ fn body<S: 'static>(t: &'static Tokens, spec: &SelectorSpec<'_>, hooks: &Selecto
         PanelView::Favorites { favorites } if favorites.is_empty() => {
             // A favorite is a row once its provider has listed the model.
             let (title, detail) = if spec.starred_ids.is_empty() {
-                ("No favorites yet.", "Star a model to keep it here.")
+                ("No favorites yet.", "Star a model to keep it here.".to_owned())
             } else {
-                ("Your favorites are not available yet.", "They show once their providers list their models.")
+                ("Your favorites are not available yet.", format!("They show once their {} list their models.", spec.providers()))
             };
-            only(message(t, title, Some(detail), Lead::None, phone))
+            only(message(t, title, Some(&detail), Lead::None, phone))
         }
         PanelView::Install { tab, entry, installing, install_blocked, can_install } => {
             only(install(t, key, tab, entry_disable_reason(entry), *installing, *install_blocked, *can_install, phone, hooks))
         }
         PanelView::Effective { catalog: None, .. } if p.effective_id.is_none() => {
-            only(message(t, "No provider yet.", Some("Add one to pick its models."), Lead::None, phone))
+            let (title, detail) = if spec.crew_words() { ("No AI yet.", "Connect one to pick its models.") } else { ("No provider yet.", "Add one to pick its models.") };
+            only(message(t, title, Some(detail), Lead::None, phone))
         }
-        PanelView::Effective { catalog: None, .. } => only(message(t, "This agent gives no model choice.", spec.capabilities.as_deref(), Lead::None, phone)),
+        PanelView::Unlisted(Unlisted { words, can_retry: false }) => only(message(t, words.clone(), None, Lead::None, phone)),
+        PanelView::Unlisted(Unlisted { words, can_retry: true }) => only(other_error(t, key, words, None, true, None, phone, hooks)),
+        PanelView::Effective { catalog: None, .. } => only(message(t, if spec.crew_words() { "This AI gives no model choice." } else { "This agent gives no model choice." }, spec.capabilities.as_deref(), Lead::None, phone)),
         PanelView::Current { catalog: None } => {
             only(message(t, format!("{} gives no model choice.", name_of(p, p.view_id.as_deref())), spec.capabilities.as_deref(), Lead::None, phone))
         }
@@ -202,11 +210,11 @@ fn not_searched(spec: &SelectorSpec<'_>) -> Option<String> {
         match names.len() {
             0 => None,
             1..=3 => Some(names.join(", ")),
-            many => Some(format!("{many} providers")),
+            many => Some(format!("{many} {}", spec.providers())),
         }
     };
     let loading = who(true).map(|who| format!("Loading models from {who}…"));
-    let left = who(false).map(|who| format!("Not searched: {who}. Open a provider to load its models."));
+    let left = who(false).map(|who| format!("Not searched: {who}. Open {} to load its models.", spec.a_provider()));
     let notes: Vec<String> = loading.into_iter().chain(left).collect();
     (!notes.is_empty()).then(|| notes.join(" "))
 }
@@ -249,7 +257,7 @@ fn model_args(spec: &SelectorSpec<'_>, key: String, model: &ListModel, highlight
     let value = &model.model.value;
     let favorite = match &model.favorite {
         Some(fav) => Some(fav.favorite.clone()),
-        None => model.config_id.as_ref().map(|id| favorite_key(id.clone(), value.clone(), None)),
+        None => model.config_id.as_ref().filter(|_| !value.is_empty()).map(|id| favorite_key(id.clone(), value.clone(), None)),
     };
     // Favorites mixes agents; a search has a heading for each.
     let mixed = model.favorite.is_some();
@@ -274,12 +282,13 @@ fn model_args(spec: &SelectorSpec<'_>, key: String, model: &ListModel, highlight
 fn section_heading<S: 'static>(t: &'static Tokens, spec: &SelectorSpec<'_>, section: &ListSection, hooks: &SelectorHooks<S>) -> Option<El> {
     let c = &t.colors;
     let label = section.label.as_ref()?;
+    let label = if section.key == PROVIDERS && spec.crew_words() { "AIs" } else { label.as_str() };
     let scale = Scale::of(spec);
     let heading = row().w_full().h(scale.row()).px(ROW_PX).gap(8.0).items_center();
     let Some(open) = section.open else {
         let tab = section.config_id.as_deref().and_then(|id| spec.projection.all_tabs.iter().find(|t| agent_tab_selected(t, Some(id))));
         let glyph = tab.map(|tab| agent_glyph(t, spec.agent_icons, &tab_icon_data(tab), 14.0, c.muted_foreground));
-        return Some(heading.children(glyph).child(section_label(t, scale, label.clone())));
+        return Some(heading.children(glyph).child(section_label(t, scale, label)));
     };
     let count = section.rows.len();
     let (on, act) = (hooks.act.clone(), SelectorAct::ToggleSection { key: section.key.clone(), open: !open });
@@ -295,7 +304,7 @@ fn section_heading<S: 'static>(t: &'static Tokens, spec: &SelectorSpec<'_>, sect
         .focusable(!spec.disabled)
         .disabled(spec.disabled)
         .child(icon(if open { &i::CHEVRON_DOWN } else { &i::CHEVRON_RIGHT }, 14.0).color(c.muted_foreground).a11y_hidden())
-        .child(section_label(t, scale, label.clone()))
+        .child(section_label(t, scale, label))
         .child(text(count.to_string()).font(tabular(scale.words())).color(c.muted_foreground).single_line().a11y_hidden());
     if !spec.disabled {
         heading = heading.on_press(move |s: &mut S, tx: &mut Tx| on(s, act.clone(), tx));

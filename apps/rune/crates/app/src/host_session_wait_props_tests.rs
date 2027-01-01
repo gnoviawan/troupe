@@ -96,10 +96,8 @@ fn output(out: Out) -> Output {
 
 fn held(id: usize, health: bool) -> Held {
     if health {
-        Held::Request(
-            HttpRequest::get(&format!("/health#{id}")),
-            Fetch::HostHealth,
-        )
+        // Only the exact path is a bare health probe, so probes share one id.
+        Held::Request(HttpRequest::get("/health"), Fetch::HostHealth)
     } else {
         Held::Media(format!("/r{id}"))
     }

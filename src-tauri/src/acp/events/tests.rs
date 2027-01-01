@@ -1079,6 +1079,7 @@ fn agent_error_and_crashed_serialize_code_and_data() {
         code: Some(-32000),
         data: Some(data.clone()),
         provider_code: None,
+        times: None,
     };
     let value = serde_json::to_value(&error).unwrap();
     assert_eq!(value["code"], -32000);
@@ -1103,6 +1104,7 @@ fn agent_error_and_crashed_serialize_code_and_data() {
         code: None,
         data: None,
         provider_code: None,
+        times: None,
     };
     let value = serde_json::to_value(&bare).unwrap();
     assert!(value.get("code").is_none());

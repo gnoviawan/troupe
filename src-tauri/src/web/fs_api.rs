@@ -27,9 +27,15 @@ use axum::{
 use serde::{Deserialize, Serialize};
 
 mod entry;
+mod group_file;
+mod made_file;
 mod media_raw;
 mod precondition;
+mod request_file;
+pub use group_file::{group_file, GroupFileQuery};
+pub use made_file::{made_file, MadeFileQuery};
 pub use media_raw::{raw, RawQuery};
+pub use request_file::{request_file, RequestFileQuery};
 pub(crate) use precondition::Expected;
 pub(crate) use precondition::{sha256_hex, write_checked, write_unchecked, CheckedWrite};
 

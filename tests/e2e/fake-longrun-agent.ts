@@ -22,6 +22,11 @@
  * - CHUNK_CHARS (default 200): text length per chunk.
  * - WIRE_LOG: when set, every inbound line is appended to that file (via
  *   stderr-style fs append; useful for debugging protocol mismatches).
+ * - ASKED_LOG: when set, each prompt adds a line to that file, so a drive
+ *   knows who was asked: `home` is the folder its session works in, which is a
+ *   crew member's own, `text` the prompt without what the host added, `told`
+ *   the blocks the host added, `hears` and `stepsIn` how it asked in a group
+ *   (`fake-group-turns.ts`).
  *
  * Prompt markers (crash-recovery suite): `[DURATION:n]` overrides the turn
  * length for that prompt, and `[CRASH]`/`[CRASH:<seconds>]` makes the agent
@@ -76,6 +81,9 @@
  *   agent-to-client request. When the client answers, the agent streams one
  *   chunk `[ANSWERED <kind> <outcome>]` (outcome: the chosen optionId, the
  *   chosen values, the elicitation action, or `cancelled`).
+ * - `[ASK:permission-read]` asks for the agent's own file tool instead, to
+ *   read ROLE.md in the session's folder. The host knows that tool as
+ *   harmless, so enough yeses make it offer a rule (Crew live E2E).
  *
  * Mobile approval edge states suite (additive): every `[ASK:<kind>]` accepts
  * an optional delay, `[ASK:<kind>:<seconds>]`, so the request can reach a chat
@@ -132,13 +140,60 @@
  * `HANDOFF_RESULT=<tool result JSON>` into an `agent_message_chunk`, and ends
  * the turn. Several markers in one prompt are called in order. `<message>`
  * may carry markers of its own, also another HANDOFF: the member that gets it
- * runs them. Text inside `<troupe-…>…</troupe-…>` blocks is skipped, because
- * a turn with the answers of other members quotes what they wrote.
+ * runs them.
+ *
+ * `[NEXT:<markers>]`: HANDOFF markers that run in the session's next prompt,
+ * whatever that one says. So a member can hand off once more in the turn in
+ * which it reads the answers.
+ *
+ * `[ELSEWHERE]`: answers with the lines the host told a crew member of what it
+ * did in its other chats (`<troupe-elsewhere>`), or `Nothing elsewhere.`, and
+ * ends the turn at once.
+ *
+ * `[LOOK_BACK:<where>]` (only in a crew member's chat): calls the host's
+ * `crew_look_back` with `{where}` and answers `Looked back: <n> found.`, not
+ * with the words, which other members' prompts would quote.
+ *
+ * `[SUGGEST:<name>]` (only in a crew member's chat): calls the host's
+ * `crew_routine_propose` with a routine of that name, Fridays at 17:00, says
+ * that it waits under the answer, and ends the turn.
+ *
+ * `[REMEMBER:<words>]`: appends `<words>` as a note to `MEMORY.md` in the
+ * session's folder, as a crew member's own tools would, and ends the turn.
+ *
+ * `[JOB:<name>]`, `[LEARN:<name>]`, `[FOLLOW:<name>]` (only in a crew member's
+ * chat): a job the member goes on with until it is done, and its skills, see
+ * `fake-crew-turns.ts`. The rounds the host begins need no marker.
+ *
+ * `[TOLD:<words>]`: answers whether `<words>` stood in anything the host added to
+ * a prompt of this session since the agent started, and ends the turn at once.
+ *
+ * A crew member with the apps Mail and Bank (Crew live E2E, journey `check`) sends
+ * mails and money with them after words of the message, without a marker, and asks
+ * for each call as Claude's adapter does, or as Codex's with ASKS_LIKE=codex. See
+ * `fake-check-turns.ts`. What a person writes from the phone (journey `phone`) is
+ * found by its words too, see `fake-phone-turns.ts`, and so is what a member makes
+ * (journey `made`), see `fake-made-turns.ts`.
+ *
+ * `[FAIL]` (only in a crew member's chat): the prompt ends with an error. When the
+ * host says that the member tries it again, it ends well instead.
+ *
+ * A crew member that hears a message to its group which names nobody decides first
+ * whether it answers, and passes when it does not, see `fake-group-turns.ts`.
+ *
+ * No marker counts inside a `<troupe-…>…</troupe-…>` block. The host writes
+ * those, and they quote what others wrote, with the markers of earlier prompts.
  */
 
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { appendFileSync, unlinkSync } from 'node:fs'
+import { appendFileSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { type AsksLike, type CheckStep, checkTurn, runCheckTurn } from './fake-check-turns'
+import { type CrewTurn, crewTurn, hostBlocks, toldOf } from './fake-crew-turns'
+import { type Choice, choiceOf, heardAs, PASS } from './fake-group-turns'
+import { madeTurn, writeLikeClaude } from './fake-made-turns'
+import { phoneTurn } from './fake-phone-turns'
 
 type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue }
 interface JsonRpcMessage {
@@ -170,6 +225,8 @@ const wireLog = (line: string): void => {
   }
 }
 
+const ASKED_LOG = process.env.ASKED_LOG ?? ''
+
 const write = (line: string): void => {
   wireLog(`OUT: ${line}`)
   process.stdout.write(`${line}\n`)
@@ -199,9 +256,28 @@ interface InFlight {
   awaitingElicitation?: boolean
   /** `[SUBAGENTS]` turns run on their own timers, not the chunk clock. */
   scripted?: boolean
+  /** Nothing was said yet, so a cancel says nothing either. */
+  silent?: boolean
 }
 
+/** What the host adds for the agent only. */
+const HOST_BLOCK = /<(troupe-[a-z-]+)\b[^>]*>[\s\S]*?<\/\1>/gi
+/** What a crew member did in its other chats. */
+const ELSEWHERE_BLOCK = /<troupe-elsewhere>([\s\S]*?)<\/troupe-elsewhere>/g
+
+/** The prompt without what the host added. */
 function promptText(prompt: JsonValue | undefined): string {
+  return wholePromptText(prompt).replace(HOST_BLOCK, '')
+}
+
+/** The lines of the block about other chats, as the host wrote them. */
+function toldOfElsewhere(prompt: JsonValue | undefined): string {
+  const blocks = [...wholePromptText(prompt).matchAll(ELSEWHERE_BLOCK)]
+  const lines = blocks.flatMap((block) => block[1].split('\n'))
+  return lines.filter((line) => line.startsWith('- ')).join('\n')
+}
+
+function wholePromptText(prompt: JsonValue | undefined): string {
   if (!Array.isArray(prompt)) return ''
   return prompt
     .map((block) =>
@@ -414,10 +490,16 @@ function reportUsage(sessionId: string): void {
   update(70_000, { cost: { amount: 0.0421, currency: 'USD' } })
 }
 
-type AskKind = 'permission' | 'permission-none' | 'question' | 'elicitation' | 'elicitation-boolean'
+type AskKind =
+  | 'permission'
+  | 'permission-none'
+  | 'permission-read'
+  | 'question'
+  | 'elicitation'
+  | 'elicitation-boolean'
 
 const ASK_MARKER =
-  /\[ASK:(permission-none|permission|question|elicitation-boolean|elicitation)(?::(\d+(?:\.\d+)?))?\]/
+  /\[ASK:(permission-none|permission-read|permission|question|elicitation-boolean|elicitation)(?::(\d+(?:\.\d+)?))?\]/
 
 /** The agent-to-client request an `[ASK:<kind>]` marker asks for, else null. */
 function askKind(prompt: JsonValue | undefined): AskKind | null {
@@ -435,6 +517,20 @@ function askDelaySeconds(prompt: JsonValue | undefined): number {
 const pendingAsks = new Map<string, { sessionId: string; kind: AskKind }>()
 let nextAskId = 1
 
+/** Working directory per session, as `session/new` or a reopen named it. */
+const cwdBySession = new Map<string, string>()
+
+/** What `[ASK:permission]` and its variants want to do. */
+function askedCall(sessionId: string, kind: AskKind): Record<string, JsonValue> {
+  if (kind !== 'permission-read') return { title: 'npm test -- auth', kind: 'execute' }
+  return {
+    title: 'Read ROLE.md',
+    kind: 'read',
+    _meta: { claudeCode: { toolName: 'Read' } },
+    rawInput: { file_path: join(cwdBySession.get(sessionId) ?? '', 'ROLE.md') }
+  }
+}
+
 function ask(sessionId: string, kind: AskKind): void {
   const id = `fake-ask-${nextAskId++}`
   pendingAsks.set(id, { sessionId, kind })
@@ -443,13 +539,13 @@ function ask(sessionId: string, kind: AskKind): void {
   switch (kind) {
     case 'permission':
     case 'permission-none':
+    case 'permission-read':
       send('session/request_permission', {
         sessionId,
         toolCall: {
           toolCallId: `fake-perm-${id}`,
-          title: 'npm test -- auth',
-          kind: 'execute',
-          status: 'pending'
+          status: 'pending',
+          ...askedCall(sessionId, kind)
         },
         // Reject first on purpose: the prompt orders allows before rejects.
         options:
@@ -801,16 +897,32 @@ interface StdioMcpConfig {
  */
 const troupeMcpBySession = new Map<string, StdioMcpConfig>()
 
+/** The apps of each session: the other stdio entries of its `mcpServers`, by name. */
+const appsBySession = new Map<string, Map<string, StdioMcpConfig>>()
+
+function keepApps(sessionId: string, params: Record<string, JsonValue>): void {
+  const list = Array.isArray(params.mcpServers) ? params.mcpServers : []
+  const apps = list.flatMap((entry) => {
+    const name = (entry as Record<string, JsonValue> | null)?.name
+    const app = typeof name === 'string' ? stdioMcpConfig(params, name) : null
+    return app ? [[app.name, app] as const] : []
+  })
+  appsBySession.set(sessionId, new Map(apps))
+}
+
 /** The `troupe` stdio entry of a `mcpServers` param list, else null. */
-function troupeMcpConfig(params: Record<string, JsonValue>): StdioMcpConfig | null {
+const troupeMcpConfig = (params: Record<string, JsonValue>): StdioMcpConfig | null =>
+  stdioMcpConfig(params, 'troupe')
+
+function stdioMcpConfig(params: Record<string, JsonValue>, name: string): StdioMcpConfig | null {
   const list = params.mcpServers
   if (!Array.isArray(list)) return null
   for (const entry of list) {
     if (entry === null || typeof entry !== 'object') continue
     const server = entry as Record<string, JsonValue>
-    if (server.name !== 'troupe' || typeof server.command !== 'string') continue
+    if (server.name !== name || typeof server.command !== 'string') continue
     return {
-      name: 'troupe',
+      name,
       command: server.command,
       args: Array.isArray(server.args) ? server.args.map(String) : [],
       env: Array.isArray(server.env)
@@ -952,9 +1064,225 @@ function parseSpawn(text: string): SpawnMarker | null {
   return found && { agentId: found.name, task: found.body, parentText: found.rest }
 }
 
-/** Every `[HANDOFF:<memberId>:<message>]` outside the host's hidden blocks. */
-function parseHandOffs(prompt: string): HandOffMarker[] {
-  let text = prompt.replace(/<(troupe-[a-z-]+)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
+const LOOK_BACK_MARKER = /\[LOOK_BACK:([^\]]+)\]/
+
+/** Calls the host's tool `name`, answers what `say` makes of its result, and ends the turn. */
+async function runTool(
+  id: number | string,
+  sessionId: string,
+  name: string,
+  args: Record<string, JsonValue>,
+  say: (result: JsonValue) => string
+): Promise<void> {
+  inFlightBySession.set(sessionId, {
+    id,
+    sessionId,
+    startedAt: Date.now(),
+    chunks: 0,
+    scripted: true
+  })
+  const server = troupeMcpBySession.get(sessionId)
+  const result = server ? await callTroupeMcp(server, name, args) : null
+  // Cancelled meanwhile: the cancel already answered the prompt.
+  if (inFlightBySession.get(sessionId)?.id !== id) return
+  notify('session/update', {
+    sessionId,
+    update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: say(result) } }
+  })
+  inFlightBySession.delete(sessionId)
+  respond(id, { stopReason: 'end_turn' })
+}
+
+/** Looks back at `where`, says how much was found, and ends the turn. */
+function runLookBack(id: number | string, sessionId: string, where: string): Promise<void> {
+  return runTool(id, sessionId, 'crew_look_back', { where }, (result) => {
+    const found = JSON.stringify(result).split('\\n- ').length - 1
+    return `Looked back: ${found} found.`
+  })
+}
+
+const SUGGEST_MARKER = /\[SUGGEST:([^\]]+)\]/
+
+/** Suggests a routine called `name`, which waits for the user's yes. */
+function runSuggest(id: number | string, sessionId: string, name: string): Promise<void> {
+  const when = { kind: 'cron', expr: '0 17 * * 5', timezone: 'UTC' }
+  const routine = { name, message: '[DURATION:1] Write it.', when }
+  return runTool(id, sessionId, 'crew_routine_propose', routine, (result) =>
+    JSON.stringify(result).includes('routineId')
+      ? 'I can do this every Friday. It waits for your yes under this answer.'
+      : `SUGGEST_FAILED=${JSON.stringify(result)}`
+  )
+}
+
+const REMEMBER_MARKER = /\[REMEMBER:([^\]]+)\]/
+
+/** Writes a note without a word to the host about it, which has to find it. */
+function replyRemember(id: number | string | undefined, sessionId: string, words: string): void {
+  appendFileSync(join(cwdBySession.get(sessionId) ?? '', 'MEMORY.md'), `- ${words}\n`)
+  notify('session/update', {
+    sessionId,
+    update: {
+      sessionUpdate: 'agent_message_chunk',
+      content: { type: 'text', text: 'I will keep that in mind.' }
+    }
+  })
+  respond(id, { stopReason: 'end_turn' })
+}
+
+/** What the host added to the prompts of each session, for `[TOLD:]`. */
+const hostBlocksBySession = new Map<string, string[]>()
+
+/** A turn of `fake-crew-turns.ts`: works a while, writes its files, calls the host and answers. */
+async function runCrewTurn(id: number | string, sessionId: string, turn: CrewTurn): Promise<void> {
+  const inFlight = { id, sessionId, startedAt: Date.now(), chunks: 0, scripted: true }
+  inFlightBySession.set(sessionId, inFlight)
+  const isOver = (): boolean => inFlightBySession.get(sessionId) !== inFlight
+  await new Promise((done) => setTimeout(done, turn.seconds * 1000))
+  if (isOver()) return
+  for (const { path, text } of turn.files) {
+    const at = join(cwdBySession.get(sessionId) ?? '', path)
+    mkdirSync(dirname(at), { recursive: true })
+    writeFileSync(at, text)
+  }
+  const server = troupeMcpBySession.get(sessionId)
+  const result = server ? await callTroupeMcp(server, turn.tool, turn.args) : null
+  // Cancelled meanwhile: the cancel already answered the prompt.
+  if (isOver()) return
+  sayText(sessionId, turn.say(result))
+  if (turn.holds) return
+  inFlightBySession.delete(sessionId)
+  respond(id, { stopReason: 'end_turn' })
+}
+
+/** The ROLE.md in the folder of the session, empty when it has none. */
+function roleOf(sessionId: string): string {
+  try {
+    return readFileSync(join(cwdBySession.get(sessionId) ?? '', 'ROLE.md'), 'utf8')
+  } catch {
+    return ''
+  }
+}
+
+/** Prompts whose member has read them and answers, so they run as any other one. */
+const answering = new Set<number | string>()
+
+/** Reads as long as `choice` says, writes its file, and then passes, answers `msg` or just ends. */
+async function runChoice(
+  msg: JsonRpcMessage & { id: number | string },
+  sessionId: string,
+  choice: Choice
+): Promise<void> {
+  const inFlight = {
+    id: msg.id,
+    sessionId,
+    startedAt: Date.now(),
+    chunks: 0,
+    scripted: true,
+    silent: true
+  }
+  inFlightBySession.set(sessionId, inFlight)
+  const isOver = (): boolean => inFlightBySession.get(sessionId) !== inFlight
+  await new Promise((done) => setTimeout(done, choice.seconds * 1000))
+  if (isOver()) return
+  if (choice.file) {
+    const path = join(cwdBySession.get(sessionId) ?? '', choice.file)
+    const update = (update: JsonValue): void => notify('session/update', { sessionId, update })
+    writeLikeClaude(path, `${choice.file}\n`, update)
+  }
+  if (choice.end === 'answers') {
+    inFlightBySession.delete(sessionId)
+    answering.add(msg.id)
+    handle(msg)
+    return
+  }
+  for (const piece of choice.end === 'passes' ? PASS : []) {
+    sayText(sessionId, piece)
+    await new Promise((done) => setTimeout(done, 700))
+    if (isOver()) return
+  }
+  inFlightBySession.delete(sessionId)
+  respond(msg.id, { stopReason: 'end_turn' })
+}
+
+const ASKS_LIKE: AsksLike = process.env.ASKS_LIKE === 'codex' ? 'codex' : 'claude'
+/** Who waits for the answer to a request of `fake-check-turns.ts`, by its id. */
+const appAnswers = new Map<string, (answer: JsonRpcMessage) => void>()
+let nextAppAsk = 1
+
+/** A turn of `fake-check-turns.ts`: asks for what it does with an app, does it and answers. */
+async function runAppTurn(
+  id: number | string,
+  sessionId: string,
+  steps: CheckStep[]
+): Promise<void> {
+  const inFlight = { id, sessionId, startedAt: Date.now(), chunks: 0, scripted: true }
+  inFlightBySession.set(sessionId, inFlight)
+  const isOver = (): boolean => inFlightBySession.get(sessionId) !== inFlight
+  const call = (
+    server: StdioMcpConfig | undefined,
+    tool: string,
+    args: Record<string, JsonValue>
+  ) => (server ? callTroupeMcp(server, tool, args) : Promise.resolve('the session has no such app'))
+  const request = (method: string, params: JsonValue): Promise<JsonRpcMessage> =>
+    new Promise((done) => {
+      const ask = `fake-app-ask-${nextAppAsk++}`
+      appAnswers.set(ask, done)
+      write(JSON.stringify({ jsonrpc: '2.0', id: ask, method, params }))
+    })
+  const end = await runCheckTurn(steps, {
+    asksLike: ASKS_LIKE,
+    sessionId,
+    isOver,
+    update: (update) => notify('session/update', { sessionId, update }),
+    ask: async (params) => pickedOption(await request('session/request_permission', params)),
+    callApp: (app, tool, args) => call(appsBySession.get(sessionId)?.get(app), tool, args),
+    callHost: (tool, args) => call(troupeMcpBySession.get(sessionId), tool, args)
+  })
+  // Cancelled meanwhile: the cancel already answered the prompt.
+  if (end === 'over' || isOver()) return
+  inFlightBySession.delete(sessionId)
+  if (end === 'end') return respond(id, { stopReason: 'end_turn' })
+  // As the host's own tests have it from Claude's adapter.
+  const error = {
+    code: -32603,
+    message: "You've hit your session limit",
+    data: { errorKind: 'rate_limit' }
+  }
+  write(JSON.stringify({ jsonrpc: '2.0', id, error }))
+}
+
+/** The option the client picked, null when it was cancelled or failed. */
+function pickedOption(msg: JsonRpcMessage): string | null {
+  const result = (msg.result ?? {}) as Record<string, JsonValue>
+  const outcome = result.outcome as Record<string, JsonValue> | undefined
+  return outcome?.outcome === 'selected' ? String(outcome.optionId) : null
+}
+
+function sayText(sessionId: string, text: string): void {
+  notify('session/update', {
+    sessionId,
+    update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } }
+  })
+}
+
+const NEXT_HEAD = /\[(NEXT):/
+/** The markers a session keeps for its next prompt. */
+const nextMarkersBySession = new Map<string, string>()
+
+/**
+ * Every `[HANDOFF:<memberId>:<message>]` in `text`, or that the prompt before
+ * it kept for this one.
+ */
+function takeHandOffs(sessionId: string, text: string): HandOffMarker[] {
+  const kept = nextMarkersBySession.get(sessionId) ?? ''
+  nextMarkersBySession.delete(sessionId)
+  const next = parseBalanced(text, NEXT_HEAD)
+  if (next) nextMarkersBySession.set(sessionId, next.body)
+  return parseHandOffs(kept + (next?.rest ?? text))
+}
+
+function parseHandOffs(marked: string): HandOffMarker[] {
+  let text = marked
   const markers: HandOffMarker[] = []
   for (;;) {
     const found = parseBalanced(text, HANDOFF_HEAD)
@@ -1288,6 +1616,12 @@ function handle(msg: JsonRpcMessage): void {
   // `[ELICIT]` flow.
   if (method === undefined) {
     if (id !== undefined && permissionRequestIds.delete(String(id))) return
+    const answered = appAnswers.get(String(id))
+    if (answered) {
+      appAnswers.delete(String(id))
+      answered(msg)
+      return
+    }
     if (typeof id === 'string' && pendingAsks.has(id)) {
       onAskAnswered(id, msg as JsonRpcMessage & { result?: JsonValue; error?: JsonValue })
     } else {
@@ -1313,8 +1647,10 @@ function handle(msg: JsonRpcMessage): void {
     case 'newSession':
     case 'session/new': {
       const sid = `sess-${randomUUID().slice(0, 8)}`
+      cwdBySession.set(sid, String(p.cwd ?? ''))
       const troupeMcp = troupeMcpConfig(p)
       if (troupeMcp) troupeMcpBySession.set(sid, troupeMcp)
+      keepApps(sid, p)
       if (String(p.cwd ?? '').includes(COMPOSER_CWD_MARKER)) {
         composerValuesBySession.set(sid, {})
         respond(id, {
@@ -1353,8 +1689,10 @@ function handle(msg: JsonRpcMessage): void {
       // Reopen: keep the session id the host asked for; the server already
       // holds the transcript, so nothing else to replay here.
       const sid = String(p.sessionId ?? `sess-${randomUUID().slice(0, 8)}`)
+      cwdBySession.set(sid, String(p.cwd ?? ''))
       const troupeMcp = troupeMcpConfig(p)
       if (troupeMcp) troupeMcpBySession.set(sid, troupeMcp)
+      keepApps(sid, p)
       respond(id, { sessionId: sid, modes: [], models: [] })
       break
     }
@@ -1365,10 +1703,95 @@ function handle(msg: JsonRpcMessage): void {
         respondError(id, -32000, 'turn already in progress for this session')
         return
       }
+      const whole = wholePromptText(p.prompt)
+      // One that its member has read comes here a second time, to be answered.
+      if (id === undefined || !answering.delete(id)) {
+        const blocks = hostBlocks(whole)
+        hostBlocksBySession.set(sessionId, [
+          ...(hostBlocksBySession.get(sessionId) ?? []),
+          ...blocks
+        ])
+        const text = promptText(p.prompt)
+        if (ASKED_LOG) {
+          const home = cwdBySession.get(sessionId) ?? ''
+          const asked = { home, text, ...heardAs(whole), told: blocks }
+          appendFileSync(ASKED_LOG, `${JSON.stringify(asked)}\n`)
+        }
+        const choice = choiceOf(text, whole, roleOf(sessionId))
+        if (choice && id !== undefined) {
+          void runChoice({ ...msg, id }, sessionId, choice)
+          return
+        }
+      }
+      const told = hostBlocksBySession.get(sessionId) ?? []
       // First: a nested message may carry any other marker.
-      const handOffs = parseHandOffs(promptText(p.prompt))
+      const handOffs = takeHandOffs(sessionId, promptText(p.prompt))
       if (handOffs.length > 0 && id !== undefined) {
         void runHandOffs(id, sessionId, handOffs)
+        return
+      }
+      if (promptText(p.prompt).includes('[FAIL]')) {
+        if (!whole.includes('You are trying this again.')) {
+          respondError(id, -32603, 'the scale does not answer')
+          return
+        }
+        sayText(sessionId, 'It worked this time.')
+        respond(id, { stopReason: 'end_turn' })
+        return
+      }
+      const withApps = checkTurn(promptText(p.prompt), whole, ASKS_LIKE)
+      if (withApps && id !== undefined) {
+        void runAppTurn(id, sessionId, withApps)
+        return
+      }
+      const crew = crewTurn(promptText(p.prompt), whole)
+      if (crew && id !== undefined) {
+        void runCrewTurn(id, sessionId, crew)
+        return
+      }
+      // After the rounds of a job, which may quote what began it.
+      const fromPhone = phoneTurn(promptText(p.prompt))
+      if (fromPhone && id !== undefined) {
+        void runAppTurn(id, sessionId, fromPhone)
+        return
+      }
+      const made = madeTurn(promptText(p.prompt), {
+        home: cwdBySession.get(sessionId) ?? '',
+        told: [...told, whole].join('\n'),
+        asksLike: ASKS_LIKE
+      })
+      if (made && id !== undefined) {
+        void runAppTurn(id, sessionId, made)
+        return
+      }
+      const toldAnswer = toldOf(promptText(p.prompt), told)
+      if (toldAnswer !== null) {
+        sayText(sessionId, toldAnswer)
+        respond(id, { stopReason: 'end_turn' })
+        return
+      }
+      const lookBack = LOOK_BACK_MARKER.exec(promptText(p.prompt))
+      if (lookBack && id !== undefined) {
+        void runLookBack(id, sessionId, lookBack[1])
+        return
+      }
+      const suggest = SUGGEST_MARKER.exec(promptText(p.prompt))
+      if (suggest && id !== undefined) {
+        void runSuggest(id, sessionId, suggest[1])
+        return
+      }
+      const remember = REMEMBER_MARKER.exec(promptText(p.prompt))
+      if (remember && cwdBySession.has(sessionId)) {
+        replyRemember(id, sessionId, remember[1])
+        return
+      }
+      if (promptText(p.prompt).includes('[ELSEWHERE]')) {
+        const text = toldOfElsewhere(p.prompt) || 'Nothing elsewhere.'
+        notify('session/update', {
+          sessionId,
+          update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } }
+        })
+        respond(id, { stopReason: 'end_turn' })
         return
       }
       if (/\[RICH\]/.test(promptText(p.prompt))) {
@@ -1461,13 +1884,7 @@ function handle(msg: JsonRpcMessage): void {
       }
       const inFlight = inFlightBySession.get(sessionId)
       if (inFlight) {
-        notify('session/update', {
-          sessionId,
-          update: {
-            sessionUpdate: 'agent_message_chunk',
-            content: { type: 'text', text: `[CANCELLED after ${inFlight.chunks} chunks]` }
-          }
-        })
+        if (!inFlight.silent) sayText(sessionId, `[CANCELLED after ${inFlight.chunks} chunks]`)
         respond(inFlight.id, { stopReason: 'cancelled' })
         inFlightBySession.delete(sessionId)
         // A cancelled turn drops its held elicitation — a late client

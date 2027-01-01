@@ -170,7 +170,7 @@ impl OrchestratorEngine {
     /// The parent read the outcome `read` with a tool: no wake reports it. A
     /// run that was resumed since has another end, which still wakes.
     pub(super) fn outcome_read(&self, root: &str, read: &RunSummary) {
-        {
+        let work = {
             let ledger = self.ledger.lock();
             let is_newest = ledger.runs.get(&read.run).is_none_or(|entry| {
                 entry.summary(self.durable.on_disk()).ended_at == read.ended_at
@@ -178,6 +178,13 @@ impl OrchestratorEngine {
             if is_newest {
                 self.wake.acknowledge(root, &read.run);
             }
+            let entry = ledger.runs.get(&read.run);
+            let of_chat = entry.filter(|entry| entry.parent_session_id == root);
+            of_chat.and_then(|entry| entry.work.get())
+        };
+        // The chat may go on with it in a turn that is for something else.
+        if let Some(turn) = work {
+            crate::crew::rooms::reports_to(root, &turn);
         }
         self.forget_owed(|entry, owed| {
             entry.run_id == read.run.0 && read.ended_at == Some(owed.ended_at)
@@ -185,7 +192,7 @@ impl OrchestratorEngine {
     }
 
     /// Nothing is owed any more for the wakes `pick` names.
-    fn forget_owed(&self, pick: impl Fn(&LedgerEntry, &OwedWake) -> bool) {
+    pub(super) fn forget_owed(&self, pick: impl Fn(&LedgerEntry, &OwedWake) -> bool) {
         if let Some(write) = self.durable.stage_owed(pick, None) {
             self.durable.commit_logged(write);
         }
@@ -425,10 +432,11 @@ fn is_one_of(ends: &[(String, u64)], entry: &LedgerEntry, owed: &OwedWake) -> bo
 }
 
 /// Whether the parent chat of `run` is woken for its end `end`: a stop the
-/// parent or the user asked for is no news, nor is one of a closed chat.
+/// parent or the user asked for is no news, nor is one of a closed chat or of a
+/// stopped job.
 pub(super) fn wakes_parent(run: &ChildRun, end: &RunEnd) -> bool {
     let is_news = match (end, run.stop_origin) {
-        (_, Some(StopOrigin::ChatClosed)) => false,
+        (_, Some(StopOrigin::ChatClosed | StopOrigin::JobStopped)) => false,
         (RunEnd::Completed | RunEnd::Failed(_) | RunEnd::Interrupted, _) => true,
         (RunEnd::Cancelled, None) => true,
         (RunEnd::Cancelled, Some(StopOrigin::Parent | StopOrigin::User)) => false,

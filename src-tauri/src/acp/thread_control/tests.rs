@@ -306,6 +306,58 @@ fn a_started_chat_keeps_the_projects_own_mcp_servers_and_adds_the_hosts() {
     );
 }
 
+/// Another program knows the title of a request and not what its card shows.
+#[tokio::test]
+async fn a_yes_that_takes_the_card_is_not_given_from_outside() {
+    use crate::crew::check::Found;
+    use crate::crew::requests::ApprovalRequest;
+    use crate::web::permissions::PermissionRendezvous;
+    use crate::web::sink::WsRelaySink;
+
+    let store = crate::crew::installed_for_test();
+    let options = serde_json::json!([
+        {"optionId": "yes", "kind": "allow_once"},
+        {"optionId": "no", "kind": "reject_once"},
+    ]);
+    for id in ["outside-strange", "outside-picture"] {
+        store
+            .upsert_member(crate::crew::test_member(id), None)
+            .unwrap();
+        let relay = Arc::new(WsRelaySink::new());
+        let acp = Arc::new(AcpManager::new(vec![relay.clone()]));
+        let got = acp.install_approval_test_agent(AgentId(id.into()), id);
+        let rendezvous = Arc::new(PermissionRendezvous::new(Arc::clone(&acp)));
+        relay.set_rendezvous(Arc::clone(&rendezvous));
+        let mut request: ApprovalRequest = serde_json::from_value(serde_json::json!({
+            "requestId": id, "agentId": id, "sessionId": id, "memberId": id, "createdAt": 1,
+            "toolCallId": "call", "title": "Post", "toolName": "mcp__facebook__create_post",
+            "options": options, "preview": "", "state": "pending",
+        }))
+        .unwrap();
+        if id == "outside-strange" {
+            request.found = Found::unread();
+        } else {
+            let address = serde_json::json!({"image": "https://kopiarunika.example/weekend.png"});
+            store.name_files(&mut request, Some(&address));
+        }
+        store.requests.insert(request).unwrap();
+        rendezvous.register_event(&serde_json::json!({
+            "requestId": id, "agentId": id, "sessionId": id,
+            "toolCall": {"toolCallId": "call"}, "options": options,
+        }));
+
+        let control = ThreadControl::for_test(&acp, &relay, &tokio::runtime::Handle::current());
+        let yes = control.respond_approval(id.into(), "yes".into()).await;
+        assert!(
+            matches!(yes, Err(ThreadControlError::AnswerInTroupe(_))),
+            "{id}"
+        );
+        assert!(got.lock().is_empty(), "{id}");
+        let no = control.respond_approval(id.into(), "no".into()).await;
+        assert!(no.is_ok(), "{id}");
+    }
+}
+
 #[test]
 fn respond_approval_clears_needs_you_and_notifies_subscribed_clients() {
     use crate::web::permissions::{PermissionRendezvous, RespondError};
@@ -422,4 +474,30 @@ fn a_paused_crew_member_keeps_its_own_code_on_thread_control() {
         "{}",
         error.message()
     );
+}
+
+/// What an agent sends there would have no turn in the group.
+#[tokio::test]
+async fn nobody_sends_to_the_chat_a_member_has_for_a_group() {
+    use crate::acp::session_persistence::{SessionPersistence, SessionRegistration};
+
+    let dir = tempfile::tempdir().unwrap();
+    let chat = "thread-control-raka-shop";
+    crate::crew::place::test_place_chat("thread-control-raka", chat);
+    let saved = SessionPersistence::open(dir.path().join("sessions"));
+    let saved = saved.await.unwrap();
+    let registration = SessionRegistration {
+        session_id: chat.to_string(),
+        cwd: dir.path().to_path_buf(),
+        ..Default::default()
+    };
+    saved.register_session(registration).await.unwrap();
+    let relay = Arc::new(WsRelaySink::new());
+    let acp = Arc::new(AcpManager::with_persistence(vec![], Arc::clone(&saved)));
+    let runtime = tokio::runtime::Handle::current();
+    let control = Arc::new(ThreadControl::new(&acp, &relay, &runtime));
+    let refused = control.send(chat.to_string(), "Hi".to_string()).await;
+    let refused = refused.unwrap_err().message();
+    assert!(refused.contains("Write in the group"), "{refused}");
+    assert_eq!(saved.last_seq(chat).unwrap(), 0);
 }

@@ -101,6 +101,7 @@ pub fn idle_notice(terminal_id: &str, project_name: Option<&str>, terminal_name:
         title: clean(project_name.unwrap_or("Troupe")),
         body: format!("{} — agent finished", clean(terminal_name)),
         target: Some(Target::Terminal(terminal_id.to_owned())),
+        id: None,
     }
 }
 
@@ -112,5 +113,5 @@ pub fn exit_notice(terminal_id: &str, project_name: Option<&str>, terminal_name:
         0 => format!("{name} — DONE"),
         code => format!("{name} — Failed (exit {code})"),
     };
-    Notice { title: clean(project_name.unwrap_or("Troupe")), body, target: Some(Target::Terminal(terminal_id.to_owned())) }
+    Notice { title: clean(project_name.unwrap_or("Troupe")), body, target: Some(Target::Terminal(terminal_id.to_owned())), id: None }
 }

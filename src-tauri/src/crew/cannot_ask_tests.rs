@@ -1,4 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
+use troupe_crew_words::talks::Talk;
+
 use super::*;
 
 fn refusal(asks_for: Option<AsksFor>, why: CannotAskWhy) -> CannotAsk {
@@ -10,10 +12,11 @@ fn refusal(asks_for: Option<AsksFor>, why: CannotAskWhy) -> CannotAsk {
     }
 }
 
-fn all_reasons() -> [CannotAskWhy; 9] {
+fn all_reasons() -> [CannotAskWhy; 10] {
     [
         CannotAskWhy::NoAskingMode,
         CannotAskWhy::UnclearModes,
+        CannotAskWhy::NotKnownToAsk,
         CannotAskWhy::OptionNeverAsks("auto_approve".to_string()),
         CannotAskWhy::SavedOptionNeverAsks("auto_approve".to_string()),
         CannotAskWhy::NotSet("default".to_string()),
@@ -65,6 +68,25 @@ fn a_refusal_names_who_asks_and_what_helps() {
 }
 
 #[test]
+fn a_refusal_because_of_unseen_words_says_to_read_them() {
+    let ana = Talk::Member("ana".to_string());
+    let unseen = refusal(Some(AsksFor::Unseen(Some(ana))), CannotAskWhy::NoAskingMode);
+    assert_eq!(
+        unseen.to_string(),
+        "You haven't seen what was written in Telegram, so Ana has to ask first, and this was not \
+         sent: Ana's agent has no mode that asks before it runs commands. Give Ana another agent, \
+         or read that in Troupe first."
+    );
+    let unreadable = refusal(Some(AsksFor::Unseen(None)), CannotAskWhy::NoAskingMode);
+    let says = unreadable.to_string();
+    assert!(
+        says.starts_with("Troupe cannot tell whether you have seen what was written in Telegram"),
+        "{says}"
+    );
+    assert!(says.ends_with("or restart Troupe."), "{says}");
+}
+
+#[test]
 fn a_refusal_says_what_runs_and_how_to_stop_it() {
     let says = |commands: &[&str], sub_agent| {
         let work = BackgroundWork {
@@ -88,8 +110,8 @@ fn a_refusal_says_what_runs_and_how_to_stop_it() {
         );
     };
     runs(&[], false, "something in the background");
-    runs(&[], true, "a sub-agent");
-    runs(&["a\nb", " "], true, "\"a\", a command and a sub-agent");
+    runs(&[], true, "a helper");
+    runs(&["a\nb", " "], true, "\"a\", a command and a helper");
     let four = ["a", "b", "c", "d"];
     runs(&four, false, "\"a\", \"b\", \"c\" and 1 more command");
     let long = "é".repeat(61);
@@ -107,7 +129,7 @@ fn a_chat_that_is_being_opened_or_closed_only_needs_another_try() {
     );
 }
 
-/// A member on "Just do it" asks only because of the group, so a refusal there
+/// A member on "Just do it" asks there only because of the work, so a refusal
 /// does not send the user to the member's own setting.
 #[test]
 fn only_the_members_own_rule_sends_the_user_to_the_members_setting() {
@@ -115,6 +137,9 @@ fn only_the_members_own_rule_sends_the_user_to_the_members_setting() {
         AsksFor::Group("Launch".to_string()),
         AsksFor::Helper(Some("Launch".to_string())),
         AsksFor::Helper(None),
+        AsksFor::Teammate("Nina".to_string()),
+        AsksFor::Alone,
+        AsksFor::Phone,
         AsksFor::Unknown,
     ];
     for asks_for in of_others {
@@ -133,7 +158,7 @@ fn only_a_fault_of_the_moment_is_worth_another_try() {
     let may_pass = all_reasons().map(|why| refusal(None, why).may_pass());
     assert_eq!(
         may_pass,
-        [false, false, false, false, true, true, true, true, true]
+        [false, false, false, false, false, true, true, true, true, true]
     );
     let late = refusal(None, CannotAskWhy::NotSet("default".to_string()));
     assert!(late.to_string().contains("Send it again."));

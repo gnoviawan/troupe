@@ -17,41 +17,13 @@ use ui::shell::{self, COLLAPSED_RAIL, PHONE_MAX_WIDTH, TOP_ROW};
 use ui::type_::{MONO_SM, TEXT_SM, mono, sans};
 
 use crate::explorer_host;
+use crate::window_caption::Caption;
 use crate::{Edge, Route, State};
 
 const ROOT: &str = "troupe-root";
 const RAIL_TOGGLE: &str = "Expand or collapse projects";
 /// The rail's divider width, in points.
 const DIVIDER: f32 = 1.0;
-
-/// What the window's own controls take of the view, from `Cx::chrome_insets`.
-#[derive(Clone, Copy)]
-pub(crate) struct Caption {
-    /// The view is the window's titlebar (Windows): the shell's top row, or a drag band over a
-    /// screen without one.
-    pub(crate) titlebar: bool,
-    /// The caption buttons' width from the window's right edge; 0 in full screen and where the
-    /// native titlebar stays.
-    pub(crate) width: f32,
-    /// How far the window's controls reach from its left edge: the macOS traffic lights, or
-    /// caption buttons mirrored to the left. 0 in full screen and while they are hidden. The
-    /// expanded rail's header steps aside for them.
-    pub(crate) lights: f32,
-}
-
-impl Caption {
-    fn of(insets: rune::ChromeInsets) -> Self {
-        Self::on(insets, cfg!(target_os = "macos"))
-    }
-
-    /// [`Self::of`] on macOS (`mac`) or elsewhere. macOS has a Rune titlebar too (`main.rs`),
-    /// only to place and hide the traffic lights: the shell's top row already sits under them,
-    /// so no screen needs a band there.
-    fn on(insets: rune::ChromeInsets, mac: bool) -> Self {
-        let titlebar = insets.height > 0.0 && !mac;
-        Self { titlebar, width: if titlebar { insets.trailing } else { 0.0 }, lights: insets.leading }
-    }
-}
 
 /// macOS: the traffic lights hide while the rail is collapsed, as React's `ShellRail` hides
 /// them (`setTrafficLightsHidden`), so the collapsed mark and the main area's expand toggle
@@ -72,7 +44,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     // And the consent cards it draws; the modal surfaces it builds are counted afresh.
     s.consent_view_start();
     ui::overlay::take_modal_built();
-    let caption = Caption::of(cx.chrome_insets());
+    let caption = Caption::read(s, cx);
     if caption.titlebar {
         // Rune takes the height in window points and the top row lays out in zoomed ones.
         cx.titlebar_height(TOP_ROW * s.zoom.factor());
@@ -81,7 +53,11 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let mut layer = Vec::new();
     let root = screen(s, t, cx, caption, &mut layer);
     crate::quit::dialog(s, t, &mut layer);
+    if s.draws_caption {
+        layer.push(crate::window_caption::drawn(t));
+    }
     let root = crate::screen_swap::land(s, ui::overlay::root(root, layer));
+    let root = crate::crew::unseen::watched(s, root);
     // Only while the command editor has focus: a window paste handler otherwise turns an
     // unclaimed Ctrl+V into a clipboard read (the browser's permission prompt).
     if s.session.terms.editor.has_focus.is_some() { root.on_paste(window_paste) } else { root }
@@ -109,6 +85,21 @@ fn banded(screen: El, caption: Caption) -> El {
         return screen;
     }
     col().w_full().h_full().child(titlebar_band()).child(screen.grow(1.0).min_h(0.0))
+}
+
+/// The desktop frame's `parts` in `root`. Beside a rail without room for the window's buttons
+/// ([`Caption::above`]) the frame goes under the drag band, and nothing in it steps aside. The
+/// parts keep their place in the tree when the rail folds, so what is open in them stays.
+fn framed(s: &State, root: El, caption: Caption, parts: impl FnOnce(Caption) -> Vec<El>) -> El {
+    if !caption.titlebar || caption.lights <= 0.0 {
+        return root.children(parts(caption));
+    }
+    // While the rail is dragged the frame stays where it is: only the width it ends with counts.
+    let rail = if s.layout.record.rail_expanded { s.layout.record.rail_width as f32 } else { COLLAPSED_RAIL };
+    let above = caption.above(rail);
+    let lights = if above { 0.0 } else { caption.lights };
+    let frame = row().key("window-frame").w_full().grow(1.0).min_h(0.0).children(parts(Caption { lights, ..caption }));
+    root.child(col().w_full().h_full().children(above.then(titlebar_band)).child(frame))
 }
 
 thread_local! {
@@ -164,6 +155,7 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
     let window = size.map_or((1280.0, 800.0), |[w, h]| (w, h));
     // The collapsed rail's hover panels and diff stat watches exist only on the desktop.
     s.rail.collapsed_drawn.set(!phone && !s.layout.record.rail_expanded);
+    s.rail.window_height.set(window.1);
     // A rail chat drag tests the panes the last frame laid out.
     s.rail.drag.geometry.replace(std::rc::Rc::new(ui::workspace::drop_geometry(&s.session.workspace, cx)));
     s.rail.drag.still.set(cx.is_reduced_motion());
@@ -173,11 +165,23 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
     // and the native primary pointer).
     ui::pointer::sync_coarse(cx.touch_controls());
     ui::overlay::mobile_sheet::sync_safe_area_bottom(cx.safe_area()[2]);
+    // Whoever reads it answers for the keyboard: a browser then no longer moves the page so that the
+    // field in use is seen. Only a sheet that stands on the keyboard does. Elsewhere it goes on.
+    let writes = phone && WRITING_SHEETS.into_iter().any(|key| rune::memo::window_layout(key).is_some());
+    cx.keyboard_shift(if writes { rune::KeyboardShift::Auto } else { rune::KeyboardShift::Enabled });
+    ui::overlay::mobile_sheet::sync_keyboard(if writes { cx.keyboard_inset() } else { 0.0 });
+    crate::crew::unseen::notes_sight(s, cx);
     s.session.chat.motion.observe(cx.is_reduced_motion());
     s.rail.drag.desktop.set(!phone);
     s.glass_sync(cx, phone);
     let t = ui::glass::tokens(t);
-    let mut root = row().key(ROOT).w_full().h_full().fill(t.colors.background);
+    // A switch of a Crew page, of first run's step, or between Crew and Code shows the new page
+    // whole in this frame. Rune would cross-fade every element that joins or leaves.
+    // A chat's own window never changes pages, and the slot belongs to the main window.
+    let whole = !matches!(s.route, Route::ThreadWindow(_)) && ui::workspace::swapped("crew-place", crate::crew::page_swap::place(s));
+    let at_once = |root: El| if whole { root.instant_changes() } else { root };
+    let frame = || at_once(row().key(ROOT).w_full().h_full());
+    let mut root = frame().fill(t.colors.background);
     if let Some(screen) = crate::first_run_view::screen(s, t, phone, layer) {
         // Onboarding's project step opens the new project modal over its screen.
         crate::rail_forms::build(s, t, phone, window.1, layer);
@@ -229,21 +233,33 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
         return root.child(banded(not_found(t, path), caption));
     }
     let glass_rail = !phone && glass_rail(s);
-    if ui::glass::on() {
-        root = glass_root(t);
+    if ui::glass::on() && !s.in_crew() {
+        root = at_once(glass_root(t));
     } else if glass_rail {
         // The root fill would hide the desktop behind the sidebar. The shell row paints it.
-        root = row().key(ROOT).w_full().h_full();
+        root = frame();
     }
-    let root = if phone {
+    let root = if s.in_crew() {
+        if phone {
+            root.child(banded(crate::crew::phone_frame(s, t, window, layer), caption))
+        } else {
+            if !s.layout.record.rail_expanded {
+                hide_traffic_lights(cx);
+            }
+            framed(s, root, caption, |caption| crate::crew::desktop_frame(s, t, window.0, caption, layer))
+        }
+    } else if phone {
         let main = if s.route == Route::Snapshots { crate::snapshots_view::page(s, t, true, 0.0) } else { crate::screen_swap::land_phone(s, workspace_main(s, t, layer)) };
         root.child(banded(crate::phone_header::frame(s, t, main, window.0), caption))
     } else {
         if !s.layout.record.rail_expanded {
             hide_traffic_lights(cx);
         }
-        root.children(desktop_frame(s, t, cx, caption, glass_rail, layer))
+        framed(s, root, caption, |caption| desktop_frame(s, t, cx, caption, glass_rail, layer))
     };
+    if !s.in_crew() {
+        crate::crew::code_layer(s, t, phone.then_some(window), layer);
+    }
     crate::rail_menus::build(s, t, layer);
     crate::import_chats_view::build(s, t, phone, layer);
     crate::rail_forms::build(s, t, phone, window.1, layer);
@@ -252,6 +268,8 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
     crate::theme_picker::build(s, t, phone, layer);
     crate::host_switcher_view::build(s, t, phone, layer);
     crate::palette::build(s, t, phone, window, layer);
+    // Under the full-window table and the link confirm, which a Markdown file asks for.
+    crate::crew::viewer_layer(s, t, phone, window, layer);
     crate::chat_view::layer(s, t, phone, layer);
     crate::chat_select::selection_layer(s, t, cx, phone, layer);
     crate::composer_attach::layer(s, t, window, layer);
@@ -266,6 +284,8 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
     crate::git_view::dialogs(s, t, layer);
     crate::automations_view::dialogs(s, t, layer);
     crate::automation_editor_view::dialogs(s, t, layer);
+    // Crew's app sheet, and the MCP dialogs while Settings is not the one drawing them.
+    crate::crew::apps_layer(s, t, phone, window, layer);
     crate::settings_view::build(s, t, phone, window, caption.titlebar, layer);
     // "Set up remote access" draws over Settings, where its status card opens it.
     crate::remote_access_setup_view::dialog(s, t, phone, layer);
@@ -322,18 +342,56 @@ fn toast_inset(s: &State, desktop: bool) -> [f32; 2] {
     [right, bottom + notice.map_or(0.0, |[_, h]| h + ui::overlay::toast::GAP)]
 }
 
-/// The corner toasts sit in, `[right, bottom]`; the desktop clears the tool strip. Both rise
-/// above a composer docked under the stack ([`ui::overlay::toast::inset_clear_of`]), the phone
-/// above its terminal key bar too (`--mobile-dock-height`), from last frame's layout.
+/// What a page keeps at the window's bottom edge: its own buttons, the tabs of a phone, or what
+/// stands where a chat has its message box.
+const PAGE_FEET: [&str; 6] = ["crew-hire-foot", "crew-edit-foot", "onboarding-foot", "crew-phone-tabs", "crew-apart-foot", "crew-skill-foot"];
+
+/// What else a phone has at that edge, where the toasts are as wide as the window: the message boxes
+/// that are not a composer's, and the buttons under an open sheet.
+const PHONE_FEET: [&str; 10] = [
+    "crew-group-composer",
+    "crew-chat-waiting-box",
+    "crew-look-foot",
+    "crew-routine-foot",
+    "crew-group-form-foot",
+    "crew-idea-edit-foot",
+    "crew-routine-panel-dialog/footer",
+    "crew-rule-sheet-dialog/footer",
+    "crew-app-sheet-dialog/footer",
+    "git-commit-box",
+];
+
+/// The sheets one writes in whose button stays under the form, so also over a phone's keyboard.
+const WRITING_SHEETS: [&str; 6] = [
+    "crew-group-form-sheet",
+    "crew-idea-edit-sheet",
+    "crew-hire-sheet",
+    "crew-look-sheet",
+    "crew-routine-sheet",
+    "crew-skill-sheet-sheet",
+];
+
+/// The corner toasts sit in, `[right, bottom]`: the desktop clears the tool strip. Both shells rise
+/// above a composer docked under the stack ([`ui::overlay::toast::inset_clear_of`]) or the card that
+/// stands in its place, and above the foot of a page ([`PAGE_FEET`]), a phone above its
+/// [`PHONE_FEET`] and its terminal key bar (`--mobile-dock-height`) too, from last frame's layout.
+/// The phone's drawer covers all of that, so the toasts in it keep the plain inset.
 fn toast_corner(s: &State, desktop: bool) -> [f32; 2] {
     use ui::overlay::toast::{INSET, inset_clear_of};
     let Some(window) = rune::memo::layout_size("overlay-root") else { return [INSET, INSET] };
-    let mut docked: Vec<[f32; 4]> = s.session.composer.attach.shown.borrow().iter().filter_map(|host| rune::memo::window_layout(&format!("{}-tray", host.key()))).collect();
+    let mut under: Vec<[f32; 4]> = PAGE_FEET.into_iter().filter_map(rune::memo::window_layout).collect();
     if !desktop {
-        docked.extend(rune::memo::window_layout(crate::term_keys::BAR));
+        under.extend(PHONE_FEET.into_iter().filter_map(rune::memo::window_layout));
+    }
+    if desktop || s.session.privacy.notice.open || !crate::phone::toasts_in_drawer(s) {
+        under.extend(s.session.composer.attach.shown.borrow().iter().filter_map(|host| rune::memo::window_layout(&format!("{}-tray", host.key()))));
+        under.extend(crate::chat_docks::in_a_boxs_place(s).iter().filter_map(|key| rune::memo::window_layout(key)));
+        if !desktop {
+            under.extend(rune::memo::window_layout(crate::term_keys::BAR));
+        }
     }
     let right = if desktop { INSET + ui::shell::TOOL_STRIP } else { INSET };
-    inset_clear_of(window, right, &docked)
+    inset_clear_of(window, right, &under)
 }
 
 /// The toasts' region, pinned to the bottom-right of what holds it ([`toast_inset`]). The
@@ -357,6 +415,15 @@ pub(crate) fn toaster_el(s: &State, t: &'static Tokens, collapse: bool) -> El {
                     Some(Box::new(move |s: &mut State| {
                         s.run_undo(id);
                         s.run_note_undo(id);
+                        s.run_group_undo(id);
+                        s.run_memory_undo(id);
+                        s.run_known_undo(id);
+                        s.run_skill_undo(id);
+                        s.run_folder_undo(id);
+                        s.run_projects_undo(id);
+                        s.run_replaced_undo(id);
+                        s.run_brain_undo(id);
+                        s.run_group_not_sent(id);
                         s.run_refusal_toast(id);
                         s.run_bug_issue_toast(id);
                         s.fs_watch_action(id);
@@ -507,6 +574,15 @@ fn rail_toggle(t: &Tokens, expanded: bool) -> El {
         })
 }
 
+/// The main area's width before its first layout, so the first frame after Crew is already right.
+fn main_width(s: &State, cx: &Cx<State>) -> f32 {
+    let record = &s.layout.record;
+    let window = cx.layout_size(ROOT).map_or(1280.0, |[w, _]| w);
+    let rail = if record.rail_expanded { s.width(Edge::Rail) as f32 } else { COLLAPSED_RAIL };
+    let side = if record.side_panel_visible && s.side_panel_tab().is_some() { s.width(Edge::SidePanel) as f32 } else { 0.0 };
+    (window - rail - DIVIDER - side - shell::TOOL_STRIP).max(0.0)
+}
+
 /// A drag on a resizable edge: `sign` is +1 when moving right grows the part.
 fn resize(edge: Edge, sign: f32) -> impl Fn(&mut State, &mut Drag, &mut Tx) + 'static {
     move |s: &mut State, d: &mut Drag, _tx: &mut Tx| match d.phase {
@@ -566,8 +642,29 @@ fn rail(
     nav
 }
 
-fn new_tab_button(t: &Tokens) -> El {
+pub(crate) fn new_tab_button(t: &Tokens) -> El {
     shell::rail_button(t, &i::PLUS, "New tab", 28.0, 14.0, false).key("new-tab")
+}
+
+/// The app's own name for a tab, where it has one.
+pub(crate) fn tab_title(s: &State, tab: &model::workspace::Tab) -> Option<String> {
+    crate::terminal_view::tab_title(s, tab)
+        .or_else(|| crate::chat_view::tab_title(s, tab))
+        .or_else(|| s.browser_tab_title(tab))
+        .or_else(|| crate::crew::code_tabs::title(s, tab))
+}
+
+/// The mark before a chat's tab: the crew member it belongs to, else its agent. A Crew group's
+/// tab has its faces, and an About page's its teammate's.
+pub(crate) fn tab_glyph(s: &State, t: &'static Tokens, tab: &model::workspace::Tab) -> Option<El> {
+    let model::workspace::Tab::AgentChat { session_id, .. } = tab else {
+        return crate::crew::code_tabs::glyph(s, t, tab);
+    };
+    if let Some(face) = crate::crew::member_face(s, session_id, 16.0) {
+        return Some(face);
+    }
+    let data = crate::agent_icons::chat_data(s, session_id);
+    Some(crate::agent_icons::view(s, t, &data, 14.0))
 }
 
 /// A chat tab's trailing status (`useAgentChatStatusSignals`): the host's `chat_activity`
@@ -613,12 +710,16 @@ fn main_area(
         .min_w(0.0);
     // A project switch swaps the main area whole (another project's tabs or its launcher): that
     // commit lands at once instead of cross-fading the two projects.
-    let shown = s.active_project().map(|p| p.id.clone()).unwrap_or_default();
+    let shown = s.active_project().map_or("", |p| p.id.as_str()).to_owned();
     let main = if ui::workspace::swapped("shell-main", shown) { main.instant_changes() } else { main };
+    let width = cx.layout_size("shell-main").map_or_else(|| main_width(s, cx), |[w, _]| w);
     if s.new_chat.quick.is_some() {
+        let named = || start.into_iter().chain(crate::crew::code_tabs::view_name(s, t)).collect();
+        let top = crate::crew::apart_over_code(s, t, caption)
+            .unwrap_or_else(|| shell::top_row(t, named(), shell::controls_inset(caption).into_iter().collect()));
         return main
-            .child(shell::top_row(t, start, shell::controls_inset(caption).into_iter().collect()))
-            .child(quick_main(s, t, false));
+            .child(top)
+            .child(crate::crew::code_tabs::over_panes(s, t, width, layer).unwrap_or_else(|| quick_main(s, t, false)));
     }
     let shown = s.active_project().filter(|p| s.session.workspace.project() == Some(p.id.as_str()));
     if let Some(project) = shown {
@@ -642,6 +743,7 @@ fn main_area(
                 .or_else(|| crate::automations_view::tab_body(s, t, tab, false, &mut menus.borrow_mut()))
                 .or_else(|| s.canvas_tab_body(t, tab, false))
                 .or_else(|| s.browser_tab_body(t, tab, false, &mut menus.borrow_mut()))
+                .or_else(|| crate::crew::code_tabs::body(s, t, cx, tab, width, &mut menus.borrow_mut()))
         };
         let slots = ui::workspace::Slots {
             leading,
@@ -649,25 +751,15 @@ fn main_area(
             launcher: &launcher,
             new_tab: s.new_tab_spec(),
             tab: &tab,
-            title: &|tab: &model::workspace::Tab| {
-                crate::terminal_view::tab_title(s, tab)
-                    .or_else(|| crate::chat_view::tab_title(s, tab))
-                    .or_else(|| s.browser_tab_title(tab))
-            },
+            title: &|tab: &model::workspace::Tab| tab_title(s, tab),
             badge: &|tab: &model::workspace::Tab| match tab {
                 model::workspace::Tab::Git { cwd, .. } => model::git::changed_file_count(&s.session.git.cache, cwd),
                 _ => 0,
             },
-            glyph: &|tab: &model::workspace::Tab| match tab {
-                model::workspace::Tab::AgentChat { session_id, .. } => {
-                    let data = crate::agent_icons::chat_data(s, session_id);
-                    Some(crate::agent_icons::view(s, t, &data, 14.0))
-                }
-                _ => None,
-            },
+            glyph: &|tab: &model::workspace::Tab| tab_glyph(s, t, tab),
             chat_tab: &|tab: &model::workspace::Tab| match tab {
                 model::workspace::Tab::AgentChat { session_id, .. } => workspace_chat_tab(s, session_id),
-                _ => ui::workspace::ChatTab::default(),
+                _ => crate::crew::group_tab::marks(s, tab),
             },
             browser_tab: &|tab: &model::workspace::Tab| s.browser_tab_mark(tab),
             editor_busy: &|path: &str| {
@@ -893,6 +985,9 @@ pub(crate) fn active_phone_tab(s: &State) -> Option<&model::workspace::Tab> {
 }
 
 fn workspace_main(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> El {
+    if let Some(page) = crate::crew::code_tabs::phone(s, t, layer) {
+        return col().key("workspace-main").grow(1.0).w_full().min_h(0.0).child(page);
+    }
     if s.new_chat.quick.is_some() {
         return col().key("workspace-main").grow(1.0).w_full().min_h(0.0).child(quick_main(s, t, true));
     }

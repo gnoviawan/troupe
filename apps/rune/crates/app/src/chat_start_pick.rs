@@ -156,9 +156,10 @@ impl State {
         }
     }
 
-    /// Whether the chat is starting again elsewhere: its replacement has not opened yet.
+    /// Whether the chat is starting again elsewhere: its replacement has not opened yet. So is a
+    /// teammate's, while they go on with another AI.
     pub(crate) fn restart_pending(&self, session: &str) -> bool {
-        self.session.composer.launching.as_ref().is_some_and(|l| l.replaces.as_deref() == Some(session))
+        self.goes_on_elsewhere(session) || self.session.composer.launching.as_ref().is_some_and(|l| l.replaces.as_deref() == Some(session))
     }
 
     /// The project's resolved default base, unless its HEAD is detached.

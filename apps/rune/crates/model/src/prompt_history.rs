@@ -33,11 +33,12 @@ pub struct Step {
 
 /// `promptHistoryFromMessages`: the chat's user prompts, newest first. Each joins its text
 /// blocks as the message row's Edit does, so pill tokens come back as pills. Prompts without
-/// text (an image alone) are skipped, and a prompt sent twice in a row is listed once.
-pub fn entries(messages: &[ChatMessage]) -> Vec<String> {
+/// text (an image alone) are skipped, and so is what the host wrote; a
+/// prompt sent twice in a row is listed once. `member_chat`: this is a crew member's home chat.
+pub fn entries(messages: &[ChatMessage], member_chat: bool) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for message in messages.iter().rev() {
-        if message.role != Role::User {
+        if message.role != Role::User || crate::crew_posts::not_typed(&message.id, member_chat) {
             continue;
         }
         let text: String = message
@@ -46,10 +47,12 @@ pub fn entries(messages: &[ChatMessage]) -> Vec<String> {
             .filter(|b| b.get("type").and_then(Value::as_str) == Some("text"))
             .map(|b| b.get("text").and_then(Value::as_str).unwrap_or_default())
             .collect();
-        if crate::js_trim(&text).is_empty() || out.last() == Some(&text) {
+        // What a message to a teammate answers is not a part of the words.
+        let text = if member_chat { crate::crew_via::split(&text).1 } else { text.as_str() };
+        if crate::js_trim(text).is_empty() || out.last().is_some_and(|last| last == text) {
             continue;
         }
-        out.push(text);
+        out.push(text.to_owned());
     }
     out
 }

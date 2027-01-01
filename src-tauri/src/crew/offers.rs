@@ -192,7 +192,7 @@ fn tool_label(request: &ApprovalRequest) -> String {
 
 /// The MCP servers the host knows. Without an automation service it knows
 /// none, and then no app's tool is offered.
-fn known_apps() -> Vec<McpServerEntry> {
+pub(super) fn known_apps() -> Vec<McpServerEntry> {
     let service = crate::automation::service::installed();
     let registry = service.map(|service| service.engine().mcp().servers(""));
     registry.unwrap_or_default()

@@ -3,7 +3,8 @@
 
 use super::home::{let_go_stamp, parked_name_blocks, LET_GO_DIR};
 use super::model::{CrewError, CrewState, MemberId};
-use super::store::{io_error, now_ms, CrewStore, CrewView};
+use super::store::{io_error, now_ms, CrewStore};
+use super::view::CrewView;
 
 /// The largest `-<n>` a refused rehire suggests.
 const MAX_ID_SUFFIX: u32 = 99;

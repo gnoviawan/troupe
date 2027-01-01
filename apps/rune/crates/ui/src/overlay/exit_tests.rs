@@ -24,6 +24,13 @@ fn view(s: &S, _cx: &mut Cx<S>) -> El {
             s.overlays.close("details");
         })
         .build(t, &mut layer);
+    Sheet::new("pane", "Pane")
+        .pane(384.0)
+        .open(s.overlays.is_open("pane"))
+        .on_close(|s: &mut S| {
+            s.overlays.close("pane");
+        })
+        .build(t, &mut layer);
     root(col(), layer)
 }
 
@@ -66,12 +73,19 @@ fn a_dialog_shrinks_away_in_140_ms() {
 
 #[test]
 fn a_side_sheet_slides_back_out_of_its_edge() {
-    let mut rt = open("details");
-    let rest = drawn(&rt, "details-dialog").expect("the sheet is open").rect;
+    for name in ["details", "pane"] {
+        slides_back_out(name);
+    }
+}
+
+fn slides_back_out(name: &'static str) {
+    let key = format!("{name}-dialog");
+    let mut rt = open(name);
+    let rest = drawn(&rt, &key).expect("the sheet is open").rect;
     assert_eq!(rest[0] + rest[2], 800.0, "it sits on the right edge");
     assert_eq!(rest[3], 600.0, "it is as tall as the window");
     escape(&mut rt);
-    let leaving = drawn(&rt, "details-dialog").expect("it is still leaving after 64 ms");
+    let leaving = drawn(&rt, &key).expect("it is still leaving after 64 ms");
     assert!(leaving.exiting);
     assert!(leaving.rect[0] > rest[0], "it moves right, from {} to {}", rest[0], leaving.rect[0]);
 }

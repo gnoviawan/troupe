@@ -194,6 +194,18 @@ fn nothing_is_written_before_the_read_lands_and_text_typed_meanwhile_stays() {
 }
 
 #[test]
+fn words_added_to_a_draft_that_was_never_read_go_under_the_saved_one() {
+    let (mut s, host) = chat();
+    s.composer_words_add(&host, "my version");
+    s.composer_drafts_tick();
+    assert_eq!(calls(&s, WsRequestType::StoreRead).len(), 1, "it is read, on screen or not");
+    answer_read(&mut s, Some("older draft"));
+    assert_eq!(text(&s, &host), "older draft\n\nmy version");
+    s.composer_words_add(&host, "one more");
+    assert_eq!(text(&s, &host), "older draft\n\nmy version\n\none more");
+}
+
+#[test]
 fn a_failed_read_is_asked_again_after_a_pause_and_gates_writes_meanwhile() {
     for code in [crate::sync::CLOSED, "STORE_READ_FAILED"] {
         let (mut s, host) = chat();
@@ -759,6 +771,43 @@ fn a_saved_draft_that_arrives_in_a_focused_composer_keeps_the_keyboard() {
     }
     settle(&mut rt);
     assert_eq!(text(&rt.state, &host), "saved!?");
+}
+
+#[test]
+fn which_message_a_draft_answers_and_whether_it_begins_a_topic_is_there_after_a_restart() {
+    let reply = model::crew_via::Reply::to("Mia", "The mail is ready.");
+    for (typed, new_topic) in [("Send it.", false), ("Send it.", true), ("", true)] {
+        let (mut s, host) = chat();
+        show(&s, &host);
+        s.composer_drafts_tick();
+        answer_read(&mut s, None);
+        type_text(&mut s, &host, typed);
+        let draft = s.draft_mut(&host);
+        (draft.reply, draft.new_topic) = (reply.clone(), new_topic);
+        s.composer_drafts_tick();
+        s.now += DEBOUNCE + 0.1;
+        s.composer_drafts_tick();
+        let (_, _, saved) = calls(&s, WsRequestType::StoreWrite).pop().expect("one write");
+        // An older app sends it as it is, and the sign of the quote counts only where a line begins.
+        assert!(saved.as_str().is_some_and(|saved| saved.starts_with("> Mia: ")));
+
+        let (mut s, host) = chat();
+        show(&s, &host);
+        s.composer_drafts_tick();
+        answer_read(&mut s, saved.as_str());
+        let draft = s.draft(&host).expect("a draft");
+        assert_eq!((text(&s, &host).as_str(), &draft.reply, draft.new_topic), (typed, &reply, new_topic));
+    }
+}
+
+#[test]
+fn a_quote_that_somebody_typed_themselves_stays_as_they_typed_it() {
+    let (mut s, host) = chat();
+    show(&s, &host);
+    s.composer_drafts_tick();
+    answer_read(&mut s, Some("> Mia: The mail is ready.\n\nSend it."));
+    assert_eq!(text(&s, &host), "> Mia: The mail is ready.\n\nSend it.");
+    assert!(s.draft(&host).expect("a draft").reply.is_none());
 }
 
 /// A prompt typed for one project must not follow the user into another one, neither on screen nor in what is saved.

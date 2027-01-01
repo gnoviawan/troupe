@@ -46,6 +46,7 @@ mod junction;
 // Removes a leftover pre-rename (0.4.x) install on Windows startup (#2156).
 mod legacy_uninstall;
 mod logging;
+mod machine_memory;
 // Stops glibc from keeping freed arena tops; `server_main.rs` applies it.
 pub mod malloc_tuning;
 // Renames a macOS bundle still installed as "Termul Manager.app" to
@@ -2011,6 +2012,11 @@ pub fn run() {
             // The Crew record lives beside the orchestrator settings; the
             // shared-live web server reuses this store.
             let crew_store = crew::install(&app_data_dir, Arc::clone(&ws_relay));
+            crew_store.know_projects(
+                Arc::clone(&project_registry),
+                Arc::clone(&ws_relay),
+                Arc::clone(&handle.state::<remote::SharedLiveData>().store),
+            );
             crew::rooms::install(
                 &app_data_dir,
                 Arc::clone(&acp_manager),
@@ -2024,6 +2030,16 @@ pub fn run() {
                 tauri::async_runtime::handle().inner(),
             );
             crew::rule_uses::save_regularly(&crew_store, tauri::async_runtime::handle().inner());
+            crew::look_after_a_cut(
+                &acp_manager,
+                &crew_store,
+                tauri::async_runtime::handle().inner(),
+            );
+            crew::read_saved_talks(
+                &acp_manager,
+                &crew_store,
+                tauri::async_runtime::handle().inner(),
+            );
             // `mcp_tool` nodes call the host's one MCP server list.
             let mcp_store = handle.state::<remote::SharedLiveData>().store.clone();
             crate::acp::host_mcp::mcp_install::install_live(Arc::clone(&mcp_store));
@@ -2068,6 +2084,11 @@ pub fn run() {
                 }
             };
             crew::rooms::start_queue(automations, tauri::async_runtime::handle().inner());
+            crew::messenger::start(
+                &app_data_dir,
+                Arc::clone(&ws_relay),
+                tauri::async_runtime::handle().inner(),
+            );
 
             // Host-owned browser policy (allow-list, pre-approvals, global
             // profile switch). The relay sink carries `browser_policy_changed`
@@ -2754,6 +2775,7 @@ pub fn run() {
                     if let Some(automation_engine) = &automation_engine {
                         automation_engine.stop().await;
                     }
+                    crew::messenger::stop().await;
                     acp_manager.kill_all().await;
                     if let Some(crew) = crew::installed() {
                         crew.save_rule_uses();

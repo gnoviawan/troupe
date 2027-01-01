@@ -12,8 +12,16 @@ use crate::crew::{CrewStore, MemberId};
 use crate::web::ws::tests::{test_env, test_outbound};
 use crate::web::ws::OutboundReceiver;
 
+#[path = "crew_rooms_files_tests.rs"]
+mod files_tests;
+#[path = "crew_rooms_read_tests.rs"]
+mod read_tests;
+#[path = "crew_rooms_take_back_tests.rs"]
+mod take_back_tests;
 #[path = "crew_rooms_turn_tests.rs"]
 mod turn_tests;
+#[path = "crew_works_tests.rs"]
+mod works_tests;
 
 struct Host {
     env: HandlerEnv,
@@ -23,8 +31,9 @@ struct Host {
     _dir: tempfile::TempDir,
 }
 
-/// A group `<name>-group` led by the member `<name>`, whose chat is live on
-/// a test agent that ends its prompts as `turns` says.
+/// A group `<name>-group` led by the member `<name>`, whose chat for it,
+/// `<name>-launch`, is live on a test agent that ends its prompts as `turns`
+/// says.
 fn host_with(name: &str, turns: Vec<FakeTurn>) -> Host {
     let crew = crate::crew::installed_for_test();
     let view = crew
@@ -39,12 +48,15 @@ fn host_with(name: &str, turns: Vec<FakeTurn>) -> Host {
     });
     let group: crate::crew::CrewGroup = serde_json::from_value(group).unwrap();
     crew.upsert_group(group).unwrap();
+    let in_group = format!("{name}-launch");
+    crew.chat_in_group(name, &format!("{name}-group"), &in_group);
 
     let dir = tempfile::tempdir().unwrap();
     let sink = RoomsSink::new();
     let relay = Arc::new(WsRelaySink::new());
     let acp = Arc::new(AcpManager::new(vec![relay.clone(), sink.clone()]));
-    acp.install_scripted_agent(crate::acp::AgentId(format!("{name}-agent")), &chat, turns);
+    let agent = crate::acp::AgentId(format!("{name}-agent"));
+    acp.install_scripted_agent_with_chats(agent, vec![chat, in_group], turns);
     let engine = RoomsEngine::new(
         RoomStore::open(&dir.path().join(DB_FILE_NAME)).unwrap(),
         Arc::clone(&crew),
@@ -161,7 +173,7 @@ async fn a_message_is_posted_once_answered_and_paged() {
     let later = without_ledger(env);
     let again = ok(&later, "crew_group_send", Some("send-1"), message).await;
     assert_eq!(again["entries"], json!([entries[0], done]));
-    assert_eq!(done["chatId"], "rm-send-chat");
+    assert_eq!(done["chatId"], "rm-send-launch");
 
     let newest = json!({ "groupId": "rm-send-group", "limit": 1 });
     let page = ok(env, "crew_group_messages", None, newest).await;
@@ -171,6 +183,31 @@ async fn a_message_is_posted_once_answered_and_paged() {
     let page = ok(env, "crew_group_messages", None, before).await;
     assert_eq!(page["entries"], json!([entries[0]]));
     assert_eq!(page["hasMore"], false);
+}
+
+/// The app draws the line from the message. There is none over the first one.
+#[tokio::test]
+async fn a_message_begins_a_new_topic_in_the_group() {
+    let host = host("rm-topic");
+    let (env, group) = (&host.env, "rm-topic-group");
+    let rooms = crate::crew::rooms::installed().unwrap();
+    let shown = || crate::crew::rooms::watch::group_value(rooms.store(), group);
+    assert_eq!(shown()["takesNewTopic"], true);
+    for (command, begins) in [("topic-1", Value::Null), ("topic-2", json!(true))] {
+        let message = json!({ "groupId": group, "text": "Go", "mentions": [], "newTopic": true });
+        let sent = ok(env, "crew_group_send", Some(command), message.clone()).await;
+        assert_eq!(sent["entries"][0]["newTopic"], begins);
+        let later = without_ledger(env);
+        let again = ok(&later, "crew_group_send", Some(command), message).await;
+        assert_eq!(again["entries"][0], sent["entries"][0]);
+        ended(env, group, &sent["entries"][1]["id"]).await;
+        let page = shown();
+        let entries = page["entries"].as_array().unwrap();
+        let posted = entries
+            .iter()
+            .find(|it| it["id"] == sent["entries"][0]["id"]);
+        assert_eq!(posted.unwrap()["newTopic"], begins);
+    }
 }
 
 /// Escaping makes the reply larger than what the command ledger keeps.
@@ -292,6 +329,22 @@ async fn malformed_and_unknown_requests_are_refused() {
             "crew_group_messages",
             json!({ "groupId": group, "limit": 101 }),
         ),
+        ("crew_group_mark_read", json!({ "groupId": group })),
+        (
+            "crew_group_mark_read",
+            json!({ "groupId": group, "rev": 1, "extra": 1 }),
+        ),
+        ("crew_talk_seen", json!({ "groupId": group })),
+        ("crew_talk_seen", json!({ "rev": 1 })),
+        (
+            "crew_talk_seen",
+            json!({ "groupId": group, "memberId": "ana", "rev": 1 }),
+        ),
+        ("crew_message_take_back", json!({ "groupId": group })),
+        (
+            "crew_message_take_back",
+            json!({ "groupId": group, "messageId": "a", "extra": 1 }),
+        ),
         ("crew_turn_stop", json!({})),
         ("crew_turn_stop", json!({ "turnId": "a", "requestId": "b" })),
         ("crew_turn_stop", json!({ "turnId": "a", "extra": 1 })),
@@ -312,6 +365,16 @@ async fn malformed_and_unknown_requests_are_refused() {
     );
     for (request, command, payload) in [
         ("crew_group_messages", None, json!({ "groupId": "rm-none" })),
+        (
+            "crew_group_mark_read",
+            None,
+            json!({ "groupId": "rm-none", "rev": 1 }),
+        ),
+        (
+            "crew_message_take_back",
+            None,
+            json!({ "groupId": group, "messageId": "none" }),
+        ),
         ("crew_turn_stop", None, json!({ "turnId": "none" })),
         ("crew_turn_stop", None, json!({ "requestId": "none" })),
         (

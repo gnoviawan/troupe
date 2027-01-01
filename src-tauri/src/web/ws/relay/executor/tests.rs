@@ -38,6 +38,9 @@ fn what_waits_for_an_app_or_a_chat_does_not_queue_with_crew_changes() {
     for type_ in [
         "crew_app_checks",
         "crew_app_sample",
+        "crew_page_try",
+        "crew_member_memory_tidy",
+        "crew_page_look",
         "crew_look_save",
         "crew_idea_start",
     ] {
@@ -52,6 +55,29 @@ fn what_waits_for_an_app_or_a_chat_does_not_queue_with_crew_changes() {
         "crew_list",
     ] {
         assert_eq!(key(type_).as_deref(), Some("crew"), "{type_}");
+    }
+}
+
+/// Asking the messenger may take a minute, and "Disconnect" comes after the
+/// "Connect" that was pressed before it.
+#[test]
+fn the_messenger_has_a_queue_of_its_own() {
+    for type_ in [
+        "crew_messenger_connect",
+        "crew_messenger_set",
+        "crew_messenger_disconnect",
+    ] {
+        let key = entity_key(&request(type_, json!({"kind": "telegram"})));
+        assert_eq!(key.as_deref(), Some("crew_messenger"), "{type_}");
+    }
+}
+
+/// The system may ask a person first whether Troupe may open the folder.
+#[test]
+fn the_folders_of_members_have_a_queue_of_their_own() {
+    for type_ in ["crew_folder_add", "crew_folder_remove"] {
+        let key = entity_key(&request(type_, json!({"memberId": "ana"})));
+        assert_eq!(key.as_deref(), Some("crew_folders"), "{type_}");
     }
 }
 

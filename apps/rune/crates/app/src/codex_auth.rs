@@ -143,6 +143,8 @@ impl State {
                 for session_id in &group.session_ids {
                     if let Some(session) = self.session.chat.acp.sessions.get_mut(session_id) {
                         session.last_error = Some(Some(codex_auth::SIGNED_OUT.to_owned()));
+                        // It told of the error before this one.
+                        session.last_error_data = None;
                     }
                 }
                 for session_id in &group.session_ids {

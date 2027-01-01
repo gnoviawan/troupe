@@ -70,6 +70,12 @@ pub(crate) fn oauth_failure_message(code: Option<&str>) -> &'static str {
     }
 }
 
+/// Why a sign-in failed: Troupe's words for a failure it knows, else the host's own.
+fn sign_in_failure(error: &McpError) -> String {
+    let known = oauth_failure_message(error.code.as_deref());
+    if known == oauth_failure_message(None) && !error.message.is_empty() { error.message.clone() } else { known.to_owned() }
+}
+
 impl State {
     /// Runs an MCP effect; any other effect comes back.
     pub(crate) fn run_mcp_effect(&mut self, effect: Effect) -> Option<Effect> {
@@ -164,7 +170,7 @@ impl State {
             Action::Install => self.install_saved(false),
             other => {
                 self.toasts.push(self.now, ui::overlay::ToastKind::Error, other.failure(), None);
-                if matches!(other, Action::Add(_) | Action::Edit) {
+                if matches!(other, Action::Add { .. } | Action::Edit) {
                     self.mcp_dialog_settled();
                 }
             }
@@ -245,6 +251,12 @@ impl State {
     pub(crate) fn mcp_fetched(&mut self, effect: Effect, result: Result<Value, HttpError>) {
         match &effect {
             Effect::ProbeMcpServer { server, .. } => {
+                let id = server.get("id").and_then(Value::as_str).unwrap_or_default();
+                if matches!(result, Err(HttpError::Network(_))) {
+                    self.mcp_ui.unasked.insert(id.to_owned());
+                } else {
+                    self.mcp_ui.unasked.remove(id);
+                }
                 let reply = result.unwrap_or_else(|e| {
                     let name = server.get("name").and_then(Value::as_str).unwrap_or_default();
                     log::warn!("[acp-mcp-probe.probeMcpServer] MCP probe transport failed for server '{name}' ({e})");
@@ -304,9 +316,16 @@ impl State {
             _ => Some(OnReject::Quiet),
         };
         let connected_before = match &effect {
-            Effect::StartMcpOAuth { server_id, .. } => Some((server_id.clone(), self.mcp_flag(&self.session.chat.acp.mcp_oauth_connecting, server_id))),
+            Effect::StartMcpOAuth { server_id, flow, .. } => Some((server_id.clone(), self.session.chat.acp.current_flow(server_id, *flow))),
             _ => None,
         };
+        // A sign-in that was cancelled or started over meanwhile has nothing to say.
+        if let Some((id, true)) = &connected_before {
+            match &outcome {
+                Ok(_) => self.mcp_ui.sign_in_errors.remove(id),
+                Err(e) => self.mcp_ui.sign_in_errors.insert(id.clone(), sign_in_failure(e)),
+            };
+        }
         let ok = outcome.is_ok();
         let event = match outcome {
             Ok(value) => Event::McpCommandDone(effect, value),
@@ -316,13 +335,13 @@ impl State {
         if let Some((id, true)) = connected_before {
             let acp = &self.session.chat.acp;
             if ok && !self.mcp_flag(&acp.mcp_oauth_connecting, &id) && self.mcp_flag(&acp.mcp_oauth_connected, &id) {
-                let name = acp.mcp_servers.iter().find(|s| s["id"] == json!(id)).and_then(|s| s["name"].as_str()).unwrap_or_default().to_owned();
+                let name = acp.mcp_servers.iter().find(|s| s["id"] == json!(id)).map(|s| self.app_name(s)).unwrap_or_default().to_owned();
                 self.toasts.push(self.now, ui::overlay::ToastKind::Success, format!("Connected to {name}"), None);
             }
         }
         match action {
             Some(action) if ok => self.mcp_action_landed(action),
-            Some(Action::Add(_) | Action::Edit) => self.mcp_dialog_settled(),
+            Some(Action::Add { .. } | Action::Edit) => self.mcp_dialog_settled(),
             Some(Action::Install) => self.install_saved(false),
             _ => {}
         }
