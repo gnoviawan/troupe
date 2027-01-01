@@ -449,6 +449,16 @@ class UpdaterTest {
     }
 
     @Test
+    fun aJobComesBackForADownloadThePersonWalkedAwayFrom() = test {
+        val app = App(this)
+        app.github.slow = true
+        app.opens()
+        app.leaves()
+        assertEquals(Update.Downloading(new), app.update)
+        assertEquals(1, app.phone.comebacks)
+    }
+
+    @Test
     fun aDownloadThatIsStoppedLeavesNothing() = test {
         val app = App(this)
         app.github.slow = true

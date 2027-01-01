@@ -41,7 +41,8 @@ internal class Updater(
             phone.plan(memory.read().automatic)
             step { resting() }
             // Until it was on the screen, a job started the app, and that job does the looking.
-            phone.inFront.dropWhile { !it }.collect { inFront -> if (inFront) byItself() else left() }
+            // The person can leave while it downloads.
+            phone.inFront.dropWhile { !it }.collect { inFront -> if (inFront) launch { byItself() } else left() }
         }
     }
 
