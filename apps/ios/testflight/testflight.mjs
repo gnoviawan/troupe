@@ -4,6 +4,7 @@ import { appendFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { AppleError, createClient, readKey } from './apple.mjs'
 import { appChanges, hasCommit, notesTitle, whatToTest } from './notes.mjs'
+import { refusedKey, wrongShapes } from './secrets.mjs'
 
 const BUNDLE_ID = 'dev.usetroupe.ios'
 const EXTERNAL_GROUP = 'Nightly'
@@ -35,11 +36,18 @@ export class Problem extends Error {}
 
 /** `io` holds everything that reaches outside: env, fetch, now, sleep, say, git. */
 export function connect(io) {
-  const secret = (name) => (io.env[name] ?? '').trim()
-  return createClient(
-    { keyId: secret('ASC_KEY_ID'), issuerId: secret('ASC_ISSUER_ID'), p8: secret('ASC_KEY_P8') },
-    io
-  )
+  const { keyId, issuerId, p8 } = secretsOf(io)
+  return createClient({ keyId, issuerId, p8 }, io)
+}
+
+function secretsOf({ env }) {
+  const secret = (name) => (env[name] ?? '').trim()
+  return {
+    keyId: secret('ASC_KEY_ID'),
+    issuerId: secret('ASC_ISSUER_ID'),
+    p8: secret('ASC_KEY_P8'),
+    teamId: secret('APPLE_TEAM_ID')
+  }
 }
 
 /**
@@ -64,9 +72,14 @@ export async function check(io, { registerBundleId = false } = {}) {
     return null
   }
 
+  const shapes = wrongShapes(secretsOf(io))
+  const nameWrongShapes = () => {
+    for (const [name, text] of Object.entries(shapes)) missing(`a usable ${name}: ${text}.`)
+  }
   try {
     readKey(io.env.ASC_KEY_P8.trim())
   } catch {
+    nameWrongShapes()
     missing(
       'a usable ASC_KEY_P8. It must be the whole text of the .p8 file, with its BEGIN and END lines.'
     )
@@ -79,7 +92,18 @@ export async function check(io, { registerBundleId = false } = {}) {
     app = await findApp(apple)
   } catch (error) {
     if (!(error instanceof AppleError) || error.status >= 500) throw error
-    missing(explain(error))
+    if (error.status !== 401) {
+      missing(explain(error))
+      return null
+    }
+    nameWrongShapes()
+    // Without a real Key ID there is nothing more to ask Apple.
+    const asIndividual = shapes.ASC_KEY_ID ? 'refused' : await tryAsIndividualKey(io)
+    if (asIndividual === 'refused' && Object.keys(shapes).length) {
+      note('Apple refuses the key. Correct the above and run the check again.')
+    } else {
+      missing(refusedKey(asIndividual))
+    }
     return null
   }
   ok('Apple accepts the key.')
@@ -119,6 +143,19 @@ export async function check(io, { registerBundleId = false } = {}) {
     )
   }
   return ready ? app : null
+}
+
+/** Reads the same list once more, with the token that Apple wants for an individual key. */
+async function tryAsIndividualKey(io) {
+  const { keyId, p8 } = secretsOf(io)
+  try {
+    await findApp(createClient({ keyId, p8 }, io))
+    return 'accepted'
+  } catch (error) {
+    if (!(error instanceof AppleError)) return 'unclear'
+    // Apple knows the key when it says what the key may not do.
+    return { 401: 'refused', 403: 'accepted' }[error.status] ?? 'unclear'
+  }
 }
 
 async function noteExternalTesting(apple, app, note) {
