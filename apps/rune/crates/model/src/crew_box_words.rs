@@ -90,21 +90,20 @@ pub fn other_chat(name: &str, state: Chat) -> String {
 }
 
 /// Under a group's box. `named` are the people the draft names, else `hears` says who gets it. `busy`
-/// are those of them who work now. Where everybody hears it they only read it after that.
+/// are those of them who work now. Where everybody hears it they only read it when they are free.
 #[must_use]
 pub fn group(named: &[&str], hears: Hears<'_>, busy: &[&str], paused: bool) -> String {
     let goes = match (named, hears) {
         ([], Hears::Nobody) => return format!("Nobody gets this yet. {NAME_SOMEBODY}"),
-        ([], Hears::Everyone) => "Everyone reads it, and whoever it fits answers".to_owned(),
+        ([], Hears::Everyone) if busy.is_empty() => "Everyone reads it, and whoever it fits answers".to_owned(),
+        ([], Hears::Everyone) => format!("Everyone reads it, {} when free", who(busy)),
         ([], Hears::Lead(lead)) => format!("{lead} picks who answers"),
         _ => format!("Goes to {}", name_list(named)),
     };
-    let heard = is_heard(named, hears);
     let wait = match busy {
         [] => None,
-        [one] if heard => Some(format!("{one} is busy and reads it after that.")),
+        _ if is_heard(named, hears) => None,
         [one] => Some(format!("{one} is busy and gets to it after that.")),
-        more if heard => Some(format!("{} are busy and read it after that.", who(more))),
         more => Some(format!(
             "{} are busy and get to it after that.",
             who(more)

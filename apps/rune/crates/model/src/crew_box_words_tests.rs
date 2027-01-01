@@ -100,11 +100,11 @@ fn where_everybody_reads_it_nobody_is_said_to_pick() {
     assert_eq!(line(&[], &[]), "Everyone reads it, and whoever it fits answers");
     assert_eq!(
         line(&[], &["Raka"]),
-        "Everyone reads it, and whoever it fits answers. Raka is busy and reads it after that."
+        "Everyone reads it, Raka when free"
     );
     assert_eq!(
         line(&[], &["Raka", "Mia", "Bima", "Leo"]),
-        "Everyone reads it, and whoever it fits answers. 4 teammates are busy and read it after that."
+        "Everyone reads it, 4 teammates when free"
     );
     // A name in it makes it a message to them alone.
     assert_eq!(
