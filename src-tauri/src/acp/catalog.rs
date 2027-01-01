@@ -142,7 +142,9 @@ pub struct InstalledCatalogInfo {
     pub args: Vec<String>,
     /// The installed manifest version — what the user actually runs. Clients
     /// detect per-agent updates by comparing this against the registry version.
-    pub version: String,
+    /// Absent for a program Troupe does not update.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
 }
 
 /// One resolved catalog entry. Carries identity + distribution metadata +
@@ -242,6 +244,10 @@ struct CachedCatalog {
 /// `refresh=true` force-refresh invalidates the cache and re-probes.
 const PROBE_TTL: Duration = Duration::from_secs(60);
 
+/// A probe cache slot: when the probe ran, plus its hit (`Some`) or miss
+/// (`None`) result.
+type TimedProbeCache<T> = Mutex<Option<(Instant, Option<T>)>>;
+
 /// Minimum interval between non-forced CDN snapshot fetch attempts after a
 /// failure (1h). Bounds the offline stall: without it, each probe-cache
 /// expiry would block up to the 15s fetch timeout before the stale fallback.
@@ -334,7 +340,12 @@ pub struct AcpCatalogService {
     /// means the last probe found no v2 binary. Shares [`PROBE_TTL`] with the
     /// catalog probe cache so a catalog list does not spawn `--version` on
     /// every call.
-    opencode_probe: Mutex<Option<(Instant, Option<PathBuf>)>>,
+    opencode_probe: TimedProbeCache<PathBuf>,
+    /// Cached Antigravity CLI probe (PATH, then install folders). `None` inside
+    /// the slot means it found no `agy` with an `acp` subcommand. Shares
+    /// [`PROBE_TTL`] with the catalog probe cache so a catalog list does not
+    /// spawn `--version` on every call.
+    antigravity_probe: TimedProbeCache<PathBuf>,
     forced_snapshot_fetch: ForcedSnapshotFetch,
     overlay: TroupeOverlayService,
 }
@@ -382,6 +393,7 @@ impl AcpCatalogService {
             snapshot_fetch: snapshot_fetcher(production_snapshot_delegate),
             snapshot_fetch_gate: Mutex::new(None),
             opencode_probe: Mutex::new(None),
+            antigravity_probe: Mutex::new(None),
             forced_snapshot_fetch: ForcedSnapshotFetch::default(),
         }))
     }
@@ -417,6 +429,10 @@ impl AcpCatalogService {
                     return Ok(cached.catalog.clone());
                 }
             }
+        } else {
+            // "Check again" after installing a CLI must look for it again.
+            *self.opencode_probe.lock() = None;
+            *self.antigravity_probe.lock() = None;
         }
         // Slow path: re-probe + re-compute + re-cache.
         self.spawn_overlay_refresh();
@@ -489,6 +505,48 @@ impl AcpCatalogService {
             }
         };
         let mut guard = self.opencode_probe.lock();
+        *guard = Some((Instant::now(), probed.clone()));
+        probed
+    }
+
+    /// When the `antigravity-acp` agent has no Troupe-managed install, attach
+    /// a local Antigravity CLI (1.5.0+, `agy acp`) found on PATH or in a known
+    /// install folder. A managed install already in `installed` wins and this
+    /// probe does not run.
+    pub async fn apply_external_antigravity(&self, catalog: &mut AcpCatalog) {
+        let needs_probe = catalog
+            .agents
+            .iter()
+            .any(|agent| agent.id == "antigravity-acp" && agent.installed.is_none());
+        if !needs_probe {
+            return;
+        }
+        let binary = self.cached_external_antigravity().await;
+        apply_external_antigravity_binary(catalog, binary.as_deref());
+    }
+
+    async fn cached_external_antigravity(&self) -> Option<PathBuf> {
+        {
+            let guard = self.antigravity_probe.lock();
+            if let Some((probed_at, cached)) = guard.as_ref() {
+                if probed_at.elapsed() < PROBE_TTL {
+                    return cached.clone();
+                }
+            }
+        }
+        let probed = match tokio::task::spawn_blocking(
+            crate::acp::antigravity_cli::probe_external_antigravity_cli,
+        )
+        .await
+        {
+            Ok(path) => path,
+            Err(_) => {
+                log::warn!("[acp-catalog] antigravity probe task failed");
+                tracing::warn!("[acp-catalog] antigravity probe task failed");
+                None
+            }
+        };
+        let mut guard = self.antigravity_probe.lock();
         *guard = Some((Instant::now(), probed.clone()));
         probed
     }
@@ -1163,7 +1221,35 @@ pub(crate) fn apply_external_opencode_binary(catalog: &mut AcpCatalog, binary: O
     agent.installed = Some(InstalledCatalogInfo {
         command: binary.to_string_lossy().into_owned(),
         args: vec!["acp".to_string()],
-        version,
+        version: Some(version),
+    });
+}
+
+/// Fill the `antigravity-acp` catalog row from a local Antigravity CLI.
+///
+/// A row that already has `installed` (the Troupe install manifest) is left
+/// alone. `binary == None` leaves an install-required row unchanged. No
+/// version is reported: the CLI updates itself, and an update offer would
+/// replace it with the registry's build, which can be older.
+pub(crate) fn apply_external_antigravity_binary(catalog: &mut AcpCatalog, binary: Option<&Path>) {
+    let Some(binary) = binary else {
+        return;
+    };
+    let Some(agent) = catalog
+        .agents
+        .iter_mut()
+        .find(|agent| agent.id == "antigravity-acp")
+    else {
+        return;
+    };
+    if agent.installed.is_some() {
+        return;
+    }
+    agent.status = SupportedAcpAgentStatus::Ready;
+    agent.installed = Some(InstalledCatalogInfo {
+        command: binary.to_string_lossy().into_owned(),
+        args: vec!["acp".to_string()],
+        version: None,
     });
 }
 
@@ -1225,7 +1311,7 @@ pub fn overlay_installed(
             agent.installed = Some(InstalledCatalogInfo {
                 command: inst.command.clone(),
                 args: inst.args.clone(),
-                version: inst.version.clone(),
+                version: Some(inst.version.clone()),
             });
         }
     }
