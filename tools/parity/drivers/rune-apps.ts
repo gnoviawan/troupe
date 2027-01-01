@@ -84,6 +84,7 @@ export const RUNE_SHELL_SURFACES: ReadonlySet<string> = new Set([
   'rail.project-list',
   'rail.collapse',
   'rail.section-fold',
+  'rail.collapse-sections',
   'rail.view-menu',
   'rail.view-filtered-empty',
   'rail.project-menu',

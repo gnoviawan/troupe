@@ -169,6 +169,16 @@ fn launches_derive_npx_then_uvx_then_the_platform_binary() {
     assert!(matches!(derive_agent_config(&binary, "linux-x86_64"), Derived::NeedsInstall { archive_url: Some(ref url), .. } if url == "https://x/c.tar.gz?sig=1"));
     assert!(matches!(derive_agent_config(&binary, "darwin-aarch64"), Derived::NeedsInstall { archive_url: None, .. }), "http is not an archive");
     assert_eq!(derive_agent_config(&binary, "windows-x86_64"), Derived::Unavailable);
+    // #3114: the registry ships some agents as the executable itself.
+    let url_for = |cmd: &str, archive: &str| match derive_agent_config(&agent("d", "1", json!({ "binary": { "p": { "cmd": cmd, "archive": archive } } })), "p") {
+        Derived::NeedsInstall { archive_url, .. } => archive_url,
+        other => panic!("a binary: {other:?}"),
+    };
+    let exe = "https://x/windows-x64/cli_windows_x64.exe";
+    assert_eq!(url_for("./cli_windows_x64.exe", exe).as_deref(), Some(exe));
+    for (cmd, archive) in [("./goose", "https://x/goose.tar.bz2"), ("./agent.exe", "https://x/setup.exe"), ("./muse", "https://x/download/"), ("./a.exe", "http://x/a.exe")] {
+        assert_eq!(url_for(cmd, archive), None, "{archive} for {cmd}");
+    }
     assert_eq!(registry_os("macos"), "darwin");
     assert_eq!(platform_arch(&json!({ "host": { "os": "macos", "arch": "aarch64" } })).as_deref(), Some("darwin-aarch64"));
 }

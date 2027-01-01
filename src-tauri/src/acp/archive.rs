@@ -19,7 +19,8 @@
 //!   install root post-extract.
 //! - `mark_spawnables_in_tree` restores the executable bit by magic-number
 //!   sniff (zip extracts often land as `0644`).
-//! - Archive-format allowlist: `.zip` / `.tar.gz` / `.tgz` only.
+//! - Download-format allowlist ([`DownloadKind`]): `.zip` / `.tar.gz` / `.tgz`,
+//!   or the agent's own executable.
 
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
@@ -69,6 +70,33 @@ pub(crate) fn normalize_cmd_path(cmd: &str) -> PathBuf {
         .or_else(|| trimmed.strip_prefix(".\\"))
         .unwrap_or(trimmed);
     Path::new(stripped).to_path_buf()
+}
+
+/// What a registry target's `archive` URL downloads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DownloadKind {
+    /// A `.zip` / `.tar.gz` / `.tgz` to extract.
+    Archive,
+    /// The agent's executable itself, not packed (Google Antigravity on
+    /// Windows ships `cli_windows_x64.exe` this way).
+    Executable,
+}
+
+/// Classify a registry target's download, or `None` when the host cannot
+/// install it. A URL counts as the executable only when its file name is
+/// exactly `cmd`, so an unsupported archive (`goose.tar.bz2` for `./goose`)
+/// is never installed as a program.
+pub(crate) fn download_kind(url: &str, cmd: &str) -> Option<DownloadKind> {
+    if !url.starts_with("https://") {
+        return None;
+    }
+    let path = url.split(['?', '#']).next().unwrap_or(url);
+    let lower = path.to_ascii_lowercase();
+    if lower.ends_with(".zip") || lower.ends_with(".tar.gz") || lower.ends_with(".tgz") {
+        return Some(DownloadKind::Archive);
+    }
+    let file_name = path.rsplit('/').next().filter(|name| !name.is_empty())?;
+    (normalize_cmd_path(cmd) == Path::new(file_name)).then_some(DownloadKind::Executable)
 }
 
 /// Validate that `cmd` resolves to a regular file inside `root` after
@@ -361,7 +389,13 @@ pub(crate) async fn stage_archive(
     file.flush().map_err(|e| e.to_string())?;
     drop(file);
 
-    extract_archive(&archive_path, staging)?;
+    match download_kind(archive_url, cmd) {
+        Some(DownloadKind::Executable) => {
+            std::fs::rename(&archive_path, staging.join(normalize_cmd_path(cmd)))
+                .map_err(|e| format!("stage executable: {e}"))?;
+        }
+        Some(DownloadKind::Archive) | None => extract_archive(&archive_path, staging)?,
+    }
     // Validate the cmd resolves to a regular file inside the staging dir.
     let staged_program = resolve_cmd_in_root(staging, cmd)?;
     mark_executable(&staged_program);

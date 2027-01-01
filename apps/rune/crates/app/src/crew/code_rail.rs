@@ -25,6 +25,7 @@ impl State {
         if !self.crew_ui.place_loaded || self.crew_ui.collapse_pending {
             return;
         }
+        self.rail.reopen_sections.clear();
         let previous = self.crew.code_rail_collapsed;
         self.crew.code_rail_collapsed = !previous;
         log::info!(
