@@ -70,6 +70,29 @@ final class AppTests: XCTestCase {
             rest(2)
             try picture("11-home-again")
         }
+        step("under") {
+            try press("Add dark mode to settings, ")
+            try need("at sunset too", within: 20)
+            rest(1)
+            // The menu of a message.
+            part("at sunset too").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 1)
+            try need("Copy as Markdown")
+            try covered("Chat menu")
+            try picture("10-message-menu")
+            swipeBack()
+            try need("Chat menu")
+            rest(1)
+            // The sheet of the models, from the open composer.
+            try press("Message")
+            try press("Claude Code")
+            try need("More agents")
+            try covered("Chat menu")
+            swipeBack()
+            try need("Chat menu")
+            rest(1)
+            swipeBack()
+            try need("Search chats")
+        }
         step("draft") {
             try press("Add dark mode to settings, ")
             try press("Message")
@@ -94,6 +117,7 @@ final class AppTests: XCTestCase {
             _ = find("Appearance")
             try press("Appearance")
             try need("Same as the phone")
+            try covered("This phone")
             rest(1)
             try press("Light")
             rest(1.5)
@@ -262,6 +286,11 @@ final class AppTests: XCTestCase {
 
     private func need(_ words: String, within seconds: TimeInterval = 6) throws {
         guard part(words).waitForExistence(timeout: seconds) else { throw Missing(words: words) }
+    }
+
+    /// What VoiceOver reads is what this test finds, so it may find nothing of what lies under a sheet.
+    private func covered(_ words: String) throws {
+        guard part(words).waitForNonExistence(timeout: 3) else { throw Missing(words: "a cover over \"\(words)\"") }
     }
 
     /// Puts a finger on what is called [words], or else on what says them. Its place and not the element, since

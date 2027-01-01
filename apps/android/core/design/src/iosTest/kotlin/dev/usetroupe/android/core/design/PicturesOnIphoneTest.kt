@@ -3,6 +3,7 @@ package dev.usetroupe.android.core.design
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.unit.IntSize
+import kotlin.io.encoding.Base64
 import kotlin.math.abs
 import kotlin.random.Random
 import kotlin.test.Test
@@ -90,6 +91,34 @@ class PicturesOnIphoneTest {
         assertNull(decodeSampledImage(byteArrayOf(1, 2, 3), 64))
         assertNull(decodeSampledImage(ByteArray(0), 64))
         assertNull(pictureSize("words".encodeToByteArray()))
+    }
+
+    /** Whole, each takes 256 MB. The app has room for that once, and the loader unpacks two at a time. */
+    @Test
+    fun theLargestPictureOfAReplyFitsInMemory() {
+        val files = listOf(EncodedImageFormat.PNG, EncodedImageFormat.JPEG).associateWith { file(8000, 8000, it) } + (EncodedImageFormat.WEBP to solidWebp(8000, 8000))
+        for ((format, file) in files) {
+            for (side in listOf(1024, 2048)) {
+                val (picture, peak) = memoryOf { decodePicture(file, side) }
+                println("a $format of 8000 x 8000 at $side took at most ${peak shr 20} MB")
+                assertEquals(side to side, assertNotNull(picture, "$format").let { it.width to it.height })
+                assertTrue(peak < 400L shl 20, "$format at $side took ${peak shr 20} MB")
+            }
+        }
+    }
+
+    @Test
+    fun aPictureOfAGigabyteIsRefused() {
+        assertNotNull(decodePicture(solidWebp(4000, 3000), 1024))
+        assertNull(decodePicture(solidWebp(16_384, 16_384), 1024))
+    }
+
+    /** One colour: 32 bytes at any size. */
+    private fun solidWebp(width: Int, height: Int): ByteArray {
+        val file = Base64.decode("UklGRhgAAABXRUJQVlA4TAwAAAAv////H6hZ/wvQ/wA=")
+        val sides = (width - 1) or ((height - 1) shl 14) or (1 shl 28)
+        repeat(4) { file[21 + it] = (sides shr (8 * it)).toByte() }
+        return file
     }
 
     /** 32 bytes can name a picture of a gigabyte. */

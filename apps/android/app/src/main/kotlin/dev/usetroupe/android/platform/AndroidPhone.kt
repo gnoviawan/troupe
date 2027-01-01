@@ -76,7 +76,7 @@ internal class AndroidPhone(private val activity: ComponentActivity) : Phone {
     override fun closeSignIn() = activity.startActivity(MainActivity.inFront(activity))
 
     /** The background is the theme's, or a scrim. */
-    override fun followTheme(darkStatusBar: Boolean, darkNavigationBar: Boolean) {
+    override fun followTheme(dark: Boolean, darkStatusBar: Boolean, darkNavigationBar: Boolean) {
         fun bar(dark: Boolean) = if (dark) SystemBarStyle.dark(Color.TRANSPARENT) else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
         activity.enableEdgeToEdge(statusBarStyle = bar(darkStatusBar), navigationBarStyle = bar(darkNavigationBar))
     }

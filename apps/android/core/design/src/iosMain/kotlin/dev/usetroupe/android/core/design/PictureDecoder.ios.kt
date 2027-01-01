@@ -17,6 +17,7 @@ import platform.CoreFoundation.CFDataCreate
 import platform.CoreFoundation.CFDictionaryAddValue
 import platform.CoreFoundation.CFDictionaryCreateMutable
 import platform.CoreFoundation.CFRelease
+import platform.CoreFoundation.CFRetain
 import platform.CoreFoundation.kCFBooleanTrue
 import platform.CoreFoundation.kCFTypeDictionaryKeyCallBacks
 import platform.CoreFoundation.kCFTypeDictionaryValueCallBacks
@@ -39,6 +40,7 @@ import platform.ImageIO.CGImageSourceCopyPropertiesAtIndex
 import platform.ImageIO.CGImageSourceCreateIncremental
 import platform.ImageIO.CGImageSourceCreateThumbnailAtIndex
 import platform.ImageIO.CGImageSourceCreateWithData
+import platform.ImageIO.CGImageSourceGetType
 import platform.ImageIO.CGImageSourceRef
 import platform.ImageIO.CGImageSourceUpdateData
 import platform.ImageIO.kCGImageSourceCreateThumbnailFromImageAlways
@@ -47,6 +49,13 @@ import platform.ImageIO.kCGImageSourceThumbnailMaxPixelSize
 
 /** A drawing runs to its end here, with up to six layers ([skiaSvg]): 25 MB at this size, 100 MB at twice that. */
 internal actual val mostSvgPx = 1024
+
+/**
+ * ImageIO unpacks a JPEG small from the start, and any other picture whole first: 32 bytes can name one of a gigabyte.
+ * 64 million pixels take 256 MB. Every photo of a phone and a picture of a very long page have fewer.
+ */
+private const val MOST_PIXELS = 64_000_000L
+private const val MOST_JPEG_PIXELS = 4 * MOST_PIXELS
 
 internal actual fun pictureSize(head: ByteArray): IntSize? = head.asPicture(read = ::statedSize) ?: head.asPicture(whole = false, ::statedSize)
 
@@ -65,6 +74,9 @@ private fun statedSize(source: CGImageSourceRef): IntSize? {
 
 /** ImageIO reads what the phone's own photos are in, HEIC too, and makes them small while it unpacks them. */
 actual fun decodeSampledImage(bytes: ByteArray, maxPx: Int): ImageBitmap? = bytes.asPicture { source ->
+    val size = statedSize(source) ?: return@asPicture null
+    val isJpeg = CFBridgingRelease(CFRetain(CGImageSourceGetType(source))) == "public.jpeg"
+    if (size.width.toLong() * size.height > if (isJpeg) MOST_JPEG_PIXELS else MOST_PIXELS) return@asPicture null
     val options = CFDictionaryCreateMutable(null, 3, kCFTypeDictionaryKeyCallBacks.ptr, kCFTypeDictionaryValueCallBacks.ptr)
     val longEdge = CFBridgingRetain(NSNumber(int = maxPx))
     CFDictionaryAddValue(options, kCGImageSourceCreateThumbnailFromImageAlways, kCFBooleanTrue)
