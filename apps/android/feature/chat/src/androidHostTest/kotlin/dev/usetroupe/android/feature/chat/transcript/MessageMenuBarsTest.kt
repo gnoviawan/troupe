@@ -18,6 +18,7 @@ import androidx.core.view.WindowInsetsCompat
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.sheet.SheetLayer
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -37,8 +38,9 @@ class MessageMenuBarsTest {
     private val clock = 32.dp
     private val navigation = 48.dp
 
-    /** Opens the menu of the message that says [words], keeps its picture, and gives the top of its first row. */
-    private fun menuTop(name: String, words: String, vararg rows: TranscriptRow): Dp {
+    /** Opens the menu of the message that says [words], and gives the top of its first row without the bars and with them. */
+    private fun menuTops(name: String, words: String, vararg rows: TranscriptRow): Pair<Dp, Dp> {
+        fun top() = composeRule.onNodeWithText("Copy").getUnclippedBoundsInRoot().top
         lateinit var view: View
         composeRule.setContent {
             view = LocalView.current
@@ -48,6 +50,9 @@ class MessageMenuBarsTest {
                 }
             }
         }
+        composeRule.onNodeWithText(words, substring = true).performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        val before = top()
         composeRule.runOnUiThread {
             fun px(dp: Dp) = (dp.value * view.resources.displayMetrics.density).toInt()
             ViewCompat.dispatchApplyWindowInsets(
@@ -58,10 +63,9 @@ class MessageMenuBarsTest {
                     .build(),
             )
         }
-        composeRule.onNodeWithText(words, substring = true).performTouchInput { longClick() }
         composeRule.waitForIdle()
         composeRule.onRoot().captureRoboImage("build/outputs/roborazzi/menu-bars/$name.png")
-        return composeRule.onNodeWithText("Copy").getUnclippedBoundsInRoot().top
+        return before to top()
     }
 
     private fun reply(key: String, paragraphs: Int) =
@@ -69,12 +73,14 @@ class MessageMenuBarsTest {
 
     @Test
     fun besideAnAnswerTallerThanThePage() {
-        val top = menuTop("tall", "Part 24 of long", reply("long", 24))
-        assertTrue("the first row is at $top", top >= clock)
+        val (before, after) = menuTops("tall", "Part 24 of long", reply("long", 24))
+        assertTrue("without bars the first row is at $before", before < clock)
+        assertTrue("the first row is at $after", after >= clock)
     }
 
     @Test
-    fun aboveAShortAnswer() {
-        menuTop("fits", "Part 1 of short", reply("long", 8), reply("short", 1))
+    fun aboveAShortAnswerItStaysWhereItWas() {
+        val (before, after) = menuTops("fits", "Part 1 of short", reply("long", 8), reply("short", 1))
+        assertEquals(before, after)
     }
 }

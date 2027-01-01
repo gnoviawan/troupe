@@ -303,9 +303,9 @@ internal data class MenuPosition(val x: Int, val y: Int)
 
 /**
  * v2 G1 places the menu above the message on its side (a prompt's menu at the end, a reply's at
- * the start), [margin] from the edge. Without room above it opens below; without room either way
- * it is clamped into the layer. It never lies behind the clock ([topBar]) or the navigation ([bottomBar]).
- * With no known [message] it centres.
+ * the start), [margin] from the edge. Without room above it opens below. Without room either way it
+ * goes over the message, no further than it must to stay clear of the clock ([topBar]) and the
+ * navigation ([bottomBar]). With no known [message] it centres.
  */
 internal fun menuPosition(
     layoutWidth: Int,
@@ -329,7 +329,10 @@ internal fun menuPosition(
     val y = when {
         above >= minY -> above
         below <= maxY -> below
-        else -> above.coerceIn(minY.coerceAtMost(maxY), maxY)
+        else -> {
+            val onlyTheBarIsInTheWay = above < margin && below + menuHeight <= layoutHeight - margin
+            (if (onlyTheBarIsInTheWay) below else above).coerceIn(minY.coerceAtMost(maxY), maxY)
+        }
     }
     return MenuPosition(x, y)
 }
