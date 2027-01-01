@@ -421,7 +421,9 @@ function handle({ id, method, params, result, error }: Message): void {
     case 'session/prompt': {
       const text = JSON.stringify(p.prompt)
       const marked = CHATS[/\[TOUR:(\w+)\]/.exec(text)?.[1] ?? '']
-      const chat = marked ?? [ASKED, ASKED_LARGE, ...Object.values(CHATS)].find(({ you }) => text.includes(you))
+      const chat =
+        marked ??
+        [ASKED, ASKED_LARGE, ...Object.values(CHATS)].find(({ you }) => text.includes(you))
       turns.set(sessionId, id)
       const steps = chat?.steps ?? [{ say: 'Done. The change is small and the tests pass.' }]
       play(sessionId, steps).catch((failure) => {
