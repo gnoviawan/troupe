@@ -324,7 +324,7 @@ final class AppTests: XCTestCase {
             ("home-hold", { try self.home(); self.part("Add dark mode to settings, ").press(forDuration: 1); try self.need("Pin") }),
             ("c-chat", { try self.chat("Add dark mode to settings", says: "Settings has a theme switch") }),
             ("c-chat-open", { try self.chat("Add dark mode to settings", says: "Settings has a theme switch"); try self.press("Message") }),
-            ("c-model", { try self.chat("Add dark mode to settings", says: "Settings has a theme switch"); try self.press("Message"); try self.press("Claude Code"); try self.need("More agents") }),
+            ("c-model", { try self.chat("Add dark mode to settings", says: "Settings has a theme switch"); try self.press("Message"); try self.press("Model, "); try self.need("More agents") }),
             ("p-skills", { try self.chat("Add dark mode to settings", says: "Settings has a theme switch"); try self.press("Add to chat"); try self.press("Skills and commands"); try self.need("/review") }),
             ("c-work", { try self.chat("Rate limit the upload route", says: "The route has no user"); try self.need("Step 3 of 6") }),
             ("c-limit", { try self.chat("Billing webhook retries", says: "The timeout starts a retry"); try self.need("Other agent") }),
