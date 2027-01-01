@@ -22,10 +22,18 @@ import {
   type SavedHost,
   savedHostsStore
 } from '../saved-hosts'
+import { __resetServerCapabilityCache } from '../tauri-runtime'
 import { authHeader, clearWebAuthToken, setWebAuthToken } from '../web-auth-token'
 import { WebStoreSocket } from '../web-persistence-api'
 import { WebTerminalClient } from '../web-terminal-api'
 
+// Real signing runs on other threads, in real time, while these tests step a fake clock: on a busy
+// machine the clock passed the handshake's limit first.
+vi.mock('../device-credential', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../device-credential')>()),
+  generateDeviceKey: async () => ({ privateKey: {} as CryptoKey, publicSpki: 'device-spki' }),
+  signDeviceChallenge: async () => 'signature'
+}))
 vi.mock('../device-credential-store', () => {
   const records = new Map<string, unknown>()
   return {
@@ -51,6 +59,20 @@ vi.mock('@/lib/web-protocol-reload', () => ({
 }))
 
 const originalLocation = window.location
+const nextTurn = globalThis.setImmediate
+
+/** Waits until `check` passes, for turns of the event loop and not for time: no clock is involved. */
+async function soon(check: () => void): Promise<void> {
+  for (let turn = 0; turn < 200; turn += 1) {
+    try {
+      check()
+      return
+    } catch {
+      await new Promise((resolve) => nextTurn(resolve))
+    }
+  }
+  check()
+}
 
 function stubOrigin(href: string): void {
   const url = new URL(href)
@@ -108,6 +130,7 @@ beforeEach(() => {
   __resetHostAuthenticationForTesting()
   __resetSavedHostsForTesting()
   __resetPageHostForTesting()
+  __resetServerCapabilityCache()
   stubOrigin('https://host-a.example.com/')
   // Host A served this page: its socket on the page origin authenticated as host A. Without it,
   // which tests ran first decided whether the page-origin /health lookup was still pending.
@@ -123,6 +146,9 @@ afterEach(() => {
   __resetHostAuthenticationForTesting()
   __resetSavedHostsForTesting()
   __resetPageHostForTesting()
+  // Each route change, the resets above too, asks the page's `/health` whether the server takes
+  // writes, and asks again on a timer. Left running, it did so in a later test.
+  __resetServerCapabilityCache()
   Object.defineProperty(window, 'location', { configurable: true, value: originalLocation })
 })
 
@@ -216,14 +242,12 @@ describe('saved-host transport routing after switchHost reload', () => {
       WebSocketImpl: RecordingWebSocket as unknown as typeof WebSocket
     })
     const storeConnect = Promise.all([storeSocket.connect(), storeSocket.connect()])
-    await vi.waitFor(() =>
-      expect(RecordingWebSocket.instances.length).toBeGreaterThan(countBeforeStore)
-    )
+    await soon(() => expect(RecordingWebSocket.instances.length).toBeGreaterThan(countBeforeStore))
     expect(RecordingWebSocket.instances.length).toBe(countBeforeStore + 1)
     const storeWs = RecordingWebSocket.instances.at(-1)!
     expect(storeWs.url).toBe('wss://host-b.example.com/ws')
     storeWs.onopen?.()
-    await vi.waitFor(() => expect(storeWs.sent.length).toBeGreaterThan(0))
+    await soon(() => expect(storeWs.sent.length).toBeGreaterThan(0))
     expect(storeWs.sent[0]).not.toContain('host-a-secret')
     const authFrame = JSON.parse(storeWs.sent[0]) as { id: string }
     storeWs.onmessage?.({
@@ -239,13 +263,11 @@ describe('saved-host transport routing after switchHost reload', () => {
       RecordingWebSocket as unknown as typeof WebSocket
     )
     const termConnect = terminalClient.connect()
-    await vi.waitFor(() =>
-      expect(RecordingWebSocket.instances.length).toBeGreaterThan(countBeforeTerm)
-    )
+    await soon(() => expect(RecordingWebSocket.instances.length).toBeGreaterThan(countBeforeTerm))
     const termWs = RecordingWebSocket.instances.at(-1)!
     expect(termWs.url).toBe('wss://host-b.example.com/terminal/ws')
     termWs.onopen?.()
-    await vi.waitFor(() => expect(termWs.sent.length).toBeGreaterThan(0))
+    await soon(() => expect(termWs.sent.length).toBeGreaterThan(0))
     expect(termWs.sent[0]).not.toContain('host-a-secret')
     const termAuth = JSON.parse(termWs.sent[0]) as { id: string }
     termWs.onmessage?.({
@@ -388,7 +410,7 @@ describe('saved-host transport routing after switchHost reload', () => {
     })
 
     const connectPromise = transport.connect()
-    await vi.waitFor(() => expect(RecordingWebSocket.instances.length).toBe(1))
+    await soon(() => expect(RecordingWebSocket.instances.length).toBe(1))
     const ws = RecordingWebSocket.instances[0]
     expect(ws.url).toBe('ws://127.0.0.1:8188/ws')
     expect(routeProbe).not.toHaveBeenCalled()
@@ -412,7 +434,7 @@ describe('saved-host transport routing after switchHost reload', () => {
         }
       })
     })
-    await vi.waitFor(() => expect(ws.sent.length).toBeGreaterThan(0))
+    await soon(() => expect(ws.sent.length).toBeGreaterThan(0))
     const authFrame = JSON.parse(ws.sent[0]) as { id: string }
     ws.onmessage?.({
       data: JSON.stringify({
@@ -600,7 +622,7 @@ describe('saved-host transport routing after switchHost reload', () => {
       WebSocketImpl: RecordingWebSocket as unknown as typeof WebSocket
     })
     const connectPromise = transport.connect()
-    await vi.waitFor(() => expect(RecordingWebSocket.instances.length).toBe(1))
+    await soon(() => expect(RecordingWebSocket.instances.length).toBe(1))
     const ws = RecordingWebSocket.instances[0]
     ws.onopen?.()
     ws.onmessage?.({
@@ -621,7 +643,7 @@ describe('saved-host transport routing after switchHost reload', () => {
         }
       })
     })
-    await vi.waitFor(() => expect(ws.sent.length).toBeGreaterThan(0))
+    await soon(() => expect(ws.sent.length).toBeGreaterThan(0))
     const authFrame = JSON.parse(ws.sent[0]) as { id: string }
     ws.onmessage?.({
       data: JSON.stringify({
@@ -692,7 +714,7 @@ describe('saved-host transport routing after switchHost reload', () => {
           }
         })
       })
-      await vi.waitFor(() => expect(ws.sent.length).toBeGreaterThan(0))
+      await soon(() => expect(ws.sent.length).toBeGreaterThan(0))
       const authFrame = JSON.parse(ws.sent[0]) as { id: string }
       ws.onmessage?.({
         data: JSON.stringify({
@@ -707,7 +729,7 @@ describe('saved-host transport routing after switchHost reload', () => {
     }
 
     const connectPromise = transport.connect()
-    await vi.waitFor(() => expect(RecordingWebSocket.instances.length).toBe(1))
+    await soon(() => expect(RecordingWebSocket.instances.length).toBe(1))
     await authenticateInstance(RecordingWebSocket.instances[0])
     await connectPromise
     expect(transport.getConnectionState()).toBe('connected')
@@ -799,7 +821,7 @@ describe('saved-host transport routing after switchHost reload', () => {
           }
         })
       })
-      await vi.waitFor(() => expect(ws.sent.length).toBeGreaterThan(0))
+      await soon(() => expect(ws.sent.length).toBeGreaterThan(0))
       const authFrame = JSON.parse(ws.sent[0]) as { id: string }
       ws.onmessage?.({
         data: JSON.stringify({
@@ -814,7 +836,7 @@ describe('saved-host transport routing after switchHost reload', () => {
     }
 
     const connectPromise = transport.connect()
-    await vi.waitFor(() => expect(RecordingWebSocket.instances.length).toBe(1))
+    await soon(() => expect(RecordingWebSocket.instances.length).toBe(1))
     await authenticateInstance(RecordingWebSocket.instances[0])
     await connectPromise
     expect(transport.getConnectionState()).toBe('connected')
@@ -958,7 +980,7 @@ describe('saved-host transport routing after switchHost reload', () => {
     transport.setConnectionStateListener((state) => states.push(state))
 
     const connectPromise = transport.connect()
-    await vi.waitFor(() => expect(RecordingWebSocket.instances.length).toBe(1))
+    await soon(() => expect(RecordingWebSocket.instances.length).toBe(1))
     const ws = RecordingWebSocket.instances[0]
     ws.onopen?.()
     ws.onmessage?.({
@@ -979,7 +1001,7 @@ describe('saved-host transport routing after switchHost reload', () => {
         }
       })
     })
-    await vi.waitFor(() => expect(ws.sent.length).toBeGreaterThan(0))
+    await soon(() => expect(ws.sent.length).toBeGreaterThan(0))
     const authFrame = JSON.parse(ws.sent[0]) as { id: string }
     ws.onmessage?.({
       data: JSON.stringify({
@@ -1074,7 +1096,7 @@ describe('saved-host transport routing after switchHost reload', () => {
           }
         })
       })
-      await vi.waitFor(() => expect(ws.sent.length).toBeGreaterThan(0))
+      await soon(() => expect(ws.sent.length).toBeGreaterThan(0))
       const authFrame = JSON.parse(ws.sent[0]) as { id: string }
       ws.onmessage?.({
         data: JSON.stringify({
@@ -1087,7 +1109,7 @@ describe('saved-host transport routing after switchHost reload', () => {
     }
 
     const connectPromise = transport.connect()
-    await vi.waitFor(() => expect(RecordingWebSocket.instances.length).toBe(1))
+    await soon(() => expect(RecordingWebSocket.instances.length).toBe(1))
     await authenticateInstance(RecordingWebSocket.instances[0])
     await connectPromise
     expect(transport.getConnectionState()).toBe('connected')
@@ -1128,7 +1150,7 @@ describe('saved-host transport routing after switchHost reload', () => {
     }
     expect(RecordingWebSocket.instances.length).toBeGreaterThan(beforeEdge)
     await authenticateInstance(RecordingWebSocket.instances.at(-1) as RecordingWebSocket)
-    await vi.waitFor(() => expect(transport.getConnectionState()).toBe('connected'))
+    await soon(() => expect(transport.getConnectionState()).toBe('connected'))
     expect(states).not.toContain('host-offline')
     transport.dispose()
   })

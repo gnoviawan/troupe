@@ -15,7 +15,6 @@ use crate::ws::{Command, Output, runs_twice_with_harm};
 /// The host forgets their id after an hour, and a second run does harm.
 const GIVEN_UP: &[WsRequestType] = &[
     SteerPrompt,
-    CancelPrompt,
     ListenersRotateToken,
     AddClaudeAccount,
     AddCodexAccount,
@@ -62,6 +61,7 @@ const GIVEN_UP: &[WsRequestType] = &[
 
 /// The host knows them without the id, refuses the second run, or ends up the same after it.
 const SENT_AGAIN: &[WsRequestType] = &[
+    CancelPrompt,
     // Known by the turn, and by the chat or agent that came of them.
     SendPrompt,
     CreateSession,

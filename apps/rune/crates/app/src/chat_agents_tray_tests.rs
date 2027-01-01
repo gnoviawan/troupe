@@ -5,6 +5,7 @@
 
 use rune::Runtime;
 use serde_json::json;
+use ui::chat::subagents::FixedClock;
 
 use crate::State;
 use crate::composer_accounts_tests::{claude_chat, settle};
@@ -93,6 +94,7 @@ fn the_strip_opens_the_rows_and_a_row_opens_its_panel_or_shows_its_card() {
 
 #[test]
 fn a_command_row_opens_scrolls_to_and_rings_its_card_until_the_ring_ends() {
+    let clock = FixedClock::at(1_000_000.0);
     let mut rt = busy_chat();
     rt.update_if(|s, _| {
         let card = json!({ "toolCallId": "tc-1", "kind": "execute", "title": "Dev server", "status": "in_progress", "seq": 5.0, "timestamp": 5000.0, "rawInput": { "command": "bun dev" } });
@@ -111,15 +113,21 @@ fn a_command_row_opens_scrolls_to_and_rings_its_card_until_the_ring_ends() {
     assert_eq!(ring.rect, card.rect, "over the card's bounds");
     // The poll wakes for the end of the ring and takes it away.
     let now = rt.state.now;
+    clock.pass(1_749.0);
     let (_, wake) = rt.state.subagent_clock_tick(now, true);
-    assert!(wake.is_some(), "a wake for the end of the ring");
-    assert!(rt.state.session.chat.reader.expire_ring(ui::chat::subagents::now_ms() + 2000.0));
+    assert!(wake.is_some_and(|at| at < now + 0.01), "a wake for the end of the ring: {wake:?}");
+    settle(&mut rt);
+    assert!(element(&rt, "tool-tc-1-ring-1").is_some(), "it lasts until then");
+    clock.pass(1.0);
+    assert!(rt.state.subagent_clock_tick(now, true).0, "that wake changes the view");
+    assert!(!rt.state.subagent_clock_tick(now, true).0, "once: an ended ring repaints nothing more");
     settle(&mut rt);
     assert!(element(&rt, "tool-tc-1-ring-1").is_none(), "the ring leaves when it ends");
 }
 
 #[test]
 fn a_reveal_opens_the_folded_turn_and_work_run_around_the_card() {
+    let _clock = FixedClock::at(1_000_000.0);
     let mut rt = busy_chat();
     rt.update_if(|s, _| {
         let card = json!({ "toolCallId": "tc-1", "kind": "execute", "title": "Dev server", "status": "completed", "seq": 5.0, "timestamp": 5000.0, "rawInput": { "command": "bun dev" } });
