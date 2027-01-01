@@ -15,7 +15,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
 import { useAcpRegistryCatalog } from '@/hooks/use-acp-registry-catalog'
-import { useUpdateAppSetting } from '@/hooks/use-app-settings'
+import { writeAppSettingsNow } from '@/hooks/use-app-settings'
 import { useResolvedSupportedAcpAgents } from '@/hooks/use-resolved-supported-acp-agents'
 import { agentPolicy } from '@/lib/agents/acp-registry'
 import { usesAcpV2, withAcpV2 } from '@/lib/agents/acp-v2-agents'
@@ -187,15 +187,18 @@ function AgentPathEditor({ entry }: { entry: SupportedAcpAgentEntry }): React.JS
 
 function AcpV2Switch({ entry }: { entry: SupportedAcpAgentEntry }): React.JSX.Element {
   const agents = useAppSettingsStore((s) => s.settings.acpV2Agents)
-  const updateSetting = useUpdateAppSetting<'acpV2Agents'>()
   return (
     <SettingsSwitchRow
       id={`acp-v2-${entry.id}`}
       className="px-0 pb-0 pt-2"
       label="ACP v2 (preview)"
+      switchLabel={`ACP v2 (preview) for ${entry.agent.name}`}
       description={`Talk to ${entry.agent.name} with the next version of the Agent Client Protocol. Applies the next time the agent starts.`}
       checked={usesAcpV2(agents, entry.configId)}
-      onToggle={(on) => void updateSetting('acpV2Agents', withAcpV2(agents, entry.configId, on))}
+      // Not debounced: the host reads it when the next agent starts.
+      onToggle={(on) =>
+        void writeAppSettingsNow({ acpV2Agents: withAcpV2(agents, entry.configId, on) })
+      }
     />
   )
 }

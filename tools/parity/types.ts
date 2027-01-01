@@ -78,9 +78,19 @@ export type Check =
       timeoutMs?: number
     }
   | OrderCheck
+  | SwitchCheck
 
 /** Texts that must appear in this order inside the `within` subtree (a list after a reorder). */
 export type OrderCheck = { order: string[]; within: string; text?: never; gone?: never }
+
+/** The switch with this accessible name is on. */
+export type SwitchCheck = {
+  switchOn: string
+  order?: never
+  text?: never
+  gone?: never
+  within?: never
+}
 
 export interface Step {
   name: string

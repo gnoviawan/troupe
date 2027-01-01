@@ -146,6 +146,7 @@ export function runeDesktopDriver(socket: RuneSocket, points: Points): Driver {
           pass: await poll(async () => ordered(await treeText(socket), order), PRESENT_TIMEOUT_MS)
         }
       }
+      if (check.switchOn) throw new Error('the live tree carries no switch state')
       const want = normalize(check.text)
       const painted = async () => normalize(await treeText(socket)).includes(want)
       const pass = check.gone

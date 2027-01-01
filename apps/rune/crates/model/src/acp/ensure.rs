@@ -71,12 +71,21 @@ pub(crate) struct Waiter {
     options: EnsureOptions,
 }
 
+/// What an agent was started with (`LaunchSignature`).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Signature {
+    /// The config's launch, the env and the credential epoch, compared as one string.
+    launch: String,
+    /// ACP v2 was on, which the host reads when it starts the agent.
+    acp_v2: bool,
+}
+
 /// A spawn in flight (`inFlightWarms` and its outcome).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Spawn {
     reuse_key: String,
     launch_id: String,
-    signature: String,
+    signature: Signature,
     holders: Vec<Holder>,
     register_warm_ui: bool,
     /// The starter first, then whoever joined.
@@ -91,9 +100,9 @@ pub(crate) struct EnsureBook {
     /// Reuse key to the spawn now in flight for it.
     in_flight: BTreeMap<String, EnsureId>,
     /// Reuse key to the launch signature the host rejected definitively.
-    definite_rejections: BTreeMap<String, String>,
+    definite_rejections: BTreeMap<String, Signature>,
     /// Agent id to the launch signature it was spawned with.
-    signatures: BTreeMap<String, String>,
+    signatures: BTreeMap<String, Signature>,
     /// `config\0project` to its credential epoch.
     credential_epochs: BTreeMap<String, u64>,
     /// Agents handed to a chat whose session is not on them yet.
@@ -119,7 +128,7 @@ struct Launch {
     project_id: String,
     reuse_key: String,
     env: Object,
-    signature: String,
+    signature: Signature,
 }
 
 /// `heldAgainst`: a caller putting `holder` on an agent `current` holds
@@ -180,15 +189,14 @@ impl State {
         self.book.ensure.credential_epochs.get(&format!("{config_id}\0{project_id}")).copied().unwrap_or_default()
     }
 
-    /// `spawnSignature`: the config's launch, the env and the credential
-    /// epoch, compared as one string.
+    /// `spawnSignature`.
     fn spawn_signature(
         &self,
         config: &Object,
         env: &Object,
         config_id: &str,
         project_id: &str,
-    ) -> String {
+    ) -> Signature {
         let epoch = self
             .book
             .ensure
@@ -197,7 +205,7 @@ impl State {
             .copied()
             .unwrap_or(0);
         let field = |key: &str| config.get(key).cloned().unwrap_or(Value::Null);
-        json!([
+        let launch = json!([
             field("name"),
             field("command"),
             field("args"),
@@ -205,7 +213,8 @@ impl State {
             field("allowTerminal"),
             epoch
         ])
-        .to_string()
+        .to_string();
+        Signature { launch, acp_v2: crate::settings::acp_v2::is_on(&self.book.acp_v2_agents, config_id) }
     }
 
     fn current_launch(
@@ -265,6 +274,16 @@ impl State {
             .is_some_and(|launch| launch.signature == *recorded)
     }
 
+    /// `runsCurrentAccount`: [`Self::runs_current_launch`] for a chat that runs already. A
+    /// flipped ACP v2 switch applies to the next agent and is no reason to restart this one.
+    pub(crate) fn runs_current_account(&self, agent_id: &str, config_id: &str, cwd: &str, project_id: Option<&str>) -> bool {
+        let Some(recorded) = self.book.ensure.signatures.get(agent_id) else {
+            return true;
+        };
+        self.current_launch(config_id, crate::js_trim(cwd), project_id, None)
+            .is_some_and(|launch| launch.signature.launch == recorded.launch)
+    }
+
     /// The chat's agent was spawned keyed to the chat (`reuseScopeFor`), the launch
     /// a chat with its own Account resolves to (an agent the model did not spawn
     /// counts as current).
@@ -276,7 +295,7 @@ impl State {
         let project = session.rest.get("projectId").and_then(Value::as_str);
         self.current_launch(config_id, crate::js_trim(cwd), project, Some(session_id))
             .is_some_and(|launch| {
-                launch.signature == *recorded
+                launch.signature.launch == recorded.launch
                     && self.live_agent(&launch.reuse_key).as_deref() == Some(session.agent_id.as_str())
             })
     }
@@ -403,7 +422,7 @@ impl State {
                     .insert(detached_reuse_key(&key, &current), json!(current));
                 let message = if stale {
                     format!(
-                        "Detached agent {current}: its launch (env or Claude account) no longer matches the project"
+                        "Detached agent {current}: its launch (env, Claude account or ACP version) is outdated"
                     )
                 } else {
                     format!("Detached agent {current} so the next Agent chat gets its own process")
@@ -653,3 +672,7 @@ impl State {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "ensure_tests.rs"]
+mod tests;

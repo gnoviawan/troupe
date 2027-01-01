@@ -33,6 +33,7 @@ import {
   poll,
   SETTLE_AFTER_ACTION_MS
 } from './driver'
+import { checkSwitchOn } from './switch-check'
 
 export const VIEWPORT = { width: 1280, height: 800 }
 /** The phone profile: an iPhone 12-class portrait window with touch, at device scale 1. */
@@ -256,6 +257,7 @@ function pageDriver(page: Page, points: Points, filesDir: string, touch: boolean
           )
         }
       }
+      if (check.switchOn) return checkSwitchOn(page, step, check.switchOn)
       const want = normalize(check.text)
       const painted = async () => normalize(await textOf(check.within)).includes(want)
       const pass = check.gone

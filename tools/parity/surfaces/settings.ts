@@ -21,6 +21,8 @@ const AGENTS_PAGE = pref(
   'The agents Troupe can start, and how long their chats may run.'
 )
 
+const ACP_V2_FOR_CODEX = 'ACP v2 (preview) for Codex'
+
 /** The Agents page, then the ACP v2 switch of one agent, off and on. */
 const ACP_V2_SWITCH: Surface = {
   ...AGENTS_PAGE,
@@ -31,7 +33,11 @@ const ACP_V2_SWITCH: Surface = {
       [click(css('input[aria-label="Filter agents"]')), type('codex')],
       see('ACP v2 (preview)')
     ),
-    step('e-acp-v2-on', [click(label('ACP v2 (preview)', 'switch'))], see('ACP v2 (preview)'))
+    step(
+      'e-acp-v2-on',
+      [click(label(ACP_V2_FOR_CODEX, 'switch'))],
+      [{ switchOn: ACP_V2_FOR_CODEX }]
+    )
   ]
 }
 

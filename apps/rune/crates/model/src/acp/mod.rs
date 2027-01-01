@@ -414,6 +414,10 @@ pub struct Book {
     /// lists.
     #[serde(skip)]
     pub own_account_chats: BTreeSet<String>,
+    /// The agents ACP v2 is on for (`acpV2Agents` in `settings/app`). The app keeps it equal
+    /// to the setting.
+    #[serde(skip)]
+    pub acp_v2_agents: Value,
     /// Browser-open URLs caught before their agent registered, oldest first.
     #[serde(skip)]
     pub early_browser_opens: VecDeque<(String, agents::EarlyBrowserOpen)>,

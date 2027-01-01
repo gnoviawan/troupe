@@ -53,6 +53,7 @@ import {
   serveStatic,
   WEBGPU_ARGS
 } from './rune-apps'
+import { checkSwitchOn } from './switch-check'
 
 const READY_TIMEOUT_MS = 60_000
 /** Rune asks for the GPU 250 ms after its first CPU frame and gives up after 3 s. */
@@ -445,6 +446,7 @@ export function runeWebDriver(
           pass: await poll(async () => ordered(await mirrorText(page), order), PRESENT_TIMEOUT_MS)
         }
       }
+      if (check.switchOn) return checkSwitchOn(page, step, check.switchOn)
       const want = normalize(check.text)
       const painted = async () => normalize(await mirrorText(page)).includes(want)
       const pass = check.gone

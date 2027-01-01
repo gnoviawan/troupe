@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use theme::Tokens;
 use troupe_protocol::ws::{WsError, WsRequestType};
 use ui::overlay::{ConfirmDialog, ConfirmVariant, ToastKind};
-use ui::settings::{StatusTone, card, described, filter, status_word, switch_row};
+use ui::settings::{StatusTone, card, described, filter, named_switch_row, status_word};
 use ui::type_::{MONO_XS, TEXT_SM_MEDIUM, TEXT_XS};
 use ui::{Button, ButtonSize, ButtonVariant, Input};
 
@@ -649,7 +649,8 @@ fn acp_v2_switch(s: &State, t: &'static Tokens, entry: &SupportedEntry) -> El {
         "Talk to {} with the next version of the Agent Client Protocol. Applies the next time the agent starts.",
         entry.agent_name
     );
-    switch_row(t, &format!("acp-v2-{}", entry.id), "ACP v2 (preview)", &help, on, move |e| {
+    let name = format!("ACP v2 (preview) for {}", entry.agent_name);
+    named_switch_row(t, &format!("acp-v2-{}", entry.id), "ACP v2 (preview)", &name, &help, on, move |e| {
         e.on_press(move |s: &mut State| s.set_setting(acp_v2::SETTING, next.clone()))
     })
     .px(0.0)
