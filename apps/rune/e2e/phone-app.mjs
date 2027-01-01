@@ -18,6 +18,7 @@ import {
   poll,
   pollGone,
   resizeWindow,
+  server,
   sleep,
   snapStill,
   tree,
@@ -302,17 +303,6 @@ export async function refuses(message) {
 }
 
 // The server.
-
-/** Takes the server off or starts it again, and waits until that is done. */
-export async function server(is) {
-  const state = join(serverDir, 'server-is')
-  process.kill(Number(env.E2E_FIXTURE_PID), 'SIGUSR2')
-  const deadline = Date.now() + 90_000
-  while (!existsSync(state) || readFileSync(state, 'utf8') !== is) {
-    if (Date.now() >= deadline) throw new Error(`the server is not ${is} after 90 s`)
-    await sleep(200)
-  }
-}
 
 /** Off, with what happens meanwhile, and on again after a time that seems longer. */
 export async function offFor(what, minutes, meanwhile) {

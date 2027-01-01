@@ -37,6 +37,7 @@ import {
   firstTurn,
   groupAtRest,
   keyPress,
+  leads,
   log,
   openHire,
   poll,
@@ -428,7 +429,7 @@ async function newGroup(name, id, keepsToItself) {
   await typeInto('crew-group-name', name)
   await clickKey('crew-group-pick-bima')
   await clickKey('crew-group-pick-raka')
-  await poll('the first one picked as the lead', { text: 'Bima decides' }, 10_000)
+  await poll('the first one picked as the lead', leads('Bima'), 10_000)
   await clickKey('crew-group-create')
   await pollGone('the new group form', { key: 'crew-group-form-dialog' }, 15_000)
   await poll(`${name} in the rail`, { key: `crew-rail-group-${id}` }, 15_000)

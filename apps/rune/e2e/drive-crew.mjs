@@ -29,6 +29,7 @@ import {
   GROUP_TURN,
   groupAtRest,
   keyPress,
+  leads,
   log,
   nothingOfTheGroup,
   openHire,
@@ -342,7 +343,7 @@ async function run() {
     await typeInto('crew-group-name', 'Shop team')
     await clickKey('crew-group-pick-ana')
     await clickKey('crew-group-pick-bo')
-    await poll('the first one picked as the lead', { text: 'Ana decides' }, 10_000)
+    await poll('the first one picked as the lead', leads('Ana'), 10_000)
     const form = await snapSettled('group-new')
     await clickKey('crew-group-create')
     await pollGone('the new group form', { key: 'crew-group-form-dialog' }, 15_000)
@@ -1171,10 +1172,16 @@ async function run() {
     await poll('the tab of the group', { key: tab, contains: 'Shop team' }, 15_000)
     await inCode('opening the group')
     await poll('the conversation', GROUP_TURN, 15_000)
-    const before = await countElements(GROUP_TURN)
     await writeInGroup('bo', 'hello from Code', 'crew-group-field-shop-team')
-    await poll('the message in the conversation', { contains: 'hello from Code' }, 30_000)
-    for (const end = Date.now() + 60_000; (await countElements(GROUP_TURN)) <= before; ) {
+    const message = { role: 'text', contains: 'hello from Code' }
+    await poll('the message in the conversation', message, 30_000)
+    // Not by their number: of a talk this long the rows far above are not in the tree.
+    const isTaken = async () => {
+      const elements = await tree()
+      const top = findElement(elements, message)?.rect[1] ?? Number.POSITIVE_INFINITY
+      return elements.some((el) => el.key?.startsWith(GROUP_TURN.keyPrefix) && el.rect[1] > top)
+    }
+    for (const end = Date.now() + 60_000; !(await isTaken()); ) {
       if (Date.now() > end) throw new Error('nobody took the message')
       await sleep(250)
     }

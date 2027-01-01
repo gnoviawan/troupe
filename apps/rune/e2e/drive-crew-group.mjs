@@ -8,31 +8,32 @@
  * The runner starts a server and an app of its own for it. `<file>` has a line for each prompt that a
  * teammate's AI got (ASKED_LOG in tests/e2e/fake-longrun-agent.ts), so the drive compares what stands
  * on screen with who was really asked. Ana leads both groups, so what goes to Bo did not get there by
- * itself. Each step also asks its own checks for something that is not so, and fails when they say yes
- * (`goesRed`); `group-summary.md` has what they said. A part that fails is told of, and the next one
- * still runs. Pictures are `group-NN-name.png`.
+ * itself. Who answers a message that names nobody is in `group-hears.mjs`. Each step also asks its own
+ * checks for something that is not so, and fails when they say yes (`goesRed`); `group-summary.md` has
+ * what they said. A part that fails is told of, and the next one still runs. Pictures are
+ * `group-NN-name.png`.
  */
 
-import { existsSync, readFileSync } from 'node:fs'
-import { basename, resolve } from 'node:path'
+import { resolve } from 'node:path'
 import {
-  appears,
+  asked,
   clickElement,
   clickKey,
   countElements,
   drive,
-  fillHireForm,
   findElement,
-  firstTurn,
+  goesRed,
   groupAtRest,
   keyPress,
-  log,
+  noPartFailed,
   nothingOfTheGroup,
-  openHire,
+  onlyAsked,
   openMenu,
+  part,
   poll,
   pollGone,
   pollStill,
+  proves,
   resizeWindow,
   restartApp,
   sleep,
@@ -46,132 +47,27 @@ import {
   waitForComposerReady,
   writeInGroup
 } from './drive-lib.mjs'
+import { everyoneHears } from './group-hears.mjs'
+import { createGroup, hire, talk, talkEnds, toCrew, told, WINDOW } from './group-lib.mjs'
 
 const [sock, outArg] = process.argv.slice(2)
-const askedLog = process.env.E2E_ASKED_LOG
-if (!sock || !outArg || !askedLog) {
+if (!sock || !outArg || !process.env.E2E_ASKED_LOG) {
   console.error('usage: E2E_ASKED_LOG=<file> drive-crew-group.mjs <driver.sock> <out-dir>')
   process.exit(2)
 }
 
-const WINDOW = [1440, 900]
 const SHOP = 'shop-team'
 const MONTH = 'month-end'
-const PEOPLE = ['Ana', 'Bo']
+/** Who is in both groups. */
+const BOTH = ['Ana', 'Bo']
 const PLAN = { name: 'Plan for the week', message: '[REPLY:90] Say which days get a story.' }
 const BEANS = { name: 'Weigh the beans', message: '[FAIL] Weigh the beans in the shop.' }
 const WRONG = 'Something went wrong while Ana was working.'
 const LINE = 'crew-routine-here-line-'
 const WORD = 'crew-routine-panel-word-'
 const PANEL = { key: 'crew-routine-panel-dialog' }
-const failed = []
-let reds = []
-
-/** Runs a part of the journey. What goes wrong in it ends the part, and the journey at its end. */
-async function part(name, steps) {
-  try {
-    await steps()
-  } catch (error) {
-    failed.push(`${name}: ${error.message}`)
-    log(`PART FAIL ${name}`)
-    for (let n = 0; n < 3; n += 1) await keyPress('Escape').catch(() => {})
-    await resizeWindow(...WINDOW).catch(() => {})
-  }
-}
-
-/** A step whose note also has what its checks said of what is not so. */
-const proves = (name, steps) =>
-  step(name, async () => {
-    reds = []
-    const pictures = await steps()
-    return [pictures, ...reds.map((red) => `red for ${red}`)].join('; ')
-  })
-
-/** Fails when `check` is content with `what`, which is not so, or fails for another reason than `why`. */
-async function goesRed(what, why, check) {
-  try {
-    await check()
-  } catch (error) {
-    if (!why.test(error.message)) throw error
-    reds.push(`${what} (“${error.message.slice(0, 160)}”)`)
-    return
-  }
-  throw new Error(`the check says yes to ${what}`)
-}
-
 const clock = (at) =>
   [at.getHours(), at.getMinutes()].map((part) => String(part).padStart(2, '0')).join(':')
-
-/** Who got a prompt with `words` in it, one name for each prompt. */
-function asked(words) {
-  if (!existsSync(askedLog)) return []
-  const prompts = readFileSync(askedLog, 'utf8').trim().split('\n').filter(Boolean)
-  const those = prompts.map((line) => JSON.parse(line)).filter(({ text }) => text.includes(words))
-  return those.map(({ home, text }) => ({ who: basename(home), text }))
-}
-
-/** Fails unless exactly `people` got a prompt with `words`, in that order. */
-function onlyAsked(words, people) {
-  const got = asked(words).map(({ who }) => who)
-  if (String(got) !== String(people))
-    throw new Error(`“${words}” went to ${got.join(', ') || 'nobody'}, not to ${people.join(', ')}`)
-}
-
-async function toCrew() {
-  if (await appears({ key: 'crew-rail' }, 2_000)) return
-  await keyPress('2', ['ctrl', 'shift'])
-  await poll('the Crew rail', { key: 'crew-rail' }, 20_000)
-}
-
-/** What stands in the talk on screen, from the top: what a routine posted, a person wrote, who said what. */
-async function talk() {
-  const elements = await tree()
-  const rows = elements.filter((el) => /^crew-group-(message|turn)-/.test(el.key ?? ''))
-  rows.sort((a, b) => a.rect[1] - b.rect[1])
-  return rows.map((row) => {
-    const inside = elements.filter((el) => el.path.startsWith(`${row.path}/`))
-    const words = inside.map((el) => visible(el.text).trim()).filter(Boolean)
-    const labels = inside.map((el) => visible(el.label))
-    const posted = labels.map((label) => /^Started by the routine “(.+)” · (.+)$/.exec(label))
-    const by = posted.find(Boolean)
-    const isTurn = row.key.startsWith('crew-group-turn-')
-    return {
-      id: row.key.replace(/^crew-group-(message|turn)-/, ''),
-      who: isTurn ? (PEOPLE.find((name) => words.includes(name)) ?? 'somebody') : null,
-      routine: by?.[1],
-      at: by?.[2],
-      words: words.join(' | ')
-    }
-  })
-}
-
-const told = (rows) =>
-  rows
-    .map((row) => `${row.routine ? `routine ${row.routine}` : (row.who ?? 'you')}: ${row.words}`)
-    .join(' // ')
-    .slice(0, 900)
-
-/**
- * Waits until the end of the talk is `ends`: a line `{ routine }`, a turn `{ who, says }` or words of
- * the person `{ says }`. With `all` nothing else may stand in it.
- */
-async function talkEnds(ends, { all = false, timeoutMs = 60_000 } = {}) {
-  const fits = (row, want) =>
-    row !== undefined &&
-    row.routine === want.routine &&
-    row.who === (want.who ?? null) &&
-    row.words.includes(want.says ?? '')
-  const deadline = Date.now() + timeoutMs
-  for (;;) {
-    const rows = await talk()
-    const last = rows.slice(-ends.length)
-    if ((!all || rows.length === ends.length) && ends.every((want, n) => fits(last[n], want)))
-      return rows
-    if (Date.now() >= deadline)
-      throw new Error(`the talk does not end with ${JSON.stringify(ends)}; it has: ${told(rows)}`)
-    await sleep(200)
-  }
-}
 
 async function openShop() {
   await clickKey(`crew-rail-group-${SHOP}`)
@@ -203,7 +99,7 @@ async function nowhereElse(words, picture) {
   await poll('that nothing was said in Month-end', { key: 'crew-group-empty' }, 20_000)
   await look('Month-end')
   const shots = [await snapSettled(`${picture}-not-in-month-end`)]
-  for (const name of PEOPLE) {
+  for (const name of BOTH) {
     await clickKey(`crew-member-${name.toLowerCase()}`)
     await poll(`${name}'s page`, { key: 'crew-member-about', text: `About ${name}` }, 20_000)
     await waitForComposerReady()
@@ -221,29 +117,6 @@ async function nowhereElse(words, picture) {
     await goesRed(`“${word}” there`, isIt, () => nothingOfTheGroup([word]))
   }
   return shots.join(', ')
-}
-
-async function hire(name) {
-  await openHire()
-  await fillHireForm(name)
-  await clickKey('crew-hire-save')
-  await poll(`${name} in the rail`, { key: `crew-member-${name.toLowerCase()}` }, 20_000)
-  await firstTurn(name)
-}
-
-async function createGroup(name, id) {
-  await clickKey('crew-group-new')
-  await poll('the new group form', { key: 'crew-group-form-dialog' }, 10_000)
-  await sleep(500)
-  await typeInto('crew-group-name', name)
-  await clickKey('crew-group-pick-ana')
-  await clickKey('crew-group-pick-bo')
-  await poll('Ana as the lead', { text: 'Ana decides' }, 10_000)
-  await clickKey('crew-group-create')
-  await pollGone('the new group form', { key: 'crew-group-form-dialog' }, 15_000)
-  await poll(`${name} in the rail`, { key: `crew-rail-group-${id}` }, 10_000)
-  await clickKey(`crew-rail-group-${id}`)
-  await poll(`the talk of ${name}`, { key: 'crew-group-empty' }, 15_000)
 }
 
 /** Fills the form that "New routine" on the group's page opens, up to its button. `at` is a time of the day. */
@@ -282,7 +155,7 @@ async function made() {
     await clickKey(`crew-rail-group-${SHOP}`)
     await poll('that it has none yet', { text: 'No routines yet.' }, 20_000)
     await fillRoutine(PLAN, at)
-    await poll('that Ana would answer', answers('Ana decides'), 10_000)
+    await poll('that Ana would answer', answers('Ana, as the lead'), 10_000)
     await openMenu('crew-routine-answers-pick', 'crew-routine-answers-menu')
     await clickElement(await poll('Bo in the menu', { text: 'Bo', role: 'menuitemradio' }, 10_000))
     await poll('that Bo answers', answers('Bo'), 10_000)
@@ -375,7 +248,7 @@ async function fails() {
       // Far enough for a slow form, and the next whole minute.
       const due = new Date(Math.ceil((Date.now() + 100_000) / 60_000) * 60_000)
       await fillRoutine(BEANS, clock(due))
-      await poll('that Ana answers, who leads', answers('Ana decides'), 10_000)
+      await poll('that Ana answers, who leads', answers('Ana, as the lead'), 10_000)
       id = await saveRoutine(`Daily ${clock(due)} · Ana`)
       if (Date.now() >= due.getTime())
         throw new Error('the form took longer than the time it is for')
@@ -463,7 +336,8 @@ async function reply() {
     await talkEnds([{ says: between }, { who: 'Ana', says: between }])
     await groupAtRest()
     onlyAsked(first, ['bo'])
-    onlyAsked(between, ['ana'])
+    // Bo hears it too, and passes.
+    onlyAsked(between, ['ana', 'bo'])
     return await snapSettled('before-the-reply')
   })
 
@@ -486,8 +360,8 @@ async function reply() {
     const [{ text }] = asked(answer)
     if (!text.includes('> Bo: the reader scrolls back') || text.includes('@'))
       throw new Error(`Bo was asked: ${text}`)
-    // Without Reply the same box asks Ana, so the check tells the two apart.
-    await goesRed('the message without Reply', /went to ana, not to bo/, () =>
+    // Without Reply the same box asks everybody, so the check tells the two apart.
+    await goesRed('the message without Reply', /went to ana, bo, not to bo/, () =>
       onlyAsked(between, ['bo'])
     )
     return `${written}, ${await snapSettled('reply-answered')}`
@@ -532,16 +406,18 @@ async function journey() {
   await sleep(400)
   await step('hire Ana and Bo and make two groups of them, which Ana leads', async () => {
     await toCrew()
-    for (const name of PEOPLE) await hire(name)
+    await hire('Ana', 'Writer')
+    await hire('Bo', 'Orders')
     await createGroup('Month-end', MONTH)
     await createGroup('Shop team', SHOP)
     return await snapSettled('groups')
   })
-  await part('a routine of the group', made)
-  await part('a run that fails', fails)
-  await part('a reply', reply)
-  if (failed.length > 0) throw new Error(`${failed.length} part(s) failed. ${failed.join('; ')}`)
+  await part('a routine of the group', WINDOW, made)
+  await part('a run that fails', WINDOW, fails)
+  await part('a reply', WINDOW, reply)
+  await part('a message that names nobody', WINDOW, everyoneHears)
+  noPartFailed()
 }
 
-const title = 'Rune Crew: a routine of a group, and a reply in it'
+const title = 'Rune Crew: a routine of a group, a reply in it, and who answers what names nobody'
 await drive({ sock, out: resolve(outArg), prefix: 'group-', title }, journey)
