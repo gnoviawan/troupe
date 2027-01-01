@@ -26,7 +26,7 @@ const fn inside(entry: Entry, id: &'static str) -> Entry {
     Entry { reveal: Some(id), ..entry }
 }
 
-pub const APP: [Entry; 80] = [
+pub const APP: [Entry; 81] = [
     // Remote access (#2840). Old Troupe Connect, tunnel and pairing search terms stay as
     // keywords, so they land on this page. Same Wi-Fi draws on desktop inside Advanced.
     e(
@@ -405,6 +405,8 @@ pub const APP: [Entry; 80] = [
     // Rune's alone (#4118): React has no Glass.
     e("experimental", "Glass", "Frosted window, menus and dialogs, over any dark theme.", &["translucent", "transparent", "vibrancy", "glass", "blur", "frosted", "appearance"], Some("glass")),
     e("experimental", "Glass opacity", "How much of the desktop the window covers.", &["translucent", "transparent", "transparency", "opacity", "glass", "blur", "appearance"], Some("glass-opacity")),
+    // Rune's alone too (#4221): React has only the slash menu.
+    e("experimental", "Call skills with $", "Type $ for skills. The / menu lists commands first.", &["skill", "dollar", "slash", "command", "composer", "trigger"], Some("skills-by-dollar")),
     on(
         e("about", "Check for updates", "Your Troupe version, and a check for a newer one.", &["version", "upgrade", "update", "about"], Some("check-updates")),
         Runtime::Desktop,

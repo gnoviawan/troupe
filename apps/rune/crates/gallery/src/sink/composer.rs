@@ -208,6 +208,7 @@ pub(super) fn draw(t: &'static Tokens, icons: &AgentIcons, key: &str, name: &str
         menu: None,
         menu_in_page: true,
         add_open: false,
+        skills_by_dollar: false,
         tools_open: false,
         matched: None,
         queue: composer_notices::queue(queued),

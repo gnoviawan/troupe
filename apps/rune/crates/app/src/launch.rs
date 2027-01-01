@@ -100,6 +100,9 @@ impl State {
                 return;
             }
         }
+        if !self.typed_skills_ready(host) {
+            return;
+        }
         let token_text = self.draft(host).map(|d| field::doc_of(&d.edit).display_text()).unwrap_or_default();
         if !self.skills_ready_for(host, &token_text) {
             return;

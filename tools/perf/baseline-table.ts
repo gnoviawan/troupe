@@ -4,7 +4,8 @@
  *   node tools/perf/baseline-table.ts <dir> [<dir> ...]
  *
  * p50 and p95 are over the runs, one value a run; latencies are over every single one of them. A
- * run that other programs disturbed in some phase (`FOREIGN_MAX_PCT`) is left out and named.
+ * run that other programs or the machine's host disturbed in some phase (`FOREIGN_MAX_PCT`,
+ * `STEAL_MAX_PCT`) is left out and named.
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
@@ -13,6 +14,8 @@ import { percentile } from './types.ts'
 
 /** Other programs' CPU, in percent of one core. The X server and the samplers alone reach 110. */
 const FOREIGN_MAX_PCT = 125
+/** CPU the host of a virtual machine kept for others, in percent of one core. */
+const STEAL_MAX_PCT = 20
 
 const ROWS: Array<[pattern: RegExp, label: string]> = [
   [/^firstStartMs$/, 'first start, to the project list on screen, ms'],
@@ -70,17 +73,23 @@ for (const dir of process.argv.slice(2)) {
   if (!existsSync(dir)) throw new Error(`no run directory ${dir}`)
   for (const file of readdirSync(dir).filter((name) => /-run\d+\.json$/.test(name))) {
     const run = JSON.parse(readFileSync(path.join(dir, file), 'utf8')) as RunRecord
-    const foreign = Math.max(
-      ...Object.entries(run.metrics)
-        .filter(([key]) => key.endsWith('.machine.foreignCpuPct'))
-        .map(([, value]) => value)
-    )
+    const most = (metric: string) =>
+      Math.max(
+        0,
+        ...Object.entries(run.metrics)
+          .filter(([key]) => key.endsWith(metric))
+          .map(([, value]) => value)
+      )
+    const foreign = most('.machine.foreignCpuPct')
+    const steal = most('.machine.stealPct')
     const why =
       run.meta.status !== 'ok'
         ? (run.errors[0] ?? 'failed').split('\n')[0]
         : foreign > FOREIGN_MAX_PCT
           ? `other programs used ${foreign} % of a core`
-          : null
+          : steal > STEAL_MAX_PCT
+            ? `the host took ${steal} % of a core away`
+            : null
     if (why) console.log(`left out ${path.join(path.basename(dir), file)}: ${why}`)
     else {
       for (const error of run.errors) console.log(`in ${file}: ${error.split('\n')[0]}`)
