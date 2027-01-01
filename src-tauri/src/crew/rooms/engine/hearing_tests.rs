@@ -256,8 +256,8 @@ async fn who_is_busy_or_paused_is_let_go_and_reads_it_later() {
         assert_eq!(turn.started_at, None, "no agent got it");
     }
     host.replies(&turns[0], &mut ana_ends, "I have them.").await;
-    host.settled(&turns[0].request_id).await;
     host.replies(&other, &mut cleo_ends, "Twelve.").await;
+    host.settled(&turns[0].request_id).await;
     assert_eq!(times(&ben, "keys") + times(&cleo, "keys"), 0);
 
     host.set_paused("ben", false);
