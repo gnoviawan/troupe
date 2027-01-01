@@ -18,8 +18,7 @@ pub fn key(project_id: &str) -> String {
     format!("terminals/{project_id}")
 }
 
-/// `STORE_VALUE_MAX_BYTES`: the largest serialized value the host accepts.
-pub const STORE_VALUE_MAX_BYTES: usize = 256 * 1024;
+pub use troupe_protocol::version::STORE_VALUE_MAX_BYTES;
 
 /// A terminal tab the project shows: its id, and what the app knows of it (a restored tab
 /// not attached yet knows nothing).

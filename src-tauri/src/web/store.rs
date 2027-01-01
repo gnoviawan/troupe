@@ -172,7 +172,7 @@ const MAX_DATA_BYTES: usize = 10 * 1024 * 1024;
 /// Per-value serialized size cap for `store_write` (CAP-11). The whole-file
 /// cap above still applies; this bound rejects a single oversized value BEFORE
 /// it reaches the store so the on-disk file stays untouched.
-pub const STORE_VALUE_MAX_BYTES: usize = 256 * 1024;
+pub use troupe_protocol::version::STORE_VALUE_MAX_BYTES;
 
 /// Where a host kept the retired per-project workspace manifests under its
 /// data directory (`<app data dir>` on desktop, `<state dir>` for

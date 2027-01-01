@@ -204,6 +204,7 @@ pub fn protocol_schema() -> Value {
             "WS_PROTOCOL_VERSION": version::WS_PROTOCOL_VERSION,
             "MAX_CLIENT_ID_LEN": version::MAX_CLIENT_ID_LEN,
             "MAX_COMMAND_ID_LEN": version::MAX_COMMAND_ID_LEN,
+            "STORE_VALUE_MAX_BYTES": version::STORE_VALUE_MAX_BYTES,
         },
         "$defs": defs,
     })

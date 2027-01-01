@@ -9,6 +9,7 @@ use proptest::prelude::*;
 use serde_json::{json, Value};
 
 use super::{ConnectLinkStatus, DeleteSessionPayload};
+use crate::ws;
 
 fn opt<T: std::fmt::Debug + Clone + 'static>(
     inner: impl Strategy<Value = T> + 'static,
@@ -126,4 +127,59 @@ proptest! {
         let back: DeleteSessionPayload = serde_json::from_value(wire).unwrap();
         prop_assert!(!back.only_if_empty);
     }
+}
+
+/// A strict request with only what it must have, read and written again.
+fn plain<T: serde::Serialize + serde::de::DeserializeOwned>(fields: Value) -> (&'static str, Value, Value) {
+    let name = std::any::type_name::<T>().rsplit("::").next().unwrap();
+    let request: T = serde_json::from_value(fields.clone())
+        .unwrap_or_else(|error| panic!("{name}: an older client does not send this: {error}"));
+    (name, serde_json::to_value(request).unwrap(), fields)
+}
+
+/// A host refuses a strict request that has a field it doesn't know, or lacks one it needs. So a
+/// new option stays off the wire at its default, or no action of that kind would work with a host
+/// that has not been updated yet.
+///
+/// Fails after a change here: give the new field a default and leave it out when it has that. Only
+/// a new kind of request gets a new row.
+#[test]
+fn a_strict_request_at_its_defaults_has_only_its_first_fields() {
+    let requests = [
+        plain::<ws::DeleteSessionPayload>(json!({ "sessionId": "s" })),
+        plain::<ws::RecordAgentSwitchPayload>(
+            json!({ "sessionId": "s", "fromConfigId": "a", "toConfigId": "b", "newSessionId": "t", "summaryText": "x" }),
+        ),
+        plain::<ws::ChatReadMark>(json!({ "sessionId": "s", "seq": 1 })),
+        plain::<ws::SteerPromptPayload>(json!({ "agentId": "a", "sessionId": "s" })),
+        plain::<ws::StoreReadPayload>(json!({ "key": "k" })),
+        plain::<ws::StoreWritePayload>(json!({ "key": "k", "value": null })),
+        plain::<ws::StoreDeletePayload>(json!({ "key": "k" })),
+        plain::<ws::StoreMigrateLegacyDevicePayload>(json!({ "legacyToken": "t" })),
+        plain::<ws::AddProjectPayload>(json!({ "id": "p", "name": "n", "path": "/p", "color": "blue" })),
+        plain::<ws::UpdateProjectPayload>(json!({ "projectId": "p" })),
+        plain::<ws::RemoveProjectPayload>(json!({ "projectId": "p" })),
+        plain::<ws::PairingCreatePayload>(json!({ "access": "view-only" })),
+        plain::<ws::DevicesListPayload>(json!({})),
+        plain::<ws::DevicesRevokePayload>(json!({ "deviceId": "d" })),
+        plain::<ws::DevicesApprovePayload>(json!({ "deviceId": "d", "approvalCode": "1", "access": "view-only" })),
+        plain::<ws::DevicesSetAccessPayload>(json!({ "deviceId": "d", "access": "view-only" })),
+        plain::<ws::DeviceSetCanApprovePayload>(json!({ "deviceId": "d", "canApprove": true })),
+        plain::<ws::DevicesRequestChangesPayload>(json!({})),
+        plain::<ws::DevicesRejectPayload>(json!({ "deviceId": "d" })),
+        plain::<ws::DevicesRestorePayload>(json!({ "deviceId": "d" })),
+        plain::<ws::DevicesForgetPayload>(json!({ "deviceId": "d" })),
+    ];
+    let mut tested = Vec::new();
+    for (name, written, fields) in requests {
+        assert_eq!(written, fields, "{name}");
+        tested.push(name.to_owned());
+    }
+    let schema = crate::schema::protocol_schema();
+    let types = schema["$defs"].as_object().unwrap().iter();
+    let mut strict: Vec<String> =
+        types.filter(|(_, schema)| schema["additionalProperties"] == json!(false)).map(|(name, _)| name.clone()).collect();
+    tested.sort_unstable();
+    strict.sort_unstable();
+    assert_eq!(tested, strict, "every strict request has a row");
 }

@@ -63,6 +63,8 @@ mod reconnect_tests;
 #[cfg(test)]
 mod refusal_tests;
 #[cfg(test)]
+mod reply_props_tests;
+#[cfg(test)]
 mod terminal_tests;
 #[cfg(test)]
 mod terminal_props_tests;
