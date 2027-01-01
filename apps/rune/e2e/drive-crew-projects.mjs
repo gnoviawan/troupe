@@ -53,6 +53,7 @@ const PHONE = [390, 844]
 const PAGE = { key: 'crew-projects-page' }
 const ROASTERY = { key: 'crew-project-e2e-roastery' }
 const NONE = { key: 'crew-projects-none' }
+const SHEET = { key: 'crew-projects-sheet-dialog' }
 /** All that there is of the project that was not picked, and of the one that the fixture makes. */
 const NEVER = ['cellar', 'count the bottles', chats.bottles, 'shop-site']
 const BEFORE = 'What is new with us?'
@@ -155,7 +156,7 @@ async function journey() {
     await poll('that there is none', NONE, 20_000)
     const none = await snapSettled('none')
     await clickKey('crew-projects-add-open')
-    await poll('the sheet', { key: 'crew-projects-sheet' }, 10_000)
+    await poll('the sheet', SHEET, 10_000)
     await poll('Cellar to pick', { key: 'crew-projects-pick-e2e-cellar' }, 10_000)
     await sleep(500)
     await clickKey('crew-projects-pick-e2e-roastery')
@@ -163,7 +164,7 @@ async function journey() {
     await poll('the button for one', add, 10_000)
     const sheet = await snapSettled('sheet')
     await clickKey('crew-projects-add-go')
-    await pollGone('the sheet', { key: 'crew-projects-sheet' }, 15_000)
+    await pollGone('the sheet', SHEET, 15_000)
     await pollWithin('what goes on there', ROASTERY, { text: '1 at work' }, 30_000)
     await notOnPage(NEVER)
     await goesRed('Roastery as one that is not there', /the page has roastery/, () =>
