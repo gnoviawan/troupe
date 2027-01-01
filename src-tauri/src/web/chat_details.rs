@@ -725,8 +725,33 @@ fn only_a_command(input: &Value, folder: Option<&str>) -> bool {
 }
 
 /// The key folds case and trims spaces, which only Windows paths allow:
-/// elsewhere `p` and `p ` are two folders.
+/// elsewhere `p` and `p ` are two folders. Saved chat folders are canonical, so
+/// a command may name the same folder through a symlink (macOS `/var`) or a
+/// Windows 8.3 short name. A path that cannot be resolved stays different
+/// unless the spelling already matches: a missing alias must never look whole.
 fn same_folder(left: &str, right: &str) -> bool {
+    if spelled_the_same(left, right) {
+        return true;
+    }
+    let left = Path::new(left);
+    let right = Path::new(right);
+    // A relative name is not an alias of the chat folder. Resolving it would
+    // use the host process directory.
+    if !left.is_absolute() || !right.is_absolute() {
+        return false;
+    }
+    match (left.canonicalize(), right.canonicalize()) {
+        (Ok(left), Ok(right)) => {
+            left == right
+                || (cfg!(windows)
+                    && worktree_path_key(&left.to_string_lossy())
+                        == worktree_path_key(&right.to_string_lossy()))
+        }
+        _ => false,
+    }
+}
+
+fn spelled_the_same(left: &str, right: &str) -> bool {
     if cfg!(windows) {
         worktree_path_key(left) == worktree_path_key(right)
     } else {
