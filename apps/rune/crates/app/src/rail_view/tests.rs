@@ -655,7 +655,13 @@ fn chat_row_actions_have_no_backdrop_and_the_title_fades_out_before_them() {
     rt.settle_all();
     rt.frame(0.0);
     let actions = element(&rt, "rail-chat-hover-actions");
-    assert_eq!(actions.fill.a, 0.0, "the actions draw no backdrop");
+    // Pixels, not `fill`, which a gradient leaves clear: the gap between the two buttons.
+    let px = rt.capture_subtree_pixels("rail-chat-hover-actions").expect("the actions' pixels");
+    let (w, h) = px.size();
+    let rgba = px.rgba();
+    let gap = ((h / 2 * w + w / 2) * 4) as usize;
+    assert_eq!(rgba[gap + 3], 0, "the actions draw no backdrop");
+    assert!(rgba.iter().skip(3).step_by(4).any(|a| *a > 0), "while their glyphs are drawn");
     assert_eq!(actions.rect[2], 44.0, "nor room for one: two 20 px actions 4 px apart");
     assert_eq!(element(&rt, "rail-chat-title").opacity, 0.0, "hovered, the whole title gives way");
     assert_eq!(element(&rt, "rail-chat-title-faded").opacity, 1.0, "to the title faded before the actions");
