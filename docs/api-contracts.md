@@ -643,9 +643,9 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `crew_member_let_go` | command | Payload `{ memberId }`. Removes the member from the record, its groups and every `canAsk`, and moves its home folder to `crew/.let-go/<id>-<epoch ms>/`; no file is deleted and its chats stay. The personal chat is listed as a quick chat from then on, and the others stay in no chat list (see [A member's chats](#a-members-chats)). The same save records all of them in `retainedChats` with the parked folder, the member's name and face, and the time: from then on they reopen there, never in a later hire's home (at most 1000 personal chats; past that the oldest is forgotten and no longer reopens). The save that removes the member records the move in `pendingMoves` (at most 100; past that the removal of a member that has a home folder is refused with `VALIDATION_ERROR`). Destination names are at most 90 bytes including any numeric suffix. A visible but non-durable journal save returns `CREW_WRITE_FAILED` and retains removal plus intent without moving the folder. Both parent directories must sync before recovery clears an intent; metadata errors retain it. A move a crash or error interrupted is finished by the next write or boot. When a folder came back at the old place by then, both are kept: it is parked beside the first one as `<id>-<epoch ms>-<n>`. The move is refused, and stays pending, when `crew/.let-go/` is a link or not a folder directly in the crew folder. Hiring that id again is refused (see `crew_member_upsert`). Replies the new view; an unknown member is `not_found`. |
 | `crew_folder_add` | idempotent | Write access and a device that may approve; `{memberId, path, insteadOf?}` (`CrewFolderAddPayload`) gives the member a folder to work in and returns the `CrewFolders`. See [The folders a member works in](#the-folders-a-member-works-in). |
 | `crew_folder_remove` | idempotent | Write access; `{memberId, folderId, undone?}` (`CrewFolderRemovePayload`) takes one away again, or puts it back with `undone: true`, which needs a device that may approve, and returns the `CrewFolders`. Nothing on the disk is touched. |
-| `crew_group_upsert` | idempotent | Payload `{ group, baseRevision? }` (`group` is `{ id, name, members, lead?, brief, hopCap, approvals?, archived?, keepsToItself? }`, `hopCap` 1 to 10, default 3, `brief` up to 8 KiB, at most 32 members and 50 groups). Members and the lead must be crew members, the lead one of the group's. `approvals` is `ask` (default) or `allowAll` and holds for the group's turns, see [Crew approvals (B9)](#crew-approvals-b9). An `archived` group takes no new messages. While a group has `keepsToItself` (default `false`), what members do in it is not told in their own chats, see [What a member knows from its other chats](#what-a-member-knows-from-its-other-chats), and what they learn in it is told only in it, see [Notes of a group that keeps to itself](#notes-of-a-group-that-keeps-to-itself). Leaving out `approvals`, `archived` or `keepsToItself` keeps the stored value. `baseRevision` refuses an edit over an older state (see [Edits from two devices](#edits-from-two-devices)). From a device that may not approve, a group that becomes `allowAll` is `APPROVE_NOT_ALLOWED` (see [Devices that may not approve](#devices-that-may-not-approve)). Replies the new view. |
+| `crew_group_upsert` | idempotent | Payload `{ group, baseRevision? }` (`group` is `{ id, name, members, lead?, brief, hopCap, approvals?, archived?, keepsToItself?, answers? }`, `hopCap` 1 to 10, default 3, `brief` up to 8 KiB, at most 32 members and 50 groups). Members and the lead must be crew members, the lead one of the group's. `approvals` is `ask` (default) or `allowAll` and holds for the group's turns, see [Crew approvals (B9)](#crew-approvals-b9). An `archived` group takes no new messages. While a group has `keepsToItself` (default `false`), what members do in it is not told in their own chats, see [What a member knows from its other chats](#what-a-member-knows-from-its-other-chats), and what they learn in it is told only in it, see [Notes of a group that keeps to itself](#notes-of-a-group-that-keeps-to-itself). `answers` is `everyone` (default) or `lead`, see [Who answers in a group](#who-answers-in-a-group). Leaving out `approvals`, `archived`, `keepsToItself` or `answers` keeps the stored value. `baseRevision` refuses an edit over an older state (see [Edits from two devices](#edits-from-two-devices)). From a device that may not approve, a group that becomes `allowAll` is `APPROVE_NOT_ALLOWED` (see [Devices that may not approve](#devices-that-may-not-approve)). Replies the new view. |
 | `crew_group_delete` | idempotent | Payload `{ groupId }`. Stops the group's work and deletes its conversation. The chats its members have for the group are deleted too, after the reply (see [A member's chats](#a-members-chats)). A group already gone is not an error. Replies the new view. |
-| `crew_group_messages` | read | `{groupId, before?, limit?}` → `{entries, hasMore}`, oldest first; `limit` is 1 to 100, default 50. See Crew group chats below. |
+| `crew_group_messages` | read | `{groupId, before?, limit?}` → `{entries, hasMore}`, oldest first; `limit` is 1 to 100, default 50, and does not count turns that are `quiet`, which come besides. See Crew group chats below. |
 | `crew_turn_steps` | read | `{turnId}` → `{steps}`: the tools the member used in that turn, at most the newest 100, oldest first. |
 | `crew_group_file` | idempotent | Write access; `{groupId, fileId, name, mimeType, size, offset, data}` keeps one part of a file for a message that is still to be sent and returns `{received, file?}`. See [Files in a group](#files-in-a-group). |
 | `crew_group_send` | command | Write access and `command_id`; `{groupId, text, mentions, files?, newTopic?}` posts a person's message and returns `{entries}`: the message and the turns it began. |
@@ -2512,11 +2512,52 @@ know files, and one that does shows only the files.
 - `saidRev` is set once a turn has something to read: `text` of a `done` turn, or that it
   `failed`. A person has read it when the group is read up to there, see
   [Reading a group](#reading-a-group). It is left out on every other turn, and by older hosts.
+- `mayPass: true` and `quiet: true` are on turns of a message that everyone in the group hears,
+  see [Who answers in a group](#who-answers-in-a-group). Both are left out otherwise, and by older
+  hosts.
 - `ranOn: { "agentId": "acp-registry:…", "model": "…" }` is the AI and the model the member's chat
   ran on when it took the turn. It stays when the member gets another AI later. `model` is left
   out when the agent does not say it, and `ranOn` before the chat took the turn, when the AI is
   not known, and by older hosts. A client then names none: what the member runs on now may not be
   what gave the answer.
+
+#### Who answers in a group
+
+A person's message goes to the members in `mentions`. One with none goes by the `answers` of the
+group, when it has a lead:
+
+- `everyone`, also when the group has no `answers`: the lead and up to 7 other members get a turn
+  each at the same moment, with `mayPass: true`. After the lead come those whose name stands in
+  the text, then the group's order. Each member decides by itself whether to answer. In a group of
+  one the lead is asked as with `lead`.
+- `lead`: the lead alone gets a turn, without `mayPass`.
+
+A word that the host does not know counts as `everyone`. Without a lead such a message is refused
+with `CREW_GROUP_NEEDS_MENTION`. The message of a routine, a hand-off and a reply never go to everyone.
+
+A turn is `quiet: true` when it ended and nothing of it belongs in the conversation: its member
+passed, could not begin, or the turn ended before it said or did anything. Its
+`state` is `done`, `failed` or `stopped`. It has no `text` and no `saidRev`, and cannot be retried.
+A client draws nothing for it. `quiet` comes with the end of the turn and never goes. Late work
+(`follows`) can be quiet too, when all its member came back to is that it has nothing to add.
+
+A turn that left something else than words is not quiet, also when its member passed: it made a
+file, changed the member's notes, suggested or saved a skill, proposed a routine, asked, handed
+work on, began a job, or did something without asking that does not only read. It ends like every
+turn, with no `text` when it said nothing, and the message is taken when it is `done`. The host
+looks for files when the turn is over, so one that passed can stay `running` for up to 2 seconds
+more.
+
+A member that works in one other place gets its turn at once. One that cannot begin gets no turn
+later, and reads the message with its next one: it works in this very chat or on 2 turns already,
+has `oneAtATime` and is busy, or is paused. One that waits for a place on the host stays `queued`.
+
+When no member took the message, the lead gets one more turn on it, with the same `requestId` and
+without `mayPass`. It comes once for a message, and not after a person stopped one of the turns or
+the message, or took the message back.
+
+Members pass with the word `<pass/>`. The host keeps it from `text` and from `live`. It stands only
+in the member's own transcript of the chat it has for the group.
 
 While a `running` turn waits for an answer, `question` is the oldest question of its work
 that nobody answered yet (one left in the chat from other work is not shown):
@@ -2582,8 +2623,9 @@ How it runs:
   sub-agents). Among equals the oldest goes first. After 24 hours a turn fails with
   `waited_too_long`, or with `no_free_place` when it waited for the host.
 - **The last place is a person's:** what the host starts by itself leaves one place of its member
-  and one of the host free. An idea without a place stays a suggestion, and the news of a
-  sub-agent is told when a place gets free.
+  and one of the host free. A turn with `mayPass` leaves one of the host free, unless it is the
+  lead's, but takes the second place of its member. An idea without a place stays a suggestion,
+  and the news of a sub-agent is told when a place gets free.
 - **Waiting for the person:** a turn that has an open approval or question gives its place back
   and goes on with the answer at once, before all that is queued. Until one of them is done there
   may then be more at work than the number above. Nothing is ended to make room.

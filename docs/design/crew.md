@@ -596,6 +596,26 @@ Under "Before anyone acts", About this group has one line for each thing "Ask me
 
 Groups arrive with the crew. Nothing is read for them at boot. Snapshot scenes: `crew-group-new`, `crew-group-new-early`, `crew-group-new-many`, `crew-group-new-at-once`, `crew-group-throw-away`, `crew-group-about`, `crew-group-about-asks`, `crew-group-about-asks-older`, `crew-group-changed`, `crew-group-lead-removed`, `crew-group-delete-working`, `crew-group-archived`, `crew-group-archive-undo`, `crew-group-empty-rail`.
 
+### Who answers in a group
+
+**Everybody in a group hears a message and decides for themselves.** A message that names nobody, in a group with a lead, goes to everyone at the same moment. Each teammate answers when it fits their job or they know something the others can't, and only their own part of it. Nobody waits for the lead, and the lead doesn't have to answer each time. Who has nothing to add says nothing, and the talk shows nothing of them.
+
+What holds, and where it is decided (`crew/rooms`):
+
+- Somebody always answers. When everybody passed, or couldn't begin, the lead gets one turn that has to answer. It comes once for a message, also after a restart, and not when the person pressed Stop or took the message back.
+- At most 8 teammates hear a message at once: the lead, then those whose name stands in the words, then the group's order. The others read it with their next turn.
+- Who works in one other place hears it too, and decides like everybody else: a teammate knows what is said in the group while they are busy. Only who can't begin is left out, and reads it with their next turn: who works in this very chat, works in two places already, does one thing at a time and is busy, or is paused. Who only waits for a free place on the computer stays in the queue. All but the lead leave one place free there, so what a person asks somebody for never waits for them.
+- A message that names somebody goes to them alone. A routine's message, work that is handed on and what teammates answer make nobody else hear: there are no chains.
+- In a group of one, with no lead, or set to "lead", it is as it was: the lead answers, or the person is asked to name somebody.
+
+What the host and a client say to each other about it:
+
+- `CrewGroup.answers` is `"everyone"` or `"lead"`. A group without it, and one with a word that is not known, is `"everyone"`. `CrewGroupEdit` has it as optional: an edit without it keeps what is stored. A host that lists groups without `answers` doesn't know the setting, so nothing offers it there.
+- `Turn.mayPass: true`: the member heard the message and decides by itself whether to answer. Left out otherwise. It stays when the member answered. The turn that the lead gets when nobody took the message has no `mayPass`: it is an ordinary turn on the same message.
+- `Turn.quiet: true`: nothing of the turn belongs in the talk, so a client draws no row for it. Left out otherwise. Only a pass, or a turn that left nothing behind, is quiet. One that made a file, changed a note, suggested or saved a skill, proposed a routine, handed work on, asked, began a job, or did something without asking that doesn't only read, is not: it has its row, without words when it said none, and the message counts as taken. What a turn made is known only after its end, so a pass can stay `running` for up to 2 s more. Late work (`follows`) has it too when all the member came back to is that it has nothing to add. Its `state` is `done`, `failed` or `stopped`, it has no `text` and no `saidRev`, and it never comes back from quiet. It comes as a change of a turn that the client has (with a higher `rev`), or with a page of older entries. The `limit` of a page doesn't count it.
+- A turn with `mayPass` that ended without `quiet` is a turn like every other: an answer, one that left something else than words, one that a person stopped, or one that failed after it had said or done something.
+- Words of a `mayPass` turn in `live` are words of an answer. The sign that the AI passes, `<pass/>`, is never in `live`, in `text`, or in anything else that a person reads.
+
 ### The group conversation
 
 The host owns the conversation. A page watches its group (`group:<id>`) while it is open, in Code while its tab is, once per connection, and leaves the watch when it closes. The rail watches `groups` once Crew has two members, for the spinner on a group that works, the time somebody last wrote in it, and news of hand-offs, which need no group. Both start from the app's tick, never at boot. The last words in a group are the person's only when no teammate and no routine said them: a message that a routine posted has `routine: true` in `last`, so a list never puts "You:" before it. A page keeps entries by id and the higher `rev` wins. Messages stand where they were written and turns where they started, so a reply never moves when its text arrives. The list holds what is being read when something above it arrives or grows, an older page included.
