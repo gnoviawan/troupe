@@ -210,4 +210,6 @@ impl Terminals {
 }
 
 #[cfg(test)]
+mod store_props_tests;
+#[cfg(test)]
 mod tests;

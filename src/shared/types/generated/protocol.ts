@@ -3,6 +3,7 @@
 
 export const MAX_CLIENT_ID_LEN = 128
 export const MAX_COMMAND_ID_LEN = 128
+export const STORE_VALUE_MAX_BYTES = 262144
 export const WS_PROTOCOL_VERSION = 7
 
 /**

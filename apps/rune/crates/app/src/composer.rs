@@ -3,6 +3,7 @@
 //! list (the agent's skills from `/skills`, the chat's commands from the model, the project's
 //! chats), turns menu picks into pills, and sends a chat's draft through `model::acp`.
 
+use model::log_ids::redact_session_id;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
@@ -46,6 +47,14 @@ impl Host {
             Host::Launcher(id) => format!("composer-launcher-{id}"),
             Host::Group(id) => format!("crew-group-box-{id}"),
             Host::Today => "crew-today-box".to_owned(),
+        }
+    }
+
+    /// [`Host::key`] for the log, which never holds a whole id.
+    pub fn log_key(&self) -> String {
+        match self {
+            Host::Chat(id) => format!("composer-chat-{}", redact_session_id(id)),
+            Host::Launcher(id) => format!("composer-launcher-{}", redact_session_id(id)),
         }
     }
 }
@@ -780,7 +789,7 @@ impl State {
                 return self.slash_option_pick(host, trigger.range, &item.row, tx);
             }
         };
-        log::info!("[composer] pill {:?} into {}", pill_kind(&pill), host.key());
+        log::info!("[composer] pill {:?} into {}", pill_kind(&pill), host.log_key());
         let draft = self.draft_mut(host);
         field::put_pill(&mut draft.edit, trigger.range, &pill);
         // A pick edits a recalled prompt: the browse ends, so an undo cannot bring it back.
@@ -1001,11 +1010,11 @@ impl State {
             return;
         };
         if self.session.composer.switch_sends.contains_key(session) {
-            log::info!("[composer] send to {session} ignored: its last message is still on the way to another agent");
+            log::info!("[composer] send to {session} ignored: its last message is still on the way to another agent", session = redact_session_id(&session));
             return;
         }
         if !self.session.chat.loaded.contains(session) {
-            log::warn!("[composer] send to {session} before its transcript loaded; kept the draft");
+            log::warn!("[composer] send to {session} before its transcript loaded; kept the draft", session = redact_session_id(&session));
             return;
         }
         if self.topic_next(host) {
@@ -1056,7 +1065,7 @@ impl State {
             | crate::chat_start_pick::StartSend::Blocked => return,
         };
         let send = self.says_who_wrote(host, send);
-        log::info!("[composer] send to {session}: {}", send_kind(&send));
+        log::info!("[composer] send to {session}: {}", send_kind(&send), session = redact_session_id(&session));
         let event = match send {
             Send::Text { text } => Event::SendPrompt(session.clone(), text),
             Send::Blocks { wire, display } => Event::SendPromptBlocks(

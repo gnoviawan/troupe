@@ -547,5 +547,7 @@ impl From<VfsRoot> for ProjectSummary {
     }
 }
 
+#[cfg(all(test, unix))]
+mod roots_props_tests;
 #[cfg(test)]
 mod tests;

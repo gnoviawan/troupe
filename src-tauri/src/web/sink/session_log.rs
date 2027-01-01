@@ -876,8 +876,9 @@ impl WsRelaySink {
     /// barrier is flushed to disk, everything after it is still in the ring
     /// (retried if the ring was evicted past the barrier). Non-durable events
     /// are excluded, so the snapshot equals `get_session_payload` at the head.
-    /// A session unknown to persistence is an `Err`, so the caller returns
-    /// `not_found` instead of an empty snapshot that would wipe transcripts.
+    /// A session unknown to persistence, or deleted while its history was read,
+    /// is an `Err`, so the caller returns `not_found` instead of an empty
+    /// snapshot that would wipe transcripts. Nothing is registered then.
     /// Without persistence the bounded live ring is the snapshot.
     pub async fn subscribe_snapshot(
         &self,
@@ -891,6 +892,9 @@ impl WsRelaySink {
         let _replay_guard = gate.lock().await;
         let Some(persistence) = &self.persistence else {
             let mut sessions = self.sessions.lock();
+            if !self.session_known_locked(&sessions, sid) {
+                return Err(SessionPersistenceError::SessionNotFound.to_string());
+            }
             let snapshot: Vec<SequencedEvent> = sessions
                 .get(sid)
                 .map(|state| state.events.iter().cloned().collect())
@@ -913,6 +917,11 @@ impl WsRelaySink {
                 .await
                 .map_err(|error| error.to_string())?;
             let mut sessions = self.sessions.lock();
+            // The chat may have been deleted during the disk read: a client registered now would
+            // stay for good.
+            if !self.session_known_locked(&sessions, sid) {
+                return Err(SessionPersistenceError::SessionNotFound.to_string());
+            }
             // The ring must reach back to the barrier: everything after it is
             // not guaranteed to be on disk yet.
             let ring_reaches_barrier = sessions.get(sid).is_none_or(|state| {

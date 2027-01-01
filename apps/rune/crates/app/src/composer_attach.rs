@@ -191,7 +191,7 @@ impl State {
             Host::Group(id) => self.group_files_that_fit(id, staged),
             _ => staged,
         };
-        log::info!("[composer] staged {} attachment(s) in {}", staged.len(), host.key());
+        log::info!("[composer] staged {} attachment(s) in {}", staged.len(), host.log_key());
         self.session.composer.attach.last_host = Some(host.clone());
         if !staged.is_empty() {
             self.session.composer.attach.added = Some(host.clone());
@@ -513,7 +513,7 @@ impl State {
             {
                 log::info!(
                     "[composer] ignored late attachment read for unmounted {}",
-                    target.key()
+                    target.log_key()
                 );
                 continue;
             }
@@ -573,7 +573,7 @@ impl State {
                     log::info!(
                         "[composer] pasted {} file(s) into {}",
                         arrival.files.len(),
-                        host.key()
+                        host.log_key()
                     );
                     arrival.host = Some(host);
                     arrival.epoch = epoch;
@@ -581,7 +581,7 @@ impl State {
                 }
                 Some((host, _)) => log::info!(
                     "[composer] ignored pasted files for unmounted {}",
-                    host.key()
+                    host.log_key()
                 ),
                 None => log::info!("[composer] pasted files outside a composer; ignored"),
             }

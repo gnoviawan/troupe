@@ -49,7 +49,7 @@ impl State {
             self.open_chat_alone(chat);
             return;
         };
-        log::info!("[crew.places] open {chat} over group {group}");
+        log::info!("[crew.places] open {chat} over group {group}", chat = model::log_ids::redact_session_id(chat));
         if !self.groups_on_screen().contains(&group) {
             self.open_group_here(&group);
         }

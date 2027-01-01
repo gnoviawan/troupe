@@ -43,8 +43,7 @@ pub use http::{
     OUTCOME_UNKNOWN_CODE, PRECONDITION_FAILED_CODE, PRECONDITION_FAILED_PREFIX,
 };
 
-/// Longest accepted `commandId`, in bytes.
-pub const MAX_COMMAND_ID_LEN: usize = 128;
+pub use troupe_protocol::version::MAX_COMMAND_ID_LEN;
 /// Bare ids outlive outcomes by this factor.
 pub const BARE_HORIZON_FACTOR: u32 = 6;
 /// Outcomes kept at most; the oldest are downgraded to bare ids beyond this.

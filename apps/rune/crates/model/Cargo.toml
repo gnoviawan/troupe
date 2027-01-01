@@ -34,3 +34,6 @@ sha1 = "0.10"
 # order kept, so object order (shortcut conflicts) matches JavaScript.
 serde_json = { workspace = true, features = ["float_roundtrip", "preserve_order"] }
 proptest = "1"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }

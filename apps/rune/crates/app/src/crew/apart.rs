@@ -112,7 +112,7 @@ impl State {
 
     /// Stop what a teammate does in this chat.
     fn stop_apart(&mut self, chat: &str) {
-        log::info!("[crew.places] stop the work in {chat}");
+        log::info!("[crew.places] stop the work in {chat}", chat = model::log_ids::redact_session_id(chat));
         self.acp_step(model::acp::Event::CancelPrompt(chat.to_owned()));
     }
 }

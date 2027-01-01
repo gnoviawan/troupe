@@ -1,6 +1,7 @@
 //! What a chat tab draws: the transcript of its session from `State::chat` with the chat's
 //! composer under it, and the full-window table above everything.
 
+use model::log_ids::redact_session_id;
 use std::rc::Rc;
 
 use model::workspace::Tab;
@@ -56,7 +57,7 @@ pub(crate) fn lenses() -> Lenses<State> {
         },
         note_marks: |s: &State, session_id| {
             let messages = s.session.chat.acp.messages.get(session_id).map_or(&[][..], Vec::as_slice);
-            model::notes::note_marks(s.notes_of(session_id), messages, s.session.chat.acp.history_complete(session_id))
+            model::notes::note_marks(&s.notes_of(session_id), messages, s.session.chat.acp.history_complete(session_id), session_id)
         },
         message_sheet: |s: &mut State, _, sheet| s.open_message_sheet(sheet),
         keeps_notes: |s: &State, session_id| s.keeps_notes(session_id),
@@ -515,13 +516,13 @@ impl State {
         // A hello shows only its marker, so its hidden prompt is built again.
         let hello = crate::crew::intro::hidden_wire(self, session_id, &display);
         let record_display = hello.is_some();
-        let wire = hello.unwrap_or_else(|| ui::composer::retry_wire_blocks_with_notes(&display, &framed, self.notes_of(session_id), canvas.as_ref()));
+        let wire = hello.unwrap_or_else(|| ui::composer::retry_wire_blocks_with_notes(&display, &framed, &self.notes_of(session_id), canvas.as_ref()));
         if wire.is_empty() {
             self.toast_error("Nothing left to retry", "The prompt only mentioned a note that was deleted.");
             return false;
         }
         self.dismiss_error(session_id);
-        log::info!("[chat] send the last turn again in {session_id}");
+        log::info!("[chat] send the last turn again in {session_id}", session_id = redact_session_id(session_id));
         // What was held back in this chat waits for this turn.
         let leads_queue = self.session.chat.acp.book.awaiting_launch.contains(session_id);
         let options = model::acp::prompt::SendOptions { display_blocks: Some(display), record_display, leads_queue };

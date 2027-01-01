@@ -60,7 +60,7 @@ impl State {
         if !self.can_go_another_way(chat) {
             return;
         }
-        log::info!("[crew] a message that asks to try another way goes to {chat}");
+        log::info!("[crew] a message that asks to try another way goes to {chat}", chat = model::log_ids::redact_session_id(chat));
         self.start_auto_resume(chat);
         self.reopen_for_send(chat);
         self.acp_step(Event::SendPrompt(chat.to_owned(), ANOTHER_WAY.to_owned()));

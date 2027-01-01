@@ -193,9 +193,8 @@ proptest! {
     }
 }
 
-/// A repository that names objects with SHA-256 has its own empty tree.
+/// A repository that names objects with SHA-256 has its own empty tree (#3434).
 #[test]
-#[ignore = "#3434: the stat fails in a SHA-256 repository without a commit"]
 fn a_new_sha256_repository_has_a_line_count() {
     if repository_location_inherited() {
         return;

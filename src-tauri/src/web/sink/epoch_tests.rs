@@ -20,7 +20,7 @@ fn event(sid: &str) -> AcpEvent {
 }
 
 /// A temp directory removed when the test ends.
-struct TempRoot(PathBuf);
+pub(super) struct TempRoot(PathBuf);
 
 impl std::ops::Deref for TempRoot {
     type Target = PathBuf;
@@ -45,7 +45,7 @@ fn temp_dir(label: &str) -> TempRoot {
     TempRoot(path)
 }
 
-async fn durable_relay(
+pub(super) async fn durable_relay(
     label: &str,
     sid: &str,
 ) -> (Arc<WsRelaySink>, Arc<SessionPersistence>, TempRoot) {

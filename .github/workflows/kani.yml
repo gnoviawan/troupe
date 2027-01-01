@@ -1,0 +1,61 @@
+name: Kani
+
+# Runs the Kani proofs named in docs/quality/invariants.md: the files
+# `*_proofs.rs`, which only Kani compiles (`cfg(kani)`). Not a required check.
+# Kani has no Windows support, and it brings its own compiler, so it gets its
+# own target folder. The same on a Linux machine, once Kani is installed:
+#   cd apps/rune && cargo kani -p model -p client --target-dir ~/.cache/kani-target
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches: [main, develop, dev]
+    paths:
+      - '.github/workflows/kani.yml'
+      - 'apps/rune/crates/client/**'
+      - 'apps/rune/crates/model/**'
+  # Fills the cache that pull requests read.
+  push:
+    branches: [dev]
+    paths:
+      - '.github/workflows/kani.yml'
+      - 'apps/rune/crates/client/**'
+      - 'apps/rune/crates/model/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  proofs:
+    name: Kani proofs
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      KANI_VERSION: 0.69.0
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Cache Rust
+        uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: apps/rune -> ../../kani-target
+          shared-key: kani-${{ env.KANI_VERSION }}
+          cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/dev' }}
+
+      - name: Install Kani
+        run: |
+          cargo install --locked kani-verifier --version "$KANI_VERSION"
+          cargo kani setup
+
+      - name: Prove
+        working-directory: apps/rune
+        run: cargo kani -p model -p client --target-dir "$GITHUB_WORKSPACE/kani-target" --output-format terse

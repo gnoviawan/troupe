@@ -1,7 +1,7 @@
 use super::*;
 use std::sync::Arc;
 
-fn sample(id: &str, path: Option<&str>, archived: bool) -> ProjectSummary {
+pub(super) fn sample(id: &str, path: Option<&str>, archived: bool) -> ProjectSummary {
     ProjectSummary {
         id: id.to_string(),
         name: format!("Proj {id}"),
@@ -343,7 +343,7 @@ fn find_by_path_picks_longest_ancestor_for_nested_projects() {
 
 // ---- Registry-only boundary: cached canonical roots ----
 
-fn tempdir_like(label: &str) -> PathBuf {
+pub(super) fn tempdir_like(label: &str) -> PathBuf {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())

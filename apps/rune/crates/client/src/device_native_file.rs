@@ -140,7 +140,7 @@ fn write_root(file: &Path, root: &Map<String, Value>) -> std::io::Result<()> {
     write
 }
 
-fn update(file: &Path, mutate: impl FnOnce(&mut Map<String, Value>)) -> std::io::Result<()> {
+pub(super) fn update(file: &Path, mutate: impl FnOnce(&mut Map<String, Value>)) -> std::io::Result<()> {
     let _guard = file_lock()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());

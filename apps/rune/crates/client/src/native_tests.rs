@@ -229,3 +229,42 @@ fn a_factory_key_never_crosses_the_network_unencrypted() {
     }
     assert!(dialled.join().unwrap());
 }
+
+/// A save waits for its answer, and the rename behind it waits for the save. A host that takes the request and never
+/// answers must not hold them for ever, whether the request reads or writes.
+#[test]
+fn a_request_that_is_never_answered_fails_when_its_time_is_up() {
+    // It takes connections and says nothing.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base_url = format!("http://{}", listener.local_addr().unwrap());
+    let config = Config {
+        base_url: base_url.clone(),
+        token: None,
+        device_id: "device".to_owned(),
+        client_instance_id: "tab".to_owned(),
+        seed: 1,
+        expected_host_id: None,
+        host_local: None,
+        device: None,
+    };
+    let budget = Duration::from_millis(300);
+    let in_time = |what: &str, started: Instant| {
+        let took = started.elapsed();
+        assert!(took >= Duration::from_millis(250) && took < Duration::from_secs(5), "{what} gave up after {took:?}");
+    };
+    for method in [Method::Get, Method::Post, Method::Put, Method::Delete] {
+        let body = matches!(method, Method::Post | Method::Put).then(|| serde_json::json!({ "content": "x" }));
+        let request = HttpRequest { method, path: "/fs/write".to_owned(), body: body.clone(), command_id: None };
+        let started = Instant::now();
+        let result = super::send_once(&config, &request, &[], None, budget);
+        assert!(matches!(result, Err(HttpError::Network(_))), "{method:?}: {result:?}");
+        in_time(&format!("{method:?}"), started);
+
+        let text = body.map(|b| b.to_string());
+        let started = Instant::now();
+        let result = super::send_raw_within(&format!("{base_url}/health"), method, &[], text.as_deref(), budget);
+        assert!(result.is_err(), "{method:?} to an address: {result:?}");
+        in_time(&format!("{method:?} to an address"), started);
+    }
+    drop(listener);
+}

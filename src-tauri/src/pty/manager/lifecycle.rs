@@ -55,10 +55,7 @@ impl PtyManager {
             .clone();
 
         if let Some(resizer) = &instance.resizer {
-            resizer(cols, rows)?;
-            *instance.cols.write() = cols;
-            *instance.rows.write() = rows;
-            return Ok(());
+            return instance.resize_with((cols, rows), || resizer(cols, rows));
         }
 
         #[cfg(target_os = "windows")]
@@ -68,12 +65,10 @@ impl PtyManager {
                 let handles = guard
                     .as_ref()
                     .ok_or_else(|| "ConPTY handles unavailable".to_string())?;
-                resize_conpty(handles, cols, rows)
-                    .map_err(|e| format!("Failed to resize ConPTY: {}", e))?;
-
-                *instance.cols.write() = cols;
-                *instance.rows.write() = rows;
-                return Ok(());
+                return instance.resize_with((cols, rows), || {
+                    resize_conpty(handles, cols, rows)
+                        .map_err(|e| format!("Failed to resize ConPTY: {}", e))
+                });
             }
         }
 
@@ -90,13 +85,11 @@ impl PtyManager {
             pixel_height: 0,
         };
 
-        master
-            .resize(size)
-            .map_err(|e| format!("Failed to resize terminal: {}", e))?;
-
-        *instance.cols.write() = cols;
-        *instance.rows.write() = rows;
-        Ok(())
+        instance.resize_with((cols, rows), || {
+            master
+                .resize(size)
+                .map_err(|e| format!("Failed to resize terminal: {}", e))
+        })
     }
 
     /// Kill a terminal.
@@ -290,6 +283,16 @@ impl PtyManager {
         self.claims.verify(terminal_id, claim, binding.as_deref())
     }
 
+    /// A new claim for `instance`, which ends the ones before it. `None` once the terminal is
+    /// closed: its record is removed after it leaves the registry, so the registry stays locked
+    /// until the claim is issued, and no record can come after that removal.
+    pub(super) fn issue_claim(&self, instance: &TerminalInstance) -> Option<String> {
+        let terminals = self.terminals.read();
+        terminals
+            .contains_key(&instance.id)
+            .then(|| self.claims.issue(&instance.id, instance.project_id.as_deref()))
+    }
+
     /// Rotate a claim: possession of the current credential yields a fresh
     /// credential and atomically invalidates the old one. The generation bump
     /// is the signal for credential-derived access (desktop attach forwarders)
@@ -338,13 +341,14 @@ impl PtyManager {
             .cwd_tracker
             .get_cwd(&instance.id)
             .unwrap_or_else(|| instance.cwd.clone());
+        let (cols, rows) = instance.size();
         TerminalAttachResult {
             id: instance.id.clone(),
             shell: instance.shell.clone(),
             cwd,
             pid: instance.pid,
-            cols: *instance.cols.read(),
-            rows: *instance.rows.read(),
+            cols,
+            rows,
             latest_seq: replay.latest_seq,
             gap: replay.gap,
             reset: replay.reset,
@@ -473,8 +477,7 @@ impl PtyManager {
             .claims
             .issue_shared(&instance.id, instance.project_id.as_deref())
             .ok()?;
-        let cols = *instance.cols.read();
-        let rows = *instance.rows.read();
+        let (cols, rows) = instance.size();
         Some(SpawnedTerminal {
             info: TerminalInfo {
                 id: instance.id.clone(),
@@ -533,9 +536,8 @@ impl PtyManager {
             .collect();
         instances
             .into_iter()
-            .map(|instance| {
-                let cols = *instance.cols.read();
-                let rows = *instance.rows.read();
+            .filter_map(|instance| {
+                let (cols, rows) = instance.size();
                 let live_attachment = instance.has_live_attachment();
                 let claim = if live_attachment {
                     // #851: another connection holds a live forwarder —
@@ -549,10 +551,8 @@ impl PtyManager {
                         .issue_shared(&instance.id, instance.project_id.as_deref())
                         .ok()
                 } else {
-                    Some(
-                        self.claims
-                            .issue(&instance.id, instance.project_id.as_deref()),
-                    )
+                    // It was closed since the list was made.
+                    Some(self.issue_claim(&instance)?)
                 };
                 let info = TerminalInfo {
                     id: instance.id.clone(),
@@ -562,11 +562,11 @@ impl PtyManager {
                     cols,
                     rows,
                 };
-                PreservedTerminal {
+                Some(PreservedTerminal {
                     info,
                     claim,
                     live_attachment,
-                }
+                })
             })
             .collect()
     }

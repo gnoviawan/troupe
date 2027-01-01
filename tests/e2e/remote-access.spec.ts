@@ -13,6 +13,7 @@ import { WebSocket as WsSocketCtor } from 'ws'
 import { WS_PROTOCOL_VERSION } from '../../src/shared/types/web-protocol.types'
 import { E2E_TOKEN, serverBinaryName, waitForHealth } from './helpers'
 import { resolveServerBinary, seededServerArgs } from './seeded-server-args'
+import { launchOnPort, StartupExit } from './taken-port'
 
 /**
  * Remote access (#2380) end-to-end proof against spawned `troupe-server`s.
@@ -286,12 +287,17 @@ async function pairDevice(
 
 class RemoteHost {
   private child: ChildProcess | null = null
+  private boundPort = 0
 
   private constructor(
     readonly stateDir: string,
-    readonly port: number,
     private readonly binary: string
   ) {}
+
+  /** Chosen by the first launch; a restart keeps it, as clients come back to it. */
+  get port(): number {
+    return this.boundPort
+  }
 
   get baseUrl(): string {
     return `http://127.0.0.1:${this.port}`
@@ -335,9 +341,15 @@ class RemoteHost {
         })
       )
     }
-    const host = new RemoteHost(stateDir, await freePort(), SERVER_BINARY)
+    const host = new RemoteHost(stateDir, SERVER_BINARY)
     try {
-      await host.launch(opts.policy)
+      await launchOnPort(
+        async () => {
+          host.boundPort = await freePort()
+          await host.launch(opts.policy)
+        },
+        { attempts: 5, waitMs: 0 }
+      )
     } catch (error) {
       // A child that missed the readiness deadline is still alive: stop it
       // and drop the state dir — no caller got a host to stop.
@@ -365,7 +377,9 @@ class RemoteHost {
     this.child = child
     child.stderr.pipe(process.stderr)
     const listening = new Promise<void>((resolve, reject) => {
+      let output = ''
       const onData = (chunk: unknown) => {
+        output += String(chunk)
         if (String(chunk).includes('ACP web server listening')) {
           child.stdout.off('data', onData)
           child.stderr.off('data', onData)
@@ -374,9 +388,8 @@ class RemoteHost {
       }
       child.stdout.on('data', onData)
       child.stderr.on('data', onData)
-      child.once('exit', (code) =>
-        reject(new Error(`troupe-server exited during startup (${code})`))
-      )
+      // Not 'exit': the reason it printed may come after that.
+      child.once('close', (code) => reject(new StartupExit(code, output)))
     })
     await Promise.race([
       Promise.all([waitForHealth(this.baseUrl, 20_000), listening]).then(() => undefined),
@@ -390,7 +403,7 @@ class RemoteHost {
   async restart(policy: Policy): Promise<void> {
     await killAndWait(this.child)
     this.child = null
-    await this.launch(policy)
+    await launchOnPort(() => this.launch(policy), { attempts: 10, waitMs: 500 })
   }
 
   async stop(): Promise<void> {

@@ -5,6 +5,7 @@ import type {
   PersistedTerminal,
   PersistedTerminalLayout
 } from '@shared/types/persistence.types'
+import { STORE_VALUE_MAX_BYTES as HOST_VALUE_MAX_BYTES } from '@shared/types/web-protocol.types'
 import { renderHook } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useAddCommand } from '@/hooks/use-command-history'
@@ -388,4 +389,10 @@ describe('trimSessionData', () => {
     expect(history.length).toBeLessThan(6000)
     expect(history.at(-1)).toBe(big.terminals[0].history.at(-1))
   })
+})
+
+// The host refuses a larger value, and the terminal layout, snapshots or command history would
+// silently stop being saved.
+it('trims to the size that the host takes', () => {
+  expect(STORE_VALUE_MAX_BYTES).toBe(HOST_VALUE_MAX_BYTES)
 })

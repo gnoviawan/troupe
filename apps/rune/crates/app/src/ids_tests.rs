@@ -60,3 +60,12 @@ fn a_commit_date_follows_the_systems_date_order_and_clock() {
     assert_eq!(DateStyle::for_locale(""), DateStyle::EN_US, "an unknown locale keeps the en-US form");
     assert_eq!(DateStyle::for_locale("sr-Latn-RS"), DateStyle::for_locale("sr-RS"), "a script tag is skipped");
 }
+
+/// A prompt's turn id is also its `commandId`, and the host refuses one with other characters or
+/// more than 128 of them (`is_valid_command_id`).
+#[test]
+fn a_uuid_is_an_id_the_host_accepts() {
+    let ids: std::collections::BTreeSet<String> = (0..200).map(|_| uuid()).collect();
+    assert_eq!(ids.len(), 200, "each one is new");
+    assert!(ids.iter().all(|id| id.len() == 36 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')), "{ids:?}");
+}

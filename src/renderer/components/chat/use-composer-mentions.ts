@@ -10,7 +10,7 @@ import { basename } from '@/lib/path-basename'
 import { insertConversationToken, insertFileToken } from '@/lib/skill-tokens'
 import { noteKindLabel, noteTitle } from '@/lib/thread-notes/note-model'
 import { randomUUID } from '@/lib/uuid'
-import { useThreadNotesStore } from '@/stores/thread-notes-store'
+import { useLoadedThreadNotes } from '@/stores/conversation-notes'
 import {
   type FileMentionMenuHandle,
   MENTION_EMPTY_LABEL,
@@ -214,12 +214,10 @@ export function useComposerMentions(opts: UseComposerMentionsOptions): ComposerM
   const [menuOpen, setMenuOpen] = useState(false)
   const conversations = useMentionConversations(menuOpen && !disabled, projectId, currentSessionId)
   // The chat's message list loads its notes; the menu only reads them.
-  const threadNotes = useThreadNotesStore((s) =>
-    disabled || !currentSessionId ? undefined : s.byChat[currentSessionId]
-  )
+  const threadNotes = useLoadedThreadNotes(disabled ? null : currentSessionId)
   const notes = useMemo(
     (): NoteMatch[] =>
-      (threadNotes ?? []).map((n) => ({
+      threadNotes.map((n) => ({
         noteId: n.id,
         title: noteTitle(n),
         kindLabel: noteKindLabel(n),

@@ -208,3 +208,31 @@ fn a_fractional_archived_at_stays_a_float() {
     apply(&mut layout, &Op::SetArchived { id: "c".into(), archived: true, at: 5.5 });
     assert_eq!(serde_json::to_value(&layout).expect("json")["chats"]["c"]["archivedAt"], json!(5.5));
 }
+
+/// Every key of up to four telling digits, and both open ends: the lowest digits, the middle, and
+/// the highest ones. If one pair had no key between, a chat dropped there would jump elsewhere.
+#[test]
+fn between_any_two_keys_there_is_another() {
+    let mut keys = vec![String::new()];
+    let mut from = 0;
+    for _ in 0..4 {
+        let until = keys.len();
+        for at in from..until {
+            keys.extend(["0", "1", "V", "y", "z"].map(|digit| format!("{}{digit}", keys[at])));
+        }
+        from = until;
+    }
+    keys.retain(|key| is_order_key(key));
+    keys.sort_unstable();
+    assert_eq!(keys.len(), 4 + 20 + 100 + 500);
+    let ends = || std::iter::once(None).chain(keys.iter().map(|key| Some(key.as_str())));
+    for lower in ends() {
+        for upper in ends() {
+            let ordered = lower.is_none_or(|lower| upper.is_none_or(|upper| lower < upper));
+            let key = key_between(lower, upper);
+            let fits = |key: &str| is_order_key(key) && lower.is_none_or(|lower| lower < key) && upper.is_none_or(|upper| key < upper);
+            assert_eq!(key.as_deref().is_some_and(fits), ordered, "{key:?} between {lower:?} and {upper:?}");
+            assert_eq!(key.is_some(), ordered, "{key:?} between {lower:?} and {upper:?}");
+        }
+    }
+}
