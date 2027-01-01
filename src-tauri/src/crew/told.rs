@@ -77,8 +77,8 @@ const LEFT_OUT: &str = "Some lines of MEMORY.md are left out here because they b
 const NO_FOLDERS: &str = "The folders you were given earlier in this chat no longer count.";
 
 /// Told once when the member knows none of its projects any more.
-const NO_PROJECTS: &str = "<troupe-projects>\nThe user picks no projects for you to know any more. \
-                           Those you were told of earlier in this chat no longer count.\n\
+const NO_PROJECTS: &str = "<troupe-projects>\nThe projects you were told of earlier in this chat \
+                           no longer count. The user picks none for you any more.\n\
                            </troupe-projects>";
 
 /// What a member has to know in one of its chats, as it is now.
