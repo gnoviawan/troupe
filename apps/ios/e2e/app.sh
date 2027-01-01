@@ -49,4 +49,12 @@ if [ -s "$walk/app.mp4" ]; then
   ffmpeg -nostdin -y -v error -i "$walk/app.mp4" -vf "fps=30,scale=590:-2" -c:v libx264 -crf 25 -pix_fmt yuv420p -movflags +faststart "$OUT/app.mp4" ||
     cp "$walk/app.mp4" "$OUT/app.mp4"
 fi
+
+# A red walk stays red, but it says so if the simulator lost a finger (lost_finger.py): no change to the app helps then.
+if [ "$result" != 0 ]; then
+  xcrun simctl spawn "$UDID" log show --last 30m --style compact --predicate 'process == "backboardd" AND category == "TouchEvents"' >"$OUT/fingers.log" 2>&1
+  python3 "$ios/e2e/lost_finger.py" "$OUT/fingers.log" "$OUT/touches.log" | while read -r tap; do
+    echo "::error::The simulator lost the finger of the tap on $tap and cancelled it. If the walk stopped at that tap, it is not the app's fault."
+  done
+fi
 exit "$result"
