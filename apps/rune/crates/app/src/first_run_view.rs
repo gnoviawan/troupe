@@ -10,8 +10,8 @@ use model::setup::{self, AuthGate, Submit};
 use rune::{El, Tx, col, icon, row, text, text_input};
 use theme::Tokens;
 use ui::overlay::Select;
-use ui::type_::{MONO_SM, MONO_XS, TEXT_BASE, TEXT_SM, TEXT_SM_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM, TITLE_LG, sans};
-use ui::{Button, ButtonSize, ButtonVariant, Spinner};
+use ui::type_::{MONO_SM, MONO_XS, TEXT_BASE, TEXT_SM, TEXT_SM_MEDIUM, TEXT_TOUCH_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM, TITLE_LG, sans};
+use ui::{Button, ButtonSize, ButtonVariant, Segmented, Spinner};
 
 use crate::State;
 use crate::first_run::Gate;
@@ -310,6 +310,7 @@ fn restarting(s: &State, t: &Tokens) -> El {
                     text("The server is coming back on its new address. You'll be taken there automatically — this usually takes a few seconds.")
                         .font(TEXT_SM)
                         .color(c.muted_foreground)
+                        .align(rune::Align::Center)
                         .wrap()
                         .w_full(),
                 ),
@@ -320,6 +321,7 @@ fn restarting(s: &State, t: &Tokens) -> El {
             text("This is taking longer than usual. You can open the new address yourself — this page keeps trying too.")
                 .font(TEXT_SM)
                 .color(c.muted_foreground)
+                .align(rune::Align::Center)
                 .wrap()
                 .w_full(),
         );
@@ -394,6 +396,7 @@ fn token_gate(s: &State, t: &'static Tokens, phone: bool) -> El {
                     text("This Troupe server requires a token. Paste the token from your bootstrap link or server console.")
                         .font(TEXT_SM)
                         .color(c.muted_foreground)
+                        .align(rune::Align::Center)
                         .wrap()
                         .w_full(),
                 ),
@@ -535,8 +538,11 @@ fn step_dots(t: &Tokens, index: usize) -> El {
         .child(text(format!("Step {} of {}", index + 1, setup::STEPS.len())).font(TEXT_XS).color(c.muted_foreground))
 }
 
+/// `ONBOARDING_TITLE_CLASS`: 24/28 with -0.015em tracking.
+const ONBOARDING_TITLE: rune::TextStyle = rune::TextStyle { tracking: -0.36, ..sans(24.0, 400.0, 28.0) };
+
 fn title(t: &Tokens, words: &str) -> El {
-    text(words.to_owned()).font(sans(24.0, 400.0, 28.0)).color(t.colors.foreground).role("heading")
+    text(words.to_owned()).font(ONBOARDING_TITLE).wrap().color(t.colors.foreground).role("heading")
 }
 
 pub(crate) fn touch(button: El, phone: bool) -> El {
@@ -571,43 +577,30 @@ fn welcome(s: &State, t: &'static Tokens, phone: bool) -> El {
             .gap(12.0)
             .items_center()
             .child(
-                text(format!("{}", i + 1))
-                    .font(TEXT_XS)
-                    .color(c.muted_foreground)
+                // `center()` places children, not a text's own glyphs, so the badge is a box.
+                row()
+                    .key(format!("onboarding-outline-{}", i + 1))
                     .size(20.0, 20.0)
                     .radius(10.0)
                     .fill(c.muted)
-                    .center(),
+                    .center()
+                    .child(text(format!("{}", i + 1)).font(TEXT_XS).color(c.muted_foreground)),
             )
-            .child(text((*item).to_owned()).font(TEXT_XS).color(c.foreground));
+            .child(text((*item).to_owned()).font(TEXT_XS).color(c.foreground).wrap().grow(1.0).min_w(0.0));
         if i > 0 {
             line = line.border_sides([1.0, 0.0, 0.0, 0.0], c.border);
         }
         outline = outline.child(line);
     }
-    let dark = s.dark;
-    let segment = |label: &'static str, mode: &'static str, on: bool| {
-        let fill = if on { c.background } else { c.muted.alpha(0.0) };
-        row()
-            .key(format!("appearance-{mode}"))
-            .role("radio")
-            .label(label)
-            .h(if phone { 44.0 } else { 28.0 })
-            .px(12.0)
-            .radius(6.0)
-            .center()
-            .fill(fill)
-            .child(text(label).font(TEXT_XS_MEDIUM).color(if on { c.foreground } else { c.muted_foreground }))
-            .on_press(move |s: &mut State| s.set_setting("appearanceMode", serde_json::json!(mode)))
-    };
-    let track = row()
-        .role("radiogroup")
-        .label("Appearance")
-        .padding(2.0)
-        .radius(8.0)
-        .fill(c.muted)
-        .child(segment("Dark", "dark", dark))
-        .child(segment("Light", "light", !dark));
+    let mut track = Segmented::new("Appearance", &["Dark", "Light"], usize::from(!s.dark)).options(&[true, true]);
+    if phone {
+        track = track.touch(TEXT_TOUCH_MEDIUM);
+    }
+    let track = track.build(t, "onboarding-appearance", false, |s: &mut State, i: usize| {
+        s.set_setting("appearanceMode", serde_json::json!(if i == 0 { "dark" } else { "light" }));
+    });
+    // An options track fills its parent, so the parent sets its width.
+    let track = row().w(if phone { 148.0 } else { 120.0 }).child(track);
     col()
         .key("onboarding-welcome")
         .w_full()
@@ -628,6 +621,7 @@ fn welcome(s: &State, t: &'static Tokens, phone: bool) -> El {
                             text("Run Claude Code, Codex and other coding agents side by side, in your own projects. Setup takes about a minute.")
                                 .font(TEXT_SM)
                                 .color(c.muted_foreground)
+                                .align(rune::Align::Center)
                                 .wrap()
                                 .w_full(),
                         ),
@@ -709,8 +703,10 @@ fn project(s: &State, t: &'static Tokens, phone: bool) -> El {
             .child(row().size(32.0, 32.0).radius(8.0).fill(c.muted).center().child(icon(glyph(name), 16.0).color(c.foreground.alpha(0.8))))
             .child(
                 col()
-                    .child(text(title.to_owned()).font(TEXT_XS_MEDIUM).color(c.foreground))
-                    .child(text(detail.to_owned()).font(TEXT_XS).color(c.muted_foreground)),
+                    .w_full()
+                    .min_w(0.0)
+                    .child(text(title.to_owned()).font(TEXT_XS_MEDIUM).color(c.foreground).wrap().w_full())
+                    .child(text(detail.to_owned()).key("detail").font(TEXT_XS).color(c.muted_foreground).wrap().w_full()),
             )
     };
     // A project created from this step is the pick (`PickedProject`); Continue lands in it.
