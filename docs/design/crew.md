@@ -497,6 +497,7 @@ What is never in it: a chat of the crew itself, one the person archived or delet
 | its folder is gone, or its disk | "Its folder is not there right now." |
 | it is the person's whole home folder | "It is the user's whole home folder, so it is not opened for you." |
 | its folder belongs to Troupe or holds passwords | "Its folder is closed to you." |
+| the computer does not let Troupe open it | "This computer does not let Troupe open its folder." |
 | the disk or git did not answer in half a second | what was known last, "as of 14:05", or "Troupe has not seen its folder yet." |
 
 **The tool `crew_projects`** gives the same fresh. With the name or the id of one project it gives more: the last answer of each chat in short, the newest commits, the changed files by name and the automations that run. It only reads, asks nobody and starts nothing. A whole chat is read with `read_chat`.

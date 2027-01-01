@@ -1,5 +1,5 @@
 //! What the session behind a member's chat was told last of the member's role,
-//! its notes, its skills and what the chat is for. A turn tells only what differs.
+//! its notes, its skills, its projects and what the chat is for. A turn tells only what differs.
 //!
 //! The mark of that is in memory only, on the [`CrewStore`]. It says what an
 //! agent's session holds, and a host that was not running cannot know: the
@@ -32,6 +32,7 @@ use serde_json::Value;
 use super::from_phone::FromPhone;
 use super::memory::note;
 use super::model::MemberId;
+use super::projects;
 use super::skills::told_again;
 use super::store::CrewStore;
 use super::turns::{role_envelope, AdmittedTurn};
@@ -75,6 +76,11 @@ const LEFT_OUT: &str = "Some lines of MEMORY.md are left out here because they b
 /// Told once when the member has none of its folders any more.
 const NO_FOLDERS: &str = "The folders you were given earlier in this chat no longer count.";
 
+/// Told once when the member knows none of its projects any more.
+const NO_PROJECTS: &str = "<troupe-projects>\nThe user picks no projects for you to know any more. \
+                           Those you were told of earlier in this chat no longer count.\n\
+                           </troupe-projects>";
+
 /// What a member has to know in one of its chats, as it is now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Briefing {
@@ -91,6 +97,8 @@ pub struct Briefing {
     /// The folders it was given, as it reads of them in its role. `None` when
     /// it has none.
     pub folders: Option<String>,
+    /// The projects it knows and how they are. `None` when there are none.
+    pub projects: Option<projects::Told>,
 }
 
 /// The text of MEMORY.md as it may stand in a prompt.
@@ -149,6 +157,7 @@ struct Mark {
     notes: Option<NotesMark>,
     skills: Option<u64>,
     place: Option<u64>,
+    projects: Option<projects::Mark>,
     /// What a message from the user's phone means.
     phone: bool,
 }
@@ -185,6 +194,7 @@ impl Briefing {
             self.notes_since(told),
             self.skills_since(told),
             self.place_since(told),
+            self.projects_since(told),
         ];
         let blocks: Vec<String> = blocks.into_iter().flatten().collect();
         let mark = Mark {
@@ -195,6 +205,7 @@ impl Briefing {
             notes: self.notes.as_ref().map(Notes::mark),
             skills: self.skills.as_deref().map(hash),
             place: self.place.as_deref().map(hash),
+            projects: self.projects_mark(told),
             phone: told.is_some_and(|told| told.phone),
         };
         ((!blocks.is_empty()).then(|| blocks.join("\n")), mark)
@@ -266,6 +277,25 @@ impl Briefing {
         let place = self.place.as_deref()?;
         let is_told = told.is_some_and(|told| told.place == Some(hash(place)));
         (!is_told).then(|| place.to_string())
+    }
+
+    fn projects_since(&self, told: Option<&Mark>) -> Option<String> {
+        let before = told.and_then(|told| told.projects.as_ref());
+        match (&self.projects, before) {
+            (Some(now), Some(before)) if !now.mark.is_news_after(before) => None,
+            (Some(now), _) => Some(now.text.clone()),
+            (None, Some(_)) => Some(NO_PROJECTS.to_string()),
+            (None, None) => None,
+        }
+    }
+
+    /// What the session holds of the projects from now on: what is no news was
+    /// not told, so it holds what it held.
+    fn projects_mark(&self, told: Option<&Mark>) -> Option<projects::Mark> {
+        let now = &self.projects.as_ref()?.mark;
+        let before = told.and_then(|told| told.projects.as_ref());
+        let held = before.filter(|before| !now.is_news_after(before));
+        Some(held.unwrap_or(now).clone())
     }
 
     /// What a session is told that knows nothing yet.
@@ -509,7 +539,8 @@ impl CrewStore {
         from_phone: Option<&FromPhone>,
     ) -> Option<Telling> {
         let chat = admitted.chat.clone();
-        self.see_folders_of(admitted.member.as_str()).await;
+        let member = admitted.member.as_str();
+        tokio::join!(self.see_folders_of(member), self.see_projects_of(member));
         let store = Arc::clone(self);
         let read = tokio::task::spawn_blocking(move || store.role_block(&admitted)).await;
         let briefing = read.unwrap_or_else(|error| {
@@ -529,7 +560,7 @@ impl CrewStore {
             self.told.begin(&chat, |told| briefing.since(told, session));
         if let Some(text) = &text {
             log::info!(
-                "[crew] a turn of chat {} tells {} its role, notes, skills or place ({} bytes, turn {} \
+                "[crew] a turn of chat {} tells {} its role, notes, skills, place or projects ({} bytes, turn {} \
                  since everything was told)",
                 redact_session_id(&chat),
                 briefing.member,

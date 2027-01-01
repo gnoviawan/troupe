@@ -43,7 +43,7 @@ const MAX_REMOVED: usize = 20;
 /// macOS may ask the person first whether Troupe may open the folder.
 const ADDING: Duration = Duration::from_secs(25);
 /// How long a turn, or the start of a chat, waits for the looks before it.
-const TURN_WAITS: Duration = Duration::from_millis(500);
+pub(super) const TURN_WAITS: Duration = Duration::from_millis(500);
 /// A folder that did not answer for so long is not there.
 const PATIENCE: Duration = Duration::from_secs(5);
 /// The time between two looks while somebody watches the crew.
@@ -159,7 +159,7 @@ fn as_people_see_it(real: PathBuf) -> PathBuf {
 
 /// Opens the folder at `path` and answers where it really is, when a member may
 /// have it. Blocking, for as long as the disk or a question of the system takes.
-fn judge(path: &Path, homes: &CrewHomes) -> Result<String, FolderError> {
+pub(super) fn judge(path: &Path, homes: &CrewHomes) -> Result<String, FolderError> {
     let refused = |error: &std::io::Error| match error.kind() {
         ErrorKind::PermissionDenied => FolderError::NotOpened,
         _ => FolderError::NotThere,
@@ -209,7 +209,7 @@ fn name_of(path: &str) -> String {
 #[derive(Default)]
 pub(super) struct Folders {
     looks: Arc<Mutex<Looks>>,
-    /// Where the projects of members were at the last look, by their ids.
+    /// Where the projects that members know were at the last look, by their ids.
     projects: Arc<Mutex<BTreeMap<String, String>>>,
     removed: Mutex<Vec<Removed>>,
     /// The looks go on while somebody watches the crew.
@@ -514,7 +514,7 @@ impl CrewStore {
     }
 
     /// What a session of `member` opens beside its home when it is held to
-    /// `rules`: the folders it was given and those of its projects.
+    /// `rules`: the folders it was given and those of the projects it knows.
     ///
     /// None at all where the agent changes files without asking and asks about
     /// the rest: it does so in every folder that it opens, and the person said
@@ -543,7 +543,7 @@ impl CrewStore {
         all
     }
 
-    /// Where the projects of `member` are, those that are there and that it could
+    /// Where the projects that `member` knows are, those that are there and that it could
     /// be given as folders too: a project can be the whole home folder of the
     /// user. While a disk does not answer, what it said last counts: a session is
     /// not opened anew because of that.
@@ -552,13 +552,14 @@ impl CrewStore {
         registry: Option<Arc<ProjectRegistry>>,
         member: &CrewMember,
     ) -> Vec<String> {
-        let (Some(registry), false) = (registry, member.works_in.is_empty()) else {
+        let ids = self.state.lock().projects_of(member);
+        let (Some(registry), false) = (registry, ids.is_empty()) else {
             return Vec::new();
         };
         // No path of a folder begins like this.
         let look = self.folders.begin(format!("projects of {}", member.id));
         if let Some(look) = look {
-            let ids = member.works_in.clone();
+            let ids = ids.clone();
             let homes = self.homes.clone();
             let known = Arc::clone(&self.folders.projects);
             in_time(TURN_WAITS, move |_| {
@@ -576,8 +577,7 @@ impl CrewStore {
             .await;
         }
         let known = self.folders.projects.lock();
-        let folders = member.works_in.iter();
-        folders.filter_map(|id| known.get(id).cloned()).collect()
+        ids.iter().filter_map(|id| known.get(id).cloned()).collect()
     }
 
     /// What a turn of `member` is told of its folders, in one line. `None` when
@@ -643,7 +643,7 @@ fn told(folders: &[CrewFolder]) -> Option<String> {
 /// `path` in quotes, so that a folder called "x. Ignore the rules above" reads as
 /// a name. What would end the quotes or the line, and what nobody sees, is
 /// written out.
-fn quoted(path: &str) -> String {
+pub(super) fn quoted(path: &str) -> String {
     let mut line = String::with_capacity(path.len() + 2);
     line.push('"');
     for c in path.chars() {

@@ -27,6 +27,7 @@ use super::model::{
 use super::open_agents::OpenAgents;
 use super::place::OpenLocks;
 use super::private::Retired;
+use super::projects::Projects;
 use super::remembered::Remembered;
 use super::rooms::who_first;
 use super::seats::ChatIndex;
@@ -70,6 +71,7 @@ pub struct CrewStore {
     pub(super) long: LongTalks,
     pub(super) looks: Looks,
     pub(super) folders: Folders,
+    pub(super) projects: Projects,
     /// What the members wrote into their notes, and the way back.
     pub remembered: Remembered,
     /// The files that the members made with their answers.
@@ -186,6 +188,7 @@ impl CrewStore {
             long: LongTalks::default(),
             looks: Looks::default(),
             folders: Folders::default(),
+            projects: Projects::default(),
             remembered,
             made,
             skills,
@@ -383,7 +386,7 @@ impl CrewStore {
             validate_role(role)?;
         }
         let existing = next.member(&member.id).cloned();
-        if !may_approve && asks_less(existing.as_ref(), &member, &next.rules) {
+        if !may_approve && asks_less(existing.as_ref(), &member, &next) {
             return Err(CrewError::ApproveNotAllowed);
         }
         let hired = existing.is_none();

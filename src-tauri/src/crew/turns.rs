@@ -287,6 +287,7 @@ impl CrewStore {
             skills,
             place,
             folders: self.folders_told(member),
+            projects: self.projects_told(member),
         })
     }
 }

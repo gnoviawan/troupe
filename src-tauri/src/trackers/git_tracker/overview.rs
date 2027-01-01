@@ -77,11 +77,7 @@ pub fn git_newest_commits(
 }
 
 /// What git prints; `None` when it ran and refused.
-fn read_only(
-    cwd: &str,
-    args: &[&str],
-    timeout_ms: u64,
-) -> Result<Option<String>, GitDidNotAnswer> {
+fn read_only(cwd: &str, args: &[&str], timeout_ms: u64) -> Result<Option<String>, GitDidNotAnswer> {
     match run_git_capture(cwd, StdoutCap::Unbounded, args, timeout_ms) {
         Ok(output) if output.status.success() => {
             Ok(Some(String::from_utf8_lossy(&output.stdout).into_owned()))

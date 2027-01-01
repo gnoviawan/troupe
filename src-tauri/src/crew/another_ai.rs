@@ -325,7 +325,7 @@ fn with_ai(
             ..MemberBrain::default()
         };
     }
-    if !picked.may_approve && asks_less(Some(member), &changed, &crew.rules) {
+    if !picked.may_approve && asks_less(Some(member), &changed, &crew) {
         return Err(CrewError::ApproveNotAllowed);
     }
     Ok(changed)
