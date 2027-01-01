@@ -14,11 +14,8 @@
 //! - runs blocking rg calls on `tokio::task::spawn_blocking`.
 //! - logs at route boundaries via `tracing`.
 //!
-//! **Note:** the streaming search WS endpoint (`/search/ws`) is not yet
-//! implemented. The non-streaming `POST /search/content` is wired but unused
-//! (the Search panel uses streaming, which returns `WEB_UNSUPPORTED` on web
-//! until the full transport lands — bounded-scrollback + `Lossy` backpressure
-//! per `terminal_ws.rs`).
+//! **Note:** there is no streaming search transport yet. The Rune client and
+//! the React web client use the one-shot `POST /search/content`.
 use std::collections::BTreeMap;
 
 use std::net::SocketAddr;
