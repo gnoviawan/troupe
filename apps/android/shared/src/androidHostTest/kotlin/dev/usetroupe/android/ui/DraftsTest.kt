@@ -197,6 +197,8 @@ class DraftsTest {
         assertFalse(done.isCompleted)
 
         free.complete(Unit)
+        runCurrent()
+        assertFalse("the newer words are not written yet", done.isCompleted)
         advanceTimeBy(1_000)
         assertTrue(done.isCompleted)
         assertEquals(listOf("one more", "two"), listOf(one, two).map { files.read(it)?.text })

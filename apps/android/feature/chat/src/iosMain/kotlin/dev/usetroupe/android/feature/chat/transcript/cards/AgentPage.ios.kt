@@ -77,7 +77,7 @@ private class AgentPage(
 
     init {
         scope.launch {
-            frame = PageFrames.await()
+            frame = PageFrames.await() ?: return@launch events.onGone()
             view.loadHTMLString(frame.shell, baseURL = null)
         }
     }
@@ -169,10 +169,12 @@ postMessage('', '*', [port2])
 /** What stands around every page. */
 private class PageFrame(val shell: String, val script: String)
 
-private val PageFrames = CoroutineScope(Dispatchers.IO).async(start = CoroutineStart.LAZY) { PageFrame(agentShell(raw("card_shell.html")), raw("card_page.js")) }
+private val PageFrames = CoroutineScope(Dispatchers.IO).async(start = CoroutineStart.LAZY) {
+    PageFrame(shell = agentShell(raw("card_shell.html") ?: return@async null), script = raw("card_page.js") ?: return@async null)
+}
 
 /** A file of `src/androidMain/res/raw`, which the app carries as a folder (`apps/ios/project.yml`). */
-private fun raw(name: String): String =
-    checkNotNull(NSString.stringWithContentsOfFile("${NSBundle.mainBundle.resourcePath}/raw/$name", NSUTF8StringEncoding, null)) { "$name is not in the app" }
+private fun raw(name: String): String? =
+    NSString.stringWithContentsOfFile("${NSBundle.mainBundle.resourcePath}/raw/$name", NSUTF8StringEncoding, null)
 
 private fun Color.toUi() = UIColor(red = red.toDouble(), green = green.toDouble(), blue = blue.toDouble(), alpha = alpha.toDouble())

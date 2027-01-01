@@ -243,6 +243,29 @@ class HostSessionManagerTest {
     }
 
     @Test
+    fun aNetworkAfterNoneIsAChangeThoughNoneWasTheFirstWord() = runTest {
+        val world = SessionWorld(this).apply {
+            standardHost()
+            network.network.value = NETWORK_UNKNOWN
+        }
+        val manager = world.manager()
+        try {
+            manager.start(hostId)
+            world.settle(1_000)
+            world.network.network.value = null
+            world.settle(3_000)
+            val before = world.net.opened.size
+
+            world.network.network.value = "net-1"
+            world.settle(3_000)
+            assertTrue(world.net.opened.size > before)
+        } finally {
+            manager.close()
+            world.settle()
+        }
+    }
+
+    @Test
     fun aStartWaitsAMomentForTheNetworkAndTakesItsLastRoute() = runTest {
         val world = SessionWorld(this).apply {
             standardHost()
