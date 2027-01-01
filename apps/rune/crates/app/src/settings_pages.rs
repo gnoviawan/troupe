@@ -191,7 +191,7 @@ fn preferences(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) 
         ),
     ];
     if cfg!(target_os = "macos") {
-        let on = s.settings.get("translucentRail") == &Value::Bool(true);
+        let on = s.look_value(crate::look::TRANSLUCENT_RAIL) == Value::Bool(true);
         appearance_rows.push(switch_row(
             t,
             "translucent-rail",
@@ -202,7 +202,7 @@ fn preferences(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) 
                 e.on_press(move |s: &mut State| {
                     let enabled = !on;
                     log::info!("[settings] translucent sidebar {}", if enabled { "enabled" } else { "disabled" });
-                    s.set_setting("translucentRail", json!(enabled));
+                    s.set_setting(crate::look::TRANSLUCENT_RAIL, json!(enabled));
                 })
             },
         ));
