@@ -446,7 +446,7 @@ struct Known {
 enum Stage {
     /// The turn with this number is telling it. Nobody knows how that ends.
     Telling(u64),
-    Told(Mark),
+    Told(Box<Mark>),
 }
 
 impl Told {
@@ -463,7 +463,7 @@ impl Told {
         });
         let stage = Stage::Telling(telling);
         chats.insert(chat.to_string(), Known { stage, most_used });
-        (tell(mark.as_ref()), telling)
+        (tell(mark.as_deref()), telling)
     }
 
     /// The turn that took `telling` ended well. Does nothing when the session
@@ -474,7 +474,7 @@ impl Told {
         let known =
             known.filter(|known| matches!(known.stage, Stage::Telling(now) if now == telling));
         if let Some(known) = known {
-            known.stage = Stage::Told(mark);
+            known.stage = Stage::Told(Box::new(mark));
         }
     }
 
