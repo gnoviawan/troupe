@@ -47,8 +47,8 @@ pub fn git_overview(cwd: &str, timeout_ms: u64) -> Result<Option<GitOverview>, G
     Ok(read_only(cwd, &args, timeout_ms)?.map(|status| parse_status(&status)))
 }
 
-/// The newest commits of what is checked out in `cwd`, newest first. Empty when
-/// there is none, or no repository.
+/// The newest commits of what is checked out that changed something in `cwd`,
+/// newest first. Empty when there is none, or no repository.
 pub fn git_newest_commits(
     cwd: &str,
     most: usize,
@@ -63,6 +63,8 @@ pub fn git_newest_commits(
         "-n",
         &most,
         "--pretty=format:%h%x1f%ct%x1f%s",
+        "--",
+        ".",
     ];
     let log = read_only(cwd, &args, timeout_ms)?.unwrap_or_default();
     let commits = log.split('\0').filter_map(|line| {

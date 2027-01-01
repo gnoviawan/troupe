@@ -264,3 +264,30 @@ fn quiet_turns_take_no_room_on_a_page() {
     assert_eq!((count, has_more), (2, false));
     assert!(first < oldest);
 }
+
+/// Ben was told of it neither by the turn he had meanwhile nor by one of its own.
+#[test]
+fn a_message_that_waited_in_vain_is_told_with_the_next_turn_and_once() {
+    let room = Room::new();
+    let first = room.heard("Who has the keys?", &["ben"], 1).remove(0);
+    let second = room.heard("And who locks up?", &["ben"], 2).remove(0);
+    let told = |turn: &Turn| -> Vec<String> {
+        let turn = room.store.turn(&turn.id).unwrap().unwrap();
+        let missed = room.store.recent(&turn, "ben-chat", 20).unwrap();
+        missed.posted.into_iter().map(|one| one.text).collect()
+    };
+    room.runs(&first);
+    assert!(told(&first).is_empty(), "the second still waits for him");
+    let let_go = room
+        .store
+        .finish(&second.id, TurnState::Queued, End::LetGo, 3);
+    assert!(let_go.unwrap().unwrap().quiet);
+    room.over(&first, says("I have them."));
+
+    for (text, before) in [("And now?", vec!["And who locks up?"]), ("Thanks", vec![])] {
+        let next = room.heard(text, &["ben"], 4).remove(0);
+        room.runs(&next);
+        assert_eq!(told(&next), before);
+        room.over(&next, End::Passed);
+    }
+}

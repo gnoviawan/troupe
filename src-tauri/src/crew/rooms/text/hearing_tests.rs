@@ -64,9 +64,19 @@ fn who_has_to_answer_is_not_offered_to_pass() {
         (true, "You lead the group"),
         (false, "So you answer it now"),
     ] {
-        let block = nobody_answered(leads);
+        let block = nobody_answered(leads, ReadBy::Everyone);
         assert!(block.contains(why));
         assert!(block.contains("You cannot pass this time."));
         assert!(!block.contains(WORD));
     }
+}
+
+#[test]
+fn who_has_to_answer_hears_who_read_it_and_who_did_not() {
+    let says = |read_by| nobody_answered(true, read_by);
+    assert!(says(ReadBy::Everyone).starts_with("Everyone in the group could answer"));
+    assert!(says(ReadBy::Some).contains("The others were busy or paused and have not read it."));
+    let nobody = says(ReadBy::Nobody);
+    assert!(nobody.contains("nobody has read it yet"));
+    assert!(!nobody.contains("nobody did"));
 }

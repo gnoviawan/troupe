@@ -66,6 +66,22 @@ fn it_finds_the_branch_and_every_kind_of_changed_file() {
     assert_eq!(look(at).unwrap().branch, None);
 }
 
+/// The project may be one folder of a larger repository.
+#[test]
+fn commits_beside_the_folder_are_not_told() {
+    let repo = repo();
+    for (name, subject) in [("shop", "Open the shop"), ("bank", "Count the money")] {
+        fs::create_dir(repo.path().join(name)).unwrap();
+        fs::write(repo.path().join(name).join("a.txt"), name).unwrap();
+        git(repo.path(), &["add", "."]);
+        git(repo.path(), &["commit", "-qm", subject]);
+    }
+    let shop = repo.path().join("shop");
+    let commits = git_newest_commits(shop.to_str().unwrap(), 5, PATIENCE).unwrap();
+    let subjects: Vec<&str> = commits.iter().map(|it| it.subject.as_str()).collect();
+    assert_eq!(subjects, ["Open the shop"]);
+}
+
 #[test]
 fn a_folder_without_a_repository_has_no_overview() {
     let dir = tempfile::tempdir().unwrap();

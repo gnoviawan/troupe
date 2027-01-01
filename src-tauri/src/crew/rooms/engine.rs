@@ -454,6 +454,10 @@ impl RoomsEngine {
                 return self.store.set_waiting(&turn.id, Waiting::Paused);
             }
         }
+        // It is told what was written before with the turn that names it.
+        if turn.may_pass && self.store.is_named_next(turn)? {
+            return self.let_go(turn);
+        }
         let place = self.place_for(turn)?;
         let cancel = CancellationToken::new();
         let taken = {
@@ -466,7 +470,7 @@ impl RoomsEngine {
             }
             let place = match self.take_place(crew, member, turn, &place) {
                 Ok(place) => place,
-                Err(wait) if hearing::lets_go(turn, &wait) => return self.let_go(turn),
+                Err(wait) if self.lets_go(turn, &wait)? => return self.let_go(turn),
                 Err(wait) => return self.store.set_waiting(&turn.id, wait),
             };
             let Some(taken) = self.store.take(&turn.id, now())? else {

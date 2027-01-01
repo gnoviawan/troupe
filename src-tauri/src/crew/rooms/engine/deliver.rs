@@ -21,7 +21,7 @@
 //! | # | What | Told | A host that stops here |
 //! |---|------|------|------------------------|
 //! | 0 | The message is posted with a turn for each who hears it | `answer_due` on the message, `may_pass` on the turns, all at once | Starts the turns that are queued |
-//! | 1 | The member is paused or has no place for it: it is let go and reads the message later. Work in one other place is no reason. Only for a place on the host it waits | `stopped` and `quiet`, without `started_at` | As 0 for the others |
+//! | 1 | The member is paused or has no place for it: it is let go and reads the message later. Work in one other place is no reason, and neither is the message before it, as long as the member decides on that. Then it waits, as for a place on the host | `stopped` and `quiet`, without `started_at` | As 0 for the others |
 //! | 6 | A person can read its first words, or it does something a person should see: asks, suggests a skill or a routine, changes something without asking | `spoke`, `did_more` | As 2. The turn is `quiet` when it has neither, handed nothing on and began no job |
 //! | 7 | It ends without words. What it made and noted is looked for, for a moment | `did_more` when there is something | As 6. Files that are found only at the next start leave it `quiet` |
 //! | 7 | It passed, or ended before it said or did anything | `quiet`, with no text and no `posted_rev` | - |
