@@ -23,6 +23,7 @@ iPhone gives the shared app. Opened with the argument `-tour` it shows the parts
 
 - `e2e/app.sh`, the real app against a real troupe-server on the same Mac, with the projects, chats and fake
   agents of the Android suite (`apps/android/e2e/server-fixture.ts`). It also measures a cold start.
+  A red walk says so if the simulator lost a finger of the test (`e2e/lost_finger.py`); it stays red.
 - `ci/walk.sh`, the parts of the design system.
 
 A run by hand can walk only (`-f only=walk`), take a picture of every main screen (`-f only=screens`), build Release (`-f configuration=Release`), take the Kotlin
