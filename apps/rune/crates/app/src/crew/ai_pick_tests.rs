@@ -318,6 +318,13 @@ fn a_hire_thinks_with_what_was_picked_in_the_form() {
 }
 
 #[test]
+fn a_hire_without_any_ai_is_told_so_in_the_picker() {
+    let mut rt = show(crew::hire_no_agent_scene, (1440.0, 900.0));
+    act(&mut rt, &PickFor::Hire, SelectorAct::Open(true));
+    assert!(says(&rt, "No AI yet.") && says(&rt, "No AI picked"));
+}
+
+#[test]
 fn who_looks_around_picks_a_model_of_the_ai_in_use() {
     let rt = show(scenes::looks_scene, (1440.0, 1800.0));
     assert!(present(&rt, "crew-looks-usual") && present(&rt, "crew-looks-model-haiku"));

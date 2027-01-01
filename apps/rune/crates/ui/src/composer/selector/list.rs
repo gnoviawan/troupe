@@ -171,11 +171,12 @@ fn body<S: 'static>(t: &'static Tokens, spec: &SelectorSpec<'_>, hooks: &Selecto
             only(install(t, key, tab, entry_disable_reason(entry), *installing, *install_blocked, *can_install, phone, hooks))
         }
         PanelView::Effective { catalog: None, .. } if p.effective_id.is_none() => {
-            only(message(t, "No provider yet.", Some("Add one to pick its models."), Lead::None, phone))
+            let (title, detail) = if spec.crew_words() { ("No AI yet.", "Connect one to pick its models.") } else { ("No provider yet.", "Add one to pick its models.") };
+            only(message(t, title, Some(detail), Lead::None, phone))
         }
         PanelView::Unlisted(Unlisted { words, can_retry: false }) => only(message(t, words.clone(), None, Lead::None, phone)),
         PanelView::Unlisted(Unlisted { words, can_retry: true }) => only(other_error(t, key, words, None, true, None, phone, hooks)),
-        PanelView::Effective { catalog: None, .. } => only(message(t, "This agent gives no model choice.", spec.capabilities.as_deref(), Lead::None, phone)),
+        PanelView::Effective { catalog: None, .. } => only(message(t, if spec.crew_words() { "This AI gives no model choice." } else { "This agent gives no model choice." }, spec.capabilities.as_deref(), Lead::None, phone)),
         PanelView::Current { catalog: None } => {
             only(message(t, format!("{} gives no model choice.", name_of(p, p.view_id.as_deref())), spec.capabilities.as_deref(), Lead::None, phone))
         }
