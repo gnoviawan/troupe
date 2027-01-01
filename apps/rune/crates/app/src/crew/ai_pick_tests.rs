@@ -61,6 +61,11 @@ fn says(rt: &Runtime<State>, words: &str) -> bool {
     rt.elements().iter().any(|e| !e.exiting && e.text.as_deref() == Some(words))
 }
 
+/// A phone writes the model and the sign-in in one text.
+fn says_line(rt: &Runtime<State>, words: &str) -> bool {
+    rt.elements().iter().any(|e| !e.exiting && e.text.as_deref().is_some_and(|text| text.lines().any(|line| line == words)))
+}
+
 /// What the row on Brain is read as.
 fn row_label(rt: &Runtime<State>) -> String {
     element(rt, "crew-brain-agent").label.expect("a label")
@@ -87,10 +92,20 @@ fn one_press_on_the_row_opens_the_composers_picker() {
     assert!(sent(&rt).is_empty(), "looking changes nothing");
 }
 
+/// The form of a hire stands low in a small window, where the panel fits neither under the field nor
+/// over it.
+#[test]
+fn a_field_with_no_room_under_or_over_it_has_the_panel_beside_it() {
+    let rt = show(scenes::hire_scene, (1024.0, 768.0));
+    let (field, panel) = (element(&rt, "crew-runs-on").rect, element(&rt, "crew-hire-selector-panel").rect);
+    assert!(panel[0] + panel[2] <= field[0] + 1.0, "{panel:?} beside {field:?}");
+    assert!(panel[1] >= 44.0 && panel[1] + panel[3] <= 768.0, "the whole of it: {panel:?}");
+}
+
 #[test]
 fn a_phone_opens_the_composers_sheet() {
     let mut rt = show(scenes::mias_brain, PHONE);
-    assert!(says(&rt, "Sonnet 5 · High"), "under the name of the AI");
+    assert!(says_line(&rt, "Sonnet 5 · High"), "under the name of the AI");
     tap_settled(&mut rt, "crew-brain-agent");
     assert!(rt.state.overlays.is_open(SHEET) && says(&rt, "What Mia thinks with"));
     for key in ["model-sheet-usual", "model-sheet-model-opus"] {
@@ -100,7 +115,7 @@ fn a_phone_opens_the_composers_sheet() {
     assert_eq!(sent(&rt), [json!({"agentId": CLAUDE, "model": "opus", "mode": null, "configOptions": {"effort": "high"}})]);
     tap_settled(&mut rt, "header/close");
     assert!(!rt.state.overlays.is_open(SHEET) && rt.state.model_picker.open.is_none());
-    assert!(says(&rt, "Opus 5 · High"), "the row has it before the computer answers");
+    assert!(says_line(&rt, "Opus 5 · High"), "the row has it before the computer answers");
 }
 
 #[test]
@@ -221,6 +236,7 @@ fn what_decides_when_it_asks_is_not_among_the_options() {
 fn an_ai_that_is_gone_is_said_and_another_can_be_picked() {
     let mut rt = show(scenes::gone_scene, DESKTOP);
     assert_eq!(row_label(&rt), "No AI picked. The one Mia had is no longer on your computer.");
+    assert!(says(&rt, "No AI picked") && !says(&rt, "old"), "the model went with it");
     assert!(present(&rt, "crew-brain-other-opus"), "it starts on the AI somebody new would get");
     tap_settled(&mut rt, "crew-brain-other-opus");
     assert_eq!(sent(&rt), [json!({"agentId": CLAUDE, "model": "opus", "mode": null, "configOptions": {}})]);
@@ -290,6 +306,7 @@ fn a_hire_thinks_with_what_was_picked_in_the_form() {
         tap_settled(&mut rt, &format!("{key}-opt-thinking/2"));
         assert!(sent(&rt).is_empty(), "nobody is hired yet");
         update(&mut rt, State::picker_close);
+        assert!(rt.elements().iter().any(|e| e.path.contains("crew-runs-on") && e.text.as_deref() == Some("Claude") && e.rect[2] > 20.0), "its name has room");
         assert_eq!(element(&rt, "crew-runs-on").label.as_deref(), Some("Thinks with Claude. Opus 5 · High"), "{size:?}");
         update(&mut rt, |s| s.save_crew_member(false));
         let brain = &sent(&rt)[0];

@@ -10,7 +10,7 @@ use theme::Tokens;
 use theme::icons as i;
 
 use super::account::chip_dot;
-use super::panel::{PANEL_WIDTH, selector_panel};
+use super::panel::{PANEL_HEIGHT, PANEL_WIDTH, selector_panel};
 use super::rows::{Scale, agent_glyph_or_bot};
 use crate::composer::account_chip::ChipDot;
 use crate::composer::controls::{chevron, chip};
@@ -78,6 +78,26 @@ pub fn chip_words(t: &Tokens, spec: &SelectorSpec<'_>, room: ChipRoom) -> Vec<El
     [name, effort, dot, arrow].into_iter().flatten().collect()
 }
 
+/// The side of its trigger the panel opens on. A page's field can be anywhere in the window, and the
+/// panel is as tall as it is: with no room under the field or over it, it opens beside the field.
+/// The window's own bar, which can hold the buttons that close it, is no room.
+fn placement(spec: &SelectorSpec<'_>) -> Placement {
+    const BAR: f32 = 44.0;
+    const AWAY: f32 = 4.0 + 8.0;
+    if !spec.opens_below {
+        return Placement::TopEnd;
+    }
+    let field = rune::memo::window_layout_with(&format!("{}-agent-menu-trigger", spec.key), |[_, y, _, h]| (y, h));
+    let window = rune::memo::layout_size("overlay-root");
+    if let (Some((y, h)), Some([_, tall]), true) = (field, window, spec.picks_for.is_some()) {
+        let needs = PANEL_HEIGHT + 2.0 + AWAY;
+        if tall - (y + h) < needs && y - BAR < needs {
+            return Placement::LeftStart;
+        }
+    }
+    Placement::BottomEnd
+}
+
 /// `trigger` with the panel it opens, while `spec` says it is open. The panel and the option
 /// flyouts mount in the window's own layer: a composer in a split pane is clipped to the pane, and
 /// what sits beside it draws later.
@@ -91,13 +111,14 @@ pub fn selector_popover<S: 'static>(
     let mut mounted = Vec::new();
     let mut flyouts = Vec::new();
     let panel = selector_panel(t, spec, hooks, &mut flyouts);
+    let placement = placement(spec);
     let trigger = Popover::new(format!("{}-agent-menu", spec.key), trigger)
         .label(if spec.crew_words() { "AI and model" } else { "Agent and model selector" })
         .width(PANEL_WIDTH + 2.0)
         .padding(0.0)
-        .placement(if spec.opens_below { Placement::BottomEnd } else { Placement::TopEnd })
+        .placement(placement)
         .open(spec.open)
-        .end_at(pinned_end(spec).filter(|_| spec.open))
+        .end_at(pinned_end(spec).filter(|_| spec.open && placement != Placement::LeftStart))
         .child(panel)
         .on_close(on_close)
         .build(t, &mut mounted);

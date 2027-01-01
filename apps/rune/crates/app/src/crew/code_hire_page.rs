@@ -14,6 +14,7 @@ use super::code_hire_brain;
 use super::editor::{self, field, note};
 use super::members::Editor;
 use crate::State;
+use crate::model_picker::PickFor;
 
 const PAD: f32 = 32.0;
 const ASIDE: f32 = 282.0;
@@ -237,12 +238,14 @@ fn aside(s: &State, t: &'static Tokens, e: &Editor) -> El {
         text(words).font(sans(if weight > 400.0 { 14.0 } else { 12.0 }, weight, 18.0)).color(ink).single_line().truncate()
     };
     let apps = e.apps.len();
+    // Its name, where the list has one. Without a model the tag names the agent.
+    let model = s.teammate_spec(&PickFor::Hire, false).filter(|_| !e.model.is_empty()).map_or_else(String::new, |spec| spec.pinned_name);
     let tags = row()
         .w_full()
         .gap(6.0)
         .flex_wrap()
         .justify_center()
-        .child(super::code_chat::runs_tag(s, t, &e.agent, &e.model, false))
+        .child(super::code_chat::runs_tag(s, t, &e.agent, &model, false))
         .children((apps > 0).then(|| super::code_chat::apps_tag(t, apps, false)))
         .child(super::code_chat::asks_tag(t, e.allow, e.asks(s.crew.asks.as_ref()), false));
     let card = col()

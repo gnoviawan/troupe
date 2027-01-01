@@ -131,6 +131,7 @@ fn gemini(s: &mut State) {
 /// `--scene crew-brain-pick-loading`: it lists its models.
 pub fn loading_scene(s: &mut State) {
     gemini(s);
+    s.session.composer.selector.catalogs.reading.insert(GEMINI.into());
 }
 
 /// `--scene crew-brain-pick-failed`: it listed none.
@@ -244,5 +245,8 @@ fn composer(s: &mut State) -> Host {
     s.crew.mode = WorkspaceMode::Code;
     three_ais(s);
     s.session.composer.picked = Some(CLAUDE.into());
+    let ready = [("claude-acp", "Claude Code"), ("codex-acp", "Codex CLI"), ("gemini", "Gemini CLI")]
+        .map(|(id, name)| json!({"id": id, "name": name, "status": "ready", "installed": {"command": id, "args": []}}));
+    s.session.composer.selector.acp_catalog = Some(json!({ "agents": ready }));
     Host::Launcher("shop".into())
 }

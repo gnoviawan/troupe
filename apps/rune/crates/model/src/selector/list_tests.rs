@@ -188,6 +188,7 @@ fn matches_of_an_agent_the_search_started_go_under_the_rows_already_there() {
             all_tabs: &all_tabs,
             folds: &BTreeMap::new(),
             late: &late,
+            usual: None,
         };
         list_sections(&view, &inputs).into_iter().map(|s| s.key.trim_start_matches("search:").to_owned()).collect::<Vec<_>>()
     };

@@ -101,7 +101,7 @@ pub(super) fn strip<S: 'static>(
     let (name, ink) = if spec.pinned_name.is_empty() {
         let effective = spec.projection.effective_id.as_deref();
         let tab = spec.projection.all_tabs.iter().find(|tab| agent_tab_selected(tab, effective));
-        (tab.map_or_else(|| "No provider yet".to_owned(), |tab| tab.name.clone()), c.muted_foreground)
+        (tab.map_or_else(|| if spec.crew_words() { "No AI picked" } else { "No provider yet" }.to_owned(), |tab| tab.name.clone()), c.muted_foreground)
     } else {
         (spec.pinned_name.clone(), c.foreground)
     };

@@ -463,7 +463,7 @@ crew-initiative-limits
 crew-initiative-look
 crew-initiative-muted
 crew-initiative-own
-crew-initiative-pick
+crew-initiative-pick 1440x1300 390x844
 crew-initiative-plan-unknown
 crew-initiative-quiet
 crew-initiative-unasked

@@ -110,10 +110,10 @@ impl State {
 
     /// The selector of a teammate, of their looks or of the hire.
     pub(crate) fn teammate_ctx(&self, of: &PickFor) -> Option<SelectorCtx> {
-        let Subject { brain, member, in_code } = self.pick_subject(of)?;
+        let Subject { mut brain, member, in_code } = self.pick_subject(of)?;
         let looks = matches!(of, PickFor::Looks(_));
         let agents: Vec<&AgentConfig> = self.session.composer.agents.iter().filter(|a| !looks || a.id == brain.agent).collect();
-        let configs: Vec<StoredConfig> = agents
+        let mut configs: Vec<StoredConfig> = agents
             .iter()
             .filter_map(|a| {
                 let mut config = StoredConfig::from_value(&a.raw).or_else(|| StoredConfig::from_value(&json!({ "id": a.id })))?;
@@ -121,10 +121,18 @@ impl State {
                 Some(config)
             })
             .collect();
+        if looks && configs.is_empty() {
+            // Brain says that it is gone, or the list of them is still being read.
+            configs.extend(StoredConfig::from_value(&json!({ "id": brain.agent, "name": crew_name(&brain.agent, &brain.agent) })));
+        }
         // Every AI here is one the computer has: none is installed or set up from this panel.
         let entries = configs.iter().map(ready).collect();
         let (cwd, _) = self.listing_place();
-        let current = agents.iter().any(|a| a.id == brain.agent).then(|| brain.agent.clone());
+        let current = configs.iter().any(|config| config.id == brain.agent).then(|| brain.agent.clone());
+        if current.is_none() {
+            // The model of an AI that is gone is no model of another one.
+            brain.model.clear();
+        }
         let (mut options, models) = current.as_deref().map(|agent| self.offered(agent, member, &cwd)).unwrap_or_default();
         if looks {
             options.retain(|option| option.get("category").and_then(Value::as_str) == Some("model"));
@@ -132,7 +140,7 @@ impl State {
         let (options, models) = rules::with_saved_model(options, models, Some(&brain.model));
         let viewed = self.model_picker.panel_of(of).viewed_agent().map(str::to_owned).or_else(|| current.clone());
         let unlisted = viewed.and_then(|agent| self.unlisted(&agent, &configs, &cwd));
-        let usual = sel::Usual { name: USUAL.to_owned(), picked: brain.model.is_empty(), unlisted };
+        let usual = sel::Usual { name: USUAL.to_owned(), picked: current.is_some() && brain.model.is_empty(), unlisted };
         let mut ctx = SelectorCtx {
             configs,
             entries,
@@ -352,7 +360,7 @@ impl State {
         let Subject { brain, member, in_code } = self.pick_subject(of)?;
         let options_known = !matches!(of, PickFor::Looks(_)) && self.options_seen(&ctx, &brain.agent);
         // The teammate's own chat knows which one the usual model is.
-        let named = member.filter(|_| brain.model.is_empty() && matches!(of, PickFor::Teammate(_)));
+        let named = member.filter(|_| ctx.current.is_some() && brain.model.is_empty() && matches!(of, PickFor::Teammate(_)));
         let look = Look {
             model_words: named.map(|m| usual_label(self, &self.with_brain_pick(m))),
             opens_below: true,

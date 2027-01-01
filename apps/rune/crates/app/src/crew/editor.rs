@@ -442,12 +442,14 @@ pub(super) fn runs_on(s: &State, t: &'static Tokens, phone: bool) -> El {
         let data = crate::agent_icons::agent_ref_data(s, &a.id, Some(a.name.as_str()));
         crate::agent_icons::glyph(s, t, &data, 16.0)
     });
-    let name = picker_words(t, &words, phone).grow(0.0).shrink_by(0.0).max_w(if phone { 140.0 } else { 200.0 });
-    let line = field_box(t, "crew-runs-on", locked(s), phone).children(glyph).child(name);
+    let font = sans(if phone { 15.0 } else { 14.0 }, 400.0, 20.0);
+    let name = text(words.clone()).font(font).color(t.colors.foreground).single_line().truncate().min_w(0.0);
+    let who = row().gap(8.0).items_center().shrink().min_w(0.0).children(glyph).child(name);
+    let line = field_box(t, "crew-runs-on", locked(s), phone).justify_between().child(who);
     let Some(spec) = spec else { return line };
     let (label, mark) = match agent {
-        Some(_) => (format!("{BRAIN} {words}. {}", super::ai_pick::pick_line(&spec)), pick_words(t, &spec).grow(1.0)),
-        None => (format!("{BRAIN} {words}"), row().grow(1.0).justify_end().child(chevrons(t))),
+        Some(_) => (format!("{BRAIN} {words}. {}", super::ai_pick::pick_line(&spec)), pick_words(t, &spec).shrink()),
+        None => (format!("{BRAIN} {words}"), chevrons(t)),
     };
     opens(t, &PickFor::Hire, &spec, line.child(mark), label, phone).w_full()
 }
