@@ -160,8 +160,8 @@ impl State {
             .collect()
     }
 
-    /// Whether a page (Snapshots) or the SSH workspace stands in the main area, over every chat.
-    fn main_area_taken(&self) -> bool {
+    /// Whether a page (Snapshots) or the SSH workspace stands in the main area, over every chat and terminal.
+    pub(crate) fn main_area_taken(&self) -> bool {
         self.route != crate::Route::Workspace || (self.ssh.model.workspace_open && self.ssh_available())
     }
 

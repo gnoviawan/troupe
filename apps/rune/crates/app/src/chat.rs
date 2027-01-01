@@ -3,6 +3,7 @@
 //! each session event the link delivers becomes a `model::acp` event. A chat the launcher
 //! started is installed here from the launch.
 
+use model::log_ids::{redact_in, redact_session_id};
 use std::collections::{BTreeMap, BTreeSet};
 
 use client::cursor::Cursor;
@@ -289,7 +290,7 @@ impl State {
     }
 
     fn add_chat_tab(&mut self, session_id: &str) {
-        log::info!("[chat] open {session_id}");
+        log::info!("[chat] open {session_id}", session_id = redact_session_id(&session_id));
         self.session.workspace.step(WorkspaceEvent::AddAgentChatTab(session_id.to_owned(), None));
     }
 
@@ -318,8 +319,22 @@ impl State {
         self.session.chat.pending_arm.retain(|session, _| tabs.contains(session));
         if self.session.host.is_some() {
             let tabs = std::mem::take(&mut self.session.chat.open_tabs);
+            self.follow_switched_chats(&tabs);
             self.restore_shown_chats(&tabs);
             self.session.chat.open_tabs = tabs;
+        }
+    }
+
+    /// Goes on with each open chat another window switched to another agent. A chat's own window is registered
+    /// under its session, so it stays on the chat it was opened for.
+    fn follow_switched_chats(&mut self, tabs: &[String]) {
+        if matches!(self.route, crate::Route::ThreadWindow(_)) {
+            return;
+        }
+        for session in tabs {
+            if self.session.chat.acp.switched_elsewhere(session) {
+                self.acp_step(Event::FollowAgentSwitch(session.clone()));
+            }
         }
     }
 
@@ -328,11 +343,11 @@ impl State {
         let payload = match result {
             Ok(Some(payload)) => payload,
             Ok(None) => {
-                log::warn!("[chat] no history for {session_id}");
+                log::warn!("[chat] no history for {session_id}", session_id = redact_session_id(&session_id));
                 return;
             }
             Err(e) => {
-                log::warn!("[chat] reading the history of {session_id} failed: {}: {}", e.code, e.message);
+                log::warn!("[chat] reading the history of {session_id} failed: {}: {}", e.code, redact_in(&e.message, &session_id), session_id = redact_session_id(&session_id));
                 self.session.chat.requested.remove(&session_id);
                 return;
             }
@@ -356,7 +371,7 @@ impl State {
         if let Some(ns) = text("stableAgentNamespace") {
             self.session.composer.namespaces.insert(session_id.clone(), ns);
         }
-        log::info!("[chat] history of {session_id}: {} messages, {} tool calls", messages.len(), tools.len());
+        log::info!("[chat] history of {session_id}: {} messages, {} tool calls", messages.len(), tools.len(), session_id = redact_session_id(&session_id));
         // A transcript that arrives whole shows in its final state, not row by row.
         if !messages.is_empty() || !tools.is_empty() {
             self.session.chat.motion.loaded();
@@ -391,7 +406,7 @@ impl State {
                 self.session.chat.acp.book.history_watermarks.get(&session_id).copied().unwrap_or(0.0)
             }
             Err(e) => {
-                log::warn!("[chat] history of {session_id} has no readable watermark: {e}");
+                log::warn!("[chat] history of {session_id} has no readable watermark: {e}", session_id = redact_session_id(&session_id));
                 0.0
             }
         };
@@ -406,7 +421,7 @@ impl State {
     pub(crate) fn follow_session(&mut self, session_id: &str) {
         self.session.chat.requested.insert(session_id.to_owned());
         if self.session.chat.loaded.insert(session_id.to_owned()) {
-            log::info!("[chat] following {session_id}");
+            log::info!("[chat] following {session_id}", session_id = redact_session_id(&session_id));
             self.send(Command::Subscribe { session_id: session_id.to_owned(), cursor: Cursor::default() });
         }
     }
@@ -526,7 +541,7 @@ impl State {
                     }
                 }
             }
-            Some(Err(e)) => log::warn!("[chat] unreadable {:?} event for {session}: {e}", event.kind),
+            Some(Err(e)) => log::warn!("[chat] unreadable {:?} event for {session}: {e}", event.kind, session = redact_session_id(&session)),
             None => {}
         }
     }
@@ -655,16 +670,16 @@ impl State {
             // The host closed the chat's agent, for one because the teammate lost an app: the
             // message waits for the chat to open again.
             Err(e) if e.message.contains(AGENT_GONE) && self.resumable_stop(&session_id) => {
-                log::info!("[chat] the agent of {session_id} was closed before the prompt; opening it again");
+                log::info!("[chat] the agent of {session_id} was closed before the prompt; opening it again", session_id = redact_session_id(&session_id));
                 reopens = Some(session_id.clone());
                 DispatchOutcome::Busy
             }
             Err(e) if is_outcome_uncertain(&e) => {
-                log::info!("[chat] the prompt for {session_id} lost its reply: {}", e.code);
+                log::info!("[chat] the prompt for {session_id} lost its reply: {}", e.code, session_id = redact_session_id(&session_id));
                 DispatchOutcome::Uncertain { message: e.message, outcome_unknown: e.code == "outcome_unknown" }
             }
             Err(e) => {
-                log::warn!("[chat] the prompt for {session_id} was refused: {}: {}", e.code, e.message);
+                log::warn!("[chat] the prompt for {session_id} was refused: {}: {}", e.code, redact_in(&e.message, &session_id), session_id = redact_session_id(&session_id));
                 let agent_dead = AGENT_DEAD.iter().any(|m| e.message.contains(m));
                 DispatchOutcome::Failed { message: e.message, agent_dead, code: Some(e.code) }
             }

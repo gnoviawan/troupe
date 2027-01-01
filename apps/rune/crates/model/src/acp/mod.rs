@@ -124,9 +124,11 @@ pub(crate) mod setup_error;
 #[cfg(test)]
 mod setup_error_tests;
 mod spawn_env;
-mod splice;
+pub(crate) mod splice;
 #[cfg(test)]
 mod queue_props_tests;
+#[cfg(test)]
+mod reload_props_tests;
 #[cfg(test)]
 mod turn_state_props_tests;
 pub mod steer;
@@ -785,6 +787,7 @@ pub fn step(state: &mut State, event: Event, env: &mut Env<'_>) -> Vec<Effect> {
             let by = launcher_options::LauncherCaller::Action(request);
             state.apply_pending_launcher_options(session_id, picks, by, &mut fx);
         }
+        Event::FollowAgentSwitch(session_id) => state.follow_agent_switch(&session_id, &mut fx),
         Event::CancelAgentSwitch(session_id) => state.cancel_agent_switch(&session_id),
         Event::SetSelectedAgentConfigId(config_id) => state.selected_agent_config_id = config_id,
         Event::RetargetWarmPool(config_id, cwd, project_id) => {

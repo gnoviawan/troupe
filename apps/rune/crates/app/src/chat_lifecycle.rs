@@ -173,7 +173,7 @@ impl State {
         let last = model::acp::queries::last_own_user_prompt(self.session.chat.acp.messages.get(session_id)?)?;
         let skills = model::acp::queries::wire_skills(last);
         let wire = crate::crew::intro::hidden_wire(self, session_id, &last.blocks)
-            .unwrap_or_else(|| ui::composer::retry_wire_blocks_with_notes(&last.blocks, &skills, self.notes_of(session_id), canvas));
+            .unwrap_or_else(|| ui::composer::retry_wire_blocks_with_notes(&last.blocks, &skills, &self.notes_of(session_id), canvas));
         Some(model::acp::RetryWire { display: last.blocks.clone(), wire })
     }
 

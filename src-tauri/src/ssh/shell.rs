@@ -9,12 +9,14 @@
 use super::connect::{ConnectError, ConnectErrorKind};
 use super::connection::SshConnection;
 use russh::ChannelMsg;
+use std::collections::VecDeque;
 use std::future::Future;
 use std::io::{ErrorKind, Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
+use tokio::time::Instant;
 
 /// Output batches buffered between the reader task and the terminal reader
 /// thread. When full, the reader task stops pulling from the channel, so the
@@ -73,6 +75,8 @@ impl ShellEnd {
 enum ShellCmd {
     /// Bytes to send, and whom to tell once the channel took them.
     Input(Vec<u8>, oneshot::Sender<()>),
+    /// The terminal's queue is empty and closed: no more input comes.
+    InputEnd,
     Resize(u16, u16),
     Close,
 }
@@ -146,6 +150,12 @@ impl Write for InputWriter {
     }
 }
 
+impl Drop for InputWriter {
+    fn drop(&mut self) {
+        let _ = self.tx.send(ShellCmd::InputEnd);
+    }
+}
+
 /// `portable_pty::Child` stand-in: kill closes the channel, wait reports the
 /// remote exit status.
 #[derive(Clone)]
@@ -203,40 +213,130 @@ impl portable_pty::Child for ShellChild {
     }
 }
 
-/// How sending a piece of input ended.
-#[derive(Debug, PartialEq, Eq)]
-enum Sent<E> {
-    Taken,
-    Failed(E),
-    /// The terminal was closed meanwhile.
-    Closed,
+/// The remote shell's end of the channel, as far as the writer task needs it.
+trait Remote: Sync {
+    /// Send `bytes`. Takes as long as the remote program doesn't read.
+    fn data(&self, bytes: &[u8]) -> impl Future<Output = Result<(), String>> + Send;
+    fn resize(&self, cols: u16, rows: u16) -> impl Future<Output = ()> + Send;
 }
 
-/// Wait for `sending`, which takes as long as the remote program doesn't read. A close ends the
-/// wait after `grace`, time enough for a program that does read. Returns the last resize that
-/// came meanwhile, too.
-async fn send_input<E>(
-    sending: impl Future<Output = Result<(), E>>,
+impl Remote for russh::ChannelWriteHalf<russh::client::Msg> {
+    async fn data(&self, bytes: &[u8]) -> Result<(), String> {
+        self.data(bytes).await.map_err(|e| e.to_string())
+    }
+
+    async fn resize(&self, cols: u16, rows: u16) {
+        let (cols, rows) = (u32::from(cols.max(1)), u32::from(rows.max(1)));
+        if let Err(e) = self.window_change(cols, rows, 0, 0).await {
+            log::warn!("[SSH] Resize failed: {}", e);
+        }
+    }
+}
+
+/// Pass keystrokes and resizes on until the terminal is closed. A close lets the input that was
+/// taken before it go out, all of it together within `CLOSE_TIMEOUT`: a remote program that doesn't
+/// read must not keep the connection open. `false` when a send failed, as the connection broke.
+async fn write_until_closed(
+    remote: &impl Remote,
     commands: &mut mpsc::UnboundedReceiver<ShellCmd>,
-    grace: Duration,
-) -> (Sent<E>, Option<(u16, u16)>) {
-    tokio::pin!(sending);
-    let mut size = None;
-    loop {
-        tokio::select! {
-            sent = &mut sending => {
-                return (sent.map_or_else(Sent::Failed, |()| Sent::Taken), size);
-            }
-            command = commands.recv() => match command {
-                Some(ShellCmd::Resize(cols, rows)) => size = Some((cols, rows)),
-                // The terminal waits for one piece before it sends the next.
-                Some(ShellCmd::Input(..)) => log::warn!("[SSH] Dropped input that came out of turn"),
-                Some(ShellCmd::Close) | None => {
-                    let _ = tokio::time::timeout(grace, &mut sending).await;
-                    return (Sent::Closed, size);
+) -> bool {
+    let mut close_at = None;
+    let mut input_ended = false;
+    // What came while a resize was on its way.
+    let mut waiting = VecDeque::new();
+    while close_at.is_none() || !input_ended {
+        let command = match waiting.pop_front() {
+            Some(command) => Some(command),
+            None => until(close_at, commands.recv()).await.flatten(),
+        };
+        let Some(command) = command else {
+            break;
+        };
+        match command {
+            ShellCmd::Input(bytes, taken) => {
+                let sending = remote.data(&bytes);
+                tokio::pin!(sending);
+                let mut size = None;
+                let sent = loop {
+                    tokio::select! {
+                        sent = until(close_at, &mut sending) => break sent,
+                        command = commands.recv(), if close_at.is_none() => match command {
+                            Some(ShellCmd::Resize(cols, rows)) => size = Some((cols, rows)),
+                            Some(ShellCmd::Close) | None => {
+                                close_at = Some(Instant::now() + CLOSE_TIMEOUT);
+                            }
+                            // The terminal waits for one piece before it sends the next.
+                            Some(ShellCmd::Input(..) | ShellCmd::InputEnd) => {
+                                log::warn!("[SSH] Dropped input that came out of turn");
+                            }
+                        }
+                    }
+                };
+                match sent {
+                    Some(Ok(())) => {}
+                    Some(Err(e)) => {
+                        log::warn!("[SSH] Could not send input: {}", e);
+                        return false;
+                    }
+                    None => {
+                        log::info!("[SSH] Closed before the remote program read all input");
+                        break;
+                    }
+                }
+                let _ = taken.send(());
+                if let Some(size) = size {
+                    if !resize(remote, size, commands, &mut waiting, &mut close_at).await {
+                        break;
+                    }
                 }
             }
+            ShellCmd::InputEnd => input_ended = true,
+            ShellCmd::Resize(cols, rows) => {
+                if !resize(remote, (cols, rows), commands, &mut waiting, &mut close_at).await {
+                    break;
+                }
+            }
+            ShellCmd::Close => {
+                close_at.get_or_insert_with(|| Instant::now() + CLOSE_TIMEOUT);
+            }
         }
+    }
+    true
+}
+
+/// Pass one resize on. It too takes as long as the remote side doesn't read, so a close that comes
+/// meanwhile limits it; anything else that comes is left in `waiting`. `false` when time ran out.
+async fn resize(
+    remote: &impl Remote,
+    (cols, rows): (u16, u16),
+    commands: &mut mpsc::UnboundedReceiver<ShellCmd>,
+    waiting: &mut VecDeque<ShellCmd>,
+    close_at: &mut Option<Instant>,
+) -> bool {
+    let resizing = remote.resize(cols, rows);
+    tokio::pin!(resizing);
+    loop {
+        let deadline = *close_at;
+        tokio::select! {
+            done = until(deadline, &mut resizing) => {
+                if done.is_none() {
+                    log::info!("[SSH] Closed before the remote side took a resize");
+                }
+                return done.is_some();
+            }
+            command = commands.recv(), if deadline.is_none() => match command {
+                Some(ShellCmd::Close) | None => *close_at = Some(Instant::now() + CLOSE_TIMEOUT),
+                Some(command) => waiting.push_back(command),
+            }
+        }
+    }
+}
+
+/// `work`, or `None` when it isn't done at `deadline`.
+async fn until<T>(deadline: Option<Instant>, work: impl Future<Output = T>) -> Option<T> {
+    match deadline {
+        Some(at) => tokio::time::timeout_at(at, work).await.ok(),
+        None => Some(work.await),
     }
 }
 
@@ -331,36 +431,7 @@ pub async fn start(
     tokio::spawn(async move {
         // A failed send means the connection broke: the reader must then
         // report "lost", not a close from Troupe.
-        let mut closed_by_us = true;
-        while let Some(cmd) = cmd_rx.recv().await {
-            let size = match cmd {
-                ShellCmd::Input(bytes, taken) => {
-                    let sending = write.data(&bytes[..]);
-                    let (sent, size) = send_input(sending, &mut cmd_rx, CLOSE_TIMEOUT).await;
-                    match sent {
-                        Sent::Taken => {}
-                        Sent::Failed(e) => {
-                            log::warn!("[SSH] Could not send input: {}", e);
-                            closed_by_us = false;
-                            break;
-                        }
-                        Sent::Closed => break,
-                    }
-                    let _ = taken.send(());
-                    size
-                }
-                ShellCmd::Resize(cols, rows) => Some((cols, rows)),
-                ShellCmd::Close => break,
-            };
-            if let Some((cols, rows)) = size {
-                if let Err(e) = write
-                    .window_change(u32::from(cols.max(1)), u32::from(rows.max(1)), 0, 0)
-                    .await
-                {
-                    log::warn!("[SSH] Resize failed: {}", e);
-                }
-            }
-        }
+        let closed_by_us = write_until_closed(&write, &mut cmd_rx).await;
         // Closed from Troupe, or every handle to the terminal is gone.
         if closed_by_us {
             writer_closing.store(true, Ordering::Release);

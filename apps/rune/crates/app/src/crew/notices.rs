@@ -118,7 +118,7 @@ impl State {
     /// no member's own. False when it is not Crew's.
     pub(crate) fn open_crew_notice(&mut self, session: &str) -> bool {
         if self.crew.only_to_read(session) {
-            log::info!("[crew] a notification click opens the place of {session}");
+            log::info!("[crew] a notification click opens the place of {session}", session = model::log_ids::redact_session_id(session));
             self.route = crate::Route::Workspace;
             let opened = self.open_chat_in_place(session);
             let asked = self.crew_ui.approvals.pending().find(|r| r.session_id == session);

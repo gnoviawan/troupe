@@ -84,6 +84,7 @@ import { trackComposerSend } from './track-composer-send'
 import { useAdoptedLaunchSession } from './use-adopted-launch-session'
 import { useApprovalDock } from './use-approval-dock'
 import { useChatRehydrate } from './use-chat-rehydrate'
+import { useFollowedSwitch } from './use-followed-switch'
 import { AUTO_RESUME_FAILED_REASON, useIdleStopAutoResume } from './use-idle-stop-auto-resume'
 
 /** Concatenate the text blocks of a message into a single string. */
@@ -347,6 +348,7 @@ export function AgentChatPanel({
   const isLaunchingSession = useAcpStore((s) => Boolean(s.launchingSessionIds[sessionId]))
   // This panel showed the launch placeholder that became `sessionId`.
   const adoptedLaunch = useAdoptedLaunchSession(sessionId)
+  useFollowedSwitch(sessionId)
   const { rehydrateError, retryRehydrate } = useChatRehydrate({
     sessionId,
     session,

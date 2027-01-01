@@ -47,9 +47,13 @@ mod machine_tests;
 #[cfg(test)]
 mod host_pin_tests;
 #[cfg(test)]
+mod host_pin_props_tests;
+#[cfg(test)]
 mod lapse_tests;
 #[cfg(test)]
 mod ledger_tests;
+#[cfg(test)]
+mod ledger_props_tests;
 #[cfg(test)]
 mod link_tests;
 #[cfg(test)]
@@ -58,6 +62,8 @@ mod link_props_tests;
 mod reconnect_tests;
 #[cfg(test)]
 mod refusal_tests;
+#[cfg(test)]
+mod reply_props_tests;
 #[cfg(test)]
 mod terminal_tests;
 #[cfg(test)]

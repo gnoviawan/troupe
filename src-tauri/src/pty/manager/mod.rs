@@ -310,11 +310,15 @@ impl ExitSweep {
     }
 }
 
-// Every test in it is unix-only (it spawns `sleep`), so the module is too.
+// Every test in these is unix-only (they spawn `sleep`), so the modules are too.
 #[cfg(all(test, unix))]
 mod lifecycle_tests;
 #[cfg(all(test, unix))]
+mod claim_records_props_tests;
+#[cfg(all(test, unix))]
 mod launcher_env_tests;
+#[cfg(all(test, unix))]
+mod size_props_tests;
 #[cfg(all(test, unix))]
 mod exit_watch_tests;
 #[cfg(test)]
@@ -323,5 +327,7 @@ mod flusher_tests;
 mod lifetime_tests;
 #[cfg(test)]
 mod limit_tests;
+#[cfg(test)]
+mod output_log_props_tests;
 #[cfg(test)]
 mod tests;

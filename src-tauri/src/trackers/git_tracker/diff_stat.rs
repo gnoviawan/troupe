@@ -15,7 +15,7 @@
 //! File contents are never logged.
 
 use super::git_exec::{
-    git_stdout, run_git_capture, GitRunError, StdoutCap, EMPTY_TREE, GIT_READ_TIMEOUT_MS,
+    empty_tree_for, git_stdout, run_git_capture, GitRunError, StdoutCap, GIT_READ_TIMEOUT_MS,
 };
 use super::*;
 
@@ -97,6 +97,19 @@ pub fn git_get_diff_stat(cwd: &str) -> Result<GitDiffStat, DiffStatError> {
     }
 }
 
+/// The empty tree of the repository at `cwd`, which depends on how it names its objects (#3434).
+/// A git too old for the question only knows SHA-1.
+fn empty_tree(cwd: &str) -> Result<&'static str, DiffStatError> {
+    let format = git_stdout(
+        cwd,
+        "rev-parse",
+        StdoutCap::Unbounded,
+        &["rev-parse", "--show-object-format"],
+    )?;
+    let sha256 = String::from_utf8_lossy(&format).trim() == "sha256";
+    Ok(empty_tree_for(if sha256 { 64 } else { 40 }))
+}
+
 fn compute_diff_stat(cwd: &str) -> Result<GitDiffStat, DiffStatError> {
     // Also the "is this a repository" check: fails for a non-repo cwd.
     let toplevel = git_stdout(
@@ -107,7 +120,11 @@ fn compute_diff_stat(cwd: &str) -> Result<GitDiffStat, DiffStatError> {
     )?;
     let toplevel = String::from_utf8_lossy(&toplevel).trim().to_string();
 
-    let base = if probe_head(cwd)? { "HEAD" } else { EMPTY_TREE };
+    let base = if probe_head(cwd)? {
+        "HEAD"
+    } else {
+        empty_tree(cwd)?
+    };
     let numstat = git_stdout(
         cwd,
         "diff",

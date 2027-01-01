@@ -3,7 +3,7 @@
     "acp": {
       "sources": {
         "src/renderer/stores/acp-store/slices/transcript.ts": "240822de6d6612eef35e8617b1b622030060d565",
-        "src/renderer/stores/acp-store/helpers.ts": "76bdabb0e86752bcf2b564cb50a87e68eb2dcbdb",
+        "src/renderer/stores/acp-store/helpers.ts": "a36b89e68e59f7a97453b32701190f8235fead1d",
         "src/renderer/stores/acp-store/shared-state.ts": "f866c586ab494ffddd7ae6f4a2ef3f4d74a84e52",
         "src/renderer/stores/acp-store/rate-limit.ts": "29fce98761782e12f4d2ac499bb3788453d50124",
         "src/renderer/stores/prompt-queue-orchestration.ts": "1a8fc0a7f48e0b9451da1cd23413862b3852e0ee",
@@ -27,13 +27,13 @@
         "src/renderer/stores/acp-store/model-catalog.ts": "26e2e5288c84945e77daba0f08fc419050d2e1bc",
         "src/renderer/stores/acp-reuse-keys.ts": "c1a2366a2d0a8bb686a4f3f937af608265c68d3f",
         "src/renderer/lib/command-engine.ts": "51465bf747f09888dfb4511552a252010465bd17",
-        "src/renderer/stores/acp-store/slices/session.ts": "74a48cebeac5eb7960bc404d58f8242e07ff4d24",
+        "src/renderer/stores/acp-store/slices/session.ts": "a772b56eb32201da25c2a713735a79a8b49e4d36",
         "src/renderer/stores/acp-store/slices/import-sessions.ts": "46897cf159d706de7b37d84c0bad8bc0b2a115d8",
         "src/renderer/components/chat/subagent-strip.ts": "b841236df77afe4387652e95df35d84eec3e7238",
         "src/renderer/components/chat/tool-call-summary.ts": "285bb168f1d46d156b165a69e77e1c8e767b35a2",
         "src/renderer/lib/agents/acp-spawn-errors.ts": "2be11badb570f9d4d3e106fe8a391e937d37845f",
         "src/renderer/lib/acp-api.ts": "b8119b1ddb2ad54e172fb2451e0ccea78660c322",
-        "src/shared/types/web-protocol.types.ts": "43bb50a17f8646ad68d9dfdc34d149f36ddcbdfe",
+        "src/shared/types/web-protocol.types.ts": "e18694f71cf2107cc8fce094d5166485d0199435",
         "src/renderer/stores/acp-store/composer-options.ts": "1076012d247fabd9eb7e21cc7e553cf964cc217e",
         "src/renderer/stores/acp-store/chat-tab-prune.ts": "d71996dd7ade033932cd54eab92b0db45edcae62",
         "src/renderer/lib/acp-history-persistence.ts": "fc03949720a43d4e54f534e480c93250108b321a",
@@ -52,7 +52,7 @@
         "src/renderer/lib/acp-transport/tauri-verdicts.ts": "2ea6b118cea8cdf7700c162cc74fef4a86f5f11c",
         "src/renderer/lib/agents/acp-registry.ts": "145840484d1acea7d0b4cd8a44b635a3fff83647",
         "src/renderer/stores/acp-store/slices/misc.ts": "6dfd2232c8de812b253b6dbc2785d632c36d607d",
-        "src/renderer/stores/acp-store/slices/switch.ts": "efa28b5a697925b949fcaf8da4396bd6e88e9115",
+        "src/renderer/stores/acp-store/slices/switch.ts": "cdc69ed46d976c25d9be86460bdfdf9c6bf459b6",
         "src/renderer/stores/acp-store/registry-mcp-fingerprints.ts": "7626335c928a55bab4e0a460f23a8ceaa837a434",
         "src/renderer/stores/acp-store/ephemeral-ids.ts": "dce1b139346a8d86c2538a0a272c64730ef56c2e",
         "src/renderer/stores/acp-store/slices/prompt-reconcile.ts": "30de4b5ce5b622695b7ccc8f002309f77ff81f80"

@@ -127,14 +127,8 @@ fn two_tabs_of_one_device_converge_on_the_last_arrival_with_its_stamp() {
     let tab1 = who("dev-a", "tab-1");
     let tab2 = who("dev-a", "tab-2");
     put(&store, "device/dev-a/shell-layout", json!("from-1"), &tab1);
-    // A stale base from tab 2 does not matter on a device key.
-    let late = Precondition {
-        base_revision: Some(0),
-        ..Precondition::default()
-    };
-    let outcome = store
-        .write("device/dev-a/shell-layout", json!("from-2"), late, &tab2, 2)
-        .unwrap();
+    // Tab 2 names no base revision, so it does not matter that it never saw this.
+    let outcome = put(&store, "device/dev-a/shell-layout", json!("from-2"), &tab2);
     assert_eq!(outcome, WriteOutcome::Device { revision: 2 });
     for reader in [&tab1, &tab2] {
         let read = store.read("device/dev-a/shell-layout", reader, 3).unwrap();
@@ -142,6 +136,32 @@ fn two_tabs_of_one_device_converge_on_the_last_arrival_with_its_stamp() {
         assert_eq!(read.revision, 2);
         assert_eq!(read.client_instance_id.as_deref(), Some("tab-2"));
     }
+    cleanup(&dir);
+}
+
+/// Two windows of one device write a whole record each. The one that did not see the other's write is
+/// told so, and nothing is overwritten.
+#[test]
+fn a_device_write_over_a_stale_base_revision_is_refused() {
+    let dir = tempdir_like("device-base");
+    let store = open(&dir.join("store.json"));
+    let (tab1, tab2) = (who("dev-a", "tab-1"), who("dev-a", "tab-2"));
+    let key = "device/dev-a/thread-notes/c";
+    let over = |base: u64, value: &str, tab: &ClientIdentity| {
+        let pre = Precondition { base_revision: Some(base), ..Precondition::default() };
+        store.write(key, json!(value), pre, tab, 2)
+    };
+    // 0 = the key was not there.
+    assert_eq!(over(0, "one", &tab1).unwrap(), WriteOutcome::Device { revision: 1 });
+    assert!(matches!(over(0, "two", &tab2), Err(StoreError::CasFailed(_))));
+    let read = store.read(key, &tab2, 3).unwrap();
+    assert_eq!((read.value, read.revision), (Some(json!("one")), 1));
+    assert_eq!(over(1, "both", &tab2).unwrap(), WriteOutcome::Device { revision: 2 });
+    assert!(matches!(over(1, "late", &tab1), Err(StoreError::CasFailed(_))));
+    // A record that is gone is not the one that was read either.
+    assert!(store.delete(key, Precondition::default(), &tab1, 4).unwrap());
+    assert!(matches!(over(2, "late", &tab1), Err(StoreError::CasFailed(_))));
+    assert_eq!(store.read(key, &tab1, 5).unwrap().value, None);
     cleanup(&dir);
 }
 

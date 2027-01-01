@@ -1,0 +1,32 @@
+{
+  "sharedSecretHex": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+  "channelId": "chan-vector",
+  "clientToHost": [
+    {
+      "text": "{\"type\":\"authenticate\"}",
+      "frame": "{\"type\":\"e2ee_msg\",\"seq\":0,\"ct\":\"w3LcOGx2mMg3XBMIY-rK5wXYd_eqE91ouEV37Fc9JTMXxYlFFjg_\"}"
+    },
+    {
+      "text": "",
+      "frame": "{\"type\":\"e2ee_msg\",\"seq\":1,\"ct\":\"U8oWk6bZCV6n2hfS5_ybrw\"}"
+    },
+    {
+      "text": "grüße, 世界",
+      "frame": "{\"type\":\"e2ee_msg\",\"seq\":2,\"ct\":\"FKUNOyDIPa7LVEZwEoqRsRciqCjSliKcVHZBh9WyHA\"}"
+    }
+  ],
+  "hostToClient": [
+    {
+      "text": "{\"id\":\"1\",\"ok\":true}",
+      "frame": "{\"type\":\"e2ee_msg\",\"seq\":0,\"ct\":\"4GFVlAhnMy5N9SKMec64lIALkkYC5I42fjMV0J8-1kMpwayD\"}"
+    },
+    {
+      "text": "{\"id\":\"1\",\"ok\":true}",
+      "frame": "{\"type\":\"e2ee_msg\",\"seq\":1,\"ct\":\"A1Wsf1drbJZoT55yN5Y_ddRfHGqRwQhtVPL40w61UtMn_Ctg\"}"
+    },
+    {
+      "text": "ok 👋",
+      "frame": "{\"type\":\"e2ee_msg\",\"seq\":2,\"ct\":\"vUNFcwVUfQXlEEtFkPlbnAw1wr0PwEY\"}"
+    }
+  ]
+}
