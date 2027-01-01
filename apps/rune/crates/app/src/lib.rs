@@ -525,6 +525,7 @@ mod mcp_icons;
 mod mcp_install;
 mod mcp_install_view;
 mod media_read;
+mod model_picker;
 mod model_sheet;
 #[cfg(test)]
 mod model_sheet_install_tests;
@@ -954,6 +955,7 @@ pub struct State {
     /// Resolved MCP server icons (`POST /mcp-servers/icons`).
     pub mcp_icons: mcp_icons::Icons,
     pub subagents_ui: settings_subagents::SubagentsUi,
+    pub(crate) model_picker: model_picker::ModelPicker,
     pub agents_ui: settings_agents::AgentsUi,
     pub accounts_ui: settings_accounts::AccountsUi,
     pub(crate) codex_auth: codex_auth::CodexAuth,
@@ -1136,6 +1138,7 @@ impl Default for State {
             mcp_ui: settings_mcp::McpUi::default(),
             mcp_icons: mcp_icons::Icons::default(),
             subagents_ui: settings_subagents::SubagentsUi::default(),
+            model_picker: model_picker::ModelPicker::default(),
             agents_ui: settings_agents::AgentsUi::default(),
             accounts_ui: settings_accounts::AccountsUi::default(),
             codex_auth: codex_auth::CodexAuth::default(),
@@ -1487,6 +1490,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= state.selector_flyout_focus_tick(focused.as_deref());
     changed |= state.selector_setup_tick();
     changed |= state.selector_search_tick();
+    changed |= state.model_picker_tick();
     changed |= state.drain_attachments();
     if let Some((row, tile)) = state.take_added_tile() {
         tx.scroll_into_view_in(row, tile);
@@ -1981,7 +1985,24 @@ fn window_spec() -> AppSpec<State> {
             ("crew-hire-signed-out", crew::hire_signed_out_scene),
             ("crew-hire-throw-away", crew::hire_throw_away_scene),
             ("crew-hire-instead", crew::hire_instead_scene),
-            ("crew-edit-brain", crew::edit_brain_scene),
+            ("crew-brain-pick", crew::brain_pick_scenes::open_scene),
+            ("crew-brain-pick-effort", crew::brain_pick_scenes::effort_scene),
+            ("crew-brain-pick-favorites", crew::brain_pick_scenes::favorites_scene),
+            ("crew-brain-pick-gone", crew::brain_pick_scenes::gone_scene),
+            ("crew-brain-pick-light", crew::brain_pick_scenes::light_scene),
+            ("crew-brain-pick-loading", crew::brain_pick_scenes::loading_scene),
+            ("crew-brain-pick-other", crew::brain_pick_scenes::other_scene),
+            ("crew-brain-pick-failed", crew::brain_pick_scenes::failed_scene),
+            ("crew-brain-pick-read-only", crew::brain_pick_scenes::read_only_scene),
+            ("crew-brain-pick-saving", crew::brain_pick_scenes::saving_scene),
+            ("crew-brain-pick-search", crew::brain_pick_scenes::search_scene),
+            ("crew-brain-pick-unlisted", crew::brain_pick_scenes::unlisted_scene),
+            ("crew-brain-pick-usual", crew::brain_pick_scenes::usual_scene),
+            ("crew-hire-pick", crew::brain_pick_scenes::hire_scene),
+            ("crew-initiative-pick", crew::brain_pick_scenes::looks_scene),
+            ("code-crew-hire-pick", crew::brain_pick_scenes::code_hire_scene),
+            ("code-model-picker", crew::brain_pick_scenes::composer_scene),
+            ("code-model-sheet", crew::brain_pick_scenes::composer_sheet_scene),
             ("crew-edit-name", crew::edit_name_scene),
             ("crew-hire-apps", crew::hire_apps_scene),
             ("crew-hire-no-apps", crew::hire_no_apps_scene),

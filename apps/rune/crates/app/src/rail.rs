@@ -326,6 +326,7 @@ impl State {
                     self.draft_mut(&host).switch_confirm = None;
                 }
             }
+            crate::model_picker::SHEET => self.picker_sheet_closed(),
             crate::theme_picker::KEY => self.picker_closed(),
             crate::host_switcher::KEY => self.host_switcher_closed(),
             // Add a computer's sheet stops watching the account when it goes.

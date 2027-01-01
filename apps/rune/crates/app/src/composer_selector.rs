@@ -1125,11 +1125,8 @@ impl State {
             let open = draft.agent_open;
             changed |= flyout_focus_step(&host.key(), open, &mut draft.selector.open_flyout, &mut draft.flyout_focused, focused);
         }
-        let profile = &mut self.subagents_ui;
-        if let Some(id) = profile.model_menu.clone() {
-            changed |= flyout_focus_step(&format!("subagent-profile-{id}"), true, &mut profile.panel.open_flyout, &mut profile.flyout_focused, focused);
-        }
-        changed
+        let sheet = self.overlays.is_open(crate::model_picker::SHEET);
+        changed | self.model_picker.flyout_step(sheet, focused)
     }
 
     /// The picks a launcher held for `config_id`, taken for its new chat.
@@ -1386,7 +1383,7 @@ fn launcher_agent_ready(ctx: &SelectorCtx, config_id: &str) -> bool {
 
 /// One open selector's flyout against the focused key: focus inside marks it, and focus
 /// leaving it for anything but its own trigger closes it. Whether the flyout closed.
-fn flyout_focus_step(panel_key: &str, open: bool, open_flyout: &mut Option<String>, flyout_focused: &mut Option<String>, focused: Option<&str>) -> bool {
+pub(crate) fn flyout_focus_step(panel_key: &str, open: bool, open_flyout: &mut Option<String>, flyout_focused: &mut Option<String>, focused: Option<&str>) -> bool {
     let Some(id) = open_flyout.clone().filter(|_| open) else {
         *flyout_focused = None;
         return false;
@@ -1433,7 +1430,7 @@ pub(crate) enum KeyStep {
     Cleared,
 }
 
-/// One key of the search field, for a composer's panel and a sub-agent profile's. `edit`: the
+/// One key of the search field, for a composer's panel and every other picker's (`model_picker`). `edit`: the
 /// options of the active model, with its effort.
 pub(crate) fn key_step(ui: &mut sel::PanelUiState, projection: &PanelProjection, edit: &[sel::ChoiceSection], key: NavKey) -> KeyStep {
     match key {

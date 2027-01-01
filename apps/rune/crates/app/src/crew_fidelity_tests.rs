@@ -402,16 +402,15 @@ fn the_paused_banner_names_the_deadline_and_resumes() {
 }
 
 #[test]
-fn the_hire_form_shows_the_job_and_no_model_without_a_choice() {
+fn the_hire_form_shows_the_job_and_what_they_think_with() {
     let mut s = State::default();
     crew::hire_scene(&mut s);
     let rt = runtime_with(s, (1440.0, 900.0));
     assert!(present(&rt, "crew-hire-bar"));
     assert!(present(&rt, "crew-hire-job-bar"));
     assert!(present(&rt, "crew-hire-title"));
-    assert!(!present(&rt, "crew-hire-model"));
     assert!(!present(&rt, "crew-hire-role-view"), "Crew has no Preview or Markdown");
-    assert_eq!(label_of(&rt, "crew-runs-on").as_deref(), Some("Thinks with Assistant"));
+    assert_eq!(label_of(&rt, "crew-runs-on").as_deref(), Some("Thinks with Assistant. Its usual model"));
 }
 
 /// The field that opens a menu looks as ready as the ones to type in.

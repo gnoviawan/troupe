@@ -63,6 +63,7 @@ code-crew-group-topics
 code-crew-group-until-away
 code-crew-groups
 code-crew-hire-folders 1440x1600 390x2000 320x2200
+code-crew-hire-pick 1440x900 390x844
 code-crew-hire-profile
 code-crew-home 1440x900 390x844 320x640
 code-crew-home-empty
@@ -93,6 +94,8 @@ code-crew-until-rounds
 code-crew-work
 code-crew-work-passed
 code-crew-working
+code-model-picker 1440x900
+code-model-sheet 390x844 320x640
 crew-about
 crew-about-abilities 1440x1100 390x1900
 crew-about-abilities-empty 1440x900 390x1100
@@ -233,6 +236,19 @@ crew-box-skills-add
 crew-box-skills-light
 crew-box-skills-long 1440x900 390x844 320x640
 crew-box-skills-written
+crew-brain-pick 1440x900 390x844 320x640
+crew-brain-pick-effort 1440x900 390x844 320x640
+crew-brain-pick-failed
+crew-brain-pick-favorites
+crew-brain-pick-gone
+crew-brain-pick-light
+crew-brain-pick-loading
+crew-brain-pick-other 1440x900 390x844 320x640
+crew-brain-pick-read-only
+crew-brain-pick-saving
+crew-brain-pick-search
+crew-brain-pick-unlisted
+crew-brain-pick-usual 1440x900 390x844 320x640
 crew-chat-circles
 crew-chat-circles-light
 crew-chat-circles-reads
@@ -297,7 +313,6 @@ crew-computer-off-other 390x844 320x640
 crew-done-alone
 crew-done-alone-menu
 crew-done-alone-page
-crew-edit-brain 1440x900 390x844 320x640
 crew-edit-name 1440x900 390x844 320x640
 crew-faces-done
 crew-faces-idle
@@ -449,6 +464,7 @@ crew-hire-jobs
 crew-hire-light
 crew-hire-no-agent
 crew-hire-no-apps
+crew-hire-pick 1440x900 1024x768 390x844 320x640
 crew-hire-reconnected
 crew-hire-refused
 crew-hire-signed-out 1440x900 390x844 320x640
@@ -469,6 +485,7 @@ crew-initiative-limits
 crew-initiative-look
 crew-initiative-muted
 crew-initiative-own
+crew-initiative-pick 1440x1300 390x844
 crew-initiative-plan-unknown
 crew-initiative-quiet
 crew-initiative-unasked

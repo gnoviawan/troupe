@@ -18,7 +18,7 @@ pub(super) use where_::does_not_ask;
 pub(super) mod where_rows;
 #[path = "about_brain.rs"]
 mod brain;
-pub(super) use brain::{USUAL, brain_agent, cached_options, level_name, levels, model_label, runs_on};
+pub(super) use brain::{brain_agent, model_label, runs_on, usual_label};
 #[path = "about_abilities.rs"]
 mod abilities;
 #[path = "about_skills.rs"]

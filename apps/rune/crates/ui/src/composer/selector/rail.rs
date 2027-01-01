@@ -55,7 +55,11 @@ pub(super) fn rail<S: 'static>(t: &'static Tokens, spec: &SelectorSpec<'_>, hook
     for tab in &p.tabs.visible {
         let selected = agent_tab_selected(tab, viewed);
         let current = !viewing_current && agent_tab_selected(tab, spec.current_config_id.as_deref());
-        let label = if current { format!("{}, current agent", tab.name) } else { tab.name.clone() };
+        let label = match current {
+            true if spec.crew_words() => format!("{}, in use", tab.name),
+            true => format!("{}, current agent", tab.name),
+            false => tab.name.clone(),
+        };
         let mut face = row().center().child(agent_glyph(t, spec.agent_icons, &tab_icon_data(tab), glyph, ink(selected)));
         if current {
             let off = -(side - glyph) / 2.0 + 2.0;
@@ -133,7 +137,7 @@ pub(super) fn rail<S: 'static>(t: &'static Tokens, spec: &SelectorSpec<'_>, hook
     col()
         .key(format!("{key}-selector-rail"))
         .role("tablist")
-        .label("Providers")
+        .label(if spec.crew_words() { "AIs" } else { "Providers" })
         .w(scale.rail_width())
         .min_h(0.0)
         .child(list.thin_bar(t))

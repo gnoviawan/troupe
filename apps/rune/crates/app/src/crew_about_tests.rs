@@ -361,19 +361,6 @@ fn the_teammate_toggle_edits_can_ask() {
 }
 
 #[test]
-fn the_thinking_pick_preserves_the_rest_of_the_brain() {
-    let mut s = about();
-    s.crew
-        .apply_watch(json!({"members":[{"id":"mia","name":"Mia","title":"Care","brain":{"agentId":"assistant","model":"big","configOptions":{"thought_level":"low"}}}]}))
-        .unwrap();
-    s.set_member_brain_config("mia", "thought_level", "high");
-    let sent = upserts(&s);
-    assert_eq!(sent[0]["member"]["brain"]["configOptions"]["thought_level"], json!("high"));
-    assert_eq!(sent[0]["member"]["brain"]["agentId"], json!("assistant"));
-    assert_eq!(sent[0]["member"]["brain"]["model"], json!("big"));
-}
-
-#[test]
 fn abilities_retry_reads_the_app_catalog_again() {
     let reads = |s: &State| {
         s.session
@@ -407,10 +394,10 @@ fn the_notify_pick_is_a_one_field_upsert() {
 }
 
 #[test]
-fn saving_the_editor_from_brain_keeps_about_open() {
+fn saving_a_name_keeps_about_open() {
     let mut s = about();
     s.select_about_tab(AboutTab::Brain);
-    s.edit_crew_brain("mia");
+    s.edit_crew_member(Some("mia"));
     assert!(s.crew_ui.editor.is_some());
     s.save_crew_member(false);
     settle_last_upsert(&mut s);

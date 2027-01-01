@@ -1,5 +1,7 @@
 //! What the hire and edit form holds until it is saved.
 
+use std::collections::BTreeMap;
+
 use model::crew::{CrewMemberView, suggested_id};
 use model::crew_requests::APPROVE_NOT_ALLOWED;
 use rune::TextEdit;
@@ -31,8 +33,6 @@ pub struct Editor {
     pub title_opened: String,
     /// The model picked for the agent. Empty is the agent's own.
     pub model: String,
-    /// An edit changes what they think with, not their name and face.
-    pub brain: bool,
     /// What a hire will do. An edit leaves the role to About's Job tab.
     pub role: TextEdit,
     /// The words the form filled in. Another pick replaces them only while they are unchanged.
@@ -64,8 +64,9 @@ pub struct Editor {
     pub apps: Vec<String>,
     /// A hire that acts without asking.
     pub allow: bool,
-    /// The thinking level picked for a hire: the agent's option and its value.
-    pub thinking: Option<(String, String)>,
+    /// The agent's options picked for a hire, like how long it thinks. None: the profile's that it
+    /// copies, or the agent's own.
+    pub options: Option<BTreeMap<String, String>>,
     /// Ids of the members a hire may ask.
     pub can_ask: Vec<String>,
     /// Where a hire will work.
@@ -89,7 +90,7 @@ impl Editor {
         }
         self.agent = agent.to_owned();
         self.model.clear();
-        self.thinking = None;
+        self.options = None;
     }
 
     /// Writes the job, unless the user has typed one.
