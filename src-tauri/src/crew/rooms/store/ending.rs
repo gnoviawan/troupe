@@ -4,9 +4,10 @@ use super::{cut, hand_offs, hearing, wire_name, Result, RoomStore, STILL_WORKING
 use crate::acp::provider_errors::WENT_IN_CIRCLES;
 use crate::crew::rooms::model::{Cause, End, Turn, TurnState, MAX_REPLY_BYTES};
 
-/// What keeps a turn that ends in the talk although it has no words: it asked
-/// the person something, handed work on, or began a job.
-const DID_MORE: &str = "(asked
+/// What keeps a turn that ends in the talk although it has no words: it left
+/// something a person should see ([`RoomStore::did_more`]), handed work on, or
+/// began a job.
+const DID_MORE: &str = "(did_more
      OR EXISTS (SELECT 1 FROM entry AS handed WHERE handed.from_turn_id = entry.id
          AND handed.state <> 'refused')
      OR EXISTS (SELECT 1 FROM work WHERE work.group_id = entry.group_id

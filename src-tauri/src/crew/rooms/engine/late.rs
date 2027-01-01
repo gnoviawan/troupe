@@ -11,6 +11,7 @@
 use std::sync::Arc;
 
 use super::{hire, log_turn, now, Outcome, RoomsEngine, Tried};
+use crate::crew::made::TurnsOf;
 use crate::crew::rooms::installed;
 use crate::crew::rooms::model::{turn_of_chat_turn, End, Target, Turn};
 use crate::crew::rooms::pass::{self, Reply};
@@ -127,6 +128,10 @@ impl RoomsEngine {
                 None => return,
             },
         };
+        if is_pass && said.is_none() {
+            let turns = TurnsOf::one(&work.chat, &work.turn);
+            self.look_for_more_in(&entry, &turns).await;
+        }
         let end = match how {
             // It said something before, used a tool, and has nothing to add.
             How::Done if is_pass && said.is_none() => End::Passed,

@@ -8,10 +8,12 @@
 
 use tokio_util::sync::CancellationToken;
 
+use super::for_phone::WAITS_FOR_FILES;
 use super::hand_offs::still_there;
 use super::{log_turn, now, target, Outcome, RoomsEngine, Turn, TurnState};
+use crate::crew::made::TurnsOf;
 use crate::crew::rooms::installed;
-use crate::crew::rooms::model::{turn_of_chat_turn, End, Wait, Waiting, WaitsFor};
+use crate::crew::rooms::model::{chat_turn_id, turn_of_chat_turn, End, Wait, Waiting, WaitsFor};
 use crate::crew::rooms::{pass, text};
 use crate::crew::{Answers, CrewGroup, CrewState};
 
@@ -100,7 +102,65 @@ pub(crate) fn stopped_in_chat(chat: &str) {
     }
 }
 
+/// What `chat` runs now left something a person should see, beside words and what
+/// the queue has itself: a routine or a skill it suggested, or something it did in
+/// an app without asking.
+pub(crate) fn left_something_in(chat: &str) {
+    let Some(rooms) = installed() else {
+        return;
+    };
+    let entry = match rooms.sink.late(chat) {
+        Some(late) => late.entry,
+        None => {
+            let root = rooms.sink.open_root(chat);
+            let id = root.as_deref().and_then(turn_of_chat_turn);
+            id.map(str::to_string)
+        }
+    };
+    if let Some(entry) = entry {
+        rooms.did_more(&entry);
+    }
+}
+
 impl RoomsEngine {
+    /// Keeps that the running entry `turn` left something a person should see.
+    pub(super) fn did_more(&self, turn: &str) {
+        if let Err(error) = self.store.did_more(turn) {
+            log::warn!("[crew-rooms] that turn {turn} left something was not saved: {error}");
+        }
+    }
+
+    /// Looks for what `turn` left, unless `outcome` shows it in any case.
+    pub(super) async fn look_for_more(&self, turn: &Turn, outcome: &Outcome) {
+        let may_be_quiet = match outcome {
+            Outcome::Ended(End::Done(Some(_)) | End::Stopped) | Outcome::Wait(_) => false,
+            Outcome::Ended(_) => turn.may_pass,
+        };
+        if !may_be_quiet {
+            return;
+        }
+        let unsaved = {
+            let active = self.active.lock();
+            let active = active.get(&turn.id);
+            active.and_then(|active| active.unsaved_chat.clone())
+        };
+        let saved = self.store.turn(&turn.id).ok().flatten();
+        if let Some(chat) = unsaved.or_else(|| saved?.chat_id) {
+            let turns = TurnsOf::one(&chat, &chat_turn_id(&turn.id));
+            self.look_for_more_in(&turn.id, &turns).await;
+        }
+    }
+
+    /// Whether the running entry `turn`, whose work was in `turns`, made files or
+    /// changed the notes of its member. Both are known only once the turn is over,
+    /// the files a moment later.
+    pub(super) async fn look_for_more_in(&self, turn: &str, turns: &TurnsOf) {
+        self.files_are_known(turns, WAITS_FOR_FILES).await;
+        if self.crew.made.has_rows(turns) || self.crew.remembered.changed_in(turns) {
+            self.did_more(turn);
+        }
+    }
+
     /// Ends the queued `turn` of a member that only heard the message.
     pub(super) fn let_go(&self, turn: &Turn) -> rusqlite::Result<Option<Turn>> {
         let ended = self

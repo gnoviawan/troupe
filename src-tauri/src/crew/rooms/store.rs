@@ -293,14 +293,15 @@ ALTER TABLE entry ADD COLUMN new_topic INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE entry ADD COLUMN commands_stopped INTEGER NOT NULL DEFAULT 0;
 "#,
     // Messages that everyone in the group hears ([`hearing`]). `may_pass` and
-    // `quiet` are on the turns; `spoke` and `asked` say of a turn with `may_pass`
-    // that a person could read words of it, or was asked something. `answer_due`
+    // `quiet` are on the turns; `spoke` and `did_more` say of a turn with `may_pass`
+    // that a person could read words of it, and that it left something a person
+    // should see: a question, a file, a note. `answer_due`
     // is on a message as long as nobody is known to have taken it.
     r#"
 ALTER TABLE entry ADD COLUMN may_pass INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE entry ADD COLUMN quiet INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE entry ADD COLUMN spoke INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE entry ADD COLUMN asked INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE entry ADD COLUMN did_more INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE entry ADD COLUMN answer_due INTEGER NOT NULL DEFAULT 0;
 CREATE INDEX idx_entry_answer_due ON entry(id) WHERE answer_due = 1;
 "#,

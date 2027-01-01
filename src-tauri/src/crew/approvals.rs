@@ -699,6 +699,7 @@ impl CrewStore {
         }
         if let Some(rule) = &rule { self.count_rule_use(rule); }
         self.let_through(&request.session_id, &request.found.taught());
+        if !context.only_reads(request) { super::rooms::left_something_in(&request.session_id); }
         log::info!("[crew-approvals] request allowed once by host policy");
         Ok(Some(option))
     }

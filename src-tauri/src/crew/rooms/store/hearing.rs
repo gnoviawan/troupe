@@ -41,13 +41,13 @@ impl RoomStore {
             .map(|_| ())
     }
 
-    /// The running turn `id` asked the person something: a question, or whether it
-    /// may do something.
-    pub fn asked(&self, id: &str) -> Result<()> {
+    /// The running turn `id` left something a person should see: it asked them,
+    /// made a file, or changed something they keep an eye on.
+    pub fn did_more(&self, id: &str) -> Result<()> {
         self.db
             .lock()
             .prepare_cached(
-                "UPDATE entry SET asked = 1 WHERE id = ?1 AND state = 'running' AND NOT asked",
+                "UPDATE entry SET did_more = 1 WHERE id = ?1 AND state = 'running' AND NOT did_more",
             )?
             .execute(params![id])
             .map(|_| ())

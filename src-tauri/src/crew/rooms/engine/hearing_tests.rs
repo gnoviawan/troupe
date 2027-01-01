@@ -4,9 +4,13 @@
 //! real AI decides.
 
 use super::*;
+use crate::acp::orchestrator::SubagentApprovals;
+use crate::crew::approvals::GuardContext;
+use crate::crew::made::{answers_for_test, looks_for_test};
 use crate::crew::rooms::live::EVERY;
 use crate::crew::rooms::model::ByRoutine;
 use crate::crew::rooms::{stopped_in_chat, test_install};
+use crate::crew::turns::AdmittedTurn;
 use crate::crew::Answers;
 use crate::web::permissions::QuestionRendezvous;
 
@@ -503,4 +507,107 @@ async fn nothing_of_the_word_shows_while_it_is_written() {
     host.quiet().await;
     let late = host.because(Cause::Message);
     assert!(late.iter().all(|turn| turn.follows.is_none()));
+}
+
+fn home_of(host: &Host, member: &str) -> std::path::PathBuf {
+    let member = MemberId::parse(member).unwrap();
+    host.crew.homes().checked_home(&member).unwrap()
+}
+
+/// What a turn made is known only a moment after it ended.
+#[tokio::test]
+async fn who_made_a_file_without_a_word_has_done_something() {
+    let host = talk_on(8, &["ana", "ben", "cleo"]).await;
+    let (_, mut ana_ends) = host.holding("ana", 1);
+    let (_, mut ben_ends) = host.holding("ben", 1);
+    let (_, mut cleo_ends) = host.holding("cleo", 1);
+    let turns = host.send("We need a price list", &[]);
+    host.replies(&turns[0], &mut ana_ends, PASS).await;
+    for (turn, ends, last) in [
+        (&turns[1], &mut ben_ends, PASS),
+        (&turns[2], &mut cleo_ends, ""),
+    ] {
+        let member = turn.member_id.as_str();
+        host.runs(turn).await;
+        std::fs::write(home_of(&host, member).join("prices.txt"), "Tea 4").unwrap();
+        let (chat, id) = (group_chat_of(member), chat_turn_id(&turn.id));
+        let looking = looks_for_test(&host.crew, member, &chat, &id, last);
+        if !last.is_empty() {
+            host.say(member, last);
+        }
+        release(ends);
+        host.wait("the end of the turn", || !host.engine.sink.is_busy(&chat))
+            .await;
+        let rows = answers_for_test(&host.crew, member, &chat, &id, "prices.txt");
+        assert_eq!(rows.len(), 1);
+        drop(looking);
+        let turn = host.ended(&turn.id).await;
+        assert_eq!((turn.state, turn.quiet), (TurnState::Done, false));
+        assert_eq!(turn.text, None, "{member}");
+    }
+    host.settled(&turns[0].request_id).await;
+    assert!(host.ordinary().is_empty(), "somebody took it");
+}
+
+#[tokio::test]
+async fn who_wrote_a_note_without_a_word_has_done_something() {
+    let host = talk_on(8, &["ana", "ben"]).await;
+    let (_, mut ana_ends) = host.holding("ana", 1);
+    let (_, mut ben_ends) = host.holding("ben", 1);
+    let turns = host.send("From now on we open at nine", &[]);
+    host.runs(&turns[1]).await;
+    let admitted = AdmittedTurn {
+        chat: group_chat_of("ben"),
+        member: MemberId::parse("ben").unwrap(),
+        hire: host.crew.state().member("ben").unwrap().created_at,
+    };
+    let id = Some(chat_turn_id(&turns[1].id));
+    let works = host.crew.remembers(admitted, id, None).await.unwrap();
+    let notes = home_of(&host, "ben").join("MEMORY.md");
+    std::fs::write(notes, "- The shop opens at nine.\n").unwrap();
+    works.end().await;
+    let ben = host.replies(&turns[1], &mut ben_ends, PASS).await;
+    assert_eq!((ben.state, ben.quiet), (TurnState::Done, false));
+
+    let ana = host.replies(&turns[0], &mut ana_ends, PASS).await;
+    assert!(ana.quiet, "she left nothing");
+    host.settled(&turns[0].request_id).await;
+    assert!(host.ordinary().is_empty());
+}
+
+#[tokio::test]
+async fn who_changed_something_without_asking_has_done_something_and_who_only_looked_has_not() {
+    let host = talk_on(8, &["ana", "ben", "cleo"]).await;
+    let _installed = test_install::install(Arc::clone(&host.engine));
+    let (_, mut ana_ends) = host.holding("ana", 1);
+    let (_, mut ben_ends) = host.holding("ben", 1);
+    let (_, mut cleo_ends) = host.holding("cleo", 1);
+    let turns = host.send("The price of tea is 4 now", &[]);
+    let may = |turn: &Turn, tool: &str, kind: &str| {
+        let mut member = host.crew.state().member(&turn.member_id).cloned().unwrap();
+        member.approvals = SubagentApprovals::AllowAll;
+        host.crew.upsert_member(member, None).unwrap();
+        let request = json!({
+            "requestId": format!("may-{}", turn.member_id), "agentId": agent_of(&turn.member_id),
+            "sessionId": group_chat_of(&turn.member_id), "turnId": chat_turn_id(&turn.id),
+            "memberId": turn.member_id, "createdAt": 1, "toolCallId": "call", "title": "Prices",
+            "toolName": tool, "kind": kind, "preview": "", "state": "pending",
+            "options": [{ "kind": "allow_once", "optionId": "once" }]
+        });
+        let context = GuardContext::from_raw(Some(&json!({ "file_path": "/prices.txt" })));
+        let mut request = serde_json::from_value(request).unwrap();
+        let given = host
+            .crew
+            .approve_request(&mut request, &context, &[], false);
+        assert_eq!(given.unwrap().as_deref(), Some("once"));
+    };
+    for turn in &turns {
+        host.runs(turn).await;
+    }
+    may(&turns[1], "Edit", "edit");
+    may(&turns[2], "Read", "read");
+    host.replies(&turns[0], &mut ana_ends, PASS).await;
+    let ben = host.replies(&turns[1], &mut ben_ends, PASS).await;
+    let cleo = host.replies(&turns[2], &mut cleo_ends, PASS).await;
+    assert_eq!((ben.quiet, cleo.quiet), (false, true));
 }

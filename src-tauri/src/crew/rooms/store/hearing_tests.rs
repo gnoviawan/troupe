@@ -157,10 +157,10 @@ fn only_a_turn_without_a_trace_is_quiet() {
         let is_pass = end == End::Passed;
         assert_eq!(room.over(&turn, end.clone()).quiet, is_pass, "{end:?}");
 
-        // Who asked the person something has not passed.
+        // Who asked the person something, or made a file, has not passed.
         let turn = room.heard("Go", &["ana"], 1).remove(0);
         room.runs(&turn);
-        room.store.asked(&turn.id).unwrap();
+        room.store.did_more(&turn.id).unwrap();
         assert!(!room.over(&turn, end).quiet);
 
         // Nor did one that was asked by name.

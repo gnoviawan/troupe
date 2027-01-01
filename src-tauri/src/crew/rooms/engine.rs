@@ -38,7 +38,7 @@ pub(crate) use from_phone::{Own, ToGroup};
 mod hand_offs;
 pub use hand_offs::HandOffError;
 mod hearing;
-pub(crate) use hearing::stopped_in_chat;
+pub(crate) use hearing::{left_something_in, stopped_in_chat};
 mod in_chat;
 pub(crate) use in_chat::{
     asks_first, at_work_in, began_alone, began_on_phone, cannot_tell_work, chat_turn_of,
@@ -503,6 +503,7 @@ impl RoomsEngine {
         let freed = self.sink.times_freed();
         let outcome = self.deliver(&turn, &cancel).await;
         let outcome = self.decided(&turn, &cancel, outcome);
+        self.look_for_more(&turn, &outcome).await;
         let look_again = match &outcome {
             Outcome::Ended(_) => true,
             // The chat got free while this tried, and that wake is spent.

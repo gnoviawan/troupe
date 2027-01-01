@@ -24,7 +24,8 @@ use crate::crew::rooms::store::STILL_WORKING;
 
 /// So long an answer waits until it is known what the turn made. The app waits
 /// as long before it says that somebody is done.
-const WAITS_FOR_FILES: Duration = Duration::from_millis(if cfg!(test) { 300 } else { 2_000 });
+pub(super) const WAITS_FOR_FILES: Duration =
+    Duration::from_millis(if cfg!(test) { 300 } else { 2_000 });
 const LONGEST_LOOK: Duration = Duration::from_secs(60);
 /// How often to look for that.
 const LOOKS_EVERY: Duration = Duration::from_millis(if cfg!(test) { 10 } else { 50 });
@@ -135,7 +136,7 @@ impl RoomsEngine {
     }
 
     /// Waits until it is known what `turns` made, for `most` at the longest.
-    async fn files_are_known(&self, turns: &TurnsOf, most: Duration) {
+    pub(super) async fn files_are_known(&self, turns: &TurnsOf, most: Duration) {
         let looked = async {
             while self.crew.made.is_looked_for(turns) {
                 tokio::time::sleep(LOOKS_EVERY).await;
