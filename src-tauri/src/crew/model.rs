@@ -346,6 +346,10 @@ pub struct CrewState {
     /// Who worked in the deleted groups that kept to themselves.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub private_work: Vec<super::private::PrivateWork>,
+    /// The ids of the projects that everybody knows ([`super::projects`]). An
+    /// older host drops them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub projects: Vec<String>,
 }
 
 impl Default for CrewState {
@@ -360,6 +364,7 @@ impl Default for CrewState {
             retained_chats: Vec::new(),
             place_chats: Vec::new(),
             private_work: Vec::new(),
+            projects: Vec::new(),
         }
     }
 }

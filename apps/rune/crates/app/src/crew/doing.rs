@@ -72,6 +72,7 @@ pub(super) fn call_words(tool: &Object) -> String {
     match ours.as_deref() {
         Some("crew_hand_off") => return "asking a teammate".to_owned(),
         Some("crew_look_back") => return "looking through earlier work".to_owned(),
+        Some("crew_projects") => return "looking at the projects".to_owned(),
         Some("crew_skill_read") => return "looking up how to do it".to_owned(),
         Some("crew_note_change") => return "updating notes".to_owned(),
         Some("crew_skill_save") => return "writing down how to do it".to_owned(),
@@ -134,6 +135,15 @@ pub(super) fn in_chat(s: &State, chat: &str, turn: Option<&str>) -> Option<Doing
     }
     let writes = messages.last().is_some_and(|m| m.streaming && !matches!(m.role, Role::User | Role::Thought));
     Some(Doing { what: if writes { "writing" } else { "thinking" }.to_owned(), since })
+}
+
+/// Whether the member used a tool in this chat for `turn`, as far as this window has it.
+pub(super) fn has_begun(s: &State, chat: &str, turn: &str) -> bool {
+    let acp = &s.session.chat.acp;
+    let asked = acp.messages.get(chat).and_then(|messages| messages.iter().rfind(|m| m.role == Role::User));
+    let Some(asked) = asked.filter(|m| crew_posts::turn_id(&m.id).as_deref() == Some(turn)) else { return false };
+    let made = |tool: &Object| tool.get("timestamp").and_then(Value::as_f64).is_some_and(|at| at >= asked.timestamp);
+    acp.tool_calls.get(chat).is_some_and(|tools| tools.iter().any(made))
 }
 
 /// "Mia is reading Gmail…", and how long it goes on once that is worth a word.

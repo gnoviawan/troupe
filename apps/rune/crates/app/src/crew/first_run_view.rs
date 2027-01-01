@@ -1,9 +1,9 @@
 //! Crew's first run on screen: the welcome choice and Crew's three steps (connect an AI, meet
-//! Nina and hire, apps and alerts). Meet also draws inside Crew's Today when nobody is hired.
+//! Master Crew and hire, apps and alerts). Meet also draws inside Crew's Today when nobody is hired.
 
 use model::crew::{OUTDATED, WorkspaceMode};
 use model::crew_face::{Face, FaceState};
-use model::crew_first_run::{NINA, Person, person};
+use model::crew_first_run::{MASTER_CREW, Person, person};
 use rune::{El, col, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
@@ -20,7 +20,7 @@ use crate::State;
 /// How a sentence about something that failed ends.
 pub(super) const TRY_AGAIN: &str = " Try again.";
 
-const QUESTION: &str = "Hi, I'm Nina. I run your crew: I hand jobs to the right person and tell you what needs you. What's your business, and what eats most of your day?";
+const QUESTION: &str = "Hi, I'm Master Crew. I hand jobs to the right person and tell you what needs you. What's your business, and what eats most of your day?";
 
 /// Where every step starts, in points under its bar: 112 from the window's top edge.
 const TOP: f32 = 112.0 - ui::shell::TOP_ROW;
@@ -239,7 +239,7 @@ pub(crate) fn screen(s: &State, t: &'static Tokens, step: Step, phone: bool, lay
             page(t, "onboarding-ai", bar(1), 560.0, phone, body, foot)
         }
         Step::Meet => {
-            // Before the answer, the way on is in Nina's own card.
+            // Before the answer, the way on is in Master Crew's own card.
             let apart = phone && s.first_run.crew.asked.is_some();
             let foot = apart.then(|| phone_foot(t, foot(s, t, true), ways_on(s, t, true).into_iter().rev()));
             page(t, "onboarding-meet", bar(2), 640.0, phone, meet(s, t, phone, apart), foot)
@@ -283,19 +283,19 @@ pub(super) fn in_crew(s: &State, t: &'static Tokens, phone: bool) -> Option<El> 
     )
 }
 
-/// Nina says something: her face, her name, then whatever she brings.
-fn nina_says(s: &State, t: &'static Tokens, key: &str, words: &str, phone: bool, rest: Vec<El>) -> El {
+/// Master Crew says something: face, name, then whatever comes with it.
+fn master_crew_says(s: &State, t: &'static Tokens, key: &str, words: &str, phone: bool, rest: Vec<El>) -> El {
     let c = &t.colors;
-    let mut name = row().gap(6.0).items_center().child(named(t, NINA.name, phone));
+    let mut name = row().gap(6.0).items_center().child(named(t, MASTER_CREW.name, phone));
     if key == "question" {
-        name = name.child(note(t, NINA.job, phone));
+        name = name.child(note(t, MASTER_CREW.job, phone));
     }
     row()
         .key(key.to_owned())
         .w_full()
         .gap(12.0)
         .items_start()
-        .child(face(s, NINA.face, 28.0))
+        .child(face(s, MASTER_CREW.face, 28.0))
         .child(
             col()
                 .grow(1.0)
@@ -307,7 +307,7 @@ fn nina_says(s: &State, t: &'static Tokens, key: &str, words: &str, phone: bool,
         )
 }
 
-/// Nina's question, the user's answer, and who she suggests. `apart`: the way on is in the page's
+/// Master Crew's question, the user's answer, and who is suggested. `apart`: the way on is in the page's
 /// foot.
 fn meet(s: &State, t: &'static Tokens, phone: bool, apart: bool) -> El {
     let c = &t.colors;
@@ -321,9 +321,9 @@ fn meet(s: &State, t: &'static Tokens, phone: bool, apart: bool) -> El {
                 .key("crew-meet-suggest")
                 .on_press(|s: &mut State| s.suggest_crew());
         let ask = answer_box(s, t, phone, "crew-meet-answer", "Your business, and the work that eats your day", send).mt(8.0);
-        return out.child(nina_says(s, t, "question", QUESTION, phone, vec![ask]));
+        return out.child(master_crew_says(s, t, "question", QUESTION, phone, vec![ask]));
     };
-    out = out.child(nina_says(s, t, "question", QUESTION, phone, Vec::new()));
+    out = out.child(master_crew_says(s, t, "question", QUESTION, phone, Vec::new()));
     let change = (!run.started()).then(|| {
         Button::new("Change")
             .variant(ButtonVariant::Ghost)
@@ -367,7 +367,7 @@ fn meet(s: &State, t: &'static Tokens, phone: bool, apart: bool) -> El {
         rest.extend(foot(s, t, phone).map(|foot| foot.mt(6.0)));
         rest.push(footer().children(add).children(ways_on(s, t, phone)).mt(14.0));
     }
-    out.child(nina_says(s, t, "suggestion", words, phone, rest))
+    out.child(master_crew_says(s, t, "suggestion", words, phone, rest))
 }
 
 /// Why somebody could not be hired.
@@ -494,7 +494,7 @@ fn person_row(s: &State, t: &'static Tokens, at: usize, p: &Candidate, told: boo
         (name, job) => format!("{name} · {job}"),
     };
     let editable = p.person.is_none() && p.to_hire() && !running;
-    // A small phone breaks "Nina · Chief of staff" rather than cutting it.
+    // A small phone breaks "Master Crew · Chief of staff" rather than cutting it.
     let title = named(t, who.clone(), phone);
     let title = if phone { title.wrap_anywhere().max_lines(2) } else { title.single_line().truncate() };
     match p.person {
@@ -592,7 +592,7 @@ fn new_person(p: &Candidate, t: &'static Tokens, at: usize, phone: bool) -> El {
         .child(field(&p.job, "Job", "Job, like Packing", true))
 }
 
-/// The field the user answers Nina in, on its raised card, with `send` under it.
+/// The field the user answers Master Crew in, on its raised card, with `send` under it.
 pub(super) fn answer_box(s: &State, t: &'static Tokens, phone: bool, key: &'static str, hint: &str, send: El) -> El {
     let c = &t.colors;
     let field = Textarea::new(&s.first_run.crew.answer)

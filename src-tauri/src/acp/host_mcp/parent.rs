@@ -868,6 +868,10 @@ impl HostPlanServer {
                 self.look_back(&auth.agent_id, &real_session_id, req.crew_look_back)
                     .await
             }
+            FrameKind::CrewProjects => {
+                self.crew_projects(&auth.agent_id, &real_session_id, req.crew_projects)
+                    .await
+            }
             FrameKind::CrewSkill => {
                 self.crew_skill(&auth.agent_id, &real_session_id, req.crew_skill)
                     .await

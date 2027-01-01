@@ -14,10 +14,11 @@ use agent_client_protocol::schema::v1::{McpServer, Meta};
 const HOST_SERVER: &str = "troupe";
 /// Where Claude says a server comes from that the client gave the session.
 const GIVEN_BY_CLIENT: &str = "dynamic";
-const NEVER_ASK: [&str; 7] = [
+const NEVER_ASK: [&str; 8] = [
     "mcp__troupe__crew_hand_off",
     "mcp__troupe__crew_until_done",
     "mcp__troupe__crew_look_back",
+    "mcp__troupe__crew_projects",
     "mcp__troupe__crew_skill_read",
     "mcp__troupe__crew_skill_save",
     "mcp__troupe__crew_note_change",

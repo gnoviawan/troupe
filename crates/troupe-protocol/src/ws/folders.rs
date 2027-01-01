@@ -1,5 +1,5 @@
 //! The folders a person gave a member to work in, and the two requests that
-//! change them.
+//! change them. Also the one that says which projects the whole crew knows.
 
 use std::fmt;
 
@@ -61,6 +61,23 @@ pub struct CrewFolders {
     /// keeps its id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder_id: Option<String>,
+}
+
+/// Payload of `crew_projects_set`: the projects everybody in the crew knows
+/// from then on, instead of all it had.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CrewProjectsSetPayload {
+    /// Project ids, in the order the person picked them. At most 12.
+    pub projects: Vec<String>,
+}
+
+/// The reply to `crew_projects_set`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CrewProjects {
+    /// The project ids as they are now, each once.
+    pub projects: Vec<String>,
 }
 
 impl fmt::Debug for CrewFolder {

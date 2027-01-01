@@ -82,6 +82,7 @@ mod crew_app_checks;
 mod crew_approvals;
 mod crew_initiative;
 mod crew_folders;
+mod crew_projects;
 mod crew_messenger;
 mod crew_offers;
 mod crew_pages;

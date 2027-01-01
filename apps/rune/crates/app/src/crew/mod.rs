@@ -161,7 +161,7 @@ mod first_run_scenes;
 pub use first_run_scenes::{
     ai_failed_scene, ai_installing_scene, ai_other_scene, ai_ready_scene, ai_sign_in_scene, ai_why_scene, first_apps_added_scene, first_apps_connect_scene, first_apps_empty_scene,
     first_apps_loading_scene, first_apps_offer_scene, first_apps_offers_light_scene, first_apps_offers_scene, apps_step_scene, apps_waiting_scene, hiring_scene,
-    meet_scene, refused_all_scene, refused_scene, suggested_light_scene, suggested_scene, unavailable_scene, welcome_code_scene, welcome_off_scene, welcome_scene, zero_scene,
+    master_in_group_scene, meet_scene, refused_all_scene, refused_scene, suggested_light_scene, suggested_scene, unavailable_scene, welcome_code_scene, welcome_off_scene, welcome_scene, zero_scene,
 };
 pub(crate) mod first_run_view;
 mod group_composer;
@@ -280,8 +280,7 @@ mod phone_scenes;
 pub use phone_scenes::{
     phone_blocked_scene, phone_disconnect_scene, phone_elsewhere_scene, phone_goes_on_scene, phone_hello_scene, phone_key_refused_scene,
     phone_no_line_scene, phone_not_allowed_scene, phone_on_light_scene, phone_on_scene, phone_steps_light_scene, phone_steps_scene,
-    phone_turned_off_scene,
-    today_phone_broken_light_scene, today_phone_broken_scene,
+    phone_turned_off_scene, today_phone_broken_light_scene, today_phone_broken_scene,
 };
 mod phone_steps;
 mod phone_view;
@@ -290,6 +289,7 @@ mod paused_strip;
 mod pausing;
 mod places;
 mod plan_usage;
+pub mod projects;
 mod question;
 mod rail;
 mod rail_marks;
@@ -314,7 +314,7 @@ pub use reply_scenes::{chat_reply_light_scene, chat_reply_scene, chat_sheet_scen
 mod room_scenes;
 pub use room_scenes::{
     activity_hand_offs_scene, chat_group_gone_scene, chat_hand_offs_detailed_scene, chat_hand_offs_phone_scene,
-    chat_hand_offs_scene, group_approval_scene, group_chat_phone_scene, group_chat_scene, group_detailed_scene, group_empty_scene,
+    chat_hand_offs_scene, deciding_scenes, group_approval_scene, group_chat_phone_scene, group_chat_scene, group_detailed_scene, group_empty_scene,
     group_failed_scene, group_limit_phone_scene, group_limit_scene, group_mention_scene, group_unsupported_scene,
     group_waiting_answer_scene, group_waiting_apps_scene, group_waiting_scene, group_window_buttons_scene, group_writing_held_scene,
     group_writing_scene, group_writing_two_scene, today_runs_failed_scene,
@@ -474,7 +474,7 @@ mod written;
 mod waiting_row;
 pub mod where_scenes;
 mod work_scenes;
-pub use work_scenes::{code_work_scene, group_stray_scene, work_asked_scene, work_scene, work_waiting_scene};
+pub use work_scenes::{code_work_passed_scene, code_work_scene, group_stray_scene, work_asked_scene, work_passed_scene, work_scene, work_waiting_scene};
 mod work_view;
 mod works;
 mod works_card;

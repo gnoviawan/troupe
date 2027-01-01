@@ -158,6 +158,7 @@ impl State {
                 let typed = self.crew_ui.editor.as_ref().map_or("", |e| e.name.text.trim());
                 if typed.is_empty() { "your teammate".to_owned() } else { typed.to_owned() }
             }
+            PickFor::CrewProject => "your crew".to_owned(),
             _ => return None,
         };
         Some(format!("A folder for {name}"))

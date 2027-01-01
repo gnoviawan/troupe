@@ -18,10 +18,11 @@ use crate::crew::rooms::sink::goes_on;
 const READS: [&str; 2] = ["read", "search"];
 /// Tools of the kind `other` that only read, or tell the host how far a job is,
 /// by the titles that the agents give them.
-const READING_TOOLS: [&str; 4] = [
+const READING_TOOLS: [&str; 5] = [
     "ToolSearch",
     "crew_until_done",
     "crew_look_back",
+    "crew_projects",
     "crew_skill_read",
 ];
 const HOST_PREFIXES: [&str; 3] = ["mcp__troupe__", "troupe.", "troupe: "];

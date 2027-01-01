@@ -49,6 +49,8 @@ pub struct Ui {
     pub(crate) skill_work: super::skill_calls::SkillWork,
     /// The folders a person gives them.
     pub(crate) folders: super::member_folders::FoldersUi,
+    /// The projects the whole crew knows.
+    pub(crate) projects: super::projects::ProjectsUi,
     /// The jobs they go on with until they are done.
     pub(crate) works: super::works::WorksUi,
     /// Who goes on with another AI.
@@ -158,6 +160,8 @@ pub(crate) enum Call {
     Skill(super::skill_calls::SkillCall),
     /// A folder that is given or taken away, by its call.
     Folder(u64),
+    /// The projects the whole crew knows.
+    Projects(super::projects::ProjectCall),
     /// A press on the card of a job, by its id.
     Work(String),
     /// The sub-agent profiles, for a hire that copies one.
@@ -202,6 +206,7 @@ impl State {
         self.other_ai_watched(&before);
         self.settle_lost_hires();
         self.folders_watched();
+        self.projects_watched();
         self.drop_gone_roles();
         self.note_landed_roles();
         if let Some(id) = self.about_member_id() {
@@ -577,6 +582,10 @@ impl State {
             }
             Call::Folder(call) => {
                 self.crew_folder_reply(*call, result);
+                return;
+            }
+            Call::Projects(call) => {
+                self.crew_projects_reply(call, result);
                 return;
             }
             Call::Work(id) => {

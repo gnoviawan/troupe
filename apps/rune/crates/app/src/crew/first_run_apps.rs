@@ -1,5 +1,5 @@
-//! First run's last step: which apps each new member may use, then alerts and the phone. It
-//! only shows what the host and this device can do.
+//! First run's last step: which apps each new member may use, the projects the crew knows, then alerts
+//! and the phone. It only shows what the host and this device can do.
 
 use model::crew::member_string_list;
 use model::settings::mcp;
@@ -24,7 +24,7 @@ fn glyph(name: &str) -> &'static rune::Icon {
     theme::icons::named(name).unwrap_or(&theme::icons::X)
 }
 
-fn small_button(t: &'static Tokens, key: &str, label: &str, phone: bool, press: impl Fn(&mut State) + 'static) -> El {
+pub(super) fn small_button(t: &'static Tokens, key: &str, label: &str, phone: bool, press: impl Fn(&mut State) + 'static) -> El {
     let button = Button::new(label).variant(ButtonVariant::Secondary).size(button_size(phone, ButtonSize::Xs)).build(t).key(key.to_owned());
     button.on_press(move |s: &mut State| press(s))
 }
@@ -58,13 +58,14 @@ pub(super) fn step(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<E
         .gap(18.0)
         .child(head)
         .child(card(t, "crew-apps-card", app_rows(s, t, phone)))
+        .children(super::projects::first_run(s, t, phone, layer))
         .child(below.child(note(t, awake, phone).key("crew-alerts-awake").w_full().px(14.0)));
     if phone { (page, Some(phone_foot(t, None, [open]))) } else { (page.child(footer().child(open)), None) }
 }
 
 /// Icon or tile, two lines of words, and a control: every row of this step. On a phone the control
 /// has the line under the words to itself, so it never lies on them.
-fn line(key: &str, lead: Option<El>, title: El, detail: Option<El>, end: Option<El>, phone: bool) -> El {
+pub(super) fn line(key: &str, lead: Option<El>, title: El, detail: Option<El>, end: Option<El>, phone: bool) -> El {
     let words = col().key("words").grow(1.0).min_w(0.0).child(title.w_full()).children(detail.map(El::w_full));
     let first = row().w_full().gap(12.0).items_center().children(lead).child(words);
     let out = if phone {

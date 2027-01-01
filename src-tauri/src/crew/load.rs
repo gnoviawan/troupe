@@ -320,6 +320,7 @@ pub(super) fn sanitize(state: CrewState) -> (CrewState, Vec<String>) {
         retained_chats: Vec::new(),
         place_chats: Vec::new(),
         private_work: state.private_work,
+        projects: super::projects::each_once(state.projects),
     };
     let mut group_ids = BTreeSet::new();
     for mut group in state.groups {

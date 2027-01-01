@@ -169,7 +169,7 @@ pub(crate) fn nobody(s: &State, draft: &Draft) -> bool {
     group.is_some_and(|group| whose::who_answers(s, group, draft.answers.as_ref()).is_none())
 }
 
-/// "Who answers", the first row of a group's form: the group's own rule, "Nina decides", or one
+/// "Who answers", the first row of a group's form: whoever leads it, "Nina, as the lead", or one
 /// teammate for this routine.
 pub(crate) fn answers_row(
     s: &State,
@@ -181,7 +181,7 @@ pub(crate) fn answers_row(
     menus: &mut Vec<El>,
 ) -> El {
     let lead = s.group_lead(group);
-    let rule = lead.map(|lead| (None, format!("{} decides", lead.name)));
+    let rule = lead.map(|lead| (None, format!("{}, as the lead", lead.name)));
     // The leader stands there once, unless this routine names them.
     let named = |m: &&CrewMemberView| lead.is_none_or(|lead| lead.id != m.id) || draft.answers.as_ref() == Some(&m.id);
     let people = s.group_people(group).into_iter().filter(named).map(|m| (Some(m.id.clone()), m.name.clone()));

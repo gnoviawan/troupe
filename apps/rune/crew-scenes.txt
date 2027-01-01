@@ -13,6 +13,7 @@ code-crew-about
 code-crew-about-folders 1440x900 390x1400 320x1600
 code-crew-about-from-home
 code-crew-about-initiative 1440x1200 390x844
+code-crew-about-projects 1440x1000 390x1400 320x1600
 code-crew-about-skills
 code-crew-activity
 code-crew-activity-narrow 1024x768
@@ -44,6 +45,11 @@ code-crew-folded
 code-crew-group
 code-crew-group-beside 1440x900 1024x768
 code-crew-group-box-skills
+code-crew-group-deciding 1440x900 390x844 320x640
+code-crew-group-deciding-answered
+code-crew-group-deciding-many
+code-crew-group-deciding-nobody
+code-crew-group-deciding-two
 code-crew-group-long-talk 1440x900 390x844 320x640
 code-crew-group-replied 1440x900 390x844 320x640
 code-crew-group-reply 1440x900 390x844 320x640
@@ -61,6 +67,7 @@ code-crew-hire-profile
 code-crew-home 1440x900 390x844 320x640
 code-crew-home-empty
 code-crew-home-light
+code-crew-home-projects 1440x900 390x1700 320x1700
 code-crew-long-talk 1440x900 390x844 320x640
 code-crew-menu
 code-crew-new-group
@@ -84,6 +91,7 @@ code-crew-until
 code-crew-until-away
 code-crew-until-rounds
 code-crew-work
+code-crew-work-passed
 code-crew-working
 crew-about
 crew-about-abilities 1440x1100 390x1900
@@ -120,6 +128,7 @@ crew-about-memory-tidy 1440x900 390x844 320x640
 crew-about-memory-tidy-busy 1440x900 390x844 320x640
 crew-about-memory-tidy-light 1440x900 390x844 320x640
 crew-about-older
+crew-about-projects 1440x1000 390x1400 320x1600
 crew-about-routines 390x844
 crew-about-skills 1440x1100 390x1500
 crew-about-skills-detailed 1440x1100 390x1500
@@ -307,6 +316,8 @@ crew-first-apps-loading
 crew-first-apps-offer
 crew-first-apps-offers
 crew-first-apps-offers-light
+crew-first-apps-projects 1440x900 390x844 320x1000
+crew-first-apps-projects-none 1440x900 390x844 320x1000
 crew-first-apps-waiting 1440x900 390x844 320x640
 crew-first-chat
 crew-first-hiring
@@ -321,6 +332,9 @@ crew-group-about
 crew-group-about-asks
 crew-group-about-asks-older 1440x900 390x1400
 crew-group-about-routines 1440x1300 390x2000
+crew-group-answers-lead
+crew-group-answers-menu
+crew-group-answers-older
 crew-group-approval
 crew-group-archive-routines
 crew-group-archive-undo
@@ -331,6 +345,13 @@ crew-group-box-skills-many
 crew-group-changed
 crew-group-circles
 crew-group-command
+crew-group-deciding 1440x900 390x844 320x640
+crew-group-deciding-answered
+crew-group-deciding-light
+crew-group-deciding-many 1440x900 390x844 320x640
+crew-group-deciding-nobody
+crew-group-deciding-stopped
+crew-group-deciding-two
 crew-group-delete-routines
 crew-group-delete-working
 crew-group-detailed 1440x900 390x844 320x640
@@ -352,6 +373,7 @@ crew-group-limit
 crew-group-long-talk 1440x900 390x844 320x640
 crew-group-long-words
 crew-group-looked
+crew-group-master 1440x900 390x844 320x640
 crew-group-mention
 crew-group-menu 390x844
 crew-group-new 1440x900 390x844 320x640
@@ -508,6 +530,19 @@ crew-phone-on-light
 crew-phone-steps 1440x1200 390x844 390x1400
 crew-phone-steps-light 1440x1200 390x1400
 crew-phone-turned-off
+crew-projects 1440x900 390x844 320x640
+crew-projects-add 1440x900 390x844 320x640
+crew-projects-add-folder 1440x900 390x844 320x640
+crew-projects-add-light
+crew-projects-adding
+crew-projects-cannot
+crew-projects-failed
+crew-projects-full 1440x1000 390x1200 320x1400
+crew-projects-gone 1440x900 390x844 320x640
+crew-projects-light
+crew-projects-none
+crew-projects-older 1440x900 390x844 320x640
+crew-projects-taken
 crew-question
 crew-question-explained
 crew-question-light
@@ -651,7 +686,7 @@ crew-today-checking
 crew-today-first
 crew-today-first-day
 crew-today-group-routine
-crew-today-hello
+crew-today-hello 1440x900 390x844 320x640
 crew-today-ideas 320x844
 crew-today-link-back
 crew-today-menu 390x844
@@ -659,6 +694,8 @@ crew-today-paused
 crew-today-paused-light
 crew-today-phone-broken
 crew-today-phone-broken-light
+crew-today-projects 1440x900 1024x768 390x1100 320x1100
+crew-today-projects-offer 1440x900 390x1100 320x1100
 crew-today-quiet
 crew-today-routine-offer
 crew-today-routines
@@ -727,6 +764,7 @@ crew-welcome-code
 crew-welcome-off
 crew-work
 crew-work-asked
+crew-work-passed
 crew-work-question
 crew-work-remembered
 crew-work-waiting

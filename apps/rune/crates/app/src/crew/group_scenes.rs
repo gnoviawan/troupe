@@ -34,11 +34,11 @@ pub(super) fn groups() -> Value {
     json!([
         {"id": "shop-team", "name": "Shop team", "members": ["nina", "raka", "mia", "bima"], "lead": "nina",
          "brief": "We roast on Tuesday and Thursday. Gayo Wine is Rp 145.000 per 150 g. Promos are never more than 25% off. Regulars are the WhatsApp label \"Langganan\".",
-         "hopCap": 3, "approvals": "ask", "archived": false},
+         "hopCap": 3, "approvals": "ask", "answers": "everyone", "archived": false},
         {"id": "month-end", "name": "Month-end", "members": ["bima", "leo"], "lead": "bima", "brief": "", "hopCap": 3,
-         "approvals": "ask", "archived": false},
+         "approvals": "ask", "answers": "everyone", "archived": false},
         {"id": "launch", "name": "Launch", "members": ["mia", "raka"], "lead": null, "brief": "", "hopCap": 3,
-         "approvals": "ask", "archived": true},
+         "approvals": "ask", "answers": "everyone", "archived": true},
     ])
 }
 

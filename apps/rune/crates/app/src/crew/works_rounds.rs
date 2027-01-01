@@ -216,7 +216,7 @@ pub(super) fn leave_out(s: &State, room: &Room, reading: &mut Reading<'_>) {
     }
     let stays = |turn: &Turn| !out.contains(turn.id.as_str()) || turn.open() || s.turn_needs(turn);
     reading.items.retain(|item| match item {
-        Item::Message(_) => true,
+        Item::Message(_) | Item::Deciding(_) | Item::Stopped(_) => true,
         Item::Turn(turn) => stays(turn),
         Item::Chain { cap, turns, .. } => stays(cap) || turns.iter().any(|turn| stays(turn)),
     });
