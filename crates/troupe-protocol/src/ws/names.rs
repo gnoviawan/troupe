@@ -331,6 +331,10 @@ wire_enum! {
         // `takesFolders` in its Crew view and knows neither.
         CrewFolderAdd = "crew_folder_add",
         CrewFolderRemove = "crew_folder_remove",
+        // The projects the whole crew knows:
+        // [`super::CrewProjectsSetPayload`] → [`super::CrewProjects`]. An older
+        // host does not say `takesProjects` in its Crew view.
+        CrewProjectsSet = "crew_projects_set",
         CrewGroupUpsert = "crew_group_upsert",
         CrewGroupDelete = "crew_group_delete",
         // A group's conversation: `crew_group_messages` `{ groupId, before?,

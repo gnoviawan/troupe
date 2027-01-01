@@ -1594,7 +1594,8 @@ pub(crate) fn runs_twice_with_harm(kind: WsRequestType) -> bool {
         // What somebody decided since is taken back: what a teammate may do alone, what it reaches,
         // whether it works at all.
         CrewRuleSetEnabled | CrewRoutineApprove | CrewRoutineSetEnabled | CrewAddressForget => true,
-        CrewFolderAdd | CrewFolderRemove | DeviceSetCanApprove | CrewSetPaused | CrewTopicUnmute => true,
+        CrewFolderAdd | CrewFolderRemove | CrewProjectsSet | DeviceSetCanApprove | CrewSetPaused => true,
+        CrewTopicUnmute => true,
         CrewMemberUpsert | CrewMemberLetGo | CrewGroupUpsert | CrewSkillSet | CrewSkillUndo => true,
         CrewMemberMemoryRemove | CrewMemberMemoryEverywhere | CrewRememberedSet => true,
         CrewMessengerConnect | CrewMessengerSet | CrewMessengerDisconnect => true,

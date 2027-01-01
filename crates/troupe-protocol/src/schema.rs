@@ -200,6 +200,8 @@ pub fn protocol_schema() -> Value {
     add::<ws::CrewFolderAddPayload>(g);
     add::<ws::CrewFolderRemovePayload>(g);
     add::<ws::CrewFolders>(g);
+    add::<ws::CrewProjectsSetPayload>(g);
+    add::<ws::CrewProjects>(g);
     add::<ws::CrewRemembered>(g);
     add::<ws::CrewRememberedSetPayload>(g);
     add::<ws::CrewMade>(g);

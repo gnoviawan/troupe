@@ -43,6 +43,7 @@ const GIVEN_UP: &[WsRequestType] = &[
     CrewAddressForget,
     CrewFolderAdd,
     CrewFolderRemove,
+    CrewProjectsSet,
     DeviceSetCanApprove,
     CrewSetPaused,
     CrewTopicUnmute,
