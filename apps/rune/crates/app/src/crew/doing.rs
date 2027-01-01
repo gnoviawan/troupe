@@ -136,6 +136,15 @@ pub(super) fn in_chat(s: &State, chat: &str, turn: Option<&str>) -> Option<Doing
     Some(Doing { what: if writes { "writing" } else { "thinking" }.to_owned(), since })
 }
 
+/// Whether the member used a tool in this chat for `turn`, as far as this window has it.
+pub(super) fn has_begun(s: &State, chat: &str, turn: &str) -> bool {
+    let acp = &s.session.chat.acp;
+    let asked = acp.messages.get(chat).and_then(|messages| messages.iter().rfind(|m| m.role == Role::User));
+    let Some(asked) = asked.filter(|m| crew_posts::turn_id(&m.id).as_deref() == Some(turn)) else { return false };
+    let made = |tool: &Object| tool.get("timestamp").and_then(Value::as_f64).is_some_and(|at| at >= asked.timestamp);
+    acp.tool_calls.get(chat).is_some_and(|tools| tools.iter().any(made))
+}
+
 /// "Mia is reading Gmail…", and how long it goes on once that is worth a word.
 pub(super) fn line(look: Look, key: String, name: &str, doing: &Doing) -> El {
     let c = &look.t.colors;
