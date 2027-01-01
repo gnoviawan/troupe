@@ -28,7 +28,7 @@ GitHub runs `schedule` only from the default branch, so a timer outside GitHub s
 ## What a release does
 
 1. **Plan.** It uploads when files in `apps/ios` or `apps/android` changed since the last build, or when that build is 30 days old. TestFlight builds stop working after 90 days.
-2. **Archive.** It builds the app without a signature and without Apple keys. An automatic signature here would make a new development certificate on every fresh runner. It stops when `Info.plist` has no `ITSAppUsesNonExemptEncryption`, or when an entitlement uses a build setting it does not know.
+2. **Archive.** It builds the app without a signature and without Apple keys. An automatic signature here would make a new development certificate on every fresh runner. It stops when `Info.plist` has no `ITSAppUsesNonExemptEncryption`, or when an entitlement uses a build setting it does not know. The job also stops, before the archive is kept for the upload, when the app has no `PrivacyInfo.xcprivacy` or makes a call that Apple wants a reason for and the file gives none (`apps/ios/ci/privacy.py`).
 3. **Upload.** `xcodebuild -exportArchive` signs with the team's cloud-managed distribution certificate. Apple keeps that certificate, so no run makes, stores or revokes one. The first export stays on the runner. A second one uploads the same archive, only when the entitlements in the first match what the project declares.
 4. **Distribute.** It waits for Apple, writes "What to Test" from the commits, and adds the build to the internal group `Team`. The first time it makes that group and invites the Account Holder. After that its testers are yours to manage. This step runs every night and only does what is not done yet.
 

@@ -17,7 +17,9 @@ CALLS = {
         "_NSFileCreationDate", "_NSFileModificationDate", "_NSURLContentModificationDateKey", "_NSURLCreationDateKey",
     },
     "SystemBootTime": {"_mach_absolute_time"},
+    # The first three are of both kinds, since they answer both questions. Only a person can tell which one was asked.
     "DiskSpace": {
+        "_getattrlist", "_fgetattrlist", "_getattrlistat",
         "_statfs", "_fstatfs", "_statvfs", "_fstatvfs", "_NSFileSystemFreeSize", "_NSFileSystemSize",
         "_NSURLVolumeAvailableCapacityKey", "_NSURLVolumeAvailableCapacityForImportantUsageKey",
         "_NSURLVolumeAvailableCapacityForOpportunisticUsageKey", "_NSURLVolumeTotalCapacityKey",
@@ -25,7 +27,7 @@ CALLS = {
     "UserDefaults": {"_OBJC_CLASS_$_NSUserDefaults"},
 }
 # What it asks an object for: only the name is in the program.
-MESSAGES = {"SystemBootTime": {"systemUptime"}, "ActiveKeyboards": {"activeInputModes"}}
+MESSAGES = {"FileTimestamp": {"fileModificationDate"}, "SystemBootTime": {"systemUptime"}, "ActiveKeyboards": {"activeInputModes"}}
 MACH_O = b"\xcf\xfa\xed\xfe"
 
 
@@ -50,8 +52,11 @@ def main():
         one["NSPrivacyAccessedAPIType"].removeprefix(KIND): one["NSPrivacyAccessedAPITypeReasons"]
         for one in plistlib.loads(file.read_bytes())["NSPrivacyAccessedAPITypes"]
     }
+    found_programs = list(programs(app))
+    if not found_programs:
+        sys.exit(f"::error::{app} holds no program to read")
     used = {}
-    for path in programs(app):
+    for path in found_programs:
         linked, words = lines("nm", "-u", "-j", str(path)), lines("strings", "-a", str(path))
         for names, found in ((CALLS, linked), (MESSAGES, words)):
             for kind, wanted in names.items():

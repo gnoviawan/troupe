@@ -13,7 +13,6 @@ import dev.usetroupe.android.feature.chat.work.HandoffMessage
 import dev.usetroupe.android.feature.chat.work.WorkToolCall
 import dev.usetroupe.android.session.HostWorkspace
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -27,7 +26,7 @@ private const val TAIL = 200
 internal const val MENTION_READ_MS = 8_000L
 
 /** [prompt] with what was said in the chats it names, read from the computer now. */
-internal suspend fun HostWorkspace.withMentionedChats(prompt: OutgoingPrompt, compute: CoroutineDispatcher = Dispatchers.Default): OutgoingPrompt {
+internal suspend fun HostWorkspace.withMentionedChats(prompt: OutgoingPrompt, compute: CoroutineDispatcher): OutgoingPrompt {
     val chats = prompt.chatsToRead
     if (chats.isEmpty()) return prompt
     return prompt.withChats(chatContexts(chats) { withTimeoutOrNull(MENTION_READ_MS) { read(it, compute) } })

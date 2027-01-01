@@ -17,10 +17,10 @@ final class TourTests: XCTestCase {
 
     func testTour() throws {
         start()
+        theme("Dark", over: "Light")
         startFilm()
         try walk("dark")
-        part("Light theme").tap()
-        rest(1)
+        theme("Light", over: "Dark")
         try walk("light")
         try window()
     }
@@ -30,6 +30,13 @@ final class TourTests: XCTestCase {
         app.launch()
         XCTAssertTrue(part(first).waitForExistence(timeout: 60), "The first page did not come up")
         rest(2)
+    }
+
+    /// The app starts in the theme of the phone. Its button names the theme it leads to.
+    private func theme(_ name: String, over other: String) {
+        if part("\(name) theme").exists { part("\(name) theme").tap() }
+        XCTAssertTrue(appears(part("\(other) theme")), "The page is not in the \(name) theme")
+        rest(1)
     }
 
     /// Here and not at the end of the walk: a walk that fails is worth seeing too, and the app is still open.
@@ -66,8 +73,11 @@ final class TourTests: XCTestCase {
         XCTAssertEqual(search.frame.minY, open, accuracy: 1, "The sheet did not come back to its place")
 
         // The body scrolls on its own.
+        let inBody = part("Archived project 3")
+        let before = inBody.frame.minY
         drag(from: height * 0.85, to: height * 0.55)
-        rest(1)
+        XCTAssertTrue(settled(inBody), "The row that was scrolled is gone")
+        XCTAssertLessThan(inBody.frame.minY, before - 100, "The list in the sheet did not scroll")
         XCTAssertEqual(search.frame.minY, open, accuracy: 1, "Scrolling the list moved the sheet")
         drag(from: height * 0.55, to: height * 0.85)
         rest(1)
@@ -86,7 +96,8 @@ final class TourTests: XCTestCase {
         XCTAssertTrue(settled(search), "The sheet did not come to rest above the keyboard")
         try picture("\(theme)-7-typing")
         app.typeText("docs")
-        rest(1)
+        XCTAssertTrue(part("~/code/api-server").waitForNonExistence(timeout: 5), "The search left a project that does not fit")
+        XCTAssertTrue(appears(part("~/code/docs-site")), "The search lost the project that fits")
         try picture("\(theme)-8-found")
 
         // A long pull closes it.
@@ -100,8 +111,7 @@ final class TourTests: XCTestCase {
     private func window() throws {
         // From the start of the list, wherever the walk left it.
         start()
-        part("Light theme").tap()
-        rest(1)
+        theme("Light", over: "Dark")
         let page = app.windows.firstMatch
         let button = part("Sheet in a window")
         // No swipe: a list that was thrown glides on for seconds after it seems still, and a touch then only stops it.
@@ -120,13 +130,35 @@ final class TourTests: XCTestCase {
         XCTAssertTrue(row.waitForNonExistence(timeout: 5), "The swipe from the edge did not close the sheet in a window")
         rest(1)
 
+        // Such a window gets no room for the keyboard by itself; the sheet has to stand above it.
+        button.tap()
+        let search = part("Search languages", in: app)
+        XCTAssertTrue(appears(search), "The sheet in a window did not open again")
+        search.tap()
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(appears(keyboard), "The keyboard did not come up in the sheet in a window")
+        XCTAssertTrue(settled(search), "The sheet in a window did not come to rest above the keyboard")
+        try picture("window-2-typing")
+        let found = part("Deutsch", in: app)
+        XCTAssertLessThanOrEqual(found.frame.maxY, keyboard.frame.minY, "The last row stands behind the keyboard")
+        app.typeText("deu")
+        XCTAssertTrue(row.waitForNonExistence(timeout: 5), "What was typed did not reach the field")
+        XCTAssertTrue(settled(found), "The row that was looked for is not there")
+        try picture("window-3-found")
+        XCTAssertLessThanOrEqual(found.frame.maxY, keyboard.frame.minY, "The row that was found stands behind the keyboard")
+        XCTAssertLessThan(search.frame.maxY, found.frame.minY + 1, "The field and the row cover each other")
+        swipeBack(at: 0.3)
+        XCTAssertTrue(search.waitForNonExistence(timeout: 5), "The swipe from the edge did not close the sheet above the keyboard")
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5), "The keyboard stayed after its sheet had gone")
+        rest(1)
+
         part("Open the sheet").tap()
         XCTAssertTrue(appears(part("Search projects")), "The sheet did not open")
         part("~/code/api-server").tap()
         XCTAssertTrue(appears(part("New chat here")), "The project did not open")
         swipeBack()
         XCTAssertTrue(appears(part("Search projects")), "The swipe from the edge did not go back to the list")
-        try picture("window-2-back")
+        try picture("window-4-back")
     }
 
     /// How far one swipe throws the list depends on how fast the Mac is, so this looks after each one. [row] is the
@@ -165,10 +197,11 @@ final class TourTests: XCTestCase {
         return words(page).joined(separator: " | ")
     }
 
-    private func swipeBack() {
+    /// [height] is where the finger is, as a part of the page: a keyboard takes the touches on it.
+    private func swipeBack(at height: CGFloat = 0.7) {
         let page = app.windows.firstMatch
-        page.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.7))
-            .press(forDuration: 0.02, thenDragTo: page.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.7)), withVelocity: .fast, thenHoldForDuration: 0)
+        page.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: height))
+            .press(forDuration: 0.02, thenDragTo: page.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: height)), withVelocity: .fast, thenHoldForDuration: 0)
     }
 
     /// Whatever says [words], first. Compose joins the words of a row into one label.
