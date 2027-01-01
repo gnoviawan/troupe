@@ -48,7 +48,7 @@ pub use bulk_close::BulkClose;
 use closing::ClosingTab;
 pub use chat_drag::ChatDrag;
 pub use dnd::{DropTarget, Geometry, Side, zone_at, zone_rect};
-pub use view::{ChatTab, ChatTabStatus, Slots, drop_geometry, resized, swapped, view};
+pub use view::{ChatTab, ChatTabStatus, Slots, drop_geometry, resized, swapped, tab_closed, view};
 
 /// The key of the agent launcher overlay over `pane` (`role="dialog"`, "Agent launcher").
 #[must_use]
