@@ -8,9 +8,10 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSTemporaryDirectory
 
@@ -89,9 +90,12 @@ class IosTroupeDbTest {
                 }
             }
             written.await()
-            assertEquals(1, withTimeout(10_000) { db.hostDao().count() })
+            // The timeout is around the wait alone. Room could take one around its query for its own, and try again without end.
+            val counting = async(Dispatchers.Default) { db.hostDao().count() }
+            val seen = withTimeoutOrNull(10_000) { counting.await() }
             read.complete(Unit)
             writing.join()
+            assertEquals(1, seen, "a reader has to answer before the writer is done")
             assertEquals(2, db.hostDao().count())
             assertTrue(NSFileManager.defaultManager.fileExistsAtPath("$directory/${TroupeDb.NAME}-wal"))
         } finally {
