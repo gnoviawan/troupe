@@ -21,12 +21,10 @@ internal data class Release(val versionCode: Long, val size: Long, val sha256: S
     val version: NewVersion get() = NewVersion(versionCode, size)
 
     val makesSense: Boolean get() = versionCode in 1..Int.MAX_VALUE && size in 1..LARGEST && SHA256.matches(sha256)
-
-    private companion object {
-        const val LARGEST = 300_000_000L
-        val SHA256 = Regex("[0-9a-f]{64}")
-    }
 }
+
+private const val LARGEST = 300_000_000L
+private val SHA256 = Regex("[0-9a-f]{64}")
 
 /** Where the newest version is. Everything can throw an [IOException], and [NotThere] when it is between two versions. */
 internal interface UpdateFeed {
