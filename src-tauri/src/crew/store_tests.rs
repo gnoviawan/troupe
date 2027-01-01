@@ -49,6 +49,7 @@ fn group(id: &str, members: &[&str]) -> CrewGroup {
         approvals: crate::acp::orchestrator::SubagentApprovals::Ask,
         archived: false,
         keeps_to_itself: false,
+        answers: crate::crew::Answers::Everyone,
         revision: 0,
     }
 }
@@ -686,6 +687,26 @@ fn a_group_keeps_to_itself_until_an_edit_says_otherwise() {
     let off = edit(serde_json::json!({ "keepsToItself": false }));
     store.upsert_group(off).unwrap();
     assert!(!desk(&store).keeps_to_itself);
+}
+
+/// A group of an older record hears everything, and the record always says it:
+/// a client sees by that whether this host knows the setting.
+#[test]
+fn everyone_in_a_group_answers_until_an_edit_says_the_lead_does() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = CrewStore::open(dir.path());
+    let saves = |more: &str| {
+        let group = format!(r#"{{ "id": "desk", "name": "Desk"{more} }}"#);
+        let edit: CrewGroupEdit = serde_json::from_str(&group).unwrap();
+        store.upsert_group(edit).unwrap();
+        let kept = desk(&CrewStore::open(dir.path()));
+        serde_json::to_value(kept).unwrap()["answers"].clone()
+    };
+    assert_eq!(saves(""), "everyone");
+    assert_eq!(saves(r#", "answers": "lead""#), "lead");
+    assert_eq!(saves(""), "lead", "an older client does not know it");
+    assert_eq!(saves(r#", "answers": "everyone""#), "everyone");
+    assert_eq!(saves(r#", "answers": "two of them""#), "everyone");
 }
 
 #[test]
