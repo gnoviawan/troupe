@@ -290,6 +290,35 @@ pub(super) fn host_credential_refusal<T>(cwd: &str, path: &str) -> Option<RouteE
     ))
 }
 
+/// The folder a client's git path starts at ([`git_tracker::git_known_path_base`]), off the async
+/// threads. A checked path must be joined to this one, as git's own command does. That command
+/// looks again: if this look failed and that one didn't, it would act on a file nobody checked,
+/// so a failed look refuses the request with `code`.
+pub(super) async fn path_base<T>(cwd: &str, code: &str) -> Result<String, RouteErr<T>> {
+    let asked = cwd.to_string();
+    let base = tokio::task::spawn_blocking(move || git_tracker::git_known_path_base(&asked)).await;
+    base.ok().flatten().ok_or_else(|| {
+        tracing::warn!(path = %cwd, "a git route found no work tree");
+        let error = "git found no repository in this folder";
+        (StatusCode::OK, Json(IpcBody::<T>::err(error, code)))
+    })
+}
+
+/// A project can be a folder inside a repository, and a git path reaches the whole repository:
+/// a client on another computer may only change files in its projects.
+pub(super) fn outside_project_refusal<T>(
+    base: &str,
+    path: &str,
+    peer: SocketAddr,
+    state: &AppState,
+) -> Option<RouteErr<T>> {
+    // The projects are kept as canonical folders, on Windows with a prefix that git's lacks. The
+    // file itself may be gone.
+    let base = std::fs::canonicalize(base).unwrap_or_else(|_| base.into());
+    super::fs_api::ensure_remote_within_project_root::<T>(&base.join(path), peer, state)
+        .map(|outside| (StatusCode::OK, Json(outside)))
+}
+
 /// The top of the work tree `cwd` is in, if git can tell.
 fn git_work_tree(cwd: &str) -> Option<String> {
     let output = GitTracker::run_git_command(cwd, &["rev-parse", "--show-toplevel"])?;
@@ -353,6 +382,10 @@ pub async fn get_diff(
     let cwd = match cwd_string::<String>(&resolved) {
         Ok(s) => s,
         Err(resp) => return resp,
+    };
+    let cwd = match path_base::<String>(&cwd, "GIT_DIFF_ERROR").await {
+        Ok(base) => base,
+        Err(refused) => return refused,
     };
     if let Some(refused) = host_secret_refusal::<String>(&cwd, &req.path) {
         return refused;
@@ -997,7 +1030,13 @@ async fn run_git_path_write(
         Ok(s) => s,
         Err((st, body)) => return (st, body),
     };
-    if let Some(refused) = host_secret_refusal::<()>(&cwd, &req.path) {
+    let cwd = match path_base::<()>(&cwd, code).await {
+        Ok(base) => base,
+        Err(refused) => return refused,
+    };
+    if let Some(refused) = host_secret_refusal::<()>(&cwd, &req.path)
+        .or_else(|| outside_project_refusal(&cwd, &req.path, peer, state))
+    {
         return refused;
     }
     let (raw_cwd, req_path) = (req.cwd, req.path);

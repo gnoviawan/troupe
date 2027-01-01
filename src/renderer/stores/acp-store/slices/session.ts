@@ -812,10 +812,12 @@ async function redirectSwitchedReopen(
       promptQueues: moveQueuedPrompts(s.promptQueues, id, finalTarget)
     }
   })
-  // Remap the tab old → final in the same pane (guarded).
+  // Remap the tab old → final in the same pane (guarded), or the quick view.
   const ws = useWorkspaceStore.getState()
   if (findPaneContainingTab(ws.root, agentChatTabId(id))) {
     ws.remapAgentChatSession(id, finalTarget)
+  } else {
+    followQuickLaunch(id, finalTarget)
   }
   if (movedQueueCount > 0) {
     void logFrontendError({

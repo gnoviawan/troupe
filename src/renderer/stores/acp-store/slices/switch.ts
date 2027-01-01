@@ -19,6 +19,7 @@ import type { AgentSwitchRecord } from '@/lib/acp-history-persistence'
 import { persistenceApi } from '@/lib/api'
 import { logFrontendError } from '@/lib/log-api'
 import { QUICK_CHAT_AGENT_CWD } from '@/stores/acp-reuse-keys'
+import { followQuickLaunch } from '@/stores/quick-chat-store'
 import { agentChatTabId, findPaneContainingTab, useWorkspaceStore } from '@/stores/workspace-store'
 import { agentWideValues, modelValuesPatch } from '../composer-options'
 import {
@@ -546,10 +547,13 @@ export const createSwitchSlice: StateCreator<AcpState, [], [], SwitchSliceState>
         spliceLiveSwitchTranscript(newSessionId)
 
         // 4. Remap the tab old → new in the same pane (guarded: never add an
-        //    uninvited tab when the old tab is gone).
+        //    uninvited tab when the old tab is gone). A quick chat has no tab:
+        //    its view follows.
         const ws = useWorkspaceStore.getState()
         if (findPaneContainingTab(ws.root, agentChatTabId(sessionId))) {
           ws.remapAgentChatSession(sessionId, newSessionId)
+        } else {
+          followQuickLaunch(sessionId, newSessionId)
         }
 
         // 5. Dispatch the handoff prompt to the NEW session. `skipUserAppend`
