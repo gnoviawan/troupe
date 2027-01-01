@@ -7,12 +7,32 @@ use serde_json::{json, Value};
 use super::tool_calls::is_known_block;
 use super::Object;
 
-/// The text of the messages of the current work, by kind and id. v1 can only
-/// add to a message, and v2 may send a whole one after its chunks.
+/// What the host got of each message, by kind and id. v1 can only add to a
+/// message, and v2 may send a whole one after its chunks.
 #[derive(Debug, Default)]
-pub(super) struct Messages(HashMap<(String, String), String>);
+pub(super) struct Messages {
+    current: HashMap<Key, Shown>,
+    /// Those of the work before. The agent may still send one whole.
+    last: HashMap<Key, Shown>,
+}
+
+type Key = (String, String);
+
+#[derive(Debug, Default)]
+struct Shown {
+    text: String,
+    /// How many blocks without text, such as images.
+    others: usize,
+}
 
 impl Messages {
+    /// The work stopped.
+    pub(super) fn rest(&mut self) {
+        if !self.current.is_empty() {
+            self.last = std::mem::take(&mut self.current);
+        }
+    }
+
     pub(super) fn chunk(&mut self, kind: &str, update: Object) -> Option<Value> {
         let content = update.get("content")?;
         if !is_known_block(content) {
@@ -20,8 +40,16 @@ impl Messages {
             return None;
         }
         let message = kind.trim_end_matches("_chunk");
-        let shown = self.0.entry(key(message, &update)).or_default();
-        shown.push_str(content["text"].as_str().unwrap_or_default());
+        let key = key(message, &update);
+        let before = self.last.remove(&key);
+        let shown = self
+            .current
+            .entry(key)
+            .or_insert(before.unwrap_or_default());
+        match content["text"].as_str() {
+            Some(text) => shown.text.push_str(text),
+            None => shown.others += 1,
+        }
         Some(Value::Object(update))
     }
 
@@ -35,31 +63,33 @@ impl Messages {
         if blocks.is_empty() {
             return Vec::new();
         }
-        let text: String = blocks
-            .iter()
-            .filter_map(|block| block["text"].as_str())
-            .collect();
-        let rest = match self.0.get(&key(kind, update)) {
-            None => None,
-            Some(shown) => match text.strip_prefix(shown.as_str()) {
-                Some(rest) if !rest.is_empty() => Some(json!({ "type": "text", "text": rest })),
-                Some(_) => return Vec::new(),
-                None => {
+        let key = key(kind, update);
+        let shown = self.current.get(&key).or_else(|| self.last.get(&key));
+        let blocks: Vec<Value> = match shown {
+            None => blocks.into_iter().cloned().collect(),
+            Some(shown) => {
+                let text: String = blocks
+                    .iter()
+                    .filter_map(|block| block["text"].as_str())
+                    .collect();
+                let rest = text.strip_prefix(shown.text.as_str());
+                if rest.is_none() {
                     log::debug!("[acp-v2] {kind} that replaces shown text dropped");
-                    return Vec::new();
                 }
-            },
-        };
-        let blocks = match &rest {
-            Some(rest) => vec![rest],
-            None => blocks,
+                let rest = rest.filter(|rest| !rest.is_empty());
+                let others = blocks.into_iter().filter(|block| block["text"].is_null());
+                rest.map(|rest| json!({ "type": "text", "text": rest }))
+                    .into_iter()
+                    .chain(others.skip(shown.others).cloned())
+                    .collect()
+            }
         };
         blocks
             .into_iter()
             .filter_map(|block| {
                 let mut chunk = update.clone();
                 chunk.insert("sessionUpdate".to_owned(), json!(format!("{kind}_chunk")));
-                chunk.insert("content".to_owned(), block.clone());
+                chunk.insert("content".to_owned(), block);
                 chunk.retain(|_, value| !value.is_null());
                 self.chunk(&format!("{kind}_chunk"), chunk)
             })
@@ -67,7 +97,7 @@ impl Messages {
     }
 }
 
-fn key(kind: &str, update: &Object) -> (String, String) {
+fn key(kind: &str, update: &Object) -> Key {
     let id = update.get("messageId").and_then(Value::as_str);
     (kind.to_owned(), id.unwrap_or_default().to_owned())
 }

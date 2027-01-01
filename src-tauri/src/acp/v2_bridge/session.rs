@@ -25,12 +25,14 @@ pub(super) struct Session {
 
 impl Session {
     /// The host asked for it again. A replay tells its entities from the start.
-    pub(super) fn reopen(&mut self, replays: bool) {
+    /// The answers of prompts that a close left open.
+    pub(super) fn reopen(&mut self, replays: bool) -> Vec<Value> {
         self.is_open = true;
         self.is_replaying = replays;
         if replays {
             self.forget_entities();
         }
+        std::mem::take(&mut self.prompts).end_all()
     }
 
     /// The agent answered the host's request for it.
@@ -82,7 +84,7 @@ impl Session {
         let answers = self.prompts.state(update);
         if update.get("state") == Some(&json!("idle")) {
             self.tool_calls.rest();
-            self.messages = Messages::default();
+            self.messages.rest();
         }
         answers
     }

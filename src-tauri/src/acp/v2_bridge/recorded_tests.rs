@@ -4,6 +4,8 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use std::sync::Arc;
+
 use agent_client_protocol::v1::schema::{
     LoadSessionResponse, NewSessionResponse, PromptResponse, RequestPermissionRequest,
     SessionNotification, SetSessionConfigOptionResponse,
@@ -28,7 +30,8 @@ fn replay(recording: &str) -> Replayed {
         .lines()
         .map(|line| serde_json::from_str::<Value>(line).expect("a JSON line"));
     let initialized = lines.next().expect("the initialize answer");
-    let mut bridge = Bridge::for_agent(&initialized["m"]["result"], |_| None).expect("a v2 agent");
+    let mut bridge =
+        Bridge::for_agent(&initialized["m"]["result"], Arc::new(|_, _| None)).expect("a v2 agent");
     let mut replayed = Replayed {
         to_host: Vec::new(),
         to_agent: Vec::new(),

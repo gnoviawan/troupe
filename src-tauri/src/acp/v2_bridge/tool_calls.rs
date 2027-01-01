@@ -106,7 +106,7 @@ fn fields_to_v1(mut patch: Object) -> Object {
     if patch.get("status").is_some_and(Value::is_null) {
         patch.insert("status".to_owned(), json!("pending"));
     }
-    if patch.get("kind").is_some_and(Value::is_null) {
+    if patch.get("kind").is_some_and(|kind| !is_known_kind(kind)) {
         patch.insert("kind".to_owned(), json!("other"));
     }
     patch.retain(|_, value| !value.is_null());
@@ -120,28 +120,29 @@ fn fields_to_v1(mut patch: Object) -> Object {
         let known = json!(known);
         patch.insert("status".to_owned(), known);
     }
-    if let Some(kind) = patch.get("kind").and_then(Value::as_str) {
-        const KINDS: [&str; 10] = [
-            "read",
-            "edit",
-            "delete",
-            "move",
-            "search",
-            "execute",
-            "think",
-            "fetch",
-            "switch_mode",
-            "other",
-        ];
-        if !KINDS.contains(&kind) {
-            patch.insert("kind".to_owned(), json!("other"));
-        }
-    }
     if let Some(Value::Array(content)) = patch.get("content") {
         let content = content.iter().flat_map(content_to_v1).collect();
         patch.insert("content".to_owned(), content);
     }
     patch
+}
+
+fn is_known_kind(kind: &Value) -> bool {
+    matches!(
+        kind.as_str(),
+        Some(
+            "read"
+                | "edit"
+                | "delete"
+                | "move"
+                | "search"
+                | "execute"
+                | "think"
+                | "fetch"
+                | "switch_mode"
+                | "other"
+        )
+    )
 }
 
 fn content_to_v1(item: &Value) -> Vec<Value> {
@@ -174,7 +175,13 @@ pub(super) fn permission_to_v1(mut params: Value, is_claude: bool) -> Value {
     let description = params_of.remove("description");
     let subject = params_of.remove("subject").unwrap_or_default();
     let mut call = match (subject["type"].as_str(), &subject["toolCall"]) {
-        (Some("tool_call"), Value::Object(call)) => fields_to_v1(call.clone()),
+        (Some("tool_call"), Value::Object(call)) => {
+            let mut call = call.clone();
+            // The host allows "other" by itself in places. It must not stand for
+            // a kind the agent did not say, or v1 does not know.
+            call.retain(|field, kind| field != "kind" || is_known_kind(kind));
+            fields_to_v1(call)
+        }
         (Some("command"), _) => command_call(&subject),
         _ => Object::new(),
     };

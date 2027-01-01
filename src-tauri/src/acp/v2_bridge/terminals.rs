@@ -132,7 +132,9 @@ impl Terminal {
         if tail.len() < TAIL_BYTES {
             return None;
         }
-        let end = memchr::memmem::rfind(bytes, tail)? + self.sent - cut;
+        // Output that repeats itself can match twice. The first match may show
+        // some of it again, a later one could leave some out.
+        let end = memchr::memmem::find(bytes, tail)? + self.sent - cut;
         (end <= bytes.len()).then_some(end)
     }
 

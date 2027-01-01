@@ -1,9 +1,10 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use serde_json::{json, Value};
 
-use super::{Bridge, Out};
+use super::{Bridge, FindProgram, Out};
 
 fn initialized(name: &str) -> Value {
     json!({
@@ -31,12 +32,14 @@ fn initialized(name: &str) -> Value {
 }
 
 fn bridge(name: &str) -> Bridge {
-    Bridge::for_agent(&initialized(name), find_program).expect("a v2 agent")
+    Bridge::for_agent(&initialized(name), programs()).expect("a v2 agent")
 }
 
-/// A computer where `npx` is the only program.
-fn find_program(name: &str) -> Option<PathBuf> {
-    (name == "npx").then(|| PathBuf::from("/usr/bin/npx"))
+/// A computer where `npx` is the only program, with a second one in `/own`.
+fn programs() -> FindProgram {
+    Arc::new(|name, path| {
+        (name == "npx").then(|| PathBuf::from(path.unwrap_or("/usr/bin")).join("npx"))
+    })
 }
 
 pub(super) const CLAUDE: &str = "@agentclientprotocol/claude-agent-acp";
@@ -85,9 +88,9 @@ pub(super) fn opened(name: &str) -> Bridge {
 #[test]
 fn only_an_answer_of_protocol_2_makes_a_bridge() {
     for version in [json!(1), json!(3), json!("2"), json!(null)] {
-        assert!(Bridge::for_agent(&json!({ "protocolVersion": version }), find_program).is_none());
+        assert!(Bridge::for_agent(&json!({ "protocolVersion": version }), programs()).is_none());
     }
-    assert!(Bridge::for_agent(&json!("no object"), find_program).is_none());
+    assert!(Bridge::for_agent(&json!("no object"), programs()).is_none());
 }
 
 #[test]
@@ -238,6 +241,21 @@ fn an_mcp_server_the_agent_would_refuse_stays_out() {
 }
 
 #[test]
+fn a_program_is_looked_up_on_the_path_its_server_sets() {
+    let server = json!({
+        "name": "a", "command": "npx", "args": [],
+        "env": [{ "name": "HOME", "value": "/h" }, { "name": "PATH", "value": "/own" }],
+    });
+    let params = json!({ "cwd": "/w", "mcpServers": [server] });
+    let out = bridge("other").host_says(request(1, "session/new", params));
+    let command = Path::new("/own").join("npx");
+    assert_eq!(
+        out.to_agent[0]["params"]["mcpServers"][0]["command"].as_str(),
+        command.to_str()
+    );
+}
+
+#[test]
 fn a_session_opens_with_modes_and_its_commands() {
     let mut bridge = bridge("other");
     bridge.host_says(request(1, "session/new", json!({ "cwd": "/w" })));
@@ -342,40 +360,50 @@ fn sign_in_uses_the_v2_methods() {
     }
 }
 
+fn steer(id: u64) -> Value {
+    let text = json!([{ "type": "text", "text": "also this" }]);
+    let params = json!({ "sessionId": "s", "prompt": text });
+    request(id, "_session/steering", params)
+}
+
+/// Claude at work on prompt 3.
+fn claude_at_work() -> Bridge {
+    let mut bridge = opened(CLAUDE);
+    bridge.host_says(prompt(3));
+    bridge.agent_says(answer(3, json!({ "messageId": "m3" })));
+    bridge
+}
+
+fn prompt(id: u64) -> Value {
+    let params = json!({ "sessionId": "s", "prompt": [] });
+    request(id, "session/prompt", params)
+}
+
 /// Claude has no steering request on v2: a prompt sent while it works joins
 /// that work.
 #[test]
-fn a_steer_of_claude_is_a_prompt_the_host_does_not_wait_for() {
+fn a_steer_of_claude_is_a_prompt_that_ends_nothing() {
     let mut bridge = opened(CLAUDE);
     let host = bridge.host_says(request(1, "initialize", json!({})));
     assert_eq!(
         host.to_host[0]["result"]["_meta"]["steering"]["supported"],
         true
     );
-    let steer = |id| {
-        let text = json!([{ "type": "text", "text": "also this" }]);
-        request(
-            id,
-            "_session/steering",
-            json!({ "sessionId": "s", "prompt": text }),
-        )
-    };
     let out = bridge.host_says(steer(2));
     assert!(out.to_agent.is_empty());
     assert_eq!(out.to_host[0]["result"]["outcome"], "promptRequired");
 
-    bridge.host_says(request(
-        3,
-        "session/prompt",
-        json!({ "sessionId": "s", "prompt": [] }),
-    ));
-    bridge.agent_says(answer(3, json!({ "messageId": "m3" })));
+    let mut bridge = claude_at_work();
     let out = bridge.host_says(steer(4));
-    assert_eq!(out.to_host, [answer(4, json!({ "outcome": "injected" }))]);
+    assert!(out.to_host.is_empty(), "the agent may refuse it");
+    assert_eq!(out.steer, Some(json!(4)));
     assert_eq!(out.to_agent[0]["method"], "session/prompt");
-    assert!(bridge
-        .agent_says(answer(4, json!({ "messageId": "m4" })))
-        .is_empty());
+    let injected = [answer(4, json!({ "outcome": "injected" }))];
+    assert_eq!(
+        bridge.agent_says(answer(4, json!({ "messageId": "m4" }))),
+        injected
+    );
+    assert!(bridge.steer_waited(&json!(4)).is_empty(), "answered once");
     let running = json!({ "sessionUpdate": "state_update", "state": "running" });
     assert!(bridge.agent_says(update("s", running)).is_empty());
     let idle =
@@ -384,6 +412,35 @@ fn a_steer_of_claude_is_a_prompt_the_host_does_not_wait_for() {
         bridge.agent_says(update("s", idle)),
         [answer(3, json!({ "stopReason": "end_turn" }))]
     );
+}
+
+#[test]
+fn a_refused_steer_is_an_error_for_the_host() {
+    let refusal = json!({
+        "jsonrpc": "2.0", "id": 4, "error": { "code": -32602, "message": "no" },
+    });
+    let mut bridge = claude_at_work();
+    bridge.host_says(steer(4));
+    assert_eq!(bridge.agent_says(refusal.clone()), [refusal]);
+    assert!(bridge.steer_waited(&json!(4)).is_empty());
+}
+
+/// Claude answers a steer when its model reads it, which a long command can
+/// put off for minutes.
+#[test]
+fn a_steer_without_an_answer_counts_as_taken() {
+    let injected = [answer(4, json!({ "outcome": "injected" }))];
+    let late = [
+        answer(4, json!({ "messageId": "m4" })),
+        json!({ "jsonrpc": "2.0", "id": 4, "error": { "code": -32800, "message": "stopped" } }),
+    ];
+    for late in late {
+        let mut bridge = claude_at_work();
+        bridge.host_says(steer(4));
+        assert_eq!(bridge.steer_waited(&json!(4)), injected);
+        assert!(bridge.steer_waited(&json!(4)).is_empty());
+        assert!(bridge.agent_says(late).is_empty());
+    }
 }
 
 #[test]
@@ -413,6 +470,36 @@ fn a_closed_session_answers_its_prompt_first() {
             answer(3, json!({}))
         ]
     );
+}
+
+/// A close can fail and leave its prompt open. The chat that opens again must
+/// not wait for it.
+#[test]
+fn a_session_that_opens_again_ends_the_prompt_it_held() {
+    for method in ["session/load", "session/resume"] {
+        let mut bridge = opened("other");
+        bridge.host_says(prompt(2));
+        bridge.host_says(request(3, "session/close", json!({ "sessionId": "s" })));
+        let refused = json!({ "jsonrpc": "2.0", "id": 3, "error": { "code": 1, "message": "" } });
+        bridge.agent_says(refused);
+        let open = json!({ "sessionId": "s", "cwd": "/w" });
+        let out = bridge.host_says(request(4, method, open));
+        assert_eq!(
+            out.to_host,
+            [answer(2, json!({ "stopReason": "cancelled" }))],
+            "{method}"
+        );
+        assert_eq!(out.to_agent.len(), 1);
+
+        bridge.host_says(prompt(5));
+        bridge.agent_says(answer(5, json!({ "messageId": "m" })));
+        let state = |state: &str| json!({ "sessionUpdate": "state_update", "state": state });
+        bridge.agent_says(update("s", state("running")));
+        assert_eq!(
+            bridge.agent_says(update("s", state("idle"))),
+            [answer(5, json!({ "stopReason": "end_turn" }))]
+        );
+    }
 }
 
 #[test]

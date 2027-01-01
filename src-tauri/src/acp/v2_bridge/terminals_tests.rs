@@ -104,6 +104,21 @@ fn output_shown_from_its_end_is_not_shown_again() {
     }
 }
 
+#[test]
+fn repeated_lines_after_the_end_that_was_shown_are_not_lost() {
+    let mut terminals = shown();
+    let shown = "yes\n".repeat(2048);
+    assert_eq!(
+        snapshot(&mut terminals, shown.as_bytes()),
+        format!("\n{shown}")
+    );
+    let whole = format!("go\n{}", "yes\n".repeat(3000));
+    assert_eq!(
+        snapshot(&mut terminals, whole.as_bytes()),
+        "yes\n".repeat(952)
+    );
+}
+
 /// Claude reports the terminal before the tool call that shows it.
 #[test]
 fn what_came_before_the_tool_call_follows_it() {

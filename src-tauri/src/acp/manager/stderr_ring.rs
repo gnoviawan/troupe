@@ -206,6 +206,11 @@ impl StderrRing {
         }
     }
 
+    /// Forget the lines of a process that another one replaces.
+    pub(super) fn clear(&self) {
+        *self.lines.lock() = Lines::default();
+    }
+
     /// The stored lines, oldest first, joined by newlines. Empty when nothing
     /// was captured.
     pub(super) fn tail(&self) -> String {
