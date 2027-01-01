@@ -12,7 +12,7 @@
 //! steer never starts a turn. The agent does not echo the steered text, so
 //! the carrier records it as a `user_steer` event (`web::steer_turn`).
 
-use agent_client_protocol::schema::v1::{AgentCapabilities, ContentBlock, Meta};
+use agent_client_protocol::v1::schema::{AgentCapabilities, ContentBlock, Meta};
 use serde_json::{json, Value};
 
 use super::*;

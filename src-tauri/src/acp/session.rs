@@ -14,7 +14,7 @@
 //! handler closures require; in practice all access happens on the one driver
 //! thread, so the lock is uncontended.
 
-use agent_client_protocol::schema::v1::{
+use agent_client_protocol::v1::schema::{
     AvailableCommand, CreateElicitationResponse, RequestPermissionResponse,
 };
 use agent_client_protocol::Responder;
@@ -33,6 +33,7 @@ mod activity;
 mod app_call;
 mod ask_rules;
 mod background_commands;
+mod briefings;
 mod commands;
 mod drained;
 mod mode_switches;
@@ -236,6 +237,8 @@ pub(crate) struct DriverState {
     opened_with: HashMap<String, crate::acp::manager::OpenedWith>,
     /// How many reopens of a live session are on their way (`HeldReopen`).
     held_reopens: HashMap<String, usize>,
+    /// What each agent session knows of Troupe's contract (`briefings`).
+    told: HashMap<String, crate::acp::host_mcp::contract::Told>,
 }
 
 /// State of one session's replay window: how many reopens are in flight and
@@ -580,9 +583,9 @@ impl DriverState {
     pub(crate) fn auto_approval(
         &self,
         session_id: &str,
-        tool_call: &agent_client_protocol::schema::v1::ToolCallUpdate,
-        options: &[agent_client_protocol::schema::v1::PermissionOption],
-    ) -> Option<agent_client_protocol::schema::v1::RequestPermissionOutcome> {
+        tool_call: &agent_client_protocol::v1::schema::ToolCallUpdate,
+        options: &[agent_client_protocol::v1::schema::PermissionOption],
+    ) -> Option<agent_client_protocol::v1::schema::RequestPermissionOutcome> {
         self.tool_policies
             .auto_approval(session_id, tool_call, options)
     }
@@ -593,7 +596,7 @@ impl DriverState {
         &mut self,
         session_id: &str,
         tool_call_id: &str,
-        kind: Option<agent_client_protocol::schema::v1::ToolKind>,
+        kind: Option<agent_client_protocol::v1::schema::ToolKind>,
         paths: Option<Vec<PathBuf>>,
         name: Option<&str>,
     ) {
@@ -606,13 +609,13 @@ impl DriverState {
 
     /// Capture before native-child traffic is re-addressed to its root chat.
     pub(crate) fn note_crew_notification(&mut self, raw: &serde_json::Value) {
-        use agent_client_protocol::schema::v1::{SessionNotification, SessionUpdate};
+        use agent_client_protocol::v1::schema::{SessionNotification, SessionUpdate};
         use serde::Deserialize as _;
         // Most updates are text; only a tool call is worth reading.
         if !matches!(raw["update"]["sessionUpdate"].as_str(), Some("tool_call" | "tool_call_update")) { return; }
         let Ok(notification) = SessionNotification::deserialize(raw) else { return; };
         let session = notification.session_id.0.as_ref();
-        let paths = |locations: &[agent_client_protocol::schema::v1::ToolCallLocation]| locations.iter().map(|l| l.path.clone()).collect::<Vec<_>>();
+        let paths = |locations: &[agent_client_protocol::v1::schema::ToolCallLocation]| locations.iter().map(|l| l.path.clone()).collect::<Vec<_>>();
         match &notification.update {
             SessionUpdate::ToolCall(call) => {
                 self.tool_policies.note_crew_report(session, call.tool_call_id.0.as_ref(), call.meta.as_ref(), Some(call.kind), Some(&call.title), call.raw_input.as_ref());
@@ -627,24 +630,24 @@ impl DriverState {
     }
 
     /// What the permission request `call` with this `meta` says that no report did.
-    pub(crate) fn note_crew_question(&mut self, session: &str, meta: Option<&agent_client_protocol::schema::v1::Meta>, call: &agent_client_protocol::schema::v1::ToolCallUpdate) {
+    pub(crate) fn note_crew_question(&mut self, session: &str, meta: Option<&agent_client_protocol::v1::schema::Meta>, call: &agent_client_protocol::v1::schema::ToolCallUpdate) {
         self.tool_policies.note_crew_question(session, meta, call);
     }
 
-    pub(crate) fn crew_tool_details(&self, session: &str, call: &agent_client_protocol::schema::v1::ToolCallUpdate) -> (Option<agent_client_protocol::schema::v1::ToolKind>, Option<String>, Option<String>, crate::crew::approvals::GuardContext) {
+    pub(crate) fn crew_tool_details(&self, session: &str, call: &agent_client_protocol::v1::schema::ToolCallUpdate) -> (Option<agent_client_protocol::v1::schema::ToolKind>, Option<String>, Option<String>, crate::crew::approvals::GuardContext) {
         let mut details = self.tool_policies.details(session, call);
         details.3.in_own_folder = self.tool_policies.crew_paths_permitted(session, self.canonical_root(session).as_deref(), call);
         details
     }
 
     /// The arguments with which a crew member asks for `call`.
-    pub(crate) fn crew_arguments(&self, session: &str, call: &agent_client_protocol::schema::v1::ToolCallUpdate) -> CrewArguments {
+    pub(crate) fn crew_arguments(&self, session: &str, call: &agent_client_protocol::v1::schema::ToolCallUpdate) -> CrewArguments {
         self.tool_policies.crew_arguments(session, call)
     }
 
     /// Put the arguments of a crew member's call into the request for it, when the agent left them
     /// out. The devices and the phone show what stands there, and a yes counts for that.
-    pub(crate) fn fill_in_arguments(&self, session: &str, call: &mut agent_client_protocol::schema::v1::ToolCallUpdate) {
+    pub(crate) fn fill_in_arguments(&self, session: &str, call: &mut agent_client_protocol::v1::schema::ToolCallUpdate) {
         if let Some(arguments) = self.tool_policies.arguments_left_out(session, call) { call.fields.raw_input = Some(arguments); }
     }
 
@@ -657,8 +660,8 @@ impl DriverState {
     pub(crate) fn answer_permission(
         &self,
         session_id: &str,
-        tool_call: &agent_client_protocol::schema::v1::ToolCallUpdate,
-        options: &[agent_client_protocol::schema::v1::PermissionOption],
+        tool_call: &agent_client_protocol::v1::schema::ToolCallUpdate,
+        options: &[agent_client_protocol::v1::schema::PermissionOption],
     ) -> Option<ToolDecision> {
         self.tool_policies.answer(
             self.subagents.root_of(session_id),
@@ -743,6 +746,7 @@ impl DriverState {
     pub(crate) fn remove_session_root(&mut self, session_id: &str) {
         self.session_roots.remove(session_id);
         self.opened_with.remove(session_id);
+        self.told.remove(session_id);
         self.ephemeral_sessions.remove(session_id);
         self.model_config_ids.remove(session_id);
         self.legacy_models.remove(session_id);

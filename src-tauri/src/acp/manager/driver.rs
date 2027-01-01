@@ -322,8 +322,12 @@ pub(super) async fn handle_session_notification(
     persistence: Option<&Arc<SessionPersistence>>,
     sinks: &[Arc<dyn EventSink>],
     agent_id: &AgentId,
-    notification: agent_client_protocol::schema::v1::SessionNotification,
+    mut notification: agent_client_protocol::v1::schema::SessionNotification,
 ) -> Result<(), agent_client_protocol::Error> {
+    let Some(update) = super::update_gate::for_clients(notification.update) else {
+        return Ok(());
+    };
+    notification.update = update;
     let session_id = notification.session_id.0.to_string();
     // The rest of a load an import gave up on: the store dropped its session.
     if state.lock().is_abandoned_import(&session_id) {
@@ -334,7 +338,7 @@ pub(super) async fn handle_session_notification(
     // (same set, any order) is dropped here, before the idle nudge and before
     // the relay allocates a seq: no live event, no durable record, no seq
     // hole. Devin re-sends its unchanged list every ~15 s.
-    if let agent_client_protocol::schema::v1::SessionUpdate::AvailableCommandsUpdate(update) =
+    if let agent_client_protocol::v1::schema::SessionUpdate::AvailableCommandsUpdate(update) =
         &notification.update
     {
         if state
@@ -397,7 +401,7 @@ pub(super) async fn handle_session_notification(
             crate::logging::redact_session_id(&session_id)
         );
     }
-    if let agent_client_protocol::schema::v1::SessionUpdate::ConfigOptionUpdate(update) =
+    if let agent_client_protocol::v1::schema::SessionUpdate::ConfigOptionUpdate(update) =
         &notification.update
     {
         let mut state = state.lock();
@@ -408,7 +412,7 @@ pub(super) async fn handle_session_notification(
             .mode_switches()
             .note_options(&session_id, &serde_json::json!(update.config_options));
     }
-    if let agent_client_protocol::schema::v1::SessionUpdate::CurrentModeUpdate(update) =
+    if let agent_client_protocol::v1::schema::SessionUpdate::CurrentModeUpdate(update) =
         &notification.update
     {
         state
@@ -416,17 +420,17 @@ pub(super) async fn handle_session_notification(
             .mode_switches()
             .note(&session_id, &update.current_mode_id.0);
     }
-    let paths = |locations: &[agent_client_protocol::schema::v1::ToolCallLocation]| {
+    let paths = |locations: &[agent_client_protocol::v1::schema::ToolCallLocation]| {
         locations.iter().map(|l| l.path.clone()).collect::<Vec<_>>()
     };
     let tool_call = match &notification.update {
-        agent_client_protocol::schema::v1::SessionUpdate::ToolCall(tool_call) => Some((
+        agent_client_protocol::v1::schema::SessionUpdate::ToolCall(tool_call) => Some((
             tool_call.tool_call_id.0.to_string(),
             Some(tool_call.kind),
             Some(paths(&tool_call.locations)),
             crate::acp::session::claude_tool_name(tool_call.meta.as_ref()),
         )),
-        agent_client_protocol::schema::v1::SessionUpdate::ToolCallUpdate(update) => Some((
+        agent_client_protocol::v1::schema::SessionUpdate::ToolCallUpdate(update) => Some((
             update.tool_call_id.0.to_string(),
             update.fields.kind,
             update.fields.locations.as_deref().map(paths),
@@ -491,7 +495,7 @@ pub(super) async fn handle_session_notification(
     if protected_title
         && matches!(
             &notification.update,
-            agent_client_protocol::schema::v1::SessionUpdate::SessionInfoUpdate(_)
+            agent_client_protocol::v1::schema::SessionUpdate::SessionInfoUpdate(_)
         )
     {
         let notices = session_info_notices(&notification.update);
@@ -526,10 +530,10 @@ pub(super) async fn handle_session_notification(
 }
 
 fn session_info_notices(
-    update: &agent_client_protocol::schema::v1::SessionUpdate,
+    update: &agent_client_protocol::v1::schema::SessionUpdate,
 ) -> crate::acp::events::OpenCodeNotices {
     match update {
-        agent_client_protocol::schema::v1::SessionUpdate::SessionInfoUpdate(info) => {
+        agent_client_protocol::v1::schema::SessionUpdate::SessionInfoUpdate(info) => {
             crate::acp::events::opencode_notices(info.meta.as_ref())
         }
         _ => crate::acp::events::OpenCodeNotices::default(),
@@ -571,8 +575,8 @@ pub(super) async fn sweep_unprompted_work(
 
 /// History variants replayed by `session/load` (and sometimes, incorrectly,
 /// by `session/resume`). State variants stay live during the replay window.
-fn is_replayed_history(update: &agent_client_protocol::schema::v1::SessionUpdate) -> bool {
-    use agent_client_protocol::schema::v1::SessionUpdate;
+fn is_replayed_history(update: &agent_client_protocol::v1::schema::SessionUpdate) -> bool {
+    use agent_client_protocol::v1::schema::SessionUpdate;
     matches!(
         update,
         SessionUpdate::UserMessageChunk(_)
@@ -761,15 +765,16 @@ pub(super) async fn drive_connection(
     let loop_state = driver_state.clone();
     let loop_spawned = spawned.clone();
 
-    let connection_result = Client
-        .builder()
+    // Not `Client.v1()`, which answers an agent on another protocol version
+    // itself: `run_command_loop` tells the user which version it asks for.
+    let connection_result = agent_client_protocol::Builder::new(Client)
         .name(format!("termul-acp-{agent_id}"))
         // Before the typed handler, for every agent: subagent session traffic
         // is claimed and re-addressed to its chat, and tool calls get their
         // subagent records; everything else passes on unchanged.
         .on_receive_notification(
             async move |raw: super::native_subagents::RawSessionUpdate, cx| {
-                // A predicted next prompt has no typed variant in this SDK;
+                // A predicted next prompt has no typed variant here;
                 // it is claimed here and never reaches the typed handler.
                 if super::prompt_suggestions::deliver_prompt_suggestions(
                     &raw_sinks,
@@ -798,7 +803,7 @@ pub(super) async fn drive_connection(
             agent_client_protocol::on_receive_notification!(),
         )
         .on_receive_notification(
-            async move |notification: agent_client_protocol::schema::v1::SessionNotification,
+            async move |notification: agent_client_protocol::v1::schema::SessionNotification,
                         _cx| {
                 let session_id = notification.session_id.0.to_string();
                 let result = handle_session_notification(
@@ -820,7 +825,7 @@ pub(super) async fn drive_connection(
             agent_client_protocol::on_receive_notification!(),
         )
         .on_receive_notification(
-            async move |notification: agent_client_protocol::schema::v1::CompleteElicitationNotification,
+            async move |notification: agent_client_protocol::v1::schema::CompleteElicitationNotification,
                         _cx| {
                 super::sign_in::complete_sign_in(
                     &complete_state,
@@ -840,16 +845,17 @@ pub(super) async fn drive_connection(
             agent_client_protocol::on_receive_notification!(),
         )
         .on_receive_request(
-            async move |request: agent_client_protocol::schema::v1::RequestPermissionRequest,
+            async move |request: agent_client_protocol::v1::schema::RequestPermissionRequest,
                         responder,
                         _cx| {
-                let agent_client_protocol::schema::v1::RequestPermissionRequest {
+                let agent_client_protocol::v1::schema::RequestPermissionRequest {
                     session_id,
                     mut tool_call,
                     options,
                     meta,
                     ..
                 } = request;
+                super::update_gate::strip_tool_fields(&mut tool_call.fields);
                 let session_string = perm_state.lock().chat_session_for(session_id.0.as_ref());
                 let crew = crate::crew::installed();
                 // A member's `subagent_start` children resolve through their
@@ -940,7 +946,7 @@ pub(super) async fn drive_connection(
                 let approved = if crew_request.member_id.is_some() {
                     crew.as_ref().and_then(|store| match store.approve_request(&mut crew_request, &guard_context, &mcp_registry(""), asks_first) {
                         Ok(option) => option.map(|id| RequestPermissionOutcome::Selected(
-                            agent_client_protocol::schema::v1::SelectedPermissionOutcome::new(id),
+                            agent_client_protocol::v1::schema::SelectedPermissionOutcome::new(id),
                         )),
                         Err(_) => {
                             log::warn!("[crew-approvals] host policy failed closed");
@@ -1142,10 +1148,10 @@ pub(super) async fn drive_connection(
             agent_client_protocol::on_receive_request!(),
         )
         .on_receive_request(
-            async move |request: agent_client_protocol::schema::v1::CreateElicitationRequest,
+            async move |request: agent_client_protocol::v1::schema::CreateElicitationRequest,
                         responder,
                         _cx| {
-                use agent_client_protocol::schema::v1::{
+                use agent_client_protocol::v1::schema::{
                     CreateElicitationResponse, ElicitationAction, ElicitationMode, ElicitationScope,
                 };
                 let session_string = match request.scope() {
@@ -1280,7 +1286,7 @@ pub(super) async fn drive_connection(
             agent_client_protocol::on_receive_request!(),
         )
         .on_receive_request(
-            async move |request: agent_client_protocol::schema::v1::ReadTextFileRequest,
+            async move |request: agent_client_protocol::v1::schema::ReadTextFileRequest,
                         responder,
                         cx| {
                 // Resolve the session's workspace root (the sandbox boundary)
@@ -1304,7 +1310,7 @@ pub(super) async fn drive_connection(
             agent_client_protocol::on_receive_request!(),
         )
         .on_receive_request(
-            async move |request: agent_client_protocol::schema::v1::WriteTextFileRequest,
+            async move |request: agent_client_protocol::v1::schema::WriteTextFileRequest,
                         responder,
                         cx| {
                 let root = {
@@ -1325,10 +1331,10 @@ pub(super) async fn drive_connection(
             agent_client_protocol::on_receive_request!(),
         )
         .on_receive_request(
-            async move |request: agent_client_protocol::schema::v1::CreateTerminalRequest,
+            async move |request: agent_client_protocol::v1::schema::CreateTerminalRequest,
                         responder,
                         _cx| {
-                use agent_client_protocol::schema::v1::CreateTerminalResponse;
+                use agent_client_protocol::v1::schema::CreateTerminalResponse;
                 if !allow_terminal
                     || term_create_state
                         .lock()
@@ -1367,10 +1373,10 @@ pub(super) async fn drive_connection(
             agent_client_protocol::on_receive_request!(),
         )
         .on_receive_request(
-            async move |request: agent_client_protocol::schema::v1::TerminalOutputRequest,
+            async move |request: agent_client_protocol::v1::schema::TerminalOutputRequest,
                         responder,
                         _cx| {
-                use agent_client_protocol::schema::v1::TerminalOutputResponse;
+                use agent_client_protocol::v1::schema::TerminalOutputResponse;
                 if term_output_state
                     .lock()
                     .is_headless(request.session_id.0.as_ref())
@@ -1393,10 +1399,10 @@ pub(super) async fn drive_connection(
             agent_client_protocol::on_receive_request!(),
         )
         .on_receive_request(
-            async move |request: agent_client_protocol::schema::v1::WaitForTerminalExitRequest,
+            async move |request: agent_client_protocol::v1::schema::WaitForTerminalExitRequest,
                         responder,
                         cx| {
-                use agent_client_protocol::schema::v1::WaitForTerminalExitResponse;
+                use agent_client_protocol::v1::schema::WaitForTerminalExitResponse;
                 if term_wait_state
                     .lock()
                     .is_headless(request.session_id.0.as_ref())
@@ -1441,10 +1447,10 @@ pub(super) async fn drive_connection(
             agent_client_protocol::on_receive_request!(),
         )
         .on_receive_request(
-            async move |request: agent_client_protocol::schema::v1::KillTerminalRequest,
+            async move |request: agent_client_protocol::v1::schema::KillTerminalRequest,
                         responder,
                         _cx| {
-                use agent_client_protocol::schema::v1::KillTerminalResponse;
+                use agent_client_protocol::v1::schema::KillTerminalResponse;
                 if term_kill_state
                     .lock()
                     .is_headless(request.session_id.0.as_ref())
@@ -1465,10 +1471,10 @@ pub(super) async fn drive_connection(
             agent_client_protocol::on_receive_request!(),
         )
         .on_receive_request(
-            async move |request: agent_client_protocol::schema::v1::ReleaseTerminalRequest,
+            async move |request: agent_client_protocol::v1::schema::ReleaseTerminalRequest,
                         responder,
                         _cx| {
-                use agent_client_protocol::schema::v1::ReleaseTerminalResponse;
+                use agent_client_protocol::v1::schema::ReleaseTerminalResponse;
                 if term_release_state
                     .lock()
                     .is_headless(request.session_id.0.as_ref())

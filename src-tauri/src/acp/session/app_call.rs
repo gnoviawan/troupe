@@ -9,7 +9,7 @@
 //!
 //! Only the adapter writes `_meta`, so an AI can't have a command pass for an app.
 
-use agent_client_protocol::schema::v1::{Meta, ToolCallUpdate};
+use agent_client_protocol::v1::schema::{Meta, ToolCallUpdate};
 use serde_json::Value;
 
 use crate::crew::approvals::exposed_name;

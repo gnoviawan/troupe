@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
-use agent_client_protocol::schema::v1::InitializeRequest;
 use agent_client_protocol::schema::ProtocolVersion;
+use agent_client_protocol::v1::schema::InitializeRequest;
 use parking_lot::Mutex;
 use serde_json::{json, Value};
 

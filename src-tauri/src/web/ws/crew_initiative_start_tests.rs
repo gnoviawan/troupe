@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use agent_client_protocol::schema::v1::{SessionMode, SessionModeId};
+use agent_client_protocol::v1::schema::{SessionMode, SessionModeId};
 
 use super::tests::{host_on, Host};
 use super::*;

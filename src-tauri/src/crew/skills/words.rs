@@ -3,7 +3,7 @@
 //! the user quotes. Where something was cut stands [`CUT`], so that no words
 //! come together over the gap.
 
-use agent_client_protocol::schema::v1::{ContentBlock, TextContent};
+use agent_client_protocol::v1::schema::{ContentBlock, TextContent};
 use troupe_crew_words::first_words::is_unseen;
 use troupe_crew_words::sent_by_app::is_sent_by_app;
 use troupe_protocol::ws::{WrittenBy, WRITTEN_BY};

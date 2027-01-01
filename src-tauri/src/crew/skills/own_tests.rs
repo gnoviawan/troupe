@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use agent_client_protocol::schema::v1::{ContentBlock, TextContent};
+use agent_client_protocol::v1::schema::{ContentBlock, TextContent};
 use serde_json::json;
 use troupe_crew_words::sent_by_app::ANOTHER_WAY;
 use troupe_protocol::ws::{

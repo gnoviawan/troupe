@@ -1,7 +1,7 @@
 //! A call of an app's tool as Codex's adapter sends it (codex-acp 2.17) and as
 //! Claude's does, and how the host reads both.
 
-use agent_client_protocol::schema::v1::{Meta, ToolCallUpdate};
+use agent_client_protocol::v1::schema::{Meta, ToolCallUpdate};
 use serde_json::{json, Value};
 
 use crate::acp::session::DriverState;

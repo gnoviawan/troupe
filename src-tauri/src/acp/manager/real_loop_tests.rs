@@ -769,7 +769,7 @@ impl Harness {
 
     fn request(&self, text: &str, turn_id: &str) -> PromptTurnRequest {
         let blocks = vec![ContentBlock::Text(
-            agent_client_protocol::schema::v1::TextContent::new(text),
+            agent_client_protocol::v1::schema::TextContent::new(text),
         )];
         PromptTurnRequest {
             agent_id: self.agent_id.clone(),

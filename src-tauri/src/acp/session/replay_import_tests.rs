@@ -1,5 +1,5 @@
 use super::replay_import::{ImportStep, ReplayImport};
-use agent_client_protocol::schema::v1::{ContentBlock, ContentChunk, SessionUpdate, TextContent};
+use agent_client_protocol::v1::schema::{ContentBlock, ContentChunk, SessionUpdate, TextContent};
 use serde_json::json;
 
 fn text(text: &str) -> ContentBlock {

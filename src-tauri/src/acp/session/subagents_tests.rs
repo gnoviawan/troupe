@@ -188,7 +188,7 @@ fn a_native_child_uses_its_chats_root_and_never_drains_the_chat() {
 
 #[test]
 fn crew_context_is_removed_with_child_routes_and_closed_roots() {
-    use agent_client_protocol::schema::v1::ToolCallUpdate;
+    use agent_client_protocol::v1::schema::ToolCallUpdate;
     use serde_json::json;
     let mut state = DriverState::new();
     state.set_session_root("cache-root".into(), "/repo".into());

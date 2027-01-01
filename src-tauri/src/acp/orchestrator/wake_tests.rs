@@ -8,7 +8,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
-use agent_client_protocol::schema::v1::{ContentBlock, TextContent};
+use agent_client_protocol::v1::schema::{ContentBlock, TextContent};
 use tokio::runtime::Handle;
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
@@ -232,7 +232,7 @@ impl WakeHarness {
         &self,
         turn_id: &str,
         text: &str,
-    ) -> tokio::task::JoinHandle<Result<agent_client_protocol::schema::v1::StopReason, String>>
+    ) -> tokio::task::JoinHandle<Result<agent_client_protocol::v1::schema::StopReason, String>>
     {
         let blocks = vec![ContentBlock::Text(TextContent::new(text))];
         let request = PromptTurnRequest {

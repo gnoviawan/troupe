@@ -7,7 +7,7 @@ use super::relay_liveness_tests::emit_chunk;
 use super::*;
 use crate::acp::manager::FakeTurn;
 use crate::web::connection_runtime::ConnectionRuntime;
-use agent_client_protocol::schema::v1::StopReason;
+use agent_client_protocol::v1::schema::StopReason;
 
 fn host() -> Host {
     Host::new(|acp, sessions| {

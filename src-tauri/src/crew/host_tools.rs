@@ -8,7 +8,7 @@
 //! request. Codex sends none: it goes by the marks of a tool, and these are
 //! marked closed or read-only.
 
-use agent_client_protocol::schema::v1::{McpServer, Meta};
+use agent_client_protocol::v1::schema::{McpServer, Meta};
 
 /// The name every agent gets the host's own MCP server under.
 const HOST_SERVER: &str = "troupe";

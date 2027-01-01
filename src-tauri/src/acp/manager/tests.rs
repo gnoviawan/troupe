@@ -85,7 +85,7 @@ fn summarized_thinking_meta_asks_for_a_visible_summary() {
 
 #[test]
 fn headless_options_limit_claude_tools_and_deny_protected_paths() {
-    use agent_client_protocol::schema::v1::ToolKind;
+    use agent_client_protocol::v1::schema::ToolKind;
     let allowlist = crate::acp::session::ToolAllowlist::new([
         ToolKind::Search,
         ToolKind::Read,
@@ -127,7 +127,7 @@ fn headless_options_limit_claude_tools_and_deny_protected_paths() {
 
 #[test]
 fn headless_options_with_sub_agents_ask_before_each_spawn_and_define_a_read_only_reviewer() {
-    use agent_client_protocol::schema::v1::ToolKind;
+    use agent_client_protocol::v1::schema::ToolKind;
     let allowlist =
         crate::acp::session::ToolAllowlist::new([ToolKind::Read, ToolKind::Search, ToolKind::Edit])
             .with_subagents();
@@ -419,7 +419,7 @@ fn session_reopen_timeout_defaults_to_constant() {
 #[test]
 fn factory_set_config_option_accepts_empty_success_but_rejects_invalid_options() {
     assert!(serde_json::from_value::<
-        agent_client_protocol::schema::v1::SetSessionConfigOptionResponse,
+        agent_client_protocol::v1::schema::SetSessionConfigOptionResponse,
     >(serde_json::json!({}))
     .is_err());
     assert_eq!(
@@ -437,7 +437,7 @@ fn factory_set_config_option_accepts_empty_success_but_rejects_invalid_options()
 #[tokio::test]
 async fn session_load_reopen_preserves_optional_fields_and_records_root() {
     let state = Mutex::new(DriverState::new());
-    let modes = agent_client_protocol::schema::v1::SessionModeState::new("ask", vec![]);
+    let modes = agent_client_protocol::v1::schema::SessionModeState::new("ask", vec![]);
     let response = LoadSessionResponse::new()
         .modes(modes.clone())
         .config_options(Vec::<SessionConfigOption>::new());
@@ -456,7 +456,7 @@ async fn session_load_reopen_preserves_optional_fields_and_records_root() {
     );
 }
 
-/// Story 7: `acp_err_wire_string` tags `ErrorCode::AuthRequired` (-32000)
+/// Story 7: `acp_err_wire_string` tags `ErrorCode::AUTH_REQUIRED` (-32000)
 /// with the stable prefix — `agent_client_protocol::Error`'s `Display`
 /// drops the JSON-RPC code, so the tag is the only thing preserving the
 /// auth classification across the manager's `Err(String)` collapse. All
@@ -483,7 +483,9 @@ fn acp_err_wire_string_drops_the_error_data() {
         acp_err_wire_string(auth),
         format!("{ACP_AUTH_REQUIRED_PREFIX}: Authentication required")
     );
-    let not_found = agent_client_protocol::Error::resource_not_found(None).data(data.clone());
+    let not_found =
+        agent_client_protocol::Error::from(agent_client_protocol::ErrorCode::RESOURCE_NOT_FOUND)
+            .data(data.clone());
     let wire = acp_err_wire_string(not_found);
     assert!(wire.starts_with(ACP_RESOURCE_NOT_FOUND_PREFIX), "{wire}");
     assert!(!wire.contains("sk-test"), "{wire}");
@@ -533,10 +535,10 @@ async fn session_reopen_auth_required_is_prefixed() {
 #[tokio::test]
 async fn session_reopen_resource_not_found_is_prefixed() {
     let state = Mutex::new(DriverState::new());
+    let gone =
+        agent_client_protocol::v1::schema::Error::resource_not_found(Some("sess-gone".to_string()));
     let outcome = run_session_reopen("session/resume", "sess-gone", "/work", &state, async {
-        Err::<ResumeSessionResponse, _>(agent_client_protocol::Error::resource_not_found(Some(
-            "sess-gone".to_string(),
-        )))
+        Err::<ResumeSessionResponse, _>(agent_client_protocol::Error::from(gone))
     })
     .await;
     assert_eq!(
@@ -619,7 +621,7 @@ async fn session_reopen_uses_legacy_models_and_marks_the_session_legacy() {
 #[tokio::test]
 async fn session_reopen_config_model_option_wins_over_legacy_models() {
     use crate::acp::legacy_models::WithLegacyModels;
-    use agent_client_protocol::schema::v1::{
+    use agent_client_protocol::v1::schema::{
         SessionConfigOptionCategory, SessionConfigSelectOption,
     };
     let state = Mutex::new(DriverState::new());
@@ -677,7 +679,7 @@ async fn reply_slot_sends_exactly_once() {
 /// is preserved when present and `None` when absent.
 #[test]
 fn to_auth_method_infos_maps_full_metadata() {
-    use agent_client_protocol::schema::v1::AuthMethodAgent;
+    use agent_client_protocol::v1::schema::AuthMethodAgent;
     let methods = vec![
         AuthMethod::Agent(
             AuthMethodAgent::new("cursor_login", "Sign in with Cursor")
@@ -747,7 +749,7 @@ fn to_auth_method_infos_empty_for_no_methods() {
 /// renderer can run the command in a real terminal tab.
 #[test]
 fn to_auth_method_infos_maps_terminal_variant() {
-    use agent_client_protocol::schema::v1::AuthMethodTerminal;
+    use agent_client_protocol::v1::schema::AuthMethodTerminal;
     let methods = vec![AuthMethod::Terminal(
         AuthMethodTerminal::new("devin-terminal-login", "Terminal login")
             .args(vec!["devin".to_string(), "login".to_string()])
@@ -774,18 +776,19 @@ fn to_auth_method_infos_maps_terminal_variant() {
     );
 }
 
-/// `unstable_auth_methods`: an `env_var` method maps to `type: "env_var"`
-/// with no `args`/`env` (the renderer prompts for the vars itself).
+/// An `env_var` method, which the schema does not know, maps to
+/// `type: "env_var"` with no `args`/`env`; the methods around it keep theirs.
 #[test]
-fn to_auth_method_infos_maps_env_var_variant() {
-    use agent_client_protocol::schema::v1::AuthMethodEnvVar;
-    let methods = vec![AuthMethod::EnvVar(AuthMethodEnvVar::new(
-        "api-key",
-        "API Key",
-        vec![],
-    ))];
-    let infos = to_auth_method_infos(&methods);
-    assert_eq!(infos.len(), 1);
+fn an_env_var_method_keeps_its_type() {
+    let initialized = serde_json::json!({ "protocolVersion": 1, "authMethods": [
+        { "type": "env_var", "id": "api-key", "name": "API Key", "vars": [{ "name": "KEY" }] },
+        { "id": "chat-gpt", "name": "ChatGPT" },
+    ] });
+    let response = InitializeResponse::deserialize(&initialized).unwrap();
+    let mut infos = to_auth_method_infos(&response.auth_methods);
+    mark_env_var_methods(&mut infos, &initialized);
+    assert_eq!(infos.len(), 2);
+    assert_eq!(infos[1].r#type, "agent");
     assert_eq!(infos[0].r#type, "env_var");
     assert_eq!(infos[0].args, None);
     assert_eq!(infos[0].env, None);
@@ -796,7 +799,7 @@ fn to_auth_method_infos_maps_env_var_variant() {
 /// `args`/`env` present only for terminal methods.
 #[test]
 fn auth_method_info_serializes_contract_shape() {
-    use agent_client_protocol::schema::v1::{AuthMethodAgent, AuthMethodTerminal};
+    use agent_client_protocol::v1::schema::{AuthMethodAgent, AuthMethodTerminal};
     let methods = vec![
         AuthMethod::Agent(AuthMethodAgent::new("a", "A")),
         AuthMethod::Terminal(AuthMethodTerminal::new("t", "T").args(vec!["x".to_string()])),
@@ -1668,8 +1671,8 @@ impl EventSink for CapturingSink {
 fn thought_notification(
     session_id: &str,
     text: &str,
-) -> agent_client_protocol::schema::v1::SessionNotification {
-    use agent_client_protocol::schema::v1 as acp;
+) -> agent_client_protocol::v1::schema::SessionNotification {
+    use agent_client_protocol::v1::schema as acp;
     acp::SessionNotification::new(
         acp::SessionId::new(session_id),
         acp::SessionUpdate::AgentThoughtChunk(acp::ContentChunk::new(acp::ContentBlock::Text(
@@ -1699,8 +1702,8 @@ async fn session_notification_is_suppressed_while_replay_window_open() {
     );
 }
 
-fn plan_notification(session_id: &str) -> agent_client_protocol::schema::v1::SessionNotification {
-    use agent_client_protocol::schema::v1 as acp;
+fn plan_notification(session_id: &str) -> agent_client_protocol::v1::schema::SessionNotification {
+    use agent_client_protocol::v1::schema as acp;
     acp::SessionNotification::new(
         acp::SessionId::new(session_id),
         acp::SessionUpdate::Plan(acp::Plan::new(vec![acp::PlanEntry::new(
@@ -1715,7 +1718,7 @@ fn plan_notification(session_id: &str) -> agent_client_protocol::schema::v1::Ses
 /// retry markers on the same `session_info_update` reach the renderer.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn protected_title_forwards_opencode_markers_without_title() {
-    use agent_client_protocol::schema::v1 as acp;
+    use agent_client_protocol::v1::schema as acp;
 
     let (root, cwd) = temp_dir_with_cwd("oc-notice");
     let persistence = SessionPersistence::open(root.join("sessions"))
@@ -1910,7 +1913,7 @@ async fn user_messages_that_show(
 /// dropped, also when it comes as one message for each block.
 #[tokio::test]
 async fn a_live_copy_of_the_prompt_is_dropped_and_other_words_stay() {
-    use agent_client_protocol::schema::v1 as acp;
+    use agent_client_protocol::v1::schema as acp;
     let state = held_session_state("sess-1");
     let _turn = state.lock().try_begin_turn("sess-1").expect("turn starts");
     let prompt = ["Draft it, ok?\n", "And look at the notes"]
@@ -1932,7 +1935,7 @@ async fn a_live_copy_of_the_prompt_is_dropped_and_other_words_stay() {
 /// Without a turn of the host it is what a person typed in another client.
 #[tokio::test]
 async fn a_user_message_outside_a_turn_stays() {
-    use agent_client_protocol::schema::v1 as acp;
+    use agent_client_protocol::v1::schema as acp;
     let state = held_session_state("sess-1");
     let words = [("Draft it", None)];
     assert_eq!(user_messages_that_show(&state, &words).await, ["Draft it"]);
@@ -1949,9 +1952,9 @@ async fn send_command_list(
     state: &Mutex<DriverState>,
     sinks: &[Arc<dyn EventSink>],
     session_id: &str,
-    commands: Vec<agent_client_protocol::schema::v1::AvailableCommand>,
+    commands: Vec<agent_client_protocol::v1::schema::AvailableCommand>,
 ) {
-    use agent_client_protocol::schema::v1 as acp;
+    use agent_client_protocol::v1::schema as acp;
     let notification = acp::SessionNotification::new(
         acp::SessionId::new(session_id),
         acp::SessionUpdate::AvailableCommandsUpdate(acp::AvailableCommandsUpdate::new(commands)),
@@ -1970,7 +1973,7 @@ async fn send_commands(
     let commands = names
         .iter()
         .map(|name| {
-            agent_client_protocol::schema::v1::AvailableCommand::new(
+            agent_client_protocol::v1::schema::AvailableCommand::new(
                 *name,
                 format!("{name} command"),
             )
@@ -2030,7 +2033,7 @@ async fn changed_or_first_command_lists_still_fan_out() {
     assert_eq!(sink.seen.lock().len(), 3, "a changed set");
 
     // Same names, but one entry's description, then its input hint, changed.
-    use agent_client_protocol::schema::v1 as acp;
+    use agent_client_protocol::v1::schema as acp;
     let entries = |alpha: acp::AvailableCommand| {
         vec![
             alpha,
@@ -3128,9 +3131,7 @@ async fn transport_closed_outcome_is_left_to_the_interrupted_marker_on_shutdown(
     let persistence = SessionPersistence::open(root.join("sessions"))
         .await
         .unwrap();
-    let closed_error = agent_client_protocol::Error::internal_error().data(
-        serde_json::json!({ "reason": agent_client_protocol::INCOMING_TRANSPORT_CLOSED_REASON }),
-    );
+    let closed_error = crate::acp::tests::transport_closed_error().await;
     let closed: Result<StopReason, _> = Err(events::AcpErrorDetail::from(&closed_error));
     let rpc: Result<StopReason, _> = Err(events::AcpErrorDetail::from("rpc failed".to_string()));
     let ok: Result<StopReason, events::AcpErrorDetail> = Ok(StopReason::EndTurn);
@@ -3275,7 +3276,7 @@ async fn new_session_injects_a_refreshed_oauth_token() {
     mcp_oauth::store_token(&url, &mcp_oauth::tests::expired_token_with_refresh(&url)).unwrap();
 
     let servers = inject_oauth_tokens(vec![McpServer::Http(
-        agent_client_protocol::schema::v1::McpServerHttp::new("oauth-server", url.clone()),
+        agent_client_protocol::v1::schema::McpServerHttp::new("oauth-server", url.clone()),
     )])
     .await;
     let stored = mcp_oauth::load_stored_token(&url).unwrap();
@@ -3316,7 +3317,7 @@ async fn a_rejected_mcp_list_leaves_the_live_token_and_plan_cache_alone() {
     let agent = AgentId("agent-gate".to_string());
     manager.install_test_agent_with_resume(agent.clone(), [].into_iter().collect());
     // The fixture agent has no HTTP MCP capability, so the gate rejects this.
-    let http = McpServer::Http(agent_client_protocol::schema::v1::McpServerHttp::new(
+    let http = McpServer::Http(agent_client_protocol::v1::schema::McpServerHttp::new(
         "remote",
         "https://example.invalid/mcp",
     ));
@@ -3434,7 +3435,7 @@ async fn a_reopen_the_host_answered_keeps_the_live_token_and_plan_cache() {
     });
     let mut capabilities = AgentCapabilities::default();
     capabilities.session_capabilities.resume =
-        Some(agent_client_protocol::schema::v1::SessionResumeCapabilities::default());
+        Some(agent_client_protocol::v1::schema::SessionResumeCapabilities::default());
     manager.agents.lock().insert(
         agent.clone(),
         AgentEntry {
@@ -3594,7 +3595,7 @@ async fn a_rejected_reopen_on_the_holding_agent_keeps_its_token() {
         .host_plan_server
         .bind_session(&held_token, "sess-held-gate");
     // The fixture agent has no HTTP MCP capability, so the gate rejects this.
-    let http = McpServer::Http(agent_client_protocol::schema::v1::McpServerHttp::new(
+    let http = McpServer::Http(agent_client_protocol::v1::schema::McpServerHttp::new(
         "remote",
         "https://example.invalid/mcp",
     ));
@@ -3620,9 +3621,9 @@ async fn a_rejected_reopen_on_the_holding_agent_keeps_its_token() {
 
 fn tool_call_notification(
     session_id: &str,
-    status: agent_client_protocol::schema::v1::ToolCallStatus,
-) -> agent_client_protocol::schema::v1::SessionNotification {
-    use agent_client_protocol::schema::v1 as acp;
+    status: agent_client_protocol::v1::schema::ToolCallStatus,
+) -> agent_client_protocol::v1::schema::SessionNotification {
+    use agent_client_protocol::v1::schema as acp;
     acp::SessionNotification::new(
         acp::SessionId::new(session_id),
         acp::SessionUpdate::ToolCall(acp::ToolCall::new("tool-1", "Run a command").status(status)),
@@ -3631,8 +3632,8 @@ fn tool_call_notification(
 
 fn tool_finished_notification(
     session_id: &str,
-) -> agent_client_protocol::schema::v1::SessionNotification {
-    use agent_client_protocol::schema::v1 as acp;
+) -> agent_client_protocol::v1::schema::SessionNotification {
+    use agent_client_protocol::v1::schema as acp;
     acp::SessionNotification::new(
         acp::SessionId::new(session_id),
         acp::SessionUpdate::ToolCallUpdate(acp::ToolCallUpdate::new(
@@ -3737,7 +3738,7 @@ async fn an_update_during_a_prompt_turn_is_not_work_outside_a_turn() {
 
 #[tokio::test(start_paused = true)]
 async fn the_sweeper_reports_the_end_of_work_once_the_session_goes_quiet() {
-    use agent_client_protocol::schema::v1::ToolCallStatus;
+    use agent_client_protocol::v1::schema::ToolCallStatus;
     let state = held_session_state("sess-1");
     let sink = Arc::new(CapturingSink::default());
     let sinks: Vec<Arc<dyn EventSink>> = vec![sink.clone()];

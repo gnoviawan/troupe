@@ -34,7 +34,7 @@
 
 use std::sync::Arc;
 
-use agent_client_protocol::schema::v1::{ContentBlock, StopReason, TextContent};
+use agent_client_protocol::v1::schema::{ContentBlock, StopReason, TextContent};
 use serde::Serialize;
 use serde_json::json;
 use tokio::sync::oneshot;

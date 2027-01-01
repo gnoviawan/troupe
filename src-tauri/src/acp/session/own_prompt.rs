@@ -7,7 +7,7 @@
 //! host about it, so only a whole text of the prompt counts as its copy: a
 //! Crew prompt is long enough to hold a short "ok" by chance.
 
-use agent_client_protocol::schema::v1::{ContentBlock, SessionUpdate};
+use agent_client_protocol::v1::schema::{ContentBlock, SessionUpdate};
 
 use super::DriverState;
 

@@ -4,7 +4,7 @@
 use super::*;
 use crate::acp::events;
 use crate::acp::manager::FakeTurn;
-use agent_client_protocol::schema::v1::StopReason;
+use agent_client_protocol::v1::schema::StopReason;
 use tokio::sync::oneshot;
 use troupe_protocol::ws::CrewMade;
 

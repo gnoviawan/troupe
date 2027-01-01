@@ -12,7 +12,7 @@
 use std::fmt::Write as _;
 use std::sync::{Arc, OnceLock, Weak};
 
-use agent_client_protocol::schema::v1::{ContentBlock, Meta, TextContent};
+use agent_client_protocol::v1::schema::{ContentBlock, Meta, TextContent};
 
 use crate::acp::config::SessionId;
 use crate::acp::events;

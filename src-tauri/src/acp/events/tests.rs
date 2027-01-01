@@ -1,5 +1,5 @@
 use super::*;
-use agent_client_protocol::schema::v1::{ElicitationSchema, SessionConfigSelectOption};
+use agent_client_protocol::v1::schema::{ElicitationSchema, SessionConfigSelectOption};
 
 #[test]
 fn agent_spawned_serializes_camel_case() {
@@ -84,7 +84,7 @@ fn message_chunk_serializes_role_and_content() {
         agent_id: AgentId("a".to_string()),
         session_id: SessionId::new("s"),
         role: ChunkRole::Agent,
-        content: ContentBlock::Text(agent_client_protocol::schema::v1::TextContent::new("hi")),
+        content: ContentBlock::Text(agent_client_protocol::v1::schema::TextContent::new("hi")),
         message_id: Some("msg-1".to_string()),
         parent_tool_call_id: None,
         sender: None,
@@ -103,7 +103,7 @@ fn message_chunk_omits_message_id_when_absent() {
         agent_id: AgentId("a".to_string()),
         session_id: SessionId::new("s"),
         role: ChunkRole::Agent,
-        content: ContentBlock::Text(agent_client_protocol::schema::v1::TextContent::new("hi")),
+        content: ContentBlock::Text(agent_client_protocol::v1::schema::TextContent::new("hi")),
         message_id: None,
         parent_tool_call_id: None,
         sender: None,
@@ -118,9 +118,9 @@ fn permission_request_serializes_request_id() {
         agent_id: AgentId("a".to_string()),
         session_id: SessionId::new("s"),
         request_id: "req-7".to_string(),
-        tool_call: agent_client_protocol::schema::v1::ToolCallUpdate::new(
+        tool_call: agent_client_protocol::v1::schema::ToolCallUpdate::new(
             "tc-1",
-            agent_client_protocol::schema::v1::ToolCallUpdateFields::new(),
+            agent_client_protocol::v1::schema::ToolCallUpdateFields::new(),
         ),
         options: vec![],
         turn_id: None,
@@ -137,9 +137,9 @@ fn permission_request_serializes_turn_id_when_set() {
         agent_id: AgentId("a".to_string()),
         session_id: SessionId::new("s"),
         request_id: "req-8".to_string(),
-        tool_call: agent_client_protocol::schema::v1::ToolCallUpdate::new(
+        tool_call: agent_client_protocol::v1::schema::ToolCallUpdate::new(
             "tc-1",
-            agent_client_protocol::schema::v1::ToolCallUpdateFields::new(),
+            agent_client_protocol::v1::schema::ToolCallUpdateFields::new(),
         ),
         options: vec![],
         turn_id: Some("turn-1".to_string()),
@@ -211,11 +211,9 @@ fn turn_stop_is_timeout_only_for_the_typed_marker() {
 /// A request that fails because the agent transport closed mid-turn is a
 /// `crashed` terminator (typed SDK discriminator), while an ordinary RPC error
 /// with a similar-looking message stays `error`.
-#[test]
-fn turn_stop_is_crashed_when_the_agent_transport_closed() {
-    let closed = agent_client_protocol::Error::internal_error().data(
-        serde_json::json!({ "reason": agent_client_protocol::INCOMING_TRANSPORT_CLOSED_REASON }),
-    );
+#[tokio::test]
+async fn turn_stop_is_crashed_when_the_agent_transport_closed() {
+    let closed = crate::acp::tests::transport_closed_error().await;
     assert_eq!(
         AcpErrorDetail::from(closed).turn_stop(),
         TurnFailureStop::Crashed

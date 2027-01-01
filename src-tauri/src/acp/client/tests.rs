@@ -49,7 +49,7 @@ async fn read_text_file_rejects_relative_path() {
     let err = handle_read_text_file(&req, Some(root.as_path()))
         .await
         .unwrap_err();
-    assert_eq!(err.code, acp::ErrorCode::InvalidParams);
+    assert_eq!(err.code, acp::ErrorCode::INVALID_PARAMS);
 }
 
 #[tokio::test]
@@ -106,7 +106,7 @@ async fn read_rejects_traversal_sequence_in_path() {
     let err = handle_read_text_file(&req, Some(workspace.as_path()))
         .await
         .unwrap_err();
-    assert_eq!(err.code, acp::ErrorCode::InvalidParams);
+    assert_eq!(err.code, acp::ErrorCode::INVALID_PARAMS);
 
     let _ = std::fs::remove_dir_all(&base);
 }
@@ -194,7 +194,7 @@ async fn slicing_preserves_crlf_and_trailing_newline() {
 
 #[test]
 fn chunk_parent_tool_call_id_reads_the_claude_subagent_stamp() {
-    use agent_client_protocol::schema::v1::{ContentBlock, ContentChunk, TextContent};
+    use agent_client_protocol::v1::schema::{ContentBlock, ContentChunk, TextContent};
     let mut meta = serde_json::Map::new();
     meta.insert(
         "claudeCode".to_string(),

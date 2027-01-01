@@ -8,7 +8,7 @@
 
 use std::collections::HashMap;
 
-use agent_client_protocol::schema::v1::{SessionConfigOption, SessionModeState};
+use agent_client_protocol::v1::schema::{SessionConfigOption, SessionModeState};
 use serde_json::{json, Map, Value};
 
 use crate::acp::approval_reach::{is_mode_id, mode_option_value, value_text};

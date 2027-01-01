@@ -62,11 +62,11 @@ pub(super) fn settle_child_turn_calls(
     state: &mut DriverState,
     session_id: &str,
     outcome: &Result<
-        agent_client_protocol::schema::v1::StopReason,
+        agent_client_protocol::v1::schema::StopReason,
         crate::acp::events::AcpErrorDetail,
     >,
 ) -> Vec<Value> {
-    use agent_client_protocol::schema::v1::StopReason;
+    use agent_client_protocol::v1::schema::StopReason;
     let Some(route) = state.subagent_route(session_id) else {
         return Vec::new();
     };

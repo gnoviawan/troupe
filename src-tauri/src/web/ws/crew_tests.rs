@@ -286,7 +286,7 @@ async fn a_pick_over_the_socket_is_kept_from_the_change_before_it() {
     assert!(handle_set_config_option("effort".into(), &effort, &host.acp).await.ok);
 
     let text = serde_json::from_value(json!([{ "type": "text", "text": "mode" }]));
-    let content: Vec<agent_client_protocol::schema::v1::ContentBlock> = text.unwrap();
+    let content: Vec<agent_client_protocol::v1::schema::ContentBlock> = text.unwrap();
     let request = PromptTurnRequest {
         agent_id: agent.clone(),
         session_id: chat.clone(),

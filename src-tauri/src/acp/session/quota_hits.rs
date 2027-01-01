@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use agent_client_protocol::schema::v1::SessionUpdate;
+use agent_client_protocol::v1::schema::SessionUpdate;
 
 use crate::acp::antigravity_accounts::usage::AntigravityQuotaHit;
 

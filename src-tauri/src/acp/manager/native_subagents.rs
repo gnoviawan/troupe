@@ -31,7 +31,7 @@
 
 use std::sync::Arc;
 
-use agent_client_protocol::schema::v1::SessionNotification;
+use agent_client_protocol::v1::schema::SessionNotification;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -89,9 +89,8 @@ const CHILD_HISTORY_KINDS: [&str; 5] = [
     "tool_call_update",
 ];
 
-/// `session/update` as raw JSON. Registered before the typed handler: the
-/// v1 schema has no variant for the native subagent updates, so the typed
-/// parse would fail on them.
+/// `session/update` as raw JSON. Registered before the typed handler, which
+/// takes none of the native subagent updates.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(transparent)]
 pub(super) struct RawSessionUpdate(pub(super) Value);
@@ -111,10 +110,7 @@ impl agent_client_protocol::JsonRpcMessage for RawSessionUpdate {
         agent_client_protocol::UntypedMessage::new("session/update", &self.0)
     }
 
-    fn parse_message(
-        method: &str,
-        params: &impl serde::Serialize,
-    ) -> Result<Self, agent_client_protocol::Error> {
+    fn parse_message(method: &str, params: &Value) -> Result<Self, agent_client_protocol::Error> {
         if method != "session/update" {
             return Err(agent_client_protocol::Error::method_not_found());
         }
