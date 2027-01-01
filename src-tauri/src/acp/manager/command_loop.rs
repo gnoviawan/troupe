@@ -263,6 +263,7 @@ pub(super) async fn run_command_loop(
                             // Issue #822: `response` is the typed result parsed from
                             // the raw JSON-RPC value; `legacy` is the top-level
                             // `models` field the typed schema drops.
+                            let briefed = sent.briefed;
                             let response = sent.response;
                             let resolved =
                                 resolve_models(response.config_options.as_deref(), sent.legacy);
@@ -356,7 +357,7 @@ pub(super) async fn run_command_loop(
                                 state.set_session_root(session_id.0.clone(), PathBuf::from(&cwd));
                                 state.set_ask_rules(&session_id.0, ask_rules);
                                 if let Some(briefing) = briefing {
-                                    state.set_told(&session_id.0, briefing.told_by_new());
+                                    state.note_opened(&session_id.0, briefing.told_by_new(briefed));
                                 }
                                 if !quota_probe {
                                     state
@@ -686,7 +687,7 @@ pub(super) async fn run_command_loop(
                         if let Some(briefing) = briefing {
                             req_state
                                 .lock()
-                                .set_told(&session_id.0, briefing.told_by_reopen());
+                                .note_opened(&session_id.0, briefing.told_by_reopen());
                         }
                         if let Some(id) =
                             events::model_config_id_from_options(outcome.config_options.as_deref())
@@ -926,7 +927,7 @@ pub(super) async fn run_command_loop(
                     if let (Ok(_), Some(briefing)) = (&result, briefing) {
                         req_state
                             .lock()
-                            .set_told(&session_id.0, briefing.told_by_reopen());
+                            .note_opened(&session_id.0, briefing.told_by_reopen());
                     }
                     match &result {
                         Ok(_) => req_state.lock().set_ask_rules(&session_id.0, ask_rules),
@@ -1314,9 +1315,6 @@ pub(super) async fn run_command_loop(
                     )
                     .await;
 
-                    if let (Ok(_), Some(told)) = (&outcome, told) {
-                        turn_state.lock().note_heard(&log_session.0, told);
-                    }
                     match &outcome {
                         Ok(stop_reason) => log::info!(
                             "[acp] session {} turn complete: stop_reason={stop_reason:?}",
@@ -1338,6 +1336,15 @@ pub(super) async fn run_command_loop(
                     let is_replaced =
                         turn_state.lock().is_turn_replaced(&session_id.0, turn_number);
                     if !is_replaced {
+                        // A stopped turn may have ended before the agent took
+                        // the prompt, and a refused one leaves its history.
+                        let taken = matches!(
+                            &outcome,
+                            Ok(reason) if !matches!(reason, StopReason::Cancelled | StopReason::Refusal)
+                        );
+                        if let (true, Some(told)) = (taken, told) {
+                            turn_state.lock().note_heard(&session_id.0, told);
+                        }
                         turn_plan_server.end_turn(&turn_agent_id.0, &session_id.0);
                         // Issue #784: an `ask_user` call still open when the turn ends
                         // resolves as cancelled, like the `_session/question` path below.

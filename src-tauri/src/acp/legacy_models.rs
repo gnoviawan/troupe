@@ -33,6 +33,8 @@ pub(crate) struct WithLegacyModels<T> {
     pub legacy: Option<SessionModelState>,
     /// The agent's round trip alone: the host's encode and parse are not in it (#2950).
     pub agent_elapsed: std::time::Duration,
+    /// Whether Troupe's contract went with the request (`manager::briefing`).
+    pub briefed: bool,
 }
 
 /// The model list a session ends up with, and where it came from.
@@ -175,6 +177,7 @@ pub(crate) async fn send_with_legacy_models<Res: JsonRpcResponse>(
         response,
         legacy,
         agent_elapsed,
+        briefed: false,
     })
 }
 

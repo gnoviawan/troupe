@@ -31,8 +31,8 @@ the user may want to repeat with other values, a choice, a schedule, a quiz or a
 - code, a diff, an explanation, a short fact, a status update -> plain Markdown, no card.
 The user has turned cards on, so they expect one in the first case without asking for it.";
 
-const NO_CARDS: &str = "The user has turned cards off. Troupe no longer draws `openui` code \
-blocks: answer in plain Markdown.";
+const NO_CARDS: &str = "Cards are off. Troupe does not draw `openui` code blocks: answer in plain \
+Markdown.";
 
 const OPEN: &str = "<troupe-context>";
 const CLOSE: &str = "</troupe-context>";
@@ -46,27 +46,31 @@ pub(crate) enum Told {
         cards: bool,
     },
     /// The contract was sent along when the chat was reopened. Claude and Codex
-    /// use a changed one only after they next compact the chat.
+    /// use a changed one only after they next compact the chat, so what it says
+    /// about cards has to be said again.
     Reopened,
 }
 
 /// The whole contract.
 pub(crate) fn contract(cards: bool) -> String {
+    format!("{TOOLS}\n\n{}", about_cards(cards))
+}
+
+fn about_cards(cards: bool) -> &'static str {
     if cards {
-        format!("{TOOLS}\n\n{CARDS}")
+        CARDS
     } else {
-        TOOLS.to_string()
+        NO_CARDS
     }
 }
 
 /// What has to go with the next prompt, so that the agent knows the contract
 /// and whether the user has cards on now.
 pub(crate) fn note(told: Told, cards: bool) -> Option<String> {
-    let text = match (told, cards) {
-        (Told::Nothing, _) => contract(cards),
-        (Told::Contract { cards: false } | Told::Reopened, true) => CARDS.to_string(),
-        (Told::Contract { cards: true }, false) => NO_CARDS.to_string(),
-        (Told::Contract { .. } | Told::Reopened, _) => return None,
+    let text = match told {
+        Told::Nothing => contract(cards),
+        Told::Contract { cards: told } if told == cards => return None,
+        Told::Contract { .. } | Told::Reopened => about_cards(cards).to_string(),
     };
     Some(format!(
         "\n\n{OPEN}\nThis is from Troupe, not from the user. Do not mention it.\n\n{text}\n{CLOSE}"
@@ -85,6 +89,17 @@ pub(crate) fn without_notes(text: &str) -> String {
         rest = after;
     }
     kept + rest
+}
+
+/// `title` that an agent made from a prompt, without the note in it. Agents cut
+/// a long title, so the end of the note may be missing. `None` when nothing is
+/// left.
+pub(crate) fn title_without_note(title: &str) -> Option<String> {
+    let Some((words, _)) = title.split_once(OPEN) else {
+        return Some(title.to_string());
+    };
+    let words = words.trim_end();
+    (!words.is_empty()).then(|| words.to_string())
 }
 
 #[cfg(test)]

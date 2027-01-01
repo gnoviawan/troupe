@@ -10,9 +10,9 @@ const MOCK_AGENT: &str = r#"
 import json, sys
 
 mode, log = sys.argv[1], sys.argv[2]
-caps = {"loadSession": True}
+caps = {"loadSession": True, "sessionCapabilities": {"close": {}}}
 if mode in ("standard", "refuses"):
-    caps["sessionCapabilities"] = {"systemPrompt": {}}
+    caps["sessionCapabilities"]["systemPrompt"] = {}
 if mode == "antigravity":
     caps["_meta"] = {"antigravity": {"systemPrompt": {"append": True}}}
 
@@ -48,7 +48,7 @@ async fn say(acp: &Arc<AcpManager>, agent: &AgentId, session: &SessionId, words:
     acp.wait_prompt(started).await.expect("turn");
 }
 
-/// Opens a chat, sends two prompts, opens it again and sends a third. Returns
+/// Opens a chat, sends two prompts, closes it, opens it again and sends a third. Returns
 /// what the agent got. `None` when the host opted out.
 async fn run_mock(mode: &str) -> Option<Vec<Value>> {
     if std::env::var("TERMUL_SKIP_REAL_LOOP_TESTS").as_deref() == Ok("1") {
@@ -88,6 +88,9 @@ async fn run_mock(mode: &str) -> Option<Vec<Value>> {
         .session_id;
     say(&acp, &agent, &session, "one").await;
     say(&acp, &agent, &session, "two").await;
+    acp.close_session(&agent, session.clone())
+        .await
+        .expect("close");
     acp.load_session(&agent, session.clone(), cwd, vec![], None)
         .await
         .expect("load");
@@ -129,7 +132,8 @@ async fn an_agent_with_a_system_prompt_gets_the_contract_there_each_time() {
         assert_eq!(prompt["content"][0]["type"], "text");
         assert_eq!(prompt["content"][0]["text"], contract(false));
     }
-    assert_eq!(prompt_blocks(&sent), [1, 1, 1]);
+    // Claude and Codex read a changed prompt late, so the third says it again.
+    assert_eq!(prompt_blocks(&sent), [1, 1, 2]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -143,7 +147,8 @@ async fn antigravity_gets_it_in_its_own_field() {
         let text = &params["_meta"]["antigravity"]["systemPrompt"]["append"];
         assert_eq!(text, &contract(false));
     }
-    assert_eq!(prompt_blocks(&sent), [1, 1, 1]);
+    // Claude and Codex read a changed prompt late, so the third says it again.
+    assert_eq!(prompt_blocks(&sent), [1, 1, 2]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -174,6 +179,8 @@ async fn a_refused_contract_does_not_keep_the_chat_closed() {
         .map(|sent| sent["params"].get("systemPrompt").is_some())
         .collect();
     assert_eq!(carried, [true, false, true, false]);
+    // What did not go with the request goes with the first prompt.
+    assert_eq!(prompt_blocks(&sent), [2, 1, 2]);
 }
 
 #[test]

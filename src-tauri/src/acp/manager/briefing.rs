@@ -3,7 +3,7 @@
 //! agent without such a place gets it with its first prompt
 //! (`session::briefings`).
 
-use agent_client_protocol::schema::v1::McpServer;
+use agent_client_protocol::schema::v1::{ErrorCode, McpServer};
 use agent_client_protocol::{Agent, ConnectionTo, JsonRpcRequest};
 use serde_json::{json, Value};
 
@@ -55,11 +55,13 @@ impl Briefing {
         Some(Self { channel, cards })
     }
 
-    /// What the agent knows once it opened a new session.
-    pub(super) fn told_by_new(self) -> Told {
-        match self.channel {
-            Channel::FirstPrompt => Told::Nothing,
-            _ => Told::Contract { cards: self.cards },
+    /// What the agent knows once it opened a new session. `briefed` says whether
+    /// the contract went with the request.
+    pub(super) fn told_by_new(self, briefed: bool) -> Told {
+        if briefed {
+            Told::Contract { cards: self.cards }
+        } else {
+            Told::Nothing
         }
     }
 
@@ -105,26 +107,19 @@ pub(super) async fn send_briefed<Req: JsonRpcRequest>(
         return send_with_legacy_models::<Req::Response>(cx, plain).await;
     }
     match send_with_legacy_models::<Req::Response>(cx, briefed).await {
-        Err(error) if refuses_system_prompt(&error) => {
+        Err(error) if error.code == ErrorCode::InvalidParams => {
             log::warn!(
-                "[acp] {} refused the system prompt, sent again without it: {}",
+                "[acp] {} refused, sent again without the system prompt: {}",
                 plain.method,
                 error.message
             );
             send_with_legacy_models::<Req::Response>(cx, plain).await
         }
-        sent => sent,
+        sent => sent.map(|sent| WithLegacyModels {
+            briefed: true,
+            ..sent
+        }),
     }
-}
-
-fn refuses_system_prompt(error: &agent_client_protocol::Error) -> bool {
-    let data = error
-        .data
-        .as_ref()
-        .map(Value::to_string)
-        .unwrap_or_default();
-    let words = format!("{} {data}", error.message).to_lowercase();
-    words.contains("systemprompt") || words.contains("system prompt")
 }
 
 #[cfg(test)]
