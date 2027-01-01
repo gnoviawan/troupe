@@ -166,7 +166,7 @@ pub(super) fn is_known_block(block: &Value) -> bool {
 
 /// `session/request_permission` params. v1 shows the tool call and has no
 /// place for the v2 title and description, so they go where it has none.
-pub(super) fn permission_to_v1(mut params: Value) -> Value {
+pub(super) fn permission_to_v1(mut params: Value, is_claude: bool) -> Value {
     let Some(params_of) = params.as_object_mut() else {
         return params;
     };
@@ -178,6 +178,11 @@ pub(super) fn permission_to_v1(mut params: Value) -> Value {
         (Some("command"), _) => command_call(&subject),
         _ => Object::new(),
     };
+    if is_claude {
+        if let Some(name) = call.get("name").and_then(Value::as_str).map(str::to_owned) {
+            note_claude_tool(&mut call, &name);
+        }
+    }
     call.entry("toolCallId").or_insert(json!("permission"));
     call.entry("status").or_insert(json!("pending"));
     if !call.contains_key("title") {

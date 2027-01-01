@@ -32,7 +32,7 @@ fn bridge(name: &str) -> Bridge {
     Bridge::for_agent(&initialized(name)).expect("a v2 agent")
 }
 
-const CLAUDE: &str = "@agentclientprotocol/claude-agent-acp";
+pub(super) const CLAUDE: &str = "@agentclientprotocol/claude-agent-acp";
 
 pub(super) fn request(id: u64, method: &str, params: Value) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params })
