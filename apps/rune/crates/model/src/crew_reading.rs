@@ -174,6 +174,14 @@ impl Room {
         self.all_turns().filter(|turn| turn.quiet || turn.may_pass && !self.decides(turn)).count()
     }
 
+    /// Everybody who heard the message `request`, also who has decided, in the order they were asked.
+    #[must_use]
+    pub fn heard(&self, request: &str) -> Vec<&Turn> {
+        let mut heard: Vec<&Turn> = self.all_turns().filter(|turn| turn.request_id == request && (turn.may_pass || turn.quiet)).collect();
+        heard.sort_by(|a, b| (a.seq, &a.id).cmp(&(b.seq, &b.id)));
+        heard
+    }
+
     /// Whether somebody read this message, and nobody said anything to it or is about to.
     #[must_use]
     pub fn only_read(&self, message: &str) -> bool {
