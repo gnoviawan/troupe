@@ -196,6 +196,8 @@ pub struct ComposerUi {
     pub skills: BTreeMap<String, Vec<Skill>>,
     /// The folders whose `/skills` read is out.
     pub skills_loading: std::collections::BTreeSet<String>,
+    /// The folders a send with a typed `$name` asked for again, after their read failed.
+    pub(crate) skills_asked_again: std::collections::BTreeSet<String>,
     /// The folders the mention menu's Explorer read, by absolute path.
     pub listings: BTreeMap<String, Listing>,
     /// Mention recents by the raw `(project, cwd)` partition React stores under.
@@ -352,6 +354,14 @@ impl State {
         session.and_then(|id| acp.commands.get(id)).cloned().unwrap_or_default()
     }
 
+    /// The commands a composer offers; a launcher's agent has not started.
+    pub(crate) fn host_commands(&self, host: &Host) -> Vec<Value> {
+        match host {
+            Host::Chat(id) => self.slash_commands(id),
+            Host::Launcher(_) => Vec::new(),
+        }
+    }
+
     pub(crate) fn project_of(&self, host: &Host) -> Option<String> {
         match host {
             Host::Launcher(id) => Some(id.clone()),
@@ -425,10 +435,7 @@ impl State {
     fn sections(&self, host: &Host, trigger: &Trigger) -> Vec<menu::Section> {
         match trigger.kind {
             TriggerKind::Slash | TriggerKind::Skill => {
-                let commands = match host {
-                    Host::Chat(id) => self.slash_commands(id),
-                    Host::Launcher(_) => Vec::new(),
-                };
+                let commands = self.host_commands(host);
                 let root = self.skills_root(host);
                 let skills = self.session.composer.skills.get(&root).cloned().unwrap_or_default();
                 let mut sections = self.skill_and_command_sections(trigger.kind, &commands, &skills, &trigger.query);
@@ -642,6 +649,7 @@ impl State {
         match result.map(serde_json::from_value::<Vec<Skill>>) {
             Ok(Ok(list)) => {
                 log::info!("[composer] {} skills for {root:?}", list.len());
+                self.session.composer.skills_asked_again.remove(&root);
                 self.session.composer.skills.insert(root, list);
             }
             Ok(Err(e)) => {

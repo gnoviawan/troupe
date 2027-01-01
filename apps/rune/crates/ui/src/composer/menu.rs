@@ -413,6 +413,12 @@ pub fn skill_sections(commands: &[Value], skills: &[Skill], filter: &str) -> Vec
     ranked_section("Skills", items).into_iter().collect()
 }
 
+/// The skills only the agent knows: each one's name and the `skill:` command that is it.
+pub fn skill_commands(commands: &[Value], skills: &[Skill]) -> Vec<(String, String)> {
+    let names = commands.iter().filter_map(|c| c.get("name")?.as_str());
+    names.filter(|name| !names_installed(skills, name)).filter_map(|name| Some((promoted(name)?.to_owned(), name.to_owned()))).collect()
+}
+
 /// The skill a `skill:` command names, as it is spelled.
 fn promoted(name: &str) -> Option<&str> {
     let name = super::js_trim(name);

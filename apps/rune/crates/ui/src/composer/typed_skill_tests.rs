@@ -4,7 +4,7 @@
 use rune::TextEdit;
 
 use super::field::{TriggerKind, doc_of, edit_of, trigger};
-use super::typed_skill::{has_words, named, resolve};
+use super::typed_skill::{has_words, resolve};
 use super::{Doc, Part, Pill};
 
 fn typed(text: &str) -> TextEdit {
@@ -17,8 +17,12 @@ fn query(text: &str) -> Option<String> {
     trigger(&typed(text), true).filter(|t| t.kind == TriggerKind::Skill).map(|t| t.query)
 }
 
-fn installed() -> Vec<(String, String)> {
-    ["review", "3d-scene", "plugin:deploy"].map(|n| (n.to_owned(), format!("/s/{n}/SKILL.md"))).to_vec()
+fn skill(name: &str, path: &str) -> (String, Pill) {
+    (name.to_owned(), Pill::Skill { name: name.into(), path: path.into() })
+}
+
+fn installed() -> Vec<(String, Pill)> {
+    ["review", "3d-scene", "plugin:deploy"].map(|n| skill(n, &format!("/s/{n}/SKILL.md"))).to_vec()
 }
 
 /// The draft after Send resolved it, each skill as `<name>`.
@@ -108,7 +112,28 @@ fn resolving_is_one_undo_step() {
 
 #[test]
 fn the_exact_spelling_wins_over_another_case() {
-    let skills = [("Review".to_owned(), "a".to_owned()), ("review".to_owned(), "b".to_owned())];
-    assert_eq!(named(&skills, "review").map(|s| s.1.as_str()), Some("b"));
-    assert_eq!(named(&skills, "REVIEW").map(|s| s.1.as_str()), Some("a"));
+    let known = [skill("Review", "a"), skill("review", "b")];
+    for (text, want) in [("$review", "b"), ("$Review", "a"), ("$rEVIEW", "a")] {
+        let mut edit = typed(text);
+        resolve(&mut edit, &known);
+        assert!(matches!(&doc_of(&edit).parts[..], [Part::Pill(Pill::Skill { path, .. })] if path == want), "{text}");
+    }
+}
+
+#[test]
+fn a_message_takes_one_skill_command() {
+    let known = [("tidy".to_owned(), Pill::Command { name: "skill:tidy".into() })];
+    let mut edit = typed("$tidy then $tidy");
+    assert_eq!(resolve(&mut edit, &known), 1);
+    assert_eq!(doc_of(&edit).parts, [Part::Pill(Pill::Command { name: "skill:tidy".into() }), Part::Text(" then $tidy".into())]);
+}
+
+#[test]
+fn a_dollar_in_code_opens_nothing_while_it_is_typed() {
+    for text in ["```sh\n$rev", "```sh\nls\n$rev", "run `echo $rev", "``a ` $rev"] {
+        assert_eq!(query(text), None, "{text:?}");
+    }
+    for text in ["`ls` $rev", "```\nls\n```\n$rev", "a ` b\n$rev"] {
+        assert_eq!(query(text).as_deref(), Some("rev"), "{text:?}");
+    }
 }

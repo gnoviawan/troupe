@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use theme::Tokens;
 use ui::composer::field::{self, Trigger, TriggerKind};
 use ui::composer::menu::{self, Item, Row, Section, Skill};
-use ui::composer::typed_skill;
+use ui::composer::{Pill, typed_skill};
 use ui::settings::{card, described, switch_row};
 
 use crate::State;
@@ -58,26 +58,42 @@ impl State {
             return false;
         }
         let Some(trigger) = self.caret_trigger(host).filter(|t| t.kind == TriggerKind::Skill) else { return false };
-        let named = |same: &dyn Fn(&str) -> bool| items.iter().find(|item| matches!(&item.row, Row::Skill(skill) if same(&skill.name)));
+        // A message takes one command: past that the space is a space.
+        let commands = !typed_skill::has_command(&self.draft_mut(host).edit);
+        let named = |same: &dyn Fn(&str) -> bool| items.iter().find(|item| (commands || matches!(item.row, Row::Skill(_))) && item.label.strip_prefix('$').is_some_and(same));
         let query = trigger.query.to_lowercase();
         let Some(item) = named(&|name| name == trigger.query).or_else(|| named(&|name| name.to_lowercase() == query)).cloned() else { return false };
         self.composer_pick(host, &item, tx);
         true
     }
 
-    /// Before a send: each `$name` the draft still holds as text becomes that skill's pill.
-    /// False while the skills list is on its way: the draft stays and a toast says so. A name
-    /// no installed skill has goes as it was typed.
+    /// Before a send: each `$name` the draft still holds as text becomes its skill's pill, as a
+    /// pick from the menu would. False while the skills list is on its way: the draft stays and
+    /// a toast says so. A list that failed is asked for once more; if that fails too, the
+    /// message goes as typed, so an unreachable list never holds it back. So does a name no
+    /// skill has.
     pub(crate) fn typed_skills_ready(&mut self, host: &Host) -> bool {
         if !self.skills_by_dollar() || !self.draft(host).is_some_and(|d| typed_skill::has_words(&d.edit)) {
             return true;
+        }
+        let root = self.skills_root(host);
+        let ui = &mut self.session.composer;
+        if !ui.skills.contains_key(&root) && ui.skills_asked_again.insert(root.clone()) {
+            self.fetch_skills_for(root);
+            self.skills_still_loading();
+            return false;
         }
         if self.skills_loading(host) {
             self.skills_still_loading();
             return false;
         }
-        let skills = self.skill_paths(host);
-        let found = typed_skill::resolve(&mut self.draft_mut(host).edit, &skills);
+        let installed = self.session.composer.skills.get(&root).map(Vec::as_slice).unwrap_or_default();
+        let known: Vec<(String, Pill)> = installed
+            .iter()
+            .map(|s| (s.name.clone(), Pill::Skill { name: s.name.clone(), path: s.path.clone() }))
+            .chain(menu::skill_commands(&self.host_commands(host), installed).into_iter().map(|(skill, name)| (skill, Pill::Command { name })))
+            .collect();
+        let found = typed_skill::resolve(&mut self.draft_mut(host).edit, &known);
         if found > 0 {
             log::info!("[composer] {found} typed skills resolved in {}", host.log_key());
             self.composer_draft_edited(host);

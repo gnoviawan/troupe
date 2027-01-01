@@ -155,7 +155,7 @@ pub fn trigger(edit: &TextEdit, dollar: bool) -> Option<Trigger> {
         return None;
     }
     word(edit, caret, '/', TriggerKind::Slash)
-        .or_else(|| word(edit, caret, '$', TriggerKind::Skill).filter(|t| dollar && typed_skill::is_query(&t.query)))
+        .or_else(|| word(edit, caret, '$', TriggerKind::Skill).filter(|t| dollar && typed_skill::is_query(&t.query) && !typed_skill::in_code(&edit.text, t.range.start)))
         .or_else(|| mention(edit, caret))
 }
 

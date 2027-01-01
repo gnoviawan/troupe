@@ -199,3 +199,41 @@ fn a_launcher_sends_a_typed_skill_too() {
     let (_, prompt) = crate::launch_claim_tests::calls(&s, WsRequestType::SendPrompt).pop().expect("the launched chat's prompt");
     assert_eq!(prompt["content"], json!([{ "type": "text", "text": REVIEW }]));
 }
+
+#[test]
+fn a_skill_only_the_agent_knows_is_its_command_however_it_is_called() {
+    let setup = || {
+        let (mut s, host) = chat();
+        s.session.chat.acp.commands.insert("chat-1".into(), vec![json!({ "name": "skill:polish" })]);
+        (s, host)
+    };
+    let polish = Part::Pill(Pill::Command { name: "skill:polish".into() });
+    let space = KeyEvent { key: Key::Text(" ".into()), mods: Mods::default() };
+    let (mut s, host) = setup();
+    typed(&mut s, &host, "$polish");
+    assert!(s.composer_key(&host, &space, &mut rune::Tx::default()));
+    assert_eq!(doc_of(&s.draft(&host).expect("the draft").edit).parts[0], polish);
+    typed(&mut s, &host, "$polish");
+    assert!(!s.composer_key(&host, &space, &mut rune::Tx::default()), "a second command: the space is a space");
+
+    let (mut s, host) = setup();
+    typed(&mut s, &host, "$polish it");
+    s.composer_send(&host);
+    assert_eq!(prompts(&s), [json!([{ "type": "text", "text": "/skill:polish it" }])]);
+}
+
+#[test]
+fn a_failed_list_is_asked_for_once_more_and_then_the_message_goes_as_typed() {
+    let (mut s, host) = chat();
+    let root = s.skills_root(&host);
+    s.session.composer.skills.remove(&root);
+    s.draft_mut(&host).edit.insert("$review the diff");
+    let fail = |s: &mut State| s.skills_listed(root.clone(), Ok(json!("not a list")));
+    s.composer_send(&host);
+    assert!(prompts(&s).is_empty() && s.session.composer.skills_loading.contains(&root), "asked again");
+    s.composer_send(&host);
+    assert!(prompts(&s).is_empty(), "still waiting");
+    fail(&mut s);
+    s.composer_send(&host);
+    assert_eq!(prompts(&s), [json!([{ "type": "text", "text": "$review the diff" }])]);
+}

@@ -7,7 +7,7 @@ use std::ops::Range;
 use rune::TextEdit;
 
 use super::doc::{Pill, is_js_space};
-use super::field::{is_boundary, pill_id};
+use super::field::{is_boundary, pill_id, pill_of};
 
 /// A skill's name: letters, digits and the marks that join them (`plugin:skill`, `gpt-4.1`).
 fn is_name_char(c: char) -> bool {
@@ -107,10 +107,25 @@ fn code_ranges(text: &str) -> Vec<Range<usize>> {
     ranges
 }
 
-/// The skill of `skills` (name, path) that `name` names: as it is spelled, else in any case.
-pub fn named<'a>(skills: &'a [(String, String)], name: &str) -> Option<&'a (String, String)> {
+/// Whether `at` is in code as it is being typed: also after a backtick its line has not closed.
+pub(super) fn in_code(text: &str, at: usize) -> bool {
+    if code_ranges(text).iter().any(|r| r.contains(&at)) {
+        return true;
+    }
+    let line = text[..at].rfind('\n').map_or(0, |n| n + 1);
+    let closed = code_ranges(&text[line..at]);
+    text[line..at].match_indices('`').any(|(tick, _)| !closed.iter().any(|r| r.contains(&tick)))
+}
+
+/// The pill of `known` (name, pill) that `name` names: as it is spelled, else in any case.
+fn named<'a>(known: &'a [(String, Pill)], name: &str) -> Option<&'a Pill> {
     let same = name.to_lowercase();
-    skills.iter().find(|(n, _)| n == name).or_else(|| skills.iter().find(|(n, _)| n.to_lowercase() == same))
+    known.iter().find(|(n, _)| n == name).or_else(|| known.iter().find(|(n, _)| n.to_lowercase() == same)).map(|(_, pill)| pill)
+}
+
+/// Whether `edit` holds a command pill: a message takes one.
+pub fn has_command(edit: &TextEdit) -> bool {
+    edit.pills().any(|(_, id)| matches!(pill_of(id), Some(Pill::Command { .. })))
 }
 
 /// Whether `edit` holds a `$name` that may be a skill's.
@@ -118,12 +133,17 @@ pub fn has_words(edit: &TextEdit) -> bool {
     !words(edit).is_empty()
 }
 
-/// Turns each `$name` of an installed skill that is still text into its pill, as one undo step.
-/// Returns how many there were.
-pub fn resolve(edit: &mut TextEdit, skills: &[(String, String)]) -> usize {
+/// Turns each `$name` of `known` (name, pill) that is still text into its pill, as one undo
+/// step. A command past the message's first stays text. Returns how many there were.
+pub fn resolve(edit: &mut TextEdit, known: &[(String, Pill)]) -> usize {
+    let mut commands = usize::from(has_command(edit));
     let found: Vec<(Range<usize>, Pill)> = words(edit)
         .into_iter()
-        .filter_map(|(range, name)| named(skills, name).map(|(name, path)| (range, Pill::Skill { name: name.clone(), path: path.clone() })))
+        .filter_map(|(range, name)| {
+            let pill = named(known, name)?.clone();
+            commands += usize::from(matches!(pill, Pill::Command { .. }));
+            (commands < 2 || !matches!(pill, Pill::Command { .. })).then_some((range, pill))
+        })
         .collect();
     if found.is_empty() {
         return 0;
