@@ -17,7 +17,7 @@ import androidx.room.RoomDatabaseConstructor
  * excluded): a restored credential without its key is useless anyway.
  *
  * Each platform opens it in its own source set (`TroupeDb.open`): Android through Room's
- * framework SQLite helper with [TroupeMigrations], iOS on the bundled SQLite driver.
+ * framework SQLite helper with [TroupeMigrations], iOS through the driver for its own SQLite.
  */
 @Database(
     entities = [

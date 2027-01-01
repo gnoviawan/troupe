@@ -92,7 +92,7 @@ targets:
         TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         FRAMEWORK_SEARCH_PATHS: $(inherited) $(SRCROOT)/../android/shared/build/xcode-frameworks/$(CONFIGURATION)/$(SDK_NAME)
-        OTHER_LDFLAGS: $(inherited) -framework TroupeShared
+        OTHER_LDFLAGS: $(inherited) -framework TroupeShared -lsqlite3
   TroupeUITests:
     type: bundle.ui-testing
     platform: iOS

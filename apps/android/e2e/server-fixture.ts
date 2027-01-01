@@ -155,6 +155,8 @@ const PROVIDER_PORT = Number(process.env.E2E_PROVIDER_PORT ?? 8192)
 const PROVIDER_PAGE_PORT = Number(process.env.E2E_PROVIDER_PAGE_PORT ?? 8193)
 const PUBLIC_BASE = process.env.E2E_PUBLIC_BASE ?? `http://10.0.2.2:${PORT}`
 const OUT = resolve(process.env.E2E_OUT ?? 'android-e2e-out')
+/** A Mac of CI that has just booted a simulator took 34 s to the first open port. */
+const START_LIMIT_MS = 150_000
 const TOKEN = 'android-e2e-token'
 const FAKE_AGENT = join(REPO_ROOT, 'tests/e2e/fake-longrun-agent.ts')
 const FAKE_GH = join(REPO_ROOT, 'apps/android/e2e/fake-gh/gh')
@@ -595,10 +597,9 @@ class Fixture {
       child.once('exit', (code) => fail(new Error(`troupe-server exited during startup (${code})`)))
     })
     await Promise.race([
-      Promise.all([listening, waitForHealth()]),
-      // A Mac of CI that has just booted a simulator took 34 s to the first open port.
-      sleep(150_000).then(() => {
-        throw new Error('troupe-server did not start within 150 s')
+      Promise.all([listening, waitForHealth(START_LIMIT_MS)]),
+      sleep(START_LIMIT_MS).then(() => {
+        throw new Error(`troupe-server did not start within ${START_LIMIT_MS / 1000} s`)
       })
     ])
     this.hostId =
@@ -1195,7 +1196,7 @@ async function backSwipe(
 /** A flow or capture name that is safe as one path segment. */
 const SAFE_NAME = /^[A-Za-z0-9_-]+$/
 
-async function waitForHealth(timeoutMs = 60_000): Promise<void> {
+async function waitForHealth(timeoutMs: number): Promise<void> {
   const deadline = Date.now() + timeoutMs
   for (;;) {
     try {
