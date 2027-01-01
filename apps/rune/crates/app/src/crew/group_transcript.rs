@@ -484,3 +484,7 @@ impl State {
         self.group_draft_changed(id);
     }
 }
+
+#[cfg(test)]
+#[path = "words_cost_tests.rs"]
+mod words_cost;
