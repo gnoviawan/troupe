@@ -217,6 +217,7 @@ vi.mock('@/stores/acp-store', () => {
   // state object + selector fn with those attached, matching the real store's
   // callable-with-state API surface.
   const state = () => ({
+    agentSwitches: {},
     mcpServers: Array.from({ length: mockMcpCount.current }, (_, i) => ({
       id: `mcp-${i}`,
       type: 'stdio',

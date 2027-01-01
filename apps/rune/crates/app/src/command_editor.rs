@@ -372,7 +372,10 @@ impl State {
         if !self.session.terms.editor.lines.contains_key(id) {
             return false;
         }
-        self.session.terms.sessions.used(id);
+        // Not when the input method only ends, as it does when the window loses the focus.
+        if matches!(ime, rune::Ime::Preedit(text, ..) | rune::Ime::Commit(text) if !text.is_empty()) {
+            self.session.terms.sessions.used(id);
+        }
         match ime {
             rune::Ime::Preedit(text, ..) if text.is_empty() => self.session.terms.editor.preedit.remove(id).is_some(),
             rune::Ime::Preedit(text, ..) => {

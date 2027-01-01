@@ -260,6 +260,22 @@ impl State {
         waiter: OpenWaiter,
         fx: &mut Vec<Effect>,
     ) {
+        if let Some(id) = self.begin_open(&session_id, options, vec![waiter]) {
+            fx.push(Effect::ReadSessionPayload {
+                session_id,
+                read: PayloadRead::HistoryTail(id),
+            });
+        }
+    }
+
+    /// A new open of the session; `None` when `waiters` joined the one in flight.
+    pub(super) fn begin_open(
+        &mut self,
+        session_id: &str,
+        options: Option<OpenHistoryOptions>,
+        waiters: Vec<OpenWaiter>,
+    ) -> Option<OpenId> {
+        let session_id = session_id.to_owned();
         let current = self.reopen_generation(&session_id);
         let book = &mut self.book.history;
         if let Some(open) = book
@@ -268,7 +284,8 @@ impl State {
             .and_then(|id| book.opens.get_mut(id))
             .filter(|open| open.generation == current)
         {
-            return open.waiters.push(waiter);
+            open.waiters.extend(waiters);
+            return None;
         }
         self.invalidate_session_reopen(&session_id);
         let was_indexed = self
@@ -285,7 +302,7 @@ impl State {
                 session_id: session_id.clone(),
                 generation: current + 1,
                 options: options.unwrap_or_default(),
-                waiters: vec![waiter],
+                waiters,
                 was_indexed,
                 payload: Value::Null,
                 head_anchored: true,
@@ -304,10 +321,7 @@ impl State {
                 selection: None,
             },
         );
-        fx.push(Effect::ReadSessionPayload {
-            session_id,
-            read: PayloadRead::HistoryTail(id),
-        });
+        Some(id)
     }
 
     /// The open is over: its callers get the outcome, and a prompt queued
@@ -354,6 +368,7 @@ impl State {
         self.book.ensure.forget_in_flight();
         // Without its walk, an open does not go on when the one it was redirected to fails.
         self.book.history.walks.clear();
+        self.book.switch.not_followed.clear();
         let ids: Vec<OpenId> = self.book.history.opens.keys().copied().collect();
         for id in ids {
             let Some(session_id) = self.open_of(id).map(|open| open.session_id.clone()) else {

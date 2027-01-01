@@ -2,6 +2,7 @@
 //! prompt and asks for the command (`Effect::Answer`); a refusal hands it back. Also the
 //! subagent panel's Stop (`useStopSubagent`), which React sends outside the store too.
 
+use model::log_ids::redact_session_id;
 use model::acp::Event;
 use rune::{Key, KeyEvent};
 use model::acp::answer::Answer;
@@ -69,10 +70,10 @@ impl State {
     pub(crate) fn stop_subagent(&mut self, session_id: String, subagent_id: String) {
         let agent_id = self.session.chat.acp.sessions.get(&session_id).map(|s| s.agent_id.clone()).filter(|a| !a.is_empty());
         let Some(agent_id) = agent_id.filter(|_| !subagent_id.is_empty()) else {
-            log::warn!("[chat] stop of a subagent without an agent or id in chat {session_id}");
+            log::warn!("[chat] stop of a subagent without an agent or id in chat {session_id}", session_id = redact_session_id(&session_id));
             return;
         };
-        log::info!("[chat] stopping subagent {} in chat {session_id}", subagent_id.chars().take(128).collect::<String>());
+        log::info!("[chat] stopping subagent {} in chat {session_id}", subagent_id.chars().take(128).collect::<String>(), session_id = redact_session_id(&session_id));
         self.session.chat.reader.set_stopping(&subagent_id, true);
         let payload = json!({ "agentId": agent_id, "rootSessionId": session_id, "subagentId": subagent_id });
         self.call(WsRequestType::StopSubagent, payload, Pending::StopSubagent(subagent_id));

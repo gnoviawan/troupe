@@ -65,9 +65,11 @@ pub struct Call<K> {
     pub payload: Value,
     pub command_id: Option<String>,
     pub state: CallState,
-    /// When it first went out, or the host last said that it still runs. By the wall clock: the
-    /// clock of the steps can stand still while the computer sleeps.
+    /// When it first went out, or last before the host said that it still runs. By the wall clock:
+    /// the clock of the steps can stand still while the computer sleeps.
     known_at: Option<u64>,
+    /// When it last went out, by the wall clock.
+    sent_at: Option<u64>,
 }
 
 #[derive(Clone, Debug)]
@@ -129,6 +131,7 @@ impl<K: Clone> Ledger<K> {
                 command_id,
                 state: CallState::Queued,
                 known_at: None,
+                sent_at: None,
             },
         );
         true
@@ -159,7 +162,8 @@ impl<K: Clone> Ledger<K> {
     pub fn mark_sent(&mut self, call: CallId, request: String) {
         if let Some(c) = self.calls.get_mut(&call) {
             c.state = CallState::Sent { request };
-            c.known_at.get_or_insert_with(wall_ms);
+            c.sent_at = Some(wall_ms());
+            c.known_at = c.known_at.or(c.sent_at);
         }
     }
 
@@ -168,7 +172,8 @@ impl<K: Clone> Ledger<K> {
         let retry_at = now + IN_PROGRESS_RETRY_S;
         if let Some(c) = self.calls.get_mut(&call) {
             c.state = CallState::InProgress { retry_at };
-            c.known_at = Some(wall_ms());
+            // Not the time now: the answer can be older than a sleep of the computer.
+            c.known_at = c.sent_at;
         }
         retry_at
     }
@@ -182,8 +187,8 @@ impl<K: Clone> Ledger<K> {
     pub fn lapsed(&mut self, can_lapse: impl Fn(&K) -> bool) -> Vec<CallId> {
         let now = wall_ms();
         let old = |c: &Call<K>| c.known_at.is_some_and(|at| now.saturating_sub(at) > RESEND_WINDOW_MS);
-        let lapsed: Vec<CallId> =
-            self.calls.iter().filter(|(_, c)| c.state == CallState::Queued && can_lapse(&c.kind) && old(c)).map(|(id, _)| *id).collect();
+        let waits = |c: &Call<K>| !matches!(c.state, CallState::Sent { .. });
+        let lapsed: Vec<CallId> = self.calls.iter().filter(|(_, c)| waits(c) && can_lapse(&c.kind) && old(c)).map(|(id, _)| *id).collect();
         self.calls.retain(|id, _| !lapsed.contains(id));
         lapsed
     }

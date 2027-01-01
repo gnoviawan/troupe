@@ -324,4 +324,6 @@ mod lifetime_tests;
 #[cfg(test)]
 mod limit_tests;
 #[cfg(test)]
+mod output_log_props_tests;
+#[cfg(test)]
 mod tests;

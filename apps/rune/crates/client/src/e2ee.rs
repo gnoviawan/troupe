@@ -226,7 +226,13 @@ pub fn accept_e2ee_hello(
     let shared_secret = agree_ephemeral(client_priv, &peer_pub, |secret| secret.to_vec())
         .map_err(|_| "P-256 ECDH key agreement failed".to_owned())?;
 
-    let prk = Salt::new(HKDF_SHA256, hello.channel_id.as_bytes()).extract(&shared_secret);
+    let frame = E2eeClientFrame { kind: "e2ee_client".to_owned(), ephemeral_spki: client_spki };
+    Ok((session_from(&shared_secret, &hello.channel_id)?, frame))
+}
+
+/// The client's end of a channel, from the secret both ends agreed on.
+fn session_from(shared_secret: &[u8], channel_id: &str) -> Result<ClientE2eeSession, String> {
+    let prk = Salt::new(HKDF_SHA256, channel_id.as_bytes()).extract(shared_secret);
     let mut c2h_bytes = [0u8; 32];
     prk.expand(&[b"troupe-e2ee-c2h-v1"], Aes256KeyLen)
         .and_then(|okm| okm.fill(&mut c2h_bytes))
@@ -243,18 +249,7 @@ pub fn accept_e2ee_hello(
         UnboundKey::new(&AES_256_GCM, &h2c_bytes).map_err(|_| "AES-GCM key init failed".to_owned())?,
     );
 
-    Ok((
-        ClientE2eeSession {
-            send_key,
-            recv_key,
-            send_seq: 0,
-            recv_seq: 0,
-        },
-        E2eeClientFrame {
-            kind: "e2ee_client".to_owned(),
-            ephemeral_spki: client_spki,
-        },
-    ))
+    Ok(ClientE2eeSession { send_key, recv_key, send_seq: 0, recv_seq: 0 })
 }
 
 #[derive(Serialize)]
@@ -373,3 +368,6 @@ pub async fn sign_connect_dpop_header_browser(
 #[cfg(test)]
 #[path = "e2ee_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "e2ee_props_tests.rs"]
+mod props_tests;
