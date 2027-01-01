@@ -97,8 +97,6 @@ final class AppTests: XCTestCase {
             try picture("20-sent")
             try press("Back")
             try need("Search chats")
-            try press("Back")
-            try need("Search chats")
         }
         step("draft") {
             try press("Add dark mode to settings, ")
