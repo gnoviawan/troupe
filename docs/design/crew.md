@@ -577,7 +577,7 @@ What holds, and where it is decided (`crew/rooms`):
 
 - Somebody always answers. When everybody passed, or couldn't begin, the lead gets one turn that has to answer. It comes once for a message, also after a restart, and not when the person pressed Stop or took the message back.
 - At most 8 teammates hear a message at once: the lead, then those whose name stands in the words, then the group's order. The others read it with their next turn.
-- Who is busy or paused doesn't hear it now. They read it with their next turn. Who only waits for a free place on the computer stays in the queue.
+- Who is busy or paused doesn't hear it now. They read it with their next turn. Who only waits for a free place on the computer stays in the queue. All but the lead leave one place free there, so what a person asks somebody for never waits for them.
 - A message that names somebody goes to them alone. A routine's message, work that is handed on and what teammates answer make nobody else hear: there are no chains.
 - In a group of one, with no lead, or set to "lead", it is as it was: the lead answers, or the person is asked to name somebody.
 
@@ -585,7 +585,7 @@ What the host and a client say to each other about it:
 
 - `CrewGroup.answers` is `"everyone"` or `"lead"`. A group without it, and one with a word that is not known, is `"everyone"`. `CrewGroupEdit` has it as optional: an edit without it keeps what is stored. A host that lists groups without `answers` doesn't know the setting, so nothing offers it there.
 - `Turn.mayPass: true`: the member heard the message and decides by itself whether to answer. Left out otherwise. It stays when the member answered. The turn that the lead gets when nobody took the message has no `mayPass`: it is an ordinary turn on the same message.
-- `Turn.quiet: true`: nothing of the turn belongs in the talk, so a client draws no row for it. Left out otherwise. Its `state` is `done`, `failed` or `stopped`, it has no `text` and no `saidRev`, and it never comes back from quiet. It comes as a change of a turn that the client has (`mayPass`, with a higher `rev`), or with a page of older entries.
+- `Turn.quiet: true`: nothing of the turn belongs in the talk, so a client draws no row for it. Left out otherwise. Late work (`follows`) has it too when all the member came back to is that it has nothing to add. Its `state` is `done`, `failed` or `stopped`, it has no `text` and no `saidRev`, and it never comes back from quiet. It comes as a change of a turn that the client has (with a higher `rev`), or with a page of older entries. The `limit` of a page doesn't count it.
 - A turn with `mayPass` that ended without `quiet` is a turn like every other: an answer, one that asked or handed work on, one that a person stopped, or one that failed after it had said or asked something.
 - Words of a `mayPass` turn in `live` are words of an answer. The sign that the AI passes, `<pass/>`, is never in `live`, in `text`, or in anything else that a person reads.
 
