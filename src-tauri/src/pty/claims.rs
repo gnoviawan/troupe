@@ -535,6 +535,12 @@ impl TerminalClaimRegistry {
             .unwrap_or(0)
     }
 
+    /// Test-only accessor: every terminal with a record.
+    #[cfg(all(test, unix))]
+    pub(crate) fn terminals_for_test(&self) -> std::collections::BTreeSet<String> {
+        self.records.lock().keys().cloned().collect()
+    }
+
     /// Test-only accessor: the stored digest for a terminal. Lets unit tests
     /// assert digest-only storage honestly (compare against a recomputed
     /// SHA-256 of the credential) without fake drop theater.

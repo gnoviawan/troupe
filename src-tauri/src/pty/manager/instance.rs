@@ -129,6 +129,27 @@ impl TerminalInstance {
         previous
     }
 
+    /// Columns and rows, both of the same resize.
+    pub fn size(&self) -> (u16, u16) {
+        let cols = self.cols.read();
+        (*cols, *self.rows.read())
+    }
+
+    /// Record a new size once `resize` has given it to the terminal. The size stays locked over
+    /// both, so of two resizes at once the last one the terminal got is the one on record.
+    pub(super) fn resize_with(
+        &self,
+        (new_cols, new_rows): (u16, u16),
+        resize: impl FnOnce() -> Result<(), String>,
+    ) -> Result<(), String> {
+        let mut cols = self.cols.write();
+        let mut rows = self.rows.write();
+        resize()?;
+        *cols = new_cols;
+        *rows = new_rows;
+        Ok(())
+    }
+
     pub fn project_matches(&self, project_id: &str) -> bool {
         self.project_id.as_deref() == Some(project_id)
     }

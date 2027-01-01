@@ -749,6 +749,8 @@ impl std::error::Error for HostRecordError {}
 #[cfg(test)]
 mod epoch_tests;
 #[cfg(test)]
+mod forget_tests;
+#[cfg(test)]
 mod log_integrity_tests;
 #[cfg(test)]
 mod relay_log_props_tests;

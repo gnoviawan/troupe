@@ -1306,4 +1306,6 @@ mod command_tests;
 #[cfg(test)]
 mod protocol_fixture_tests;
 #[cfg(test)]
+mod request_props_tests;
+#[cfg(test)]
 mod tests;

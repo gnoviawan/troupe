@@ -308,4 +308,6 @@ fn legacy_editor_workspace(
 }
 
 #[cfg(test)]
+mod host_cap_props_tests;
+#[cfg(test)]
 mod tests;
