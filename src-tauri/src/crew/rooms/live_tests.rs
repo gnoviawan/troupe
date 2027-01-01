@@ -142,19 +142,19 @@ fn words_stay_while_the_member_thinks_and_go_with_the_next_ones() {
 fn a_delta_has_only_what_is_new_and_none_is_sent_for_nothing() {
     let live = Live::default();
     say(&live, "Zwölf 🫘 und ");
-    assert_eq!(live.check().len(), 1);
+    assert_eq!(live.check().groups.len(), 1);
     live.take_news(GROUP);
     say(&live, "mehr");
-    assert!(live.check().is_empty(), "the word may go on");
+    assert!(live.check().groups.is_empty(), "the word may go on");
     say(&live, " Kaffee ");
-    assert_eq!(live.check().len(), 1);
+    assert_eq!(live.check().groups.len(), 1);
     // Counted as a JavaScript or Kotlin string is.
     let news = live.take_news(GROUP);
     assert_eq!(
         news,
         json!([{ "turnId": TURN, "from": 13, "text": "mehr Kaffee " }])
     );
-    assert!(live.check().is_empty());
+    assert!(live.check().groups.is_empty());
     assert_eq!(live.take_news("another-group"), json!([]));
 }
 
@@ -166,7 +166,7 @@ fn words_that_only_a_first_state_had_are_taken_back_too() {
     say(&live, "Let me see. ");
     assert_eq!(shown(&live), "Let me see. ");
     live.clear(CHAT);
-    assert_eq!(live.check().len(), 1);
+    assert_eq!(live.check().groups.len(), 1);
     let news = live.take_news(GROUP);
     assert_eq!(news, json!([{ "turnId": TURN, "from": 0, "text": "" }]));
 }
@@ -193,14 +193,14 @@ fn an_entry_that_is_over_gets_no_more_words() {
     live.check();
     live.end(TURN);
     say(&live, "it is done. ");
-    assert!(live.check().is_empty());
+    assert!(live.check().groups.is_empty());
     assert_eq!(live.all(GROUP), json!([]));
 
     // It ended before its first words came.
     let live = Live::default();
     live.add(CHAT, TURN, "Too late. ", |_| None);
     say(&live, "Much too late. ");
-    assert!(live.check().is_empty());
+    assert!(live.check().groups.is_empty());
 
     live.began(CHAT);
     live.add(CHAT, "next-turn", "Hello. ", |_| Some(GROUP.to_string()));
