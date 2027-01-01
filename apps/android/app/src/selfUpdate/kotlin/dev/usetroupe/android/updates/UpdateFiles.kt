@@ -14,16 +14,17 @@ internal class UpdateFiles(private val dir: File, private val io: CoroutineDispa
     /** The checked download of [release], or null. */
     suspend fun ready(release: Release): File? = withContext(io) { file(release).takeIf { it.length() == release.size } }
 
-    /** Downloads [release]. Null when it is here and is the file that [release] is about. */
-    suspend fun take(release: Release, feed: UpdateFeed): Why? = withContext(io) {
+    /** Downloads [release]. Null when it is here, is the file that [release] is about, and [accepts] it. */
+    suspend fun take(release: Release, feed: UpdateFeed, accepts: suspend (File) -> Boolean): Why? = withContext(io) {
         dir.mkdirs()
         // This file, Android's own copy of it, and the app that comes out of it.
         if (dir.usableSpace < release.size * 3) return@withContext Why.Room
-        val part = File(dir, "part")
+        val part = File(dir, "part.apk")
         try {
             feed.download(part, release.size)
             when {
                 part.length() != release.size || part.inputStream().use { it.sha256() } != release.sha256 -> Why.HalfPublished
+                !accepts(part) -> Why.WrongFile
                 part.renameTo(file(release)) -> null
                 else -> Why.Room
             }

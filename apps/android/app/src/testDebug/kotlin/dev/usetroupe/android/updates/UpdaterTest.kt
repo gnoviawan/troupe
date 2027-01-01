@@ -35,6 +35,7 @@ class UpdaterTest {
         var release = Release(code, file.size.toLong(), file.inputStream().sha256())
         var silent: IOException? = null
         var slow = false
+        var whileLooking: () -> Unit = {}
         var looks = 0
         var downloads = 0
 
@@ -45,6 +46,7 @@ class UpdaterTest {
 
         override suspend fun latest(): Release {
             looks++
+            whileLooking()
             silent?.let { throw it }
             return release
         }
@@ -64,6 +66,8 @@ class UpdaterTest {
         var ours = true
         var planned = false
         var comebacks = 0
+        var staged: Long? = null
+        var whileStaging: () -> Unit = {}
 
         /** The versions Android was given. */
         val given = mutableListOf<Long>()
@@ -72,9 +76,20 @@ class UpdaterTest {
 
         override suspend fun accepts(apk: File, release: Release) = ours
 
-        override suspend fun install(apk: File, release: Release): Why? {
-            given += release.versionCode
+        override suspend fun stage(apk: File, release: Release): Why? {
+            staged = release.versionCode
+            whileStaging()
             return null
+        }
+
+        override fun install(): Why? {
+            given += staged!!
+            staged = null
+            return null
+        }
+
+        override fun drop() {
+            staged = null
         }
 
         override fun plan(on: Boolean) {
@@ -196,6 +211,19 @@ class UpdaterTest {
     }
 
     @Test
+    fun itLetsGoWhenThePersonIsBackAtTheLastMoment() = test {
+        val app = App(this)
+        app.phone.whileStaging = { app.phone.moment = app.phone.moment.copy(awayMs = null) }
+        app.job()
+        assertEquals(emptyList<Long>(), app.phone.given)
+        assertNull("no copy stays with Android", app.phone.staged)
+        assertEquals("it still installs by itself later", Update.Ready(new, byHand = false), app.update)
+        app.phone.whileStaging = {}
+        app.leavesForAWhile()
+        assertEquals(listOf(1060L), app.phone.given)
+    }
+
+    @Test
     fun itWaitsForWhatIsOnItsWay() = test {
         val app = App(this)
         app.phone.moment = app.phone.moment.copy(unfinished = true)
@@ -235,6 +263,27 @@ class UpdaterTest {
         assertEquals(Update.Ready(new, byHand = false), app.update)
         app.taps()
         assertEquals(listOf(1060L), app.phone.given)
+    }
+
+    @Test
+    fun aNewerVersionThanTheOneTappedOnShowsItsSizeFirst() = test {
+        val app = App(this)
+        app.phone.moment = app.phone.moment.copy(unmetered = false)
+        app.opens()
+        app.taps()
+        app.github.publish(1061)
+        app.taps()
+        assertEquals(Update.Found(NewVersion(1061, 21), byHand = false), app.update)
+        assertEquals(0, app.github.downloads)
+    }
+
+    @Test
+    fun aWifiThatGoesWhileItLooksIsNotReplacedByMobileData() = test {
+        val app = App(this)
+        app.github.whileLooking = { app.phone.moment = app.phone.moment.copy(unmetered = false) }
+        app.job()
+        assertEquals(Update.Found(new, byHand = false), app.update)
+        assertEquals(0, app.github.downloads)
     }
 
     @Test

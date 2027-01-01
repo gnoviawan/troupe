@@ -20,8 +20,13 @@ internal interface UpdatePhone {
     /** Whether [apk] is this app in the version of [release], newer than the one that runs and signed like it. */
     suspend fun accepts(apk: File, release: Release): Boolean
 
-    /** Gives [apk] to Android. Null when Android has it: what came of it goes to [Updater.ended], unless this app is replaced first. */
-    suspend fun install(apk: File, release: Release): Why?
+    /** Puts a copy of [apk] where Android installs from. Null when it is there, and then [install] or [drop] follows. */
+    suspend fun stage(apk: File, release: Release): Why?
+
+    /** Lets Android install the copy. Null when it does: what came of it goes to [Updater.ended], unless this app is replaced first. */
+    fun install(): Why?
+
+    fun drop()
 
     /** Looks for a new version every few hours on Wi-Fi, or not any more. */
     fun plan(on: Boolean)

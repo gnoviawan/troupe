@@ -30,7 +30,7 @@ internal object UpdatesCopy {
             UPDATE,
         )
         is Update.Installing -> UpdateWords("${update.version.name} installs", "Troupe closes. Open it again in a moment.", UPDATE, enabled = false)
-        is Update.Failed -> UpdateWords(failed(update), why(update.why), AGAIN)
+        is Update.Failed -> UpdateWords(failed(update), why(update), AGAIN)
     }
 
     /** [of], where no title says that this is about updates. */
@@ -44,11 +44,12 @@ internal object UpdatesCopy {
         return if (update.why == Why.HalfPublished) "${version.name} is not ready" else "${version.name} failed"
     }
 
-    private fun why(why: Why): String = when (why) {
+    private fun why(failed: Update.Failed): String = when (failed.why) {
         Why.Unreachable -> "GitHub did not answer. Check your connection."
         Why.HalfPublished -> "Still being published. Try again soon."
         Why.Room -> "This phone does not have enough free space."
-        Why.WrongFile -> "The file was not a Troupe update."
+        // It is gone, so trying again costs as much once more.
+        Why.WrongFile -> listOfNotNull("The file was not a Troupe update.", failed.version?.let { "${it.size} to try again." }).joinToString(" ")
         Why.Refused -> "Android did not install it."
     }
 

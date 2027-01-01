@@ -73,13 +73,12 @@ internal class Updater(
     suspend fun byItself() = step {
         val kept = memory.read()
         if (!kept.automatic) return@step resting()
-        val unmetered = phone.now().unmetered
-        if (unmetered && kept.askedAt.isOver(HOUR_MS)) look()
-        val found = resting()
-        if (unmetered && found is Update.Found && kept.fetchedAt.isOver(HOUR_MS)) newer()?.let { fetch(it) }
+        if (phone.now().unmetered && kept.askedAt.isOver(HOUR_MS)) look()
+        val fetches = resting() is Update.Found && phone.now().unmetered && kept.fetchedAt.isOver(HOUR_MS)
+        if (fetches) newer()?.let { fetch(it) }
         val rest = resting()
-        val goes = rest is Update.Ready && !rest.byHand && phone.now().isFree
-        if (goes) newer()?.let { install(it) } ?: rest else rest
+        val installs = rest is Update.Ready && !rest.byHand && phone.now().isFree
+        if (installs) newer()?.let { install(it) { phone.now().isFree } } ?: rest else rest
     }
 
     /** Android ended an installation without replacing this app: [why], or null when the person said no. */
@@ -105,13 +104,14 @@ internal class Updater(
 
     private suspend fun goOn(): Update {
         val known = newer()
-        if (known != null && files.ready(known) != null) return install(known)
+        if (known != null && files.ready(known) != null) return install(known) { true }
         update.value = known?.let { Update.Downloading(it.version) } ?: Update.Looking
         look()?.let { return Update.Failed(known?.version, it) }
         val release = newer() ?: return resting()
-        // The person asked for news, and has not seen yet how large it is.
-        if (known == null && !(phone.now().unmetered && memory.read().automatic)) return resting()
-        return fetch(release)?.let { failed(release, it) } ?: resting()
+        // The person has not seen yet how large this one is.
+        val isNews = release.versionCode != known?.versionCode
+        if (isNews && !(phone.now().unmetered && memory.read().automatic)) return resting()
+        return fetch(release)?.let { Update.Failed(release.version, it) } ?: resting()
     }
 
     /** One thing at a time. What [work] gives is how it stands after it. */
@@ -119,7 +119,10 @@ internal class Updater(
         val next = try {
             work()
         } catch (e: CancellationException) {
-            withContext(NonCancellable) { update.value = resting() }
+            withContext(NonCancellable) {
+                phone.drop()
+                update.value = resting()
+            }
             throw e
         }
         update.value = next
@@ -159,23 +162,26 @@ internal class Updater(
     private suspend fun fetch(release: Release): Why? {
         update.value = Update.Downloading(release.version)
         memory.change { it.copy(fetchedAt = clock()) }
-        files.take(release, feed)?.let { return it }
-        val file = files.ready(release) ?: return Why.Room
-        if (!phone.accepts(file, release)) {
-            files.keepOnly(null)
-            failed(release, Why.WrongFile)
-            return Why.WrongFile
+        files.take(release, feed) { phone.accepts(it, release) }?.let {
+            failed(release, it)
+            return it
         }
         memory.change { it.copy(failed = null) }
         return null
     }
 
-    private suspend fun install(release: Release): Update {
+    /** [stillGoes] is asked again at the last moment: the person can be back by then. */
+    private suspend fun install(release: Release, stillGoes: () -> Boolean): Update {
         val file = files.ready(release) ?: return resting()
         update.value = Update.Installing(release.version)
+        phone.stage(file, release)?.let { return failed(release, it) }
+        if (!stillGoes()) {
+            phone.drop()
+            return resting()
+        }
         // Before Android has it: from then on this app can end at any moment.
         memory.change { it.copy(tried = release.versionCode) }
-        return phone.install(file, release)?.let { failed(release, it) } ?: Update.Installing(release.version)
+        return phone.install()?.let { failed(release, it) } ?: Update.Installing(release.version)
     }
 
     private suspend fun failed(release: Release, why: Why): Update {

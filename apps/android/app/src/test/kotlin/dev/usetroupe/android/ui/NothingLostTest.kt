@@ -1295,6 +1295,17 @@ class NothingLostTest {
     }
 
     @Test
+    fun theAppIsDoneWithAnAnswerThatIsNotSubmitted() = runTest(main.dispatcher) {
+        val app = App(this, computer("c2"), questionOf = twoSteps)
+        app.open("c2")
+        app.then { app.ws.asksInWords("c2") }
+        app.send("the blue one")
+        app.passes()
+        assertEquals("the blue one", app.card.ownWords().text)
+        assertFalse(app.keeper.unfinished)
+    }
+
+    @Test
     fun theAppIsDoneWithAMessageThatWaitsForItsPerson() = runTest(main.dispatcher) {
         val before = App(this, computer().apply { works("c2", "t-now") })
         before.open("c2")

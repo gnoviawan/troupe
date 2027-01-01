@@ -34,6 +34,10 @@ import kotlinx.coroutines.withContext
 /** [UpdatePhone] over Android's package installer and job scheduler. To be made on the main thread. */
 internal class AndroidPhone(private val app: Application, private val unfinished: () -> Boolean) : UpdatePhone {
     private val packages = app.packageManager
+    private val installer = packages.packageInstaller
+
+    /** The session with the copy that waits for [install] or [drop]. */
+    private var staged: Int? = null
     private val own: PackageInfo = packages.getPackageInfo(app.packageName, 0)
     private val lifecycle = ProcessLifecycleOwner.get().lifecycle
 
@@ -81,36 +85,61 @@ internal class AndroidPhone(private val app: Application, private val unfinished
             !signed.isNullOrEmpty() && new.signatures?.toSet() == signed
     }
 
-    override suspend fun install(apk: File, release: Release): Why? = withContext(Dispatchers.IO) {
-        val installer = packages.packageInstaller
+    override suspend fun stage(apk: File, release: Release): Why? = withContext(Dispatchers.IO) {
         try {
-            installer.mySessions.forEach { old ->
-                // What becomes of it is no news any more.
-                result(old.sessionId).cancel()
-                installer.abandonSession(old.sessionId)
-            }
+            // What an earlier run left there.
+            installer.mySessions.forEach { drop(it.sessionId) }
             val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
                 setAppPackageName(app.packageName)
                 setSize(release.size)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
             }
             val id = installer.createSession(params)
-            installer.openSession(id).use { session ->
-                val copied = session.openWrite("base.apk", 0, release.size).use { out ->
+            staged = id
+            val copied = installer.openSession(id).use { session ->
+                session.openWrite("base.apk", 0, release.size).use { out ->
                     apk.inputStream().use { it.sha256 { bytes, count -> out.write(bytes, 0, count) } }.also { session.fsync(out) }
                 }
-                if (copied == release.sha256) {
-                    session.commit(result(id).intentSender)
-                    null
-                } else {
-                    session.abandon()
-                    Why.WrongFile
-                }
             }
+            if (copied == release.sha256) return@withContext null
+            drop()
+            Why.WrongFile
         } catch (_: IOException) {
+            drop()
             Why.Room
         } catch (_: SecurityException) {
+            drop()
             Why.Refused
+        }
+    }
+
+    override fun install(): Why? {
+        val id = staged ?: return Why.Refused
+        return try {
+            installer.openSession(id).use { it.commit(result(id).intentSender) }
+            staged = null
+            null
+        } catch (_: IOException) {
+            drop()
+            Why.Room
+        } catch (_: SecurityException) {
+            drop()
+            Why.Refused
+        }
+    }
+
+    override fun drop() {
+        staged?.let(::drop)
+        staged = null
+    }
+
+    private fun drop(session: Int) {
+        // What becomes of it is no news any more.
+        result(session).cancel()
+        try {
+            installer.abandonSession(session)
+        } catch (_: SecurityException) {
+            // Android has dropped it already.
         }
     }
 

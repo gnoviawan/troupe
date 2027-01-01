@@ -112,6 +112,9 @@ class Outbox internal constructor(
     /** The messages that start another agent for their chat. That goes on when the window closes, and its end says what became of them. */
     private val switching = HashSet<String>()
 
+    /** The answers that are going to their computer. */
+    private val submitted = HashSet<String>()
+
     /** Why the messages that this run could not bring to the computer failed. */
     private val failed = HashMap<String, String>()
 
@@ -136,11 +139,14 @@ class Outbox internal constructor(
     /** The messages that are not on their way, by the chat they were typed in. That one can go on under another name: [heldIn]. */
     val held: StateFlow<Map<DraftKey.Chat, List<Message>>> = _held.asStateFlow()
 
-    /** A message is being sent, waits for its turn or its computer, or is being looked up. One that waits for the person is none of these. */
+    /**
+     * A message is being sent, waits for its turn or its computer, or is being looked up. One that waits for the
+     * person is none of these, nor are the words of an answer that they have not submitted.
+     */
     internal val onTheWay: Boolean
         get() {
             val forPerson = _held.value.values.flatten().filter { it.wait != Wait.Computer }.mapTo(HashSet()) { it.id }
-            return keys.keys.any { it !in forPerson }
+            return keys.keys.any { it !in forPerson && it !in gone && (!it.startsWith(ANSWER) || it in submitted) }
         }
 
     private val _back = MutableSharedFlow<String>()
@@ -177,6 +183,11 @@ class Outbox internal constructor(
         if (words.isBlank) return done(id)
         put(ws, chat, id, words)
         drafts.keep(DraftKey.Sent(ws.hostId, chat.value, id), words)
+    }
+
+    /** The answer to the question [requestId] is going to its computer, until it comes back or is [done]. */
+    fun submits(requestId: String) {
+        submitted += answerTo(requestId)
     }
 
     /** The first message of a new chat, kept as [start] until now, is the chat's. Returns once that is on the disk. */
@@ -330,6 +341,7 @@ class Outbox internal constructor(
         mine -= id
         onScreen -= id
         switching -= id
+        submitted -= id
         for (line in lines.values) {
             line.coming -= id
             if (line.ids.remove(id)) write(line)
