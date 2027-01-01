@@ -178,7 +178,7 @@ internal fun ClosesOnBack(opening: ComposerOpening, shown: Boolean = true) =
 @Composable
 private fun OpensByItself(opening: ComposerOpening, state: ComposerCardState, listening: Boolean) {
     LaunchedEffect(listening) { if (listening) opening.open() }
-    val picks = state.draft.attachments.size + state.draft.tokens.size
+    val picks = state.draft.attachments.size + state.assist.local.adding.size + state.draft.tokens.size
     val seen = remember { mutableIntStateOf(picks) }
     LaunchedEffect(picks) {
         if (picks > seen.intValue && !state.assist.local.untouched) opening.open()
@@ -187,6 +187,9 @@ private fun OpensByItself(opening: ComposerOpening, state: ComposerCardState, li
     val local = state.assist.local
     LaunchedEffect(local.notice, local.refusals) { if (local.notice != null) opening.open() }
 }
+
+/** There are files over the draft, or a place for one that is still coming. */
+private val ComposerCardState.hasFiles: Boolean get() = draft.attachments.isNotEmpty() || assist.local.adding.isNotEmpty()
 
 @Composable
 private fun ComposerCard(
@@ -254,11 +257,11 @@ private fun ComposerCard(
         band = { if (band != null) Column(content = band) },
         context = { if (context != null) shown.Part { context() } },
         files = {
-            if (state.draft.attachments.isNotEmpty()) {
-                shown.Part { AttachmentStrip(state.draft.attachments, state.enabled) { onEvent(ComposerCardEvent.Assist(it)) } }
+            if (state.hasFiles) {
+                shown.Part { AttachmentStrip(state.draft.attachments, state.assist.local.adding, state.enabled) { onEvent(ComposerCardEvent.Assist(it)) } }
             }
         },
-        refusal = { state.assist.local.notice?.let { shown.Part { AttachmentRefusal(it, alone = state.draft.attachments.isEmpty()) } } },
+        refusal = { state.assist.local.notice?.let { shown.Part { AttachmentRefusal(it, alone = !state.hasFiles) } } },
         refused = { state.assist.local.notice?.let { NotAdded(it, state.draft.attachments) } },
         text = {
             if (listening != null) DictatedWords(listening) else ComposerField(state, onEvent, editor, focusRequester, opening)

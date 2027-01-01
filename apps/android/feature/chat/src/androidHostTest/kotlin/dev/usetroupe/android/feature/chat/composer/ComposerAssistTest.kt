@@ -245,6 +245,31 @@ class ComposerAssistTest {
     }
 
     @Test
+    fun `a message waits for the photo that is still coming, and takes no other`() {
+        val photo = PendingAttachment.Image("p1", "shot.jpg", "image/jpeg", "aGk=")
+        fun ComposerUiState.on(event: AssistEvent) = reduce(ComposerEvent.Assist(event))
+        val typed = MenuFakes.attachRefused.let { it.reduce(ComposerEvent.DraftChanged(it.draft.withText("what is this"))) }
+        assertEquals(SendMode.Send, typed.sendMode)
+
+        val waits = typed.on(AssistEvent.Adding("one"))
+        assertEquals(SendMode.SendDisabled, waits.sendMode)
+        assertEquals(waits, waits.on(AssistEvent.Attach(photo, pick = "another")))
+
+        val there = waits.on(AssistEvent.Attach(photo, pick = "one"))
+        assertEquals(listOf(photo), there.draft.attachments)
+        assertEquals(SendMode.Send, there.sendMode)
+
+        val refused = waits.on(AssistEvent.Refused("too slow", pick = "one"))
+        assertEquals("too slow", refused.assist.local.notice)
+        assertEquals(SendMode.Send, refused.sendMode)
+
+        val stopped = waits.on(AssistEvent.StopAdding("one"))
+        assertEquals(SendMode.Send, stopped.sendMode)
+        assertEquals("it comes late, to another message", stopped, stopped.on(AssistEvent.Attach(photo, pick = "one")))
+        assertEquals(stopped, stopped.on(AssistEvent.Refused("too slow", pick = "one")))
+    }
+
+    @Test
     fun `an attachment opens and closes and leaves the draft alone`() {
         var state = MenuFakes.attachments.reduce(ComposerEvent.Assist(AssistEvent.OpenAttachment("a1")))
         assertEquals("a1", state.assist.local.openAttachment)

@@ -279,10 +279,13 @@ private data class ComposerLocal(
         else -> showing(own)
     }
 
-    fun edit(sent: ComposerDraft): ComposerLocal = showing(sent).copy(setAside = own)
+    /** The field turns to another [draft]. What is still being added was picked for the one before. */
+    private fun turningTo(draft: ComposerDraft) = showing(draft).let { it.copy(assist = it.assist.copy(adding = emptyList())) }
+
+    fun edit(sent: ComposerDraft): ComposerLocal = turningTo(sent).copy(setAside = own)
 
     /** The chat's own draft is back, ahead of what the edit left in the field. */
-    fun editEnded(): ComposerLocal = setAside?.let { showing(it.backBefore(draft)).copy(setAside = null) } ?: this
+    fun editEnded(): ComposerLocal = setAside?.let { turningTo(it.backBefore(draft)).copy(setAside = null) } ?: this
 
     /** A message that did not go out is back, ahead of what was typed since unless it goes [Returned.behind]. A sent one being edited stays in the field. */
     fun with(back: Returned): ComposerLocal =
@@ -1191,7 +1194,7 @@ class ChatViewModel(
 
     fun onComposer(event: ComposerEvent) {
         // The first tap took the draft; the state behind a second one can still show it.
-        if ((event == ComposerEvent.Send || event == ComposerEvent.Steer) && (local.value.draft.isBlank || chatId.value in local.value.answering)) return
+        if ((event == ComposerEvent.Send || event == ComposerEvent.Steer) && (local.value.draft.isBlank || local.value.assist.adding.isNotEmpty() || chatId.value in local.value.answering)) return
         if (event is ComposerEvent.Spoken) return onSpoken(event)
         if (event is ComposerEvent.Assist) {
             assistSource.onEvent(event.event)

@@ -69,6 +69,8 @@ data class AssistLocal(
     val notice: String? = null,
     /** How many picks were refused: the same words can come twice, and are said twice. */
     val refusals: Int = 0,
+    /** The picks that are still on their way to this phone, by id. Nothing is sent without them. */
+    val adding: List<String> = emptyList(),
     /** The id of the attachment open in its preview. */
     val openAttachment: String? = null,
     /**
@@ -272,8 +274,15 @@ enum class AttachSource {
 
 /** Events from the `+` sheet, the `@` and `/` menus and the attachment chips; all local. */
 sealed interface AssistEvent {
-    data class Attach(val attachment: PendingAttachment) : AssistEvent
-    data class Refused(val message: String) : AssistEvent
+    /** With a [pick], what came of that one. It is for the draft that still waits for it, and for no other. */
+    data class Attach(val attachment: PendingAttachment, val pick: String? = null) : AssistEvent
+    data class Refused(val message: String, val pick: String? = null) : AssistEvent
+
+    /** A file was picked that takes a while to come. */
+    data class Adding(val pick: String) : AssistEvent
+
+    /** Nobody waits for it any more. */
+    data class StopAdding(val pick: String) : AssistEvent
     data class RemoveAttachment(val id: String) : AssistEvent
 
     /** A tap on an attachment: it opens as it will in the sent message. */
@@ -318,9 +327,15 @@ fun ComposerAssist.reduce(draft: ComposerDraft, event: AssistEvent): AssistResul
     if (event.closesSheet || event == AssistEvent.PickProject) it.copy(local = it.local.copy(page = null, sheetQuery = "", untouched = false)) else it
 }
 
+/** The state once [pick] is there, or null when it is not waited for here: it was taken back, or is for another draft. */
+private fun ComposerAssist.waiting(pick: String?): AssistLocal? =
+    if (pick == null) local else local.copy(adding = local.adding - pick).takeIf { pick in local.adding }
+
 private fun ComposerAssist.after(draft: ComposerDraft, event: AssistEvent): AssistResult = when (event) {
-    is AssistEvent.Attach -> AssistResult(draft.copy(attachments = draft.attachments + event.attachment), local.copy(notice = null, untouched = false))
-    is AssistEvent.Refused -> AssistResult(draft, local.copy(notice = event.message, refusals = local.refusals + 1))
+    is AssistEvent.Attach -> waiting(event.pick)?.let { AssistResult(draft.copy(attachments = draft.attachments + event.attachment), it.copy(notice = null, untouched = false)) } ?: AssistResult(draft, local)
+    is AssistEvent.Refused -> waiting(event.pick)?.let { AssistResult(draft, it.copy(notice = event.message, refusals = local.refusals + 1)) } ?: AssistResult(draft, local)
+    is AssistEvent.Adding -> AssistResult(draft, local.copy(adding = local.adding + event.pick, notice = null, untouched = false))
+    is AssistEvent.StopAdding -> AssistResult(draft, local.copy(adding = local.adding - event.pick))
     is AssistEvent.RemoveAttachment ->
         AssistResult(draft.copy(attachments = draft.attachments.filterNot { it.id == event.id }), local.copy(notice = null))
     is AssistEvent.OpenAttachment -> AssistResult(draft, local.copy(openAttachment = event.id))
