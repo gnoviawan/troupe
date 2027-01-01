@@ -115,6 +115,7 @@ vi.mock('@/stores/project-store', () => ({
     vi.fn((selector) => {
       const state = {
         projects: projectStoreStateRef.current.projects,
+        groups: [],
         activeProjectId: projectStoreStateRef.current.activeProjectId,
         isLoaded: true,
         isWorktreeOperationLocked: false

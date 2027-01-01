@@ -375,7 +375,7 @@ const LEAD_FADE: f32 = 0.15;
 /// A foldable project's icon (`ProjectItem`'s icon toggle): a button over the 16 px icon
 /// column that folds or unfolds the project's chats. At rest it is the project icon; the
 /// pointer on it, or keyboard focus, crossfades the icon for the chevron (right when folded,
-/// down when open), as the section headers show theirs, in the same box so nothing moves.
+/// down when open), in the same box so nothing moves.
 /// `forced`: the filter holds the list open, so the chevron shows it open and folds nothing.
 fn fold_lead(t: &'static Tokens, project: &Project, lead: El, open: bool, forced: bool, still: bool) -> El {
     let c = &t.colors;

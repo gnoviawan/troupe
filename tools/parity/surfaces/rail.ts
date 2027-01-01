@@ -315,6 +315,22 @@ export const RAIL: Surface[] = [
     ]
   },
   {
+    id: 'rail.collapse-sections',
+    area: 'rail',
+    title: 'Collapse all sections from the footer, then show them again',
+    source: { journey: 'starter' },
+    roi: '[data-testid="shell-rail"]',
+    steps: [
+      DASHBOARD,
+      step(
+        'b-collapse-all',
+        [click(label('Collapse all sections', 'button'))],
+        [gone('gamma'), ...see('4')]
+      ),
+      step('c-show-again', [click(label('Show sections again', 'button'))], see('gamma'))
+    ]
+  },
+  {
     id: 'rail.collapse',
     area: 'rail',
     title: 'Collapse the rail',
