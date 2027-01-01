@@ -28,8 +28,8 @@ kotlin {
             implementation(libs.androidx.lifecycle.process)
         }
         iosMain.dependencies {
-            // Android keeps the platform SQLite through Room's support helper; iOS bundles SQLite.
-            implementation(libs.androidx.sqlite.bundled)
+            // The phone's own SQLite, as on Android. What links this needs `-lsqlite3`.
+            implementation(libs.androidx.sqlite.framework)
             implementation(libs.okio)
         }
         // Created by withHostTest above, so it is configured here rather than in the convention.
@@ -69,5 +69,6 @@ tasks.withType<org.jetbrains.kotlin.gradle.targets.native.tasks.KotlinNativeSimu
 kotlin.iosSimulatorArm64 {
     binaries.withType<org.jetbrains.kotlin.gradle.plugin.mpp.TestExecutable>().configureEach {
         linkerOpts("-sectcreate", "__TEXT", "__entitlements", file("src/iosTest/test.entitlements").absolutePath)
+        linkerOpts("-lsqlite3")
     }
 }
