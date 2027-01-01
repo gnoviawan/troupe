@@ -15,5 +15,8 @@ interface ForegroundSignal {
  * Android: `ConnectivityNetworkMonitor`; iOS: `AppNetworkMonitor`, which the app drives.
  */
 interface NetworkMonitor {
+    /** [NETWORK_UNKNOWN] until the phone has said which one it is. What it says first is no change. */
     val network: StateFlow<String?>
 }
+
+const val NETWORK_UNKNOWN = "unknown"
