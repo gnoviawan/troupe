@@ -46,6 +46,8 @@ export function useNoteSources(
     if (!chatId) return
     const { setNoteSource } = useThreadNotesStore.getState()
     for (const note of notes) {
+      // A note from before an agent switch keeps the message id its own chat has.
+      if (note.chatId !== chatId) continue
       const source = sources.get(note.id)
       if (source?.status === 'live' && source.messageId !== note.sourceMessageId) {
         setNoteSource(chatId, note.id, { messageId: source.messageId })
@@ -62,22 +64,24 @@ const PAGE = 100
 const MAX_PAGES = 20
 
 /**
- * Scroll the chat to a note's excerpt. A source older than the loaded window
+ * Scroll the chat `chatId` shows to a note's excerpt. A source older than the loaded window
  * is looked for by loading older history. The note is marked "Source gone"
  * only when the loader reports the chat's head was reached and the source is
  * still missing; a load that could not run (a failed read) leaves it alone.
  */
-export async function jumpToNote(note: ThreadNote): Promise<void> {
+export async function jumpToNote(note: ThreadNote, chatId = note.chatId): Promise<void> {
   const notes = useThreadNotesStore.getState()
-  const messagesOf = (): readonly ChatMessage[] =>
-    useAcpStore.getState().messages[note.chatId] ?? []
+  const messagesOf = (): readonly ChatMessage[] => useAcpStore.getState().messages[chatId] ?? []
+  const own = note.chatId === chatId
 
   const land = (messageId: string): void => {
-    if (messageId !== note.sourceMessageId) notes.setNoteSource(note.chatId, note.id, { messageId })
-    notes.requestJump(note.chatId, note.id)
+    if (own && messageId !== note.sourceMessageId) {
+      notes.setNoteSource(chatId, note.id, { messageId })
+    }
+    notes.requestJump(chatId, note.id)
   }
   const gone = (): void => {
-    notes.setNoteSource(note.chatId, note.id, { gone: true })
+    if (own) notes.setNoteSource(chatId, note.id, { gone: true })
     void logFrontendError({
       level: 'info',
       source: 'threadNotes',
@@ -97,12 +101,12 @@ export async function jumpToNote(note: ThreadNote): Promise<void> {
   let state = resolveNoteSource(note, messagesOf(), false)
   if (state.status === 'live') return land(state.messageId)
   if (state.status !== 'unloaded') return
-  if (isHistoryHeadLoaded(note.chatId, messagesOf())) return gone()
+  if (isHistoryHeadLoaded(chatId, messagesOf())) return gone()
 
   for (let page = 0; page < MAX_PAGES; page++) {
     let result: LoadOlderResult
     try {
-      result = await useAcpStore.getState().loadOlderMessages(note.chatId, PAGE)
+      result = await useAcpStore.getState().loadOlderMessages(chatId, PAGE)
     } catch (err) {
       return couldNotLoad(err instanceof Error ? err.message : String(err))
     }

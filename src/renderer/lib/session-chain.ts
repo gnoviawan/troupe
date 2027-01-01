@@ -12,7 +12,22 @@
  * deduped continuer map instead of rebuilding it per row.
  */
 
+import { UNASSIGNED_PROJECT_ID } from '@shared/types/web-projects.types'
 import type { SessionIndexEntry } from './acp-history-persistence'
+
+/**
+ * A message an agent switch copied into the next session's transcript has the id
+ * `switch-splice:<source session>:<original id>`; each later switch puts its own prefix before it.
+ */
+export const SWITCH_SPLICE_ID_PREFIX = 'switch-splice:'
+
+/** Whether `id` is `sourceId`'s message `original`, copied once or again by each later switch. */
+export function isSpliceOf(id: string, sourceId: string, original: string): boolean {
+  return (
+    id.startsWith(SWITCH_SPLICE_ID_PREFIX) &&
+    id.endsWith(`${SWITCH_SPLICE_ID_PREFIX}${sourceId}:${original}`)
+  )
+}
 
 /** `Untitled Chat` and `Untitled Chat N` — a folded row prefers a real title. */
 export const UNTITLED_PATTERN = /^Untitled Chat( \d+)?$/
@@ -151,6 +166,38 @@ export function projectScopedMembers(entries: readonly SessionIndexEntry[], id: 
     (entry) => entry.projectId === projectId && entry.discovered !== true
   )
   return membersOf(sessionChainIndex(scoped), id)
+}
+
+/**
+ * The sessions of `id`'s conversation, oldest first. An edge into another
+ * project is not followed; a quick chat's empty project and the host's
+ * sentinel are the same one. A live switch links its two sessions before the
+ * index carries the edge, or knows the new session at all.
+ */
+export function conversationMemberIds(
+  entries: readonly SessionIndexEntry[],
+  id: string,
+  liveSwitchLinks: Iterable<readonly [string, { sourceId: string }]>
+): string[] {
+  const projects = new Map(
+    entries.map((entry) => [
+      entry.id,
+      entry.projectId === UNASSIGNED_PROJECT_ID ? '' : (entry.projectId ?? '')
+    ])
+  )
+  const nodes = new Map(
+    entries.map((entry) => {
+      const source = entry.continuedFrom
+      const follows = !source || projects.get(source) === projects.get(entry.id)
+      return [entry.id, follows ? entry : { ...entry, continuedFrom: undefined }] as const
+    })
+  )
+  for (const [targetId, { sourceId }] of liveSwitchLinks) {
+    if (!nodes.has(sourceId)) nodes.set(sourceId, { id: sourceId } as SessionIndexEntry)
+    const target = nodes.get(targetId) ?? ({ id: targetId } as SessionIndexEntry)
+    nodes.set(targetId, { ...target, continuedFrom: sourceId })
+  }
+  return membersOf(sessionChainIndex([...nodes.values()]), id)
 }
 
 /**

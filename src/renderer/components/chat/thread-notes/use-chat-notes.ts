@@ -18,7 +18,12 @@ import {
   findExcerptRange,
   messageBubbleSelector
 } from '@/lib/thread-notes/excerpt-dom'
-import type { NoteColor, NoteSourceState, ThreadNote } from '@/lib/thread-notes/note-model'
+import {
+  type NoteColor,
+  type NoteSourceState,
+  resolveNoteSource,
+  type ThreadNote
+} from '@/lib/thread-notes/note-model'
 import { whenScrollSettled } from '@/lib/thread-notes/scroll-settle'
 import { sessionProjectId, useAcpStore } from '@/stores/acp-store'
 import { useQuickChatSessionId } from '@/stores/quick-chat-store'
@@ -265,8 +270,11 @@ export function useNoteJump(
   useEffect(() => {
     if (!request || !viewportEl) return
     const note = findThreadNote(request.noteId)
-    const messageId = note?.sourceMessageId
-    if (!note || !messageId) return
+    if (!note) return
+    // After an agent switch the message is here under another id than the note has.
+    const source = resolveNoteSource(note, useAcpStore.getState().messages[sessionId], false)
+    const messageId = source.status === 'live' ? source.messageId : note.sourceMessageId
+    if (!messageId) return
     useThreadNotesStore.getState().settleRequest('jump', request.nonce)
     cancelPending()
     setPulse(null)
@@ -322,7 +330,7 @@ export function useNoteJump(
       }
       frameRef.current = requestAnimationFrame(wait)
     }
-  }, [request, viewportEl, virtualizer, reduced, cancelPending])
+  }, [request, sessionId, viewportEl, virtualizer, reduced, cancelPending])
 
   return pulse
 }

@@ -59,6 +59,7 @@ import { restoreConversationLabels, stripConversationEnvelopes } from '@/lib/con
 import { splitReadOnlyGuard } from '@/lib/github-handoff/read-only-guard'
 import { logFrontendError } from '@/lib/log-api'
 import { isAfter, type LogPoint } from '@/lib/log-point'
+import { SWITCH_SPLICE_ID_PREFIX } from '@/lib/session-chain'
 import {
   isFolderTokenPath,
   parseFileSegments,
@@ -2407,7 +2408,7 @@ export function resolveSwitchRedirect(
  * never the new session's own live tail) from real session records — e.g.
  * `runPromptTurn`'s trailing-user reuse and `_onMessageChunk`'s tail merge.
  */
-export const SWITCH_SPLICE_ID_PREFIX = 'switch-splice:'
+export { SWITCH_SPLICE_ID_PREFIX }
 
 /**
  * The display blocks of the chat's last own user prompt, for a re-send.

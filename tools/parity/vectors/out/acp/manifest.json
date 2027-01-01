@@ -3,7 +3,7 @@
     "acp": {
       "sources": {
         "src/renderer/stores/acp-store/slices/transcript.ts": "240822de6d6612eef35e8617b1b622030060d565",
-        "src/renderer/stores/acp-store/helpers.ts": "76bdabb0e86752bcf2b564cb50a87e68eb2dcbdb",
+        "src/renderer/stores/acp-store/helpers.ts": "a36b89e68e59f7a97453b32701190f8235fead1d",
         "src/renderer/stores/acp-store/shared-state.ts": "f866c586ab494ffddd7ae6f4a2ef3f4d74a84e52",
         "src/renderer/stores/acp-store/rate-limit.ts": "29fce98761782e12f4d2ac499bb3788453d50124",
         "src/renderer/stores/prompt-queue-orchestration.ts": "1a8fc0a7f48e0b9451da1cd23413862b3852e0ee",
