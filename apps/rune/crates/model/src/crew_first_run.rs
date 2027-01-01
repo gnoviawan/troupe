@@ -1,4 +1,4 @@
-//! Crew's first run: who Nina suggests from a few words about the user's day. The match is a
+//! Crew's first run: who Master Crew suggests from a few words about the user's day. The match is a
 //! small word table on this device, in English and Indonesian; no agent reads the answer here.
 
 use crate::crew::{JOBS, clip_role_bytes, member_slug};
@@ -7,7 +7,7 @@ use crate::crew_face::Face;
 /// How many people one answer may suggest.
 pub const MAX_SUGGESTED: usize = 4;
 
-/// Someone Nina can suggest: a job, the name it starts with, and the words that point to it.
+/// Someone Master Crew can suggest: a job, the name it starts with, and the words that point to it.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Person {
     pub name: &'static str,
@@ -20,9 +20,10 @@ pub struct Person {
     words: &'static [&'static str],
 }
 
-/// The chief of staff: always the first row, never picked by a word.
-pub static NINA: Person = Person {
-    name: "Nina",
+/// The chief of staff: always the first row, never picked by a word. "Master Crew" is only the name
+/// they start with: the person changes it in About, and a crew hired before has "Nina".
+pub static MASTER_CREW: Person = Person {
+    name: "Master Crew",
     job: "Chief of staff",
     line: "Hands jobs to the right person and tells you what needs you",
     role: "Run the crew. Hand each job to the teammate it fits, follow up, and tell the owner what needs them. Ask before anything leaves this computer.",
@@ -35,7 +36,7 @@ const fn job(name: &'static str, at: usize, line: &'static str, words: &'static 
     Person { name, job, line, role, face, words }
 }
 
-/// Everyone Nina can suggest, in the order she suggests them.
+/// Everyone Master Crew can suggest, in the order they stand on the page.
 pub static PEOPLE: [Person; 10] = [
     Person {
         name: "Leo",

@@ -18,6 +18,7 @@ fn every_page_reads_back_from_its_address() {
         Place::Approvals,
         Place::Apps,
         Place::Initiative,
+        Place::Projects,
         Place::YourPhone,
     ];
     for place in places {

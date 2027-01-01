@@ -6,7 +6,7 @@ use model::crew::CrewMemberView;
 use model::crew_asks::acts_unasked;
 use model::crew_folders::{CrewFolder, FULL, FileChanges, MAX_FOLDERS, folder_name, short_path, what_it_means};
 use model::new_project::picker::host_os;
-use rune::{El, el, icon, text};
+use rune::{El, el, text};
 use theme::Tokens;
 use theme::icons as i;
 use ui::overlay::{Menu, MenuItem, Placement};
@@ -15,11 +15,11 @@ use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use super::job::{home_row, project_open, shared};
-use super::rows::{part, says, shell};
+use super::rows::{part, says};
 use super::where_rows::{self as rows, Place, plus, quiet, room};
 use super::{folder_actions_offered, folder_label};
 use crate::State;
-use crate::crew::form_rows::pressed;
+use crate::crew::projects::UNNAMED;
 use crate::explorer_host;
 use crate::new_project::PickFor;
 
@@ -30,12 +30,16 @@ const ADD_FOLDER: &str = "crew-about-folder-add";
 const NOT_THERE: &str = "Not there right now";
 
 pub(super) fn section(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool, layer: &mut Vec<El>) -> El {
-    let projects = shared(m);
+    // What the whole crew knows, this teammate knows too, so it stands here once.
+    let everyones = s.everyones_projects();
+    let mut projects = shared(m);
+    projects.retain(|id| !everyones.contains(id));
     let folders = s.folders_of(&m.id);
     let coming = s.folder_coming(&m.id);
-    let given = !projects.is_empty() || !folders.is_empty();
+    let given = !everyones.is_empty() || !projects.is_empty() || !folders.is_empty();
     let mut out = vec![home_row(s, t, m, phone)];
-    out.extend(projects.iter().map(|id| project(s, t, m, id, phone, layer)));
+    out.extend(everyones.iter().map(|id| project(s, t, m, id, true, phone, layer)));
+    out.extend(projects.iter().map(|id| project(s, t, m, id, false, phone, layer)));
     out.extend(folders.iter().map(|folder| given_folder(s, t, m, folder, phone, layer)));
     let new = coming.filter(|coming| coming.at.is_none()).map(|coming| {
         let status = if asks_first(s) { "Adding… Your computer may ask you first." } else { "Adding…" };
@@ -44,10 +48,11 @@ pub(super) fn section(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: 
         new_row(coming.path).status(status).tail(no_way_out).row(t, phone)
     });
     out.extend(new.or_else(|| refused_row(s, t, m, phone)));
-    out.extend(add_row(s, t, m, &projects, folders.len(), phone));
+    let known: Vec<String> = everyones.into_iter().chain(projects).collect();
+    out.extend(add_rows(s, t, m, &known, folders.len(), phone));
     if s.overlays.is_open(PROJECT_MENU) {
         let id = m.id.clone();
-        rows::project_menu(s, t, PROJECT_MENU, ADD_PROJECT, &projects, phone, layer, move |s, project| {
+        rows::project_menu(s, t, PROJECT_MENU, ADD_PROJECT, &known, phone, layer, move |s, project| {
             s.toggle_member_list(&id, "worksIn", project, true);
         });
     }
@@ -70,6 +75,11 @@ fn changes_files(s: &State, m: &CrewMemberView) -> FileChanges {
     } else {
         FileChanges::AskedFirst
     }
+}
+
+/// Whether the teammate may change a file in such a place without a question.
+pub(in crate::crew) fn does_not_ask(s: &State, m: &CrewMemberView) -> bool {
+    changes_files(s, m) != FileChanges::AskedFirst
 }
 
 /// Whether the crew's computer asks the person at it before a program opens some of the folders.
@@ -129,21 +139,29 @@ fn given_folder(s: &State, t: &'static Tokens, m: &CrewMemberView, folder: &Crew
 }
 
 /// One of the person's projects. Its own page of folders is in Code, so "Open" stays beside the menu.
-fn project(s: &State, t: &'static Tokens, m: &CrewMemberView, id: &str, phone: bool, layer: &mut Vec<El>) -> El {
+/// One of `everyone` is changed on the page that has those.
+fn project(s: &State, t: &'static Tokens, m: &CrewMemberView, id: &str, everyone: bool, phone: bool, layer: &mut Vec<El>) -> El {
     let project = s.session.projects.store.projects.iter().find(|p| p.id == id);
     let path = project.and_then(|p| p.path.as_deref()).map(model::workspace::canonical_path);
-    let name = rows::project_name(s, id);
+    let name = if everyone && project.is_none() { UNNAMED.to_owned() } else { rows::project_name(s, id) };
     let mut place = Place::new(format!("crew-about-work-{id}"), &name);
-    place = match (&path, project) {
-        (Some(path), _) => place.path(path).detail(short_path(path, room(phone))),
-        (None, Some(_)) => place.detail("This project has no folder here".to_owned()),
-        (None, None) => place.detail("Not on your computer".to_owned()),
+    let detail = match (&path, project) {
+        (Some(path), _) => short_path(path, room(phone)),
+        (None, Some(_)) => "This project has no folder here".to_owned(),
+        (None, None) if everyone && s.session.projects.store.is_loaded => "Not in Troupe any more".to_owned(),
+        (None, None) => "Not on your computer".to_owned(),
     };
+    if let Some(path) = &path {
+        place = place.path(path);
+    }
+    place = place.detail(if everyone { format!("Everyone{}{detail}", if phone { "\n" } else { " · " }) } else { detail });
     let mut items = Vec::new();
     if let Some(path) = path.clone().filter(|_| !phone) {
         items.push((MenuItem::new("Copy path").icon(&i::COPY), Does::Copy(path)));
     }
-    if !s.folders_locked() {
+    if everyone {
+        items.push((MenuItem::new(s.app_words("Open Projects")).icon(&i::USERS), Does::Everyones));
+    } else if !s.folders_locked() {
         let take = MenuItem::new("Take away").icon(&i::CIRCLE_MINUS).disabled(s.crew_ui.mutation_pending);
         items.push((take, Does::TakeProject(m.id.clone(), id.to_owned())));
     }
@@ -159,6 +177,8 @@ enum Does {
     Copy(String),
     TakeFolder(String, String),
     TakeProject(String, String),
+    /// The page with what the whole crew knows.
+    Everyones,
 }
 
 /// "⋯" and its menu. None when there is nothing to do.
@@ -190,6 +210,7 @@ fn more(s: &State, t: &'static Tokens, id: &str, name: &str, items: Vec<(MenuIte
                     }
                     Does::TakeFolder(member, id) => s.take_folder_away(&member, &id),
                     Does::TakeProject(member, id) => s.take_project_away(&member, &id),
+                    Does::Everyones => s.open_crew_projects(),
                 }
             }));
         }
@@ -205,39 +226,38 @@ fn more(s: &State, t: &'static Tokens, id: &str, name: &str, items: Vec<(MenuIte
     Some(button)
 }
 
-/// The last row: the way to add one, or why there is none here.
-fn add_row(s: &State, t: &'static Tokens, m: &CrewMemberView, projects: &[String], have: usize, phone: bool) -> Option<El> {
+/// The last rows: the ways to add one, or why there is none here.
+fn add_rows(s: &State, t: &'static Tokens, m: &CrewMemberView, projects: &[String], have: usize, phone: bool) -> Vec<El> {
     if s.crew.read_only {
-        return None;
+        return Vec::new();
     }
     if let Some(why) = s.folders_from_elsewhere() {
-        return Some(says(t, "crew-about-folders-cannot", why, phone));
+        return vec![says(t, "crew-about-folders-cannot", why, phone)];
     }
     let off = s.folders_locked() || s.folder_coming(&m.id).is_some();
+    let no_project = s.folders_locked() || s.crew_ui.mutation_pending;
+    let some_left = !rows::projects_left(s, projects).is_empty();
     let full = have >= MAX_FOLDERS;
     let pick_for = PickFor::TeammateFolder { member: m.id.clone(), instead: None };
     if s.in_crew() {
-        if full {
-            return Some(says(t, "crew-about-folders-full", FULL, phone));
-        }
-        let c = &t.colors;
-        let words = text("Add a folder").font(sans(if phone { 15.0 } else { 12.0 }, 500.0, if phone { 20.0 } else { 16.0 })).color(c.foreground);
-        let line = shell(ADD_FOLDER, phone)
-            .role("button")
-            .label(format!("Add a folder for {}", m.name))
-            .focusable(!off)
-            .focus_ring(2.0, -2.0, c.focus_ring)
-            .child(icon(&i::PLUS, 16.0).color(c.muted_foreground).a11y_hidden())
-            .child(words.wrap().grow(1.0).min_w(0.0));
-        let line = if off { line.disabled(true).opacity(0.6) } else { line.hover(c.row_hover).press(c.row_hover) };
-        return Some(rows::picks(line, off, pick_for));
+        let project = some_left.then(|| {
+            let said = format!("Add a project for {}", m.name);
+            let line = rows::adds(t, ADD_PROJECT, "Add a project", &said, phone, no_project);
+            rows::menu_opener(line.expanded(s.overlays.is_open(PROJECT_MENU)), PROJECT_MENU, no_project)
+        });
+        let folder = if full {
+            says(t, "crew-about-folders-full", FULL, phone)
+        } else {
+            let said = format!("Add a folder for {}", m.name);
+            rows::picks(rows::adds(t, ADD_FOLDER, "Add a folder", &said, phone, off), off, pick_for)
+        };
+        return project.into_iter().chain([folder]).collect();
     }
     let mut buttons = Vec::new();
-    if !rows::projects_left(s, projects).is_empty() {
-        let off = s.folders_locked() || s.crew_ui.mutation_pending;
+    if some_left {
         let said = format!("Pick a project {} works in", m.name);
-        let button = plus(t, ADD_PROJECT, "Project", &said, phone, off).expanded(s.overlays.is_open(PROJECT_MENU));
-        buttons.push(rows::menu_opener(button, PROJECT_MENU, off));
+        let button = plus(t, ADD_PROJECT, "Project", &said, phone, no_project).expanded(s.overlays.is_open(PROJECT_MENU));
+        buttons.push(rows::menu_opener(button, PROJECT_MENU, no_project));
     }
     if full {
         buttons.push(quiet(t, FULL, phone).key("crew-about-folders-full").shrink().min_w(0.0));
@@ -245,7 +265,7 @@ fn add_row(s: &State, t: &'static Tokens, m: &CrewMemberView, projects: &[String
         let button = plus(t, ADD_FOLDER, "Folder", &format!("Pick a folder {} works in", m.name), phone, off);
         buttons.push(rows::picks(button, off, pick_for));
     }
-    Some(rows::adding("crew-about-where-add", phone, buttons))
+    vec![rows::adding("crew-about-where-add", phone, buttons)]
 }
 
 #[cfg(test)]

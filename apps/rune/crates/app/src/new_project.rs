@@ -39,11 +39,14 @@ pub enum PickFor {
     TeammateFolder { member: String, instead: Option<String> },
     /// A folder for the teammate Code's hire form is for.
     HireFolder,
+    /// A folder that the whole crew will know as a project.
+    CrewProject,
 }
 
 impl PickFor {
+    /// For one on the crew, or for all of them.
     pub(crate) fn for_teammate(&self) -> bool {
-        matches!(self, Self::TeammateFolder { .. } | Self::HireFolder)
+        matches!(self, Self::TeammateFolder { .. } | Self::HireFolder | Self::CrewProject)
     }
 }
 
@@ -239,7 +242,7 @@ impl State {
     }
 
     /// The app's default project colour (`defaultProjectColor`).
-    fn default_project_colour(&self) -> &'static str {
+    pub(crate) fn default_project_colour(&self) -> &'static str {
         let chosen = self.settings.get("defaultProjectColor").as_str().unwrap_or("blue");
         crate::settings_pages::COLOURS.iter().copied().find(|c| *c == chosen).unwrap_or("blue")
     }
@@ -682,6 +685,7 @@ impl State {
             PickFor::GroupImport(group) => self.import_project_into_group(&group, path),
             PickFor::TeammateFolder { member, instead } => self.teammate_folder_picked(&member, instead, path),
             PickFor::HireFolder => self.hire_folder_picked(path),
+            PickFor::CrewProject => self.crew_project_picked(path),
             _ => log::info!("[new-project] a picked folder found its form closed"),
         }
     }

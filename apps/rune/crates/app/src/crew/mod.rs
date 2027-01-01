@@ -161,7 +161,7 @@ mod first_run_scenes;
 pub use first_run_scenes::{
     ai_failed_scene, ai_installing_scene, ai_other_scene, ai_ready_scene, ai_sign_in_scene, ai_why_scene, first_apps_added_scene, first_apps_connect_scene, first_apps_empty_scene,
     first_apps_loading_scene, first_apps_offer_scene, first_apps_offers_light_scene, first_apps_offers_scene, apps_step_scene, apps_waiting_scene, hiring_scene,
-    meet_scene, refused_all_scene, refused_scene, suggested_light_scene, suggested_scene, unavailable_scene, welcome_code_scene, welcome_off_scene, welcome_scene, zero_scene,
+    master_in_group_scene, meet_scene, refused_all_scene, refused_scene, suggested_light_scene, suggested_scene, unavailable_scene, welcome_code_scene, welcome_off_scene, welcome_scene, zero_scene,
 };
 pub(crate) mod first_run_view;
 mod group_composer;
@@ -280,8 +280,7 @@ mod phone_scenes;
 pub use phone_scenes::{
     phone_blocked_scene, phone_disconnect_scene, phone_elsewhere_scene, phone_goes_on_scene, phone_hello_scene, phone_key_refused_scene,
     phone_no_line_scene, phone_not_allowed_scene, phone_on_light_scene, phone_on_scene, phone_steps_light_scene, phone_steps_scene,
-    phone_turned_off_scene,
-    today_phone_broken_light_scene, today_phone_broken_scene,
+    phone_turned_off_scene, today_phone_broken_light_scene, today_phone_broken_scene,
 };
 mod phone_steps;
 mod phone_view;
@@ -290,6 +289,7 @@ mod paused_strip;
 mod pausing;
 mod places;
 mod plan_usage;
+pub mod projects;
 mod question;
 mod rail;
 mod rail_marks;

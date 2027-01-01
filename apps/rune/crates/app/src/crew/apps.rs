@@ -30,6 +30,8 @@ pub(crate) enum SettingsPage {
     Approvals,
     Apps,
     Initiative,
+    /// What the whole crew knows of Code.
+    Projects,
     /// Writing with the crew from a messenger.
     Phone,
 }
@@ -179,6 +181,14 @@ impl State {
         self.leave_code_for_settings();
         self.crew_apps_left();
         self.crew_apps.page = SettingsPage::Initiative;
+        self.open_crew_page(CrewPage::Settings);
+    }
+
+    /// The projects the whole crew knows.
+    pub(crate) fn open_crew_projects(&mut self) {
+        self.leave_code_for_settings();
+        self.crew_apps_left();
+        self.crew_apps.page = SettingsPage::Projects;
         self.open_crew_page(CrewPage::Settings);
     }
 

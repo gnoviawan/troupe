@@ -30,11 +30,13 @@ pub enum Place {
     Approvals,
     Apps,
     Initiative,
+    /// The projects the whole crew knows.
+    Projects,
     YourPhone,
 }
 
 /// The words after `#/crew/` of every page that has no id in its address.
-static PAGES: [(&str, Place); 11] = [
+static PAGES: [(&str, Place); 12] = [
     ("", Place::Today),
     ("people", Place::People),
     ("schedule", Place::Schedule),
@@ -45,6 +47,7 @@ static PAGES: [(&str, Place); 11] = [
     ("settings/approvals", Place::Approvals),
     ("settings/apps", Place::Apps),
     ("settings/initiative", Place::Initiative),
+    ("settings/projects", Place::Projects),
     ("settings/your-phone", Place::YourPhone),
 ];
 
@@ -97,7 +100,7 @@ impl Place {
             Place::Member { id, about: true } => Some(Place::Member { id: id.clone(), about: false }),
             Place::Group { id, about: true } => Some(Place::Group { id: id.clone(), about: false }),
             Place::Member { .. } | Place::Group { .. } => Some(Place::People),
-            Place::Approvals | Place::Apps | Place::Initiative | Place::YourPhone => Some(Place::Settings),
+            Place::Approvals | Place::Apps | Place::Initiative | Place::Projects | Place::YourPhone => Some(Place::Settings),
         }
     }
 }
