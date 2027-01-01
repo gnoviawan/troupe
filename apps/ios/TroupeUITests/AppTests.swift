@@ -237,7 +237,8 @@ final class AppTests: XCTestCase {
 
     /// Here and not at the end of the walk: a walk that fails is worth seeing too, and the app is still open.
     override func tearDown() {
-        if testRun?.hasSucceeded == false { keepFailure("end") }
+        // Not `hasSucceeded`, which is false until the test has ended.
+        if testRun?.totalFailureCount != 0 { keepFailure("end") }
         guard filming else { return }
         leave("walked")
         wait(for: "filmed")
