@@ -7,14 +7,18 @@ use super::*;
 use crate::crew::rooms::store::Read;
 
 fn crew() -> CrewState {
-    let mut crew = CrewState::default();
-    for (id, title) in [("nina", "Chief of staff"), ("raka", "Stock"), ("sari", "")] {
-        let mut member = crate::crew::test_member(id);
-        member.name = id.to_uppercase();
-        member.title = title.to_string();
-        crew.members.push(member);
-    }
-    crew
+    let member = |id: &str, title: &str| {
+        json!({
+            "id": id, "name": id.to_uppercase(), "title": title,
+            "brain": { "agentId": "claude-acp" }
+        })
+    };
+    let members = [
+        member("nina", "Chief of staff"),
+        member("raka", "Stock"),
+        member("sari", ""),
+    ];
+    serde_json::from_value(json!({ "version": 1, "members": members })).unwrap()
 }
 
 fn group() -> CrewGroup {
