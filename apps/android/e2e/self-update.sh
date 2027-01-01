@@ -90,6 +90,23 @@ for _ in $(seq 1 60); do
   adb shell dumpsys connectivity | grep -qE 'ni\{WIFI CONNECTED|type: WIFI.*CONNECTED/CONNECTED' && break
   sleep 2
 done
+# The emulator's Wi-Fi says "connected" and carries nothing at times. Then it has to begin again.
+reaches_host() {
+  local answer
+  answer="$(timeout 10 adb shell "printf 'GET / HTTP/1.0\r\n\r\n' | nc -w 3 10.0.2.2 8191" </dev/null 2>/dev/null || true)"
+  [[ "$answer" == HTTP/* ]]
+}
+for try in $(seq 1 24); do
+  reaches_host && break
+  [ "$try" -lt 24 ] || fail "the Wi-Fi of the emulator carries nothing, so nothing was tested"
+  if [ $((try % 6)) -eq 0 ]; then
+    say "the Wi-Fi carries nothing, off and on again"
+    adb shell svc wifi disable
+    sleep 2
+    adb shell svc wifi enable
+  fi
+  sleep 3
+done
 say "network: $(adb shell dumpsys connectivity | grep -oE 'Active default network: [0-9a-z]+|ni\{[A-Z]+ [A-Z]+' | sort -u | tr -d '\r' | paste -sd ' ')"
 adb install -r -g "$APKS/a.apk"
 clear_system_error_dialogs
