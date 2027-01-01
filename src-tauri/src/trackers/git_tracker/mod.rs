@@ -55,7 +55,7 @@ pub use commit_detail::{
     GitCommitFileDiff,
 };
 pub use diff_stat::{git_get_diff_stat, DiffStatError, GitDiffStat};
-pub use overview::{git_newest_commits, git_overview, GitCommitLine, GitDidNotAnswer, GitOverview};
+pub use overview::{git_newest_commits, git_overview, GitCommitLine, GitOverview};
 /// The capped, drained, timeout-and-kill-tree process runner git uses, shared
 /// with the `gh` runner (`crate::github`).
 pub(crate) use git_exec::{spawn_git as spawn_captured, GitWaitError, StdoutCap};

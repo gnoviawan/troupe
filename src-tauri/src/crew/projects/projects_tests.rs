@@ -21,7 +21,8 @@ use crate::crew::told::AgentSession;
 use crate::trackers::git_tracker::GitTracker;
 use crate::web::chat_activity::{ActivityEvent, ActivityInputs};
 use crate::web::prompt_turn::TurnOrigin;
-use crate::web::store::{ClientIdentity, Precondition, StorePolicy};
+use crate::web::store::{Precondition, StorePolicy};
+use crate::web::ws::ClientIdentity;
 
 const HOUR: u64 = 60 * 60 * 1000;
 

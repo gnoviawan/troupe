@@ -547,7 +547,7 @@ impl CrewStore {
     /// be given as folders too: a project can be the whole home folder of the
     /// user. While a disk does not answer, what it said last counts: a session is
     /// not opened anew because of that.
-    async fn folders_of_projects(
+    pub(super) async fn folders_of_projects(
         &self,
         registry: Option<Arc<ProjectRegistry>>,
         member: &CrewMember,
