@@ -596,8 +596,9 @@ class Fixture {
     })
     await Promise.race([
       Promise.all([listening, waitForHealth()]),
-      sleep(60_000).then(() => {
-        throw new Error('troupe-server did not start within 60 s')
+      // A Mac of CI that has just booted a simulator took 34 s to the first open port.
+      sleep(150_000).then(() => {
+        throw new Error('troupe-server did not start within 150 s')
       })
     ])
     this.hostId =
