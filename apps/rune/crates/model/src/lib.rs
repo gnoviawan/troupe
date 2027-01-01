@@ -44,6 +44,7 @@ pub mod crew_group_unread;
 pub mod crew_groups;
 pub mod crew_groups_told;
 pub mod crew_handoffs;
+pub mod crew_hearing;
 pub mod crew_initiative;
 pub mod crew_initiative_settings;
 pub mod crew_knows;

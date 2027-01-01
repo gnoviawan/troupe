@@ -215,3 +215,11 @@ fn a_group_is_told_of_elsewhere_until_it_keeps_to_itself() {
     assert_eq!(told.told_elsewhere(), Some(false));
     assert_eq!(serde_json::to_value(&told).expect("json")["keepsToItself"], true);
 }
+
+#[test]
+fn a_host_that_lists_groups_without_who_answers_does_not_know_it() {
+    assert_eq!(host_knows_answers(&[]), None);
+    assert_eq!(host_knows_answers(&[shop()]), Some(false));
+    let newer = group(json!({"id": "g", "answers": "lead"}));
+    assert_eq!(host_knows_answers(&[shop(), newer]), Some(true));
+}

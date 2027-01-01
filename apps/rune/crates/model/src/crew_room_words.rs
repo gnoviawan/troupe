@@ -6,6 +6,7 @@ pub use troupe_crew_words::work_words::duration;
 use troupe_protocol::ws::CrewPlace;
 
 use crate::crew_circles::Circles;
+use crate::crew_hearing::Hears;
 use crate::crew_rooms::{Cause, Turn, TurnState, Waiting, WaitsFor};
 
 /// The word at the end of a plan card's row. `needs` says the turn waits for the user. Once a turn is
@@ -314,10 +315,11 @@ pub fn more_words(hops: u8) -> String {
 
 /// What an empty conversation says.
 #[must_use]
-pub fn empty(lead: Option<&str>) -> String {
-    match lead {
-        Some(lead) => format!("Say what you need. {lead} picks who does it."),
-        None => "Say what you need and @mention who should do it.".to_owned(),
+pub fn empty(hears: Hears<'_>) -> String {
+    match hears {
+        Hears::Everyone => "Say what you need. Whoever it fits answers.".to_owned(),
+        Hears::Lead(lead) => format!("Say what you need. {lead} picks who does it."),
+        Hears::Nobody => "Say what you need and @mention who should do it.".to_owned(),
     }
 }
 
