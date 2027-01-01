@@ -623,6 +623,60 @@ export function noteOtherPromptTurn(sessionId: SessionId, turnId: string): void 
   if (activeWirePromptTurns.get(sessionId) !== turnId) otherPromptTurns.set(sessionId, turnId)
 }
 
+/**
+ * The turn a Stop is meant for: this client's own, or another device's that
+ * runs. A Stop can reach the host late, and must not end the turn after it.
+ * `undefined` when both are open, or no turn is known.
+ */
+export function turnToStop(sessionId: SessionId): string | undefined {
+  const own = activeWirePromptTurns.get(sessionId)
+  const other = otherPromptTurns.get(sessionId)
+  return own && other ? undefined : (own ?? other)
+}
+
+/** How long after a Stop another one counts as pressed again, when the host hasn't answered yet. */
+const STOP_AGAIN_MS = 1_000
+
+/** Per session, the user's last Stop that named a turn. */
+const stops = new Map<SessionId, { turnId: string; at: number; answered: boolean }>()
+
+export function forgetStop(sessionId: SessionId): void {
+  stops.delete(sessionId)
+}
+
+/**
+ * The user pressed Stop: the turn it names, and what to call once the host
+ * answered. Pressed again for the same turn, it names none and ends whatever
+ * runs, as the host can run another turn than this client thinks.
+ */
+export function pressStop(sessionId: SessionId): { turnId?: string; answered: () => void } {
+  const first = stops.get(sessionId)
+  const twice = first && !first.answered && Date.now() - first.at < STOP_AGAIN_MS
+  // The second half of a double click means the same turn, also when the first gave it up.
+  const turnId = turnToStop(sessionId) ?? (twice ? first.turnId : undefined)
+  if (!turnId) return { answered: () => {} }
+  if (first?.turnId === turnId) {
+    const answered = (): void => {
+      first.answered = true
+    }
+    if (twice) return { turnId, answered }
+    void logFrontendError({
+      level: 'info',
+      source: 'acp-store.cancelPrompt',
+      message: 'Stop pressed again; stopping whatever runs'
+    })
+    return { answered }
+  }
+  const stop = { turnId, at: Date.now(), answered: false }
+  stops.set(sessionId, stop)
+  return {
+    turnId,
+    answered: () => {
+      stop.answered = true
+    }
+  }
+}
+
 /** The open turn a chat goes back to when its own prompt did not start one. */
 export function otherOpenTurn(sessionId: SessionId): string | null {
   const turnId = otherPromptTurns.get(sessionId)
@@ -695,6 +749,7 @@ export function _resetPromptReconcileForTesting(): void {
   echoedWirePromptTurns.clear()
   refusedPromptTurns.clear()
   otherPromptTurns.clear()
+  stops.clear()
   sendNowCalls.clear()
   refusedSendNow.clear()
   endedPromptTurnIds.clear()

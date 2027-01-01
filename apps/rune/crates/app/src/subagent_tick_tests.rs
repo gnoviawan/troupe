@@ -8,6 +8,7 @@ use model::acp::Event;
 use model::workspace::Tab;
 use rune::Runtime;
 use serde_json::{Value, json};
+use ui::chat::subagents::FixedClock;
 
 use crate::State;
 
@@ -81,31 +82,27 @@ fn poll(rt: &mut Runtime<State>, now: f64) -> bool {
     rt.update_if(|s, tx| crate::poll(s, now, tx))
 }
 
-/// Milliseconds until chat-1's next timer turnover.
-fn turnover(rt: &Runtime<State>) -> u64 {
-    ui::chat::agents_tray::clock(&rt.state.session.chat.acp, "chat-1", ui::chat::subagents::now_ms(), true).1.expect("a ticking timer") as u64
-}
-
 #[test]
 fn a_quiet_chat_repaints_its_running_subagents_elapsed_time_each_second() {
+    let clock = FixedClock::at(1_000_000.0);
     let mut rt = chat_at((1280.0, 800.0));
     ask(&mut rt, prompt("chat-1"));
     ask(&mut rt, running("chat-1", "a", 2_000.0));
     open_tray(&mut rt, "chat-1");
     assert_eq!(rt.state.drawn_chats(), ["chat-1"]);
-    // Start just past a turnover, so the quiet poll below cannot straddle one.
-    std::thread::sleep(std::time::Duration::from_millis(turnover(&rt) + 20));
     poll(&mut rt, 1.0);
     rt.frame(0.2);
-    let before = elapsed(&rt, "a").expect("the row shows its elapsed time");
-    assert!(!poll(&mut rt, 1.01), "nothing turned over: no repaint");
+    assert_eq!(elapsed(&rt, "a").as_deref(), Some("2s"));
+    clock.pass(20.0);
+    assert!(!poll(&mut rt, 1.02), "nothing turned over: no repaint");
     let wake = rt.state.subagent_clock_tick(1.02, true).1.expect("a wake at the next turnover");
-    assert!(wake > 1.02 && wake <= 2.03, "the wake lands on the next second: {wake}");
-    std::thread::sleep(std::time::Duration::from_millis(turnover(&rt) + 20));
-    assert!(poll(&mut rt, 2.03), "the elapsed second turned over: the poll reports a change");
+    assert!((wake - 2.002).abs() < 1e-6, "the wake lands just past the next second: {wake}");
+    clock.pass(979.0);
+    assert!(!poll(&mut rt, 1.999), "a millisecond before it: no repaint");
+    clock.pass(1.0);
+    assert!(poll(&mut rt, 2.0), "the elapsed second turned over: the poll reports a change");
     rt.frame(0.3);
-    let after = elapsed(&rt, "a").expect("still shown");
-    assert_ne!(after, before, "the rebuilt row reads the new second");
+    assert_eq!(elapsed(&rt, "a").as_deref(), Some("3s"), "the rebuilt row reads the new second");
 }
 
 #[test]
@@ -253,6 +250,7 @@ fn the_phone_launcher_over_a_running_chat_stops_its_tick() {
 
 #[test]
 fn a_hidden_window_stops_the_tick_until_it_shows_again() {
+    let clock = FixedClock::at(1_000_000.0);
     let mut rt = chat_at((1280.0, 800.0));
     ask(&mut rt, prompt("chat-1"));
     ask(&mut rt, running("chat-1", "a", 2_000.0));
@@ -262,7 +260,7 @@ fn a_hidden_window_stops_the_tick_until_it_shows_again() {
     rt.set_live_visible(false);
     assert_eq!(rt.state.drawn_chats(), ["chat-1"], "a hidden window keeps the last frame's chat");
     // Past a turnover: a visible window would repaint and wake again.
-    std::thread::sleep(std::time::Duration::from_millis(turnover(&rt) + 20));
+    clock.pass(1_000.0);
     let (changed, wake) = {
         let mut seen = (true, Some(0.0));
         rt.update_if(|s, tx| {
@@ -319,6 +317,7 @@ fn the_cpu_canvas_draws_a_chat_while_its_subagents_run() {
 /// turnover until the retry time, then stops.
 #[test]
 fn an_opencode_retry_countdown_wakes_each_second_until_the_retry() {
+    let clock = FixedClock::at(1_000_000.0);
     let mut rt = chat_at((1280.0, 800.0));
     ask(&mut rt, prompt("chat-1"));
     rt.frame(0.2);
@@ -338,13 +337,11 @@ fn an_opencode_retry_countdown_wakes_each_second_until_the_retry() {
     let (changed, wake) = rt.state.subagent_clock_tick(1.0, true);
     assert!(changed, "the countdown appeared: the view rebuilds");
     let wake = wake.expect("a wake at the next turnover");
-    assert!(wake > 1.0 && wake <= 2.01, "the wake lands within the next second: {wake}");
+    assert!((wake - 1.502).abs() < 1e-6, "the wake lands where 4 s left turn to 3: {wake}");
+    clock.pass(499.0);
     assert!(!rt.state.subagent_clock_tick(1.0, true).0, "the same second: no rebuild");
-
-    rt.update_if(|s, _| {
-        let session = s.session.chat.acp.sessions.get_mut("chat-1").expect("the chat's session");
-        session.opencode_notice = Some(model::acp::types::OpencodeNotice { retry_attempt: Some(1.0), retry_at: Some(1.0), ..Default::default() });
-        true
-    });
+    clock.pass(1.0);
+    assert!(rt.state.subagent_clock_tick(1.5, true).0, "the next one shows");
+    clock.pass(3_000.0);
     assert_eq!(rt.state.subagent_clock_tick(2.0, true).1, None, "a past retry time does not wake the app");
 }

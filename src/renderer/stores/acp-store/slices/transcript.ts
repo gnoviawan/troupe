@@ -82,6 +82,7 @@ import {
   bugReportCollectors,
   commitMessageCollectors,
   echoedWirePromptTurns,
+  forgetStop,
   handoffOnlyTurnIds,
   historySeqWatermarks,
   isHistoryCoveredEvent,
@@ -871,6 +872,7 @@ export function dropSessionBookkeeping(
   activeWirePromptTurns.delete(sessionId)
   echoedWirePromptTurns.delete(sessionId)
   otherPromptTurns.delete(sessionId)
+  forgetStop(sessionId)
   sendNowCalls.delete(sessionId)
   loadingOlderSessions.delete(sessionId)
   forgetHistoryHead(sessionId)

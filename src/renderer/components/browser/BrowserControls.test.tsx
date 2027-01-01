@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { useBrowserSessionStore } from '@/stores/browser-session-store'
@@ -53,6 +53,26 @@ function renderWithProvider(ui: React.ReactElement) {
   return render(ui, { wrapper: Wrapper })
 }
 
+const nextTurn = globalThis.setImmediate
+
+/**
+ * Holds back animation frames and the clock: the Copied pill leaves after 2 s, which a busy machine
+ * can take to draw it. Each call of what it returns runs one frame, and all that follows it.
+ */
+function manualFrames(): () => Promise<void> {
+  vi.useFakeTimers()
+  let waiting: FrameRequestCallback[] = []
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => waiting.push(callback))
+  vi.stubGlobal('cancelAnimationFrame', () => {})
+  return () =>
+    act(async () => {
+      const due = waiting
+      waiting = []
+      for (const callback of due) callback(performance.now())
+      await new Promise((resolve) => nextTurn(resolve))
+    })
+}
+
 describe('BrowserControls', () => {
   beforeEach(() => {
     useBrowserSessionStore.setState({ tabs: new Map(), recentUrls: [] })
@@ -61,6 +81,8 @@ describe('BrowserControls', () => {
   afterEach(() => {
     vi.clearAllMocks()
     vi.unstubAllEnvs()
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
   })
 
   it('renders empty toolbar with disabled actions on new tab start page', () => {
@@ -303,12 +325,9 @@ describe('BrowserControls', () => {
     renderWithProvider(<BrowserControls browserTabId="tab-1" isVisible />)
 
     fireEvent.click(screen.getByLabelText('Screenshot options'))
+    const frame = manualFrames()
     fireEvent.click(screen.getByText('Screenshot visible'))
-
-    await act(async () => {
-      await Promise.resolve()
-      await Promise.resolve()
-    })
+    await frame()
 
     expect(browserTabScreenshot).toHaveBeenCalledWith('tab-1')
     expect(mockCopyBase64PngToClipboard).toHaveBeenCalledWith('AA==')
@@ -332,12 +351,14 @@ describe('BrowserControls', () => {
     useBrowserSessionStore.getState().setAnnotateMode('tab-1', true)
     renderWithProvider(<BrowserControls browserTabId="tab-1" isVisible />)
 
+    const frame = manualFrames()
     fireEvent.click(screen.getByLabelText('Screenshot visible viewport'))
 
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 60))
-    })
-
+    // The page gets two frames to draw itself without the pins.
+    await frame()
+    await frame()
+    expect(callOrder).toEqual(['cmd:set_capture_hidden:true'])
+    await frame()
     expect(callOrder).toEqual([
       'cmd:set_capture_hidden:true',
       'screenshot',
@@ -376,22 +397,20 @@ describe('BrowserControls', () => {
     useBrowserSessionStore.getState().setAnnotateMode('tab-1', true)
     renderWithProvider(<BrowserControls browserTabId="tab-1" isVisible />)
 
+    const frame = manualFrames()
     const visibleBtn = screen.getByLabelText('Screenshot visible viewport')
     fireEvent.click(visibleBtn)
     fireEvent.click(visibleBtn)
 
-    // The capture waits for the menu to stop covering the page and for two frames with the
-    // pins hidden before it asks: a fixed delay can end before that on a loaded runner.
-    await waitFor(() => expect(browserTabScreenshot).toHaveBeenCalledTimes(1))
+    for (let n = 0; n < 5; n += 1) await frame()
+    expect(browserTabScreenshot).toHaveBeenCalledTimes(1)
     fireEvent.click(visibleBtn)
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 60))
-    })
+    for (let n = 0; n < 5; n += 1) await frame()
     expect(browserTabScreenshot).toHaveBeenCalledTimes(1)
 
     await act(async () => {
       resolveShot?.({ success: true, data: { base64: 'AA==', mimeType: 'image/png' } })
-      await Promise.resolve()
+      await new Promise((resolve) => nextTurn(resolve))
     })
   })
 

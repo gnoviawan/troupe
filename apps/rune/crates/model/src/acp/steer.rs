@@ -164,6 +164,7 @@ impl State {
                     fx.push(Effect::CancelPrompt {
                         agent_id: session.agent_id.clone(),
                         session_id: session_id.clone(),
+                        turn_id: self.turn_to_stop(&session_id),
                     });
                 }
                 self.hold_send_now(&session_id, item);
