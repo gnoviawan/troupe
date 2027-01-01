@@ -17,7 +17,10 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.assertHasNoClickAction
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -30,6 +33,7 @@ import dev.usetroupe.android.core.design.TroupeTheme
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -74,9 +78,9 @@ class MediaScreenshotTest {
         }
     }
 
-    private fun setScreen(content: @Composable () -> Unit) {
+    private fun setScreen(dark: Boolean = true, content: @Composable () -> Unit) {
         composeRule.setContent {
-            TroupeTheme(dark = true, reducedMotion = true) {
+            TroupeTheme(dark = dark, reducedMotion = true) {
                 CompositionLocalProvider(LocalMediaLoader provides loader) { content() }
             }
         }
@@ -130,6 +134,18 @@ class MediaScreenshotTest {
         setScreen { MediaLightbox(images, startIndex = 1, onDismiss = {}, onSave = {}, onShare = {}) }
         composeRule.onNodeWithText("2 of 5").assertExists()
         capture("E5-lightbox")
+    }
+
+    /** The viewer is black in both. */
+    @Test
+    fun whyAPictureIsNotInTheViewerCanBeReadInALightAppToo() {
+        val missing = listOf(replyMediaItem("https://example.test/map.png", "The map"), replyMediaItem("https://example.test/run.mp4", "The run"))
+        setScreen(dark = false) { MediaLightbox(missing, startIndex = 0, onDismiss = {}, onSave = {}, onShare = {}) }
+        capture("E5-lightbox-failed-light")
+        val chip = composeRule.onNodeWithContentDescription("The map couldn't be read").captureToImage().toPixelMap()
+        // Inside its border.
+        val light = (chip.width / 10 until chip.width * 9 / 10).flatMap { x -> (chip.height / 4 until chip.height * 3 / 4).map { y -> chip[x, y].luminance() + 0.05f } }
+        assertTrue("the contrast is ${light.max() / light.min()}", light.max() / light.min() > 4.5f)
     }
 
     @Test

@@ -72,7 +72,7 @@ internal expect fun videoPlayback(source: String): VideoPlayback
  */
 @Composable
 internal fun VideoPage(item: ReplyMediaItem, current: Boolean, start: Boolean) {
-    if (!playsMedia) return MediaFailedChip(item.name, MediaFailure.NoPlayer, plays = true)
+    if (!playsMedia) return ViewerFailedChip(item.name, MediaFailure.NoPlayer, plays = true)
     var wanted by remember(item.url) { mutableStateOf(start) }
     val loader = LocalMediaLoader.current
     var state by remember(item.url) { mutableStateOf<PlayState?>(null) }
@@ -80,13 +80,13 @@ internal fun VideoPage(item: ReplyMediaItem, current: Boolean, start: Boolean) {
     val failed = state as? PlayState.Failed
     val ready = state as? PlayState.Ready
     when {
-        failed != null -> MediaFailedChip(item.name, failed.why, plays = true)
+        failed != null -> ViewerFailedChip(item.name, failed.why, plays = true)
         ready != null -> Playing(item, ready.source, current)
         else -> {
             val info = rememberVideoInfo(item.url)
             info?.poster?.let { Image(it, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
             when {
-                !wanted && info?.failure != null -> MediaFailedChip(item.name, info.failure, plays = true)
+                !wanted && info?.failure != null -> ViewerFailedChip(item.name, info.failure, plays = true)
                 !wanted -> PlayDisc(Modifier.clip(CircleShape).clickable(role = Role.Button, onClickLabel = "Play") { wanted = true }.semantics { contentDescription = "Play" })
                 else -> LoadingVideo(state as? PlayState.Loading)
             }
@@ -123,7 +123,7 @@ private fun Playing(item: ReplyMediaItem, source: String, current: Boolean) {
             delay(200)
         }
     }
-    if (playback.failed) return MediaFailedChip(item.name, MediaFailure.Broken, plays = true)
+    if (playback.failed) return ViewerFailedChip(item.name, MediaFailure.Broken, plays = true)
     val colors = TroupeTheme.colors
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         playback.Picture(if (playback.ratio > 0f) Modifier.aspectRatio(playback.ratio) else Modifier.fillMaxSize())
