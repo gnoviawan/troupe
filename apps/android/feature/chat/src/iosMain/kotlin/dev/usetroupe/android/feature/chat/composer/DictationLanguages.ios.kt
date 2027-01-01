@@ -6,7 +6,6 @@ import platform.Foundation.languageCode
 import platform.Foundation.localizedStringForCountryCode
 import platform.Foundation.localizedStringForLanguageCode
 import platform.Foundation.preferredLanguages
-import platform.UIKit.UITextInputMode
 
 private val English = NSLocale("en")
 
@@ -16,16 +15,12 @@ internal actual fun languageName(tag: String): String = English.localizedStringF
 
 internal actual fun regionName(tag: String): String? = regionOf(tag).ifEmpty { null }?.let(English::localizedStringForCountryCode)
 
-/** The phone's languages and those of its keyboards. iOS does not say which keyboard is up. */
-internal fun phoneLanguages(): PhoneLanguages = PhoneLanguages(
-    locales = NSLocale.preferredLanguages.mapNotNull { speechTag(it as? String) },
-    keyboards = UITextInputMode.activeInputModes.mapNotNull { speechTag((it as? UITextInputMode)?.primaryLanguage) },
-)
+/** The phone's own list. Which keyboards it has is left out: Apple wants that to stay on the phone, and a language picked here can go to its recognizer. */
+internal fun phoneLanguages() = PhoneLanguages(NSLocale.preferredLanguages.mapNotNull { speechTag(it as? String) })
 
-/** Language and region only, as recognizers name them: `zh-CN` for the `zh-Hans-CN` of a phone. The emoji keyboard speaks none. */
+/** Language and region only, as recognizers name them: `zh-CN` for the `zh-Hans-CN` of a phone. */
 internal fun speechTag(tag: String?): String? {
-    if (tag == null || tag == "emoji" || tag == "dictation") return null
-    val language = NSLocale(tag).languageCode.ifEmpty { return null }
+    val language = NSLocale(tag ?: return null).languageCode.ifEmpty { return null }
     return listOf(language, regionOf(tag)).filter { it.isNotEmpty() }.joinToString("-")
 }
 
