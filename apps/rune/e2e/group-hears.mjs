@@ -320,7 +320,7 @@ async function onlyTheLead() {
     await clickKey('crew-group-about')
     await poll("the group's settings", { key: 'crew-group-about-page' }, 15_000)
     await goesRed('the choice before it is made', /timed out/, () => poll('', pick, 1_000))
-    await openMenu('crew-group-answers-pick', 'crew-group-answers')
+    await openMenu('crew-group-answers-pick', 'crew-group-answers-menu')
     const choices = await snapSettled('stall-who-answers')
     await clickElement(await poll('Only Ana', { text: 'Only Ana', role: 'menuitemradio' }, 10_000))
     await poll('that only Ana answers', pick, 10_000)
