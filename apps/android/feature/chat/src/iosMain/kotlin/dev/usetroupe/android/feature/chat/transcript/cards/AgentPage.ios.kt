@@ -8,6 +8,13 @@ import androidx.compose.ui.viewinterop.UIKitInteropProperties
 import androidx.compose.ui.viewinterop.UIKitView
 import dev.usetroupe.android.core.design.TroupeTheme
 import kotlinx.cinterop.readValue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonPrimitive
 import platform.CoreGraphics.CGRectZero
 import platform.Foundation.NSBundle
@@ -47,6 +54,8 @@ private class AgentPage(
 ) : RunningPage {
     private var open = false
     private var closed = false
+    private val scope = CoroutineScope(Dispatchers.Main.immediate)
+    private lateinit var frame: PageFrame
     private val guard = Guard()
     private val ear = Ear()
 
@@ -67,7 +76,10 @@ private class AgentPage(
     }
 
     init {
-        view.loadHTMLString(agentShell(raw("card_shell.html")), baseURL = null)
+        scope.launch {
+            frame = PageFrames.await() ?: return@launch events.onGone()
+            view.loadHTMLString(frame.shell, baseURL = null)
+        }
     }
 
     override fun tell(next: AgentPageNews) {
@@ -100,6 +112,7 @@ private class AgentPage(
     override fun close() {
         if (closed) return
         closed = true
+        scope.cancel()
         view.navigationDelegate = null
         // The view holds its handler, which holds this.
         view.configuration.userContentController.removeScriptMessageHandlerForName(EAR, contentWorld = OurWorld)
@@ -111,7 +124,7 @@ private class AgentPage(
         if (open || closed) return
         open = true
         view.evaluateJavaScript(PORT, inFrame = null, inContentWorld = OurWorld, completionHandler = null)
-        send(agentPageOpening(html, title, news, script = raw("card_page.js")))
+        send(agentPageOpening(html, title, news, script = frame.script))
     }
 
     private fun send(message: String) =
@@ -153,8 +166,15 @@ globalThis.say = (message) => port1.postMessage(message)
 postMessage('', '*', [port2])
 """
 
+/** What stands around every page. */
+private class PageFrame(val shell: String, val script: String)
+
+private val PageFrames = CoroutineScope(Dispatchers.IO).async(start = CoroutineStart.LAZY) {
+    PageFrame(shell = agentShell(raw("card_shell.html") ?: return@async null), script = raw("card_page.js") ?: return@async null)
+}
+
 /** A file of `src/androidMain/res/raw`, which the app carries as a folder (`apps/ios/project.yml`). */
-private fun raw(name: String): String =
-    checkNotNull(NSString.stringWithContentsOfFile("${NSBundle.mainBundle.resourcePath}/raw/$name", NSUTF8StringEncoding, null)) { "$name is not in the app" }
+private fun raw(name: String): String? =
+    NSString.stringWithContentsOfFile("${NSBundle.mainBundle.resourcePath}/raw/$name", NSUTF8StringEncoding, null)
 
 private fun Color.toUi() = UIColor(red = red.toDouble(), green = green.toDouble(), blue = blue.toDouble(), alpha = alpha.toDouble())

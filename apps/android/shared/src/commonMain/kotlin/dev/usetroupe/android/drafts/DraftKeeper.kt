@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -168,8 +169,18 @@ class DraftKeeper(
         return (waiting[key]?.draft ?: stored)?.takeUnless(ComposerDraft::isBlank)
     }
 
-    /** The app leaves the screen, so it can be killed from now on. */
-    fun flush() = waiting.keys.toList().forEach { save(it, 0) }
+    /** The app leaves the screen, so it can be killed from now on. The job ends once every draft is on the disk, or could not be written. */
+    fun flush(): Job {
+        val keys = waiting.keys.toList()
+        keys.forEach { save(it, 0) }
+        return scope.launch {
+            // Again: a later save takes the place of one, and one that goes well starts those that did not.
+            do {
+                val open = keys.mapNotNull { saves[it] }.filter { it.isActive }
+                open.joinAll()
+            } while (open.isNotEmpty())
+        }
+    }
 
     private fun save(key: DraftKey, afterMs: Long) {
         saves.remove(key)?.cancel()
