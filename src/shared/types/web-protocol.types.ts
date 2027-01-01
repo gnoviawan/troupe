@@ -393,6 +393,7 @@ export const WS_COMMAND_CLASSES: Readonly<
   crew_member_let_go: ['command', 'payload'],
   crew_folder_add: ['idempotent', null],
   crew_folder_remove: ['idempotent', null],
+  crew_projects_set: ['idempotent', null],
   crew_group_upsert: ['idempotent', null],
   crew_group_delete: ['idempotent', null],
   crew_group_messages: ['read', null],

@@ -498,7 +498,8 @@ fn start_setup(member: &CrewMember) -> StartSetup<'_> {
 /// agent then opens, or one more app whose tools already run without asking.
 /// The host puts a member that asks in an asking mode, but only on an agent it
 /// knows one of.
-pub(super) fn asks_less(stored: Option<&CrewMember>, member: &CrewMember, rules: &[ApprovalRule]) -> bool {
+/// A project of the whole crew is its own already.
+pub(super) fn asks_less(stored: Option<&CrewMember>, member: &CrewMember, crew: &CrewState) -> bool {
     let allows_all = member.approvals == SubagentApprovals::AllowAll;
     if allows_all && stored.is_none_or(|stored| stored.approvals != SubagentApprovals::AllowAll) {
         return true;
@@ -510,14 +511,12 @@ pub(super) fn asks_less(stored: Option<&CrewMember>, member: &CrewMember, rules:
     if start_mode_counts && stored.is_some_and(|stored| unsets_a_known_mode(start_setup(stored), start_setup(member))) {
         return true;
     }
-    let has_more = |of: fn(&CrewMember) -> &Vec<String>| {
-        of(member).iter().any(|one| stored.is_none_or(|stored| !of(stored).contains(one)))
-    };
-    if has_more(|member| &member.works_in) {
+    let is_new = |one: &String, of: fn(&CrewMember) -> &Vec<String>| stored.is_none_or(|stored| !of(stored).contains(one));
+    if member.works_in.iter().any(|id| is_new(id, |of| &of.works_in) && !crew.projects.contains(id)) {
         return true;
     }
-    let skips_asking = allows_all || rules.iter().any(|rule| rule.enabled && rule.member_id == member.id);
-    skips_asking && has_more(|member| &member.mcp_servers)
+    let skips_asking = allows_all || crew.rules.iter().any(|rule| rule.enabled && rule.member_id == member.id);
+    skips_asking && member.mcp_servers.iter().any(|app| is_new(app, |of| &of.mcp_servers))
 }
 
 /// Where in `crew` the rule for `request` is. A new one is switched off.

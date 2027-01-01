@@ -1,4 +1,5 @@
-//! Inputs and descriptions of the `crew_hand_off` and `crew_look_back` tools.
+//! Inputs and descriptions of the `crew_hand_off`, `crew_look_back` and
+//! `crew_projects` tools.
 
 use rmcp::schemars;
 use serde::{Deserialize, Serialize};
@@ -58,4 +59,22 @@ pub struct LookBackInput {
     /// Only what is older than this time, as an earlier answer gave it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub before: Option<i64>,
+}
+
+pub const PROJECTS_DESCRIPTION: &str = "For Troupe Crew members only: look how the projects are \
+that the user picked for you to know, as they are now. Without input it lists them: folder, \
+branch, how many files changed, and the chats that wait, work or ended in the last 48 hours. With \
+a project it also gives the last answer of each chat, the newest commits, the changed files and \
+the automations that run. It only reads. Read a whole chat with read_chat.";
+
+/// What the agent reads when `crew_projects` outlives its wait.
+pub const PROJECTS_LATE: &str = "The Troupe host did not answer in time. Try again once, or say \
+that you could not look.";
+
+/// Input of `crew_projects`.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, schemars::JsonSchema)]
+pub struct ProjectsInput {
+    /// The name or the id of one project, for all about it. Leave it out for a list of all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
 }
