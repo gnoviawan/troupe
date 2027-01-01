@@ -232,7 +232,7 @@ impl FakeDriver {
                 agent_id: self.agent_id.clone(),
                 session_id: session_id.clone(),
                 role: events::ChunkRole::Agent,
-                content: ContentBlock::Text(agent_client_protocol::schema::v1::TextContent::new(
+                content: ContentBlock::Text(agent_client_protocol::v1::schema::TextContent::new(
                     "chunk",
                 )),
                 message_id: None,

@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use agent_client_protocol::schema::v1::{
+use agent_client_protocol::v1::schema::{
     PermissionOption, RequestPermissionOutcome, ToolCallUpdate, ToolKind,
 };
 use serde_json::json;

@@ -6,7 +6,7 @@
 //! message and one `prompt_complete` per answered turn. [`ReplayImport`] adds
 //! that structure; the driver numbers and persists each step through the relay.
 
-use agent_client_protocol::schema::v1::SessionUpdate;
+use agent_client_protocol::v1::schema::SessionUpdate;
 use serde_json::Value;
 
 use super::DriverState;

@@ -54,7 +54,7 @@ mod read_chat_tests;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use agent_client_protocol::schema::v1::{Plan, PlanEntry, PlanEntryPriority, PlanEntryStatus};
+use agent_client_protocol::v1::schema::{Plan, PlanEntry, PlanEntryPriority, PlanEntryStatus};
 use parking_lot::Mutex;
 use rmcp::schemars;
 use serde::{Deserialize, Serialize};

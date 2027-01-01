@@ -1,6 +1,6 @@
 //! What the agent was told about Troupe, per session (`host_mcp::contract`).
 
-use agent_client_protocol::schema::v1::{ContentBlock, TextContent};
+use agent_client_protocol::v1::schema::{ContentBlock, TextContent};
 
 use super::DriverState;
 use crate::acp::host_mcp::contract::{note, Told};

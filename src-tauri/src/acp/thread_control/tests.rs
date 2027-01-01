@@ -277,7 +277,7 @@ fn an_approval_carries_its_title_and_options_from_the_request() {
 
 #[test]
 fn a_started_chat_keeps_the_projects_own_mcp_servers_and_adds_the_hosts() {
-    let server = |name: &str, command: &str| -> agent_client_protocol::schema::v1::McpServer {
+    let server = |name: &str, command: &str| -> agent_client_protocol::v1::schema::McpServer {
         serde_json::from_value(serde_json::json!({
             "name": name, "command": command, "args": [], "env": []
         }))

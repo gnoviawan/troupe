@@ -6,7 +6,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use agent_client_protocol::schema::v1::{ContentBlock, SessionMode, SessionModeId};
+use agent_client_protocol::v1::schema::{ContentBlock, SessionMode, SessionModeId};
 use tokio::runtime::Handle;
 
 use super::mailbox::TakenBatch;

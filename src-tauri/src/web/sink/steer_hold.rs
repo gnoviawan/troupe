@@ -4,8 +4,7 @@
 //! The agent answers `_session/steering` and then streams the text that
 //! follows the steer. The SDK hands the reply to the waiting task and keeps
 //! dispatching, so those chunks can be numbered before the task records
-//! `user_steer` (`agent-client-protocol` 1.3 never sets the dispatch ack that
-//! `on_receiving_result` documents). While a hold is open, [`WsRelaySink::emit`]
+//! `user_steer`. While a hold is open, [`WsRelaySink::emit`]
 //! parks the session's events here; [`SteerHold::release`] records the steer
 //! (when the agent took it) and then emits the parked events in order. The
 //! window is the steer's round trip. Dropping the guard releases without a

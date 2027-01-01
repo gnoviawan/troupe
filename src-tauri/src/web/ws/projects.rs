@@ -16,7 +16,7 @@ pub(super) struct CreateSessionPayload {
     #[serde(default)]
     cwd: String,
     #[serde(default)]
-    mcp_servers: Vec<agent_client_protocol::schema::v1::McpServer>,
+    mcp_servers: Vec<agent_client_protocol::v1::schema::McpServer>,
     #[serde(default)]
     ephemeral: bool,
     /// Story 8: an ephemeral session the client may later promote to durable
@@ -459,7 +459,7 @@ pub(super) struct LoadResumeSessionPayload {
     /// Absent: connect the chat's saved servers. Present, including `[]`:
     /// connect these. The host plan server is connected either way.
     #[serde(default)]
-    pub(super) mcp_servers: Option<Vec<agent_client_protocol::schema::v1::McpServer>>,
+    pub(super) mcp_servers: Option<Vec<agent_client_protocol::v1::schema::McpServer>>,
 }
 
 pub(super) async fn handle_load_session(

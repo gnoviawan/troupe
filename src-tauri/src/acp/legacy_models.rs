@@ -18,7 +18,7 @@
 //! JSON-RPC ([`send_legacy_set_model`]) because the pinned schema dropped it
 //! (Hermes Agent, for one, advertises and switches models only this way).
 
-use agent_client_protocol::schema::v1::{
+use agent_client_protocol::v1::schema::{
     SessionConfigKind, SessionConfigOption, SessionConfigOptionCategory,
 };
 use agent_client_protocol::{Agent, ConnectionTo, JsonRpcResponse, UntypedMessage};
@@ -170,7 +170,7 @@ pub(crate) async fn send_with_legacy_models<Res: JsonRpcResponse>(
     let value = cx.send_request(message).block_task().await?;
     let agent_elapsed = sent_at.elapsed();
     let legacy = legacy_models_from_value(&value);
-    let response = Res::from_value(&method, value)?;
+    let response = Res::from_json(&method, value)?;
     Ok(WithLegacyModels {
         response,
         legacy,

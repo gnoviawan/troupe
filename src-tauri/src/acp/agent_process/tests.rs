@@ -9,8 +9,8 @@ use std::os::windows::io::AsRawHandle as _;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use agent_client_protocol::schema::v1::{McpServer, McpServerStdio};
-use agent_client_protocol::{Agent, Client, ConnectionTo, LineDirection};
+use agent_client_protocol::v1::schema::{McpServer, McpServerStdio};
+use agent_client_protocol::{Agent, Builder, Client, ConnectionTo, LineDirection};
 
 use super::TreeKillAgent;
 use crate::process_util::test_support::{is_alive, wait_for_exit, KillOnFail, EXIT_TIMEOUT};
@@ -88,8 +88,7 @@ async fn idle_transport_stays_parked_under_a_relinked_waker() {
 async fn dropping_the_connection_kills_the_agent_grandchild() {
     let (agent, mut pid_rx) = fake_agent("Start-Sleep -Seconds 60");
     let connection = tokio::spawn(async move {
-        Client
-            .builder()
+        Builder::new(Client)
             .connect_with(agent, async move |_cx: ConnectionTo<Agent>| {
                 futures::future::pending::<()>().await;
                 Ok(())
@@ -122,12 +121,10 @@ async fn launcher_exit_kills_the_grandchild_and_reports_stderr() {
     let (agent, mut pid_rx) = fake_agent("exit 3");
     let result = tokio::time::timeout(
         PID_TIMEOUT,
-        Client
-            .builder()
-            .connect_with(agent, async move |_cx: ConnectionTo<Agent>| {
-                futures::future::pending::<()>().await;
-                Ok(())
-            }),
+        Builder::new(Client).connect_with(agent, async move |_cx: ConnectionTo<Agent>| {
+            futures::future::pending::<()>().await;
+            Ok(())
+        }),
     )
     .await
     .expect("connection settles after the launcher exits");
@@ -161,17 +158,15 @@ async fn protocol_shutdown_kills_a_launcher_that_ignores_stdin_eof() {
     let (grandchild_tx, grandchild_rx) = tokio::sync::oneshot::channel();
     let result = tokio::time::timeout(
         PID_TIMEOUT,
-        Client
-            .builder()
-            .connect_with(agent, async move |_cx: ConnectionTo<Agent>| {
-                // Wait only until the worker exists, then shut down promptly.
-                let pid = pid_rx
-                    .recv()
-                    .await
-                    .expect("fake agent reported its grandchild");
-                let _ = grandchild_tx.send(pid);
-                Ok(())
-            }),
+        Builder::new(Client).connect_with(agent, async move |_cx: ConnectionTo<Agent>| {
+            // Wait only until the worker exists, then shut down promptly.
+            let pid = pid_rx
+                .recv()
+                .await
+                .expect("fake agent reported its grandchild");
+            let _ = grandchild_tx.send(pid);
+            Ok(())
+        }),
     )
     .await
     .expect("connection settles after protocol shutdown");
@@ -267,18 +262,16 @@ async fn agy_leftovers(exe: &str, agent: TreeKillAgent, settle: Duration) -> usi
     let before = unpack_folders();
     let result = tokio::time::timeout(
         Duration::from_secs(120),
-        Client
-            .builder()
-            .connect_with(agent, async move |cx: ConnectionTo<Agent>| {
-                let request = serde_json::json!({
-                    "protocolVersion": 1,
-                    "clientCapabilities": {},
-                    "clientInfo": {"name": "troupe", "version": "test"}
-                });
-                let message = agent_client_protocol::UntypedMessage::new("initialize", &request)?;
-                cx.send_request(message).block_task().await?;
-                Ok(())
-            }),
+        Builder::new(Client).connect_with(agent, async move |cx: ConnectionTo<Agent>| {
+            let request = serde_json::json!({
+                "protocolVersion": 1,
+                "clientCapabilities": {},
+                "clientInfo": {"name": "troupe", "version": "test"}
+            });
+            let message = agent_client_protocol::UntypedMessage::new("initialize", &request)?;
+            cx.send_request(message).block_task().await?;
+            Ok(())
+        }),
     )
     .await;
     assert!(

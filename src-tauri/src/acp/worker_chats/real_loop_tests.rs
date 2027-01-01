@@ -373,8 +373,8 @@ async fn a_worker_whose_agent_still_runs_a_turn_is_busy_for_send_to_chat() {
         .start_prompt(
             &child_agent,
             child.clone(),
-            vec![agent_client_protocol::schema::v1::ContentBlock::Text(
-                agent_client_protocol::schema::v1::TextContent::new("hang"),
+            vec![agent_client_protocol::v1::schema::ContentBlock::Text(
+                agent_client_protocol::v1::schema::TextContent::new("hang"),
             )],
             None,
             None,

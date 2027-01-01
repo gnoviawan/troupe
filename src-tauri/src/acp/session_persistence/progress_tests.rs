@@ -2,7 +2,7 @@ use super::*;
 use crate::acp::claude_accounts::usage::ClaudeRateLimit;
 use crate::acp::config::{AgentId, SessionId};
 use crate::acp::events::{PlanUpdateEvent, UsageCostEvent, UsageUpdateEvent};
-use agent_client_protocol::schema::v1::{Plan, PlanEntry, PlanEntryPriority, PlanEntryStatus};
+use agent_client_protocol::v1::schema::{Plan, PlanEntry, PlanEntryPriority, PlanEntryStatus};
 use serde_json::json;
 
 const CHAT: &str = "session-1";

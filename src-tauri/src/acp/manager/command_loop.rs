@@ -9,7 +9,8 @@ use super::option_restore::{publish_approval_options, recorded_options};
 use crate::acp::legacy_models::{
     advertises_model_config_option, resolve_models, send_legacy_set_model,
 };
-use agent_client_protocol::schema::v1::PromptResponse;
+use agent_client_protocol::v1::schema::PromptResponse;
+use agent_client_protocol::{JsonRpcMessage as _, JsonRpcResponse as _};
 use futures::future::Either;
 
 use crate::acp::provider_errors::is_oauth_refresh_lock_error;
@@ -105,7 +106,7 @@ pub(super) async fn run_command_loop(
     let (supports_session_close, supports_session_list, api_key_shapes, channel) = match init_outcome {
         Ok(Ok(value)) => {
             let channel = Channel::of(&value);
-            let mut response: InitializeResponse = match serde_json::from_value(value) {
+            let mut response = match InitializeResponse::deserialize(&value) {
                 Ok(response) => response,
                 Err(error) => {
                     let message = format!("initialize response was not valid ACP: {error}");
@@ -126,7 +127,8 @@ pub(super) async fn run_command_loop(
             // id/name/optional description) so the renderer can offer a Sign-in
             // action and call `authenticate(methodId)` before `session/new`.
             // Every advertised method is forwarded; no agent-type filtering.
-            let auth_methods = to_auth_method_infos(&response.auth_methods);
+            let mut auth_methods = to_auth_method_infos(&response.auth_methods);
+            mark_env_var_methods(&mut auth_methods, &value);
             let api_key_shapes: HashMap<String, ApiKeyShape> = auth_methods
                 .iter()
                 .filter_map(|m| Some((m.id.clone(), m.api_key?)))
@@ -1070,7 +1072,7 @@ pub(super) async fn run_command_loop(
                 let task_slot = slot.clone();
                 let req_cx = cx.clone();
                 spawn_request(&cx, slot, async move {
-                    let mut request = agent_client_protocol::schema::v1::ListSessionsRequest::new();
+                    let mut request = agent_client_protocol::v1::schema::ListSessionsRequest::new();
                     if let Some(cwd) = cwd {
                         request = request.cwd(std::path::PathBuf::from(cwd));
                     }
@@ -1215,14 +1217,10 @@ pub(super) async fn run_command_loop(
                                 // A limit message from an earlier turn or failed
                                 // retry attempt is not this attempt's.
                                 turn_state.lock().quota_hits().clear(&session_id.0);
-                                let result = match turn_cx
-                                    .send_request(prompt_request.clone())
-                                    .block_task()
-                                    .await
-                                {
-                                    Ok(response) => {
+                                let result = match send_prompt(&turn_cx, &prompt_request).await {
+                                    Ok((response, raw)) => {
                                         finished_turn = turn_model.map(|model| {
-                                            FinishedTurn::new(turn_agent, model, &response)
+                                            FinishedTurn::new(turn_agent, model, &raw)
                                         });
                                         let quota =
                                             turn_state.lock().quota_hits().take(&session_id.0);
@@ -1902,7 +1900,7 @@ pub(super) async fn run_command_loop(
                 let req_agent_id = agent_id.clone();
                 let req_state = driver_state.clone();
                 spawn_request(&cx, slot, async move {
-                    let mode_id = agent_client_protocol::schema::v1::SessionModeId::new(mode_id);
+                    let mode_id = agent_client_protocol::v1::schema::SessionModeId::new(mode_id);
                     let request = SetSessionModeRequest::new(&session_id, mode_id.clone());
                     let switch = req_state.lock().mode_switches().begin(&session_id.0);
                     let answer = req_cx.send_request(request).block_task().await;
@@ -2466,7 +2464,7 @@ pub(super) fn send_reply<T>(slot: &ReplySlot<T>, value: Result<T, String>) {
     }
 }
 
-/// Typed initialize plus the capabilities SDK 1.3 cannot set: Codex gateway
+/// Typed initialize plus the capabilities set as raw JSON: Codex gateway
 /// auth, prompt suggestions, and (verified Claude and Codex adapters) native
 /// subagent sessions.
 pub(super) fn initialize_message(
@@ -2486,6 +2484,18 @@ pub(super) fn initialize_message(
         auth.insert("gateway".to_string(), serde_json::json!({}));
     }
     UntypedMessage::new("initialize", &value).map_err(|error| error.to_string())
+}
+
+/// The answer to `request`, typed and raw: the schema has no field for the
+/// `usage` some agents add, which telemetry counts.
+async fn send_prompt(
+    cx: &ConnectionTo<Agent>,
+    request: &PromptRequest,
+) -> Result<(PromptResponse, Value), agent_client_protocol::Error> {
+    let message = request.to_untyped_message()?;
+    let method = message.method.clone();
+    let raw = cx.send_request(message).block_task().await?;
+    Ok((PromptResponse::from_json(&method, raw.clone())?, raw))
 }
 
 /// A plan limit becomes a turn error, so the host and the renderer can

@@ -3,7 +3,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use agent_client_protocol::schema::v1::{ContentBlock, TextContent};
+use agent_client_protocol::v1::schema::{ContentBlock, TextContent};
 use serde_json::Value;
 
 use super::super::{ClaudeLimitHandle, CLAUDE_CONFIG_ID, SCHEDULE_FILE};

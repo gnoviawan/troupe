@@ -1,7 +1,7 @@
 use super::*;
 use crate::acp::config::{AgentConfig, SessionId};
 use crate::acp::session_persistence::{SessionPersistence, SessionRegistration};
-use agent_client_protocol::schema::v1::{ListSessionsResponse, ResumeSessionResponse, SessionInfo};
+use agent_client_protocol::v1::schema::{ListSessionsResponse, ResumeSessionResponse, SessionInfo};
 use serde_json::json;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -116,7 +116,7 @@ fn cwd_mismatch_error(
     hinted_dir: Option<&str>,
 ) -> agent_client_protocol::Error {
     let mut err = agent_client_protocol::Error::new(
-        i32::from(agent_client_protocol::ErrorCode::InvalidParams),
+        i32::from(agent_client_protocol::ErrorCode::INVALID_PARAMS),
         format!("Invalid params: session {session_id} does not belong to cwd: {failed_cwd}"),
     );
     if let Some(dir) = hinted_dir {
@@ -153,13 +153,13 @@ fn detect_cwd_mismatch_matches_opencode_shapes_and_ignores_unrelated_errors() {
     );
 
     let wrong_code = agent_client_protocol::Error::new(
-        i32::from(agent_client_protocol::ErrorCode::InternalError),
+        i32::from(agent_client_protocol::ErrorCode::INTERNAL_ERROR),
         "session ses_1 does not belong to cwd: /repo",
     );
     assert_eq!(detect_cwd_mismatch(&wrong_code), None);
 
     let unrelated_param = agent_client_protocol::Error::new(
-        i32::from(agent_client_protocol::ErrorCode::InvalidParams),
+        i32::from(agent_client_protocol::ErrorCode::INVALID_PARAMS),
         "Invalid params: unsupported mcpServer transport",
     )
     .data(json!({ "directory": "/wt" }));

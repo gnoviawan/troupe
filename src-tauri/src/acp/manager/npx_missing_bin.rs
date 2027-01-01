@@ -529,7 +529,7 @@ pub(super) fn npm_reported_cache(config: &AgentConfig, cwd: Option<&Path>) -> Op
 /// the Windows `.cmd` shim resolved.
 #[cfg_attr(test, allow(dead_code))]
 fn query_npm_cache(config: &AgentConfig, cwd: Option<&Path>) -> Option<PathBuf> {
-    use agent_client_protocol::schema::v1::McpServer;
+    use agent_client_protocol::v1::schema::McpServer;
     let probe = AgentConfig {
         config_id: None,
         name: "npm".to_string(),

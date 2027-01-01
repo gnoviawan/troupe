@@ -5,8 +5,8 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use agent_client_protocol::schema::v1::{ErrorCode, McpServer};
-use agent_client_protocol::{Agent, ConnectionTo, JsonRpcRequest};
+use agent_client_protocol::v1::schema::McpServer;
+use agent_client_protocol::{Agent, ConnectionTo, ErrorCode, JsonRpcRequest};
 use serde_json::{json, Value};
 
 use crate::acp::host_mcp::contract::{contract, Told};
@@ -24,7 +24,7 @@ pub(super) enum Channel {
 }
 
 impl Channel {
-    /// Read from the raw `initialize` result: the pinned schema knows neither.
+    /// Read from the raw `initialize` result: the typed one drops Antigravity's key.
     pub(super) fn of(initialized: &Value) -> Self {
         let caps = &initialized["agentCapabilities"];
         if caps["sessionCapabilities"]["systemPrompt"].is_object() {
@@ -114,7 +114,7 @@ pub(super) async fn send_briefed<Req: JsonRpcRequest>(
     let mut briefed = plain.clone();
     briefing.add_to(&mut briefed.params);
     match send_with_legacy_models::<Req::Response>(cx, briefed).await {
-        Err(error) if error.code == ErrorCode::InvalidParams => {
+        Err(error) if error.code == ErrorCode::INVALID_PARAMS => {
             log::warn!(
                 "[acp] {} refused, sent again without the system prompt: {}",
                 plain.method,

@@ -2,7 +2,7 @@
 //! elicitation (Codex device-code sign-in) for the user, and announce when the
 //! host stops holding it. The slot itself is [`crate::acp::session::SignInSlot`].
 
-use agent_client_protocol::schema::v1::{
+use agent_client_protocol::v1::schema::{
     CompleteElicitationNotification, CreateElicitationResponse, ElicitationAction,
     ElicitationUrlMode,
 };

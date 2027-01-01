@@ -32,12 +32,12 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use agent_client_protocol::schema::v1::McpServer;
-use agent_client_protocol::util::internal_error;
+use agent_client_protocol::v1::schema::McpServer;
 use agent_client_protocol::{Client, ConnectTo, LineDirection, Role};
 use futures::future::Either;
 
 mod bounded_lines;
+mod spare_null;
 
 type DebugCallback = Arc<dyn Fn(&str, LineDirection) + Send + Sync + 'static>;
 
@@ -51,7 +51,7 @@ type DebugCallback = Arc<dyn Fn(&str, LineDirection) + Send + Sync + 'static>;
 /// unchanged.
 pub(super) fn apply_stdio_env(
     command: &mut std::process::Command,
-    env: &[agent_client_protocol::schema::v1::EnvVariable],
+    env: &[agent_client_protocol::v1::schema::EnvVariable],
 ) {
     let marked = |marker: &str| env.iter().any(|var| var.name == marker && var.value == "1");
     let codex_marker = crate::acp::codex_agent::STRIP_CODEX_API_CREDENTIALS;
@@ -166,6 +166,10 @@ impl ConnectTo<Client> for TreeKillAgent {
     }
 }
 
+fn internal_error(reason: impl Into<String>) -> agent_client_protocol::Error {
+    agent_client_protocol::Error::internal_error().data(reason.into())
+}
+
 fn timer(duration: Duration) -> std::pin::Pin<Box<tokio::time::Sleep>> {
     Box::pin(tokio::time::sleep(duration))
 }
@@ -174,8 +178,8 @@ fn timer(duration: Duration) -> std::pin::Pin<Box<tokio::time::Sleep>> {
 mod process {
     use std::os::unix::process::CommandExt as _;
 
-    use agent_client_protocol::schema::v1::McpServer;
-    use agent_client_protocol::util::internal_error;
+    use super::internal_error;
+    use agent_client_protocol::v1::schema::McpServer;
     use tokio_util::compat::{Compat, TokioAsyncReadCompatExt as _, TokioAsyncWriteCompatExt as _};
 
     pub(super) type Stdin = Compat<tokio::process::ChildStdin>;
@@ -295,8 +299,8 @@ mod process {
 
 #[cfg(windows)]
 mod process {
-    use agent_client_protocol::schema::v1::McpServer;
-    use agent_client_protocol::util::internal_error;
+    use super::internal_error;
+    use agent_client_protocol::v1::schema::McpServer;
     use tokio_util::compat::{Compat, TokioAsyncReadCompatExt as _, TokioAsyncWriteCompatExt as _};
 
     use crate::process_util::KillOnCloseJob;
@@ -698,7 +702,7 @@ async fn connect(
                 let _ = tx.send(());
             }
         }
-        next
+        next.map(|line| line.map(|line| line.map(spare_null::without_spare_null)))
     }));
 
     let outgoing_sink: std::pin::Pin<
@@ -768,6 +772,8 @@ async fn connect(
 mod bounded_lines_props_tests;
 #[cfg(test)]
 mod bounded_lines_tests;
+#[cfg(test)]
+mod spare_null_tests;
 
 #[cfg(test)]
 mod relinked_waker;

@@ -7,8 +7,8 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use agent_client_protocol::schema::v1::{McpServer, McpServerStdio};
-use agent_client_protocol::{Agent, Client, ConnectionTo, LineDirection};
+use agent_client_protocol::v1::schema::{McpServer, McpServerStdio};
+use agent_client_protocol::{Agent, Builder, Client, ConnectionTo, LineDirection};
 
 use super::TreeKillAgent;
 
@@ -98,8 +98,7 @@ impl Drop for KillOnFail {
 async fn dropping_the_connection_kills_the_agent_grandchild() {
     let (agent, mut pid_rx) = launcher_agent("exec cat");
     let connection = tokio::spawn(async move {
-        Client
-            .builder()
+        Builder::new(Client)
             .connect_with(agent, async move |_cx: ConnectionTo<Agent>| {
                 futures::future::pending::<()>().await;
                 Ok(())
@@ -131,12 +130,10 @@ async fn launcher_exit_kills_the_grandchild_and_reports_stderr() {
     let (agent, mut pid_rx) = launcher_agent("exit 3");
     let result = tokio::time::timeout(
         PID_TIMEOUT,
-        Client
-            .builder()
-            .connect_with(agent, async move |_cx: ConnectionTo<Agent>| {
-                futures::future::pending::<()>().await;
-                Ok(())
-            }),
+        Builder::new(Client).connect_with(agent, async move |_cx: ConnectionTo<Agent>| {
+            futures::future::pending::<()>().await;
+            Ok(())
+        }),
     )
     .await
     .expect("connection settles after the launcher exits");
@@ -170,16 +167,14 @@ async fn protocol_shutdown_kills_a_launcher_that_ignores_stdin_eof() {
     let (grandchild_tx, grandchild_rx) = tokio::sync::oneshot::channel();
     let result = tokio::time::timeout(
         PID_TIMEOUT,
-        Client
-            .builder()
-            .connect_with(agent, async move |_cx: ConnectionTo<Agent>| {
-                let pid = pid_rx
-                    .recv()
-                    .await
-                    .expect("fake launcher reported its grandchild");
-                let _ = grandchild_tx.send(pid);
-                Ok(())
-            }),
+        Builder::new(Client).connect_with(agent, async move |_cx: ConnectionTo<Agent>| {
+            let pid = pid_rx
+                .recv()
+                .await
+                .expect("fake launcher reported its grandchild");
+            let _ = grandchild_tx.send(pid);
+            Ok(())
+        }),
     )
     .await
     .expect("connection settles after protocol shutdown");
@@ -238,11 +233,9 @@ async fn a_failed_protocol_still_lets_the_agent_finish_its_cleanup() {
     let agent = slow_cleanup_agent(&marker).with_exit_grace(Duration::from_secs(8));
     let result = tokio::time::timeout(
         PID_TIMEOUT,
-        Client
-            .builder()
-            .connect_with(agent, async move |_cx: ConnectionTo<Agent>| {
-                Err::<(), _>(agent_client_protocol::Error::internal_error())
-            }),
+        Builder::new(Client).connect_with(agent, async move |_cx: ConnectionTo<Agent>| {
+            Err::<(), _>(agent_client_protocol::Error::internal_error())
+        }),
     )
     .await
     .expect("connection settles after the failed protocol");
@@ -261,9 +254,7 @@ async fn a_clean_shutdown_lets_the_agent_finish_its_cleanup() {
     let agent = slow_cleanup_agent(&marker).with_exit_grace(Duration::from_secs(8));
     let result = tokio::time::timeout(
         PID_TIMEOUT,
-        Client
-            .builder()
-            .connect_with(agent, async move |_cx: ConnectionTo<Agent>| Ok(())),
+        Builder::new(Client).connect_with(agent, async move |_cx: ConnectionTo<Agent>| Ok(())),
     )
     .await
     .expect("connection settles after protocol shutdown");
@@ -283,16 +274,14 @@ async fn an_agent_that_ignores_stdin_eof_is_terminated_after_its_exit_grace() {
     let (grandchild_tx, grandchild_rx) = tokio::sync::oneshot::channel();
     tokio::time::timeout(
         PID_TIMEOUT,
-        Client
-            .builder()
-            .connect_with(agent, async move |_cx: ConnectionTo<Agent>| {
-                let pid = pid_rx
-                    .recv()
-                    .await
-                    .expect("fake launcher reported its grandchild");
-                let _ = grandchild_tx.send(pid);
-                Ok(())
-            }),
+        Builder::new(Client).connect_with(agent, async move |_cx: ConnectionTo<Agent>| {
+            let pid = pid_rx
+                .recv()
+                .await
+                .expect("fake launcher reported its grandchild");
+            let _ = grandchild_tx.send(pid);
+            Ok(())
+        }),
     )
     .await
     .expect("connection settles after protocol shutdown")

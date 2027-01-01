@@ -2,8 +2,8 @@
 //!
 //! # Threading model (the central constraint)
 //!
-//! `agent-client-protocol` 0.12 drives a connection through a scoped
-//! `Client.builder()...connect_with(transport, main_fn)` call: the connection
+//! `agent-client-protocol` drives a connection through a scoped
+//! `Builder::new(Client)...connect_with(transport, main_fn)` call: the connection
 //! and the spawned agent subprocess live only for the duration of `main_fn`.
 //! The connection's background actors run concurrently with `main_fn` and are
 //! driven by a single `block_on`.
@@ -30,7 +30,8 @@ use std::sync::{Arc, LazyLock};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use agent_client_protocol::schema::v1::{
+use agent_client_protocol::schema::ProtocolVersion;
+use agent_client_protocol::v1::schema::{
     AgentCapabilities, AuthMethod, AuthenticateRequest, CancelNotification, CloseSessionRequest,
     ContentBlock, CreateElicitationResponse, DeleteSessionRequest, ElicitationAcceptAction,
     ElicitationAction, ElicitationContentValue, EnvVariable, Implementation, InitializeRequest,
@@ -41,7 +42,6 @@ use agent_client_protocol::schema::v1::{
     SetSessionConfigOptionRequest, SetSessionConfigOptionResponse, SetSessionModeRequest,
     StopReason,
 };
-use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::{Agent, Client, ConnectionTo, LineDirection, UntypedMessage};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -125,6 +125,7 @@ mod timeouts;
 mod turn;
 #[cfg(test)]
 mod race_turn_props_tests;
+mod update_gate;
 mod wire;
 mod worktree_branch;
 
@@ -210,7 +211,7 @@ pub const ACP_SESSION_OWNED_BY_OTHER: &str = "ACP_SESSION_OWNED_BY_OTHER";
 pub struct NewSessionOutcome {
     pub session_id: SessionId,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub modes: Option<agent_client_protocol::schema::v1::SessionModeState>,
+    pub modes: Option<agent_client_protocol::v1::schema::SessionModeState>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub models: Option<SessionModelState>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -3408,7 +3409,7 @@ impl AcpManager {
                         let event = events::ModeUpdateEvent {
                             agent_id: own_id.clone(),
                             session_id,
-                            current_mode_id: agent_client_protocol::schema::v1::SessionModeId::new(mode_id),
+                            current_mode_id: agent_client_protocol::v1::schema::SessionModeId::new(mode_id),
                             available_modes: Vec::new(),
                         };
                         let chat = Some(event.session_id.0.as_str());
@@ -3635,7 +3636,7 @@ impl AcpManager {
         });
         let mut capabilities = AgentCapabilities::default();
         capabilities.session_capabilities.resume =
-            Some(agent_client_protocol::schema::v1::SessionResumeCapabilities::default());
+            Some(agent_client_protocol::v1::schema::SessionResumeCapabilities::default());
         self.agents.lock().insert(
             agent_id,
             AgentEntry {
@@ -3789,7 +3790,7 @@ impl AcpManager {
         });
         let mut capabilities = AgentCapabilities::default();
         capabilities.session_capabilities.resume =
-            Some(agent_client_protocol::schema::v1::SessionResumeCapabilities::default());
+            Some(agent_client_protocol::v1::schema::SessionResumeCapabilities::default());
         self.agents.lock().insert(
             agent_id,
             AgentEntry {
