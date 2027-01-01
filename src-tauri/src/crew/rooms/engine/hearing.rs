@@ -203,8 +203,11 @@ impl RoomsEngine {
     }
 
     /// Has the lead answer the messages that everybody passed on, or who heard
-    /// them when nobody leads the group any more.
+    /// them when nobody leads the group any more. Clients get that turn in one change
+    /// with the ends of the others, so a talk never goes down to no row for a moment.
     pub(super) fn see_to_answers(&self, crew: &CrewState) -> rusqlite::Result<()> {
+        // Who ends the last turn at the same moment sends that end after this.
+        let _answering = self.answering.lock();
         let messages = self.store.heard_by_all()?;
         for heard in &messages {
             let Some(first) = heard.first() else {
@@ -217,7 +220,11 @@ impl RoomsEngine {
                 .and_then(|id| target(crew, id).ok());
             let member = lead.or_else(|| heard.iter().find_map(|turn| still_there(crew, turn)));
             if let Some(turn) = self.store.queue_answer(first, member)? {
-                self.queued(&turn);
+                log_turn("queued", &turn);
+                let mut changed = heard.clone();
+                changed.push(turn);
+                self.send_turns(&changed);
+                self.wake();
             }
         }
         if !messages.is_empty() {

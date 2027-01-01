@@ -637,7 +637,7 @@ Groups arrive with the crew. Nothing is read for them at boot. Snapshot scenes: 
 
 What holds, and where it is decided (`crew/rooms`):
 
-- Somebody always answers. When everybody passed, or couldn't begin, the lead gets one turn that has to answer. It comes once for a message, also after a restart, and not when the person pressed Stop or took the message back.
+- Somebody always answers. When everybody passed, or couldn't begin, the lead gets one turn that has to answer. It comes once for a message, also after a restart, and not when the person pressed Stop or took the message back. A client gets it in the same change as the last `quiet: true`, so a long talk doesn't move up and down by a row.
 - At most 8 teammates hear a message at once: the lead, then those whose name stands in the words, then the group's order. The others read it with their next turn.
 - Who works in one other place hears it too, and decides like everybody else: a teammate knows what is said in the group while they are busy. Only who can't begin is left out, and reads it with their next turn: who works in this very chat, works in two places already, does one thing at a time and is busy, or is paused. Who only waits for a free place on the computer stays in the queue. All but the lead leave one place free there, so what a person asks somebody for never waits for them.
 - A message that names somebody goes to them alone. A routine's message, work that is handed on and what teammates answer make nobody else hear: there are no chains.

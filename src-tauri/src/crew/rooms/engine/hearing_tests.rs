@@ -172,6 +172,49 @@ async fn when_everybody_passes_the_lead_gets_it_once_more_and_has_to_answer() {
     assert_eq!(host.ordinary().len(), 1);
 }
 
+/// A client draws no row for a quiet turn. So the lead's own turn is there as soon
+/// as all the others are quiet, or a long talk would move up and down again.
+#[tokio::test]
+async fn the_leads_own_turn_comes_in_one_change_with_the_last_pass() {
+    let host = talk_on(8, &["ana", "ben", "cleo"]).await;
+    let (_, mut ana_ends) = host.holding("ana", 2);
+    let (_, mut ben_ends) = host.holding("ben", 1);
+    host.agent("cleo", vec![FakeTurn::Fail("no".to_string())]);
+    let (out, mut frames) = outbound_channel(64, 15);
+    let scope = watch::group_scope(GROUP);
+    let watches = host.relay.watches();
+    watches
+        .subscribe(WatchKind::Crew, &scope, &out, || Value::Null)
+        .unwrap();
+    let turns = host.send("Who knows?", &[]);
+    host.replies(&turns[1], &mut ben_ends, PASS).await;
+    host.replies(&turns[0], &mut ana_ends, PASS).await;
+    let due = host.lead_has_to_answer().await;
+
+    let mut shown: HashMap<String, Value> = HashMap::new();
+    let mut is_told = false;
+    while !is_told {
+        let frame = tokio::time::timeout(ROUND, frames.recv()).await.unwrap();
+        let Some(Outbound::Watch(frame)) = frame else {
+            continue;
+        };
+        for entry in frame.delta_value().into_iter().flat_map(|delta| {
+            let entries = delta["entries"].as_array();
+            entries.cloned().unwrap_or_default()
+        }) {
+            shown.insert(entry["id"].as_str().unwrap().to_string(), entry);
+        }
+        let is_quiet = |turn: &Turn| {
+            let entry = shown.get(&turn.id);
+            entry.is_some_and(|entry| entry["quiet"] == true)
+        };
+        is_told = shown.contains_key(&due.id);
+        assert_eq!(is_told, turns.iter().all(is_quiet));
+    }
+    release(&mut ana_ends);
+    host.settled(&due.request_id).await;
+}
+
 /// One host stops while Ben works and Ana waits.
 #[tokio::test]
 async fn a_host_that_stopped_in_between_has_the_lead_answer_once() {

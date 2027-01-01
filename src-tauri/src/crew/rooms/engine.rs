@@ -141,6 +141,8 @@ pub struct RoomsEngine {
     questions: Mutex<()>,
     /// Held to give late work its entry.
     showing: Mutex<()>,
+    /// Held from the last end on a message that all heard until what follows is sent.
+    answering: Mutex<()>,
     prompts: Mutex<in_chat::Prompts>,
     /// The turns a stopped host left running have ended.
     open: AtomicBool,
@@ -205,6 +207,7 @@ impl RoomsEngine {
             resolve,
             questions: Mutex::default(),
             showing: Mutex::default(),
+            answering: Mutex::default(),
             prompts: Mutex::default(),
             open: AtomicBool::new(false),
             due: Arc::default(),
@@ -595,6 +598,17 @@ impl RoomsEngine {
 
     /// Sends turns that changed to the watchers of their groups.
     fn send_changes(&self, turns: &[Turn]) {
+        let has_heard = |turn: &Turn| turn.may_pass && turn.finished_at.is_some();
+        if turns.iter().any(has_heard) {
+            if let Err(error) = self.see_to_answers(&self.crew.state()) {
+                // The next look at the queue tries again.
+                log::warn!("[crew-rooms] the lead's turn was not saved: {error}");
+            }
+        }
+        self.send_turns(turns);
+    }
+
+    fn send_turns(&self, turns: &[Turn]) {
         if turns.is_empty() {
             return;
         }
