@@ -212,9 +212,9 @@ fn the_project_choices_keep_their_words_inside_the_card() {
 fn the_welcome_appearance_track_sets_the_theme() {
     let mut rt = welcome((1280.0, 800.0));
     crate::tests::tap(&mut rt, "onboarding-appearance/1");
-    assert_eq!(rt.state.settings.get("appearanceMode"), &json!("light"));
+    assert_eq!(rt.state.look_value("appearanceMode"), json!("light"));
     crate::tests::tap(&mut rt, "onboarding-appearance/0");
-    assert_eq!(rt.state.settings.get("appearanceMode"), &json!("dark"));
+    assert_eq!(rt.state.look_value("appearanceMode"), json!("dark"));
 }
 
 #[test]
