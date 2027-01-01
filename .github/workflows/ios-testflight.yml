@@ -154,12 +154,23 @@ jobs:
           done
           exit 1
 
+      # It has 7 GB and three cores. The compiler lives in Gradle's process, and Spotlight took more than a core.
+      - name: Give Gradle the Mac
+        run: |
+          sudo mdutil -a -i off
+          mkdir -p ~/.gradle
+          echo "org.gradle.jvmargs=-Xmx5g -XX:+UseParallelGC -Dfile.encoding=UTF-8" >> ~/.gradle/gradle.properties
+
       - name: Archive
         env:
           BUILD_NUMBER: ${{ needs.plan.outputs.build-number || format('{0}.{1}', github.run_number, github.run_attempt) }}
         run: |
           apps/ios/testflight/archive.sh "$BUILD_NUMBER" "$RUNNER_TEMP/archive"
           tar -czf "$RUNNER_TEMP/archive.tar.gz" -C "$RUNNER_TEMP/archive" Troupe.xcarchive declared.json
+
+      # Apple refuses such an app after the upload. Without this step's yes there is no artifact and no upload job.
+      - name: Privacy file
+        run: python3 apps/ios/ci/privacy.py "$RUNNER_TEMP/archive/Troupe.xcarchive/Products/Applications/Troupe.app"
 
       - name: Keep the archive for the upload
         uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
