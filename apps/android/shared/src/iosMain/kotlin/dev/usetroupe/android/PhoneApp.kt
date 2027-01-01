@@ -76,10 +76,16 @@ object PhoneApp {
 
     fun hidden() {
         services.foreground.setForeground(false)
-        // iOS can stop the app as soon as this returns, and the draft is written after it.
+        // iOS can stop the app as soon as this returns, and the drafts are written after it.
         val time = BackgroundTime()
-        graph.drafts?.flush()
-        scope.launch { time.use { delay(2.seconds) } }
+        val written = graph.drafts?.flush()
+        scope.launch {
+            time.use {
+                // For the computers, which hear that the app is gone.
+                delay(2.seconds)
+                written?.join()
+            }
+        }
     }
 }
 

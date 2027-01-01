@@ -34,12 +34,10 @@ private const val SOME_BYTES = "application/octet-stream"
  * file in a cloud comes to the phone when it is opened, so one that is refused for those is never fetched.
  */
 internal class PickedUrl(private val url: NSURL, name: String? = null, private val fetch: FileFetch = Coordinated) : PickedFile {
-    private val says: Map<Any?, *> = url.resourceValuesForKeys(listOf(NSURLContentTypeKey, NSURLFileSizeKey), error = null).orEmpty()
-
     override val name: String? = name ?: url.lastPathComponent
-    override val size: Long? = (says[NSURLFileSizeKey] as? NSNumber)?.longLongValue
+    override val size: Long? = (says(NSURLFileSizeKey) as? NSNumber)?.longLongValue
 
-    private val type = says[NSURLContentTypeKey] as? UTType
+    private val type = says(NSURLContentTypeKey) as? UTType
     private val picture: PictureFile? by lazy { open(PictureFile::at) }
 
     /**
@@ -74,6 +72,9 @@ internal class PickedUrl(private val url: NSURL, name: String? = null, private v
             override fun jpeg(maxEdge: Int, quality: Int): ByteArray? = file.jpeg(maxEdge, quality)
         }
     }
+
+    /** One at a time, since iOS says nothing at all when it cannot say one of them. */
+    private fun says(key: String?): Any? = url.resourceValuesForKeys(listOf(key), error = null)?.get(key)
 
     private fun <T> open(read: (NSURL) -> T?): T? {
         var got: T? = null
