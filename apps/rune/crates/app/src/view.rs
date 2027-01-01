@@ -483,7 +483,7 @@ fn editor_body(s: &State, t: &'static Tokens, tab: &model::workspace::Tab, phone
 /// The macOS translucent sidebar is on, without Glass, which covers it. The window is
 /// transparent; only this rail lets the desktop through.
 fn glass_rail(s: &State) -> bool {
-    cfg!(target_os = "macos") && !ui::glass::on() && s.settings.get("translucentRail") == &Value::Bool(true)
+    cfg!(target_os = "macos") && !ui::glass::on() && s.look_value(crate::look::TRANSLUCENT_RAIL) == Value::Bool(true)
 }
 
 /// The window's ground under glass: the system's material, the theme's tint over it, and the wash

@@ -311,6 +311,7 @@ fn restarting(s: &State, t: &Tokens) -> El {
                     text("The server is coming back on its new address. You'll be taken there automatically — this usually takes a few seconds.")
                         .font(TEXT_SM)
                         .color(c.muted_foreground)
+                        .align(rune::Align::Center)
                         .wrap()
                         .w_full(),
                 ),
@@ -321,6 +322,7 @@ fn restarting(s: &State, t: &Tokens) -> El {
             text("This is taking longer than usual. You can open the new address yourself — this page keeps trying too.")
                 .font(TEXT_SM)
                 .color(c.muted_foreground)
+                .align(rune::Align::Center)
                 .wrap()
                 .w_full(),
         );
@@ -395,6 +397,7 @@ fn token_gate(s: &State, t: &'static Tokens, phone: bool) -> El {
                     text("This Troupe server requires a token. Paste the token from your bootstrap link or server console.")
                         .font(TEXT_SM)
                         .color(c.muted_foreground)
+                        .align(rune::Align::Center)
                         .wrap()
                         .w_full(),
                 ),
@@ -536,8 +539,11 @@ fn step_dots(t: &Tokens, index: usize) -> El {
         .child(text(format!("Step {} of {}", index + 1, setup::STEPS.len())).font(TEXT_XS).color(c.muted_foreground))
 }
 
+/// `ONBOARDING_TITLE_CLASS`: 24/28 with -0.015em tracking.
+const ONBOARDING_TITLE: rune::TextStyle = rune::TextStyle { tracking: -0.36, ..sans(24.0, 400.0, 28.0) };
+
 fn title(t: &Tokens, words: &str) -> El {
-    text(words.to_owned()).font(sans(24.0, 400.0, 28.0)).color(t.colors.foreground).role("heading")
+    text(words.to_owned()).font(ONBOARDING_TITLE).wrap().color(t.colors.foreground).role("heading")
 }
 
 pub(crate) fn touch(button: El, phone: bool) -> El {
@@ -623,8 +629,10 @@ fn project(s: &State, t: &'static Tokens, phone: bool) -> El {
             .child(row().size(32.0, 32.0).radius(8.0).fill(c.muted).center().child(icon(glyph(name), 16.0).color(c.foreground.alpha(0.8))))
             .child(
                 col()
-                    .child(text(title.to_owned()).font(TEXT_XS_MEDIUM).color(c.foreground))
-                    .child(text(detail.to_owned()).font(TEXT_XS).color(c.muted_foreground)),
+                    .w_full()
+                    .min_w(0.0)
+                    .child(text(title.to_owned()).font(TEXT_XS_MEDIUM).color(c.foreground).wrap().w_full())
+                    .child(text(detail.to_owned()).key("detail").font(TEXT_XS).color(c.muted_foreground).wrap().w_full()),
             )
     };
     // A project created from this step is the pick (`PickedProject`); Continue lands in it.

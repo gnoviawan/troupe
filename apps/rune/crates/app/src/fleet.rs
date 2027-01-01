@@ -123,6 +123,7 @@ impl State {
     pub(crate) fn focus(&mut self, mut incoming: State) {
         self.trade_window(&mut incoming);
         incoming.fleet = std::mem::take(&mut self.fleet);
+        incoming.share_look(self);
         let outgoing = std::mem::replace(self, incoming);
         // The account may have changed while this computer was parked. Its composer offers the
         // account's repositories of now, and drops a launch target the account no longer has.
@@ -263,6 +264,7 @@ impl State {
         // The window's storage, and the native notification preference `push_start` reads
         // from it for the shown host.
         fresh.push.store = self.push.store.clone();
+        fresh.share_look(self);
         fresh.push_load_native_prefs();
         // The window fields are lent while the links start: the route race reads the
         // saved hosts.
