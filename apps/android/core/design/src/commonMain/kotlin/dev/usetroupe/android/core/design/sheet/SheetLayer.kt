@@ -98,7 +98,9 @@ fun SheetLayer(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val overlays = remember(focus) { OpenOverlays(focus) }
     val scrims = remember { PageScrims() }
     Box(modifier.fillMaxSize()) {
-        CompositionLocalProvider(LocalOpenOverlays provides overlays, LocalPageScrims provides scrims, content = content)
+        CompositionLocalProvider(LocalOpenOverlays provides overlays, LocalPageScrims provides scrims) {
+            Beneath(covered = { overlays.list.isNotEmpty() }, content)
+        }
         DrawOverlays(overlays)
     }
 }
@@ -108,7 +110,9 @@ private fun DrawOverlays(overlays: OpenOverlays) {
     // A copy: one that is drawn here can open another.
     overlays.list.toList().forEach { overlay ->
         // By its place and not by the object, so what is saved in it is found again.
-        key(overlay.place) { DrawOverlay(overlay) }
+        key(overlay.place) {
+            Beneath(covered = { overlays.list.lastOrNull() !== overlay }) { DrawOverlay(overlay) }
+        }
     }
 }
 

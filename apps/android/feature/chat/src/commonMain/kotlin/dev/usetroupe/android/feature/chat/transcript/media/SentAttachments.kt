@@ -199,7 +199,10 @@ private fun VisualTile(attachment: SentAttachment, lone: Boolean, place: String?
     val bitmap = clip?.poster ?: (image as? MediaImageState.Ready)?.bitmap
     val failure = clip?.failure ?: (image as? MediaImageState.Failed)?.why
     val away = failure == MediaFailure.Away
-    if (!video && failure != null && !away) return FileCard(attachment.name, "image/*", onClick = null, onLongPress = null)
+    if (image is MediaImageState.Failed && !away) {
+        val why = mediaFailureText("It", image.why).takeIf { image.opens }
+        return FileCard(attachment.name, "image/*", onClick = onClick.takeIf { image.opens }, onLongPress.takeIf { image.opens }, why)
+    }
     val label = if (away) mediaFailureText(attachment.name, MediaFailure.Away, plays = video) else if (video) "Video: ${attachment.name}" else attachment.name
     Box(
         (if (lone) Modifier.widthIn(max = LoneWidth).fillMaxWidth().aspectRatio(rememberAspect(item.url, bitmap)) else Modifier.size(TileSize))
@@ -238,10 +241,10 @@ private fun rememberAspect(url: String, bitmap: ImageBitmap?): Float {
     return aspect
 }
 
-/** A file by name and kind; a tap opens its text where [onClick] is set. */
+/** A file by name and kind, or [why] it is not shown; a tap opens its text where [onClick] is set. */
 @Composable
-private fun FileCard(name: String, mimeType: String?, onClick: (() -> Unit)?, onLongPress: (() -> Unit)?) {
-    val kind = fileKind(name, mimeType)
+private fun FileCard(name: String, mimeType: String?, onClick: (() -> Unit)?, onLongPress: (() -> Unit)?, why: String? = null) {
+    val kind = why ?: fileKind(name, mimeType)
     AttachmentCard(
         icon = fileGlyph(mimeType),
         name = name,

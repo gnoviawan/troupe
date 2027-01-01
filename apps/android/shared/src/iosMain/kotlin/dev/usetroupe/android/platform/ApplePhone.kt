@@ -16,16 +16,18 @@ import platform.UIKit.UIApplicationOpenSettingsURLString
 import platform.UIKit.UIPasteboard
 import platform.UIKit.UIPasteboardOptionExpirationDate
 import platform.UIKit.UIPasteboardOptionLocalOnly
+import platform.UIKit.UIUserInterfaceStyle
 import platform.UIKit.UIViewController
 import platform.UIKit.UIWindow
 import platform.darwin.NSObject
 
-/** [Phone] around the controller that fills the window. [show] says a line, [theme] takes the two halves of [Phone.followTheme]. */
+/** [Phone] around the controller that fills the window. [show] says a line, [theme] takes the bars of [Phone.followTheme]. */
 internal class ApplePhone(
     private val controller: UIViewController,
     private val show: (String) -> Unit,
     private val theme: (darkStatusBar: Boolean, darkNavigationBar: Boolean) -> Unit,
 ) : Phone {
+    private var style = UIUserInterfaceStyle.UIUserInterfaceStyleUnspecified
     private var signIn: ASWebAuthenticationSession? = null
 
     override fun copy(text: String, secret: Boolean) {
@@ -42,7 +44,13 @@ internal class ApplePhone(
     override fun pastedText(): String? = UIPasteboard.generalPasteboard.string?.takeIf { it.isNotBlank() }
 
     override fun share(text: String) {
-        controller.presentViewController(UIActivityViewController(listOf(text), applicationActivities = null), animated = true, completion = null)
+        present(UIActivityViewController(listOf(text), applicationActivities = null))
+    }
+
+    /** A page of the system stands over the app's and has the phone's theme, its keyboard too, unless it is told. */
+    private fun present(page: UIViewController) {
+        page.overrideUserInterfaceStyle = style
+        controller.presentViewController(page, animated = true, completion = null)
     }
 
     /** The viewer offers neither yet. */
@@ -82,7 +90,10 @@ internal class ApplePhone(
         signIn = null
     }
 
-    override fun followTheme(darkStatusBar: Boolean, darkNavigationBar: Boolean) = theme(darkStatusBar, darkNavigationBar)
+    override fun followTheme(dark: Boolean, darkStatusBar: Boolean, darkNavigationBar: Boolean) {
+        style = if (dark) UIUserInterfaceStyle.UIUserInterfaceStyleDark else UIUserInterfaceStyle.UIUserInterfaceStyleLight
+        theme(darkStatusBar, darkNavigationBar)
+    }
 
     private val anchor = object : NSObject(), ASWebAuthenticationPresentationContextProvidingProtocol {
         override fun presentationAnchorForWebAuthenticationSession(session: ASWebAuthenticationSession): ASPresentationAnchor =

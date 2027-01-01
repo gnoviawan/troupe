@@ -4,18 +4,40 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.unit.IntSize
 import kotlin.math.abs
+import kotlin.math.sqrt
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.cinterop.ByteVar
+import kotlinx.cinterop.interpretCPointer
+import kotlinx.cinterop.readBytes
 import org.jetbrains.skia.Bitmap
+import org.jetbrains.skia.Canvas
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
+import org.jetbrains.skia.Paint
+import org.jetbrains.skia.Rect
+import platform.CoreFoundation.CFDataCreateMutable
+import platform.CoreFoundation.CFDataGetBytePtr
+import platform.CoreFoundation.CFDataGetLength
+import platform.CoreFoundation.CFRelease
+import platform.CoreFoundation.CFStringRef
+import platform.CoreGraphics.CGBitmapContextCreate
+import platform.CoreGraphics.CGBitmapContextCreateImage
+import platform.CoreGraphics.CGColorSpaceCreateDeviceRGB
+import platform.CoreGraphics.CGImageAlphaInfo
+import platform.CoreGraphics.kCGBitmapByteOrder32Little
+import platform.Foundation.CFBridgingRetain
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSTemporaryDirectory
 import platform.Foundation.NSUUID
+import platform.ImageIO.CGImageDestinationAddImage
+import platform.ImageIO.CGImageDestinationCreateWithData
+import platform.ImageIO.CGImageDestinationFinalize
 
 /** As much of a file as the app has when it asks for the shape of a picture. */
 private const val HEAD_BYTES = 64 * 1024
@@ -90,6 +112,107 @@ class PicturesOnIphoneTest {
         assertNull(decodeSampledImage(byteArrayOf(1, 2, 3), 64))
         assertNull(decodeSampledImage(ByteArray(0), 64))
         assertNull(pictureSize("words".encodeToByteArray()))
+    }
+
+    /** A kind of picture file, and the most pixels the app shows of it: null where this test makes none that large. */
+    private class Kind(val name: String, val most: Long?, val file: (width: Int, height: Int) -> ByteArray?)
+
+    private val kinds = listOf(
+        Kind("PNG", null) { width, height -> painted(width, height, "public.png") },
+        Kind("JPEG", null) { width, height -> painted(width, height, "public.jpeg") },
+        Kind("JPEG of one scan", MOST_STREAMED_PIXELS) { width, height -> flatJpeg(width, height, progressive = false, listOf(listOf(1, 2, 3))) },
+        Kind("JPEG with a scan for each colour", MOST_PIXELS) { width, height -> flatJpeg(width, height, progressive = false, listOf(listOf(1), listOf(2), listOf(3))) },
+        Kind("progressive JPEG", MOST_PIXELS) { width, height -> flatJpeg(width, height, progressive = true, listOf(listOf(1, 2, 3))) },
+        Kind("progressive JPEG of four colours", MOST_PIXELS) { width, height -> flatJpeg(width, height, progressive = true, listOf(listOf(1, 2, 3, 4))) },
+        Kind("WebP", MOST_PIXELS) { width, height -> painted(width, height, "org.webmproject.webp") },
+        Kind("GIF", MOST_PIXELS) { width, height -> painted(width, height, "com.compuserve.gif") },
+        Kind("HEIC", MOST_PIXELS) { width, height -> painted(width, height, "public.heic") },
+    )
+
+    /** The app has room for that much, and the loader unpacks two at a time. */
+    @Test
+    fun theLargestPictureOfEachKindFitsInMemoryAndALargerOneIsRefused() {
+        val room = 600L
+        val wrong = mutableListOf<String>()
+        fun says(line: String, isRight: Boolean) {
+            println(line)
+            if (!isRight) wrong += line
+        }
+        for (kind in kinds) {
+            val side = sqrt((kind.most ?: MOST_PIXELS).toDouble()).toInt()
+            val file = kind.file(side, side)
+            if (file == null) {
+                println("${kind.name}: this system writes none")
+                continue
+            }
+            for (small in listOf(1024, 2048)) {
+                val (picture, peak) = memoryOf { decodePicture(file, small) }
+                val drawn = picture?.let { "${it.width} x ${it.height}" }
+                says("${kind.name}, $side x $side, ${file.size shr 10} KB, drawn as $drawn: ${peak shr 20} MB, and the app has room for $room", drawn == "$small x $small" && peak shr 20 < room)
+            }
+            if (kind.most == null) continue
+            val larger = assertNotNull(kind.file(side + 1, side))
+            val isRefused = isTooLargeToUnpack(larger) && decodePicture(larger, 1024) == null
+            says("${kind.name}, ${side + 1} x $side, which says ${pictureSize(larger)}: ${if (isRefused) "refused" else "not refused"} as too large", isRefused)
+        }
+        assertTrue(wrong.isEmpty(), wrong.joinToString("\n"))
+    }
+
+    @Test
+    fun whatIsNoPictureIsNotTooLarge() = assertFalse(isTooLargeToUnpack("words".encodeToByteArray()))
+
+    /**
+     * A JPEG of one colour in every pixel, by hand, since ImageIO chooses the kind it writes. [scans] has the colours of
+     * each scan. Every block is one or two bits that are 0.
+     */
+    private fun flatJpeg(width: Int, height: Int, progressive: Boolean, scans: List<List<Int>>): ByteArray {
+        val colours = scans.flatten().sorted()
+        val blocks = ((width + 7) / 8) * ((height + 7) / 8)
+        fun two(number: Int) = listOf(number shr 8, number and 0xFF)
+        fun part(marker: Int, body: List<Int>) = (listOf(0xFF, marker) + two(body.size + 2) + body).map { it.toByte() }.toByteArray()
+        fun scan(of: List<Int>, from: Int, to: Int, bits: Int) =
+            part(0xDA, listOf(of.size) + of.flatMap { listOf(it, 0) } + listOf(from, to, 0)) + ByteArray((blocks * of.size * bits + 7) / 8)
+        fun codes(table: Int) = part(0xC4, listOf(table, 1) + List(16) { 0 })
+        val name = if (colours.size == 4) part(0xEE, "Adobe".map { it.code } + listOf(0, 100, 0, 0, 0, 0, 0)) else part(0xE0, "JFIF".map { it.code } + listOf(0, 1, 1, 0, 0, 1, 0, 1, 0, 0))
+        val frame = part(if (progressive) 0xC2 else 0xC0, listOf(8) + two(height) + two(width) + colours.size + colours.flatMap { listOf(it, 0x11, 0) })
+        val parts = listOf(part(0xDB, listOf(0) + List(64) { 1 }), frame, codes(0x00), codes(0x10)) +
+            (if (progressive) scans.map { scan(it, 0, 0, bits = 1) } + colours.map { scan(listOf(it), 1, 63, bits = 1) } else scans.map { scan(it, 0, 63, bits = 2) })
+        return parts.fold(byteArrayOf(-1, 0xD8.toByte()) + name) { file, part -> file + part } + byteArrayOf(-1, 0xD9.toByte())
+    }
+
+    /** A thousand bars of any colour, as a file of that type. Null where this system cannot write one. */
+    private fun painted(width: Int, height: Int, type: String): ByteArray? {
+        val bitmap = Bitmap().apply { allocN32Pixels(width, height, opaque = true) }
+        try {
+            val colours = Random(1)
+            Canvas(bitmap).apply {
+                clear(0xFFFFFFFF.toInt())
+                repeat(1000) { drawRect(Rect.makeXYWH(0f, it * height / 1000f, width * colours.nextFloat(), height / 1000f), Paint().apply { color = colours.nextInt() or (0xFF shl 24) }) }
+            }
+            if (type == "org.webmproject.webp") return Image.makeFromBitmap(bitmap).encodeToData(EncodedImageFormat.WEBP)?.bytes
+            return written(bitmap, type)
+        } finally {
+            bitmap.close()
+        }
+    }
+
+    private fun written(bitmap: Bitmap, type: String): ByteArray? {
+        val pixels = assertNotNull(bitmap.peekPixels())
+        val space = CGColorSpaceCreateDeviceRGB()
+        val order = CGImageAlphaInfo.kCGImageAlphaNoneSkipFirst.value or kCGBitmapByteOrder32Little
+        val canvas = CGBitmapContextCreate(interpretCPointer<ByteVar>(pixels.addr), bitmap.width.toULong(), bitmap.height.toULong(), 8u, pixels.rowBytes.toULong(), space, order)
+        val image = CGBitmapContextCreateImage(canvas)
+        val data = CFDataCreateMutable(null, 0)
+        val name = CFBridgingRetain(type) as CFStringRef?
+        val file = CGImageDestinationCreateWithData(data, name, 1u, null)
+        try {
+            if (file == null) return null
+            CGImageDestinationAddImage(file, image, null)
+            if (!CGImageDestinationFinalize(file)) return null
+            return CFDataGetBytePtr(data)?.readBytes(CFDataGetLength(data).toInt())
+        } finally {
+            listOf(file, name, data, image, canvas, space).forEach { if (it != null) CFRelease(it) }
+        }
     }
 
     /** 32 bytes can name a picture of a gigabyte. */

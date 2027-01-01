@@ -59,7 +59,7 @@ fun AppRoot(
 ) {
     val dark = graph.appearance.mode.collectAsStateWithLifecycle().value.isDark(phoneIsDark)
     val darkBars = remember { DarkBars() }
-    LaunchedEffect(dark, darkBars.status, darkBars.navigation) { phone.followTheme(dark || darkBars.status, dark || darkBars.navigation) }
+    LaunchedEffect(dark, darkBars.status, darkBars.navigation) { phone.followTheme(dark, dark || darkBars.status, dark || darkBars.navigation) }
     TroupeTheme(dark = dark) {
         val vms = appViewModels(graph, services, noticeTaps)
         LaunchedEffect(vms.connectors, dark) { vms.connectors.follow(dark) }
