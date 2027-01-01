@@ -125,7 +125,7 @@ data class LauncherUiState(
  * worktree, and a picked worktree for an existing one.
  */
 fun canLaunch(state: LauncherUiState): Boolean {
-    if (!state.enabled || !state.agentReady || state.draft.isBlank) return false
+    if (!state.enabled || !state.agentReady || state.draft.isBlank || state.assist.local.adding.isNotEmpty()) return false
     val ws = state.workspace ?: return true
     return when (ws.mode) {
         WorkspaceMode.Current -> true

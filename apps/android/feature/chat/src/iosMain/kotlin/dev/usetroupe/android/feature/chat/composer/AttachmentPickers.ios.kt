@@ -1,6 +1,7 @@
 package dev.usetroupe.android.feature.chat.composer
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -8,8 +9,10 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.uikit.LocalUIViewController
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.feature.chat.ioDispatcher
+import kotlin.coroutines.resume
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import platform.AVFoundation.AVAuthorizationStatusAuthorized
 import platform.AVFoundation.AVAuthorizationStatusNotDetermined
@@ -47,7 +50,7 @@ import platform.darwin.NSObject
 /**
  * The system's own pages behind the rows: the photo picker and the document picker, which run outside of the app
  * and need no permission, and the camera, which asks at its first tap. The read runs off the main thread and
- * comes back as [AssistEvent.Attach] or [AssistEvent.Refused].
+ * comes back through [Picks], since a photo or a file can still be in a cloud.
  */
 @Composable
 internal actual fun rememberAttachmentPickers(onAssist: (AssistEvent) -> Unit): (AttachSource) -> Unit {
@@ -55,13 +58,12 @@ internal actual fun rememberAttachmentPickers(onAssist: (AssistEvent) -> Unit): 
     val scope = rememberCoroutineScope()
     val assist by rememberUpdatedState(onAssist)
     val dark by rememberUpdatedState(TroupeTheme.colors.isDark)
-    return remember(page) {
-        val pickers = Pickers(page, scope, isDark = { dark }) { assist(it) }
-        pickers::open
-    }
+    val pickers = remember(page) { Pickers(page, scope, isDark = { dark }) { assist(it) } }
+    DisposableEffect(pickers) { onDispose { pickers.close() } }
+    return pickers::open
 }
 
-/** The system's pages do not hold whom they answer, so the composer does. */
+/** The system's pages do not hold whom they answer, so the composer does, and takes them with it when it goes. */
 private class Pickers(
     private val page: UIViewController,
     private val scope: CoroutineScope,
@@ -72,6 +74,8 @@ private class Pickers(
     UIDocumentPickerDelegateProtocol,
     UIImagePickerControllerDelegateProtocol,
     UINavigationControllerDelegateProtocol {
+    private val picks = Picks(scope, onAssist)
+    private var shown: UIViewController? = null
 
     fun open(source: AttachSource) = when (source) {
         AttachSource.Photo -> openPhotos()
@@ -117,15 +121,25 @@ private class Pickers(
     private fun show(picker: UIViewController) {
         picker.overrideUserInterfaceStyle = if (isDark()) UIUserInterfaceStyle.UIUserInterfaceStyleDark else UIUserInterfaceStyle.UIUserInterfaceStyleLight
         page.presentViewController(picker, animated = true, completion = null)
+        shown = picker
+    }
+
+    fun close() {
+        shown?.takeIf { it.presentingViewController != null }?.dismissViewControllerAnimated(false, completion = null)
+        shown = null
     }
 
     override fun picker(picker: PHPickerViewController, didFinishPicking: List<*>) {
         picker.dismissViewControllerAnimated(true, completion = null)
         val photo = (didFinishPicking.firstOrNull() as? PHPickerResult)?.itemProvider ?: return
-        photo.loadFileRepresentationForTypeIdentifier(UTTypeImage.identifier) { file, _ ->
-            // The file is gone when this returns.
-            val read = AttachmentReader.read { PickedUrl(checkNotNull(file)) }
-            scope.launch { onAssist(read) }
+        picks.add {
+            suspendCancellableCoroutine { answer ->
+                val fetch = photo.loadFileRepresentationForTypeIdentifier(UTTypeImage.identifier) { file, _ ->
+                    // The file is gone when this returns.
+                    answer.resume(AttachmentReader.read { PickedUrl(checkNotNull(file)) })
+                }
+                answer.invokeOnCancellation { fetch.cancel() }
+            }
         }
     }
 
@@ -155,9 +169,7 @@ private class Pickers(
         }
     }
 
-    private fun read(read: () -> AssistEvent) {
-        scope.launch { onAssist(withContext(ioDispatcher) { read() }) }
-    }
+    private fun read(read: () -> AssistEvent) = picks.add { withContext(ioDispatcher) { read() } }
 }
 
 private const val NO_CAMERA = "Troupe needs the camera permission to take a photo."
