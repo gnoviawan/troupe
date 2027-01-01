@@ -90,6 +90,15 @@ class WebRangesTest {
     }
 
     @Test
+    fun aConnectionThatFailsIsNoAnswer() {
+        val (nobody, port) = listenAnywhere()
+        close(nobody)
+        assertEquals(WebRange.NoAnswer, read("http://127.0.0.1:$port/film.mp4", 0, 10))
+        val broken = server("film", "206 Partial Content\r\nContent-Length: 4\r\nContent-Range: bytes 0-3/5000", byteArrayOf(1, 2))
+        assertEquals(WebRange.NoAnswer, read(broken, 0, 4))
+    }
+
+    @Test
     fun anotherPartThanAskedForIsNone() {
         val other = server("film", "206 Partial Content\r\nContent-Length: 4\r\nContent-Range: bytes 0-3/5000", byteArrayOf(1, 2, 3, 4))
         assertEquals(WebRange.None, read(other, 100, 4))

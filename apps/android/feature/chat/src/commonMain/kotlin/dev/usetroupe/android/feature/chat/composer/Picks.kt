@@ -20,7 +20,7 @@ internal class Picks(private val scope: CoroutineScope, private val onAssist: (A
         val pick = randomUuid()
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             onAssist(AssistEvent.Adding(pick))
-            var end: AssistEvent = AssistEvent.StopAdding(pick)
+            var end: AssistEvent = AssistEvent.Left(pick)
             try {
                 end = when (val got = withTimeoutOrNull(MOST_WAIT) { fetch() } ?: AssistEvent.Refused(TOO_SLOW)) {
                     is AssistEvent.Attach -> got.copy(pick = pick)
@@ -35,3 +35,6 @@ internal class Picks(private val scope: CoroutineScope, private val onAssist: (A
 }
 
 internal const val TOO_SLOW = "That file took too long to arrive. Check your connection and try again."
+
+/** For a pick whose draft was left before it came. */
+const val PICK_LEFT = "The file you picked had not arrived yet, so it was not added."

@@ -321,9 +321,11 @@ internal class DictationController(
     private fun again(ended: Session) {
         val rapid = !ended.heard && clock() - ended.openedAt < RAPID_MS
         tries = tries.copy(silent = if (ended.heard) 0 else tries.silent + 1, rapid = if (rapid) tries.rapid + 1 else 0)
+        // One more only, since a loud room is not a voice.
+        val lastChance = tries.silent == SILENT_LIMIT && engine?.hasMore == true
         when {
             tries.rapid >= RAPID_LIMIT -> stop(VoiceProblem.Stopped)
-            tries.silent >= SILENT_LIMIT && !rapid && listening?.words.isNullOrBlank() -> stop(VoiceProblem.NoSpeech)
+            tries.silent >= SILENT_LIMIT && !rapid && listening?.words.isNullOrBlank() && !lastChance -> stop(VoiceProblem.NoSpeech)
             else -> open(if (rapid) RETRY_MS else 0)
         }
     }

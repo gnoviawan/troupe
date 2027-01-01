@@ -283,6 +283,9 @@ sealed interface AssistEvent {
 
     /** Nobody waits for it any more. */
     data class StopAdding(val pick: String) : AssistEvent
+
+    /** The page it was picked on went away before it came. */
+    data class Left(val pick: String) : AssistEvent
     data class RemoveAttachment(val id: String) : AssistEvent
 
     /** A tap on an attachment: it opens as it will in the sent message. */
@@ -336,6 +339,7 @@ private fun ComposerAssist.after(draft: ComposerDraft, event: AssistEvent): Assi
     is AssistEvent.Refused -> waiting(event.pick)?.let { AssistResult(draft, it.copy(notice = event.message, refusals = local.refusals + 1)) } ?: AssistResult(draft, local)
     is AssistEvent.Adding -> AssistResult(draft, local.copy(adding = local.adding + event.pick, notice = null, untouched = false))
     is AssistEvent.StopAdding -> AssistResult(draft, local.copy(adding = local.adding - event.pick))
+    is AssistEvent.Left -> AssistResult(draft, local.copy(adding = local.adding - event.pick))
     is AssistEvent.RemoveAttachment ->
         AssistResult(draft.copy(attachments = draft.attachments.filterNot { it.id == event.id }), local.copy(notice = null))
     is AssistEvent.OpenAttachment -> AssistResult(draft, local.copy(openAttachment = event.id))

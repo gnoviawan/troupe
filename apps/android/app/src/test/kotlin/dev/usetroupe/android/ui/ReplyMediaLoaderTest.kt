@@ -396,7 +396,7 @@ class ReplyMediaLoaderTest {
             override suspend fun close() = Unit
         }
         val web = object : WebMedia by NoWeb {
-            override suspend fun open(url: String, whole: Boolean) = film.takeIf { url == "https://example.com/film.mp4" && whole }
+            override suspend fun open(url: String, whole: Boolean, onLost: () -> Unit) = film.takeIf { url == "https://example.com/film.mp4" && whole }
         }
         fun playing(inParts: Boolean) = ReplyMediaLoader(ComputerFiles(File(disk.root, "media").toOkioPath()) { host.api }, web = web, videoReader = NoVideos, inParts = inParts)
 

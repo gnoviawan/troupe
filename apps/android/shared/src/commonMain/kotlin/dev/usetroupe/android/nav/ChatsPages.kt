@@ -152,6 +152,7 @@ private suspend fun CoroutineScope.onChatNav(app: NavScope, nav: ChatNav) {
     when (nav) {
         is ChatNav.Copy -> app.copy(nav.text)
         is ChatNav.OpenUrl -> app.openUrl(nav.url)
+        is ChatNav.Say -> app.phone.say(nav.line)
         is ChatNav.NewChat -> {
             // Where this chat runs, which is not always the project the rest of the app is in.
             val shell = app.vms.shell.state.value
@@ -196,6 +197,7 @@ private suspend fun onLauncherNav(app: NavScope, nav: LauncherNav) {
         }
         LauncherNav.Agents -> app.nav.push(SettingsRoute.Agents)
         LauncherNav.Accounts -> app.nav.push(SettingsRoute.Accounts)
+        is LauncherNav.Say -> app.phone.say(nav.line)
     }
 }
 

@@ -41,6 +41,9 @@ internal interface SpeechEngine {
     /** The recognizer can be asked to fetch a language (Android 13). */
     val canDownload: Boolean
 
+    /** Somebody spoke while no session listened, and the next one begins with that. */
+    val hasMore: Boolean get() = false
+
     /** Opens a session; one still open is dropped, and nothing more comes from it. */
     fun start(request: SpeechRequest, onEvent: (SpeechEvent) -> Unit)
 

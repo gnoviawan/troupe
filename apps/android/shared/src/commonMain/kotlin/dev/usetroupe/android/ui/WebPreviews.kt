@@ -12,7 +12,7 @@ private val PAUSE = 10.minutes
 
 /**
  * What a video or a sound on the web shows before anyone tapped it. So a file that comes only as a whole is not
- * fetched for this, and an address that gave nothing is left alone for a while.
+ * fetched for this, and an address that gave nothing is left alone for a while. A lost connection is not its answer.
  */
 class WebPreviews(private val web: WebMedia, private val time: TimeSource = TimeSource.Monotonic) {
     private val empty = LruCache<String, TimeMark>(200)
@@ -21,8 +21,9 @@ class WebPreviews(private val web: WebMedia, private val time: TimeSource = Time
     suspend fun of(url: String, look: suspend (MediaParts) -> VideoInfo?): VideoInfo? {
         val last = empty.get(url)
         if (last != null && last.elapsedNow() < PAUSE) return null
-        val seen = web.open(url, whole = false)?.let { look(it) }
-        if (seen == null) empty.put(url, time.markNow())
+        var lost = false
+        val seen = web.open(url, whole = false, onLost = { lost = true })?.let { look(it) }
+        if (seen == null && !lost) empty.put(url, time.markNow())
         return seen
     }
 }
