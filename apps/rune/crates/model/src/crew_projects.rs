@@ -70,16 +70,18 @@ pub struct GoesOn {
 }
 
 impl GoesOn {
-    /// "1 needs you · 2 chats at work". None when nothing goes on.
+    /// "1 chat needs you · 2 at work". None when nothing goes on. It says that a chat does, because
+    /// beside it Today says of the crew that nobody needs you.
     #[must_use]
     pub fn words(self) -> Option<String> {
         let needs = match self.needs_you {
             0 => None,
-            1 => Some("1 needs you".to_owned()),
-            n => Some(format!("{n} need you")),
+            1 => Some("1 chat needs you".to_owned()),
+            n => Some(format!("{n} chats need you")),
         };
         let works = match self.at_work {
             0 => None,
+            n if needs.is_some() => Some(format!("{n} at work")),
             1 => Some("1 chat at work".to_owned()),
             n => Some(format!("{n} chats at work")),
         };

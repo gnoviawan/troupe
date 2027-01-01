@@ -262,7 +262,7 @@ fn only_what_goes_on_in_code_is_counted() {
     let mut s = with(&["shop", "labels"]);
     let words = |s: &State, id: &str| s.project_now_words(s.project_chats().get(id));
     assert_eq!(words(&s, "shop").as_deref(), Some("2 chats at work"));
-    assert_eq!(words(&s, "labels").as_deref(), Some("1 needs you · 1 chat at work"));
+    assert_eq!(words(&s, "labels").as_deref(), Some("1 chat needs you · 1 at work"));
     assert_eq!(words(&s, "stock").as_deref(), Some("Nothing right now"));
 
     // A teammate's own chat in the same project has a page in Crew.

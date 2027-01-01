@@ -154,7 +154,7 @@ fn project(s: &State, t: &'static Tokens, m: &CrewMemberView, id: &str, everyone
     if let Some(path) = &path {
         place = place.path(path);
     }
-    place = place.detail(if everyone { format!("Everyone · {detail}") } else { detail });
+    place = place.detail(if everyone { format!("Everyone{}{detail}", if phone { "\n" } else { " · " }) } else { detail });
     let mut items = Vec::new();
     if let Some(path) = path.clone().filter(|_| !phone) {
         items.push((MenuItem::new("Copy path").icon(&i::COPY), Does::Copy(path)));

@@ -91,7 +91,7 @@ fn list(s: &State, t: &'static Tokens, touch: bool) -> (Option<El>, El) {
         };
         line(t, touch, "crew-projects-add-none", &none)
     } else {
-        let list = col().key("crew-projects-add-list").role("group").label("Projects").w_full().children(rows);
+        let list = col().key("crew-projects-add-list").role("group").label("Projects").w_full().py(4.0).children(rows);
         if touch { list } else { list.max_h(LIST).scroll(ScrollSpec { stick_bottom: false }).thin_bar(t) }
     };
     let full = s.projects_room() == 0;

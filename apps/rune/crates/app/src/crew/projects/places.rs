@@ -13,7 +13,7 @@ use crate::crew::apps_view::{quiet, words};
 use crate::crew::code_home_view::{boxed, card_title};
 use crate::crew::first_run_apps::{line, small_button};
 use crate::crew::first_run_view::{named, note};
-use crate::crew::today_routines::{button, section, under};
+use crate::crew::today_routines::{self, button, section, under};
 
 /// As many as Today has room for beside what comes and what is done.
 const SHOWN: usize = 3;
@@ -46,7 +46,7 @@ fn parts(s: &State, t: &'static Tokens, phone: bool) -> Option<Vec<El>> {
         return offers(s).then(|| {
             let pick = button(t, "crew-today-projects-pick", "Pick projects", phone).on_press(State::pick_crew_projects);
             let later = button(t, "crew-today-projects-later", "Not now", phone).on_press(State::put_projects_away);
-            vec![quiet(t, phone, OFFER).wrap(), under(pick, phone).child(later)]
+            vec![today_routines::quiet(t, OFFER, phone), under(pick, phone).child(later)]
         });
     }
     let chats = s.project_chats();

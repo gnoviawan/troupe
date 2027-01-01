@@ -40,9 +40,9 @@ fn a_change_is_done_on_the_list_as_it_is_now() {
 fn a_chat_that_waits_is_said_first_and_nothing_is_said_of_none() {
     let words = |needs_you, at_work| GoesOn { needs_you, at_work }.words();
     assert_eq!(words(0, 0), None);
-    assert_eq!(words(1, 0).as_deref(), Some("1 needs you"));
+    assert_eq!(words(1, 0).as_deref(), Some("1 chat needs you"));
     assert_eq!(words(0, 1).as_deref(), Some("1 chat at work"));
-    assert_eq!(words(2, 3).as_deref(), Some("2 need you · 3 chats at work"));
+    assert_eq!(words(2, 3).as_deref(), Some("2 chats need you · 3 at work"));
 }
 
 #[test]
