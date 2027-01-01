@@ -583,7 +583,7 @@ fn a_row_that_grows_above_does_not_move_what_is_read() {
     rest(&mut rt);
     assert!(!at_end(&rt), "it is read further up");
     let top = rect(&rt, "crew-group-transcript")[1];
-    let seen = (201..=250).map(|n| format!("crew-group-message-m-{n}")).find(|key| rect(&rt, key)[1] > top).expect("a message in view");
+    let seen = (201..=250).map(|n| format!("crew-group-message-m-{n}")).find(|key| present(&rt, key) && rect(&rt, key)[1] > top).expect("a message in view");
     let before = rect(&rt, &seen)[1];
     let mut long = page(201, 201)["entries"][0].clone();
     long["rev"] = json!(900);

@@ -312,19 +312,21 @@ fn an_answer_fills_the_room_of_the_card_before_anything_moves() {
     for size in CARDS {
         let mut rt = long_asking(size);
         answered(&mut rt, size);
+        // Far above what shows no row is laid out.
+        let a2 = |rt: &Runtime<State>| if present(rt, "crew-message-a2") { top(rt, "crew-message-a2") } else { f32::MIN };
         let before = top(&rt, "crew-message-a2");
         let mut room = under(&rt, "crew-now-room");
         for count in (5..400).step_by(15) {
             rt.update(|s, _| says_of_mia(s, &words(count), true));
             for n in 0..6 {
                 rt.frame(FRAME);
-                let at = top(&rt, "crew-message-a2");
+                let at = a2(&rt);
                 assert!(at <= before + 1.0, "it never drops: {size:?}, {count} words, frame {n}: {before} {at}");
                 assert!(room < FILLED || (at - before).abs() < 1.0, "there was room, {room}: {size:?}, {count} words, frame {n}: {before} {at}");
             }
             room = under(&rt, "crew-now-room");
         }
-        assert!(room < 40.0 && top(&rt, "crew-message-a2") < before - 100.0, "{size:?}: {room}");
+        assert!(room < 40.0 && a2(&rt) < before - 100.0, "{size:?}: {room}");
     }
 }
 
@@ -382,10 +384,19 @@ fn the_room_of_a_card_is_gone_once_it_was_scrolled_away() {
         for _ in 0..60 {
             rt.wheel(size.0 / 2.0, 400.0, 20.0);
             rt.frame(FRAME);
+            // Far below what shows no row is laid out.
+            if before > size.1 && !present(&rt, "crew-message-a2") {
+                break;
+            }
             let now = top(&rt, "crew-message-a2");
             assert!(now >= before - 0.5 && now - before < 60.0, "it goes with the wheel: {before} {now}");
             before = now;
         }
+        // It is not there any more on the way back either.
+        rt.update_if(|_, tx| {
+            tx.scroll_to_bottom_instant(ui::chat::scroll_key("crew-mia"));
+            true
+        });
         for _ in 0..30 {
             rt.frame(0.1);
         }

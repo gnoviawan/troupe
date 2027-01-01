@@ -26,6 +26,11 @@ pub(super) const BETWEEN: f32 = 10.0;
 /// The room between a name and the words under it on a phone.
 const UNDER_NAME: f32 = 2.0;
 
+/// How high a row is thought to be that was never near what shows.
+const ROW: f32 = 120.0;
+/// A talk with so few rows has all of them laid out.
+const FEW_ROWS: usize = 24;
+
 /// The widest a talk goes in Crew, with a teammate or in a group, Simple or Detailed.
 pub(super) const COLUMN: f32 = 680.0;
 
@@ -206,6 +211,16 @@ fn name_line(look: Look, face: Option<El>, line: NameLine) -> El {
             let copy = if look.code { copy.my(-4.0) } else { copy };
             if is_full { copy.shrink_by(0.0) } else { row().grow(1.0).justify_end().child(copy) }
         }))
+}
+
+/// The rows of a talk, of which only those near what shows are laid out, as in Code: each piece of an
+/// answer draws the talk again, and the rows far away cost the most of it. All of them are while
+/// something looks for the place of one: a card that waits holds the words near it, and is pressed
+/// where it stands, and a quote, a button or a row of Activity leads to one that can be anywhere.
+pub(super) fn near(s: &State, rows: El, stands: &[steady::Stand]) -> El {
+    let goes = s.marked_message().is_some() || s.crew_ui.works.row.goes() || s.crew_ui.feeds.activity.jumps();
+    let all = goes || stands.iter().any(steady::Stand::is_card);
+    rows.virtualize(ROW).virtual_keep_mounted_up_to(if all { usize::MAX } else { FEW_ROWS })
 }
 
 /// The face, the name and under it all that somebody did and said at once.
