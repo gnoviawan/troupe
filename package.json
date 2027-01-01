@@ -83,6 +83,7 @@
     "dev:web": "vite --config vite.config.web.ts",
     "landing:dev": "bun run --cwd landing dev",
     "landing:build": "bun run --cwd landing build",
+    "landing:lint": "bun run --cwd landing lint",
     "landing:preview": "bun run --cwd landing preview",
     "build:agentation": "node scripts/build-agentation.mjs",
     "perf": "node tools/perf/cli.ts",
