@@ -11,6 +11,7 @@ import { useShortcutLabel } from '@/components/shell/use-shortcut-label'
 import { CountBadge, NeutralCountBadge } from '@/components/ui/count-badge'
 import { useUpdatePanelVisibility } from '@/hooks/use-app-settings'
 import { isTauriContext } from '@/lib/tauri-runtime'
+import { useThreadNotes } from '@/stores/conversation-notes'
 import { useFileExplorerVisible } from '@/stores/file-explorer-store'
 import { selectChangedFileCount, useGitStatusStore } from '@/stores/git-status-store'
 import { useQuickChatOpen, useQuickChatSessionId } from '@/stores/quick-chat-store'
@@ -19,7 +20,6 @@ import {
   useLastColumnTab,
   useShellLayoutStore
 } from '@/stores/shell-layout-store'
-import { useThreadNotes } from '@/stores/thread-notes-store'
 import type { Project } from '@/types/project'
 import { TerminalStripButton } from './TerminalStripButton'
 import { ToolStrip } from './ToolStrip'

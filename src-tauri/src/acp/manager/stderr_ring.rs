@@ -28,15 +28,18 @@ pub(super) const DETAIL_TAIL_BYTES: usize = 2 * 1024;
 const MASK: &str = "[redacted]";
 
 /// `Bearer <token>` / `Basic <token>` authorization values.
+///
+/// Here and below a secret counts wherever it can start: after a letter, a digit, `_` or an escaped line break,
+/// not only after a space (#3209).
 static BEARER: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}").expect("valid bearer pattern")
+    Regex::new(r"(?i)(bearer|basic)\s+([A-Za-z0-9._~+/=-]{8,})").expect("valid bearer pattern")
 });
 
 /// `name=value`, `name: value` and `"name": "value"` pairs whose name says the
-/// value is a secret. Groups: the prefix to keep, the name, the value.
+/// value is a secret. In JSON inside JSON the quotes are `\"`, here and in the flags below. Groups: the prefix to keep, the name, the value.
 static NAMED_SECRET: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r#"(?i)(["']?([A-Za-z0-9_.-]*(?:api[_-]?key|token|secret|passw(?:or)?d|authorization|credential)[A-Za-z0-9_.-]*)["']?\s*[:=]\s*)("[^"]*"|'[^']*'|\S+)"#,
+        r#"(?i)((?:\\?["'])?([A-Za-z0-9_.-]*(?:api[_-]?key|token|secret|passw(?:or)?d|authorization|credential)[A-Za-z0-9_.-]*)(?:\\?["'])?\s*[:=]\s*)(\\"(?:[^"\\]|\\\\(?:\\.|[^\\])|\\[^"\\])*\\"[^\s"'\\,;}\])]*|"(?:[^"\\]|\\.)*"|'[^']*'|\S+)"#,
     )
     .expect("valid named secret pattern")
 });
@@ -45,7 +48,7 @@ static NAMED_SECRET: LazyLock<Regex> = LazyLock::new(|| {
 /// to keep, the flag's name, the value.
 static FLAG_SECRET: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r#"(?i)((?:^|\s)--?([a-z0-9_-]*(?:api[_-]?key|token|secret|passw(?:or)?d|credential)[a-z0-9_-]*)\s+)("[^"]*"|'[^']*'|[^\s-]\S*)"#,
+        r#"(?i)((?:^|[^a-z0-9_-]|\\[nrt])--?([a-z0-9_-]*(?:api[_-]?key|token|secret|passw(?:or)?d|credential)[a-z0-9_-]*)\s+)((?:\\"(?:[^"\\]|\\\\(?:\\.|[^\\])|\\[^"\\])*\\"|"(?:[^"\\]|\\.)*"|'[^']*'|\\.|[^\s-])(?:\\"(?:[^"\\]|\\\\(?:\\.|[^\\])|\\[^"\\])*\\"|"(?:[^"\\]|\\.)*"|'[^']*'|\\.|\S)*)"#,
     )
     .expect("valid secret flag pattern")
 });
@@ -54,36 +57,43 @@ static FLAG_SECRET: LazyLock<Regex> = LazyLock::new(|| {
 /// value as one shell word, its quoted parts included.
 static USER_FLAG: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r#"((?:^|\s)(?:-u|--user)[\s=]+)((?:"(?:[^"\\]|\\.)*"|'[^']*'|\\.|\S)+)"#,
+        r#"((?:^|[^A-Za-z0-9_-]|\\[nrt])(?:-u|--user)[\s=]+)((?:\\"(?:[^"\\]|\\\\(?:\\.|[^\\])|\\[^"\\])*\\"|"(?:[^"\\]|\\.)*"|'[^']*'|\\.|\S)+)"#,
     )
     .expect("valid user flag pattern")
 });
 
 /// The password in a URL's `user:password@` credentials.
 static URL_PASSWORD: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\b([a-z][a-z0-9+.-]*://[^\s:/@]+:)[^\s/@]+@")
+    Regex::new(r"(?i)([a-z][a-z0-9+.-]*://[^\s:/@]+:)[^\s/@]+@")
         .expect("valid URL credentials pattern")
 });
 
 /// `Cookie:` / `Set-Cookie:` header values, masked to the end of the line
 /// because one header carries several `name=value` pairs.
 static COOKIE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?i)\b((?:set-)?cookie["']?\s*[:=]\s*)[^\r\n]+"#).expect("valid cookie pattern")
+    Regex::new(r#"(?i)((?:set-)?cookie(?:\\?["'])?\s*[:=]\s*)[^\r\n]+"#).expect("valid cookie pattern")
 });
 
-/// Well-known credential shapes that appear without a name in front of them.
+/// Well-known credential shapes that appear without a name in front of them. Group: what stands before a short
+/// `sk-`, which after an ASCII letter can be the end of a word ([`GLUED_KEY`]).
 static TOKEN_SHAPE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AIza[A-Za-z0-9_-]{30,}|AKIA[A-Z0-9]{16}|[rs]k_(?:live|test)_[A-Za-z0-9]{16,}|ya29\.[A-Za-z0-9_-]{20,}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})",
+        r"(^|[^A-Za-z]|\\[nrt])sk-[A-Za-z0-9_-]{16,}|[rs]k_(?:live|test)_[A-Za-z0-9]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AIza[A-Za-z0-9_-]{30,}|AKIA[A-Z0-9]{16}|ya29\.[A-Za-z0-9_-]{20,}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}",
     )
     .expect("valid token shape pattern")
+});
+
+/// An `sk-` right after an ASCII letter. It is a key if a digit follows, as in nearly every key, and else the end
+/// of a word, as in `task-force-for-the-release`. It runs after [`TOKEN_SHAPE`], so a word can't hide a key in it.
+static GLUED_KEY: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"sk-[A-Za-z0-9_-]{16,}").expect("valid glued key pattern")
 });
 
 /// Mask everything in `line` that looks like a key, token, cookie or bearer
 /// value. `pub(crate)` so the diagnostics collector applies the same mask to
 /// log tails before they leave the host.
 pub(crate) fn redact_line(line: &str) -> String {
-    let masked = BEARER.replace_all(line, format!("$1 {MASK}"));
+    let masked = BEARER.replace_all(line, format!("${{1}} {MASK}"));
     let masked = COOKIE.replace_all(&masked, format!("${{1}}{MASK}"));
     let masked = URL_PASSWORD.replace_all(&masked, format!("${{1}}{MASK}@"));
     let mask_named = |caps: &Captures| {
@@ -98,25 +108,34 @@ pub(crate) fn redact_line(line: &str) -> String {
     let masked = USER_FLAG.replace_all(&masked, |caps: &Captures| {
         format!("{}{}", &caps[1], mask_user_password(&caps[2]))
     });
-    TOKEN_SHAPE.replace_all(&masked, MASK).into_owned()
+    let masked = TOKEN_SHAPE.replace_all(&masked, format!("${{1}}{MASK}"));
+    let masked = GLUED_KEY.replace_all(&masked, |caps: &Captures| {
+        if caps[0].bytes().any(|byte| byte.is_ascii_digit()) {
+            MASK.to_string()
+        } else {
+            caps[0].to_string()
+        }
+    });
+    masked.into_owned()
 }
 
 /// `word`, the value of a `-u` flag, with the password of `user:password`
 /// masked. The `1000:1000` of a container command is masked too, because a
 /// password can be all digits.
 fn mask_user_password(word: &str) -> String {
-    let quotes = ['"', '\''];
     let Some((user, password)) = word.split_once(':') else {
         return word.to_string();
     };
-    if password.trim_matches(quotes).is_empty() {
+    let open = [r#"\""#, "\"", "'"]
+        .into_iter()
+        .find(|quote| user.starts_with(quote));
+    let close = open.filter(|quote| password.ends_with(quote));
+    // Inside the quotes of the whole word, further quotes are part of the password.
+    let typed = close.map_or(password, |quote| &password[..password.len() - quote.len()]);
+    if typed.is_empty() || (open.is_none() && matches!(typed, "''" | "\"\"" | r#"\"\""#)) {
         return word.to_string();
     }
-    let close = match user.chars().next() {
-        Some(quote) if quotes.contains(&quote) => word.ends_with(quote).then_some(quote),
-        _ => None,
-    };
-    format!("{user}:{MASK}{}", close.map(String::from).unwrap_or_default())
+    format!("{user}:{MASK}{}", close.unwrap_or_default())
 }
 
 /// `max_tokens=4096` names a count of tokens, not a token.

@@ -14,7 +14,8 @@ import { insertChecklistPrefix } from '@/lib/thread-notes/note-markdown'
 import { MAX_COMMENT_CHARS, type ThreadNote } from '@/lib/thread-notes/note-model'
 import { quickAddDrafts } from '@/lib/thread-notes/quick-add-drafts'
 import { cn } from '@/lib/utils'
-import { useThreadNotes, useThreadNotesStore } from '@/stores/thread-notes-store'
+import { useThreadNotes } from '@/stores/conversation-notes'
+import { useThreadNotesStore } from '@/stores/thread-notes-store'
 import { NoteCard } from './NoteCard'
 import { jumpToNote, useActiveNotesChat, useNoteSources } from './note-sources'
 
@@ -51,7 +52,8 @@ export function NotesPanel({ projectId }: { projectId: string }): React.JSX.Elem
       const rect = card.getBoundingClientRect()
       if (clientY > rect.top + rect.height / 2) index++
     }
-    return index
+    // A new note goes into this chat's record, so above those from before an agent switch.
+    return Math.min(index, notes.filter((note) => note.chatId === chatId).length)
   }
 
   const onDragOver = (event: React.DragEvent): void => {
@@ -104,9 +106,12 @@ export function NotesPanel({ projectId }: { projectId: string }): React.JSX.Elem
     })
   }, [])
 
-  const onJump = useCallback((note: ThreadNote) => {
-    void jumpToNote(note)
-  }, [])
+  const onJump = useCallback(
+    (note: ThreadNote) => {
+      if (chatId) void jumpToNote(note, chatId)
+    },
+    [chatId]
+  )
 
   const onAdd = (body: string): void => {
     if (!chatId) return
@@ -153,6 +158,7 @@ export function NotesPanel({ projectId }: { projectId: string }): React.JSX.Elem
                     {dropIndex === index && <DropLine position="top" />}
                     <NoteCard
                       note={note}
+                      chatId={chatId}
                       source={sources.get(note.id) ?? { status: 'none' }}
                       onJump={onJump}
                       onDelete={onDelete}

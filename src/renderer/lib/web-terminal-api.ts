@@ -24,6 +24,7 @@ import {
   type WebTerminalReply,
   type WebTerminalRequestType
 } from '@shared/types/web-terminal-protocol.types'
+import { toast } from 'sonner'
 import type { AcpConnectionState } from './acp-transport'
 import {
   HOST_GOING_AWAY_CLOSE_CODE,
@@ -71,6 +72,7 @@ import {
 import { entityKeyOf, runIpcCommand } from './ipc/http'
 import { logFrontendError } from './log-api'
 import { isActiveHostOnPage } from './page-host'
+import { resendLapsed } from './resend-window'
 import { isTauriContext } from './tauri-runtime'
 import { recoverLostRotation } from './terminal-claim-recovery'
 import { terminalCursorEpoch } from './terminal-cursor'
@@ -262,8 +264,12 @@ export class WebTerminalClient {
    * with the `commandId` it was sent under. The next flush resends THIS chunk
    * under the SAME id (the host answers ok without typing it twice) before any
    * newer input. In-memory like the buffer itself: a reload drops both.
+   * `knownAt` is when it first went out, or the host last said it still runs.
    */
-  private readonly unconfirmedChunks = new Map<string, { commandId: string; data: string }>()
+  private readonly unconfirmedChunks = new Map<
+    string,
+    { commandId: string; data: string; knownAt: number }
+  >()
   /**
    * Consecutive failed buffered-input flush counts per terminal (any failure
    * code). Deleted when the cap is hit or the terminal's buffers are dropped
@@ -936,13 +942,30 @@ export class WebTerminalClient {
       // the fresh claim and strand the terminal (valid lease held but
       // unattachable). Only clear when the tracker still holds the SAME
       // credential this attach presented.
-      const presentedClaim = tracker.claim
-      void this.request('attach', {
-        terminalId,
-        claim: tracker.claim,
-        lastSeq: tracker.lastSeq,
-        logEpoch: terminalCursorEpoch(tracker.lastSeq, tracker.logEpoch)
-      }).then((r) => {
+      let presentedClaim = tracker.claim
+      const reattach = () =>
+        this.request('attach', {
+          terminalId,
+          claim: tracker.claim,
+          lastSeq: tracker.lastSeq,
+          logEpoch: terminalCursorEpoch(tracker.lastSeq, tracker.logEpoch)
+        })
+      void reattach().then(async (r) => {
+        if (!r.success && r.code !== 'NETWORK_ERROR' && tracker.claim === presentedClaim) {
+          // Another window may have replaced the claim of a terminal that still
+          // runs: ask for a fresh one, once per reconnect.
+          const fresh = await this.requestFreshClaim(terminalId)
+          // Closed meanwhile, or the next reconnect takes over.
+          if (this.trackers.get(terminalId) !== tracker || tracker.exited) return
+          if (this.socket !== socket) return
+          if (!fresh.success) {
+            if (fresh.code === 'NETWORK_ERROR') r = fresh
+          } else if (tracker.claim === presentedClaim) {
+            presentedClaim = fresh.data
+            tracker.claim = fresh.data
+            r = await reattach()
+          }
+        }
         if (r.success) {
           tracker.disconnected = false
           // Story 10: mark the attach confirmed on THIS socket (writes can go
@@ -1013,6 +1036,32 @@ export class WebTerminalClient {
       })
     }
     resolve()
+  }
+
+  /**
+   * A fresh claim for a terminal whose claim the host refused, if it still runs.
+   * This never pushes out an attached window: the host then adds a claim and
+   * replaces the others only while nobody is attached (`lifecycle.rs`).
+   */
+  private async requestFreshClaim(terminalId: string): Promise<IpcResult<string>> {
+    const projectId = this.terminalProjects.get(terminalId)
+    if (!projectId) return failure('UNAUTHORIZED', 'The project of the terminal is not known')
+    const listed = await this.request<{ terminals?: PreservedTerminalEntry[] }>('list_preserved', {
+      projectId,
+      terminalId
+    })
+    if (!listed.success) return listed
+    const claim = listed.data?.terminals?.find((entry) => entry.id === terminalId)?.claim
+    void logFrontendError({
+      level: 'warn',
+      source: 'WebTerminalClient.requestFreshClaim',
+      message: `terminal claim refused after reconnect: terminal ${terminalId.slice(0, 8)} ${
+        claim ? 'still runs, attaching with a fresh claim' : 'is gone'
+      }`
+    })
+    return claim
+      ? { success: true, data: claim }
+      : failure('UNAUTHORIZED', 'The host does not run the terminal any more')
   }
 
   /**
@@ -1370,6 +1419,7 @@ export class WebTerminalClient {
     // branches would race to re-buffer (misordering and clobbering each
     // other's unconfirmed commandId). The in-flight flush picks the data up.
     if (this.isReplayHeld(terminalId)) return
+    this.dropLapsedChunk(terminalId)
     const buffered = this.inputBuffers.get(terminalId)
     if (!buffered) {
       // An empty-string entry (an empty `write()` accepted into the buffer)
@@ -1384,7 +1434,7 @@ export class WebTerminalClient {
     // Chunk 1: the unconfirmed one (same id) if its text still leads the
     // buffer; chunk 2: whatever was buffered after it (a new id).
     const prior = this.unconfirmedChunks.get(terminalId)
-    const first: { commandId?: string; data: string } =
+    const first: { commandId?: string; data: string; knownAt?: number } =
       prior && buffered.startsWith(prior.data) ? prior : { data: buffered }
     const rest = buffered.slice(first.data.length)
     void this.sendBufferedChunks(terminalId, first, rest).catch(() => {
@@ -1399,16 +1449,37 @@ export class WebTerminalClient {
     })
   }
 
+  /**
+   * Input the host can have run and forgotten since must not go out again: the
+   * same command would run twice. What was typed after it never went out, and stays.
+   */
+  private dropLapsedChunk(terminalId: string): void {
+    const chunk = this.unconfirmedChunks.get(terminalId)
+    if (!chunk || !resendLapsed(chunk.knownAt)) return
+    this.unconfirmedChunks.delete(terminalId)
+    const buffered = this.inputBuffers.get(terminalId)
+    if (!buffered?.startsWith(chunk.data)) return
+    this.inputBuffers.set(terminalId, buffered.slice(chunk.data.length))
+    toast.error(
+      'Troupe was offline too long to know whether your last input arrived. Check the terminal before you type it again.'
+    )
+    void logFrontendError({
+      level: 'warn',
+      source: 'WebTerminalClient.flushInputBuffer',
+      message: 'input was not sent again: the host may have forgotten that it had it'
+    })
+  }
+
   private async sendBufferedChunks(
     terminalId: string,
-    first: { commandId?: string; data: string },
+    first: { commandId?: string; data: string; knownAt?: number },
     rest: string
   ): Promise<void> {
     try {
       // Inside the `try` so the `finally` release covers everything after the
       // acquire in `flushInputBuffer` — with hold counts there is no catch-path
       // backstop, so nothing between acquire and `finally` may be able to throw.
-      const pending: Array<{ commandId?: string; data: string }> = rest
+      const pending: Array<{ commandId?: string; data: string; knownAt?: number }> = rest
         ? [first, { data: rest }]
         : [first]
       while (pending.length > 0 || this.inputBuffers.has(terminalId)) {
@@ -1425,7 +1496,8 @@ export class WebTerminalClient {
         if (this.disposed) return
         const chunk = {
           commandId: rawChunk.commandId ?? randomUUID(),
-          data: rawChunk.data
+          data: rawChunk.data,
+          knownAt: rawChunk.knownAt ?? Date.now()
         }
         const result = await this.request<void>(
           'write',
@@ -1479,6 +1551,7 @@ export class WebTerminalClient {
           return
         }
         this.replayFailureCounts.set(terminalId, failures)
+        if (result.code === COMMAND_RESULT_CODES.COMMAND_IN_PROGRESS) chunk.knownAt = Date.now()
         this.unconfirmedChunks.set(terminalId, chunk)
         const unsent = [chunk, ...pending].map((entry) => entry.data).join('')
         const arrived = this.inputBuffers.get(terminalId) ?? ''

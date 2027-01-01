@@ -169,8 +169,6 @@ pub struct Reader {
     step_limits: BTreeMap<String, usize>,
     /// Per session, the timeline ids that arrived live (`useEnterTracker`; `enter.rs`).
     enter: std::cell::RefCell<BTreeMap<String, enter::Tracker>>,
-    /// A fixed clock (ms) for the enter window in place of the wall clock; tests step it.
-    pub enter_clock: Option<f64>,
     away: BTreeSet<String>,
     /// Chats whose whole transcript fits its viewport, as last laid out.
     fits: BTreeSet<String>,

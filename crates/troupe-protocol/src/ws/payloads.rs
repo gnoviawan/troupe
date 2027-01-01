@@ -325,6 +325,19 @@ pub struct UserSteerEvent {
     pub content: Vec<Value>,
 }
 
+/// `cancel_prompt` request payload.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CancelPromptPayload {
+    pub agent_id: String,
+    pub session_id: String,
+    /// The turn to stop. When it is over, nothing is stopped. Without it, the
+    /// host stops whatever the agent does in the chat by then: only an older
+    /// client, or one that cannot tell which turn runs, leaves it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_id: Option<String>,
+}
+
 /// `steer_prompt` request payload: `text` or `content`, like `send_prompt`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

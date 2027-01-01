@@ -253,15 +253,19 @@ export const worktreeApi = {
    * Carry over untracked files listed in `.worktree-include` into a fresh
    * worktree (CAP-5). Symlink/path-escape/already-present defenses run per
    * file; the result reports `ran`/`copied`/`skipped` with per-file reasons.
+   * The host links the project's `symlinkDirs` first: the files in them are
+   * reached through the link instead of being copied.
    */
   copyIncludeFiles: (
     projectPath: string,
-    worktreePath: string
+    worktreePath: string,
+    symlinkDirs: string[]
   ): Promise<IpcResult<IncludeCopyResult>> =>
     isTauriContext()
       ? invoke<IpcResult<IncludeCopyResult>>('worktree_copy_include_files', {
           projectPath,
-          worktreePath
+          worktreePath,
+          symlinkDirs
         })
-      : webServerWorktree.copyIncludeFiles(projectPath, worktreePath)
+      : webServerWorktree.copyIncludeFiles(projectPath, worktreePath, symlinkDirs)
 }

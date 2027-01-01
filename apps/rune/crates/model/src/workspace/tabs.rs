@@ -378,6 +378,7 @@ pub fn remap_agent_chat_session(
     from: &str,
     to: &str,
     target: Option<&str>,
+    ids_source: &mut dyn Ids,
     fx: &mut Vec<Effect>,
 ) {
     if from == to {
@@ -393,6 +394,18 @@ pub fn remap_agent_chat_session(
     // A chat the user is not on goes on where it is: the pane and the address stay theirs.
     let shown = state.tree.active_pane_id == pane_id
         && find_leaf(&state.tree.root, &pane_id).is_some_and(|leaf| leaf.active_tab_id.as_deref() == Some(from_id.as_str()));
+    // Open in another pane too, the chat would show twice.
+    let mut viewed = false;
+    if let Some(other) = pane_of_tab(&state.tree.root, &to_id).filter(|other| *other != pane_id) {
+        // The user looks at the one that closes: the other takes its place on screen.
+        viewed = state.tree.active_pane_id == other
+            && find_leaf(&state.tree.root, &other).is_some_and(|leaf| leaf.active_tab_id.as_deref() == Some(to_id.as_str()));
+        close_tab(state, &other, &to_id, ids_source);
+        if viewed {
+            state.tree.fullscreen_pane_id = None;
+            state.tree.active_pane_id.clone_from(&pane_id);
+        }
+    }
     state.tree.root = update_leaf(&state.tree.root, &pane_id, &mut |leaf| Leaf {
         id: leaf.id.clone(),
         // Drop a destination tab first so the remapped source, which keeps
@@ -410,7 +423,7 @@ pub fn remap_agent_chat_session(
                 other => other.clone(),
             })
             .collect(),
-        active_tab_id: if leaf.active_tab_id.as_deref() == Some(from_id.as_str()) {
+        active_tab_id: if viewed || leaf.active_tab_id.as_deref() == Some(from_id.as_str()) {
             Some(to_id.clone())
         } else {
             leaf.active_tab_id.clone()
@@ -419,7 +432,7 @@ pub fn remap_agent_chat_session(
     if state.tree.agent_launcher_pane_id.as_deref() == Some(pane_id.as_str()) {
         state.tree.agent_launcher_pane_id = None;
     }
-    if !shown {
+    if !shown && !viewed {
         return;
     }
     // The placeholder's route becomes the session's: replace, so Back does

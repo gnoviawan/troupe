@@ -233,9 +233,7 @@ impl State {
         log::info!("[launch] a new chat replaces the failed launch");
         self.session.composer.namespaces.insert(session_id.clone(), format!("config:{}", launch.config_id));
         if launch.quick() {
-            if self.new_chat.quick == Some(QuickView::Chat(old.clone())) {
-                self.new_chat.quick = Some(QuickView::Chat(session_id.clone()));
-            }
+            self.quick_chat_follows(&old, &session_id);
         } else {
             self.session.composer.launched.insert(
                 session_id.clone(),

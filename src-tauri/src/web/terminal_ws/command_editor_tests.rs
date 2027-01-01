@@ -163,7 +163,10 @@ async fn adopt_session(state: &super::AppState) -> AdoptedSession {
         })
         .await
         .unwrap();
-    let gate = &state.pty.get(&spawned.info.id).unwrap().session_gate;
+    let instance = state.pty.get(&spawned.info.id).unwrap();
+    // Without the terminal's queue: these tests look at the bytes right after a write.
+    *instance.writer.lock().await = Some(Box::new(SharedWriter(bytes.clone())));
+    let gate = &instance.session_gate;
     gate.expect_session("s1".into(), test_nonce().into());
     gate.register_session("s1".into(), test_nonce().into());
     gate.mark_trusted_prompt(1, "/tmp".into());

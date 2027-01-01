@@ -11,6 +11,11 @@ use super::types::{ChatMessage, Object};
 /// `switch-splice:<source session>:<original id>`.
 pub(crate) const SPLICE_PREFIX: &str = "switch-splice:";
 
+/// Whether `id` is `source`'s record `original`, spliced once or again by each later switch.
+pub(crate) fn is_splice_of(id: &str, source: &str, original: &str) -> bool {
+    id.starts_with(SPLICE_PREFIX) && id.ends_with(&format!("{SPLICE_PREFIX}{source}:{original}"))
+}
+
 /// A session's messages, tool calls and switch markers.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Band {
