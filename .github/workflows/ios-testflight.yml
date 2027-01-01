@@ -116,7 +116,8 @@ jobs:
     needs: plan
     if: ${{ !cancelled() && (inputs.mode == 'archive' || needs.plan.outputs.upload == 'true') }}
     runs-on: macos-15
-    timeout-minutes: 60
+    # The real app took 61 minutes, and 60 of them built it. Most of that is the link of the Release framework.
+    timeout-minutes: 120
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
