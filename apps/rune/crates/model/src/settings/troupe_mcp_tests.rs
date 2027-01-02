@@ -27,9 +27,9 @@ fn status(same_computer: bool) -> Status {
 #[test]
 fn the_prompt_never_holds_the_token() {
     let local = connect_prompt(&Target::Local("/home/u/.troupe/bin/troupe mcp"));
-    assert!(local.starts_with("Connect yourself to my Troupe app with MCP, then check it works.\n\nName:     troupe\nCommand:  /home/u/.troupe/bin/troupe mcp\n\n1. Add it"));
+    assert!(local.starts_with("Connect yourself to my Troupe app with MCP, then check it works.\n\nName:     troupe-app\nCommand:  /home/u/.troupe/bin/troupe mcp\n\n1. Add it"));
     let remote = connect_prompt(&Target::Remote("https://troupe.example/mcp"));
-    assert!(remote.contains("URL:      https://troupe.example/mcp"));
+    assert!(remote.contains("Name:     troupe-app\nURL:      https://troupe.example/mcp"));
     assert!(remote.contains("TROUPE_TOKEN env variable"));
 }
 

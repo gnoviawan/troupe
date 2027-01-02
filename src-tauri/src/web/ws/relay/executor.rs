@@ -60,10 +60,16 @@ pub(super) fn entity_key(request: &WsRequest) -> Option<EntityKey> {
     if matches!(
         request.type_.as_str(),
         "respond_permission"
-            | "acp_deliver_auth_redirect"
             | "answer_question"
             | "respond_elicitation"
             | "answer_mcp_install"
+    ) {
+        return None;
+    }
+    // These end the `authenticate_agent` that holds the agent's queue.
+    if matches!(
+        request.type_.as_str(),
+        "cancel_agent_auth" | "acp_deliver_auth_redirect"
     ) {
         return None;
     }

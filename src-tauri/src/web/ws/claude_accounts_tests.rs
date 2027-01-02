@@ -396,17 +396,17 @@ async fn the_latest_resume_time_is_refused_without_a_panic() {
 }
 
 #[test]
-fn a_resume_payload_takes_a_whole_float_time() {
-    let parse = |payload: serde_json::Value| {
-        serde_json::from_value::<SetClaudeResumePayload>(payload).map(|parsed| parsed.at)
+fn a_resume_time_may_be_a_whole_number_float() {
+    let parse = |at: Value| {
+        serde_json::from_value::<SetClaudeResumePayload>(json!({ "sessionId": "chat", "at": at }))
+            .map(|payload| payload.at)
     };
-    assert_eq!(
-        parse(serde_json::json!({ "sessionId": "s", "at": 1_800_000_000_000.0_f64 })).unwrap(),
-        Some(1_800_000_000_000)
-    );
-    assert_eq!(parse(json!({ "sessionId": "s" })).unwrap(), None);
-    assert_eq!(
-        parse(serde_json::json!({ "sessionId": "s", "at": null })).unwrap(),
-        None
-    );
+    assert_eq!(parse(json!(2_000_000_000_000.0)).unwrap(), Some(2_000_000_000_000));
+    assert_eq!(parse(json!(2_000_000_000_000_u64)).unwrap(), Some(2_000_000_000_000));
+    assert_eq!(parse(Value::Null).unwrap(), None);
+    let missing = serde_json::from_value::<SetClaudeResumePayload>(json!({ "sessionId": "chat" }));
+    assert_eq!(missing.unwrap().at, None);
+    for bad in [json!(1.5), json!(-1.0), json!(-1), json!(1e30), json!("5")] {
+        assert!(parse(bad.clone()).is_err(), "{bad}");
+    }
 }

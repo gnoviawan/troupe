@@ -27,6 +27,8 @@ use crate::sync::Pending;
 mod lifecycle;
 #[path = "account_removal.rs"]
 mod removal;
+#[path = "codex_removal.rs"]
+mod codex_removal;
 #[path = "claude_sign_in.rs"]
 pub(crate) mod sign_in;
 #[path = "spawn_project_env.rs"]
@@ -49,6 +51,7 @@ pub struct AccountChipsUi {
     pub(crate) restarts: BTreeMap<String, Restart>,
     /// Providers whose account list a chip asked for.
     asked: BTreeSet<&'static str>,
+    removals: codex_removal::Removals,
     lifecycle: lifecycle::Lifecycle,
 }
 
@@ -669,6 +672,7 @@ impl State {
                 wake = retry.into_iter().chain(wake).reduce(f64::min);
             }
         }
+        self.removal_reopen_stopped(now);
         wake = self.account_wait_tick(now).into_iter().chain(wake).reduce(f64::min);
         let sessions: Vec<String> = self.session.composer.account_chips.restarts.keys().cloned().collect();
         for session in sessions {

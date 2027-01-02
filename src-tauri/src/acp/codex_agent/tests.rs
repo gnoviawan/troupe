@@ -222,7 +222,7 @@ async fn a_signed_out_project_account_names_the_account_and_leaves_env_unchanged
     assert_eq!(
         strip_signed_out_tag(&error),
         Some(
-            "The Codex account \"Work\" is not signed in. Run `codex login` for that account, then retry."
+            "The Codex account \"Work\" is not signed in. Sign in to it in Settings → Accounts, then retry."
         )
     );
     assert!(!config.env.contains_key(CODEX_HOME_ENV));

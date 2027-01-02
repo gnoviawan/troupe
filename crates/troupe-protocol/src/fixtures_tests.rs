@@ -146,6 +146,9 @@ fn check_reply_payload(name: &str, label: &str, body: &Value) {
         "pairing.create" => drop(round_trip::<PairingCreateReply>(label, body)),
         "push.config" => drop(round_trip::<PushConfigReply>(label, body)),
         "steer_prompt" => drop(round_trip::<SteerPromptReply>(label, body)),
+        "resume_session" if body.get("continuedIn").is_some() => {
+            drop(round_trip::<ChatContinued>(label, &body["continuedIn"]));
+        }
         "push.subscribe" => drop(round_trip::<PushSubscribeReply>(label, body)),
         "push.unsubscribe" => drop(round_trip::<PushUnsubscribeReply>(label, body)),
         "devices.list" => drop(round_trip::<DevicesListReply>(label, body)),

@@ -1,4 +1,4 @@
-//! "Fork chat" and "Edit from here": the host copies a Claude chat into a new one
+//! "Fork chat" and "Edit from here": the host copies a Claude or Codex chat into a new one
 //! (`fork_session`), which then opens. A fork before a message has that message in its composer.
 
 use model::acp::fork::{ForkSupport, fork_draft};
@@ -59,7 +59,7 @@ impl State {
         acp.fork_support(session, self.chat_config_id(session).as_deref())
     }
 
-    fn forking(&self) -> bool {
+    pub(crate) fn forking(&self) -> bool {
         self.session.chat.fork.is_some()
     }
 
@@ -176,13 +176,22 @@ impl State {
                 self.rail.listed.push(row);
             }
         }
-        let group = self.account_group_mut(Provider::Claude);
+        let config = self.chat_config_id(&id);
+        let provider = config.as_deref().and_then(model::settings::account_chip::provider_for_config).unwrap_or(Provider::Claude);
+        let group = self.account_group_mut(provider);
         if let Some(snapshot) = &group.snapshot {
             let own = snapshot.get("chatAccounts").and_then(|chats| chats.get(source)?.as_str()).map(str::to_owned);
-            if own.is_some() {
+            let kept = own.is_some();
+            if kept {
                 group.ack_chat(&id, own);
             }
-            self.accounts_reload(Provider::Claude);
+            self.accounts_reload(provider);
+            if kept && provider == Provider::Codex {
+                // Known before the fork opens, so that the next list restarts nothing.
+                let mut chats = self.session.chat.acp.book.own_account_chats.clone();
+                chats.insert(id);
+                self.acp_step(model::acp::Event::SetOwnAccountChats(chats.into_iter().collect()));
+            }
         }
     }
 }

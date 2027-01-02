@@ -20,6 +20,8 @@ use crate::sync::Pending;
 
 #[path = "settings_accounts_agent.rs"]
 mod agent;
+#[path = "settings_accounts_codex.rs"]
+pub(crate) mod codex;
 #[path = "settings_accounts_sign_in.rs"]
 mod sign_in;
 #[path = "settings_accounts_sign_in_view.rs"]
@@ -108,6 +110,9 @@ impl State {
 
     /// The flow's Cancel: a sign-in still waiting is stopped on the host.
     pub(crate) fn accounts_close_add(&mut self) {
+        if self.accounts_ui.sign_in.is_none() && self.accounts_cancel_agent_sign() {
+            return;
+        }
         let Some(flow) = self.accounts_ui.add.take() else {
             return;
         };
@@ -153,7 +158,10 @@ impl State {
     /// their own method pick (`CodexSignInDialog` and `AntigravitySignInDialog`).
     pub(crate) fn accounts_sign_in(&mut self, target: Target) {
         if target.provider != Provider::Claude {
-            self.accounts_close_sign_in();
+            if let Some(sign) = self.accounts_ui.sign_in.take() {
+                self.release_agent_sign(&sign);
+            }
+            self.codex_sign_in_reset();
             self.accounts_ui.sign_in = Some(self.new_agent_sign(target));
             return;
         }
@@ -171,11 +179,16 @@ impl State {
         self.accounts_start_sign_in();
     }
 
-    /// The row dialog's Cancel: a running host sign-in stops.
+    /// The row dialog's Cancel. A running Codex sign-in stops and returns to the method
+    /// pick; a running Antigravity one stops and the dialog closes.
     pub(crate) fn accounts_close_sign_in(&mut self) {
+        if self.accounts_ui.sign_in.is_some() && self.accounts_cancel_agent_sign() {
+            return;
+        }
         if let Some(sign) = self.accounts_ui.sign_in.take() {
             self.release_agent_sign(&sign);
         }
+        self.codex_sign_in_reset();
     }
 
     /// The stored launch config as `start_*_account_login` wants it. Only the
@@ -302,6 +315,9 @@ impl State {
         call: AccountsCall,
         result: Result<Option<Value>, WsError>,
     ) {
+        if let AccountsCall::Codex(call) = call {
+            return self.codex_call_answered(call, result);
+        }
         if let AccountsCall::Cancel(_) = call {
             return;
         }
@@ -1101,9 +1117,11 @@ pub fn dialogs(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
     if let Some(flow) = &ui.add {
         add_dialog(s, t, flow, layer);
     }
-    if let Some(sign) = &ui.sign_in {
+    // A sign-in from a chat or the picker draws over the workspace (`recovery_dialog`).
+    if let Some(sign) = ui.sign_in.as_ref().filter(|_| !s.recovery_open()) {
         agent_sign_in_dialog(s, t, sign, layer);
     }
+    codex::confirm_dialog(s, t, layer);
     if ui.renaming.is_some() {
         rename_dialog(s, t, layer);
     }
@@ -1112,5 +1130,12 @@ pub fn dialogs(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
     }
     if let Some(p) = ui.risk {
         risk_dialog(t, p, layer);
+    }
+}
+
+/// The sign-in dialog a chat or the picker opened.
+pub(crate) fn recovery_dialog(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
+    if let Some(sign) = s.accounts_ui.sign_in.as_ref().filter(|_| s.recovery_open()) {
+        agent_sign_in_dialog(s, t, sign, layer);
     }
 }

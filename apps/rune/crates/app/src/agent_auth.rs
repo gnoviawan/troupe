@@ -22,6 +22,10 @@ use crate::sync::Pending;
 mod code;
 #[path = "folder_trust.rs"]
 pub(crate) mod folder_trust;
+#[path = "agent_auth_cancel.rs"]
+pub(crate) mod cancel;
+#[path = "codex_recovery.rs"]
+pub(crate) mod recovery;
 
 /// One browser prompt's paste-back draft and delivery.
 #[derive(Clone, Default)]
@@ -49,6 +53,8 @@ pub struct AgentAuthUi {
     pub login: crate::login_terminal::LoginTerminalUi,
     /// The question whether Cursor may work in a folder.
     pub trust: folder_trust::FolderTrustUi,
+    /// Codex sign-ins the user cancelled.
+    pub cancel: cancel::CancelUi,
 }
 
 /// How one browser prompt behaves (`BrowserAuthDialogHost`'s props).
@@ -254,9 +260,12 @@ impl State {
     }
 
     pub(crate) fn agent_auth_dismiss(&mut self, agent_id: String) {
+        if self.agent_auth_cancel_prompt(&agent_id) {
+            return;
+        }
         let prompt = self.session.chat.acp.pending_sign_in.get(&agent_id).cloned();
         let kind = prompt.as_ref().and_then(|prompt| prompt.get("kind")).and_then(Value::as_str).unwrap_or_default();
-        // A browser prompt is only a hint: dismissing it leaves authenticate
+        // Outside Codex and the code flow a browser prompt is only a hint: dismissing it leaves authenticate
         // running, as React's `clearPendingSignIn` does. An unanswered
         // elicitation instead needs the agent's cancel.
         if kind == "browser" {
@@ -420,7 +429,7 @@ fn browser_dialog(s: &State, t: &'static Tokens, agent_id: &str, prompt: &Value,
     let id_complete = agent_id.to_owned();
     let id_close = agent_id.to_owned();
     let can = !browser.delivering && !browser.redirect.text.trim().is_empty();
-    let cancels = coded && s.account_sign_in_of(agent_id).is_some();
+    let cancels = (coded && s.account_sign_in_of(agent_id).is_some()) || s.agent_auth_cancellable(agent_id);
     let mut dialog = Dialog::new(format!("agent-auth-browser-{agent_id}"), format!("Finish signing in to {name}"))
         .keep_typed(coded)
         .description(if coded { code::description(&name) } else { browser_description(&name, flags) })
@@ -480,7 +489,7 @@ fn elicitation_dialog(s: &State, t: &'static Tokens, agent_id: &str, prompt: &Va
         })
         .width(480.0)
         .child(body)
-        .footer(Button::new(if accepted { "Hide" } else { "Cancel sign-in" }).variant(ButtonVariant::Outline).size(ButtonSize::Sm).build(t).key("dismiss").on_press(move |s: &mut State| s.agent_auth_dismiss(id_dismiss.clone())))
+        .footer(Button::new(if accepted && !s.agent_auth_cancellable(agent_id) { "Hide" } else { "Cancel sign-in" }).variant(ButtonVariant::Outline).size(ButtonSize::Sm).build(t).key("dismiss").on_press(move |s: &mut State| s.agent_auth_dismiss(id_dismiss.clone())))
         .footer(Button::new("Open sign-in page").size(ButtonSize::Sm).build(t).key("open-sign-in").on_press(move |s: &mut State, tx: &mut Tx| {
             if tx.open_url(&open_url).is_err() {
                 log::warn!("[agent-auth] the sign-in page did not open");
@@ -497,6 +506,7 @@ fn elicitation_dialog(s: &State, t: &'static Tokens, agent_id: &str, prompt: &Va
 /// Every pending agent sign-in prompt, as React's global host shows them.
 pub fn dialog(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
     folder_trust::dialog(s, t, layer);
+    crate::settings_accounts_dialogs::recovery_dialog(s, t, layer);
     for (agent_id, prompt) in &s.session.chat.acp.pending_sign_in {
         match prompt.get("kind").and_then(Value::as_str) {
             Some("elicitation") => elicitation_dialog(s, t, agent_id, prompt, layer),

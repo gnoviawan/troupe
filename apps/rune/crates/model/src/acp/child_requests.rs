@@ -42,6 +42,11 @@ impl ChildRequests {
         }
     }
 
+    /// Whether the host's list of `session_id` covers log seq `seq`.
+    pub(crate) fn listed_before(&self, session_id: &str, seq: Option<f64>) -> bool {
+        matches!((seq, self.listed.get(session_id)), (Some(seq), Some(head)) if seq <= *head)
+    }
+
     fn forget(&mut self, id: &str) {
         self.marked.retain(|marked| marked != id);
     }
@@ -103,7 +108,7 @@ impl State {
         self.pending_questions
             .retain(|id, q| stays(id, &q.session_id, &q.agent_id));
         self.pending_elicitations
-            .retain(|id, e| stays(id, &e.session_id, &e.agent_id));
+            .retain(|id, e| e.async_delivery || stays(id, &e.session_id, &e.agent_id));
         if kept > 0 {
             fx.push(Effect::info(
                 "acp.childRequests",

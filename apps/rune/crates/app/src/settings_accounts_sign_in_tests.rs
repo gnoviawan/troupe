@@ -377,8 +377,8 @@ fn a_codex_sign_in_can_be_cancelled() {
     assert_eq!(sent(&rt, W::StartCodexAccountLogin).get("link"), None);
     answer(&mut rt, W::StartCodexAccountLogin, spawn_reply("ag", "chat-gpt"));
     tap(&mut rt, "cancel");
-    assert_eq!(sent(&rt, KILL), cancelled());
-    assert!(rt.state.accounts_ui.sign_in.is_none());
+    assert_eq!(sent(&rt, KILL)["agentId"], json!("ag"));
+    assert!(!sign(&rt).running(), "Codex goes back to the method pick");
 }
 
 #[test]
@@ -509,7 +509,8 @@ fn removed(p: Provider, default: &str, projects: Value, chats: Value, moved: Val
 
 #[test]
 fn removing_an_account_restarts_the_chats_it_moved() {
-    for p in Provider::ALL {
+    // Codex has its own path (`codex_removal`).
+    for p in [Provider::Claude, Provider::Antigravity] {
         let got = removed(p, "default", json!({ "p-a": "work" }), json!({ "a2": "work", "b": "work" }), json!({ "movedProjectIds": ["p-a"], "movedChatIds": ["a2", "b", "closed"] }));
         assert_eq!(got, ["a", "a2", "b"], "{p:?}");
     }
@@ -517,7 +518,8 @@ fn removing_an_account_restarts_the_chats_it_moved() {
 
 #[test]
 fn removing_the_default_account_restarts_its_followers() {
-    for p in Provider::ALL {
+    // Codex has its own path (`codex_removal`).
+    for p in [Provider::Claude, Provider::Antigravity] {
         let got = removed(p, "work", json!({ "p-a": "default" }), json!({ "c": "default" }), json!({ "movedProjectIds": [], "movedChatIds": [] }));
         assert_eq!(got, ["b"], "{p:?}");
     }

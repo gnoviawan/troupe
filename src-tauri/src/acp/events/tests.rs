@@ -813,6 +813,7 @@ fn elicitation_request_serializes_allow_other_and_field_metadata() {
         message: "Which color?".to_string(),
         url: None,
         allow_other: true,
+        async_delivery: false,
         fields: vec![
             ElicitationField {
                 name: "q0".to_string(),

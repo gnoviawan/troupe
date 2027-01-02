@@ -62,6 +62,9 @@ pub struct PendingElicitation {
     pub fields: Vec<Object>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allow_other: Option<bool>,
+    /// The agent does not wait for the answer (`outliving`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub async_delivery: bool,
 }
 
 /// Something that raised a prompt in a session, as an agent.
@@ -152,6 +155,8 @@ pub struct ElicitationRequestEvent {
     pub fields: Option<Vec<Object>>,
     #[serde(default)]
     pub allow_other: Option<bool>,
+    #[serde(default)]
+    pub async_delivery: bool,
     /// The native subagent this request belongs to (`child_requests`).
     #[serde(default)]
     pub subagent_id: Option<String>,
@@ -406,6 +411,9 @@ impl State {
         if !event.session_id.is_empty() && self.book.history_covered(&event.session_id, event_seq) {
             return;
         }
+        if event.async_delivery && self.listed_before(&event.session_id, event_seq) {
+            return;
+        }
         let child = event.subagent_id.as_deref();
         if !self.admit_child_request(&event.session_id, &event.request_id, child, event_seq) {
             return;
@@ -448,6 +456,7 @@ impl State {
                 url: event.url,
                 fields,
                 allow_other: event.allow_other,
+                async_delivery: event.async_delivery,
             },
         );
     }

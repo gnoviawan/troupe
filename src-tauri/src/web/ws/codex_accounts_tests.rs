@@ -237,18 +237,48 @@ async fn a_host_without_state_reports_no_accounts() {
     assert!(!reply.ok);
 }
 
+#[tokio::test]
+async fn removing_an_account_stops_its_live_agents() {
+    use crate::acp::codex_agent::CodexLaunchAuth;
+    use crate::acp::AgentId;
+    let (_root, acp) = manager_with_account(&[]);
+    let start = |name: &str, account: &str| {
+        let agent = AgentId(name.to_string());
+        acp.install_test_agent_with_sessions(agent.clone(), Default::default());
+        acp.codex_agent()
+            .note_live_agent(&agent, &CodexLaunchAuth::Account(account.to_string()));
+        agent
+    };
+    start("on-work", "ab12");
+    let other = start("on-default", "default");
+    let refused =
+        handle_remove_codex_account("1".into(), &json!({ "accountId": "default" }), &acp).await;
+    assert!(!refused.ok);
+    assert_eq!(acp.list_agents().len(), 2, "a refused removal stops nothing");
+    let removed =
+        handle_remove_codex_account("2".into(), &json!({ "accountId": "ab12" }), &acp).await;
+    assert!(removed.ok);
+    assert_eq!(acp.list_agents(), vec![other]);
+}
+
 #[test]
-fn a_resume_payload_takes_a_whole_float_time() {
-    let parse = |payload: serde_json::Value| {
-        serde_json::from_value::<SetCodexResumePayload>(payload).map(|parsed| parsed.at)
+fn a_resume_time_may_be_a_whole_number_float() {
+    let parse = |at: Value| {
+        serde_json::from_value::<SetCodexResumePayload>(json!({ "sessionId": "chat", "at": at }))
+            .map(|payload| payload.at)
     };
     assert_eq!(
-        parse(serde_json::json!({ "sessionId": "s", "at": 1_800_000_000_000.0_f64 })).unwrap(),
-        Some(1_800_000_000_000)
+        parse(json!(2_000_000_000_000.0)).unwrap(),
+        Some(2_000_000_000_000)
     );
-    assert_eq!(parse(json!({ "sessionId": "s" })).unwrap(), None);
     assert_eq!(
-        parse(serde_json::json!({ "sessionId": "s", "at": null })).unwrap(),
-        None
+        parse(json!(2_000_000_000_000_u64)).unwrap(),
+        Some(2_000_000_000_000)
     );
+    assert_eq!(parse(Value::Null).unwrap(), None);
+    let missing = serde_json::from_value::<SetCodexResumePayload>(json!({ "sessionId": "chat" }));
+    assert_eq!(missing.unwrap().at, None);
+    for bad in [json!(1.5), json!(-1.0), json!(-1), json!(1e30), json!("5")] {
+        assert!(parse(bad.clone()).is_err(), "{bad}");
+    }
 }

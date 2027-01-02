@@ -1,17 +1,17 @@
-use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tokio::sync::mpsc;
 
+use super::attempts::Attempts;
 use super::decide::{self, ChatHolder, LimitContext, LimitDecision, ResumePlan, SHORTEST_WINDOW};
 use super::relaunch::Relaunch;
+use super::signal::{self, Named};
 use super::{
     resume_notice, switch_notice, window_name, AccountRef, CodexLimitAction, CodexLimitActionEvent,
     Input, LimitedAccounts, TurnClock, CODEX_CONFIG_ID,
 };
 use crate::acp::claude_limit::schedule::{Schedule, ScheduledResume};
-use crate::acp::codex_accounts::usage::{CodexAccountUsage, CodexUsageStatus};
 use crate::acp::codex_accounts::CodexAccountsSnapshot;
 use crate::acp::codex_agent::CodexLaunchAuth;
 use crate::acp::config::{AgentId, SessionId};
@@ -22,20 +22,13 @@ use crate::web::WsRelaySink;
 
 const CANCEL_WAIT: Duration = Duration::from_secs(10);
 
-#[derive(PartialEq, Eq, Hash)]
-struct Attempt {
-    session_id: String,
-    resets_at: Option<i64>,
-    account_id: String,
-}
-
 pub(super) struct Supervisor {
     pub(super) acp: Arc<AcpManager>,
     pub(super) relay: Arc<WsRelaySink>,
     pub(super) schedule: Schedule,
     grace: Duration,
     limited: Arc<LimitedAccounts>,
-    attempts: HashSet<Attempt>,
+    attempts: Attempts,
     clock: Arc<TurnClock>,
 }
 
@@ -59,7 +52,7 @@ impl Supervisor {
             schedule,
             grace,
             limited,
-            attempts: HashSet::new(),
+            attempts: Attempts::default(),
             clock,
         }
     }
@@ -87,7 +80,8 @@ impl Supervisor {
                 agent_id,
                 session_id,
                 kind,
-            } => self.on_limit(agent_id, session_id, kind).await,
+                named,
+            } => self.on_limit(agent_id, session_id, kind, named).await,
             Input::SetResume {
                 session_id,
                 at,
@@ -143,7 +137,13 @@ impl Supervisor {
         }
     }
 
-    async fn on_limit(&mut self, agent_id: AgentId, session_id: SessionId, kind: String) {
+    async fn on_limit(
+        &mut self,
+        agent_id: AgentId,
+        session_id: SessionId,
+        kind: String,
+        named: Named,
+    ) {
         let chat = redact_session_id(&session_id.0);
         let Some(launch) = self.acp.agent_launch(&agent_id) else {
             log::info!("[codex-limit] chat {chat} reached a limit on an agent the host did not launch for a client; skipped");
@@ -161,6 +161,7 @@ impl Supervisor {
             return;
         };
         let codex = self.acp.codex_agent();
+        let limited_at = chrono::Utc::now().timestamp_millis();
         // A prompt that starts during either read belongs to a newer turn.
         // Moving the chat would cancel that turn, so the move is skipped.
         let turn_mark = self.clock.now();
@@ -174,35 +175,45 @@ impl Supervisor {
         let chat_account = snapshot
             .account_for(Some(&project_id), Some(&session_id.0))
             .to_string();
-        let usage = if snapshot.auto_switch && agent_account == chat_account {
+        let unconfirmed = kind == "rate_limited";
+        let mut usage = if (snapshot.auto_switch && agent_account == chat_account) || unconfirmed {
             codex.accounts_usage(true).await.unwrap_or_else(|error| {
                 log::warn!("[codex-limit] usage read failed: {error}");
                 Vec::new()
             })
         } else {
-            Vec::new()
+            // Enough to name the window and the reset, without a probe.
+            codex.cached_usage(&agent_account).into_iter().collect()
         };
-        let resets_at = blocking_reset(usage.iter().find(|u| u.account_id == agent_account));
-        if !self.attempts.insert(Attempt {
-            session_id: session_id.0.clone(),
-            resets_at,
-            account_id: agent_account.clone(),
-        }) {
+        let own = usage.iter().position(|u| u.account_id == agent_account);
+        if let Some(own) = own {
+            if signal::needs_fresh_read(&named, usage.get(own), limited_at) {
+                if let Some(fresh) = codex.fresh_usage(&agent_account).await {
+                    usage[own] = fresh;
+                }
+            }
+        }
+        let read = own.and_then(|own| usage.get(own));
+        let now = SystemTime::now();
+        if unconfirmed && !signal::confirms_exhaustion(read, epoch_secs(now)) {
+            log::info!(
+                "[codex-limit] chat {chat} hit a rate limit that its usage does not confirm as a plan limit; skipped"
+            );
             return;
         }
-        let now = SystemTime::now();
-        self.limited.mark(
-            &agent_account,
-            resets_at.map_or(now + SHORTEST_WINDOW, epoch),
-        );
+        let signal::Resolved { resets_at, window } = signal::resolve(&named, read, epoch_secs(now));
+        let resets_at = resets_at.map(epoch);
+        if self
+            .attempts
+            .seen(&session_id.0, &agent_account, resets_at, now)
+        {
+            return;
+        }
+        self.limited
+            .mark(&agent_account, resets_at.unwrap_or(now + SHORTEST_WINDOW));
         if self.clock.started_since(&session_id.0, turn_mark) {
             // The account stays limited. This signal did not move the chat,
             // so a later limit for the same reset can still switch or resume.
-            self.attempts.remove(&Attempt {
-                session_id: session_id.0.clone(),
-                resets_at,
-                account_id: agent_account.clone(),
-            });
             log::info!(
                 "[codex-limit] chat {chat} started a newer turn during the limit check; left alone"
             );
@@ -216,13 +227,14 @@ impl Supervisor {
             auto_switch: snapshot.auto_switch,
             candidates: &candidates,
             limited_until: &self.limited.snapshot(),
-            resets_at: resets_at.map(epoch),
+            resets_at,
             now,
         });
         log::info!("[codex-limit] chat {chat} reached its limit: {decision:?}");
-        let window = window_name(Some(kind.as_str()));
+        let window_words = window_name(window.as_deref());
         let name = |id: &str| account_ref(&snapshot, id);
-        match decision {
+        // Only a limit that was acted on counts as handled.
+        let acted = match decision {
             LimitDecision::Switch { to } => {
                 let applied = codex
                     .set_chat_account(
@@ -236,19 +248,17 @@ impl Supervisor {
                 match applied {
                     Ok(true) => {
                         let (from, to) = (name(&agent_account), name(&to));
-                        let notice = switch_notice(&from.name, &to.name, window);
+                        let notice = switch_notice(&from.name, &to.name, window_words);
                         self.move_chat(&session_id, &project_id, &agent_id, from, to, notice)
-                            .await;
+                            .await
                     }
-                    Ok(false) => log::info!(
-                        "[codex-limit] chat {chat} changed its account first; it continues there"
-                    ),
+                    Ok(false) => {
+                        log::info!(
+                            "[codex-limit] chat {chat} changed its account first; it continues there"
+                        );
+                        false
+                    }
                     Err(error) => {
-                        self.attempts.remove(&Attempt {
-                            session_id: session_id.0.clone(),
-                            resets_at,
-                            account_id: agent_account.clone(),
-                        });
                         log::warn!(
                             "[codex-limit] switching the account of chat {chat} failed: {}",
                             scrub(&error, &session_id)
@@ -258,14 +268,15 @@ impl Supervisor {
                             &project_id,
                             CodexLimitAction::Failed { reason: error },
                         );
+                        false
                     }
                 }
             }
             LimitDecision::Restart => {
                 let (from, to) = (name(&agent_account), name(&chat_account));
-                let notice = switch_notice(&from.name, &to.name, window);
+                let notice = switch_notice(&from.name, &to.name, window_words);
                 self.move_chat(&session_id, &project_id, &agent_id, from, to, notice)
-                    .await;
+                    .await
             }
             LimitDecision::ResumeAt { at } => {
                 let at = epoch_secs(at);
@@ -274,8 +285,8 @@ impl Supervisor {
                     session_id: session_id.0.clone(),
                     project_id: project_id.clone(),
                     at,
-                    account_id: Some(agent_account),
-                    window: Some(kind),
+                    account_id: Some(agent_account.clone()),
+                    window,
                     turn_mark: self.clock.now(),
                 });
                 self.emit(
@@ -283,8 +294,13 @@ impl Supervisor {
                     &project_id,
                     CodexLimitAction::ResumeScheduled { at: at * 1000 },
                 );
+                true
             }
-            LimitDecision::Ignore { .. } => {}
+            LimitDecision::Ignore { .. } => false,
+        };
+        if acted {
+            self.attempts
+                .record(&session_id.0, &agent_account, resets_at, now);
         }
     }
 
@@ -517,20 +533,6 @@ fn account_ref(snapshot: &CodexAccountsSnapshot, id: &str) -> AccountRef {
     }
 }
 
-fn blocking_reset(usage: Option<&CodexAccountUsage>) -> Option<i64> {
-    let usage = usage.filter(|read| read.status == CodexUsageStatus::Ok)?;
-    // A weekly window can still be exhausted after the 5-hour window resets.
-    // The wait lasts until the latest exhausted window clears.
-    usage
-        .windows
-        .iter()
-        .filter(|window| window.percent >= 100.0)
-        .filter_map(|window| window.resets_at.as_deref())
-        .filter_map(|reset| chrono::DateTime::parse_from_rfc3339(reset).ok())
-        .map(|at| at.timestamp())
-        .max()
-}
-
 fn epoch(secs: i64) -> SystemTime {
     UNIX_EPOCH + Duration::from_secs(u64::try_from(secs).unwrap_or(0))
 }
@@ -550,3 +552,7 @@ async fn sleep_or_forever(wait: Option<Duration>) {
 #[cfg(test)]
 #[path = "supervisor_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "decision_tests.rs"]
+mod decision_tests;

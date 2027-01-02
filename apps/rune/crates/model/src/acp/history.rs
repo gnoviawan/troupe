@@ -388,7 +388,7 @@ impl State {
     }
 
     /// `withSessionResumeError`, then the open fails with the same error.
-    fn fail_open(&mut self, id: OpenId, error: &HostError, fx: &mut Vec<Effect>) {
+    pub(super) fn fail_open(&mut self, id: OpenId, error: &HostError, fx: &mut Vec<Effect>) {
         let Some(session_id) = self.open_of(id).map(|open| open.session_id.clone()) else {
             return;
         };
@@ -876,6 +876,9 @@ impl State {
             self.clear_replay_if_current(&open);
             return self.finish_open(*id, None, fx);
         }
+        if self.follow_continuation(*id, reply, fx) {
+            return;
+        }
         let session_id = open.session_id.clone();
         if let (Some(baseline), Some(session)) =
             (&open.baseline, self.sessions.get_mut(&session_id))
@@ -955,6 +958,13 @@ impl State {
             return self.attach_live_turn(id, (open.turn_live && !open.ended) || open.begun.is_some(), fx);
         }
         let session_id = open.session_id.clone();
+        if super::codex_reopen::is_explained(&error) {
+            if matches!(command, Effect::LoadSession { .. }) {
+                self.restore_history_transcript(&session_id, &open.payload, open.head_anchored, fx);
+            }
+            self.fail_open(id, &error, fx);
+            return self.note_explained_refusal(&session_id, &error);
+        }
         if let Effect::ResumeSession {
             agent_id,
             session_id: _,

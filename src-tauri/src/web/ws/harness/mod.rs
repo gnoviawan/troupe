@@ -37,6 +37,8 @@ pub(crate) mod wire;
 #[cfg(test)]
 mod agent_api_key_tests;
 #[cfg(test)]
+mod agent_auth_cancel_tests;
+#[cfg(test)]
 mod canvas_gateway_tests;
 #[cfg(test)]
 mod chat_activity_tests;

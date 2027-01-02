@@ -20,6 +20,7 @@ mod claude_payload;
 mod claude_settings;
 mod claude_status;
 pub(crate) mod claude_trust;
+mod codex;
 mod cursor;
 mod grok;
 mod grok_ask;
@@ -35,6 +36,7 @@ use crate::acp::config::AgentConfig;
 pub(crate) enum Vendor {
     Cursor,
     Grok,
+    Codex,
 }
 
 fn program_name(command: &str) -> String {
@@ -55,6 +57,9 @@ impl Vendor {
             Some("acp-registry:grok-build") => return Some(Self::Grok),
             _ => {}
         }
+        if codex::launches(config) {
+            return Some(Self::Codex);
+        }
         let name = program_name(&config.command);
         let has = |arg: &str| config.args.iter().any(|a| a == arg);
         if name == "cursor-agent" && has("acp") {
@@ -68,10 +73,18 @@ impl Vendor {
         (grok && has("agent") && has("stdio")).then_some(Self::Grok)
     }
 
+    /// Whether the adapter can sit in front of the ACP v2 bridge. Codex's
+    /// only rewrites standard frames, one for one, and never starts the
+    /// process again.
+    pub(crate) fn takes_v2(self) -> bool {
+        self == Self::Codex
+    }
+
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Cursor => "cursor",
             Self::Grok => "grok",
+            Self::Codex => "codex",
         }
     }
 }
@@ -106,8 +119,15 @@ impl Setup {
         &self,
         sinks: &[Arc<dyn crate::web::EventSink>],
     ) -> Vec<Arc<dyn crate::web::EventSink>> {
+        if self.vendor == Vendor::Codex {
+            return sinks.to_vec();
+        }
         self.shim.0.lock().sinks = sinks.to_vec();
         vec![self.shim.clone()]
+    }
+
+    pub(crate) fn takes_v2(&self) -> bool {
+        self.vendor.takes_v2()
     }
 
     /// Adjust the launch environment and return the adapter.
@@ -139,7 +159,7 @@ impl Setup {
                 {
                     set("GROK_DISABLE_AUTOUPDATER", "1");
                 }
-                Vendor::Grok => {}
+                Vendor::Grok | Vendor::Codex => {}
             }
             if self.vendor == Vendor::Cursor && installed::is_managed(&stdio.command, &stdio.args) {
                 cursor::insert_flags(&mut stdio.args, &["--disable-auto-update".to_string()]);
@@ -149,6 +169,7 @@ impl Setup {
         let side = match self.vendor {
             Vendor::Cursor => Side::Cursor(Box::new(cursor::Cursor::new(&env, args))),
             Vendor::Grok => Side::Grok(Box::new(grok::Grok::new(&env, &args, self.headless))),
+            Vendor::Codex => Side::Codex(Box::new(codex::Codex::start(server))),
         };
         Adapter {
             core: Core {
@@ -492,6 +513,7 @@ impl Core {
 enum Side {
     Cursor(Box<cursor::Cursor>),
     Grok(Box<grok::Grok>),
+    Codex(Box<codex::Codex>),
 }
 
 pub(crate) struct Adapter {
@@ -506,6 +528,9 @@ fn is_open(method: &str) -> bool {
 impl Adapter {
     /// One frame from the host to the agent.
     pub(crate) fn host_sent(&mut self, mut frame: Value) -> Out {
+        if let Side::Codex(side) = &mut self.side {
+            return side.host_sent(frame);
+        }
         let mut out = Out::default();
         let id = frame.get("id").cloned();
         let Some(method) = frame
@@ -574,12 +599,16 @@ impl Adapter {
         match &mut self.side {
             Side::Cursor(side) => side.host_sent(&mut self.core, &mut out, &method, frame),
             Side::Grok(side) => side.host_sent(&mut self.core, &mut out, &method, frame),
+            Side::Codex(_) => out.agent.push(frame),
         }
         out
     }
 
     /// One frame from the agent to the host.
     pub(crate) fn agent_sent(&mut self, frame: Value) -> Out {
+        if let Side::Codex(side) = &mut self.side {
+            return side.agent_sent(frame);
+        }
         let mut out = Out::default();
         let method = frame
             .get("method")
@@ -592,6 +621,7 @@ impl Adapter {
                     match &mut self.side {
                         Side::Cursor(side) => side.own_reply(&mut self.core, &mut out, frame),
                         Side::Grok(side) => side.own_reply(&mut self.core, &mut out, frame),
+                        Side::Codex(_) => out.host.push(frame),
                     }
                     return out;
                 };
@@ -619,6 +649,7 @@ impl Adapter {
                 match &mut self.side {
                     Side::Cursor(side) => side.replied(&mut self.core, &mut out, sent, frame),
                     Side::Grok(side) => side.replied(&mut self.core, &mut out, sent, frame),
+                    Side::Codex(_) => out.host.push(frame),
                 }
             }
             (Some(method), None) if method == "session/update" => {
@@ -654,6 +685,7 @@ impl Adapter {
                 match &mut self.side {
                     Side::Cursor(side) => side.update(&mut self.core, &mut out, &session, frame),
                     Side::Grok(side) => side.update(&mut self.core, &mut out, &session, frame),
+                    Side::Codex(_) => out.host.push(frame),
                 }
             }
             (Some(method), Some(id)) => {
@@ -674,11 +706,12 @@ impl Adapter {
                         side.request(&mut self.core, &mut out, &method, id, frame);
                     }
                     Side::Grok(side) => side.request(&mut self.core, &mut out, &method, id, frame),
+                    Side::Codex(_) => out.host.push(frame),
                 }
                 self.core.origin = Value::Null;
             }
             (Some(method), None) => match &mut self.side {
-                Side::Cursor(_) => out.host.push(frame),
+                Side::Cursor(_) | Side::Codex(_) => out.host.push(frame),
                 Side::Grok(side) => side.notified(&mut self.core, &mut out, &method, frame),
             },
             (None, None) => out.host.push(frame),
@@ -692,6 +725,7 @@ impl Side {
         match self {
             Self::Cursor(_) => Vendor::Cursor,
             Self::Grok(_) => Vendor::Grok,
+            Self::Codex(_) => Vendor::Codex,
         }
     }
 }

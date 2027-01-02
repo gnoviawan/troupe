@@ -40,7 +40,14 @@ fn loopback_redirects_include_browser_ipv4_shorthand_only() {
 use serde_json::json;
 
 use super::agent_auth::{BrowserFlags, browser_description, browser_flags};
-use crate::tests::{loaded, present, runtime_with};
+use crate::tests::{present, runtime_with};
+
+/// The desktop app on the server it started.
+fn loaded() -> crate::State {
+    let mut s = crate::tests::loaded();
+    super::agent_auth::cancel::tests::local(&mut s);
+    s
+}
 
 const URL: &str = "https://login.example/a";
 
@@ -95,6 +102,14 @@ fn a_granted_prompt_auto_opens_once_per_url() {
     assert!(s.agent_auth_due_opens().is_empty());
     s.session.chat.acp.pending_sign_in.insert("agent-1".into(), json!({ "kind": "browser", "url": "https://login.example/b" }));
     assert_eq!(s.agent_auth_due_opens(), vec!["https://login.example/b".to_owned()]);
+}
+
+#[test]
+fn a_remote_host_does_not_auto_open() {
+    let mut s = crate::tests::loaded();
+    s.session.chat.acp.pending_sign_in.insert("agent-1".into(), json!({ "kind": "browser", "url": URL }));
+    s.session.chat.acp.auto_open_browser_url.insert("agent-1".into(), json!(URL));
+    assert!(s.agent_auth_due_opens().is_empty());
 }
 
 #[test]

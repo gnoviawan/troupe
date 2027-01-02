@@ -7,7 +7,8 @@
 //! What v1 has no words for is dropped with a debug log and never ends the
 //! connection: the `background` list, notices, compaction, cursors, and every
 //! update kind this file does not know. Notices and compaction pass when the
-//! host asked for them in `initialize`: only the Claude filter does.
+//! host asked for them in `initialize`: only the Claude filter does. Cursors
+//! pass only in a `_session/read`.
 
 mod config;
 mod diff;
@@ -29,6 +30,8 @@ mod diff_tests;
 mod prompts_tests;
 #[cfg(test)]
 mod recorded_tests;
+#[cfg(test)]
+mod read_tests;
 #[cfg(test)]
 mod reopen_tests;
 #[cfg(test)]
@@ -81,6 +84,8 @@ impl Out {
 /// A host request the agent has yet to answer, when its answer needs work.
 enum Call {
     Open { resumed: Option<String> },
+    Read { session: String },
+    Options,
     SetOption { session: String },
     SetMode { session: String },
     Prompt { session: String },
@@ -166,7 +171,7 @@ impl Bridge {
                 self.reads_status = asked["notices"].is_object() && asked["compaction"].is_object();
                 return Out::host(vec![result(&id, self.initialized.clone())]);
             }
-            "session/new" => {
+            "session/new" | "session/fork" => {
                 mcp::servers_to_v2(&mut message["params"], self.agent, &self.find_program);
                 config::initial_to_v2(&mut message["params"]);
                 self.expect(&id, Call::Open { resumed: None });
@@ -197,6 +202,11 @@ impl Bridge {
                     ..Out::agent(message)
                 };
             }
+            "_session/read" => {
+                self.sessions.insert(session.clone(), Session::reading());
+                self.expect(&id, Call::Read { session });
+            }
+            "session/options" => self.expect(&id, Call::Options),
             "session/prompt" => {
                 self.sessions
                     .entry(session.clone())
@@ -322,6 +332,16 @@ impl Bridge {
                 out.extend(commands.map(|update| notification(&id, update, None)));
                 out
             }
+            Call::Read { session } => {
+                if self.sessions.get(&session).is_some_and(Session::is_reading) {
+                    self.sessions.remove(&session);
+                }
+                vec![message]
+            }
+            Call::Options if !failed => {
+                Session::default().setup_to_v1(&mut message["result"], false);
+                vec![message]
+            }
             Call::SetOption { session: id } if !failed => {
                 let session = self.sessions.entry(id.clone()).or_default();
                 let options = config::options_to_v1(&message["result"]["configOptions"]);
@@ -379,7 +399,8 @@ impl Bridge {
                 out.push(message);
                 out
             }
-            Call::SetOption { .. }
+            Call::Options
+            | Call::SetOption { .. }
             | Call::SetMode { .. }
             | Call::End { .. }
             | Call::Steer { .. } => vec![message],

@@ -230,6 +230,8 @@ async fn load_and_close(
     cwd: &str,
     updated_at: Option<u64>,
 ) -> Result<SessionMetadata, ImportAgentSessionError> {
+    // A read opens nothing, so there is nothing to hand back.
+    let opened = !acp.imports_without_opening(agent_id);
     if let Err(message) = acp
         .import_session_history(
             agent_id,
@@ -241,7 +243,7 @@ async fn load_and_close(
     {
         // The agent loaded the session but the log lost steps: hand it back. A
         // live session of another flow (`ACP_IMPORT_SESSION_LIVE`) is not ours to close.
-        if message.starts_with("ACP_IMPORT_INCOMPLETE") {
+        if opened && message.starts_with("ACP_IMPORT_INCOMPLETE") {
             close_agent_session(acp, agent_id, session_id).await;
         }
         if message.starts_with("ACP_IMPORT_SESSION_LIVE") {
@@ -253,13 +255,15 @@ async fn load_and_close(
     // The agent now holds the session: every way out from here hands it back,
     // or a retry would find it live.
     if let Err(error) = flush_checked(persistence, session_id).await {
-        close_agent_session(acp, agent_id, session_id).await;
+        if opened {
+            close_agent_session(acp, agent_id, session_id).await;
+        }
         return Err(error);
     }
     // Closing hands the session back: a later reopen attaches the project's MCP
     // servers, which this import did not. An agent that cannot close it keeps it
     // loaded; `session/resume` is then answered by the host.
-    let closed = close_agent_session(acp, agent_id, session_id).await;
+    let closed = opened && close_agent_session(acp, agent_id, session_id).await;
     if !closed {
         persistence
             .finalize_session(session_id, PersistedSessionStatus::Closed)

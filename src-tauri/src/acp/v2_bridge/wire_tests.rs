@@ -293,3 +293,60 @@ async fn a_prompt_does_not_outlive_its_agent() {
     .await;
     assert!(ran.answers.last().unwrap().is_err());
 }
+
+/// The Codex adapter works in front of the bridge, and in front of the v1
+/// process that follows a refused offer.
+#[tokio::test]
+async fn the_codex_adapter_stays_on_with_a_v2_offer() {
+    let agent = r#"
+id_of() { printf '%s' "$1" | sed -E 's/.*"id":("[^"]*"|[0-9]+).*/\1/'; }
+echo "$CODEX_CONFIG" >> "$log"
+while IFS= read -r line; do
+  printf '%s\n' "$line" >> "$log"
+  case "$line" in
+    *'"protocolVersion":2'*) offer "$(id_of "$line")" ;;
+    *'"initialize"'*) say "{\"jsonrpc\":\"2.0\",\"id\":$(id_of "$line"),\"result\":{\"protocolVersion\":1}}" ;;
+    *'"_session/steering"'*) say "{\"jsonrpc\":\"2.0\",\"id\":$(id_of "$line"),\"result\":{\"outcome\":\"failed\"}}" ;;
+  esac
+done
+"#;
+    let refuses = r#"offer() { say "{\"jsonrpc\":\"2.0\",\"id\":$1,\"error\":{\"code\":-32022,\"message\":\"no\"}}"; }"#;
+    for offer in [TAKES_V2, refuses] {
+        let dir = tempfile::tempdir().expect("a folder");
+        let log = dir.path().join("log");
+        let body = format!("log=$1\nsay() {{ printf '%s\\n' \"$1\"; }}\n{offer}\n{agent}");
+        let server = script(&body, &log);
+        let config: crate::acp::config::AgentConfig = serde_json::from_value(json!({
+            "configId": "acp-registry:codex-acp", "name": "a", "command": "a", "args": [], "env": {}
+        }))
+        .expect("a config");
+        let connection = TreeKillAgent::new(server.clone())
+            .with_vendor(crate::acp::vendor::Setup::of(&config, false, false))
+            .with_v2_offer(Some(Offer {
+                initialize: initialize().1,
+                limit: LONG,
+                find_program: find_program_of(&server),
+                refused: Arc::new(|| {}),
+            }));
+        let talk = Builder::new(Client).connect_with(
+            connection,
+            async move |cx: ConnectionTo<Agent>| {
+                let (method, params) = initialize();
+                cx.send_request(UntypedMessage::new(method, params)?)
+                    .block_task()
+                    .await?;
+                let steer = UntypedMessage::new("_session/steering", prompt().1)?;
+                Ok(cx.send_request(steer).block_task().await)
+            },
+        );
+        let steered = tokio::time::timeout(Duration::from_secs(30), talk)
+            .await
+            .expect("nothing hangs")
+            .expect("a connection");
+        assert!(steered.is_err(), "a failed steer is an error");
+        let log = std::fs::read_to_string(&log).expect("the log");
+        assert!(log.contains("\"protocolVersion\":2"), "{log}");
+        assert!(log.contains("thread_unload_delay_secs"), "{log}");
+        assert!(log.contains("promptRequired"), "{log}");
+    }
+}

@@ -46,6 +46,7 @@ pub(crate) use side_process::{SideError, SideProcess};
 mod spare_null;
 mod stderr;
 pub(crate) mod stdio_env;
+mod vendor_layer;
 mod vendor_link;
 
 use stderr::drain_stderr;
@@ -160,12 +161,17 @@ impl ConnectTo<Client> for TreeKillAgent {
         self,
         client: impl ConnectTo<<Client as Role>::Counterpart>,
     ) -> Result<(), agent_client_protocol::Error> {
+        let mut server = self.server;
+        let mut adapter = None;
         if let Some(vendor) = self.vendor {
-            return vendor_link::connect(self.server, self.debug_callback, vendor, client).await;
+            if self.v2_offer.is_none() || !vendor.takes_v2() {
+                return vendor_link::connect(server, self.debug_callback, vendor, client).await;
+            }
+            adapter = Some(vendor.start(&mut server));
         }
         let open = || {
             open(
-                &self.server,
+                &server,
                 self.debug_callback.clone(),
                 self.exit_grace,
                 self.oneshot_auth.clone(),
@@ -188,6 +194,10 @@ impl ConnectTo<Client> for TreeKillAgent {
             // After the v2 bridge, so that it always reads v1 frames.
             use futures::TryStreamExt as _;
             wire.incoming = Box::pin(wire.incoming.map_ok(antigravity_mcp::with_named_mcp_call));
+        }
+        if let Some(adapter) = adapter {
+            (wire.outgoing, wire.incoming) =
+                vendor_layer::layered(adapter, wire.outgoing, wire.incoming);
         }
         // On the host side of a bridge, so the filter always reads v1.
         (wire.outgoing, wire.incoming) =

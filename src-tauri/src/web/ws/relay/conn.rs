@@ -343,6 +343,10 @@ pub(in crate::web::ws) async fn dispatch_connection_text(
                 .stop(&stop.session_id, stop.turn_id.as_deref());
         }
     }
+    // A `kill_agent` would wait behind the Codex sign-in it is meant to end.
+    if request.type_ == "kill_agent" {
+        super::super::cancel_agent_auth::before_kill(&request.payload, &env.acp);
+    }
     let key = entity_key(&request);
     let id = request.id.clone();
     let job_env = env.clone();

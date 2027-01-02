@@ -49,6 +49,8 @@ struct Restart {
     shown: Vec<ChatMessage>,
     /// Another device went on with the chat: nothing of it runs again.
     superseded: bool,
+    /// The host continued the chat in this fresh session: the prompt to send there.
+    moved: Option<Option<Vec<Value>>>,
 }
 
 /// The wire a client built for a chat's last prompt (`retryWireBlocks`), beside the display
@@ -230,7 +232,7 @@ impl State {
     fn begin_restart(&mut self, session_id: &str, kind: Kind, env: &Env<'_>) -> u64 {
         let book = &mut self.book.restarts;
         book.seq += 1;
-        book.runs.insert(session_id.to_owned(), Restart { id: book.seq, kind, started: env.now, wire: None, shown: Vec::new(), superseded: false });
+        book.runs.insert(session_id.to_owned(), Restart { id: book.seq, kind, started: env.now, wire: None, shown: Vec::new(), superseded: false, moved: None });
         book.seq
     }
 
@@ -239,6 +241,21 @@ impl State {
         if let Some(run) = self.book.restarts.runs.get_mut(session_id) {
             run.superseded = true;
         }
+    }
+
+    /// The host continued a restarting chat in the fresh session `to`.
+    pub(super) fn move_restart(&mut self, from: &str, to: &str, before: &[ChatMessage]) {
+        let Some(mut run) = self.book.restarts.runs.remove(from) else { return };
+        if run.kind != Kind::Reload {
+            let prompt = last_own_user_prompt_blocks(before).or_else(|| last_own_user_prompt_blocks(&run.shown));
+            run.moved = Some(match &run.wire {
+                Some(wire) if run.kind == Kind::Recover => Some(wire.display.clone()),
+                _ => prompt.filter(|blocks| !blocks.is_empty()).map(<[Value]>::to_vec),
+            });
+            self.suppress_queue_flush.remove(from);
+            self.suppress_queue_flush.insert(to.to_owned(), Value::Bool(true));
+        }
+        self.book.restarts.runs.insert(to.to_owned(), run);
     }
 
     fn set_retry_prompt(&mut self, session_id: &str, wire: Option<RetryWire>) {
@@ -380,6 +397,21 @@ impl State {
                     None if reopened => fx.push(Effect::info(SOURCE, "Reloaded a chat".into())),
                     None => {}
                 },
+                Kind::Retry | Kind::Recover if let Some(prompt) = run.moved.clone() => {
+                    self.suppress_queue_flush.remove(&session_id);
+                    if let (true, Some(display)) = (reopened, prompt) {
+                        match run.wire.filter(|wire| wire.display == display) {
+                            Some(wire) => self.queue_first(&session_id, &wire.wire, Some(&display), env),
+                            None if has_pill_tokens(&display) => fx.push(Effect::Toast {
+                                level: "error".into(),
+                                message: "Could not retry. Try again.".into(),
+                                detail: None,
+                            }),
+                            None => self.queue_first(&session_id, &display, None, env),
+                        }
+                    }
+                    self.flush_next_queued_prompt(&session_id, env, fx);
+                }
                 Kind::Recover => {
                     self.recovered(&session_id, run, error.map(|error| error.message), env, fx);
                 }

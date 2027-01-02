@@ -1,7 +1,8 @@
 //! The Codex and Antigravity account sign-in: the host starts a temporary agent for the
 //! account, the client runs `authenticate` on it, and the agent stops when that ends. An
 //! Antigravity sign-in counts only once a later account list shows the account signed in.
-//! The user can cancel at any point; replies of a cancelled attempt are ignored.
+//! The user can cancel at any point; replies of a cancelled attempt are ignored. Codex
+//! cancels through `codex`.
 
 use std::collections::VecDeque;
 
@@ -11,9 +12,9 @@ use model::settings::accounts::{Provider, Readiness};
 use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsRequestType};
 
-use super::Step;
+use super::{Step, codex};
 use crate::State;
-use crate::settings_accounts::{AccountsCall, AgentSignIn, Target, sign_in_config_id, sign_in_methods, sign_in_start};
+use crate::settings_accounts::{AccountsCall, AgentSignIn, Target, sign_in_config_id, sign_in_start};
 use crate::sync::Pending;
 
 pub(super) const GOOGLE: &str = "oauth-personal";
@@ -94,7 +95,7 @@ fn config_is_cli(config: &Value) -> bool {
 impl State {
     /// The active Codex or Antigravity sign-in, whether it is a row's own dialog or
     /// the Add account flow's sign-in step.
-    fn active_agent_sign(&self) -> Option<AgentSignIn> {
+    pub(crate) fn active_agent_sign(&self) -> Option<AgentSignIn> {
         self.active_agent_sign_ref().cloned()
     }
 
@@ -113,7 +114,7 @@ impl State {
         self.active_agent_sign_ref().filter(|sign| sign.agent_id.as_deref() == Some(agent_id))
     }
 
-    fn write_agent_sign(&mut self, next: AgentSignIn) {
+    pub(crate) fn write_agent_sign(&mut self, next: AgentSignIn) {
         if self.accounts_ui.sign_in.as_ref().is_some_and(|sign| sign.target == next.target) {
             self.accounts_ui.sign_in = Some(next);
             return;
@@ -192,7 +193,7 @@ impl State {
                 .and_then(|config| self.old_antigravity_methods(&config))
                 .is_some_and(|methods| methods.iter().any(|m| m == ENTERPRISE))
         };
-        sign_in_methods(p).iter().copied().filter(|(id, _)| *id != ENTERPRISE || enterprise()).collect()
+        codex::ordered_methods(self, p).into_iter().filter(|(id, _)| *id != ENTERPRISE || enterprise()).collect()
     }
 
     /// Whether a local host offers the code flow beside the browser sign-in.
@@ -277,7 +278,7 @@ impl State {
 
     /// Put a failed attempt back at the row dialog's method pick, or at the Add
     /// flow's failed step (`onFailed` in the React provider wiring).
-    fn accounts_agent_sign_failed(&mut self, target: &Target, message: String) {
+    pub(crate) fn accounts_agent_sign_failed(&mut self, target: &Target, message: String) {
         if let Some(sign) = self.accounts_ui.sign_in.as_mut().filter(|sign| sign.target == *target) {
             *sign = AgentSignIn { error: Some(message), ..idle(sign) };
             return;
@@ -306,7 +307,11 @@ impl State {
         let Some(mut sign) = self.sign_in_attempt(attempt) else {
             log::info!("[settings.Accounts] {} sign-in agent of a cancelled attempt stops", target.provider.id());
             if let Some(agent_id) = reply.ok().as_ref().and_then(agent_of) {
-                self.stop_sign_in_agent(&agent_id);
+                if target.provider == Provider::Codex {
+                    self.kill_sign_in_agent(&agent_id);
+                } else {
+                    self.stop_sign_in_agent(&agent_id);
+                }
             }
             return;
         };
@@ -344,11 +349,13 @@ impl State {
         // host round-trip; catch that here so the temporary agent still stops
         // and the dialog returns to its pick.
         let methods = advertised(&reply);
+        let method = codex::offered_method(target.provider, &method, &methods.iter().map(String::as_str).collect::<Vec<_>>());
         if !methods.is_empty() && !methods.contains(&method) {
             self.kill_sign_in_agent(&agent_id);
             return self.accounts_agent_sign_failed(&target, NOT_ADVERTISED.into());
         }
         self.acp_step(Event::AgentSpawned(spawned));
+        sign.method = Some(method.clone());
         sign.agent_id = Some(agent_id.clone());
         sign.started = true;
         sign.run.deadline = self.now + DEADLINE_S;
@@ -370,7 +377,7 @@ impl State {
             );
             return;
         }
-        self.acp_step(Event::AuthenticateAgent(agent_id, method, None));
+        self.accounts_authenticate(&target, agent_id, method);
     }
 
     /// The current login is signed out: the new sign-in starts.
@@ -397,7 +404,7 @@ impl State {
     }
 
     /// Stop the temporary sign-in agent, as the React flow's `finally` does.
-    fn kill_sign_in_agent(&mut self, agent_id: &str) {
+    pub(crate) fn kill_sign_in_agent(&mut self, agent_id: &str) {
         self.run_agent_command(Effect::KillAgent { agent_id: agent_id.to_owned(), by: Killer::Quiet });
     }
 
@@ -447,7 +454,7 @@ impl State {
         let Some(Step::AgentSigning(sign)) = self.accounts_ui.add.as_ref().map(|flow| flow.step.clone()) else {
             return;
         };
-        if !sign.running() {
+        if !sign.running() || codex::cancellable(&sign) {
             return self.accounts_close_add();
         }
         self.release_agent_sign(&sign);
@@ -494,9 +501,10 @@ impl State {
         }
     }
 
-    /// The client deadline of a running sign-in. Returns whether it passed, or when it will.
+    /// The client deadline of a running Antigravity sign-in. Returns whether it passed, or
+    /// when it will.
     pub(crate) fn accounts_sign_in_tick(&mut self, now: f64) -> (bool, Option<f64>) {
-        let Some(sign) = self.active_agent_sign_ref().filter(|sign| sign.running()) else {
+        let Some(sign) = self.active_agent_sign_ref().filter(|sign| sign.running() && sign.target.provider == Provider::Antigravity) else {
             return (false, None);
         };
         if sign.run.deadline > now {
@@ -581,6 +589,7 @@ impl State {
         self.accounts_usage(target.provider, true);
         if row {
             self.toasts.push(self.now, ui::overlay::ToastKind::Success, format!("{} is signed in", target.name), None);
+            self.recovery_signed_in(target);
         }
     }
 }

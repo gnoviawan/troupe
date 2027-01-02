@@ -60,8 +60,6 @@ pub enum Next {
     NoRoom { add_account: bool, resume: bool },
     /// Nothing more than the scheduled continue.
     None,
-    /// The actions inside, with Dismiss after them: a notice that no reset ends.
-    Dismissible(Box<Next>),
 }
 
 /// A whole dock.
@@ -75,6 +73,8 @@ pub struct LimitDock {
     pub scheduled: Option<(String, bool)>,
     pub next: Next,
     pub phone: bool,
+    /// The at-limit notice offers Dismiss. The warning always does.
+    pub dismissible: bool,
 }
 
 /// A press in a dock.
@@ -166,11 +166,7 @@ fn notice<S: 'static>(t: &'static Tokens, spec: &LimitDock, on: &OnLimit<S>, lay
     if let Some((clock, cancelling)) = &spec.scheduled {
         secondary.push(scheduled(t, spec, clock, *cancelling, on));
     }
-    let (next, dismissible) = match &spec.next {
-        Next::Dismissible(inner) => (inner.as_ref(), true),
-        next => (next, false),
-    };
-    match next {
+    match &spec.next {
         Next::Switching(name) => secondary.push(
             row()
                 .key(format!("{}-switching", spec.key))
@@ -217,7 +213,7 @@ fn notice<S: 'static>(t: &'static Tokens, spec: &LimitDock, on: &OnLimit<S>, lay
                     .on_press(press(on, LimitAct::Resume))
             });
         }
-        Next::Warning { .. } | Next::Dismissible(_) | Next::None => {}
+        Next::Warning { .. } | Next::None => {}
     }
     Dock {
         key: spec.key.clone(),
@@ -230,7 +226,7 @@ fn notice<S: 'static>(t: &'static Tokens, spec: &LimitDock, on: &OnLimit<S>, lay
         secondary,
         hang,
         primary,
-        dismiss: dismissible.then(|| dock::dismiss(t, "Dismiss", format!("{}-dismiss", spec.key)).on_press(press(on, LimitAct::Dismiss))),
+        dismiss: spec.dismissible.then(|| dock::dismiss(t, "Dismiss", format!("{}-dismiss", spec.key)).on_press(press(on, LimitAct::Dismiss))),
         below: None,
     }
     .build(t)
