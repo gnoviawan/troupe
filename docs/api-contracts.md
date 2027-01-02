@@ -651,7 +651,7 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `crew_group_messages` | read | `{groupId, before?, limit?}` → `{entries, hasMore, olderTurns}`, oldest first; `limit` is 1 to 100, default 50, and does not count turns that are `quiet`, which come besides, nor the `olderTurns`. See Crew group chats below. |
 | `crew_turn_steps` | read | `{turnId}` → `{steps}`: the tools the member used in that turn, at most the newest 100, oldest first. |
 | `crew_group_file` | idempotent | Write access; `{groupId, fileId, name, mimeType, size, offset, data}` keeps one part of a file for a message that is still to be sent and returns `{received, file?}`. See [Files in a group](#files-in-a-group). |
-| `crew_group_send` | command | Write access and `command_id`; `{groupId, text, mentions, files?, newTopic?}` posts a person's message and returns `{entries}`: the message and the turns it began. |
+| `crew_group_send` | command | Write access and `command_id`; `{groupId, text, mentions, files?, newTopic?, writtenBy?}` posts a person's message and returns `{entries}`: the message and the turns it began. |
 | `crew_group_mark_read` | idempotent | View access; `{groupId, rev}` says that a person has read the group up to `rev` and returns `{groupId, readRev}`, the mark as it stands. See [Reading a group](#reading-a-group). |
 | `crew_talk_seen` | idempotent | Write access and a device that may approve; `{memberId, rev}` or `{groupId, rev}` says that a person looked at one of the talks in `unseen` of the `groups` scope and returns `{seen}`. See [What was written there and not seen here](#what-was-written-there-and-not-seen-here) |
 | `crew_message_take_back` | idempotent | Write access; `{groupId, messageId}` takes a person's message out of the group while no member has read it and returns `{takenBack, readBy}`. See [Taking a message back](#taking-a-message-back). |
@@ -1109,6 +1109,10 @@ A text block in the `content` or `displayContent` of `send_prompt`, and in the `
 ```
 
 `TextBlockMeta` and `WrittenBy` in the protocol crate name it. The app sets it on a press on a card that an AI drew and on a message that the AI proposed, also when the person changed some of it. `user_prompt` and `user_steer` carry it back, and so does the saved chat. For a crew member the host takes nothing in such a block as proof of what the person wants. A request that goes to another mail address or has another amount than such words said gets a finding that says so ("Your message said Rp 204.000. This pays Rp 350.000."), with the `kind` it has for typed words and after all other findings. A message that is word for word what the agent proposed last gets the mark from the host in a member's chat, whatever app sent it. `crew_until_done` still takes such words in `user_said` to stop a work that goes on, or, when the sentence itself asks for less, to make it smaller. A value it does not know counts the same. The mark changes nothing else, in no chat, and the agent gets it with the block.
+
+A message in a group has the mark as a field: `crew_group_send` takes `writtenBy: "ai"`, and the `message` entry carries `writtenBy: "ai"` from then on, in every page and after a restart. Any value but `null` says that the words are not the person's, and is kept as `"ai"`. Left out, they are. What the host takes as proof leaves such a message out, as above, and each member that reads it is told that an AI wrote it: with the turn that answers it, among the recent messages, in a look back and at the end of an earlier topic.
+
+The state of scope `group:<id>` has `takesWrittenBy: true` where the host knows the field. An older host refuses it, so a client does not send the words of an AI to such a group at all. Without the field they would count as the person's own.
 
 #### A member goes on with another AI
 
@@ -2914,7 +2918,7 @@ something went wrong, and with that one `times`. A group that keeps to itself ha
 none either.
 
 `watch {watch:"crew", scope:"group:<groupId>"}` starts with the newest 50 entries,
-`{groupId, entries, hasMore, olderTurns, canTakeBack, takesFiles, takesNewTopic, live}`. A delta is `{groupId, entries}` with only new and
+`{groupId, entries, hasMore, olderTurns, canTakeBack, takesFiles, takesNewTopic, takesWrittenBy, live}`. A delta is `{groupId, entries}` with only new and
 changed entries, and `removed` when a message was taken back. When the group is deleted the watch ends with one last delta
 `{groupId, entries: [], deleted: true}`. An unknown group is `not_found`. One made with the id of
 a deleted group is empty from the start, also while the old entries could not be deleted yet.
