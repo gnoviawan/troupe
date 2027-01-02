@@ -774,5 +774,24 @@ fn who_had_nothing_to_add_says_so_in_plain_words() {
             last.streaming = true;
         });
         assert!(!has(&rt, "<pa") && !has(&rt, "Read it and had nothing to add"), "{size:?}");
+        // A reaction before the work is no answer, and one comes after it.
+        let answers = |rt: &mut Runtime<State>, all: [&str; 2]| {
+            update(rt, |s| {
+                let messages = s.session.chat.acp.messages.get_mut("shop-raka").expect("the chat");
+                messages.retain(|message| message.id != "more");
+                let mut first = messages.pop().expect("the answer");
+                first.streaming = false;
+                let mut more = first.clone();
+                (more.id, more.timestamp) = ("more".into(), first.timestamp + 1.0);
+                for (message, text) in [(&mut first, all[0]), (&mut more, all[1])] {
+                    message.blocks = vec![json!({"type": "text", "text": text})];
+                }
+                messages.extend([first, more]);
+            });
+        };
+        answers(&mut rt, ["<react \u{1F44D}/>", "The lids are here."]);
+        assert!(has(&rt, "The lids are here.") && !has(&rt, "nothing to add") && !has(&rt, "<react"), "{size:?}");
+        answers(&mut rt, ["I look.", "<react \u{1F44D}/>"]);
+        assert!(has(&rt, "Reacted \u{1F44D} and had nothing to add"), "{size:?}");
     }
 }

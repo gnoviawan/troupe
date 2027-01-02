@@ -222,7 +222,12 @@ pub fn view(
         let (reply, typed) = if theirs || is_elsewhere { (None, words.as_str()) } else { model::crew_via::split(&words) };
         // They read a message of a group, and the sign that they have nothing to add is not for a person.
         let answer = (message.role != Role::User).then(|| model::crew_hearing::said(typed, message.streaming));
-        let (words, passed) = answer.map_or_else(|| (typed.to_owned(), None), |answer| (answer.words, answer.passed));
+        // A reaction can come before the work, and then an answer comes too.
+        let goes_on = shown.get(n + 1).map_or(busy, |next| next.role != Role::User);
+        let (words, passed) = answer.map_or_else(
+            || (typed.to_owned(), None),
+            |answer| (answer.words, answer.reacted.filter(|_| goes_on).or(answer.passed)),
+        );
         let prose = if let Some(passed) = passed {
             marker_row(look, &i::CHECK, passed, false).key("passed")
         } else if is_elsewhere {

@@ -94,7 +94,10 @@ pub(super) fn is_hired_marker(m: &ChatMessage) -> bool {
 /// What an answer says. A crew member's sign that they have nothing to add to a group's message is not
 /// for a person.
 pub(super) fn words<S: 'static>(ctx: &Ctx<S>, m: &ChatMessage) -> String {
-    readable(ctx, message_text(m), m.streaming)
+    let words = readable(ctx, message_text(m), m.streaming);
+    // Put on the message before the work, so it is one of the steps.
+    let reacted = || model::crew_hearing::said(&message_text(m), m.streaming).reacted;
+    if words.is_empty() && ctx.hooks.worker.is_some() { reacted().unwrap_or_default() } else { words }
 }
 
 /// `text` without that sign, as a person reads and copies it.

@@ -114,6 +114,7 @@ const PASSED: &str = "Read it and had nothing to add";
 fn a_reaction_alone_is_said_in_words_in_their_own_chat() {
     let alone = said("<react \u{1F44D}/>", false);
     assert_eq!((alone.words.as_str(), alone.passed.as_deref()), ("", Some("Reacted \u{1F44D} and had nothing to add")));
+    assert_eq!(alone.reacted.as_deref(), Some("Reacted \u{1F44D}"), "before the work that is all there is to say");
     let both = said("<react \u{1F44D}/> 90 bags.", false);
     assert_eq!((both.words.trim(), both.passed), ("90 bags.", None));
     assert_eq!(said("<react \u{1F44D}", true).words, "");

@@ -162,6 +162,8 @@ pub struct Said {
     /// What stands in place of an answer that is only the signs for it: they read the message and had
     /// nothing to say.
     pub passed: Option<String>,
+    /// The same for a reaction alone that came before the work, so that there is more to come.
+    pub reacted: Option<String>,
 }
 
 /// `text` without the signs that its teammate passes or reacts. While more comes (`open`) nothing
@@ -173,14 +175,13 @@ pub fn said(text: &str, open: bool) -> Said {
         if words.len() < text.len() {
             words.truncate(words.trim_end().len());
         }
-        return Said { words, passed: None };
+        return Said { words, passed: None, reacted: None };
     }
     let reply = pass::read(text);
-    let passed = (reply.is_pass && reply.text.is_none()).then(|| match &reply.reaction {
-        Some(emoji) => format!("Reacted {emoji} and had nothing to add"),
-        None => "Read it and had nothing to add".to_owned(),
-    });
-    Said { passed, words: reply.text.unwrap_or_default() }
+    let is_alone = reply.is_pass && reply.text.is_none();
+    let reacted = reply.reaction.filter(|_| is_alone).map(|emoji| format!("Reacted {emoji}"));
+    let passed = is_alone.then(|| format!("{} and had nothing to add", reacted.as_deref().unwrap_or("Read it")));
+    Said { passed, reacted, words: reply.text.unwrap_or_default() }
 }
 
 #[cfg(test)]
