@@ -29,6 +29,7 @@ pub mod consent;
 pub mod diff;
 pub mod enter;
 pub mod latest;
+pub mod async_question;
 pub mod elicitation;
 pub mod elicitation_questions;
 pub mod lifecycle;
@@ -72,6 +73,8 @@ mod approvals_tests;
 mod attachments_tests;
 #[cfg(test)]
 mod diff_tests;
+#[cfg(test)]
+mod async_question_tests;
 #[cfg(test)]
 mod elicitation_tests;
 #[cfg(test)]

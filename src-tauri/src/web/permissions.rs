@@ -73,6 +73,7 @@
 //! tool call does not execute).
 
 mod elicitations;
+mod kept;
 mod mcp_installs;
 mod questions;
 mod tombstones;
@@ -92,6 +93,7 @@ use crate::web::sink::ClientId;
 use crate::web::store::unix_ms;
 
 pub use elicitations::ElicitationTickets;
+pub use kept::kept_permissions;
 pub use mcp_installs::McpInstallTickets;
 pub use questions::{QuestionRendezvous, QuestionRespondError, QuestionRespondOutcome};
 pub use tombstones::RESOLVED_TOMBSTONE_CAPACITY;
@@ -202,6 +204,8 @@ struct State {
     /// `session_id → the latest turn ids released by a turn end`, newest
     /// last. A request of one of these turns is never registered.
     ended_turns: HashMap<String, VecDeque<String>>,
+    /// Requests that outlived their turn.
+    kept: kept::Kept,
 }
 
 impl State {
@@ -516,7 +520,10 @@ impl PermissionRendezvous {
             return;
         }
         let mut state = self.state.lock();
-        if turn_id.is_some_and(|turn_id| state.turn_ended(&session_id, turn_id)) {
+        if turn_id.is_some_and(|turn_id| state.turn_ended(&session_id, turn_id))
+            && (!state.kept.holds(&ticket.request_id)
+                || self.resolved.lock().contains(&ticket.request_id))
+        {
             warn!(
                 "[permissions] dropping a permission_request of an already-ended turn (session {})",
                 crate::logging::redact_session_id(&session_id)

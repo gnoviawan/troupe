@@ -960,6 +960,9 @@ pub(super) async fn drive_connection(
                             // Before the agent hears it: whoever runs the
                             // session may forbid even asking.
                             let session_id = SessionId::new(session_string);
+                            let refused_tool = (!decision.allowed).then(|| {
+                                crate::acp::oneshot::RefusedTool::new(decision.kind, crew_request.title)
+                            });
                             events::fan_out(
                                 &perm_sinks,
                                 Some(session_id.0.as_str()),
@@ -969,6 +972,7 @@ pub(super) async fn drive_connection(
                                     session_id: session_id.clone(),
                                     request_id: crew_request.request_id,
                                     answered_by: Some("host".to_string()),
+                                    refused_tool,
                                 },
                             );
                             decision.outcome
@@ -987,20 +991,20 @@ pub(super) async fn drive_connection(
                     state.signal_idle(&session_string);
                     state.signal_idle(session_id.0.as_ref());
                 }
-                let (request_id, turn_id) = {
+                let (request_id, turn_id, subagent_id) = {
                     let mut state = perm_state.lock();
                     state.bind_tool_call(
                         tool_call.tool_call_id.0.to_string(),
                         session_string.clone(),
                     );
-                    (
-                        state.register_permission(
-                            session_string.clone(),
-                            tool_call.tool_call_id.0.to_string(),
-                            responder,
-                        ),
-                        state.active_turn_id(&session_string),
-                    )
+                    let request_id = state.register_permission(
+                        session_string.clone(),
+                        tool_call.tool_call_id.0.to_string(),
+                        responder,
+                    );
+                    let subagent_id =
+                        state.note_child_permission(&request_id, session_id.0.as_ref());
+                    (request_id, state.active_turn_id(&session_string), subagent_id)
                 };
                 crew_request.request_id = request_id.clone();
                 crew_request.state = crate::crew::requests::RequestState::Pending;
@@ -1019,6 +1023,7 @@ pub(super) async fn drive_connection(
                     tool_call,
                     options,
                     turn_id,
+                    subagent_id,
                 };
                 events::fan_out(
                     &perm_sinks,
@@ -1210,9 +1215,12 @@ pub(super) async fn drive_connection(
                     }
                 };
                 let message = request.message.clone();
-                let request_id = elicit_state
-                    .lock()
-                    .register_elicitation(session_string.clone(), responder);
+                let (request_id, async_delivery) = super::outliving::park_elicitation(
+                    &elicit_state,
+                    session_string.clone(),
+                    &request,
+                    responder,
+                );
                 // Boundary log: counts/kinds only — field names/values and the
                 // message text are user-visible payload, never logged.
                 let kinds: Vec<&str> = fields.iter().map(|field| field.kind.as_str()).collect();
@@ -1231,6 +1239,7 @@ pub(super) async fn drive_connection(
                     url,
                     fields,
                     allow_other,
+                    async_delivery,
                 };
                 events::fan_out(
                     &elicit_sinks,

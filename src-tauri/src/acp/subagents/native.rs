@@ -161,7 +161,38 @@ pub(crate) fn apply_rfd(
         current.output_tokens = usage.output_tokens.or(current.output_tokens);
         current.total_tokens = usage.total_tokens.or(current.total_tokens);
     }
+    if keeps_outcome(&record.state, &state) {
+        return;
+    }
     record.set_state(state, now_ms);
+}
+
+/// Whether `next` says less than the outcome `now` holds. Codex reports
+/// `unknown` when it lets go of a child, and `idle` without a stop reason in
+/// a snapshot. Only new work reopens a child whose outcome is known.
+fn keeps_outcome(now: &SubagentState, next: &SubagentState) -> bool {
+    let known = matches!(now, SubagentState::Idle { end } if end.reason != SubagentEndReason::Unexplained);
+    let vague = match next {
+        SubagentState::Unknown => true,
+        SubagentState::Idle { end } => end.reason == SubagentEndReason::Unexplained,
+        SubagentState::Running | SubagentState::RequiresAction => false,
+    };
+    known && vague
+}
+
+/// Keep the first task a parent gives its child as the record's prompt. A
+/// later message is a follow-up and changes nothing.
+pub(crate) fn note_prompt(record: &mut Subagent, content: &[Value]) {
+    if record.prompt.is_some() {
+        return;
+    }
+    let text: Vec<&str> = content
+        .iter()
+        .filter(|block| block.get("type").and_then(Value::as_str) == Some("text"))
+        .filter_map(|block| block.get("text").and_then(Value::as_str))
+        .collect();
+    let text = Value::String(text.join("\n\n"));
+    record.prompt = bounded_text(Some(&text), MAX_PROMPT_CHARS).map(str::to_string);
 }
 
 /// Fill an AIR `subagent_spawned` announce into `record`.

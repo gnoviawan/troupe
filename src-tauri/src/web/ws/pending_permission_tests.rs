@@ -444,7 +444,7 @@ async fn answered_prompts_drop_out_of_the_pending_lists() {
 
 async fn answer_elicitation(
     acp: &Arc<AcpManager>,
-    relay: &WsRelaySink,
+    relay: &Arc<WsRelaySink>,
     request_id: &str,
 ) -> WsReply {
     handle_respond_elicitation(

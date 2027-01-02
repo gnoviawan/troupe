@@ -460,6 +460,11 @@ pub struct PermissionRequestEvent {
     /// so a late registration cannot outlive its `prompt_complete`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub turn_id: Option<String>,
+    /// The native subagent that asks, by its record id. Its request can
+    /// outlive the chat's turn (`keptPermissions`) and ends with the child's
+    /// work.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subagent_id: Option<String>,
 }
 
 /// `acp:permission_resolved`
@@ -474,6 +479,9 @@ pub struct PermissionResolvedEvent {
     pub request_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub answered_by: Option<String>,
+    /// The tool the host refused in a headless session.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub refused_tool: Option<crate::acp::oneshot::RefusedTool>,
 }
 
 /// `acp:question_request` (issue #411)
@@ -527,6 +535,11 @@ pub struct ElicitationRequestEvent {
     /// as a non-option value (issue #935). Always serialized so the renderer
     /// sees a stable boolean.
     pub allow_other: bool,
+    /// The agent does not wait for the answer (`_meta.codex.delivery` is
+    /// `async`): the request stays open across turns until it is answered or
+    /// its session closes.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub async_delivery: bool,
 }
 
 /// `acp:agent_sign_in_request`
@@ -841,6 +854,10 @@ pub struct PromptCompleteEvent {
     /// terminator that has no error detail of its own.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<TurnErrorSummary>,
+    /// The permission requests of live native subagents that stay open after
+    /// this turn. Every other request of the agent in the session ended.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub kept_permissions: Vec<String>,
 }
 
 /// The part of a failed turn's `acp:agent_error` that its durable terminator

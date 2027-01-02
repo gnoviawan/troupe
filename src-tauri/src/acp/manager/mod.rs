@@ -95,7 +95,9 @@ pub(crate) use ask_rules::{NoAskRules, ACP_SESSION_WORKING};
 pub use chat_mcp::ChatMcpError;
 pub use launch::{AgentLaunch, LaunchRecipe};
 mod import_steps;
+mod native_messages;
 mod native_subagents;
+mod outliving;
 mod option_restore;
 mod npx_missing_bin;
 mod npx_selfheal;
@@ -161,7 +163,11 @@ mod background_commands_tests;
 #[cfg(test)]
 mod legacy_model_switch_tests;
 #[cfg(test)]
+mod native_messages_tests;
+#[cfg(test)]
 mod native_subagents_loop_tests;
+#[cfg(test)]
+mod outliving_loop_tests;
 #[cfg(test)]
 mod native_subagents_tests;
 #[cfg(test)]
@@ -2688,7 +2694,9 @@ impl AcpManager {
         .await;
         // The driver resolved every parked approval and question of the session
         // as cancelled before it replied, whatever the reply says.
-        self.release_session_tickets(&cancelled_session, Some(agent_id));
+        for relay in self.sinks.iter().filter_map(|sink| sink.as_ws_relay()) {
+            relay.release_ended_turn(&cancelled_session, None, Some(agent_id), &[]);
+        }
         result.map(|_| ())
     }
 

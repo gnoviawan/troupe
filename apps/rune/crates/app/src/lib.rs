@@ -234,6 +234,9 @@ mod editor_tab_limit_tests;
 mod unsupported_reveal_tests;
 #[cfg(test)]
 mod elicitation_tests;
+mod async_question;
+#[cfg(test)]
+mod async_question_tests;
 mod explorer_host;
 #[cfg(test)]
 mod explorer_host_tests;

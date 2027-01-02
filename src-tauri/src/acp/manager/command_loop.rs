@@ -14,7 +14,7 @@ use agent_client_protocol::{JsonRpcMessage as _, JsonRpcResponse as _};
 use futures::future::Either;
 
 use crate::acp::provider_errors::is_oauth_refresh_lock_error;
-use crate::acp::session::{cancel_permissions, ClosingReservation, PendingElicitation};
+use crate::acp::session::{ClosingReservation, PendingElicitation};
 use crate::telemetry::agent_usage::FinishedTurn;
 use crate::telemetry::catalog::{AgentFailureClass, AgentStage};
 
@@ -1333,6 +1333,7 @@ pub(super) async fn run_command_loop(
                     // turn may have begun since, also during the write below.
                     let is_replaced =
                         turn_state.lock().is_turn_replaced(&session_id.0, turn_number);
+                    let mut keep_children = false;
                     if !is_replaced {
                         // A stopped turn may have ended before the agent took
                         // the prompt, and a refused one leaves its history.
@@ -1347,11 +1348,21 @@ pub(super) async fn run_command_loop(
                         // Issue #784: an `ask_user` call still open when the turn ends
                         // resolves as cancelled, like the `_session/question` path below.
                         turn_plan_server.cancel_asks_for_session(&session_id.0);
-                        cancel_permissions(&turn_state, &session_id.0).await;
+                        keep_children = super::outliving::end_turn_permissions(
+                            &turn_state,
+                            &session_id.0,
+                            turn_number,
+                            &outcome,
+                        )
+                        .await;
                     }
-                    let pending =
-                        turn_state.lock().finish_own_turn(&session_id.0, turn_number);
-                    let Some(pending) = pending else {
+                    let ended = super::outliving::finish_turn(
+                        &turn_state,
+                        &session_id.0,
+                        turn_number,
+                        keep_children,
+                    );
+                    let Some((pending, kept)) = ended else {
                         // What the session holds is the new turn's, and a
                         // terminator would end that one for the clients. They
                         // heard `session_closed` for this one.
@@ -1391,7 +1402,7 @@ pub(super) async fn run_command_loop(
                             "cancelled": true,
                         }));
                     }
-                    for elicitation in turn_state.lock().finish_turn_elicitations(&session_id.0) {
+                    for elicitation in turn_state.lock().end_turn_elicitations(&session_id.0) {
                         cancel_elicitation(elicitation);
                     }
 
@@ -1433,12 +1444,13 @@ pub(super) async fn run_command_loop(
                             crate::logging::redact_session_id(&log_session.0)
                         );
                     } else {
-                        emit_turn_outcome(
+                        super::turn::emit_kept_outcome(
                             &turn_sinks,
                             &turn_agent_id,
                             &session_id,
                             turn_turn_id.clone(),
                             &outcome,
+                            kept,
                         );
                     }
                     // After the terminator, so counting never delays it. An
@@ -1798,7 +1810,7 @@ pub(super) async fn run_command_loop(
                 }
                 for elicitation in driver_state
                     .lock()
-                    .drain_session_elicitations(&session_id.0)
+                    .end_turn_elicitations(&session_id.0)
                 {
                     cancel_elicitation(elicitation);
                 }
@@ -2377,7 +2389,15 @@ pub(super) async fn run_command_loop(
                 content,
                 reply,
             } => {
-                let pending = driver_state.lock().take_elicitation(&request_id);
+                let pending = super::outliving::take_elicitation(
+                    &driver_state,
+                    &sinks,
+                    &host_plan_server,
+                    &agent_id,
+                    &request_id,
+                    &action,
+                    content.as_ref(),
+                );
                 if let Some(elicitation) = pending {
                     let response = elicitation_response(&action, content);
                     let result = elicitation.responder.respond(response);
