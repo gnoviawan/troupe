@@ -568,6 +568,7 @@ impl State {
                         let p = flow.provider;
                         self.accounts_reload(p);
                         self.accounts_usage(p, true);
+                        self.claude_signed_in(&id);
                     }
                     Err(e) => {
                         log::warn!(
@@ -589,6 +590,7 @@ impl State {
                         let p = flow.provider;
                         self.accounts_reload(p);
                         self.accounts_usage(p, true);
+                        self.claude_signed_in(&id);
                     }
                     Err(e) if e.code == WsErrorCode::ClaudeLoginCodeIncomplete.as_str() => {
                         flow.step = Step::Signing(Link::Awaiting {

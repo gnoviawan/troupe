@@ -41,6 +41,10 @@ pub use rows::tab_icon_data;
 /// a pick of it sets the mode.
 pub const MODE_OPTION: &str = "\0mode";
 
+/// The method and kind of the button that signs in to a provider Account Troupe manages.
+pub const ACCOUNT_SIGN_IN: &str = "troupe-account";
+pub const ACCOUNT_KIND: &str = "account";
+
 /// One advertised auth method for in-picker sign-in (`AuthMethod`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AuthMethodView {

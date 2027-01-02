@@ -146,6 +146,8 @@ mod composer;
 mod composer_accounts;
 #[cfg(test)]
 mod composer_accounts_tests;
+#[cfg(test)]
+mod account_lifecycle_tests;
 mod composer_agents;
 mod composer_attach;
 #[cfg(target_arch = "wasm32")]

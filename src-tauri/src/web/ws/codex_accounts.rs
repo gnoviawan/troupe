@@ -395,6 +395,11 @@ pub(super) async fn handle_remove_codex_account(
                 chats = moved.moved_chat_ids.len(),
                 "Codex profile removed over ws"
             );
+            crate::acp::removed_account::retire_agents(
+                acp,
+                crate::acp::removed_account::Provider::Codex,
+                &profile_id,
+            );
             WsReply::ok(
                 id,
                 Some(json!({

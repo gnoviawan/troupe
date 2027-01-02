@@ -23,6 +23,15 @@ use crate::State;
 use crate::composer::Host;
 use crate::sync::Pending;
 
+#[path = "account_lifecycle.rs"]
+mod lifecycle;
+#[path = "account_removal.rs"]
+mod removal;
+#[path = "claude_sign_in.rs"]
+pub(crate) mod sign_in;
+#[path = "spawn_project_env.rs"]
+mod spawn_env;
+
 /// How long a closed chat may take to come back on its new agent.
 const REOPEN_TIMEOUT_S: f64 = 60.0;
 /// How long a session close may take before the restart gives up.
@@ -40,6 +49,7 @@ pub struct AccountChipsUi {
     pub(crate) restarts: BTreeMap<String, Restart>,
     /// Providers whose account list a chip asked for.
     asked: BTreeSet<&'static str>,
+    lifecycle: lifecycle::Lifecycle,
 }
 
 /// One chat's move onto the Account it resolves to now.
@@ -90,6 +100,8 @@ pub(crate) enum Phase {
     Closing(f64),
     /// The reopen went out at this time.
     Reopening(f64),
+    /// The new Account lacks the session: the chat moves to a new one since this time.
+    HandingOff(f64),
 }
 
 /// An account pick on the wire.
@@ -112,6 +124,8 @@ pub(crate) enum ChipCall {
         project: String,
         target: Option<String>,
     },
+    /// The new session of a handoff keeps the old chat's own Account.
+    Kept { provider: Provider, session: String },
 }
 
 fn provider_of(id: &str) -> Option<Provider> {
@@ -349,6 +363,7 @@ impl State {
     pub(crate) fn account_chip_answered(&mut self, call: ChipCall, result: Result<Option<Value>, WsError>) {
         let applied = |r: &Option<Value>| r.as_ref().and_then(|v| v.get("applied")).and_then(Value::as_bool) != Some(false);
         match call {
+            ChipCall::Kept { provider, session } => self.handoff_account_kept(provider, &session, result),
             ChipCall::Chat { provider, host, session, account, runs_on, project_account, target, notice } => {
                 let key = (host, provider.id());
                 let limit = notice.is_some();
@@ -625,6 +640,7 @@ impl State {
                     Phase::WaitIdle => {}
                     Phase::AfterReopen(_) | Phase::OwnAfterOpen(_) => r.phase = Phase::WaitIdle,
                     Phase::Closing(_) | Phase::Reopening(_) | Phase::LateClose => r.again = true,
+                    Phase::HandingOff(_) => {}
                 }
                 if announce.is_some() {
                     r.announce = announce;
@@ -653,6 +669,7 @@ impl State {
                 wake = retry.into_iter().chain(wake).reduce(f64::min);
             }
         }
+        wake = self.account_wait_tick(now).into_iter().chain(wake).reduce(f64::min);
         let sessions: Vec<String> = self.session.composer.account_chips.restarts.keys().cloned().collect();
         for session in sessions {
             if let Some(due) = self.restart_step(&session, now) {
@@ -689,6 +706,7 @@ impl State {
             r.cancel_sent = false;
             return;
         }
+        self.session.composer.account_chips.lifecycle.retired.remove(session);
         let Some(restart) = self.session.composer.account_chips.restarts.remove(session) else { return };
         for key in &restart.holds {
             self.release_chip(key);
@@ -756,6 +774,10 @@ impl State {
                 self.restart_step(session, now)
             }
             Phase::WaitIdle => {
+                if self.retired_agent_stopped(session, status) {
+                    self.set_phase(session, Phase::LateClose);
+                    return self.restart_step(session, now);
+                }
                 if !status.is_some_and(is_open) {
                     self.finish_restart(session, false);
                     return None;
@@ -825,6 +847,7 @@ impl State {
                 match status {
                     // The close settles as `Closed` whether the host closed it or failed to.
                     Some(SessionStatus::Closed) => {
+                        self.session.chat.acp.take_missed_session(session);
                         self.reopen_chat_on_new_agent(session);
                         self.set_phase(session, Phase::Reopening(now));
                         Some(now + REOPEN_TIMEOUT_S)
@@ -869,11 +892,15 @@ impl State {
                     None
                 }
                 Some(SessionStatus::Error | SessionStatus::Closed) if !self.session.chat.acp.history_opening(session) => {
+                    if self.start_account_handoff(session, now) {
+                        return self.handoff_step(session, now, now);
+                    }
                     self.finish_restart(session, false);
                     None
                 }
                 _ => Some(since + REOPEN_TIMEOUT_S),
             },
+            Phase::HandingOff(since) => self.handoff_step(session, since, now),
         }
     }
 

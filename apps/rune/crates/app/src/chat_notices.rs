@@ -28,10 +28,16 @@ pub(crate) fn stopped_dock(s: &State, t: &'static Tokens, session_id: &str, phon
     } else {
         active_error(s, session_id).map(|raw| ui::chat::notice::format_agent_error(&raw))
     };
+    let claude = s.claude_signed_out(session_id).is_some();
+    let reason = if claude && reason.is_none() {
+        session.last_error.clone().flatten().map(|raw| ui::chat::notice::format_agent_error(&raw))
+    } else {
+        reason
+    };
     let spec = ui::chat::lifecycle::Stopped {
         key: format!("chat-stopped-{session_id}"),
         reason,
-        action: if codex { "Sign in" } else { "Resume chat" },
+        action: if codex || claude { "Sign in" } else { "Resume chat" },
         new_chat: !codex,
         phone,
     };
@@ -39,7 +45,7 @@ pub(crate) fn stopped_dock(s: &State, t: &'static Tokens, session_id: &str, phon
     Some(ui::chat::lifecycle::stopped_notice(
         t,
         spec,
-        move |s: &mut State| s.stopped_action(&act),
+        move |s: &mut State| if claude { s.claude_sign_in_chat(&act) } else { s.stopped_action(&act) },
         move |s: &mut State| s.stopped_new_chat(&new),
     ))
 }
@@ -64,6 +70,7 @@ pub(crate) fn error_notice(s: &State, t: &'static Tokens, session_id: &str, phon
         s.can_offer_retry(session_id)
     };
     let retry = (!busy && can).then_some(if stopped { "Resume chat" } else { "Retry" });
+    let retry = if !busy && s.claude_signed_out(session_id).is_some() { Some("Sign in") } else { retry };
     let (details, retried, dismissed) = (session_id.to_owned(), session_id.to_owned(), session_id.to_owned());
     let error = raw.clone();
     let spec = ui::chat::notice::Spec {
@@ -84,7 +91,9 @@ pub(crate) fn error_notice(s: &State, t: &'static Tokens, session_id: &str, phon
             }
         }),
         retry: Box::new(move |s: &mut State| {
-            if s.session.chat.acp.is_failed_launch(&retried) {
+            if s.claude_signed_out(&retried).is_some() {
+                s.claude_sign_in_chat(&retried)
+            } else if s.session.chat.acp.is_failed_launch(&retried) {
                 s.retry_failed_launch(&retried)
             } else if s.can_offer_retry(&retried) {
                 s.retry_last_turn(&retried)
