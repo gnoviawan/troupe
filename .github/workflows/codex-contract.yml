@@ -1,0 +1,88 @@
+name: Codex contract
+
+# Troupe reads errors, tool calls, questions and session features of the Codex
+# adapter by their shape. Only the real adapter can show that the shape holds.
+# A pull request runs the version the app bundles, against a scripted model on
+# localhost and an empty home folder. Once a week the newest version runs too,
+# to hear early what an update would change. Neither needs a login or a secret.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches: [main, develop, dev]
+    paths:
+      - '.github/workflows/codex-contract.yml'
+      - 'scripts/ci/codex-contract/**'
+      - 'src-tauri/src/acp/client.rs'
+      - 'src-tauri/src/acp/manager/ask_rules_capabilities.json'
+      - 'src-tauri/src/acp/manager/codex_contract*'
+      - 'src-tauri/src/acp/vendor/codex*'
+      - 'src/renderer/assets/agent-icons/acp/agents.json'
+  schedule:
+    - cron: '41 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  contract:
+    name: Codex contract
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+          package-manager-cache: false
+
+      - name: Install the pinned adapter
+        run: |
+          package="$(jq -r '.[] | select(.id == "codex-acp") | .distribution.npx.package' src/renderer/assets/agent-icons/acp/agents.json)"
+          npm install --prefix "$RUNNER_TEMP/adapter" --no-audit --no-fund --ignore-scripts "$package"
+
+      - name: Ask the adapter
+        run: node scripts/ci/codex-contract/run.mjs "$RUNNER_TEMP/adapter/node_modules/.bin/codex-acp" "$RUNNER_TEMP/runs"
+
+  # For information: it never runs on a pull request, so it blocks none. A
+  # failure shows as a failed run.
+  newest:
+    name: The newest Codex adapter
+    if: github.repository == 'gnoviawan/troupe' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+          package-manager-cache: false
+
+      - name: Install the newest adapter
+        id: newest
+        run: |
+          version="$(npm view @agentclientprotocol/codex-acp version)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          npm install --prefix "$RUNNER_TEMP/adapter" --no-audit --no-fund --ignore-scripts "@agentclientprotocol/codex-acp@$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Ask the adapter
+        env:
+          VERSION: ${{ steps.newest.outputs.version }}
+        run: node scripts/ci/codex-contract/run.mjs "$RUNNER_TEMP/adapter/node_modules/.bin/codex-acp" "$RUNNER_TEMP/runs" "$VERSION"

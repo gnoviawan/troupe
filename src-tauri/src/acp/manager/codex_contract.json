@@ -1,0 +1,18 @@
+{
+  "quotaExceeded": -32003,
+  "sessionNotFound": -32002,
+  "requestCancelled": -32800,
+  "modes": ["read-only", "workspace-write", "agent", "agent-full-access"],
+  "authMethods": ["api-key", "chat-gpt", "chat-gpt-device-code"],
+  "steerMeta": { "steering": { "idleBehavior": "promptRequired" } },
+  "ephemeralMeta": { "codex": { "ephemeral": true } },
+  "mcpCallMeta": "is_mcp_tool_call",
+  "mcpApprovalMeta": "is_mcp_tool_approval",
+  "asyncDelivery": "async",
+  "noteRole": "user_note",
+  "activeWriter": "thread_active_writer",
+  "providerMismatch": "model_provider_mismatch",
+  "quotaPool": "codex",
+  "config": { "thread_unload_delay_secs": 0 },
+  "mcpConfig": { "tool_timeout_sec": 86400 }
+}
