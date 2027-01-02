@@ -114,7 +114,8 @@ impl State {
                 wake = Some(wake.map_or(due, |w| w.min(due)));
                 continue;
             }
-            log::warn!("[composer.accounts] the account list of {config} did not come in time; reopening without it");
+            let of = chip::provider_for_config(&config).map_or("an agent", Provider::id);
+            log::warn!("[composer.accounts] the account list of {of} did not come in time; reopening without it");
             let lifecycle = &mut self.session.composer.account_chips.lifecycle;
             lifecycle.waits.remove(&config);
             lifecycle.gave_up.insert(config.clone());

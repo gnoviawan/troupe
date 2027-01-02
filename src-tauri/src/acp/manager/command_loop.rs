@@ -22,38 +22,38 @@ use crate::telemetry::catalog::{AgentFailureClass, AgentStage};
 /// cross-process OAuth refresh lock error (issue #1471). 10 s gives the winning
 /// process time to finish its refresh (observed ~40 s) while the losing turn
 /// keeps its single-flight admission.
-const OAUTH_LOCK_RETRY_DELAY: Duration = Duration::from_secs(10);
+const REFRESH_LOCK_RETRY_DELAY: Duration = Duration::from_secs(10);
 /// Total time a prompt keeps retrying the OAuth refresh lock error. Covers the
 /// winner's refresh (~40 s observed) and Claude's 60 s stale-lock reclaim with
 /// margin; past it the turn fails with the agent's own wording.
-const OAUTH_LOCK_RETRY_BUDGET: Duration = Duration::from_secs(90);
+const REFRESH_LOCK_RETRY_BUDGET: Duration = Duration::from_secs(90);
 
 /// Test override for `(retry_delay, retry_budget)`: real-loop tests shrink the
 /// retry cadence and budget so recovery, exhaustion, and cancel tests finish in
 /// milliseconds. `None` (the default everywhere outside tests) keeps the
 /// production timings.
 #[cfg(test)]
-static OAUTH_LOCK_RETRY_OVERRIDE: std::sync::LazyLock<
+static REFRESH_LOCK_RETRY_OVERRIDE: std::sync::LazyLock<
     parking_lot::Mutex<Option<(Duration, Duration)>>,
 > = std::sync::LazyLock::new(|| parking_lot::Mutex::new(None));
 
-fn oauth_lock_retry_policy() -> (Duration, Duration) {
+fn refresh_lock_retry_policy() -> (Duration, Duration) {
     #[cfg(test)]
     {
-        OAUTH_LOCK_RETRY_OVERRIDE
+        REFRESH_LOCK_RETRY_OVERRIDE
             .lock()
-            .unwrap_or((OAUTH_LOCK_RETRY_DELAY, OAUTH_LOCK_RETRY_BUDGET))
+            .unwrap_or((REFRESH_LOCK_RETRY_DELAY, REFRESH_LOCK_RETRY_BUDGET))
     }
     #[cfg(not(test))]
     {
-        (OAUTH_LOCK_RETRY_DELAY, OAUTH_LOCK_RETRY_BUDGET)
+        (REFRESH_LOCK_RETRY_DELAY, REFRESH_LOCK_RETRY_BUDGET)
     }
 }
 
 /// Set the in-process OAuth-lock retry `(delay, budget)` override (test-only).
 #[cfg(test)]
 pub(super) fn set_oauth_lock_retry_override(policy: Option<(Duration, Duration)>) {
-    *OAUTH_LOCK_RETRY_OVERRIDE.lock() = policy;
+    *REFRESH_LOCK_RETRY_OVERRIDE.lock() = policy;
 }
 
 /// The agent driver's main loop: complete `initialize`, then service commands
@@ -1215,7 +1215,7 @@ pub(super) async fn run_command_loop(
                     let mut finished_turn = None;
                     let outcome: Result<StopReason, events::AcpErrorDetail> = race_turn(
                         async {
-                            let (retry_delay, retry_budget) = oauth_lock_retry_policy();
+                            let (retry_delay, retry_budget) = refresh_lock_retry_policy();
                             let started = tokio::time::Instant::now();
                             let mut attempt: u32 = 0;
                             loop {
