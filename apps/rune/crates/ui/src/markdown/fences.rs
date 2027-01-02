@@ -114,6 +114,16 @@ pub fn strip_empty_fences(text: &str, streaming: bool) -> String {
     if streaming { out } else { strip_trailing_empty(&out) }
 }
 
+/// Whether a fence is still open at the end, as [`strip_empty_fences`] reads them.
+pub(super) fn ends_open(text: &str) -> bool {
+    let close = |open: Option<Fence>, line: &str| match open {
+        Some(fence) if closes(line, fence) => None,
+        Some(fence) => Some(fence),
+        None => parse_fence(line).map(|(fence, _)| fence),
+    };
+    text.split('\n').fold(None, close).is_some()
+}
+
 fn strip_closed_empty(text: &str) -> String {
     let lines: Vec<&str> = text.split('\n').collect();
     let mut out: Vec<&str> = Vec::with_capacity(lines.len());
