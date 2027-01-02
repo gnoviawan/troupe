@@ -109,6 +109,7 @@ impl EventSink for RunWatcher {
             events::EVENT_USAGE_UPDATE | events::EVENT_TOOL_CALL_UPDATE => {
                 self.engine.note_permission(&self.run, false);
             }
+            events::EVENT_PROMPT_COMPLETE => self.capture.note_turn_end(&event.payload),
             _ => {}
         }
     }

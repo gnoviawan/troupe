@@ -137,6 +137,7 @@ pub(crate) struct RunCapture {
 struct CaptureState {
     text: String,
     tool_uses: u64,
+    usage: Option<crate::acp::opencode_turn::TurnUsage>,
 }
 
 impl RunCapture {
@@ -392,19 +393,17 @@ impl ChildRun {
         true
     }
 
-    /// The run's usage, merging what the watcher captured. No token total:
-    /// ACP reports context occupancy, not a run's token use.
+    /// The run's usage, merging what the watcher captured. Only OpenCode
+    /// reports the tokens of its turns.
     pub(crate) fn usage(&self) -> Option<SubagentUsage> {
         let duration = match &self.body {
             RunBody::Settled { at_ms, .. } => at_ms.saturating_sub(self.created_ms),
             _ => 0,
         };
         let usage = SubagentUsage {
-            input_tokens: None,
-            output_tokens: None,
-            total_tokens: None,
             tool_uses: Some(self.capture.tool_uses()),
             duration_ms: Some(duration),
+            ..self.capture.tokens()
         };
         (usage != SubagentUsage::default()).then_some(usage)
     }
@@ -795,3 +794,6 @@ pub(crate) fn bounded(text: &str, max: usize) -> String {
 #[cfg(test)]
 #[path = "run_tests.rs"]
 mod run_tests;
+
+#[path = "run_usage.rs"]
+mod usage;

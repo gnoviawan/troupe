@@ -57,7 +57,7 @@ pub(super) fn column<S: 'static>(t: &'static Tokens, spec: &SelectorSpec<'_>, op
         return out.child(options);
     }
     let Body { rows, below } = body(t, spec, hooks);
-    out.child(header(t, spec, hooks)).child(scroller(format!("{key}-selector-list")).gap(1.0).children(rows).thin_bar(t)).children(below)
+    out.child(header(t, spec, hooks)).child(scroller(format!("{key}-selector-list")).gap(1.0).children(rows).thin_bar(t)).children(below).children(super::opencode_connect::row_of(t, spec, hooks))
 }
 
 /// A list's viewport. Its caller fills it, then puts the bar on it.

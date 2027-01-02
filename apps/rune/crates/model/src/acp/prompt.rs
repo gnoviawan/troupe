@@ -465,11 +465,16 @@ impl State {
                 code,
             } => {
                 let raw = message.clone();
-                let expired = !agent_dead && super::auth_retry::is_auth_retriable(&HostError::new(raw.clone(), code));
+                let judged = (!agent_dead && switch.is_none())
+                    .then(|| self.opencode_reply_failed(&session_id, &dispatch.agent_id, &settled.turn_id, &dispatch.open_turn_id, &raw, code.as_deref()))
+                    .flatten();
+                let expired = !agent_dead && judged.is_none() && super::auth_retry::is_auth_retriable(&HostError::new(raw.clone(), code));
                 // `String(error)`, as the store keeps and shows it.
-                let message = format!("Error: {message}");
+                let message = judged.as_ref().map_or_else(|| format!("Error: {message}"), |judged| judged.message.clone());
                 self.reset_busy_retry(&session_id);
-                self.fail_prompt_turn(&session_id, message.clone(), agent_dead);
+                if !judged.as_ref().is_some_and(|judged| judged.late) {
+                    self.fail_prompt_turn(&session_id, message.clone(), agent_dead);
+                }
                 let mut rejection = None;
                 match dispatch.caller {
                     Caller::Switch(_) => failure = Some(raw),
@@ -498,6 +503,9 @@ impl State {
                         });
                     }
                     Caller::QueueFlush => {}
+                }
+                if judged.is_some_and(|judged| judged.quiet) {
+                    rejection = None;
                 }
                 if expired {
                     self.reauthenticate_for_prompt(&dispatch.agent_id, &session_id, &settled.turn_id, rejection, fx);
