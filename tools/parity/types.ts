@@ -74,6 +74,7 @@ export type Check =
       gone?: true
       within?: string
       order?: never
+      switchOn?: never
       /** How long the check waits, for a surface that is slow to settle. */
       timeoutMs?: number
     }
@@ -81,7 +82,13 @@ export type Check =
   | SwitchCheck
 
 /** Texts that must appear in this order inside the `within` subtree (a list after a reorder). */
-export type OrderCheck = { order: string[]; within: string; text?: never; gone?: never }
+export type OrderCheck = {
+  order: string[]
+  within: string
+  text?: never
+  gone?: never
+  switchOn?: never
+}
 
 /** The switch with this accessible name is on. */
 export type SwitchCheck = {

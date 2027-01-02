@@ -446,7 +446,7 @@ export function runeWebDriver(
           pass: await poll(async () => ordered(await mirrorText(page), order), PRESENT_TIMEOUT_MS)
         }
       }
-      if (check.switchOn) return checkSwitchOn(page, step, check.switchOn)
+      if (check.switchOn !== undefined) return checkSwitchOn(page, step, check.switchOn)
       const want = normalize(check.text)
       const painted = async () => normalize(await mirrorText(page)).includes(want)
       const pass = check.gone

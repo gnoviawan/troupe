@@ -257,7 +257,7 @@ function pageDriver(page: Page, points: Points, filesDir: string, touch: boolean
           )
         }
       }
-      if (check.switchOn) return checkSwitchOn(page, step, check.switchOn)
+      if (check.switchOn !== undefined) return checkSwitchOn(page, step, check.switchOn)
       const want = normalize(check.text)
       const painted = async () => normalize(await textOf(check.within)).includes(want)
       const pass = check.gone
