@@ -549,7 +549,10 @@ impl State {
 
     pub(crate) fn launch_created(&mut self, agent_id: String, servers: Vec<Value>, result: Result<Option<Value>, WsError>) {
         let reply = match result {
-            Ok(reply) => reply.unwrap_or(Value::Null),
+            Ok(reply) => {
+                self.end_launch_trust_retry(&agent_id);
+                reply.unwrap_or(Value::Null)
+            }
             Err(e) => {
                 if self.hold_launch_for_trust(&agent_id, &servers, &e) {
                     return;

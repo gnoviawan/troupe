@@ -463,4 +463,9 @@ fn only_a_durable_model_session_asks_for_trust() {
     s.agent_command_settled(create(false), Err(untrusted()));
     s.answer_folder_trust(true);
     assert_eq!(calls(&s, WsRequestType::CreateSession)[0]["trustWorkspace"], json!(true));
+    // The retry is over, so the same agent may ask again.
+    s.agent_command_settled(create(false), Ok(Some(json!({ "sessionId": "s-9" }))));
+    assert!(s.hold_command_for_trust(&create(false), &untrusted()));
+    s.answer_folder_trust(true);
+    assert!(!s.hold_command_for_trust(&create(false), &untrusted()), "a second refusal is final");
 }

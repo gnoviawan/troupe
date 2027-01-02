@@ -32,10 +32,26 @@ pub struct FolderTrust {
 #[derive(Default)]
 pub struct FolderTrustUi {
     asking: Option<FolderTrust>,
-    /// The agent whose request went again with trust: a second refusal is final.
-    retried: Option<String>,
+    /// The requests that went again with trust and wait for their answer. A second refusal of
+    /// one is final.
+    retried: Vec<Retried>,
     /// The next `create_session` of the model carries trust.
     pub(crate) grant_next: bool,
+}
+
+#[derive(PartialEq)]
+enum Retried {
+    Launch(String),
+    Command(String, u64),
+}
+
+impl Retried {
+    fn of(effect: &Effect) -> Option<Self> {
+        match effect {
+            Effect::NewSession { agent_id, create, .. } => Some(Self::Command(agent_id.clone(), *create)),
+            _ => None,
+        }
+    }
 }
 
 fn asks(e: &WsError) -> bool {
@@ -43,13 +59,38 @@ fn asks(e: &WsError) -> bool {
 }
 
 impl State {
-    fn may_ask_trust(&mut self, agent_id: &str, e: &WsError) -> bool {
-        if !asks(e) || self.folder_trust().is_some() {
+    /// Whether `request` was a retry with trust. Its answer ends the retry.
+    fn end_trust_retry(&mut self, request: &Retried) -> bool {
+        let retried = &mut self.agent_auth.trust.retried;
+        let before = retried.len();
+        retried.retain(|r| r != request);
+        retried.len() != before
+    }
+
+    pub(crate) fn end_launch_trust_retry(&mut self, agent_id: &str) {
+        if !self.agent_auth.trust.retried.is_empty() {
+            self.end_trust_retry(&Retried::Launch(agent_id.to_owned()));
+        }
+    }
+
+    pub(crate) fn end_command_trust_retry(&mut self, effect: &Effect) {
+        if !self.agent_auth.trust.retried.is_empty()
+            && let Some(request) = Retried::of(effect)
+        {
+            self.end_trust_retry(&request);
+        }
+    }
+
+    fn may_ask_trust(&mut self, request: &Retried, e: &WsError) -> bool {
+        let retried = self.end_trust_retry(request);
+        if !asks(e) {
             return false;
         }
-        if self.agent_auth.trust.retried.as_deref() == Some(agent_id) {
-            self.agent_auth.trust.retried = None;
+        if retried {
             log::warn!("[folder-trust] the agent refused a folder the user trusted");
+            return false;
+        }
+        if self.folder_trust().is_some() {
             return false;
         }
         log::info!("[folder-trust] asking the user to trust a folder");
@@ -67,8 +108,11 @@ impl State {
 
     /// Holds a refused launch for the user's answer. False when the refusal is another one.
     pub(crate) fn hold_launch_for_trust(&mut self, agent_id: &str, servers: &[Value], e: &WsError) -> bool {
-        let Some(folder) = self.session.composer.launching.as_ref().filter(|l| !l.quick()).map(|l| l.cwd.clone()) else { return false };
-        if !self.may_ask_trust(agent_id, e) {
+        let Some(folder) = self.session.composer.launching.as_ref().filter(|l| !l.quick()).map(|l| l.cwd.clone()) else {
+            self.end_launch_trust_retry(agent_id);
+            return false;
+        };
+        if !self.may_ask_trust(&Retried::Launch(agent_id.to_owned()), e) {
             return false;
         }
         let waiting = Waiting::Launch { agent_id: agent_id.to_owned(), seq: self.session.composer.launch_seq, servers: servers.to_vec() };
@@ -78,8 +122,8 @@ impl State {
 
     /// The same for a durable session the model creates, such as an agent switch.
     pub(crate) fn hold_command_for_trust(&mut self, effect: &Effect, e: &WsError) -> bool {
-        let Effect::NewSession { agent_id, cwd, ephemeral: false, session_kind: None, .. } = effect else { return false };
-        if !self.may_ask_trust(agent_id, e) {
+        let Effect::NewSession { agent_id, cwd, ephemeral: false, session_kind: None, create, .. } = effect else { return false };
+        if !self.may_ask_trust(&Retried::Command(agent_id.clone(), *create), e) {
             return false;
         }
         self.agent_auth.trust.asking = Some(FolderTrust { folder: cwd.clone(), waiting: Waiting::Command(Box::new(effect.clone())), refusal: e.clone() });
@@ -110,13 +154,11 @@ impl State {
                 };
                 let mut create = crate::launch::create_payload(&agent_id, launch, &servers);
                 create["trustWorkspace"] = json!(true);
-                self.agent_auth.trust.retried = Some(agent_id.clone());
+                self.agent_auth.trust.retried.push(Retried::Launch(agent_id.clone()));
                 self.command(WsRequestType::CreateSession, create, Pending::LaunchSession(agent_id, seq, servers));
             }
             Waiting::Command(effect) if trust => {
-                if let Effect::NewSession { agent_id, .. } = effect.as_ref() {
-                    self.agent_auth.trust.retried = Some(agent_id.clone());
-                }
+                self.agent_auth.trust.retried.extend(Retried::of(&effect));
                 self.agent_auth.trust.grant_next = true;
                 self.run_agent_command(*effect);
             }

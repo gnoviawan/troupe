@@ -218,10 +218,10 @@ impl State {
 
     /// The host's answer to an agent, session or switch command.
     pub(crate) fn agent_command_settled(&mut self, effect: Effect, result: Result<Option<Value>, WsError>) {
-        if let Err(e) = &result
-            && self.hold_command_for_trust(&effect, e)
-        {
-            return;
+        match &result {
+            Err(e) if self.hold_command_for_trust(&effect, e) => return,
+            Err(_) => {}
+            Ok(_) => self.end_command_trust_retry(&effect),
         }
         if let Effect::DisposeEphemeralSession { session_id, .. } = &effect {
             self.forget_oneshot_session(session_id);
