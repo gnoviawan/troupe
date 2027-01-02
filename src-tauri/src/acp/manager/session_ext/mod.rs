@@ -22,7 +22,6 @@ mod turns;
 pub(super) use contract::{note_contract_heard, note_reopened, remember_new_contract};
 pub(crate) use errors::{is_final_refusal, tagged_reopen_error};
 pub(super) use errors::{reopen_error, retry_busy_thread};
-pub(crate) use fork::CodexFork;
 pub(crate) use fresh::{NotReopened, ReopenCall};
 
 pub(crate) const READ_METHOD: &str = "_session/read";
