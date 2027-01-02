@@ -497,11 +497,14 @@ async function runOnce(
       )
     const serverCpu =
       summarizeProc(within(serverSamples, w.from, w.to), 'server.')['server.total.cpuMeanPct'] ?? 0
-    const machine = within(machineSamples, w.from, w.to).map((m) => m.busy)
-    const machineCpu = machine.length ? machine.reduce((a, b) => a + b, 0) / machine.length : 0
+    const machine = within(machineSamples, w.from, w.to)
+    const mean = (of: 'busy' | 'steal') =>
+      machine.length ? machine.reduce((a, m) => a + m[of], 0) / machine.length : 0
+    const machineCpu = mean('busy')
     const clientCpu = metrics[`${w.name}.proc.total.cpuMeanPct`] ?? 0
     metrics[`${w.name}.server.cpuMeanPct`] = serverCpu
     metrics[`${w.name}.machine.cpuBusyPct`] = Math.round(machineCpu)
+    metrics[`${w.name}.machine.stealPct`] = Math.round(mean('steal'))
     metrics[`${w.name}.machine.foreignCpuPct`] = Math.round(
       Math.max(0, machineCpu - clientCpu - serverCpu)
     )

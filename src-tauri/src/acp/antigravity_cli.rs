@@ -132,7 +132,19 @@ fn agy_candidates() -> Vec<PathBuf> {
 }
 
 fn read_version(path: &Path) -> Result<String, &'static str> {
+    read_version_on(path, None)
+}
+
+/// [`read_version`] with `search_path` as PATH, where a script finds its
+/// interpreter.
+pub(crate) fn read_version_on(
+    path: &Path,
+    search_path: Option<&str>,
+) -> Result<String, &'static str> {
     let mut command = Command::new(path);
+    if let Some(search_path) = search_path.filter(|p| !p.is_empty()) {
+        command.env("PATH", search_path);
+    }
     crate::process_util::background_command_hygiene(&mut command);
     let mut child = command
         .arg("--version")

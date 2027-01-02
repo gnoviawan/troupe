@@ -44,7 +44,7 @@ pub(crate) fn well(t: &Tokens, glyph: &'static rune::Icon) -> El {
     row().w(18.0).h(18.0).center().child(icon(glyph, 18.0).color(t.colors.muted_foreground))
 }
 
-/// `SheetIconWell` around a character (`@`, `/`).
+/// `SheetIconWell` around a character (`@`, `/`, `$`).
 fn well_text(t: &Tokens, c: &str) -> El {
     row()
         .w(18.0)
@@ -136,6 +136,13 @@ fn root_view(s: &State, t: &Tokens) -> Vec<El> {
         sheet_row(t, key, well_text(t, c), title, subtitle, false)
             .on_press(move |s: &mut State, tx: &mut Tx| s.sheet_add(c, tx))
     };
+    let mut triggers = vec![
+        trigger("add-mention", "@", "Mention a file or conversation", "Attach project files or another chat as context"),
+        trigger("add-commands", "/", "Commands", "Agent commands and skills"),
+    ];
+    if s.skills_by_dollar() {
+        triggers.push(trigger("add-skills", "$", "Skills", "Skills in this project and your home folder"));
+    }
     vec![
         row()
             .w_full()
@@ -143,13 +150,7 @@ fn root_view(s: &State, t: &Tokens) -> Vec<El> {
             .child(tile(t, &i::CAMERA, "Camera", PickKind::Camera, can_pick_images))
             .child(tile(t, &i::IMAGE_ICON, "Photos", PickKind::Photos, can_pick_images))
             .child(tile(t, &i::FILE_TEXT, "Files", PickKind::Files, can_pick)),
-        group(
-            t,
-            vec![
-                trigger("add-mention", "@", "Mention a file or conversation", "Attach project files or another chat as context"),
-                trigger("add-commands", "/", "Commands", "Agent commands and skills"),
-            ],
-        ),
+        group(t, triggers),
         group(
             t,
             vec![

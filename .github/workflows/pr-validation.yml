@@ -169,8 +169,8 @@ jobs:
       - name: Install Bun dependencies
         run: bun install --frozen-lockfile
 
-      # Rebrand, Biome, the three typechecks, shell tests and both Vite builds,
-      # in parallel. Prints every failure, not just the first.
+      # Rebrand, Biome, the three typechecks, the shell, Connect and reviewer
+      # tests and both Vite builds, in parallel. Prints every failure, not just the first.
       - name: Run checks
         run: bun scripts/ci/checks.ts
 

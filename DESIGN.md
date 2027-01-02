@@ -31,7 +31,7 @@ Need a colour?
 - [docs/design/typography.md](docs/design/typography.md) — font stacks, the two densities, size tokens
 - [docs/design/buttons.md](docs/design/buttons.md) — `Button` variants and sizes, the press rule, icon buttons and row actions
 - [docs/design/menus.md](docs/design/menus.md) — menu vs panel surfaces, row kinds and heights, labels, row actions
-- [docs/design/overlays.md](docs/design/overlays.md) — Dialog, Sheet, ConfirmDialog, AlertDialog, Popover, SettingsModal
+- [docs/design/overlays.md](docs/design/overlays.md) — Dialog, Sheet, ConfirmDialog, AlertDialog, Popover, SettingsWindow
 - [docs/design/forms.md](docs/design/forms.md) — Input, Label, Switch, Select, Textarea, focus
 - [docs/design/status.md](docs/design/status.md) — success / warning / destructive / connection, SSH, toasts
 - [docs/design/motion.md](docs/design/motion.md) — when to move, curves and durations, patterns, reduced motion

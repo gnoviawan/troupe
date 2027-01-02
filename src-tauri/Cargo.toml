@@ -129,7 +129,6 @@ parking_lot = "0.12"
 # (comu_screen_overlay). Already in the tree via tauri.
 raw-window-handle = "0.6"
 futures = "0.3"
-futures-concurrency = "7"
 
 # ACP (Agent Client Protocol) — ADR-003 P0.
 # Pinned exactly: a minor release may add protocol v1 variants, and those would

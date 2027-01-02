@@ -4,7 +4,7 @@
 use serde::Serialize;
 
 use super::types::{
-    AgentTool, Automation, NodeSpec, Run, RunStatus, RunTrigger, Schedule, StepStatus, Trigger,
+    AgentTool, Automation, NodeSpec, Run, RunStatus, RunTrigger, Schedule, Trigger,
 };
 
 /// What the list and the header show; needs-approval wins because it asks the user to act.
@@ -54,16 +54,6 @@ pub fn run_status(status: RunStatus) -> (&'static str, Tone) {
         RunStatus::Failed => ("Failed", Tone::Destructive),
         RunStatus::Cancelled => ("Cancelled", Tone::Muted),
         RunStatus::Skipped => ("Skipped", Tone::Muted),
-    }
-}
-
-pub fn step_status(status: StepStatus) -> (&'static str, Tone) {
-    match status {
-        StepStatus::Running => ("Running", Tone::Primary),
-        StepStatus::Succeeded => ("Succeeded", Tone::Success),
-        StepStatus::Failed => ("Failed", Tone::Destructive),
-        StepStatus::Skipped => ("Skipped", Tone::Muted),
-        StepStatus::Waiting => ("Waiting", Tone::Warning),
     }
 }
 

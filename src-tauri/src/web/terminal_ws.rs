@@ -30,8 +30,7 @@ use tokio_util::sync::CancellationToken;
 use std::time::Duration;
 use tracing::{info, warn};
 use troupe_protocol::terminal::{
-    DataTag, TerminalGapTag, WebTerminalDataFrame, WebTerminalErrReply, WebTerminalGapFrame,
-    WebTerminalOkReply,
+    TerminalGapTag, WebTerminalErrReply, WebTerminalGapFrame, WebTerminalOkReply,
 };
 use troupe_protocol::{False, True};
 
@@ -64,6 +63,7 @@ struct Request {
 
 mod command_editor;
 mod commands;
+mod output;
 mod visibility;
 pub use visibility::HostVisibility;
 
@@ -972,6 +972,7 @@ async fn handle(
                 let claim = request.payload["claim"].as_str().unwrap_or("");
                 let last_seq = request.payload["lastSeq"].as_u64().unwrap_or(0);
                 let log_epoch = request.payload["logEpoch"].as_str();
+                let format = output::OutputFormat::asked(&request.payload);
 
                 // Capture the generation BEFORE verifying (TOCTOU-safe ordering,
                 // same as the desktop command): captured-first means a rotate/
@@ -1028,16 +1029,6 @@ async fn handle(
                     .attach_snapshot(&state.terminal_events, &terminal_id);
 
                 // Send replay frame: chunks + gap flag + latest seq + state snapshot.
-                let chunk_payloads: Vec<Value> = replay
-                    .chunks
-                    .iter()
-                    .map(|chunk| {
-                        json!({
-                            "seq": chunk.seq,
-                            "data": chunk.data.iter().map(|b| *b as u64).collect::<Vec<u64>>()
-                        })
-                    })
-                    .collect();
                 // NOTE: the previous attachment is ended BEFORE this send, on
                 // purpose. Ending it after would leave the old forwarder
                 // streaming into the same socket while the new one is
@@ -1045,21 +1036,11 @@ async fn handle(
                 // snapshot and the swap twice. A failed send here means this
                 // connection's outbound channel is closed (socket gone), so
                 // keeping the old attachment alive would protect nothing.
-                send_json(
-                    tx,
-                    json!({
-                        "type": "replay",
-                        "terminalId": terminal_id,
-                        "chunks": chunk_payloads,
-                        "gap": replay.gap,
-                        "reset": replay.reset,
-                        "logEpoch": replay.log_epoch,
-                        "latestSeq": replay.latest_seq,
-                        "snapshot": serde_json::to_value(&snapshot).unwrap_or(json!({}))
-                    }),
-                )
-                .await
-                .map_err(|e| ("NETWORK_ERROR", e))?;
+                let state_now = serde_json::to_value(&snapshot).unwrap_or(json!({}));
+                format
+                    .send_replay(tx, &terminal_id, &replay, state_now)
+                    .await
+                    .map_err(|e| ("NETWORK_ERROR", e))?;
                 let sequence =
                     command_editor::send_authentic_session(tx, session_snapshot, &terminal_id)
                         .await
@@ -1101,17 +1082,10 @@ async fn handle(
                         match received {
                             Ok(chunk) => {
                                 current_seq = chunk.seq;
-                                if send_json(
-                                    &output_tx,
-                                    WebTerminalDataFrame {
-                                        kind: DataTag,
-                                        terminal_id: attached_id.clone(),
-                                        seq: current_seq,
-                                        data: chunk.data,
-                                    },
-                                )
-                                .await
-                                .is_err()
+                                if format
+                                    .send(&output_tx, &attached_id, chunk)
+                                    .await
+                                    .is_err()
                                 {
                                     break;
                                 }
@@ -1297,6 +1271,8 @@ async fn send_error(
     .await
 }
 
+#[cfg(test)]
+mod attach_output_tests;
 #[cfg(test)]
 mod attach_props_tests;
 #[cfg(test)]

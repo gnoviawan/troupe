@@ -10,7 +10,6 @@ pub(super) const EXITED_TERMINAL_TTL_MS: u64 = 600_000; // 10 minutes
 pub(super) const EXITED_SWEEP_INTERVAL_MS: u64 = 30_000; // 30 seconds
 
 // ADR-002.3: Flusher thread constants
-pub const FLUSH_INTERVAL: Duration = Duration::from_millis(4);
 pub const READ_BUF: usize = 16 * 1024; // 16KB read buffer
 pub const MAX_PENDING: usize = 4 * 1024 * 1024; // 4MB overflow cap
 pub const OVERFLOW_NOTICE: &[u8] =

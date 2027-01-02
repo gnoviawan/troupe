@@ -349,3 +349,110 @@ fn answer_last_read(s: &mut State, key: &str, revision: u64, value: &Value) {
     let value = model::persistence::stored(value.clone());
     s.apply(Output::Reply { call: read, result: Ok(Some(json!({ "revision": revision, "value": value }))) });
 }
+
+/// How often the link in use was asked for `path`.
+fn asked(s: &State, path: &str) -> usize {
+    s.session.host.as_ref().expect("a link").asked(path).len()
+}
+
+fn folder_read(dir: &str) -> String {
+    format!("/fs/ls?path={}", ui::composer::encode_query(dir))
+}
+
+#[test]
+fn a_shell_list_the_replaced_link_lost_is_asked_again() {
+    let mut s = on_a_link();
+    s.fetch_shells();
+    assert_eq!(asked(&s, "/shells"), 1);
+    s.connect(Host::quiet());
+    assert_eq!(asked(&s, "/shells"), 1, "asked on the new link");
+    s.shells_listed(Ok(json!({ "available": [] })));
+    assert!(!s.settings_ui.shells_loading);
+    s.connect(Host::quiet());
+    assert_eq!(asked(&s, "/shells"), 0, "a list that arrived is kept");
+}
+
+#[test]
+fn skills_the_replaced_link_lost_are_asked_again() {
+    let mut s = on_a_link();
+    s.fetch_skills_for(String::new());
+    s.fetch_skills_for("/w/alpha".into());
+    s.skills_listed(String::new(), Ok(json!([])));
+    s.connect(Host::quiet());
+    assert_eq!(asked(&s, &format!("/skills?projectRoot={}", ui::composer::encode_query("/w/alpha"))), 1);
+    assert_eq!(asked(&s, "/skills"), 0, "a list that arrived is kept");
+    assert!(s.session.composer.skills_loading.contains("/w/alpha"));
+}
+
+#[test]
+fn explorer_reads_the_replaced_link_lost_go_again() {
+    let mut s = crate::tests::showing_alpha();
+    s.session.host = Some(Host::quiet());
+    s.sync_explorer();
+    assert_eq!(asked(&s, &folder_read("/w/alpha")), 1);
+    s.session.explorer.query = rune::TextEdit::new("main");
+    s.sync_explorer();
+    s.now += 5.0;
+    s.sync_explorer();
+    assert_eq!(asked(&s, "/search/content"), 1);
+
+    s.connect(Host::quiet());
+    s.sync_explorer();
+    assert_eq!(asked(&s, &folder_read("/w/alpha")), 1, "the folder is read on the new link");
+    assert_eq!(asked(&s, "/search/content"), 1, "the search runs on the new link");
+}
+
+#[test]
+fn git_history_reads_the_replaced_link_lost_go_again() {
+    let mut s = on_a_link();
+    s.refresh_log("/w/alpha");
+    s.load_commit_detail("/w/alpha", "aaaaaaa1");
+    s.session.history.diffs.insert("tab".into(), crate::git_history::Read::Loading);
+    s.connect(Host::quiet());
+    assert_eq!(asked(&s, "/git/log"), 1);
+    assert_eq!(asked(&s, "/git/commit-detail"), 1);
+    assert!(!s.session.history.diffs.contains_key("tab"), "the next frame reads the diff again");
+}
+
+#[test]
+fn a_factory_key_read_the_replaced_link_lost_goes_again() {
+    let mut s = on_a_link();
+    s.session.chat.factory_key.push(model::acp::Effect::ReadFactoryKeyStatus { retry: 1 });
+    s.connect(Host::quiet());
+    assert_eq!(asked(&s, "/acp/factory-key"), 1);
+}
+
+#[test]
+fn a_canvas_can_be_opened_after_the_link_that_looked_for_it_was_replaced() {
+    let mut s = crate::tests::showing_alpha();
+    s.session.host = Some(Host::quiet());
+    s.open_project_canvas();
+    assert_eq!(asked(&s, &folder_read("/w/alpha")), 1);
+    s.connect(Host::quiet());
+    s.open_project_canvas();
+    assert_eq!(asked(&s, &folder_read("/w/alpha")), 1);
+}
+
+#[test]
+fn busy_flags_of_calls_the_replaced_link_lost_are_cleared() {
+    let mut s = on_a_link();
+    let chat = crate::composer::Host::Chat("chat-1".into());
+    s.stop_comu_agent("chat-1".into());
+    s.stop_browser_agent("chat-1".into());
+    s.settings_ui.time_limits_reading = true;
+    let draft = s.draft_mut(&chat);
+    draft.factory_key_saving = true;
+    draft.mention_search.root = Some("/w/alpha".into());
+    draft.mention_search.query = "main".into();
+    draft.mention_search.due = Some(0.0);
+    s.fire_mention_search(&chat);
+
+    s.connect(Host::quiet());
+    s.stop_comu_agent("chat-1".into());
+    assert_eq!(asked(&s, "/host/comu/stop"), 1, "Stop works again");
+    assert!(!s.browser_stop_pending("chat-1"));
+    assert!(!s.settings_ui.time_limits_reading);
+    let draft = s.draft_mut(&chat);
+    assert!(!draft.factory_key_saving);
+    assert!(!draft.mention_search.pending);
+}

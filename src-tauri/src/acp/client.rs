@@ -150,7 +150,13 @@ pub async fn handle_read_text_file(
     let path = scope_to_workspace(&req.path, root).await?;
 
     let contents = tokio::fs::read_to_string(&path).await.map_err(|e| {
-        acp::Error::internal_error().data(format!("failed to read {}: {e}", path.display()))
+        // Agents tell a missing file from a failed read by this code.
+        let error = if e.kind() == std::io::ErrorKind::NotFound {
+            acp::Error::from(acp::ErrorCode::RESOURCE_NOT_FOUND)
+        } else {
+            acp::Error::internal_error()
+        };
+        error.data(format!("failed to read {}: {e}", path.display()))
     })?;
 
     // Fast path: no slicing requested.

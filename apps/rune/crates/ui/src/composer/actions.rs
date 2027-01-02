@@ -111,7 +111,7 @@ pub(super) fn add_button<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Ho
         );
     }
     let close = hooks.add_menu.clone();
-    Menu::new(format!("{}-add-menu", spec.key))
+    let menu = Menu::new(format!("{}-add-menu", spec.key))
         .name("Add to chat")
         .width(256.0)
         .panel()
@@ -122,8 +122,9 @@ pub(super) fn add_button<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Ho
                 .on_select_tx(pick("attach")),
         )
         .item(MenuItem::new("Mention").icon(&i::AT_SIGN).shortcut("@").on_select_tx(pick("@")))
-        .item(MenuItem::new("Slash commands").icon(&super::glyphs::SLASH).shortcut("/").on_select_tx(pick("/")))
-        .separator()
+        .item(MenuItem::new("Slash commands").icon(&super::glyphs::SLASH).shortcut("/").on_select_tx(pick("/")));
+    let menu = if spec.skills_by_dollar { menu.item(MenuItem::new("Skills").icon(&i::SPARKLES).shortcut("$").on_select_tx(pick("$"))) } else { menu };
+    menu.separator()
         .item(
             MenuItem::new("Troupe tools")
                 .icon(&i::WRENCH)

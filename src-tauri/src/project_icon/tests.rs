@@ -158,6 +158,18 @@ fn sniff_svg_reports_image_svg() {
 }
 
 #[test]
+fn sniff_svg_with_a_multibyte_character_across_the_sniff_window() {
+    let mut svg = String::from("<svg><title>");
+    svg.push_str(&"a".repeat(8191 - svg.len()));
+    svg.push_str("é</title></svg>");
+    assert!(!svg.is_char_boundary(8192));
+    match decode_image(svg.as_bytes()) {
+        Decode::Icon(mime, _) => assert_eq!(mime, "image/svg+xml"),
+        _ => panic!("SVG must sniff image/svg+xml"),
+    }
+}
+
+#[test]
 fn sniff_random_bytes_is_unknown() {
     assert!(matches!(
         decode_image(b"PK\x03\x04 zip-ish"),

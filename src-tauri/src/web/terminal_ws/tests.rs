@@ -208,7 +208,7 @@ pub(super) fn gate_test_ctx(authed: bool) -> ConnectionContext {
     }
 }
 
-fn gate_request(id: &str, type_: &str, payload: Value) -> Request {
+pub(super) fn gate_request(id: &str, type_: &str, payload: Value) -> Request {
     Request {
         id: id.to_string(),
         type_: type_.to_string(),

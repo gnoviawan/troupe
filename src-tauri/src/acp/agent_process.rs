@@ -40,6 +40,7 @@ mod bounded_lines;
 mod spare_null;
 mod stderr;
 pub(crate) mod stdio_env;
+mod vendor_link;
 
 use stderr::drain_stderr;
 use stdio_env::apply_stdio_env;
@@ -58,6 +59,7 @@ pub struct TreeKillAgent {
     debug_callback: Option<DebugCallback>,
     exit_grace: Duration,
     v2_offer: Option<Offer>,
+    vendor: Option<crate::acp::vendor::Setup>,
 }
 
 impl TreeKillAgent {
@@ -69,6 +71,7 @@ impl TreeKillAgent {
             debug_callback: None,
             exit_grace: SHUTDOWN_GRACE_PERIOD,
             v2_offer: None,
+            vendor: None,
         }
     }
 
@@ -93,6 +96,13 @@ impl TreeKillAgent {
         self
     }
 
+    /// Translate the agent's own methods (`acp::vendor`).
+    #[must_use]
+    pub fn with_vendor(mut self, vendor: Option<crate::acp::vendor::Setup>) -> Self {
+        self.vendor = vendor;
+        self
+    }
+
     /// Invoke `callback` for every line sent (stdin) or received
     /// (stdout/stderr). Same contract as `AcpAgent::with_debug`.
     #[must_use]
@@ -110,6 +120,9 @@ impl ConnectTo<Client> for TreeKillAgent {
         self,
         client: impl ConnectTo<<Client as Role>::Counterpart>,
     ) -> Result<(), agent_client_protocol::Error> {
+        if let Some(vendor) = self.vendor {
+            return vendor_link::connect(self.server, self.debug_callback, vendor, client).await;
+        }
         let open = || open(&self.server, self.debug_callback.clone(), self.exit_grace);
         let mut wire = open()?;
         if let Some(offer) = &self.v2_offer {

@@ -202,9 +202,11 @@ export interface MachineSample {
   t: number
   /** Busy CPU of the whole machine in percent of one core (800 = 8 cores busy). */
   busy: number
+  /** CPU a virtual machine's host kept for others, in percent of one core; not part of `busy`. */
+  steal: number
 }
 
-function readBusyTicks(): { busy: number; total: number } {
+function readBusyTicks(): { busy: number; steal: number } {
   const fields = readFileSync('/proc/stat', 'utf8')
     .split('\n')[0]
     .trim()
@@ -212,7 +214,7 @@ function readBusyTicks(): { busy: number; total: number } {
     .slice(1, 9)
     .map(Number)
   const total = fields.reduce((a, b) => a + b, 0)
-  return { busy: total - fields[3] - fields[4], total }
+  return { busy: total - fields[3] - fields[4] - fields[7], steal: fields[7] }
 }
 
 /**
@@ -227,8 +229,13 @@ export function startMachineSampler(cadenceMs = 500): { stop(): MachineSample[] 
     const now = readBusyTicks()
     const wall = Date.now()
     const seconds = (wall - lastWall) / 1000
+    const pct = (ticks: number) => (ticks / CLK_TCK / seconds) * 100
     if (seconds > 0)
-      samples.push({ t: wall, busy: ((now.busy - last.busy) / CLK_TCK / seconds) * 100 })
+      samples.push({
+        t: wall,
+        busy: pct(now.busy - last.busy),
+        steal: pct(now.steal - last.steal)
+      })
     last = now
     lastWall = wall
   }

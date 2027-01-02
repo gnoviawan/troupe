@@ -57,7 +57,14 @@ function startIngest(status = 200) {
   return {
     url: `http://127.0.0.1:${server.port}/batch`,
     bodies,
-    events: () => bodies.flatMap((body) => (JSON.parse(body) as IngestBatch).batch),
+    // By name and account: each is a request of its own in the background, so they can arrive in
+    // any order.
+    events: () => {
+      const key = (e: IngestBatch['batch'][number]) => `${e.event} ${e.distinct_id}`
+      return bodies
+        .flatMap((body) => (JSON.parse(body) as IngestBatch).batch)
+        .sort((a, b) => key(a).localeCompare(key(b)))
+    },
     stop: () => server.stop(true)
   }
 }
@@ -167,12 +174,12 @@ describe('Connect owner link and telemetry', () => {
 
     await until(() => ingest!.events().length === 6, 'six events')
     expect(ingest.events().map((e) => [e.event, e.distinct_id, e.properties])).toEqual([
-      ['connect_signed_up', HASH_OF_101, {}],
+      ['connect_host_linked', HASH_OF_202, {}],
       ['connect_host_linked', HASH_OF_101, {}],
       ['connect_host_linked', HASH_OF_101, {}],
       ['connect_host_linked', HASH_OF_101, {}],
       ['connect_signed_up', HASH_OF_202, {}],
-      ['connect_host_linked', HASH_OF_202, {}]
+      ['connect_signed_up', HASH_OF_101, {}]
     ])
     for (const body of ingest.bodies) {
       expect(parseBatch(body, Date.now()).ok).toBe(true)
@@ -229,8 +236,8 @@ describe('Connect owner link and telemetry', () => {
     expect([poll.status, poll.ownerHash]).toEqual(['approved', HASH_OF_101])
     await until(() => ingest!.events().length === 2, 'signup and link events')
     expect(ingest.events().map((e) => e.event)).toEqual([
-      'connect_signed_up',
-      'connect_host_linked'
+      'connect_host_linked',
+      'connect_signed_up'
     ])
   })
 
@@ -370,9 +377,9 @@ describe('Connect owner link and telemetry', () => {
     await until(() => ingest!.events().length >= 3, 'the relay session event')
     await Promise.all(pending)
     expect(ingest.events().map((e) => [e.event, e.distinct_id])).toEqual([
-      ['connect_signed_up', HASH_OF_101],
       ['connect_host_linked', HASH_OF_101],
-      ['connect_relay_session_started', HASH_OF_101]
+      ['connect_relay_session_started', HASH_OF_101],
+      ['connect_signed_up', HASH_OF_101]
     ])
     db.close()
   })

@@ -27,3 +27,15 @@ fn forgetting_a_question_clears_its_picks_text_and_fold() {
     assert!(picks.of("q-1").is_empty(), "the pick goes");
     assert!(picks.other_of("q-1").is_none(), "the typed answer goes");
 }
+
+#[test]
+fn a_request_shows_the_text_that_explains_it() {
+    use super::approvals::explanation;
+    use serde_json::json;
+    let call = |words: &str| json!({ "content": [{ "type": "diff", "path": "a" }, { "type": "content", "content": { "type": "text", "text": words } }] }).as_object().cloned().unwrap();
+    assert_eq!(explanation(Some(&call("Which branch?")), &["Setup"]).as_deref(), Some("Which branch?"));
+    assert_eq!(explanation(Some(&call("```json\n{\"a\": 1}\n```")), &[]).as_deref(), Some("{\"a\": 1}"));
+    assert_eq!(explanation(Some(&call("`ls`")), &["ls"]), None);
+    assert_eq!(explanation(Some(&call(&"x".repeat(3000))), &[]).unwrap().chars().count(), 2001);
+    assert_eq!(explanation(None, &[]), None);
+}

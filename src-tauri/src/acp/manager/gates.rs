@@ -564,6 +564,8 @@ pub(super) struct AgentRuntimeProfile {
     /// real end and can be stopped. Gates only the advertisement; the router in
     /// `native_subagents.rs` handles subagent updates from any agent.
     pub(super) native_subagents: bool,
+    /// Spawned for a headless one-shot session.
+    pub(super) headless: bool,
     /// How long the agent may take to answer `initialize`
     /// ([`initialize_timeout`]).
     pub(super) init_timeout: Duration,
@@ -710,6 +712,7 @@ impl AgentRuntimeProfile {
         profile.native_subagents &= takes_subagents;
         // v2 has no way to withhold them.
         profile.offers_v2 = takes_subagents && crate::acp::v2_bridge::setting::is_on(config);
+        profile.headless = !takes_subagents;
         profile
     }
 
@@ -722,6 +725,7 @@ impl AgentRuntimeProfile {
             summarize_thinking: is_claude_agent_acp(config),
             takes_ask_rules: is_claude_agent_acp(config),
             native_subagents: super::native_subagents::uses_native_subagents(config),
+            headless: false,
             init_timeout: super::initialize_timeout(config),
             exit_grace: super::agent_exit_grace(config),
             offers_v2: false,

@@ -646,9 +646,11 @@ pub(super) async fn drive_connection(
     // Watcher: poll the shim's `urls` sink and fan each captured URL out as an
     // agent-level `acp:browser_open_request`. Dropping the handle stops the
     // thread; it also self-terminates when the shim dir is removed at teardown.
+    let vendor = crate::acp::vendor::Setup::of(&config, profile.headless, shim_dir.is_some());
     #[cfg(unix)]
     let _shim_watcher = shim_dir.as_ref().map(|dir| {
-        crate::acp::browser_shim::ShimWatcher::spawn(agent_id.clone(), dir.clone(), sinks.clone())
+        let sinks = vendor.as_ref().map_or_else(|| sinks.clone(), |v| v.shim_sinks(&sinks));
+        crate::acp::browser_shim::ShimWatcher::spawn(agent_id.clone(), dir.clone(), sinks)
     });
 
     if config.config_id.as_deref() == Some(crate::acp::antigravity_agent::ANTIGRAVITY_ACP_CONFIG_ID)
@@ -675,6 +677,7 @@ pub(super) async fn drive_connection(
     let agent = TreeKillAgent::new(server)
         .with_exit_grace(profile.exit_grace)
         .with_v2_offer(v2_offer)
+        .with_vendor(vendor)
         .with_debug(
             move |line: &str, direction: LineDirection| match direction {
                 LineDirection::Stderr => {
@@ -1175,6 +1178,12 @@ pub(super) async fn drive_connection(
                     return Ok(());
                 }
                 if elicit_state.lock().is_ephemeral(&session_string) {
+                    if crate::acp::vendor::translated(request.meta.as_ref()) {
+                        let _ = responder.respond_with_result(Err(
+                            agent_client_protocol::Error::method_not_found(),
+                        ));
+                        return Ok(());
+                    }
                     let _ = responder
                         .respond(CreateElicitationResponse::new(ElicitationAction::Cancel));
                     return Ok(());
