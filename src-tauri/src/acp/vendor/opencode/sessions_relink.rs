@@ -317,6 +317,9 @@ impl Relink {
                     params.entry("mcpServers").or_insert_with(|| json!([]));
                 }
                 frame["method"] = json!("session/new");
+                if fresh.mode.as_deref() == Some(super::super::ASK_MODE) {
+                    self.fallback.guard(id.clone());
+                }
                 self.opening.insert(id.clone(), (chat, fresh));
                 return;
             }

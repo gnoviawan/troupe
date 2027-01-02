@@ -147,7 +147,7 @@ The host then opens a new OpenCode session and keeps the chat ID. The link betwe
 
 - An empty chat continues with no notice.
 - A chat with messages shows "Continued in a new OpenCode session". Open this divider to read the summary. The next message carries the summary to the model.
-- The new session takes the chat's saved model and mode.
+- The new session takes the chat's saved model and mode. A chat in Ask first continues only in that mode.
 - If the session goes missing while the chat is open, Rune reopens the chat and sends the message again.
 
 ### Import

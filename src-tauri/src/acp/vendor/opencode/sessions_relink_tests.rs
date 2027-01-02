@@ -167,3 +167,42 @@ async fn a_host_reopen_leaves_a_model_that_is_gone() {
         "mock/m1"
     );
 }
+
+#[tokio::test]
+async fn a_chat_that_asked_first_goes_on_asking_or_not_at_all() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut rig, store) = rig("relink-ask", dir.path()).await;
+    let shared = shared("relink-ask").unwrap();
+    let fresh = Fresh {
+        summary: None,
+        mode: Some("troupe-ask".into()),
+    };
+    let open = |rig: &mut Rig, id: u64| {
+        let _armed = shared.arm("ses_old", fresh.clone());
+        resume(rig, id);
+        let mut opened = options("build");
+        opened["sessionId"] = json!("ses_new");
+        let out = rig.reply(id, opened);
+        assert!(out.host.iter().all(|f| f["id"] != id));
+        let asked = out.agent[0].clone();
+        assert_eq!(asked["params"]["value"], "troupe-ask");
+        asked
+    };
+
+    let asked = open(&mut rig, 1);
+    let out = answer(
+        &mut rig,
+        &asked,
+        json!({ "error": { "code": -32602, "message": "no" } }),
+    );
+    let reply = out.host.iter().find(|f| f["id"] == 1).unwrap();
+    assert!(reply["error"].is_object());
+    assert_eq!(out.agent[0]["method"], "session/delete");
+    assert!(link_of(&store, "ses_old").is_none());
+
+    let asked = open(&mut rig, 2);
+    let out = answer(&mut rig, &asked, json!({ "result": options("troupe-ask") }));
+    let reply = out.host.iter().find(|f| f["id"] == 2).unwrap();
+    assert_eq!(reply["result"]["modes"]["currentModeId"], "troupe-ask");
+    assert!(link_of(&store, "ses_old").is_some());
+}

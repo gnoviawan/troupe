@@ -153,8 +153,13 @@ async fn fresh_for(shared: &Shared, chat: &str) -> Option<Fresh> {
             .as_ref()
             .and_then(|modes| modes["currentModeId"].as_str())
             .filter(|mode| !mode.is_empty());
-        by_mode
-            .or_else(|| controls.config_options.as_ref().and_then(mode_option_value))
+        let by_option = controls.config_options.as_ref().and_then(mode_option_value);
+        [by_mode, by_option]
+            .into_iter()
+            .flatten()
+            .find(|mode| *mode == opencode::ASK_MODE)
+            .or(by_mode)
+            .or(by_option)
             .map(str::to_string)
     });
     Some(Fresh {
