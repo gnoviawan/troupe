@@ -681,11 +681,27 @@ impl RoomStore {
 
     /// The member's chat took a running turn.
     pub fn accepted(&self, id: &str, chat: &str) -> Result<Option<Turn>> {
+        self.accepted_as(id, chat, &chat_turn_id(id))
+    }
+
+    /// [`Self::accepted`] when the chat has it as `chat_turn`.
+    pub fn accepted_as(&self, id: &str, chat: &str, chat_turn: &str) -> Result<Option<Turn>> {
         self.change(
             id,
             "chat_id = ?3, chat_turn_id = ?4",
             "state = 'running'",
-            &[&chat, &chat_turn_id(id)],
+            &[&chat, &chat_turn],
+        )
+    }
+
+    /// The chat that took a running turn did nothing with it: it has heard nothing
+    /// of it.
+    pub fn never_ran(&self, id: &str) -> Result<Option<Turn>> {
+        self.change(
+            id,
+            "chat_id = NULL, chat_turn_id = NULL",
+            "state = 'running'",
+            &[],
         )
     }
 

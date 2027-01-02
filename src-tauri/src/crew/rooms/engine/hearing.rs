@@ -13,9 +13,7 @@ use super::hand_offs::still_there;
 use super::{log_turn, now, target, Outcome, RoomsEngine, Turn, TurnState};
 use crate::crew::made::TurnsOf;
 use crate::crew::rooms::installed;
-use crate::crew::rooms::model::{
-    chat_turn_id, turn_of_chat_turn, Cause, End, Wait, Waiting, WaitsFor,
-};
+use crate::crew::rooms::model::{turn_of_chat_turn, Cause, End, Wait, Waiting, WaitsFor};
 use crate::crew::rooms::{pass, text};
 use crate::crew::{Answers, CrewGroup, CrewState};
 
@@ -137,11 +135,12 @@ impl RoomsEngine {
         let unsaved = {
             let active = self.active.lock();
             let active = active.get(&turn.id);
-            active.and_then(|active| active.unsaved_chat.clone())
+            active.and_then(|active| active.unsaved.clone())
         };
         let saved = self.store.turn(&turn.id).ok().flatten();
-        if let Some(chat) = unsaved.or_else(|| saved?.chat_id) {
-            let turns = TurnsOf::one(&chat, &chat_turn_id(&turn.id));
+        let taken = unsaved.or_else(|| saved?.in_chat());
+        if let Some((chat, chat_turn)) = taken {
+            let turns = TurnsOf::one(&chat, &chat_turn);
             self.look_for_more_in(&turn.id, &turns).await;
         }
     }
