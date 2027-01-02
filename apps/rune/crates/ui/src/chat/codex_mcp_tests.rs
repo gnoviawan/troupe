@@ -81,3 +81,10 @@ fn codex_questions_fit_the_stepper() {
     form.text("why").text = "because".into();
     assert_eq!(Value::Object(answers(&shape, &form, None)), json!({ "env_custom": "mine", "why_custom": "because" }));
 }
+
+#[test]
+fn a_question_still_waiting_is_no_answer() {
+    let waiting = r#"{"status":"still_waiting","question":"Which branch?","message":"The user has not answered yet."}"#;
+    let ask = call("troupe", "ask_user", json!({ "question": "Which branch?" }), waiting);
+    assert_eq!(ask_user_answer(&ask), None);
+}

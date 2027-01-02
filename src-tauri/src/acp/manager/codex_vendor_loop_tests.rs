@@ -334,3 +334,18 @@ async fn codex_questions_skills_and_steers_cross_the_adapter() {
     finish(turn).await;
     let _ = mock.acp.kill(&mock.agent).await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn codex_gets_a_limit_for_ask_user_calls() {
+    let _serial = super::real_loop_tests::TIMEOUT_TEST_LOCK.lock().await;
+    let Some(mock) = Mock::spawn("").await else {
+        return;
+    };
+    let server = &mock.acp.host_plan_server;
+    assert_eq!(
+        server.ask_limit_for_tests(&mock.agent.0),
+        Some(Duration::from_secs(240))
+    );
+    mock.acp.kill(&mock.agent).await.unwrap();
+    assert_eq!(server.ask_limit_for_tests(&mock.agent.0), None);
+}
