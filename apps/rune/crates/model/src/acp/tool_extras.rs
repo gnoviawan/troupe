@@ -171,7 +171,12 @@ pub struct Trace {
 }
 
 fn kind(call: &Object) -> Option<TraceKind> {
-    let rest = call.get("toolCallId")?.as_str()?.strip_prefix(PREFIX)?;
+    let mut id = call.get("toolCallId")?.as_str()?;
+    // An agent switch carries the rows of the earlier session over.
+    while let Some(spliced) = id.strip_prefix(super::splice::SPLICE_PREFIX) {
+        id = spliced.split_once(':')?.1;
+    }
+    let rest = id.strip_prefix(PREFIX)?;
     match rest.split(':').next()? {
         "info" => Some(TraceKind::Info),
         "warning" => Some(TraceKind::Warning),

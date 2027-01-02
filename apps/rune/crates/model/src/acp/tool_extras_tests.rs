@@ -160,6 +160,7 @@ fn a_trace_reads_its_kind_from_its_id() {
 #[test]
 fn other_calls_are_no_traces() {
     assert!(!is_trace(&object(json!({ "toolCallId": "toolu_1" }))));
+    assert!(is_trace(&object(json!({ "toolCallId": "switch-splice:b:switch-splice:a:troupe-trace:info:1" }))));
     assert!(!is_trace(&object(json!({ "toolCallId": "troupe-trace:later:1" }))));
     assert!(parse(&object(json!({}))).is_none());
 }
