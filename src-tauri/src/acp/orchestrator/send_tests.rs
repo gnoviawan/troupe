@@ -236,11 +236,10 @@ fn harness_with_command(
         env,
         allow_terminal: false,
     };
-    std::fs::write(
+    crate::automation::agents::AgentRegistry::open(
         data.path().join(crate::automation::agents::FILE_NAME),
-        json!({"schema_version": 1, "agents": {"mock-sub": agent}}).to_string(),
     )
-    .expect("registry");
+    .record(&agent);
     let events = Arc::new(EventLog::default());
     let acp = Arc::new(crate::acp::manager::AcpManager::new(vec![events.clone()]));
     let parent = AgentId("agent-parent".to_string());

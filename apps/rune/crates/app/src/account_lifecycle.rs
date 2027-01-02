@@ -67,7 +67,13 @@ impl State {
     /// Before a model step: reopens of a provider whose list is unread wait for it.
     pub(crate) fn before_acp_step(&mut self) {
         let unread = Provider::ALL.into_iter().filter(|p| self.list_unknown(*p)).map(|p| chip::config_for(p).to_owned()).collect();
+        let unreadable = Provider::ALL
+            .into_iter()
+            .filter(|p| self.account_group(*p).snapshot.is_none() && !self.list_unknown(*p))
+            .map(|p| chip::config_for(p).to_owned())
+            .collect();
         self.session.chat.acp.await_account_lists(unread);
+        self.session.chat.acp.unreadable_account_lists(unreadable);
         self.sync_project_envs();
     }
 
@@ -142,11 +148,13 @@ impl State {
         let Some(config) = self.chat_config_id(session) else { return false };
         let Some(provider) = chip::provider_for_config(&config) else { return false };
         let project = self.session.chat.acp.session_project_id(session).unwrap_or_default().to_owned();
-        let own = self.account_group(provider).snapshot.as_ref().and_then(|s| chip::own_chat_account(s, session));
+        let snapshot = self.account_group(provider).snapshot.as_ref();
+        let unread = snapshot.is_none();
+        let own = snapshot.and_then(|s| chip::own_chat_account(s, session));
         let notice = self.session.composer.account_chips.restarts.get(session).and_then(|r| r.notice.clone());
         log::warn!("[composer.accounts] the account cannot resume a chat; continuing in a new session (notice={})", notice.is_some());
         self.toasts.push(now, ToastKind::Info, "This account could not resume the chat", Some("The chat continues in a new session that starts from a summary."));
-        let keyed = own.is_some() || self.session.chat.acp.book.own_account_chats.contains(session);
+        let keyed = unread || own.is_some() || self.session.chat.acp.book.own_account_chats.contains(session);
         let event = self.session.chat.acp.account_handoff(session, &config, keyed, notice.as_deref());
         self.session.composer.account_chips.lifecycle.handoffs.insert(session.to_owned(), Handoff { provider, project, own });
         self.set_phase(session, Phase::HandingOff(now));

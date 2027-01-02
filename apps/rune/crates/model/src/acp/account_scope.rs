@@ -21,6 +21,9 @@ use super::{Effect, Event, State};
 pub(crate) struct AccountScope {
     /// Configs whose account list the app has not read yet.
     unread: BTreeSet<String>,
+    /// Configs whose account list could not be read: each of their chats gets an agent of its
+    /// own, so the host still starts it on the chat's Account (`reuseScopeFor`).
+    unreadable: BTreeSet<String>,
     /// Reopens waiting for that list, with their config.
     waiting: BTreeMap<OpenId, String>,
     /// Reopens that waited once and go on whatever the list says.
@@ -45,6 +48,16 @@ impl State {
     /// Reopens of chats on these configs wait before they start an agent.
     pub fn await_account_lists(&mut self, configs: BTreeSet<String>) {
         self.book.history.accounts.unread = configs;
+    }
+
+    pub fn unreadable_account_lists(&mut self, configs: BTreeSet<String>) {
+        self.book.history.accounts.unreadable = configs;
+    }
+
+    /// The chat id the agent that reopens `session_id` on `config` is keyed to.
+    pub(super) fn reopen_scope(&self, config: &str, session_id: &str) -> Option<String> {
+        (self.book.own_account_chats.contains(session_id) || self.book.history.accounts.unreadable.contains(config))
+            .then(|| session_id.to_owned())
     }
 
     /// The configs reopens wait for now.

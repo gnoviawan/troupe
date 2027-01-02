@@ -601,11 +601,7 @@ impl State {
         match (owner_connected, config_id, cwd) {
             (false, Some(config_id), Some(cwd)) => {
                 // `readReuseScope`: a chat with its own Account gets an agent keyed to it.
-                let scope = self
-                    .book
-                    .own_account_chats
-                    .contains(&open.session_id)
-                    .then(|| open.session_id.clone());
+                let scope = self.reopen_scope(&config_id, &open.session_id);
                 let options = EnsureOptions {
                     silent: true,
                     surface_definite: true,

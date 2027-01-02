@@ -185,12 +185,12 @@ fn a_cold_open_starts_its_first_agent_on_the_chats_account() {
 fn a_cold_open_goes_on_when_the_list_fails_or_never_comes() {
     let mut rt = cold_open();
     refuse(&mut rt, W::ListClaudeAccounts, "internal", "no list");
-    assert_eq!(count(&rt, W::SpawnAgent), 1);
+    assert_eq!(last(&rt, W::SpawnAgent)["sessionId"], CHAT, "the host still picks the chat's account");
 
     let mut rt = cold_open();
     assert_eq!(count(&rt, W::SpawnAgent), 0);
     act(&mut rt, |s| s.now += 11.0);
-    assert_eq!(count(&rt, W::SpawnAgent), 1);
+    assert_eq!(last(&rt, W::SpawnAgent)["sessionId"], CHAT);
 }
 
 /// The chat's reopen is refused because its Account is signed out.
