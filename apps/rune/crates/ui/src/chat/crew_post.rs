@@ -102,10 +102,11 @@ pub(super) fn readable<S: 'static>(ctx: &Ctx<S>, text: String, open: bool) -> St
     if ctx.hooks.worker.is_some() { model::crew_hearing::said(&text, open).words } else { text }
 }
 
-/// The line in place of an answer that is only that sign.
+/// The line in place of an answer that is only such a sign.
 pub(super) fn passed<S: 'static>(ctx: &Ctx<S>, m: &ChatMessage) -> Option<El> {
-    let has_passed = ctx.hooks.worker.is_some() && model::crew_hearing::said(&message_text(m), m.streaming).passed;
-    has_passed.then(|| col().w_full().py(super::sizes::ROW).child(line(ctx.t, &i::CHECK, model::crew_hearing::PASSED.to_owned(), ctx.phone).key("passed")))
+    ctx.hooks.worker.as_ref()?;
+    let words = model::crew_hearing::said(&message_text(m), m.streaming).passed?;
+    Some(col().w_full().py(super::sizes::ROW).child(line(ctx.t, &i::CHECK, words, ctx.phone).key("passed")))
 }
 
 /// What the host wrote in a crew member's chat, with Copy as the only action.

@@ -5,7 +5,7 @@ use troupe_crew_words::pass;
 
 use crate::crew_groups::{Answers, CrewGroupView};
 use crate::crew_room_words::name_list;
-use crate::crew_rooms::{Turn, TurnState, WaitsFor};
+use crate::crew_rooms::{Reaction, Turn, TurnState, WaitsFor};
 
 /// More names than this are a count.
 const MOST_NAMES: usize = 3;
@@ -87,20 +87,24 @@ pub fn readers<'a>(turns: &[&'a Turn]) -> Vec<&'a Turn> {
     readers
 }
 
-/// Of those who still decide whether to answer, with one turn for each.
+/// "are reading", of those who still decide whether to answer, with one turn for each: what follows
+/// their names.
 #[must_use]
-pub fn reading_words(turns: &[&Turn]) -> String {
-    let names: Vec<&str> = turns.iter().map(|turn| turn.member_name.as_str()).collect();
-    let (who, one) = (who(&names), names.len() == 1);
+pub fn reading_words(turns: &[&Turn]) -> &'static str {
     let has_no_place =
         |turn: &&Turn| turn.state == TurnState::Queued && turn.waits_for == Some(WaitsFor::Host);
-    if turns.iter().all(has_no_place) {
-        return format!(
-            "{who} {} it when another job is done",
-            if one { "reads" } else { "read" }
-        );
+    match (turns.iter().all(has_no_place), turns.len() == 1) {
+        (true, true) => "reads it when another job is done",
+        (true, false) => "read it when another job is done",
+        (false, true) => "is reading",
+        (false, false) => "are reading",
     }
-    format!("{who} {} reading it", if one { "is" } else { "are" })
+}
+
+/// "Mia and Bima reacted 👍".
+#[must_use]
+pub fn reacted_words(reaction: &Reaction<'_>) -> String {
+    format!("{} reacted {}", name_list(&reaction.names), reaction.emoji)
 }
 
 /// Of those who were stopped while they decided.
@@ -114,32 +118,32 @@ pub fn stopped_words(turns: &[&Turn]) -> String {
     )
 }
 
-/// An answer that is only the sign for it, in a teammate's own chat.
-pub const PASSED: &str = "Read it and had nothing to add";
-
-/// An answer as a person reads it.
+/// An answer in a teammate's own chat as a person reads it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Said {
     pub words: String,
-    /// They read the message and had nothing to say.
-    pub passed: bool,
+    /// What stands in place of an answer that is only the signs for it: they read the message and had
+    /// nothing to say.
+    pub passed: Option<String>,
 }
 
-/// `text` without the sign that its teammate passes. While more comes (`open`) nothing stands there
-/// that is a part of the sign, or can still become it.
+/// `text` without the signs that its teammate passes or reacts. While more comes (`open`) nothing
+/// stands there that is a part of a sign, or can still become it.
 #[must_use]
 pub fn said(text: &str, open: bool) -> Said {
     if open {
-        let shows = pass::may_show(text);
-        let words = match &text[..shows] {
-            _ if pass::shows_nothing(text) => "",
-            words if shows < text.len() => words.trim_end(),
-            words => words,
-        };
-        return Said { words: words.to_owned(), passed: false };
+        let mut words = pass::so_far(text).text;
+        if words.len() < text.len() {
+            words.truncate(words.trim_end().len());
+        }
+        return Said { words, passed: None };
     }
     let reply = pass::read(text);
-    Said { passed: reply.is_pass && reply.text.is_none(), words: reply.text.unwrap_or_default() }
+    let passed = (reply.is_pass && reply.text.is_none()).then(|| match &reply.reaction {
+        Some(emoji) => format!("Reacted {emoji} and had nothing to add"),
+        None => "Read it and had nothing to add".to_owned(),
+    });
+    Said { passed, words: reply.text.unwrap_or_default() }
 }
 
 #[cfg(test)]

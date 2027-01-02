@@ -3,6 +3,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use troupe_crew_words::emoji;
+
 use super::{Cause, Entry, Message, Room, Turn, TurnState};
 
 /// One thing the transcript draws, in reading order.
@@ -56,14 +58,8 @@ pub struct Reading<'a> {
 /// One emoji on a message of the person, and who put it there.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reaction<'a> {
-    pub emoji: &'a str,
+    pub emoji: String,
     pub names: Vec<&'a str>,
-}
-
-/// What the host sends is one emoji. Anything that could be words is not drawn on a message.
-fn is_one_sign(emoji: &str) -> bool {
-    const LONGEST: usize = 16;
-    !emoji.is_empty() && emoji.chars().count() <= LONGEST && !emoji.chars().any(|c| c.is_whitespace() || c.is_control() || c.is_ascii_alphabetic())
 }
 
 impl<'a> Reading<'a> {
@@ -259,10 +255,10 @@ impl Room {
     /// The emoji on the message `message`, in the order its readers were asked.
     #[must_use]
     pub fn reactions(&self, message: &str) -> Vec<Reaction<'_>> {
-        let mut turns: Vec<(&Turn, &str)> = self
+        let mut turns: Vec<(&Turn, String)> = self
             .all_turns()
             .filter(|turn| turn.request_id == message)
-            .filter_map(|turn| Some((turn, turn.reaction.as_deref().filter(|emoji| is_one_sign(emoji))?)))
+            .filter_map(|turn| Some((turn, emoji::one(turn.reaction.as_deref()?)?)))
             .collect();
         turns.sort_by_key(|(turn, _)| turn.seq);
         // A member has one reaction on a message, the newest.
