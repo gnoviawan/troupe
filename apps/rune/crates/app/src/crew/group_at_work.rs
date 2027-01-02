@@ -5,7 +5,7 @@
 
 use std::collections::BTreeSet;
 
-use model::crew_hearing::{self, at_work_words, reading_words, stopped_words};
+use model::crew_hearing::{self, AtWorkWords, at_work_words, reading_words, stopped_words};
 use model::crew_room_words::{name_list, so_far};
 use model::crew_rooms::{Item, Room, Turn, TurnState};
 use rune::{El, Span, Spring, Transition, Tx, col, el, icon, row, text};
@@ -43,6 +43,8 @@ const STEP: f32 = 14.0;
 const RING: f32 = 1.5;
 /// More faces than this say no more than the count beside them.
 const FACES: usize = 5;
+/// So many stay where the words need the room.
+const FEW: usize = 2;
 /// The space between the parts of a line.
 const GAP: f32 = 10.0;
 /// The height of a row, and on a phone that of the line which is pressed.
@@ -162,7 +164,7 @@ pub(in crate::crew) fn view(p: &Page, turns: &[&Turn]) -> (El, Vec<Stand>) {
         stands.extend(all.iter().map(|line| Stand::row(&line.key())));
     }
     let who: Vec<&Turn> = all.iter().flat_map(Line::turns).collect();
-    let line = sum(p, &who, [words.full, words.counts], &words.named, runs);
+    let line = sum(p, &who, &words, runs);
     (laid_out(p, runs, Some(words.named), line, is_open.then(|| rows(p, &all))), stands)
 }
 
@@ -220,22 +222,21 @@ fn room_for_lines(p: &Page) -> f32 {
 }
 
 /// The faces and what they do, which is the button for the lines under it.
-fn sum(p: &Page, who: &[&Turn], words: [String; 2], named: &str, runs: bool) -> El {
+fn sum(p: &Page, who: &[&Turn], words: &AtWorkWords, runs: bool) -> El {
     let c = &p.t.colors;
-    let who = crew_hearing::readers(who);
     let is_open = p.room.at_work != Fold::Shut;
-    let words = sweeps(p, words, faces_wide(who.len()) + GLYPH + 2.0 * GAP, runs);
+    let [who, said] = told(p, who, words, GLYPH + GAP, runs);
     let id = p.group.id.clone();
-    head(p, TOGGLE, faces(p, &who))
+    head(p, TOGGLE, who)
         .role("button")
-        .label(named)
+        .label(words.named.clone())
         .expanded(is_open)
         .focusable(true)
         .press_on_return()
         .focus_ring(2.0, 0.0, c.focus_ring)
         .radius(6.0)
         .hover_group()
-        .child(words)
+        .child(said)
         .child(plan::chevron(p.t, is_open, GLYPH, c.muted_foreground).group_color(c.foreground).key("chevron").shrink_by(0.0))
         .on_press(move |s: &mut State, tx: &mut Tx| {
             let room = s.crew_ui.rooms.group_mut(&id);
@@ -256,30 +257,40 @@ fn only(p: &Page, line: &Line, runs: bool) -> El {
             let beside = time.as_ref().map_or(0.0, |(_, wide)| wide + GAP);
             let whole = format!("{} is {what}", turn.member_name);
             let short = super::held(p, turn).map(|side| format!("{} goes on after your answer {}", turn.member_name, side_word(side)));
-            let words = sweeps(p, [whole.clone(), short.unwrap_or_else(|| whole.clone())], FACE + GAP + beside, runs);
+            let fits = rune::text::advance(&whole, p.body(400.0)) <= room_for_lines(p) - FACE - GAP - beside;
+            let words = sweeps(p, short.as_deref().filter(|_| !fits).unwrap_or(&whole), &whole, runs);
             return head(p, &line.key(), faces(p, &[*turn])).role("status").label(whole).child(words).children(time.map(|(time, _)| time));
         }
         Line::Reads(turns) => turns,
     };
-    let who = crew_hearing::readers(turns);
     let words = at_work_words(&[], turns, &[]);
     let (stop, wide) = stop_at_end(p, turns);
-    let drawn = sweeps(p, [words.full, words.counts], faces_wide(who.len()) + GAP + wide, runs);
-    head(p, &line.key(), faces(p, &who)).role("status").label(words.named).child(drawn).children(stop)
+    let [who, said] = told(p, turns, &words, wide, runs);
+    head(p, &line.key(), who).role("status").label(words.named).child(said).children(stop)
 }
 
 fn head(p: &Page, key: &str, who: El) -> El {
     row().key(key.to_owned()).w_full().min_h(head_high(p)).gap(GAP).items_center().child(who.shrink_by(0.0))
 }
 
-/// The first of `words` that has room beside what is `beside` them, or else the last, cut. The light
-/// that sweeps over them is the one Code has.
-fn sweeps(p: &Page, words: [String; 2], beside: f32, runs: bool) -> El {
-    let (font, wide) = (p.body(400.0), room_for_lines(p) - beside);
-    let [whole, short] = words;
-    let fits = rune::text::advance(&whole, font) <= wide;
-    let words = row().key("words").grow(1.0).min_w(0.0).child(ui::shimmer_text(p.t, if fits { &whole } else { &short }, font, !runs));
-    if fits { words } else { words.help(whole) }
+/// The faces of `who` and the first words for them that have room with what is `beside` them. Words that
+/// count have everybody in them, so faces give way to those before they are cut.
+fn told(p: &Page, who: &[&Turn], words: &AtWorkWords, beside: f32, runs: bool) -> [El; 2] {
+    let who = crew_hearing::readers(who);
+    let (most, font) = (who.len().min(FACES), p.body(400.0));
+    let few = most.min(FEW);
+    let room = room_for_lines(p) - beside - GAP;
+    let fits = |words: &str, count: usize| rune::text::advance(words, font) <= room - faces_wide(count);
+    let less = [&words.counts, &words.brief].into_iter().flat_map(|words| (few..=most).rev().map(move |count| (words, count)));
+    let first = std::iter::once((&words.full, most)).chain(less).find(|(words, count)| fits(words, *count));
+    let (said, count) = first.unwrap_or((&words.brief, few));
+    [faces(p, &who[..count]), sweeps(p, said, &words.full, runs)]
+}
+
+/// `said` for `whole`, with the light over it that Code has.
+fn sweeps(p: &Page, said: &str, whole: &str, runs: bool) -> El {
+    let words = row().key("words").grow(1.0).min_w(0.0).child(ui::shimmer_text(p.t, said, p.body(400.0), !runs));
+    if said == whole { words } else { words.help(whole) }
 }
 
 /// How wide the column of names is.
@@ -397,7 +408,7 @@ fn waits(p: &Page, turn: &Turn, names: f32) -> El {
         let button = if p.phone {
             Button::icon_only(&i::X, label.clone(), ButtonSize::IconLg).glyph(GLYPH).variant(ButtonVariant::Ghost).rest_ink(c.muted_foreground)
         } else {
-            Button::new("Skip").variant(ButtonVariant::Ghost).size(ButtonSize::Xs)
+            Button::new("Skip").variant(ButtonVariant::Ghost).size(ButtonSize::Xs).rest_ink(c.muted_foreground)
         };
         at_end(p, super::pressed(p, turn, Act::Stop, button).label(label).key(format!("crew-group-skip-{}", turn.id)))
     });
@@ -457,7 +468,7 @@ fn stop(p: &Page, ids: Vec<String>) -> El {
         let button = Button::icon_only(&ui::composer::view::STOP, "Stop them", ButtonSize::IconLg).glyph(GLYPH - 2.0);
         button.variant(ButtonVariant::Ghost).rest_ink(p.t.colors.muted_foreground)
     } else {
-        Button::new("Stop").variant(ButtonVariant::Ghost).size(ButtonSize::Xs)
+        Button::new("Stop").variant(ButtonVariant::Ghost).size(ButtonSize::Xs).rest_ink(p.t.colors.muted_foreground)
     };
     let sent = stops(&p.room.room, &ids);
     let is_busy = !sent.is_empty() && sent.iter().all(|payload| p.s.crew_ui.rooms.busy(Act::Stop.kind(), payload));

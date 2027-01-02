@@ -110,7 +110,8 @@ fn those_who_read_a_message_are_one_line_with_one_stop() {
             let rt = drawn(of, size);
             assert_eq!(rows(&rt), ["crew-group-message-m1", ROW], "{size:?}");
             assert_eq!(reads(&rt).as_deref(), Some(name), "{size:?}");
-            assert_eq!(count(&rt, "face-"), people.min(5), "{size:?}");
+            let faces = count(&rt, "face-");
+            assert!(faces == people.min(5) || size == SMALL && people == 8 && faces >= 2, "{size:?}: {faces}");
             let words = in_row(&rt, READS, "reading").expect("the words");
             // Two of the eight have no place yet.
             let counts = if people == 8 { "6 reading, 2 waiting".to_owned() } else { format!("{people} reading") };
@@ -217,6 +218,17 @@ fn one_line_says_what_all_do_and_opens_a_row_for_each() {
         assert!((spinner[1] - after[1]).abs() < 0.5, "{size:?}: the spinner is beside the line");
         press_line(&mut rt);
         assert_eq!(opened(&rt), (0, 0), "{size:?}");
+    }
+}
+
+/// On the smallest phone the words that count are whole, and faces make the room for them.
+#[test]
+fn the_smallest_phone_counts_in_words_that_are_whole() {
+    for (of, words) in [(order::many as Scene, "4 working, 2 waiting"), (order::many_code, "4 working, 2 waiting"), (order::some, "3 at work, 1 waiting")] {
+        let rt = drawn(of, SMALL);
+        assert!(in_row(&rt, TOGGLE, words).is_some(), "{words}");
+        assert!((2..5).contains(&count(&rt, "face-")), "{words}");
+        assert!(toggle(&rt).and_then(|line| line.label).is_some_and(|label| label.contains("Raka") && label.contains("Nina")), "{words}");
     }
 }
 

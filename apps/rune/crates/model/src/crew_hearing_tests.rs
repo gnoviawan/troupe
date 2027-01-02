@@ -160,20 +160,21 @@ fn one_line_says_what_everybody_does() {
     let at_it = |names: &[&str]| names.iter().map(|name| of(name, json!({}))).collect::<Vec<_>>();
     let words = |works: &[Turn], reads: &[Turn], waits: &[Turn]| {
         let [works, reads, waits] = [works, reads, waits].map(|turns| turns.iter().collect::<Vec<_>>());
-        let AtWorkWords { full, counts, named } = at_work_words(&works, &reads, &waits);
-        [full, counts, named]
+        let AtWorkWords { full, counts, brief, named } = at_work_words(&works, &reads, &waits);
+        [full, counts, brief, named]
     };
     assert_eq!(
         words(&at_it(&["Raka", "Bima"]), &at_it(&["Nina"]), &at_it(&["Mia", "Leo"])),
         [
             "Raka and Bima are working, Nina is reading, 2 waiting",
             "2 working, 1 reading, 2 waiting",
+            "3 at work, 2 waiting",
             "Raka and Bima are working, Nina is reading, Mia and Leo are waiting",
         ]
     );
     assert_eq!(
         words(&[], &at_it(&["Nina", "Raka", "Mia", "Bima"]), &[]),
-        ["Nina, Raka, Mia and Bima are reading", "4 reading", "Nina, Raka, Mia and Bima are reading"]
+        ["Nina, Raka, Mia and Bima are reading", "4 reading", "4 at work", "Nina, Raka, Mia and Bima are reading"]
     );
     // Somebody with two messages to read is one of them all the same.
     assert_eq!(words(&at_it(&["Raka", "Raka"]), &[], &[])[1], "1 working");

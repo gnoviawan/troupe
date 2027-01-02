@@ -106,6 +106,8 @@ pub struct AtWorkWords {
     pub full: String,
     /// The same where that has no room: "2 working, 1 reading, 2 waiting".
     pub counts: String,
+    /// And where that has none either: "3 at work, 2 waiting".
+    pub brief: String,
     /// With everybody's name, for who cannot see the faces.
     pub named: String,
 }
@@ -126,6 +128,7 @@ pub fn at_work_words(works: &[&Turn], reads: &[&Turn], waits: &[&Turn]) -> AtWor
     AtWorkWords {
         named: join([working.clone(), reading.clone(), named(&waits, &are(&waits, "waiting"))]),
         full: join([working, reading, count(waits.len(), "waiting")]),
+        brief: join([count(works.len() + now.len(), "at work"), count(later.len() + waits.len(), "waiting"), None]),
         counts: join([count(works.len(), "working"), count(now.len(), "reading"), count(later.len() + waits.len(), "waiting")]),
     }
 }

@@ -136,9 +136,11 @@ pub fn asks(s: &mut State) {
     does(s, "t-mia", "WhatsApp · draft to label Regulars");
 }
 
-/// `--scene crew-group-at-work-writes`: Mia writes, and under her Raka works and Nina reads.
+/// `--scene crew-group-at-work-writes`: Mia writes, and under her Raka works, Leo reads and Nina waits.
 pub fn writes(s: &mut State) {
     some(s);
+    // On the day of the rest, so that no line for another day stands over her.
+    talk(s, &[turn(5, "t-mia", "Mia", &json!({"rev": 10, "state": "running", "mayPass": true, "startedAt": at(2), "finishedAt": null}))]);
     writing(s, &[("t-mia", "46 regulars get it on Friday morning. The words are ready, so")]);
 }
 
