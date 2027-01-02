@@ -75,13 +75,14 @@ impl State {
     }
 
     /// The turn that shows `turn` in its group's conversation: itself, or for a hand-off the one
-    /// that asked, whose card it is in.
+    /// that asked, whose card it is in. Who is at work and in no row is in the line at the end.
     pub(super) fn shown_turn(&self, group: &str, turn: &str) -> Option<String> {
         let held = self.crew_ui.rooms.group(group)?;
         let (room, reading) = (&held.room, super::group_transcript::reading(self, held));
-        std::iter::successors(Some(turn), |id| room.turn(id)?.from_turn_id.as_deref())
-            .take(DEEPEST)
-            .find(|id| super::group_transcript::row_of(&reading, id).is_some())
+        let asked = || std::iter::successors(Some(turn), |id| room.turn(id)?.from_turn_id.as_deref()).take(DEEPEST);
+        asked()
+            .find(|id| super::group_transcript::has_row(&reading, id))
+            .or_else(|| asked().find(|id| super::group_transcript::row_of(&reading, id).is_some()))
             .map(str::to_owned)
     }
 

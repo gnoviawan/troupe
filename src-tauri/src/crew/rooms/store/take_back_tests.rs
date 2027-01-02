@@ -247,5 +247,6 @@ fn a_turn_taken_back_ends_after_what_ended_before_it() {
     let TakeBack::Gone(turns) = room.take_back(&message) else {
         panic!("somebody read it");
     };
-    assert_eq!(turns[0].finished_at, Some(50_001));
+    // And after the message that is taken back.
+    assert_eq!(turns[0].finished_at, Some(50_002));
 }

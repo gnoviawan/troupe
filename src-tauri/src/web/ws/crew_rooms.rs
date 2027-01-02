@@ -184,7 +184,11 @@ fn messages(
         return Err(CrewError::UnknownGroup(parsed.group_id).into());
     }
     let page = rooms.store().page(&parsed.group_id, parsed.before, limit)?;
-    Ok(json!({ "entries": page.entries, "hasMore": page.has_more }))
+    Ok(json!({
+        "entries": page.entries,
+        "hasMore": page.has_more,
+        "olderTurns": page.older_turns,
+    }))
 }
 
 fn page_limit(asked: Option<usize>) -> Result<usize, RoomError> {

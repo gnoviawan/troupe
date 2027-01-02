@@ -159,6 +159,45 @@ fn who_writes_stands_over_who_works_and_what_is_sent_over_who_writes() {
     assert_eq!(room.last_answer().map(|turn| turn.id.as_str()), Some("c"));
 }
 
+/// A writes, uses a tool, and C begins meanwhile: what A writes then comes under C.
+#[test]
+fn who_writes_again_after_a_tool_stands_under_who_began_meanwhile() {
+    let words = |turn: &str, text: &str| json!({"entries": [], "live": [{"turnId": turn, "from": 0, "text": text}]});
+    let mut room = room(&[message("m1", 1), turn("a", 2, json!({})), turn("c", 4, json!({}))]);
+    for (turn, text) in [("a", "Let me see"), ("a", ""), ("c", "So"), ("a", "I saw it")] {
+        room.changed(&words(turn, text));
+    }
+    assert_eq!(shown(&simple(&room)), ["m:m1", "t:c", "t:a"]);
+    assert_eq!(room.last_answer().map(|turn| turn.id.as_str()), Some("a"));
+}
+
+/// Who was asked long ago works or answers now, and is on a page that was not read.
+#[test]
+fn the_newest_page_comes_with_the_older_turns_that_stand_in_it() {
+    let messages = |from: i64, to: i64| (from..=to).map(|n| message(&format!("m{n}"), n)).collect::<Vec<_>>();
+    let (works, late) = (turn("a", 5, json!({})), turn("b", 6, done(60, 1052, "Late")));
+    let page = json!({"entries": messages(51, 53), "hasMore": true, "olderTurns": [works, late]});
+    let mut room = Room::default();
+    room.newest(&page);
+    let talk = ["m:m51", "t:b", "m:m52", "m:m53", "w:a"];
+    assert_eq!(shown(&simple(&room)), talk);
+    assert_eq!(room.oldest_seq(), Some(51), "entries 1 to 50 are still to be read");
+
+    // What was read stays where it is when the page before it comes, and each is there once.
+    let mut older = messages(1, 50);
+    (older[4], older[5]) = (works.clone(), late.clone());
+    let mut all = room.clone();
+    all.older(&json!({"entries": older, "hasMore": false, "olderTurns": []}));
+    let all = shown(&simple(&all));
+    assert_eq!((all.len(), &all[48..]), (53, &talk.map(str::to_owned)[..]));
+
+    // After a break the host tells of them again, so what was read before is kept.
+    room.older(&json!({"entries": messages(49, 50), "hasMore": true, "olderTurns": [works, late]}));
+    room.newest(&page);
+    assert_eq!(room.oldest_seq(), Some(49));
+    assert_eq!(shown(&simple(&room)).len(), 7);
+}
+
 /// The card does not go down with each answer of the others: they come under it.
 #[test]
 fn who_asks_the_person_stays_where_they_asked() {

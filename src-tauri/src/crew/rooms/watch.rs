@@ -198,12 +198,14 @@ pub fn group_value(store: &RoomStore, group: &str) -> Value {
             Page {
                 entries: Vec::new(),
                 has_more: false,
+                older_turns: Vec::new(),
             }
         });
     json!({
         "groupId": group,
         "entries": page.entries,
         "hasMore": page.has_more,
+        "olderTurns": page.older_turns,
         "canTakeBack": true,
         "takesNewTopic": true,
         "takesFiles": true,

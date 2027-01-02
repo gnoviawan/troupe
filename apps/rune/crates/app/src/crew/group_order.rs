@@ -1,7 +1,7 @@
 //! In what order a group's talk stands. The answers stand as they were sent, and everybody who is still
 //! at it stands under them (`model::crew_reading`). This is what the room cannot know of a turn.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use model::crew_rooms::{Item, Known, Reading, Turn};
 
@@ -10,9 +10,18 @@ use super::super::rooms::GroupRoom;
 use super::super::{works_group, works_rounds};
 use crate::State;
 
-/// When the turns of a group asked the person for something that has no time of its own: a question, or
-/// what only their chat can show. By the turn, with what it asked.
-pub(in crate::crew) type Asked = BTreeMap<String, (String, i64)>;
+/// What a turn waits for the person with, and where its row stands for that.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::crew) struct Ask {
+    at: i64,
+    /// Its requests and its question. What only its chat can show has no name.
+    names: BTreeSet<String>,
+    /// The person did not answer all of it yet.
+    waits: bool,
+}
+
+/// By the turn.
+pub(in crate::crew) type Asked = BTreeMap<String, Ask>;
 
 pub(in crate::crew) fn reading<'a>(s: &State, room: &'a GroupRoom) -> Reading<'a> {
     let mut out = room.room.read(s.crew.detailed, &room.open_chains, |turn| known(s, room, turn));
@@ -30,22 +39,38 @@ pub(in crate::crew) fn known(s: &State, room: &GroupRoom, turn: &Turn) -> Known 
     Known {
         shows: s.turn_shows(turn) || begun(),
         needs: s.turn_needs(turn),
-        asked: asked_at(s, room, turn),
+        asked: ask(s, room, turn).map(|ask| ask.at),
         pauses: room.room.writing(turn).is_some() && follows(s, room) && room.has_quiet_row(turn),
         ends: !turn.open() && chat.is_some_and(|(chat, own)| s.made_awaited(chat, own)),
     }
 }
 
-/// When `turn` asked the person, by the card that is in the talk.
-fn asked_at(s: &State, room: &GroupRoom, turn: &Turn) -> Option<i64> {
+/// What `turn` asks the person, or asked last. Its row keeps its place as long as something of it
+/// waits: a card that stood behind the one they answer takes the place of that one, under their hand.
+/// Once all of it is answered, the next thing it asks is new, and stands under all that was sent until
+/// then.
+fn ask(s: &State, room: &GroupRoom, turn: &Turn) -> Option<Ask> {
     if !turn.open() {
         return None;
     }
     let at = |waits: bool| s.turn_requests(turn).filter(move |r| r.is_pending() == waits).map(|r| r.created_at as i64);
-    at(true).min().or_else(|| at(false).max()).or_else(|| room.asked.get(&turn.id).map(|(_, at)| *at))
+    let noted = room.asked.get(&turn.id);
+    if !s.turn_needs(turn) {
+        let answered = || at(false).max().map(|at| Ask { at, names: BTreeSet::new(), waits: false });
+        return noted.map(|ask| Ask { waits: false, ..ask.clone() }).or_else(answered);
+    }
+    let requests = s.turn_requests(turn).filter(|r| r.is_pending()).map(|r| &r.request_id);
+    let names: BTreeSet<String> = requests.chain(s.turn_question(turn).map(|asks| &asks.question_id)).cloned().collect();
+    // The chat can say that it waits before the request or the question is here, and a moment longer.
+    let same = |ask: &&Ask| ask.waits && (names.is_empty() || ask.names.is_empty() || !names.is_disjoint(&ask.names));
+    match noted.filter(same) {
+        Some(ask) if names.is_empty() => Some(ask.clone()),
+        Some(ask) => Some(Ask { names, ..ask.clone() }),
+        None => Some(Ask { at: at(true).min().unwrap_or_else(|| room.room.last_sent_at()), names, waits: true }),
+    }
 }
 
-/// The key of the row that shows `turn`.
+/// The key of the row that shows `turn`. Who has none of their own is in the line of who is at work.
 pub(in crate::crew) fn row_of(reading: &Reading<'_>, turn: &str) -> Option<String> {
     let shows = |item: &&Item| match item {
         Item::Turn(one) | Item::Chain { cap: one, .. } => one.id == turn,
@@ -55,21 +80,22 @@ pub(in crate::crew) fn row_of(reading: &Reading<'_>, turn: &str) -> Option<Strin
     reading.items.iter().find(shows).map(super::key)
 }
 
+/// Whether `turn` has a row of its own.
+pub(in crate::crew) fn has_row(reading: &Reading<'_>, turn: &str) -> bool {
+    reading.items.iter().any(|item| matches!(item, Item::Turn(one) | Item::Chain { cap: one, .. } if one.id == turn))
+}
+
 impl State {
-    /// Note when a turn of the group `id` asked: under all that was sent until then.
+    /// Note what the turns of the group `id` ask, so that the next thing can be told from it.
     pub(in crate::crew) fn note_asks(&mut self, id: &str) -> bool {
         let Some(group) = self.crew_ui.rooms.group(id) else { return false };
-        let asks = group.room.turns().filter(|turn| turn.open() && self.turn_needs(turn));
-        let what = |turn: &Turn| self.turn_question(turn).map_or_else(String::new, |asks| asks.question_id.clone());
-        let now = group.room.last_sent_at();
-        let is_new = |turn: &Turn, what: &String| group.asked.get(&turn.id).is_none_or(|(before, _)| before != what);
-        let new: Vec<_> = asks.map(|turn| (turn, what(turn))).filter(|(turn, what)| is_new(turn, what)).collect();
-        let new: Vec<_> = new.into_iter().map(|(turn, what)| (turn.id.clone(), (what, now))).collect();
-        let changed = !new.is_empty();
-        let group = self.crew_ui.rooms.group_mut(id);
-        group.asked.extend(new);
-        let room = &group.room;
-        group.asked.retain(|turn, _| room.turn(turn).is_some_and(Turn::open));
-        changed
+        let asks = group.room.turns().filter_map(|turn| Some((turn.id.clone(), ask(self, group, turn)?)));
+        let asks: Asked = asks.collect();
+        let before = std::mem::replace(&mut self.crew_ui.rooms.group_mut(id).asked, asks);
+        before != self.crew_ui.rooms.group_mut(id).asked
     }
 }
+
+#[cfg(test)]
+#[path = "group_order_tests.rs"]
+mod tests;
