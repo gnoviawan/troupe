@@ -406,3 +406,28 @@ async fn starting_a_sign_in_drops_the_tier_and_the_last_check_of_that_account() 
     assert_eq!(usage[1]["planType"], Value::Null);
     assert_eq!(usage[0]["planType"], "Google AI Ultra");
 }
+
+#[test]
+fn a_resume_time_may_be_a_whole_number_float() {
+    let parse = |at: Value| {
+        serde_json::from_value::<SetAntigravityResumePayload>(
+            json!({ "sessionId": "chat", "at": at }),
+        )
+        .map(|payload| payload.at)
+    };
+    assert_eq!(
+        parse(json!(2_000_000_000_000.0)).unwrap(),
+        Some(2_000_000_000_000)
+    );
+    assert_eq!(
+        parse(json!(2_000_000_000_000_u64)).unwrap(),
+        Some(2_000_000_000_000)
+    );
+    assert_eq!(parse(Value::Null).unwrap(), None);
+    let missing =
+        serde_json::from_value::<SetAntigravityResumePayload>(json!({ "sessionId": "chat" }));
+    assert_eq!(missing.unwrap().at, None);
+    for bad in [json!(1.5), json!(-1.0), json!(-1), json!(1e30), json!("5")] {
+        assert!(parse(bad.clone()).is_err(), "{bad}");
+    }
+}

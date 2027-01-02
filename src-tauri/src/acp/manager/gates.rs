@@ -573,6 +573,8 @@ pub(super) struct AgentRuntimeProfile {
     /// ([`agent_exit_grace`]).
     pub(super) exit_grace: Duration,
     pub(super) telemetry_agent: crate::telemetry::catalog::AgentKind,
+    /// A Codex agent, whose quota errors are marked as plan limits.
+    pub(super) codex_quota: bool,
 }
 
 /// True for the managed Claude ACP agent and for a process launched from the
@@ -726,6 +728,7 @@ impl AgentRuntimeProfile {
             telemetry_agent: crate::telemetry::catalog::AgentKind::of_config_id(
                 config.config_id.as_deref(),
             ),
+            codex_quota: super::codex_quota_error::is_codex_agent(config),
         }
     }
 }

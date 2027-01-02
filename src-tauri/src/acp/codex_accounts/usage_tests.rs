@@ -214,3 +214,33 @@ fn a_quota_status_gives_the_windows_of_the_plan_only() {
     assert!(windows_from_quota(&json!({ "pools": [] }), Some("plus")).is_empty());
     assert!(windows_from_quota(&json!({ "pools": "later" }), Some("plus")).is_empty());
 }
+
+#[test]
+fn an_api_key_login_has_no_plan_limits_and_is_not_signed_out() {
+    // `codex app-server` bundled with codex-acp 2.18.0, after
+    // `codex login --with-api-key`.
+    let verdict = verdict_from_rpc_error(&json!({
+        "code": -32600,
+        "message": "chatgpt authentication required to read rate limits"
+    }));
+    let usage = usage_from_verdict("default", verdict, 1);
+    assert_eq!(usage.status, CodexUsageStatus::Unavailable);
+    assert_eq!(
+        usage.message.as_deref(),
+        Some("This login has no plan limits. Only a ChatGPT login has them")
+    );
+}
+
+#[test]
+fn a_rate_limit_read_carries_credits_and_the_pool_state() {
+    let mut result = limits(300, 100, 10_080, 40);
+    result["ordinaryUsageAllowed"] = json!(false);
+    result["rateLimits"]["credits"] =
+        json!({ "hasCredits": true, "unlimited": false, "balance": "12.5" });
+    let wire = serde_json::to_value(usage_from_rate_limits("default", &result, 5)).unwrap();
+    assert_eq!(wire["poolState"], "exhausted");
+    assert_eq!(
+        wire["credits"],
+        json!({ "state": "available", "unlimited": false, "balance": 12.5 })
+    );
+}

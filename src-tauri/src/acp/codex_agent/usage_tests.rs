@@ -161,6 +161,8 @@ async fn a_failed_probe_keeps_the_last_good_read() {
         windows: vec![],
         checked_at: 10,
         message: None,
+        pool_state: None,
+        credits: None,
     };
     remember(&mut cache, good.clone());
     remember(
@@ -184,6 +186,8 @@ async fn a_failed_probe_keeps_the_last_good_read() {
             windows: vec![],
             checked_at: 3,
             message: None,
+            pool_state: None,
+            credits: None,
         },
     );
     assert_eq!(
@@ -199,6 +203,8 @@ async fn a_failed_probe_keeps_the_last_good_read() {
             windows: vec![],
             checked_at: 13,
             message: None,
+            pool_state: None,
+            credits: None,
         },
     );
     assert_eq!(
@@ -237,6 +243,8 @@ async fn the_service_keeps_a_good_read_when_the_next_probe_fails() {
     let store = Arc::new(CodexAccountStore::new(&state, root.path().join("shared")));
     let mut service = CodexAgentService::with_probe(store, Arc::new(SignedIn));
     service.usage_probe = Arc::new(Boom);
+    // Old enough to probe again, young enough to keep.
+    let read_at = chrono::Utc::now().timestamp_millis() - 10 * 60_000;
     service.usage_cache.lock().insert(
         "default".to_string(),
         CachedUsage {
@@ -245,10 +253,12 @@ async fn the_service_keeps_a_good_read_when_the_next_probe_fails() {
                 status: CodexUsageStatus::Ok,
                 plan_type: Some("plus".to_string()),
                 windows: vec![],
-                checked_at: 0,
+                checked_at: read_at,
                 message: None,
+                pool_state: None,
+                credits: None,
             },
-            attempted_at: 0,
+            attempted_at: read_at,
         },
     );
     let usage = service.accounts_usage(true).await.unwrap();
@@ -369,6 +379,8 @@ async fn a_recent_attempt_is_not_probed_again() {
                 windows: vec![],
                 checked_at: 0,
                 message: None,
+                pool_state: None,
+                credits: None,
             },
             attempted_at: chrono::Utc::now().timestamp_millis(),
         },
@@ -399,6 +411,8 @@ async fn a_sign_in_replaces_a_recent_signed_out_read() {
                 windows: vec![],
                 checked_at: now,
                 message: None,
+                pool_state: None,
+                credits: None,
             },
             attempted_at: now,
         },
@@ -457,4 +471,30 @@ fn a_running_agent_updates_the_account_it_was_started_on() {
 
     service.forget_live_agent(&agent);
     assert!(service.take_live_quota(&agent, &quota(80, at)).is_none());
+}
+
+#[test]
+fn a_retained_read_expires_once_it_is_too_old() {
+    let mut cache = std::collections::HashMap::new();
+    let read_at = 1_800_000_000_000;
+    let good = crate::acp::codex_accounts::usage::usage_from_rate_limits(
+        "default",
+        &serde_json::json!({ "rateLimits": { "primary": {
+            "usedPercent": 100, "windowDurationMins": 10_080, "resetsAt": 1_800_500_000
+        } } }),
+        read_at,
+    );
+    let failed = |after_mins: i64| {
+        CodexAccountUsage::status_only(
+            "default",
+            CodexUsageStatus::Error,
+            "Codex usage timed out",
+            read_at + after_mins * 60_000,
+        )
+    };
+    remember(&mut cache, good.clone());
+    remember(&mut cache, failed(10));
+    assert_eq!(cache["default"].usage, good);
+    remember(&mut cache, failed(6 * 60));
+    assert_eq!(cache["default"].usage, failed(6 * 60));
 }

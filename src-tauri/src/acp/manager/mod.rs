@@ -102,6 +102,7 @@ mod project_binding;
 mod prompt_suggestions;
 #[cfg(test)]
 mod prompt_suggestions_tests;
+mod codex_quota_error;
 mod quota;
 mod reopen;
 mod reopen_gate;

@@ -6,6 +6,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::quota::{extras_from_rate_limits, CodexCredits, CodexPoolState};
+
 /// A window shorter than this is the 5-hour window.
 const SHORT_WINDOW_MAX_MINS: i64 = 12 * 60;
 /// A window at least this long is monthly. Between the two it is weekly.
@@ -23,6 +25,9 @@ pub struct CodexUsageWindow {
     pub resets_at: Option<String>,
     /// Window length in minutes, when Codex sent it.
     pub window_duration_mins: Option<i64>,
+    /// `primary` or `secondary`: the `meterId` a quota error names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub meter_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,7 +57,17 @@ pub struct CodexAccountUsage {
     pub checked_at: i64,
     /// Human-readable reason for `error` or `unavailable`. No login details.
     pub message: Option<String>,
+    /// Whether Codex lets the plan allowance be used now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pool_state: Option<CodexPoolState>,
+    /// Credits that can pay for usage past the windows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credits: Option<CodexCredits>,
 }
+
+/// Why an API-key login has no usage to show.
+pub(crate) const NO_PLAN_LIMITS: &str =
+    "This login has no plan limits. Only a ChatGPT login has them";
 
 impl CodexAccountUsage {
     #[must_use]
@@ -69,6 +84,8 @@ impl CodexAccountUsage {
             windows: Vec::new(),
             checked_at,
             message: Some(message.into()),
+            pool_state: None,
+            credits: None,
         }
     }
 }
@@ -80,6 +97,8 @@ pub(crate) enum ProbeVerdict {
     Limits(Value),
     SignedOut,
     Unavailable,
+    /// The login is an API key, which has no plan limits.
+    NoPlanLimits,
     Failed(&'static str),
 }
 
@@ -99,11 +118,19 @@ pub(crate) fn usage_from_verdict(
             windows: Vec::new(),
             checked_at,
             message: None,
+            pool_state: None,
+            credits: None,
         },
         ProbeVerdict::Unavailable => CodexAccountUsage::status_only(
             account_id,
             CodexUsageStatus::Unavailable,
             "Codex usage is not available",
+            checked_at,
+        ),
+        ProbeVerdict::NoPlanLimits => CodexAccountUsage::status_only(
+            account_id,
+            CodexUsageStatus::Unavailable,
+            NO_PLAN_LIMITS,
             checked_at,
         ),
         ProbeVerdict::Failed(message) => {
@@ -133,10 +160,10 @@ pub fn usage_from_rate_limits(
     let plan_type = plan_name(snapshot).or_else(|| result.get("rateLimits").and_then(plan_name));
     let primary_kind = primary_kind(plan_type.as_deref());
     let mut windows = Vec::new();
-    if let Some(window) = window_from(snapshot.get("primary"), primary_kind) {
+    if let Some(window) = window_from(snapshot, "primary", primary_kind) {
         windows.push(window);
     }
-    if let Some(window) = window_from(snapshot.get("secondary"), "weekly") {
+    if let Some(window) = window_from(snapshot, "secondary", "weekly") {
         windows.push(window);
     }
     if windows.is_empty() {
@@ -147,6 +174,7 @@ pub fn usage_from_rate_limits(
             checked_at,
         );
     }
+    let extras = extras_from_rate_limits(result, snapshot);
     CodexAccountUsage {
         account_id: account_id.to_string(),
         status: CodexUsageStatus::Ok,
@@ -154,6 +182,8 @@ pub fn usage_from_rate_limits(
         windows,
         checked_at,
         message: None,
+        pool_state: extras.pool_state,
+        credits: extras.credits,
     }
 }
 
@@ -192,8 +222,8 @@ fn has_window(snapshot: &Value) -> bool {
 }
 
 /// `fallback_kind` is used only when Codex omits the duration.
-fn window_from(value: Option<&Value>, fallback_kind: &str) -> Option<CodexUsageWindow> {
-    let value = value.filter(|value| !value.is_null())?;
+fn window_from(snapshot: &Value, meter_id: &str, fallback_kind: &str) -> Option<CodexUsageWindow> {
+    let value = snapshot.get(meter_id).filter(|value| !value.is_null())?;
     let percent = value.get("usedPercent")?.as_f64()?.clamp(0.0, 100.0);
     let duration = value.get("windowDurationMins").and_then(Value::as_i64);
     let kind = duration.map_or_else(
@@ -205,6 +235,7 @@ fn window_from(value: Option<&Value>, fallback_kind: &str) -> Option<CodexUsageW
         percent,
         resets_at: resets_at_iso(value.get("resetsAt")),
         window_duration_mins: duration,
+        meter_id: Some(meter_id.to_string()),
     })
 }
 
@@ -249,7 +280,8 @@ pub fn windows_from_quota(params: &Value, plan_type: Option<&str>) -> Vec<CodexU
         .into_iter()
         .flatten()
         .filter_map(|meter| {
-            let fallback = match meter.get("meterId")?.as_str()? {
+            let meter_id = meter.get("meterId")?.as_str()?;
+            let fallback = match meter_id {
                 "primary" => primary_kind(plan_type),
                 "secondary" => "weekly",
                 _ => return None,
@@ -266,6 +298,7 @@ pub fn windows_from_quota(params: &Value, plan_type: Option<&str>) -> Vec<CodexU
                     .and_then(Value::as_str)
                     .map(str::to_string),
                 window_duration_mins: duration,
+                meter_id: Some(meter_id.to_string()),
             })
         })
         .collect()
@@ -284,7 +317,7 @@ fn iso_duration_mins(text: &str) -> Option<i64> {
     count.parse::<i64>().ok()?.checked_mul(unit)
 }
 
-fn resets_at_iso(value: Option<&Value>) -> Option<String> {
+pub(super) fn resets_at_iso(value: Option<&Value>) -> Option<String> {
     let value = value.filter(|value| !value.is_null())?;
     if let Some(seconds) = value.as_i64() {
         return chrono::DateTime::from_timestamp(seconds, 0).map(|time| time.to_rfc3339());
@@ -295,8 +328,9 @@ fn resets_at_iso(value: Option<&Value>) -> Option<String> {
     value.as_str().map(str::to_string)
 }
 
-/// A JSON-RPC error from the app-server. Auth failures are signed out.
-/// Anything else (unknown method, unexpected shape) is unavailable.
+/// A JSON-RPC error from the app-server. Auth failures are signed out, except
+/// the one an API-key login gets. Anything else (unknown method, unexpected
+/// shape) is unavailable.
 #[must_use]
 pub(crate) fn verdict_from_rpc_error(error: &Value) -> ProbeVerdict {
     let message = error
@@ -307,11 +341,22 @@ pub(crate) fn verdict_from_rpc_error(error: &Value) -> ProbeVerdict {
         .get("data")
         .and_then(Value::as_str)
         .unwrap_or_default();
-    if is_signed_out(message) || is_signed_out(data) {
+    if is_no_plan_login(message) || is_no_plan_login(data) {
+        log::info!("[codex-accounts] this login has no plan limits");
+        ProbeVerdict::NoPlanLimits
+    } else if is_signed_out(message) || is_signed_out(data) {
         ProbeVerdict::SignedOut
     } else {
         ProbeVerdict::Unavailable
     }
+}
+
+/// Codex answers an API-key login with this. A home without any login gets
+/// "codex account authentication required to read rate limits".
+fn is_no_plan_login(message: &str) -> bool {
+    message
+        .to_ascii_lowercase()
+        .contains("chatgpt authentication required to read rate limits")
 }
 
 fn is_signed_out(message: &str) -> bool {

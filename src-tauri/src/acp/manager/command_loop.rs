@@ -1163,6 +1163,7 @@ pub(super) async fn run_command_loop(
                 let turn_session = session_id.clone();
                 let log_session = session_id.clone();
                 let turn_agent = profile.telemetry_agent;
+                let codex_quota = profile.codex_quota;
                 let turn_model = driver_state.lock().turn_models().get(&session_id.0);
                 // Register before spawning so an immediate `plan` call is
                 // routed to this accepted prompt's session, even when the agent
@@ -1228,7 +1229,7 @@ pub(super) async fn run_command_loop(
                                     }
                                     Err(error) => {
                                         turn_state.lock().quota_hits().clear(&session_id.0);
-                                        Err(events::AcpErrorDetail::from(error))
+                                        Err(super::codex_quota_error::prompt_error(error, codex_quota))
                                     }
                                 };
                                 let Err(detail) = &result else {

@@ -12,6 +12,7 @@
 //! store (`auth.json` or the OS keyring entry for that home).
 
 pub mod links;
+pub mod quota;
 pub mod usage;
 
 use std::collections::BTreeMap;

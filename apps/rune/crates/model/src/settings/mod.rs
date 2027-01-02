@@ -14,6 +14,7 @@ pub mod account_chip;
 pub mod agents;
 pub mod custom_agents;
 pub mod accounts;
+pub mod codex_limits;
 pub mod limits;
 pub mod browser;
 pub mod comu;

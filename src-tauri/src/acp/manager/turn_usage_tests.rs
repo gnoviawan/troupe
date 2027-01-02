@@ -57,8 +57,14 @@ for line in sys.stdin:
                 "sessionId": params["sessionId"], "update": {
                     "sessionUpdate": "config_option_update",
                     "configOptions": options("haiku")}}})
-        result = {"stopReason": "end_turn"}
         if text == "plan limit":
+            send({"jsonrpc": "2.0", "id": rid, "error": {
+                "code": -32003, "message": "You have hit your usage limit.",
+                "data": {"poolId": "codex", "meterId": "primary",
+                         "resetsAt": "2099-01-01T00:00:00.000Z"}}})
+            continue
+        result = {"stopReason": "end_turn"}
+        if text == "legacy plan limit":
             result["_meta"] = {"codexErrorInfo": "usageLimitExceeded"}
         if text == "with usage":
             result["usage"] = {"totalTokens": 66, "inputTokens": 10, "outputTokens": 20,
@@ -223,7 +229,16 @@ async fn a_turn_the_agent_answers_with_a_plan_limit_is_not_counted() {
     let _serial = TIMEOUT_TEST_LOCK.lock().await;
     let lab = Lab::start("acp-registry:corust-agent").await;
     let session = lab.session(SessionCreationContext::default()).await;
-    lab.prompt(&session, "plan limit").await.expect_err("limit");
+    let error = lab.prompt(&session, "plan limit").await.expect_err("limit");
+    assert!(
+        error.starts_with("ACP_PROVIDER_QUOTA_EXCEEDED: "),
+        "{error}"
+    );
+    assert!(lab.turns().is_empty());
+    // An older adapter puts the limit on a normal result.
+    lab.prompt(&session, "legacy plan limit")
+        .await
+        .expect_err("legacy limit");
     assert!(lab.turns().is_empty());
 
     lab.prompt(&session, "no usage").await.expect("turn");

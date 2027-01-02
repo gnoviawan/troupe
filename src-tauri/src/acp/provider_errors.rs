@@ -22,6 +22,10 @@ pub const ACP_PROVIDER_SESSION_LIMIT: &str = "ACP_PROVIDER_SESSION_LIMIT";
 /// Prefix of a provider 4xx request rejection.
 pub const ACP_PROVIDER_REQUEST_REJECTED: &str = "ACP_PROVIDER_REQUEST_REJECTED";
 
+/// The ACP error code for an exhausted quota (`QuotaExceeded` in the ACP
+/// quotas draft). codex-acp sends it since 2.14.
+pub const ACP_QUOTA_EXCEEDED_CODE: i32 = -32003;
+
 /// Which provider failure an error carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProviderErrorKind {
@@ -199,6 +203,9 @@ pub fn classify_provider_error(detail: &AcpErrorDetail) -> Option<ProviderErrorK
     let code = detail.code?;
     if code == i32::from(agent_client_protocol::ErrorCode::AUTH_REQUIRED) {
         return None;
+    }
+    if code == ACP_QUOTA_EXCEEDED_CODE {
+        return Some(ProviderErrorKind::QuotaExceeded);
     }
     let lower = detail.message.to_ascii_lowercase();
     let data = detail.data.as_ref();

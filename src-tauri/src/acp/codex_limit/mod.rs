@@ -19,8 +19,10 @@ use crate::acp::AcpManager;
 use crate::web::sink::{AcpEvent, EventSink};
 use crate::web::WsRelaySink;
 
+mod attempts;
 pub mod decide;
 mod relaunch;
+mod signal;
 mod supervisor;
 
 pub use crate::acp::claude_limit::decide::SHORTEST_WINDOW;
@@ -36,6 +38,7 @@ enum Input {
         agent_id: AgentId,
         session_id: SessionId,
         kind: String,
+        named: signal::Named,
     },
     SetResume {
         session_id: SessionId,
@@ -169,6 +172,7 @@ impl EventSink for LimitSignalSink {
             agent_id: AgentId(agent_id),
             session_id: SessionId(session_id),
             kind: kind.to_string(),
+            named: data.map(signal::Named::from_data).unwrap_or_default(),
         });
     }
 }
@@ -238,11 +242,14 @@ pub enum CodexLimitAction {
     },
 }
 
+/// The words for a window kind. A resume an older host saved holds an error
+/// kind, which names no window.
 #[must_use]
 pub fn window_name(kind: Option<&str>) -> &'static str {
     match kind {
-        Some("rate_limited" | "session" | "five_hour") => "5-hour",
-        Some("quota_exhausted" | "weekly" | "seven_day") => "weekly",
+        Some("session" | "five_hour") => "5-hour",
+        Some("weekly" | "seven_day") => "weekly",
+        Some("monthly") => "monthly",
         _ => "usage",
     }
 }
