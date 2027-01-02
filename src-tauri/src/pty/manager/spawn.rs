@@ -564,9 +564,10 @@ impl PtyManager {
         None
     }
 
-    /// ADR-002.3: Flusher thread — batched Channel output at FLUSH_INTERVAL.
+    /// ADR-002.3: Flusher thread — batched Channel output, paced by [`FlushPace`].
     /// Parks until the reader has output, takes it via std::mem::take and sends it
-    /// via binary channel, then waits FLUSH_INTERVAL so batches stay that far apart.
+    /// via binary channel, then waits as long as [`FlushPace`] says: the first piece after a
+    /// pause goes out at once, a few more soon, and steady output in larger batches.
     /// An idle terminal costs no wakeups.
     /// If on_data is None, skips sending (just drains).
     ///
@@ -620,6 +621,7 @@ impl PtyManager {
             let _ = tx.send(chunk);
         }
 
+        let mut pace = FlushPace::default();
         loop {
             let data = {
                 let guard = pending_buf.lock().unwrap_or_else(PoisonError::into_inner);
@@ -637,6 +639,7 @@ impl PtyManager {
                 break;
             }
 
+            let (sent_at, bytes) = (Instant::now(), data.len());
             // The Tauri frontend channel may be None for detached terminals.
             let for_channel = channel_ref.map(|ch| (ch, data.clone()));
             for piece in data.chunks(MAX_CHUNK) {
@@ -655,7 +658,7 @@ impl PtyManager {
             }
 
             if !done_flag.load(Ordering::Acquire) {
-                std::thread::sleep(FLUSH_INTERVAL);
+                std::thread::sleep(pace.sent(sent_at, bytes));
             }
         }
 

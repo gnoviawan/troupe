@@ -27,6 +27,8 @@ use crate::ws::DEVICE_CHALLENGE_WAIT_S;
 
 #[path = "terminal_auth.rs"]
 mod auth;
+#[path = "terminal_frame.rs"]
+mod frame;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
@@ -593,7 +595,7 @@ impl TerminalClient {
     }
 
     fn frame(&mut self, text: &str, now: f64, fx: &mut Fx) {
-        let frame = match serde_json::from_str::<WebTerminalFrame>(text) {
+        let frame = match frame::read(text) {
             Ok(frame) => frame,
             Err(e) => {
                 let value = serde_json::from_str::<Value>(text).unwrap_or_default();
