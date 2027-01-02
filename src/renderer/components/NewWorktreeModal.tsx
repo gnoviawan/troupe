@@ -314,24 +314,31 @@ export function NewWorktreeModal({ isOpen, onClose, projectId }: NewWorktreeModa
           toastDescription = `"${result.data.name}" created successfully on branch "${result.data.branch}".${createWarning ? ` ${createWarning}` : ''}`
         }
 
-        const showCreateToast = (id?: string | number) => {
-          const options = { id, description: toastDescription }
+        // The toast is held (duration: Infinity) while the terminal open is
+        // still pending: with the normal 4s lifetime it could already be
+        // animating out when a slow spawn fails, and the terminal-not-opened
+        // update would vanish unread. Once the outcome is known the same
+        // toast is re-shown with the normal lifetime, success included.
+        const showCreateToast = (id?: string | number, duration?: number) => {
+          const options = { id, description: toastDescription, duration }
           return createWarning || toastTitle.includes('warnings')
             ? toast.warning(toastTitle, options)
             : toast(toastTitle, options)
         }
-        const toastId = showCreateToast()
+        const toastId = showCreateToast(undefined, Infinity)
 
         // Open a terminal in the new worktree (the switcher pick is unchanged).
         // Best-effort — a spawn failure must not block the (already successful) creation.
-        const outcome = await openTerminalAtCwd(projectId, result.data.path)
-        if (outcome.status === 'no-pane') {
-          toastDescription +=
-            ' Terminal not opened: no active pane to open a terminal in. Switch to a workspace pane first.'
-          showCreateToast(toastId)
-        } else if (outcome.status === 'spawn-failed') {
-          toastDescription += ` Terminal not opened: ${outcome.error || 'Could not open a terminal in the new worktree.'}`
-          showCreateToast(toastId)
+        try {
+          const outcome = await openTerminalAtCwd(projectId, result.data.path)
+          if (outcome.status === 'no-pane') {
+            toastDescription +=
+              ' Terminal not opened: no active pane to open a terminal in. Switch to a workspace pane first.'
+          } else if (outcome.status === 'spawn-failed') {
+            toastDescription += ` Terminal not opened: ${outcome.error || 'Could not open a terminal in the new worktree.'}`
+          }
+        } finally {
+          showCreateToast(toastId, 4000)
         }
 
         onClose()
