@@ -188,7 +188,7 @@ impl State {
         } else if self
             .pending_elicitations
             .values()
-            .any(|e| mine(&e.session_id))
+            .any(|e| mine(&e.session_id) && !e.async_delivery)
         {
             Some("the agent is waiting for your input before switching")
         } else if !session.agent_id.is_empty()

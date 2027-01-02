@@ -109,6 +109,9 @@ mod chat_lifecycle;
 mod chat_lifecycle_tests;
 mod chat_lightbox;
 mod chat_notices;
+mod codex_reopen;
+#[cfg(test)]
+mod codex_reopen_tests;
 mod chat_reopen_events;
 #[cfg(test)]
 mod chat_reopen_events_tests;
@@ -250,6 +253,9 @@ mod editor_tab_limit_tests;
 mod unsupported_reveal_tests;
 #[cfg(test)]
 mod elicitation_tests;
+mod async_question;
+#[cfg(test)]
+mod async_question_tests;
 mod explorer_host;
 #[cfg(test)]
 mod explorer_host_tests;
@@ -377,6 +383,9 @@ mod rail_rows_props_tests;
 mod launch_tests;
 mod launcher_saved_picks;
 mod limits;
+#[cfg(test)]
+mod codex_limits_tests;
+mod codex_failure;
 #[cfg(test)]
 mod limits_tests;
 #[cfg(test)]

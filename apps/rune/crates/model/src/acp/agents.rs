@@ -394,10 +394,11 @@ impl State {
                 per_turn: false,
                 stale: false,
             });
-            let fallback = rejected_rate_limit(
+            let mut fallback = rejected_rate_limit(
                 event.message.as_deref().unwrap_or_default(),
                 detail.data.as_ref(),
             );
+            crate::settings::codex_limits::carry_quota_error(&mut fallback, detail.code, detail.data.as_ref());
             usage.rate_limit = Some(super::claude_limit::after_error(
                 usage.rate_limit.as_ref(),
                 fallback,
@@ -789,3 +790,6 @@ fn browser_prompt(capture: &EarlyBrowserOpen) -> Value {
 #[cfg(test)]
 #[path = "agents_props_tests.rs"]
 mod props_tests;
+
+#[path = "codex_failure.rs"]
+mod codex_failure;

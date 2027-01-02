@@ -24,6 +24,13 @@ impl Span {
 
 /// The span of `mode` of `agent`; `None` for a mode the host cannot judge.
 fn span(agent: &str, mode: &str) -> Option<Span> {
+    // An unlisted Codex mode counts as one that never asks, as a precaution.
+    // That says nothing sure about it.
+    if registry_id(agent) == "codex-acp"
+        && super::listed(agent, mode).is_some_and(|(at, _)| at == listed_modes(agent).len())
+    {
+        return None;
+    }
     if let Some(rating) = rating(agent, mode) {
         // Only its name says that it plans.
         if rating.read_only && !is_listed(agent) {

@@ -156,6 +156,17 @@ fn a_republished_finished_call_does_not_push_back_the_quiet_deadline() {
 }
 
 #[test]
+fn expected_work_counts_before_its_first_update() {
+    let mut work = UnpromptedWork::default();
+    let now = Instant::now();
+    assert!(work.expect("s", now));
+    assert!(work.is_working("s"));
+    assert!(!work.note("s", &chunk(), now), "already reported");
+    assert!(!work.expect("s", now));
+    assert_eq!(work.take_quiet(now + UNPROMPTED_QUIET), ["s"]);
+}
+
+#[test]
 fn a_reported_end_cuts_the_quiet_period_short() {
     let mut work = UnpromptedWork::default();
     let start = Instant::now();

@@ -18,7 +18,7 @@ const CARD_GAP: f32 = 14.0;
 /// `place` is `Phone` in the phone workspace.
 pub(crate) fn bottom(s: &State, t: &'static Tokens, session_id: &str, place: Place) -> El {
     let phone = place == Place::Phone;
-    let elicitation = s.session.chat.acp.pending_elicitations.values().find(|e| e.session_id == session_id);
+    let elicitation = s.session.chat.acp.blocking_elicitation(session_id);
     let install = s.pending_mcp_install(session_id).filter(|_| !crate::chat_strips::closed(s, session_id));
     let (name, parts) = if let Some(e) = elicitation {
         // An open select's list goes in the window layer (`elicitation_menus`).
@@ -44,11 +44,13 @@ pub(crate) fn bottom(s: &State, t: &'static Tokens, session_id: &str, place: Pla
     gutter(format!("{name}-{session_id}"), phone, narrow, 12.0, 24.0, stack).shrink().min_h(0.0)
 }
 
-/// The cards that wait on the user over the composer, each with its gap under it: the browser and
-/// Computer Use consents, an automation suggestion, then the agent's permission request.
+/// The cards that wait on the user over the composer, each with its gap under it: a question the
+/// agent does not wait for, the browser and Computer Use consents, an automation suggestion, then
+/// the agent's permission request.
 pub(crate) fn prompt_cards(s: &State, t: &'static Tokens, session_id: &str, phone: bool) -> Vec<El> {
-    consent_card(s, t, session_id, phone)
+    crate::async_question::card(s, t, session_id, phone)
         .into_iter()
+        .chain(consent_card(s, t, session_id, phone))
         .chain(crate::chat_strips::cards(s, t, session_id, phone))
         .chain(permission_card(s, t, session_id, phone))
         .map(|card| card.mb(CARD_GAP))
@@ -80,7 +82,7 @@ fn permission_card(s: &State, t: &'static Tokens, session_id: &str, phone: bool)
 
 /// Whether a card stands in the composer's place.
 pub(crate) fn standing_in(s: &State, session_id: &str) -> bool {
-    s.session.chat.acp.pending_elicitations.values().any(|e| e.session_id == session_id)
+    s.session.chat.acp.blocking_elicitation(session_id).is_some()
         || (s.pending_mcp_install(session_id).is_some() && !crate::chat_strips::closed(s, session_id))
         || pending_question(s, session_id).is_some()
 }

@@ -813,14 +813,14 @@ fn a_failed_device_code_accept_can_be_retried_or_cancelled() {
 
     tap(&mut rt, "dismiss");
     assert_eq!(
-        last(&rt, WsRequestType::RespondElicitation).1,
-        json!({ "agentId": "login-agent-6", "requestId": "request-2", "action": "cancel" }),
+        last(&rt, WsRequestType::KillAgent).1,
+        json!({ "agentId": "login-agent-6" }),
         "the user can still cancel the sign-in the accept never reached"
     );
 }
 
 #[test]
-fn a_device_code_prompt_accepts_once_and_hides_after_opening() {
+fn a_device_code_prompt_accepts_once_and_cancels_after_opening() {
     let mut rt = opened();
     signing_in(&mut rt, "login-agent-5", "chat-gpt-device-code");
     agents_delta(
@@ -843,7 +843,12 @@ fn a_device_code_prompt_accepts_once_and_hides_after_opening() {
     assert_eq!(
         calls(&rt, WsRequestType::RespondElicitation).len(),
         1,
-        "hiding an accepted prompt sends no cancel"
+        "an accepted prompt takes no second answer"
+    );
+    assert_eq!(
+        last(&rt, WsRequestType::KillAgent).1,
+        json!({ "agentId": "login-agent-5" }),
+        "cancelling an accepted prompt stops the sign-in"
     );
     assert!(
         !rt.state

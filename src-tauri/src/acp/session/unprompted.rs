@@ -187,6 +187,26 @@ impl UnpromptedWork {
         false
     }
 
+    /// The host handed the agent input that starts a turn of its own in
+    /// `session_id`, such as the answer to an async question. The session
+    /// works from now on, before the first update arrives. Returns true when
+    /// the session starts working.
+    pub(crate) fn expect(&mut self, session_id: &str, now: Instant) -> bool {
+        if let Some(work) = self.sessions.get_mut(session_id) {
+            work.last_update = now;
+            work.ended = None;
+            return false;
+        }
+        let work = Work {
+            open_tool_calls: HashSet::new(),
+            last_update: now,
+            ended: None,
+        };
+        self.sessions.insert(session_id.to_string(), work);
+        self.wake.notify_one();
+        true
+    }
+
     /// The agent said the turn it ran on its own in `session_id` ended. The
     /// sweeper reports the end after [`UNPROMPTED_SETTLE`].
     pub(crate) fn finish(&mut self, session_id: &str, now: Instant) {

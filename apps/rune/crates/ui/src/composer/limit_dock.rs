@@ -73,6 +73,8 @@ pub struct LimitDock {
     pub scheduled: Option<(String, bool)>,
     pub next: Next,
     pub phone: bool,
+    /// The at-limit notice offers Dismiss. The warning always does.
+    pub dismissible: bool,
 }
 
 /// A press in a dock.
@@ -224,7 +226,7 @@ fn notice<S: 'static>(t: &'static Tokens, spec: &LimitDock, on: &OnLimit<S>, lay
         secondary,
         hang,
         primary,
-        dismiss: None,
+        dismiss: spec.dismissible.then(|| dock::dismiss(t, "Dismiss", format!("{}-dismiss", spec.key)).on_press(press(on, LimitAct::Dismiss))),
         below: None,
     }
     .build(t)

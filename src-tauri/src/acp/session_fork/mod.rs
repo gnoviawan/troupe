@@ -1,5 +1,5 @@
-//! Fork a Claude chat into a new chat, at its end or before one of its user
-//! messages. An OpenCode chat forks at its end only.
+//! Fork a Claude or Codex chat into a new chat, at its end or before one of
+//! its user messages. An OpenCode chat forks at its end only.
 //!
 //! A short-lived process of the chat's adapter does the work, so the agent
 //! that holds the chat is left alone and a stopped chat forks too. It reads
@@ -32,7 +32,7 @@ use crate::acp::session_persistence::{
 use crate::acp::SessionId;
 use crate::logging::redact_session_id;
 
-const ONLY_CLAUDE: &str = "Only Claude and OpenCode chats can be forked.";
+const ONLY_CLAUDE: &str = "Only Claude, Codex and OpenCode chats can be forked.";
 const NO_FORK: &str =
     "This version of Claude cannot fork chats. Update the Claude agent and try again.";
 const NO_CURSOR: &str =
@@ -252,14 +252,51 @@ async fn run(
         Some(message) => Some(target_of(&turns, message)?),
         None => None,
     };
+    let refused = |no| match no {
+        NoForkLaunch::Unknown => ForkError::Refused("Open this chat once, then fork it."),
+        NoForkLaunch::NotClaude => ForkError::Refused(ONLY_CLAUDE),
+        NoForkLaunch::Failed(error) => ForkError::Agent(error),
+    };
+    let codex = acp
+        .codex_fork(&source, owner.as_ref())
+        .await
+        .map_err(refused)?;
+    if let Some(codex) = codex {
+        let controls = acp
+            .controls_of(&chat)
+            .await
+            .ok()
+            .flatten()
+            .or_else(|| ControlsFold::of_records(&records).controls());
+        let fork = codex
+            .fork(&source, &records, request.before_message_id.as_deref())
+            .await?;
+        let saved = async {
+            if whole {
+                ensure_unchanged(acp, persistence, &chat, &records).await?;
+            }
+            still_wanted()?;
+            let cut = target.map(|target| turns[target].seq);
+            let log = history::forked_log(&records, cut, &fork, controls.as_ref(), now_millis());
+            codex.keep_account(&source, &fork).map_err(|error| {
+                log::warn!("[acp-fork] the fork's account was not saved: {error}");
+                ForkError::Failed("The fork could not get this chat's Codex account.")
+            })?;
+            persistence
+                .register_fork(&source, &fork, request.command_id.clone(), log)
+                .await
+                .map_err(store_failed)
+        }
+        .await;
+        if saved.is_err() {
+            codex.discard(&fork).await;
+        }
+        return saved;
+    }
     let launch = acp
         .fork_launch(&source, owner.as_ref())
         .await
-        .map_err(|no| match no {
-            NoForkLaunch::Unknown => ForkError::Refused("Open this chat once, then fork it."),
-            NoForkLaunch::NotClaude => ForkError::Refused(ONLY_CLAUDE),
-            NoForkLaunch::Failed(error) => ForkError::Agent(error),
-        })?;
+        .map_err(refused)?;
     let is_opencode = launch.is_opencode();
     let (no_fork, no_cursor) = if is_opencode {
         (opencode::NO_FORK, opencode::NO_CURSOR)
@@ -327,20 +364,7 @@ async fn run(
 
     let saved = async {
         if whole {
-            // A turn that began meanwhile may be in Claude's copy alone.
-            ensure_idle(acp, &chat).await?;
-            persistence
-                .flush_session(&chat.0)
-                .await
-                .map_err(store_failed)?;
-            let last = records.last().map_or(0, |record| record.seq);
-            let newer = persistence
-                .replay_after_async(chat.0.clone(), last)
-                .await
-                .map_err(store_failed)?;
-            if prompts(&newer) > 0 {
-                return Err(ForkError::Busy(BUSY));
-            }
+            ensure_unchanged(acp, persistence, &chat, &records).await?;
         }
         still_wanted()?;
         let cut = target.map(|target| turns[target].seq);
@@ -361,6 +385,29 @@ async fn run(
     }
     adapter.stop().await;
     saved
+}
+
+async fn ensure_unchanged(
+    acp: &AcpManager,
+    persistence: &Arc<SessionPersistence>,
+    chat: &SessionId,
+    records: &[PersistedEventRecord],
+) -> Result<(), ForkError> {
+    // A turn that began meanwhile may be in the agent's copy alone.
+    ensure_idle(acp, chat).await?;
+    persistence
+        .flush_session(&chat.0)
+        .await
+        .map_err(store_failed)?;
+    let last = records.last().map_or(0, |record| record.seq);
+    let newer = persistence
+        .replay_after_async(chat.0.clone(), last)
+        .await
+        .map_err(store_failed)?;
+    if prompts(&newer) > 0 {
+        return Err(ForkError::Busy(BUSY));
+    }
+    Ok(())
 }
 
 fn keep_profile(

@@ -27,6 +27,7 @@ impl WsRelaySink {
             session_id: SessionId(session_id.to_string()),
             request_id: request_id.to_string(),
             answered_by,
+            refused_tool: None,
         };
         if let Ok(payload) = serde_json::to_value(&event) {
             self.emit(&AcpEvent {
@@ -42,11 +43,21 @@ impl WsRelaySink {
     /// cancel) only that agent's, so an orchestrated subagent's prompts
     /// raised under the chat outlive a stop of the chat's turn.
     pub fn release_session_tickets(&self, session_id: &str, agent_id: Option<&AgentId>) {
+        self.release_tickets(session_id, agent_id, false);
+    }
+
+    /// What a stop of `agent_id`'s turn in `session_id` ends. Async questions
+    /// stay.
+    pub fn release_stopped_tickets(&self, session_id: &str, agent_id: &AgentId) {
+        self.release_tickets(session_id, Some(agent_id), true);
+    }
+
+    fn release_tickets(&self, session_id: &str, agent_id: Option<&AgentId>, stop: bool) {
         let permissions = self.rendezvous().map_or(0, |rendezvous| match agent_id {
             Some(agent_id) => rendezvous.release_agent_session(session_id, agent_id),
             None => rendezvous.release_session(session_id),
         });
-        let (questions, elicitations, mcp_installs) = self.release_prompts(session_id, agent_id);
+        let (questions, elicitations, mcp_installs) = self.release_prompts(session_id, agent_id, stop);
         if permissions + questions + elicitations + mcp_installs > 0 {
             tracing::info!(
                 session_id = %crate::logging::redact_session_id(session_id),
@@ -93,6 +104,7 @@ impl WsRelaySink {
         &self,
         session_id: &str,
         agent_id: Option<&AgentId>,
+        stop: bool,
     ) -> (usize, usize, usize) {
         let questions = self.question_rendezvous();
         match agent_id {
@@ -100,7 +112,11 @@ impl WsRelaySink {
                 questions.map_or(0, |rendezvous| {
                     rendezvous.release_agent_session(session_id, agent_id)
                 }),
-                self.elicitations.release_agent_session(session_id, agent_id),
+                if stop {
+                    self.elicitations.release_stopped(session_id, agent_id)
+                } else {
+                    self.elicitations.release_agent_session(session_id, agent_id)
+                },
                 self.mcp_installs.release_agent_session(session_id, agent_id),
             ),
             None => (

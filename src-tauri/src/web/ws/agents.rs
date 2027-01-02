@@ -435,7 +435,7 @@ pub(super) async fn handle_authenticate_agent(
                 error = %e,
                 "authenticate_agent: agent auth failed"
             );
-            WsReply::err_with_code(id, "AUTHENTICATE_FAILED", e)
+            WsReply::err_with_code(id, cancel_agent_auth::failure_code(&e), e)
         }
     }
 }
@@ -585,7 +585,7 @@ pub(super) async fn handle_respond_elicitation(
     id: String,
     payload: &Value,
     acp: &Arc<AcpManager>,
-    relay: &WsRelaySink,
+    relay: &Arc<WsRelaySink>,
 ) -> WsReply {
     let parsed: RespondElicitationPayload = match serde_json::from_value(payload.clone()) {
         Ok(parsed) => parsed,
@@ -597,14 +597,27 @@ pub(super) async fn handle_respond_elicitation(
             );
         }
     };
-    let result = acp
-        .respond_elicitation(
-            &parsed.agent_id,
-            parsed.request_id.clone(),
-            parsed.action,
-            parsed.content,
-        )
-        .await;
+    let delivered = crate::acp::async_answer::deliver(
+        acp,
+        relay,
+        &parsed.agent_id,
+        &parsed.request_id,
+        &parsed.action,
+        parsed.content.as_ref(),
+    )
+    .await;
+    let result = match delivered {
+        Some(result) => result,
+        None => {
+            acp.respond_elicitation(
+                &parsed.agent_id,
+                parsed.request_id.clone(),
+                parsed.action,
+                parsed.content,
+            )
+            .await
+        }
+    };
     match result {
         Ok(()) => {}
         Err(error) if error.starts_with("unknown elicitation request") => {}

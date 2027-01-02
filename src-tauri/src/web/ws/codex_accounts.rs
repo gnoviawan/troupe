@@ -369,7 +369,8 @@ pub(super) async fn handle_rename_codex_account(
 }
 
 /// `remove_codex_account { accountId }` → `{ movedProjectIds, movedChatIds }`.
-/// Runs `codex logout` for that home first. The built-in Account is refused.
+/// Stops the agents that run on the Account, then runs `codex logout` for
+/// that home. The built-in Account is refused.
 /// An Account that is already gone answers empty lists.
 pub(super) async fn handle_remove_codex_account(
     id: String,
@@ -388,7 +389,7 @@ pub(super) async fn handle_remove_codex_account(
     };
     let profile_id = parsed.account_id;
     let service = acp.codex_agent();
-    match service.remove_account(&profile_id).await {
+    match acp.remove_codex_account(&profile_id).await {
         Ok(moved) => {
             info!(
                 projects = moved.moved_project_ids.len(),

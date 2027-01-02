@@ -20,9 +20,9 @@
 //! unchanged. The paste-back half lives in [`deliver_auth_redirect`]: the user
 //! copies the failed loopback redirect URL from their own browser, the host
 //! validates it is http(s) AND loopback-only (SSRF guard — never fetch
-//! non-loopback URLs), then replays it with a plain GET (no redirect
-//! following, 15s timeout) so the agent's own callback listener completes the
-//! flow.
+//! non-loopback URLs), then replays it with a plain GET (15s timeout, at most
+//! one redirect to the same origin) so the agent's own callback listener
+//! completes the flow.
 //!
 //! Every host process (desktop, `termul-server`, test binaries) shares the
 //! `termul-acp-shim` root, so each one claims its own `<host_id>` dir and holds
@@ -564,8 +564,9 @@ pub(crate) fn is_loopback_url(url: &str) -> bool {
 /// outright). The agent's listener binds the port embedded in the pasted URL,
 /// so the replay needs no port knowledge.
 ///
-/// Then GET it with `redirect::Policy::none()` (the listener's 3xx IS the
-/// answer — following it could chase an external URL) and a 15s timeout.
+/// Then GET it with a 15s timeout. One redirect is followed when it stays on
+/// the same loopback origin: Codex answers its callback with a 302 to
+/// `/success` and completes the login only there. Any other 3xx IS the answer.
 /// Returns the HTTP status code; any non-2xx/3xx or transport error is
 /// surfaced so the renderer can show "agent listener gone" vs. success.
 pub(crate) async fn deliver_auth_redirect(url: &str) -> Result<u16, String> {
@@ -589,23 +590,57 @@ pub(crate) async fn deliver_auth_redirect(url: &str) -> Result<u16, String> {
 
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
+        // The listener may drop the first connection after its redirect.
+        .pool_max_idle_per_host(0)
         .timeout(REPLAY_TIMEOUT)
         .build()
         .map_err(|e| format!("http client: {e}"))?;
-    let response = client.get(url).send().await.map_err(|e| {
+    let failed = |e: reqwest::Error| {
         // `without_url` strips the URL reqwest embeds in the error — it
         // carries OAuth state and must not reach the log/renderer.
         format!(
             "redirect replay to {host}:{port} failed: {}",
             e.without_url()
         )
-    })?;
-    let status = response.status().as_u16();
+    };
+    let response = client.get(url).send().await.map_err(failed)?;
+    let mut status = response.status().as_u16();
     log::info!("[acp] auth redirect replay to {host}:{port} answered status {status}");
+    let location = response
+        .headers()
+        .get(reqwest::header::LOCATION)
+        .and_then(|value| value.to_str().ok());
+    if let Some(next) = location.and_then(|to| same_origin_redirect(response.url(), status, to)) {
+        drop(response);
+        log::info!("[acp] following the auth redirect on {host}:{port}");
+        status = client
+            .get(next)
+            .send()
+            .await
+            .map_err(failed)
+            .inspect_err(|e| log::warn!("[acp] {e}"))?
+            .status()
+            .as_u16();
+        log::info!("[acp] followed auth redirect on {host}:{port} answered status {status}");
+    }
     Ok(status)
+}
+
+/// Where a redirect from `from` leads, when that is the same loopback origin.
+fn same_origin_redirect(from: &reqwest::Url, status: u16, location: &str) -> Option<reqwest::Url> {
+    if !matches!(status, 301 | 302 | 303 | 307 | 308) {
+        return None;
+    }
+    let next = from.join(location.trim()).ok()?;
+    let same = next.scheme() == from.scheme()
+        && next.host_str() == from.host_str()
+        && next.port_or_known_default() == from.port_or_known_default();
+    (same && is_loopback_url(next.as_str())).then_some(next)
 }
 
 #[cfg(all(test, unix))]
 mod sweep_props_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod redirect_tests;

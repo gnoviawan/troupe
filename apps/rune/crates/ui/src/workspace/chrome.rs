@@ -464,6 +464,14 @@ fn tab_context_menu<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, tab: &Tab, chrome
             item = item.help(reason);
         }
         menu = menu.item(item);
+        if (ctx.can_fork)(session_id) {
+            let session = session_id.clone();
+            menu = menu.item(MenuItem::new(crate::chat::fork::FORK_CHAT).icon(&i::GIT_BRANCH).on_select(move |s: &mut S| {
+                let ws = lens(s);
+                ws.tab_menu = None;
+                ws.requests.push(Request::ForkChat { session_id: session.clone() });
+            }));
+        }
         // Another window asks the host for the chat, which doesn't know a failed launch.
         if ctx.pop_out && !model::acp::launch_failed::is_launch_placeholder(session_id) {
             let session = session_id.clone();

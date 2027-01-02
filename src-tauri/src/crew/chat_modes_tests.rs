@@ -514,3 +514,20 @@ fn a_member_on_opencode_gets_the_asking_mode_troupe_adds() {
         }
     }
 }
+
+/// A permission profile of Codex may ask about nothing.
+#[test]
+fn a_codex_member_that_asks_leaves_a_permission_profile() {
+    let profile = "permission-profile:team";
+    let chat = modes("codex-acp", profile, &[profile, "agent", "read-only"]);
+    for chosen in [None, Some(profile)] {
+        for needs in [ASK, Needs::AskingGroup] {
+            let decision = decide(&chat, chosen, None, needs, true).unwrap();
+            assert_eq!(decision.mode, some("read-only"), "{chosen:?}");
+        }
+    }
+    let alone = modes("codex-acp", profile, &[profile]);
+    assert_eq!(decide(&alone, None, None, ASK, true), Err(NoAskingMode));
+    let free = decide(&chat, Some(profile), Some(&ChatMode::default()), JUST_DO_IT, false);
+    assert_eq!(free.unwrap().mode, some(profile));
+}

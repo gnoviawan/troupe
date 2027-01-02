@@ -73,6 +73,11 @@ pub struct Actions<S> {
 
 /// `ChatErrorNotice` in its composer dock.
 pub fn error_notice<S: 'static>(t: &'static Tokens, spec: Spec, actions: Actions<S>) -> El {
+    error_notice_with(t, spec, actions, None)
+}
+
+/// [`error_notice`] for a failure a sign-in mends: Sign in leads, and Retry moves beside it.
+pub fn error_notice_with<S: 'static>(t: &'static Tokens, spec: Spec, actions: Actions<S>, sign_in: Option<Box<dyn Fn(&mut S)>>) -> El {
     let c = &t.colors;
     let phone = spec.phone;
     let has_details = spec.code.is_some() || spec.data.is_some();
@@ -86,6 +91,15 @@ pub fn error_notice<S: 'static>(t: &'static Tokens, spec: Spec, actions: Actions
             .expanded(spec.details_open)
             .on_press(move |s: &mut S| details(s))
     });
+    let mut secondary: Vec<El> = toggle.into_iter().collect();
+    let retry_key = format!("{}-retry", spec.key);
+    let primary = match sign_in {
+        Some(sign_in) => {
+            secondary.extend(spec.retry.map(|label| dock::ghost(phone, label).build(t).key(retry_key).on_press(move |s: &mut S| retry(s))));
+            Some(dock::primary(phone, "Sign in").build(t).key(format!("{}-sign-in", spec.key)).on_press(move |s: &mut S| sign_in(s)))
+        }
+        None => spec.retry.map(|label| dock::primary(phone, label).build(t).key(retry_key).on_press(move |s: &mut S| retry(s))),
+    };
     Dock {
         role: "alert",
         tone: Tone::Destructive,
@@ -93,9 +107,9 @@ pub fn error_notice<S: 'static>(t: &'static Tokens, spec: Spec, actions: Actions
         title: spec.title,
         text: Some(&spec.message),
         phone,
-        secondary: toggle.into_iter().collect(),
+        secondary,
         hang: dock::size(phone).1,
-        primary: spec.retry.map(|label| dock::primary(phone, label).build(t).key(format!("{}-retry", spec.key)).on_press(move |s: &mut S| retry(s))),
+        primary,
         dismiss: Some(dock::dismiss(t, "Dismiss error", format!("{}-dismiss", spec.key)).on_press(move |s: &mut S| dismiss(s))),
         below: (has_details && spec.details_open).then(|| detail_well(t, &spec)),
         key: spec.key,

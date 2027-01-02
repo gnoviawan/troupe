@@ -140,7 +140,7 @@ impl WsRelaySink {
         let kinds = [
             (ChatAskKind::Permission, permissions),
             (ChatAskKind::Question, questions.unwrap_or_default()),
-            (ChatAskKind::Form, self.elicitations.waiting(sid)),
+            (ChatAskKind::Form, self.elicitations.blocking(sid)),
             (ChatAskKind::Install, self.mcp_installs.waiting(sid)),
         ];
         DetailInputs {

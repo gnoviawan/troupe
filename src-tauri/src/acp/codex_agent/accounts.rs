@@ -46,7 +46,8 @@ impl CodexAgentService {
             .ok_or_else(|| "Codex accounts are not available on this host".to_string())
     }
 
-    /// The Account list with the Codex CLI login state of each home.
+    /// The Account list with the Codex CLI login state of each home. Login
+    /// probes are shared for a few seconds (`login_cache`).
     pub async fn accounts_snapshot(&self) -> Result<CodexAccountsSnapshot, String> {
         self.profile_list().await
     }
@@ -61,9 +62,11 @@ impl CodexAgentService {
             .iter()
             .map(|row| store.config_dir(&row.id))
             .collect();
-        let probes = dirs
+        let probes = snapshot
+            .profiles
             .iter()
-            .map(|dir| self.login_probe.login_status(dir.as_deref(), None, None));
+            .zip(&dirs)
+            .map(|(row, dir)| self.listed_login(store, &row.id, dir.as_deref()));
         let states = futures::future::join_all(probes).await;
         for (row, state) in snapshot.profiles.iter_mut().zip(states) {
             row.signed_in = state.unwrap_or_else(|_error| {
@@ -256,6 +259,7 @@ impl CodexAgentService {
             .login_probe
             .login_status(store.config_dir(id).as_deref(), None, None)
             .await;
+        self.note_fresh_login(id, &status);
         if matches!(status, Ok(Some(true))) {
             return Ok(());
         }
@@ -279,7 +283,8 @@ impl CodexAgentService {
 
     /// Run `codex logout` with the Account's home, then remove it. A failed
     /// sign-out is logged; the Account is still removed. Returns the Projects
-    /// and chats that moved.
+    /// and chats that moved. A host with running agents calls
+    /// `AcpManager::remove_codex_account`, which stops them first.
     pub async fn remove_account(&self, id: &str) -> Result<RemovedAccount, String> {
         let store = self.account_store()?;
         if id == BUILTIN_ACCOUNT_ID {
@@ -292,7 +297,9 @@ impl CodexAgentService {
                 Err(_error) => log::warn!("[codex-accounts] sign-out failed"),
             }
         }
-        store.remove(id)
+        let removed = store.remove(id);
+        self.forget_login(id);
+        removed
     }
 
     /// Run `codex login --device-auth` for one Account in the caller's
@@ -302,8 +309,11 @@ impl CodexAgentService {
             return Err("That Codex account does not exist".to_string());
         }
         let dir = self.account_store()?.config_dir(id);
+        self.ensure_cli_for_login();
         log::info!("[codex-accounts] terminal login started");
-        crate::acp::commands::run_codex_device_login(dir.as_deref())
+        let result = crate::acp::commands::run_codex_device_login(dir.as_deref());
+        self.forget_login(id);
+        result
     }
 
     /// Point a Codex ACP config at one Account's home and do not require a
@@ -324,6 +334,7 @@ impl CodexAgentService {
             return Err("That Codex account does not exist".to_string());
         }
         self.forget_usage(account_id);
+        self.forget_login(account_id);
         let home = if account_id == BUILTIN_ACCOUNT_ID {
             None
         } else {
@@ -338,6 +349,8 @@ impl CodexAgentService {
                 return Err("Could not create the Codex home folder".to_string());
             }
         }
+        let env = super::launch_env::LaunchEnv::read(&config.env);
+        self.use_managed_install(config, &env).await;
         strip_api_credentials(&mut config.env);
         config.env.insert(
             super::STRIP_CODEX_API_CREDENTIALS.to_string(),

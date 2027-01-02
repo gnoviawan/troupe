@@ -3,6 +3,12 @@
 use super::*;
 
 impl AcpManager {
+    /// Whether [`Self::import_session_history`] reads the history without
+    /// opening the session, so that there is nothing to close afterwards.
+    pub(crate) fn imports_without_opening(&self, agent_id: &AgentId) -> bool {
+        self.reads_history(agent_id)
+    }
+
     /// `session/load` that records the history the agent replays as durable
     /// records of `session_id`, instead of dropping it. The session must have a
     /// durable writer (it is registered with the session store). The reopen
@@ -17,6 +23,9 @@ impl AcpManager {
         cwd: String,
         additional_directories: Vec<String>,
     ) -> Result<SessionReopenOutcome, String> {
+        if self.reads_history(agent_id) {
+            return self.import_by_read(agent_id, session_id, cwd).await;
+        }
         let outcome = self
             .load_session_with(
                 agent_id,

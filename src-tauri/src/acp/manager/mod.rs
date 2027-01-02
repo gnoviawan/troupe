@@ -67,6 +67,7 @@ use crate::crew::host_tools::only_the_hosts;
 use crate::web::EventSink;
 
 mod ask_rules;
+mod auth_status;
 mod briefing;
 mod chat_mcp;
 mod command_loop;
@@ -76,6 +77,7 @@ mod gates;
 mod activity;
 pub(crate) use activity::{ParentActivity, ParentActivitySource};
 mod close;
+mod codex_removal;
 mod discard_empty;
 mod exit;
 pub(crate) use gates::{
@@ -97,6 +99,7 @@ pub use launch::{AgentLaunch, LaunchRecipe};
 mod import_steps;
 mod child_requests;
 mod native_subagents;
+mod outliving;
 mod option_restore;
 mod claude_commands;
 mod claude_setup;
@@ -115,16 +118,22 @@ mod project_binding;
 mod prompt_suggestions;
 #[cfg(test)]
 mod prompt_suggestions_tests;
+mod codex_quota_error;
 mod quota;
 mod claude_status;
 pub(crate) use claude_status::EVENT_CLAUDE_USAGE_UPDATE;
 mod reopen;
 mod reopen_gate;
+mod session_ext;
+pub(crate) use session_ext::{is_final_refusal, tagged_reopen_error, NotReopened, ReopenCall};
 #[cfg(test)]
 mod wire_error_props_tests;
 pub use reopen_gate::HostMove;
 pub use discard_empty::EmptyChatDiscard;
 mod sign_in;
+pub(crate) mod auth_cancel;
+pub(crate) use auth_cancel::AUTH_CANCELLED;
+mod codex_gateway;
 mod spawn_error;
 mod steer;
 pub use steer::SteerResult;
@@ -178,6 +187,10 @@ mod vendor_loop_tests;
 #[cfg(test)]
 mod opencode_composer_loop_tests;
 #[cfg(test)]
+mod codex_contract_tests;
+#[cfg(test)]
+mod codex_vendor_loop_tests;
+#[cfg(test)]
 mod claude_wire_loop_tests;
 #[cfg(test)]
 mod opencode_tools_loop_tests;
@@ -186,7 +199,11 @@ mod background_commands_tests;
 #[cfg(test)]
 mod legacy_model_switch_tests;
 #[cfg(test)]
+mod native_messages_tests;
+#[cfg(test)]
 mod native_subagents_loop_tests;
+#[cfg(test)]
+mod outliving_loop_tests;
 #[cfg(test)]
 mod native_subagents_tests;
 #[cfg(test)]
@@ -269,6 +286,8 @@ pub struct SessionCreationContext {
     /// promoted to a durable chat later via `promote_session` without losing
     /// the plan tool. Meaningless for non-ephemeral sessions (always injected).
     pub promotable: bool,
+    /// An ephemeral session that never becomes a chat (`session_ext`).
+    pub throwaway: bool,
     /// Set by the subagent orchestrator: this session is an orchestrated
     /// child, routed under the chat named by the origin. The driver seeds
     /// the child route from it inside `session/new`, so the child's
@@ -370,6 +389,7 @@ enum AcpCommand {
         home_chat: Option<std::path::PathBuf>,
         started_by: Option<String>,
         quota_probe: bool,
+        throwaway: bool,
         ask_rules: AskRules,
         initial: InitialOptions,
         reply: oneshot::Sender<Result<NewSessionOutcome, String>>,
@@ -598,6 +618,7 @@ enum AcpCommand {
         content: Option<serde_json::Map<String, Value>>,
         reply: oneshot::Sender<Result<(), String>>,
     },
+    SessionExt(session_ext::Job),
     /// Ask the driver thread to wind down its connection and exit.
     Shutdown,
 }
@@ -1146,14 +1167,16 @@ impl AcpManager {
         self.codex_agent
             .prepare_sign_in_config(&mut config, account_id)
             .await?;
-        self.spawn_with_sinks(
-            config,
-            false,
-            self.sinks.clone(),
-            command_id,
-            SubagentSessions::Advertise,
-        )
-        .await
+        let outcome = self
+            .spawn_with_sinks(
+                config,
+                false,
+                self.sinks.clone(),
+                command_id,
+                SubagentSessions::Advertise,
+            )
+            .await?;
+        self.admit_codex_sign_in(outcome, account_id).await
     }
 
     /// Spawn an ACP agent: launch the subprocess, complete `initialize`, and
@@ -1203,6 +1226,7 @@ impl AcpManager {
                 antigravity,
             },
         );
+        self.admit_codex_agent(&outcome.agent_id).await?;
         Ok(outcome)
     }
 
@@ -1301,6 +1325,7 @@ impl AcpManager {
         // It spends the same Account's limits as a chat's own agent.
         self.codex_agent.note_live_agent(&outcome.agent_id, &codex);
         claude_status::bind_private(&outcome.agent_id, &claude);
+        self.admit_codex_agent(&outcome.agent_id).await?;
         Ok(outcome)
     }
 
@@ -1943,6 +1968,7 @@ impl AcpManager {
         // depth setting allows, and its own tool calls route through the
         // same host.
         let recipe_mcp = mcp_servers.clone();
+        let throwaway = session_ext::is_throwaway(&context);
         let recipe_cwd = cwd.clone();
         let recipe_directories = context.additional_directories.clone();
         let inject_host_tools =
@@ -2002,6 +2028,7 @@ impl AcpManager {
                 home_chat: context.home_chat,
                 started_by: context.started_by,
                 quota_probe: context.quota_probe,
+                throwaway,
                 ask_rules,
                 initial: context.initial_options.for_agent(&caps),
                 reply,
@@ -2169,6 +2196,7 @@ impl AcpManager {
             );
             self.close_left_copies(agent_id, &session_id, left).await;
         }
+        self.note_reopen_outcome(agent_id, &session_key, &outcome);
         outcome
     }
 
@@ -2356,6 +2384,7 @@ impl AcpManager {
             );
             self.close_left_copies(agent_id, &session_id, left).await;
         }
+        self.note_reopen_outcome(agent_id, &session_key, &outcome);
         outcome
     }
 
@@ -2449,7 +2478,9 @@ impl AcpManager {
         let caps = self.capabilities(agent_id)?;
         gate_logout(&caps)?;
         let tx = self.command_tx(agent_id)?;
-        send_command(&tx, |reply| AcpCommand::Logout { reply }).await
+        let managed = self.is_managed_codex(agent_id);
+        let result = send_command(&tx, |reply| AcpCommand::Logout { reply }).await;
+        self.codex_login_settled(agent_id, managed, result)
     }
 
     /// Close a session. Gated on the agent's `sessionCapabilities.close`.
@@ -2713,7 +2744,9 @@ impl AcpManager {
         .await;
         // The driver resolved every parked approval and question of the session
         // as cancelled before it replied, whatever the reply says.
-        self.release_session_tickets(&cancelled_session, Some(agent_id));
+        for relay in self.sinks.iter().filter_map(|sink| sink.as_ws_relay()) {
+            relay.release_stopped_tickets(&cancelled_session, agent_id);
+        }
         result.map(|_| ())
     }
 
@@ -3085,12 +3118,14 @@ impl AcpManager {
         credential: Option<AuthCredential>,
     ) -> Result<(), String> {
         let tx = self.command_tx(agent_id)?;
-        send_command(&tx, |reply| AcpCommand::Authenticate {
+        let managed = self.is_managed_codex(agent_id);
+        let result = send_command(&tx, |reply| AcpCommand::Authenticate {
             method_id,
             credential,
             reply,
         })
-        .await
+        .await;
+        self.codex_login_settled(agent_id, managed, result)
     }
 
     /// Complete a pending elicitation. `action` is `accept`, `decline`, or `cancel`.
@@ -3125,7 +3160,8 @@ impl AcpManager {
         if !self.agents.lock().contains_key(agent_id) {
             return Err(format!("unknown agent: {agent_id}"));
         }
-        crate::acp::browser_shim::deliver_auth_redirect(&url).await
+        let result = crate::acp::browser_shim::deliver_auth_redirect(&url).await;
+        self.codex_login_settled(agent_id, self.is_managed_codex(agent_id), result)
     }
 
     /// Kill an agent: stop its driver thread and join it. Idempotent. Every

@@ -284,6 +284,8 @@ pub(super) fn native_skills(
                 .get_key_value(name)
                 .filter(|_| cursor_reads(path))
                 .map(|(command, _)| command.as_str()),
+            // `codex_skills` sends Codex's own mentions.
+            Vendor::Codex => None,
         };
         match known {
             Some(command) => native.push(format!("/{command}")),

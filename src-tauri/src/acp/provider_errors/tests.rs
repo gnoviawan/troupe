@@ -388,3 +388,25 @@ fn wire_codes_match_the_reserved_ws_codes() {
         WsErrorCode::ProviderRequestRejected.as_str()
     );
 }
+
+/// The ACP quota error code, which codex-acp 2.14+ answers a spent plan with.
+#[test]
+fn the_acp_quota_code_is_a_quota_failure_whatever_it_says() {
+    for detail in [
+        rpc(-32003, "Your organization reached its spend cap.", None),
+        rpc(
+            -32003,
+            "Try again later.",
+            Some(
+                json!({ "poolId": "codex", "meterId": "primary", "resetsAt": "2099-01-01T00:00:00.000Z" }),
+            ),
+        ),
+    ] {
+        assert_eq!(
+            classify_provider_error(&detail),
+            Some(ProviderErrorKind::QuotaExceeded),
+            "{}",
+            detail.message
+        );
+    }
+}

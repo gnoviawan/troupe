@@ -9,23 +9,30 @@ use std::path::Path;
 use std::time::Duration;
 
 /// Shared directories. A missing one is created in the shared home first, so
-/// an Account never grows a private copy that diverges from the others.
-pub const SHARED_DIRS: &[&str] = &["sessions", "archived_sessions"];
+/// an Account never grows a private copy that diverges from the others. Codex
+/// writes `skills/.system` on start and `rules` when a command is approved.
+pub const SHARED_DIRS: &[&str] = &["sessions", "archived_sessions", "skills", "rules"];
 
 /// Shared directories that are linked only when the shared home already has
 /// them. Troupe does not create these.
-pub const OPTIONAL_DIRS: &[&str] = &["prompts", "skills", "rules"];
+pub const OPTIONAL_DIRS: &[&str] = &["prompts", "agents"];
 
 /// Shared files. A missing one is skipped: a link to a missing target would
 /// make the Account write a file that the shared home does not have.
-pub const SHARED_FILES: &[&str] = &["config.toml", "AGENTS.md"];
+pub const SHARED_FILES: &[&str] = &[
+    "config.toml",
+    "AGENTS.md",
+    "AGENTS.override.md",
+    "hooks.json",
+];
 
 /// Files that stay per Account. Never linked.
 pub const PRIVATE_FILES: &[&str] = &["auth.json"];
 
 /// Link every shared entry of `shared` into `account`. Existing correct links
 /// are kept, wrong links are replaced, and real files or directories that
-/// Codex already wrote in `account` are left alone (never deleted).
+/// Codex already wrote in `account` are left alone (never deleted), except
+/// the directories [`migrate_or_leave`] moves into the shared home.
 /// Returns the number of entries that could not be linked.
 pub fn ensure_links(shared: &Path, account: &Path) -> io::Result<usize> {
     // A relative symlink target is resolved from the link's directory, not the
@@ -35,10 +42,14 @@ pub fn ensure_links(shared: &Path, account: &Path) -> io::Result<usize> {
     fs::create_dir_all(account)?;
     // `auth.json` is private. A shared name that also appears here would copy
     // a login into every Account.
-    if PRIVATE_FILES.iter().any(|name| {
-        SHARED_DIRS.contains(name) || OPTIONAL_DIRS.contains(name) || SHARED_FILES.contains(name)
-    }) {
+    if SHARED_DIRS
+        .iter()
+        .chain(OPTIONAL_DIRS)
+        .chain(SHARED_FILES)
+        .any(|name| is_private(name))
+    {
         log::error!("[codex-accounts] a private file is listed as shared");
+        return Err(io::Error::other("a private file is listed as shared"));
     }
     let mut failed = 0;
     for name in SHARED_DIRS {
@@ -53,6 +64,11 @@ pub fn ensure_links(shared: &Path, account: &Path) -> io::Result<usize> {
         }
         if !link_entry(&target, &account.join(name), name, true) {
             failed += 1;
+            continue;
+        }
+        #[cfg(unix)]
+        if *name == "skills" {
+            super::skills_migration::finish_interrupted(&target, account);
         }
     }
     for name in OPTIONAL_DIRS {
@@ -74,6 +90,12 @@ pub fn ensure_links(shared: &Path, account: &Path) -> io::Result<usize> {
         }
     }
     Ok(failed)
+}
+
+/// Logins and Codex databases stay per Account.
+fn is_private(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    PRIVATE_FILES.contains(&name.as_str()) || name.contains("sqlite") || name.starts_with("auth")
 }
 
 /// `shared` when it is already absolute, otherwise `shared` joined to the
@@ -162,20 +184,26 @@ fn link_points_to(link: &Path, target: &Path) -> bool {
 
 /// A real file or directory Codex already wrote where a link belongs.
 ///
-/// On Unix the entry is always left alone (the `symlink` path never fails, so a
-/// real entry is user data we must not touch). On Windows a privately created
+/// On Unix a private `skills` directory moves into the shared one, because
+/// Codex itself creates it. Every other entry is left alone (the `symlink`
+/// path never fails, so a real entry is user data we must not touch). On Windows a privately created
 /// shared *directory* means an earlier `symlink_dir` failed for lack of the
 /// symlink privilege, so its contents are merged into the shared directory and
 /// it is replaced with a privilege-free junction. Returns `true` only when the
 /// entry ends up linked.
 #[cfg(unix)]
 fn migrate_or_leave(
-    _target: &Path,
-    _link: &Path,
+    target: &Path,
+    link: &Path,
     name: &str,
-    _is_dir: bool,
-    _meta: &fs::Metadata,
+    is_dir: bool,
+    meta: &fs::Metadata,
 ) -> bool {
+    if name == "skills" && is_dir && meta.is_dir() {
+        if let Some(account) = link.parent() {
+            return super::skills_migration::migrate(target, account);
+        }
+    }
     log::warn!("[codex-accounts] shared entry {name} is a real file; leaving it");
     false
 }
@@ -311,8 +339,7 @@ fn restore_private_dir(backup: &Path, private: &Path, name: &str) {
 }
 
 /// `<name>.migrating`, or the first free `<name>.migrating-N`, in `account`.
-#[cfg_attr(not(windows), allow(dead_code))]
-fn free_migrating_name(account: &Path, name: &str) -> Option<std::path::PathBuf> {
+pub(super) fn free_migrating_name(account: &Path, name: &str) -> Option<std::path::PathBuf> {
     (1..=100u32)
         .map(|attempt| {
             if attempt == 1 {
@@ -328,7 +355,6 @@ fn free_migrating_name(account: &Path, name: &str) -> Option<std::path::PathBuf>
 /// reparse point) whose parent is `account`, compared as canonical paths. Run
 /// before anything is deleted so a delete can never follow a link out of the
 /// account directory.
-#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn ensure_real_dir_under(path: &Path, account: &Path) -> io::Result<()> {
     let meta = fs::symlink_metadata(path)?;
     if meta.file_type().is_symlink() || !meta.is_dir() {
@@ -368,8 +394,7 @@ pub(crate) fn ensure_real_dir_under(path: &Path, account: &Path) -> io::Result<(
 /// not reliably refused on Windows either (Node opens files with
 /// `FILE_SHARE_DELETE`), so do not count on the delete failing. An unreadable
 /// entry counts as in use, to err on the side of not migrating.
-#[cfg_attr(not(windows), allow(dead_code))]
-fn recently_modified(dir: &Path, window: Duration) -> bool {
+pub(super) fn recently_modified(dir: &Path, window: Duration) -> bool {
     let Ok(entries) = fs::read_dir(dir) else {
         return true;
     };
@@ -502,7 +527,7 @@ fn keep_conflicting_file(from: &Path, existing: &Path) -> io::Result<()> {
 const MAX_BACKUP_NAMES: u32 = 1000;
 
 /// Whether the two files hold the same bytes, compared in chunks.
-fn same_content(a: &Path, b: &Path) -> io::Result<bool> {
+pub(super) fn same_content(a: &Path, b: &Path) -> io::Result<bool> {
     if fs::metadata(a)?.len() != fs::metadata(b)?.len() {
         return Ok(false);
     }
@@ -564,3 +589,7 @@ fn remove_link(link: &Path, is_dir: bool) -> io::Result<()> {
         fs::remove_file(link)
     }
 }
+
+#[cfg(test)]
+#[path = "links_tests.rs"]
+mod tests;

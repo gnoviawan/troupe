@@ -25,6 +25,10 @@ pub(super) struct CreateSessionPayload {
     /// servers (additive).
     #[serde(default)]
     promotable: bool,
+    /// The ephemeral session never becomes a chat: the agent may leave it out
+    /// of its history.
+    #[serde(default)]
+    one_shot: bool,
     #[serde(default)]
     additional_directories: Vec<String>,
     /// Owning project. Optional: omitted → the host matches `cwd` against the
@@ -235,6 +239,7 @@ pub(super) async fn handle_create_session(
                 project_id: Some(project_id.clone()),
                 ephemeral: parsed.ephemeral,
                 promotable: parsed.promotable,
+                throwaway: parsed.one_shot,
                 additional_directories: parsed.additional_directories,
                 command_id,
                 quick_chat_id: prepared_quick.as_ref().map(|(chat_id, _)| chat_id.clone()),

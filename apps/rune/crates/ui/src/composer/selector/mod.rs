@@ -62,6 +62,8 @@ pub struct SignInView<'a> {
     pub agent_name: String,
     pub methods: Vec<AuthMethodView>,
     pub signing_in_method: Option<String>,
+    /// The running sign-in can be cancelled.
+    pub cancellable: bool,
     pub api_key_edit: &'a TextEdit,
     pub gateway_url_edit: &'a TextEdit,
     pub gateway_key_edit: &'a TextEdit,
@@ -72,6 +74,11 @@ pub struct SignInView<'a> {
 }
 
 impl SignInView<'_> {
+    /// The method that signs in to the account outside the picker.
+    fn account_method(&self) -> Option<&AuthMethodView> {
+        self.methods.iter().find(|m| m.kind == ACCOUNT_KIND)
+    }
+
     /// The methods a button runs: those the agent runs in place first, then a terminal's; each
     /// group keeps the agent's order (`byInPlaceFirst`).
     fn runnable(&self) -> Vec<&AuthMethodView> {
@@ -241,6 +248,8 @@ pub enum SelectorAct {
         config_id: String,
         method_id: String,
     },
+    /// Stop the sign-in that waits.
+    CancelSignIn { config_id: String },
     /// Show the inline Factory API key form.
     OpenFactoryKey { config_id: String },
     /// Validate and store the typed Factory key, then reconnect.

@@ -47,6 +47,7 @@ fn view(s: &S, cx: &mut Cx<S>) -> El {
             editor_slot: &|_| crate::editor::EditorSlot::Idle,
             terminal_closing: &|_| false,
             reload_blocked: &|_| None,
+            can_fork: &|id| id == "forkable",
             pop_out: true,
             dark: true,
             caption: 0.0,
@@ -387,5 +388,20 @@ fn open_in_new_window_requests_the_chats_own_window() {
     assert!(matches!(
         rt.state.ws.requests.as_slice(),
         [Request::PopOutChat { session_id }] if session_id == "s1"
+    ));
+}
+
+#[test]
+fn fork_this_chat_requests_a_fork_where_it_is_offered() {
+    let mut rt = fixture(
+        vec![json!({ "type": "agent-chat", "id": "chat-forkable", "sessionId": "forkable" })],
+        Vec::new(),
+        "chat-forkable",
+    );
+    secondary(&mut rt, &tab("chat-forkable"));
+    press(&mut rt, "tab-menu-chat-forkable-item1");
+    assert!(matches!(
+        rt.state.ws.requests.as_slice(),
+        [Request::ForkChat { session_id }] if session_id == "forkable"
     ));
 }

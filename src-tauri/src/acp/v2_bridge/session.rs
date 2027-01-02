@@ -15,6 +15,8 @@ pub(super) struct Session {
     /// The host opened it. The others are sub-agents.
     is_open: bool,
     is_replaying: bool,
+    /// `_session/read` tells its history. Nothing is open.
+    is_reading: bool,
     tool_calls: ToolCalls,
     terminals: Terminals,
     messages: Messages,
@@ -24,11 +26,26 @@ pub(super) struct Session {
 }
 
 impl Session {
+    /// A session whose history `_session/read` tells.
+    pub(super) fn reading() -> Self {
+        Self {
+            is_open: true,
+            is_replaying: true,
+            is_reading: true,
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn is_reading(&self) -> bool {
+        self.is_reading
+    }
+
     /// The host asked for it again. A replay tells its entities from the start.
     /// The answers of prompts that a close left open.
     pub(super) fn reopen(&mut self, replays: bool) -> Vec<Value> {
         self.is_open = true;
         self.is_replaying = replays;
+        self.is_reading = false;
         if replays {
             self.forget_entities();
         }
@@ -161,6 +178,8 @@ impl Session {
                 self.plan = None;
                 vec![json!({ "sessionUpdate": "plan", "entries": [] })]
             }
+            // The host looks up where to fork in a read.
+            "cursor_update" if self.is_reading => vec![Value::Object(update)],
             "replay_complete" => {
                 self.is_replaying = false;
                 Vec::new()

@@ -472,3 +472,43 @@ async fn a_resume_loaded_from_disk_survives_reopen_and_a_reap() {
     );
     let _ = host.acp.kill(&host.acp.list_agents()[0]).await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_reset_a_quota_error_names_schedules_the_resume() {
+    let Some(python) = find_python() else {
+        return;
+    };
+    let Some(host) = Host::start(&[("default", 100.0), ("Work", 100.0)], "Work", now_secs() + 3600)
+        .await
+    else {
+        return;
+    };
+    let (agent, session_id) = host.open_chat(python).await;
+    let said = now_secs() + 7200;
+    let iso = chrono::DateTime::from_timestamp(said, 0)
+        .unwrap()
+        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    host.prompt_and_leave(&agent, &session_id, &format!("codexlimit primary {iso}"));
+    let records = host
+        .log_until(&session_id, |records| !actions(records).is_empty())
+        .await;
+    assert_eq!(actions(&records)[0]["at"], said * 1000);
+    let _ = host.acp.kill(&agent).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_limit_from_an_older_adapter_still_moves_the_chat() {
+    let Some(python) = find_python() else {
+        return;
+    };
+    let Some(host) = Host::start(&[("default", 10.0), ("Work", 100.0)], "Work", now_secs() + 3600)
+        .await
+    else {
+        return;
+    };
+    let (agent, session_id) = host.open_chat(python).await;
+    host.prompt_and_leave(&agent, &session_id, "codexlimit-legacy");
+    let records = host.log_until(&session_id, has_home_chunk).await;
+    assert_eq!(actions(&records)[0]["action"], "switched");
+    let _ = host.acp.kill(&host.acp.list_agents()[0]).await;
+}

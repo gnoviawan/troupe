@@ -14,7 +14,7 @@ use crate::acp::session_persistence::SessionMetadata;
 
 /// The key under `capabilities._meta` that tells clients about forking. The
 /// typed capabilities have no place for `sessionCapabilities.fork`.
-const FORK_META_KEY: &str = "troupe/fork";
+pub(super) const FORK_META_KEY: &str = "troupe/fork";
 
 /// Note on `capabilities` what the raw `initialize` result offers for forking.
 pub(super) fn note_fork_support(capabilities: &mut AgentCapabilities, initialized: &Value) {
@@ -107,7 +107,7 @@ impl AcpManager {
 
     /// The launch of the chat's agent: the one it last ran with, else that of
     /// another agent of its kind in its project, else the one the host knows.
-    fn fork_config(
+    pub(super) fn fork_config(
         &self,
         chat: &SessionMetadata,
         owner: Option<&AgentId>,

@@ -375,7 +375,7 @@ describe('migrateRetiredCodexConfig', () => {
       ...base,
       args: ['-y', '@zed-industries/codex-acp']
     })
-    expect(next?.args[1]).toBe('@agentclientprotocol/codex-acp@2.16.1')
+    expect(next?.args[1]).toBe('@agentclientprotocol/codex-acp@2.18.0')
     expect(next?.env).toEqual({ OPENAI_API_KEY: 'sk-test' })
     expect(next?.allowTerminal).toBe(false)
   })
@@ -385,14 +385,14 @@ describe('migrateRetiredCodexConfig', () => {
       ...base,
       args: ['-y', '@agentclientprotocol/codex-acp']
     })
-    expect(next?.args[1]).toBe('@agentclientprotocol/codex-acp@2.16.1')
+    expect(next?.args[1]).toBe('@agentclientprotocol/codex-acp@2.18.0')
   })
 
   it('leaves a catalog pin unchanged', () => {
     expect(
       migrateRetiredCodexConfig({
         ...base,
-        args: ['-y', '@agentclientprotocol/codex-acp@2.16.1']
+        args: ['-y', '@agentclientprotocol/codex-acp@2.18.0']
       })
     ).toBeNull()
   })
