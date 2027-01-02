@@ -139,6 +139,13 @@ pub(crate) struct ReplayedTurn {
     turn: Turn,
 }
 
+#[cfg(test)]
+impl ReplayedTurn {
+    pub(super) fn text(&self) -> &str {
+        &self.turn.text
+    }
+}
+
 /// What a replay of one session showed.
 #[derive(Debug, Default)]
 pub(crate) struct Replay {

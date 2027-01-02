@@ -276,7 +276,7 @@ impl World {
         let mut adapter = Adapter::start(&launch).await.unwrap();
         let turns = adapter.read(&chat.0, &self.cwd).await.unwrap();
         adapter.stop().await;
-        let held: Vec<String> = turns.iter().map(|t| format!("{t:?}")).collect();
+        let held: Vec<String> = turns.iter().map(|t| t.text().to_string()).collect();
         println!("claude holds: {held:?}");
         held
     }
@@ -368,7 +368,7 @@ async fn the_real_adapter_forks_at_the_end_and_before_a_message() {
     w.say(&agent, &chat, "t9", &["/compact"]).await;
     w.say(&agent, &chat, "t10", &["foxtrot question"]).await;
     w.say(&agent, &chat, "t11", &["golf question"]).await;
-    w.claude_holds(&chat).await;
+    assert_eq!(w.claude_holds(&chat).await.len(), 8);
     let after = w.fork(&chat, Some("t11")).await.unwrap();
     assert_eq!(w.turns(&after).await.last().unwrap(), "t10");
     let held = w.claude_holds(&after).await;

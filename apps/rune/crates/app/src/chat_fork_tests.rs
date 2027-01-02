@@ -186,8 +186,16 @@ fn a_quick_chat_forks_into_the_quick_view() {
 fn the_phone_offers_both_in_its_sheets() {
     let mut rt = phone();
     assert!(!present(&rt, "message-fork-turn:2"));
+    tap(&mut rt, "message-more-turn:2");
+    change(&mut rt, |_| {});
+    assert!(present(&rt, "message-sheet-edit"));
+    tap(&mut rt, "message-sheet-fork");
+    assert_eq!(forks(&rt.state)[0]["beforeMessageId"], "turn:2");
     change(&mut rt, |s| s.overlays.open(MORE));
-    assert!(present(&rt, "more-fork-chat"));
+    assert!(present(&rt, "more-fork-chat-row"), "a blocked row says why");
+    refuse(&mut rt, "FORK_FAILED", "no");
+    assert!(!present(&rt, "more-fork-chat-row") && present(&rt, "more-fork-chat"));
+
     change(&mut rt, |s| {
         s.close(MORE);
         s.overlays.open(crate::DRAWER);
@@ -196,17 +204,7 @@ fn the_phone_offers_both_in_its_sheets() {
         s.overlays.open(RECENTS);
     });
     tap(&mut rt, "recents-fork");
-    assert_eq!(forks(&rt.state).len(), 1);
-    change(&mut rt, |s| s.overlays.open(MORE));
-    assert!(present(&rt, "more-fork-chat-row"), "a blocked row says why");
-    change(&mut rt, |s| s.close(MORE));
-    refuse(&mut rt, "FORK_FAILED", "no");
-
-    tap(&mut rt, "message-more-turn:2");
-    change(&mut rt, |_| {});
-    assert!(present(&rt, "message-sheet-edit"));
-    tap(&mut rt, "message-sheet-fork");
-    assert_eq!(forks(&rt.state)[1]["beforeMessageId"], "turn:2");
+    assert_eq!(forks(&rt.state)[1], json!({ "sessionId": CHAT }));
     answer(&mut rt, WsRequestType::ForkSession, entry("fork-1"));
     assert!(!rt.state.overlays.is_open(crate::DRAWER));
     assert_eq!(active(&rt.state).as_deref(), Some("fork-1"));

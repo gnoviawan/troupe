@@ -129,6 +129,12 @@ pub(crate) async fn host() -> Option<Host> {
     Some(host)
 }
 
+/// What the shared spawn path saves; this fixture has no automation service.
+fn remember_agent(host: &Host) {
+    use crate::automation::agents::{AgentRegistry, FILE_NAME};
+    AgentRegistry::open(host.state().join(FILE_NAME)).record(&host.mock_agent_config(&[]));
+}
+
 /// What the mock adapters were sent, in order.
 pub(crate) fn requests(host: &Host, method: &str) -> Vec<Value> {
     let file = std::path::Path::new(&host.cwd()).join("requests");
@@ -277,6 +283,7 @@ async fn a_whole_fork_waits_for_the_reply_and_works_on_a_stopped_chat() {
     let early = fork(&host, &source, Some("two")).await.unwrap();
     assert_eq!(said(&host, &early.session_id).await, ["one"]);
     host.acp.kill(&agent).await.unwrap();
+    remember_agent(&host);
 
     let whole = fork(&host, &source, None).await.unwrap();
     assert_eq!(said(&host, &whole.session_id).await, ["one", "two", "hang"]);
@@ -305,8 +312,7 @@ async fn a_chat_from_before_a_restart_forks_with_the_known_agent() {
         fork(&host, &source, None).await.unwrap_err(),
         ForkError::Refused("Open this chat once, then fork it.")
     );
-    use crate::automation::agents::{AgentRegistry, FILE_NAME};
-    AgentRegistry::open(host.state().join(FILE_NAME)).record(&host.mock_agent_config(&[]));
+    remember_agent(&host);
     let made = fork(&host, &source, None).await.unwrap();
     assert_eq!(said(&host, &made.session_id).await, ["one"]);
 }

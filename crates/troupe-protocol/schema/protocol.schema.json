@@ -72,11 +72,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "protocolVersion",
-        "deviceId",
-        "clientInstanceId"
-      ],
+      "required": ["protocolVersion", "deviceId", "clientInstanceId"],
       "type": "object"
     },
     "AcpAuthenticateReply": {
@@ -125,12 +121,7 @@
           "type": "integer"
         }
       },
-      "required": [
-        "turnTimeoutMs",
-        "promptInactivityTimeoutMs",
-        "pingIntervalMs",
-        "pongTimeoutMs"
-      ],
+      "required": ["turnTimeoutMs", "promptInactivityTimeoutMs", "pingIntervalMs", "pongTimeoutMs"],
       "type": "object"
     },
     "AddProjectPayload": {
@@ -153,12 +144,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "id",
-        "name",
-        "path",
-        "color"
-      ],
+      "required": ["id", "name", "path", "color"],
       "type": "object"
     },
     "AgentBackgroundCommands": {
@@ -179,10 +165,7 @@
           "type": "object"
         }
       },
-      "required": [
-        "revision",
-        "sessions"
-      ],
+      "required": ["revision", "sessions"],
       "type": "object"
     },
     "AgentCapabilities": {
@@ -243,10 +226,7 @@
         },
         "payload": true
       },
-      "required": [
-        "event",
-        "payload"
-      ],
+      "required": ["event", "payload"],
       "type": "object"
     },
     "AgentsWatchEvent": {
@@ -300,14 +280,7 @@
           "type": "integer"
         }
       },
-      "required": [
-        "version",
-        "hostId",
-        "publicSpki",
-        "nonce",
-        "expiresAt",
-        "carrier"
-      ],
+      "required": ["version", "hostId", "publicSpki", "nonce", "expiresAt", "carrier"],
       "type": "object"
     },
     "AuthDevice": {
@@ -322,11 +295,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "id",
-        "approval",
-        "access"
-      ],
+      "required": ["id", "approval", "access"],
       "type": "object"
     },
     "AuthHost": {
@@ -346,12 +315,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "id",
-        "displayName",
-        "publicSpki",
-        "generation"
-      ],
+      "required": ["id", "displayName", "publicSpki", "generation"],
       "type": "object"
     },
     "BackgroundCommand": {
@@ -364,9 +328,7 @@
               "type": "string"
             }
           },
-          "required": [
-            "state"
-          ],
+          "required": ["state"],
           "type": "object"
         },
         {
@@ -381,19 +343,13 @@
               "type": "string"
             }
           },
-          "required": [
-            "state",
-            "endedAtMs"
-          ],
+          "required": ["state", "endedAtMs"],
           "type": "object"
         }
       ],
       "properties": {
         "command": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": ["string", "null"]
         },
         "startedAtMs": {
           "description": "Wall clock when the tool call first appeared.",
@@ -409,12 +365,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "toolCallId",
-        "title",
-        "command",
-        "startedAtMs"
-      ],
+      "required": ["toolCallId", "title", "command", "startedAtMs"],
       "type": "object"
     },
     "BackgroundCommandList": {
@@ -432,10 +383,7 @@
           "type": "integer"
         }
       },
-      "required": [
-        "revision",
-        "commands"
-      ],
+      "required": ["revision", "commands"],
       "type": "object"
     },
     "CancelPromptPayload": {
@@ -452,18 +400,12 @@
           "type": "string"
         }
       },
-      "required": [
-        "agentId",
-        "sessionId"
-      ],
+      "required": ["agentId", "sessionId"],
       "type": "object"
     },
     "CanvasLeaseLostReason": {
       "description": "Why a renderer lost its canvas mount.",
-      "enum": [
-        "takenOver",
-        "evicted"
-      ],
+      "enum": ["takenOver", "evicted"],
       "type": "string"
     },
     "ChatActivityRecord": {
@@ -479,10 +421,7 @@
         },
         "projectId": {
           "description": "The project the session was created in; `null` when the host has no\npersisted record of it.",
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": ["string", "null"]
         },
         "turnEnd": {
           "anyOf": [
@@ -499,12 +438,7 @@
           "type": "boolean"
         }
       },
-      "required": [
-        "busy",
-        "needsYou",
-        "unread",
-        "turnEnd"
-      ],
+      "required": ["busy", "needsYou", "unread", "turnEnd"],
       "type": "object"
     },
     "ChatActivityWatchDelta": {
@@ -520,10 +454,7 @@
         },
         "projectId": {
           "description": "The project the session was created in; `null` when the host has no\npersisted record of it.",
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": ["string", "null"]
         },
         "sessionId": {
           "type": "string"
@@ -543,13 +474,7 @@
           "type": "boolean"
         }
       },
-      "required": [
-        "sessionId",
-        "busy",
-        "needsYou",
-        "unread",
-        "turnEnd"
-      ],
+      "required": ["sessionId", "busy", "needsYou", "unread", "turnEnd"],
       "type": "object"
     },
     "ChatActivityWatchState": {
@@ -562,9 +487,7 @@
           "type": "object"
         }
       },
-      "required": [
-        "sessions"
-      ],
+      "required": ["sessions"],
       "type": "object"
     },
     "ChatAsk": {
@@ -592,10 +515,7 @@
           "items": {
             "$ref": "#/$defs/ChatAskOption"
           },
-          "type": [
-            "array",
-            "null"
-          ]
+          "type": ["array", "null"]
         },
         "requestId": {
           "description": "The id the answer names; the `questionId` of a question.",
@@ -613,10 +533,7 @@
         },
         "tool": {
           "description": "The ACP tool kind of a permission.",
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": ["string", "null"]
         }
       },
       "required": [
@@ -634,12 +551,7 @@
     },
     "ChatAskKind": {
       "description": "What a chat waits for: an approval, a question, a form to fill in or\nthe install of an MCP server.",
-      "enum": [
-        "permission",
-        "question",
-        "form",
-        "install"
-      ],
+      "enum": ["permission", "question", "form", "install"],
       "type": "string"
     },
     "ChatAskOption": {
@@ -656,11 +568,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "optionId",
-        "name",
-        "kind"
-      ],
+      "required": ["optionId", "name", "kind"],
       "type": "object"
     },
     "ChatDetails": {
@@ -707,12 +615,7 @@
           ]
         }
       },
-      "required": [
-        "ask",
-        "step",
-        "failure",
-        "last"
-      ],
+      "required": ["ask", "step", "failure", "last"],
       "type": "object"
     },
     "ChatDetailsWatchDelta": {
@@ -762,13 +665,7 @@
           ]
         }
       },
-      "required": [
-        "sessionId",
-        "ask",
-        "step",
-        "failure",
-        "last"
-      ],
+      "required": ["sessionId", "ask", "step", "failure", "last"],
       "type": "object"
     },
     "ChatDetailsWatchState": {
@@ -781,9 +678,7 @@
           "type": "object"
         }
       },
-      "required": [
-        "sessions"
-      ],
+      "required": ["sessions"],
       "type": "object"
     },
     "ChatFailure": {
@@ -791,19 +686,13 @@
       "properties": {
         "code": {
           "description": "The stable `providerCode` of a provider refusal.",
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": ["string", "null"]
         },
         "text": {
           "type": "string"
         }
       },
-      "required": [
-        "text",
-        "code"
-      ],
+      "required": ["text", "code"],
       "type": "object"
     },
     "ChatHistoryWatchDelta": {
@@ -821,9 +710,7 @@
         },
         "payload": true
       },
-      "required": [
-        "changed"
-      ],
+      "required": ["changed"],
       "type": "object"
     },
     "ChatLastLine": {
@@ -840,10 +727,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "text",
-        "files"
-      ],
+      "required": ["text", "files"],
       "type": "object"
     },
     "ChatReadMark": {
@@ -862,10 +746,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "sessionId",
-        "seq"
-      ],
+      "required": ["sessionId", "seq"],
       "type": "object"
     },
     "ChatReadMarkReply": {
@@ -883,10 +764,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "sessionId",
-        "seq"
-      ],
+      "required": ["sessionId", "seq"],
       "type": "object"
     },
     "ChatStep": {
@@ -904,17 +782,10 @@
         },
         "tool": {
           "description": "The ACP tool kind; `null` for a plan step.",
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": ["string", "null"]
         }
       },
-      "required": [
-        "text",
-        "tool",
-        "since"
-      ],
+      "required": ["text", "tool", "since"],
       "type": "object"
     },
     "ChatTurnEnd": {
@@ -929,10 +800,7 @@
           "type": "integer"
         }
       },
-      "required": [
-        "seq",
-        "logEpoch"
-      ],
+      "required": ["seq", "logEpoch"],
       "type": "object"
     },
     "ConnectLinkStatus": {
@@ -1016,26 +884,17 @@
           "type": "string"
         }
       },
-      "required": [
-        "sessionId"
-      ],
+      "required": ["sessionId"],
       "type": "object"
     },
     "DeviceAccess": {
       "description": "Access a trusted device holds on the host.",
-      "enum": [
-        "view-only",
-        "full-control"
-      ],
+      "enum": ["view-only", "full-control"],
       "type": "string"
     },
     "DeviceApproval": {
       "description": "Approval state of a device in the host registry.",
-      "enum": [
-        "pending",
-        "approved",
-        "rejected"
-      ],
+      "enum": ["pending", "approved", "rejected"],
       "type": "string"
     },
     "DeviceApprovedEvent": {
@@ -1048,10 +907,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "deviceId",
-        "access"
-      ],
+      "required": ["deviceId", "access"],
       "type": "object"
     },
     "DeviceAuthCapabilities": {
@@ -1064,10 +920,7 @@
           "type": "boolean"
         }
       },
-      "required": [
-        "write",
-        "hostLocal"
-      ],
+      "required": ["write", "hostLocal"],
       "type": "object"
     },
     "DeviceAuthStatus": {
@@ -1083,11 +936,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "deviceId",
-        "approval",
-        "access"
-      ],
+      "required": ["deviceId", "approval", "access"],
       "type": "object"
     },
     "DeviceAuthenticatePayload": {
@@ -1138,11 +987,7 @@
           "type": "integer"
         }
       },
-      "required": [
-        "protocolVersion",
-        "version",
-        "clientInstanceId"
-      ],
+      "required": ["protocolVersion", "version", "clientInstanceId"],
       "type": "object"
     },
     "DeviceAuthenticateReply": {
@@ -1195,12 +1040,7 @@
           "type": "integer"
         }
       },
-      "required": [
-        "version",
-        "host",
-        "device",
-        "capabilities"
-      ],
+      "required": ["version", "host", "device", "capabilities"],
       "type": "object"
     },
     "DeviceEnrolledEvent": {
@@ -1222,23 +1062,12 @@
           "type": "string"
         }
       },
-      "required": [
-        "deviceId",
-        "name",
-        "platform",
-        "access",
-        "approval"
-      ],
+      "required": ["deviceId", "name", "platform", "access", "approval"],
       "type": "object"
     },
     "DeviceOrigin": {
       "description": "How a device entered the host trust registry. `paired` is the default\nand is omitted on the wire so older clients can read new projections.",
-      "enum": [
-        "paired",
-        "legacy-enrolled",
-        "connect",
-        "compat"
-      ],
+      "enum": ["paired", "legacy-enrolled", "connect", "compat"],
       "type": "string"
     },
     "DevicePairedEvent": {
@@ -1254,9 +1083,7 @@
           "type": "boolean"
         }
       },
-      "required": [
-        "device"
-      ],
+      "required": ["device"],
       "type": "object"
     },
     "DevicePublic": {
@@ -1327,9 +1154,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "deviceId"
-      ],
+      "required": ["deviceId"],
       "type": "object"
     },
     "DeviceSetCanApprovePayload": {
@@ -1343,10 +1168,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "deviceId",
-        "canApprove"
-      ],
+      "required": ["deviceId", "canApprove"],
       "type": "object"
     },
     "DevicesApprovePayload": {
@@ -1363,11 +1185,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "deviceId",
-        "approvalCode",
-        "access"
-      ],
+      "required": ["deviceId", "approvalCode", "access"],
       "type": "object"
     },
     "DevicesForgetPayload": {
@@ -1378,9 +1196,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "deviceId"
-      ],
+      "required": ["deviceId"],
       "type": "object"
     },
     "DevicesForgetReply": {
@@ -1394,10 +1210,7 @@
           "type": "boolean"
         }
       },
-      "required": [
-        "deviceId",
-        "forgotten"
-      ],
+      "required": ["deviceId", "forgotten"],
       "type": "object"
     },
     "DevicesListPayload": {
@@ -1420,9 +1233,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "deviceId"
-      ],
+      "required": ["deviceId"],
       "type": "object"
     },
     "DevicesRejectReply": {
@@ -1436,10 +1247,7 @@
           "type": "boolean"
         }
       },
-      "required": [
-        "deviceId",
-        "rejected"
-      ],
+      "required": ["deviceId", "rejected"],
       "type": "object"
     },
     "DevicesRequestChangesPayload": {
@@ -1457,10 +1265,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "deviceId",
-        "approvalCode"
-      ],
+      "required": ["deviceId", "approvalCode"],
       "type": "object"
     },
     "DevicesRestorePayload": {
@@ -1471,9 +1276,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "deviceId"
-      ],
+      "required": ["deviceId"],
       "type": "object"
     },
     "DevicesRevokePayload": {
@@ -1484,9 +1287,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "deviceId"
-      ],
+      "required": ["deviceId"],
       "type": "object"
     },
     "DevicesRevokeReply": {
@@ -1500,10 +1301,7 @@
           "type": "boolean"
         }
       },
-      "required": [
-        "deviceId",
-        "revoked"
-      ],
+      "required": ["deviceId", "revoked"],
       "type": "object"
     },
     "DevicesSetAccessPayload": {
@@ -1517,10 +1315,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "deviceId",
-        "access"
-      ],
+      "required": ["deviceId", "access"],
       "type": "object"
     },
     "EnsureGithubRepoReply": {
@@ -1551,12 +1346,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "projectId",
-        "projectName",
-        "projectPath",
-        "cloned"
-      ],
+      "required": ["projectId", "projectName", "projectPath", "cloned"],
       "type": "object"
     },
     "EnsureGithubRepoRequest": {
@@ -1580,10 +1370,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "repoFullName",
-        "createWorktree"
-      ],
+      "required": ["repoFullName", "createWorktree"],
       "type": "object"
     },
     "EphemeralGithubCloneToken": {
@@ -1598,10 +1385,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "token",
-        "expiresAtMs"
-      ],
+      "required": ["token", "expiresAtMs"],
       "type": "object"
     },
     "FsWatchChangeDelta": {
@@ -1617,10 +1401,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "root",
-        "paths"
-      ],
+      "required": ["root", "paths"],
       "type": "object"
     },
     "FsWatchDelta": {
@@ -1645,10 +1426,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "ended",
-        "reason"
-      ],
+      "required": ["ended", "reason"],
       "type": "object"
     },
     "FsWatchState": {
@@ -1658,9 +1436,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "root"
-      ],
+      "required": ["root"],
       "type": "object"
     },
     "GitStatus": {
@@ -1695,14 +1471,7 @@
           "type": "integer"
         }
       },
-      "required": [
-        "modified",
-        "staged",
-        "untracked",
-        "ahead",
-        "behind",
-        "hasChanges"
-      ],
+      "required": ["modified", "staged", "untracked", "ahead", "behind", "hasChanges"],
       "type": "object"
     },
     "GithubAccessibleRepo": {
@@ -1733,13 +1502,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "fullName",
-        "owner",
-        "name",
-        "defaultBranch",
-        "isPrivate"
-      ],
+      "required": ["fullName", "owner", "name", "defaultBranch", "isPrivate"],
       "type": "object"
     },
     "GithubReposReply": {
@@ -1755,17 +1518,12 @@
           "type": "array"
         }
       },
-      "required": [
-        "repos"
-      ],
+      "required": ["repos"],
       "type": "object"
     },
     "HistoryMode": {
       "description": "Whether the host keeps session history.",
-      "enum": [
-        "server",
-        "live_only"
-      ],
+      "enum": ["server", "live_only"],
       "type": "string"
     },
     "HttpInvokeReply": {
@@ -1791,11 +1549,7 @@
           "type": "integer"
         }
       },
-      "required": [
-        "status",
-        "headers",
-        "bodyB64"
-      ],
+      "required": ["status", "headers", "bodyB64"],
       "type": "object"
     },
     "HttpInvokeRequest": {
@@ -1821,18 +1575,12 @@
           "type": "string"
         }
       },
-      "required": [
-        "method",
-        "path"
-      ],
+      "required": ["method", "path"],
       "type": "object"
     },
     "ListedChatKind": {
       "description": "What a listed chat with no project is: a quick chat, or a crew member's\nhome chat, which belongs to Crew and to no list of quick chats.",
-      "enum": [
-        "quick",
-        "crew"
-      ],
+      "enum": ["quick", "crew"],
       "type": "string"
     },
     "McpCapabilities": {
@@ -1859,9 +1607,7 @@
           "$ref": "#/$defs/DeviceAccess"
         }
       },
-      "required": [
-        "access"
-      ],
+      "required": ["access"],
       "type": "object"
     },
     "PairingCreateReply": {
@@ -1876,19 +1622,12 @@
           "type": "string"
         }
       },
-      "required": [
-        "url",
-        "expiresAt"
-      ],
+      "required": ["url", "expiresAt"],
       "type": "object"
     },
     "PersistedSessionStatus": {
       "description": "Lifecycle state of a persisted session.",
-      "enum": [
-        "active",
-        "closed",
-        "error"
-      ],
+      "enum": ["active", "closed", "error"],
       "type": "string"
     },
     "PersistedSessionSummary": {
@@ -1954,10 +1693,7 @@
           "type": "string"
         },
         "stableAgentNamespace": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": ["string", "null"]
         },
         "startedBy": {
           "description": "The chat whose agent started this one with `start_chat`.",
@@ -1970,10 +1706,7 @@
           "type": "string"
         },
         "title": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": ["string", "null"]
         },
         "titleSource": {
           "$ref": "#/$defs/TitleSource",
@@ -2027,10 +1760,7 @@
           "type": "array"
         }
       },
-      "required": [
-        "sessions",
-        "terminals"
-      ],
+      "required": ["sessions", "terminals"],
       "type": "object"
     },
     "PromptCapabilities": {
@@ -2060,20 +1790,12 @@
           "$ref": "#/$defs/PromptOriginKind"
         }
       },
-      "required": [
-        "kind",
-        "id"
-      ],
+      "required": ["kind", "id"],
       "type": "object"
     },
     "PromptOriginKind": {
       "description": "Why the host sent a turn to a crew member's chat.",
-      "enum": [
-        "routine",
-        "idea",
-        "group",
-        "handoff"
-      ],
+      "enum": ["routine", "idea", "group", "handoff"],
       "type": "string"
     },
     "PushConfigPayload": {
@@ -2089,10 +1811,7 @@
           "type": "boolean"
         }
       },
-      "required": [
-        "publicKey",
-        "supported"
-      ],
+      "required": ["publicKey", "supported"],
       "type": "object"
     },
     "PushKeys": {
@@ -2104,10 +1823,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "p256dh",
-        "auth"
-      ],
+      "required": ["p256dh", "auth"],
       "type": "object"
     },
     "PushKind": {
@@ -2142,11 +1858,7 @@
           "$ref": "#/$defs/PushSubscription"
         }
       },
-      "required": [
-        "subscription",
-        "origin",
-        "hideContent"
-      ],
+      "required": ["subscription", "origin", "hideContent"],
       "type": "object"
     },
     "PushSubscribeReply": {
@@ -2155,9 +1867,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "id"
-      ],
+      "required": ["id"],
       "type": "object"
     },
     "PushSubscription": {
@@ -2174,10 +1884,7 @@
           "$ref": "#/$defs/PushKeys"
         }
       },
-      "required": [
-        "endpoint",
-        "keys"
-      ],
+      "required": ["endpoint", "keys"],
       "type": "object"
     },
     "PushUnsubscribePayload": {
@@ -2186,9 +1893,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "id"
-      ],
+      "required": ["id"],
       "type": "object"
     },
     "PushUnsubscribeReply": {
@@ -2215,22 +1920,12 @@
           "type": "string"
         }
       },
-      "required": [
-        "sessionId",
-        "fromConfigId",
-        "toConfigId",
-        "newSessionId",
-        "summaryText"
-      ],
+      "required": ["sessionId", "fromConfigId", "toConfigId", "newSessionId", "summaryText"],
       "type": "object"
     },
     "ReliabilityTier": {
       "description": "How the relay delivers an event type to a slow client.",
-      "enum": [
-        "lossy",
-        "reliable",
-        "idempotent"
-      ],
+      "enum": ["lossy", "reliable", "idempotent"],
       "type": "string"
     },
     "RemoveProjectPayload": {
@@ -2244,9 +1939,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "projectId"
-      ],
+      "required": ["projectId"],
       "type": "object"
     },
     "RotatedClaim": {
@@ -2256,9 +1949,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "claim"
-      ],
+      "required": ["claim"],
       "type": "object"
     },
     "Route": {
@@ -2273,29 +1964,17 @@
           "type": "string"
         }
       },
-      "required": [
-        "url",
-        "kind",
-        "source"
-      ],
+      "required": ["url", "kind", "source"],
       "type": "object"
     },
     "RouteKind": {
       "description": "Address transport advertised by the host.",
-      "enum": [
-        "lan",
-        "tailnet",
-        "tunnel",
-        "relay",
-        "custom"
-      ],
+      "enum": ["lan", "tailnet", "tunnel", "relay", "custom"],
       "type": "string"
     },
     "RouteSource": {
       "description": "Origin of a host route.",
-      "enum": [
-        "advertised"
-      ],
+      "enum": ["advertised"],
       "type": "string"
     },
     "RoutesChanged": {
@@ -2307,9 +1986,7 @@
           "type": "array"
         }
       },
-      "required": [
-        "routes"
-      ],
+      "required": ["routes"],
       "type": "object"
     },
     "SessionCapabilities": {
@@ -2344,10 +2021,7 @@
           "type": "integer"
         }
       },
-      "required": [
-        "sessionId",
-        "watermark"
-      ],
+      "required": ["sessionId", "watermark"],
       "type": "object"
     },
     "SessionSnapshotEvent": {
@@ -2401,13 +2075,7 @@
           "type": "integer"
         }
       },
-      "required": [
-        "sessionId",
-        "watermark",
-        "headSeq",
-        "logEpoch",
-        "events"
-      ],
+      "required": ["sessionId", "watermark", "headSeq", "logEpoch", "events"],
       "type": "object"
     },
     "SessionSubscribeReply": {
@@ -2455,12 +2123,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "sessionId",
-        "replayed",
-        "logEpoch",
-        "headSeq"
-      ],
+      "required": ["sessionId", "replayed", "logEpoch", "headSeq"],
       "type": "object"
     },
     "SpawnedTerminal": {
@@ -2497,15 +2160,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "id",
-        "shell",
-        "cwd",
-        "pid",
-        "cols",
-        "rows",
-        "claim"
-      ],
+      "required": ["id", "shell", "cwd", "pid", "cols", "rows", "claim"],
       "type": "object"
     },
     "SshHostKeyAnswer": {
@@ -2521,10 +2176,7 @@
           "type": "boolean"
         }
       },
-      "required": [
-        "sessionId",
-        "trust"
-      ],
+      "required": ["sessionId", "trust"],
       "type": "object"
     },
     "SshHostKeyPrompt": {
@@ -2561,14 +2213,7 @@
           "$ref": "#/$defs/SshHostKeyStatus"
         }
       },
-      "required": [
-        "sessionId",
-        "status",
-        "host",
-        "port",
-        "keyType",
-        "fingerprint"
-      ],
+      "required": ["sessionId", "status", "host", "port", "keyType", "fingerprint"],
       "type": "object"
     },
     "SshHostKeyResolved": {
@@ -2578,34 +2223,23 @@
           "type": "string"
         }
       },
-      "required": [
-        "sessionId"
-      ],
+      "required": ["sessionId"],
       "type": "object"
     },
     "SshHostKeyStatus": {
       "description": "Why a host key needs a person. A trusted key is never asked about and\na revoked one is refused without asking.",
-      "enum": [
-        "unknown",
-        "changed"
-      ],
+      "enum": ["unknown", "changed"],
       "type": "string"
     },
     "SshSessionEnded": {
       "description": "A session's shell ended: `exited` (with its code), `lost` (with a\ndetail) or `closed`.",
       "properties": {
         "detail": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": ["string", "null"]
         },
         "exitCode": {
           "format": "int32",
-          "type": [
-            "integer",
-            "null"
-          ]
+          "type": ["integer", "null"]
         },
         "reason": {
           "type": "string"
@@ -2614,19 +2248,10 @@
           "type": "string"
         },
         "terminalId": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": ["string", "null"]
         }
       },
-      "required": [
-        "sessionId",
-        "terminalId",
-        "reason",
-        "exitCode",
-        "detail"
-      ],
+      "required": ["sessionId", "terminalId", "reason", "exitCode", "detail"],
       "type": "object"
     },
     "SshSessionProgress": {
@@ -2639,10 +2264,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "sessionId",
-        "stage"
-      ],
+      "required": ["sessionId", "stage"],
       "type": "object"
     },
     "SshTransferProgress": {
@@ -2662,10 +2284,7 @@
           "type": "string"
         },
         "error": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": ["string", "null"]
         },
         "localPath": {
           "type": "string"
@@ -2706,9 +2325,7 @@
               "type": "string"
             }
           },
-          "required": [
-            "event"
-          ],
+          "required": ["event"],
           "type": "object"
         },
         {
@@ -2719,9 +2336,7 @@
               "type": "string"
             }
           },
-          "required": [
-            "event"
-          ],
+          "required": ["event"],
           "type": "object"
         },
         {
@@ -2732,9 +2347,7 @@
               "type": "string"
             }
           },
-          "required": [
-            "event"
-          ],
+          "required": ["event"],
           "type": "object"
         },
         {
@@ -2745,9 +2358,7 @@
               "type": "string"
             }
           },
-          "required": [
-            "event"
-          ],
+          "required": ["event"],
           "type": "object"
         },
         {
@@ -2758,9 +2369,7 @@
               "type": "string"
             }
           },
-          "required": [
-            "event"
-          ],
+          "required": ["event"],
           "type": "object"
         }
       ]
@@ -2775,9 +2384,7 @@
           "type": "array"
         }
       },
-      "required": [
-        "hostKeys"
-      ],
+      "required": ["hostKeys"],
       "type": "object"
     },
     "SteerOutcome": {
@@ -2816,10 +2423,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "agentId",
-        "sessionId"
-      ],
+      "required": ["agentId", "sessionId"],
       "type": "object"
     },
     "SteerPromptReply": {
@@ -2833,9 +2437,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "outcome"
-      ],
+      "required": ["outcome"],
       "type": "object"
     },
     "StoreDeletePayload": {
@@ -2855,9 +2457,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "key"
-      ],
+      "required": ["key"],
       "type": "object"
     },
     "StoreDeleteReply": {
@@ -2867,9 +2467,7 @@
           "type": "boolean"
         }
       },
-      "required": [
-        "existed"
-      ],
+      "required": ["existed"],
       "type": "object"
     },
     "StoreDeviceWriteReply": {
@@ -2881,9 +2479,7 @@
           "type": "integer"
         }
       },
-      "required": [
-        "revision"
-      ],
+      "required": ["revision"],
       "type": "object"
     },
     "StoreMigrateLegacyDevicePayload": {
@@ -2894,9 +2490,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "legacyToken"
-      ],
+      "required": ["legacyToken"],
       "type": "object"
     },
     "StoreMigrateLegacyDeviceReply": {
@@ -2919,12 +2513,7 @@
           "type": "integer"
         }
       },
-      "required": [
-        "done",
-        "alreadyDone",
-        "copied",
-        "skipped"
-      ],
+      "required": ["done", "alreadyDone", "copied", "skipped"],
       "type": "object"
     },
     "StoreReadPayload": {
@@ -2935,19 +2524,14 @@
           "type": "string"
         }
       },
-      "required": [
-        "key"
-      ],
+      "required": ["key"],
       "type": "object"
     },
     "StoreReadReply": {
       "description": "`store_read` reply. Revision `0` means the key is absent.",
       "properties": {
         "clientInstanceId": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": ["string", "null"]
         },
         "revision": {
           "format": "uint64",
@@ -2956,11 +2540,7 @@
         },
         "value": true
       },
-      "required": [
-        "value",
-        "revision",
-        "clientInstanceId"
-      ],
+      "required": ["value", "revision", "clientInstanceId"],
       "type": "object"
     },
     "StoreSharedWriteReply": {
@@ -2976,11 +2556,7 @@
         },
         "value": true
       },
-      "required": [
-        "value",
-        "revision",
-        "merged"
-      ],
+      "required": ["value", "revision", "merged"],
       "type": "object"
     },
     "StoreWatchState": {
@@ -2991,9 +2567,7 @@
         },
         "value": true
       },
-      "required": [
-        "exists"
-      ],
+      "required": ["exists"],
       "type": "object"
     },
     "StoreWritePayload": {
@@ -3014,10 +2588,7 @@
         },
         "value": true
       },
-      "required": [
-        "key",
-        "value"
-      ],
+      "required": ["key", "value"],
       "type": "object"
     },
     "TerminalAttachResult": {
@@ -3084,17 +2655,12 @@
     },
     "TerminalKind": {
       "description": "What a terminal runs.",
-      "enum": [
-        "shell",
-        "agent"
-      ],
+      "enum": ["shell", "agent"],
       "type": "string"
     },
     "TerminalOutputFormat": {
       "description": "`output` of an `attach` payload: how this connection wants the terminal's output. Without\nit, or on a host that doesn't know the value, it comes as numbers.",
-      "enum": [
-        "base64"
-      ],
+      "enum": ["base64"],
       "type": "string"
     },
     "TerminalSpawnOptions": {
@@ -3148,26 +2714,17 @@
       "description": "A terminal's last known state, sent on attach so a late client can seed\nits store.",
       "properties": {
         "cwd": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": ["string", "null"]
         },
         "exitCode": {
           "format": "int32",
-          "type": [
-            "integer",
-            "null"
-          ]
+          "type": ["integer", "null"]
         },
         "exited": {
           "type": "boolean"
         },
         "gitBranch": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": ["string", "null"]
         },
         "gitStatus": {
           "anyOf": [
@@ -3180,13 +2737,7 @@
           ]
         }
       },
-      "required": [
-        "cwd",
-        "gitBranch",
-        "gitStatus",
-        "exitCode",
-        "exited"
-      ],
+      "required": ["cwd", "gitBranch", "gitStatus", "exitCode", "exited"],
       "type": "object"
     },
     "TerminalsWatchState": {
@@ -3199,19 +2750,12 @@
           "type": "array"
         }
       },
-      "required": [
-        "terminals"
-      ],
+      "required": ["terminals"],
       "type": "object"
     },
     "TitleSource": {
       "description": "Who named a chat; a local alias wins over every other source.",
-      "enum": [
-        "background_generated",
-        "agent_supplied",
-        "derived_first_message",
-        "local_alias"
-      ],
+      "enum": ["background_generated", "agent_supplied", "derived_first_message", "local_alias"],
       "type": "string"
     },
     "UpdateProjectPayload": {
@@ -3237,9 +2781,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "projectId"
-      ],
+      "required": ["projectId"],
       "type": "object"
     },
     "UserPromptEvent": {
@@ -3263,11 +2805,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "agentId",
-        "sessionId",
-        "content"
-      ],
+      "required": ["agentId", "sessionId", "content"],
       "type": "object"
     },
     "UserSteerEvent": {
@@ -3292,11 +2830,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "agentId",
-        "sessionId",
-        "content"
-      ],
+      "required": ["agentId", "sessionId", "content"],
       "type": "object"
     },
     "WatchResyncDelta": {
@@ -3307,9 +2841,7 @@
           "type": "boolean"
         }
       },
-      "required": [
-        "resync"
-      ],
+      "required": ["resync"],
       "type": "object"
     },
     "WebTerminalAuthChallenge": {
@@ -3322,10 +2854,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "type",
-        "payload"
-      ],
+      "required": ["type", "payload"],
       "type": "object"
     },
     "WebTerminalBase64Frame": {
@@ -3359,12 +2888,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "type",
-        "terminalId",
-        "seq",
-        "data"
-      ],
+      "required": ["type", "terminalId", "seq", "data"],
       "type": "object"
     },
     "WebTerminalDataFrame": {
@@ -3393,12 +2917,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "type",
-        "terminalId",
-        "seq",
-        "data"
-      ],
+      "required": ["type", "terminalId", "seq", "data"],
       "type": "object"
     },
     "WebTerminalErrReply": {
@@ -3418,12 +2937,7 @@
           "type": "boolean"
         }
       },
-      "required": [
-        "id",
-        "success",
-        "error",
-        "code"
-      ],
+      "required": ["id", "success", "error", "code"],
       "type": "object"
     },
     "WebTerminalErrorCode": {
@@ -3452,10 +2966,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "type",
-        "payload"
-      ],
+      "required": ["type", "payload"],
       "type": "object"
     },
     "WebTerminalEventPayload": {
@@ -3464,17 +2975,11 @@
         {
           "properties": {
             "cwd": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": ["string", "null"]
             },
             "exit_code": {
               "format": "int32",
-              "type": [
-                "integer",
-                "null"
-              ]
+              "type": ["integer", "null"]
             },
             "kind": {
               "type": "string"
@@ -3483,18 +2988,12 @@
               "type": "boolean"
             },
             "nonce": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": ["string", "null"]
             },
             "prompt_generation": {
               "format": "uint64",
               "minimum": 0,
-              "type": [
-                "integer",
-                "null"
-              ]
+              "type": ["integer", "null"]
             },
             "prompt_suppressed": {
               "type": "boolean"
@@ -3528,17 +3027,11 @@
           "properties": {
             "exit_code": {
               "format": "int32",
-              "type": [
-                "integer",
-                "null"
-              ]
+              "type": ["integer", "null"]
             },
             "signal": {
               "format": "int32",
-              "type": [
-                "integer",
-                "null"
-              ]
+              "type": ["integer", "null"]
             },
             "terminal_id": {
               "type": "string"
@@ -3548,12 +3041,7 @@
               "type": "string"
             }
           },
-          "required": [
-            "type",
-            "terminal_id",
-            "exit_code",
-            "signal"
-          ],
+          "required": ["type", "terminal_id", "exit_code", "signal"],
           "type": "object"
         },
         {
@@ -3569,20 +3057,13 @@
               "type": "string"
             }
           },
-          "required": [
-            "type",
-            "terminal_id",
-            "cwd"
-          ],
+          "required": ["type", "terminal_id", "cwd"],
           "type": "object"
         },
         {
           "properties": {
             "branch": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": ["string", "null"]
             },
             "terminal_id": {
               "type": "string"
@@ -3592,11 +3073,7 @@
               "type": "string"
             }
           },
-          "required": [
-            "type",
-            "terminal_id",
-            "branch"
-          ],
+          "required": ["type", "terminal_id", "branch"],
           "type": "object"
         },
         {
@@ -3619,11 +3096,7 @@
               "type": "string"
             }
           },
-          "required": [
-            "type",
-            "terminal_id",
-            "status"
-          ],
+          "required": ["type", "terminal_id", "status"],
           "type": "object"
         },
         {
@@ -3640,11 +3113,7 @@
               "type": "string"
             }
           },
-          "required": [
-            "type",
-            "terminal_id",
-            "exit_code"
-          ],
+          "required": ["type", "terminal_id", "exit_code"],
           "type": "object"
         }
       ]
@@ -3688,11 +3157,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "type",
-        "terminalId",
-        "lastSeq"
-      ],
+      "required": ["type", "terminalId", "lastSeq"],
       "type": "object"
     },
     "WebTerminalOkReply": {
@@ -3707,11 +3172,7 @@
           "type": "boolean"
         }
       },
-      "required": [
-        "id",
-        "success",
-        "data"
-      ],
+      "required": ["id", "success", "data"],
       "type": "object"
     },
     "WebTerminalReplayBase64Chunk": {
@@ -3726,10 +3187,7 @@
           "type": "integer"
         }
       },
-      "required": [
-        "seq",
-        "data"
-      ],
+      "required": ["seq", "data"],
       "type": "object"
     },
     "WebTerminalReplayBase64Frame": {
@@ -3796,10 +3254,7 @@
           "type": "integer"
         }
       },
-      "required": [
-        "seq",
-        "data"
-      ],
+      "required": ["seq", "data"],
       "type": "object"
     },
     "WebTerminalReplayFrame": {
@@ -3878,11 +3333,7 @@
           "$ref": "#/$defs/WebTerminalRequestType"
         }
       },
-      "required": [
-        "id",
-        "type",
-        "payload"
-      ],
+      "required": ["id", "type", "payload"],
       "type": "object"
     },
     "WebTerminalRequestType": {
@@ -3921,10 +3372,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "type",
-        "payload"
-      ],
+      "required": ["type", "payload"],
       "type": "object"
     },
     "WsAgentSummary": {
@@ -3963,11 +3411,7 @@
           "type": "array"
         }
       },
-      "required": [
-        "id",
-        "name",
-        "capabilities"
-      ],
+      "required": ["id", "name", "capabilities"],
       "type": "object"
     },
     "WsCanvasAttached": {
@@ -3978,9 +3422,7 @@
           "type": "boolean"
         }
       },
-      "required": [
-        "attached"
-      ],
+      "required": ["attached"],
       "type": "object"
     },
     "WsCanvasCallFrame": {
@@ -4017,14 +3459,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "type",
-        "callId",
-        "projectId",
-        "mountSeq",
-        "method",
-        "params"
-      ],
+      "required": ["type", "callId", "projectId", "mountSeq", "method", "params"],
       "type": "object"
     },
     "WsCanvasError": {
@@ -4037,10 +3472,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "code",
-        "message"
-      ],
+      "required": ["code", "message"],
       "type": "object"
     },
     "WsCanvasFailure": {
@@ -4064,12 +3496,7 @@
           "type": "boolean"
         }
       },
-      "required": [
-        "callId",
-        "mountSeq",
-        "ok",
-        "error"
-      ],
+      "required": ["callId", "mountSeq", "ok", "error"],
       "type": "object"
     },
     "WsCanvasLeaseLostFrame": {
@@ -4091,12 +3518,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "type",
-        "projectId",
-        "mountSeq",
-        "reason"
-      ],
+      "required": ["type", "projectId", "mountSeq", "reason"],
       "type": "object"
     },
     "WsCanvasMountReply": {
@@ -4121,10 +3543,7 @@
           "type": "boolean"
         }
       },
-      "required": [
-        "attached",
-        "heldElsewhere"
-      ],
+      "required": ["attached", "heldElsewhere"],
       "type": "object"
     },
     "WsCanvasReplyPayload": {
@@ -4163,12 +3582,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "callId",
-        "mountSeq",
-        "ok",
-        "result"
-      ],
+      "required": ["callId", "mountSeq", "ok", "result"],
       "type": "object"
     },
     "WsErrReply": {
@@ -4186,11 +3600,7 @@
         },
         "visible_at": true
       },
-      "required": [
-        "id",
-        "ok",
-        "err"
-      ],
+      "required": ["id", "ok", "err"],
       "type": "object"
     },
     "WsError": {
@@ -4207,10 +3617,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "code",
-        "message"
-      ],
+      "required": ["code", "message"],
       "type": "object"
     },
     "WsErrorCode": {
@@ -4260,21 +3667,13 @@
           "type": "integer"
         },
         "sid": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": ["string", "null"]
         },
         "type": {
           "$ref": "#/$defs/WsEventType"
         }
       },
-      "required": [
-        "sid",
-        "seq",
-        "type",
-        "payload"
-      ],
+      "required": ["sid", "seq", "type", "payload"],
       "type": "object"
     },
     "WsEventBatchFrame": {
@@ -4291,10 +3690,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "type",
-        "events"
-      ],
+      "required": ["type", "events"],
       "type": "object"
     },
     "WsEventType": {
@@ -4358,10 +3754,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "type",
-        "sid"
-      ],
+      "required": ["type", "sid"],
       "type": "object"
     },
     "WsHeartbeatFrame": {
@@ -4372,9 +3765,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "type"
-      ],
+      "required": ["type"],
       "type": "object"
     },
     "WsOkReply": {
@@ -4392,10 +3783,7 @@
           "description": "The session log seq the effect is visible at, on session commands."
         }
       },
-      "required": [
-        "id",
-        "ok"
-      ],
+      "required": ["id", "ok"],
       "type": "object"
     },
     "WsReply": {
@@ -4427,11 +3815,7 @@
           "$ref": "#/$defs/WsRequestType"
         }
       },
-      "required": [
-        "id",
-        "type",
-        "payload"
-      ],
+      "required": ["id", "type", "payload"],
       "type": "object"
     },
     "WsRequestType": {
@@ -4690,12 +4074,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "terminalId",
-        "projectId",
-        "cwd",
-        "attached"
-      ],
+      "required": ["terminalId", "projectId", "cwd", "attached"],
       "type": "object"
     },
     "WsWatchDeltaFrame": {
@@ -4718,13 +4097,7 @@
           "$ref": "#/$defs/WsWatchName"
         }
       },
-      "required": [
-        "type",
-        "watch",
-        "scope",
-        "revision",
-        "delta"
-      ],
+      "required": ["type", "watch", "scope", "revision", "delta"],
       "type": "object"
     },
     "WsWatchFrame": {
@@ -4768,11 +4141,7 @@
           "$ref": "#/$defs/WsWatchName"
         }
       },
-      "required": [
-        "watch",
-        "scope",
-        "revision"
-      ],
+      "required": ["watch", "scope", "revision"],
       "type": "object"
     },
     "WsWatchRevision": {
@@ -4787,10 +4156,7 @@
           "type": "integer"
         }
       },
-      "required": [
-        "hostEpoch",
-        "n"
-      ],
+      "required": ["hostEpoch", "n"],
       "type": "object"
     },
     "WsWatchStateFrame": {
@@ -4816,14 +4182,7 @@
           "$ref": "#/$defs/WsWatchName"
         }
       },
-      "required": [
-        "type",
-        "watch",
-        "scope",
-        "revision",
-        "reset",
-        "state"
-      ],
+      "required": ["type", "watch", "scope", "revision", "reset", "state"],
       "type": "object"
     }
   },
