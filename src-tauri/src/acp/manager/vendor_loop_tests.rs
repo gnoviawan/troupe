@@ -401,7 +401,7 @@ async fn grok_reads_its_own_files_and_offers_steering_and_modes() {
     )];
     let steered = mock
         .acp
-        .steer_prompt(&mock.agent, sid.clone(), steer)
+        .steer_prompt(&mock.agent, sid.clone(), None, steer)
         .await
         .unwrap();
     assert!(matches!(steered, steer::SteerResult::Injected { .. }));

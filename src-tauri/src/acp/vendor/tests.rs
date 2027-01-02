@@ -672,8 +672,8 @@ fn a_quick_chat_folder_needs_no_question() {
 #[test]
 fn the_home_of_a_member_needs_no_question_but_a_folder_in_it_does() {
     let store = crate::crew::installed_for_test();
-    let member = crate::crew::test_member("cursor-trust");
-    let home = store.homes().home_dir(&member.id);
+    let member = crate::crew::MemberId::parse("cursor-trust").unwrap();
+    let home = store.homes().home_dir(&member);
     let inside = home.join("a-repository");
     std::fs::create_dir_all(&inside).unwrap();
     for (folder, trusted) in [(home, true), (inside, false)] {
