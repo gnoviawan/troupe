@@ -58,11 +58,11 @@ mod mention_transcript_tests;
 mod history;
 mod history_owner;
 mod history_install;
+pub mod opencode_goal;
 mod history_progress;
 #[cfg(test)]
 mod history_progress_tests;
 pub mod opencode;
-pub mod opencode_goal;
 pub mod pdf_block;
 #[cfg(test)]
 mod pdf_block_tests;
