@@ -97,7 +97,8 @@ fn with_no_other_account_the_chat_continues_when_the_window_resets() {
     assert!(shows(&rt, "No other account has room left right now."));
     tap(&mut rt, &format!("{DOCK}-resume"));
     let (_, set) = calls(&rt.state, WsRequestType::SetClaudeResume).pop().expect("the continue goes to the host");
-    assert_eq!(set, json!({ "sessionId": CHAT, "at": 2_000_000_000_000.0 }));
+    assert!(set["at"].is_u64(), "the host reads whole milliseconds: {set}");
+    assert_eq!(set, json!({ "sessionId": CHAT, "at": 2_000_000_000_000_u64 }));
     answer(&mut rt, WsRequestType::SetClaudeResume, json!({}));
     deliver(&mut rt, WsEventType::ClaudeLimitAction, 1, json!({ "sessionId": CHAT, "projectId": "p-a", "action": "resume_scheduled", "at": 2_000_000_000_000.0 }));
     assert!(shows(&rt, "Continues at"), "the dock says when the chat continues");

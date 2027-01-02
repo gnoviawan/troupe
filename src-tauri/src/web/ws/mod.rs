@@ -75,6 +75,7 @@ mod chat_mcp;
 mod chat_reads;
 mod claude_accounts;
 mod codex_accounts;
+mod resume_at;
 mod commands;
 mod connect;
 mod crew;

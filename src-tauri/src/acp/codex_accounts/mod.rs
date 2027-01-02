@@ -13,6 +13,7 @@
 
 pub(crate) mod hook_trust;
 pub mod links;
+pub mod quota;
 #[cfg(unix)]
 mod skills_migration;
 pub mod usage;

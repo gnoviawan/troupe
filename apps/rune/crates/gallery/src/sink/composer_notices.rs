@@ -111,7 +111,7 @@ fn limit(t: &Tokens, name: &str, phone: bool) -> Option<LimitDock> {
         ),
         _ => return None,
     };
-    Some(LimitDock { key: "n".into(), at_limit: name != "near limit notice", title: title.into(), body: Some(body), scheduled, next, phone })
+    Some(LimitDock { key: "n".into(), at_limit: name != "near limit notice", title: title.into(), body: Some(body), scheduled, next, phone, dismissible: false })
 }
 
 /// One of [`STRIPS`].
