@@ -15,7 +15,7 @@ use theme::Tokens;
 use super::Lenses;
 use super::approvals::Asking;
 use super::elicitation::plan_review::{plan_box, plan_frame, plan_head};
-use super::prompt_card::small;
+use super::prompt_card::{INSET, small};
 use super::tool_call::Summary;
 use crate::ThinBar as _;
 use crate::markdown::{self, LinkTarget};
@@ -81,8 +81,9 @@ pub fn requested(p: &PendingPermission) -> Option<Cow<'_, str>> {
     input_plan(call).map(Cow::Borrowed).or_else(|| content_text(call))
 }
 
-/// The review card for `plan`, with the request's own answers: `allows` at the right, `refuses`
-/// at the left, as on the other plan review card.
+/// The review card for `plan`, with the request's own answers: `allows` in Claude's order, then
+/// `refuses`. They share one wrapping row, because the two groups of `prompt_card::actions`
+/// squeeze each other's labels when Claude's four answers are wider than the card.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn card<S: 'static>(t: &'static Tokens, p: &PendingPermission, plan: &str, asking: Option<Asking<'_>>, phone: bool, lenses: Lenses<S>, open_url: Option<OpenUrl<S>>, allows: Vec<El>, refuses: Vec<El>) -> El {
     let session = p.session_id.clone();
@@ -106,7 +107,9 @@ pub(super) fn card<S: 'static>(t: &'static Tokens, p: &PendingPermission, plan: 
         );
     }
     let shell = col().key(format!("permission-{}", p.request_id)).role("region").label(TITLE).w_full().shrink().min_h(0.0);
-    plan_frame(t, shell, head, vec![plan_box(t, &p.request_id, plan, &links, phone)], phone, refuses, allows)
+    let answers = row().w_full().gap(if phone { 12.0 } else { 8.0 }).items_center().flex_wrap().children(allows).children(refuses);
+    let foot = col().w_full().px(INSET).py(12.0).border_sides([0.5, 0.0, 0.0, 0.0], t.colors.border).child(answers);
+    plan_frame(t, shell, head, vec![plan_box(t, &p.request_id, plan, &links, phone)], foot)
 }
 
 fn failed(call: &Object) -> bool {

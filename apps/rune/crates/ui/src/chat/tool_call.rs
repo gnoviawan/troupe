@@ -741,6 +741,7 @@ fn category(tool: &Object) -> Category {
         "move" => ["moved", "moving", "1 file", "{} files"],
         "search" => ["ran", "running", "1 search", "{} searches"],
         "fetch" => ["fetched", "fetching", "1 page", "{} pages"],
+        "switch_mode" if super::exit_plan::is_exit_plan(tool) => ["proposed", "proposing", "1 plan", "{} plans"],
         "switch_mode" => ["switched", "switching", "mode", "mode {} times"],
         _ => ["used", "using", "1 tool", "{} tools"],
     }

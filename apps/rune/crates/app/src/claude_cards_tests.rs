@@ -26,13 +26,10 @@ fn chat_at(size: (f32, f32)) -> Runtime<State> {
         s.install_new_chat("chat-1", "agent-1");
         s.session.chat.loaded.insert("chat-1".into());
         s.session.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
-        let pdf = json!({ "type": "resource", "resource": { "uri": "attachment:///brief.pdf", "mimeType": "application/pdf", "blob": "JVBERi0xLjcK" } });
-        let user = json!({ "id": "u-1", "role": "user", "blocks": [{ "type": "text", "text": "Plan the composer fold" }, pdf], "streaming": false, "timestamp": 1000.0, "seq": 1.0 });
-        let acp = &mut s.session.chat.acp;
-        acp.messages.entry("chat-1".into()).or_default().push(serde_json::from_value(user).expect("message"));
-        acp.sessions.get_mut("chat-1").expect("chat").active_turn = true;
         true
     });
+    let pdf = json!({ "type": "resource", "resource": { "uri": "attachment:///brief.pdf", "mimeType": "application/pdf", "blob": "JVBERi0xLjcK" } });
+    ask(&mut rt, json!({ "_onUserPrompt": [{ "agentId": "agent-1", "sessionId": "chat-1", "turnId": "t1", "content": [{ "type": "text", "text": "Plan the composer fold" }, pdf] }, 2] }));
     settle(&mut rt);
     rt
 }
@@ -109,18 +106,22 @@ fn a_long_plan_leaves_its_answers_and_the_composer_on_screen() {
         assert!(rect(&rt, DOCK)[1] >= 0.0);
         for id in IDS {
             let r = rect(&rt, &format!("permission-option-{id}"));
-            assert!(r[1] >= 0.0 && r[1] + r[3] <= composer[1] && r[0] + r[2] <= size.0, "{id} {r:?} in {size:?}");
+            assert!(r[1] >= 0.0 && r[1] + r[3] <= composer[1] && r[0] + r[2] <= size.0 && r[3] < 80.0, "{id} {r:?} in {size:?}");
         }
     }
 }
 
-fn add_call(rt: &mut Runtime<State>, mut call: Value, seq: u64) {
-    call["seq"] = json!(seq);
-    call["timestamp"] = json!(2000 + seq);
-    rt.update_if(|s, _| {
-        s.session.chat.acp.tool_calls.entry("chat-1".into()).or_default().push(serde_json::from_value(call.clone()).expect("call"));
-        true
-    });
+fn add_call(rt: &mut Runtime<State>, call: Value, seq: u64) {
+    ask(rt, json!({ "_onToolCall": [{ "agentId": "agent-1", "sessionId": "chat-1", "toolCall": call }, seq] }));
+    settle(rt);
+}
+
+fn open_plan_row(rt: &mut Runtime<State>) {
+    if present(rt, "run-plan-toggle") && !present(rt, "tool-plan-toggle") {
+        tap_settled(rt, "run-plan-toggle");
+        settle(rt);
+    }
+    tap_settled(rt, "tool-plan-toggle");
     settle(rt);
 }
 
@@ -130,11 +131,12 @@ fn the_plan_row_opens_to_the_plan_with_working_links() {
     let mut call = plan_call(PLAN);
     call["status"] = json!("completed");
     call["title"] = json!("Exited Plan Mode");
-    add_call(&mut rt, call, 2);
-    tap_settled(&mut rt, "tool-plan-toggle");
-    settle(&mut rt);
+    add_call(&mut rt, call, 3);
+    open_plan_row(&mut rt);
     assert!(present(&rt, "tool-plan-plan"));
-    tap_settled(&mut rt, "https://example.com/docs");
+    assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("brief.pdf")), "the PDF's card names it");
+    let link = rt.elements().into_iter().filter_map(|e| e.key).find(|k| k.ends_with("https://example.com/docs")).expect("the link");
+    tap_settled(&mut rt, &link);
     assert_eq!(rt.state.session.chat.link_confirm.as_deref(), Some("https://example.com/docs"));
 }
 
@@ -168,11 +170,11 @@ fn claude_cards_png() {
     let mut call = plan_call("# Fold the idle composer\n\n1. Track the empty draft.\n2. Fold the card in `composer_fold.rs`.");
     call["status"] = json!("completed");
     call["title"] = json!("Exited Plan Mode");
-    add_call(&mut rt, call, 2);
+    add_call(&mut rt, call, 3);
     add_call(&mut rt, json!({ "toolCallId": "e", "kind": "edit", "status": "completed", "title": "Edit fold.rs",
         "content": [{ "type": "diff", "path": "/w/fold.rs", "oldText": "fn folded() -> bool {\n    false\n}", "newText": "fn folded() -> bool {\n    true\n}" }],
-        "locations": [{ "path": "/w/fold.rs", "line": 118 }] }), 3);
-    tap_settled(&mut rt, "tool-plan-toggle");
+        "locations": [{ "path": "/w/fold.rs", "line": 118 }] }), 4);
+    open_plan_row(&mut rt);
     rt.update_if(|s, _| {
         let host = crate::composer::Host::Chat("chat-1".into());
         s.draft_mut(&host).attachments.push(ui::composer::Attachment::FileBlob { id: "a".into(), name: "brief.pdf".into(), mime_type: "application/pdf".into(), base64: "A".repeat(400_000) });

@@ -104,9 +104,9 @@ pub(crate) fn plan_box<S: 'static>(t: &'static Tokens, id: &str, source: &str, l
 }
 
 /// A plan card: its head, the plan's box with what goes under it, and the answers.
-pub(crate) fn plan_frame(t: &Tokens, card: El, head: El, body: Vec<El>, phone: bool, start: Vec<El>, end: Vec<El>) -> El {
+pub(crate) fn plan_frame(t: &Tokens, card: El, head: El, body: Vec<El>, foot: El) -> El {
     let body = col().w_full().gap(10.0).px(INSET).pb(14.0).shrink().min_h(0.0).children(body);
-    panel(t, card.child(head).child(body).child(footer(t, phone, start, end)))
+    panel(t, card.child(head).child(body).child(foot))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -158,5 +158,5 @@ fn plan<S: 'static>(t: &'static Tokens, id: &str, message: &str, field: &Field, 
     end.push(button("Approve", Weight::Primary, "approve"));
     let start = vec![button("Reject", Weight::Refuse, "reject").ml(if phone { -16.0 } else { -12.0 })];
     // No answer takes focus: the card can appear while the user types.
-    plan_frame(t, shell(id, title), head, vec![plan, input], phone, start, end)
+    plan_frame(t, shell(id, title), head, vec![plan, input], footer(t, phone, start, end))
 }

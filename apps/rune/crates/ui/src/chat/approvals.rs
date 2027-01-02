@@ -201,13 +201,7 @@ pub fn permission_prompt_with<S: 'static>(t: &'static Tokens, p: &PendingPermiss
     }
 
     if let Some(plan) = plan {
-        // The primary answer ends the row, at the right edge.
-        let mut allows = start;
-        if let Some(at) = choices.iter().filter(|c| c.allows()).position(|c| primary.as_deref() == Some(c.id.as_str())) {
-            let main = allows.remove(at);
-            allows.push(main);
-        }
-        return super::exit_plan::card(t, p, &plan, asking, phone, lenses, open_url, allows, end);
+        return super::exit_plan::card(t, p, &plan, asking, phone, lenses, open_url, start, end);
     }
 
     let title = permission_tool_title(p.tool_call.as_ref());
