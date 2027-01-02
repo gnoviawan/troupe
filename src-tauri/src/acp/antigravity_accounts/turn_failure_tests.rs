@@ -5,12 +5,13 @@ const NOW: i64 = 1_798_860_000_000;
 const MINUTE: i64 = 60_000;
 const HOUR: i64 = 60 * MINUTE;
 
+// The hosts are placeholders: `parity-checklist.test.ts` keeps Google API hosts out of this code.
 const EXECUTOR_QUOTA: &str = "\n⚠ agent executor error: generating and executing: Error 429, \
 Message: You have exhausted your capacity on this model. Your quota will reset after 3h19m30s., \
-Status: RESOURCE_EXHAUSTED, Details: [map[@type:type.googleapis.com/google.rpc.ErrorInfo \
-domain:cloudcode-pa.googleapis.com metadata:map[model:gemini quotaResetDelay:3h19m30s \
+Status: RESOURCE_EXHAUSTED, Details: [map[@type:type.example.com/google.rpc.ErrorInfo \
+domain:api.example.com metadata:map[model:gemini quotaResetDelay:3h19m30s \
 quotaResetTimeStamp:2027-01-02T07:00:00Z] reason:QUOTA_EXHAUSTED] \
-map[@type:type.googleapis.com/google.rpc.RetryInfo retryDelay:11970s]]\n";
+map[@type:type.example.com/google.rpc.RetryInfo retryDelay:11970s]]\n";
 
 fn read(text: &str) -> Option<AntigravityTurnFailure> {
     antigravity_turn_failure_at(text, NOW)
