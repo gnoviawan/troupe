@@ -197,6 +197,10 @@ pub fn protocol_schema() -> Value {
     add::<ws::CrewPageTried>(g);
     add::<ws::CrewPageLookPayload>(g);
     add::<ws::CrewRoutinePage>(g);
+    add::<ws::CrewPictureAddPayload>(g);
+    add::<ws::CrewPictureAdded>(g);
+    add::<ws::CrewPictureGetPayload>(g);
+    add::<ws::CrewPicture>(g);
     add::<ws::CrewFolderAddPayload>(g);
     add::<ws::CrewFolderRemovePayload>(g);
     add::<ws::CrewFolders>(g);

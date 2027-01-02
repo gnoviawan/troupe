@@ -169,6 +169,9 @@ pub const WS_COMMAND_CLASSES: &[(&str, CommandClass)] = &[
     // The first run moves the home folder; a resend of the same commandId
     // must replay that outcome, not answer `not_found`.
     ("crew_member_let_go", CommandClass::command(Replay::Payload)),
+    // The same bytes are the same picture.
+    ("crew_picture_add", CommandClass::idempotent()),
+    ("crew_picture_get", CommandClass::read()),
     // The member keeps one entry for a folder, and an entry taken away stays so.
     ("crew_folder_add", CommandClass::idempotent()),
     ("crew_folder_remove", CommandClass::idempotent()),

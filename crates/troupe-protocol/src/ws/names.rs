@@ -327,6 +327,13 @@ wire_enum! {
         CrewSkillDelete = "crew_skill_delete",
         CrewMemberUpsert = "crew_member_upsert",
         CrewMemberLetGo = "crew_member_let_go",
+        // A member's own picture: [`super::CrewPictureAddPayload`] →
+        // [`super::CrewPictureAdded`] stores one, and then `picture` of the
+        // member is set with `member_upsert`. [`super::CrewPictureGetPayload`]
+        // → [`super::CrewPicture`] reads one, `not_found` when it is gone. An
+        // older host does not say `takesPictures` in its Crew view.
+        CrewPictureAdd = "crew_picture_add",
+        CrewPictureGet = "crew_picture_get",
         // The folders a member works in: [`super::CrewFolderAddPayload`] and
         // [`super::CrewFolderRemovePayload`], which also puts one back. Both
         // answer the [`super::CrewFolders`]. An older host does not say

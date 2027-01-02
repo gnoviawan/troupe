@@ -296,7 +296,7 @@ fn the_web_refuses_an_image_for_an_agent_without_images() {
 }
 
 fn text_drop() -> Arrival {
-    Arrival { host: None, epoch: 0, files: vec![text_file()], failed: 0, refocus: false }
+    Arrival { files: vec![text_file()], ..Arrival::default() }
 }
 
 /// A desktop-sized app showing the tabs of `chats`, the last one active.

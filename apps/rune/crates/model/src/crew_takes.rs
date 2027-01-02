@@ -18,6 +18,9 @@ pub struct Takes {
     /// ([`crate::crew_rooms::Room::takes_new_topic`]).
     #[serde(rename = "takesNewTopic")]
     pub new_topic: bool,
+    /// A teammate can have a picture of the user's own for a face.
+    #[serde(rename = "takesPictures")]
+    pub pictures: bool,
     /// The whole crew can know some projects, and which those are.
     #[serde(flatten)]
     pub projects: CrewProjects,

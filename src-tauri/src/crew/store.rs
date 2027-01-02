@@ -20,11 +20,12 @@ use super::load::{load, settle_moves, Loaded};
 use super::long_talk::LongTalks;
 use super::made::MadeFiles;
 use super::model::{
-    validate_group, validate_member, validate_role, CrewError, CrewGroupEdit, CrewMember,
+    validate_group, validate_member, validate_role, CrewError, CrewGroupEdit, CrewMemberEdit,
     CrewState, MemberId, PendingMove, CREW_SCHEMA_VERSION, MAX_GROUPS, MAX_MEMBERS,
     MAX_PENDING_MOVES,
 };
 use super::open_agents::OpenAgents;
+use super::pictures::Pictures;
 use super::place::OpenLocks;
 use super::private::Retired;
 use super::projects::Projects;
@@ -72,6 +73,7 @@ pub struct CrewStore {
     pub(super) looks: Looks,
     pub(super) folders: Folders,
     pub(super) projects: Projects,
+    pub(super) pictures: Pictures,
     /// What the members wrote into their notes, and the way back.
     pub remembered: Remembered,
     /// The files that the members made with their answers.
@@ -167,7 +169,12 @@ impl CrewStore {
         let skills = Skills::open(data_dir, &state, &groups, &homes, is_whole, is_read_only);
         let known = Known::open(data_dir, &state, &groups, is_whole, is_read_only);
         let made = MadeFiles::open(data_dir, &state, groups, &homes, is_whole);
+        let pictures = Pictures::beside(&path);
+        if is_whole {
+            pictures.tidy(&state, std::time::SystemTime::now());
+        }
         let store = Self {
+            pictures,
             asking,
             given: super::given::GivenChats::open(data_dir, &state),
             picked: Default::default(),
@@ -307,6 +314,9 @@ impl CrewStore {
         if next == *self.state.lock() {
             return Ok((false, None));
         }
+        // First: a crash after the record landed must not leave a picture that
+        // begins its time with the age it has.
+        self.pictures.follow(&self.state(), &next);
         let durability = persist(&self.path, &next)?;
         self.store_state(next);
         Ok(match durability {
@@ -351,15 +361,16 @@ impl CrewStore {
     }
 
     /// Add or replace the member with `member.id`. `role`, when given,
-    /// becomes ROLE.md. The first upsert creates the home folder. The
-    /// stored `createdAt`, `chatId` and `folders` are kept. A new member may not take
-    /// an id a let-go member still uses (see `refuse_a_let_go_id`).
+    /// becomes ROLE.md. The first upsert creates the home folder. What the
+    /// edit leaves out keeps its stored value, and so do `createdAt`, `chatId`
+    /// and `folders`. A new member may not take an id a let-go member still
+    /// uses (see `refuse_a_let_go_id`).
     pub fn upsert_member(
         &self,
-        member: CrewMember,
+        member: impl Into<CrewMemberEdit>,
         role: Option<String>,
     ) -> Result<CrewView, CrewError> {
-        self.write_member(member, role, true)
+        self.write_member(member.into(), role, true)
     }
 
     /// [`Self::upsert_member`] for a device that may not approve: a change
@@ -367,25 +378,27 @@ impl CrewStore {
     /// nothing is saved.
     pub fn upsert_member_keeping_approvals(
         &self,
-        member: CrewMember,
+        member: impl Into<CrewMemberEdit>,
         role: Option<String>,
     ) -> Result<CrewView, CrewError> {
-        self.write_member(member, role, false)
+        self.write_member(member.into(), role, false)
     }
 
     fn write_member(
         &self,
-        mut member: CrewMember,
+        edit: CrewMemberEdit,
         role: Option<String>,
         may_approve: bool,
     ) -> Result<CrewView, CrewError> {
         let _writer = self.writer.lock();
         let mut next = self.prepare()?;
+        let existing = next.member(&edit.member.id).cloned();
+        let mut member = edit.over(existing.as_ref());
         let id = validate_member(&mut member, &next)?;
+        self.pictures.check(&member, existing.as_ref())?;
         if let Some(role) = &role {
             validate_role(role)?;
         }
-        let existing = next.member(&member.id).cloned();
         if !may_approve && asks_less(existing.as_ref(), &member, &next) {
             return Err(CrewError::ApproveNotAllowed);
         }

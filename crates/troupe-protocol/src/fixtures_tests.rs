@@ -131,6 +131,12 @@ fn every_ws_request_round_trips() {
             }
             WsRequestType::CrewPageTry => drop(round_trip::<CrewPageTryPayload>(&label, body)),
             WsRequestType::CrewPageLook => drop(round_trip::<CrewPageLookPayload>(&label, body)),
+            WsRequestType::CrewPictureAdd => {
+                drop(round_trip::<CrewPictureAddPayload>(&label, body));
+            }
+            WsRequestType::CrewPictureGet => {
+                drop(round_trip::<CrewPictureGetPayload>(&label, body));
+            }
             WsRequestType::CrewFolderAdd => {
                 drop(round_trip::<CrewFolderAddPayload>(&label, body));
             }
@@ -200,6 +206,8 @@ fn check_reply_payload(name: &str, label: &str, body: &Value) {
                 drop(round_trip::<CrewRoutinePage>(label, page));
             }
         }
+        "crew_picture_add" => drop(round_trip::<CrewPictureAdded>(label, body)),
+        "crew_picture_get" => drop(round_trip::<CrewPicture>(label, body)),
         "crew_folder_add" | "crew_folder_remove" => drop(round_trip::<CrewFolders>(label, body)),
         "crew_projects_set" => drop(round_trip::<CrewProjects>(label, body)),
         "crew_messenger_connect" | "crew_messenger_set" | "crew_messenger_disconnect" => {

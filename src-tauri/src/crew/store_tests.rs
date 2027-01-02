@@ -8,7 +8,7 @@ use std::sync::Arc;
 use super::*;
 use crate::crew::home::{LET_GO_DIR, MEMORY_FILE, ROLE_FILE};
 use crate::crew::model::{
-    CrewGroup, Initiative, MemberBrain, Notify, PendingMove, MAX_BRIEF_BYTES,
+    CrewGroup, CrewMember, Initiative, MemberBrain, Notify, PendingMove, MAX_BRIEF_BYTES,
     MAX_CONFIG_VALUE_BYTES, MAX_GROUPS, MAX_ID_CHARS, MAX_KEY_CHARS, MAX_LIST_ENTRIES, MAX_MEMBERS,
     MAX_NAME_CHARS, MAX_ROLE_BYTES,
 };
@@ -18,6 +18,7 @@ pub(super) fn member(id: &str) -> CrewMember {
         id: id.to_string(),
         name: format!("Member {id}"),
         avatar: None,
+        picture: None,
         title: "Customer care".to_string(),
         brain: MemberBrain {
             agent_id: "claude-acp".to_string(),

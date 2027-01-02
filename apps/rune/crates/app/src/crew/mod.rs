@@ -152,7 +152,7 @@ mod doing;
 pub(crate) mod done_alone;
 mod done_alone_view;
 mod editor;
-mod face_picker;
+pub mod face_picker;
 pub(crate) mod failures;
 mod form_rows;
 pub(crate) mod first_run;

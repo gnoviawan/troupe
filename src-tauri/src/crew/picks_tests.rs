@@ -381,8 +381,8 @@ async fn a_message_in_a_group_waits_while_the_chat_works_with_an_app_taken_away(
     crew.stop_agents().await;
 }
 
-/// The account of the chat is at its limit, an app is taken away while the chat
-/// waits, and a command still runs with it.
+/// The account of the chat is at its limit, and when it ends a command still
+/// runs with an app that was taken away.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn work_that_waited_for_a_limit_goes_on_once_no_command_keeps_an_old_app() {
     let Some(crew) = Crew::start().await else {
@@ -395,8 +395,8 @@ async fn work_that_waited_for_a_limit_goes_on_once_no_command_keeps_an_old_app()
     let chat = crew.hire(id, &[], one).await;
     crew.turn(&chat, "leave-open").await.unwrap();
     let agent = crew.agent(&chat).await;
-    crew.host.set_resume(&chat, Some(now_secs() + 1)).await;
     save(&crew, id, |member| apps(member, &[])).await;
+    crew.host.set_resume(&chat, Some(now_secs() + 1)).await;
 
     let said = |records: &[(String, Value)]| -> Vec<String> {
         let actions = actions(records).into_iter();

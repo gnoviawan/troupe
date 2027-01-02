@@ -156,6 +156,8 @@ pub(crate) enum Call {
     Tidy(String, u64),
     /// A change of the notes that is taken back or put in place again, by its id.
     Remembered(String),
+    /// A picture that is a teammate's face.
+    Picture(super::face_picker::own::PictureCall),
     /// A teammate's skills.
     Skill(super::skill_calls::SkillCall),
     /// A folder that is given or taken away, by its call.
@@ -350,6 +352,7 @@ impl State {
             face,
             face_picked: false,
             face_opened: face,
+            own: super::face_picker::own::OwnFace::of(member, self.crew.takes.pictures),
             job: None,
             instead: None,
             on_form: false,
@@ -371,6 +374,7 @@ impl State {
         if id.is_none() {
             self.retry_about_abilities();
         }
+        self.show_saved_picture();
         log::info!("[crew] opened member editor");
     }
 
@@ -415,6 +419,10 @@ impl State {
             e.error = wrong;
             return;
         }
+        if self.send_face_picture(retry) {
+            return;
+        }
+        let Some(e) = &mut self.crew_ui.editor else { return };
         // Never let a new hire silently overwrite an existing member.
         let on_crew = |id: &str| self.crew.members.iter().any(|m| m.id == id);
         let id = e
@@ -434,6 +442,7 @@ impl State {
         if e.id.is_none() || e.face != e.face_opened {
             member["avatar"] = json!(e.face.encode());
         }
+        e.own.fill(&mut member);
         if e.id.is_none() {
             member["mcpServers"] = json!(e.apps);
         }
@@ -563,6 +572,10 @@ impl State {
             }
             Call::Folder(call) => {
                 self.crew_folder_reply(*call, result);
+                return;
+            }
+            Call::Picture(call) => {
+                self.crew_picture_reply(call.clone(), result);
                 return;
             }
             Call::Projects(call) => {
@@ -765,6 +778,7 @@ impl State {
                 };
                 editor.saving = false;
                 editor.sent = None;
+                editor.own.refused();
                 let name = editor.name.text.trim().to_owned();
                 editor.error = Some(editor.refusal(&e));
                 if behind {
