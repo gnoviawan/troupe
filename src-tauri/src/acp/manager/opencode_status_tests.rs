@@ -218,66 +218,102 @@ impl Mock {
     }
 }
 
+async fn worked() -> Option<(Mock, SessionId)> {
+    let mock = Mock::spawn().await?;
+    let sid = mock.open().await;
+    mock.turn(&sid, "work").await;
+    Some((mock, sid))
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn compaction_leaves_a_divider_stale_usage_and_the_title() {
+async fn a_failed_compaction_stays_in_the_transcript() {
     let _serial = super::super::real_loop_tests::TIMEOUT_TEST_LOCK
         .lock()
         .await;
-    let Some(mock) = Mock::spawn().await else {
+    let Some((mock, sid)) = worked().await else {
         return;
     };
-    let sid = mock.open().await;
-    mock.turn(&sid, "work").await;
-    let usage = &mock.events("acp:usage_update")[0];
-    assert_eq!(usage["perTurn"], true);
-    assert!(usage.get("stale").is_none());
-
     mock.turn(&sid, "/compact").await;
+    mock.turn(&sid, "/compact").await;
+    let payload = mock.payload(&sid).await;
+    let last = payload["toolCalls"].as_array().unwrap().last().cloned();
+    let last = last.unwrap_or(Value::Null);
+    assert_eq!(last["title"], "Compaction failed · Nothing to compact yet");
+    assert_eq!(last["status"], "failed");
+    assert_eq!(payload["metadata"]["title"], "Agent title");
+    let _ = mock.acp.kill(&mock.agent).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn compaction_leaves_a_divider_and_stale_usage() {
+    let _serial = super::super::real_loop_tests::TIMEOUT_TEST_LOCK
+        .lock()
+        .await;
+    let Some((mock, sid)) = worked().await else {
+        return;
+    };
+    mock.turn(&sid, "/compact").await;
+    let payload = mock.payload(&sid).await;
+    let calls = &payload["toolCalls"];
+    assert_eq!(calls[0]["toolCallId"], "troupe-trace:compaction:c1");
+    assert_eq!(calls[0]["content"][0]["content"]["text"], "The summary");
+    assert_eq!(payload["usage"]["stale"], true);
+    assert_eq!(payload["usage"]["cost"]["amount"], 0.5);
     let usage = mock.events("acp:usage_update");
     assert_eq!(usage.len(), 2, "{usage:?}");
     assert_eq!(usage[1]["stale"], true);
     assert_eq!(usage[1]["used"], 70000);
-
-    mock.turn(&sid, "/compact").await;
     let states: Vec<Value> = mock
         .events("acp:session_info_update")
         .iter()
         .filter_map(|e| e["compaction"].get("status").cloned())
         .collect();
-    assert_eq!(states, ["started", "completed", "started", "failed"]);
+    assert_eq!(states, ["started", "completed"]);
 
+    mock.turn(&sid, "work").await;
+    assert!(mock.payload(&sid).await["usage"].get("stale").is_none());
+    let _ = mock.acp.kill(&mock.agent).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn usage_is_marked_as_reported_per_turn() {
+    let _serial = super::super::real_loop_tests::TIMEOUT_TEST_LOCK
+        .lock()
+        .await;
+    let Some((mock, sid)) = worked().await else {
+        return;
+    };
+    let usage = &mock.events("acp:usage_update")[0];
+    assert_eq!(usage["perTurn"], true);
+    assert!(usage.get("stale").is_none());
+    assert_eq!(mock.payload(&sid).await["usage"]["perTurn"], true);
+    let _ = mock.acp.kill(&mock.agent).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn separate_replies_stay_separate_in_history() {
+    let _serial = super::super::real_loop_tests::TIMEOUT_TEST_LOCK
+        .lock()
+        .await;
+    let Some((mock, sid)) = worked().await else {
+        return;
+    };
     let payload = mock.payload(&sid).await;
-    assert_eq!(payload["metadata"]["title"], "Agent title");
-    assert_eq!(payload["usage"]["stale"], true);
-    assert_eq!(payload["usage"]["perTurn"], true);
-    assert_eq!(payload["usage"]["cost"]["amount"], 0.5);
-    let calls = &payload["toolCalls"];
-    assert_eq!(calls[0]["toolCallId"], "troupe-trace:compaction:c1");
-    assert_eq!(calls[0]["content"][0]["content"]["text"], "The summary");
-    assert_eq!(calls[1]["status"], "failed");
-    assert_eq!(
-        calls[1]["title"],
-        "Compaction failed · Nothing to compact yet"
-    );
-
     let replies: Vec<(&Value, &Value)> = payload["messages"]
         .as_array()
         .unwrap()
         .iter()
         .filter(|m| m["role"] == "agent")
-        .map(|m| (&m["messageId"], &m["blocks"][0]["text"]))
+        .map(|m| (&m["blocks"][0]["text"], &m["messageId"]))
         .collect();
     assert_eq!(
         replies,
         [
-            (&json!("m1"), &json!("Part one.")),
-            (&json!("m2"), &json!("Part two."))
+            (&json!("Part one."), &json!("m1")),
+            (&json!("Part two."), &json!("m2"))
         ]
     );
-    assert_eq!(mock.store.metadata(&sid.0).unwrap().message_count, 5);
-
-    mock.turn(&sid, "work").await;
-    assert!(mock.payload(&sid).await["usage"].get("stale").is_none());
+    assert_eq!(mock.store.metadata(&sid.0).unwrap().message_count, 3);
     let _ = mock.acp.kill(&mock.agent).await;
 }
 
