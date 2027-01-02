@@ -50,7 +50,7 @@ import {
 const STALL = 'stall'
 const ROW = `crew-rail-group-${STALL}`
 const FIELD = 'crew-group-field'
-const READING = { key: 'crew-group-deciding' }
+const READING = { key: 'crew-group-reading' }
 const TEAM = ['ana', 'bo', 'cici']
 
 const ORDER = 'Where is the order of Pak Budi?'
@@ -126,7 +126,7 @@ async function send(words) {
 }
 
 const readBy = (names) =>
-  pollWithin(`that ${names} read it`, READING, { text: `${names} reading it` }, 30_000)
+  pollWithin(`that ${names} read it`, READING, { text: `${names} reading` }, 30_000)
 
 /** Fails unless everybody who got a prompt with `words` was asked to answer or to pass. */
 function allHeard(words) {
@@ -337,7 +337,7 @@ async function onlySome() {
     await sleep(3_000)
     const before = asked(CLOSE).map((one) => one.who)
     if (before.length === 0) throw new Error('nobody was asked before Stop')
-    await clickKey('crew-group-deciding-stop')
+    await clickKey('crew-group-reading-stop')
     await pollGone('those who read it', READING, 15_000)
     const ends = [{ says: CLOSE }, { who: 'stopped', says: 'were stopped before the end.' }]
     await leaves(from, ends, 20_000)
@@ -500,7 +500,7 @@ async function twoInARow() {
       // Each has a turn for both messages now, and is one reader all the same.
       await readBy('Ana and Bo are')
       await goesRed('a reader for each message', /timed out/, () =>
-        pollWithin('', READING, { text: '4 teammates are reading it' }, 300)
+        pollWithin('', READING, { text: '4 teammates are reading' }, 300)
       )
       const reading = await snapSettled('shop-team-two-messages')
       const ends = [

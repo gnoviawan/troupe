@@ -8,10 +8,9 @@ use model::crew_knows::looked_words;
 use model::crew_room_words as words;
 use model::crew_rooms::{Question, Turn, TurnState};
 use model::crew_works::round_words;
-use rune::{El, col, row, text};
-use theme::icons as i;
+use rune::{El, row, text};
 use troupe_protocol::ws::CrewWork;
-use ui::{Button, ButtonSize, ButtonVariant};
+use ui::{Button, ButtonVariant};
 
 use super::card_places::Side;
 use super::doing::{self, Doing};

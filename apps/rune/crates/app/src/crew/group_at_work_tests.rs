@@ -1,15 +1,15 @@
-//! Those who read a message of a group and decide whether to answer: one row for all, which gives its
-//! place to whoever answers and is stopped with one press.
+//! Those who are at it in a group and did not write yet: one block at the end of the talk, with one line
+//! for all who read, which is stopped with one press. Who answers leaves it, and the answer takes the
+//! place.
 
-use std::cell::OnceCell;
 use std::collections::BTreeSet;
 
 use rune::{ElementInfo, Runtime};
 use serde_json::{Value, json};
 
-use super::ROW;
+use super::{READS, ROW, STOP};
 use crate::crew::code_scenes::group_tab;
-use crate::crew::deciding_scenes as scenes;
+use crate::crew::deciding_scenes::{self as scenes, order};
 use crate::crew::group_transcript::place;
 use crate::crew::room_scenes::{message, show, turn};
 use crate::crew_rooms_tests::{at_end, rect, rest, scene, update, update_in_place};
@@ -20,7 +20,6 @@ use crate::{State, crew};
 const DESKTOP: (f32, f32) = (1440.0, 900.0);
 const PHONE: (f32, f32) = (390.0, 844.0);
 const SMALL: (f32, f32) = (320.0, 640.0);
-const STOP: &str = "crew-group-deciding-stop";
 const STEPS: &str = "crew_turn_steps";
 type Scene = fn(&mut State);
 
@@ -28,25 +27,11 @@ fn live(of: Scene) -> State {
     let mut s = scene(of);
     s.session.status = client::link::Status::Live;
     s.session.sync.sent.clear();
-    draws(&mut s, true);
     s
-}
-
-/// Whether the computer draws emoji, whatever fonts the one has that runs this.
-fn draws(s: &mut State, signs: bool) {
-    s.crew_ui.talk.draws_signs = OnceCell::from(signs);
 }
 
 fn drawn(of: Scene, size: (f32, f32)) -> Runtime<State> {
     let mut rt = runtime_with(live(of), size);
-    update(&mut rt, |_| {});
-    rt
-}
-
-/// [`drawn`] where motion is reduced, so each face keeps its first emoji.
-fn still(of: Scene, size: (f32, f32)) -> Runtime<State> {
-    let mut rt = runtime_with(live(of), size);
-    rt.set_system_reduced_motion(true);
     update(&mut rt, |_| {});
     rt
 }
@@ -97,96 +82,58 @@ fn in_row(rt: &Runtime<State>, row: &str, words: &str) -> Option<[f32; 4]> {
     all.find(|e| e.text.as_deref().is_some_and(|text| text.contains(words))).map(|e| e.rect)
 }
 
-/// What the row is called for who cannot see it, and the emoji in it that show, by the turn.
-fn reads(rt: &Runtime<State>) -> (Option<String>, Vec<(String, String)>) {
-    let all: Vec<ElementInfo> = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains(ROW)).collect();
-    let name = all.iter().find(|e| e.role == "status").and_then(|e| e.label.clone());
-    let shown = all.iter().filter(|e| e.opacity > 0.5).filter_map(|e| Some((reader(&e.path)?, e.text.clone()?)));
-    (name, shown.filter(|(_, sign)| model::crew_signs::all().contains(&sign.as_str())).collect())
+/// What the line of those who read says to who cannot see it.
+fn reads(rt: &Runtime<State>) -> Option<String> {
+    rt.elements().into_iter().find(|e| !e.exiting && e.role == "status" && e.path.contains(READS)).and_then(|e| e.label)
 }
 
-/// How many of the emoji in the row change, each of a face counted.
+/// How many things turn in the block.
 fn loops(rt: &Runtime<State>) -> usize {
     rt.elements().iter().filter(|e| !e.exiting && e.path.contains(ROW) && e.loop_phase.is_some()).count()
 }
 
-/// The turn whose face and sign `path` is of.
-fn reader(path: &str) -> Option<String> {
-    let turn = path.split('/').find_map(|part| part.split_once("reader-"))?.1;
-    Some(turn.to_owned())
+/// How many elements in the block have a key that begins so.
+fn count(rt: &Runtime<State>, key: &str) -> usize {
+    rt.elements().iter().filter(|e| !e.exiting && e.path.contains(ROW) && e.key.as_deref().is_some_and(|one| one.starts_with(key))).count()
 }
 
 #[test]
-fn those_who_read_a_message_are_one_row_of_faces_with_an_emoji_each() {
-    for (of, name, count) in [
-        (scenes::three as Scene, "Nina, Raka and Mia are reading it", 3),
-        (scenes::two, "Nina and Mia are reading it", 2),
-        (scenes::many, "8 teammates are reading it", 8),
-        (scenes::three_code, "Nina, Raka and Mia are reading it", 3),
-        (scenes::many_code, "8 teammates are reading it", 8),
+fn those_who_read_a_message_are_one_line_with_one_stop() {
+    for (of, name, people) in [
+        (scenes::three as Scene, "Nina, Raka and Mia are reading", 3),
+        (scenes::two, "Nina and Mia are reading", 2),
+        (scenes::many, "Nina, Raka, Mia, Bima, Leo, Sari, Dimas and Wulan are reading", 8),
+        (scenes::three_code, "Nina, Raka and Mia are reading", 3),
+        (scenes::many_code, "Nina, Raka, Mia, Bima, Leo, Sari, Dimas and Wulan are reading", 8),
     ] {
         for size in [DESKTOP, PHONE, SMALL] {
-            let rt = still(of, size);
+            let rt = drawn(of, size);
             assert_eq!(rows(&rt), ["crew-group-message-m1", ROW], "{size:?}");
-            let (called, signs) = reads(&rt);
-            assert_eq!(called.as_deref(), Some(name), "{size:?}");
-            assert!(in_row(&rt, ROW, "reading it").is_none(), "{size:?}: no sentence");
-            let different: BTreeSet<&String> = signs.iter().map(|(_, sign)| sign).collect();
-            assert_eq!(different.len(), signs.len(), "{size:?}: {signs:?}");
-            let more = (signs.len() < count).then(|| in_row(&rt, ROW, &format!("+{}", count - signs.len())).expect("how many more"));
-            assert_eq!(more.is_some(), count == 8 && size != DESKTOP, "{size:?} {name}: {signs:?}");
+            assert_eq!(reads(&rt).as_deref(), Some(name), "{size:?}");
+            assert_eq!(count(&rt, "face-"), people.min(5), "{size:?}");
+            let words = in_row(&rt, READS, "are reading").expect("the words");
+            if size == DESKTOP && people == 3 {
+                assert!(in_row(&rt, READS, name).is_some(), "all names have room");
+            }
             let stop = rect(&rt, STOP);
             assert!(stop[0] + stop[2] <= size.0, "{size:?}: {stop:?}");
-            // In Code it has a line of its own.
-            if let Some([x, y, w, h]) = more
-                && (y + h / 2.0 - stop[1] - stop[3] / 2.0).abs() < 10.0
-            {
-                assert!(x + w <= stop[0], "{size:?}: Stop has its room, {x} {w} {stop:?}");
-            }
-            let skips = rt.elements().iter().any(|e| e.key.as_deref().is_some_and(|key| key.starts_with("crew-group-skip-")));
-            assert!(!skips && present(&rt, STOP), "{size:?}: one button for all");
+            assert!(words[0] + words[2] <= stop[0] + 1.0, "{size:?}: {words:?} {stop:?}");
+            assert!(words[3] < 30.0, "{size:?} {name}: one line of words, {words:?}");
+            assert_eq!(count(&rt, "crew-group-skip-"), 0, "{size:?}: one button for all");
         }
     }
 }
 
-/// On every device, and when the group is opened again.
-#[test]
-fn a_sign_stays_with_its_turn() {
-    let mut rt = still(scenes::three, DESKTOP);
-    let before = reads(&rt).1;
-    assert_eq!(before.len(), 3);
-    assert_eq!(before, reads(&still(scenes::three, PHONE)).1);
-    assert_eq!(before, reads(&still(scenes::three_code, DESKTOP)).1);
-    // The others keep theirs when one of them has decided.
-    update(&mut rt, |s| hears(s, &[heard(2, "Nina", "m1", &quiet(20))], &[]));
-    assert_eq!(reads(&rt).1, before[1..]);
-}
-
-#[test]
-fn where_no_emoji_can_be_drawn_the_words_stay() {
-    for (of, size) in [(scenes::three as Scene, DESKTOP), (scenes::three, PHONE), (scenes::three_code, DESKTOP), (scenes::three_code, PHONE)] {
-        let mut s = live(of);
-        draws(&mut s, false);
-        let mut rt = runtime_with(s, size);
-        update(&mut rt, |_| {});
-        assert!(in_row(&rt, ROW, "Nina, Raka and Mia are reading it").is_some(), "{size:?}");
-        assert_eq!(reads(&rt).1, [], "{size:?}");
-        // The row is as high either way.
-        let (words, signs) = (rect(&rt, ROW), rect(&drawn(of, size), ROW));
-        assert_eq!(words, signs, "{size:?}");
-    }
-}
-
-/// Nobody reads while all of them wait for a place, and an eye would say that they do.
+/// Nobody reads while all of them wait for a place.
 #[test]
 fn who_waits_for_another_job_is_named_in_words() {
     let waits = json!({"state": "queued", "waiting": "busy", "waitsFor": "host", "startedAt": null, "finishedAt": null});
-    let mut rt = still(scenes::two, DESKTOP);
+    let mut rt = drawn(scenes::two, DESKTOP);
     update(&mut rt, |s| hears(s, &[heard(2, "Nina", "m1", &with(&waits, 20)), heard(4, "Mia", "m1", &with(&waits, 21))], &[]));
     assert!(in_row(&rt, ROW, "Nina and Mia read it when another job is done").is_some());
+    assert_eq!(loops(&rt), 0, "nothing turns while nobody does anything");
     update(&mut rt, |s| hears(s, &[heard(2, "Nina", "m1", &runs(22))], &[]));
-    let signs = reads(&rt).1;
-    assert_eq!(signs.iter().map(|(turn, _)| turn.as_str()).collect::<Vec<_>>(), ["t-nina", "t-mia"]);
+    assert_eq!((reads(&rt).as_deref(), loops(&rt)), (Some("Nina and Mia are reading"), 1));
 }
 
 fn with(fields: &Value, rev: i64) -> Value {
@@ -195,47 +142,96 @@ fn with(fields: &Value, rev: i64) -> Value {
     out
 }
 
-/// Whatever emoji is in a box, and with no frame for the page while they change.
+/// One for all lines, and none where motion is reduced.
 #[test]
-fn the_emoji_change_in_their_place_and_only_where_motion_is_not_reduced() {
-    for (of, size) in [(scenes::three as Scene, DESKTOP), (scenes::three, PHONE), (scenes::three_code, DESKTOP)] {
+fn one_spinner_says_that_it_goes_on() {
+    for (of, size) in [(scenes::three as Scene, DESKTOP), (order::many, DESKTOP), (order::many, PHONE), (order::many_code, DESKTOP), (order::some, SMALL)] {
         for still in [false, true] {
             let mut rt = drawn(of, size);
             rt.set_system_reduced_motion(still);
             update(&mut rt, |_| {});
-            let places = |rt: &Runtime<State>| -> Vec<[f32; 4]> {
-                let parts = rt.elements().into_iter().filter(|e| e.path.contains(ROW) && (e.key.as_deref() == Some("sign") || e.key.as_deref() == Some(STOP)));
-                parts.map(|e| e.rect).collect()
-            };
-            let (before, row, signs) = (places(&rt), rect(&rt, ROW), reads(&rt).1);
-            assert_eq!(before.len(), 4, "{size:?}");
-            assert_eq!(loops(&rt), if still { 0 } else { 9 }, "{size:?} {still}");
-            let mut changed = false;
-            for _ in 0..60 {
-                rt.frame(0.05);
-                assert_eq!((places(&rt), rect(&rt, ROW)), (before.clone(), row), "{size:?} {still}");
-                changed |= reads(&rt).1.iter().any(|sign| !signs.contains(sign));
-            }
-            assert_eq!(changed, !still, "{size:?} {still}");
+            assert_eq!(loops(&rt), usize::from(!still), "{size:?} {still}");
         }
     }
 }
 
+/// The lines stand under each other: who, what and how long.
 #[test]
-fn as_many_stand_in_a_line_as_have_room() {
-    use super::fitting;
-    assert_eq!([2, 3, 8].map(|count| fitting(f32::INFINITY, count)), [2, 3, 8]);
-    assert_eq!([2, 3, 8].map(|count| fitting(300.0, count)), [2, 3, 5]);
-    assert_eq!([2, 3, 8].map(|count| fitting(232.0, count)), [2, 3, 4]);
-    assert_eq!(fitting(10.0, 8), 1, "one at least");
+fn the_lines_of_the_block_are_in_line() {
+    for (of, size) in [(order::many_open as Scene, DESKTOP), (order::many_open, PHONE), (order::many_open, SMALL), (order::some_code, DESKTOP), (order::some_code, PHONE)] {
+        let rt = drawn(of, size);
+        let of_all = |key: &str| -> Vec<[f32; 4]> {
+            let all = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains(ROW));
+            all.filter(|e| e.key.as_deref() == Some(key)).map(|e| e.rect).collect()
+        };
+        let (does, times) = (of_all("does"), of_all("time"));
+        assert!(!does.is_empty() && !times.is_empty(), "{size:?}");
+        assert!(does.iter().all(|rect| (rect[0] - does[0][0]).abs() < 0.5), "{size:?}: {does:?}");
+        let end = |rect: &[f32; 4]| rect[0] + rect[2];
+        assert!(times.iter().all(|rect| (end(rect) - end(&times[0])).abs() < 0.5), "{size:?}: {times:?}");
+        assert!(times.iter().chain(&does).all(|rect| end(rect) <= size.0), "{size:?}");
+    }
 }
 
 #[test]
-fn who_begins_to_write_or_to_work_has_a_row_of_their_own() {
+fn a_long_block_says_how_many_more_there_are_and_opens() {
+    for (of, size) in [(order::many as Scene, DESKTOP), (order::many, PHONE), (order::many, SMALL), (order::many_code, DESKTOP)] {
+        let mut rt = drawn(of, size);
+        assert_eq!((count(&rt, "crew-group-works-"), count(&rt, "crew-group-waits-t")), (4, 0), "{size:?}");
+        assert!(in_row(&rt, ROW, "+2 more").is_some(), "{size:?}");
+        tap(&mut rt, "crew-group-at-work-more-shop-team");
+        update(&mut rt, |_| {});
+        assert_eq!((count(&rt, "crew-group-works-"), count(&rt, "crew-group-waits-t")), (4, 2), "{size:?}");
+        assert!(in_row(&rt, ROW, "busy in Launch").is_some() && in_row(&rt, ROW, "waits for another job to end").is_some(), "{size:?}");
+        if size != DESKTOP {
+            let [_, _, w, h] = rect(&rt, "crew-group-skip-t-nina");
+            assert!(w >= 44.0 && h >= 44.0, "{size:?}: a finger has room, {w} {h}");
+        }
+        tap(&mut rt, "crew-group-at-work-more-shop-team");
+        update(&mut rt, |_| {});
+        assert_eq!(count(&rt, "crew-group-waits-t"), 0, "{size:?}");
+    }
+}
+
+/// The steps of who works stay readable in Detailed, in the same block.
+#[test]
+fn detailed_has_the_steps_of_who_works_in_the_block() {
+    for size in [DESKTOP, PHONE] {
+        let rt = drawn(order::detailed, size);
+        assert!(in_row(&rt, ROW, "last posts").is_some(), "{size:?}");
+        assert!(in_row(&drawn(order::both_work, size), ROW, "last posts").is_none(), "{size:?}: and Simple does not");
+    }
+}
+
+/// Bima was asked after Raka and is done first.
+#[test]
+fn an_answer_takes_its_place_when_it_is_sent_and_who_works_stays_under_it() {
+    let (raka, bima) = ("crew-group-turn-t-raka", "crew-group-turn-t-bima");
+    for size in [DESKTOP, PHONE] {
+        assert_eq!(rows(&drawn(order::both_work, size)), ["crew-group-message-m1", ROW], "{size:?}");
+        let first = drawn(order::one_done, size);
+        assert_eq!(rows(&first), ["crew-group-message-m1", bima, ROW], "{size:?}");
+        assert!(present(&first, "crew-group-works-t-raka"));
+        assert_eq!(rows(&drawn(order::both_done, size)), ["crew-group-message-m1", bima, raka], "{size:?}");
+    }
+}
+
+/// The card that asks stays where it is, and what is sent after it stands under it.
+#[test]
+fn an_answer_sent_while_somebody_asks_stands_under_the_card() {
+    for (of, size) in [(order::asks as Scene, DESKTOP), (order::asks, PHONE), (order::asks_code, DESKTOP)] {
+        let rt = drawn(of, size);
+        assert_eq!(rows(&rt), ["crew-group-message-m1", "crew-group-turn-t-raka", "crew-group-turn-t-bima", ROW], "{size:?}");
+        assert!(!present(&rt, "crew-group-works-t-raka"), "who waits for the person does nothing now");
+    }
+}
+
+#[test]
+fn who_begins_to_write_has_a_row_and_who_begins_to_work_a_line() {
     let mut rt = drawn(scenes::three, DESKTOP);
     update(&mut rt, |s| hears(s, &[], &[("t-raka", "The post is ")]));
     assert_eq!(rows(&rt), ["crew-group-message-m1", "crew-group-turn-t-raka", ROW]);
-    assert_eq!(reads(&rt).0.as_deref(), Some("Nina and Mia are reading it"));
+    assert_eq!(reads(&rt).as_deref(), Some("Nina and Mia are reading"));
     assert!(in_row(&rt, "crew-group-turn-t-raka", "The post is").is_some());
 
     // The host does not tell of a first step, so the steps of all three are asked for.
@@ -248,9 +244,9 @@ fn who_begins_to_write_or_to_work_has_a_row_of_their_own() {
     let step = json!({"id": "s1", "title": "Sheets · read Stok", "kind": "read", "status": "in_progress", "startedAt": 1});
     update(&mut rt, |s| answer(s, STEPS, Ok(json!({"steps": [step]}))));
     // The last one that was asked about works, and the other one still reads.
-    let (who, works) = if asked[1] == "t-mia" { ("Nina is reading it", "t-mia") } else { ("Mia is reading it", "t-nina") };
-    assert!(present(&rt, &format!("crew-group-turn-{works}")));
-    assert_eq!(reads(&rt).0.as_deref(), Some(who));
+    let (who, works) = if asked[1] == "t-mia" { ("Nina is reading", "t-mia") } else { ("Mia is reading", "t-nina") };
+    assert!(present(&rt, &format!("crew-group-works-{works}")));
+    assert_eq!(reads(&rt).as_deref(), Some(who));
     update(&mut rt, |s| {
         s.crew_rooms_tick();
     });
@@ -373,8 +369,8 @@ fn a_long_talk_has_the_row_at_its_end_and_only_there() {
     for (of, size) in [(far_three as Scene, DESKTOP), (far_three, PHONE), (far_three_code, DESKTOP), (far_three_code, PHONE)] {
         let mut rt = in_place(of, size);
         assert!(!present(&rt, "crew-group-message-f1"), "{size:?}: only the rows near the view are laid out");
-        assert_eq!(reads(&rt).0.as_deref(), Some("Mia, Raka and Nina are reading it"), "{size:?}");
-        assert_eq!(loops(&rt), 9, "{size:?}");
+        assert_eq!(reads(&rt).as_deref(), Some("Mia, Raka and Nina are reading"), "{size:?}");
+        assert_eq!(loops(&rt), 1, "{size:?}");
         let row = rect(&rt, ROW);
         for _ in 0..400 {
             if present(&rt, "crew-group-message-f1") {
@@ -391,7 +387,7 @@ fn a_long_talk_has_the_row_at_its_end_and_only_there() {
         rt.update(|_, tx| tx.scroll_key_to(place(&scope, ROW), 0.0));
         rest(&mut rt);
         assert!(at_end(&rt), "{size:?}");
-        assert_eq!((reads(&rt).0.as_deref(), loops(&rt)), (Some("Mia and Nina are reading it"), 6), "{size:?}");
+        assert_eq!((reads(&rt).as_deref(), loops(&rt)), (Some("Mia and Nina are reading"), 1), "{size:?}");
         let again = rect(&rt, ROW);
         assert!((row[1] - again[1]).abs() < 1.0 && row[3] == again[3], "{size:?}: {row:?} {again:?}");
     }
@@ -409,7 +405,7 @@ fn nothing_moves_when_nobody_answers_and_the_lead_steps_in() {
         assert!(!present(&rt, ROW), "nobody decides any more");
         let steps_in = turn(7, "t-steps-in", "Nina", &json!({"rev": 23, "requestId": "m2", "state": "running", "createdAt": READ + 9_000, "startedAt": READ + 9_000, "finishedAt": null}));
         update_in_place(&mut rt, |s| hears(s, &[steps_in], &[]));
-        assert!(present(&rt, "crew-group-turn-t-steps-in"));
+        assert!(present(&rt, "crew-group-works-t-steps-in"));
         assert!((before[1] - stands(&rt)[1]).abs() < 3.0, "{size:?}: {before:?} {:?}", stands(&rt));
     }
 }
@@ -466,12 +462,11 @@ fn one_press_stops_all_who_decide() {
 #[test]
 fn who_reads_two_messages_stands_in_the_row_once() {
     for size in [DESKTOP, PHONE] {
-        let mut rt = still(scenes::three, size);
+        let mut rt = drawn(scenes::three, size);
         let again = |seq: i64, name: &str| heard(seq, name, "m2", &json!({"id": format!("t-{}-2", name.to_lowercase()), "state": "queued", "startedAt": null, "finishedAt": null}));
         let second = wrote(6, "m2", "And who closes up?", SECOND);
         update(&mut rt, |s| hears(s, &[second, again(7, "Nina"), again(8, "Raka"), again(9, "Mia")], &[]));
-        let (called, signs) = reads(&rt);
-        assert_eq!((called.as_deref(), signs.len()), (Some("Nina, Raka and Mia are reading it"), 3), "{size:?}: {signs:?}");
+        assert_eq!((reads(&rt).as_deref(), count(&rt, "face-")), (Some("Nina, Raka and Mia are reading"), 3), "{size:?}");
         tap(&mut rt, STOP);
         assert_eq!(stop_of(&rt), [json!({"requestId": "m1"}), json!({"requestId": "m2"})], "{size:?}: for both");
     }
@@ -495,7 +490,8 @@ fn trying_again_takes_the_place_of_who_was_stopped_after_a_step() {
         assert_eq!(rows(&rt), ["crew-group-message-m1", old.as_str(), ROW], "{size:?}");
         let again = turn(9, "t-again", name, &json!({"rev": 21, "retryOf": id, "state": "running", "finishedAt": null}));
         update(&mut rt, |s| hears(s, &[again], &[]));
-        assert_eq!(rows(&rt), ["crew-group-message-m1", "crew-group-turn-t-again", ROW], "{size:?}: one row for both");
+        assert_eq!(rows(&rt), ["crew-group-message-m1", ROW], "{size:?}: one line for both");
+        assert!(present(&rt, "crew-group-works-t-again"), "{size:?}");
     }
 }
 

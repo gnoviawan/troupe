@@ -359,13 +359,13 @@ fn widest(look: Look, el: El, phone: f32) -> El {
 
 /// A person's message with Copy left of it. In Crew it is a whole row. The narrowest phone has less
 /// room there than the bubble may take, so it gives way.
-pub(super) fn bubble(look: Look, copy: Option<El>, words: El) -> El {
+pub(super) fn bubble(look: Look, copy: Option<El>, words: El, pills: Option<El>) -> El {
     if look.code {
         // In a column the bubble is as wide as its longest line, as Code's is. So Copy is beside it.
         let copy = copy.map(|copy| copy.pin(Some(-32.0), Some(0.0), None, None));
-        return bubble_around(look.t, words).key("bubble").max_w_full().min_w(0.0).children(copy);
+        return bubble_around(look.t, words).key("bubble").max_w_full().min_w(0.0).children(copy).children(pills);
     }
-    let boxed = col().px(14.0).py(8.0).radius(16.0).fill(look.t.colors.muted).child(words);
+    let boxed = col().px(14.0).py(8.0).radius(16.0).fill(look.t.colors.muted).child(words).children(pills);
     row()
         .w_full()
         .gap(4.0)
@@ -376,27 +376,37 @@ pub(super) fn bubble(look: Look, copy: Option<El>, words: El) -> El {
         .child(widest(look, boxed.key("bubble").shrink().min_w(0.0), 300.0))
 }
 
+/// What stands over the lower edge of a message, at its right, and how much of the line there it takes.
+pub(super) struct Pills {
+    pub drawn: El,
+    pub wide: f32,
+}
+
 /// A person's message: its pictures and files, and under them the words in their bubble. Without
 /// words there is no bubble. `via` is where it was written, when that was not here.
-pub(super) fn written(look: Look, via: Option<&'static str>, files: Option<El>, copy: Option<El>, words: Option<El>) -> El {
+pub(super) fn written(look: Look, via: Option<&'static str>, files: Option<El>, copy: Option<El>, words: Option<El>, pills: Option<Pills>) -> El {
+    // "from Telegram" stands beside the pills.
+    let beside = pills.as_ref().map_or(0.0, |pills| pills.wide);
+    let pills = pills.map(|pills| pills.drawn);
+    let (on_files, on_words) = if words.is_none() && files.is_some() { (pills, None) } else { (None, pills) };
     // Three squares on a phone, four on a desktop. The narrowest phone has two on a line.
-    let files = files.map(|files| row().w_full().justify_end().child(widest(look, files.shrink().min_w(0.0), 304.0)));
+    let files = files.map(|files| row().w_full().justify_end().child(widest(look, files.shrink().min_w(0.0), 304.0).children(on_files)));
     if look.code {
-        let via = via.map(|via| ui::chat::via::words(look.t, look.phone, via).mr(16.0));
-        let words = words.or_else(|| files.is_none().then(el)).map(|words| bubble(look, copy, words));
+        let via = via.map(|via| ui::chat::via::words(look.t, look.phone, via).mr(16.0 + beside));
+        let words = words.or_else(|| files.is_none().then(el)).map(|words| bubble(look, copy, words, on_words));
         // Under it stays the room that the actions have in Code's other talks.
         let under = row().w_full().h(sizes::ACTIONS).items_center().justify_end().children(via);
         let all = col().w_frac(sizes::WIDEST).items_end().gap(sizes::OVER_ACTIONS).children(files).children(words).child(under);
         return col().w_full().py(sizes::ROW).items_end().hover_group().child(all);
     }
     let under = if via.is_some() { UNDER_VIA } else { 0.0 };
-    let via = via.map(|via| from_there(look, via));
-    let Some(files) = files else { return bubble(look, copy, words.unwrap_or_else(el)).children(via).pb(under) };
+    let via = via.map(|via| from_there(look, via, beside));
+    let Some(files) = files else { return bubble(look, copy, words.unwrap_or_else(el), on_words).children(via).pb(under) };
     col()
         .w_full()
         .gap(8.0)
         .child(files)
-        .children(words.map(|words| bubble(look, copy, words)))
+        .children(words.map(|words| bubble(look, copy, words, on_words)))
         .children(via)
         .pb(under)
 }
@@ -406,10 +416,10 @@ pub(super) fn written(look: Look, via: Option<&'static str>, files: Option<El>, 
 const UNDER_VIA: f32 = 8.0;
 
 /// "from Telegram", small, close under a person's message. It is as high as the space before the next
-/// row, and that begins below [`UNDER_VIA`].
-fn from_there(look: Look, via: &'static str) -> El {
+/// row, and that begins below [`UNDER_VIA`]. `beside` is what the pills take there.
+fn from_there(look: Look, via: &'static str, beside: f32) -> El {
     let font = if look.phone { sans(13.0, 400.0, look.gap()) } else { sans(12.0, 400.0, look.gap()) };
-    text(via).key("via").font(font).color(look.t.colors.muted_foreground).single_line().pin(None, None, Some(14.0), Some(UNDER_VIA - look.gap()))
+    text(via).key("via").font(font).color(look.t.colors.muted_foreground).single_line().pin(None, None, Some(14.0 + beside), Some(UNDER_VIA - look.gap()))
 }
 
 /// "Yesterday", between two days.

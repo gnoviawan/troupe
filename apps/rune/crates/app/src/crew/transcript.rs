@@ -252,7 +252,7 @@ pub fn view(
                 None => (media.is_none() || !words.trim().is_empty()).then_some(prose),
             };
             let body = body.map(|body| super::unseen::words(s, body, session, &message.id));
-            let written = talk::written(look, via, media, copy, body);
+            let written = talk::written(look, via, media, copy, body, None);
             let written = super::unseen::message(s, talk::held(look, written.key(key), own, false), session, &message.id);
             content = content.child(written).children(knows);
             continue;

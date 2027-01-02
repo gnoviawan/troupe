@@ -14,7 +14,7 @@ use model::crew_hearing::Hears;
 use model::crew_mentions;
 use model::crew_requests::ApprovalRequest;
 use model::crew_room_words as words;
-use model::crew_rooms::{self, Item, Message, Reading, Turn, TurnState};
+use model::crew_rooms::{self, Item, Message, Reading, Turn};
 use rune::{El, col, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
@@ -32,6 +32,8 @@ use crate::State;
 
 #[path = "group_order.rs"]
 mod order;
+#[path = "reactions.rs"]
+mod reactions;
 pub(super) use order::{Asked, known, reading, row_of};
 
 /// How near the top the page before this one is read.
@@ -429,7 +431,7 @@ fn written(p: &Page, message: &Message) -> El {
     });
     let own = p.said(&message.id, typed);
     let copy = (!p.phone && has_words).then(|| talk::copy(p.s, p.look(), own));
-    talk::held(p.look(), talk::written(p.look(), via, files, copy, body), own, false)
+    talk::held(p.look(), talk::written(p.look(), via, files, copy, body, reactions::on(p, message)), own, false)
 }
 
 /// "Raka asked Bima · Bima asked Raka": the hand-offs a limit ended, as one line that opens.
