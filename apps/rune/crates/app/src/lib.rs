@@ -78,10 +78,15 @@ mod chat_chips;
 mod chat_cards;
 mod chat_diagrams;
 mod chat_docks;
+mod chat_goal;
+#[cfg(test)]
+mod chat_goal_tests;
 #[cfg(test)]
 mod chat_docks_tests;
 #[cfg(test)]
 mod claude_cards_tests;
+#[cfg(test)]
+mod opencode_cards_tests;
 mod chat_clips;
 #[cfg(test)]
 mod panel_motion_tests;
@@ -97,6 +102,8 @@ mod chat_follows;
 mod chat_fork;
 #[cfg(test)]
 mod chat_follows_tests;
+#[cfg(test)]
+mod opencode_turns_tests;
 mod chat_lifecycle;
 #[cfg(test)]
 mod chat_lifecycle_tests;
@@ -196,7 +203,9 @@ mod composer_selector_view;
 mod composer_sheet;
 #[cfg(test)]
 mod composer_sheet_tests;
+mod composer_opencode;
 mod composer_skills;
+mod composer_opencode_controls;
 mod composer_slash;
 #[cfg(test)]
 mod composer_slash_tests;
@@ -469,6 +478,7 @@ mod rail_archive;
 #[cfg(test)]
 mod rail_archive_tests;
 mod rail_delete;
+mod opencode_delete;
 mod rail_drag;
 mod rail_forms;
 mod rail_live;
@@ -505,6 +515,8 @@ mod settings_token_usage;
 #[cfg(target_arch = "wasm32")]
 mod settings_agent_icon_web;
 mod settings_agents;
+#[cfg(test)]
+mod opencode_install_tests;
 mod settings_agents_custom;
 mod settings_browser;
 #[cfg(test)]

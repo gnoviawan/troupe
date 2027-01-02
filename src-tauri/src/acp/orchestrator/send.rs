@@ -345,7 +345,7 @@ impl OrchestratorEngine {
                 "original execution policy unavailable",
             ));
         };
-        if profile.agent_id != original.agent_id
+        if !crate::acp::agent_aliases::same_config(&profile.agent_id, &original.agent_id)
             || profile.mode != original.mode
             || profile.config_options != original.config_options
         {
@@ -469,10 +469,11 @@ impl OrchestratorEngine {
             )),
         ];
         let project_id = self.project_id(&meta.root);
+        let (launch, _plan) = super::opencode::planned(checks.config, &checks.profile, &meta.work);
         let spawned = self
             .manager
             .spawn_private(
-                checks.config,
+                launch,
                 project_id.as_deref(),
                 &crate::acp::claude_agent::LaunchChat::Existing(SessionId(meta.root.clone())),
                 sinks,
@@ -522,6 +523,8 @@ impl OrchestratorEngine {
         )
         .await;
 
+        let held = super::opencode::hold(&self.manager, &child_agent, &meta.session_id, &checks.profile);
+        held.await.map_err(SendError::SpawnFailed)?;
         if meta.work.asking().is_some() {
             let asks = ask_first(&self.manager, &child_agent, &meta.session_id);
             asks.await.map_err(SendError::SpawnFailed)?;

@@ -597,6 +597,7 @@ impl WsRelaySink {
     /// await in between: SINK-F3). The durability boundary is
     /// [`Self::flush_prompt_record`].
     pub fn record_user_prompt(&self, sid: &str, payload: Value) -> SequencedEvent {
+        self.steer_after_ends(sid);
         self.publish(sid, "user_prompt", payload, ReliabilityTier::Reliable)
     }
 

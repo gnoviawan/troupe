@@ -30,9 +30,14 @@ pub(crate) async fn ask_first(
     let Ok(Some(controls)) = acp.reported_controls(agent, session.clone()).await else {
         return refused("the modes of the agent could not be read");
     };
+    if crate::acp::vendor::opencode::safety::offers_ask(&agent.0)
+        && !crate::acp::vendor::opencode::safety::strict(&agent.0)
+    {
+        return refused("this sub-agent was started for work that need not; start a new one");
+    }
     let kind = acp.agent_config_id(agent).unwrap_or_default();
     let modes = Modes::read(
-        registry_id(&kind),
+        acp.opencode_kind(agent).unwrap_or_else(|| registry_id(&kind)),
         controls.modes.as_ref(),
         controls.options.as_ref(),
     );

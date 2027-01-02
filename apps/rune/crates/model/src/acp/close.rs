@@ -100,6 +100,9 @@ impl State {
             .and_then(|caps| caps.get("delete"))
             .is_some_and(js::truthy);
         let unknown = live.is_none() && !capabilities.is_some_and(js::truthy);
+        if self.chosen_opencode_delete(&session_id, agent_id.as_deref(), fx) {
+            return;
+        }
         match agent_id {
             Some(agent_id) if advertised || unknown => fx.push(Effect::DeleteAgentSession {
                 agent_id,
@@ -159,6 +162,7 @@ impl State {
                 self.finish_close(&session_id, fx);
             }
             Effect::DeleteAgentSession { session_id, .. } => {
+                self.end_opencode_delete(&session_id);
                 if let Some(message) = failure {
                     fx.push(Effect::warn(
                         "acp.deleteHistorySession",

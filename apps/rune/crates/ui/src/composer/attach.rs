@@ -87,6 +87,8 @@ pub struct Caps {
     pub temp_files: bool,
     /// The agent is Claude Agent ACP (`attach_claude`).
     pub claude: bool,
+    /// The agent is OpenCode 2 (`attach_opencode`).
+    pub opencode: bool,
 }
 
 /// A file read by bytes: a paste, a drop, or the web's file input (`addFiles`). `path` is set
@@ -121,6 +123,12 @@ pub enum Plan {
 /// linked by path where this client has one; text embedded when the agent embeds (512 KB at
 /// most); anything else refused.
 pub fn plan_file(file: &Incoming, caps: Caps) -> Plan {
+    if caps.opencode {
+        return super::attach_opencode::plan(file, caps).unwrap_or_else(|| match shared_plan(&attach_claude::normalized(file), caps) {
+            Plan::Refuse(UNSUPPORTED) => Plan::Refuse(attach_claude::UNSUPPORTED),
+            plan => plan,
+        });
+    }
     if !caps.claude {
         return shared_plan(file, caps);
     }
@@ -204,6 +212,7 @@ pub fn refusal_toasts(refusals: &[&'static str]) -> Vec<&'static str> {
     [TOO_LARGE, NO_EMBED, NO_IMAGES, UNSUPPORTED]
         .into_iter()
         .chain(attach_claude::REFUSALS)
+        .chain(super::attach_opencode::REFUSALS)
         .filter(|t| refusals.contains(t))
         .collect()
 }

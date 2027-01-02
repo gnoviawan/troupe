@@ -102,6 +102,8 @@ pub struct LimitsUi {
     pub(crate) saved: BTreeMap<String, (Provider, Option<Resume>)>,
     /// The switch notice being sent now.
     pub(crate) notice_send: Option<NoticeSend>,
+    /// When the OpenCode limit notices redraw.
+    pub(crate) opencode_due: Option<f64>,
     /// Switch notices on their way to the host, by chat and turn.
     notice_turns: BTreeSet<(String, String)>,
     /// What each Antigravity limit arrived with, by chat.
@@ -698,6 +700,8 @@ impl State {
         let (passed, reset) = self.limits_reset(now);
         let (replaced_limit, room) = self.antigravity_limits_tick(now);
         let (passed, reset) = (passed || replaced_limit, reset.into_iter().chain(room).reduce(f64::min));
+        let (redraw, opencode) = self.opencode_limit_tick(now);
+        let (passed, reset) = (passed || redraw, reset.into_iter().chain(opencode).reduce(f64::min));
         let waiting: Vec<(String, PendingFollow)> = self.session.composer.limits.follows.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
         let mut wake = reset;
         for (session, follow) in waiting {

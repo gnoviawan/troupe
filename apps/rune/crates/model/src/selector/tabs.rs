@@ -177,6 +177,10 @@ pub struct SupportedEntry {
     pub unavailable_reason: Option<String>,
     #[serde(default)]
     pub installed_version: Option<String>,
+    /// Set for a binary the user installed outside Troupe: the version it
+    /// reports, or empty when unknown. Troupe offers it no update.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub external_version: Option<String>,
 }
 
 /// `AgentTab` in `selector-model.ts`.

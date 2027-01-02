@@ -131,6 +131,9 @@ fn managed_npm(id: &str) -> bool {
 #[must_use]
 pub fn detail(entry: &SupportedEntry, status: Status) -> String {
     match status {
+        Status::Ready if entry.external_version.as_ref().is_some_and(|v| !v.is_empty()) => {
+            format!("v{} · Found on this computer", entry.external_version.as_deref().unwrap_or_default())
+        }
         Status::Ready => match (&entry.installed_version, &entry.runtime_launcher) {
             (Some(version), _) => format!("v{version}"),
             (None, Some(launcher)) => format!("Runs with {launcher}"),
@@ -222,6 +225,7 @@ pub fn serves(entry: &SupportedEntry, config_id: &str) -> bool {
 /// that does not start through that runner is an install.
 fn installed(e: &SupportedEntry) -> bool {
     e.installed_version.is_some()
+        || e.external_version.is_some()
         || e.config.as_ref().is_some_and(|c| !c.command.is_empty() && e.runtime_launcher.as_deref() != Some(c.command.as_str()))
 }
 

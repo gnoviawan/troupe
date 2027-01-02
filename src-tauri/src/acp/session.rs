@@ -35,6 +35,8 @@ mod background_commands;
 mod briefings;
 pub(crate) mod child_requests;
 mod claude_protocol;
+mod opencode;
+mod opencode_prompt;
 mod commands;
 mod inherited_approval;
 mod drained;
@@ -215,6 +217,7 @@ pub(crate) struct DriverState {
     /// window opens (load/resume) and in `remove_session_root`.
     last_commands: commands::LastCommands,
     claude: claude_protocol::ClaudeProtocol,
+    opencode: opencode::OpenCodeState,
     /// Native subagent child sessions and the chat each one belongs to.
     subagents: subagents::SubagentRoutes,
     child_requests: child_requests::ChildRequests,
@@ -364,8 +367,10 @@ impl DriverState {
         turn: TurnEnd,
     ) -> Option<BackgroundCommandList> {
         let records = &self.subagent_records;
+        // OpenCode's adapter marks the shells that go on; no other call does.
+        let marked = self.opencode.on();
         self.background_commands.end_turn(session_id, turn, |call| {
-            records.get(session_id, call).is_some()
+            marked || records.get(session_id, call).is_some()
         })
     }
 

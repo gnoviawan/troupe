@@ -663,7 +663,10 @@ pub(super) async fn drive_connection(
     // Watcher: poll the shim's `urls` sink and fan each captured URL out as an
     // agent-level `acp:browser_open_request`. Dropping the handle stops the
     // thread; it also self-terminates when the shim dir is removed at teardown.
-    let vendor = crate::acp::vendor::Setup::of(&config, profile.headless, shim_dir.is_some());
+    let vendor = crate::acp::vendor::Setup::of(&config, profile.headless, shim_dir.is_some())
+        .map(|setup| setup.with_launch(super::claude_signals::launch(&config, &agent_id, &profile, persistence.as_ref())));
+    let opencode = vendor.as_ref().is_some_and(|setup| setup.is_opencode());
+    let _known = super::opencode_safety::watch(&driver_state, &config, &agent_id);
     #[cfg(unix)]
     let _shim_watcher = shim_dir.as_ref().map(|dir| {
         let sinks = vendor.as_ref().map_or_else(|| sinks.clone(), |v| v.shim_sinks(&sinks));
@@ -694,7 +697,7 @@ pub(super) async fn drive_connection(
     // `TreeKillAgent` is `AcpAgent` on unix; on Windows it puts the agent in a
     // kill-on-close Job Object so killing it also reaps self-spawned workers.
     let claude = super::claude_signals::adapter(&config, &agent_id, persistence.as_ref());
-    let signals = claude.is_some();
+    let signals = claude.is_some() || opencode;
     let agent = TreeKillAgent::new(server)
         .with_exit_grace(profile.exit_grace)
         .with_named_mcp_calls(crate::acp::antigravity_cli::is_cli_launch(&config))
@@ -753,8 +756,7 @@ pub(super) async fn drive_connection(
             host_plan_server.clone(),
             agent_id.clone(),
         )));
-    let _child_requests = profile
-        .native_subagents
+    let _child_requests = (profile.native_subagents || (opencode && !profile.headless))
         .then(|| super::child_requests::watch(&driver_state, &sinks, &agent_id));
     if super::gates::is_claude_agent_acp(&config) {
         driver_state.lock().subagent_records().set_no_native_usage();
@@ -783,6 +785,7 @@ pub(super) async fn drive_connection(
     let elicit_sinks = sinks.clone();
     let elicit_agent_id = agent_id.clone();
     let elicit_state = driver_state.clone();
+    let elicit_asks = host_plan_server.clone();
     let quota_sinks = sinks.clone();
     let quota_agent_id = agent_id.clone();
     let auth_watch = super::auth_status::AuthStatusWatch::new(&config, &codex_agent, &agent_id);
@@ -1245,6 +1248,10 @@ pub(super) async fn drive_connection(
                     return Ok(());
                 }
                 elicit_state.lock().signal_idle(&session_string);
+                if let (Some(questions), Some(asker)) = (super::opencode_safety::questions::bridged(&elicit_state, &request, asker.as_deref(), &session_string), asker.clone()) {
+                    super::opencode_safety::questions::ask(elicit_asks.clone(), elicit_agent_id.0.clone(), asker, session_string, questions, responder);
+                    return Ok(());
+                }
                 let allow_other = events::elicitation_allow_other(request.meta.as_ref());
                 let (mode, url, fields, dropped_fields) = match &request.mode {
                     ElicitationMode::Form(form) => {

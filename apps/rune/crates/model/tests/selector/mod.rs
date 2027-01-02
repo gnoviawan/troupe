@@ -60,6 +60,7 @@ fn parse_entry(v: &Value) -> Result<SupportedEntry, String> {
         runtime_launcher,
         unavailable_reason,
         installed_version,
+        external_version: None,
     })
 }
 

@@ -23,6 +23,12 @@ use crate::web::WsRelaySink;
 /// are held. OpenCode answers in milliseconds.
 const STEER_REPLY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
+/// What a steer without a reply answers. The Rune client knows it by this
+/// text (`model::acp::steer_late`).
+pub(crate) const UNANSWERED: &str = "the agent did not answer the steer";
+/// `send_command`'s error when the driver went away with the request.
+const DROPPED_REPLY: &str = "agent thread dropped the reply";
+
 /// One `steer_prompt` request, already parsed by the carrier.
 pub struct SteerRequest {
     pub agent_id: AgentId,
@@ -41,14 +47,27 @@ pub enum SteerError {
     Unsupported,
     /// The manager or the agent failed the request.
     Failed(String),
+    /// The agent may have taken the input. A late `injected` is still
+    /// recorded.
+    Uncertain(String),
 }
 
 /// Send `request` into the running turn. On `injected` the `user_steer`
-/// record is durable (or its flush failure logged) before this returns.
+/// record is durable (or its flush failure logged) before this returns. For
+/// OpenCode it may wait for the message that streams (`sink/steer_after.rs`).
 pub async fn steer_turn(
     acp: &Arc<AcpManager>,
     relay: &Arc<WsRelaySink>,
     request: SteerRequest,
+) -> Result<SteerResult, SteerError> {
+    steer_within(acp, relay, request, STEER_REPLY_TIMEOUT).await
+}
+
+pub(crate) async fn steer_within(
+    acp: &Arc<AcpManager>,
+    relay: &Arc<WsRelaySink>,
+    request: SteerRequest,
+    wait: std::time::Duration,
 ) -> Result<SteerResult, SteerError> {
     let SteerRequest {
         agent_id,
@@ -66,29 +85,67 @@ pub async fn steer_turn(
         .is_ephemeral_session(&agent_id, session_id.clone())
         .await
         .map_err(SteerError::Failed)?;
+    let after_message = crate::acp::vendor::opencode::live(&agent_id.0).is_some();
+    let record = |turn_id: &Option<String>| {
+        json!({
+            "agentId": agent_id,
+            "sessionId": session_id,
+            "turnId": turn_id,
+            "steerId": steer_id,
+            "content": crate::web::prompt_record::recorded(content.clone()),
+        })
+    };
     // Hold the session's agent events until the reply is in, so the record
     // is numbered before the text the agent wrote after taking the input
     // (`sink/steer_hold.rs`). Ephemeral sessions have no durable history.
     let hold = (!ephemeral).then(|| relay.hold_for_steer(&session_id.0));
-    let reply = tokio::time::timeout(
-        STEER_REPLY_TIMEOUT,
-        acp.steer_prompt(&agent_id, session_id.clone(), content.clone()),
-    )
-    .await;
+    // Its own task, so the reply is still heard after the wait ran out.
+    let mut pending = tokio::spawn({
+        let (acp, agent_id, session_id) = (Arc::clone(acp), agent_id.clone(), session_id.clone());
+        let content = content.clone();
+        async move { acp.steer_prompt(&agent_id, session_id, content).await }
+    });
+    let reply = tokio::time::timeout(wait, &mut pending).await;
     let result = match reply {
-        Ok(Ok(result)) => result,
-        Ok(Err(error)) if error.starts_with(crate::acp::manager::STEERING_UNSUPPORTED) => {
+        Ok(Ok(Ok(result))) => result,
+        Ok(Ok(Err(error))) if error.starts_with(crate::acp::manager::STEERING_UNSUPPORTED) => {
             return Err(SteerError::Unsupported);
         }
-        Ok(Err(error)) => return Err(SteerError::Failed(error)),
-        Err(_) => {
+        Ok(Ok(Err(error))) if error == DROPPED_REPLY => {
             warn!(
-                "[steer] no steering reply within {STEER_REPLY_TIMEOUT:?} for session {}",
+                "[steer] the driver dropped the steering reply for session {}",
                 crate::logging::redact_session_id(&session_id.0)
             );
-            return Err(SteerError::Failed(
-                "the agent did not answer the steer".to_string(),
-            ));
+            return Err(SteerError::Uncertain(UNANSWERED.to_string()));
+        }
+        Ok(Ok(Err(error))) => return Err(SteerError::Failed(error)),
+        Ok(Err(_)) => return Err(SteerError::Uncertain(UNANSWERED.to_string())),
+        Err(_) => {
+            warn!(
+                "[steer] no steering reply within {wait:?} for session {}",
+                crate::logging::redact_session_id(&session_id.0)
+            );
+            if !ephemeral {
+                let mut late = record(&None);
+                let (relay, sid) = (Arc::clone(relay), session_id.0.clone());
+                tokio::spawn(async move {
+                    if let Ok(Ok(SteerResult::Injected { turn_id })) = pending.await {
+                        late["turnId"] = json!(turn_id);
+                        info!(
+                            "[steer] recording a late user_steer for session {}",
+                            crate::logging::redact_session_id(&sid)
+                        );
+                        let hold = relay.hold_for_steer(&sid);
+                        if after_message {
+                            hold.release_after_message(late);
+                        } else {
+                            hold.release(Some(late));
+                        }
+                        let _ = relay.flush_prompt_record(&sid).await;
+                    }
+                });
+            }
+            return Err(SteerError::Uncertain(UNANSWERED.to_string()));
         }
     };
     let SteerResult::Injected { turn_id } = &result else {
@@ -97,13 +154,11 @@ pub async fn steer_turn(
     let Some(hold) = hold else {
         return Ok(result);
     };
-    hold.release(Some(json!({
-        "agentId": agent_id,
-        "sessionId": session_id,
-        "turnId": turn_id,
-        "steerId": steer_id,
-        "content": content,
-    })));
+    if after_message {
+        hold.release_after_message(record(turn_id));
+    } else {
+        hold.release(Some(record(turn_id)));
+    }
     if relay.flush_prompt_record(&session_id.0).await.is_err() {
         warn!(
             "[steer] failed to flush user_steer for session {}",

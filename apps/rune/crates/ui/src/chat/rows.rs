@@ -44,12 +44,14 @@ pub(super) fn build<S: 'static>(ctx: &Ctx<S>, s: &S, r: &Row, n: usize) -> El {
                 let words = message_text(m);
                 // The tail's Copy takes the whole turn's text (`agentCopyText = turnText ?? text`).
                 let copy = turn_text(messages, turn).unwrap_or_else(|| words.clone());
-                reply(ctx, s, m, &words, &copy, streaming, tail, last, retry)
+                let usage = model::acp::opencode_errors::TurnUsage::of_turn(turn.iter().filter_map(|&i| messages.get(i)));
+                reply(ctx, s, m, &words, &copy, streaming, tail, last, retry, usage)
             })
         }),
         RowKind::Activity(a) => Some(activity(ctx, s, &r.key, a)),
         RowKind::Switch(i) => ctx.switches(s).get(*i).map(|record| super::switch::separator(ctx, s, &r.key, record)),
         RowKind::Worktree => (ctx.lenses.worktree_card)(s, ctx.t, &ctx.session),
+        RowKind::Trace(i) if super::timeline::is_followup_row(&r.key) => Some(super::timeline::followup_divider(ctx.t, ctx.phone, &r.key)),
         RowKind::Trace(i) => ctx.tools(s).get(*i).and_then(model::acp::tool_extras::parse).map(|trace| super::trace::row_of(ctx, s, &r.key, &trace)),
     };
     // Rows pad inside rather than gap: virtual rows measure each row's own box.
@@ -134,7 +136,8 @@ enum Second {
 /// and on the phone `⋯`, which opens the actions sheet. Hover reveals the row unless it is
 /// pinned (the last message); the phone, which has no hover, always shows it with 44 px
 /// targets (`touchSlots`).
-fn actions<S: 'static>(ctx: &Ctx<S>, id: &str, text: String, second: Second, fork: Option<El>, pinned: bool, more: Option<MessageSheet>) -> El {
+#[allow(clippy::too_many_arguments)]
+fn actions<S: 'static>(ctx: &Ctx<S>, id: &str, text: String, second: Second, fork: Option<El>, pinned: bool, more: Option<MessageSheet>, after: Option<El>) -> El {
     let t = ctx.t;
     let size = if ctx.phone { IconActionSize::Default } else { IconActionSize::Sm };
     let user = matches!(second, Second::Edit(_));
@@ -167,6 +170,7 @@ fn actions<S: 'static>(ctx: &Ctx<S>, id: &str, text: String, second: Second, for
                 .on_press(move |s: &mut S| open(s, &session, sheet.clone())),
         );
     }
+    buttons.extend(after);
     // A 44 px slot centres its 14 px glyph 15 px in, so the phone row pulls in by that.
     let (gap, inset) = if ctx.phone { (0.0, -15.0) } else { (10.0, -4.0) };
     let mut bar = row().gap(gap).items_center().children(buttons);
@@ -267,7 +271,7 @@ fn user<S: 'static>(ctx: &Ctx<S>, s: &S, id: &str, words: &str, blocks: &[serde_
         content = content.child(bubble);
     }
     let fork = fork.filter(|_| !words.is_empty()).and_then(|busy| super::fork::button(ctx, s, id, busy));
-    let content = content.child(actions(ctx, id, copy, edit, fork, last, sheet.clone()));
+    let content = content.child(actions(ctx, id, copy, edit, fork, last, sheet.clone(), None));
     let mut out = col().w_full().py(8.0).items_end().hover_group().child(long_press(ctx, content, sheet));
     if let Some(hint) = select_hint(ctx, s, id, true) {
         out = out.child(hint);
@@ -279,7 +283,7 @@ fn user<S: 'static>(ctx: &Ctx<S>, s: &S, id: &str, words: &str, blocks: &[serde_
 /// A visible reply: its prose in a ghost bubble, then the turn's actions on its tail, shown
 /// at rest only on the last row.
 #[allow(clippy::too_many_arguments)]
-fn reply<S: 'static>(ctx: &Ctx<S>, s: &S, m: &model::acp::types::ChatMessage, words: &str, copy: &str, streaming: bool, tail: bool, pinned: bool, retry: bool) -> El {
+fn reply<S: 'static>(ctx: &Ctx<S>, s: &S, m: &model::acp::types::ChatMessage, words: &str, copy: &str, streaming: bool, tail: bool, pinned: bool, retry: bool, usage: Option<model::acp::opencode_errors::TurnUsage>) -> El {
     let id = m.id.as_str();
     let prose = markdown::reply_prose(ctx.t, &format!("md-{id}"), words, streaming, &ctx.hooks.for_message(id));
     let mut content = col().key(message_key(id)).w_full().min_w(0.0).gap(4.0).child(prose);
@@ -300,7 +304,8 @@ fn reply<S: 'static>(ctx: &Ctx<S>, s: &S, m: &model::acp::types::ChatMessage, wo
         .and_then(|sheet| phone_sheet(ctx, s, sheet));
     if tail {
         let second = if retry { Second::Retry } else { Second::None };
-        content = content.child(actions(ctx, id, copy.to_owned(), second, None, pinned, sheet.clone()));
+        let usage = usage.map(|usage| super::opencode_notice::usage(ctx.t, id, usage, ctx.phone));
+        content = content.child(actions(ctx, id, copy.to_owned(), second, None, pinned, sheet.clone(), usage));
     }
     let mut out = col().w_full().py(8.0).hover_group().child(long_press(ctx, content, sheet));
     if let Some(hint) = select_hint(ctx, s, id, tail) {

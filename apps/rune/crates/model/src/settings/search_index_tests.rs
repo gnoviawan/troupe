@@ -66,8 +66,8 @@ fn the_app_index_is_reacts() {
     // React's Remote access page (#2852) is in: every row, Remote access included, matches.
     // Glass (#4118), skills called with `$` (#4221) and prompt suggestions (#3010) are Rune's
     // alone, so their rows are the only ones React lacks.
-    let (own, shared): (Vec<_>, Vec<_>) = ours(&APP).into_iter().partition(|e| e.1.starts_with("Glass") || e.1 == "Call skills with $" || e.1 == "Show prompt suggestions");
-    assert_eq!(own.iter().map(|e| (e.0.as_str(), e.1.as_str())).collect::<Vec<_>>(), [("preferences", "Show prompt suggestions"), ("experimental", "Glass"), ("experimental", "Glass opacity"), ("experimental", "Call skills with $")]);
+    let (own, shared): (Vec<_>, Vec<_>) = ours(&APP).into_iter().partition(|e| e.1.starts_with("Glass") || e.1 == "Call skills with $" || e.1 == "Show prompt suggestions" || e.1 == "Steer with Enter");
+    assert_eq!(own.iter().map(|e| (e.0.as_str(), e.1.as_str())).collect::<Vec<_>>(), [("preferences", "Show prompt suggestions"), ("preferences", "Steer with Enter"), ("experimental", "Glass"), ("experimental", "Glass opacity"), ("experimental", "Call skills with $")]);
     assert_eq!(shared, react_entries("app-preferences/search-index.ts", "APP_PREF_SEARCH_INDEX: SettingsSearchEntry[] = ["));
 }
 

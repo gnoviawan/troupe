@@ -137,6 +137,7 @@ fn modes(open: bool) -> ModeView {
         ],
         agent_name: Some("Claude Code".into()),
         open,
+        opencode: false,
         disabled: false,
     }
 }

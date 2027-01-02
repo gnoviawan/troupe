@@ -103,9 +103,13 @@ static AGENT_MODES: [(&str, &[(&str, Rating)]); 12] = [
         ("plan", ANSWERS), ("ask", acts(PARTLY)), ("dont-ask", ANSWERS),
         ("accept-edits", acts(PARTLY)), ("bypass", acts(NEVER_ASKS)),
     ]),
-    // Without settings of the user both run every command, and `plan` only
-    // refuses edits.
-    ("opencode", &[("build", acts(NEVER_ASKS)), ("plan", acts(NEVER_ASKS))]),
+    // Without settings of the user its own modes run every command, and `plan`
+    // only refuses edits. The first is the agent Troupe adds
+    // (`vendor::opencode`), which is offered only where Troupe defined it.
+    ("opencode", &[
+        (crate::acp::vendor::opencode::ASK_MODE, acts(ASKS)),
+        ("build", acts(NEVER_ASKS)), ("plan", acts(NEVER_ASKS)),
+    ]),
 ];
 
 /// Lowercase, without a URL-style prefix, `-`, `_` and spaces.
@@ -152,8 +156,32 @@ pub(crate) fn registry_id(agent: &str) -> &str {
     canonical_agent_id(agent.strip_prefix("acp-registry:").unwrap_or(agent))
 }
 
+/// [`registry_id`] for judging modes: a custom entry that runs OpenCode
+/// counts as OpenCode.
+fn rated_as(agent: &str) -> &str {
+    if identity::is_known(agent) {
+        return identity::OPENCODE;
+    }
+    registry_id(agent)
+}
+
+fn listed_by_id(agent: &str) -> bool {
+    AGENT_MODES.iter().any(|(id, _)| *id == registry_id(agent))
+}
+
+/// A running OpenCode without the asking agent Troupe adds. A mode of that
+/// name there is somebody else's.
+pub(crate) const OPENCODE_UNGUARDED: &str = "opencode:unguarded";
+
+pub(crate) fn is_opencode(agent: &str) -> bool {
+    agent == OPENCODE_UNGUARDED || rated_as(agent) == "opencode"
+}
+
 fn listed_modes(agent: &str) -> &'static [(&'static str, Rating)] {
-    let agent = registry_id(agent);
+    if agent == OPENCODE_UNGUARDED {
+        return &listed_modes("opencode")[1..];
+    }
+    let agent = rated_as(agent);
     let listed = AGENT_MODES.iter().find(|(id, _)| *id == agent);
     listed.map_or(&[], |(_, modes)| modes)
 }
@@ -164,19 +192,24 @@ pub(crate) fn is_listed(agent: &str) -> bool {
 }
 
 /// The mode's place in its agent's list, and its rating there. OpenCode lets
-/// every mode run commands unasked, also one the user made, unless the user's
-/// own settings say otherwise. A mode of Codex that is not listed, such as a
-/// `permission-profile:*`, takes its approvals from the user's configuration,
-/// which may ask about nothing.
+/// every other mode run commands unasked, also one the user made, unless the
+/// user's own settings say otherwise. A mode of Codex that is not listed, such
+/// as a `permission-profile:*`, takes its approvals from the user's
+/// configuration, which may ask about nothing.
 fn listed(agent: &str, mode: &str) -> Option<(usize, Rating)> {
+    let exact = mode == crate::acp::vendor::opencode::ASK_MODE;
     let modes = listed_modes(agent);
     let codex = registry_id(agent) == "codex-acp";
     // A profile's name is the user's: `permission-profile:x#read-only` is no
     // listed mode.
     let profile = codex && mode.contains(':');
     let mode = normalized(mode);
-    let found = modes.iter().position(|(id, _)| !profile && normalized(id) == mode);
-    let others = (codex || registry_id(agent) == "opencode").then_some((modes.len(), acts(NEVER_ASKS)));
+    let opencode = is_opencode(agent);
+    // Only the very id is Troupe's agent.
+    let found = modes.iter().position(|(id, rating)| {
+        !profile && normalized(id) == mode && (!opencode || exact || rating.reach != ASKS)
+    });
+    let others = (codex || opencode).then_some((modes.len(), acts(NEVER_ASKS)));
     found.map(|at| (at, modes[at].1)).or(others)
 }
 
@@ -248,7 +281,10 @@ pub fn mode_reach_on(agent: &str, mode: &str) -> u8 {
 /// [`may_start_unasked`] covers what the configuration can do.
 #[must_use]
 pub fn start_reach(agent: &str) -> Option<u8> {
-    match registry_id(agent) {
+    if agent == OPENCODE_UNGUARDED {
+        return Some(NEVER_ASKS);
+    }
+    match rated_as(agent) {
         "codex-acp" | "cursor" => Some(mode_reach("agent")),
         "devin" => Some(mode_reach("accept-edits")),
         "opencode" => Some(mode_reach_on(agent, "build")),
@@ -465,6 +501,8 @@ pub fn option_asks_less(controls: Option<&SessionControls>, agent: &str, start: 
     option_reach(id, value_text(value)) > now
 }
 
+mod identity;
+pub(crate) use identity::{forget_agent, learn_agent, learn_config, runs_opencode};
 mod stricter;
 pub(crate) use stricter::{mode_spans, mode_surely_stricter};
 

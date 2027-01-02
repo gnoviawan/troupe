@@ -1,0 +1,92 @@
+name: OpenCode contract
+
+# Troupe's OpenCode adapter relies on wire behavior that is partly undocumented.
+# Only the real `opencode acp` can show that it holds. A pull request runs the
+# release that the adapter targets, against a scripted model on localhost and
+# an empty home folder. Once a week the newest release runs too, to hear early
+# what an update would change. Neither needs a login or a secret.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches: [main, develop, dev]
+    paths:
+      - '.github/workflows/opencode-contract.yml'
+      - 'scripts/ci/opencode-contract/**'
+      - 'src-tauri/src/acp/vendor/opencode/**'
+  schedule:
+    - cron: '41 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  contract:
+    name: OpenCode wire contract
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+
+      - name: Download the pinned OpenCode
+        run: |
+          pinned="$(jq -r '"\(.archive) \(.sha256)"' scripts/ci/opencode-contract/pin.json)"
+          read -r url sha256 <<< "$pinned"
+          curl --fail --silent --show-error --location --retry 3 --output "$RUNNER_TEMP/opencode.tar.gz" "$url"
+          echo "$sha256  $RUNNER_TEMP/opencode.tar.gz" | sha256sum --check
+          mkdir "$RUNNER_TEMP/opencode"
+          tar --extract --gzip --file "$RUNNER_TEMP/opencode.tar.gz" --directory "$RUNNER_TEMP/opencode"
+
+      - name: Check the wire contract
+        run: node scripts/ci/opencode-contract/contract.mjs "$RUNNER_TEMP/opencode/opencode" "$RUNNER_TEMP/runs"
+
+  # For information: it never runs on a pull request, so it blocks none. A
+  # failure shows as a failed run.
+  contract-newest:
+    name: The wire contract of the newest OpenCode
+    if: github.repository == 'gnoviawan/troupe' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+
+      # The same repository also publishes other components and fixes for older
+      # lines, so this takes the highest stable version.
+      - name: Download the newest OpenCode
+        id: newest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="$(gh api 'repos/anomalyco/opencode/releases?per_page=100' --jq '.[] | select((.draft or .prerelease) | not) | select(any(.assets[]; .name == "opencode-linux-x64.tar.gz")) | .tag_name' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)"
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
+          curl --fail --silent --show-error --location --retry 3 --output "$RUNNER_TEMP/opencode.tar.gz" "https://github.com/anomalyco/opencode/releases/download/$tag/opencode-linux-x64.tar.gz"
+          mkdir "$RUNNER_TEMP/opencode"
+          tar --extract --gzip --file "$RUNNER_TEMP/opencode.tar.gz" --directory "$RUNNER_TEMP/opencode"
+
+      - name: Check the wire contract
+        env:
+          VERSION: ${{ steps.newest.outputs.version }}
+        run: node scripts/ci/opencode-contract/contract.mjs "$RUNNER_TEMP/opencode/opencode" "$RUNNER_TEMP/runs" "$VERSION"

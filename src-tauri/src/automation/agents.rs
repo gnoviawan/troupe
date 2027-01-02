@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use crate::acp::atomic_file;
 use crate::acp::config::AgentConfig;
 
+mod aliases;
 mod scoped_env;
 
 pub use scoped_env::EnvSplit;
@@ -115,6 +116,7 @@ impl AgentRegistry {
         let read = load(&path, &mut backed_up);
         let loaded = read.is_some();
         let agents = read.unwrap_or_default();
+        agents.agents.values().for_each(crate::acp::approval_reach::learn_config);
         log::info!("[Automation] known agents loaded: {}", agents.agents.len());
         Self {
             path: Some(path),
@@ -136,6 +138,7 @@ impl AgentRegistry {
         // newer one.
         let mut agents = self.agents.lock();
         if let Some(loaded) = load(path, &mut self.backed_up.lock()) {
+            loaded.agents.values().for_each(crate::acp::approval_reach::learn_config);
             *agents = loaded;
         }
     }
@@ -191,6 +194,7 @@ impl AgentRegistry {
     }
 
     fn save(&self, known: &mut Known, key: String, config: &AgentConfig, scoped: ScopedEnv) {
+        crate::acp::approval_reach::learn_config(config);
         let unchanged = known.agents.get(&key).is_some_and(|held| {
             serde_json::to_value(held).ok() == serde_json::to_value(config).ok()
         }) && known.scoped.same_content(&scoped);
@@ -220,14 +224,33 @@ impl AgentRegistry {
     /// project's in a file an older host wrote: launch with
     /// [`Self::resolve_for`].
     pub fn resolve(&self, agent_id: &str) -> Option<AgentConfig> {
-        self.agents.lock().agents.get(agent_id).cloned()
+        let known = self.agents.lock();
+        let key = aliases::record_key(&known, agent_id, None);
+        let config = known.agents.get(&key)?.clone();
+        Some(aliases::served(config, &key, agent_id, None))
     }
 
     /// The config to launch `agent_id` with in `project_id`: the agent's own
     /// env over that project's, and never another project's.
     pub fn resolve_for(&self, agent_id: &str, project_id: Option<&str>) -> Option<AgentConfig> {
+        if crate::acp::opencode_launch::is_opencode_config(agent_id) {
+            return self.resolve_saved(agent_id, project_id, aliases::saved_for(agent_id).as_ref());
+        }
         let stored = stored_env(agent_id);
         self.resolve_with(agent_id, project_id, stored)
+    }
+
+    /// [`Self::resolve_for`] for an agent with aliases: the record may sit
+    /// under another id, and `saved` gives the current command.
+    pub(crate) fn resolve_saved(
+        &self,
+        agent_id: &str,
+        project_id: Option<&str>,
+        saved: Option<&AgentConfig>,
+    ) -> Option<AgentConfig> {
+        let key = aliases::record_key(&self.agents.lock(), agent_id, saved);
+        let config = self.resolve_with(&key, project_id, aliases::saved_env(saved))?;
+        Some(aliases::served(config, &key, agent_id, saved))
     }
 
     /// [`Self::resolve_for`] with the agent's own env the caller read.
@@ -286,7 +309,9 @@ impl AgentRegistry {
     }
 
     pub fn contains(&self, agent_id: &str) -> bool {
-        self.agents.lock().agents.contains_key(agent_id)
+        let known = self.agents.lock();
+        let key = aliases::record_key(&known, agent_id, None);
+        known.agents.contains_key(&key)
     }
 
     pub fn list(&self) -> Vec<KnownAgent> {

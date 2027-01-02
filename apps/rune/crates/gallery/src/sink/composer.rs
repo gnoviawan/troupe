@@ -224,6 +224,7 @@ pub(super) fn draw(t: &'static Tokens, icons: &AgentIcons, key: &str, name: &str
             modes: vec![mode("default", "Default"), mode("bypassPermissions", "Bypass Permissions")],
             agent_name: None,
             open: false,
+            opencode: false,
             disabled: matches!(name, "read-only" | "launcher, starting"),
         }),
         usage: (bypass || context).then_some(UsageView {
@@ -233,6 +234,8 @@ pub(super) fn draw(t: &'static Tokens, icons: &AgentIcons, key: &str, name: &str
             open: context,
             compact: context.then_some(CompactView { phase: CompactPhase::Idle, blocked: false }),
             cost: context.then(|| "$1.84".to_owned()),
+            per_turn: false,
+            stale: false,
         }),
         cta: None,
     };

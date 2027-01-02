@@ -21,7 +21,10 @@ use super::{AcpEvent, WsRelaySink};
 
 /// Parked events per held session. A session is held while it has an entry.
 #[derive(Default)]
-pub(crate) struct SteerHolds(Mutex<HashMap<String, Vec<AcpEvent>>>);
+pub(crate) struct SteerHolds {
+    held: Mutex<HashMap<String, Vec<AcpEvent>>>,
+    pub(super) after: super::steer_after::SteerAfter,
+}
 
 impl SteerHolds {
     /// Park `event` when its session is held; false when it is not.
@@ -29,7 +32,7 @@ impl SteerHolds {
         let Some(sid) = event.sid.as_deref() else {
             return false;
         };
-        let mut holds = self.0.lock();
+        let mut holds = self.held.lock();
         match holds.get_mut(sid) {
             Some(parked) => {
                 parked.push(event.clone());
@@ -46,6 +49,8 @@ pub struct SteerHold {
     relay: Arc<WsRelaySink>,
     sid: String,
     open: bool,
+    /// The record waits for the streaming message (`steer_after.rs`).
+    after: bool,
 }
 
 impl WsRelaySink {
@@ -53,11 +58,16 @@ impl WsRelaySink {
     /// joins the first one's buffer (steers of one session are serialized by
     /// the client, so this does not happen in practice).
     pub fn hold_for_steer(self: &Arc<Self>, sid: &str) -> SteerHold {
-        self.steer_holds.0.lock().entry(sid.to_owned()).or_default();
+        self.steer_holds
+            .held
+            .lock()
+            .entry(sid.to_owned())
+            .or_default();
         SteerHold {
             relay: Arc::clone(self),
             sid: sid.to_owned(),
             open: true,
+            after: false,
         }
     }
 }
@@ -69,13 +79,25 @@ impl SteerHold {
         self.finish(record);
     }
 
+    /// [`Self::release`] for an agent that reads a steer after its current
+    /// message: the record goes after that message.
+    pub fn release_after_message(mut self, record: Value) {
+        self.after = true;
+        self.finish(Some(record));
+    }
+
     fn finish(&mut self, record: Option<Value>) {
         if !self.open {
             return;
         }
         self.open = false;
-        if let Some(payload) = record {
-            self.relay.record_user_steer(&self.sid, payload);
+        let mut later = None;
+        match record {
+            Some(payload) if self.after => later = Some(payload),
+            Some(payload) => {
+                self.relay.record_user_steer(&self.sid, payload);
+            }
+            None => {}
         }
         // Drain in rounds with the entry still open, so an event that arrives
         // while the parked ones are emitted queues behind them; the entry goes
@@ -83,10 +105,14 @@ impl SteerHold {
         let mut released = 0;
         loop {
             let parked = {
-                let mut holds = self.relay.steer_holds.0.lock();
+                let mut holds = self.relay.steer_holds.held.lock();
                 match holds.get_mut(&self.sid) {
                     Some(parked) if !parked.is_empty() => std::mem::take(parked),
                     _ => {
+                        // Still held, so nothing passes the record here.
+                        if let Some(payload) = later.take() {
+                            self.relay.record_steer_after(&self.sid, payload);
+                        }
                         holds.remove(&self.sid);
                         break;
                     }
@@ -94,6 +120,11 @@ impl SteerHold {
             };
             released += parked.len();
             for event in &parked {
+                if later.is_some() && self.relay.steer_after_ended_by(event) {
+                    if let Some(payload) = later.take() {
+                        self.relay.record_user_steer(&self.sid, payload);
+                    }
+                }
                 self.relay.emit_unheld(event);
             }
         }

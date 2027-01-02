@@ -46,7 +46,7 @@ impl OrchestratorEngine {
             .filter(|project| !project.is_empty());
         let project = self.project_id(root).or_else(|| launched_in.clone());
         let resolved = self.resolve_agent_in(agent, project.as_deref())?;
-        let same = |config: &AgentConfig| agent_key(config) == agent;
+        let same = |config: &AgentConfig| crate::acp::agent_aliases::same_config(&agent_key(config), agent);
         let inherited = match nested {
             Some((_, config)) => config.filter(same),
             None => None,

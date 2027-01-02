@@ -18,6 +18,29 @@ pub(super) fn adapter(
     )
 }
 
+/// What the OpenCode adapter knows of this launch.
+pub(super) fn launch(
+    config: &AgentConfig,
+    agent_id: &AgentId,
+    profile: &AgentRuntimeProfile,
+    persistence: Option<&Arc<SessionPersistence>>,
+) -> crate::acp::vendor::opencode::Launch {
+    use crate::acp::vendor::opencode::{Launch, Role};
+    Launch {
+        agent_id: agent_id.0.clone(),
+        role: if profile.headless {
+            Role::Headless
+        } else if profile.orchestrated {
+            Role::Orchestrated
+        } else {
+            Role::Chat
+        },
+        store: persistence.cloned(),
+        namespace: stable_agent_namespace(config),
+        allowlist: None,
+    }
+}
+
 /// Claim `params` when they carry a signal. Any other update costs one lookup.
 pub(super) async fn deliver(
     state: &Mutex<DriverState>,
@@ -36,6 +59,9 @@ pub(super) async fn deliver(
     let Some(session) = params.get("sessionId").and_then(Value::as_str) else {
         return Ok(true);
     };
+    if let Some(body) = signal.get("opencode") {
+        return super::opencode::deliver(state, persistence, sinks, agent_id, session, body).await;
+    }
     let shown = {
         let mut state = state.lock();
         if state.subagent_route(session).is_some() {

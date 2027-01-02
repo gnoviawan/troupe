@@ -149,6 +149,8 @@ impl OneShotSession {
         let agent_name = config.name.clone();
         let codex = codex::is_codex(&config);
         let collector = Arc::new(ReplyCollector::default());
+        let mut config = config;
+        let _plan = opencode::plan(&mut config, &cwd, &tools, &mcp_servers);
         let spawned = manager
             .spawn_private(
                 config,
@@ -173,6 +175,7 @@ impl OneShotSession {
         {
             return Err(OneShotError::Spawn(refusal.message()));
         }
+        let confined = opencode::check(&agent.agent_id, &spawned.capabilities)?;
         let (mcp_servers, skipped) = usable_mcp_servers(&spawned.capabilities, mcp_servers);
         if !skipped.is_empty() {
             log::info!(
@@ -209,7 +212,11 @@ impl OneShotSession {
             })?;
         let session_id = created.session_id;
         let _ = collector.session_id.set(session_id.0.clone());
-        ensure_asking_mode(manager, &agent.agent_id, &session_id, created.modes, codex).await?;
+        if confined {
+            opencode::ensure(&agent.agent_id, &session_id, created.modes.as_ref())?;
+        } else {
+            ensure_asking_mode(manager, &agent.agent_id, &session_id, created.modes, codex).await?;
+        }
         if let Some(model) = &model {
             select_model(manager, &agent.agent_id, &session_id, created.models, model).await?;
         }
@@ -334,6 +341,7 @@ impl OneShotSession {
     /// Stop the agent and wait (bounded) for its driver to exit.
     pub async fn dispose(self) {
         let AgentLease { manager, agent_id } = &self.agent;
+        manager.drop_oneshot_session(agent_id, &self.session_id).await;
         if let Err(error) = manager.kill(agent_id).await {
             log::warn!("[acp-oneshot] agent {agent_id} dispose failed: {error}");
         }
@@ -598,6 +606,9 @@ impl EventSink for ReplyCollector {
         }
     }
 }
+
+#[path = "oneshot_opencode.rs"]
+mod opencode;
 
 #[cfg(test)]
 #[path = "oneshot_tests.rs"]

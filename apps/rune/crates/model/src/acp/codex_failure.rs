@@ -26,6 +26,8 @@ impl State {
                 baseline_used: 0.0,
                 cost: None,
                 rate_limit: None,
+                per_turn: false,
+                stale: false,
                 updated_at: None,
                 source: "reported".into(),
             });

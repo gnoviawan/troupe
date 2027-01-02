@@ -10,6 +10,7 @@ pub mod account;
 pub mod chip;
 pub mod flyout;
 pub mod list;
+pub mod opencode_connect;
 mod options;
 pub mod panel;
 mod rail;
@@ -130,6 +131,8 @@ pub struct SelectorSpec<'a> {
     pub pinned: Option<[i32; 2]>,
     /// The account the composer's own agent runs; none for an agent without accounts.
     pub account: Option<AccountChipView>,
+    /// "Connect a provider" under an OpenCode model list.
+    pub connect: Option<opencode_connect::Connect>,
     /// Effort, Context window and Fast mode of the active model.
     pub edit_sections: Vec<ChoiceSection>,
     /// Remaining generic session options.

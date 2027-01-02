@@ -732,56 +732,6 @@ fn bundled_opencode_follows_the_canonical_registry_release() {
 }
 
 #[test]
-fn external_opencode_v2_binary_marks_the_row_ready() {
-    let mut catalog = AcpCatalog {
-        host: host_with_runtimes(false, false),
-        agents: vec![opencode_agent("2.0.25", None)],
-    };
-    apply_external_opencode_binary(&mut catalog, Some(Path::new("/usr/local/bin/opencode")));
-    let agent = &catalog.agents[0];
-    assert_eq!(agent.status, SupportedAcpAgentStatus::Ready);
-    let info = agent.installed.as_ref().expect("installed block");
-    assert_eq!(info.command, "/usr/local/bin/opencode");
-    assert_eq!(info.args, vec!["acp".to_string()]);
-    // Catalog pin, so a newer PATH binary does not look like a downgrade.
-    assert_eq!(info.version.as_deref(), Some("2.0.25"));
-}
-
-#[test]
-fn external_opencode_miss_leaves_install_required() {
-    let mut catalog = AcpCatalog {
-        host: host_with_runtimes(false, false),
-        agents: vec![opencode_agent("2.0.25", None)],
-    };
-    apply_external_opencode_binary(&mut catalog, None);
-    assert_eq!(
-        catalog.agents[0].status,
-        SupportedAcpAgentStatus::InstallRequired
-    );
-    assert!(catalog.agents[0].installed.is_none());
-}
-
-#[test]
-fn managed_opencode_install_wins_over_external_binary() {
-    let managed = InstalledCatalogInfo {
-        command: "/managed/opencode".to_string(),
-        args: vec!["acp".to_string()],
-        version: Some("1.18.30".to_string()),
-    };
-    let mut catalog = AcpCatalog {
-        host: host_with_runtimes(false, false),
-        agents: vec![opencode_agent("2.0.25", Some(managed))],
-    };
-    apply_external_opencode_binary(&mut catalog, Some(Path::new("/usr/local/bin/opencode")));
-    let info = catalog.agents[0]
-        .installed
-        .as_ref()
-        .expect("managed install");
-    assert_eq!(info.command, "/managed/opencode");
-    assert_eq!(info.version.as_deref(), Some("1.18.30"));
-}
-
-#[test]
 fn overlay_installed_no_op_when_empty() {
     let mut catalog = AcpCatalog {
         host: host_with_runtimes(false, false),
@@ -862,6 +812,8 @@ fn managed_antigravity_install_wins_over_external_cli() {
         command: "/managed/agy".to_string(),
         args: vec!["acp".to_string()],
         version: Some("1.4.0".to_string()),
+        external: false,
+        external_version: None,
     };
     let mut catalog = AcpCatalog {
         host: host_with_runtimes(false, false),
