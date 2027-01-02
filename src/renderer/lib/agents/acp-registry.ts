@@ -123,6 +123,8 @@ export interface AgentAuthPolicy {
 export interface AgentPolicy {
   install: AgentInstallPolicy
   auth: AgentAuthPolicy
+  /** Troupe was tried with the ACP v2 of this agent, so Settings offers it. */
+  takesAcpV2?: boolean
 }
 
 /**
@@ -147,7 +149,13 @@ const AGENT_POLICIES: Record<string, AgentPolicy> = {
       manualInstallReason:
         'Install Claude Code CLI from Anthropic, then run `claude auth login` in a terminal.'
     },
-    auth: { mode: 'host-managed' }
+    auth: { mode: 'host-managed' },
+    takesAcpV2: true
+  },
+  'codex-acp': {
+    install: { kind: 'package-manager' },
+    auth: { mode: 'acp' },
+    takesAcpV2: true
   },
   'factory-droid': {
     install: { kind: 'package-manager' },

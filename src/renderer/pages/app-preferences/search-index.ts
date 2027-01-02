@@ -419,7 +419,7 @@ const APP_PREF_SEARCH_INDEX: SettingsSearchEntry[] = [
     categoryId: 'ai-agents',
     label: 'Available agents',
     description: 'View ACP agent availability and warm/auth status.',
-    keywords: ['acp', 'agent', 'coding assistant'],
+    keywords: ['acp', 'agent', 'coding assistant', 'acp v2 (preview)'],
     anchorId: 'settings-available-agents'
   },
   {

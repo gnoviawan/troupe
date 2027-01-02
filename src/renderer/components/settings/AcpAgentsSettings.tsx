@@ -9,13 +9,16 @@ import {
   SettingsCard,
   SettingsGroup
 } from '@/components/settings/SettingsGroup'
+import { SettingsSwitchRow } from '@/components/settings/SettingsSwitchRow'
 import { type StatusTone, StatusWord } from '@/components/settings/StatusWord'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
 import { useAcpRegistryCatalog } from '@/hooks/use-acp-registry-catalog'
+import { writeAppSettingsNow } from '@/hooks/use-app-settings'
 import { useResolvedSupportedAcpAgents } from '@/hooks/use-resolved-supported-acp-agents'
 import { agentPolicy } from '@/lib/agents/acp-registry'
+import { usesAcpV2, withAcpV2 } from '@/lib/agents/acp-v2-agents'
 import { useAgentIconCatalog } from '@/lib/agents/agent-icon-catalog'
 import {
   type AgentUpdate,
@@ -32,6 +35,7 @@ import { dialogApi } from '@/lib/api'
 import { logFrontendError } from '@/lib/log-api'
 import { cn } from '@/lib/utils'
 import { useAcpStore, useConfigWarmState } from '@/stores/acp-store'
+import { useAppSettingsStore } from '@/stores/app-settings-store'
 
 function agentUpdatesLabel(count: number): string {
   return `${count} agent update${count === 1 ? '' : 's'}`
@@ -178,6 +182,24 @@ function AgentPathEditor({ entry }: { entry: SupportedAcpAgentEntry }): React.JS
         )}
       </div>
     </div>
+  )
+}
+
+function AcpV2Switch({ entry }: { entry: SupportedAcpAgentEntry }): React.JSX.Element {
+  const agents = useAppSettingsStore((s) => s.settings.acpV2Agents)
+  return (
+    <SettingsSwitchRow
+      id={`acp-v2-${entry.id}`}
+      className="px-0 pb-0 pt-2"
+      label="ACP v2 (preview)"
+      switchLabel={`ACP v2 (preview) for ${entry.agent.name}`}
+      description={`Talk to ${entry.agent.name} with the next version of the Agent Client Protocol. Applies the next time the agent starts.`}
+      checked={usesAcpV2(agents, entry.configId)}
+      // Not debounced: the host reads it when the next agent starts.
+      onToggle={(on) =>
+        void writeAppSettingsNow({ acpV2Agents: withAcpV2(agents, entry.configId, on) })
+      }
+    />
   )
 }
 
@@ -343,6 +365,7 @@ function AgentRow({ entry, update, latest, onUpdate }: AgentRowProps): React.JSX
             {entry.manualInstall.args.length > 0 ? ` ${entry.manualInstall.args.join(' ')}` : ''}
           </p>
         )}
+        {agentPolicy(entry.id).takesAcpV2 && <AcpV2Switch entry={entry} />}
         {isCustomAgentEntry(entry) && entry.config && (
           <div className="mt-1.5 flex items-center gap-1">
             <Button type="button" size="sm" variant="ghost" onClick={() => void handleCopyJson()}>

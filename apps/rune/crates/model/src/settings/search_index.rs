@@ -291,7 +291,7 @@ pub const APP: [Entry; 81] = [
         None,
     ),
     e("provider", "Usage and limits", "See how much of each limit every account has used.", &["usage", "limit", "rate limit", "quota", "reset"], None),
-    e("ai-agents", "Available agents", "View ACP agent availability and warm/auth status.", &["acp", "agent", "coding assistant"], Some("settings-available-agents")),
+    e("ai-agents", "Available agents", "View ACP agent availability and warm/auth status.", &["acp", "agent", "coding assistant", "acp v2 (preview)"], Some("settings-available-agents")),
     e("ai-agents", "Close idle chats after", "How long a chat stays open after you leave it.", &["timeout", "session closed", "idle", "keep idle chats", "leave chat"], Some("agent-idle-window")),
     e("ai-agents", "Suggest automations from repeated chats", "Offer to schedule something you ask on several days.", &["automation", "schedule", "repeat", "suggestion", "recurring"], Some("suggest-automations")),
     inside(e("ai-agents", "If an answer goes quiet", "Cancel an answer that stops sending updates.", &["timeout", "idle", "silent", "turn"], Some("acpTurnIdleTimeoutSecs")), "agents-limits"),

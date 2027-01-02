@@ -7,9 +7,12 @@ interface SettingsSwitchRowProps {
   /** Control id; the row's id is `rowId(id)` so search can jump to it. */
   id: string
   label: string
+  /** The switch's own name, where several rows share one label. */
+  switchLabel?: string
   description?: string
   checked: boolean
   disabled?: boolean
+  className?: string
   onToggle: (enabled: boolean) => void
 }
 
@@ -17,9 +20,11 @@ interface SettingsSwitchRowProps {
 export function SettingsSwitchRow({
   id,
   label,
+  switchLabel,
   description,
   checked,
   disabled,
+  className,
   onToggle
 }: SettingsSwitchRowProps): React.JSX.Element {
   // Phone: the iPhone-size switch (51x31) a thumb can hit; desktop keeps 36x20.
@@ -32,9 +37,11 @@ export function SettingsSwitchRow({
       description={description}
       layout="inline"
       disabled={disabled}
+      className={className}
     >
       <Switch
         id={id}
+        aria-label={switchLabel}
         size={isMobileShell ? 'ios' : 'default'}
         aria-describedby={description ? settingsDescriptionId(id) : undefined}
         checked={checked}

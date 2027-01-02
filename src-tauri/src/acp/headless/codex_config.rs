@@ -15,10 +15,10 @@ use std::ffi::OsString;
 use agent_client_protocol::v1::schema::ToolKind;
 use serde_json::{json, Map, Value};
 
+use crate::acp::agent_process::stdio_env::expander;
 use crate::acp::approval_reach::registry_id;
 use crate::acp::config::AgentConfig;
 use crate::acp::session::ToolAllowlist;
-use crate::pty::env_expand::expand_env_references;
 
 pub(crate) const CODEX_CONFIG: &str = "CODEX_CONFIG";
 
@@ -68,10 +68,7 @@ fn take_own(env: &mut HashMap<String, String>, ignore_case: bool) -> Option<Stri
 fn set(own: Option<String>, host: Option<OsString>) -> Option<String> {
     match own {
         // As at the spawn, but the whole value may come from a variable.
-        Some(value) => {
-            let base = crate::acp::agent_process::host_env();
-            Some(expand_env_references(&value, &base, cfg!(windows)))
-        }
+        Some(value) => Some(expander()(&value)),
         None => host.unwrap_or_default().into_string().ok(),
     }
 }

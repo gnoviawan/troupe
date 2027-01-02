@@ -129,6 +129,12 @@ pub fn switch_row(t: &Tokens, key: &str, label: &str, description: &str, checked
     switch_row_with(t, key, label, description, checked, false, wire)
 }
 
+/// [`switch_row`] whose switch says `name`, where several rows share one label.
+pub fn named_switch_row(t: &Tokens, key: &str, label: &str, name: &str, description: &str, checked: bool, wire: impl FnOnce(El) -> El) -> El {
+    let toggle = Switch::new(checked).label(name).build(t).key(format!("{key}-switch"));
+    inline_setting(t, key, label, description, Some(wire(toggle)))
+}
+
 /// [`switch_row`] whose switch can be `disabled` (a read-only policy, or a parent switch off).
 pub fn switch_row_with(t: &Tokens, key: &str, label: &str, description: &str, checked: bool, disabled: bool, wire: impl FnOnce(El) -> El) -> El {
     let toggle = Switch::new(checked).label(label).disabled(disabled).build(t).key(format!("{key}-switch"));
