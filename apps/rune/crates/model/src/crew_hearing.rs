@@ -91,14 +91,48 @@ pub fn readers<'a>(turns: &[&'a Turn]) -> Vec<&'a Turn> {
 /// their names.
 #[must_use]
 pub fn reading_words(turns: &[&Turn]) -> &'static str {
-    let has_no_place =
-        |turn: &&Turn| turn.state == TurnState::Queued && turn.waits_for == Some(WaitsFor::Host);
-    match (turns.iter().all(has_no_place), turns.len() == 1) {
+    match (turns.iter().all(|turn| has_no_place(turn)), turns.len() == 1) {
         (true, true) => "reads it when another job is done",
         (true, false) => "read it when another job is done",
         (false, true) => "is reading",
         (false, false) => "are reading",
     }
+}
+
+/// What everybody at it in a group does, in one line.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AtWorkWords {
+    /// "Raka and Bima are working, Nina is reading, 2 waiting".
+    pub full: String,
+    /// The same where that has no room: "2 working, 1 reading, 2 waiting".
+    pub counts: String,
+    /// With everybody's name, for who cannot see the faces.
+    pub named: String,
+}
+
+/// The line for who works, who reads and who waits, each of them with one turn or more.
+#[must_use]
+pub fn at_work_words(works: &[&Turn], reads: &[&Turn], waits: &[&Turn]) -> AtWorkWords {
+    let [works, reads, waits] = [works, reads, waits].map(readers);
+    let named = |turns: &[&Turn], does: &str| {
+        let names: Vec<&str> = turns.iter().map(|turn| turn.member_name.as_str()).collect();
+        (!turns.is_empty()).then(|| format!("{} {does}", name_list(&names)))
+    };
+    let count = |count: usize, does: &str| (count > 0).then(|| format!("{count} {does}"));
+    let are = |turns: &[&Turn], does: &str| format!("{} {does}", if turns.len() == 1 { "is" } else { "are" });
+    let (working, reading) = (named(&works, &are(&works, "working")), named(&reads, reading_words(&reads)));
+    let (now, later): (Vec<&Turn>, Vec<&Turn>) = reads.iter().copied().partition(|turn| !has_no_place(turn));
+    let join = |parts: [Option<String>; 3]| parts.into_iter().flatten().collect::<Vec<_>>().join(", ");
+    AtWorkWords {
+        named: join([working.clone(), reading.clone(), named(&waits, &are(&waits, "waiting"))]),
+        full: join([working, reading, count(waits.len(), "waiting")]),
+        counts: join([count(works.len(), "working"), count(now.len(), "reading"), count(later.len() + waits.len(), "waiting")]),
+    }
+}
+
+/// Every job of the computer is taken, so it does not read yet either.
+fn has_no_place(turn: &Turn) -> bool {
+    turn.state == TurnState::Queued && turn.waits_for == Some(WaitsFor::Host)
 }
 
 /// "Mia and Bima reacted 👍".

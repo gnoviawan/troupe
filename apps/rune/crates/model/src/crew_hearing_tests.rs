@@ -148,3 +148,39 @@ fn a_sign_that_comes_in_does_not_show_by_its_first_letters() {
     assert_eq!(said("a <b", true).words, "a <b");
     assert_eq!(said("It ends with <p", false).words, "It ends with <p", "a message that ends so ends so");
 }
+
+/// One line for a whole group, in names where there is room and in counts where there is not.
+#[test]
+fn one_line_says_what_everybody_does() {
+    let of = |name: &str, over: Value| {
+        let mut over = over;
+        over["memberId"] = json!(name);
+        turn(name, &over)
+    };
+    let at_it = |names: &[&str]| names.iter().map(|name| of(name, json!({}))).collect::<Vec<_>>();
+    let words = |works: &[Turn], reads: &[Turn], waits: &[Turn]| {
+        let [works, reads, waits] = [works, reads, waits].map(|turns| turns.iter().collect::<Vec<_>>());
+        let AtWorkWords { full, counts, named } = at_work_words(&works, &reads, &waits);
+        [full, counts, named]
+    };
+    assert_eq!(
+        words(&at_it(&["Raka", "Bima"]), &at_it(&["Nina"]), &at_it(&["Mia", "Leo"])),
+        [
+            "Raka and Bima are working, Nina is reading, 2 waiting",
+            "2 working, 1 reading, 2 waiting",
+            "Raka and Bima are working, Nina is reading, Mia and Leo are waiting",
+        ]
+    );
+    assert_eq!(
+        words(&[], &at_it(&["Nina", "Raka", "Mia", "Bima"]), &[]),
+        ["Nina, Raka, Mia and Bima are reading", "4 reading", "Nina, Raka, Mia and Bima are reading"]
+    );
+    // Somebody with two messages to read is one of them all the same.
+    assert_eq!(words(&at_it(&["Raka", "Raka"]), &[], &[])[1], "1 working");
+    // Who reads once the computer has a place for it waits until then.
+    let later = [of("Nina", json!({"state": "queued", "waitsFor": "host"}))];
+    assert_eq!(
+        words(&at_it(&["Raka"]), &later, &[])[..2],
+        ["Raka is working, Nina reads it when another job is done", "1 working, 1 waiting"]
+    );
+}

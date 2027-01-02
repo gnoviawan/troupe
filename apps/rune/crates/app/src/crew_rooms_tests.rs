@@ -81,6 +81,12 @@ pub(crate) fn at_work(rt: &Runtime<State>, words: &str) -> bool {
     lines.filter_map(|e| e.label).any(|label| label == words)
 }
 
+/// Open that line to a row for each of them.
+pub(crate) fn open_at_work(rt: &mut Runtime<State>) {
+    tap(rt, "crew-group-at-work-toggle");
+    update(rt, |_| {});
+}
+
 pub(crate) fn rect(rt: &Runtime<State>, key: &str) -> [f32; 4] {
     rt.elements().iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting).unwrap_or_else(|| panic!("no element keyed {key}")).rect
 }
@@ -374,7 +380,7 @@ fn a_failed_turn_says_why_and_is_tried_again_once() {
     assert_eq!(calls(&rt.state, "crew_turn_retry")[0].1, json!({"turnId": "t-raka"}));
     let again = turn("t-new", 9, &json!({"retryOf": "t-raka"}));
     update(&mut rt, |s| answer(s, "crew_turn_retry", Ok(json!({"turn": again}))));
-    assert!(present(&rt, "crew-group-turn-t-new") && !present(&rt, "crew-group-retry-t-raka"));
+    assert!(present(&rt, "crew-group-works-t-new") && !present(&rt, "crew-group-retry-t-raka"));
 }
 
 #[test]
@@ -716,11 +722,11 @@ fn the_side_panel_needs_a_wide_window() {
 fn every_scene_draws_on_a_desktop_and_a_phone() {
     let scenes: [(fn(&mut State), &str); 9] = [
         (crew::group_chat_scene, "crew-group-plan-t-nina"),
-        (crew::group_detailed_scene, "crew-group-turn-t-mia"),
+        (crew::group_detailed_scene, "crew-group-works-t-mia"),
         (crew::group_mention_scene, "crew-group-mention-menu"),
         (crew::group_limit_scene, "crew-group-chain-t-cap"),
         (crew::group_approval_scene, "crew-approval-perm-raka"),
-        (crew::group_waiting_scene, "crew-group-waits-t-raka"),
+        (crew::group_waiting_scene, "crew-group-at-work-toggle"),
         (crew::group_failed_scene, "crew-group-retry-t-raka"),
         (crew::group_empty_scene, "crew-group-empty"),
         (crew::group_unsupported_scene, "crew-group-quiet"),
@@ -737,6 +743,7 @@ fn every_scene_draws_on_a_desktop_and_a_phone() {
 fn each_waiting_row_says_what_it_waits_for() {
     for size in [DESKTOP, PHONE] {
         let mut rt = runtime_with(scene(crew::group_waiting_scene), size);
+        open_at_work(&mut rt);
         for why in ["Waiting, Raka is working in Launch.", "Waiting, Mia is working in another chat.", "Waiting, 6 jobs run already. Starts when one is done."] {
             assert!(at_work(&rt, why), "{why} at {size:?}");
         }
@@ -761,6 +768,7 @@ fn a_waiting_row_leads_to_the_group_its_teammate_is_busy_in() {
     let at = |rt: &Runtime<State>| rt.state.crew.crew_page.clone();
     for size in [DESKTOP, PHONE] {
         let mut rt = runtime_with(scene(crew::group_waiting_answer_scene), size);
+        open_at_work(&mut rt);
         for why in ["Waiting, Raka needs your answer in Launch first.", "Waiting, Mia needs your answer in the chat with you first."] {
             assert!(at_work(&rt, why), "{why} at {size:?}");
         }
@@ -776,6 +784,7 @@ fn a_waiting_row_leads_to_the_group_its_teammate_is_busy_in() {
 
         // The chat with the person is as near as a group.
         let mut rt = runtime_with(scene(crew::group_waiting_answer_scene), size);
+        open_at_work(&mut rt);
         tap_settled(&mut rt, "crew-group-waits-in-t-mia");
         assert_eq!(at(&rt), CrewPage::Member { id: "mia".into() }, "{size:?}");
     }

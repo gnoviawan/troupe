@@ -33,7 +33,8 @@ pub(super) fn short(p: &Page, turn: &Turn) -> El {
 fn drawn(p: &Page, turn: &Turn, shown: String, whole: String, way: Option<(Way, Range<usize>)>) -> El {
     let c = &p.t.colors;
     let label = text(shown.clone()).font(p.body(400.0)).color(c.muted_foreground).wrap_anywhere().min_w(0.0).shrink();
-    let label = if shown == whole { label } else { label.help(whole.clone()) };
+    let is_short = shown != whole;
+    let label = if is_short { label.help(whole.clone()) } else { label };
     let Some((way, name)) = way else {
         return row().min_w(0.0).shrink().role("status").label(whole).child(label);
     };
@@ -42,6 +43,8 @@ fn drawn(p: &Page, turn: &Turn, shown: String, whole: String, way: Option<(Way, 
         .min_w(0.0)
         .shrink()
         .min_h(if p.phone { 44.0 } else { 20.0 })
+        // A finger has its room, and the line of the block is no higher for it.
+        .my(if p.phone && is_short { -2.0 } else { 0.0 })
         .items_center()
         .radius(6.0)
         .hover(c.row_hover)
@@ -51,7 +54,7 @@ fn drawn(p: &Page, turn: &Turn, shown: String, whole: String, way: Option<(Way, 
         .focus_ring(2.0, 2.0, c.focus_ring)
         .on_press(move |s: &mut State| s.go_to_chat(&way))
         .child(label.spans(vec![Span::new(name.start, name.end).color(c.foreground).underline(c.muted_foreground)]));
-    row().min_w(0.0).shrink().role("status").child(way)
+    row().min_w(0.0).shrink().role("status").label(whole).child(way)
 }
 
 impl State {

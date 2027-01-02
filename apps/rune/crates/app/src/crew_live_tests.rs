@@ -10,7 +10,7 @@ use troupe_protocol::ws::{WsRequestType, WsWatchName};
 use crate::crew::live_words::QUIET_SECS;
 use crate::crew_approval_guard_tests::{look, wait};
 use crate::crew_approvals_tests::{ledger, requests_frame};
-use crate::crew_rooms_tests::{at_end, at_work, rect, rest, room_delta, says, scene, turn, update, update_in_place};
+use crate::crew_rooms_tests::{at_end, at_work, open_at_work, rect, rest, room_delta, says, scene, turn, update, update_in_place};
 use crate::tests::{present, runtime_with, tap};
 use crate::{State, crew};
 
@@ -187,6 +187,7 @@ fn a_teammate_who_was_asked_has_a_row_while_there_are_words() {
     let asked = json!({"cause": "handoff", "fromTurnId": "t-1", "memberId": "mia", "memberName": "Mia", "title": "Tell the regulars", "startedAt": 910});
     update(&mut rt, |s| s.apply(room_delta(&json!([turn("t-2", 910, &asked)]))));
     assert!(!present(&rt, "crew-group-turn-t-2"));
+    open_at_work(&mut rt);
     for text in ["I will ask. ", "", "All know. "] {
         update(&mut rt, |s| s.apply(words("t-2", 0, text)));
         let rows = ["crew-group-turn-t-2", "crew-group-works-t-2"].map(|key| present(&rt, key));
@@ -353,6 +354,7 @@ fn nothing_drops_in_a_group_when_a_turn_ends_without_a_word() {
 fn a_request_holds_the_words_until_it_is_answered() {
     let mut rt = runtime_with(scene(crew::group_writing_held_scene), DESKTOP);
     wait(&mut rt);
+    open_at_work(&mut rt);
     assert!(at_work(&rt, "Mia is writing…") && !says(&rt, "The first two chats"));
     assert!(at_work(&rt, "Bima is working…") && says(&rt, "· writing…"));
     let mut list = ledger(&rt.state);

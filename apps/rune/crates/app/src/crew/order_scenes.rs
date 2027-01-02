@@ -8,6 +8,7 @@ use super::super::super::group_picture_scenes::SHELF;
 use super::super::{at, message, requested, show, steps, turn, with, writing};
 use super::{GROUP, in_group};
 use crate::State;
+use crate::crew::group_turn::at_work::Fold;
 
 const ASK: &str = "@Raka write the post for Saturday. @Bima how much Gayo Wine is left?";
 const BEANS: &str = "14 kg of Gayo Wine roasted. That's about 90 bags of 150 g.";
@@ -83,7 +84,7 @@ pub fn some(s: &mut State) {
     does(s, "t-raka", "Gmail · search orders");
 }
 
-/// `--scene crew-group-at-work-many`: four work and two wait, and the block says how many more there are.
+/// `--scene crew-group-at-work-many`: four work and two wait, in one line.
 pub fn many(s: &mut State) {
     with_more(s);
     let mut sari = s.crew.members[0].clone();
@@ -99,15 +100,22 @@ pub fn many(s: &mut State) {
     does(s, "t-mia", "WhatsApp · list label Regulars");
 }
 
-/// `--scene crew-group-at-work-open`: the same with all of them.
+/// `--scene crew-group-at-work-open`: the same after a press, with a line for each.
 pub fn many_open(s: &mut State) {
     many(s);
-    s.session.chat.reader.toggle_tool("crew-group-at-work-more-shop-team");
+    s.crew_ui.rooms.group_mut(GROUP).at_work = Fold::Open;
 }
 
-/// `--scene crew-group-at-work-detailed`: the steps of who works are in the block.
+/// `--scene crew-group-at-work-half`: halfway there.
+pub fn many_half(s: &mut State) {
+    many(s);
+    s.crew_ui.rooms.group_mut(GROUP).at_work = Fold::Half;
+}
+
+/// `--scene crew-group-at-work-detailed`: open, with the steps of who works.
 pub fn detailed(s: &mut State) {
     both_work(s);
+    s.crew_ui.rooms.group_mut(GROUP).at_work = Fold::Open;
     s.crew.detailed = true;
     steps(s, "t-raka", &json!([
         {"id": "s1", "title": "Skill · Plan a promo", "kind": "read", "status": "completed", "startedAt": at(0), "finishedAt": at(0) + 900},
@@ -185,6 +193,11 @@ pub fn some_code(s: &mut State) {
 /// `--scene code-crew-group-at-work-many`.
 pub fn many_code(s: &mut State) {
     in_group(s, many);
+}
+
+/// `--scene code-crew-group-at-work-open`.
+pub fn many_open_code(s: &mut State) {
+    in_group(s, many_open);
 }
 
 /// `--scene code-crew-group-at-work-asks`.

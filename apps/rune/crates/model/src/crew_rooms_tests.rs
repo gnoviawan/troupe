@@ -162,7 +162,7 @@ fn who_writes_stands_over_who_works_and_what_is_sent_over_who_writes() {
 /// The card does not go down with each answer of the others: they come under it.
 #[test]
 fn who_asks_the_person_stays_where_they_asked() {
-    let asks = |t: &Turn| Known { shows: t.id == "a", needs: t.id == "a", asked: (t.id == "a").then_some(4000), pauses: false };
+    let asks = |t: &Turn| Known { shows: t.id == "a", needs: t.id == "a", asked: (t.id == "a").then_some(4000), pauses: false, ends: false };
     let answered = |t: &Turn| Known { needs: false, ..asks(t) };
     let mut room = room(&[message("m1", 1), turn("a", 2, json!({})), turn("b", 3, json!({})), turn("c", 4, done(9, 3000, "C"))]);
     let read = |room: &Room, know: &dyn Fn(&Turn) -> Known| shown(&room.read(false, &BTreeSet::new(), know));

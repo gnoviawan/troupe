@@ -500,7 +500,7 @@ async function twoInARow() {
       // Each has a turn for both messages now, and is one reader all the same.
       await readBy('Ana and Bo are')
       await goesRed('a reader for each message', /timed out/, () =>
-        pollWithin('', READING, { text: '4 teammates are reading' }, 300)
+        pollWithin('', READING, { text: 'Ana, Bo, Ana and Bo are reading' }, 300)
       )
       const reading = await snapSettled('shop-team-two-messages')
       const ends = [

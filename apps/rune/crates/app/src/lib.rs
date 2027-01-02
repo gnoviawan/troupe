@@ -2379,6 +2379,8 @@ fn window_spec() -> AppSpec<State> {
             ("crew-group-at-work-light", crew::deciding_scenes::order::some_light),
             ("crew-group-at-work-many", crew::deciding_scenes::order::many),
             ("crew-group-at-work-open", crew::deciding_scenes::order::many_open),
+            ("crew-group-at-work-half", crew::deciding_scenes::order::many_half),
+            ("code-crew-group-at-work-open", crew::deciding_scenes::order::many_open_code),
             ("crew-group-at-work-detailed", crew::deciding_scenes::order::detailed),
             ("crew-group-at-work-asks", crew::deciding_scenes::order::asks),
             ("crew-group-at-work-writes", crew::deciding_scenes::order::writes),

@@ -1,17 +1,19 @@
-//! Everybody who reads, works or waits, as one block that always stands last: a line for each who
-//! works, one line for all who read, and one for each who waits. One spinner beside them, where the next
-//! face comes, says for all that it goes on. Who begins to write leaves it, and the answer takes the
-//! place.
+//! Everybody who reads, works or waits, as one line that always stands last: "Raka and Bima are
+//! working, Nina is reading, 2 waiting". A press opens a line for each who works, one for all who read
+//! and one for each who waits, and the next press closes them. One spinner stands beside it, where the
+//! next face comes. Who begins to write leaves the line, and the answer takes the place.
 
 use std::collections::BTreeSet;
 
-use model::crew_hearing::{self, reading_words, stopped_words};
+use model::crew_hearing::{self, at_work_words, reading_words, stopped_words};
 use model::crew_room_words::{name_list, so_far};
 use model::crew_rooms::{Item, Room, Turn, TurnState};
-use rune::{El, Span, col, el, icon, row, text};
+use rune::{El, Span, Transition, Tx, col, el, icon, row, text};
 use serde_json::{Value, json};
 use theme::icons as i;
-use ui::chat::sizes;
+use ui::ThinBar as _;
+use ui::base::shimmer_text::reduced_motion;
+use ui::chat::{plan, sizes, turn};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use super::super::card_places::Side;
@@ -25,10 +27,16 @@ use crate::State;
 pub(in crate::crew) const ROW: &str = "crew-group-at-work";
 const READS: &str = "crew-group-reading";
 const STOP: &str = "crew-group-reading-stop";
-/// So many lines at most, and then how many more there are. One more is no longer than that.
-const MOST: usize = 4;
+/// What opens under the line, and the line itself where a press does that.
+const FOLD: &str = "crew-group-at-work-lines";
+const TOGGLE: &str = "crew-group-at-work-toggle";
+
 // How the block looks: these sizes, and [`laid_out`], which has the place of its mark and what it stands
 // on. Nothing else here knows them.
+/// More rows than this scroll in their own place, with half of the next one in view.
+const TALL: usize = 8;
+/// What is beside the rows then, so that a button which ends at the column is whole.
+const BESIDE: f32 = 16.0;
 /// The side of a face, how far the next one stands from it, and the space around one.
 const FACE: f32 = 20.0;
 const STEP: f32 = 14.0;
@@ -37,7 +45,7 @@ const RING: f32 = 1.5;
 const FACES: usize = 5;
 /// The space between the parts of a line.
 const GAP: f32 = 10.0;
-/// The height of a line.
+/// The height of a row, and on a phone that of the line which is pressed.
 const LINE: f32 = 28.0;
 const LINE_PHONE: f32 = 40.0;
 /// The widest that the names are, on a desktop, and on a phone as a part of the talk.
@@ -93,7 +101,14 @@ enum Line<'a> {
     Waits(&'a Turn),
 }
 
-impl Line<'_> {
+impl<'a> Line<'a> {
+    fn turns(&self) -> Vec<&'a Turn> {
+        match self {
+            Line::Works(turn) | Line::Waits(turn) => vec![*turn],
+            Line::Reads(turns) => turns.clone(),
+        }
+    }
+
     fn key(&self) -> String {
         match self {
             Line::Works(turn) => format!("crew-group-works-{}", turn.id),
@@ -111,78 +126,87 @@ fn lines<'a>(p: &Page, turns: &[&'a Turn]) -> Vec<Line<'a>> {
     works.into_iter().map(Line::Works).chain(reads).chain(waits.into_iter().map(Line::Waits)).collect()
 }
 
-/// The lines that show while the rest is not open, and how many do not. Those who read always do: their
-/// Stop is for all.
-fn short(lines: Vec<Line<'_>>) -> (Vec<Line<'_>>, usize) {
-    let has_reads = lines.iter().any(|line| matches!(line, Line::Reads(_)));
-    let (all, mut left) = (lines.len(), MOST - usize::from(has_reads));
-    let shown: Vec<Line> = lines
-        .into_iter()
-        .filter(|line| {
-            let shows = matches!(line, Line::Reads(_)) || left > 0;
-            left -= usize::from(shows && !matches!(line, Line::Reads(_)));
-            shows
-        })
-        .collect();
-    let more = all - shown.len();
-    (shown, more)
+/// Whether what is under the line shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::crew) enum Fold {
+    #[default]
+    Shut,
+    Open,
+    /// For a scene: on its way.
+    Half,
 }
 
-fn more_key(p: &Page) -> String {
-    format!("{ROW}-more-{}", p.group.id)
+impl GroupRoom {
+    /// The line stays open while people come and go, and begins closed once nobody is at it any more.
+    pub(in crate::crew) fn fold_when_done(&mut self) {
+        if !self.room.all_turns().any(Turn::open) {
+            self.at_work = Fold::Shut;
+        }
+    }
 }
 
 /// The block, and what of it goes again when somebody leaves.
 pub(in crate::crew) fn view(p: &Page, turns: &[&Turn]) -> (El, Vec<Stand>) {
-    let look = p.look();
     let all = lines(p, turns);
-    let is_open = p.s.session.chat.reader.is_tool_open(&more_key(p));
-    let is_long = all.len() > MOST + 1;
-    let names = all.iter().filter_map(|line| match line {
-        Line::Works(turn) | Line::Waits(turn) => Some(rune::text::advance(&turn.member_name, p.body(500.0)).ceil()),
-        Line::Reads(_) => None,
-    });
-    let most = if p.phone { room_for_lines(p) * NAMES_PHONE } else { NAMES };
-    let names = names.fold(0.0, f32::max).min(most);
-    let (shown, more) = if is_long && !is_open { short(all) } else { (all, 0) };
-    let stands = shown.iter().map(|line| Stand::row(&line.key())).collect();
-    let rows = shown.iter().map(|line| {
-        let drawn = match line {
-            Line::Works(turn) => works(p, turn, names),
-            Line::Reads(turns) => reads(p, turns),
-            Line::Waits(turn) => waits(p, turn, names),
-        };
-        drawn.key(line.key())
-    });
-    let rows = col().grow(1.0).min_w(0.0).children(rows).children(is_long.then(|| rest(p, more)));
-    (laid_out(p, rows, turns.iter().any(|turn| turn.state != TurnState::Queued)), stands)
+    let runs = turns.iter().any(|turn| turn.state != TurnState::Queued);
+    let mut stands = vec![Stand::row(ROW)];
+    if let [one] = &all[..] {
+        // A line with nothing to open has the steps of Detailed under it.
+        let steps = if let Line::Works(turn) = one { steps(p, turn) } else { None };
+        return (laid_out(p, runs, None, only(p, one, runs), steps), stands);
+    }
+    let of = |of: fn(&Line) -> bool| all.iter().filter(move |line| of(line)).flat_map(Line::turns).collect::<Vec<_>>();
+    let words = at_work_words(&of(|line| matches!(line, Line::Works(_))), &of(|line| matches!(line, Line::Reads(_))), &of(|line| matches!(line, Line::Waits(_))));
+    let is_open = p.room.at_work != Fold::Shut;
+    if is_open {
+        stands.extend(all.iter().map(|line| Stand::row(&line.key())));
+    }
+    let who: Vec<&Turn> = all.iter().flat_map(Line::turns).collect();
+    let line = sum(p, &who, [words.full, words.counts], &words.named, runs);
+    (laid_out(p, runs, Some(words.named), line, is_open.then(|| rows(p, &all))), stands)
 }
 
-/// The lines with the one mark that says whether anything goes on, and the room around them.
-fn laid_out(p: &Page, rows: El, runs: bool) -> El {
-    let look = p.look();
+/// The line with the one mark that says whether anything goes on, what is open under it, and the room
+/// around them. `says` is for the mark, where the line itself is a button.
+fn laid_out(p: &Page, runs: bool, says: Option<String>, line: El, open: Option<El>) -> El {
+    let (look, high) = (p.look(), head_high(p));
     let mark = if runs {
-        ui::Spinner::new().size(SPINNER).decorative().build(p.t.colors.muted_foreground, false)
+        ui::Spinner::new().size(SPINNER).decorative().build(p.t.colors.muted_foreground, reduced_motion()).key("turns")
     } else {
-        icon(&i::CLOCK, SPINNER).color(p.t.colors.muted_foreground).a11y_hidden()
+        icon(&i::CLOCK, SPINNER).color(p.t.colors.muted_foreground).a11y_hidden().key("waits")
     };
-    let mark = row().key("mark").size(look.face(), line_high(p)).shrink_by(0.0).center().child(mark);
+    let mark = row().key("mark").size(look.face(), high).shrink_by(0.0).center().child(mark);
+    let mark = if let Some(says) = says { mark.role("status").label(says) } else { mark };
+    let fold = col().key(FOLD).w_full().clip_y().children(open.map(|open| {
+        open.key("rows").transition(turn::fold_body(is_still(p.room)))
+    }));
+    let fold = if p.room.at_work == Fold::Half { fold.max_h(1.5 * line_high(p)) } else { fold };
+    let lines = col().grow(1.0).min_w(0.0).child(line.transition(Transition::none())).child(fold);
     let copy = if p.phone { talk::BETWEEN + talk::COPY_PHONE } else { 0.0 };
     let block = row().w_full().items_start();
     if look.code {
         // The mark is in the middle of the line with the next name, which is lower than a line here.
-        let (over, under) = ((line_high(p) - sizes::FACE) / 2.0, sizes::ROW + if p.phone { 0.0 } else { sizes::OVER_ACTIONS + sizes::ACTIONS });
+        let (over, under) = ((high - sizes::FACE) / 2.0, sizes::ROW + if p.phone { 0.0 } else { sizes::OVER_ACTIONS + sizes::ACTIONS });
         let answer = sizes::FACE + sizes::ROW + look.prose().line_height + copy + over;
         let block = block.gap(sizes::BESIDE_FACE).min_h(answer).mt(-over);
-        col().w_full().pt(sizes::ROW).pb(under).child(block.child(mark).child(rows))
+        col().w_full().pt(sizes::ROW).pb(under).child(block.child(mark).child(lines))
     } else {
         // As high as an answer with one line, which takes the place, so that nothing moves then.
-        block.gap(12.0).min_h(look.first_word() + copy).child(mark).child(rows)
+        block.gap(12.0).min_h(look.first_word() + copy).child(mark).child(lines)
     }
+}
+
+/// Nothing moves where the person wants none of it, nor while a card waits for their answer.
+fn is_still(room: &GroupRoom) -> bool {
+    reduced_motion() || room.room.keeps_words()
 }
 
 fn line_high(p: &Page) -> f32 {
     if p.phone { LINE_PHONE } else { LINE }
+}
+
+fn head_high(p: &Page) -> f32 {
+    if p.phone { TOUCH } else { LINE }
 }
 
 /// How wide a line is, once the window was laid out.
@@ -191,6 +215,98 @@ fn room_for_lines(p: &Page) -> f32 {
     let talk = rune::memo::layout_size(&ui::chat::scroll_key(&p.talk)).map(|[width, _]| width).or_else(super::super::page::window_width);
     let beside = look.face() + if look.code { sizes::BESIDE_FACE } else { 12.0 };
     talk.map_or(look.column(), |talk| (talk - 2.0 * look.side()).min(look.column())) - beside
+}
+
+/// The faces and what they do, which is the button for the lines under it.
+fn sum(p: &Page, who: &[&Turn], words: [String; 2], named: &str, runs: bool) -> El {
+    let c = &p.t.colors;
+    let who = crew_hearing::readers(who);
+    let is_open = p.room.at_work != Fold::Shut;
+    let words = sweeps(p, words, faces_wide(who.len()) + GLYPH + 2.0 * GAP, runs);
+    let id = p.group.id.clone();
+    head(p, TOGGLE, faces(p, &who))
+        .role("button")
+        .label(named)
+        .expanded(is_open)
+        .focusable(true)
+        .press_on_return()
+        .focus_ring(2.0, 0.0, c.focus_ring)
+        .radius(6.0)
+        .hover_group()
+        .child(words)
+        .child(plan::chevron(p.t, is_open, GLYPH, c.muted_foreground).group_color(c.foreground).key("chevron").shrink_by(0.0))
+        .on_press(move |s: &mut State, tx: &mut Tx| {
+            let room = s.crew_ui.rooms.group_mut(&id);
+            room.at_work = if room.at_work == Fold::Shut { Fold::Open } else { Fold::Shut };
+            turn::glide(tx, is_still(room));
+        })
+}
+
+/// The only line there is, which says all of it: "Raka is using Canva…  1 min".
+fn only(p: &Page, line: &Line, runs: bool) -> El {
+    let turns = match line {
+        Line::Waits(turn) => {
+            return waits(p, turn, names_wide(p, &[line])).min_h(head_high(p)).key(line.key());
+        }
+        Line::Works(turn) => {
+            let (what, since) = does(p, turn);
+            let time = time(p, since);
+            let beside = time.as_ref().map_or(0.0, |(_, wide)| wide + GAP);
+            let whole = format!("{} is {what}", turn.member_name);
+            let short = super::held(p, turn).map(|side| format!("{} goes on after your answer {}", turn.member_name, side_word(side)));
+            let words = sweeps(p, [whole.clone(), short.unwrap_or_else(|| whole.clone())], FACE + GAP + beside, runs);
+            return head(p, &line.key(), faces(p, &[*turn])).role("status").label(whole).child(words).children(time.map(|(time, _)| time));
+        }
+        Line::Reads(turns) => turns,
+    };
+    let who = crew_hearing::readers(turns);
+    let words = at_work_words(&[], turns, &[]);
+    let (stop, wide) = stop_at_end(p, turns);
+    let drawn = sweeps(p, [words.full, words.counts], faces_wide(who.len()) + GAP + wide, runs);
+    head(p, &line.key(), faces(p, &who)).role("status").label(words.named).child(drawn).children(stop)
+}
+
+fn head(p: &Page, key: &str, who: El) -> El {
+    row().key(key.to_owned()).w_full().min_h(head_high(p)).gap(GAP).items_center().child(who.shrink_by(0.0))
+}
+
+/// The first of `words` that has room beside what is `beside` them, or else the last, cut. The light
+/// that sweeps over them is the one Code has.
+fn sweeps(p: &Page, words: [String; 2], beside: f32, runs: bool) -> El {
+    let (font, wide) = (p.body(400.0), room_for_lines(p) - beside);
+    let [whole, short] = words;
+    let fits = rune::text::advance(&whole, font) <= wide;
+    let words = row().key("words").grow(1.0).min_w(0.0).child(ui::shimmer_text(p.t, if fits { &whole } else { &short }, font, !runs));
+    if fits { words } else { words.help(whole) }
+}
+
+/// How wide the column of names is.
+fn names_wide(p: &Page, lines: &[&Line]) -> f32 {
+    let names = lines.iter().filter_map(|line| match line {
+        Line::Works(turn) | Line::Waits(turn) => Some(rune::text::advance(&turn.member_name, p.body(500.0)).ceil()),
+        Line::Reads(_) => None,
+    });
+    let most = if p.phone { room_for_lines(p) * NAMES_PHONE } else { NAMES };
+    names.fold(0.0, f32::max).min(most)
+}
+
+/// Everybody, each with a row of their own but those who read.
+fn rows(p: &Page, all: &[Line]) -> El {
+    let names = names_wide(p, &all.iter().collect::<Vec<_>>());
+    let drawn = all.iter().map(|line| {
+        let drawn = match line {
+            Line::Works(turn) => col().w_full().child(works(p, turn, names)).children(steps(p, turn)),
+            Line::Reads(turns) => reads(p, turns),
+            Line::Waits(turn) => waits(p, turn, names),
+        };
+        drawn.key(line.key())
+    });
+    let rows = col().w_full().children(drawn);
+    if all.len() <= TALL && !p.detailed() {
+        return rows;
+    }
+    let inside = col().key("crew-group-at-work-scroll").w_full().pr(BESIDE).max_h((TALL as f32 + 0.5) * line_high(p));
+    col().min_w(0.0).mr(-BESIDE).child(inside.scroll(rune::ScrollSpec { stick_bottom: false }).child(rows).thin_bar(p.t))
 }
 
 /// A line: who, and what follows it.
@@ -209,27 +325,39 @@ fn person(p: &Page, turn: &Turn, names: f32) -> El {
     row().gap(GAP).items_center().child(face).child(name.w(names))
 }
 
-/// "Raka  reading Gmail…  1 min", and in Detailed the steps of it.
+/// "Raka  reading Gmail…  1 min".
 fn works(p: &Page, turn: &Turn, names: f32) -> El {
     let (what, since) = does(p, turn);
-    // A turn that began in 1970 is a clock nobody set.
-    let time = since.and_then(|since| so_far((crate::ids::now_ms() - since) as i64));
-    let time = time.map(|time| text(time).key("time").font(p.look().time()).color(p.t.colors.muted_foreground).single_line().shrink_by(0.0));
     let is_held = super::held(p, turn).is_some();
     let words = quiet(p, what.clone()).key("does").grow(1.0);
     let words = if is_held { words.wrap_anywhere().max_lines(2) } else { words.single_line().truncate().help_when_truncated(what.clone()) };
-    let out = line(p, person(p, turn, names)).role("status").label(format!("{} is {what}", turn.member_name)).child(words).children(time);
-    // A turn that has its own row has them there.
+    let time = time(p, since).map(|(time, _)| time);
+    line(p, person(p, turn, names)).role("status").label(format!("{} is {what}", turn.member_name)).child(words).children(time)
+}
+
+/// What a teammate did so far, in Detailed. A turn that has its own row has them there.
+fn steps(p: &Page, turn: &Turn) -> Option<El> {
     let here = p.detailed() && !p.reading.items.iter().any(|item| matches!(item, Item::Turn(one) if one.id == turn.id));
     let steps = if here { group_plan::work(p, turn) } else { None };
-    col().w_full().child(out).children(steps.map(|steps| col().w_full().pl(FACE + GAP).pb(6.0).child(steps)))
+    steps.map(|steps| col().w_full().pl(FACE + GAP).pb(6.0).child(steps))
+}
+
+/// How long it takes so far, and how wide that is.
+fn time(p: &Page, since: Option<f64>) -> Option<(El, f32)> {
+    // A turn that began in 1970 is a clock nobody set.
+    let time = since.and_then(|since| so_far((crate::ids::now_ms() - since) as i64))?;
+    let (font, wide) = (p.look().time(), rune::text::advance(&time, p.look().time()).ceil());
+    Some((text(time).key("time").font(font).color(p.t.colors.muted_foreground).single_line().shrink_by(0.0), wide))
+}
+
+fn side_word(side: Side) -> &'static str {
+    if side == Side::Above { "above" } else { "below" }
 }
 
 /// What a teammate does, and since when.
 fn does(p: &Page, turn: &Turn) -> (String, Option<f64>) {
     if let Some(side) = super::held(p, turn) {
-        let side = if side == Side::Above { "above" } else { "below" };
-        return (format!("writing, it shows after your answer {side}"), None);
+        return (format!("writing, it shows after your answer {}", side_word(side)), None);
     }
     let doing = super::now(p, turn);
     let writes = super::writes(p, turn);
@@ -248,12 +376,11 @@ fn reads(p: &Page, turns: &[&Turn]) -> El {
     let names: Vec<&str> = who.iter().map(|turn| turn.member_name.as_str()).collect();
     let verb = reading_words(&who);
     let whole = format!("{} {verb}", name_list(&names));
-    let stop = (!p.locked).then(|| stop(p, turns.iter().map(|turn| turn.id.clone()).collect()));
-    let beside = faces_wide(who.len()) + GAP + stop.as_ref().map_or(0.0, |_| GAP + if p.phone { (TOUCH + GLYPH) / 2.0 } else { STOP_WIDE });
-    let wide = room_for_lines(p) - beside;
+    let (stop, wide) = stop_at_end(p, turns);
+    let wide = room_for_lines(p) - faces_wide(who.len()) - GAP - wide;
     let fits = |who: &String| rune::text::advance(&format!("{who} {verb}"), p.body(500.0)) <= wide;
     // All names, or as much of them as is in one line.
-    let called = [crew_hearing::who(&names), format!("{} teammates", names.len())].into_iter().find(fits);
+    let called = [name_list(&names), format!("{} teammates", names.len())].into_iter().find(fits);
     let called = called.unwrap_or_else(|| if names.len() == 1 { names[0].to_owned() } else { names.len().to_string() });
     let bold = Span::new(0, called.len()).weight(500.0).color(p.t.colors.foreground);
     let words = quiet(p, format!("{called} {verb}")).key("words").grow(1.0).wrap_anywhere().max_lines(2).spans(vec![bold]);
@@ -273,36 +400,6 @@ fn waits(p: &Page, turn: &Turn, names: f32) -> El {
         at_end(p, super::pressed(p, turn, Act::Stop, button).label(label).key(format!("crew-group-skip-{}", turn.id)))
     });
     line(p, person(p, turn, names)).child(waiting_row::short(p, turn).grow(1.0)).children(skip)
-}
-
-/// "+3 more", or the way back.
-fn rest(p: &Page, more: usize) -> El {
-    let c = &p.t.colors;
-    let key = more_key(p);
-    let (words, glyph) = if more == 0 { ("Show less".to_owned(), &i::CHEVRON_UP) } else { (format!("+{more} more"), &i::CHEVRON_DOWN) };
-    let label = if more == 0 { words.clone() } else { format!("Show {more} more at work") };
-    let mark = row().size(FACE, FACE).shrink_by(0.0).center().child(icon(glyph, GLYPH).color(c.muted_foreground)).a11y_hidden();
-    let high = if p.phone { TOUCH } else { LINE };
-    row()
-        .key(key.clone())
-        .role("button")
-        .label(label)
-        .expanded(more == 0)
-        .focusable(true)
-        .focus_ring(2.0, 0.0, c.focus_ring)
-        .self_start()
-        .h(high)
-        .my((line_high(p) - high) / 2.0)
-        .pr(8.0)
-        .gap(GAP)
-        .items_center()
-        .radius(6.0)
-        .hover(c.row_hover)
-        .child(mark)
-        .child(quiet(p, words).single_line())
-        .on_press(move |s: &mut State| {
-            s.session.chat.reader.toggle_tool(&key);
-        })
 }
 
 /// "Nina and Raka were stopped before the end."
@@ -341,6 +438,15 @@ fn faces(p: &Page, turns: &[&Turn]) -> El {
 fn at_end(p: &Page, button: El) -> El {
     let (high, out) = if p.phone { (TOUCH, (TOUCH - GLYPH) / 2.0) } else { (LINE, 8.0) };
     button.shrink_by(0.0).my(((line_high(p) - high) / 2.0).min(0.0)).mr(-out)
+}
+
+/// Stop for all who read, where the reader may, and how much of the line it takes.
+fn stop_at_end(p: &Page, turns: &[&Turn]) -> (Option<El>, f32) {
+    if p.locked {
+        return (None, 0.0);
+    }
+    let wide = GAP + if p.phone { (TOUCH + GLYPH) / 2.0 } else { STOP_WIDE };
+    (Some(stop(p, turns.iter().map(|turn| turn.id.clone()).collect())), wide)
 }
 
 fn stop(p: &Page, ids: Vec<String>) -> El {

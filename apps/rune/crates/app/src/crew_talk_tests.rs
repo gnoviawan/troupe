@@ -5,7 +5,7 @@ use model::acp::types::ChatMessage;
 use rune::Runtime;
 use serde_json::json;
 
-use crate::crew_rooms_tests::{at_work, draft, rect, room_delta, says, scene, turn, update};
+use crate::crew_rooms_tests::{at_work, draft, open_at_work, rect, room_delta, says, scene, turn, update};
 use crate::crew_routines_tests::calls;
 use crate::tests::{present, runtime_with, tap, tap_settled};
 use crate::{State, crew};
@@ -240,7 +240,7 @@ fn the_state_of_the_only_job_ends_at_the_cards_edge() {
         let mut s = scene(crew::group_empty_scene);
         let asked = json!({"cause": "handoff", "hop": 1, "fromTurnId": "t-raka", "fromMemberId": "raka", "fromMemberName": "Raka",
             "memberId": "mia", "memberName": "Mia", "title": "Weekend promo", "ask": "Write it", "state": "done", "finishedAt": 2});
-        s.apply(room_delta(&json!([turn("t-raka", 3, &json!({})), turn("t-mia", 4, &asked)])));
+        s.apply(room_delta(&json!([turn("t-raka", 3, &json!({"state": "done", "text": "Mia writes it.", "finishedAt": 1})), turn("t-mia", 4, &asked)])));
         let rt = runtime_with(s, size);
         let card = rect(&rt, "crew-group-plan-t-raka");
         let drawn = rt.elements();
@@ -264,13 +264,14 @@ fn a_turn_that_waits_can_be_skipped() {
 #[test]
 fn on_a_phone_skip_is_an_icon_at_the_edge_of_the_talk() {
     let mut rt = runtime_with(scene(crew::group_waiting_scene), PHONE);
+    open_at_work(&mut rt);
     for id in ["t-raka", "t-bima"] {
         let row = rect(&rt, &format!("crew-group-waits-{id}"));
         let skip = rect(&rt, &format!("crew-group-skip-{id}"));
         assert_eq!(skip[2..], [44.0, 44.0]);
         // The cross itself, 14 px in the middle, ends where the line does.
-        assert!((right(skip) - 15.0 - right(row)).abs() < 1.0 && (skip[1] + 2.0 - row[1]).abs() < 1.0, "{skip:?} in {row:?}");
-        assert!(right(skip) <= PHONE.0 && row[3] <= 44.0, "no taller than its words: {row:?}");
+        assert!((right(skip) - 15.0 - right(row)).abs() < 1.0 && (skip[1] - row[1]).abs() <= 2.0, "{skip:?} in {row:?}");
+        assert!(right(skip) <= PHONE.0 && row[3] <= 40.0, "no taller than its words: {row:?}");
     }
     assert_eq!(label(&rt, "crew-group-skip-t-raka").as_deref(), Some("Skip Raka"));
     assert!(!says(&rt, "Skip Raka"));

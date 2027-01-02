@@ -55,7 +55,7 @@ fn lands(rt: &mut Runtime<State>, act: impl FnOnce(&mut State), shown: &str, gon
         let page = all(rt, shown);
         assert_eq!(page.len(), 1, "frame {frame}: {shown} is mounted once");
         assert_eq!(page[0].opacity, 1.0, "frame {frame}: {shown} shows whole, no fade in");
-        assert!(at_rest(&page[0]), "frame {frame}: {shown} does not slide in");
+        assert!(at_rest(&page[0]), "frame {frame}: {shown} does not slide in, {:?} to {:?}", page[0].rect, page[0].target);
         assert!(all(rt, gone).is_empty(), "frame {frame}: {gone} left at once, no fade out");
         let leaving: Vec<_> = rt.elements().into_iter().filter(|e| e.exiting).map(|e| e.path).collect();
         assert!(leaving.is_empty(), "frame {frame}: after {gone}, on {shown}, still leaving: {leaving:?}");
