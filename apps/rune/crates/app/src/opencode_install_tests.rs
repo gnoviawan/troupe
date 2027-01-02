@@ -108,7 +108,7 @@ fn a_managed_opencode_still_offers_its_update() {
 #[test]
 #[ignore]
 fn opencode_install_png() {
-    for (mut rt, key, name) in [(settings(external(), OWN), "settings-available-agents", "settings"), (onboarding(external()), "onboarding-agents", "onboarding")] {
+    for (mut rt, key, name) in [(settings(external(), OWN), "settings-available-agents", "settings"), (onboarding(external()), "troupe-root", "onboarding")] {
         let px = rt.capture_subtree_pixels(key).unwrap_or_else(|e| panic!("{key}: {e:?}"));
         let (w, h) = px.size();
         let path = std::env::temp_dir().join(format!("opencode-{name}.png"));
