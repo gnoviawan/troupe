@@ -2,6 +2,7 @@
 //! which files attach and how, the size limits, the toasts a refusal shows, and the names a
 //! chip and the image viewer show. The host reads the bytes; these decide what they become.
 
+use super::attach_claude;
 use super::send::{Attachment, basename, guess_mime_type, is_known_text_ext};
 
 /// `MAX_IMAGE_BYTES`: the largest image sent inline.
@@ -84,6 +85,8 @@ pub struct Caps {
     pub image: bool,
     pub embed: bool,
     pub temp_files: bool,
+    /// The agent is Claude Agent ACP (`attach_claude`).
+    pub claude: bool,
 }
 
 /// A file read by bytes: a paste, a drop, or the web's file input (`addFiles`). `path` is set
@@ -109,6 +112,8 @@ pub enum Plan {
     TempLink { mime: String },
     /// An embedded text `resource`.
     Embed { mime: String },
+    /// An embedded binary `resource`.
+    EmbedBlob { mime: String },
     Refuse(&'static str),
 }
 
@@ -116,6 +121,19 @@ pub enum Plan {
 /// linked by path where this client has one; text embedded when the agent embeds (512 KB at
 /// most); anything else refused.
 pub fn plan_file(file: &Incoming, caps: Caps) -> Plan {
+    if !caps.claude {
+        return shared_plan(file, caps);
+    }
+    if let Some(plan) = attach_claude::plan(file, caps) {
+        return plan;
+    }
+    match shared_plan(&attach_claude::normalized(file), caps) {
+        Plan::Refuse(UNSUPPORTED) => Plan::Refuse(attach_claude::UNSUPPORTED),
+        plan => plan,
+    }
+}
+
+fn shared_plan(file: &Incoming, caps: Caps) -> Plan {
     let given = file.mime.clone().filter(|m| !m.is_empty());
     let mime = given.clone().unwrap_or_else(|| guess_mime_type(&file.name).to_owned());
     if is_image_mime(&mime) {
@@ -167,6 +185,9 @@ pub fn plan_path(path: &str, image_capable: bool) -> PathPlan {
 /// image up to the inline limit, a text file up to the embed limit, nothing of anything else
 /// (the rule refuses it by its type, or by its size past the limit).
 pub fn read_limit(name: &str, mime: Option<&str>) -> usize {
+    if let Some(limit) = attach_claude::pdf_read_limit(name, mime) {
+        return limit;
+    }
     let given = mime.filter(|m| !m.is_empty());
     let guessed = given.unwrap_or_else(|| guess_mime_type(name));
     if is_image_mime(guessed) {
@@ -182,6 +203,7 @@ pub fn read_limit(name: &str, mime: Option<&str>) -> usize {
 pub fn refusal_toasts(refusals: &[&'static str]) -> Vec<&'static str> {
     [TOO_LARGE, NO_EMBED, NO_IMAGES, UNSUPPORTED]
         .into_iter()
+        .chain(attach_claude::REFUSALS)
         .filter(|t| refusals.contains(t))
         .collect()
 }
@@ -281,26 +303,26 @@ pub fn base64_bytes(base64: &str) -> usize {
 impl Attachment {
     pub fn id(&self) -> &str {
         match self {
-            Attachment::Image { id, .. } | Attachment::FileRef { id, .. } | Attachment::FileEmbed { id, .. } => id,
+            Attachment::Image { id, .. } | Attachment::FileRef { id, .. } | Attachment::FileEmbed { id, .. } | Attachment::FileBlob { id, .. } => id,
         }
     }
 
     pub fn name(&self) -> &str {
         match self {
-            Attachment::Image { name, .. } | Attachment::FileRef { name, .. } | Attachment::FileEmbed { name, .. } => name,
+            Attachment::Image { name, .. } | Attachment::FileRef { name, .. } | Attachment::FileEmbed { name, .. } | Attachment::FileBlob { name, .. } => name,
         }
     }
 
     pub fn mime_type(&self) -> &str {
         match self {
-            Attachment::Image { mime_type, .. } | Attachment::FileRef { mime_type, .. } | Attachment::FileEmbed { mime_type, .. } => mime_type,
+            Attachment::Image { mime_type, .. } | Attachment::FileRef { mime_type, .. } | Attachment::FileEmbed { mime_type, .. } | Attachment::FileBlob { mime_type, .. } => mime_type,
         }
     }
 
     /// The size in bytes; a file linked by its path has none here.
     pub fn size(&self) -> Option<usize> {
         match self {
-            Attachment::Image { base64, .. } => Some(base64_bytes(base64)),
+            Attachment::Image { base64, .. } | Attachment::FileBlob { base64, .. } => Some(base64_bytes(base64)),
             Attachment::FileEmbed { size, .. } => Some(*size),
             Attachment::FileRef { .. } => None,
         }
@@ -312,7 +334,7 @@ impl Attachment {
         match self {
             Attachment::Image { .. } => true,
             Attachment::FileRef { preview_url, .. } => preview_url.is_some(),
-            Attachment::FileEmbed { .. } => false,
+            Attachment::FileEmbed { .. } | Attachment::FileBlob { .. } => false,
         }
     }
 

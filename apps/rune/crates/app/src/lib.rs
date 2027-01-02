@@ -78,6 +78,8 @@ mod chat_diagrams;
 mod chat_docks;
 #[cfg(test)]
 mod chat_docks_tests;
+#[cfg(test)]
+mod claude_cards_tests;
 mod chat_clips;
 #[cfg(test)]
 mod panel_motion_tests;

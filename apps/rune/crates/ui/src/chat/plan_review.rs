@@ -78,15 +78,41 @@ fn trust<S: 'static>(t: &'static Tokens, id: &str, message: &str, field: &Field,
     panel(t, focused(shell(id, TITLE).child(body).child(footer(t, phone, Vec::new(), vec![no, yes])), id, "folder-trust-no", lenses))
 }
 
-#[allow(clippy::too_many_arguments)]
-fn plan<S: 'static>(t: &'static Tokens, id: &str, message: &str, field: &Field, form: &Form, phone: bool, lenses: Lenses<S>, hooks: Hooks<S>) -> El {
+/// The head of a plan card: `title`, under "Review the plan" when it says something else.
+pub(crate) fn plan_head(t: &Tokens, title: &str, phone: bool) -> El {
     let c = &t.colors;
-    let title = if message.trim().is_empty() { "Review the plan" } else { message };
     let mut head = col().w_full().gap(4.0).px(INSET).pt(14.0).pb(10.0);
     if title != "Review the plan" {
         head = head.child(text("Review the plan").font(small(phone)).color(c.muted_foreground));
     }
-    head = head.child(text(title.to_owned()).key("plan-review-title").font(TEXT_BASE_MEDIUM).color(c.foreground).wrap());
+    head.child(text(title.to_owned()).key("plan-review-title").font(TEXT_BASE_MEDIUM).color(c.foreground).wrap())
+}
+
+/// The whole plan as Markdown in a box that scrolls.
+pub(crate) fn plan_box<S: 'static>(t: &'static Tokens, id: &str, source: &str, links: &markdown::Hooks<S>, phone: bool) -> El {
+    let prose = markdown::card_prose(t, &format!("plan-review-{id}"), source, links);
+    let scroll = col()
+        .key("plan-review-body")
+        .w_full()
+        .max_h(if phone { 280.0 } else { 360.0 })
+        .shrink()
+        .min_h(0.0)
+        .scroll(rune::ScrollSpec { stick_bottom: false })
+        .child(col().w_full().px(14.0).py(12.0).child(prose))
+        .thin_bar(t);
+    inset(t, 10.0).shrink().min_h(0.0).child(scroll)
+}
+
+/// A plan card: its head, the plan's box with what goes under it, and the answers.
+pub(crate) fn plan_frame(t: &Tokens, card: El, head: El, body: Vec<El>, phone: bool, start: Vec<El>, end: Vec<El>) -> El {
+    let body = col().w_full().gap(10.0).px(INSET).pb(14.0).shrink().min_h(0.0).children(body);
+    panel(t, card.child(head).child(body).child(footer(t, phone, start, end)))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn plan<S: 'static>(t: &'static Tokens, id: &str, message: &str, field: &Field, form: &Form, phone: bool, lenses: Lenses<S>, hooks: Hooks<S>) -> El {
+    let title = if message.trim().is_empty() { "Review the plan" } else { message };
+    let head = plan_head(t, title, phone);
 
     let open = hooks.request_link;
     let request = id.to_owned();
@@ -103,17 +129,7 @@ fn plan<S: 'static>(t: &'static Tokens, id: &str, message: &str, field: &Field, 
         }),
         ..markdown::Hooks::default()
     };
-    let source = field.description.as_deref().unwrap_or_default();
-    let prose = markdown::card_prose(t, &format!("plan-review-{id}"), source, &links);
-    let scroll = col()
-        .key("plan-review-body")
-        .w_full()
-        .max_h(if phone { 280.0 } else { 360.0 })
-        .shrink()
-        .min_h(0.0)
-        .scroll(rune::ScrollSpec { stick_bottom: false })
-        .child(col().w_full().px(14.0).py(12.0).child(prose))
-        .thin_bar(t);
+    let plan = plan_box(t, id, field.description.as_deref().unwrap_or_default(), &links, phone);
 
     let revises = field.options.iter().any(|(value, ..)| value == "revise");
     let empty = TextEdit::new("");
@@ -133,15 +149,6 @@ fn plan<S: 'static>(t: &'static Tokens, id: &str, message: &str, field: &Field, 
             }
         });
     }
-    let body = col()
-        .w_full()
-        .gap(10.0)
-        .px(INSET)
-        .pb(14.0)
-        .shrink()
-        .min_h(0.0)
-        .child(inset(t, 10.0).shrink().min_h(0.0).child(scroll))
-        .child(input);
 
     let button = |label: &str, weight, choice: &'static str| answer(t, label, weight, phone).build(t).key(format!("plan-review-{choice}")).on_press(respond(lenses, hooks, id, PLAN, choice));
     let mut end = Vec::new();
@@ -151,5 +158,5 @@ fn plan<S: 'static>(t: &'static Tokens, id: &str, message: &str, field: &Field, 
     end.push(button("Approve", Weight::Primary, "approve"));
     let start = vec![button("Reject", Weight::Refuse, "reject").ml(if phone { -16.0 } else { -12.0 })];
     // No answer takes focus: the card can appear while the user types.
-    panel(t, shell(id, title).child(head).child(body).child(footer(t, phone, start, end)))
+    plan_frame(t, shell(id, title), head, vec![plan, input], phone, start, end)
 }

@@ -945,7 +945,8 @@ impl State {
         });
         let note_blocks = ui::composer::send::resolve_note_contexts(&doc.display_text(), &notes);
         let skills = self.skill_paths(&host);
-        let Some(send) = ui::composer::compose(&doc, &skills, chats, &draft.attachments)
+        let attachments = self.attachments_for_send(&host, &draft.attachments)?;
+        let Some(send) = ui::composer::compose(&doc, &skills, chats, &attachments)
             .map_err(|e| e.to_string())?
         else {
             return Ok(None);

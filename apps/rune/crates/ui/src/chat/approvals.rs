@@ -147,7 +147,14 @@ fn terminal(t: &Tokens, key: &str, words: String, prompt: bool, phone: bool) -> 
 /// and rejects at the right edge; with no reject option, "Cancel request". On a phone a tap in
 /// the request's first 400 ms on screen is ignored.
 pub fn permission_prompt<S: 'static>(t: &'static Tokens, p: &PendingPermission, asking: Option<Asking<'_>>, phone: bool, lenses: Lenses<S>) -> El {
+    permission_prompt_with(t, p, asking, phone, lenses, None)
+}
+
+/// [`permission_prompt`], with `open_url` for the web links of a plan it shows.
+pub fn permission_prompt_with<S: 'static>(t: &'static Tokens, p: &PendingPermission, asking: Option<Asking<'_>>, phone: bool, lenses: Lenses<S>, open_url: Option<super::exit_plan::OpenUrl<S>>) -> El {
     let c = &t.colors;
+    let plan = super::exit_plan::requested(p);
+    let reviews = plan.is_some();
     let choices = choices(&p.options);
     let primary = primary_allow(&choices).map(str::to_owned);
     let respond = |option: Option<String>| {
@@ -161,6 +168,9 @@ pub fn permission_prompt<S: 'static>(t: &'static Tokens, p: &PendingPermission, 
                 log::info!("[chat] ignored an early tap on a permission request");
                 return;
             }
+            if reviews {
+                log::info!("[chat] plan review answered: {}", option.as_deref().unwrap_or("cancel"));
+            }
             (lenses.step)(s, Event::RespondPermission(request.clone(), option.clone()));
         }
     };
@@ -173,9 +183,10 @@ pub fn permission_prompt<S: 'static>(t: &'static Tokens, p: &PendingPermission, 
             Weight::Secondary
         };
         let mut b = answer(t, choice.name.clone(), weight, phone).wrap();
-        if choice.allows() {
+        // A plan's answers are ways to go on, so they carry no shield.
+        if choice.allows() && !reviews {
             b = b.icon(&i::SHIELD_CHECK);
-        } else if choice.rejects() {
+        } else if choice.rejects() && !reviews {
             b = b.icon(&i::SHIELD_ALERT);
         }
         b.build(t).key(format!("permission-option-{}", choice.id)).on_press(respond(Some(choice.id.clone())))
@@ -189,9 +200,20 @@ pub fn permission_prompt<S: 'static>(t: &'static Tokens, p: &PendingPermission, 
         end.push(answer(t, "Cancel request", Weight::Refuse, phone).icon(&i::SHIELD_ALERT).build(t).key("permission-cancel").on_press(respond(None)));
     }
 
+    if let Some(plan) = plan {
+        // The primary answer ends the row, at the right edge.
+        let mut allows = start;
+        if let Some(at) = choices.iter().filter(|c| c.allows()).position(|c| primary.as_deref() == Some(c.id.as_str())) {
+            let main = allows.remove(at);
+            allows.push(main);
+        }
+        return super::exit_plan::card(t, p, &plan, asking, phone, lenses, open_url, allows, end);
+    }
+
     let title = permission_tool_title(p.tool_call.as_ref());
     let run = command(p.tool_call.as_ref());
     let why = explanation(p.tool_call.as_ref(), &[&title, run.as_deref().unwrap_or_default()]);
+    let args = if run.is_none() && why.is_none() { super::approval_args::arguments(p.tool_call.as_ref(), &title) } else { None };
     let block = detail(&title, run);
     let lead = match &asking {
         Some(a) => format!("{} sub-agent wants to run", a.child.name),
@@ -240,13 +262,16 @@ pub fn permission_prompt<S: 'static>(t: &'static Tokens, p: &PendingPermission, 
         .child(col().grow(1.0).min_w(0.0).gap(2.0).child(heading).child(line));
     let mut card = col().key(format!("permission-{}", p.request_id)).role("region").label("Approval needed").w_full().shrink().min_h(0.0);
     // In a window too short for the card what is asked scrolls, and the answers stay, a gap under it.
-    let answers_gap = if block.is_some() || why.is_some() { 16.0 } else { 12.0 };
+    let answers_gap = if block.is_some() || why.is_some() || args.is_some() { 16.0 } else { 12.0 };
     let mut asked = col().key("permission-asked").w_full().gap(12.0).shrink().min_h(0.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(head);
     if let Some((words, prompt)) = block {
         asked = asked.child(terminal(t, "permission-command", words, prompt, phone));
     }
     if let Some(why) = why {
         asked = asked.child(terminal(t, "permission-detail", why, false, phone));
+    }
+    if let Some(args) = args {
+        asked = asked.child(terminal(t, "permission-arguments", args, false, phone));
     }
     let note = |words: &str| text(words.to_owned()).color(c.muted_foreground).wrap();
     if choices.is_empty() {
@@ -348,3 +373,7 @@ impl Picks {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "claude_cards_tests.rs"]
+mod claude_cards_tests;

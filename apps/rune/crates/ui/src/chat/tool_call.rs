@@ -161,7 +161,7 @@ pub fn describe(tool: &Object) -> Summary {
         "fetch" => plain(v, first_string(input, &URL_KEYS).or(title).unwrap_or("")),
         "think" => plain(v, first_string(input, &["thought", "text", "message"]).or(title).unwrap_or("Thinking")),
         // A mode switch keeps its kind's verb ("Switched mode"), whatever its tool name.
-        "switch_mode" => plain(v, title.unwrap_or(k)),
+        "switch_mode" => super::exit_plan::summary(tool).unwrap_or_else(|| plain(v, title.unwrap_or(k))),
         _ => match super::tool_names::human_title(tool, is_running(tool)) {
             Some(human) => Summary { verb: human.verb, primary: human.primary, detail: human.detail, diff_stat: None },
             None => plain(v, title.unwrap_or(if k.is_empty() { "Tool call" } else { k })),
@@ -209,6 +209,7 @@ pub fn icon_name(tool: &Object) -> &'static str {
         "execute" => "execute",
         "think" => "think",
         "fetch" => "fetch",
+        "switch_mode" if super::exit_plan::is_exit_plan(tool) => "plan",
         "switch_mode" => "switch",
         _ => super::tool_names::human_title(tool, false).map_or("tool", |h| h.icon),
     }
@@ -227,6 +228,7 @@ pub fn glyph(tool: &Object) -> &'static rune::Icon {
         "think" => &i::BRAIN,
         "fetch" => &i::GLOBE,
         "switch" => &i::SHUFFLE,
+        "plan" => &i::LIST_CHECKS,
         "question" => &i::HELP_CIRCLE,
         "chat" => &i::MESSAGE_SQUARE,
         "mcp" => &i::PLUG,
@@ -508,6 +510,11 @@ pub struct Shown<'a, S> {
 
 /// The card for `tool` keyed `key`.
 pub fn card<S: 'static>(t: &'static Tokens, key: &str, tool: &Object, shown: Shown<S>, actions: Actions<S>) -> El {
+    card_in(t, key, tool, shown, actions, None)
+}
+
+/// [`card`] in a chat, whose Markdown hooks a plan's links use.
+pub(super) fn card_in<S: 'static>(t: &'static Tokens, key: &str, tool: &Object, shown: Shown<S>, actions: Actions<S>, links: Option<&crate::markdown::Hooks<S>>) -> El {
     let c = &t.colors;
     let items = content(tool);
     let has_diff = items.iter().any(is_diff);
@@ -518,11 +525,12 @@ pub fn card<S: 'static>(t: &'static Tokens, key: &str, tool: &Object, shown: Sho
     let failed = status == "failed";
     let running = is_running(tool);
     let detail_items: Vec<&Value> = items.iter().filter(|it| !(has_diff && is_diff(it))).collect();
-    let has_detail = !detail_items.is_empty() || (!has_diff && !result.is_empty()) || !terminal_output.is_empty();
+    let has_detail = !detail_items.is_empty() || (!has_diff && !result.is_empty()) || !terminal_output.is_empty() || super::exit_plan::has_detail(tool);
     let lang = (kind(tool) == "read").then(|| path(tool).and_then(rune_kit::syntax::lang_for_path)).flatten();
     let json = pretty_prints_json(tool);
 
-    let diffs = items.iter().enumerate().filter(|(_, it)| is_diff(it)).map(|(n, it)| {
+    let offsets = if has_diff { super::diff_offset::offsets(tool) } else { Vec::new() };
+    let diffs = items.iter().enumerate().filter(|(_, it)| is_diff(it)).zip(offsets).map(|((n, it), offset)| {
         let expand = actions.expand_diff.clone();
         let open = actions.open_file.clone();
         diff::edit_block(
@@ -535,6 +543,7 @@ pub fn card<S: 'static>(t: &'static Tokens, key: &str, tool: &Object, shown: Sho
                 running,
                 failed,
                 expanded: (shown.expanded)(n),
+                offset,
             },
             open.map(|open| move |s: &mut S, path: String, line: usize| open(s, path, Some(line))),
             move |s: &mut S| expand(s, n),
@@ -634,7 +643,9 @@ pub fn card<S: 'static>(t: &'static Tokens, key: &str, tool: &Object, shown: Sho
         body = body.child(answer_line(t, key, &words, answer.is_some_and(|a| a.cancelled)));
     }
     if has_detail && shown.open {
-        let blocks: Vec<El> = if !detail_items.is_empty() {
+        let blocks: Vec<El> = if let Some(plan) = super::exit_plan::detail(t, key, tool, links) {
+            plan
+        } else if !detail_items.is_empty() {
             let media = Media { images: shown.images, open: actions.open_image.as_ref(), clips: shown.clips };
             detail_items.iter().enumerate().filter_map(|(n, it)| item(t, &format!("{key}-item{n}"), it, lang, json, (terminal_output, exit), media)).collect()
         } else if !result.is_empty() {
