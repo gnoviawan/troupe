@@ -77,6 +77,7 @@ Status key:
 
 | Registry id | Status | Notes |
 |-------------|--------|-------|
+| `claude-acp` | `standard` | Sends standard `plan` updates (claude-agent-acp 0.120.1). |
 | `cursor` | `non_standard_extension` | Uses `cursor/update_todos`. The host translates it into a standard plan (Cursor CLI 2026.12.29). |
 | `grok-build` | `standard` | Emits a standard plan after `todo_write` (verified with 1.0.124). |
 | `pi-acp` | `unsupported` | [pi-acp docs](https://github.com/victor-software-house/pi-acp): plan updates not emitted before tool execution. |
@@ -89,7 +90,7 @@ Status key:
 
 ### All other bundled agents (`unknown`)
 
-`agoragentic-acp`, `amp-acp`, `auggie`, `autohand`, `claude-acp`, `cline`, `codebuddy-code`, `codex-acp`, `cortex-code`, `corust-agent`, `crow-cli`, `deepagents`, `devin`, `dimcode`, `dirac`, `factory-droid`, `fast-agent`, `gemini`, `github-copilot-cli`, `glm-acp-agent`, `goose`, `junie`, `kilo`, `kimi`, `minion-code`, `mistral-vibe`, `nova`, `poolside`, `qoder`, `qwen-code`, `sigit`, `stakpak`, `vtcode`
+`agoragentic-acp`, `amp-acp`, `auggie`, `autohand`, `cline`, `codebuddy-code`, `codex-acp`, `cortex-code`, `corust-agent`, `crow-cli`, `deepagents`, `devin`, `dimcode`, `dirac`, `factory-droid`, `fast-agent`, `gemini`, `github-copilot-cli`, `glm-acp-agent`, `goose`, `junie`, `kilo`, `kimi`, `minion-code`, `mistral-vibe`, `nova`, `poolside`, `qoder`, `qwen-code`, `sigit`, `stakpak`, `vtcode`
 
 Update `KNOWN_COMPLIANCE` in `acp-plan-compliance.ts` when an agent is verified.
 
