@@ -45,6 +45,10 @@ pub const REVEAL_MAX_STAGGER_STEPS: usize = 3;
 /// reads this; drop it with that read.
 pub const TURNS: bool = false;
 
+/// Steps taller than this, in points, would reach the top speed the list's own motion has for
+/// text that grows (Rune's `LONG_DISTANCE`): a long turn slid past for seconds.
+pub const FAR: f32 = 240.0;
+
 /// The 250 ms accordion tween chevrons turn on and folds move on.
 #[must_use]
 pub fn fold_curve() -> Anim {
@@ -98,6 +102,12 @@ pub fn reveal_motion(arrival: Option<usize>, still: bool) -> Option<(Transition,
     Some((rise, unblur, delay))
 }
 
+/// [`fold_secs`] as a spring, for what moves on springs only.
+#[must_use]
+pub fn fold_spring() -> Spring {
+    Spring::new(fold_secs(), 0.0)
+}
+
 /// A folding body's presence (`CollapseExpandMotion motion="chat"`): no fade, its slot closing
 /// as it leaves while the row's height moves on the press's 250 ms tween; none when `still`.
 #[must_use]
@@ -105,7 +115,7 @@ pub fn fold_body(still: bool) -> Transition {
     if still {
         return Transition::none();
     }
-    let spring = Spring::new(fold_secs(), 0.0);
+    let spring = fold_spring();
     Transition::identity().hold_layout().springs(SpringPair::new(spring, spring))
 }
 
@@ -147,6 +157,17 @@ impl Reader {
         };
         folds.insert(key.to_owned(), (next, now));
         next
+    }
+
+    /// The open steps of the turn `key` are `height` points tall.
+    pub fn measure_steps(&mut self, key: &str, height: f32) {
+        self.step_heights.insert(key.to_owned(), height);
+    }
+
+    /// Whether the turn `key` stands folded after steps taller than [`FAR`]: its row folds on a
+    /// spring of its own ([`fold_spring`]).
+    pub fn folds_far(&self, key: &str, activity: &Activity) -> bool {
+        !self.is_open(key, activity) && self.step_heights.get(key).is_some_and(|height| *height > FAR)
     }
 
     pub fn toggle(&mut self, key: &str, activity: &Activity) {

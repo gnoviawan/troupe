@@ -56,6 +56,11 @@ pub(super) fn build<S: 'static>(ctx: &Ctx<S>, s: &S, r: &Row, n: usize) -> El {
     };
     // Rows pad inside rather than gap: virtual rows measure each row's own box.
     let mut out = col().w_full().child(body.unwrap_or_else(el));
+    if let RowKind::Activity(a) = &r.kind
+        && (ctx.lenses.reader)(s).folds_far(&r.key, a)
+    {
+        out = out.fold_glide(turn::fold_spring());
+    }
     // A row holding the source of a live excerpt note wears a quiet tint of its hue
     // (`useThreadNoteHighlights`): the saved excerpt reads as noted while it is on screen.
     if let Some(&color) = ctx.marks.get(&r.key) {
@@ -372,9 +377,14 @@ fn activity<S: 'static>(ctx: &Ctx<S>, s: &S, key: &str, a: &Activity) -> El {
     };
     let mut frame = col().w_full().mt(above).mb(below).min_w(0.0).child(header);
     if open {
+        let measured = key.to_owned();
         let units = units(&a.items, |n| is_dispatch(tools, n), |calls| ctx.past(s).lists(calls));
         let body = col()
             .key(format!("activity-body-{key}"))
+            .on_layout_tx(move |s: &mut S, [_, _, _, h], tx: &mut rune::Tx| {
+                reader_mut(s).measure_steps(&measured, h);
+                tx.live_only();
+            })
             .w_full()
             .min_w(0.0)
             .pl(16.0)

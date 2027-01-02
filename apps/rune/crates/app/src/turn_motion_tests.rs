@@ -371,3 +371,82 @@ fn the_next_turn_keeps_its_motion_after_a_reply_landed() {
     let key = key_starting(&rt, "step-activity:");
     assert!(opacity(&rt, &key) < 0.99, "a step that arrives live still fades in");
 }
+
+/// Steps the window until the transcript stands still; returns how long it moved, in seconds.
+fn moves_for(rt: &mut Runtime<State>) -> f32 {
+    let rows = format!("chat-rows-{CHAT}");
+    let place = |rt: &Runtime<State>| rt.presented(&rows).expect("the transcript").0;
+    let (mut last, mut moved, mut now) = (place(rt), 0.0, 0.0);
+    while now - moved < 1.0 && now < 120.0 {
+        rt.frame(0.016);
+        now += 0.016;
+        let at = place(rt);
+        if at != last {
+            (last, moved) = (at, now);
+        }
+    }
+    moved
+}
+
+/// How tall the transcript's rows are drawn.
+fn rows_height(rt: &Runtime<State>) -> f32 {
+    rt.presented(&format!("chat-rows-{CHAT}")).expect("the transcript").0[3]
+}
+
+/// A turn of `paragraphs` paragraphs, at rest, that ends with a tool call still open and no
+/// reply: its steps fold under "needs attention".
+fn ends_without_a_reply(paragraphs: usize, reduced: bool) -> Runtime<State> {
+    let (mut rt, _clock) = chat(reduced);
+    for n in 0..paragraphs {
+        narrate(&mut rt, &format!("Paragraph number {n} of what the agent thought out loud.\n\n"));
+    }
+    tool(&mut rt, "run-last");
+    moves_for(&mut rt);
+    assert!(body_shown(&rt));
+    host(&mut rt, WsEventType::PromptComplete, json!({ "agentId": "agent-1", "sessionId": CHAT, "turnId": "t1", "stopReason": "cancelled" }));
+    rt
+}
+
+#[test]
+fn a_turn_folds_as_fast_however_long_it_is() {
+    for paragraphs in [12, 30, 120] {
+        let mut rt = ends_without_a_reply(paragraphs, false);
+        let open = rows_height(&rt);
+        for _ in 0..4 {
+            rt.frame(0.016);
+        }
+        // The host goes on talking: a commit in the middle of the fold.
+        rt.invalidate();
+        let secs = moves_for(&mut rt);
+        assert!(!body_shown(&rt), "the steps folded");
+        let moved = open - rows_height(&rt);
+        assert!(moved > 300.0, "{paragraphs} paragraphs fold away: {moved}");
+        assert!(secs < 0.5, "{moved} points took {secs} s");
+        assert!(!rt.frame(0.016), "and the window rests");
+    }
+}
+
+#[test]
+fn a_short_turn_folds_as_gently_as_before() {
+    let mut rt = ends_without_a_reply(1, false);
+    let open = rows_height(&rt);
+    for _ in 0..5 {
+        rt.frame(0.016);
+    }
+    let early = open - rows_height(&rt);
+    let secs = moves_for(&mut rt);
+    let moved = open - rows_height(&rt);
+    assert!((40.0..ui::chat::turn::FAR).contains(&moved), "{moved}");
+    assert!((0.1..0.35).contains(&(early / moved)), "it gathers speed: {early} of {moved} points in 80 ms");
+    assert!((0.1..0.6).contains(&secs), "{moved} points took {secs} s");
+}
+
+#[test]
+fn under_reduced_motion_a_long_turn_folds_at_once() {
+    let mut rt = ends_without_a_reply(30, true);
+    rt.frame(0.0);
+    let height = rows_height(&rt);
+    assert_eq!(moves_for(&mut rt), 0.0);
+    assert_eq!(rows_height(&rt), height);
+    assert!(!body_shown(&rt));
+}

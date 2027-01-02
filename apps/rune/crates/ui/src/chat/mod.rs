@@ -261,6 +261,8 @@ pub struct Reader {
     marks: marks::Marks,
     /// Per tool card: whether the view last saw its call settled, and when it saw it settle.
     tool_settles: std::cell::RefCell<BTreeMap<String, (bool, Option<f64>)>>,
+    /// Per turn: how tall its steps were when last open ([`Reader::folds_far`]).
+    step_heights: BTreeMap<String, f32>,
     /// Per session, the key of the last reply drawn in a row of its own, and the commit it got
     /// that row in ([`Reader::reply_moved`]).
     last_reply: std::cell::RefCell<BTreeMap<String, (Option<String>, Option<u64>)>>,
