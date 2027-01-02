@@ -668,7 +668,7 @@ impl State {
     /// agent's suggestion, Escape dismisses it, and Escape stops a running turn.
     pub(crate) fn composer_key(&mut self, host: &Host, key: &KeyEvent, tx: &mut Tx) -> bool {
         let Some(view) = self.menu_view(host) else {
-            return self.composer_suggestion_key(host, key, tx) || self.composer_stop_key(host, key);
+            return self.composer_suggestion_key(host, key, tx) || self.opencode_cycle_key(host, key, tx) || self.composer_stop_key(host, key);
         };
         let items: Vec<Item> = menu::flat(&view.sections).into_iter().cloned().collect();
         let plain = !key.mods.shift && !key.mods.cmd && !key.mods.ctrl && !key.mods.alt;
@@ -990,6 +990,9 @@ impl State {
 
     /// Send a chat's draft through the model (`ChatInputBar.submit`).
     pub fn composer_send(&mut self, host: &Host) {
+        if self.opencode_send_command(host) {
+            return;
+        }
         self.note_explicit_send(host);
         let Host::Chat(session) = host else {
             self.launch_from(host);

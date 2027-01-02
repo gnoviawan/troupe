@@ -22,6 +22,9 @@ impl State {
             return Vec::new();
         }
         let ctx = self.selector_ctx(host);
+        if self.opencode_host(host) {
+            return self.opencode_slash_sections(host, &ctx, query);
+        }
         menu::option_sections(&ctx.options, &ctx.effective_values(), ctx.modes.as_ref(), query)
     }
 
@@ -34,6 +37,9 @@ impl State {
         draft.highlight = 0;
         self.composer_changed(host);
         tx.focus(format!("{}-field", host.key()), true);
+        if ui::composer::opencode_slash::opens_models(row) {
+            return self.opencode_open_models(host, tx);
+        }
         match row {
             Row::Config { config_id, value_id, .. } => {
                 let ctx = self.selector_ctx(host);

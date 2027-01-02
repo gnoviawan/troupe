@@ -530,7 +530,7 @@ impl State {
         } else if sends_block(&launch.send, "resource") && !takes("embeddedContext") {
             Some(crate::composer_agents::NO_EMBED)
         } else {
-            ui::composer::attach_claude::launch_refusal(&launch.send, &launch.config_id, launch.spawn.get("config"))
+            ui::composer::attach_opencode::launch_refusal(&launch.send, &launch.config_id, launch.spawn.get("config"), reply.get("capabilities"))
         };
         if let Some(refusal) = refusal {
             log::warn!("[launch] {agent_id} takes none of the draft's attachments; the draft stays");
@@ -620,7 +620,7 @@ impl State {
         };
         if (sends_block(&launch.send, "image") && !takes("image"))
             || (sends_block(&launch.send, "resource") && !takes("embeddedContext"))
-            || ui::composer::attach_claude::launch_refusal(&launch.send, &launch.config_id, launch.spawn.get("config")).is_some()
+            || ui::composer::attach_opencode::launch_refusal(&launch.send, &launch.config_id, launch.spawn.get("config"), self.session.chat.acp.agents.get(&agent_id).and_then(|a| a.get("capabilities"))).is_some()
         {
             log::info!("[launch] the warm agent {agent_id} takes none of the draft's attachments; starting another");
             return None;
