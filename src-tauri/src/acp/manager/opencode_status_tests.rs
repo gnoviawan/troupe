@@ -341,7 +341,7 @@ async fn a_goal_passes_a_protected_title_and_survives_a_reopen() {
     mock.turn(&sid, "goal").await;
     let goal = json!({ "id": "g1", "objective": "Ship it", "status": "active",
         "rounds": 1, "maxRounds": 50 });
-    assert_eq!(mock.goals(), [goal.clone()]);
+    assert_eq!(mock.goals(), std::slice::from_ref(&goal));
     let payload = mock.payload(&sid).await;
     assert_eq!(payload["goal"], goal);
     assert_eq!(payload["metadata"]["title"], "Kept title");
