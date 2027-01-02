@@ -9,7 +9,7 @@ use super::*;
 use crate::acp::session::{DrainedPermissions, PendingElicitation, TurnEnd};
 
 /// Whether an elicitation is a question the agent does not wait for.
-fn is_async(meta: Option<&Meta>) -> bool {
+pub(super) fn is_async(meta: Option<&Meta>) -> bool {
     meta.and_then(|meta| meta.get("codex"))
         .and_then(|codex| codex.get("delivery"))
         .and_then(Value::as_str)

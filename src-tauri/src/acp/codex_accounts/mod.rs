@@ -239,11 +239,6 @@ impl CodexAccountStore {
         self.store_path.parent().unwrap_or_else(|| Path::new("."))
     }
 
-    /// The shared Codex home this store links to.
-    pub(crate) fn shared_dir(&self) -> &Path {
-        &self.shared_dir
-    }
-
     /// The shared Codex home of this host: the host's
     /// `CODEX_HOME` when set, else `~/.codex`.
     #[must_use]

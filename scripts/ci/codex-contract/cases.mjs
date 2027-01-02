@@ -12,13 +12,14 @@ const finished = (agent, id) =>
   agent.updates('tool_call_update').find((u) => u.toolCallId === id && u.rawOutput)
 
 export const cases = {
-  async 'the adapter offers what Troupe uses'({ start, contract }) {
+  async 'the adapter offers what Troupe uses'({ start }) {
     const { init } = await start()
     const caps = init.agentCapabilities
-    assert.deepEqual(
-      init.authMethods.map((method) => method.id).sort(),
-      [...contract.authMethods].sort()
-    )
+    assert.deepEqual(init.authMethods.map((method) => method.id).sort(), [
+      'api-key',
+      'chat-gpt',
+      'chat-gpt-device-code'
+    ])
     assert.equal(init._meta.steering.supported, true)
     assert.equal(init._meta.sessionRead.supported, true)
     assert.ok(caps.quota && caps.auth.status && caps.auth.logout)
@@ -43,14 +44,14 @@ export const cases = {
     assert.ok(init.authMethods.some((method) => method.id === 'gateway'))
   },
 
-  async 'a pending sign-in can be cancelled'({ start, contract }) {
+  async 'a pending sign-in can be cancelled'({ start }) {
     const { agent } = await start({ bare: true })
     const status = await agent.request('auth/status', {})
     assert.equal(status.state, 'unauthenticated')
     const login = agent.send('authenticate', { methodId: 'chat-gpt' })
     await sleep(1500)
     agent.notify('$/cancel_request', { requestId: login.id })
-    assert.equal((await login).error?.code, contract.requestCancelled)
+    assert.equal((await login).error?.code, -32800)
   },
 
   async 'a used-up plan fails with the quota code'({ start, open, model, contract }) {
