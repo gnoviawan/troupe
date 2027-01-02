@@ -13,6 +13,7 @@ pub mod antigravity_accounts;
 pub mod antigravity_admin;
 pub mod antigravity_agent;
 pub mod antigravity_cli;
+pub(crate) mod antigravity_guard;
 pub mod antigravity_limit;
 pub(crate) mod app_setting;
 pub mod approval_reach;

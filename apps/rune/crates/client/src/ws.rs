@@ -1493,6 +1493,8 @@ pub(crate) fn runs_twice_with_harm(kind: WsRequestType) -> bool {
         AddClaudeAccount | AddCodexAccount | AddAntigravityAccount | SshDuplicateProfile => true,
         // It starts once more, after the first one is done.
         StartCodexAccountLogin | StartAntigravityAccountLogin | AuthenticateAgent | SshSessionOpen => true,
+        // The sign-in it was for is long over, and a newer login would go.
+        LogoutAgent => true,
         // By then another file can be at the path.
         SftpUpload | SftpDownload | SftpDelete | SftpRename => true,
         _ => false,

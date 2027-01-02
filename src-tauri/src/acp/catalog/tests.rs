@@ -775,7 +775,7 @@ fn external_antigravity_cli_marks_the_row_ready() {
     assert_eq!(agent.status, SupportedAcpAgentStatus::Ready);
     let info = agent.installed.as_ref().expect("installed block");
     assert_eq!(info.command, "/home/u/.gemini/bin/agy");
-    assert_eq!(info.args, vec!["acp".to_string()]);
+    assert_eq!(info.args, ["acp", "--process-per-session"]);
     // Without a version the clients offer no update, so the user's own CLI is
     // never replaced by an older registry build.
     let row = serde_json::to_value(agent).unwrap();
@@ -1681,6 +1681,33 @@ fn bundled_antigravity_is_installable_on_every_platform_it_ships_for() {
             SupportedAcpAgentStatus::InstallRequired,
             "{platform}"
         );
+    }
+}
+
+/// A local CLI and the managed install start the same way, and the managed
+/// install is never older than the oldest local CLI Troupe accepts.
+#[test]
+fn a_local_antigravity_cli_starts_like_the_bundled_one() {
+    let bundled = parse_bundled_catalog().unwrap();
+    let agent = bundled
+        .iter()
+        .find(|agent| agent.id == "antigravity-acp")
+        .expect("bundled Antigravity");
+    assert!(
+        crate::acp::antigravity_cli::is_agy_with_acp(&agent.version),
+        "{}",
+        agent.version
+    );
+    let mut catalog = AcpCatalog {
+        host: host_with_runtimes(false, false),
+        agents: vec![antigravity_agent(&agent.version, None)],
+    };
+    apply_external_antigravity_binary(&mut catalog, Some(Path::new("/usr/bin/agy")));
+    let local = &catalog.agents[0].installed.as_ref().unwrap().args;
+    let targets = agent.distribution["binary"].as_object().unwrap();
+    assert!(!targets.is_empty());
+    for (platform, target) in targets {
+        assert_eq!(target["args"], serde_json::json!(local), "{platform}");
     }
 }
 

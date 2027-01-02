@@ -952,24 +952,57 @@ impl AcpErrorDetail {
         }
     }
 
-    /// An Antigravity turn that ended on the "Usage Limit Reached" message.
+    /// An Antigravity turn that ended on a plan-limit message.
     /// `data.agent` keeps it apart from a Codex limit; `resetsAt` (epoch ms)
-    /// is the reset the message named, or `null`.
+    /// is the reset the message named, or `null`. `modelGroup` is the group
+    /// of the turn's model, absent when unknown.
     #[must_use]
-    pub(crate) fn antigravity_plan_limit(reset_at: Option<i64>) -> Self {
+    pub(crate) fn antigravity_plan_limit(
+        reset_at: Option<i64>,
+        group: Option<crate::acp::antigravity_limit::ModelGroup>,
+    ) -> Self {
         let message = "Antigravity reached its usage limit".to_string();
         let rpc_message_len = u32::try_from(message.len()).ok();
+        let mut data = serde_json::json!({
+            "errorKind": "quota_exhausted",
+            "agent": crate::acp::antigravity_accounts::usage::PLAN_LIMIT_AGENT,
+            "resetsAt": reset_at,
+        });
+        if let Some(group) = group {
+            data[crate::acp::antigravity_limit::MODEL_GROUP_KEY] = group.as_str().into();
+        }
         Self {
             message,
             code: Some(-32603),
-            data: Some(serde_json::json!({
-                "errorKind": "quota_exhausted",
-                "agent": crate::acp::antigravity_accounts::usage::PLAN_LIMIT_AGENT,
-                "resetsAt": reset_at,
-            })),
+            data: Some(data),
             rpc_message_len,
             timed_out: false,
             connection_closed: false,
+        }
+    }
+
+    /// The turn error for a failure Antigravity reported as turn text at
+    /// `now_ms`. A reset that has passed is unknown. An expired login is the
+    /// default `AuthRequired` RPC error, whose message the prompt reply keeps
+    /// recognizable. Other failures are masked here, so the log is safe too.
+    #[must_use]
+    pub(crate) fn antigravity_turn_failure(
+        failure: crate::acp::antigravity_accounts::usage::AntigravityTurnFailure,
+        model: Option<crate::telemetry::model_kind::ModelKind>,
+        now_ms: i64,
+    ) -> Self {
+        use crate::acp::antigravity_accounts::usage::AntigravityTurnFailure;
+        use agent_client_protocol::{Error, ErrorCode};
+        match failure {
+            AntigravityTurnFailure::Quota(hit) => Self::antigravity_plan_limit(
+                hit.reset_at.filter(|at| *at > now_ms),
+                model.and_then(crate::acp::antigravity_limit::ModelGroup::of_kind),
+            ),
+            AntigravityTurnFailure::AuthRequired => Self::from(Error::auth_required()),
+            AntigravityTurnFailure::Failed(text) => {
+                let safe = Self::from(text).client_message();
+                Self::from(Error::new(ErrorCode::INTERNAL_ERROR, safe))
+            }
         }
     }
 

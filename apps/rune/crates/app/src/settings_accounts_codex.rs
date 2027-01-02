@@ -92,21 +92,6 @@ impl State {
         }
     }
 
-    /// A start the user cancelled answered: its agent stops, and a later start is left alone.
-    pub(crate) fn accounts_stale_start(&mut self, target: &Target, method: &str, result: &Result<Option<Value>, WsError>) -> bool {
-        if target.provider != Provider::Codex {
-            return false;
-        }
-        let wanted = self.active_agent_sign().is_some_and(|sign| sign.target == *target && sign.method.as_deref() == Some(method) && sign.agent_id.is_none());
-        if wanted {
-            return false;
-        }
-        if let Some(agent_id) = result.as_ref().ok().and_then(Option::as_ref).and_then(|r| r["agentId"].as_str()) {
-            self.kill_sign_in_agent(agent_id);
-        }
-        true
-    }
-
     /// The row menu's Sign in or Sign in again.
     pub(crate) fn accounts_menu_sign_in(&mut self, target: Target, readiness: Readiness) {
         if target.provider == Provider::Codex && readiness == Readiness::Ready {

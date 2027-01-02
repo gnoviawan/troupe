@@ -267,12 +267,11 @@ async fn following_the_default_refuses_when_it_changes_during_the_check() {
 }
 
 #[test]
-fn a_terminal_login_points_to_the_troupe_ui() {
+fn a_terminal_login_without_an_agent_says_so() {
     let (_root, service, _) = host(&[]);
     let error = service.run_account_cli_login("default").unwrap_err();
-    assert_eq!(error, super::CLI_LOGIN_UNSUPPORTED);
     assert!(
-        error.contains("Settings → Accounts → Antigravity"),
+        error.starts_with("The Antigravity agent is not installed"),
         "{error}"
     );
 }

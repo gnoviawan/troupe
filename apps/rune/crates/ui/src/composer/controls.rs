@@ -32,7 +32,7 @@ pub fn mode_kind(id: &str) -> (Risk, &'static rune::Icon) {
         "plan" => (Risk::Ask, &i::LIST_CHECKS),
         "ask" => (Risk::Ask, &i::MESSAGE_QUESTION),
         "read-only" => (Risk::Ask, &i::EYE),
-        "acceptEdits" => (Risk::Act, &i::FILE_EDIT),
+        "acceptEdits" | "accept-edits" => (Risk::Act, &i::FILE_EDIT),
         "auto" => (Risk::Act, &i::SPARKLES),
         "agent" => (Risk::Act, &i::BOT),
         "workspace-write" => (Risk::Act, &i::FOLDER_EDIT),
@@ -382,3 +382,7 @@ pub fn context_ring<S: 'static>(t: &'static Tokens, key: &str, usage: &UsageView
         .on_close(move |s: &mut S| close(s, ControlAct::Usage(false)))
         .build(t, layer)
 }
+
+#[cfg(test)]
+#[path = "controls_tests.rs"]
+mod tests;

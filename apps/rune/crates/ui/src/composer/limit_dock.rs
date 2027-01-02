@@ -302,3 +302,7 @@ fn account_menu<S: 'static>(t: &'static Tokens, spec: &LimitDock, menu: &Menu, o
     let close = on.clone();
     list.on_close(move |s: &mut S| close(s, LimitAct::Menu(false))).build(t, layer, trigger)
 }
+
+#[cfg(test)]
+#[path = "limit_dock_tests.rs"]
+mod tests;

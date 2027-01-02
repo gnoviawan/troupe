@@ -31,11 +31,11 @@ fn each_percent_bucket_becomes_a_window_of_percent_used_most_used_first() {
         QuotaReport::Meters {
             windows: vec![
                 window(
-                    "Gemini Models · Weekly Limit Remaining",
+                    "Gemini Models · Weekly Limit",
                     9.0,
                     Some("2026-10-02T14:00:00Z")
                 ),
-                window("Claude and GPT models · Weekly Limit Remaining", 0.0, None),
+                window("Claude and GPT models · Weekly Limit", 0.0, None),
             ],
             notes: vec![],
         }
@@ -187,4 +187,69 @@ fn a_long_top_level_line_is_clipped_to_300_characters() {
     assert_eq!(notes.len(), 2);
     assert!(notes.iter().all(|note| note.chars().count() == 300));
     assert!(notes[0].starts_with("Overage: xxx"));
+}
+
+const CLI_SESSION: &str =
+    "### Session\n- Context: 0 / 1000000 tokens (0%)\n- Total tokens: 0\n\n### Quota\n";
+
+fn cli(quota: &str) -> QuotaReport {
+    parse_usage_reply(&format!("{CLI_SESSION}{quota}"))
+}
+
+#[test]
+fn the_cli_report_becomes_meters_of_percent_used() {
+    let report = cli("- **Gemini Models**\n  - Weekly Limit Remaining: 60% (resets 2027-01-05 10:00 UTC)\n  - Five Hour Limit Remaining: 25% (resets 2027-01-02 07:00 UTC)");
+    assert_eq!(
+        report,
+        QuotaReport::Meters {
+            windows: vec![
+                window(
+                    "Gemini Models · Five Hour Limit",
+                    75.0,
+                    Some("2027-01-02T07:00:00Z")
+                ),
+                window(
+                    "Gemini Models · Weekly Limit",
+                    40.0,
+                    Some("2027-01-05T10:00:00Z")
+                ),
+            ],
+            notes: vec![],
+        }
+    );
+}
+
+#[test]
+fn the_cli_report_keeps_counts_and_disabled_buckets_as_notes() {
+    let report = cli("- **Claude and GPT models**\n  - Weekly Limit Remaining: 100%\n  - Five Hour Limit Remaining: 0% (resets 2027-01-02 07:00 UTC)\n  - Count: 42 (resets 2027-01-02 07:00 UTC)\n  - Off: disabled\n  - Epoch: 12% (resets 1970-01-01 00:00 UTC)");
+    assert_eq!(
+        report,
+        QuotaReport::Meters {
+            windows: vec![
+                window(
+                    "Claude and GPT models · Five Hour Limit",
+                    100.0,
+                    Some("2027-01-02T07:00:00Z")
+                ),
+                window("Claude and GPT models · Epoch", 88.0, None),
+                window("Claude and GPT models · Weekly Limit", 0.0, None),
+            ],
+            notes: vec![
+                "Claude and GPT models · Count: 42 (resets 2027-01-02 07:00 UTC)".to_string(),
+                "Claude and GPT models · Off: disabled".to_string(),
+            ],
+        }
+    );
+}
+
+#[test]
+fn a_cli_report_without_meters_shows_its_reason() {
+    assert_eq!(
+        cli("- **Shared pool**: Contact your administrator for usage details."),
+        no_meters(&["Shared pool: Contact your administrator for usage details."])
+    );
+    assert_eq!(
+        cli("- No account quota summary is available for this account."),
+        no_meters(&["No account quota summary is available for this account."])
+    );
 }

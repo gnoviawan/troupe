@@ -23,6 +23,7 @@ const GIVEN_UP: &[WsRequestType] = &[
     StartCodexAccountLogin,
     StartAntigravityAccountLogin,
     AuthenticateAgent,
+    LogoutAgent,
     SshSessionOpen,
     SftpUpload,
     SftpDownload,
@@ -50,6 +51,7 @@ const SENT_AGAIN: &[WsRequestType] = &[
     AcpDeliverAuthRedirect,
     // By id. Closing a chat is what the user asked for, however late.
     CloseSession,
+    KillAgent,
     DisposeEphemeralSession,
     DeleteSession,
     DeleteAgentSession,

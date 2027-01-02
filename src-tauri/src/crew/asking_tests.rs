@@ -1149,3 +1149,7 @@ async fn a_member_on_a_custom_opencode_entry_is_checked_as_opencode() {
     assert_eq!(crew.asks(id), asks(AskLevel::Never, "build"));
     crew.stop_agents().await;
 }
+
+#[cfg(unix)]
+#[path = "antigravity_asking_tests.rs"]
+mod antigravity;

@@ -6,18 +6,19 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use super::{
-    apply_managed_home_env, set_home_env, strip_api_credentials, AntigravityAgentService,
-    ANTIGRAVITY_ACP_CONFIG_ID,
+    apply_managed_home_env, ensure_private_cli_dir, runtime, set_home, strip_api_credentials,
+    AntigravityAgentService, ANTIGRAVITY_ACP_CONFIG_ID,
 };
 use crate::acp::antigravity_accounts::{
     signed_out_error, AntigravityAccount, AntigravityAccountStore, AntigravityAccountsSnapshot,
     RemovedAccount, BUILTIN_ACCOUNT_ID,
 };
+use crate::acp::antigravity_cli::is_cli_launch;
 use crate::acp::config::AgentConfig;
 
-/// What `troupe-server antigravity account login` prints: there is no
-/// terminal sign-in for Antigravity.
-pub const CLI_LOGIN_UNSUPPORTED: &str = "Antigravity has no terminal sign-in. Sign in to this account from Settings → Accounts → Antigravity in the Troupe app or the Troupe web UI.";
+/// What `troupe-server antigravity account login` prints for the older
+/// `agy_acp_server`, which has no terminal sign-in.
+pub const CLI_LOGIN_UNSUPPORTED: &str = "This version of Antigravity has no terminal sign-in. Update the Antigravity agent, or sign in to this account from Settings → Accounts → Antigravity in the Troupe app or the Troupe web UI.";
 
 /// Whether choosing an Account first checks that its login is confirmed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -233,8 +234,7 @@ impl AntigravityAgentService {
         }
     }
 
-    /// Only a confirmed login (a token file with a refresh token, or the
-    /// built-in Account's keychain entry) may be chosen.
+    /// Only a confirmed login may be chosen.
     /// An unknown id passes here; the store setter reports it.
     async fn ensure_signed_in(
         &self,
@@ -293,14 +293,54 @@ impl AntigravityAgentService {
         store.remove(id).inspect(|_| self.usage.forget(id))
     }
 
-    /// Headless `troupe-server antigravity account login`: Antigravity has no
-    /// terminal sign-in, so this explains where the Google sign-in happens.
+    /// The login of `id` may have changed.
+    pub(crate) fn login_changed(&self, id: &str) {
+        self.login_probe.forget();
+        self.usage.forget(id);
+    }
+
+    /// Some login may have changed.
+    pub(crate) fn forget_login_state(&self) {
+        self.login_probe.forget();
+    }
+
+    /// Headless `troupe-server antigravity account login`: runs
+    /// `agy acp --login` for that Account in this terminal.
     pub fn run_account_cli_login(&self, id: &str) -> Result<(), String> {
         if !self.has_account(id)? {
             return Err("That Antigravity account does not exist".to_string());
         }
-        log::info!("[antigravity-accounts] terminal login refused: sign-in runs in the Troupe UI");
-        Err(CLI_LOGIN_UNSUPPORTED.to_string())
+        let mut config = self
+            .runtime
+            .as_ref()
+            .and_then(|runtime| runtime.find())
+            .ok_or_else(|| {
+                log::warn!("[antigravity-accounts] terminal login refused: no agent");
+                runtime::NOT_INSTALLED.to_string()
+            })?;
+        if !is_cli_launch(&config) {
+            log::info!("[antigravity-accounts] terminal login refused: the agent is too old");
+            return Err(CLI_LOGIN_UNSUPPORTED.to_string());
+        }
+        self.point_sign_in(&mut config, id)?;
+        log::info!("[antigravity-accounts] terminal login started");
+        let status = runtime::login_command(&config, true)
+            .status()
+            .map_err(|error| {
+                log::warn!(
+                    "[antigravity-accounts] terminal login did not start: {:?}",
+                    error.kind()
+                );
+                "Could not start the Antigravity sign-in".to_string()
+            })?;
+        self.login_changed(id);
+        if status.success() {
+            log::info!("[antigravity-accounts] terminal login finished");
+            Ok(())
+        } else {
+            log::warn!("[antigravity-accounts] terminal login failed");
+            Err("The Antigravity sign-in did not finish".to_string())
+        }
     }
 
     /// Point an Antigravity ACP config at one Account's home and do not require a
@@ -316,14 +356,27 @@ impl AntigravityAgentService {
             log::warn!("[antigravity-accounts] sign-in spawn refused: not the Antigravity agent");
             return Err("Sign-in is only available for the Antigravity agent".to_string());
         }
+        self.point_sign_in(config, account_id)?;
+        self.note_agent(config);
+        log::info!("[antigravity-accounts] sign-in spawn prepared");
+        Ok(())
+    }
+
+    fn point_sign_in(&self, config: &mut AgentConfig, account_id: &str) -> Result<(), String> {
         let store = self.account_store()?;
         if !self.has_account(account_id)? {
             return Err("That Antigravity account does not exist".to_string());
         }
+        // Resolving repairs the links, and drops an old whole-folder link.
         let home = if account_id == BUILTIN_ACCOUNT_ID {
             None
         } else {
-            store.config_dir(account_id)
+            Some(
+                store
+                    .try_resolve_id(account_id)?
+                    .config_dir
+                    .ok_or_else(|| "That Antigravity account does not exist".to_string())?,
+            )
         };
         if let Some(dir) = &home {
             if let Err(error) = std::fs::create_dir_all(dir) {
@@ -333,10 +386,13 @@ impl AntigravityAgentService {
                 );
                 return Err("Could not create the Antigravity home folder".to_string());
             }
+            if is_cli_launch(config) {
+                ensure_private_cli_dir(dir)?;
+            }
         }
         if home.is_some() {
             // A linked home keeps its Google login in its own token file.
-            apply_managed_home_env(&mut config.env);
+            apply_managed_home_env(config);
         } else {
             // The built-in Account is the host home: no `GEMINI_HOME` and no
             // file-storage flag, the same as a chat spawn. The sign-in still
@@ -347,11 +403,10 @@ impl AntigravityAgentService {
                 "1".to_string(),
             );
         }
-        set_home_env(&mut config.env, home.as_deref())?;
+        set_home(config, home.as_deref())?;
         // A sign-in can change the Google login behind the Account, so the
         // tier and the last check no longer describe it.
-        self.usage.forget(account_id);
-        log::info!("[antigravity-accounts] sign-in spawn prepared");
+        self.login_changed(account_id);
         Ok(())
     }
 }
@@ -399,6 +454,17 @@ impl super::AntigravityLoginStatus for FixedLogins {
 
 #[cfg(test)]
 impl AntigravityAgentService {
+    /// A host store under `state_dir` with the real login probe, whose
+    /// Antigravity agent is the one installed in `state_dir/install`.
+    pub(crate) fn with_runtime_for_test(state_dir: &std::path::Path) -> Self {
+        let store = Arc::new(AntigravityAccountStore::new(
+            state_dir,
+            state_dir.join("shared"),
+        ));
+        let runtime = runtime::Runtime::new(state_dir.join("install"), || None);
+        Self::with_runtime(Some(store), Arc::new(runtime))
+    }
+
     /// A host store under `state_dir` whose login probe reports the named
     /// homes signed out. `default` is the built-in Account.
     pub(crate) fn with_logins_for_test(state_dir: &std::path::Path, signed_out: &[&str]) -> Self {

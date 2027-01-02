@@ -50,6 +50,8 @@ pub(super) type EntityKey = String;
 /// (the agent id is optional and informational), first-wins is enforced by the
 /// rendezvous, and the turn that raised the ticket is usually waiting on them,
 /// so they must never queue behind a long handler on the same agent.
+/// `acp_deliver_auth_redirect` and a `kill_agent` with `cancelSignIn` are
+/// keyless too: they finish or end the `authenticate_agent` of their agent.
 ///
 /// Ordering is per key, not global: `close_session{agentId, sessionId}` and
 /// `kill_agent{agentId}` run on different queues (session vs agent), and
@@ -73,6 +75,12 @@ pub(super) fn entity_key(request: &WsRequest) -> Option<EntityKey> {
     }
     let payload = &request.payload;
     let text = |field: &str| payload.get(field).and_then(Value::as_str).filter(|v| !v.is_empty());
+    // Cancelling a sign-in stops the agent whose `authenticate_agent` waits.
+    if request.type_ == "kill_agent"
+        && payload.get("cancelSignIn").and_then(Value::as_bool) == Some(true)
+    {
+        return None;
+    }
     if let Some(key) = matches!(
         request.type_.as_str(),
         "store_read" | "store_write" | "store_delete"

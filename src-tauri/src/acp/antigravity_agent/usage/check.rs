@@ -6,10 +6,13 @@ use agent_client_protocol::v1::schema::{ContentBlock, TextContent};
 use parking_lot::Mutex;
 use tokio::sync::watch;
 
-use super::report::parse_usage_reply;
+use super::cli::{self, CliUsage};
+use super::report::{parse_usage_reply, QuotaReport};
 use super::CheckRun;
 use crate::acp::antigravity_accounts::usage::{AntigravityAccountUsage, AntigravityUsageStatus};
-use crate::acp::antigravity_agent::ANTIGRAVITY_ACP_CONFIG_ID;
+use crate::acp::antigravity_accounts::BUILTIN_ACCOUNT_ID;
+use crate::acp::antigravity_agent::{runtime, ANTIGRAVITY_ACP_CONFIG_ID};
+use crate::acp::antigravity_cli::{gemini_dir_arg, is_cli_launch};
 use crate::acp::config::{AgentConfig, AgentId};
 use crate::acp::events;
 use crate::acp::manager::{AcpManager, SessionCreationContext, ACP_AUTH_REQUIRED_PREFIX};
@@ -22,7 +25,10 @@ const COMMANDS_WAIT: Duration = Duration::from_secs(10);
 /// Covers the agent's own start: up to 120 s on Windows (see
 /// `manager::timeouts::ANTIGRAVITY_INIT_TIMEOUT`), then a session and `/usage`.
 const CHECK_BUDGET: Duration = Duration::from_secs(180);
+const CLI_BUDGET: Duration = Duration::from_secs(45);
 const MAX_REPLY_BYTES: usize = 64 * 1024;
+
+const SIGN_IN_AGAIN: &str = "Antigravity asks this account to sign in again.";
 
 const NO_USAGE_COMMAND: &str =
     "This version of Antigravity has no /usage command. Update the Antigravity agent, then check again.";
@@ -39,6 +45,7 @@ pub async fn check_antigravity_usage(
     if !service.has_account(account_id)? {
         return Err("That Antigravity account does not exist".to_string());
     }
+    service.note_agent(&config);
     let scratch = service
         .state_dir()
         .map(|dir| dir.join(SCRATCH_DIR))
@@ -56,28 +63,45 @@ async fn run_check(
     let began = Instant::now();
     log::info!("[antigravity-usage] check started");
     let mut session_tier = None;
-    let outcome = match signed_in(&acp, &account_id).await {
-        Some(true) => {
+    let login = signed_in(&acp, &account_id).await;
+    let by_cli = if login != Some(false) && reads_by_cli(&account_id, &config) {
+        match read_by_cli(&config).await {
+            Err(Failure::Failed(_)) if login == Some(true) => {
+                log::warn!("[antigravity-usage] `agy usage` failed; asking over ACP");
+                None
+            }
+            outcome => Some(outcome),
+        }
+    } else {
+        None
+    };
+    // The CLI says itself when the login is missing.
+    let outcome = match (by_cli, login) {
+        (Some(outcome), _) => outcome,
+        (None, Some(true)) => {
             match tokio::time::timeout(
                 CHECK_BUDGET,
                 run_usage_command(&acp, &account_id, config, scratch, &mut session_tier),
             )
             .await
             {
-                Ok(outcome) => outcome,
+                Ok(outcome) => outcome.map(|reply| parse_usage_reply(&reply)),
                 Err(_) => Err(Failure::TimedOut),
             }
         }
-        Some(false) => Err(Failure::SignedOut(
+        (None, Some(false)) => Err(Failure::SignedOut(
             "This account is not signed in. Sign in to it, then check again.".to_string(),
         )),
-        None => Err(Failure::Failed(
+        (None, None) => Err(Failure::Failed(
             "The sign-in of this account could not be read.".to_string(),
         )),
     };
     let now = chrono::Utc::now().timestamp_millis();
+    if matches!(outcome, Err(Failure::SignedOut(_))) {
+        acp.antigravity_agent().forget_login_state();
+    }
     let usage = match outcome {
-        Ok(reply) => parse_usage_reply(&reply).into_usage(&account_id, now),
+        Ok(report) => report.into_usage(&account_id, now),
         Err(failure) => failure.into_usage(&account_id, now),
     };
     log::info!(
@@ -89,6 +113,38 @@ async fn run_check(
     CheckRun {
         usage,
         session_tier,
+    }
+}
+
+/// `agy usage` reads the host's own login only. A launch that names another
+/// home or backend keeps the ACP path.
+fn reads_by_cli(account_id: &str, config: &AgentConfig) -> bool {
+    let host_override = std::env::var_os(crate::acp::antigravity_agent::GEMINI_HOME_ENV)
+        .is_some_and(|dir| !dir.is_empty());
+    account_id == BUILTIN_ACCOUNT_ID
+        && is_cli_launch(config)
+        && !host_override
+        && gemini_dir_arg(&config.args).is_none()
+        && !config
+            .env
+            .contains_key(crate::acp::antigravity_agent::GEMINI_HOME_ENV)
+        && !config
+            .args
+            .iter()
+            .any(|arg| arg.contains("cloud_code_endpoint"))
+}
+
+async fn read_by_cli(config: &AgentConfig) -> Result<QuotaReport, Failure> {
+    let command = runtime::cli_command(config, &["usage", "--json"]);
+    let output = runtime::run(command, CLI_BUDGET)
+        .await
+        .ok_or_else(|| Failure::Failed("the Antigravity CLI did not answer.".to_string()))?;
+    match cli::parse(&output) {
+        CliUsage::Report(report) => Ok(report),
+        CliUsage::SignedOut => Err(Failure::SignedOut(SIGN_IN_AGAIN.to_string())),
+        CliUsage::Failed => Err(Failure::Failed(
+            "the Antigravity CLI could not read the quota. Try again later.".to_string(),
+        )),
     }
 }
 
@@ -115,7 +171,7 @@ impl Failure {
             return Self::SignedOut(message.to_string());
         }
         if error.starts_with(ACP_AUTH_REQUIRED_PREFIX) {
-            return Self::SignedOut("Antigravity asks this account to sign in again.".to_string());
+            return Self::SignedOut(SIGN_IN_AGAIN.to_string());
         }
         Self::Failed(error)
     }

@@ -33,7 +33,7 @@ These limits are on the **Agents** page, under **Advanced: time limits**. Click 
 
 If a slow agent fails to start, raise **Start a new chat** or **Open a saved chat**.
 
-Before it starts a chat, Troupe waits for the agent itself to start. It waits 30 seconds, or 2 minutes for Google Antigravity, which can take up to a minute to start on Windows. If an agent takes longer, the error says `initialize timed out after` and the time, for example `initialize timed out after 30s`. Settings has no choice for this wait. To change it for every agent, set `TROUPE_ACP_INIT_TIMEOUT_SECS`, as shown below. The browser version stops waiting for an agent to start after 2.5 minutes, even if you set a longer time.
+Before it starts a chat, Troupe waits for the agent itself to start. It waits 30 seconds. For an old install of Google Antigravity (`agy_acp_server`), which can take up to a minute to start on Windows, it waits 2 minutes. If an agent takes longer, the error says `initialize timed out after` and the time, for example `initialize timed out after 30s`. Settings has no choice for this wait. To change it for every agent, set `TROUPE_ACP_INIT_TIMEOUT_SECS`, as shown below. The browser version stops waiting for an agent to start after 2.5 minutes, even if you set a longer time.
 
 ## Set the limits on a server
 

@@ -490,3 +490,73 @@ async fn a_codex_or_claude_config_is_never_given_a_gemini_home() {
         assert!(!config.env.contains_key(FORCE_FILE_STORAGE_ENV));
     }
 }
+
+fn cli() -> AgentConfig {
+    let mut config = managed();
+    config.command = "agy".to_string();
+    config.args = vec!["acp".to_string(), "--process-per-session".to_string()];
+    config
+        .env
+        .insert("AGY_ADC_AUTH".to_string(), "1".to_string());
+    config
+}
+
+#[tokio::test]
+async fn the_cli_of_an_added_account_runs_in_that_home_with_file_storage() {
+    let h = host(|_| None);
+    let work = h.accounts.add("Work").unwrap();
+    h.accounts
+        .set_project_account("office", Some(&work.id), None)
+        .unwrap();
+    let dir = h.accounts.config_dir(&work.id).unwrap();
+
+    let mut chat = cli();
+    h.service
+        .prepare_managed_config_for_project(&mut chat, Some("office"))
+        .await
+        .unwrap();
+    let mut sign_in = cli();
+    h.service
+        .prepare_sign_in_config(&mut sign_in, &work.id)
+        .await
+        .unwrap();
+    for config in [chat, sign_in] {
+        assert_eq!(
+            crate::acp::antigravity_cli::gemini_dir_arg(&config.args),
+            Some(dir.clone())
+        );
+        assert_eq!(config.args[0], "acp");
+        assert_eq!(
+            config
+                .env
+                .get("AGY_CLI_FORCE_FILE_TOKEN_STORAGE")
+                .map(String::as_str),
+            Some("1")
+        );
+        assert!(!config.env.contains_key("AGY_ADC_AUTH"));
+        assert!(!config.env.contains_key("GEMINI_API_KEY"));
+    }
+
+    let mut builtin = cli();
+    h.service
+        .prepare_managed_config_for_project(&mut builtin, Some("elsewhere"))
+        .await
+        .unwrap();
+    assert!(!builtin.env.contains_key("AGY_CLI_FORCE_FILE_TOKEN_STORAGE"));
+    assert!(builtin.env.contains_key("AGY_ADC_AUTH"));
+}
+
+#[tokio::test]
+async fn a_damaged_store_stops_the_launch() {
+    let h = host(|_| None);
+    let state = h.root.path().join("state");
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::write(state.join("antigravity-accounts.json"), b"{broken").unwrap();
+    let error = h
+        .service
+        .prepare_managed_config_for_project(&mut cli(), Some("office"))
+        .await
+        .unwrap_err();
+    assert!(error.contains("damaged"), "{error}");
+    assert!(h.service.plan_used().is_none());
+}

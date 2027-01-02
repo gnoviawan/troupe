@@ -18,6 +18,9 @@
 //! about changes, the host reopens its session where it is, right before the
 //! next turn ([`AcpManager::hold_ask_rules`]), or that turn does not start.
 //!
+//! `agy acp` takes no such rules. While its saved settings let it act unasked,
+//! a turn that must ask does not start (`antigravity_guard`).
+//!
 //! The options are pinned in `ask_rules_options.json`. The CI job "Claude asks
 //! first" gives that file to the real adapter.
 
@@ -29,6 +32,7 @@ use serde_json::{json, Value};
 use super::gates::{summarized_thinking_meta, with_headless_options, AgentRuntimeProfile};
 use super::reopen_gate::{Picks, ACP_CHAT_MOVING};
 use super::*;
+use crate::acp::antigravity_guard::Refusal;
 use crate::acp::approval_reach::{is_mode_id, is_mode_option, mode_reach_on, PARTLY, SELF_REVIEW};
 use crate::acp::session::ToolAllowlist;
 use crate::acp::session_payload::SessionControls;
@@ -189,6 +193,8 @@ pub(crate) enum NoAskRules {
     /// which a stopped turn began, ends after this one.
     Reopening,
     NotReopened(String),
+    /// The agent's saved settings let it act unasked, and it takes no rules.
+    ActsUnasked(Refusal),
 }
 
 impl From<String> for NoAskRules {
@@ -235,6 +241,25 @@ impl Lost {
 }
 
 impl AcpManager {
+    /// `Err` when the saved settings of `agent` let it act without asking.
+    /// `work` names what is refused in the log.
+    pub(crate) async fn check_saved_permissions(
+        &self,
+        agent: &AgentId,
+        work: &'static str,
+    ) -> Result<(), Refusal> {
+        let guard = {
+            let agents = self.agents.lock();
+            agents
+                .get(agent)
+                .and_then(|entry| entry.stamp.cli_guard.clone())
+        };
+        match guard {
+            Some(guard) => guard.check_async(work).await,
+            None => Ok(()),
+        }
+    }
+
     /// The ask rules the live session of `chat` on `agent` was opened with;
     /// `None` for an agent that takes none.
     pub(crate) async fn ask_rules_of(
@@ -282,6 +307,10 @@ impl AcpManager {
         chat: &SessionId,
         wanted: AskRules,
     ) -> Result<AskRules, NoAskRules> {
+        if wanted.stop_hooks() {
+            let checked = self.check_saved_permissions(agent, "a turn that must ask");
+            checked.await.map_err(NoAskRules::ActsUnasked)?;
+        }
         let Some(has) = self.ask_rules_of(agent, chat).await? else {
             return Ok(AskRules::None);
         };

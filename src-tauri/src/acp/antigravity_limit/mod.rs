@@ -1,27 +1,30 @@
 //! The host acts when a managed Antigravity chat reaches its account's plan
-//! limit (the "Usage Limit Reached" turn the command loop turns into an
-//! `agent_error` with `data.agent == "antigravity"`),
-//! with or without a client connected: it moves that chat alone to the
-//! signed-in account with the most room and continues it there, or continues
-//! it when the limit resets. The renderer only shows what happened
-//! (`acp:antigravity_limit_action`).
+//! limit (the limit message the command loop turns into an `agent_error`
+//! with `data.agent == "antigravity"`), with or without a client connected.
+//! When the user turned automatic switching on, it moves that chat alone to
+//! the next signed-in account that is not at a limit and continues it there,
+//! or continues it when the limit resets. It never reads usage. The renderer
+//! only shows what happened (`acp:antigravity_limit_action`).
 
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-pub(crate) use crate::acp::limit_runtime::{LimitedAccounts, TurnClock};
+pub(crate) use crate::acp::limit_runtime::TurnClock;
+pub(crate) use limits::{group_of_saved, GroupLimits, ModelGroup, MODEL_GROUP_KEY};
 
 use serde::Serialize;
 use tokio::sync::{mpsc, oneshot};
 
 use crate::acp::config::{AgentId, SessionId};
-use crate::acp::events::{EVENT_AGENT_DISCONNECTED, EVENT_AGENT_ERROR};
+use crate::acp::events::{EVENT_AGENT_DISCONNECTED, EVENT_AGENT_ERROR, EVENT_PROMPT_COMPLETE};
 use crate::acp::AcpManager;
 use crate::web::sink::{AcpEvent, EventSink};
 use crate::web::WsRelaySink;
 
 pub mod decide;
+mod guard;
+mod limits;
 mod relaunch;
 mod supervisor;
 
@@ -40,6 +43,11 @@ enum Input {
         kind: String,
         /// Epoch milliseconds of the reset the agent named, if any.
         resets_at: Option<i64>,
+        /// The group of the turn's model, when known.
+        group: Option<ModelGroup>,
+    },
+    TurnSucceeded {
+        session_id: SessionId,
     },
     SetResume {
         session_id: SessionId,
@@ -63,13 +71,13 @@ enum Input {
 pub struct AntigravityLimitHandle {
     tx: mpsc::UnboundedSender<Input>,
     clock: Arc<TurnClock>,
-    limited: Arc<LimitedAccounts>,
+    limited: Arc<GroupLimits>,
 }
 
 pub struct AntigravityLimitInbox {
     rx: mpsc::UnboundedReceiver<Input>,
     clock: Arc<TurnClock>,
-    limited: Arc<LimitedAccounts>,
+    limited: Arc<GroupLimits>,
 }
 
 impl AntigravityLimitHandle {
@@ -77,7 +85,7 @@ impl AntigravityLimitHandle {
     pub fn channel() -> (Self, AntigravityLimitInbox) {
         let (tx, rx) = mpsc::unbounded_channel();
         let clock = Arc::new(TurnClock::default());
-        let limited = Arc::new(LimitedAccounts::default());
+        let limited = Arc::new(GroupLimits::default());
         (
             Self {
                 tx,
@@ -114,10 +122,28 @@ impl AntigravityLimitHandle {
             .map_err(|_| "the Antigravity limit supervisor stopped".to_string())?
     }
 
-    /// The Accounts the supervisor saw reach a limit, and when each resets.
+    /// The Accounts the supervisor saw reach a limit that has not reset yet,
+    /// each with the latest reset of its model groups.
     #[must_use]
     pub(crate) fn limited_until(&self) -> HashMap<String, SystemTime> {
-        self.limited.snapshot()
+        self.limited.active(SystemTime::now())
+    }
+
+    /// The same for one model group; every group when `group` is `None`.
+    pub(crate) fn limited_for(&self, group: Option<ModelGroup>) -> HashMap<String, SystemTime> {
+        self.limited.snapshot(group)
+    }
+
+    /// Drop every limit of the account: it signed in again or was removed.
+    pub(crate) fn forget_limits(&self, account_id: &str) {
+        if self.limited.forget(account_id) {
+            log::info!("[antigravity-limit] forgot the limits of an account");
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn mark_limited_for_test(&self, account_id: &str, until: SystemTime) {
+        self.limited.mark(account_id, None, until);
     }
 
     /// A turn of the chat started: its scheduled resume no longer applies.
@@ -149,6 +175,18 @@ impl EventSink for LimitSignalSink {
             }
             return;
         }
+        let text = |key: &str| event.payload.get(key)?.as_str().map(str::to_string);
+        if event.type_ == EVENT_PROMPT_COMPLETE {
+            let ended = event.payload.get("stopReason").and_then(|r| r.as_str());
+            if ended == Some("end_turn") {
+                if let Some(session_id) = text("sessionId") {
+                    let _ = self.tx.send(Input::TurnSucceeded {
+                        session_id: SessionId(session_id),
+                    });
+                }
+            }
+            return;
+        }
         if event.type_ != EVENT_AGENT_ERROR {
             return;
         }
@@ -161,7 +199,11 @@ impl EventSink for LimitSignalSink {
         else {
             return;
         };
-        let text = |key: &str| event.payload.get(key)?.as_str().map(str::to_string);
+        let group = event
+            .payload
+            .get("data")
+            .and_then(|data| data.get(MODEL_GROUP_KEY)?.as_str())
+            .and_then(ModelGroup::parse);
         let (Some(agent_id), Some(session_id)) = (text("agentId"), text("sessionId")) else {
             return;
         };
@@ -170,6 +212,7 @@ impl EventSink for LimitSignalSink {
             session_id: SessionId(session_id),
             kind: kind.to_string(),
             resets_at,
+            group,
         });
     }
 }
@@ -239,8 +282,8 @@ pub enum AntigravityLimitAction {
     },
 }
 
-/// The limit named in notices. Antigravity reports one quota per model with
-/// no fixed window length, so every kind is the `usage` limit.
+/// The limit named in notices. A limit message names no window length, so
+/// every kind is the `usage` limit.
 #[must_use]
 pub fn window_name(_kind: Option<&str>) -> &'static str {
     "usage"

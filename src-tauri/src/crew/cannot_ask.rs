@@ -1,6 +1,7 @@
 //! Why a turn that must ask first did not start, in the words the user reads.
 
 use super::rooms::AsksFor;
+use crate::acp::antigravity_guard::Refusal;
 use crate::acp::manager::BackgroundWork;
 
 /// How many running commands a refusal names, and how much of each name.
@@ -44,6 +45,8 @@ pub enum CannotAskWhy {
     Reopening,
     /// The agent did not take those rules.
     NotReopened,
+    /// The agent's saved settings let it act unasked in every mode.
+    ActsUnasked(Refusal),
 }
 
 impl CannotAsk {
@@ -130,6 +133,12 @@ impl CannotAsk {
                 "{member}'s agent did not take the rules that make it ask. {again} If that does \
                  not help, {instead}."
             ),
+            CannotAskWhy::ActsUnasked(why) => {
+                let remedy = why.remedy();
+                let (first, rest) = remedy.split_at(1);
+                let first = first.to_uppercase();
+                format!("{}. {first}{rest}, or {instead}.", why.cause())
+            }
         };
         format!("{not_sent}: {why}")
     }

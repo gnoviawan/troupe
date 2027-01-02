@@ -1,6 +1,5 @@
 //! Usage of an Antigravity Account, and the plan-limit message Antigravity
-//! sends as plain agent text ("Usage Limit Reached") instead of a structured
-//! error.
+//! sends as plain agent text instead of a structured error.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -81,8 +80,30 @@ pub struct AntigravityQuotaHit {
 const QUOTA_TITLE: &str = "Usage Limit Reached";
 const QUOTA_BODY: &str = "You have reached your current quota for this period.";
 
-/// Read the "Usage Limit Reached" message Antigravity sends as agent text
-/// when the account's quota is used up. `None` for any other text.
+#[path = "turn_failure.rs"]
+mod turn_failure;
+pub use turn_failure::AntigravityTurnFailure;
+
+/// The failure Antigravity reported in one chunk of agent text: a plan limit
+/// of the old server or of `agy acp`, or another known failure of `agy acp`.
+/// `None` for any other text.
+#[must_use]
+pub fn antigravity_turn_failure(text: &str) -> Option<AntigravityTurnFailure> {
+    antigravity_turn_failure_at(text, chrono::Utc::now().timestamp_millis())
+}
+
+/// [`antigravity_turn_failure`] with `now_ms` as the clock for a relative
+/// reset.
+#[must_use]
+pub fn antigravity_turn_failure_at(text: &str, now_ms: i64) -> Option<AntigravityTurnFailure> {
+    legacy_quota_message_at(text, now_ms)
+        .map(AntigravityTurnFailure::Quota)
+        .or_else(|| turn_failure::cli_failure_at(text, now_ms))
+}
+
+/// Read the message Antigravity sends as agent text when the account's quota
+/// is used up. `None` for any other text.
+#[cfg(test)]
 #[must_use]
 pub fn antigravity_quota_message(text: &str) -> Option<AntigravityQuotaHit> {
     antigravity_quota_message_at(text, chrono::Utc::now().timestamp_millis())
@@ -90,8 +111,17 @@ pub fn antigravity_quota_message(text: &str) -> Option<AntigravityQuotaHit> {
 
 /// [`antigravity_quota_message`] with `now_ms` as the clock for a relative
 /// ("reset in …") reset.
+#[cfg(test)]
 #[must_use]
 pub fn antigravity_quota_message_at(text: &str, now_ms: i64) -> Option<AntigravityQuotaHit> {
+    match antigravity_turn_failure_at(text, now_ms)? {
+        AntigravityTurnFailure::Quota(hit) => Some(hit),
+        AntigravityTurnFailure::AuthRequired | AntigravityTurnFailure::Failed(_) => None,
+    }
+}
+
+/// The "Usage Limit Reached" message of the old Antigravity server.
+fn legacy_quota_message_at(text: &str, now_ms: i64) -> Option<AntigravityQuotaHit> {
     let text = text.trim();
     if !text.starts_with(QUOTA_TITLE) || !text.contains(QUOTA_BODY) {
         return None;
@@ -134,6 +164,9 @@ fn relative_reset(text: &str) -> Option<i64> {
     {
         let mut words = part.split_whitespace();
         let count: i64 = words.next()?.parse().ok()?;
+        if count < 0 {
+            return None;
+        }
         let unit = words.next()?.to_ascii_lowercase();
         if words.next().is_some() {
             return None;
@@ -154,8 +187,9 @@ fn relative_reset(text: &str) -> Option<i64> {
 /// "Jan 5, 2026 14:30 UTC" → epoch milliseconds.
 fn absolute_reset(text: &str) -> Option<i64> {
     let text = text.trim().strip_suffix("UTC")?.trim();
-    chrono::NaiveDateTime::parse_from_str(text, "%b %d, %Y %H:%M")
-        .ok()
+    ["%b %d, %Y %H:%M", "%b %d, %Y, %H:%M"]
+        .iter()
+        .find_map(|format| chrono::NaiveDateTime::parse_from_str(text, format).ok())
         .map(|at| at.and_utc().timestamp_millis())
 }
 

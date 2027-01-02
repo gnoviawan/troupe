@@ -10,8 +10,8 @@
 //! its own Account; a chat without a choice uses its Project's.
 //!
 //! The store keeps no secrets: logins live in Antigravity's own credential
-//! store (`antigravity-acp/acp_token.json` under that home, or the macOS
-//! keychain entry of the built-in Account).
+//! store (a token file under that home, or the OS keyring for the built-in
+//! Account).
 
 pub mod links;
 pub mod usage;
@@ -77,8 +77,8 @@ pub struct AntigravityAccountsSnapshot {
     // JSON key stays `chatAccounts`.
     #[serde(rename = "chatAccounts")]
     pub chat_profiles: BTreeMap<String, String>,
-    /// A chat at its Account's limit continues on the signed-in Account with
-    /// the most room.
+    /// A chat at its Account's limit continues on the next signed-in Account
+    /// that is not at a limit.
     pub auto_switch: bool,
 }
 
@@ -513,98 +513,68 @@ impl AntigravityAccountStore {
         Ok(())
     }
 
-    /// The Account a spawn for `chat_id` in `project_id` uses. A damaged
-    /// store falls back to the built-in Account so Antigravity chats keep working.
-    #[must_use]
-    pub fn resolve(&self, project_id: Option<&str>, chat_id: Option<&str>) -> AccountResolution {
-        let Ok(_guard) = self.lock_store() else {
-            return builtin_resolution(BUILTIN_ACCOUNT_NAME);
-        };
-        let file = match self.load() {
-            Ok(file) => file,
-            Err(error) => {
-                log::warn!(
-                    "[antigravity-accounts] resolve fell back to the built-in account: {error}"
-                );
-                return builtin_resolution(BUILTIN_ACCOUNT_NAME);
-            }
-        };
+    /// The Account a spawn for `chat_id` in `project_id` uses. A store that
+    /// cannot be read is an error: the chat must not run on another account.
+    pub fn try_resolve(
+        &self,
+        project_id: Option<&str>,
+        chat_id: Option<&str>,
+    ) -> Result<AccountResolution, String> {
+        let _guard = self.lock_store()?;
+        let file = self.load()?;
         let id = file.account_for(project_id, chat_id).to_string();
-        let name = file
-            .entries
-            .iter()
-            .find(|a| a.id == id)
-            .map_or_else(|| BUILTIN_ACCOUNT_NAME.to_string(), |a| a.name.clone());
-        if id == BUILTIN_ACCOUNT_ID {
-            return builtin_resolution(&name);
-        }
-        let Some(dir) = self.account_dir(&id) else {
-            return builtin_resolution(BUILTIN_ACCOUNT_NAME);
-        };
-        // Repair links that a manual cleanup or a new shared entry left out.
-        // This runs under `self.lock`, so a Windows migration of a large private
-        // directory (merge, rename, junction) blocks other account calls while
-        // it runs. It stays under the lock on purpose: `remove` and a second
-        // `resolve` of the same account would otherwise race the merge and the
-        // rename on one directory. It happens once per account, and only on
-        // Windows for a private directory left where a link belongs.
-        if let Err(error) = links::ensure_links(&self.shared_dir, &dir) {
-            log::warn!(
-                "[antigravity-accounts] could not repair shared links: {:?}",
-                error.kind()
-            );
-        }
-        AccountResolution {
-            account_id: id,
-            account_name: name,
-            config_dir: Some(dir),
-        }
+        self.resolution(&file, id)
     }
 
-    /// The Account `id`, for a spawn whose chat does not exist yet.
-    #[must_use]
-    pub fn resolve_id(&self, id: &str) -> AccountResolution {
-        let Ok(_guard) = self.lock_store() else {
-            return builtin_resolution(BUILTIN_ACCOUNT_NAME);
-        };
-        let file = match self.load() {
-            Ok(file) => file,
-            Err(error) => {
-                log::warn!(
-                    "[antigravity-accounts] resolve fell back to the built-in account: {error}"
-                );
-                return builtin_resolution(BUILTIN_ACCOUNT_NAME);
-            }
-        };
+    /// The Account `id`, for a spawn whose chat does not exist yet. An
+    /// Account that is gone resolves to the built-in one.
+    pub fn try_resolve_id(&self, id: &str) -> Result<AccountResolution, String> {
+        let _guard = self.lock_store()?;
+        let file = self.load()?;
         let id = if file.has_account(id) {
-            id.to_string()
+            id
         } else {
-            BUILTIN_ACCOUNT_ID.to_string()
+            BUILTIN_ACCOUNT_ID
         };
+        self.resolution(&file, id.to_string())
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub fn resolve(&self, project_id: Option<&str>, chat_id: Option<&str>) -> AccountResolution {
+        self.try_resolve(project_id, chat_id).unwrap()
+    }
+
+    /// Call under the store lock.
+    fn resolution(&self, file: &StoreFile, id: String) -> Result<AccountResolution, String> {
         let name = file
             .entries
             .iter()
             .find(|a| a.id == id)
             .map_or_else(|| BUILTIN_ACCOUNT_NAME.to_string(), |a| a.name.clone());
         if id == BUILTIN_ACCOUNT_ID {
-            return builtin_resolution(&name);
+            return Ok(builtin_resolution(&name));
         }
         let Some(dir) = self.account_dir(&id) else {
-            return builtin_resolution(BUILTIN_ACCOUNT_NAME);
+            return Err(unknown_account(&id));
         };
-        // Same repair as `resolve`: a new chat that names an account still
-        // needs the shared links, and this already holds the store lock.
+        // Repair links that a manual cleanup or a new shared entry left out.
+        // This runs under the store lock, so a Windows migration of a large
+        // private directory (merge, rename, junction) blocks other account
+        // calls while it runs. It stays under the lock on purpose: `remove`
+        // and a second resolve of the same account would otherwise race the
+        // merge and the rename on one directory.
         if let Err(error) = links::ensure_links(&self.shared_dir, &dir) {
             log::warn!(
                 "[antigravity-accounts] could not repair shared links: {:?}",
                 error.kind()
             );
         }
-        AccountResolution {
+        Ok(AccountResolution {
             account_id: id,
             account_name: name,
             config_dir: Some(dir),
-        }
+        })
     }
 
     /// Home directory of an Account; `None` for the built-in Account.
@@ -681,7 +651,7 @@ impl AntigravityAccountStore {
             Ok(file) => file,
             Err(error) => {
                 log::warn!("[antigravity-accounts] store is not valid JSON: {error}");
-                if let Err(backup) = atomic_file::backup_corrupt(&self.store_path, &bytes) {
+                if let Err(backup) = backup_once(&self.store_path, &bytes) {
                     log::warn!(
                         "[antigravity-accounts] could not back up the damaged store: {backup}"
                     );
@@ -714,6 +684,18 @@ impl AntigravityAccountStore {
             "Could not save the Antigravity account list".to_string()
         })
     }
+}
+
+/// Keep one copy of each damaged content of the store.
+fn backup_once(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(bytes);
+    let tag: String = digest.iter().take(8).map(|b| format!("{b:02x}")).collect();
+    let backup = path.with_file_name(format!("{STORE_FILE_NAME}.corrupt-{tag}.bak"));
+    if backup.exists() {
+        return Ok(());
+    }
+    atomic_file::replace(&backup, bytes)
 }
 
 fn store_lock_path(store_path: &Path) -> PathBuf {
