@@ -121,10 +121,17 @@ fn codex_launches_are_recognized() {
         "@agentclientprotocol/codex-acp@2.18.0",
         "--package=@agentclientprotocol/codex-acp@latest",
         "/opt/node_modules/@agentclientprotocol/codex-acp/dist/index.js",
+        "/state/acp-registry-binaries/.codex-acp-npm/2.18.0/node_modules/@agentclientprotocol/codex-acp/dist/index.js",
         "C:\\npm\\node_modules\\@agentclientprotocol\\codex-acp\\dist\\index.js",
     ] {
         assert_eq!(of(None, "npx", &["-y", arg]), Some(Vendor::Codex), "{arg}");
     }
+    let installed = "/state/acp-registry-binaries/.codex-acp-npm/2.18.0/node_modules/@agentclientprotocol/codex-acp/dist/index.js";
+    assert_eq!(
+        of(Some("acp-registry:codex-acp"), "node", &[installed]),
+        Some(Vendor::Codex)
+    );
+    assert_eq!(of(None, "node", &[installed]), Some(Vendor::Codex));
     for arg in [
         "@zed-industries/codex-acp@0.9.0",
         "@agentclientprotocol/codex-acp-fork",

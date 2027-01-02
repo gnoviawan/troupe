@@ -42,6 +42,17 @@ fn the_users_values_stay() {
 }
 
 #[test]
+fn hook_state_survives_the_merge() {
+    let given = json!({ "hooks": { "state": {
+        "/<session-flags>/config.toml:pre_tool_use:0:0": { "trusted_hash": "sha256:ab" } } } });
+    let mut env = vec![EnvVariable::new(CODEX_CONFIG, given.to_string())];
+    prepare_over(&mut env, &HashMap::new());
+    let got = config(&sent(&env, &HashMap::new()));
+    assert_eq!(got["hooks"], given["hooks"]);
+    assert_eq!(got["thread_unload_delay_secs"], 0);
+}
+
+#[test]
 fn invalid_config_is_left_alone() {
     for bad in ["{nope", "[1]", "null", " "] {
         let mut env = vec![EnvVariable::new(CODEX_CONFIG, bad)];
