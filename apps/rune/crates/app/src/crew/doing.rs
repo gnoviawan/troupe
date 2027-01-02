@@ -76,6 +76,7 @@ pub(super) fn call_words(tool: &Object) -> String {
         Some("crew_skill_read") => return "looking up how to do it".to_owned(),
         Some("crew_note_change") => return "updating notes".to_owned(),
         Some("crew_skill_save") => return "writing down how to do it".to_owned(),
+        Some("crew_team_propose") => return "putting a team together".to_owned(),
         _ => {}
     }
     let file = || tool_call::path(tool).and_then(|path| path.rsplit(['/', '\\']).next()).filter(|name| !name.is_empty());

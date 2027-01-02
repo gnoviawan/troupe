@@ -73,6 +73,7 @@ fn troupe_tool(name: &str) -> Option<Named> {
         "crew_skill_read" => Named("Looking up how to do it", "Looked up how to do it", "skill", none),
         "crew_note_change" => Named("Updating notes", "Updated notes", "skill", none),
         "crew_skill_save" => Named("Writing down how to do it", "Wrote down how to do it", "skill", none),
+        "crew_team_propose" => Named("Suggesting a team", "Suggested a team", "chat", none),
         "list_started_chats" => Named("Listing chats", "Listed chats", "chat", none),
         "set_session_title" => Named("Naming chat", "Named chat", "chat", |i| text(i, "title")),
         "mcp_install" => Named("Installing MCP server", "Installed MCP server", "mcp", none),
