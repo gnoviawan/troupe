@@ -1,0 +1,83 @@
+name: Pi contract
+
+# Troupe's Pi adapter reads pi-acp's frames by their shape and runs Pi through
+# a launcher and an extension of its own. Only the real programs can show that
+# this holds. A pull request runs the pi-acp version the app bundles with a
+# pinned Pi, against a scripted model on localhost and an empty home folder.
+# Once a week the newest versions run too. Neither needs a login or a secret.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches: [main, develop, dev]
+    paths:
+      - '.github/workflows/pi-contract.yml'
+      - 'scripts/ci/pi-contract/**'
+      - 'src-tauri/resources/pi-bridge/**'
+      - 'src-tauri/src/acp/vendor/pi*'
+      - 'src/renderer/assets/agent-icons/acp/agents.json'
+  schedule:
+    - cron: '17 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  contract:
+    name: Pi contract
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
+      - name: Install the pinned versions
+        run: |
+          package="$(jq -r '.[] | select(.id == "pi-acp") | .distribution.npx.package' src/renderer/assets/agent-icons/acp/agents.json)"
+          npm install --prefix "$RUNNER_TEMP/adapter" --no-audit --no-fund --ignore-scripts "$package" @earendil-works/pi-coding-agent@1.12.0
+
+      - name: Ask the adapter
+        run: node scripts/ci/pi-contract/run.mjs "$RUNNER_TEMP/adapter/node_modules/.bin" "$RUNNER_TEMP/runs"
+
+  # For information: it never runs on a pull request, so it blocks none. A
+  # failure shows as a failed run.
+  newest:
+    name: The newest Pi and pi-acp
+    if: github.repository == 'gnoviawan/troupe' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
+      - name: Install the newest versions
+        run: |
+          adapter="$(npm view pi-acp version)"
+          pi="$(npm view @earendil-works/pi-coding-agent version)"
+          [[ "$adapter" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$pi" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          npm install --prefix "$RUNNER_TEMP/adapter" --no-audit --no-fund --ignore-scripts "pi-acp@$adapter" "@earendil-works/pi-coding-agent@$pi"
+
+      - name: Ask the adapter
+        run: node scripts/ci/pi-contract/run.mjs "$RUNNER_TEMP/adapter/node_modules/.bin" "$RUNNER_TEMP/runs"

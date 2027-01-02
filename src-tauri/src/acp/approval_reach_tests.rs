@@ -395,3 +395,16 @@ fn leaving_the_mode_to_codex_may_never_ask_but_its_default_stays_open() {
     assert!(!setup_asks_less(None, setup(CODEX, Some("agent"))));
     assert!(setup_asks_less(None, setup(CODEX, Some("permission-profile:team"))));
 }
+
+#[test]
+fn pi_asks_only_in_the_modes_of_its_adapter() {
+    assert_eq!(mode_reach_on("acp-registry:pi-acp", "default"), ASKS);
+    assert_eq!(mode_reach_on("pi-acp", "acceptEdits"), PARTLY);
+    assert_eq!(mode_reach_on("pi-acp", "fullAccess"), NEVER_ASKS);
+    // A thinking level from before.
+    assert_eq!(mode_reach_on("pi-acp", "medium"), NEVER_ASKS);
+    assert_eq!(start_reach("pi-acp"), Some(NEVER_ASKS));
+    assert_eq!(unset_mode("pi-acp"), Some("default"));
+    assert!(mode_surely_stricter("pi-acp", "default", "fullAccess"));
+    assert!(!mode_surely_stricter("pi-acp", "default", "medium"));
+}

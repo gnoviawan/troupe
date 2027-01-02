@@ -142,11 +142,13 @@ fn show_mode(outcome: &mut SessionReopenOutcome, mode: &str) {
 impl AcpManager {
     /// The registry id to judge the modes of `agent_id` by.
     fn mode_agent(&self, agent_id: &AgentId) -> String {
-        let claude = self
-            .agent_launch(agent_id)
-            .is_some_and(|launch| is_claude_agent_acp(&launch.config));
-        if claude {
-            return "claude-acp".to_string();
+        if let Some(launch) = self.agent_launch(agent_id) {
+            if is_claude_agent_acp(&launch.config) {
+                return "claude-acp".to_string();
+            }
+            if crate::acp::vendor::launches_pi(&launch.config) {
+                return "pi-acp".to_string();
+            }
         }
         self.agent_config_id(agent_id).unwrap_or_default()
     }
@@ -163,8 +165,10 @@ impl AcpManager {
     ) -> Saved {
         let controls = self.controls_of(chat).await.ok().flatten();
         // The crew puts a member's chat in its mode before each turn.
-        let own_mode =
-            by == Reopener::Client && crate::crew::asking::ask_rules_of(&chat.0) == AskRules::None;
+        // Pi keeps no mode of its own and opens every chat without approvals.
+        let keeps = by == Reopener::Client
+            || (by == Reopener::Host && self.mode_agent(agent_id) == "pi-acp");
+        let own_mode = keeps && crate::crew::asking::ask_rules_of(&chat.0) == AskRules::None;
         let mode = controls.as_ref().filter(|_| own_mode).and_then(saved_mode);
         let options = match controls.and_then(|controls| controls.config_options) {
             Some(Value::Array(options)) => options,

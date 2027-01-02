@@ -424,7 +424,7 @@ fn foot<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Hooks<S>, layer: &m
     let alone = [
         ring.map(super::controls::ring_width),
         mode.filter(|_| quiet_mode.is_none()).map(super::controls::warning_width),
-        (!phone).then(|| super::connectors::button_width(&spec.connectors)),
+        (!phone && spec.connectors.shown()).then(|| super::connectors::button_width(&spec.connectors)),
     ];
     let row_spec = Row {
         place: copy.line(),
@@ -462,7 +462,7 @@ fn foot<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Hooks<S>, layer: &m
             None => chip,
         });
     }
-    if !phone {
+    if !phone && spec.connectors.shown() {
         chips = chips.child(super::connectors::button(t, &spec.key, &spec.connectors, &hooks.connectors, layer));
     }
 

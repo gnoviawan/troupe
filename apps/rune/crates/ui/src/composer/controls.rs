@@ -36,7 +36,7 @@ pub fn mode_kind(id: &str) -> (Risk, &'static rune::Icon) {
         "auto" => (Risk::Act, &i::SPARKLES),
         "agent" => (Risk::Act, &i::BOT),
         "workspace-write" => (Risk::Act, &i::FOLDER_EDIT),
-        "bypassPermissions" | "agent-full-access" => (Risk::Danger, &super::glyphs::SHIELD_OFF),
+        "bypassPermissions" | "agent-full-access" | "fullAccess" => (Risk::Danger, &super::glyphs::SHIELD_OFF),
         _ => (Risk::Other, &i::BOT),
     }
 }

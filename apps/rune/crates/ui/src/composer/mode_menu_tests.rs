@@ -83,3 +83,15 @@ fn the_arrow_keys_reach_a_mode_and_return_picks_it() {
     }
     assert_eq!(rt.state.acts, [ControlAct::Mode("acceptEdits".into())]);
 }
+
+#[test]
+fn the_modes_of_pi_group_by_risk() {
+    use super::controls::{Risk, chip_label, mode_kind};
+    let rt = draw(&[("fullAccess", "Full access", ""), ("acceptEdits", "Accept edits", ""), ("default", "Ask first", "")]);
+    let names: Vec<_> = rows(&rt).into_iter().filter_map(|r| r.label).collect();
+    assert_eq!(names, ["Ask first", "Accept edits", "Full access"]);
+    assert!(words(&rt, "Other modes").is_none());
+    assert!(words(&rt, "Use with care.").is_some());
+    assert_eq!(["default", "acceptEdits", "fullAccess"].map(|id| mode_kind(id).0), [Risk::Ask, Risk::Act, Risk::Danger]);
+    assert_eq!(chip_label("fullAccess", "Full access"), "Full access");
+}

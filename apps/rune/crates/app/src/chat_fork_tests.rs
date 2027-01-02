@@ -209,3 +209,28 @@ fn the_phone_offers_both_in_its_sheets() {
     assert!(!rt.state.overlays.is_open(crate::DRAWER));
     assert_eq!(active(&rt.state).as_deref(), Some("fork-1"));
 }
+
+#[test]
+fn a_pi_chat_offers_fork_and_edit_from_here() {
+    let pi = |id: &str| {
+        let mut row = entry(id);
+        row["stableAgentNamespace"] = json!(format!("config:{PI_CONFIG_ID}"));
+        row
+    };
+    let mut rt = desktop();
+    change(&mut rt, |s| {
+        s.chats_listed(Ok(Some(json!([pi(CHAT), pi("chat-2")]))));
+        s.session.composer.namespaces.insert(CHAT.into(), format!("config:{PI_CONFIG_ID}"));
+        s.session.composer.namespaces.insert("chat-2".into(), format!("config:{PI_CONFIG_ID}"));
+    });
+    assert_eq!(rt.state.chat_config_id(CHAT).as_deref(), Some(PI_CONFIG_ID));
+    assert!(menu_item(&rt.state, CHAT).is_some());
+    assert!(menu_item(&rt.state, "chat-2").is_some(), "a chat not opened yet offers it too");
+    tap(&mut rt, "message-fork-turn:2");
+    assert_eq!(forks(&rt.state), [json!({ "sessionId": CHAT, "beforeMessageId": "turn:2" })]);
+    let reads = calls(&rt.state, WsRequestType::ListClaudeAccounts).len();
+    answer(&mut rt, WsRequestType::ForkSession, pi("fork-1"));
+    assert_eq!(active(&rt.state).as_deref(), Some("fork-1"));
+    assert_eq!(rt.state.draft(&Host::Chat("fork-1".into())).unwrap().edit.text, "second");
+    assert_eq!(calls(&rt.state, WsRequestType::ListClaudeAccounts).len(), reads, "Pi has no accounts to read");
+}

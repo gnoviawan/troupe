@@ -1,4 +1,4 @@
-//! Forking a Claude or Codex chat (`fork_session`): which chats and messages offer it.
+//! Forking a Claude, Codex or Pi chat (`fork_session`): which chats and messages offer it.
 
 use serde_json::Value;
 
@@ -11,6 +11,7 @@ use crate::settings::account_chip::{CLAUDE_CONFIG_ID, CODEX_CONFIG_ID};
 
 /// The key under `capabilities._meta` where the host notes that an agent can fork.
 const FORK_META_KEY: &str = "troupe/fork";
+pub const PI_CONFIG_ID: &str = "acp-registry:pi-acp";
 
 pub const BUSY: &str = "Wait until this reply finishes.";
 
@@ -89,7 +90,7 @@ impl State {
     }
 
     /// What forking the chat offers. Its own agent's capabilities decide, else those of
-    /// another agent of `config_id`. With none known, a Claude or Codex chat offers it and the host
+    /// another agent of `config_id`. With none known, a Claude, Codex or Pi chat offers it and the host
     /// asks the agent.
     #[must_use]
     pub fn fork_support(&self, session_id: &str, config_id: Option<&str>) -> Option<ForkSupport> {
@@ -111,7 +112,7 @@ impl State {
         };
         match own.or_else(sibling) {
             Some(caps) => fork_support(caps),
-            None => matches!(config_id, Some(CLAUDE_CONFIG_ID | CODEX_CONFIG_ID)).then_some(ForkSupport { at_message: true }),
+            None => matches!(config_id, Some(CLAUDE_CONFIG_ID | CODEX_CONFIG_ID | PI_CONFIG_ID)).then_some(ForkSupport { at_message: true }),
         }
     }
 

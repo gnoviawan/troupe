@@ -850,3 +850,42 @@ fn an_install_over_another_devices_list_ends_when_the_host_has_it() {
         assert_eq!(ids(&s).contains(&AGY.to_owned()), !refused);
     }
 }
+
+const PI_COMMAND: &str = "npm install -g --ignore-scripts @earendil-works/pi-coding-agent";
+
+fn pi_catalog(status: &str) -> Value {
+    json!({ "host": { "os": "linux", "arch": "x86_64", "runtimes": {} }, "agents": [
+        { "id": "pi-acp", "name": "pi ACP", "version": "0.0.36", "status": status, "distribution": { "npx": { "package": "pi-acp@0.0.36" } } }
+    ]})
+}
+
+const PI: &str = "acp-registry:pi-acp";
+
+#[test]
+fn pi_without_its_cli_shows_its_guide_in_the_selector_and_checks_again() {
+    let (mut s, host) = with_install_required();
+    s.open_new_chat(None, None, "test");
+    s.session.host = Some(crate::host::Host::quiet());
+    s.session.composer.selector.acp_catalog = Some(pi_catalog("manual-install"));
+    s.selector_act_plain(&host, SelectorAct::Open(true));
+    s.selector_act_plain(&host, SelectorAct::SelectTab(PI.into()));
+    assert!(install_calls(&s).is_empty());
+    assert!(matches!(view_of(&s, &host), PanelView::Install { can_install: false, .. }));
+    let mut rt = crate::tests::runtime_with(s, (1280.0, 900.0));
+    rt.settle_all();
+    rt.frame(0.05);
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    let key = |name: &str| format!("{}-guide-{name}", host.key());
+    assert!(rt.elements().into_iter().any(|e| e.text.is_some_and(|t| t.contains(PI_COMMAND) && t.contains("https://pi.dev"))));
+    crate::tests::tap(&mut rt, &key("copy"));
+    assert_eq!(clipboard.text().as_deref().map(String::as_str), Some(PI_COMMAND));
+    crate::tests::tap(&mut rt, &key("link"));
+    assert!(rt.take_url_requests().iter().any(|url| url.starts_with("https://pi.dev")));
+    crate::tests::tap(&mut rt, &key("check-again"));
+    let (call, payload) = calls_of(&rt.state, WsRequestType::ListAcpCatalog).pop().expect("a catalog read");
+    assert_eq!(payload, json!({ "refresh": true }));
+    let mut s = rt.state;
+    s.apply(Output::Reply { call, result: Ok(Some(pi_catalog("ready"))) });
+    assert_eq!(s.draft(&host).and_then(|d| d.selector.setup_config_id.as_deref()), Some(PI), "the found agent goes on to its setup");
+}

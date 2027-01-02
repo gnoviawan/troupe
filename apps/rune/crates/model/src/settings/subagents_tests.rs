@@ -102,3 +102,13 @@ fn saved_values_stay_visible_when_the_agent_stops_listing_them() {
     assert_eq!(with_saved_mode(Some(&modes), Some("yolo")).unwrap()["availableModes"][1], json!({ "id": "yolo", "name": "yolo" }));
     assert_eq!(with_saved_mode(Some(&modes), None).unwrap()["currentModeId"], json!("default"));
 }
+
+#[test]
+fn only_full_access_of_the_pi_modes_skips_prompts() {
+    let skips = |agent: &str, mode: &str| skips_prompts(&obj(json!({ "agentId": agent, "approvals": "ask", "mode": mode })));
+    assert!(skips("acp-registry:pi-acp", "fullAccess"));
+    assert!(skips("pi-acp", "fullAccess"));
+    assert!(!skips("acp-registry:pi-acp", "default"));
+    assert!(!skips("acp-registry:pi-acp", "acceptEdits"));
+    assert!(!skips("other", "fullAccess"));
+}

@@ -24,12 +24,17 @@ pub(super) enum Channel {
     /// may be older than this and gets the contract with a prompt.
     GrokRules,
     FirstPrompt,
+    /// The agent cannot reach the host's tools.
+    Silent,
 }
 
 impl Channel {
     /// Read from the raw `initialize` result: the typed one drops Antigravity's key.
     pub(super) fn of(initialized: &Value) -> Self {
         let caps = &initialized["agentCapabilities"];
+        if caps["_meta"][crate::acp::vendor::NO_MCP_KEY] == true {
+            return Self::Silent;
+        }
         if caps["sessionCapabilities"]["systemPrompt"].is_object() {
             Self::SystemPrompt
         } else if caps["_meta"]["antigravity"]["systemPrompt"]["append"] == true {
@@ -54,6 +59,9 @@ pub(super) struct Briefing {
 impl Briefing {
     /// `None` for a session without the host's tools, which the contract is about.
     pub(super) fn of(channel: Channel, servers: &[McpServer]) -> Option<Self> {
+        if channel == Channel::Silent {
+            return None;
+        }
         let host = servers.iter().find_map(|server| match server {
             McpServer::Stdio(server) if server.args.iter().any(|arg| arg == CHILD_ARG) => {
                 Some(server)
@@ -99,7 +107,7 @@ impl Briefing {
                 params["_meta"]["antigravity"]["systemPrompt"]["append"] = json!(text);
             }
             Channel::GrokRules => params["_meta"]["rules"] = json!(text),
-            Channel::FirstPrompt => {}
+            Channel::FirstPrompt | Channel::Silent => {}
         }
     }
 }
@@ -114,7 +122,7 @@ pub(super) async fn send_briefed<Req: JsonRpcRequest>(
 ) -> Result<WithLegacyModels<Req::Response>, agent_client_protocol::Error> {
     let plain = request.to_untyped_message()?;
     let Some(briefing) = briefing.filter(|briefing| match briefing.channel {
-        Channel::FirstPrompt => false,
+        Channel::FirstPrompt | Channel::Silent => false,
         Channel::GrokRules => plain.method == "session/new",
         _ => true,
     }) else {

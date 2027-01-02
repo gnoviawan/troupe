@@ -314,3 +314,15 @@ fn failed_catalog_read_leaves_entry_unset_for_retry() {
     assert!(store.is_read("acp-registry:claude-acp"));
     assert!(!store.request_read("acp-registry:claude-acp"), "a resolved empty read sticks");
 }
+
+#[test]
+fn an_agent_without_mcp_says_mcp_servers_are_not_available() {
+    let summary = |caps: Value| capability_summary(Some(&caps));
+    let none = json!({ "mcpCapabilities": { "http": false, "sse": false }, "_meta": { "troupe/noMcp": true } });
+    assert!(no_mcp(&none));
+    assert_eq!(summary(none).as_deref(), Some("MCP servers: not available"));
+    assert_eq!(summary(json!({ "_meta": { "troupe/noMcp": true } })).as_deref(), Some("MCP servers: not available"));
+    let some = json!({ "mcpCapabilities": {}, "_meta": { "troupe/noMcp": false } });
+    assert!(!no_mcp(&some));
+    assert_eq!(summary(some).as_deref(), Some("MCP servers: stdio only"));
+}

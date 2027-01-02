@@ -52,3 +52,11 @@ fn a_replayed_message_loses_the_notes_and_nothing_else() {
     assert_eq!(without_notes(tag), tag);
     assert_eq!(without_notes(&format!("{tag}{note}")), tag);
 }
+
+#[test]
+fn a_title_cut_inside_the_tag_loses_the_rest_of_it() {
+    for cut in ["Fix it <t", "Fix it <tro", "Fix it <troupe-conte"] {
+        assert_eq!(title_without_note(cut).as_deref(), Some("Fix it"));
+    }
+    assert_eq!(title_without_note("Use <table").as_deref(), Some("Use <table"));
+}

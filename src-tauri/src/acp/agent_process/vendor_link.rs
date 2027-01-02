@@ -90,6 +90,18 @@ struct Link {
     adapter: Adapter,
     child: Child,
     to_host: mpsc::UnboundedSender<std::io::Result<String>>,
+    inbox: Option<crate::acp::vendor::Inbox>,
+}
+
+async fn heard(inbox: &mut Option<crate::acp::vendor::Inbox>) -> crate::acp::vendor::Heard {
+    if let Some(next) = match inbox.as_mut() {
+        Some(inbox) => inbox.next().await,
+        None => None,
+    } {
+        return next;
+    }
+    *inbox = None;
+    std::future::pending().await
 }
 
 impl Link {
@@ -142,6 +154,10 @@ impl Link {
                     let why = self.child.give_up.take().map(|(_, why)| why).unwrap_or_default();
                     log::warn!("[acp-vendor] the agent takes no more input: {why}");
                     return Err(internal_error(format!("Failed to write to the agent: {why}")));
+                }
+                news = heard(&mut self.inbox) => {
+                    let out = self.adapter.heard(news);
+                    self.deliver(out)?;
                 }
                 line = host_sent.next() => match line {
                     Some(line) => match serde_json::from_str::<Value>(&line) {
@@ -239,7 +255,8 @@ pub(super) async fn connect(
     setup: Setup,
     client: impl ConnectTo<<Client as Role>::Counterpart>,
 ) -> Result<(), agent_client_protocol::Error> {
-    let adapter = setup.start(&mut server);
+    let mut adapter = setup.start(&mut server);
+    let inbox = adapter.inbox();
     let child = spawn(&server, debug.clone())?;
     let (host_tx, host_rx) = mpsc::unbounded::<String>();
     let (to_host, agent_rx) = mpsc::unbounded();
@@ -249,6 +266,7 @@ pub(super) async fn connect(
         adapter,
         child,
         to_host,
+        inbox,
     };
     let sink = host_tx.sink_map_err(std::io::Error::other);
     let protocol =

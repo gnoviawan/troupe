@@ -139,6 +139,9 @@ pub(super) fn apply(catalog: &mut AcpCatalog, found: &[(&str, PathBuf)]) {
 /// Offer installed CLIs for the rows Troupe has no install of. `refresh`
 /// looks for them again.
 pub(crate) async fn apply_installed(catalog: &mut AcpCatalog, refresh: bool) {
+    if !cfg!(test) {
+        super::pi_setup::apply(catalog, refresh).await;
+    }
     let wanted = catalog
         .agents
         .iter()

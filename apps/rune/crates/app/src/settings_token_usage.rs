@@ -1,8 +1,7 @@
 //! Settings → Accounts → Token use: a figure, a bar for each day and the models, from the
 //! transcripts on the host. The sums are `model::settings::token_usage`.
 
-use model::settings::accounts::Provider;
-use model::settings::token_usage::{History, Model, PERIODS, Period, Range, Tokens as Count, today};
+use model::settings::token_usage::{Agent, History, Model, PERIODS, Period, Range, Tokens as Count, today};
 use rune::{El, col, el, row, text};
 use serde_json::{Value, json};
 use theme::Tokens;
@@ -82,14 +81,14 @@ pub(crate) fn section(s: &State, t: &'static Tokens) -> El {
             use_.picked = None;
         })
     });
-    let heading = Heading { title: "Token use", description: "Counted from the chat files of Claude Code and Codex.", ..Heading::default() };
+    let heading = Heading { title: "Token use", description: "Counted from the chat files of Claude Code, Codex and Pi.", ..Heading::default() };
     let body = match &use_.history {
         Some(history) => {
             let now = crate::ids::now_ms();
             let range = history.range(period, today(now, crate::ids::utc_offset_minutes(now)));
             if range.models.is_empty() {
                 let title = format!("No tokens used in the last {}", period.label);
-                let empty = empty_state(t, "token-empty", "History", &title, "Use shows here after a chat with Claude Code or Codex.", None);
+                let empty = empty_state(t, "token-empty", "History", &title, "Use shows here after a chat with Claude Code, Codex or Pi.", None);
                 col().w_full().gap(8.0).items_stretch().child(empty).children(note(t, use_, history))
             } else {
                 filled(s, t, history, period, &range)
@@ -238,6 +237,19 @@ fn chart(t: &Tokens, period: Period, range: &Range, picked: Option<usize>) -> El
         .child(row().w_full().justify_between().child(end(day_name(period.days - 1))).child(end("Today".into())))
 }
 
+fn agent_data(agent: Agent) -> ui::agent_icon::AgentIconData {
+    match agent {
+        Agent::Account(p) => provider_data(p),
+        Agent::Pi => ui::agent_icon::AgentIconData {
+            agent_id: None,
+            template_id: Some(model::selector::entries::PI_AGENT_ID.to_owned()),
+            name: Some(agent.heading().to_owned()),
+            icon: None,
+            definition_icon: None,
+        },
+    }
+}
+
 fn model_row(s: &State, t: &'static Tokens, m: &Model, tokens: f64) -> El {
     let c = &t.colors;
     // An en dash for a model the picked days did not use.
@@ -251,7 +263,7 @@ fn model_row(s: &State, t: &'static Tokens, m: &Model, tokens: f64) -> El {
         .px(16.0)
         .gap(8.0)
         .items_center()
-        .child(crate::agent_icons::view(s, t, &provider_data(m.agent), 14.0))
+        .child(crate::agent_icons::view(s, t, &agent_data(m.agent), 14.0))
         .child(text(m.name.clone()).font(floored(TEXT_XS)).color(c.foreground).single_line().truncate().min_w(0.0).grow(1.0))
         .child(text(words).font(tabular(floored(TEXT_XS_MEDIUM))).color(ink))
 }

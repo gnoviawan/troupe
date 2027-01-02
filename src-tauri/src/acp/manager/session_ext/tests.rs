@@ -236,3 +236,28 @@ fn reasons_become_tags() {
     assert_eq!(other, acp_err_wire_string(refusal("archived")));
     assert!(!is_final_refusal(&other));
 }
+
+#[test]
+fn a_bridged_pi_forks_and_keeps_its_imports() {
+    let state = Mutex::new(DriverState::new());
+    let mut caps = AgentCapabilities::default();
+    negotiate(&state, &mut caps, &json!({ "_meta": { "troupe/pi": { "bridged": false } } }));
+    assert_eq!(caps, AgentCapabilities::default());
+    negotiate(&state, &mut caps, &json!({ "_meta": { "troupe/pi": { "bridged": true } } }));
+    assert!(offered(&caps, "fork") && offered(&caps, "forkAtTurn") && offered(&caps, "ephemeral"));
+    assert!(!offered(&caps, "read") && !offered(&caps, "codex"));
+    assert!(caps.meta.unwrap().contains_key("troupe/fork"));
+}
+
+#[test]
+fn a_pi_cut_skips_the_commands_pi_acp_serves() {
+    let mut turns = saved_turns(&saved(&[
+        ("first", "one", "a"),
+        ("/session", "Session: s", "b"),
+        ("/status", "two", "c"),
+    ]));
+    as_pi(&mut turns);
+    let history = replayed(&[("first", "one", "x"), ("/status", "two", "y")]);
+    assert_eq!(cut_after(&turns, 0, &history), before(1));
+    assert!(!is_last_stored(&turns, 1));
+}

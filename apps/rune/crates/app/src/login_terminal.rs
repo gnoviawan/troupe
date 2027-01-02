@@ -32,6 +32,8 @@ struct Run {
     call: CallId,
     /// The PTY its successful reply opened; none until then, and none after a failed reply.
     pty: Option<String>,
+    /// The chats whose error asked for the sign-in: they reload on a new process after it.
+    chats: Vec<String>,
 }
 
 /// The running login terminals and what their sign-ins need.
@@ -39,6 +41,8 @@ struct Run {
 pub struct LoginTerminalUi {
     signs: LoginTerminals,
     runs: BTreeMap<String, Run>,
+    /// A signed-in chat whose reload waits for the user's confirm.
+    confirming: Option<String>,
 }
 
 impl LoginTerminalUi {
@@ -74,13 +78,83 @@ fn strings(value: Option<&Value>) -> Vec<String> {
 impl State {
     /// A terminal method pressed (`runTerminalAuth`): its login terminal opens, once per agent.
     pub(crate) fn login_terminal_begin(&mut self, host: &Host, config_id: &str, agent_id: &str, method: &Value) {
+        self.login_terminal_open(host, config_id, agent_id, method);
+    }
+
+    /// The project a chat's login terminal opens in.
+    fn login_project(&self, host: &Host) -> Option<String> {
+        self.project_of(host).or_else(|| match host {
+            Host::Chat(id) => self.session.chat.acp.session_project_id(id).map(str::to_owned),
+            Host::Launcher(_) => None,
+        })
+    }
+
+    /// The config, live agent and terminal method that mend the error a chat shows.
+    fn chat_terminal_sign_in(&self, session_id: &str) -> Option<(String, String, Value)> {
+        let acp = &self.session.chat.acp;
+        let session = acp.sessions.get(session_id)?;
+        session.last_error.as_ref()?.as_ref()?;
+        let config = self.chat_config_id(session_id)?;
+        let method = acp.terminal_sign_in(session_id, &config)?;
+        self.session.composer.agents.iter().any(|a| a.id == config).then(|| (config, session.agent_id.clone(), method.clone()))
+    }
+
+    /// Whether the chat's error offers Sign in through its agent's login terminal.
+    pub(crate) fn chat_offers_terminal_sign_in(&self, session_id: &str) -> bool {
+        self.chat_terminal_sign_in(session_id).is_some()
+    }
+
+    /// Sign in on a chat's error: the login terminal opens, or the one that runs takes the chat.
+    pub(crate) fn chat_terminal_sign_in_begin(&mut self, session_id: &str) {
+        let Some((config, agent_id, method)) = self.chat_terminal_sign_in(session_id) else {
+            return log::info!("[agent-auth] the chat has no terminal sign-in to offer now");
+        };
+        log::info!("[agent-auth] sign in from a chat's error through the login terminal of {agent_id}");
+        self.login_terminal_open(&Host::Chat(session_id.to_owned()), &config, &agent_id, &method);
+        if let Some(run) = self.agent_auth.login.runs.get_mut(&agent_id)
+            && !run.chats.iter().any(|id| id == session_id)
+        {
+            run.chats.push(session_id.to_owned());
+        }
+    }
+
+    /// After a sign-in the chat moves to a new agent process, which reads the new login.
+    fn reload_signed_in_chat(&mut self, session_id: &str, agent_id: &str) {
+        let acp = &mut self.session.chat.acp;
+        if acp.sessions.get(session_id).is_none_or(|s| s.agent_id != agent_id) {
+            return log::info!("[agent-auth] the chat left {agent_id} during its sign-in");
+        }
+        if let Some(why) = acp.reload_blocked_reason(session_id) {
+            log::warn!("[agent-auth] signed in, but the chat cannot reload: {why}");
+            return self.toast_error("Signed in, but this chat could not reconnect", why);
+        }
+        log::info!("[agent-auth] signed in; reloading the chat on a new agent process");
+        acp.expect_signed_in_reload(session_id);
+        self.session.chat.reader.dismissed_error.remove(session_id);
+        self.reload_chat(session_id);
+        if !self.session.chat.acp.is_reloading(session_id) {
+            self.agent_auth.login.confirming = Some(session_id.to_owned());
+            self.settle_confirmed_reload();
+        }
+    }
+
+    fn settle_confirmed_reload(&mut self) {
+        let Some(id) = self.agent_auth.login.confirming.take() else { return };
+        if self.session.chat.lifecycle.reload_confirm.as_ref().is_some_and(|c| c.session_id == id) {
+            self.agent_auth.login.confirming = Some(id);
+        } else if !self.session.chat.acp.is_reloading(&id) {
+            self.session.chat.acp.drop_signed_in_reload(&id);
+        }
+    }
+
+    fn login_terminal_open(&mut self, host: &Host, config_id: &str, agent_id: &str, method: &Value) {
         let Some(config) = self.session.composer.agents.iter().find(|a| a.id == config_id).map(|a| (a.name.clone(), a.raw.clone())) else {
             self.toast_error("Agent is not connected. Use Retry to reconnect, then sign in again.", "");
             return;
         };
         let (name, raw) = config;
-        let cwd = self.selector_ctx(host).cwd;
-        let Some(project) = self.project_of(host).filter(|_| !cwd.is_empty()) else {
+        let cwd = self.selector_cwd(host);
+        let Some(project) = self.login_project(host).filter(|_| !cwd.is_empty()) else {
             // A login terminal is a tab in a project's pane, run in its folder.
             self.toast_error(&format!("{name} signs in from a terminal, which needs a project. Sign in from a chat in a project first."), "");
             return;
@@ -121,12 +195,13 @@ impl State {
         let call = self.session.terms.ledgered_request(WebTerminalRequestType::Spawn, payload);
         self.session.terms.sessions.spawn(call, &project, None);
         log::info!("[agent-auth] opening a login terminal for {agent_id} with method '{method_id}'");
-        self.agent_auth.login.runs.insert(agent_id.to_owned(), Run { host: host.clone(), config_id: config_id.to_owned(), call, pty: None });
+        self.agent_auth.login.runs.insert(agent_id.to_owned(), Run { host: host.clone(), config_id: config_id.to_owned(), call, pty: None, chats: Vec::new() });
     }
 
     /// Each poll: a spawned login terminal gets its tab name and is watched; one that
     /// exited signs the agent in or toasts; one whose tab closed is dropped.
     pub(crate) fn login_terminal_tick(&mut self) {
+        self.settle_confirmed_reload();
         for agent_id in self.agent_auth.login.signs.opening() {
             let Some(run) = self.agent_auth.login.runs.get(&agent_id) else {
                 self.agent_auth.login.signs.abandon(&agent_id);
@@ -201,17 +276,23 @@ impl State {
     /// that reads the credentials the login wrote.
     fn login_terminal_signed_in(&mut self, agent_id: &str) {
         let Some(run) = self.agent_auth.login.runs.remove(agent_id) else { return };
-        let cwd = self.selector_ctx(&run.host).cwd;
+        let cwd = self.selector_cwd(&run.host);
         // The credential epoch moves first: a warm spawn that started before the login ended
         // then neither joins the next prepare nor keeps the reuse key.
-        if let Some(project) = self.project_of(&run.host) {
+        if let Some(project) = self.login_project(&run.host) {
             self.acp_step(model::acp::Event::RenewAgentCredentials(run.config_id.clone(), project));
         }
         if !cwd.is_empty() {
             self.session.chat.acp.detach_for_new_credentials(&run.config_id, &cwd);
         }
         log::info!("[agent-auth] signed in to {agent_id} through the login terminal; reconnecting with a fresh agent process");
-        self.selector_setup_prepare(&run.host, &run.config_id, true);
+        if run.chats.is_empty() {
+            return self.selector_setup_prepare(&run.host, &run.config_id, true);
+        }
+        // The reload starts the new process itself; a prepare beside it would start a second.
+        for chat in &run.chats {
+            self.reload_signed_in_chat(chat, agent_id);
+        }
     }
 }
 

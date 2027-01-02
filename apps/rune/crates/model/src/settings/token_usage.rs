@@ -1,5 +1,5 @@
 //! Settings → Accounts → Token use: the tokens per day, agent and model that the host sums
-//! from the Claude Code and Codex transcripts (`list_token_usage`). One reply holds the longest
+//! from the Claude Code, Codex and Pi transcripts (`list_token_usage`). One reply holds the longest
 //! range; a shorter one is a slice of it.
 
 use std::collections::BTreeMap;
@@ -49,11 +49,36 @@ impl Tokens {
     }
 }
 
+/// The agent whose chat files a count comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Agent {
+    Account(Provider),
+    Pi,
+}
+
+impl Agent {
+    #[must_use]
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Account(p) => p.id(),
+            Self::Pi => "pi",
+        }
+    }
+
+    #[must_use]
+    pub fn heading(self) -> &'static str {
+        match self {
+            Self::Account(p) => p.heading(),
+            Self::Pi => "Pi",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 struct Row {
     /// The day, as its midnight in UTC.
     day: f64,
-    agent: Provider,
+    agent: Agent,
     model: String,
     tokens: Tokens,
 }
@@ -69,7 +94,7 @@ pub struct History {
 /// One model's tokens in a range.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Model {
-    pub agent: Provider,
+    pub agent: Agent,
     pub name: String,
     pub total: f64,
     /// Its tokens in each bar.
@@ -101,8 +126,9 @@ impl History {
             Some(Row {
                 day: day_ms(r.get("day")?)?,
                 agent: match r.get("agent")?.as_str()? {
-                    "claude" => Provider::Claude,
-                    "codex" => Provider::Codex,
+                    "claude" => Agent::Account(Provider::Claude),
+                    "codex" => Agent::Account(Provider::Codex),
+                    "pi" => Agent::Pi,
                     _ => return None,
                 },
                 model: r.get("model")?.as_str()?.to_owned(),

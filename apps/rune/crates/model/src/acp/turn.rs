@@ -23,6 +23,9 @@ pub struct PromptCompleteEvent {
     pub stop_reason: String,
     #[serde(default)]
     pub turn_id: Option<String>,
+    /// `{ message, code?, providerCode? }` of a failed turn.
+    #[serde(default)]
+    pub error: Option<Value>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -335,6 +338,7 @@ impl State {
                     .insert(event.agent_id.clone(), json!("error"));
             }
             self.last_error_after_stop(session_id, &event.stop_reason);
+            self.note_ended_turn(&event, fx);
             if let Some(session) = self.sessions.get_mut(session_id) {
                 session.opencode_notice = None;
             }

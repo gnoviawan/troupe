@@ -663,7 +663,8 @@ pub(super) async fn drive_connection(
     // Watcher: poll the shim's `urls` sink and fan each captured URL out as an
     // agent-level `acp:browser_open_request`. Dropping the handle stops the
     // thread; it also self-terminates when the shim dir is removed at teardown.
-    let vendor = crate::acp::vendor::Setup::of(&config, profile.headless, shim_dir.is_some());
+    let vendor = crate::acp::vendor::Setup::of(&config, profile.headless, shim_dir.is_some())
+        .map(|v| v.for_child(profile.orchestrated));
     #[cfg(unix)]
     let _shim_watcher = shim_dir.as_ref().map(|dir| {
         let sinks = vendor.as_ref().map_or_else(|| sinks.clone(), |v| v.shim_sinks(&sinks));
@@ -694,7 +695,7 @@ pub(super) async fn drive_connection(
     // `TreeKillAgent` is `AcpAgent` on unix; on Windows it puts the agent in a
     // kill-on-close Job Object so killing it also reaps self-spawned workers.
     let claude = super::claude_signals::adapter(&config, &agent_id, persistence.as_ref());
-    let signals = claude.is_some();
+    let signals = claude.is_some() || vendor.as_ref().is_some_and(|v| v.signals());
     let agent = TreeKillAgent::new(server)
         .with_exit_grace(profile.exit_grace)
         .with_claude_oneshot_auth(profile.takes_ask_rules)

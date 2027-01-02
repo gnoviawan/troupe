@@ -69,7 +69,7 @@ async fn run_mock(mode: &str) -> Option<Vec<Value>> {
     let acp = Arc::new(AcpManager::new(vec![]));
     let agent = acp
         .spawn(AgentConfig {
-            config_id: None,
+            config_id: (mode == "pi").then(|| "acp-registry:pi-acp".to_string()),
             name: format!("mock-{mode}"),
             command: python.to_string(),
             args: vec![
@@ -78,7 +78,7 @@ async fn run_mock(mode: &str) -> Option<Vec<Value>> {
                 mode.to_string(),
                 log.to_string_lossy().into_owned(),
             ],
-            env: HashMap::new(),
+            env: HashMap::from([("PI_ACP_PI_COMMAND".to_string(), format!("{cwd}/no-pi"))]),
             allow_terminal: false,
         })
         .await
@@ -189,4 +189,15 @@ async fn a_refused_contract_does_not_keep_the_chat_closed() {
 #[test]
 fn a_session_without_the_hosts_tools_has_no_contract() {
     assert!(Briefing::of(Channel::SystemPrompt, &[]).is_none());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pi_without_its_bridge_hears_nothing_of_the_hosts_tools() {
+    let Some(sent) = run_mock("pi").await else {
+        return;
+    };
+    for request in opened(&sent) {
+        assert_eq!(request["params"]["mcpServers"], json!([]));
+    }
+    assert_eq!(prompt_blocks(&sent), [1, 1, 1]);
 }

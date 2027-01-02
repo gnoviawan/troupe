@@ -246,6 +246,7 @@ impl State {
     /// The host continued a restarting chat in the fresh session `to`.
     pub(super) fn move_restart(&mut self, from: &str, to: &str, before: &[ChatMessage]) {
         let Some(mut run) = self.book.restarts.runs.remove(from) else { return };
+        self.move_signed_in_reload(from, to);
         if run.kind != Kind::Reload {
             let prompt = last_own_user_prompt_blocks(before).or_else(|| last_own_user_prompt_blocks(&run.shown));
             run.moved = Some(match &run.wire {
@@ -272,7 +273,7 @@ impl State {
     /// one again. A full disk can keep it out of the saved history, which then ends on older work:
     /// it goes back in at the end. False when the history ends on something the chat never showed:
     /// the chat went on elsewhere.
-    fn restore_failed_prompt(&mut self, session_id: &str, shown: &[ChatMessage]) -> bool {
+    pub(super) fn restore_failed_prompt(&mut self, session_id: &str, shown: &[ChatMessage]) -> bool {
         // A chat that was closed meanwhile has no transcript to put the prompt in.
         let (Some(failed), Some(messages)) = (last_own_user_prompt(shown), self.messages.get_mut(session_id)) else {
             return true;
@@ -328,6 +329,7 @@ impl State {
         let session_id = session_id.clone();
         if let (Kind::Reload, Some(message)) = (run.kind, failure) {
             self.book.restarts.runs.remove(&session_id);
+            self.drop_signed_in_reload(&session_id);
             fx.push(Effect::warn(SOURCE, format!("Reload of a chat failed: {message}")));
             return fx.push(Effect::Toast { level: "error".into(), message, detail: None });
         }
@@ -392,11 +394,14 @@ impl State {
                 && !run.superseded
                 && self.sessions.get(&session_id).is_some_and(|session| session.status == SessionStatus::Active);
             match run.kind {
-                Kind::Reload => match &error {
-                    Some(error) => fx.push(Effect::warn(SOURCE, format!("Reload of a chat failed: {}", error.message))),
-                    None if reopened => fx.push(Effect::info(SOURCE, "Reloaded a chat".into())),
-                    None => {}
-                },
+                Kind::Reload => {
+                    match &error {
+                        Some(error) => fx.push(Effect::warn(SOURCE, format!("Reload of a chat failed: {}", error.message))),
+                        None if reopened => fx.push(Effect::info(SOURCE, "Reloaded a chat".into())),
+                        None => {}
+                    }
+                    self.signed_in_reload_ended(&session_id, reopened, fx);
+                }
                 Kind::Retry | Kind::Recover if let Some(prompt) = run.moved.clone() => {
                     self.suppress_queue_flush.remove(&session_id);
                     if let (true, Some(display)) = (reopened, prompt) {

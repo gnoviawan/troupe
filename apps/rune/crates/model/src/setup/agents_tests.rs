@@ -146,3 +146,18 @@ fn the_pick_falls_back_to_the_preferred_ready_agent() {
     assert_eq!(heading(true, 0), "Looking for agents…");
     assert_eq!(heading(false, 2), "Found 2 ready on this computer");
 }
+
+#[test]
+fn pi_without_its_cli_says_how_to_install_it() {
+    let catalog = json!({ "host": { "os": "linux", "arch": "x86_64" }, "agents": [
+        { "id": "pi-acp", "name": "pi ACP", "status": "manual-install", "distribution": { "npx": { "package": "pi-acp@0.0.36" } } }
+    ]});
+    let entries = crate::selector::resolve_catalog_entries(Some(&catalog), &[]);
+    let e = &entries[0];
+    assert_eq!(status(e, None), Status::ManualInstall);
+    assert_eq!(action(status(e, None), false, false), Some(Action::HowToInstall));
+    assert_eq!(detail(e, Status::ManualInstall), "Needs Pi 0.99 or later");
+    assert_eq!(manual_command(e, Some(&catalog)), None);
+    assert_eq!(manual_guide(e, None), install_guide(e).unwrap().text);
+    assert_eq!(featured(&entries, &[]), (vec![0], vec![]));
+}

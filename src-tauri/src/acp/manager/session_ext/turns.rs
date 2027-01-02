@@ -147,6 +147,25 @@ pub(super) fn saved_turns(records: &[PersistedEventRecord]) -> Vec<SavedTurn> {
     turns
 }
 
+/// What pi-acp does with the same prompts: it serves its own commands, and
+/// `/compact` stores no user message.
+pub(super) fn as_pi(saved: &mut [SavedTurn]) {
+    for turn in saved {
+        let name = turn
+            .turn
+            .prompt
+            .trim_start()
+            .strip_prefix('/')
+            .and_then(|rest| rest.split_whitespace().next())
+            .unwrap_or_default();
+        turn.kind = match name {
+            "compact" => PromptKind::Command,
+            name if crate::acp::vendor::PI_COMMANDS.contains(&name) => PromptKind::Local,
+            _ => PromptKind::Prompt,
+        };
+    }
+}
+
 fn fork_cursor(update: &Value) -> Option<&str> {
     (update["sessionUpdate"] == "cursor_update"
         && update["capabilities"]["fork"].is_object()

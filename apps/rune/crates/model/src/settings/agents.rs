@@ -476,6 +476,7 @@ pub fn warning_line(entry: &SupportedEntry, catalog: Option<&Value>) -> Option<S
             Some(package) => format!("Open Agent Chat to install the pinned {package} package."),
             None => "Open Agent Chat and choose Install before first use.".to_owned(),
         }),
+        AgentStatus::ManualInstall if let Some(guide) = crate::selector::entries::install_guide(entry) => Some(guide.text.to_owned()),
         AgentStatus::ManualInstall => Some(managed_npm(&entry.id).map_or_else(
             || "Open Agent Chat and save the path to your installed binary.".to_owned(),
             |policy| policy.manual_install_reason.to_owned(),

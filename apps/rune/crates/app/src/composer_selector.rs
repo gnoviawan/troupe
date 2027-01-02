@@ -411,6 +411,7 @@ impl State {
             SelectorAct::SetupStart => self.selector_setup_start(host),
             SelectorAct::SetupRetry => self.selector_setup_retry(host),
             SelectorAct::Install(config_id) => self.selector_install(host, &config_id),
+            SelectorAct::Guide(act) => self.install_guide_act(act),
             SelectorAct::StatusSignIn => {
                 if let Some(config_id) = self.selector_ctx(host).effective().map(str::to_owned) {
                     self.open_agent_setup(host, config_id);
@@ -1242,6 +1243,10 @@ impl State {
     }
 
     pub(crate) fn fetch_acp_catalog(&mut self) {
+        self.ask_acp_catalog(json!({}));
+    }
+
+    fn ask_acp_catalog(&mut self, payload: Value) {
         if self.session.host.is_none() || self.session.composer.selector.acp_catalog_asked {
             return;
         }
@@ -1249,7 +1254,7 @@ impl State {
         log::debug!("[composer] reading the agent catalog over the control socket");
         self.call(
             WsRequestType::ListAcpCatalog,
-            json!({}),
+            payload,
             Pending::Selector(SelectorCall::ReadAcpCatalog),
         );
     }
@@ -1258,6 +1263,37 @@ impl State {
         self.clear_acp_catalog_request();
         self.session.composer.selector.acp_catalog_asked = false;
         self.fetch_acp_catalog();
+    }
+
+    /// "Check again": the host looks for the agents anew, past its cache.
+    pub(crate) fn recheck_acp_catalog(&mut self) {
+        log::info!("[composer] checking the agent catalog again");
+        self.clear_acp_catalog_request();
+        self.session.composer.selector.acp_catalog_asked = false;
+        self.ask_acp_catalog(json!({ "refresh": true }));
+    }
+
+    pub(crate) fn install_guide_act(&mut self, act: ui::composer::selector::setup::GuideAct) {
+        use ui::composer::selector::setup::GuideAct;
+        match act {
+            GuideAct::Copied => {
+                self.toasts.push(self.now, ui::overlay::ToastKind::Success, "Command copied", None);
+            }
+            GuideAct::CheckAgain => self.recheck_acp_catalog(),
+        }
+    }
+
+    /// A viewed agent that a check found installed goes on to its setup or its models.
+    fn selector_catalog_rechecked(&mut self, waited: &[String]) {
+        for host in self.open_selector_hosts() {
+            let Some(id) = self.draft(&host).and_then(|d| d.selector.viewed_agent()).filter(|id| waited.iter().any(|w| w == id)).map(str::to_owned) else {
+                continue;
+            };
+            let ctx = self.selector_ctx(&host);
+            if tab_in(&self.selector_projection(&host, &ctx), &id).is_some_and(|tab| sel::is_installed_tab(&tab)) {
+                self.selector_open_agent(&host, &id);
+            }
+        }
     }
 
     pub(crate) fn acp_catalog_link_replaced(&mut self) {
@@ -1283,7 +1319,11 @@ impl State {
         match result {
             Ok(catalog) => {
                 self.agents_catalog_read(&Ok(catalog.clone()));
+                let waited: Vec<String> = self.agent_entries().into_iter().filter(|e| sel::entries::install_guide(e).is_some()).map(|e| e.config_id).collect();
                 self.session.composer.selector.acp_catalog = Some(catalog);
+                if !waited.is_empty() {
+                    self.selector_catalog_rechecked(&waited);
+                }
             }
             Err(e) => {
                 log::warn!("[composer] the agent catalog read failed: {e}");

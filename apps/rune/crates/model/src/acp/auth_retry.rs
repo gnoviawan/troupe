@@ -97,6 +97,7 @@ pub(crate) struct AuthRetryBook {
     retries: BTreeMap<AuthRetryId, AuthRetry>,
     /// Per flight, the retries that wait on it.
     waiting: BTreeMap<FlightId, Vec<AuthRetryId>>,
+    terminal: terminal_sign_in::Book,
 }
 
 /// `op` label of a set command that retries after an authenticate.
@@ -569,11 +570,11 @@ impl State {
         if session.agent_id != agent_id || session.active_turn || !newest {
             return;
         }
-        session.last_error = Some(Some(message));
+        session.last_error = Some(Some(message.clone()));
         session.last_error_code = Some(None);
         session.last_error_data = None;
         if !signed_in {
-            return;
+            return self.reword_sign_in_failure(session_id, turn_id, &message);
         }
         if session.status == SessionStatus::Error {
             session.status = SessionStatus::Active;
@@ -593,3 +594,6 @@ fn runs_by_itself(method: &Value) -> bool {
         Some(kind) => kind.as_str() == Some("agent"),
     }
 }
+
+#[path = "terminal_sign_in.rs"]
+mod terminal_sign_in;

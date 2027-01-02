@@ -400,3 +400,17 @@ fn a_standalone_claude_install_does_not_mention_npm() {
     assert_eq!(config.command, "/s/claude-acp/claude-agent-acp");
     assert!(config.args.is_empty());
 }
+
+#[test]
+fn a_manual_install_pi_row_gives_the_pi_guide() {
+    let catalog = json!({ "host": { "os": "linux", "arch": "x86_64" }, "agents": [
+        { "id": "pi-acp", "name": "pi ACP", "status": "manual-install", "distribution": { "npx": { "package": "pi-acp@0.0.36" } } }
+    ]});
+    let entries = resolve_catalog_entries(Some(&catalog), &[]);
+    let e = &entries[0];
+    assert_eq!(status(WarmState::default(), e), ("Manual install", Tone::Warning, false));
+    let line = warning_line(e, Some(&catalog)).expect("a warning");
+    assert!(line.contains("npm install -g --ignore-scripts @earendil-works/pi-coding-agent"), "{line}");
+    assert_eq!(manual_expected(e, Some(&catalog)), None);
+    assert!(!shows_path_editor(e));
+}

@@ -114,6 +114,11 @@ pub(crate) fn without_notes(text: &str) -> String {
 /// nothing is left.
 pub(crate) fn title_without_note(title: &str) -> Option<String> {
     let words = split_at_note(title).map_or(title, |(before, _)| before);
+    // An agent that cuts its titles short may cut inside the tag.
+    let words = match words.rfind(" <t") {
+        Some(at) if OPEN.starts_with(&words[at + 1..]) => words[..at].trim_end(),
+        _ => words,
+    };
     (!words.is_empty() || title.is_empty()).then(|| words.to_string())
 }
 

@@ -1,0 +1,218 @@
+// Troupe's Pi extension. `launcher.mjs` starts Pi with it and answers what it
+// asks. It gives the session the MCP servers and the system prompt Troupe sent,
+// asks before a tool runs when the session's mode says so, and takes the
+// folder trust decision Troupe holds.
+
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const config = JSON.parse(fs.readFileSync(process.env.TROUPE_PI_SESSION, 'utf8'))
+const MARK = `troupe-bridge:${config.mark}:`
+
+const KINDS = {
+  read: 'read',
+  grep: 'search',
+  find: 'search',
+  ls: 'search',
+  edit: 'edit',
+  write: 'edit',
+  bash: 'execute',
+  powershell: 'execute'
+}
+
+// Tools that only look up or run other tools. Each call they make is judged.
+const ROUTERS = new Set(['tool_search', 'codemode'])
+
+// Host tools that change nothing outside the chat.
+const FREE_HOST_TOOLS = new Set([
+  'set_session_title',
+  'plan',
+  'ask_user',
+  'read_chat',
+  'read_canvas_guide',
+  'read_cards_guide',
+  'get_canvas_style',
+  'automation_guide',
+  'comu_guide',
+  'subagent_list_agents',
+  'subagent_wait',
+  'subagent_status',
+  'subagent_task_list',
+  'message_parent',
+  'crew_hand_off',
+  'crew_routine_propose'
+])
+
+const PROTECTED = new Set([
+  '.git', '.github', '.husky', '.claude', '.codex', '.gemini', '.cursor', '.agents',
+  '.vscode', '.idea', '.termul', '.grok', '.pi', '.mcp.json', '.npmrc', '.netrc'
+])
+
+/** The path a Pi tool opens for `input`. */
+function resolveToolPath(input, cwd) {
+  let p = input
+  if (process.platform === 'win32' && !p.startsWith('//') && !p.includes('\\')) {
+    const m = p.match(/^\/(?:mnt\/|cygdrive\/)?([a-z])(?:\/(.*))?$/i)
+    if (m) p = `${m[1].toUpperCase()}:\\${(m[2] ?? '').replaceAll('/', '\\')}`
+  }
+  if (p === '~') p = os.homedir()
+  else if (p.startsWith('~/') || (process.platform === 'win32' && p.startsWith('~\\'))) {
+    p = path.join(os.homedir(), p.slice(2))
+  } else if (p.startsWith('file://')) p = fileURLToPath(p)
+  return path.resolve(cwd, p)
+}
+
+function real(p) {
+  const rest = []
+  for (let at = p; ; ) {
+    try {
+      return path.join(fs.realpathSync(at), ...rest.reverse())
+    } catch {
+      const up = path.dirname(at)
+      if (up === at) return p
+      rest.push(path.basename(at))
+      at = up
+    }
+  }
+}
+
+/** Whether an edit of `file` stays in the project and off its configuration. */
+function plainProjectFile(file, cwd) {
+  const rel = path.relative(real(cwd), real(file))
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return false
+  return !rel.split(path.sep).some((part) => {
+    const name = part.toLowerCase().replace(/[. ]+$/, '')
+    return PROTECTED.has(name) || name.startsWith('.env')
+  })
+}
+
+function exists(file) {
+  try {
+    fs.lstatSync(file)
+    return true
+  } catch (error) {
+    return error?.code !== 'ENOENT'
+  }
+}
+
+/** The path as written, then every other existing spelling Pi may open for it. */
+function spellings(input, cwd) {
+  const spaces = input.replace(/[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g, ' ')
+  const written = resolveToolPath(input, cwd)
+  const all = new Set([written])
+  const decoded = input.startsWith('file://') ? written : input
+  for (const form of [decoded, input.startsWith('file://') ? written.replace(/[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g, ' ') : spaces]) {
+    const nfd = form.normalize('NFD')
+    for (const v of [form, form.replace(/ (AM|PM)\./gi, '\u202F$1.'), nfd, form.replace(/'/g, '\u2019'), nfd.replace(/'/g, '\u2019')]) {
+      const file = resolveToolPath(v, cwd)
+      if (exists(file)) all.add(file)
+    }
+  }
+  return [...all]
+}
+
+const plainName = (part) => part.toLowerCase().replace(/[. ]+$/, '')
+
+/** Whether `file` is in a `.pi` folder below `cwd`. */
+function inPiFolder(file, cwd) {
+  const below = (root, f) => path.relative(root, f).split(path.sep)
+  return [...below(cwd, file), ...below(real(cwd), real(file))].some((part) => plainName(part) === '.pi')
+}
+
+export default function troupe(pi) {
+  const ask = async (ctx, body, signal) => {
+    const answer = await ctx.ui.input(MARK + JSON.stringify(body), '', signal ? { signal } : undefined)
+    if (answer === undefined) return null
+    try {
+      return JSON.parse(answer)
+    } catch {
+      return null
+    }
+  }
+
+  let hostPrefix = null
+  const given = []
+  for (const server of config.servers ?? []) {
+    try {
+      pi.registerMcpServer(server.name, server.config)
+      const prefix = `mcp__${server.name.replaceAll('-', '_')}__`
+      given.push(prefix)
+      if (server.host) hostPrefix = prefix
+    } catch (error) {
+      process.stderr.write(`troupe: MCP server ${server.name} was not added: ${error?.message ?? error}\n`)
+    }
+  }
+
+  pi.on('project_trust', (event) => {
+    const trust = config.trust
+    if (!trust || real(path.resolve(event.cwd)) !== real(path.resolve(trust.cwd))) return { trusted: 'undecided' }
+    return { trusted: trust.trusted ? 'yes' : 'no', remember: trust.remember === true }
+  })
+
+  if (config.systemPrompt) {
+    pi.on('before_agent_start', (event) => {
+      const options = event.systemPromptOptions
+      if (options?.sections) {
+        options.sections.troupe = config.systemPrompt
+        return undefined
+      }
+      return { systemPrompt: `${event.systemPrompt}\n\n${config.systemPrompt}` }
+    })
+  }
+
+  // Pi reads no command until this handler returns, so it does not wait.
+  pi.on('session_start', (_event, ctx) => {
+    void ask(ctx, { op: 'ready', trusted: ctx.isProjectTrusted?.() ?? false })
+  })
+
+  pi.on('tool_call', async (event, ctx) => {
+    try {
+      const name = event.toolName
+      const info = pi.getAllTools().find((tool) => tool.name === name)
+      const source = info?.sourceInfo?.path ?? ''
+      const builtin = source === `builtin:${name}`
+      if (ROUTERS.has(name) && source.startsWith('builtin:')) return undefined
+      const kind = (builtin && KINDS[name]) || 'other'
+      if (config.strict) {
+        const offered = builtin ? config.tools.includes(name) : source === 'builtin:mcp' && given.some((p) => name.startsWith(p))
+        if (!offered) return { block: true, reason: 'This tool is off limits in this session.' }
+      }
+      const host = hostPrefix && source === 'builtin:mcp' && name.startsWith(hostPrefix) ? name.slice(hostPrefix.length) : null
+      if (host && !config.strict && FREE_HOST_TOOLS.has(host)) return undefined
+
+      let file = null
+      let files = []
+      if (kind === 'read' || kind === 'search' || kind === 'edit') {
+        const given = typeof event.input?.path === 'string' && event.input.path ? event.input.path : '.'
+        file = resolveToolPath(given, ctx.cwd)
+        files = name === 'write' ? [file] : spellings(given, ctx.cwd)
+      }
+      if (config.strict && files.some((f) => inPiFolder(f, ctx.cwd))) {
+        return { block: true, reason: 'Pi configuration is off limits in this session.' }
+      }
+      const verdict = await ask(
+        ctx,
+        {
+          op: 'gate',
+          id: event.toolCallId,
+          tool: name,
+          kind,
+          files,
+          plain: kind === 'edit' && files.every((f) => plainProjectFile(f, ctx.cwd)),
+          input: event.input ?? {}
+        },
+        ctx.signal
+      )
+      if (verdict?.allow === true) {
+        // What was judged is what runs.
+        if (file && verdict.pin && files.length === 1 && typeof event.input?.path === 'string') event.input.path = file
+        return undefined
+      }
+      return { block: true, reason: verdict?.reason || 'The user did not allow this tool call.' }
+    } catch (error) {
+      return { block: true, reason: `Troupe could not check this tool call: ${error?.message ?? error}` }
+    }
+  })
+}

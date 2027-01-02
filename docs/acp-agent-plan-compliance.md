@@ -80,7 +80,7 @@ Status key:
 | `claude-acp` | `standard` | Sends standard `plan` updates (claude-agent-acp 0.120.1). |
 | `cursor` | `non_standard_extension` | Uses `cursor/update_todos`. The host translates it into a standard plan (Cursor CLI 2026.12.29). |
 | `grok-build` | `standard` | Emits a standard plan after `todo_write` (verified with 1.0.124). |
-| `pi-acp` | `unsupported` | [pi-acp docs](https://github.com/victor-software-house/pi-acp): plan updates not emitted before tool execution. |
+| `pi-acp` | `unsupported` | [pi-acp](https://github.com/svkozak/pi-acp) emits no plan updates (0.0.36). Plans come from Troupe's own `plan` tool, which the host gives Pi 0.99 and later. |
 
 ### Test targets (user environment)
 

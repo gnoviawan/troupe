@@ -524,6 +524,9 @@ impl OrchestratorEngine {
                 StartError::SpawnFailed(error)
             })?;
         progress.lock().child = Some(spawned.agent_id.clone());
+        if let Some(why) = profiles::cannot_ask(&spawned.capabilities, &profile) {
+            return Err(StartError::SpawnFailed(why));
+        }
         let child_agent = spawned.agent_id;
         let child_cwd = match workspace.mode {
             SubagentWorkspaceMode::Worktree => {

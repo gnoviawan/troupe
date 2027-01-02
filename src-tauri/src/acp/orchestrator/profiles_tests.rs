@@ -122,3 +122,13 @@ fn a_saved_value_is_a_bool_only_for_an_option_the_session_offers_as_boolean() {
         ConfigOptionValue::Text(_)
     ));
 }
+
+#[test]
+fn pi_that_cannot_ask_does_not_start_as_an_asking_sub_agent() {
+    let caps = serde_json::from_value(serde_json::json!({ "_meta": { "troupe/noMcp": true } })).unwrap();
+    let mut profile = SubagentProfile::default_for("acp-registry:pi-acp");
+    assert!(cannot_ask(&caps, &profile).is_some());
+    assert!(cannot_ask(&Default::default(), &profile).is_none());
+    profile.approvals = SubagentApprovals::AllowAll;
+    assert!(cannot_ask(&caps, &profile).is_none());
+}

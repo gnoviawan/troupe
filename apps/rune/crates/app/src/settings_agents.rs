@@ -593,7 +593,11 @@ fn agent_row(s: &State, t: &'static Tokens, entry: &SupportedEntry, drift: &rule
     if !entry.description.is_empty() {
         body = body.child(small(entry.description.clone(), c.muted_foreground, "description"));
     }
-    if let Some(line) = rules::warning_line(entry, catalog) {
+    if let Some(guide) = model::selector::entries::install_guide(entry) {
+        body = body
+            .child(text(guide.text).key("warning").font(TEXT_XS).color(c.warning).wrap().mt(4.0).selectable(true))
+            .child(ui::composer::selector::setup::guide_actions(t, "guide", guide, phone, true, |s: &mut State, act, _: &mut rune::Tx| s.install_guide_act(act)).mt(6.0));
+    } else if let Some(line) = rules::warning_line(entry, catalog) {
         body = body.child(small(line, c.warning, "warning").mt(4.0));
     }
     if rules::shows_path_editor(entry) {

@@ -471,6 +471,9 @@ impl State {
                 code,
             } => {
                 let raw = message.clone();
+                if !agent_dead {
+                    self.note_refused_prompt(&dispatch.agent_id, &session_id, &settled.turn_id, &raw, code.as_deref());
+                }
                 let expired = !agent_dead && super::auth_retry::is_auth_retriable(&HostError::new(raw.clone(), code));
                 // `String(error)`, as the store keeps and shows it.
                 let message = format!("Error: {message}");

@@ -31,6 +31,8 @@ pub(crate) struct CodexFork<'a> {
     agent: AgentId,
     /// The Account of the agent the chat last ran on.
     launched: Option<CodexLaunchAuth>,
+    /// The agent is Pi, whose adapter serves the same methods.
+    pi: bool,
 }
 
 impl Drop for CodexFork<'_> {
@@ -82,7 +84,8 @@ impl AcpManager {
                 },
             },
         };
-        if !launches_codex(&config) {
+        let pi = crate::acp::vendor::launches_pi(&config);
+        if !pi && !launches_codex(&config) {
             return Ok(None);
         }
         if self.process_shutdown.load(Ordering::Acquire) {
@@ -115,6 +118,7 @@ impl AcpManager {
             acp: self,
             agent: spawned.agent_id,
             launched,
+            pi,
         }))
     }
 
@@ -137,7 +141,11 @@ impl CodexFork<'_> {
         before: Option<&str>,
     ) -> Result<String, ForkError> {
         if !self.acp.offers(&self.agent, "fork") {
-            return Err(ForkError::Refused(NO_FORK));
+            return Err(ForkError::Refused(if self.pi {
+                "Troupe could not start Pi to fork this chat. Check that Pi 0.99 or later is installed."
+            } else {
+                NO_FORK
+            }));
         }
         let cut = match before {
             Some(message) => self.find_cut(source, records, message).await?,
@@ -164,7 +172,10 @@ impl CodexFork<'_> {
         records: &[PersistedEventRecord],
         before: &str,
     ) -> Result<Cut, ForkError> {
-        let saved = saved_turns(records);
+        let mut saved = saved_turns(records);
+        if self.pi {
+            super::turns::as_pi(&mut saved);
+        }
         let at = find_saved(&saved, before)
             .and_then(|at| at.checked_sub(1))
             .ok_or(ForkError::Refused(
@@ -186,6 +197,9 @@ impl CodexFork<'_> {
     }
 
     pub(crate) fn keep_account(&self, source: &SessionMetadata, fork: &str) -> Result<(), String> {
+        if self.pi {
+            return Ok(());
+        }
         self.acp
             .codex_agent
             .inherit_chat_account(
@@ -198,7 +212,9 @@ impl CodexFork<'_> {
     }
 
     pub(crate) async fn discard(&self, fork: &str) {
-        self.acp.codex_agent.forget_chat_account(fork);
+        if !self.pi {
+            self.acp.codex_agent.forget_chat_account(fork);
+        }
         if let Err(error) = self
             .acp
             .delete_agent_session(&self.agent, SessionId(fork.to_string()))

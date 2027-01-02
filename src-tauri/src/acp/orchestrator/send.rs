@@ -487,6 +487,9 @@ impl OrchestratorEngine {
             })?;
         let child_agent = spawned.agent_id;
         progress.lock().child = Some(child_agent.clone());
+        if let Some(why) = profiles::cannot_ask(&spawned.capabilities, &checks.profile) {
+            return Err(SendError::SpawnFailed(why));
+        }
 
         let origin = ChildOrigin {
             root_session_id: meta.root.clone(),

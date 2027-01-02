@@ -103,6 +103,23 @@ Hermes Agent lists its models in the model menu, and you can switch between them
 
 If you added Hermes Agent as a [custom agent](/docs/agent-setup/custom-agents) before, you can keep it or remove it and use the built-in one.
 
+## Set up Pi
+
+Troupe talks to Pi through the `pi-acp` adapter, which it starts with `npx`. You install Pi yourself. Troupe needs Pi 0.99 or later, and current versions of Pi need Node.js 22.19 or later.
+
+1. Install Pi with the [Pi installation guide](https://pi.dev), or run `npm install -g --ignore-scripts @earendil-works/pi-coding-agent`.
+2. In Troupe, click **Check again** where Pi shows that it is not installed. If Troupe still does not find Pi, restart Troupe.
+3. Pick **pi ACP** in a new chat. If Pi has no model provider yet, Troupe opens Pi in a login terminal. Sign in there with `/login`, then quit Pi.
+
+Pi chats work like other chats, with a few differences:
+
+- **Approvals.** A new Pi chat starts in **Full access**, where Pi runs tools without asking, as Pi does on its own. Choose **Ask first** or **Accept edits** in the mode menu to approve actions. Sub-agents and automations start in **Ask first**.
+- **Tools.** Pi can use Troupe's tools and your MCP servers. Troupe's most used tools are always at hand, and Pi finds the others with its tool search.
+- **Project settings.** If a project has its own Pi settings, skills or extensions, Troupe asks once whether you trust the folder. Pi saves your answer.
+- **Forks.** You can fork a Pi chat, or edit an earlier message in a new chat.
+
+If a sign-in expires during a chat, the error has a sign-in action.
+
 ## Update an agent
 
 Troupe compares your agents with the online registry when it starts and every 24 hours. To check right now, click **Check for updates** in **Settings** > **Agents**. The line under the button says how many updates exist and when Troupe last checked.
