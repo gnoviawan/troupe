@@ -16,8 +16,8 @@ use agent_client_protocol::v1::schema::McpServerStdio;
 use serde_json::{json, Map, Value};
 
 use super::{
-    fail, force_env, is_open, list, mode_in, note, notice, object, reply, text, Asked, Ctx, Env,
-    Kind, Launch, Out, Restart, Role, Stage, ASK_MODE, INTERNAL, OPEN_META, TOOL_META,
+    fail, force_env, is_open, mode_in, note, notice, object, text, Asked, Ctx, Env, Kind, Launch,
+    Out, Restart, Role, Stage, ASK_MODE, INTERNAL, OPEN_META,
 };
 use crate::acp::vendor::claude_trust;
 
@@ -26,10 +26,13 @@ mod jsonc;
 mod plan;
 mod probe;
 mod project;
+mod requests;
 mod view;
 
 pub(crate) use config::{server_prefix, Limits, RUN_MODE};
-pub(crate) use plan::{confined, offers_ask, plan, strict, Opening, Plan};
+#[cfg(test)]
+pub(crate) use plan::Shared;
+pub(crate) use plan::{confined, offers_ask, plan, reach, strict, Opening, Plan, Reach};
 pub(crate) use probe::supported;
 pub(crate) use project::{needs_trust, Own};
 
@@ -409,7 +412,7 @@ impl Gate {
             withheld: pending.withheld,
         };
         match &setup {
-            Some(Setup::Headless(_)) => {
+            Some(Setup::Headless(limits)) => {
                 if current != RUN_MODE {
                     return self.give_up(
                         ctx,
@@ -421,7 +424,15 @@ impl Gate {
                 }
                 held.view = View::Only;
                 held.pin = Some(RUN_MODE);
-                self.shared(ctx).hold(&session, RUN_MODE);
+                let reach = plan::Reach {
+                    home: self.prepared.home.clone(),
+                    servers: limits
+                        .usable_servers()
+                        .iter()
+                        .map(|s| server_prefix(s))
+                        .collect(),
+                };
+                self.shared(ctx).hold(&session, reach);
                 log::info!("[acp-opencode] headless run is in its limited mode");
                 self.sessions.insert(session, held);
             }
@@ -546,42 +557,6 @@ impl Gate {
         self.show(&asked, &mut frame);
         out.host.push(frame);
     }
-
-    /// Carry the tool's name past the host, which drops `name`.
-    fn name(&self, call: &mut Value) {
-        let Some(name) = text(call, "name").map(str::to_string) else {
-            return;
-        };
-        let meta = object(call, "_meta")
-            .entry(TOOL_META)
-            .or_insert_with(|| json!({}));
-        if !meta.is_object() {
-            *meta = json!({});
-        }
-        meta["name"] = json!(name);
-    }
-
-    fn describe(&self, call: &mut Value) {
-        self.name(call);
-        let Some(Setup::Headless(limits)) = &self.prepared.running.setup else {
-            return;
-        };
-        let servers: Vec<String> = limits
-            .usable_servers()
-            .iter()
-            .map(|s| server_prefix(s))
-            .collect();
-        let meta = object(call, "_meta")
-            .entry(TOOL_META)
-            .or_insert_with(|| json!({}));
-        if !meta.is_object() {
-            *meta = json!({});
-        }
-        if let Some(home) = &self.prepared.home {
-            meta["home"] = json!(home.to_string_lossy());
-        }
-        meta["servers"] = json!(servers);
-    }
 }
 
 fn object_params(frame: &mut Value) -> &mut Map<String, Value> {
@@ -659,8 +634,15 @@ impl Stage for Gate {
                 );
                 return None;
             }
-            if held.pin.is_some() && view::no_command(&mut frame["params"]["prompt"]) {
-                log::info!("[acp-opencode] a prompt that starts with / runs as plain text");
+            if held.pin.is_some() {
+                // Later stages then make no command of the prompt.
+                if let Some(chat) = ctx.chats.get_mut(&session) {
+                    chat.commands.clear();
+                    chat.skills.clear();
+                }
+                if view::no_command(&mut frame["params"]["prompt"]) {
+                    log::info!("[acp-opencode] a prompt that starts with / runs as plain text");
+                }
             }
             if std::mem::take(&mut held.withheld) {
                 notice(
@@ -687,7 +669,11 @@ impl Stage for Gate {
         if let Some(pending) = self.pending.remove(&key) {
             return self.opened(ctx, out, asked, frame, pending);
         }
-        if asked.method == "session/set_config_option" {
+        // A later stage may send a mode switch as an option change.
+        if matches!(
+            asked.method.as_str(),
+            "session/set_config_option" | "session/set_mode"
+        ) {
             self.show(asked, &mut frame);
         }
         Some(frame)
@@ -742,9 +728,6 @@ impl Stage for Gate {
             .unwrap_or_default()
             .to_string();
         match kind.as_str() {
-            "tool_call" | "tool_call_update" if self.sessions.contains_key(session) => {
-                self.name(update);
-            }
             "config_option_update" | "current_mode_update" => {
                 let Some(held) = self.sessions.get(session) else {
                     return Some(frame);
@@ -765,56 +748,6 @@ impl Stage for Gate {
                     return None;
                 }
                 view::apply(update, &held.view);
-            }
-            _ => {}
-        }
-        Some(frame)
-    }
-
-    fn request(
-        &mut self,
-        ctx: &mut Ctx,
-        out: &mut Out,
-        method: &str,
-        mut frame: Value,
-    ) -> Option<Value> {
-        let session = text(&frame["params"], "sessionId")
-            .unwrap_or_default()
-            .to_string();
-        let helper = self
-            .sessions
-            .get(&session)
-            .is_some_and(|h| h.pin == Some(HELPER_MODE) || h.mute);
-        match method {
-            "session/request_permission" => {
-                if helper {
-                    out.agent.push(reply(
-                        frame["id"].clone(),
-                        json!({ "outcome": { "outcome": "cancelled" } }),
-                    ));
-                    return None;
-                }
-                let headless = matches!(self.prepared.running.setup, Some(Setup::Headless(_)));
-                if (headless || self.sessions.contains_key(&session))
-                    && frame["params"]["toolCall"].is_object()
-                {
-                    self.describe(&mut frame["params"]["toolCall"]);
-                }
-            }
-            "elicitation/create" => {
-                if helper || (ctx.headless() && self.sessions.contains_key(&session)) {
-                    let answer = if list(&frame["params"]["requestedSchema"], "required").is_empty()
-                    {
-                        json!({ "action": "accept", "content": {} })
-                    } else {
-                        json!({ "action": "cancel" })
-                    };
-                    out.agent.push(reply(frame["id"].clone(), answer));
-                    return None;
-                }
-                if ctx.launch.role == Role::Orchestrated && self.sessions.contains_key(&session) {
-                    object(&mut frame["params"], "_meta").insert(ASK_META.into(), json!(true));
-                }
             }
             _ => {}
         }

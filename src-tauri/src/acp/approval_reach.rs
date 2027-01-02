@@ -148,35 +148,36 @@ pub fn mode_reach(id: &str) -> u8 {
 
 /// An agent's registry id without its `acp-registry:` prefix, the current one
 /// where an agent has two.
-/// A custom entry that runs OpenCode counts as OpenCode.
 pub(crate) fn registry_id(agent: &str) -> &str {
-    if identity::is_known(agent) {
-        return identity::OPENCODE;
-    }
-    own_id(agent)
-}
-
-fn own_id(agent: &str) -> &str {
     canonical_agent_id(agent.strip_prefix("acp-registry:").unwrap_or(agent))
 }
 
+/// [`registry_id`] for judging modes: a custom entry that runs OpenCode
+/// counts as OpenCode.
+fn rated_as(agent: &str) -> &str {
+    if identity::is_known(agent) {
+        return identity::OPENCODE;
+    }
+    registry_id(agent)
+}
+
 fn listed_by_id(agent: &str) -> bool {
-    AGENT_MODES.iter().any(|(id, _)| *id == own_id(agent))
+    AGENT_MODES.iter().any(|(id, _)| *id == registry_id(agent))
 }
 
 /// A running OpenCode without the asking agent Troupe adds. A mode of that
 /// name there is somebody else's.
 pub(crate) const OPENCODE_UNGUARDED: &str = "opencode:unguarded";
 
-fn is_opencode(agent: &str) -> bool {
-    agent == OPENCODE_UNGUARDED || registry_id(agent) == "opencode"
+pub(crate) fn is_opencode(agent: &str) -> bool {
+    agent == OPENCODE_UNGUARDED || rated_as(agent) == "opencode"
 }
 
 fn listed_modes(agent: &str) -> &'static [(&'static str, Rating)] {
     if agent == OPENCODE_UNGUARDED {
         return &listed_modes("opencode")[1..];
     }
-    let agent = registry_id(agent);
+    let agent = rated_as(agent);
     let listed = AGENT_MODES.iter().find(|(id, _)| *id == agent);
     listed.map_or(&[], |(_, modes)| modes)
 }
@@ -265,7 +266,7 @@ pub fn start_reach(agent: &str) -> Option<u8> {
     if agent == OPENCODE_UNGUARDED {
         return Some(NEVER_ASKS);
     }
-    match registry_id(agent) {
+    match rated_as(agent) {
         "codex-acp" | "cursor" => Some(mode_reach("agent")),
         "devin" => Some(mode_reach("accept-edits")),
         "antigravity-acp" => Some(ASKS),

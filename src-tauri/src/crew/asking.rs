@@ -495,9 +495,7 @@ impl CrewStore {
             // new once it may act without asking.
             let seen = memory.or_else(|| opened.then(|| modes.as_opened()));
             self.asking.modes.put(&chat.0, seen.unwrap_or_default());
-            if crate::acp::approval_reach::registry_id(&modes.agent) == "opencode"
-                || modes.agent == crate::acp::approval_reach::OPENCODE_UNGUARDED
-            {
+            if crate::acp::approval_reach::is_opencode(&modes.agent) {
                 // The list of agents says that OpenCode can ask; this one cannot.
                 for group in [false, true] {
                     let seen = Seen {

@@ -3,6 +3,7 @@ use std::path::Path;
 use agent_client_protocol::v1::schema::{EnvVariable, McpServer, ToolKind};
 
 use super::super::tests::{config as agent_config, init_result, Rig};
+use super::super::{reply, TOOL_META};
 use super::*;
 use crate::acp::session::ToolAllowlist;
 use crate::acp::vendor::Setup as VendorSetup;
@@ -300,8 +301,10 @@ fn an_asking_run_starts_in_the_asking_mode() {
     let out = b.rig.reply(1, modes("build", &[ASK_MODE, "build"]));
     let out = b.rig.agent(reply(out.agent[0]["id"].clone(), json!({ "configOptions": modes(ASK_MODE, &[ASK_MODE, "build"])["configOptions"] })));
     assert_eq!(mode_in(&out.host[0]["result"]).as_deref(), Some(ASK_MODE));
-    let out = b.rig.agent(super::super::call(json!(7), "elicitation/create", json!({ "sessionId": "ses_1", "mode": "form" })));
+    let out = b.rig.agent(super::super::call(json!(7), "elicitation/create", json!({ "sessionId": "ses_1", "mode": "form", "requestedSchema": { "type": "object", "properties": { "q0": { "type": "string", "oneOf": [{ "const": "a", "title": "a" }] }, "q0_custom": { "type": "string" } } } })));
     assert_eq!(out.host[0]["params"]["_meta"][ASK_META], true);
+    let out = b.rig.agent(super::super::call(json!(8), "elicitation/create", json!({ "sessionId": "ses_1", "mode": "form", "requestedSchema": { "type": "object", "required": ["choice"], "properties": { "choice": { "type": "string" } } } })));
+    assert!(out.host[0]["params"]["_meta"].get(ASK_META).is_none());
 }
 
 #[test]
@@ -389,4 +392,16 @@ fn project_config_that_needs_trust() {
     std::fs::create_dir_all(root.join(".claude")).unwrap();
     std::fs::rename(root.join("docs"), root.join(".claude/skills")).unwrap();
     assert!(needs_trust(&root, &Own::default()) && !needs_trust(&root, &own));
+}
+
+#[test]
+fn no_command_hides_behind_context() {
+    let mut prompt = json!([
+        { "type": "text", "text": "<troupe-context>x</troupe-context>" },
+        { "type": "text", "text": "/review" },
+        { "type": "text", "text": "# Agent Skills\n\na: b\n\n---\n\n/init" }
+    ]);
+    assert!(view::no_command(&mut prompt));
+    assert_eq!(prompt[1]["text"], "\u{200b}/review");
+    assert_eq!(prompt[2]["text"], "# Agent Skills\n\na: b\n\n---\n\n\u{200b}/init");
 }

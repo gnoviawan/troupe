@@ -2,6 +2,7 @@
 //! what it is started for, before it starts, and what is in effect after.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::LazyLock;
 
 use parking_lot::Mutex;
@@ -94,27 +95,35 @@ impl Opening {
 /// What is in effect in one process.
 #[derive(Debug, Clone, Default)]
 struct Effect {
-    /// Sessions held to a dedicated agent, with that agent.
-    held: HashMap<String, String>,
+    /// Sessions held to the dedicated agent of a headless run.
+    held: HashMap<String, Reach>,
     /// The process offers the asking agent Troupe defined.
     asks: bool,
     /// No saved approvals and no commands of the user's.
     strict: bool,
 }
 
+/// What the host needs to judge the requests of a headless run.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Reach {
+    pub home: Option<PathBuf>,
+    /// How the names of the tools of the run's MCP servers start.
+    pub servers: Vec<String>,
+}
+
 static EFFECTS: LazyLock<Mutex<HashMap<String, Effect>>> = LazyLock::new(Mutex::default);
 
-pub(super) struct Shared(String);
+pub(crate) struct Shared(String);
 
 impl Shared {
-    pub(super) fn new(agent: &str) -> Self {
+    pub(crate) fn new(agent: &str) -> Self {
         Self(agent.to_string())
     }
 
-    pub(super) fn hold(&self, session: &str, mode: &str) {
+    pub(crate) fn hold(&self, session: &str, reach: Reach) {
         let mut all = EFFECTS.lock();
         let effect = all.entry(self.0.clone()).or_default();
-        effect.held.insert(session.to_string(), mode.to_string());
+        effect.held.insert(session.to_string(), reach);
     }
 
     pub(super) fn release(&self, session: &str) {
@@ -143,7 +152,13 @@ pub(crate) fn confined(agent: &str, session: &str) -> bool {
         .lock()
         .get(agent)
         .and_then(|e| e.held.get(session))
-        .is_some_and(|mode| mode == super::config::RUN_MODE)
+        .is_some()
+}
+
+/// The reach of `session` when it is a headless run's.
+pub(crate) fn reach(session: &str) -> Option<Reach> {
+    let all = EFFECTS.lock();
+    all.values().find_map(|e| e.held.get(session).cloned())
 }
 
 /// Whether the process offers the asking agent that Troupe defined.

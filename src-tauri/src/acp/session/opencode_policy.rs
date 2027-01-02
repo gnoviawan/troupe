@@ -5,19 +5,28 @@
 
 use std::path::{Component, Path, PathBuf};
 
-use agent_client_protocol::v1::schema::{Meta, ToolCallContent, ToolCallUpdate, ToolKind};
+use agent_client_protocol::v1::schema::{ToolCallContent, ToolCallUpdate, ToolKind};
 use serde_json::Value;
 
 use super::{below, is_protected, path_permitted, plain_name, resolve, ToolAllowlist};
+use crate::acp::vendor::opencode::safety::{reach, Reach};
 use crate::acp::vendor::opencode::TOOL_META;
 
-/// What the adapter noted of the OpenCode tool behind a call.
-pub(super) fn noted(meta: Option<&Meta>) -> Option<&Value> {
-    meta?.get(TOOL_META).filter(|noted| noted.is_object())
+/// [`judge`] when `session` is a headless run of OpenCode.
+pub(super) fn judged(
+    session: &str,
+    allowlist: &ToolAllowlist,
+    root: Option<&Path>,
+    call: &ToolCallUpdate,
+    seen: &[&Path],
+) -> Option<(Option<ToolKind>, bool)> {
+    reach(session).map(|reach| judge(allowlist, root, call, &reach, seen))
 }
 
-fn name_in(noted: &Value) -> Option<&str> {
-    noted.get("name")?.as_str().filter(|n| !n.trim().is_empty())
+/// The name the adapter noted of the tool behind a call.
+fn name_of(call: &ToolCallUpdate) -> Option<&str> {
+    let name = call.meta.as_ref()?.get(TOOL_META)?.get("name")?.as_str()?;
+    (!name.trim().is_empty()).then_some(name)
 }
 
 /// The kind the allowlist knows the call by, and whether it is allowed.
@@ -25,17 +34,14 @@ pub(super) fn judge(
     allowlist: &ToolAllowlist,
     root: Option<&Path>,
     call: &ToolCallUpdate,
-    noted: &Value,
+    reach: &Reach,
     seen: &[&Path],
 ) -> (Option<ToolKind>, bool) {
-    let Some(name) = name_in(noted) else {
+    let Some(name) = name_of(call) else {
         return (None, false);
     };
     let input = call.fields.raw_input.as_ref().unwrap_or(&Value::Null);
-    let home = noted["home"]
-        .as_str()
-        .map(PathBuf::from)
-        .or_else(crate::acp::quick_chat::home_dir);
+    let home = reach.home.clone().or_else(crate::acp::quick_chat::home_dir);
     let files = |kind: ToolKind, named: Option<Vec<String>>| {
         let allowed = allowlist.allows(kind)
             && root.zip(named).is_some_and(|(root, named)| {
@@ -101,12 +107,10 @@ pub(super) fn judge(
         // In a headless run Code Mode holds only `fetch` and the run's servers.
         "webfetch" | "websearch" | "execute" => plain(ToolKind::Fetch),
         _ => {
-            let served = noted["servers"].as_array().is_some_and(|servers| {
-                servers
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .any(|prefix| !prefix.is_empty() && name.starts_with(prefix))
-            });
+            let served = reach
+                .servers
+                .iter()
+                .any(|prefix| !prefix.is_empty() && name.starts_with(prefix.as_str()));
             if served {
                 plain(ToolKind::Other)
             } else {

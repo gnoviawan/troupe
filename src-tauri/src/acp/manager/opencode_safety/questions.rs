@@ -11,6 +11,7 @@ use crate::acp::host_mcp::{TermulAskUserInput, TermulAskUserOption};
 use crate::acp::vendor::opencode::safety::ASK_META;
 
 const CUSTOM: &str = "_custom";
+const RENAMED: &str = "troupe_oc_q";
 
 #[derive(Debug, Clone)]
 pub(in super::super) struct Question {
@@ -40,7 +41,11 @@ pub(super) fn read(form: &Value) -> Option<Vec<Question>> {
             fields.get(base)?;
             continue;
         }
-        let at: usize = key.strip_prefix('q')?.parse().ok()?;
+        // The `asks` stage gives the fields names of its own.
+        let number = key
+            .strip_prefix(RENAMED)
+            .or_else(|| key.strip_prefix('q'))?;
+        let at: usize = number.parse().ok()?;
         let (many, options) = match field["type"].as_str()? {
             "string" => (false, field["oneOf"].as_array()?),
             "array" => (true, field["items"]["anyOf"].as_array()?),

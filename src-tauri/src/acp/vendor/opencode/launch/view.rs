@@ -91,35 +91,46 @@ pub(super) fn switch_to<'a>(method: &str, params: &'a Value) -> Option<&'a str> 
     }
 }
 
+/// Where the words after the context that leads `words` start.
+fn after_lead(words: &str) -> usize {
+    const GUARD: &str = "<<<END_TERMUL_READ_ONLY_GUARD>>>";
+    const DRAFT: &str = "\n\n---\n\n";
+    let mut at = 0;
+    loop {
+        let rest = &words[at..];
+        let end = if rest.starts_with("<<<TERMUL_READ_ONLY_GUARD>>>") {
+            rest.find(GUARD).map(|i| i + GUARD.len())
+        } else if rest.starts_with("# Conversation handoff\n\n")
+            || rest.trim_start().starts_with("# Agent Skills\n\n")
+        {
+            rest.find(DRAFT).map(|i| i + DRAFT.len())
+        } else {
+            None
+        };
+        match end {
+            Some(end) => at += end,
+            None => return at,
+        }
+    }
+}
+
 /// Make a prompt that starts with `/` plain text, so that OpenCode runs no
-/// command for it.
+/// command for it. A later stage may move context aside, so every block
+/// counts.
 pub(super) fn no_command(prompt: &mut Value) -> bool {
-    let Some(blocks) = prompt.as_array_mut() else {
-        return false;
-    };
-    for block in blocks.iter_mut() {
-        let audience = list(&block["annotations"], "audience");
-        let hidden = audience.len() == 1 && (audience[0] == "assistant" || audience[0] == "user");
-        if hidden {
-            continue;
-        }
-        if block["type"] == "resource" && block["resource"]["text"].is_string() {
-            return false;
-        }
+    let mut changed = false;
+    for block in prompt.as_array_mut().into_iter().flatten() {
         if block["type"] != "text" {
             continue;
         }
         let words = block["text"].as_str().unwrap_or_default();
-        let start = words.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
-        if start.is_empty() {
-            continue;
+        let (lead, rest) = words.split_at(after_lead(words));
+        let start = rest.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
+        if start.starts_with('/') {
+            // OpenCode trims white space, not this mark.
+            block["text"] = json!(format!("{lead}\u{200b}{rest}"));
+            changed = true;
         }
-        if !start.starts_with('/') {
-            return false;
-        }
-        // OpenCode trims white space, not this mark.
-        block["text"] = json!(format!("\u{200b}{words}"));
-        return true;
     }
-    false
+    changed
 }

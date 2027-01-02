@@ -375,7 +375,9 @@ fn a_custom_entry_that_runs_opencode_is_judged_as_opencode() {
     assert_eq!(rating("custom-reach-1", "plan"), Some(acts(NEVER_ASKS)));
     learn_agent("reach-live-2", &config("custom-reach-2", "/opt/wrapper"), Some("OpenCode"));
     assert!(runs_opencode("reach-live-2"));
-    assert_eq!(registry_id("custom-reach-2"), "opencode");
+    assert!(is_opencode("custom-reach-2"));
+    assert_eq!(start_reach("custom-reach-2"), Some(NEVER_ASKS));
+    assert_eq!(registry_id("custom-reach-2"), "custom-reach-2");
     forget_agent("reach-live-2");
     assert!(!runs_opencode("reach-live-2"));
     learn_agent("reach-live-3", &config("custom-reach-3", "/opt/other"), Some("Other"));

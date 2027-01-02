@@ -325,8 +325,7 @@ impl ToolPolicies {
         let paths = paths_of(tool_call, seen);
         let name = claude_tool_name(tool_call.meta.as_ref())
             .or_else(|| seen.and_then(|s| s.name.as_deref()));
-        let judged = opencode::noted(tool_call.meta.as_ref())
-            .map(|noted| opencode::judge(&policy.allowlist, root, tool_call, noted, &paths));
+        let judged = opencode::judged(session_id, &policy.allowlist, root, tool_call, &paths);
         let (kind, permitted) = if let Some(judged) = judged {
             judged
         } else if name == Some(SUBAGENT_TOOL) {

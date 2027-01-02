@@ -2,12 +2,15 @@ use agent_client_protocol::v1::schema::PermissionOption;
 use serde_json::json;
 
 use super::super::ToolPolicies;
+use crate::acp::vendor::opencode::safety::Shared;
 use super::*;
 
 struct Fixture {
     _dir: tempfile::TempDir,
     root: PathBuf,
     home: PathBuf,
+    session: String,
+    _shared: Shared,
     policies: ToolPolicies,
 }
 
@@ -29,8 +32,11 @@ impl Fixture {
         std::fs::create_dir_all(&root).unwrap();
         std::fs::create_dir_all(&home).unwrap();
         let mut policies = ToolPolicies::default();
-        policies.set("s".into(), ToolAllowlist::new(kinds.iter().copied()).with_subagents());
-        Self { _dir: dir, root, home, policies }
+        let session = uuid::Uuid::new_v4().to_string();
+        policies.set(session.clone(), ToolAllowlist::new(kinds.iter().copied()).with_subagents());
+        let shared = Shared::new(&session);
+        shared.hold(&session, Reach { home: Some(home.clone()), servers: vec!["gh_".into()] });
+        Self { _dir: dir, root, home, session, _shared: shared, policies }
     }
 
     fn allows(&self, name: &str, kind: &str, input: Value) -> bool {
@@ -42,7 +48,7 @@ impl Fixture {
             .collect();
         let call: ToolCallUpdate = serde_json::from_value(json!({
             "toolCallId": "t", "kind": kind, "rawInput": input, "locations": locations,
-            "_meta": { TOOL_META: { "name": name, "home": self.home, "servers": ["gh_"] } }
+            "_meta": { TOOL_META: { "name": name } }
         }))
         .unwrap();
         let options: Vec<PermissionOption> = serde_json::from_value(json!([
@@ -50,7 +56,7 @@ impl Fixture {
             { "optionId": "reject", "kind": "reject_once", "name": "Reject" }
         ]))
         .unwrap();
-        self.policies.answer("s", Some(&self.root), &call, &options).unwrap().allowed
+        self.policies.answer(&self.session, Some(&self.root), &call, &options).unwrap().allowed
     }
 }
 

@@ -326,6 +326,13 @@ fn forms_become_questions_and_answers_go_back() {
     questions[0].fill(&json!({ "answers": ["C"], "free_text": "D" }), &mut content);
     questions[1].fill(&json!({ "answers": [], "free_text": "so" }), &mut content);
     assert_eq!(Value::Object(content), json!({ "q2": ["c"], "q2_custom": "D", "q10_custom": "so" }));
+    let renamed = json!({ "mode": "form", "requestedSchema": { "required": [], "properties": {
+        "troupe_oc_q000": { "type": "array", "title": "Free", "description": "Why?", "items": { "anyOf": [] } },
+        "troupe_oc_q000_custom": { "type": "string" }
+    } } });
+    let mut content = serde_json::Map::new();
+    questions::read(&renamed).unwrap()[0].fill(&json!({ "answers": [], "free_text": "so" }), &mut content);
+    assert_eq!(Value::Object(content), json!({ "troupe_oc_q000_custom": "so" }));
     let consent = json!({ "mode": "form", "requestedSchema": { "required": ["choice"], "properties": { "choice": { "type": "string", "oneOf": [] } } } });
     assert!(questions::read(&consent).is_none());
 }
