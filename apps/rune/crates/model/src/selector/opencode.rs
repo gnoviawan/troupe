@@ -199,26 +199,18 @@ pub fn project(mut p: PanelProjection, inp: &PanelInputs<'_>, source: &Source<'_
             *own = search(inp.model_option.map(catalog_models).unwrap_or_default(), query, &(source.recent)(id));
         }
         if !theirs.is_empty() {
-            let mut kept = std::mem::take(others);
-            let mut done = Vec::new();
+            let kept = std::mem::take(others);
             for tab in &p.all_tabs {
                 let id = &tab.config_id;
                 if theirs.contains(id) {
-                    if done.contains(&id) {
-                        continue;
-                    }
-                    done.push(id);
                     if let Some(catalog) = (inp.known_catalog)(id) {
                         let hits = search(catalog.options, query, &(source.recent)(id));
                         others.extend(hits.into_iter().map(|model| ModelHit { config_id: id.clone(), model }));
                     }
                 } else {
-                    let (now, rest) = kept.into_iter().partition(|hit| hit.config_id == *id);
-                    others.extend(now);
-                    kept = rest;
+                    others.extend(kept.iter().filter(|hit| hit.config_id == *id).cloned());
                 }
             }
-            others.extend(kept);
         }
         *count = own.len() + others.len() + agents.len();
         p.list = list_sections(

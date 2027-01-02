@@ -8,7 +8,7 @@ const OC: &str = "acp-registry:opencode";
 const OTHER: &str = "acp-registry:codex-acp";
 
 fn stored(id: &str) -> StoredConfig {
-    StoredConfig::from_value(&json!({ "id": id, "configId": id, "name": id, "command": "x", "args": [] })).unwrap()
+    StoredConfig::from_value(&json!({ "id": id, "configId": id, "templateId": id.trim_start_matches("acp-registry:"), "name": id, "command": "x", "args": [] })).unwrap()
 }
 
 fn ready(id: &str) -> SupportedEntry {
@@ -42,7 +42,7 @@ fn panel(current: &str, ui: &PanelUiState, recent: &[&str]) -> PanelProjection {
     let configs = [stored(OC), stored(OTHER)];
     let of = |id: &str| if id == OC { catalog() } else { vec![model("gpt", "GPT Five Mini")] };
     let option = json!({ "id": "model", "options": of(current) });
-    let known = |id: &str| Some(ModelCatalog { id: "model".into(), source: CatalogSource::Config, options: of(id), current_value: None });
+    let known = |id: &str| (id == OC || id == OTHER).then(|| ModelCatalog { id: "model".into(), source: CatalogSource::Config, options: of(id), current_value: None });
     let inp = PanelInputs {
         ui,
         is_draft: false,
