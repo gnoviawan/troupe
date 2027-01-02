@@ -69,6 +69,16 @@ pub fn offered<'a>(hold: Option<&'a Held>, session: Option<&Session>) -> Option<
     Some(&hold.text)
 }
 
+/// The app setting that turns suggestions off (#3010). The host reads it when an agent starts.
+/// It has no entry in the defaults, which are React's: absent means on.
+pub const SETTING: &str = "promptSuggestions";
+
+/// Whether the user wants suggestions.
+#[must_use]
+pub fn enabled(settings: &crate::settings::State) -> bool {
+    settings.get(SETTING) != &serde_json::Value::Bool(false)
+}
+
 #[cfg(test)]
 #[path = "prompt_suggestion_tests.rs"]
 mod tests;

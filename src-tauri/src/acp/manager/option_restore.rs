@@ -3,8 +3,9 @@
 //! its effort) back before anyone prompts it, so a host move with no client
 //! watching keeps them too (#3503).
 //!
-//! What decides when the agent asks is not loosened here. Its mode is left
-//! alone, and an approval option comes back only where the chat asked more.
+//! What decides when the agent asks is not loosened here. Its mode is left to
+//! `mode_restore`, and an approval option comes back only where the chat asked
+//! more.
 //! What the agent has instead is recorded, for the checks that rely on it.
 
 use std::time::Duration;
@@ -28,20 +29,6 @@ const MAX_UNANSWERED: usize = 2;
 const RECORD_WAIT: Duration = Duration::from_secs(5);
 
 impl AcpManager {
-    /// The options the chat ran with, from its history. Read before a reopen:
-    /// the new agent's first report replaces them there.
-    pub(super) async fn saved_options(&self, session_id: &str) -> Vec<Value> {
-        let controls = self.controls_of(&SessionId(session_id.to_string())).await;
-        match controls
-            .ok()
-            .flatten()
-            .and_then(|controls| controls.config_options)
-        {
-            Some(Value::Array(options)) => options,
-            _ => Vec::new(),
-        }
-    }
-
     /// Set every value of `saved` the agent did not report in `outcome`, which
     /// then carries what the agent runs with. A value it no longer offers or
     /// refuses stays as the agent reports it.
@@ -243,7 +230,7 @@ fn runs_with(saved: &Value, reported: &Value) -> bool {
 }
 
 /// Whether `option` offers `value`; a select may group its values.
-fn offers(option: &Value, value: &Value) -> bool {
+pub(super) fn offers(option: &Value, value: &Value) -> bool {
     if value.is_boolean() {
         return option.get("currentValue").is_some_and(Value::is_boolean);
     }

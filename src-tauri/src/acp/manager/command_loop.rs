@@ -84,8 +84,8 @@ pub(super) async fn run_command_loop(
     if profile.native_subagents {
         log::info!("[acp] agent {agent_id}: advertising native subagent sessions");
     }
-    log::info!("[acp] agent {agent_id}: advertising prompt suggestions");
-    let init_message = match initialize_message(&init_request, profile.native_subagents) {
+    let suggestions = super::prompt_suggestions::enabled_for(&agent_id);
+    let init_message = match initialize_message_with(&init_request, profile.native_subagents, suggestions) {
         Ok(message) => message,
         Err(error) => {
             let _ = init_tx.send(Err(InitFailure {
@@ -166,6 +166,7 @@ pub(super) async fn run_command_loop(
             if crate::acp::subagents::native_prompt::sends_no_usage(agent_name) {
                 driver_state.lock().subagent_records().set_no_native_usage();
             }
+            super::claude_setup::note_agent(&driver_state, &profile, agent_name);
 
             spawned.store(true, Ordering::Release);
             let _ = init_tx.send(Ok(InitOutcome {
@@ -234,6 +235,7 @@ pub(super) async fn run_command_loop(
                 started_by,
                 quota_probe,
                 ask_rules,
+                initial,
                 reply,
             } => {
                 let slot = reply_slot(reply);
@@ -261,7 +263,7 @@ pub(super) async fn run_command_loop(
                     log::debug!(
                         "[acp] {req_agent_id} session/new sent, awaiting reply (timeout {timeout:?})"
                     );
-                    match tokio::time::timeout(timeout, send_briefed(&req_cx, request, briefing.as_ref()))
+                    match tokio::time::timeout(timeout, super::initial_options::send_with_options(&req_cx, request, briefing.as_ref(), &initial))
                         .await
                     {
                         Ok(Ok(sent)) => {
@@ -610,6 +612,7 @@ pub(super) async fn run_command_loop(
                         .and_then(|servers| Briefing::of(channel, servers))
                         .filter(|_| child_origin.is_none());
                     let import_request = KeptRequest::new();
+                    let initial = mark.as_ref().map(|mark| mark.initial().clone()).unwrap_or_default();
                     let mut result = run_session_reopen_with_recovery(
                         ReopenRequest {
                             op: "session/load",
@@ -630,7 +633,7 @@ pub(super) async fn run_command_loop(
                             if let Some(meta) = session_meta(&profile, ask_rules, None) {
                                 request = request.meta(meta);
                             }
-                            let answer = send_briefed(&req_cx, request, briefing.as_ref());
+                            let answer = super::initial_options::send_with_options(&req_cx, request, briefing.as_ref(), &initial);
                             let answer = reopen_reservation.unless_closed(answer);
                             // Only an import outlives its limit.
                             if import_history {
@@ -924,7 +927,7 @@ pub(super) async fn run_command_loop(
                             if let Some(meta) = session_meta(&profile, ask_rules, None) {
                                 request = request.meta(meta);
                             }
-                            let answer = send_briefed(&req_cx, request, briefing.as_ref());
+                            let answer = super::initial_options::send_with_options(&req_cx, request, briefing.as_ref(), mark.initial());
                             reopen_reservation.unless_closed(answer)
                         },
                     )
@@ -1210,6 +1213,7 @@ pub(super) async fn run_command_loop(
                             crate::logging::redact_session_id(&log_session.0)
                         );
                     }
+                    super::claude_commands::arrange_prompt(&turn_state, &session_id.0, &mut content).await;
                     let prompt_request = PromptRequest::new(&session_id, content);
                     let mut finished_turn = None;
                     let outcome: Result<StopReason, events::AcpErrorDetail> = race_turn(
@@ -1355,6 +1359,9 @@ pub(super) async fn run_command_loop(
                         turn_plan_server.cancel_asks_for_session(&session_id.0);
                         super::child_requests::cancel_turn_permissions(&turn_state, &session_id.0, ended).await;
                     }
+                    let lost = super::lost_session::LostSession::of(
+                        &turn_state, turn_persistence.as_ref(), &session_id.0, turn_number, &outcome,
+                    );
                     let pending =
                         turn_state.lock().finish_ended_turn(&session_id.0, ended);
                     let Some(pending) = pending else {
@@ -1477,6 +1484,12 @@ pub(super) async fn run_command_loop(
                             // A provider failure keeps its stable tag so the
                             // reply carries the code the error event already has.
                             let message = crate::acp::provider_errors::tag_provider_error(&detail);
+                            let holder = super::lost_session::Holder {
+                                cx: &turn_cx, state: &turn_state, persistence: turn_persistence.as_ref(),
+                                plan_server: &turn_plan_server, sinks: &turn_sinks,
+                                agent_id: &turn_agent_id, session_id: &session_id,
+                            };
+                            let message = super::lost_session::release(lost, holder, message).await;
                             if !is_ephemeral {
                                 if let Some(persistence) = &turn_persistence {
                                     if let Err(error) =
@@ -2480,15 +2493,26 @@ pub(super) fn send_reply<T>(slot: &ReplySlot<T>, value: Result<T, String>) {
 /// Typed initialize plus the capabilities set as raw JSON: Codex gateway
 /// auth, prompt suggestions, and (verified Claude and Codex adapters) native
 /// subagent sessions.
+#[cfg(test)]
 pub(super) fn initialize_message(
     request: &InitializeRequest,
     native_subagents: bool,
+) -> Result<UntypedMessage, String> {
+    initialize_message_with(request, native_subagents, true)
+}
+
+pub(super) fn initialize_message_with(
+    request: &InitializeRequest,
+    native_subagents: bool,
+    prompt_suggestions: bool,
 ) -> Result<UntypedMessage, String> {
     let mut value = serde_json::to_value(request).map_err(|error| error.to_string())?;
     if native_subagents {
         super::native_subagents::advertise_subagents(&mut value);
     }
-    super::prompt_suggestions::advertise_prompt_suggestions(&mut value);
+    if prompt_suggestions {
+        super::prompt_suggestions::advertise_prompt_suggestions(&mut value);
+    }
     if let Some(auth) = value
         .get_mut("clientCapabilities")
         .and_then(|caps| caps.get_mut("auth"))

@@ -34,6 +34,7 @@ mod ask_rules;
 mod background_commands;
 mod briefings;
 pub(crate) mod child_requests;
+mod claude_protocol;
 mod commands;
 mod inherited_approval;
 mod drained;
@@ -209,6 +210,7 @@ pub(crate) struct DriverState {
     /// repeat is dropped before it takes a seq. Forgotten when a replay
     /// window opens (load/resume) and in `remove_session_root`.
     last_commands: commands::LastCommands,
+    claude: claude_protocol::ClaudeProtocol,
     /// Native subagent child sessions and the chat each one belongs to.
     subagents: subagents::SubagentRoutes,
     child_requests: child_requests::ChildRequests,
@@ -740,6 +742,7 @@ impl DriverState {
         self.promotable_sessions.remove(session_id);
         self.tool_policies.forget(session_id);
         self.last_commands.forget(session_id);
+        self.claude.forget(session_id);
         for child in self.subagents.forget_root(session_id) {
             self.tool_policies.forget_crew(&child);
             self.inherited_calls.forget(&child);
@@ -760,6 +763,7 @@ impl DriverState {
         session_id: &str,
         commands: &[AvailableCommand],
     ) -> bool {
+        self.claude.note_commands(session_id, commands);
         self.last_commands.is_repeat(session_id, commands)
     }
 
