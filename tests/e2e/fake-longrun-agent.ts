@@ -158,6 +158,11 @@
  * `crew_routine_propose` with a routine of that name, Fridays at 17:00, says
  * that it waits under the answer, and ends the turn.
  *
+ * `[TEAM:<name>,<name>]` or `[TEAM:<name>,<name>:<group>]` (only in a crew member's
+ * chat): calls the host's `crew_team_propose` with these people and a group that the
+ * member leads, and ends the turn. The turn after the user's yes needs no marker. See
+ * `fake-team-turns.ts`.
+ *
  * `[REMEMBER:<words>]`: appends `<words>` as a note to `MEMORY.md` in the
  * session's folder, as a crew member's own tools would, and ends the turn.
  *
@@ -194,6 +199,7 @@ import { type CrewTurn, crewTurn, hostBlocks, toldOf } from './fake-crew-turns'
 import { type Choice, choiceOf, heardAs, PASS, reactsWith } from './fake-group-turns'
 import { madeTurn, writeLikeClaude } from './fake-made-turns'
 import { phoneTurn } from './fake-phone-turns'
+import { afterTheYes, teamSays, teamTurn } from './fake-team-turns'
 
 type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue }
 interface JsonRpcMessage {
@@ -1779,6 +1785,17 @@ function handle(msg: JsonRpcMessage): void {
       const suggest = SUGGEST_MARKER.exec(promptText(p.prompt))
       if (suggest && id !== undefined) {
         void runSuggest(id, sessionId, suggest[1])
+        return
+      }
+      const team = teamTurn(promptText(p.prompt))
+      if (team && id !== undefined) {
+        void runTool(id, sessionId, 'crew_team_propose', team, teamSays)
+        return
+      }
+      const teamIsMade = afterTheYes(promptText(p.prompt), whole)
+      if (teamIsMade !== null) {
+        sayText(sessionId, teamIsMade)
+        respond(id, { stopReason: 'end_turn' })
         return
       }
       const remember = REMEMBER_MARKER.exec(promptText(p.prompt))
