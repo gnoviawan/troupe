@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use parking_lot::Mutex;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use troupe_protocol::ws::CrewFolder;
 
 use super::place::{Place, PlaceChat};
@@ -103,6 +103,8 @@ pub struct RetainedChat {
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub avatar: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<String>,
     /// When it was let go (epoch ms).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub left_at: Option<u64>,
@@ -151,6 +153,10 @@ pub struct CrewMember {
     /// An asset key, not a path or URL.
     #[serde(default)]
     pub avatar: Option<String>,
+    /// The mark of the member's own picture ([`super::pictures`]), which is
+    /// shown instead of `avatar`. An older host drops it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<String>,
     /// The job title, e.g. "Customer care".
     #[serde(default)]
     pub title: String,
@@ -190,6 +196,44 @@ pub struct CrewMember {
     /// Epoch ms. Host-owned: set on the first upsert, kept after.
     #[serde(default)]
     pub created_at: u64,
+}
+
+/// A member as a client sends it: one that an older client does not know keeps
+/// its stored value.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CrewMemberEdit {
+    #[serde(flatten)]
+    pub member: CrewMember,
+    /// `None` when the client did not say. `null` takes the picture away.
+    #[serde(default, deserialize_with = "said")]
+    pub picture: Option<Option<String>>,
+}
+
+fn said<'de, D: Deserializer<'de>>(value: D) -> Result<Option<Option<String>>, D::Error> {
+    Option::deserialize(value).map(Some)
+}
+
+impl CrewMemberEdit {
+    /// The member to store over `stored`.
+    #[must_use]
+    pub fn over(self, stored: Option<&CrewMember>) -> CrewMember {
+        CrewMember {
+            picture: self
+                .picture
+                .unwrap_or_else(|| stored.and_then(|member| member.picture.clone())),
+            ..self.member
+        }
+    }
+}
+
+impl From<CrewMember> for CrewMemberEdit {
+    fn from(member: CrewMember) -> Self {
+        Self {
+            picture: Some(member.picture.clone()),
+            member,
+        }
+    }
 }
 
 /// Who answers a message that names nobody, in a group with a lead. A word that
@@ -419,6 +463,8 @@ pub enum CrewError {
     },
     UnknownMember(String),
     UnknownGroup(String),
+    /// No picture with that mark is stored here.
+    UnknownPicture,
     /// The group is no longer at the revision the edit was made over.
     RevisionConflict {
         current: u64,
@@ -444,6 +490,7 @@ impl std::fmt::Display for CrewError {
             Self::TooLarge { what, limit } => write!(f, "{what} is over the limit of {limit}"),
             Self::UnknownMember(id) => write!(f, "no crew member is named {id}"),
             Self::UnknownGroup(id) => write!(f, "no crew group is named {id}"),
+            Self::UnknownPicture => f.write_str("the picture is not stored here"),
             Self::RevisionConflict { current } => write!(
                 f,
                 "the group changed since it was read: it is at revision {current}"
@@ -463,7 +510,7 @@ impl CrewError {
     pub const fn code(&self) -> &'static str {
         match self {
             Self::Invalid(_) | Self::TooLarge { .. } => "VALIDATION_ERROR",
-            Self::UnknownMember(_) | Self::UnknownGroup(_) => "not_found",
+            Self::UnknownMember(_) | Self::UnknownGroup(_) | Self::UnknownPicture => "not_found",
             Self::RevisionConflict { .. } => "REVISION_CONFLICT",
             Self::ReadOnly { .. } => "CREW_READ_ONLY",
             Self::Io(_) => "CREW_WRITE_FAILED",

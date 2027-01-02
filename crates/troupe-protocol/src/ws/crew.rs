@@ -79,6 +79,10 @@ pub struct CrewRetainedChat {
     /// The member's `avatar` when it was let go.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub avatar: Option<String>,
+    /// The mark of the member's own picture when it was let go
+    /// (`crew_picture_get`). Absent when it had none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<String>,
     /// When the member was let go (epoch ms). Absent when nothing tells it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub left_at: Option<u64>,

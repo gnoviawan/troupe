@@ -275,6 +275,9 @@ minisign-verify = "0.2"
 # the minisign `.pub` file text, base64-encoded) so `PublicKey::decode` can
 # parse the raw key the updater verifies against.
 base64 = "0.22"
+# A member's own picture (crew::pictures): decoded within bounds and written anew.
+# In the tree via figcraft-mcp and troupe-comu-engine.
+image = { version = "0.25", default-features = false, features = ["png"] }
 # Typed version comparison for the signed nightly channel check (updater_api).
 semver = "1"
 # SQLite for the agentation annotation service (issue #451, Epic 1).

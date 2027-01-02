@@ -18,6 +18,7 @@ pub(super) fn member(id: &str) -> CrewMember {
         id: id.to_string(),
         name: format!("Member {id}"),
         avatar: None,
+        picture: None,
         title: "Customer care".to_string(),
         brain: MemberBrain {
             agent_id: "claude-acp".to_string(),
