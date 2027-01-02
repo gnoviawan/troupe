@@ -74,7 +74,7 @@ fn codex_questions_fit_the_stepper() {
         description: Some("Which environment?".into()),
         options: options.iter().map(|o| ((*o).to_owned(), (*o).to_owned(), None)).collect(),
     };
-    let fields = [field("env", "enum", true, &["Prod"]), field("why", "multi-enum", true, &[]), field("env_custom", "string", false, &[]), field("why_custom", "string", false, &[])];
+    let fields = [field("env", "enum", true, &["Prod"]), field("why", "enum", true, &["Dev"]), field("env_custom", "string", false, &[]), field("why_custom", "string", false, &[])];
     let shape = question_shape(&fields).expect("a question batch");
     let mut form = Form::default();
     form.text("env").text = "mine".into();

@@ -9,11 +9,10 @@ use std::collections::HashMap;
 
 use serde_json::{json, Map, Value};
 
-use super::super::{ask, list, object, text};
+use super::super::{ask, list, text};
 
 const OTHER: &str = "None of the above";
 const OTHER_HINT: &str = "Provide a different answer in the note field.";
-const ALLOW_OTHER: &str = "cognition.ai/allowOther";
 
 /// One question on screen.
 struct Question {
@@ -38,13 +37,14 @@ fn is_note(field: &Value) -> bool {
     text(codex(field), "role") == Some("user_note")
 }
 
-/// Rewrite `params` of an `elicitation/create`. `None` leaves it as it came:
+/// Rewrite `params` of an `elicitation/create`. Questions keep their ids. `None` leaves it as it came:
 /// it is no question form of Codex, asks for a secret, or has nothing the
 /// stepper can show.
 pub(super) fn translate(params: &mut Value) -> Option<Asked> {
     if text(params, "mode") != Some("form") || !codex(params).is_object() {
         return None;
     }
+    let later = text(codex(params), "delivery") == Some("async");
     let fields = params["requestedSchema"]["properties"].as_object()?;
     if fields
         .values()
@@ -89,24 +89,30 @@ pub(super) fn translate(params: &mut Value) -> Option<Asked> {
                 "description": about.unwrap_or_default() }));
         }
         let prompt = text(field, "title").unwrap_or(id);
-        let header = text(field, "description").unwrap_or(prompt);
-        let mut out = json!({ "title": header, "description": prompt, "_meta": field["_meta"] });
+        let mut out = json!({ "title": prompt, "_meta": field["_meta"] });
+        // Readers join both, so the text stands in one of them only.
+        if let Some(header) = text(field, "description").filter(|h| *h != prompt) {
+            out["title"] = json!(header);
+            out["description"] = json!(prompt);
+        }
         if choices.is_empty() {
-            if note.is_some() || field.get("oneOf").is_some() || field.get("enum").is_some() {
+            // Only the card of async questions takes a question without choices.
+            if !later
+                || note.is_some()
+                || field.get("oneOf").is_some()
+                || field.get("enum").is_some()
+            {
                 return None;
             }
-            out["type"] = json!("array");
-            out["items"] = json!({ "type": "string", "enum": [] });
+            out["type"] = json!("string");
         } else {
             out["type"] = json!("string");
             out["oneOf"] = Value::Array(options);
         }
         shown.insert(id.clone(), out);
-        if note.is_some() || choices.is_empty() {
-            let mut other = json!({ "type": "string", "title": "Other" });
-            if let Some(note) = &note {
-                other["_meta"] = fields[note]["_meta"].clone();
-            }
+        if let Some(note) = &note {
+            let other =
+                json!({ "type": "string", "title": "Other", "_meta": fields[note]["_meta"] });
             shown.insert(custom(id), other);
         }
         questions.push(Question {
@@ -118,20 +124,7 @@ pub(super) fn translate(params: &mut Value) -> Option<Asked> {
     if questions.iter().all(|q| q.choices.is_empty()) {
         return None;
     }
-    // The host shows a question without choices only when every question of
-    // the form takes an own answer.
-    let open = questions.iter().any(|q| q.choices.is_empty());
-    if open
-        && questions
-            .iter()
-            .any(|q| !q.choices.is_empty() && q.note.is_none())
-    {
-        return None;
-    }
     params["requestedSchema"]["properties"] = Value::Object(shown);
-    if open {
-        object(params, "_meta").insert(ALLOW_OTHER.into(), json!(true));
-    }
     log::info!(
         "[acp-vendor] {} codex question(s) shown in the stepper",
         questions.len()
@@ -163,16 +156,12 @@ impl Asked {
         else {
             return;
         };
+        // An empty answer stays empty: the host closes an async form so.
         for question in self.0 {
-            let picked = words(content.remove(&question.id));
             if question.choices.is_empty() {
-                let said = words(content.remove(&custom(&question.id)));
-                let said = if said.is_empty() { picked } else { said };
-                if !said.is_empty() {
-                    content.insert(question.id, json!(said.join("\n")));
-                }
                 continue;
             }
+            let picked = words(content.remove(&question.id));
             let Some(note) = question.note else {
                 if let Some(pick) = picked.into_iter().next() {
                     content.insert(question.id, json!(pick));

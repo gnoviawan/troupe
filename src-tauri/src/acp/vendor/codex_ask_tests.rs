@@ -138,15 +138,27 @@ fn async_questions_keep_their_delivery() {
     params["_meta"] = json!({ "codex": { "delivery": "async" } });
     let before = params.clone();
     translate(&mut params).unwrap();
-    assert_eq!(params["_meta"]["codex"]["delivery"], "async");
+    assert_eq!(params["_meta"], before["_meta"]);
     let fields = fields(&params);
-    assert_eq!(fields.len(), 4);
-    assert_eq!(fields[0].description.as_deref(), Some("Which?"));
-    assert_eq!(fields[2].kind, "multi-enum");
+    let seen: Vec<_> = fields
+        .iter()
+        .map(|f| (f.name.as_str(), f.kind.as_str()))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            ("question_0", "enum"),
+            ("question_0_custom", "string"),
+            ("question_1", "string")
+        ]
+    );
+    assert_eq!(fields[0].title.as_deref(), Some("Which?"));
+    assert_eq!(fields[0].description, None);
+    assert_eq!(answered(before.clone(), json!({})), json!({}));
     assert_eq!(
         answered(
             before,
-            json!({ "question_0": "Dev", "question_1_custom": "because" })
+            json!({ "question_0": "Dev", "question_1": "because" })
         ),
         json!({ "question_0": "Dev", "question_1": "because" })
     );
@@ -172,9 +184,8 @@ fn forms_the_stepper_should_not_take_stay() {
     untouched(secret_note);
 
     untouched(form(json!({ "a": free("Why?") })));
-    untouched(form(
-        json!({ "a": free("Why?"), "b": question("H", "Q?", false) }),
-    ));
+    untouched(form(json!({ "a": free("Why?"),
+        "b": question("H", "Q?", true), "b_note": note("b") })));
     untouched(form(
         json!({ "a": question("H", "Q?", false), "a_custom": question("H", "R?", false) }),
     ));
