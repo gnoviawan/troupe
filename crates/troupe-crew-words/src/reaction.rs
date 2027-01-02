@@ -2,10 +2,14 @@
 //! not while it is being written: [`pass`](crate::pass) takes it out of every reply it reads.
 //!
 //! It counts at the start of a reply and at its end, where an AI writes it by mistake, and only with
-//! one emoji ([`emoji::one`]) in it. Anywhere else, and with anything else in it, it is only left out.
-//! Like the word to pass it is read in every form that an AI gives it: in capitals, with spaces in it,
-//! in backticks, as `&lt;react 👍/&gt;`, in a block of code, as `<react>👍</react>` or
+//! one emoji in it: [`emoji::one`], or a name of one that AIs write. Between words, and with two emoji
+//! or none, it is only left out. Like the word to pass it is read in every form that an AI gives it: in
+//! capitals, with spaces in it, in backticks, as `&lt;react 👍/&gt;`, as `<react>👍</react>` or
 //! `<react emoji="👍"/>`.
+//!
+//! "React" is also a word that people write about, so words are never a sign: not `<React>`, not
+//! `Props<React>`, not "Svelte < React". A sign stands on one line. In a block of code there is none,
+//! unless the block is the whole reply, as some AIs send it, or begins with the sign and the reply too.
 
 use crate::emoji;
 use crate::pass::{AROUND, Named, begins, closes, is_fence, named, opens_block, says_nothing};
@@ -13,8 +17,28 @@ use crate::pass::{AROUND, Named, begins, closes, is_fence, named, opens_block, s
 /// How a member writes it, with the emoji of its choice.
 pub const SIGN: &str = "<react 👍/>";
 
-/// How much may stand in a sign, in bytes. What goes on for longer is none.
-const MOST_INSIDE: usize = 160;
+/// What an AI may call the emoji in a sign, as in `<react emoji="👍"/>`.
+const CALLED: [&str; 4] = ["emoji", "reaction", "value", "with"];
+
+/// The names that AIs write in place of an emoji, also between colons.
+const NAMES: [(&str, &str); 16] = [
+    ("+1", "👍"),
+    ("thumbsup", "👍"),
+    ("thumbs_up", "👍"),
+    ("heart", "❤\u{FE0F}"),
+    ("tada", "🎉"),
+    ("pray", "🙏"),
+    ("clap", "👏"),
+    ("fire", "🔥"),
+    ("rocket", "🚀"),
+    ("eyes", "👀"),
+    ("ok_hand", "👌"),
+    ("white_check_mark", "✅"),
+    ("smile", "😄"),
+    ("wave", "👋"),
+    ("raised_hands", "🙌"),
+    ("muscle", "💪"),
+];
 
 /// The marks that may stand around a sign, and how they end.
 const PAIRS: [(char, char); 7] = [
@@ -31,6 +55,8 @@ const PAIRS: [(char, char); 7] = [
 pub(crate) struct Taken {
     pub(crate) emoji: Option<String>,
     pub(crate) text: String,
+    /// Where the first one begins in the reply.
+    pub(crate) at: usize,
 }
 
 /// Takes the signs out of `reply`. `None` when it has none. While more of it comes (`is_open`) the text
@@ -41,20 +67,33 @@ pub(crate) fn take(reply: &str, is_open: bool) -> Option<Taken> {
     // The emoji that count when nothing is said after them, with where they stood.
     let mut at_end: Vec<(usize, String)> = Vec::new();
     let mut rest = reply;
-    let mut has_sign = false;
+    let mut begins_at = None;
     while let Some((before, sign)) = next_sign(rest, is_open) {
-        has_sign = true;
         text.push_str(&rest[..before]);
-        let Sign::Whole { len, emoji } = sign else {
+        rest = &rest[before..];
+        let after = &rest[sign.len..];
+        let stands = stands(&sign, &text, after, begins_at.is_some(), is_open);
+        if let Stands::No = stands {
+            // It begins with a `<` or a `&`.
+            text.push_str(&rest[..1]);
+            rest = &rest[1..];
+            continue;
+        }
+        let at = *begins_at.get_or_insert(text.len());
+        if let Stands::NotKnown = stands {
             hold(&mut text);
-            return Some(Taken { emoji: first, text });
-        };
+            return Some(Taken {
+                emoji: first,
+                text,
+                at,
+            });
+        }
         let is_start = says_nothing(&text);
-        let after = close_gap(&mut text, &rest[before + len..], is_open);
+        let after = close_gap(&mut text, after, is_open);
         for (at, _) in &mut at_end {
             *at = text.len().min(*at);
         }
-        if let Some(emoji) = emoji {
+        if let Some(emoji) = sign.emoji {
             if is_start {
                 first.get_or_insert(emoji);
             } else {
@@ -63,35 +102,119 @@ pub(crate) fn take(reply: &str, is_open: bool) -> Option<Taken> {
         }
         let Some(after) = after else {
             hold(&mut text);
-            return Some(Taken { emoji: first, text });
+            return Some(Taken {
+                emoji: first,
+                text,
+                at,
+            });
         };
         rest = after;
     }
-    if !has_sign {
-        return None;
-    }
+    let at = begins_at?;
     text.push_str(rest);
     let is_last = |(at, _): &(usize, String)| !is_open && says_nothing(&text[*at..]);
     let last = at_end.into_iter().find(is_last).map(|(_, emoji)| emoji);
     Some(Taken {
         emoji: first.or(last),
         text,
+        at,
     })
 }
 
-/// Whether a sign begins where `text` does, or can still begin there.
-pub(crate) fn may_begin(text: &str) -> bool {
-    sign_at(text, true).is_some()
+/// What has the form of a sign.
+struct Sign {
+    len: usize,
+    /// What counts of it.
+    emoji: Option<String>,
+    form: Form,
+    /// The text goes on after it. Else more of it can still come.
+    is_whole: bool,
 }
 
-enum Sign {
-    /// So many bytes long, and what counts of it.
-    Whole { len: usize, emoji: Option<String> },
-    /// The text ends before that is known.
-    MayBecome,
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Form {
+    /// It has an emoji, and its end.
+    Clear,
+    /// It lacks one of them. Words may stand there so, for something else.
+    Bare,
+    /// `</react>`, left over from `<react 👍></react>`.
+    End,
 }
 
-/// The next sign in `text`, with where it begins.
+impl Sign {
+    fn whole(len: usize, emoji: Option<String>, form: Form) -> Option<Self> {
+        Some(Self {
+            len,
+            emoji,
+            form,
+            is_whole: true,
+        })
+    }
+
+    /// `text` ends in it.
+    fn begun(text: &str, form: Form) -> Option<Self> {
+        Some(Self {
+            len: text.len(),
+            emoji: None,
+            form,
+            is_whole: false,
+        })
+    }
+}
+
+/// Whether what has the form of a sign is one where it stands.
+enum Stands {
+    Yes,
+    No,
+    /// What comes next decides.
+    NotKnown,
+}
+
+/// Whether `sign` is one between `before` and `after`. `has_sign` says that another one came before.
+fn stands(sign: &Sign, before: &str, after: &str, has_sign: bool, is_open: bool) -> Stands {
+    let is_growing = is_open && !sign.is_whole;
+    let may_stand = match sign.form {
+        Form::Clear => true,
+        Form::Bare => is_growing || says_nothing(before.rsplit('\n').next().unwrap_or_default()),
+        Form::End => has_sign,
+    };
+    if !may_stand {
+        return Stands::No;
+    }
+    let block = block_around(before).filter(|_| !says_nothing(before));
+    match block {
+        None if is_growing => Stands::NotKnown,
+        None => Stands::Yes,
+        Some(block) if !says_nothing(&before[..block]) => Stands::No,
+        // The reply begins with this block.
+        Some(_) => match is_said_after_block(after) {
+            true => Stands::No,
+            false if is_open => Stands::NotKnown,
+            false => Stands::Yes,
+        },
+    }
+}
+
+/// Where the block of code begins that is still open at the end of `text`.
+fn block_around(text: &str) -> Option<usize> {
+    let mut open = None;
+    let mut at = 0;
+    for line in text.split_inclusive('\n') {
+        if is_fence(line) {
+            open = open.is_none().then_some(at);
+        }
+        at += line.len();
+    }
+    open
+}
+
+/// Whether the block of code that goes on in `text` ends there, with words behind it.
+fn is_said_after_block(text: &str) -> bool {
+    let mut lines = text.split_inclusive('\n');
+    lines.any(is_fence) && !says_nothing(&lines.collect::<String>())
+}
+
+/// The next thing in `text` with the form of a sign, and where it begins.
 fn next_sign(text: &str, is_open: bool) -> Option<(usize, Sign)> {
     begins(text).find_map(|at| Some((at, sign_at(&text[at..], is_open)?)))
 }
@@ -99,98 +222,129 @@ fn next_sign(text: &str, is_open: bool) -> Option<(usize, Sign)> {
 fn sign_at(text: &str, is_open: bool) -> Option<Sign> {
     let begin = match named(text, "react") {
         Named::Ends(at) => at,
-        Named::MayBecome => return is_open.then_some(Sign::MayBecome),
-        // Left over from `<react 👍></react>`.
+        Named::MayBecome => return Sign::begun(text, Form::Bare).filter(|_| is_open),
         Named::Other => return end_at(text, is_open),
     };
-    let inside = &text[begin..];
-    match inside.chars().next() {
-        None if is_open => return Some(Sign::MayBecome),
-        // The name of something else, such as `<React.Fragment>`.
-        Some(c) if c.is_alphanumeric() || matches!(c, '-' | '_' | '.') => return None,
-        _ => {}
-    }
-    let end = inside
-        .char_indices()
-        .take_while(|(at, _)| *at < MOST_INSIDE)
-        .find_map(|(at, _)| Some((at, closes(&inside[at..])?)));
-    let Some((end, close)) = end else {
-        if is_open && inside.len() < MOST_INSIDE {
-            return Some(Sign::MayBecome);
-        }
-        // It never ends. The words after it are for the person.
-        let word = inside.split_whitespace().next().unwrap_or_default();
-        let is_part = emoji::one(value(word)).is_some();
-        let word = if is_part {
-            inside.find(word).unwrap_or(0) + word.len()
-        } else {
-            0
-        };
-        return Some(Sign::Whole {
-            len: begin + word,
-            emoji: None,
-        });
+    let mut at = begin + marks(&text[begin..]);
+    let word_at = |at: usize| {
+        let word = word(&text[at..]);
+        let end = at + word.len();
+        (word, end, end + marks(&text[end..]))
     };
-    let len = begin + end + close;
-    let inside = &inside[..end];
-    if !inside.trim().is_empty() {
-        return Some(Sign::Whole {
-            len,
-            emoji: emoji::one(value(inside)),
-        });
+    if at > begin {
+        let (name, end, next) = word_at(at);
+        let is_called = CALLED.iter().any(|one| one.eq_ignore_ascii_case(name));
+        if is_called && text[end..next].contains(['=', ':']) {
+            at = next;
+        }
+        let (word, _, next) = word_at(at);
+        let named = NAMES.iter().find(|(name, _)| *name == word);
+        if let Some(((_, emoji), close)) = named.zip(closes(&text[next..])) {
+            return Sign::whole(next + close, Some((*emoji).to_string()), Form::Clear);
+        }
+        if !word.is_empty() {
+            let begins = |name: &str| name.starts_with(&word.to_ascii_lowercase());
+            let mut names = CALLED.into_iter().chain(NAMES.map(|(name, _)| name));
+            let may_become = is_open && may_close(&text[next..]) && names.any(begins);
+            return Sign::begun(text, Form::Bare).filter(|_| may_become);
+        }
+    }
+    let (drawn, rest) = drawn(&text[at..]);
+    let has_emoji = !drawn.is_empty();
+    let is_as_told = matches!(&text[..begin], "<react" | "&lt;react");
+    let end = text.len() - rest.len();
+    let Some(close) = closes(rest) else {
+        return if may_close(rest) {
+            Sign::begun(text, Form::Bare).filter(|_| is_open || has_emoji || is_as_told)
+        } else if has_emoji {
+            // It never ends. The words after it are for the person.
+            Sign::whole(at + drawn.len(), None, Form::Bare)
+        } else {
+            None
+        };
+    };
+    let len = end + close;
+    if has_emoji {
+        return Sign::whole(len, emoji::one(drawn), Form::Clear);
+    }
+    if !is_as_told {
+        return None;
+    }
+    if text[begin..end].contains('/') {
+        return Sign::whole(len, None, Form::Bare);
     }
     // `<react>`, with the emoji between it and its end.
-    let after = &text[len..];
-    let mut ends = begins(after).take_while(|at| *at < MOST_INSIDE);
-    let end = ends.find_map(|at| Some((at, end_at(&after[at..], is_open)?)));
-    Some(match end {
-        Some((at, Sign::Whole { len: end, .. })) => Sign::Whole {
-            len: len + at + end,
-            emoji: emoji::one(value(&after[..at])),
-        },
-        Some((_, Sign::MayBecome)) => Sign::MayBecome,
-        None if is_open && after.len() < MOST_INSIDE => Sign::MayBecome,
-        None => Sign::Whole { len, emoji: None },
-    })
+    let (drawn, rest) = self::drawn(text[len..].trim_start_matches([' ', '\t']));
+    if is_open && rest.is_empty() {
+        return Sign::begun(text, Form::Bare);
+    }
+    if !drawn.is_empty() {
+        let begin = text.len() - rest.len();
+        match end_at(rest, is_open) {
+            Some(end) if end.is_whole => {
+                return Sign::whole(begin + end.len, emoji::one(drawn), Form::Clear);
+            }
+            Some(_) => return Sign::begun(text, Form::Bare),
+            None => {}
+        }
+    }
+    Sign::whole(len, None, Form::Bare)
 }
 
 /// `</react>` at the start of `text`.
 fn end_at(text: &str, is_open: bool) -> Option<Sign> {
     let begin = match named(text, "/react") {
         Named::Ends(at) => at,
-        Named::MayBecome => return is_open.then_some(Sign::MayBecome),
+        Named::MayBecome => return Sign::begun(text, Form::End).filter(|_| is_open),
         Named::Other => return None,
     };
     let rest = text[begin..].trim_start_matches([' ', '\t']);
-    let begin = text.len() - rest.len();
     match closes(rest) {
-        Some(close) => Some(Sign::Whole {
-            len: begin + close,
-            emoji: None,
-        }),
-        None if is_open && "&gt;".starts_with(rest) => Some(Sign::MayBecome),
-        None if rest.is_empty() => Some(Sign::Whole {
-            len: begin,
-            emoji: None,
-        }),
-        None => None,
+        Some(close) => Sign::whole(text.len() - rest.len() + close, None, Form::End),
+        None => Sign::begun(text, Form::End).filter(|_| may_close(rest)),
     }
 }
 
-/// What a sign has in it, without a name before it, as in `emoji="👍"`, and without quotes.
-fn value(inside: &str) -> &str {
-    let is_name = |name: &str| name.trim().chars().all(|c| c.is_ascii_alphabetic());
-    let named = inside
-        .split_once(['=', ':'])
-        .filter(|(name, _)| is_name(name));
-    let value = named.map_or(inside, |(_, value)| value);
-    let is_around = |c: char| {
-        c.is_whitespace() || AROUND.contains(&c) || matches!(c, '/' | '\u{201C}' | '\u{201D}')
+/// How much of the start of `text` may stand between the name of a sign, its emoji and its end.
+fn marks(text: &str) -> usize {
+    let is_mark = |c: char| {
+        matches!(
+            c,
+            ' ' | '\t' | ':' | '=' | '/' | '\\' | '"' | '\'' | '`' | '\u{201C}' | '\u{201D}'
+        )
     };
-    let value = value.trim_matches(is_around);
-    value
-        .trim_start_matches("&quot;")
-        .trim_end_matches("&quot;")
+    let mut rest = text.trim_start_matches(is_mark);
+    while let Some(after) = rest.strip_prefix(QUOTE) {
+        rest = after.trim_start_matches(is_mark);
+    }
+    text.len() - rest.len()
+}
+
+/// A quote in an answer that was made ready for a web page.
+const QUOTE: &str = "&quot;";
+
+/// Whether `text`, in which a sign does not end, can still become its end.
+fn may_close(text: &str) -> bool {
+    ["&gt;", QUOTE].iter().any(|end| end.starts_with(text))
+}
+
+/// The name at the start of `text`.
+fn word(text: &str) -> &str {
+    let goes_on = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '+' | '-');
+    &text[..text.find(|c| !goes_on(c)).unwrap_or(text.len())]
+}
+
+/// The emoji at the start of `text`, one or more, and what comes after them and their marks.
+fn drawn(text: &str) -> (&str, &str) {
+    let (mut end, mut at) = (0, 0);
+    loop {
+        let run = emoji::drawn(&text[at..]);
+        if run == 0 {
+            return (&text[..end], &text[at..]);
+        }
+        end = at + run;
+        at = end + marks(&text[end..]);
+    }
 }
 
 /// Leaves out of `text`, which ends where a sign stood, and of what comes `after` it all that was

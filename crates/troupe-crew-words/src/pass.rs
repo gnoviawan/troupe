@@ -140,7 +140,7 @@ pub fn so_far(text: &str) -> SoFar {
         Some(taken) => (taken.emoji, taken.text),
         None => (None, text.to_string()),
     };
-    text.truncate(may_show(&text));
+    text.truncate(before(&text, word_in(&text)));
     if says_nothing(&text) {
         text.clear();
     }
@@ -153,20 +153,27 @@ pub fn so_far(text: &str) -> SoFar {
 /// that is in [`so_far`].
 #[must_use]
 pub fn may_show(text: &str) -> usize {
-    let held = begins(text).find(|at| {
+    let sign = reaction::take(text, true).map(|taken| taken.at);
+    before(text, word_in(text).into_iter().chain(sign).min())
+}
+
+/// Where the word stands in `text`, which is still being written, or can still come.
+fn word_in(text: &str) -> Option<usize> {
+    begins(text).find(|at| {
         let line = text[..*at].rfind('\n').map_or(0, |end| end + 1);
         let begins_line = text[line..*at]
             .chars()
             .all(|c| c.is_whitespace() || AROUND.contains(&c));
-        if reaction::may_begin(&text[*at..]) {
-            return true;
-        }
         match word_at(&text[*at..]) {
             At::Word(_) | At::MayBecome => true,
             At::Open => begins_line,
             At::Other => false,
         }
-    });
+    })
+}
+
+/// How much of `text` shows when what stands at `held` does not.
+fn before(text: &str, held: Option<usize>) -> usize {
     let end = held.map_or(text.len(), |at| text[..at].trim_end_matches(AROUND).len());
     opens_block(&text[..end]).unwrap_or(end)
 }
