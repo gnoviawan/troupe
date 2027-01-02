@@ -30,7 +30,10 @@ impl RerouteFilter {
 impl EventSink for RerouteFilter {
     fn emit(&self, event: &AcpEvent) {
         let for_root = event.sid.as_deref() == Some(self.root.as_str());
-        if !for_root && event.type_ != events::EVENT_CODEX_USAGE_UPDATE {
+        if !for_root
+            && event.type_ != events::EVENT_CODEX_USAGE_UPDATE
+            && event.type_ != crate::acp::manager::EVENT_CLAUDE_USAGE_UPDATE
+        {
             return;
         }
         for sink in &self.sinks {

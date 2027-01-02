@@ -1235,6 +1235,9 @@ fn account_row(
     out
 }
 
+#[path = "settings_accounts_live.rs"]
+pub(crate) mod live;
+
 #[path = "settings_accounts_usage.rs"]
 mod usage;
 pub use usage::page;

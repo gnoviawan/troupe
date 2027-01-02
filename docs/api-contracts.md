@@ -681,12 +681,12 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `cancel_mcp_install` | idempotent | Drops the caller's plan (`{planId}`). Needs write. HTTP: `POST /mcp-catalog/install/cancel`. |
 | `get_mcp_catalog_icon` | read | Returns a catalog server's logo, `{contentType, base64}` (`{name}`). Only the host fetches the publisher URL; rows carry `hasIcon`, never the URL. `GET /mcp-catalog/icon/<name>` serves the raw bytes to a browser. |
 | `list_claude_accounts` | read | Returns the Claude Accounts snapshot: `accounts`, `defaultAccountId`, `projectAccounts` (Project id to Account id), `chatAccounts` (chat id to Account id, only chats with their own choice) and `autoSwitch`. |
-| `list_claude_usage` | read | Returns Account usage windows. The host caches reads for 5 minutes. |
+| `list_claude_usage` | read | Returns Account usage windows. The host caches reads for 5 minutes. A failed read keeps the last good windows. When a running Claude agent reports new limits or loses its login, `agents` watchers get a `claude_usage_update` delta. |
 | `set_default_claude_account` | idempotent | Chooses the Default Account. |
 | `set_project_claude_account` | idempotent | Chooses a Project's Account, or clears it with `null`. With `expectedAccountId`, applies only while the Project still uses that Account; replies `{ applied }`. |
 | `set_chat_claude_account` | idempotent | `{projectId, sessionId, accountId, expectedAccountId?}`: chooses the Account of one chat, or makes it follow its Project again with `accountId: null`. With `expectedAccountId`, applies only while the chat still runs on that Account (its own, else its Project's, else the default); replies `{ applied }`. The caller restarts the chat on the new Account. |
 | `set_claude_auto_switch` | idempotent | Turns automatic switching at a usage limit on or off (default off; the store keeps it under `autoSwitchOptIn`, so an `autoSwitch: true` from an older build reads as off; every save also writes `autoSwitch` with the same value for older builds). |
-| `set_claude_resume` | idempotent | `{sessionId, at}`: the host continues the chat at `at` (epoch ms) after its Claude limit resets, or cancels that with `at: null`, and replies `{}`. Refused for a chat that does not run on a Troupe-managed Claude Account. A turn of the chat, or closing it, also cancels the resume. |
+| `set_claude_resume` | idempotent | `{sessionId, at}`: the host continues the chat at `at` (epoch ms, an integer or a float without a fraction; `set_codex_resume` and `set_antigravity_resume` read it the same way) after its Claude limit resets, or cancels that with `at: null`, and replies `{}`. Refused for a chat that does not run on a Troupe-managed Claude Account. A turn of the chat, or closing it, also cancels the resume. |
 | `add_claude_account` | command | Adds a signed-out Account named `{name}` and replies with it. A resent command replays the first reply. |
 | `rename_claude_account` | idempotent | Renames `{accountId}` to `{name}` and replies `{}`. Renaming to the current name succeeds. |
 | `remove_claude_account` | idempotent | Signs the Claude CLI out of `{accountId}`, removes it and replies `{movedProjectIds, movedChatIds}`: the Projects that moved to the Default Account, and the chats that had the Account as their own and now follow their Project. Clients restart the open chats of both lists. An Account that is already gone replies `{movedProjectIds: [], movedChatIds: []}`. A client reads a missing `movedChatIds` (an older host) as `[]`. The built-in Account is refused. |
@@ -820,6 +820,7 @@ A session log event has one of three delivery tiers (`tier_of` in `src-tauri/src
 | `acp:agent_sign_in_request` | agent | `agents` watch delta. The host holds a request-scoped URL elicitation raised during `authenticate` (Codex device-code sign-in), `{agentId, requestId, url, message}`. `message` carries the device code and is never logged. Clients answer through `respond_elicitation` with the `requestId`. A delta lost to a gap is lost. |
 | `acp:agent_sign_in_resolved` | agent | `agents` watch delta. The host no longer holds that sign-in prompt (completed, answered, replaced, or its `authenticate` ended), `{agentId, requestId}`. |
 | `acp:codex_usage_update` | agent | `agents` watch delta. A running Codex agent reported new plan limits, `{usage}` with the same shape as one entry of `list_codex_usage`. |
+| `acp:claude_usage_update` | agent | `agents` watch delta. A running Claude agent reported new plan limits, `{usage}` with the same shape as one entry of `list_claude_usage`, or lost its login and the host dropped that Account's cached usage, `{invalidated: accountId}`. |
 | `acp:worktree_branch_renamed` | agent | `chat_history` watch delta. The host renamed a worktree's branch. |
 | `acp:worktree_progress` | none | Plain Tauri event on the desktop only, `{progressId, line}`. The `worktree_create` command emits it while `git worktree add` runs. It never travels the relay. |
 
@@ -989,7 +990,7 @@ vs in-place-update rule.
 
 **Semantics:**
 
-- `rateLimit` is the Claude plan rate-limit state when it does not block the chat. A state that blocks the chat (`rejected` with no overage in use) travels only as `limitReached`, so clients that predate the host's account switch never run their own switch on it.
+- `rateLimit` is the Claude plan rate-limit state when it does not block the chat. A state that blocks the chat (`rejected` with no overage in use) travels only as `limitReached`, so clients that predate the host's account switch never run their own switch on it. When only the prompt error of a managed Claude agent names such a limit, the host sends it before the error in a `usage_update` with `used` and `size` 0. `resetsAt` and `kind` name the blocking window of the plan that resets last.
 - Emitted when the agent pushes a usage update; Rust forwards `used`/`size`/`cost` without additional gating (`UsageUpdateEvent` in `src-tauri/src/acp/events.rs`).
 - Each event **replaces** the renderer’s current usage state for that session (`used`/`size`; optional `cost` when accepted).
 - Renderer validation (`_onUsageUpdate` in `acp-store.ts`):

@@ -29,7 +29,7 @@ pub use accounts::SignInCheck;
 pub use logins::LinkCodeError;
 
 use cli::{claude_cli_command, SystemClaudeRuntimeProbe};
-pub(crate) use usage::ClaudeUsageProbe;
+pub(crate) use usage::{ClaudeUsageProbe, LiveChange};
 use usage::{SystemClaudeUsageProbe, UsageBook};
 
 /// Extract the major version from Node's canonical `vMAJOR.MINOR.PATCH` output.

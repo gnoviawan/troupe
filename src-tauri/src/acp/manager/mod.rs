@@ -103,6 +103,8 @@ mod prompt_suggestions;
 #[cfg(test)]
 mod prompt_suggestions_tests;
 mod quota;
+mod claude_status;
+pub(crate) use claude_status::EVENT_CLAUDE_USAGE_UPDATE;
 mod reopen;
 mod reopen_gate;
 #[cfg(test)]
@@ -1255,7 +1257,7 @@ impl AcpManager {
         sinks: Vec<Arc<dyn EventSink>>,
         sessions: SubagentSessions,
     ) -> Result<SpawnOutcome, String> {
-        let (host_auth_ready, _, codex, _) = self
+        let (host_auth_ready, claude, codex, _) = self
             .prepare_spawn_config(&mut config, project_id, chat)
             .await?;
         let outcome = self
@@ -1263,6 +1265,7 @@ impl AcpManager {
             .await?;
         // It spends the same Account's limits as a chat's own agent.
         self.codex_agent.note_live_agent(&outcome.agent_id, &codex);
+        claude_status::bind_private(&outcome.agent_id, &claude);
         Ok(outcome)
     }
 
@@ -1481,6 +1484,7 @@ impl AcpManager {
         let thread_persistence = self.persistence.clone();
         let thread_host_plan_server = self.host_plan_server.clone();
         let thread_codex_agent = self.codex_agent.clone();
+        claude_status::attach(&self.claude_agent, &config, host_auth_ready, &agent_id, &sinks);
         let thread_mcp_registry = self.mcp_registry.get().cloned().unwrap_or_else(|| Arc::new(|project| {
             crate::automation::service::installed().map(|service| service.engine().mcp().servers(project)).unwrap_or_default()
         }));

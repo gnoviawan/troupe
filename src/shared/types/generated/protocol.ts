@@ -112,6 +112,7 @@ export type AgentsWatchEvent =
   | 'browser_policy_changed'
   | 'comu_policy_changed'
   | 'codex_usage_update'
+  | 'claude_usage_update'
   | 'automation_changed'
   | 'automation_resync'
 
@@ -126,6 +127,7 @@ export const AgentsWatchEventValues = [
   'browser_policy_changed',
   'comu_policy_changed',
   'codex_usage_update',
+  'claude_usage_update',
   'automation_changed',
   'automation_resync'
 ] as const

@@ -51,6 +51,7 @@ pub(super) struct SetAntigravityAutoSwitchPayload {
 pub(super) struct SetAntigravityResumePayload {
     session_id: String,
     /// Epoch milliseconds; `null` cancels the chat's scheduled resume.
+    #[serde(default, deserialize_with = "super::resume_at::deserialize")]
     at: Option<u64>,
 }
 

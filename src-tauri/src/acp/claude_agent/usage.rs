@@ -44,7 +44,8 @@ try {
       five_hour: limits.five_hour ?? null,
       seven_day: limits.seven_day ?? null,
       seven_day_opus: limits.seven_day_opus ?? null,
-      seven_day_sonnet: limits.seven_day_sonnet ?? null
+      seven_day_sonnet: limits.seven_day_sonnet ?? null,
+      model_scoped: limits.model_scoped ?? null
     } : null
   })
 } catch (error) {
@@ -115,6 +116,8 @@ type RunningRead = Shared<BoxFuture<'static, ClaudeAccountUsage>>;
 struct CachedRead {
     usage: ClaudeAccountUsage,
     attempted_at: i64,
+    /// When the probe behind `usage` ran. Live reports move `checked_at` only.
+    probed_at: i64,
 }
 
 #[derive(Default)]
@@ -122,6 +125,8 @@ struct Entry {
     last: Option<CachedRead>,
     /// The number of the running probe, and the future every caller joins.
     running: Option<(u64, RunningRead)>,
+    /// Windows running agents reported while the probe ran.
+    live: Vec<crate::acp::claude_accounts::usage::ClaudeUsageWindow>,
 }
 
 /// The usage reads of every Account. One probe runs per Account at a time.
@@ -159,7 +164,7 @@ impl UsageBook {
             .and_then(|entry| entry.last.as_ref())
             .is_none_or(|read| {
                 now.saturating_sub(read.attempted_at) >= millis(USAGE_MIN_AGE)
-                    && now.saturating_sub(read.usage.checked_at) >= max_age_ms
+                    && now.saturating_sub(read.probed_at) >= max_age_ms
             })
     }
 
@@ -226,6 +231,8 @@ impl UsageBook {
         };
         entry.running = None;
         let attempted_at = usage.checked_at;
+        let live = std::mem::take(&mut entry.live);
+        let usage = live_usage::with_live(usage, live, entry.last.as_ref());
         match &mut entry.last {
             Some(last)
                 if usage.status == ClaudeUsageStatus::Error
@@ -237,6 +244,7 @@ impl UsageBook {
                 *last = Some(CachedRead {
                     usage,
                     attempted_at,
+                    probed_at: attempted_at,
                 });
             }
         }
@@ -327,6 +335,10 @@ impl ClaudeAgentService {
         Some((fullest, read.checked_at))
     }
 }
+
+#[path = "live_usage.rs"]
+mod live_usage;
+pub(crate) use live_usage::LiveChange;
 
 #[cfg(test)]
 #[path = "usage_tests.rs"]
