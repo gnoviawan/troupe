@@ -345,7 +345,7 @@ impl OrchestratorEngine {
                 "original execution policy unavailable",
             ));
         };
-        if profile.agent_id != original.agent_id
+        if !crate::acp::agent_aliases::same_config(&profile.agent_id, &original.agent_id)
             || profile.mode != original.mode
             || profile.config_options != original.config_options
         {

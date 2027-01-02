@@ -131,6 +131,9 @@ fn managed_npm(id: &str) -> bool {
 #[must_use]
 pub fn detail(entry: &SupportedEntry, status: Status) -> String {
     match status {
+        Status::Ready if entry.external_version.as_ref().is_some_and(|v| !v.is_empty()) => {
+            format!("v{} · Found on this computer", entry.external_version.as_deref().unwrap_or_default())
+        }
         Status::Ready => match (&entry.installed_version, &entry.runtime_launcher) {
             (Some(version), _) => format!("v{version}"),
             (None, Some(launcher)) => format!("Runs with {launcher}"),
@@ -223,7 +226,7 @@ pub fn serves(entry: &SupportedEntry, config_id: &str) -> bool {
 #[must_use]
 pub fn featured(entries: &[SupportedEntry], saved: &[String]) -> (Vec<usize>, Vec<usize>) {
     let owned = |e: &SupportedEntry| {
-        e.status == AgentStatus::Ready && (is_custom(e) || e.installed_version.is_some() || e.config.as_ref().is_some_and(|c| saved.contains(&c.id)))
+        e.status == AgentStatus::Ready && (is_custom(e) || e.installed_version.is_some() || e.external_version.is_some() || e.config.as_ref().is_some_and(|c| saved.contains(&c.id)))
     };
     let mut first: Vec<usize> = PREFERRED.iter().flat_map(|id| entries.iter().enumerate().filter(move |(_, e)| e.id == *id).map(|(i, _)| i)).collect();
     let preferred = first.clone();

@@ -1317,6 +1317,7 @@ impl AcpManager {
         ),
         String,
     > {
+        crate::acp::opencode_launch::refresh_for_spawn(config).await;
         crate::acp::factory_key::normalize_launch_args(config);
         crate::acp::factory_key::inject(config)?;
         let claude = self

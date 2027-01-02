@@ -227,7 +227,10 @@ fn upsert_profile(
     if let Some(agent) = launchable
         .agents()
         .iter()
-        .find(|agent| agent.key.eq_ignore_ascii_case(&profile.id) && agent.key != profile.agent_id)
+        .find(|agent| {
+            agent.key.eq_ignore_ascii_case(&profile.id)
+                && !crate::acp::agent_aliases::same_config(&agent.key, &profile.agent_id)
+        })
     {
         return Err(format!(
             "the profile id {} is the id of the agent {}",

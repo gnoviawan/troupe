@@ -24,6 +24,7 @@ fn entry(id: &str, config: Option<StoredConfig>, installed: Option<&str>) -> Sup
         runtime_launcher: None,
         unavailable_reason: None,
         installed_version: installed.map(str::to_owned),
+        external_version: None,
     }
 }
 

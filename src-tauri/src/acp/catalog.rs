@@ -54,6 +54,7 @@ use crate::acp_registry_snapshot::{
 };
 
 pub(crate) mod claude;
+mod opencode;
 mod overlay;
 
 // ---------------------------------------------------------------------------
@@ -146,6 +147,13 @@ pub struct InstalledCatalogInfo {
     /// Absent for a program Troupe does not update.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
+    /// True for a program the user installed outside Troupe. Troupe does not
+    /// update it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub external: bool,
+    /// The version that an external program reports. For display only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub external_version: Option<String>,
 }
 
 /// One resolved catalog entry. Carries identity + distribution metadata +
@@ -341,7 +349,7 @@ pub struct AcpCatalogService {
     /// means the last probe found no v2 binary. Shares [`PROBE_TTL`] with the
     /// catalog probe cache so a catalog list does not spawn `--version` on
     /// every call.
-    opencode_probe: TimedProbeCache<PathBuf>,
+    opencode_probe: TimedProbeCache<crate::acp::opencode_version::ExternalOpenCode>,
     /// Cached Antigravity CLI probe (PATH, then install folders). `None` inside
     /// the slot means it found no `agy` with an `acp` subcommand. Shares
     /// [`PROBE_TTL`] with the catalog probe cache so a catalog list does not
@@ -467,47 +475,6 @@ impl AcpCatalogService {
             *self.cache.write() = None;
         }
         self.overlay.current().presentation()
-    }
-
-    /// When OpenCode has no Troupe-managed install, attach a v2 binary found
-    /// on PATH or under `~/.opencode/bin`. A managed install already in
-    /// `installed` wins and this probe does not run.
-    pub async fn apply_external_opencode(&self, catalog: &mut AcpCatalog) {
-        let needs_probe = catalog
-            .agents
-            .iter()
-            .any(|agent| agent.id == "opencode" && agent.installed.is_none());
-        if !needs_probe {
-            return;
-        }
-        let binary = self.cached_external_opencode().await;
-        apply_external_opencode_binary(catalog, binary.as_deref());
-    }
-
-    async fn cached_external_opencode(&self) -> Option<PathBuf> {
-        {
-            let guard = self.opencode_probe.lock();
-            if let Some((probed_at, cached)) = guard.as_ref() {
-                if probed_at.elapsed() < PROBE_TTL {
-                    return cached.clone();
-                }
-            }
-        }
-        let probed = match tokio::task::spawn_blocking(
-            crate::acp::opencode_version::probe_external_opencode_v2,
-        )
-        .await
-        {
-            Ok(path) => path,
-            Err(_) => {
-                log::warn!("[acp-catalog] opencode probe task failed");
-                tracing::warn!("[acp-catalog] opencode probe task failed");
-                None
-            }
-        };
-        let mut guard = self.opencode_probe.lock();
-        *guard = Some((Instant::now(), probed.clone()));
-        probed
     }
 
     /// When the `antigravity-acp` agent has no Troupe-managed install, attach
@@ -1193,35 +1160,6 @@ fn compute_binary_status(
     SupportedAcpAgentStatus::ManualInstall
 }
 
-/// Fill the OpenCode catalog row from an external v2 binary.
-///
-/// A row that already has `installed` (the Troupe install manifest) is left
-/// alone. `binary == None` leaves an install-required row unchanged. The
-/// reported `version` is the catalog pin, so a newer PATH binary does not
-/// show as a downgrade against that pin.
-pub(crate) fn apply_external_opencode_binary(catalog: &mut AcpCatalog, binary: Option<&Path>) {
-    let Some(binary) = binary else {
-        return;
-    };
-    let Some(agent) = catalog
-        .agents
-        .iter_mut()
-        .find(|agent| agent.id == "opencode")
-    else {
-        return;
-    };
-    if agent.installed.is_some() {
-        return;
-    }
-    let version = agent.version.clone();
-    agent.status = SupportedAcpAgentStatus::Ready;
-    agent.installed = Some(InstalledCatalogInfo {
-        command: binary.to_string_lossy().into_owned(),
-        args: vec!["acp".to_string()],
-        version: Some(version),
-    });
-}
-
 /// Fill the `antigravity-acp` catalog row from a local Antigravity CLI.
 ///
 /// A row that already has `installed` (the Troupe install manifest) is left
@@ -1247,6 +1185,8 @@ pub(crate) fn apply_external_antigravity_binary(catalog: &mut AcpCatalog, binary
         command: binary.to_string_lossy().into_owned(),
         args: vec!["acp".to_string()],
         version: None,
+        external: false,
+        external_version: None,
     });
 }
 
@@ -1271,16 +1211,11 @@ pub fn overlay_installed(
     if installed.is_empty() {
         return;
     }
-    let by_id: std::collections::HashMap<&str, &crate::acp::install::InstalledAgent> =
-        installed.iter().map(|i| (i.agent_id.as_str(), i)).collect();
     for agent in &mut catalog.agents {
         // Exact id first. A legacy install is reused when the canonical id
-        // has no record. The manifest is not rewritten or deleted.
-        let inst = by_id.get(agent.id.as_str()).copied().or_else(|| {
-            crate::acp::agent_aliases::legacy_ids_for(&agent.id)
-                .into_iter()
-                .find_map(|alias| by_id.get(alias).copied())
-        });
+        // has no record, or only an OpenCode 1.x one. The manifest is not
+        // rewritten or deleted.
+        let inst = crate::acp::opencode_launch::preferred_install(installed, &agent.id);
         if let Some(inst) = inst {
             if inst.agent_id != agent.id {
                 log::info!(
@@ -1303,6 +1238,8 @@ pub fn overlay_installed(
                 command: inst.command.clone(),
                 args: inst.args.clone(),
                 version: Some(inst.version.clone()),
+                external: false,
+                external_version: None,
             });
         }
     }

@@ -18,9 +18,11 @@ use std::collections::BTreeMap;
 use agent_client_protocol::v1::schema::{SessionConfigKind, SessionConfigOption};
 use serde::{Deserialize, Serialize};
 
+use crate::acp::agent_aliases::{config_ids, same_config};
 use crate::acp::config::{AgentId, SessionId};
 use crate::acp::manager::{AcpManager, ConfigOptionValue};
 use crate::acp::orchestrator::agents::REGISTRY_PREFIX;
+use crate::acp::orchestrator::aliases::listed;
 use crate::acp::orchestrator::settings::OrchestratorSettings;
 
 /// How the host treats a sub-agent's tool permission requests.
@@ -114,24 +116,28 @@ impl Launchable {
     /// of every agent no stored profile points at, in key order. An
     /// implicit id a stored profile already uses is left out.
     pub fn resolve(&self, settings: &OrchestratorSettings) -> Vec<ResolvedProfile> {
-        let name_of = |key: &str| {
-            self.agents
-                .iter()
-                .find(|agent| agent.key == key)
-                .map(|agent| agent.name.clone())
-        };
         let mut resolved: Vec<ResolvedProfile> = settings
             .profiles
             .iter()
-            .map(|profile| ResolvedProfile {
-                agent_name: name_of(&profile.agent_id),
-                profile: profile.clone(),
-                implicit: false,
+            .map(|profile| {
+                // A profile saved under another id of its agent launches the
+                // listed one. Its own id stays, so edits still find it.
+                let agent = listed(&self.agents, &profile.agent_id);
+                let mut profile = profile.clone();
+                if let Some(agent) = agent {
+                    profile.agent_id.clone_from(&agent.key);
+                }
+                ResolvedProfile {
+                    agent_name: agent.map(|agent| agent.name.clone()),
+                    profile,
+                    implicit: false,
+                }
             })
             .collect();
         for agent in &self.agents {
             let taken = settings.profiles.iter().any(|profile| {
-                profile.agent_id == agent.key || profile.id.eq_ignore_ascii_case(&agent.key)
+                same_config(&profile.agent_id, &agent.key)
+                    || profile.id.eq_ignore_ascii_case(&agent.key)
             });
             if taken {
                 continue;
@@ -154,18 +160,41 @@ impl Launchable {
             return None;
         }
         let bare = key.strip_prefix(REGISTRY_PREFIX)?;
+        let mut ids = config_ids(key);
+        if ids.is_empty() {
+            ids.push(format!("{REGISTRY_PREFIX}{bare}"));
+        }
         settings
             .profiles
             .iter()
-            .find(|profile| profile.id == bare && profile.agent_id == bare)
+            .filter(|profile| {
+                profile.id == profile.agent_id
+                    && ids
+                        .iter()
+                        .any(|id| id.strip_prefix(REGISTRY_PREFIX) == Some(profile.id.as_str()))
+            })
             .map(|profile| profile.enabled)
+            .min()
     }
 
-    /// The startable profile named exactly `id`.
+    /// The startable profile named exactly `id`, else the default profile
+    /// of the same agent under another of its ids.
     pub fn find(&self, settings: &OrchestratorSettings, id: &str) -> Option<ResolvedProfile> {
-        self.resolve(settings)
+        let mut startable: Vec<ResolvedProfile> = self
+            .resolve(settings)
             .into_iter()
-            .find(|resolved| resolved.agent_name.is_some() && resolved.profile.id == id)
+            .filter(|resolved| resolved.agent_name.is_some())
+            .collect();
+        let at = startable
+            .iter()
+            .position(|resolved| resolved.profile.id == id)
+            .or_else(|| {
+                startable.iter().position(|resolved| {
+                    same_config(&resolved.profile.id, id)
+                        && same_config(&resolved.profile.agent_id, id)
+                })
+            })?;
+        Some(startable.swap_remove(at))
     }
 }
 

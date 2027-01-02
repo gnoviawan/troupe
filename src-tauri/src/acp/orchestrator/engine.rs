@@ -550,7 +550,7 @@ impl OrchestratorEngine {
             child_cwd: child_cwd.clone(),
             session_id: None,
             title: req.title.clone().unwrap_or_else(|| {
-                if profile.id == profile.agent_id {
+                if crate::acp::agent_aliases::same_config(&profile.id, &profile.agent_id) {
                     agent_name.clone()
                 } else {
                     format!("{agent_name} ({})", profile.id)

@@ -204,7 +204,7 @@ async fn reopen_on_new_agent(
     let saved_mode = persistence.current_mode_id(&chat.0).await;
     let previous = acp.launch_recipe(chat);
     let config = match &previous {
-        Some(recipe) => recipe.launch.config.clone(),
+        Some(recipe) => crate::acp::opencode_launch::follow_host_saved(recipe.launch.config.clone()),
         None => {
             let key = metadata
                 .stable_agent_namespace
