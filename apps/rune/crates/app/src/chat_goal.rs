@@ -24,7 +24,7 @@ impl State {
         let live = acp.sessions.get(session_id).is_some_and(controllable) && acp.is_opencode(session_id);
         let ready = (live || self.resumable_stop(session_id))
             && acp.switch_target_session(session_id).is_none()
-            && !acp.goal_control_queued(session_id);
+            && !acp.goal_control_pending(session_id);
         if ready { Access::Open } else { Access::Off }
     }
 

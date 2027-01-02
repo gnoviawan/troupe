@@ -140,12 +140,15 @@ impl State {
         self.book.compactions.0.get(session_id).copied()
     }
 
-    /// A goal control waits in the queue.
+    /// A goal control waits in the queue or runs.
     #[must_use]
-    pub fn goal_control_queued(&self, session_id: &str) -> bool {
-        self.prompt_queues.get(session_id).is_some_and(|queue| {
+    pub fn goal_control_pending(&self, session_id: &str) -> bool {
+        let queued = self.prompt_queues.get(session_id).is_some_and(|queue| {
             queue.iter().any(|item| item.get("blocks").and_then(Value::as_array).is_some_and(|blocks| GoalControl::of(blocks).is_some()))
-        })
+        });
+        queued
+            || (self.sessions.get(session_id).is_some_and(turn_open)
+                && self.messages.get(session_id).and_then(|list| list.iter().rev().find(|m| m.role == super::types::Role::User)).is_some_and(|m| GoalControl::of(&m.blocks).is_some()))
     }
 
     /// Whether `blocks` stop or steer a goal. OpenCode runs a goal outside a prompt turn and

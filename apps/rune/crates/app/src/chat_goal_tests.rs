@@ -152,7 +152,7 @@ fn a_control_in_a_stopped_chat_reopens_it_first() {
     tap_settled(&mut rt, "goal-chat-1-resume");
     assert!(sent(&rt).is_empty());
     assert!(rt.state.session.chat.acp.history_opening(CHAT));
-    assert!(rt.state.session.chat.acp.goal_control_queued(CHAT));
+    assert!(rt.state.session.chat.acp.goal_control_pending(CHAT));
 }
 
 #[test]

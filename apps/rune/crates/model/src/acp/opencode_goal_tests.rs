@@ -103,7 +103,7 @@ fn a_goal_control_does_not_wait_for_work_outside_a_turn() {
 
     // Behind an open prompt turn it goes first.
     assert_eq!(sent(&run(&mut state, json!({ "sendPrompt": ["s1", "/goal clear"] }))), None);
-    assert!(state.goal_control_queued("s1"));
+    assert!(state.goal_control_pending("s1"));
     assert_eq!(state.prompt_queues["s1"][0]["blocks"][0]["text"], "/goal clear");
 }
 
