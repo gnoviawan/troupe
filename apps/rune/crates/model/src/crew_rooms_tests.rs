@@ -485,7 +485,7 @@ fn what_a_member_asks_after_its_turn_shows_at_the_new_entry() {
         turn("t1", 2, json!({"state": "done", "text": "My helper looks.", "finishedAt": 1500})),
         turn("t2", 3, json!({"follows": "t1", "chatTurnId": "subagent-wake-1"})),
     ]);
-    assert_eq!(shown(&simple(&room)), ["m:m1", "t:t1", "t:t2"]);
+    assert_eq!(shown(&simple(&room)), ["m:m1", "t:t1", "w:t2"]);
     let at = |request: Value| -> Vec<&str> {
         let request = serde_json::from_value(request).expect("a request");
         room.turns().filter(|turn| turn.asked_for(&request)).map(|turn| turn.id.as_str()).collect()

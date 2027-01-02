@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use super::{FOLD, READS, ROW, STOP, TOGGLE};
 use crate::crew::code_scenes::group_tab;
 use crate::crew::deciding_scenes::{self as scenes, order};
-use crate::crew::group_transcript::place;
+use crate::crew::group_transcript::{ENTRIES, place};
 use crate::crew::room_scenes::{message, show, turn};
 use crate::crew_rooms_tests::{at_end, rect, rest, scene, update, update_in_place};
 use crate::crew_routines_tests::{answer, calls};
@@ -87,9 +87,9 @@ fn reads(rt: &Runtime<State>) -> Option<String> {
     rt.elements().into_iter().find(|e| !e.exiting && e.role == "status" && e.path.contains(READS)).and_then(|e| e.label)
 }
 
-/// How many things turn in the block, without the light over the words.
+/// How many things turn in the block, without the light over the words. One that is held still stands at its begin.
 fn loops(rt: &Runtime<State>) -> usize {
-    rt.elements().iter().filter(|e| !e.exiting && e.path.contains(ROW) && !e.path.contains("shimmer") && e.loop_phase.is_some()).count()
+    rt.elements().iter().filter(|e| !e.exiting && e.path.contains(ROW) && !e.path.contains("shimmer") && e.loop_phase.is_some_and(|at| at > 0.0)).count()
 }
 
 /// How many elements in the block have a key that begins so.
@@ -112,7 +112,8 @@ fn those_who_read_a_message_are_one_line_with_one_stop() {
             assert_eq!(reads(&rt).as_deref(), Some(name), "{size:?}");
             assert_eq!(count(&rt, "face-"), people.min(5), "{size:?}");
             let words = in_row(&rt, READS, "reading").expect("the words");
-            let counts = format!("{people} reading");
+            // Two of the eight have no place yet.
+            let counts = if people == 8 { "6 reading, 2 waiting".to_owned() } else { format!("{people} reading") };
             assert!(in_row(&rt, READS, if size == DESKTOP { name } else { "reading" }).is_some(), "{size:?}: all names have room");
             assert!(size != SMALL || people == 2 || in_row(&rt, READS, &counts).is_some(), "{size:?}: {counts}");
             let stop = rect(&rt, STOP);
@@ -228,7 +229,7 @@ fn one_line_alone_has_no_chevron() {
         assert!(toggle(&rt).is_none() && !present(&rt, "chevron") && in_row(&rt, ROW, "Raka is reading").is_some(), "{size:?}: one works");
         assert_eq!(count(&rt, "time"), 1, "{size:?}: and how long");
         let reads = drawn(scenes::three, size);
-        assert!(toggle(&reads).is_none() && present(&reads, STOP) && in_row(&reads, READS, "Nina, Raka and Mia are reading").is_some() == (size != SMALL), "{size:?}: all read");
+        assert!(toggle(&reads).is_none() && present(&reads, STOP) && in_row(&reads, READS, if size == DESKTOP { "Nina, Raka and Mia are reading" } else { "3 reading" }).is_some(), "{size:?}: all read");
         update(&mut rt, |s| hears(s, &[turn(2, "t-raka", "Raka", &waits)], &[]));
         assert!(toggle(&rt).is_none() && present(&rt, "crew-group-skip-t-raka") && in_row(&rt, ROW, "busy in another chat").is_some(), "{size:?}: one waits");
     }
@@ -279,14 +280,18 @@ fn stop_and_skip_are_on_the_way_of_tab_only_while_it_is_open() {
     assert!(stops.contains(TOGGLE) && buttons.iter().all(|key| stops.contains(key)), "{stops:?}");
 }
 
-/// How high what is open stands, each 120th of a second after `change`.
+/// How high the whole talk is drawn, each 120th of a second from now.
 fn heights(rt: &mut Runtime<State>, frames: usize, mut each: impl FnMut(&Runtime<State>)) -> Vec<f32> {
     let one = |_| {
         rt.frame(1.0 / 120.0);
         each(rt);
-        rect(rt, FOLD)[3]
+        high(rt)
     };
     (0..frames).map(one).collect()
+}
+
+fn high(rt: &Runtime<State>) -> f32 {
+    rt.presented(ENTRIES).expect("the talk").0[3]
 }
 
 fn click(rt: &mut Runtime<State>, key: &str) {
@@ -300,21 +305,22 @@ fn click(rt: &mut Runtime<State>, key: &str) {
 fn it_opens_and_closes_as_the_folds_in_code_do() {
     for (of, size) in [(order::many as Scene, DESKTOP), (order::many, PHONE), (order::many_code, DESKTOP)] {
         let mut rt = drawn(of, size);
-        let (begins, ends) = (|all: &[f32]| all[5], |all: &[f32]| all[all.len() - 1]);
+        let (low, ends) = (high(&rt), |all: &[f32]| all[all.len() - 1]);
         click(&mut rt, TOGGLE);
         let opens = heights(&mut rt, 48, |_| {});
-        let high = ends(&opens);
-        assert!(high >= 6.0 * 28.0 && begins(&opens) > 0.0 && begins(&opens) < high, "{size:?}: {opens:?}");
-        assert!(opens.windows(2).all(|two| two[1] >= two[0] - 0.01) && (opens[33] - high).abs() < 0.5, "{size:?}: {opens:?}");
+        let top = ends(&opens);
+        let way = top - low;
+        assert!(way > 100.0 && opens[0] < low + way * 0.2, "{size:?}: {low} {opens:?}");
+        assert!(opens.windows(2).all(|two| two[1] >= two[0] - 0.01) && top - opens[29] < way * 0.05, "{size:?}: {low} {opens:?}");
         click(&mut rt, TOGGLE);
         let closes = heights(&mut rt, 10, |_| {});
         let half = ends(&closes);
-        assert!(half > 0.0 && half < high, "{size:?}: {closes:?}");
+        assert!(half > low + 1.0 && half < top - 1.0, "{size:?}: {low} {closes:?}");
         click(&mut rt, TOGGLE);
         let back = heights(&mut rt, 48, |_| {});
-        assert!((back[0] - half).abs() < high * 0.35 && (ends(&back) - high).abs() < 0.5, "{size:?}: it turns round where it is, {half} {back:?}");
+        assert!((back[0] - half).abs() < way * 0.25 && (ends(&back) - top).abs() < 0.5, "{size:?}: it turns round where it is, {half} {back:?}");
         click(&mut rt, TOGGLE);
-        assert_eq!(ends(&heights(&mut rt, 48, |_| {})), 0.0, "{size:?}");
+        assert!((ends(&heights(&mut rt, 48, |_| {})) - low).abs() < 0.5, "{size:?}");
     }
 }
 
@@ -332,9 +338,10 @@ fn it_opens_at_once_where_nothing_may_move() {
             rt.set_system_reduced_motion(still);
             crate::crew_approval_guard_tests::look(&mut rt);
             update(&mut rt, |_| {});
+            let low = high(&rt);
             click(&mut rt, TOGGLE);
             let all = heights(&mut rt, 20, |_| {});
-            assert!(all[1] > 50.0 && all[1..].iter().all(|high| (high - all[1]).abs() < 0.5), "{size:?} {still}: {all:?}");
+            assert!(all[1] > low + 20.0 && all[1..].iter().all(|high| (high - all[1]).abs() < 0.5), "{size:?} {still}: {all:?}");
         }
     }
 }

@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use model::crew_hearing::{self, at_work_words, reading_words, stopped_words};
 use model::crew_room_words::{name_list, so_far};
 use model::crew_rooms::{Item, Room, Turn, TurnState};
-use rune::{El, Span, Transition, Tx, col, el, icon, row, text};
+use rune::{El, Span, Spring, Transition, Tx, col, el, icon, row, text};
 use serde_json::{Value, json};
 use theme::icons as i;
 use ui::ThinBar as _;
@@ -167,24 +167,25 @@ pub(in crate::crew) fn view(p: &Page, turns: &[&Turn]) -> (El, Vec<Stand>) {
 }
 
 /// The line with the one mark that says whether anything goes on, what is open under it, and the room
-/// around them. `says` is for the mark, where the line itself is a button.
+/// around them. `says` is for the mark, where the line itself is a button. The talk draws a row as high as
+/// it is at the moment, so what opens comes out from under the line in the time of a fold in Code.
 fn laid_out(p: &Page, runs: bool, says: Option<String>, line: El, open: Option<El>) -> El {
     let (look, high) = (p.look(), head_high(p));
     let mark = if runs {
-        ui::Spinner::new().size(SPINNER).decorative().build(p.t.colors.muted_foreground, reduced_motion()).key("turns")
+        ui::Spinner::new().size(SPINNER).decorative().build(p.t.colors.muted_foreground, reduced_motion()).key("goes-on")
     } else {
         icon(&i::CLOCK, SPINNER).color(p.t.colors.muted_foreground).a11y_hidden().key("waits")
     };
     let mark = row().key("mark").size(look.face(), high).shrink_by(0.0).center().child(mark);
     let mark = if let Some(says) = says { mark.role("status").label(says) } else { mark };
-    let fold = col().key(FOLD).w_full().clip_y().children(open.map(|open| {
+    let fold = col().key(FOLD).w_full().children(open.map(|open| {
         open.key("rows").transition(turn::fold_body(is_still(p.room)))
     }));
-    let fold = if p.room.at_work == Fold::Half { fold.max_h(1.5 * line_high(p)) } else { fold };
+    let fold = if p.room.at_work == Fold::Half { fold.max_h(1.5 * line_high(p)).clip_y() } else { fold };
     let lines = col().grow(1.0).min_w(0.0).child(line.transition(Transition::none())).child(fold);
     let copy = if p.phone { talk::BETWEEN + talk::COPY_PHONE } else { 0.0 };
     let block = row().w_full().items_start();
-    if look.code {
+    let block = if look.code {
         // The mark is in the middle of the line with the next name, which is lower than a line here.
         let (over, under) = ((high - sizes::FACE) / 2.0, sizes::ROW + if p.phone { 0.0 } else { sizes::OVER_ACTIONS + sizes::ACTIONS });
         let answer = sizes::FACE + sizes::ROW + look.prose().line_height + copy + over;
@@ -193,7 +194,8 @@ fn laid_out(p: &Page, runs: bool, says: Option<String>, line: El, open: Option<E
     } else {
         // As high as an answer with one line, which takes the place, so that nothing moves then.
         block.gap(12.0).min_h(look.first_word() + copy).child(mark).child(lines)
-    }
+    };
+    block.fold_glide(Spring::new(turn::fold_secs(), 0.0))
 }
 
 /// Nothing moves where the person wants none of it, nor while a card waits for their answer.

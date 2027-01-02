@@ -57,7 +57,7 @@ fn an_emoji_on_a_message_says_who_put_it_there_and_two_of_the_same_are_one() {
 }
 
 fn talk(reaction: Option<&str>) -> Vec<Value> {
-    let quiet = json!({"mayPass": true, "quiet": true, "rev": 9, "reaction": reaction});
+    let quiet = json!({"mayPass": true, "quiet": true, "rev": if reaction.is_some() { 10 } else { 9 }, "requestId": "m1", "reaction": reaction});
     vec![message("I'm at the shop from nine tomorrow.", &json!([])), turn(2, "r1", "Mia", &quiet), turn(3, "t-raka", "Raka", &json!({"text": "Good."}))]
 }
 

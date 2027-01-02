@@ -36,9 +36,14 @@ fn says(rt: &Runtime<State>, words: &str) -> bool {
     rt.elements().iter().any(|e| !e.exiting && e.text.as_deref().is_some_and(|text| text.contains(words)))
 }
 
-/// Where it will stay. The two sums can differ in their last bits.
+/// Two sums for one place can differ in their last bits.
+fn is_same(a: [f32; 4], b: [f32; 4]) -> bool {
+    a.iter().zip(b).all(|(a, b)| (a - b).abs() < 0.05)
+}
+
+/// Where it will stay.
 fn at_rest(e: &rune::ElementInfo) -> bool {
-    e.rect.iter().zip(e.target).all(|(now, then)| (now - then).abs() < 0.05)
+    is_same(e.rect, e.target)
 }
 
 /// `act` swaps the page holding `gone` for the one holding `shown`, in one frame.
@@ -49,13 +54,16 @@ fn lands(rt: &mut Runtime<State>, act: impl FnOnce(&mut State), shown: &str, gon
     assert!(present(rt, gone), "{gone} shows before the switch");
     assert!(!present(rt, shown), "{shown} is the new page");
     rt.update(|s, _| act(s));
-    // The frames a 0.3 s fade would span.
+    // The frames a 0.3 s fade would span. A talk that is higher than its place stands at its end from
+    // the first of them.
+    let mut first = None;
     for frame in 0..20 {
         rt.frame(0.016);
         let page = all(rt, shown);
         assert_eq!(page.len(), 1, "frame {frame}: {shown} is mounted once");
         assert_eq!(page[0].opacity, 1.0, "frame {frame}: {shown} shows whole, no fade in");
-        assert!(at_rest(&page[0]), "frame {frame}: {shown} does not slide in, {:?} to {:?}", page[0].rect, page[0].target);
+        let stands = *first.get_or_insert(page[0].rect);
+        assert!(is_same(page[0].rect, stands), "frame {frame}: {shown} does not slide in, {stands:?} to {:?}", page[0].rect);
         assert!(all(rt, gone).is_empty(), "frame {frame}: {gone} left at once, no fade out");
         let leaving: Vec<_> = rt.elements().into_iter().filter(|e| e.exiting).map(|e| e.path).collect();
         assert!(leaving.is_empty(), "frame {frame}: after {gone}, on {shown}, still leaving: {leaving:?}");
