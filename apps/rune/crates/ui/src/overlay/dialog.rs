@@ -212,6 +212,7 @@ pub struct ConfirmDialog {
     secondary: Option<(String, Close)>,
     extra: Option<El>,
     phone: bool,
+    safe_focus: bool,
     max_h: Option<f32>,
 }
 
@@ -232,6 +233,7 @@ impl ConfirmDialog {
             secondary: None,
             extra: None,
             phone: false,
+            safe_focus: false,
             max_h: None,
         }
     }
@@ -252,6 +254,11 @@ impl ConfirmDialog {
     /// confirm on top). A finger on a phone's width turns it on by itself.
     pub fn phone(mut self, on: bool) -> Self {
         self.phone = on;
+        self
+    }
+    /// Focus starts on Cancel, for a question that can appear while the user types.
+    pub fn focus_cancel(mut self) -> Self {
+        self.safe_focus = true;
         self
     }
     /// As [`Dialog::max_height`].
@@ -312,7 +319,7 @@ impl ConfirmDialog {
         if !disabled {
             cancel_button = cancel.press(cancel_button);
             confirm_button = confirm.press(confirm_button);
-            if danger {
+            if danger || self.safe_focus {
                 cancel_button = cancel_button.autofocus();
             } else {
                 confirm_button = confirm_button.autofocus();

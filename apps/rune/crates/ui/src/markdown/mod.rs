@@ -360,6 +360,23 @@ pub fn thought_prose<S: 'static>(t: &'static Tokens, key: &str, raw: &str, strea
     col().key(key.to_owned()).w_full().min_w(0.0).child(md)
 }
 
+/// Markdown on a card that takes the composer's place for a while, as written and without the
+/// transcript's toolbars. The kit keeps no memo of its blocks: Rune parks a memo that left the
+/// screen, and a debug build can fail its check of parked elements ("dead slot has non-empty
+/// topo") when the next card comes.
+pub(crate) fn card_prose<S: 'static>(t: &'static Tokens, key: &str, raw: &str, hooks: &Hooks<S>) -> El {
+    // A capturing hook without a cache key turns the kit's memo off.
+    let captured = Rc::new(());
+    let md = markdown(t, raw.to_owned(), false, hooks)
+        .on_inline_text(move |_, _| {
+            let _ = &captured;
+            Default::default()
+        })
+        .selectable(true)
+        .render(&markdown_style(t));
+    col().key(key.to_owned()).w_full().min_w(0.0).child(md)
+}
+
 /// How one segment of a reply is still arriving.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(crate) struct Live {
