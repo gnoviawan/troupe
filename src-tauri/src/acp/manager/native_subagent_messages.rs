@@ -11,8 +11,8 @@ use crate::acp::subagents::{bounded_id, native_prompt, SUBAGENT_META_KEY};
 /// reply, or a hand-back report) reaches the chat as the content of the
 /// child's card. The first message a parent sends its child is the task on
 /// the child's record; later ones are dropped. Each linked message comes as
-/// two views; only the recipient's view of a reply counts. Either view gives
-/// the task, as Codex may send only the sender's.
+/// two views; only the recipient's view counts. For Codex either view gives
+/// the task, as it may send only the sender's.
 pub(super) fn rfd_message(
     state: &Mutex<DriverState>,
     view: &str,
@@ -31,7 +31,9 @@ pub(super) fn rfd_message(
     let sender = bounded_id(update.get("senderSessionId"));
     if recipient != view {
         return match sender {
-            Some(sender) if sender == view => task(state, Some(sender), recipient, content),
+            Some(sender) if sender == view && state.lock().session_ext_caps().codex => {
+                task(state, Some(sender), recipient, content)
+            }
             _ => SessionRoute::Claimed(Vec::new()),
         };
     }

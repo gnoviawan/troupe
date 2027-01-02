@@ -116,7 +116,11 @@ pub(super) fn other_error<S: 'static>(
 ) -> El {
     let mut out = col().w_full().child(message(t, title, detail, Lead::Failed, phone));
     let sign = sign_in.map(|s| {
-        let act = if s.for_account() { SelectorAct::AccountSignIn { config_id: s.config_id.clone() } } else { SelectorAct::OpenSetup(s.config_id.clone()) };
+        let config_id = s.config_id.clone();
+        let act = match s.account_method() {
+            Some(method) => SelectorAct::SignInMethod { config_id, method_id: method.id.clone() },
+            None => SelectorAct::OpenSetup(config_id),
+        };
         button(t, "Sign in", ButtonVariant::Default, format!("{key}-other-signin"), act, phone, hooks)
     });
     let retry = can_retry.then(|| button(t, "Try again", ButtonVariant::Secondary, format!("{key}-retry"), SelectorAct::RetryModels, phone, hooks));

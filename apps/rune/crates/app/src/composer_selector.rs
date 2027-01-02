@@ -417,6 +417,15 @@ impl State {
                     self.selector_setup_opened(host);
                 }
             }
+            SelectorAct::SignInMethod { config_id, method_id }
+                if method_id == ui::composer::selector::ACCOUNT_SIGN_IN && self.setup_offers_account_sign_in(host, &config_id) =>
+            {
+                self.selector_close(host, tx);
+                if self.overlays.is_open(crate::model_sheet::MODEL_SHEET) {
+                    self.close_model_sheet();
+                }
+                self.recover_setup_sign_in(host, &config_id);
+            }
             SelectorAct::SignInMethod {
                 config_id,
                 method_id,
@@ -438,10 +447,6 @@ impl State {
                 }
             }
             SelectorAct::CancelSignIn { config_id } => self.selector_cancel_sign_in(host, &config_id),
-            SelectorAct::AccountSignIn { config_id } => {
-                self.selector_close(host, tx);
-                self.recover_setup_sign_in(host, &config_id);
-            }
             SelectorAct::OpenFactoryKey { .. } => {
                 let draft = self.draft_mut(host);
                 draft.factory_key_open = true;

@@ -55,8 +55,8 @@ fn settled(s: State) -> Runtime<State> {
 fn the_picker_signs_in_to_the_refused_account_and_prepares_again() {
     let (s, host) = launcher();
     let mut rt = settled(s);
-    assert!(present(&rt, &format!("{}-setup-retry", host.key())), "Try again stays");
-    tap(&mut rt, &format!("{}-setup-account-sign-in", host.key()));
+    assert!(present(&rt, &format!("{}-setup-auth-retry", host.key())), "Try again stays");
+    tap(&mut rt, &format!("{}-setup-auth-troupe-account", host.key()));
     edit(&mut rt, |s| {
         answer(s, WsRequestType::ListCodexAccounts, Ok(list(json!({}))));
     });

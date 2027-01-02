@@ -23,12 +23,12 @@ use crate::State;
 use crate::composer::Host;
 use crate::sync::Pending;
 
+#[path = "account_lifecycle.rs"]
+mod lifecycle;
 #[path = "account_removal.rs"]
 mod removal;
 #[path = "codex_removal.rs"]
 mod codex_removal;
-#[path = "account_lifecycle.rs"]
-mod lifecycle;
 #[path = "claude_sign_in.rs"]
 pub(crate) mod sign_in;
 #[path = "spawn_project_env.rs"]
@@ -51,7 +51,7 @@ pub struct AccountChipsUi {
     pub(crate) restarts: BTreeMap<String, Restart>,
     /// Providers whose account list a chip asked for.
     asked: BTreeSet<&'static str>,
-    removals: removal::Removals,
+    removals: codex_removal::Removals,
     lifecycle: lifecycle::Lifecycle,
 }
 

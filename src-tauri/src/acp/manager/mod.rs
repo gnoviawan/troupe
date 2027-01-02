@@ -125,7 +125,7 @@ pub(crate) use claude_status::EVENT_CLAUDE_USAGE_UPDATE;
 mod reopen;
 mod reopen_gate;
 mod session_ext;
-pub(crate) use session_ext::{is_final_refusal, tagged_reopen_error, CodexFork, NotReopened, ReopenCall};
+pub(crate) use session_ext::{is_final_refusal, tagged_reopen_error, NotReopened, ReopenCall};
 #[cfg(test)]
 mod wire_error_props_tests;
 pub use reopen_gate::HostMove;

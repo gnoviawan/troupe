@@ -168,7 +168,12 @@ impl Chat {
                 config_id: None,
                 name: "mock".to_string(),
                 command: python.to_string(),
-                args: vec!["-u".to_string(), path("agent.py")],
+                args: vec![
+                    "-u".to_string(),
+                    path("agent.py"),
+                    // Makes the host offer native subagents.
+                    "@agentclientprotocol/codex-acp@2.18.0".to_string(),
+                ],
                 env: HashMap::from([("MOCK_LOG".to_string(), path("log"))]),
                 allow_terminal: false,
             })

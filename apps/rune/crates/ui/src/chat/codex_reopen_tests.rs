@@ -1,6 +1,6 @@
 use model::acp;
 use rune::{Cx, El, Env, Runtime};
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::codex_reopen::{FRESH_START, Mismatch, mismatch_notice};
 use super::{Lenses, Reader, transcript_on};

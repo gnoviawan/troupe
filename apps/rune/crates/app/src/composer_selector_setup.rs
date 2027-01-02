@@ -736,7 +736,12 @@ impl State {
             .map(|sign| sign.method_id.clone())
             .or_else(|| self.agent_auth.login.method_of(&agent_id).map(str::to_owned));
         let methods = if account {
-            vec![AuthMethodView { id: "account".to_owned(), name: "Sign in".to_owned(), description: None, kind: "account".to_owned() }]
+            vec![AuthMethodView {
+                id: ui::composer::selector::ACCOUNT_SIGN_IN.to_owned(),
+                name: "Sign in".to_owned(),
+                description: None,
+                kind: ui::composer::selector::ACCOUNT_KIND.to_owned(),
+            }]
         } else {
             self.auth_methods(&agent_id)
         };

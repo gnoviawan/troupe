@@ -513,7 +513,6 @@ impl State {
             | SelectorAct::SignInApiKey { .. }
             | SelectorAct::SignInGateway { .. }
             | SelectorAct::CancelSignIn { .. }
-            | SelectorAct::AccountSignIn { .. }
             | SelectorAct::OpenFactoryKey { .. }
             | SelectorAct::SaveFactoryKey { .. }
             | SelectorAct::CancelFactoryKey

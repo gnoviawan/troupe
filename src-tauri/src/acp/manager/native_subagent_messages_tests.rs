@@ -42,8 +42,8 @@ fn the_first_message_from_the_parent_is_the_task() {
     spawn(&state, "kid", "inner");
     spawn(&state, "chat", "other");
     assert!(
-        message(&state, "other", Some("chat"), "kid", "Find it").is_empty(),
-        "neither side's view"
+        message(&state, "chat", Some("chat"), "kid", "Find it").is_empty(),
+        "sender's view"
     );
     assert!(message(&state, "kid", Some("other"), "kid", "From a sibling").is_empty());
     assert!(message(&state, "kid", Some("chat"), "kid", "  ").is_empty());

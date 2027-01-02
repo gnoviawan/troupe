@@ -23,6 +23,7 @@ fn set(state: &Mutex<DriverState>, next: Value) -> Vec<Value> {
 
 fn announced() -> Mutex<DriverState> {
     let state = Mutex::new(DriverState::new());
+    state.lock().session_ext().caps.codex = true;
     set(&state, json!({ "state": "running" }));
     state
 }

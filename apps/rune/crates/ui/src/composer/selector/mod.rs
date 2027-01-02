@@ -51,8 +51,7 @@ pub struct AuthMethodView {
     pub id: String,
     pub name: String,
     pub description: Option<String>,
-    /// `"agent"`, `"terminal"`, `"api-key"`, `"gateway"`, `"account"` (the host refused to start
-    /// the agent for a signed-out account), or guidance-only.
+    /// `"agent"`, `"terminal"`, `"api-key"`, `"gateway"`, or guidance-only.
     pub kind: String,
 }
 
@@ -74,9 +73,9 @@ pub struct SignInView<'a> {
 }
 
 impl SignInView<'_> {
-    /// The sign-in is the account's own, outside the picker.
-    fn for_account(&self) -> bool {
-        self.methods.iter().any(|m| m.kind == "account")
+    /// The method that signs in to the account outside the picker.
+    fn account_method(&self) -> Option<&AuthMethodView> {
+        self.methods.iter().find(|m| m.kind == ACCOUNT_KIND)
     }
 
     /// The methods a button runs: those the agent runs in place first, then a terminal's; each
@@ -248,8 +247,6 @@ pub enum SelectorAct {
     },
     /// Stop the sign-in that waits.
     CancelSignIn { config_id: String },
-    /// Sign in to the account the agent's start was refused for.
-    AccountSignIn { config_id: String },
     /// Show the inline Factory API key form.
     OpenFactoryKey { config_id: String },
     /// Validate and store the typed Factory key, then reconnect.
