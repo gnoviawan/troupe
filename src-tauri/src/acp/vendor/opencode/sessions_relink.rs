@@ -298,11 +298,11 @@ impl Relink {
     /// Frames for the process.
     pub(crate) fn out(&mut self, out: &mut Out) {
         for frame in &mut out.agent {
-            self.to_agent(frame);
+            self.outgoing(frame);
         }
     }
 
-    fn to_agent(&mut self, frame: &mut Value) {
+    fn outgoing(&mut self, frame: &mut Value) {
         let id = frame.get("id").map(Value::to_string);
         let method = text(frame, "method").unwrap_or_default().to_string();
         let Some(params) = frame.get_mut("params") else {
@@ -358,14 +358,14 @@ impl Relink {
             mut agent,
         } = self.fallback.pass(frame);
         if let Some(frame) = host.as_mut() {
-            agent.extend(self.from_agent(frame));
+            agent.extend(self.incoming(frame));
         }
         (host, agent)
     }
 
     /// Returns one more frame for the process when a new session could not
     /// be kept.
-    fn from_agent(&mut self, frame: &mut Value) -> Option<Value> {
+    fn incoming(&mut self, frame: &mut Value) -> Option<Value> {
         let reply = frame
             .get("id")
             .filter(|_| frame.get("method").is_none())
