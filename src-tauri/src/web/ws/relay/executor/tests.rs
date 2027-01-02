@@ -344,3 +344,24 @@ async fn shutdown_returns_only_after_aborted_jobs_have_unwound() {
         "shutdown returned while a job could still touch connection state"
     );
 }
+
+#[test]
+fn what_ends_a_sign_in_does_not_queue_behind_it() {
+    let key = |type_, payload| entity_key(&request(type_, payload));
+    assert_eq!(
+        key("authenticate_agent", json!({"agentId": "a"})).as_deref(),
+        Some("agent:a")
+    );
+    assert_eq!(
+        key("acp_deliver_auth_redirect", json!({"agentId": "a", "url": "code"})),
+        None
+    );
+    assert_eq!(
+        key("kill_agent", json!({"agentId": "a", "cancelSignIn": true})),
+        None
+    );
+    assert_eq!(
+        key("kill_agent", json!({"agentId": "a", "cancelSignIn": false})).as_deref(),
+        Some("agent:a")
+    );
+}

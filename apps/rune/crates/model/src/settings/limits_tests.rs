@@ -85,7 +85,7 @@ fn the_dock_words_match_react() {
     let best = Choice { id: "b".into(), name: "Home".into(), percent: Some(12.4) };
     assert_eq!(notice_body(Provider::Claude, Some("resets in 2h"), Some(&best)), "Resets in 2h. Your draft is kept.");
     assert_eq!(notice_body(Provider::Codex, None, Some(&best)), "It resets soon. Switch to Home (12% used) and continue?");
-    assert_eq!(notice_body(Provider::Antigravity, None, None), "It resets soon. No other account has room left right now.");
+    assert_eq!(notice_body(Provider::Antigravity, None, None), "The reset time is unknown. No other account has room left right now.");
     assert!(switch_notice(Provider::Codex, "Work", "Home", "5-hour").starts_with("You moved this chat from Codex account Work to Home because Work reached its 5-hour limit."));
 }
 
@@ -147,4 +147,37 @@ fn a_monthly_codex_window_warns_by_its_name() {
     let usage = json!({ "status": "ok", "windows": [{ "kind": "monthly", "percent": 90, "resetsAt": null }] });
     let shown = display_limit(Provider::Codex, None, Some(&usage), 0.0).expect("a warning");
     assert_eq!(warning_title(Provider::Codex, "Work", &shown), "Work has used 90% of its monthly limit.");
+}
+
+#[test]
+fn antigravity_skips_accounts_the_host_saw_reach_a_limit() {
+    let snapshot = json!({ "accounts": [
+        { "id": "a", "name": "Current", "signedIn": true, "limitedUntil": 9_000 },
+        { "id": "b", "name": "Limited", "signedIn": true, "limitedUntil": 5_000 },
+        { "id": "c", "name": "Free", "signedIn": true },
+    ] });
+    let names = |p, now| alternatives(p, &snapshot, &|_| None, "a", now).into_iter().map(|c| c.name).collect::<Vec<_>>();
+    assert_eq!(names(Provider::Antigravity, 4_999.0), ["Free"]);
+    assert_eq!(names(Provider::Antigravity, 5_000.0), ["Limited", "Free"], "the Account is back once its limit ends");
+    assert_eq!(names(Provider::Codex, 4_999.0), ["Limited", "Free"]);
+    assert_eq!(next_room(&snapshot, 4_999.0), Some(5_000.0));
+    assert_eq!(next_room(&snapshot, 9_000.0), None);
+}
+
+#[test]
+fn a_lone_antigravity_account_says_nothing_of_others() {
+    let lone = json!({ "accounts": [{ "id": "a" }] });
+    assert!(!has_other_accounts(&lone, "a"));
+    assert!(has_other_accounts(&json!({ "accounts": [{ "id": "a" }, { "id": "b" }] }), "a"));
+    assert_eq!(lone_notice_body(Provider::Antigravity, None), "The reset time is unknown.");
+    assert_eq!(lone_notice_body(Provider::Antigravity, Some("resets in 2h")), "Resets in 2h.");
+    assert_eq!(lone_notice_body(Provider::Codex, None), "It resets soon. No other account has room left right now.");
+}
+
+#[test]
+fn only_an_antigravity_plan_limit_error_is_one() {
+    assert!(is_antigravity_limit_error(Some(&json!({ "agent": "antigravity", "errorKind": "quota_exhausted", "resetsAt": null }))));
+    assert!(!is_antigravity_limit_error(Some(&json!({ "errorKind": "quota_exhausted" }))));
+    assert!(!is_antigravity_limit_error(Some(&json!({ "agent": "antigravity", "errorKind": "other" }))));
+    assert!(!is_antigravity_limit_error(None));
 }

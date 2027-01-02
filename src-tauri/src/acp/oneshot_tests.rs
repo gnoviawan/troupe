@@ -94,6 +94,19 @@ for line in sys.stdin:
         elif text == "mode":
             chunk(f"mode={session_mode}")
             send(done)
+        elif text == "mcp":
+            wrapped = {"Arguments": {"a": "b"}, "ServerName": "troupe", "ToolName": "t"}
+            call = {"sessionUpdate": "tool_call", "toolCallId": "t1", "name": "call_mcp_tool",
+                    "args": wrapped, "status": "pending", "kind": "execute",
+                    "title": "MCP Tool t", "rawInput": wrapped}
+            update(call)
+            send({"jsonrpc": "2.0", "id": "p1", "method": "session/request_permission",
+                  "params": {"sessionId": "s1", "toolCall": call, "options": [
+                      {"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+                      {"optionId": "deny", "name": "Deny", "kind": "reject_once"}]}})
+            answer = json.loads(sys.stdin.readline())
+            chunk("answer=" + answer["result"]["outcome"].get("optionId", "none"))
+            send(done)
         elif text == "hang":
             hung = rid
         elif text == "selfcancel":
@@ -594,6 +607,94 @@ async fn a_reply_over_the_cap_fails_and_the_session_stays_usable() {
         "model=fast prompts=2 cancels=0"
     );
     session.dispose().await;
+}
+
+#[cfg(unix)]
+impl Mock {
+    fn gemini(&self) -> PathBuf {
+        self.dir.join("gemini")
+    }
+
+    /// The mock agent, started as `agy acp`.
+    fn cli_request(&self) -> OneShotRequest {
+        let mut request = self.request(None, &[]);
+        request.config =
+            crate::acp::antigravity_guard::tests::as_cli_launch(request.config, &self.gemini());
+        request
+    }
+
+    fn save_cli_settings(&self, settings: serde_json::Value) {
+        crate::acp::antigravity_guard::tests::save_settings(&self.gemini(), &settings);
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn antigravity_does_not_start_while_its_settings_skip_questions() {
+    use crate::acp::antigravity_guard::Refusal;
+    let Some(mock) = Mock::new().await else {
+        return;
+    };
+    mock.save_cli_settings(serde_json::json!({"toolPermission": "always-proceed"}));
+    let refused = OneShotError::Spawn(Refusal::Policy("always-proceed").message());
+    let started = OneShotSession::start(&mock.manager, mock.cli_request()).await;
+    assert_eq!(started.err(), Some(refused));
+
+    mock.save_cli_settings(serde_json::json!({"toolPermission": "strict"}));
+    let mut request = mock.cli_request();
+    request
+        .config
+        .args
+        .push("--dangerously-skip-permissions".to_string());
+    let started = OneShotSession::start(&mock.manager, request).await;
+    assert_eq!(
+        started.err(),
+        Some(OneShotError::Spawn(Refusal::SkipFlag.message()))
+    );
+
+    let mut session = OneShotSession::start(&mock.manager, mock.cli_request())
+        .await
+        .expect("strict settings ask");
+    assert_eq!(reply(&mut session, "mode").await, "mode=None");
+    // Saved while the session lives.
+    mock.save_cli_settings(serde_json::json!({"permissions": {"allow": ["command(*)"]}}));
+    assert_eq!(
+        session.prompt("mode", TURN).await,
+        Err(OneShotError::Agent(Refusal::AllowRule("command").message()))
+    );
+    session.dispose().await;
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_mcp_call_of_antigravity_is_judged_as_other() {
+    use agent_client_protocol::v1::schema::ToolKind;
+    let Some(mock) = Mock::new().await else {
+        return;
+    };
+    let answer = |mut request: OneShotRequest, kind: ToolKind| {
+        request.tools = ToolAllowlist::new([kind]);
+        let manager = mock.manager.clone();
+        async move {
+            let mut session = OneShotSession::start(&manager, request).await.unwrap();
+            let text = reply(&mut session, "mcp").await;
+            session.dispose().await;
+            text
+        }
+    };
+    assert_eq!(
+        answer(mock.cli_request(), ToolKind::Execute).await,
+        "answer=deny"
+    );
+    assert_eq!(
+        answer(mock.cli_request(), ToolKind::Other).await,
+        "answer=allow"
+    );
+    // Another agent's frames stay as they are.
+    assert_eq!(
+        answer(mock.request(None, &[]), ToolKind::Execute).await,
+        "answer=allow"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

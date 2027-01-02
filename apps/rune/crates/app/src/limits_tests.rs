@@ -447,3 +447,187 @@ fn a_continue_the_host_dropped_during_a_switch_does_not_come_back() {
     });
     assert!(rt.state.session.composer.limits.resume.is_empty());
 }
+
+const AGY_DOCK: &str = "limit-antigravity-chat-1";
+const AGY_ERROR: &str = "chat-error-chat-1";
+
+/// The chat run on Antigravity, with this account list.
+fn antigravity_chat(snapshot: Value) -> Runtime<State> {
+    let mut rt = claude_chat();
+    rt.update_if(|s, _| {
+        let config = "acp-registry:antigravity-acp";
+        s.session.composer.namespaces.insert(CHAT.into(), format!("config:{config}"));
+        let keys = &mut s.session.chat.acp.config_to_live_agent;
+        keys.clear();
+        keys.insert(config.into(), json!("agent-1"));
+        s.account_group_mut(model::settings::accounts::Provider::Antigravity).snapshot = Some(snapshot.clone());
+        true
+    });
+    settle(&mut rt);
+    rt
+}
+
+fn lone_snapshot() -> Value {
+    let mut snapshot = claude_snapshot(json!({}), json!({}));
+    snapshot["accounts"].as_array_mut().expect("accounts").truncate(1);
+    snapshot
+}
+
+/// Sends a prompt and ends its turn with the host's `agent_error`.
+fn fail_turn(rt: &mut Runtime<State>, message: &str, data: Value) {
+    rt.update_if(|s, _| {
+        s.acp_step(model::acp::Event::SendPrompt(CHAT.into(), "go on".into()));
+        true
+    });
+    settle(rt);
+    answer(rt, WsRequestType::SendPrompt, json!({}));
+    rt.update_if(|s, _| {
+        let event = json!({ "agentId": "agent-1", "sessionId": CHAT, "message": message, "code": -32603, "data": data });
+        s.acp_step(model::acp::Event::AgentError(serde_json::from_value(event).expect("an error")));
+        let end = json!({ "agentId": "agent-1", "sessionId": CHAT, "stopReason": "error" });
+        s.acp_step(model::acp::Event::PromptComplete(serde_json::from_value(end).expect("an end"), None));
+        true
+    });
+    settle(rt);
+}
+
+fn hit_limit(rt: &mut Runtime<State>, resets_at: Value) {
+    fail_turn(rt, "Antigravity reached its usage limit", json!({ "errorKind": "quota_exhausted", "agent": "antigravity", "resetsAt": resets_at }));
+}
+
+#[test]
+fn an_antigravity_limit_reads_the_accounts_again_and_skips_limited_ones() {
+    let mut rt = antigravity_chat(claude_snapshot(json!({}), json!({})));
+    let lists = |rt: &Runtime<State>| calls(&rt.state, WsRequestType::ListAntigravityAccounts).len();
+    let before = lists(&rt);
+    hit_limit(&mut rt, json!(2_000_000_000_000_u64));
+    assert_eq!(lists(&rt), before + 1, "the limit asks for the list");
+    settle(&mut rt);
+    assert_eq!(lists(&rt), before + 1, "once");
+    assert!(shows(&rt, "Switch to Work and continue"));
+    let mut fresh = claude_snapshot(json!({}), json!({}));
+    fresh["accounts"][1]["limitedUntil"] = json!(2_000_000_000_000_u64);
+    answer(&mut rt, WsRequestType::ListAntigravityAccounts, fresh);
+    assert!(!present(&rt, &format!("{AGY_DOCK}-switch")), "Work is at its limit too");
+    assert!(shows(&rt, "No other account has room left right now."));
+    assert!(!present(&rt, &format!("{AGY_DOCK}-dismiss")), "a known reset ends the notice");
+    rt.update_if(|s, _| {
+        assert!(s.limits_tick(s.now).1.is_some(), "the dock wakes when an Account has room again");
+        true
+    });
+    tap(&mut rt, &format!("{AGY_DOCK}-resume"));
+    let (_, set) = calls(&rt.state, WsRequestType::SetAntigravityResume).pop().expect("the continue");
+    assert!(set["at"].is_u64());
+    assert_eq!(set["at"], json!(2_000_000_000_000_u64));
+    hit_limit(&mut rt, json!(2_000_000_000_000_u64));
+    assert_eq!(lists(&rt), before + 2, "the same limit again reads the list again");
+}
+
+#[test]
+fn an_antigravity_limit_with_no_reset_can_be_dismissed_and_comes_back_later() {
+    let mut rt = antigravity_chat(lone_snapshot());
+    hit_limit(&mut rt, Value::Null);
+    assert!(shows(&rt, "The reset time is unknown."), "{:?}", texts(&rt));
+    assert!(!shows(&rt, "It resets soon."));
+    assert!(!shows(&rt, "No other account has room left right now."), "there is no other account");
+    tap(&mut rt, &format!("{AGY_DOCK}-dismiss"));
+    settle(&mut rt);
+    assert!(!present(&rt, AGY_DOCK));
+    assert!(!present(&rt, AGY_ERROR), "the same turn's error goes with it");
+    hit_limit(&mut rt, Value::Null);
+    assert!(present(&rt, AGY_DOCK), "a later limit shows again");
+}
+
+#[test]
+fn a_newer_error_of_another_kind_replaces_an_antigravity_limit_with_no_reset() {
+    let mut rt = antigravity_chat(claude_snapshot(json!({}), json!({})));
+    hit_limit(&mut rt, Value::Null);
+    assert!(shows(&rt, "The reset time is unknown. Switch to Work and continue?"), "{:?}", texts(&rt));
+    rt.update_if(|s, _| {
+        s.acp_step(model::acp::Event::SendPrompt(CHAT.into(), "wait".into()));
+        true
+    });
+    settle(&mut rt);
+    assert!(present(&rt, AGY_DOCK), "a turn that only started keeps the notice");
+    let (call, _) = calls(&rt.state, WsRequestType::SendPrompt).pop().expect("the prompt");
+    rt.update_if(|s, _| {
+        let error = troupe_protocol::ws::WsError { code: "internal".into(), message: "nope".into(), details: None };
+        s.apply(Output::Reply { call, result: Err(error) });
+        true
+    });
+    settle(&mut rt);
+    assert!(!present(&rt, AGY_DOCK));
+    assert!(present(&rt, AGY_ERROR), "the refused prompt's error shows");
+
+    hit_limit(&mut rt, Value::Null);
+    assert!(present(&rt, AGY_DOCK));
+    fail_turn(&mut rt, "Internal error", Value::Null);
+    assert!(!present(&rt, AGY_DOCK));
+    assert!(present(&rt, AGY_ERROR), "the failed turn's error shows");
+
+    hit_limit(&mut rt, json!(2_000_000_000_000_u64));
+    fail_turn(&mut rt, "Internal error", Value::Null);
+    assert!(present(&rt, AGY_DOCK), "a limit with a known reset stays");
+}
+
+/// Not a check: renders the Antigravity limit notice with no reset time and the Antigravity
+/// usage meters to `antigravity-*.png` in the temp dir, for the PR.
+/// `cargo test -p troupe-app antigravity_limit_png -- --ignored`
+#[test]
+#[ignore]
+fn antigravity_limit_png() {
+    use model::settings::accounts::Provider;
+    use ui::composer::limit_dock::{LimitDock, OnLimit};
+
+    fn save<S: 'static>(rt: &mut Runtime<S>, key: &str, name: &str) {
+        rt.frame(2.0);
+        rt.frame(4.0);
+        let px = rt.capture_subtree_pixels(key).unwrap_or_else(|e| panic!("{key}: {e:?}"));
+        let (w, h) = px.size();
+        let path = std::env::temp_dir().join(format!("antigravity-{name}.png"));
+        image::save_buffer(&path, &px.rgba(), w, h, image::ColorType::Rgba8).unwrap();
+        println!("{}", path.display());
+    }
+    fn alone(dock: &LimitDock, _: &mut rune::Cx<LimitDock>) -> rune::El {
+        let t = theme::tokens("termul", true);
+        let on: OnLimit<LimitDock> = std::rc::Rc::new(|_, _| {});
+        rune::col().w_full().child(rune::col().key("shot").w_full().fill(t.colors.background).child(ui::composer::limit_dock::limit_dock(t, dock, &on)))
+    }
+
+    let mut full = claude_snapshot(json!({}), json!({}));
+    full["accounts"][1]["limitedUntil"] = json!(4_000_000_000_000_u64);
+    for (name, snapshot) in [("switch", claude_snapshot(json!({}), json!({}))), ("no-room", full), ("one-account", lone_snapshot())] {
+        let mut rt = antigravity_chat(snapshot);
+        hit_limit(&mut rt, Value::Null);
+        for (size, width, phone) in [("desktop", 720.0, false), ("phone", 358.0, true)] {
+            let dock = rt.state.limit_dock(theme::tokens("termul", true), CHAT, phone, true).expect("the notice");
+            let mut shot = Runtime::new(dock, alone, (width, 400.0), rune::Env::new(true, 1.0));
+            shot.set_touch_controls(phone);
+            save(&mut shot, "shot", &format!("limit-{name}-{size}"));
+        }
+    }
+
+    let iso = |hours: i64| (chrono::Utc::now() + chrono::TimeDelta::hours(hours)).to_rfc3339();
+    let window = |label: &str, percent: f64, hours: i64| json!({ "kind": "model", "label": label, "modelId": label, "percent": percent, "resetsAt": iso(hours) });
+    let usage = json!({ "usage": [{ "accountId": "personal", "status": "ok", "planType": "Google AI Pro", "checkedAt": crate::ids::now_ms(), "message": null, "windows": [
+        window("Gemini Models · Weekly Limit Remaining", 9.0, 80),
+        window("Claude and GPT models · Weekly Limit Remaining", 84.0, 60),
+        window("Gemini Models · Five Hour Limit Remaining", 100.0, 3),
+    ] }] });
+    for (size, width) in [("desktop", 1280.0), ("phone", 390.0)] {
+        let mut rt = crate::tests::runtime_at((width, 2400.0));
+        rt.set_touch_controls(size == "phone");
+        rt.update_if(|s, _| {
+            s.open_settings(Some(crate::settings_accounts::PAGE));
+            true
+        });
+        rt.frame(0.4);
+        answer(&mut rt, WsRequestType::ListAntigravityAccounts, lone_snapshot());
+        answer(&mut rt, WsRequestType::ListAntigravityUsage, usage.clone());
+        rt.update_if(|s, _| {
+            s.account_group_mut(Provider::Antigravity).refreshing = false;
+            true
+        });
+        save(&mut rt, "antigravity-accounts", &format!("usage-{size}"));
+    }
+}

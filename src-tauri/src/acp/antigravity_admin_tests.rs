@@ -20,17 +20,17 @@ fn run(service: &AntigravityAgentService, args: &[&str]) -> ExitCode {
 }
 
 #[test]
-fn the_login_hint_points_to_the_troupe_ui() {
-    let hint = login_hint();
+fn the_login_hint_names_the_login_command_and_the_troupe_ui() {
+    let hint = login_hint("ab12");
     assert!(hint.contains("Settings → Accounts → Antigravity"), "{hint}");
     assert!(
-        !hint.contains("troupe-server antigravity account login"),
+        hint.contains("troupe-server antigravity account login ab12"),
         "{hint}"
     );
 }
 
 #[test]
-fn login_of_an_existing_account_fails_with_the_ui_hint() {
+fn login_without_an_agent_fails() {
     let root = tempfile::tempdir().unwrap();
     let service = AntigravityAgentService::with_logins_for_test(root.path(), &[]);
     assert_eq!(run(&service, &["login", "default"]), ExitCode::from(1));

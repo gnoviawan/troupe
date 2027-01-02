@@ -162,3 +162,19 @@ fn pi_without_its_cli_says_how_to_install_it() {
     assert_eq!(manual_guide(e, None), install_guide(e).unwrap().text);
     assert_eq!(featured(&entries, &[]), (vec![0], vec![]));
 }
+
+#[test]
+fn a_detected_cli_without_a_version_is_featured() {
+    let catalog = json!({ "host": { "os": "linux", "arch": "x86_64", "runtimes": {} }, "agents": [
+        { "id": "antigravity-acp", "name": "Antigravity", "status": "ready", "version": "1.6.2",
+          "installed": { "command": "/usr/local/bin/agy", "args": ["acp"] }, "distribution": { "binary": {} } },
+        { "id": "runner", "name": "Runner", "status": "ready", "distribution": { "npx": { "package": "runner" } } },
+        { "id": "python", "name": "Python", "status": "ready", "distribution": { "uvx": { "package": "python" } } },
+        { "id": "absent", "name": "Absent", "status": "install-required", "distribution": { "binary": {} } },
+    ] });
+    let entries = crate::selector::resolve_catalog_entries(Some(&catalog), &[]);
+    let (first, rest) = featured(&entries, &[]);
+    let ids = |ix: &[usize]| ix.iter().map(|&i| entries[i].id.as_str()).collect::<Vec<_>>();
+    assert_eq!(ids(&first), ["antigravity-acp"]);
+    assert_eq!(ids(&rest), ["runner", "python", "absent"], "agents that only run through a package runner stay hidden");
+}

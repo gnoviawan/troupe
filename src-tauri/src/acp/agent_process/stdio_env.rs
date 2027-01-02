@@ -12,7 +12,7 @@ use super::child_env;
 /// [`STRIP_ANTIGRAVITY_API_CREDENTIALS`](crate::acp::antigravity_agent::STRIP_ANTIGRAVITY_API_CREDENTIALS)
 /// for `GEMINI_API_KEY` and `GOOGLE_API_KEY`. The host environment is left
 /// unchanged.
-pub(super) fn apply_stdio_env(
+pub(crate) fn apply_stdio_env(
     command: &mut std::process::Command,
     env: &[agent_client_protocol::v1::schema::EnvVariable],
 ) {

@@ -66,6 +66,7 @@ use crate::acp::session_persistence::{
 use crate::crew::host_tools::only_the_hosts;
 use crate::web::EventSink;
 
+mod antigravity_sign_in;
 mod ask_rules;
 mod auth_status;
 mod briefing;
@@ -802,6 +803,8 @@ struct SpawnStamp {
     command_id: Option<String>,
     auth_methods: Vec<AuthMethodInfo>,
     host_auth_ready: bool,
+    /// Where an `agy acp` launch keeps the rules that let it act unasked.
+    cli_guard: Option<crate::acp::antigravity_guard::CliGuard>,
 }
 
 /// Manages all ACP agents, mirroring the `PtyManager` ownership pattern.
@@ -1111,39 +1114,6 @@ impl AcpManager {
         &self,
     ) -> &Arc<crate::acp::antigravity_agent::AntigravityAgentService> {
         &self.antigravity_agent
-    }
-
-    /// Spawn the Antigravity ACP agent against one Account's home without the
-    /// signed-out gate. The client then calls `authenticate` with a Google
-    /// sign-in method. `host_auth_ready` is false so that call is not skipped.
-    /// A resent `command_id` returns the agent already stamped with it.
-    pub async fn spawn_antigravity_sign_in(
-        &self,
-        mut config: AgentConfig,
-        account_id: &str,
-        command_id: Option<String>,
-    ) -> Result<SpawnOutcome, String> {
-        if let Some(command_id) = command_id.as_deref() {
-            if let Some(outcome) = self.spawn_outcome_by_command_id(command_id) {
-                log::info!(
-                    "[antigravity-accounts] sign-in spawn reused the agent for this command"
-                );
-                return Ok(outcome);
-            }
-        }
-        crate::acp::factory_key::normalize_launch_args(&mut config);
-        crate::acp::factory_key::inject(&mut config)?;
-        self.antigravity_agent
-            .prepare_sign_in_config(&mut config, account_id)
-            .await?;
-        self.spawn_with_sinks(
-            config,
-            false,
-            self.sinks.clone(),
-            command_id,
-            SubagentSessions::Advertise,
-        )
-        .await
     }
 
     /// Spawn the Codex ACP agent against one Account's home without the
@@ -1754,6 +1724,7 @@ impl AcpManager {
                         command_id,
                         auth_methods: auth_methods.clone(),
                         host_auth_ready,
+                        cli_guard: crate::acp::antigravity_guard::CliGuard::of(&config),
                     },
                 },
             );
@@ -2475,6 +2446,15 @@ impl AcpManager {
 
     /// End the agent's authenticated state. Gated on `auth.logout`.
     pub async fn logout(&self, agent_id: &AgentId) -> Result<(), String> {
+        if let Some(sign_in) = self.antigravity_agent.sign_in(agent_id) {
+            return self.logout_sign_in(agent_id, &sign_in).await;
+        }
+        let result = self.logout_agent(agent_id).await;
+        self.antigravity_login_touched(agent_id);
+        result
+    }
+
+    async fn logout_agent(&self, agent_id: &AgentId) -> Result<(), String> {
         let caps = self.capabilities(agent_id)?;
         gate_logout(&caps)?;
         let tx = self.command_tx(agent_id)?;
@@ -3117,6 +3097,22 @@ impl AcpManager {
         method_id: String,
         credential: Option<AuthCredential>,
     ) -> Result<(), String> {
+        if let Some(sign_in) = self.antigravity_agent.sign_in(agent_id) {
+            return self
+                .authenticate_sign_in(agent_id, &sign_in, method_id, credential)
+                .await;
+        }
+        let result = self.authenticate_agent(agent_id, method_id, credential).await;
+        self.antigravity_login_touched(agent_id);
+        result
+    }
+
+    async fn authenticate_agent(
+        &self,
+        agent_id: &AgentId,
+        method_id: String,
+        credential: Option<AuthCredential>,
+    ) -> Result<(), String> {
         let tx = self.command_tx(agent_id)?;
         let managed = self.is_managed_codex(agent_id);
         let result = send_command(&tx, |reply| AcpCommand::Authenticate {
@@ -3159,6 +3155,11 @@ impl AcpManager {
     ) -> Result<u16, String> {
         if !self.agents.lock().contains_key(agent_id) {
             return Err(format!("unknown agent: {agent_id}"));
+        }
+        if let Some(sign_in) = self.antigravity_agent.sign_in(agent_id) {
+            if sign_in.link {
+                return sign_in.deliver(&url).map(|()| 200);
+            }
         }
         let result = crate::acp::browser_shim::deliver_auth_redirect(&url).await;
         self.codex_login_settled(agent_id, self.is_managed_codex(agent_id), result)
@@ -3268,6 +3269,7 @@ impl AcpManager {
     /// Deregister the agent and ask its driver to shut down. Returns the
     /// driver thread to join, or `None` when the agent is already gone.
     fn detach_agent(&self, agent_id: &AgentId, intent: ExitIntent) -> Option<JoinHandle<()>> {
+        self.antigravity_agent.end_sign_in(agent_id);
         // The exit intent is recorded under the same `agents` lock the
         // driver's self-reap removes its entry under, so a teardown that races
         // this stop either removed the entry first (nothing to stop) or reads

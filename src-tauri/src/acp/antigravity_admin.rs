@@ -1,9 +1,7 @@
 //! Local-only Antigravity Account commands for the standalone `troupe-server`
 //! (`troupe-server antigravity account ...`). They run before the server binds a
 //! socket. They print account ids and names only — never login details.
-//! Antigravity has no terminal sign-in: `login` explains that the Google
-//! sign-in runs from Settings → Accounts → Antigravity in the Troupe UI, and
-//! exits non-zero.
+//! `login` runs `agy acp --login` for that account in this terminal.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -37,14 +35,13 @@ pub fn run(args: &[String]) -> ExitCode {
     match command_args.as_slice() {
         [area, rest @ ..] if area == "account" => run_account(&service, rest),
         _ => {
-            eprintln!("{}", usage());
+            eprintln!("{}", usage_text());
             ExitCode::from(2)
         }
     }
 }
 
-/// Run one account operation. `login` prints where the sign-in happens and
-/// fails: there is no terminal sign-in for Antigravity.
+/// Run one account operation.
 pub(crate) fn run_account(service: &AntigravityAgentService, args: &[String]) -> ExitCode {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     if args.iter().any(|arg| matches!(*arg, "-h" | "--help")) {
@@ -77,9 +74,11 @@ pub(crate) fn run_account(service: &AntigravityAgentService, args: &[String]) ->
         }
         ["add", name] => service.insert_profile(name).map(|created| {
             println!("Added account {}.", created.name);
-            println!("{}", login_hint());
+            println!("{}", login_hint(&created.id));
         }),
-        ["login", id] => service.run_account_cli_login(id),
+        ["login", id] => service
+            .run_account_cli_login(id)
+            .map(|()| println!("Signed in.")),
         ["rename", id, name] => service.rename_account(id, name),
         ["remove", id] => match tokio::runtime::Runtime::new() {
             Ok(runtime) => runtime.block_on(service.remove_account(id)).map(|moved| {
@@ -126,11 +125,10 @@ fn block_on(
         .block_on(operation)
 }
 
-/// Where the operator signs a new account in: the Troupe UI.
-pub(crate) fn login_hint() -> String {
+/// Where the operator signs a new account in.
+pub(crate) fn login_hint(id: &str) -> String {
     format!(
-        "{} Then `account list` shows it signed in.",
-        super::antigravity_agent::CLI_LOGIN_UNSUPPORTED
+        "Run `troupe-server antigravity account login {id}` to sign in, or sign in from Settings → Accounts → Antigravity in the Troupe app. Then `account list` shows it signed in."
     )
 }
 
@@ -143,10 +141,6 @@ fn yes_no(value: bool) -> &'static str {
 }
 
 fn usage_text() -> &'static str {
-    "Usage: troupe-server antigravity [--state-dir PATH] account <list|add NAME|login ID|rename ID NAME|remove ID|default ID|project PROJECT_ID ID|default>"
-}
-
-fn usage() -> &'static str {
     "Usage: troupe-server antigravity [--state-dir PATH] account <list|add NAME|login ID|rename ID NAME|remove ID|default ID|project PROJECT_ID ID|default>"
 }
 
