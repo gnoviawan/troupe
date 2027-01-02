@@ -369,6 +369,7 @@ mod launcher_saved_picks;
 mod limits;
 #[cfg(test)]
 mod codex_limits_tests;
+mod codex_failure;
 #[cfg(test)]
 mod limits_tests;
 mod look;

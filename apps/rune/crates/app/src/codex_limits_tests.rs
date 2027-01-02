@@ -47,11 +47,16 @@ fn push(rt: &mut Runtime<State>, usage: Value) {
     settle(rt);
 }
 
+/// As the host sends it, in the log of the chat.
+fn deliver(s: &mut State, payload: Value) {
+    s.chat_event(troupe_protocol::ws::WsEvent { sid: Some(CHAT.into()), seq: 0, kind: troupe_protocol::ws::WsEventType::AgentError, payload });
+}
+
 fn refuse(rt: &mut Runtime<State>, data: Value) {
     rt.update_if(|s, _| {
         let event = json!({ "agentId": "agent-1", "sessionId": CHAT, "message": "You've hit your usage limit.", "code": -32003,
             "data": data, "providerCode": "provider_quota_exceeded" });
-        s.acp_step(model::acp::Event::AgentError(serde_json::from_value(event).expect("an error event")));
+        deliver(s, event);
         true
     });
     settle(rt);
@@ -124,4 +129,49 @@ fn the_reset_of_a_quota_error_wins_over_the_usage_read() {
     refuse(&mut rt, json!({ "errorKind": "quota_exhausted", "poolId": "codex", "meterId": "primary", "resetsAt": "2099-01-01T01:00:00.000Z" }));
     assert_eq!(shown_reset(&rt), Some(SOON_S + 3600.0));
     assert!(shows(&rt, "Personal reached its 5-hour limit."));
+}
+
+#[test]
+fn the_log_of_a_codex_chat_gives_the_code_of_a_failed_turn() {
+    let failure = |agent: &str| json!({ "agentId": agent, "sessionId": CHAT, "message": "Please log in", "code": -32000 });
+    let code = |s: &State| s.session.chat.acp.sessions[CHAT].last_error_code.flatten();
+    let mut rt = codex_chat(true);
+    rt.update_if(|s, _| {
+        deliver(s, failure("an-older-agent"));
+        assert_eq!(code(s), None);
+        s.session.chat.acp.begin_log_fold(CHAT);
+        deliver(s, failure("agent-1"));
+        assert_eq!(code(s), None, "an old turn's failure stays in the past");
+        true
+    });
+    let mut rt = codex_chat(true);
+    rt.update_if(|s, _| {
+        deliver(s, failure("agent-1"));
+        assert_eq!(code(s), Some(-32000.0));
+        true
+    });
+    let mut rt = claude_chat();
+    rt.update_if(|s, _| {
+        deliver(s, failure("agent-1"));
+        assert_eq!(code(s), None, "other agents keep their behavior");
+        true
+    });
+}
+
+#[test]
+fn a_logout_leaves_the_sign_in_of_the_chat_in_view() {
+    let mut rt = codex_chat(true);
+    rt.update_if(|s, _| {
+        s.agents_loaded(Some(json!([{ "id": "acp-registry:codex-acp", "name": "Codex", "command": "codex-acp" }])));
+        s.session.chat.acp.config_to_live_agent.clear();
+        s.session.chat.acp.config_to_live_agent.insert("acp-registry:codex-acp\u{0}/w/alpha\u{0}project\u{0}p-a".into(), json!("agent-1"));
+        let mut list = claude_snapshot(json!({}), json!({}));
+        list["accounts"][1]["signedIn"] = json!(false);
+        s.codex_auth_listed(Ok(Some(list.clone())));
+        list["accounts"][0]["signedIn"] = json!(false);
+        s.codex_auth_listed(Ok(Some(list)));
+        assert!(s.chat_offers_sign_in(CHAT));
+        assert!(s.session.workspace.launcher_pane().is_none());
+        true
+    });
 }

@@ -256,8 +256,11 @@ impl State {
             if let Some(pane) = model::workspace::find_pane_containing_tab(self.session.workspace.root(), &tab)
                 && pane.active_tab_id.as_deref() == Some(tab.as_str())
             {
-                let pane_id = pane.id.clone();
-                self.session.workspace.show_launcher(&pane_id);
+                // The chat's own Sign in stays in view.
+                if !self.chat_offers_sign_in(session_id) {
+                    let pane_id = pane.id.clone();
+                    self.session.workspace.show_launcher(&pane_id);
+                }
                 break;
             }
         }

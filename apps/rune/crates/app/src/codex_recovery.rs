@@ -67,7 +67,8 @@ fn named_account(error: &str) -> Option<&str> {
 }
 
 pub(crate) fn is_auth_failure(error: &str, code: Option<f64>) -> bool {
-    if REFUSALS.iter().any(|r| error.starts_with(r)) || error.contains("CODEX_HOME") {
+    let said = error.strip_prefix("Error: ").unwrap_or(error);
+    if REFUSALS.iter().any(|r| said.starts_with(r)) || error.contains("CODEX_HOME") {
         return false;
     }
     let lower = error.to_lowercase();
