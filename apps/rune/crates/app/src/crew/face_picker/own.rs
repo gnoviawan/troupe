@@ -193,7 +193,7 @@ impl OwnFace {
     }
 
     pub(super) fn begin(&mut self, number: u64) {
-        (self.tab, self.problem, self.opening) = (true, None, Some(number));
+        (self.tab, self.opening) = (true, Some(number));
     }
 
     fn cannot(&mut self, problem: &'static str) {
@@ -203,7 +203,7 @@ impl OwnFace {
     /// Opens a picture beside the page. [`State::crew_pictures_tick`] shows it when it is there.
     fn read(&mut self, from: Source, wake: Option<Waker>) {
         let number = crate::ids::random_u64();
-        self.begin(number);
+        self.opening = Some(number);
         let reads = self.reads.clone();
         let land = move |opened: Result<Pixels, &'static str>| {
             reads.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push((number, opened));
@@ -401,6 +401,7 @@ impl State {
         match answer {
             Ok(Some(path)) => {
                 forget_problem(e);
+                e.own.tab = true;
                 e.own.read(Source::File(path), wake);
             }
             Ok(None) => {}
@@ -446,6 +447,7 @@ impl State {
         let wake = self.waker.clone();
         let Some(e) = self.open_face_form() else { return };
         forget_problem(e);
+        e.own.tab = true;
         e.own.read(from, wake);
     }
 

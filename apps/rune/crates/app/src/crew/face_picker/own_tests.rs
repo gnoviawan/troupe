@@ -492,6 +492,11 @@ fn a_browser_s_file_opens_from_its_choice_on_and_one_that_cannot_be_read_says_so
     comes(&mut s, Arrival { epoch: 3, files: vec![file(plain(40, 20, BLUE))], ..Arrival::default() });
     assert_eq!(own(&s).photo().map(|photo| (photo.w, photo.h)), Some((40, 20)));
     assert_eq!(own(&s).problem, None);
+
+    comes(&mut s, chosen(4));
+    s.face_tab(false);
+    comes(&mut s, Arrival { epoch: 4, files: vec![file(plain(30, 30, RED))], ..Arrival::default() });
+    assert!(!own(&s).tab, "the character was picked since");
 }
 
 #[test]
