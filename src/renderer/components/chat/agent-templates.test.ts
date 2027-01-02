@@ -35,7 +35,7 @@ describe('agent-templates', () => {
 
   it('Codex ACP template uses the official catalog package', () => {
     const codex = templateById('codex-acp')
-    expect(codex?.config.args).toEqual(['-y', '@agentclientprotocol/codex-acp@2.16.1'])
+    expect(codex?.config.args).toEqual(['-y', '@agentclientprotocol/codex-acp@2.18.0'])
   })
 
   it('templateById resolves a known template and returns undefined otherwise', () => {

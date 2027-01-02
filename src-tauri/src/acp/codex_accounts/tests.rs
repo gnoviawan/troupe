@@ -76,8 +76,9 @@ fn add_creates_a_linked_account_dir_and_keeps_the_login_private() {
         &dir.join("archived_sessions"),
         &f.shared.join("archived_sessions")
     ));
+    assert!(is_link_to(&dir.join("skills"), &f.shared.join("skills")));
     // Optional dirs and files are linked only when the shared home already has them.
-    assert!(fs::symlink_metadata(dir.join("skills")).is_err());
+    assert!(fs::symlink_metadata(dir.join("prompts")).is_err());
     assert!(fs::symlink_metadata(dir.join("AGENTS.md")).is_err());
     fs::create_dir_all(f.shared.join("prompts")).unwrap();
     fs::create_dir_all(f.shared.join("skills")).unwrap();

@@ -30,7 +30,7 @@ const CLAUDE_ACP_PACKAGE =
 
 const CODEX_ACP_PACKAGE =
   REGISTRY_AGENTS.find((agent) => agent.id === 'codex-acp')?.distribution.npx?.package ??
-  '@agentclientprotocol/codex-acp@2.16.1'
+  '@agentclientprotocol/codex-acp@2.18.0'
 
 export interface AgentTemplate {
   id: string

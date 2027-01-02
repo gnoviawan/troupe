@@ -1,6 +1,6 @@
 //! Codex Account usage: a cached read of each Account's plan windows through
 //! `codex app-server` on stdio. The child runs with that Account's
-//! `CODEX_HOME`. `OPENAI_API_KEY` and `CODEX_ACCESS_TOKEN` are removed, so an
+//! `CODEX_HOME`. The credentials in `STRIPPED_CREDENTIALS` are removed, so an
 //! API key on the host is not treated as the ChatGPT login. Troupe never
 //! reads or logs a token, and it never logs an Account id.
 
@@ -27,9 +27,6 @@ const USAGE_MAX_AGE: Duration = Duration::from_secs(5 * 60);
 /// A forced refresh still reuses a read this young.
 const USAGE_MIN_AGE: Duration = Duration::from_secs(60);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(30);
-
-const OPENAI_API_KEY_ENV: &str = "OPENAI_API_KEY";
-const CODEX_ACCESS_TOKEN_ENV: &str = "CODEX_ACCESS_TOKEN";
 
 /// Runs the usage probe for one Codex home (`None` = the host's own) and
 /// returns the verdict. The home directory must already exist.
@@ -385,12 +382,11 @@ pub(crate) async fn probe_app_server(
         .args(prepend_args)
         .arg("app-server")
         .env("CODEX_HOME", home)
-        .env_remove(OPENAI_API_KEY_ENV)
-        .env_remove(CODEX_ACCESS_TOKEN_ENV)
         .kill_on_drop(true)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
+    super::credentials::strip_command(command.as_std_mut());
     let mut path_env = HashMap::new();
     crate::pty::env_refresh::apply_fresh_path(&mut path_env);
     if let Some(path) = path_env

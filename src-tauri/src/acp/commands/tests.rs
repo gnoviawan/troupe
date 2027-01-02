@@ -141,3 +141,22 @@ fn the_login_probe_command_asks_for_login_status() {
     assert_eq!(command.get_program().to_string_lossy(), "/opt/codex");
     assert_eq!(args, ["login", "status"]);
 }
+
+#[test]
+fn the_login_probe_scrubs_every_codex_credential() {
+    let command = codex_command(&["login", "status"], None, Some("/opt/codex"), None);
+    let removed: Vec<String> = command
+        .as_std()
+        .get_envs()
+        .filter(|(_, value)| value.is_none())
+        .map(|(key, _)| key.to_string_lossy().into_owned())
+        .collect();
+    for name in [
+        "CODEX_API_KEY",
+        "DEFAULT_AUTH_REQUEST",
+        "OPENAI_FEDERATION_RULE_ID",
+        "OPENAI_IDENTITY_TOKEN_FILE",
+    ] {
+        assert!(removed.iter().any(|key| key == name), "{name} is kept");
+    }
+}
