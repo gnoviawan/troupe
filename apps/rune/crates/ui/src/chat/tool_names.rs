@@ -178,7 +178,7 @@ pub fn human_title(tool: &Object, running: bool) -> Option<Human> {
     if !is_ident(&name.tool) {
         return None;
     }
-    let input = tool.get("rawInput").filter(|i| i.is_object() || i.is_array());
+    let input = tool.get("rawInput").filter(|i| i.is_object() || i.is_array()).map(super::codex_mcp::arguments);
     let troupe = name.server.as_deref().is_some_and(|s| TROUPE_SERVERS.contains(&s.to_lowercase().as_str()));
     let known = match &name.server {
         None => native_tool(&name.tool),

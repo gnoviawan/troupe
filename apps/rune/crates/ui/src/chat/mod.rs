@@ -55,6 +55,7 @@ pub mod timeline;
 pub mod tool_call;
 mod tool_call_background;
 pub mod tool_names;
+mod codex_mcp;
 pub mod tool_results;
 pub mod tray_motion;
 pub mod turn;

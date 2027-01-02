@@ -152,6 +152,8 @@ mod agent_tools_loop_tests;
 #[cfg(test)]
 mod vendor_loop_tests;
 #[cfg(test)]
+mod codex_vendor_loop_tests;
+#[cfg(test)]
 mod background_commands_tests;
 #[cfg(test)]
 mod legacy_model_switch_tests;
