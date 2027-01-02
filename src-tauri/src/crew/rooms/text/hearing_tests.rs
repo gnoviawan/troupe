@@ -44,7 +44,7 @@ fn each_reads_who_else_hears_it_with_their_titles() {
     assert!(block.contains("Who else reads it now: NINA (Chief of staff, leads), SARI.\n"));
     assert!(!block.contains("Who answered already"));
     assert!(block.contains("your whole reply is <pass/> and nothing else"));
-    assert!(block.contains("who leads the group gives it: pass."));
+    assert!(block.contains("who leads the group gives it: pass, or only react."));
     assert!(!block.contains("You lead the group"));
 }
 
@@ -55,7 +55,38 @@ fn who_comes_later_reads_who_answered_and_the_lead_that_it_may_pass() {
     assert!(block.contains("Who else reads it now: SARI.\n"));
     assert!(block.contains("Who answered already: RAKA (Stock). Answer only what is missing"));
     assert!(block.contains("you do not have to answer each time"));
-    assert!(block.contains("that one is yours."));
+    assert!(block.contains("that one is yours, in words or as a reaction alone."));
+}
+
+#[test]
+fn who_is_asked_by_name_may_react_and_still_has_to_answer() {
+    let told = may_react();
+    assert!(told.contains(SIGN) && told.contains("Most messages need none."));
+    assert!(told.ends_with("You still have to answer in words."));
+}
+
+/// In no language a list of words decides it.
+#[test]
+fn a_question_is_known_by_its_mark() {
+    for question in [
+        "Who has the keys?",
+        "Thanks! Anything left?)",
+        "Really?!",
+        "谁有钥匙？",
+        "من لديه المفاتيح؟",
+        "> Two are left.\n\nStill?",
+    ] {
+        assert!(asks(question), "{question}");
+    }
+    for message in [
+        "Thanks, all!",
+        "Makasih ya 🙏",
+        "See https://shop.id/list?page=2",
+        "> Who has the keys?\n\nThanks!",
+        "",
+    ] {
+        assert!(!asks(message), "{message}");
+    }
 }
 
 #[test]

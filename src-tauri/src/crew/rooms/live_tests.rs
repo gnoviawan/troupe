@@ -63,6 +63,33 @@ fn the_word_to_pass_is_held_back_with_all_that_can_still_become_it() {
     }
 }
 
+/// It stays when a tool call takes the words away.
+#[test]
+fn the_sign_of_a_reaction_is_held_back_and_its_emoji_told_once() {
+    for (text, most) in [
+        ("<react 👍/> ", ""),
+        ("`<React 👍 />` Two bags. ", "Two bags. "),
+        ("Two bags.\n\n<react 👍/> ", "Two bags.\n\n"),
+    ] {
+        let seen = letter_by_letter(text);
+        assert!(seen.iter().all(|shown| most.starts_with(shown.as_str())));
+        assert_eq!(seen.last().unwrap().trim_end(), most.trim_end());
+
+        let live = Live::default();
+        say(&live, text);
+        let told = [(TURN.to_string(), "👍".to_string())];
+        assert_eq!(live.check().reacted, told, "{text}");
+        live.clear(CHAT);
+        say(&live, "<react 🎉/> Three ");
+        assert!(live.check().reacted.is_empty());
+        assert_eq!(live.reaction(TURN).as_deref(), Some("👍"));
+    }
+    let live = Live::default();
+    say(&live, "<react 👍/>");
+    live.clear(CHAT);
+    assert_eq!(live.reaction(TURN).as_deref(), Some("👍"));
+}
+
 /// Only what somebody could read is told, and that once for a turn.
 #[test]
 fn a_turn_has_spoken_once_its_first_words_may_be_read() {

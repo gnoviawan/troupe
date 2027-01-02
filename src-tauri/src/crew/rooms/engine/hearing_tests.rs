@@ -14,6 +14,9 @@ use crate::crew::turns::AdmittedTurn;
 use crate::crew::Answers;
 use crate::web::permissions::QuestionRendezvous;
 
+#[path = "reacting_tests.rs"]
+mod reacting_tests;
+
 const PASS: &str = "<pass/>";
 
 /// Starts a host on which `most` turns run at once. The first of `members` leads
