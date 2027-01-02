@@ -145,6 +145,7 @@ mod reload_props_tests;
 #[cfg(test)]
 mod turn_state_props_tests;
 pub mod steer;
+pub mod steer_late;
 #[cfg(test)]
 mod steer_tests;
 pub mod subagent;
@@ -417,6 +418,8 @@ pub struct Book {
     /// (`parkSteer` in `prompt-steer.ts`).
     #[serde(skip)]
     pub parked_steers: BTreeMap<String, Vec<Value>>,
+    #[serde(skip)]
+    pub late_steers: steer_late::LateSteers,
     /// The CAP-6 guard of each read-only GitHub chat (Ask, Review) this
     /// client linked (`readOnlyGuardOfSession`): every turn carries it, the
     /// first included. The app fills it from the project's chat links.

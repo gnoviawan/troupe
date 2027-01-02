@@ -283,6 +283,7 @@ pub struct ComposerUi {
     pub(crate) widths: BTreeMap<Host, f32>,
     /// The drafts saved in this device's store (`composer_drafts`).
     pub(crate) saved: crate::composer_drafts::SavedDrafts,
+    pub(crate) opencode: crate::composer_opencode::CommandCache,
 }
 
 pub const NO_DRAFT: &str = "";
@@ -358,7 +359,7 @@ impl State {
     pub(crate) fn host_commands(&self, host: &Host) -> Vec<Value> {
         match host {
             Host::Chat(id) => self.slash_commands(id),
-            Host::Launcher(_) => Vec::new(),
+            Host::Launcher(_) => self.launcher_commands(host),
         }
     }
 
@@ -438,7 +439,9 @@ impl State {
                 let commands = self.host_commands(host);
                 let root = self.skills_root(host);
                 let skills = self.session.composer.skills.get(&root).cloned().unwrap_or_default();
-                let mut sections = self.skill_and_command_sections(trigger.kind, &commands, &skills, &trigger.query);
+                let mut sections = self
+                    .opencode_sections(host, trigger.kind, &skills, &trigger.query)
+                    .unwrap_or_else(|| self.skill_and_command_sections(trigger.kind, &commands, &skills, &trigger.query));
                 if trigger.kind == TriggerKind::Slash {
                     sections.extend(self.slash_option_sections(host, &trigger.query));
                     menu::rank_sections(&mut sections);
@@ -782,8 +785,11 @@ impl State {
             }
         };
         log::info!("[composer] pill {:?} into {}", pill_kind(&pill), host.log_key());
+        let moved = self.put_opencode_command(host, &trigger.range, &pill);
         let draft = self.draft_mut(host);
-        field::put_pill(&mut draft.edit, trigger.range, &pill);
+        if !moved {
+            field::put_pill(&mut draft.edit, trigger.range, &pill);
+        }
         // A pick edits a recalled prompt: the browse ends, so an undo cannot bring it back.
         draft.history = Default::default();
         draft.reset_panels();
@@ -914,13 +920,14 @@ impl State {
     /// skill pills with.
     pub(crate) fn skill_paths(&self, host: &Host) -> Vec<(String, String)> {
         let root = self.skills_root(host);
-        self.session.composer
+        let paths = self.session.composer
             .skills
             .get(&root)
             .into_iter()
             .flatten()
             .map(|s| (s.name.clone(), s.path.clone()))
-            .collect()
+            .collect();
+        self.with_opencode_skills(host, paths)
     }
 
     /// A chat draft's send as `ChatInputBar.submit` builds it: pruned note pills, skills,
@@ -935,6 +942,7 @@ impl State {
             return Ok(None);
         };
         let mut doc = field::doc_of(&draft.edit);
+        self.opencode_doc(&host, &mut doc);
         let notes = self.notes_of(session).to_vec();
         // `pruneNoteTokens`: a pill whose note was deleted never reaches the wire or bubble.
         doc.parts.retain(|part| match part {
@@ -1065,7 +1073,9 @@ impl State {
         draft.edit.clear();
         draft.reset_panels();
         self.session.composer.rejected = false;
+        let steers = self.enter_steer_before(session);
         self.acp_step(event);
+        self.enter_steer_after(session, steers);
         if std::mem::take(&mut self.session.composer.rejected) {
             let draft = self.draft_mut(host);
             (draft.edit, draft.attachments) = kept;

@@ -193,6 +193,7 @@ mod composer_selector_view;
 mod composer_sheet;
 #[cfg(test)]
 mod composer_sheet_tests;
+mod composer_opencode;
 mod composer_skills;
 mod composer_slash;
 #[cfg(test)]

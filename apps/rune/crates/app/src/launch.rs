@@ -130,7 +130,8 @@ impl State {
                 .any(|a| matches!(a, ui::composer::Attachment::FileRef { .. }))
         });
         let Some(draft) = self.draft(host) else { return };
-        let doc = field::doc_of(&draft.edit);
+        let mut doc = field::doc_of(&draft.edit);
+        self.opencode_doc(host, &mut doc);
         // A skill pill keeps only its name in the field: its path comes from the skills list.
         let skills = self.skill_paths(host);
         let attachments = match self.attachments_for_send(host, &draft.attachments) {
@@ -773,7 +774,8 @@ impl State {
             return Ok(None);
         }
         let Some(draft) = self.draft(&host) else { return Ok(None) };
-        let doc = field::doc_of(&draft.edit);
+        let mut doc = field::doc_of(&draft.edit);
+        self.opencode_doc(&host, &mut doc);
         let chats = self.session.composer.launch_chats.as_ref();
         let skills = self.skill_paths(&host);
         let attachments = self.attachments_for_send(&host, &draft.attachments).map_err(|_| ())?;

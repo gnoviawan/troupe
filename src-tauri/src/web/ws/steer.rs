@@ -53,6 +53,7 @@ pub(super) async fn handle_steer_prompt(
             "this agent does not take input while it works",
         ),
         Err(SteerError::Failed(error)) => acp_err_to_reply(id, error),
+        Err(SteerError::Uncertain(error)) => WsReply::err(id, WsErrorCode::OutcomeUnknown, error),
     }
 }
 

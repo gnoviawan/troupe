@@ -36,6 +36,7 @@ mod briefings;
 pub(crate) mod child_requests;
 mod claude_protocol;
 mod opencode;
+mod opencode_prompt;
 mod commands;
 mod inherited_approval;
 mod drained;

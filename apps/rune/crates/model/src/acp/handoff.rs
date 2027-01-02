@@ -98,7 +98,15 @@ pub(crate) fn sanitize_wire_blocks(blocks: &[Value]) -> Vec<Value> {
         .iter()
         .map(|block| match block.get("text").and_then(Value::as_str) {
             Some(text) if block.get("type").and_then(Value::as_str) == Some("text") => {
-                json!({ "type": "text", "text": sanitize_wire_text(text) })
+            {
+                let mut kept = json!({ "type": "text", "text": sanitize_wire_text(text) });
+                for key in ["_meta", "annotations"] {
+                    if let Some(value) = block.get(key) {
+                        kept[key] = value.clone();
+                    }
+                }
+                kept
+            }
             }
             _ => block.clone(),
         })
