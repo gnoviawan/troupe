@@ -15,7 +15,7 @@ use super::{list, notice, text, Ctx, Kind, Out, Role, Stage};
 const MAX_BYTES: u64 = 20 * 1024 * 1024;
 
 #[derive(Default)]
-pub(super) struct Attach;
+pub(super) struct Attach {}
 
 /// The local file a `file:` URL names.
 fn path_of(uri: &str) -> Option<PathBuf> {
