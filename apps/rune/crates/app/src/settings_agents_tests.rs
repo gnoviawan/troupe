@@ -468,3 +468,40 @@ fn the_launcher_never_falls_back_to_an_agent_that_is_only_in_the_catalog() {
     s.agents_loaded(Some(saved()));
     assert_eq!(s.shown_agent_id(&launcher).as_deref(), Some(DROID), "configured, the saved pick wins");
 }
+
+#[test]
+fn acp_v2_is_offered_for_the_agents_that_know_it_and_saved_per_agent() {
+    let mut rt = opened();
+    for key in ["acp-v2-droid", "acp-v2-gemini", "acp-v2-mine"] {
+        assert!(!present(&rt, key), "{key} has no switch");
+    }
+    let agent = |id: &str| json!({ "id": id, "name": id, "version": "1.0.0", "status": "ready", "distribution": { "npx": { "package": id } } });
+    let known = json!({ "host": { "os": "linux", "arch": "x86_64", "runtimes": {} }, "agents": [agent("claude-acp"), agent("codex-acp")] });
+    edit(&mut rt, |s| s.acp_catalog_fetched(Ok(known)));
+    let listed = |rt: &Runtime<State>| rt.state.settings.get("acpV2Agents").clone();
+    assert_eq!(listed(&rt), Value::Null);
+    tap(&mut rt, "acp-v2-codex-acp-switch");
+    assert_eq!(listed(&rt), json!(["acp-registry:codex-acp"]));
+    tap(&mut rt, "acp-v2-claude-acp-switch");
+    assert_eq!(listed(&rt), json!(["acp-registry:codex-acp", "acp-registry:claude-acp"]));
+    tap(&mut rt, "acp-v2-codex-acp-switch");
+    assert_eq!(listed(&rt), json!(["acp-registry:claude-acp"]));
+    edit(&mut rt, |s| s.acp_step(model::acp::Event::PrewarmAgent("acp-registry:claude-acp".into(), "/a".into())));
+    assert_eq!(rt.state.session.chat.acp.book.acp_v2_agents, listed(&rt), "the chats know it");
+}
+
+#[test]
+fn the_acp_v2_switch_saves_the_setting() {
+    let mut rt = opened();
+    let known = json!({ "host": { "os": "linux", "arch": "x86_64", "runtimes": {} }, "agents": [
+        { "id": "codex-acp", "name": "Codex", "version": "1.0.0", "status": "ready", "distribution": { "npx": { "package": "codex-acp" } } },
+    ] });
+    edit(&mut rt, |s| s.acp_catalog_fetched(Ok(known)));
+    let saved = |rt: &Runtime<State>| -> Vec<Value> {
+        let writes = calls(rt, WsRequestType::StoreWrite).into_iter().filter(|(_, p)| p["key"] == "shared/lww/settings/app");
+        writes.map(|(_, p)| p["value"]["data"]["acpV2Agents"].clone()).collect()
+    };
+    assert!(saved(&rt).is_empty());
+    tap(&mut rt, "acp-v2-codex-acp-switch");
+    assert_eq!(saved(&rt), [json!(["acp-registry:codex-acp"])]);
+}

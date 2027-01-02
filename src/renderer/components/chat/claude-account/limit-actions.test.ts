@@ -2,7 +2,7 @@ import type { ClaudeRateLimit } from '@shared/types/claude-accounts.types'
 import { toast } from 'sonner'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { agentReuseKey } from '@/stores/acp-reuse-keys'
-import { renewAgentCredentials, runsCurrentLaunch, useAcpStore } from '@/stores/acp-store'
+import { renewAgentCredentials, runsCurrentAccount, useAcpStore } from '@/stores/acp-store'
 import { FRESH } from '@/stores/acp-store/testkit'
 import { applyClaudeLimitAction, FOLLOW_WAIT_MS, useClaudeResumeAt } from './limit-actions'
 
@@ -155,7 +155,13 @@ describe('applyClaudeLimitAction', () => {
       expect(useAcpStore.getState().configToLiveAgent).toEqual({ [projectKey]: 'new' })
     )
     const current = () =>
-      runsCurrentLaunch(useAcpStore.getState(), 'new', 'acp-registry:claude-acp', '/work', 'office')
+      runsCurrentAccount(
+        useAcpStore.getState(),
+        'new',
+        'acp-registry:claude-acp',
+        '/work',
+        'office'
+      )
     expect(current()).toBe(true)
     renewAgentCredentials('acp-registry:claude-acp', 'office')
     expect(current()).toBe(false)

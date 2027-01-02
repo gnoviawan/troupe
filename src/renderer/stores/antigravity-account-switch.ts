@@ -31,7 +31,7 @@ import {
   isBackgroundWorkBlock,
   lastOwnUserPromptBlocks,
   renewAgentCredentials,
-  runsCurrentLaunch,
+  runsCurrentAccount,
   switchBlockedReason,
   useAcpStore
 } from '@/stores/acp-store'
@@ -54,7 +54,7 @@ export function isAntigravitySession(state: AcpState, sessionId: string): boolea
 
 export function runsProjectAccount(state: AcpState, sessionId: string): boolean {
   const session = state.sessions[sessionId]
-  return runsCurrentLaunch(
+  return runsCurrentAccount(
     state,
     session.agentId,
     ANTIGRAVITY_AGENT_CONFIG_ID,

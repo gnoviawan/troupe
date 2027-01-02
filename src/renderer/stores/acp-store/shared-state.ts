@@ -24,12 +24,14 @@ import {
   isCodexAccountSignedOutError,
   isDefiniteSpawnRejection
 } from '@/lib/agents/acp-spawn-errors'
+import { usesAcpV2 } from '@/lib/agents/acp-v2-agents'
 import { findStoredAgentConfig } from '@/lib/agents/agent-aliases'
 import { __resetCommandEngineForTesting } from '@/lib/command-engine'
 import { __clearCommandJournalForTesting } from '@/lib/command-journal'
 import { projectForCwd, resolveAgentSpawnEnv } from '@/lib/env-parser'
 import { logFrontendError } from '@/lib/log-api'
 import { isTauriContext } from '@/lib/tauri-runtime'
+import { useAppSettingsStore } from '@/stores/app-settings-store'
 import { useProjectStore } from '@/stores/project-store'
 import type { Project } from '@/types/project'
 import {
@@ -321,7 +323,7 @@ export const inFlightWarms = new Map<string, Promise<AgentId | null>>()
  */
 const inFlightWarmOutcomes = new Map<
   string,
-  { outcome: Promise<AgentId | null>; signature: string; holders: AgentHolder[] }
+  { outcome: Promise<AgentId | null>; signature: LaunchSignature; holders: AgentHolder[] }
 >()
 
 /**
@@ -387,7 +389,7 @@ function spawnHolder(holders: AgentHolder[]): AgentHolder | null {
  * success or config edit clears the record. In-memory only; the signature
  * never leaves the renderer.
  */
-const definiteSpawnRejections = new Map<string, string>()
+const definiteSpawnRejections = new Map<string, LaunchSignature>()
 
 /**
  * The launch signature each agent this renderer spawned was started with, by
@@ -395,7 +397,7 @@ const definiteSpawnRejections = new Map<string, string>()
  * (an edited project env, for example) is not reused, so the next chat runs
  * with the env the project has now. In-memory only.
  */
-const liveAgentSignatures = new Map<AgentId, string>()
+const liveAgentSignatures = new Map<AgentId, LaunchSignature>()
 
 /**
  * Credential epoch per `configId\0projectId`. The host binds a Claude or Codex
@@ -418,26 +420,39 @@ export function renewAgentCredentials(configId: string, projectId: string): void
   credentialEpochs.set(key, (credentialEpochs.get(key) ?? 0) + 1)
 }
 
-/**
- * The effective launch of a config in a working directory: the agent config,
- * the env the project owning `cwd` adds underneath it, and the project's
- * credential epoch.
- */
+/** What an agent was started with. */
+interface LaunchSignature {
+  /**
+   * The agent config, the env the project owning `cwd` adds underneath it, and
+   * the project's credential epoch.
+   */
+  launch: string
+  /** ACP v2 was on, which the host reads when it starts the agent. */
+  acpV2: boolean
+}
+
+function sameSignature(a: LaunchSignature, b: LaunchSignature): boolean {
+  return a.launch === b.launch && a.acpV2 === b.acpV2
+}
+
 function spawnSignature(
   config: AgentConfigLaunchFields,
   env: Record<string, string>,
   configId: string,
   projectId: string
-): string {
+): LaunchSignature {
   const epoch = credentialEpochs.get(credentialEpochKey(configId, projectId)) ?? 0
-  return JSON.stringify([
-    config.name,
-    config.command,
-    config.args,
-    env,
-    config.allowTerminal,
-    epoch
-  ])
+  return {
+    launch: JSON.stringify([
+      config.name,
+      config.command,
+      config.args,
+      env,
+      config.allowTerminal,
+      epoch
+    ]),
+    acpV2: usesAcpV2(useAppSettingsStore.getState().settings.acpV2Agents, configId)
+  }
 }
 
 /** Test-only: forget recorded definite spawn rejections between tests. */
@@ -975,7 +990,7 @@ function currentLaunch(
   projectId: string
   reuseKey: string
   env: Record<string, string>
-  signature: string
+  signature: LaunchSignature
 } | null {
   const config = findStoredAgentConfig(state.agentConfigs, configId)
   if (!config) return null
@@ -1013,7 +1028,24 @@ export function runsCurrentLaunch(
 ): boolean {
   const recorded = liveAgentSignatures.get(agentId)
   if (recorded === undefined) return true
-  return currentLaunch(state, configId, cwd.trim(), projectId)?.signature === recorded
+  const launch = currentLaunch(state, configId, cwd.trim(), projectId)
+  return launch !== null && sameSignature(launch.signature, recorded)
+}
+
+/**
+ * `runsCurrentLaunch` for a chat that runs already: a flipped ACP v2 switch
+ * applies to the next agent and is no reason to restart this one.
+ */
+export function runsCurrentAccount(
+  state: Pick<AcpState, 'agentConfigs'>,
+  agentId: AgentId,
+  configId: string,
+  cwd: string,
+  projectId?: string | null
+): boolean {
+  const recorded = liveAgentSignatures.get(agentId)
+  if (recorded === undefined) return true
+  return currentLaunch(state, configId, cwd.trim(), projectId)?.signature.launch === recorded.launch
 }
 
 /**
@@ -1052,7 +1084,7 @@ export function ensureLiveAgent(
   const { config, project, projectId, reuseKey, env, signature } = launch
   const currentAgentId = get().configToLiveAgent[reuseKey]
   const currentSignature = currentAgentId ? liveAgentSignatures.get(currentAgentId) : undefined
-  const staleLaunch = currentSignature !== undefined && currentSignature !== signature
+  const staleLaunch = currentSignature !== undefined && !sameSignature(currentSignature, signature)
   if (
     currentAgentId &&
     (staleLaunch || heldAgainst(agentHolder(get(), currentAgentId), options.holder))
@@ -1073,7 +1105,7 @@ export function ensureLiveAgent(
       level: 'info',
       source: 'acp-store.ensureLiveAgent',
       message: staleLaunch
-        ? `Detached agent ${currentAgentId}: its launch (env or Claude account) no longer matches the project`
+        ? `Detached agent ${currentAgentId}: its launch (env, Claude account or ACP version) is outdated`
         : `Detached agent ${currentAgentId} so the next Agent chat gets its own process`
     })
   }
@@ -1090,7 +1122,7 @@ export function ensureLiveAgent(
 
   const inFlight = inFlightWarms.get(reuseKey)
   const running = inFlightWarmOutcomes.get(reuseKey)
-  const outdatedSpawn = running !== undefined && running.signature !== signature
+  const outdatedSpawn = running !== undefined && !sameSignature(running.signature, signature)
   const heldSpawn =
     running !== undefined && heldAgainst(spawnHolder(running.holders), options.holder)
   if (inFlight && !outdatedSpawn && !heldSpawn) {
@@ -1110,10 +1142,12 @@ export function ensureLiveAgent(
     })
   }
 
+  const rejected = definiteSpawnRejections.get(reuseKey)
   if (
     options.silentSpawnFailure &&
     !options.surfaceDefiniteRejection &&
-    definiteSpawnRejections.get(reuseKey) === signature
+    rejected !== undefined &&
+    sameSignature(rejected, signature)
   ) {
     return Promise.resolve(null)
   }
