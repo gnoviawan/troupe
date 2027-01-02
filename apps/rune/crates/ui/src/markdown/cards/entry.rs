@@ -286,8 +286,8 @@ impl<S: 'static> Pen<'_, S> {
                 edit(s, CardEdit::Write { slot: slot.clone(), value: value.clone() });
             }
         });
-        let mut save = Button::new("Save changes").size(size).disabled(self.streaming).build(self.t);
-        if !self.streaming {
+        let mut save = Button::new("Save changes").size(size).disabled(!self.can_send()).build(self.t);
+        if self.can_send() {
             let name = string(e, "name");
             let message = if name.is_empty() { "Save changes".to_owned() } else { format!("Save changes to {name}") };
             let plan = Plan { steps: vec![Step::ToAssistant { message: message.clone(), context: None }] };

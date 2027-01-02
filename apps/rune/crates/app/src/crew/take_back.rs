@@ -39,6 +39,8 @@ pub(super) struct Taking {
     pub(super) files: bool,
     /// A new topic began with it.
     pub(super) new_topic: bool,
+    /// What an AI wrote of its words.
+    pub(super) from_ai: Option<String>,
     answer: Answer,
 }
 
@@ -48,6 +50,7 @@ pub(super) struct Saved {
     pub(super) words: String,
     pub(super) has_files: bool,
     pub(super) new_topic: bool,
+    pub(super) from_ai: Option<String>,
 }
 
 /// The host's answer about [`Taking`].
@@ -112,6 +115,7 @@ impl GroupRoom {
         self.back_topic = false;
         self.back_files.clear();
         self.note = self.note.filter(|note| *note != ADD_AGAIN);
+        self.forget_ai_words();
     }
 
     /// The link was replaced under a press that waits for the saved draft. The person presses
@@ -164,11 +168,14 @@ impl State {
         }
         let stops = *pressed != LastMessage::TakeBack;
         let room = self.crew_ui.rooms.group_mut(id);
-        let message = room.room.message(&request);
+        let message = room.room.message(&request).cloned();
+        let words = message.as_ref().map(|message| self.words_for_box(id, message)).unwrap_or_default();
+        let room = self.crew_ui.rooms.group_mut(id);
         let held = message.is_some() && room.saved.reading;
         room.taking = message.map(|message| Taking {
             id: request.clone(),
-            words: message.text.clone(),
+            words,
+            from_ai: message.of_ai().then(|| split(&message.text).1.to_owned()),
             files: !message.files.is_empty(),
             // A message that stays keeps its line.
             new_topic: message.new_topic && !stops,
@@ -312,7 +319,7 @@ impl State {
             // The same words again are a new message, also when the first send was never answered. The
             // host can have posted one that was to begin a topic without the mark.
             for new_topic in [false, true] {
-                let sent = send_payload(id, &message.text, &message.mentions, &files, new_topic);
+                let sent = send_payload(id, &message.text, &message.mentions, &files, new_topic, message.of_ai());
                 self.crew_ui.rooms.commands.remove(&fingerprint("crew_group_send", &sent));
             }
             let room = self.crew_ui.rooms.group_mut(id);
@@ -345,11 +352,12 @@ impl State {
 
     /// The saved draft has the words of `message`, which was asked back when the app ended.
     pub(super) fn take_back_missed(&mut self, id: &str, saved: Saved) {
-        let Saved { id: message, words, has_files, new_topic } = saved;
+        let Saved { id: message, words, has_files, new_topic, from_ai } = saved;
         let room = self.crew_ui.rooms.group_mut(id);
         if let Some(taking) = &room.taking {
             // Another message was asked back since. The older words have no other place.
             if taking.id != message && room.room.message(&message).is_none() {
+                room.from_ai.extend(from_ai);
                 room.offer(&words, new_topic);
                 if has_files {
                     room.note = Some(ADD_AGAIN);
@@ -362,6 +370,7 @@ impl State {
             words,
             files: has_files,
             new_topic,
+            from_ai,
             answer: Answer::Missed,
         });
         if room.fresh {
@@ -386,6 +395,13 @@ impl State {
         ))
     }
 
+    /// Words that a card sent and the host refused come back as those of a message do. An AI wrote
+    /// `from_ai` of them.
+    pub(super) fn give_press_back(&mut self, id: &str, words: String, from_ai: String) {
+        let taking = Taking { id: String::new(), words, files: false, new_topic: false, from_ai: Some(from_ai), answer: Answer::Awaited };
+        self.put_group_message_back(id, &taking);
+    }
+
     /// The words and files of the last message return to an empty box, with what it answers and the
     /// new topic that it began. Over another message that is being made they are offered, and so they
     /// are while nobody knows what is saved for the field.
@@ -401,6 +417,7 @@ impl State {
             return;
         }
         fill(&mut room.draft, &text, &names);
+        room.from_ai.extend(taking.from_ai.clone());
         room.reply = reply;
         room.new_topic |= taking.new_topic;
         self.group_draft_changed(id);
@@ -412,6 +429,7 @@ impl State {
     fn offer_message(&mut self, id: &str, taking: &Taking) {
         let files = self.files_of_taken(id, taking);
         let room = self.crew_ui.rooms.group_mut(id);
+        room.from_ai.extend(taking.from_ai.clone());
         room.offer(&taking.words, taking.new_topic);
         room.back_files.extend(files);
     }

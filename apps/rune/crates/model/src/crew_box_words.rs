@@ -6,6 +6,9 @@ use crate::crew_room_words::name_list;
 /// What a press on "+" says in a group, and a file that is pasted or dropped there.
 pub const ONLY_WORDS: &str = "Only words can be sent to a group for now.";
 
+/// The same for words that an AI wrote, such as a card's button. It would take them for the person's own.
+pub const NOT_OF_AI: &str = "Update Troupe on your computer to send what an AI wrote to a group.";
+
 /// Whom to write to when nobody would get the message.
 pub const NAME_SOMEBODY: &str = "Write @ and a name.";
 

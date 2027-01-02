@@ -17,8 +17,8 @@ const WAITING: usize = 8;
 struct Held {
     page: CardPage,
     dark: bool,
-    /// The chat whose transcript cuts it off.
-    session: Option<String>,
+    /// The key of the transcript that cuts it off.
+    room: Option<String>,
     /// The last view that built its card or had it on screen.
     seen: u64,
     /// None once it left for another address.
@@ -33,7 +33,7 @@ pub(crate) struct CardPages {
 
 impl CardPages {
     /// Runs `page`, or keeps it running, and says how it stands.
-    pub(crate) fn face(&self, page: &CardPage, dark: bool, session: Option<&str>, wake: Option<&Waker>) -> CardPageFace {
+    pub(crate) fn face(&self, page: &CardPage, dark: bool, room: Option<&str>, wake: Option<&Waker>) -> CardPageFace {
         if !frame::RUNS {
             return CardPageFace::Elsewhere;
         }
@@ -42,11 +42,11 @@ impl CardPages {
         if !same {
             log::info!("[chat] a card's page starts, {} bytes", page.html.len());
             let frame = wake.and_then(|wake| frame::Frame::open(page, dark, wake.clone()));
-            held.insert(page.key.clone(), Held { page: page.clone(), dark, session: None, seen: 0, frame });
+            held.insert(page.key.clone(), Held { page: page.clone(), dark, room: None, seen: 0, frame });
         }
         let Some(h) = held.get_mut(&page.key) else { return CardPageFace::Left };
         h.seen = self.view.get();
-        h.session = session.map(str::to_owned);
+        h.room = room.map(str::to_owned);
         if h.frame.as_ref().is_some_and(frame::Frame::left) {
             log::warn!("[chat] a card's page tried to open another one and was closed");
             h.frame = None;
@@ -77,7 +77,7 @@ impl CardPages {
                 h.seen = view;
             }
             let shown = place.filter(|_| !covered).and_then(|place| {
-                let room = cx.window_layout(&format!("chat-transcript-{}", h.session.as_deref()?));
+                let room = cx.window_layout(h.room.as_deref()?);
                 within(place, room?)
             });
             frame.place(shown);

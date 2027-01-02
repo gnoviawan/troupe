@@ -23,8 +23,8 @@ fn store_key(group: &str) -> String {
 }
 
 /// The draft as the store holds it: its text, where the names in it are, the words that are offered
-/// over it, the message that is being taken back, the one that it answers, and whether it begins a new
-/// topic. Empty for no draft.
+/// over it, the message that is being taken back, the one that it answers, whether it begins a new
+/// topic, and what an AI wrote of it. Empty for no draft.
 fn stored(room: &GroupRoom) -> String {
     let edit = &room.draft;
     if edit.text.is_empty() && !room.has_words() {
@@ -42,13 +42,16 @@ fn stored(room: &GroupRoom) -> String {
         }
     }
     if let Some(taking) = &room.taking {
-        draft["taking"] = json!([taking.id, taking.words, taking.files, taking.new_topic]);
+        draft["taking"] = json!([taking.id, taking.words, taking.files, taking.new_topic, taking.from_ai]);
     }
     if let Some(ToOne { member, quote }) = &room.reply {
         draft["reply"] = json!([quote.name, quote.words, member]);
     }
     if room.new_topic {
         draft["newTopic"] = json!(true);
+    }
+    if !room.from_ai.is_empty() {
+        draft["fromAi"] = json!(room.from_ai);
     }
     draft.to_string()
 }
@@ -78,7 +81,7 @@ fn read_taking(value: &Value) -> Option<take_back::Saved> {
     let taking = value.get("taking")?;
     let part = |n: usize| taking.get(n)?.as_str().map(str::to_owned);
     let is = |n: usize| taking.get(n).and_then(Value::as_bool).unwrap_or(false);
-    Some(take_back::Saved { id: part(0)?, words: part(1)?, has_files: is(2), new_topic: is(3) })
+    Some(take_back::Saved { id: part(0)?, words: part(1)?, has_files: is(2), new_topic: is(3), from_ai: part(4) })
 }
 
 /// Put `text` in the field with each of `names` as a pill, and the caret at its end. A focused
@@ -338,6 +341,8 @@ impl State {
             }
             room.back_topic |= value.get("backTopic").and_then(Value::as_bool) == Some(true);
         }
+        let from_ai = value.get("fromAi").and_then(Value::as_array).into_iter().flatten();
+        room.from_ai.extend(from_ai.filter_map(Value::as_str).map(str::to_owned));
         if let Some(taking) = read_taking(&value) {
             self.take_back_missed(id, taking);
         }

@@ -143,6 +143,24 @@ fn a_draft_is_there_after_a_restart_with_the_names_in_it() {
     );
 }
 
+/// Words of a card that the host refused wait in the box, or over it.
+#[test]
+fn what_an_ai_wrote_of_a_draft_is_still_known_after_a_restart() {
+    for typed in ["", "Ask Raka"] {
+        let mut s = open();
+        s.group_drafts_tick();
+        reply(&mut s, WsRequestType::StoreRead, Ok(None));
+        write(&mut s, typed);
+        s.give_press_back(GROUP, "@Raka Do the first one".into(), "Do the first one".into());
+        pause(&mut s);
+        let value = sent(&s, WsRequestType::StoreWrite).pop().expect("a write").1["value"].clone();
+        let mut s = restarted(&value);
+        s.add_words_back(GROUP);
+        let room = s.crew_ui.rooms.group(GROUP).expect("the room");
+        assert!(room.is_of_ai(&room.draft.text), "{typed:?}");
+    }
+}
+
 #[test]
 fn what_was_typed_before_the_saved_draft_came_stays() {
     let value = kept();

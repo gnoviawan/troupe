@@ -27,6 +27,10 @@ use crate::composer::Host;
 use crate::ids::{now_ms, uuid};
 use crate::sync::{CLOSED, Pending};
 
+#[path = "group_press.rs"]
+mod press;
+pub(crate) use press::Press;
+
 const NOT_SENT: &str = "Your message was not sent. Try again.";
 /// The most bytes of a file in one request. It divides by three, so a part of a file is a part of
 /// its base64 too.
@@ -51,6 +55,8 @@ pub(super) struct Outbox {
     stopped_at: Option<f64>,
     /// The files of the last message from here, by its id, while it can still come back.
     pub(super) last: Option<(String, Vec<Attachment>)>,
+    /// Presses on a card whose answer went with the link (`group_press`).
+    lost: Vec<Press>,
 }
 
 struct HostFile {
@@ -67,6 +73,8 @@ pub(super) struct Going {
     text: String,
     mentions: Vec<String>,
     new_topic: bool,
+    /// An AI wrote something of it.
+    of_ai: bool,
     files: Vec<GoingFile>,
     at: At,
     since: f64,
@@ -99,8 +107,9 @@ enum At {
     Lost,
 }
 
-/// What `crew_group_send` takes. `files` are ids of files the host has.
-pub(super) fn send_payload(group: &str, text: &str, mentions: &[String], files: &[String], new_topic: bool) -> Value {
+/// What `crew_group_send` takes. `files` are ids of files the host has. `of_ai` when the words, or some
+/// of them, are not the person's own.
+pub(super) fn send_payload(group: &str, text: &str, mentions: &[String], files: &[String], new_topic: bool, of_ai: bool) -> Value {
     let mut payload = json!({"groupId": group, "text": text, "mentions": mentions});
     // An older host turns down a field it does not know.
     if !files.is_empty() {
@@ -108,6 +117,9 @@ pub(super) fn send_payload(group: &str, text: &str, mentions: &[String], files: 
     }
     if new_topic {
         payload["newTopic"] = json!(true);
+    }
+    if of_ai {
+        payload["writtenBy"] = json!("ai");
     }
     payload
 }
@@ -292,7 +304,8 @@ impl State {
         };
         let files = self.group_attachments(id).iter().map(file).collect();
         let new_topic = self.topic_next(&Host::Group(id.to_owned()));
-        let going = Going { text, mentions, new_topic, files, at: At::Message, since: self.now, shows: false };
+        let of_ai = self.crew_ui.rooms.group(id).is_some_and(|room| room.is_of_ai(&text));
+        let going = Going { text, mentions, new_topic, of_ai, files, at: At::Message, since: self.now, shows: false };
         self.crew_ui.rooms.group_mut(id).outbox.going = Some(going);
         self.send_next(id);
     }
@@ -337,7 +350,7 @@ impl State {
         let was_lost = std::mem::replace(&mut going.at, At::Message) == At::Lost;
         let there: Vec<String> =
             going.files.iter().filter_map(|file| outbox.ids.get(&file.staged)).map(|file| file.id.clone()).collect();
-        let payload = send_payload(id, &going.text, &going.mentions, &there, going.new_topic);
+        let payload = send_payload(id, &going.text, &going.mentions, &there, going.new_topic, going.of_ai);
         let rooms = &mut self.crew_ui.rooms;
         let resent = rooms.sent_as(fingerprint("crew_group_send", &payload), now_ms()).is_some();
         // The host may have forgotten the command by now, and would post the message twice.
@@ -403,12 +416,16 @@ impl State {
     /// group is not on screen.
     pub(super) fn group_send_failed(&mut self, id: &str, why: String) {
         self.crew_ui.rooms.group_mut(id).stop_sending(why.clone());
+        self.say_not_sent(id, &why);
+    }
+
+    fn say_not_sent(&mut self, id: &str, why: &str) {
         if self.groups_on_screen().iter().any(|shown| shown == id) {
             return;
         }
         let Some(group) = self.shown_group(id) else { return };
         let title = format!("Your message to {} was not sent", group.name);
-        let toast = self.toasts.push(self.now, ToastKind::Error, title, Some(&why));
+        let toast = self.toasts.push(self.now, ToastKind::Error, title, Some(why));
         self.toasts.stick(toast);
         self.toasts.action(toast, "Open");
         self.crew_ui.rooms.not_sent.push(NotSent { toast, group: id.to_owned() });
@@ -471,14 +488,10 @@ impl State {
             log::info!("[crew.rooms] a message for group {id} goes on");
             self.send_next(id);
         }
-        (changed | !lost.is_empty(), due)
+        (changed | !lost.is_empty() | self.press_again(), due)
     }
 }
 
 #[cfg(test)]
 #[path = "group_outbox_tests.rs"]
 mod tests;
-
-#[cfg(test)]
-#[path = "group_press_tests.rs"]
-mod press_tests;

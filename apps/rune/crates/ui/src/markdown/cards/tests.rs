@@ -14,6 +14,7 @@ pub(super) struct S {
     pub(super) reply: String,
     pub(super) streaming: bool,
     pub(super) off: bool,
+    pub(super) mute: bool,
     pub(super) views: HashMap<String, CardView>,
     pub(super) asks: Vec<CardAsk>,
     pub(super) links: Vec<LinkTarget>,
@@ -27,6 +28,7 @@ fn view(s: &S, _cx: &mut Cx<S>) -> El {
         view: Rc::new(move |key: &str| views.get(key).cloned().unwrap_or_default()),
         card: Rc::new(|s: &mut S, key: &str| s.views.entry(key.to_owned()).or_default()),
         ask: Rc::new(|s: &mut S, ask: CardAsk, _: &mut Tx| s.asks.push(ask)),
+        sends: !s.mute,
         page: Rc::new(|page: &CardPage| CardPageFace::Runs(page.data.first().map(|(_, n)| *n as f32))),
         calls: Rc::new({
             let reads = s.reads.clone();
@@ -117,6 +119,22 @@ fn a_fence_stays_code_without_hooks_or_in_another_language() {
     assert!(!is_card(&off));
     let other = open(S { reply: fence(REPORT).replace("```openui", "```text"), ..S::default() }, 760.0);
     assert!(!is_card(&other));
+}
+
+/// Words that nobody can answer, such as work that is only to read: what sends is off, the rest works.
+#[test]
+fn a_card_where_nobody_can_write_sends_nothing() {
+    let program = r#"root = Stack([Button("Go", Action([@ToAssistant("Go on")])), FollowUpBlock([FollowUpItem("Tell me more")]), Button("Site", Action([@OpenUrl("https://a.test")]))])"#;
+    let mut rt = open(S { reply: fence(program), mute: true, ..S::default() }, 760.0);
+    for words in ["Go", "Tell me more", "Site"] {
+        press(&mut rt, words);
+    }
+    assert_eq!(rt.state.asks, [CardAsk::OpenUrl("https://a.test".into())]);
+    rt.state.mute = false;
+    rt.update_if(|_, _| true);
+    settle(&mut rt);
+    press(&mut rt, "Go");
+    assert_eq!(rt.state.asks.len(), 2, "a card that is drawn already follows");
 }
 
 #[test]

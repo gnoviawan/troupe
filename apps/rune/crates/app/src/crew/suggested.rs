@@ -129,6 +129,13 @@ impl State {
         self.session.chat.drawn.borrow().iter().any(|drawn| drawn == chat) || self.groups_on_screen().iter().any(of_group)
     }
 
+    /// Whether the words of `session` left the screen, so that what was opened from them closes. `shown`
+    /// is the chat of the tab in front. Crew has its talks in no tab, and a group shows the words of
+    /// chats that are not open.
+    pub(crate) fn words_are_gone(&self, session: Option<&String>, shown: Option<&String>) -> bool {
+        session != shown && !session.is_some_and(|id| self.crew.seat(id).is_some() && self.answers_on_screen(id))
+    }
+
     /// Whether the routine that is open belongs to an answer or to a group on screen, so that it stays
     /// over it in Code.
     pub(super) fn routine_over_its_answer(&self) -> bool {

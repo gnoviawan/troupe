@@ -685,6 +685,21 @@ fn a_room_says_where_topics_begin_and_whether_it_takes_one() {
     assert!(topics(&room).is_empty());
 }
 
+#[test]
+fn a_message_says_when_an_ai_wrote_it() {
+    let by = |id: &str, seq: i64, who: Value| {
+        let mut message = message(id, seq);
+        message["writtenBy"] = who;
+        message
+    };
+    let mut room = Room::default();
+    let entries = [message("m1", 1), by("m2", 2, json!("ai")), by("m3", 3, json!({"kind": "program"})), by("m4", 4, Value::Null)];
+    room.newest(&json!({"entries": entries, "hasMore": false, "takesWrittenBy": true}));
+    assert!(room.takes_written_by);
+    let of_ai: Vec<bool> = room.messages().iter().map(|message| message.of_ai()).collect();
+    assert_eq!(of_ai, [false, true, true, false], "a writer that this app does not know is not the person");
+}
+
 /// Nina, Raka and Mia hear the message.
 fn heard(over: [Value; 3]) -> Room {
     let who = [("t1", "Nina"), ("t2", "Raka"), ("t3", "Mia")];

@@ -155,6 +155,8 @@ pub struct CardHooks<S> {
     /// over its window.
     pub card: Rc<dyn for<'a> Fn(&'a mut S, &str) -> &'a mut CardView>,
     pub ask: Rc<dyn Fn(&mut S, CardAsk, &mut Tx)>,
+    /// Whether [`CardAsk::Send`] gets anywhere from here. Else what would ask for it is disabled.
+    pub sends: bool,
     /// Runs a page at the element of its key. Asked again on every build that shows the card.
     pub page: Rc<dyn Fn(&CardPage) -> CardPageFace>,
     /// The reads a card that draws still needs, each time it is built. The app calls the tools that
@@ -164,7 +166,7 @@ pub struct CardHooks<S> {
 
 impl<S> Clone for CardHooks<S> {
     fn clone(&self) -> Self {
-        CardHooks { view: self.view.clone(), card: self.card.clone(), ask: self.ask.clone(), page: self.page.clone(), calls: self.calls.clone() }
+        CardHooks { view: self.view.clone(), card: self.card.clone(), ask: self.ask.clone(), sends: self.sends, page: self.page.clone(), calls: self.calls.clone() }
     }
 }
 

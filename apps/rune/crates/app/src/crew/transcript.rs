@@ -49,7 +49,7 @@ pub fn view(
     // Work that is only to read is opened to see how it went, so nothing of it is left out.
     let read = s.only_reads(session);
     let all = read || s.crew.detailed;
-    let hooks = Kept::new(&super::group_transcript::hooks(s, t, session, look.prose()));
+    let hooks = Kept::new(&super::group_transcript::hooks(s, t, &crate::chat_cards::CardIn::Chat(session.to_owned()), look.prose()));
     let crew: Vec<&CrewMemberView> = s.crew.members.iter().collect();
     // A growth stack, as the Code transcript is: each row's place follows the drawn height of the
     // rows above. In a plain column a streamed line draws at once while the rows below still

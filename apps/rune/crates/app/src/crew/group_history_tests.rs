@@ -86,6 +86,23 @@ fn a_changed_message_is_a_draft_like_any_other() {
 }
 
 #[test]
+fn words_of_an_ai_that_are_brought_back_keep_the_mark() {
+    let mut rt = written();
+    let pressed = json!({"kind": "message", "id": "m3", "seq": 3, "rev": 3, "at": 3, "text": "Do the first one", "mentions": ["raka"], "writtenBy": "ai"});
+    rt.update_if(move |s, _| {
+        s.crew_room_watched("group:shop-team", &json!({"groupId": GROUP, "entries": [pressed]}), true);
+        true
+    });
+    let is_of_ai = |rt: &Runtime<State>| rt.state.crew_ui.rooms.group(GROUP).is_some_and(|room| room.is_of_ai(&room.draft.text));
+    press(&mut rt, Key::Up);
+    assert_eq!(draft(&rt), "Do the first one");
+    assert!(is_of_ai(&rt));
+    press(&mut rt, Key::Up);
+    assert_eq!(draft(&rt), "Count the bags.");
+    assert!(!is_of_ai(&rt));
+}
+
+#[test]
 fn the_list_of_names_has_the_arrows_while_it_is_open() {
     let mut rt = written();
     press(&mut rt, Key::Text("@".into()));

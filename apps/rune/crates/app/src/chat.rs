@@ -864,12 +864,12 @@ impl State {
         }
         let shown = self.shown_chat_session();
         let mut changed = false;
-        if self.session.chat.table_download.as_ref().is_some_and(|menu| menu.session.as_ref() != shown.as_ref()) {
+        if self.session.chat.table_download.as_ref().is_some_and(|menu| self.words_are_gone(menu.session.as_ref(), shown.as_ref())) {
             log::info!("[chat] table download menu closed: its chat is no longer shown");
             self.session.chat.table_download = None;
             changed = true;
         }
-        if self.session.chat.mermaid_download.as_ref().is_some_and(|menu| menu.session.as_ref() != shown.as_ref()) {
+        if self.session.chat.mermaid_download.as_ref().is_some_and(|menu| self.words_are_gone(menu.session.as_ref(), shown.as_ref())) {
             log::info!("[chat] diagram download menu closed: its chat is no longer shown");
             self.session.chat.mermaid_download = None;
             changed = true;
@@ -881,7 +881,7 @@ impl State {
             }
             return changed;
         }
-        if self.session.chat.zoomed_session.as_ref().is_some_and(|z| Some(z) != shown.as_ref()) {
+        if self.session.chat.zoomed_session.as_ref().is_some_and(|z| self.words_are_gone(Some(z), shown.as_ref())) {
             log::info!("[chat] full-window table closed: its chat is no longer shown");
             self.close_table_zoom();
             changed = true;

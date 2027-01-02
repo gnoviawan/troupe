@@ -1163,7 +1163,7 @@ impl State {
                 crate::host::Fetch::FolderEmpty(path) => self.folder_emptiness(path, result),
                 crate::host::Fetch::NewProject(run) => self.new_project_answered(run, result),
                 crate::host::Fetch::HtmlPreview(tag) => self.html_preview_replied(tag, result),
-                crate::host::Fetch::CardCall { session, call } => self.card_call_replied(session, *call, result),
+                crate::host::Fetch::CardCall { at, call } => self.card_call_replied(at, *call, result),
                 crate::host::Fetch::HostHealth => self.host_health(result),
                 tag => self.editor_fetched(tag, result),
             }

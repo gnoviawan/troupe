@@ -51,7 +51,7 @@ fn words(text: &str) -> Vec<String> {
 
 /// Whether something of `written` is left in `text`: two words in a row, an address or a number, or
 /// all of it when it is one word.
-fn is_left(written: &str, text: &str) -> bool {
+pub(crate) fn is_left(written: &str, text: &str) -> bool {
     let (written, text) = (words(written), words(text));
     let tells = |word: &&String| word.chars().count() >= TELLING && !word.chars().all(char::is_alphabetic);
     let pairs: HashSet<&[String]> = text.windows(2).collect();

@@ -7,7 +7,7 @@ use rune::Runtime;
 use serde_json::json;
 use troupe_protocol::ws::WsRequestType;
 
-use super::SETTING;
+use super::{CardIn, SETTING};
 use crate::State;
 use crate::host::{Fetch, Host};
 use crate::composer_accounts_tests::{claude_chat, settle};
@@ -156,7 +156,7 @@ fn turn(rt: &mut Runtime<State>) {
 fn answer(rt: &mut Runtime<State>, statement: &str, result: Result<serde_json::Value, HttpError>) {
     let running = &rt.state.session.chat.card_calls.running;
     let call = running.iter().find(|(_, call)| call.statement == statement).expect("the call is out").1.clone();
-    let fetch = Fetch::CardCall { session: Some("chat-1".into()), call: Box::new(call) };
+    let fetch = Fetch::CardCall { at: CardIn::Chat("chat-1".into()), call: Box::new(call) };
     rt.state.session.host.as_ref().expect("a host").answer((fetch, result));
     turn(rt);
 }
@@ -242,9 +242,9 @@ fn a_change_whose_answer_is_too_large_still_counts_as_done() {
 fn a_call_names_its_chat_and_none_goes_out_once_cards_are_off() {
     let mut rt = with_tools();
     assert_eq!(rt.state.session.chat.card_calls.sent[0]["chatId"], "chat-1");
-    let (session, call) = rt.state.session.chat.card_calls.running.pop().expect("the read is out");
+    let (at, call) = rt.state.session.chat.card_calls.running.pop().expect("the read is out");
     rt.update_if(|s, tx| {
-        crate::card_calls::want(&s.session.chat.card_calls.wanted, session.as_deref(), &[call], None);
+        crate::card_calls::want(&s.session.chat.card_calls.wanted, &at, &[call], None);
         s.set_setting(SETTING, json!(false));
         s.card_calls_tick(s.now + 1.0, tx);
         true

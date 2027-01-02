@@ -257,6 +257,7 @@ fn hooks_inputs<S>(hooks: &Hooks<S>) -> u64 {
         hooks.chips.is_some(),
         hooks.diagrams.is_some(),
         hooks.cards.is_some(),
+        hooks.cards.as_ref().is_some_and(|cards| cards.sends),
     ];
     let look = (hooks.mentions.as_ref().map(|names| names.key), hooks.body_font, hooks.formulas, hooks.href_as_written);
     hash_of(&(media, set, look, &*hooks.scope))

@@ -135,7 +135,7 @@ impl State {
             return held;
         }
         let shown = self.shown_chat_session();
-        if self.session.chat.diagram_session.as_ref().is_some_and(|z| Some(z) != shown.as_ref()) {
+        if self.session.chat.diagram_session.as_ref().is_some_and(|z| self.words_are_gone(Some(z), shown.as_ref())) {
             log::info!("[chat] full-window diagram closed: its chat is no longer shown");
             self.close_diagram_zoom();
             return true;

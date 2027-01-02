@@ -29,6 +29,7 @@ use super::routines::posted;
 use super::talk::{self, Look, Said, steady::{self, Stand}};
 use super::talk_seen::Marks;
 use crate::State;
+use crate::chat_cards::CardIn;
 
 #[path = "group_order.rs"]
 mod order;
@@ -59,8 +60,9 @@ pub(super) struct Page<'a> {
     pub talk: String,
     /// The turn with the last answer, on a phone.
     pub last: Option<String>,
-    /// Markdown hooks by the chat a member wrote in: its files and images are that chat's.
-    hooks: RefCell<BTreeMap<String, Kept<State>>>,
+    /// Markdown hooks by who wrote and in which chat: the files and images are that chat's, and a
+    /// card answers to who drew it.
+    hooks: RefCell<BTreeMap<(String, Option<String>), Kept<State>>>,
     /// Which answer has the files of a turn that this page leaves out.
     homes: OnceCell<Homes>,
 }
@@ -142,9 +144,11 @@ impl<'a> Page<'a> {
     /// A member's Markdown, with the files and images of their chat and the names in it as chips.
     /// `open` while more words come.
     pub fn markdown(&self, turn: &Turn, said: &str, open: bool) -> El {
-        let chat = turn.chat_id.as_deref().unwrap_or_default();
         let mut cache = self.hooks.borrow_mut();
-        let hooks = cache.entry(chat.to_owned()).or_insert_with(|| Kept::new(&hooks(self.s, self.t, chat, self.look().prose())));
+        let hooks = cache.entry((turn.member_id.clone(), turn.chat_id.clone())).or_insert_with(|| {
+            let at = CardIn::Group { group: self.group.id.clone(), member: turn.member_id.clone(), chat: turn.chat_id.clone() };
+            Kept::new(&hooks(self.s, self.t, &at, self.look().prose()))
+        });
         prose(self.s, self.t, &turn.id, said, open, hooks)
     }
 }
@@ -168,9 +172,9 @@ pub(super) fn portrait(s: &State, m: &CrewMemberView) -> Option<rune::Pixels> {
     Some(image.pixels().clone())
 }
 
-/// The chat's own hooks, plus member links: a chip that opens the member's chat.
-pub(super) fn hooks(s: &State, t: &'static Tokens, chat: &str, font: rune::TextStyle) -> Hooks<State> {
-    let mut hooks = crate::chat_view::hooks(s, Some(chat).filter(|chat| !chat.is_empty()));
+/// The hooks of words that stand there, plus member links: a chip that opens the member's chat.
+pub(super) fn hooks(s: &State, t: &'static Tokens, at: &CardIn, font: rune::TextStyle) -> Hooks<State> {
+    let mut hooks = crate::chat_cards::words_hooks(s, at);
     let faces: BTreeMap<String, Option<rune::Pixels>> =
         s.crew.members.iter().map(|m| (m.id.clone(), portrait(s, m))).collect();
     let mut key = std::collections::hash_map::DefaultHasher::new();

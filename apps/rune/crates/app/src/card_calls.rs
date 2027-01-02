@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use ui::markdown::{CardAsk, CardCall, CardReply};
 
 use crate::State;
+use crate::chat_cards::CardIn;
 use crate::host::Fetch;
 
 /// A card's read runs again no sooner than this after its last, so a dragged slider that is an
@@ -28,18 +29,18 @@ const MAYBE: &str = "No answer came back, so it may have run. Check before you t
 /// A statement of one card.
 type Place = (String, String);
 
-/// The reads drawn cards still need: the newest question of each statement, and its chat.
-type Wanted = Rc<RefCell<BTreeMap<Place, (Option<String>, CardCall)>>>;
+/// The reads drawn cards still need: the newest question of each statement, and where its card stands.
+type Wanted = Rc<RefCell<BTreeMap<Place, (CardIn, CardCall)>>>;
 
 #[derive(Default)]
 pub(crate) struct CardCalls {
     pub(crate) wanted: Wanted,
-    /// The calls that are out, and their chats.
-    pub(crate) running: Vec<(Option<String>, CardCall)>,
+    /// The calls that are out, and where their cards stand.
+    pub(crate) running: Vec<(CardIn, CardCall)>,
     /// When each statement last read.
     read: BTreeMap<Place, f64>,
     /// The steps after a mutation, for the next tick.
-    asks: Vec<(Option<String>, CardAsk)>,
+    asks: Vec<(CardIn, CardAsk)>,
     #[cfg(test)]
     pub(crate) sent: Vec<Value>,
 }
@@ -49,11 +50,11 @@ fn place(call: &CardCall) -> Place {
 }
 
 /// Notes what a card that is being drawn needs, and wakes the window for it.
-pub(crate) fn want(wanted: &Wanted, session: Option<&str>, calls: &[CardCall], wake: Option<&rune::Waker>) {
+pub(crate) fn want(wanted: &Wanted, at: &CardIn, calls: &[CardCall], wake: Option<&rune::Waker>) {
     let mut wanted = wanted.borrow_mut();
     let mut new = false;
     for call in calls {
-        let before = wanted.insert(place(call), (session.map(str::to_owned), call.clone()));
+        let before = wanted.insert(place(call), (at.clone(), call.clone()));
         new |= before.is_none_or(|(_, held)| held != *call);
     }
     if new && let Some(wake) = wake {
@@ -79,8 +80,8 @@ impl State {
     /// Sends the reads cards wait for and runs what a finished call left to do. When it wants to
     /// run next.
     pub(crate) fn card_calls_tick(&mut self, now: f64, tx: &mut Tx) -> Option<f64> {
-        for (session, ask) in std::mem::take(&mut self.session.chat.card_calls.asks) {
-            self.card_asked(session.as_deref(), ask, tx);
+        for (at, ask) in std::mem::take(&mut self.session.chat.card_calls.asks) {
+            self.card_asked(&at, ask, tx);
         }
         if self.session.chat.card_calls.wanted.borrow().is_empty() {
             return None;
@@ -91,7 +92,7 @@ impl State {
             return None;
         }
         let mut next: Option<f64> = None;
-        for (place, (session, call)) in wanted {
+        for (place, (at, call)) in wanted {
             let calls = &mut self.session.chat.card_calls;
             if calls.running.iter().any(|(_, running)| running.card == call.card && running.same(&call)) {
                 continue;
@@ -100,31 +101,31 @@ impl State {
             // A full house needs no wake: an answer brings one.
             if from > now || calls.running.len() >= MAX_INFLIGHT {
                 next = next.into_iter().chain((from > now).then_some(from)).reduce(f64::min);
-                calls.wanted.borrow_mut().insert(place, (session, call));
+                calls.wanted.borrow_mut().insert(place, (at, call));
                 continue;
             }
             calls.read.insert(place, now);
-            self.card_call(session, call, false);
+            self.card_call(at, call, false);
         }
         next
     }
 
-    pub(crate) fn card_call(&mut self, session: Option<String>, call: CardCall, allowed: bool) {
-        let project = session.as_ref().and_then(|id| self.project_of(&crate::composer::Host::Chat(id.clone()))).unwrap_or_default();
+    pub(crate) fn card_call(&mut self, at: CardIn, call: CardCall, allowed: bool) {
+        let project = at.chat().and_then(|id| self.project_of(&crate::composer::Host::Chat(id.to_owned()))).unwrap_or_default();
         log::info!("[chat] a card calls {} (allowed: {allowed})", call.tool);
-        let body = json!({ "projectId": project, "chatId": session, "tool": call.tool, "arguments": call.args, "approved": allowed });
+        let body = json!({ "projectId": project, "chatId": at.chat(), "tool": call.tool, "arguments": call.args, "approved": allowed });
         #[cfg(test)]
         self.session.chat.card_calls.sent.push(body.clone());
         let Some(host) = self.session.host.as_mut() else {
-            self.card_answered(session, call, CardReply::Failed("Troupe is not connected.".into()));
+            self.card_answered(at, call, CardReply::Failed("Troupe is not connected.".into()));
             return;
         };
-        self.session.chat.card_calls.running.push((session.clone(), call.clone()));
+        self.session.chat.card_calls.running.push((at.clone(), call.clone()));
         let request = HttpRequest { method: Method::Post, path: "/mcp-servers/call".into(), body: Some(body), command_id: None };
-        host.request(request, Fetch::CardCall { session, call: Box::new(call) });
+        host.request(request, Fetch::CardCall { at, call: Box::new(call) });
     }
 
-    pub(crate) fn card_call_replied(&mut self, session: Option<String>, call: CardCall, result: Result<Value, HttpError>) {
+    pub(crate) fn card_call_replied(&mut self, at: CardIn, call: CardCall, result: Result<Value, HttpError>) {
         let running = &mut self.session.chat.card_calls.running;
         if let Some(at) = running.iter().position(|(_, one)| *one == call) {
             running.swap_remove(at);
@@ -133,25 +134,25 @@ impl State {
             log::info!("[chat] a card's call of {} ended: {}", call.tool, if let HttpError::Refused { code, .. } = e { code.as_str() } else { "no answer" });
         }
         let reply = reply(result, call.mutation);
-        self.card_answered(session, call, reply);
+        self.card_answered(at, call, reply);
     }
 
     /// The link was replaced, and the answers to what was out went with it. Reads go out again; a
     /// mutation may have run, so the reader has to look.
     pub(crate) fn card_calls_link_replaced(&mut self) {
-        for (session, call) in std::mem::take(&mut self.session.chat.card_calls.running) {
+        for (at, call) in std::mem::take(&mut self.session.chat.card_calls.running) {
             if call.mutation {
-                self.card_answered(session, call, CardReply::Failed(MAYBE.into()));
+                self.card_answered(at, call, CardReply::Failed(MAYBE.into()));
             } else {
-                self.session.chat.card_calls.wanted.borrow_mut().entry(place(&call)).or_insert((session, call));
+                self.session.chat.card_calls.wanted.borrow_mut().entry(place(&call)).or_insert((at, call));
             }
         }
     }
 
-    fn card_answered(&mut self, session: Option<String>, call: CardCall, reply: CardReply) {
+    fn card_answered(&mut self, at: CardIn, call: CardCall, reply: CardReply) {
         // Not `touch_card`: an answer must not close the panel the reader has open elsewhere.
         let view = self.session.chat.card_views.entry(call.card.clone()).or_default();
         let asks = view.answer(call, reply);
-        self.session.chat.card_calls.asks.extend(asks.into_iter().map(|ask| (session.clone(), ask)));
+        self.session.chat.card_calls.asks.extend(asks.into_iter().map(|ask| (at.clone(), ask)));
     }
 }

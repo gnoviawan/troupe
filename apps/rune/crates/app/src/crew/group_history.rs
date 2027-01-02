@@ -2,6 +2,7 @@
 //! (`composer_keys`).
 
 use model::crew_mentions;
+use model::crew_rooms::Message;
 use model::crew_via::split;
 use model::prompt_history::{self, Direction};
 use rune::{Key, KeyEvent, Mods, Tx};
@@ -85,6 +86,10 @@ impl State {
             .collect();
         let room = self.crew_ui.rooms.group_mut(id);
         fill(&mut room.draft, &text, &names);
+        let is_it = |message: &&Message| message.of_ai() && split(&message.text).1 == words;
+        if room.room.messages().iter().any(is_it) && !room.from_ai.contains(&text) {
+            room.from_ai.push(text);
+        }
         room.browse = match step.nav.index {
             Some(_) => Browse {
                 nav: step.nav,

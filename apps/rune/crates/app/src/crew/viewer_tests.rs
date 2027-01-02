@@ -185,7 +185,7 @@ fn in_code_her_files_open_in_code_as_before() {
 fn a_link_in_an_answer_opens_over_the_talk_in_a_chat_and_in_a_group() {
     let t = theme::tokens(theme::DEFAULT_FAMILY, true);
     let own = crate::chat_view::hooks(&about(), Some("crew-mia")).on_link;
-    let shared = crew::group_transcript::hooks(&about(), t, "crew-mia", ui::type_::TEXT_SM).on_link;
+    let shared = crew::group_transcript::hooks(&about(), t, &crate::chat_cards::CardIn::Chat("crew-mia".into()), ui::type_::TEXT_SM).on_link;
     for open in [own, shared] {
         let mut rt = runtime_with(about(), DESKTOP);
         rt.update(move |s, tx| open(s, LinkTarget::File("Reply templates.md:3".into()), tx));

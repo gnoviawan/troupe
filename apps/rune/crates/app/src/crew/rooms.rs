@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use model::crew::CrewMemberView;
-use model::crew_box_words::{NAME_SOMEBODY, ONLY_WORDS, TAKEN_ELSEWHERE};
+use model::crew_box_words::{NAME_SOMEBODY, NOT_OF_AI, ONLY_WORDS, TAKEN_ELSEWHERE};
 use model::crew_group_files::{self as files, MAX_FILES};
 use model::crew_groups::CrewGroupView;
 use model::crew_groups_told::{self, Told};
@@ -20,7 +20,7 @@ use troupe_protocol::ws::{WsError, WsWatchName};
 use ui::composer::Attachment;
 
 use super::group_files::Opened;
-use super::group_outbox::{NotSent, Outbox};
+use super::group_outbox::{NotSent, Outbox, Press};
 use super::members::Call;
 use super::routine_commands::{RETRY_MS, fingerprint};
 use super::take_back::{Kept, Taking};
@@ -47,6 +47,8 @@ pub(crate) enum RoomCall {
     Send(String),
     /// The message of a press on an answer (`skill_press`).
     Taught(String),
+    /// The words of a card's button (`group_press`).
+    Pressed(String, Press),
     /// A part of a file goes ahead of its message: the staged file by its id here, and the number
     /// of the part.
     File { group: String, staged: String, part: u64 },
@@ -85,6 +87,8 @@ pub(crate) struct GroupRoom {
     pub(super) reply: Option<super::reply::ToOne>,
     /// It begins a new topic (`new_topic`).
     pub(super) new_topic: bool,
+    /// What an AI wrote of the draft, and of the words that are offered over it (`group_press`).
+    pub(super) from_ai: Vec<String>,
     /// The draft as this device's store has it (`group_drafts`).
     pub(super) saved: crate::composer_drafts::Saved,
     /// The person's earlier messages, while Arrow Up walks them (`group_history`).
@@ -137,6 +141,7 @@ impl Default for GroupRoom {
             draft: TextEdit::new("").rich(),
             reply: None,
             new_topic: false,
+            from_ai: Vec::new(),
             saved: Default::default(),
             browse: Default::default(),
             sending: None,
@@ -538,6 +543,9 @@ impl State {
         if over > 0 {
             return Some(files::too_many(over));
         }
+        if self.crew_ui.rooms.group(&group.id).is_some_and(|room| room.room.loaded && !room.room.takes_written_by && room.is_of_ai(text)) {
+            return Some(NOT_OF_AI.to_owned());
+        }
         if mentions.len() > MAX_MENTIONS {
             return Some(format!("Mention up to {MAX_MENTIONS} people in one message."));
         }
@@ -604,7 +612,7 @@ impl State {
     /// Settle a request. `print` is a command's fingerprint.
     pub(crate) fn crew_room_reply(&mut self, call: RoomCall, print: u64, result: Result<Option<Value>, WsError>) {
         let closed = matches!(&result, Err(e) if e.code == CLOSED);
-        if matches!(call, RoomCall::Send(_) | RoomCall::Taught(_) | RoomCall::Act(..) | RoomCall::TakeBack { .. }) {
+        if matches!(call, RoomCall::Send(_) | RoomCall::Taught(_) | RoomCall::Pressed(..) | RoomCall::Act(..) | RoomCall::TakeBack { .. }) {
             self.crew_ui.rooms.busy.remove(&print);
             // An unanswered command may have reached the host: its next try is the same command.
             if !closed {
@@ -625,6 +633,7 @@ impl State {
             RoomCall::Seen { talk, rev, tries } => self.talk_seen_answered(&talk, rev, tries, &result),
             RoomCall::Send(group) => self.group_message_sent(&group, result),
             RoomCall::Taught(group) => self.group_taught(&group, result),
+            RoomCall::Pressed(group, press) => self.press_answered(&group, press, result),
             RoomCall::File { group, staged, part } => self.group_part_sent(&group, &staged, part, result),
             RoomCall::TakeBack { group, message } => self.take_back_answered(&group, &message, result),
             RoomCall::Act(group, act) => match result {
@@ -707,6 +716,7 @@ impl State {
                 }
                 super::group_drafts::take_out(&mut group.draft, &sent);
                 group.let_go(&with);
+                group.forget_ai_words();
                 group.dismissed = None;
                 group.highlight = 0;
                 group.note = None;

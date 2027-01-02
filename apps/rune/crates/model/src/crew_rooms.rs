@@ -72,12 +72,22 @@ pub struct Message {
     /// A new topic begins with it: teammates answer without what was said before.
     #[serde(default)]
     pub new_topic: bool,
+    /// Who wrote the words that the person sent. None when they are the person's own.
+    #[serde(default)]
+    written_by: Option<Value>,
     /// Nothing was written. The host has words of its own there, for clients that show no files.
     #[serde(default)]
     only_files: bool,
 }
 
 impl Message {
+    /// Whether the person sent words of an AI, such as a card's button. So a newer host can name
+    /// another writer, any does.
+    #[must_use]
+    pub fn of_ai(&self) -> bool {
+        self.written_by.is_some()
+    }
+
     fn read(value: &Value) -> Option<Self> {
         let mut message = Self::deserialize(value).ok()?;
         if message.only_files && !message.files.is_empty() {
@@ -453,6 +463,9 @@ pub struct Room {
     pub takes_files: bool,
     /// A message here can begin a new topic. An older host does not say so.
     pub takes_new_topic: bool,
+    /// The host can be told that an AI wrote the words of a message. An older one would take them for
+    /// the person's own.
+    pub takes_written_by: bool,
     /// Entries of messages that were taken back. A late reply does not bring them back.
     gone: BTreeSet<String>,
     /// What the turns that run have said so far.
@@ -498,6 +511,7 @@ impl Room {
         self.can_take_back = value.get("canTakeBack").and_then(Value::as_bool) == Some(true);
         self.takes_files = value.get("takesFiles").and_then(Value::as_bool) == Some(true);
         self.takes_new_topic = value.get("takesNewTopic").and_then(Value::as_bool) == Some(true);
+        self.takes_written_by = value.get("takesWrittenBy").and_then(Value::as_bool) == Some(true);
         if let Some(first) = first {
             let joins = self.entries.values().any(|entry| entry.seq() >= first);
             let settled = |entry: &Entry| match entry {

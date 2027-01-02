@@ -92,8 +92,14 @@ pub(super) fn press<S: 'static>(s: &mut S, tx: &mut Tx, cards: &CardHooks<S>, ke
 }
 
 impl<S: 'static> Pen<'_, S> {
+    /// Whether the card can send a message now. Not while the reply it would answer is still
+    /// arriving, nor where nobody can write.
+    pub fn can_send(&self) -> bool {
+        self.cards.sends && !self.streaming
+    }
+
     /// What pressing `e` runs, or None when it can do nothing here now: a step no card can do, or
-    /// a message while the reply it would answer is still arriving.
+    /// a message that cannot be sent.
     pub fn run_of(&self, e: &Element, label: String, plain_sends: bool) -> Option<CardRun> {
         let plan = match e.props.get("action") {
             Some(Value::Plan(plan)) => Some(plan.clone()),
@@ -101,7 +107,7 @@ impl<S: 'static> Pen<'_, S> {
             None | Some(Value::Null) if plain_sends && !label.is_empty() => None,
             _ => return None,
         };
-        let able = !on(e, "disabled") && plan.as_ref().is_none_or(runnable) && !(self.streaming && sends(plan.as_ref()));
+        let able = !on(e, "disabled") && plan.as_ref().is_none_or(runnable) && (self.can_send() || !sends(plan.as_ref()));
         let checks = !matches!(e.props.get("checks"), Some(Value::Bool(false)));
         able.then(|| CardRun { card: self.key.to_owned(), program: self.program.to_owned(), plan, label, entries: Vec::new(), checks })
     }

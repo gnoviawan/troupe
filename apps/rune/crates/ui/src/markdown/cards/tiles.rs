@@ -49,7 +49,7 @@ impl<S: 'static> Pen<'_, S> {
         let mark = glyph::glyph("corner-down-right", 14.0).map(|g| on_line(g.color(c.muted_foreground)).a11y_hidden());
         let line = row().w_full().min_w(0.0).gap(8.0).px(12.0).py(if touch { 11.0 } else { 7.0 }).radius(8.0).border(1.0, c.border).items_start();
         let line = line.children(mark).child(text(said.to_owned()).font(floored(TEXT_SM)).color(self.fore()).wrap().shrink());
-        self.pressed(line.key(self.keyed(path)), said, (!self.streaming).then_some(run))
+        self.pressed(line.key(self.keyed(path)), said, self.can_send().then_some(run))
     }
 
     /// `ListBlock`: numbered lines, or lines with a picture. One with an action is a button.

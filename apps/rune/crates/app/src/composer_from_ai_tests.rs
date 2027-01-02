@@ -28,7 +28,7 @@ fn chat() -> State {
 }
 
 fn presses(s: &mut State) {
-    s.card_asked(Some(CHAT), CardAsk::Send(CARD.into()), &mut Tx::default());
+    s.card_asked(&crate::chat_cards::CardIn::Chat(CHAT.into()), CardAsk::Send(CARD.into()), &mut Tx::default());
 }
 
 fn types(s: &mut State, text: &str) {
