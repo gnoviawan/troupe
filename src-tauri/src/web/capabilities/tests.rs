@@ -295,6 +295,7 @@ fn view_only_may_read_but_not_mutate() {
         "spawn_agent",
         "kill_agent",
         "create_session",
+        "fork_session",
         "load_session",
         "resume_session",
         "close_session",

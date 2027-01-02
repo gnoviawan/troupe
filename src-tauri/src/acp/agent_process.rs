@@ -37,6 +37,8 @@ use agent_client_protocol::{Client, ConnectTo, LineDirection, Role};
 use futures::future::Either;
 
 mod bounded_lines;
+mod side_process;
+pub(crate) use side_process::{SideError, SideProcess};
 mod spare_null;
 mod vendor_link;
 

@@ -128,6 +128,7 @@ pub(crate) fn actions_sheet(s: &State, t: &'static Tokens, window: (f32, f32), l
             }
         });
     }
+    rows.extend(crate::chat_fork::chat_row(s, t, "recents-fork", RECENTS, &id));
     let reference = rail_menus::chat_reference(s, &chat);
     rows.push(mobile::sheet_row(t, glyph("Copy"), "Copy chat reference", false).key("recents-copy").on_press(
         move |s: &mut State, tx: &mut Tx| {

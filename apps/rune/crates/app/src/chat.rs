@@ -160,6 +160,8 @@ pub struct ChatUi {
     pub(crate) opens: crate::client_reports::ChatOpens,
     /// Restored tabs' opens, their failures and the stopped chats' automatic resumes.
     pub restore: crate::chat_restore::ChatRestore,
+    /// The fork the host is making.
+    pub(crate) fork: Option<crate::chat_fork::Forking>,
 }
 
 /// `ACP_EVENTS` to store action, for the session events the model handles.

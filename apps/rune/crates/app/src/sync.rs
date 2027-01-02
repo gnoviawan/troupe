@@ -151,6 +151,8 @@ pub(crate) enum Pending {
     /// A queued prompt the model steered into the running turn; its reply
     /// settles that steer: `(session_id, steer_id)`.
     Steer(String, String),
+    /// The fork of a chat (`chat_fork`).
+    ForkChat,
     /// The user's answer to a permission request, question or elicitation.
     Answer(Box<model::acp::answer::Answer>),
     /// A set command a model pick sent; its reply goes back to the model.
@@ -1341,6 +1343,7 @@ impl State {
                 turn_id,
             } => self.prompt_settled(session_id, turn_id, result),
             Pending::Steer(session_id, steer_id) => self.steer_settled(session_id, steer_id, result),
+            Pending::ForkChat => self.fork_settled(result),
             Pending::Answer(answer) => self.answer_settled(*answer, result),
             Pending::StopSubagent(id) => self.subagent_stop_settled(id, result),
             Pending::DiscardEmptyChat(id) => self.empty_chat_discard_settled(&id, result),

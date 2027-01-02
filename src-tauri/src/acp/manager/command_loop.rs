@@ -142,6 +142,7 @@ pub(super) async fn run_command_loop(
                 &mut response.agent_capabilities,
                 response.meta.as_ref(),
             );
+            super::fork_launch::note_fork_support(&mut response.agent_capabilities, &value);
             log::info!(
                 "[acp] agent {agent_id} initialized in {init_ms}ms: protocol={:?} auth_methods={:?} \
                  loadSession={} sessionCapabilities.list={} resume={} close={} steering={} contract={channel:?}",

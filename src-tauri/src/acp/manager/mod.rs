@@ -82,6 +82,8 @@ pub(crate) use gates::{
     gate_mcp_servers, is_claude_agent_acp, ApiKey, AuthCredential, ConfigOptionValue,
     GatewayAuthInput, SubagentSessions,
 };
+mod fork_launch;
+pub(crate) use fork_launch::{ForkLaunch, NoForkLaunch};
 mod handover;
 mod history;
 mod import_load;

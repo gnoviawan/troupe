@@ -23,6 +23,7 @@ const CLAUDE_CONFIG_DIR_ENV: &str = "CLAUDE_CONFIG_DIR";
 
 mod accounts;
 mod cli;
+mod fork;
 mod logins;
 mod usage;
 pub use accounts::SignInCheck;

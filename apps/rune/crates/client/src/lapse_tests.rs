@@ -36,6 +36,7 @@ const SENT_AGAIN: &[WsRequestType] = &[
     // Known by the turn, and by the chat or agent that came of them.
     SendPrompt,
     CreateSession,
+    ForkSession,
     SpawnAgent,
     // The sidebar layout: the record keeps the id, and else the host answers a conflict.
     StoreWrite,

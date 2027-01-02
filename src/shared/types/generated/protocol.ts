@@ -1955,6 +1955,7 @@ export type WsRequestType =
   | 'list_sessions'
   | 'register_discovered_session'
   | 'import_agent_session'
+  | 'fork_session'
   | 'spawn_agent'
   | 'kill_agent'
   | 'list_agents'
@@ -2160,6 +2161,7 @@ export const WsRequestTypeValues = [
   'list_sessions',
   'register_discovered_session',
   'import_agent_session',
+  'fork_session',
   'spawn_agent',
   'kill_agent',
   'list_agents',
