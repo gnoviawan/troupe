@@ -363,7 +363,8 @@ fn a_hire_that_waits_for_its_picture_is_kept_when_something_else_opens() {
     let waits = |mut s: State| {
         s.open_face_picture(Source::Bytes(plain(30, 30, RED)));
         s.save_crew_member(false);
-        assert!(form(&mut s).saving && form(&mut s).filled(), "nothing of it was sent");
+        let hire = form(&mut s);
+        assert!(hire.saving && hire.filled(), "nothing of it was sent");
         s
     };
     // In Code an edit opens over it, from About in another pane.
@@ -382,9 +383,44 @@ fn a_hire_that_waits_for_its_picture_is_kept_when_something_else_opens() {
     let mut s = waits(hiring());
     assert!(s.keep_crew_hire());
     s.edit_crew_member(None);
-    assert_eq!((form(&mut s).name.text.as_str(), form(&mut s).saving), ("Sari", false));
+    let back = form(&mut s);
+    assert_eq!((back.name.text.as_str(), back.saving), ("Sari", false));
     s.crew_pictures_tick();
     assert!(own(&s).photo().is_some());
+}
+
+#[test]
+fn a_hire_that_waits_for_its_picture_is_not_sent_once_the_person_goes_out_of_it() {
+    let waits = |mut s: State| {
+        s.open_face_picture(Source::Bytes(plain(30, 30, RED)));
+        s.save_crew_member(false);
+        assert!(form(&mut s).saving);
+        s
+    };
+    for hire in [hiring, hiring_in_code] {
+        // The question is open, and the picture comes in meanwhile.
+        let mut s = waits(hire());
+        s.leave_hire();
+        assert!(s.crew_ui.editor.is_some() && !form(&mut s).saving);
+        s.crew_pictures_tick();
+        assert!(own(&s).photo().is_some() && saves_nothing(&s), "the person presses Hire again");
+
+        // "Throw away", before the picture is open.
+        let mut s = waits(hire());
+        s.leave_hire();
+        (crate::crew::hire_kept::FORM.close)(&mut s);
+        assert!(s.crew_ui.editor.is_none());
+        s.crew_pictures_tick();
+        assert!(saves_nothing(&s));
+    }
+    // The phone's arrow goes back to the jobs.
+    let mut s = waits(hiring());
+    form(&mut s).on_form = true;
+    s.hire_back();
+    let back = form(&mut s);
+    assert!(!back.on_form && !back.saving);
+    s.crew_pictures_tick();
+    assert!(saves_nothing(&s));
 }
 
 #[test]

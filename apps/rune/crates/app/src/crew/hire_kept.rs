@@ -76,11 +76,17 @@ impl Editor {
         self.saving && !self.own.waits()
     }
 
-    /// The form goes off the screen with all that is in it. A save that waited is pressed again.
-    fn kept(mut self) -> Self {
+    /// A save that waits for its picture is taken back: the person is on the way out, and presses it
+    /// again if they stay.
+    pub(super) fn hold(&mut self) {
         if self.own.stop_waiting() {
             self.saving = false;
         }
+    }
+
+    /// The form goes off the screen with all that is in it.
+    fn kept(mut self) -> Self {
+        self.hold();
         self
     }
 
@@ -114,6 +120,9 @@ impl State {
 
     /// A way out of the hire that can be pressed by mistake.
     pub(super) fn leave_hire(&mut self) {
+        if let Some(e) = &mut self.crew_ui.editor {
+            e.hold();
+        }
         leave(self, &FORM);
     }
 
