@@ -29,7 +29,7 @@ mod attach;
 mod children;
 mod commands;
 mod errors;
-mod launch;
+pub(crate) mod launch;
 mod live;
 mod mcp;
 mod modes;
@@ -39,6 +39,7 @@ mod status;
 mod tools;
 mod turns;
 
+pub(crate) use launch as safety;
 pub(crate) use live::{live, Live};
 pub(crate) use prompt::leads_with_command;
 
@@ -218,6 +219,8 @@ struct Asked {
 trait Stage: Send {
     /// Adjust `initialize` params.
     fn initialize(&mut self, _ctx: &mut Ctx, _params: &mut Value) {}
+    /// The `initialize` params as the agent gets them.
+    fn sent_init(&mut self, _params: &Value) {}
     /// The agent answered `initialize`. `result` goes to the host.
     fn initialized(&mut self, _ctx: &mut Ctx, _result: &mut Value) {}
     fn host(&mut self, _ctx: &mut Ctx, _out: &mut Out, _method: &str, frame: Value) -> Option<Value> {
@@ -451,6 +454,7 @@ impl OpenCode {
             for stage in &mut self.stages {
                 stage.initialize(&mut self.ctx, &mut frame["params"]);
             }
+            self.stages[0].sent_init(&frame["params"]);
             out.agent.push(frame);
             return;
         }

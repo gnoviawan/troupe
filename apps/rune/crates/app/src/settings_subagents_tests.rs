@@ -552,3 +552,53 @@ fn a_profiles_delete_asks_first() {
     tap(&mut rt, "confirm");
     assert_eq!(calls(&rt, WsRequestType::SubagentSettingsSet).len(), 1);
 }
+
+/// Two OpenCode profiles, with the options OpenCode 2.6 reports: modes only as a config option.
+fn opencode_opened() -> Runtime<State> {
+    let mut rt = runtime_at((1280.0, 1000.0));
+    edit(&mut rt, |s| {
+        s.agents_loaded(Some(json!([{ "id": "acp-registry:opencode", "name": "OpenCode", "command": "opencode", "args": ["acp"] }])));
+        s.open_settings(Some(PAGE));
+        s.session.chat.acp.agent_options_cache.insert("acp-registry:opencode".into(), json!({ "configOptions": [
+            { "id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "m/a", "options": [{ "value": "m/a", "name": "Model A" }] },
+            { "id": "mode", "name": "Session Mode", "category": "mode", "type": "select", "currentValue": "build", "options": [
+                { "value": "build", "name": "Build" }, { "value": "plan", "name": "Plan" }, { "value": "troupe-ask", "name": "Ask first", "description": "Asks before it changes files, runs commands or uses apps." }
+            ] }
+        ] }));
+    });
+    let (call, _) = calls(&rt, WsRequestType::SubagentSettingsGet).pop().unwrap();
+    let profile = |id: &str, mode: Value| json!({ "id": id, "agentId": "acp-registry:opencode", "enabled": true, "model": null, "mode": mode, "configOptions": {}, "approvals": "ask", "description": null, "agentName": "OpenCode", "implicit": false });
+    reply(&mut rt, call, Ok(json!({ "enabled": true, "maxRunning": 3, "maxDepth": 1, "profiles": [profile("opencode", Value::Null), profile("opencode-fast", json!("build"))] })));
+    rt
+}
+
+#[test]
+fn an_opencode_profile_shows_ask_first_and_warns_of_other_modes() {
+    use crate::settings_subagent_picker::ModeField;
+    let mut rt = opencode_opened();
+    assert!(present(&rt, "shield"), "the profile in build is marked");
+    edit(&mut rt, |s| s.subagents_toggle("opencode"));
+    let p = rt.state.subagents_profile("opencode").unwrap();
+    assert!(!rt.state.subagent_skips(&p));
+    let ModeField::Ready(modes) = rt.state.subagent_mode_field(&p) else { panic!("modes from the config option") };
+    assert_eq!(modes["currentModeId"], "troupe-ask");
+    assert!(present(&rt, "mode-field") && !present(&rt, "mode-warning"));
+    edit(&mut rt, |s| s.subagents_mode_act("opencode", ui::composer::controls::ControlAct::Mode("plan".into())));
+    assert_eq!(last_upsert(&rt)["mode"], json!("plan"));
+    assert!(present(&rt, "mode-warning"));
+}
+
+/// Not a check: renders the profiles to `opencode-subagents*.png` in the temp dir.
+#[test]
+#[ignore]
+fn opencode_subagents_png() {
+    let mut rt = opencode_opened();
+    for (id, name) in [("opencode", "opencode-subagents-default"), ("opencode-fast", "opencode-subagents")] {
+        edit(&mut rt, move |s| s.subagents_toggle(id));
+        rt.frame(rt.state.now + 2.0);
+        rt.frame(rt.state.now + 4.0);
+        let px = rt.capture_subtree_pixels("profiles-card").unwrap();
+        let (w, h) = px.size();
+        image::save_buffer(std::env::temp_dir().join(format!("{name}.png")), &px.rgba(), w, h, image::ColorType::Rgba8).unwrap();
+    }
+}

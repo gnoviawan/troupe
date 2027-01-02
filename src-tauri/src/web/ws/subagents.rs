@@ -207,7 +207,9 @@ fn start_setup(profile: &SubagentProfile) -> StartSetup<'_> {
         agent: &profile.agent_id,
         mode: profile.mode.as_deref(),
         options: &profile.config_options,
-        asks_when_unset: false,
+        // The host starts such a run of OpenCode in its asking mode.
+        asks_when_unset: !allows_all(profile)
+            && crate::acp::approval_reach::is_opencode(&profile.agent_id),
     }
 }
 

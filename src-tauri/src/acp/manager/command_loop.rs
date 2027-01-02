@@ -165,6 +165,7 @@ pub(super) async fn run_command_loop(
             }
             super::claude_setup::note_agent(&driver_state, &profile, agent_name);
             super::opencode::note_agent(&driver_state, &agent_id);
+            super::opencode_safety::note_agent(&driver_state, &agent_id, agent_name);
 
             spawned.store(true, Ordering::Release);
             let _ = init_tx.send(Ok(InitOutcome {
@@ -250,10 +251,10 @@ pub(super) async fn run_command_loop(
                     let mcp_server_count = mcp_servers.len();
                     let briefing =
                         Briefing::of(channel, &mcp_servers).filter(|_| child_origin.is_none());
+                    let meta = super::opencode_safety::opening(&req_state, session_meta(&profile, ask_rules, tool_allowlist.as_ref()), &profile, &cwd, &mcp_servers, ephemeral, child_origin.as_ref(), ask_rules, tool_allowlist.as_ref());
                     let mut request = NewSessionRequest::new(cwd.clone())
                         .mcp_servers(mcp_servers)
                         .additional_directories(additional_directories);
-                    let meta = session_meta(&profile, ask_rules, tool_allowlist.as_ref());
                     if let Some(meta) = meta {
                         request = request.meta(meta);
                     }
@@ -628,7 +629,7 @@ pub(super) async fn run_command_loop(
                             if let Some(mcp_servers) = mcp_servers.clone() {
                                 request = request.mcp_servers(mcp_servers);
                             }
-                            if let Some(meta) = session_meta(&profile, ask_rules, None) {
+                            if let Some(meta) = super::opencode_safety::reopening(&req_state, session_meta(&profile, ask_rules, None), child_origin.as_ref(), ask_rules) {
                                 request = request.meta(meta);
                             }
                             let answer = super::initial_options::send_with_options(&req_cx, request, briefing.as_ref(), &initial);
@@ -922,7 +923,7 @@ pub(super) async fn run_command_loop(
                             if let Some(mcp_servers) = mcp_servers.clone() {
                                 request = request.mcp_servers(mcp_servers);
                             }
-                            if let Some(meta) = session_meta(&profile, ask_rules, None) {
+                            if let Some(meta) = super::opencode_safety::reopening(&req_state, session_meta(&profile, ask_rules, None), None, ask_rules) {
                                 request = request.meta(meta);
                             }
                             let answer = super::initial_options::send_with_options(&req_cx, request, briefing.as_ref(), mark.initial());

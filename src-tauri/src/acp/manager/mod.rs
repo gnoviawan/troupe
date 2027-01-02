@@ -145,7 +145,7 @@ mod claude_signals;
 mod opencode;
 mod opencode_errors;
 mod opencode_prompt;
-mod opencode_safety;
+pub(crate) mod opencode_safety;
 mod opencode_sessions;
 pub(crate) use opencode_sessions::{mend_gone_choices, skip_gone_choice};
 mod opencode_status;

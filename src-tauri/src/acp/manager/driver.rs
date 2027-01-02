@@ -663,6 +663,7 @@ pub(super) async fn drive_connection(
     let vendor = crate::acp::vendor::Setup::of(&config, profile.headless, shim_dir.is_some())
         .map(|setup| setup.with_launch(super::claude_signals::launch(&config, &agent_id, &profile, persistence.as_ref())));
     let opencode = vendor.as_ref().is_some_and(|setup| setup.is_opencode());
+    let _known = super::opencode_safety::watch(&driver_state, &config, &agent_id);
     #[cfg(unix)]
     let _shim_watcher = shim_dir.as_ref().map(|dir| {
         let sinks = vendor.as_ref().map_or_else(|| sinks.clone(), |v| v.shim_sinks(&sinks));
@@ -778,6 +779,7 @@ pub(super) async fn drive_connection(
     let elicit_sinks = sinks.clone();
     let elicit_agent_id = agent_id.clone();
     let elicit_state = driver_state.clone();
+    let elicit_asks = host_plan_server.clone();
     let quota_sinks = sinks.clone();
     let quota_agent_id = agent_id.clone();
     let auth_agent_id = agent_id.clone();
@@ -1233,6 +1235,10 @@ pub(super) async fn drive_connection(
                     return Ok(());
                 }
                 elicit_state.lock().signal_idle(&session_string);
+                if let (Some(questions), Some(asker)) = (super::opencode_safety::questions::bridged(&elicit_state, &request, asker.as_deref(), &session_string), asker.clone()) {
+                    super::opencode_safety::questions::ask(elicit_asks.clone(), elicit_agent_id.0.clone(), asker, session_string, questions, responder);
+                    return Ok(());
+                }
                 let allow_other = events::elicitation_allow_other(request.meta.as_ref());
                 let (mode, url, fields, dropped_fields) = match &request.mode {
                     ElicitationMode::Form(form) => {

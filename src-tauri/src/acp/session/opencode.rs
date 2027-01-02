@@ -18,7 +18,10 @@ pub(crate) struct OpenCodeState {
 }
 
 #[derive(Default)]
-pub(crate) struct Safety {}
+pub(crate) struct Safety {
+    /// The launch config, until the agent answered `initialize`.
+    pub(crate) config: Option<crate::acp::config::AgentConfig>,
+}
 
 #[derive(Default)]
 pub(crate) struct Sessions {}

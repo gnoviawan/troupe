@@ -64,7 +64,7 @@ impl HostPlanServer {
     /// agent's tool call stays open for as long as the user takes, so there is
     /// no timeout here. The call belongs to `session_id`'s turn; its panel
     /// shows on `card_session_id`, the chat of an orchestrated child.
-    pub(super) async fn ask_user(
+    pub(crate) async fn ask_user(
         &self,
         agent_id: &str,
         session_id: &str,
