@@ -41,20 +41,23 @@ fn keeps_reaction(end: &End) -> &'static str {
     }
 }
 
-/// The `finished_at` of a turn of `group` whose end is saved at `now`, as SQL with
-/// both as SQL. Every end has it from here: at `now`, and after all that ended before
-/// it in its group. Clients put the answers in this order, so one that comes later
-/// must never stand between two that are there. Two can end in the same millisecond,
-/// and an end that could not be saved at once is saved again. A clock that was set
-/// back by more than a minute is believed.
+/// The time of what comes into the talk of `group` at `now`, as SQL with both as SQL:
+/// the `finished_at` of a turn, and the `created_at` of a message. Every one has it
+/// from here: `now`, and after all that came before it in its group. Clients put the
+/// talk in this order, so what comes later must never stand over what is there. Two
+/// can come in the same millisecond, and an end that could not be saved at once is
+/// saved again. A clock that was set back by more than a minute is believed.
 pub(super) fn ended_at(group: &str, now: &str) -> String {
     format!(
         "MAX({now}, COALESCE((SELECT MAX(finished_at) + 1 FROM entry AS other
-             WHERE other.group_id = {group} AND other.finished_at < {now} + 60000), 0))"
+             WHERE other.group_id = {group} AND other.finished_at < {now} + 60000), 0),
+         COALESCE((SELECT said.created_at + 1 FROM entry AS said
+             WHERE said.group_id = {group} AND said.kind = 'message'
+                 AND said.created_at < {now} + 60000 ORDER BY said.seq DESC LIMIT 1), 0))"
     )
 }
 
-/// [`ended_at`] for turns that are deleted instead.
+/// [`ended_at`] for a message, and for turns that are deleted instead.
 pub(super) fn ends_at(db: &Connection, group: Option<&str>, now: i64) -> Result<i64> {
     let sql = format!("SELECT {}", ended_at("?1", "?2"));
     db.query_row(&sql, params![group, now], |row| row.get(0))

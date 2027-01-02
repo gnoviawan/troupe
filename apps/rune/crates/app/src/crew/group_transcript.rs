@@ -34,7 +34,7 @@ use crate::State;
 mod order;
 #[path = "reactions.rs"]
 mod reactions;
-pub(super) use order::{Asked, known, reading, row_of};
+pub(super) use order::{Asked, has_row, known, reading, row_of};
 
 /// How near the top the page before this one is read.
 const NEAR_TOP: f32 = 240.0;

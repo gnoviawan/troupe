@@ -407,6 +407,10 @@ fn back_finds_the_turn_a_hand_off_is_in() {
     // One that waits for the user stands by itself.
     let s = scene(asking);
     assert_eq!(s.shown_turn(GROUP, "t-raka").as_deref(), Some("t-raka"));
+    // One that works is only named in the line of who is at work, so the card with its line is the way back.
+    let mut s = scene(asking);
+    s.crew_ui.approvals.requests.clear();
+    assert_eq!(s.shown_turn(GROUP, "t-raka").as_deref(), Some("t-nina"));
 }
 
 #[test]
