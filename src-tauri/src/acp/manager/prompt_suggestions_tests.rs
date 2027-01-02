@@ -205,10 +205,10 @@ fn advertising_keeps_other_session_capabilities() {
 #[test]
 fn suggestions_stay_on_unless_the_setting_turns_them_off() {
     use super::prompt_suggestions::left_on;
-    assert!(left_on(&json!({ "_version": 1, "data": {} })));
-    assert!(left_on(&json!({ "_version": 1, "data": { "promptSuggestions": true } })));
-    assert!(left_on(&json!({ "_version": 1, "data": { "promptSuggestions": "no" } })));
-    assert!(!left_on(&json!({ "_version": 1, "data": { "promptSuggestions": false } })));
+    assert!(left_on(None));
+    assert!(left_on(Some(&json!(true))));
+    assert!(left_on(Some(&json!("no"))));
+    assert!(!left_on(Some(&json!(false))));
 }
 
 #[test]
@@ -220,6 +220,9 @@ fn initialize_leaves_prompt_suggestions_out_when_they_are_off() {
             .expect("initialize message");
         let caps = &message.params["clientCapabilities"];
         assert_eq!(caps["session"].get("promptSuggestions").is_some(), on);
-        assert!(caps["session"]["configOptions"].is_object(), "the others stay");
+        assert!(
+            caps["session"]["configOptions"].is_object(),
+            "the others stay"
+        );
     }
 }

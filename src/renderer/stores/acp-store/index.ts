@@ -185,7 +185,7 @@ export {
   isEphemeralAcpSession,
   persistComposerOptions,
   renewAgentCredentials,
-  runsCurrentLaunch
+  runsCurrentAccount
 } from './shared-state'
 export { _resetAcpAuthForTesting } from './slices/agent'
 export { mcpProbesInFlight, mcpServerDeletionCount } from './slices/mcp'

@@ -572,6 +572,8 @@ pub(super) struct AgentRuntimeProfile {
     /// How long the agent may take to exit after its protocol ends
     /// ([`agent_exit_grace`]).
     pub(super) exit_grace: Duration,
+    /// Offer ACP v2 first, because the user switched it on for this agent.
+    pub(super) offers_v2: bool,
     pub(super) telemetry_agent: crate::telemetry::catalog::AgentKind,
 }
 
@@ -710,7 +712,7 @@ pub(crate) enum SubagentSessions {
 impl AgentRuntimeProfile {
     pub(super) fn for_spawn(config: &AgentConfig, sessions: SubagentSessions) -> Self {
         let mut profile = Self::resolve(config);
-        profile.native_subagents &= match sessions {
+        let takes_subagents = match sessions {
             SubagentSessions::Advertise => true,
             SubagentSessions::Withhold => false,
             SubagentSessions::Orchestrated => {
@@ -721,6 +723,9 @@ impl AgentRuntimeProfile {
                 !claude
             }
         };
+        profile.native_subagents &= takes_subagents;
+        // v2 has no way to withhold them.
+        profile.offers_v2 = takes_subagents && crate::acp::v2_bridge::setting::is_on(config);
         profile.headless = sessions == SubagentSessions::Withhold;
         profile
     }
@@ -737,6 +742,7 @@ impl AgentRuntimeProfile {
             headless: false,
             init_timeout: super::initialize_timeout(config),
             exit_grace: super::agent_exit_grace(config),
+            offers_v2: false,
             telemetry_agent: crate::telemetry::catalog::AgentKind::of_config_id(
                 config.config_id.as_deref(),
             ),

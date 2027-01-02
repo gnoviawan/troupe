@@ -177,7 +177,7 @@ async function driveSteps(
       const log = await driver.check(step.name, check)
       log.ms = Math.round(performance.now() - checkStarted)
       run.checks.push(log)
-      if (!log.pass) run.ok = false
+      if (log.pass === false) run.ok = false
     }
     const dir = path.join(OUT, slug(surface.id), step.name)
     mkdirSync(dir, { recursive: true })
@@ -276,7 +276,7 @@ function failureCause(result: SurfaceResult): string {
     if (!run) continue
     const action = run.actions.find((a) => !a.ok)
     if (action) return `${role}: ${action.action}: ${action.error}`
-    const check = run.checks.find((c) => !c.pass)
+    const check = run.checks.find((c) => c.pass === false)
     if (check) return `${role}: ${check.expect} "${check.text}" failed after ${check.ms} ms`
     if (run.error) return `${role}: ${run.error}`
   }

@@ -173,24 +173,14 @@ pub(super) fn advertise_prompt_suggestions(initialize: &mut Value) {
 
 /// The app setting (`settings/app`) that turns suggestions off (#3010).
 const SETTING: &str = "promptSuggestions";
-const SETTINGS_KEY: &str = "shared/lww/settings/app";
 
 /// Whether the user wants suggestions. On unless the setting says off.
-fn enabled() -> bool {
-    let Some(host) = crate::acp::host_mcp::mcp_install::live() else {
-        return true;
-    };
-    match host.store().peek(SETTINGS_KEY) {
-        Ok(stored) => stored.is_none_or(|stored| left_on(&stored)),
-        Err(error) => {
-            log::warn!("[acp] the prompt suggestions setting is unreadable: {error}");
-            true
-        }
-    }
+pub(super) fn enabled() -> bool {
+    left_on(crate::acp::app_setting::read(SETTING).as_ref())
 }
 
-pub(super) fn left_on(stored: &Value) -> bool {
-    stored["data"][SETTING] != false
+pub(super) fn left_on(setting: Option<&Value>) -> bool {
+    setting != Some(&Value::Bool(false))
 }
 
 /// Whether to advertise suggestions to `agent_id`, which starts now. An agent

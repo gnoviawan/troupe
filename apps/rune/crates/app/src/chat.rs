@@ -536,6 +536,10 @@ impl State {
     /// Applies one model event and runs its effects.
     pub fn acp_step(&mut self, event: Event) {
         self.before_acp_step();
+        let v2 = self.settings.get(model::settings::acp_v2::SETTING);
+        if self.session.chat.acp.book.acp_v2_agents != *v2 {
+            self.session.chat.acp.book.acp_v2_agents = v2.clone();
+        }
         let mut ids = Uuid;
         let mut env = Env { now: crate::ids::now_ms(), ids: &mut ids, server_history: true };
         for effect in acp::step(&mut self.session.chat.acp, event, &mut env) {

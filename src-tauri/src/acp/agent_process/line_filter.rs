@@ -13,6 +13,23 @@ use crate::acp::vendor::claude::{Claude, Lines};
 pub(super) type Filter = Arc<Mutex<Claude>>;
 type Incoming = Pin<Box<dyn futures::Stream<Item = std::io::Result<String>> + Send>>;
 
+/// Put `filter` on both directions of a connection.
+pub(super) fn wrap(
+    filter: Option<Filter>,
+    sink: crate::acp::v2_bridge::wire::LineSink,
+    lines: Incoming,
+) -> (crate::acp::v2_bridge::wire::LineSink, Incoming) {
+    use futures::SinkExt as _;
+    let Some(filter) = filter else {
+        return (sink, lines);
+    };
+    let out = filter.clone();
+    let sink = sink.with(move |line: String| {
+        std::future::ready(Ok::<_, std::io::Error>(outgoing(Some(&out), line)))
+    });
+    (Box::pin(sink), incoming(Some(filter), lines))
+}
+
 pub(super) fn outgoing(filter: Option<&Filter>, line: String) -> String {
     match filter {
         Some(filter) => filter.lock().host_sent(line),

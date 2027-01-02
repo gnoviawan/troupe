@@ -27,7 +27,7 @@ import {
   historyOpenInFlight,
   isBackgroundWorkBlock,
   renewAgentCredentials,
-  runsCurrentLaunch,
+  runsCurrentAccount,
   switchBlockedReason,
   useAcpStore
 } from '@/stores/acp-store'
@@ -54,7 +54,7 @@ export function isClaudeSession(state: AcpState, sessionId: string): boolean {
 
 function runsProjectAccount(state: AcpState, sessionId: string): boolean {
   const session = state.sessions[sessionId]
-  return runsCurrentLaunch(
+  return runsCurrentAccount(
     state,
     session.agentId,
     CLAUDE_AGENT_CONFIG_ID,
