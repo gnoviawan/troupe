@@ -181,10 +181,8 @@ fn speaks_for_troupe(name: &str, card_words: &CardWords) -> bool {
 
 /// The call that the request is for, as the agent sent it. Without its title:
 /// the one that the host keeps has no secret in it.
-fn call_of(mut payload: Value) -> Map<String, Value> {
-    let Value::Object(mut call) = payload["toolCall"].take() else {
-        return Map::new();
-    };
+fn call_of(payload: &Value) -> Map<String, Value> {
+    let mut call = payload["toolCall"].as_object().cloned().unwrap_or_default();
     call.remove("title");
     call
 }
