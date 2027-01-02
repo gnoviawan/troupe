@@ -232,12 +232,21 @@ impl State {
             _ => None,
         };
         let account_sign_in = if let Effect::Authenticate { agent_id, .. } = &effect {
+            if self.agent_auth_was_cancelled(agent_id, &result) {
+                // The user stopped it: nothing to report.
+                self.accounts_ui.auth_rejection = true;
+                self.acp_step(Event::AgentCommandFailed(effect, "Sign-in was cancelled.".to_owned(), None));
+                self.accounts_ui.auth_rejection = false;
+                return;
+            }
             let outcome = result.as_ref().map(|_| ()).map_err(|e| e.message.clone());
             // An account dialog's sign-in, else the picker's; each settles only its own.
             self.accounts_agent_auth_settled(agent_id, outcome.clone()) || {
                 self.selector_sign_in_settled(agent_id, outcome);
                 false
             }
+        } else if let Effect::Logout { agent_id } = &effect {
+            self.codex_logged_out(agent_id, result.as_ref().map(|_| ()).map_err(|e| e.message.clone()))
         } else {
             false
         };

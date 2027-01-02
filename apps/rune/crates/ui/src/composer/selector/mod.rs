@@ -47,7 +47,8 @@ pub struct AuthMethodView {
     pub id: String,
     pub name: String,
     pub description: Option<String>,
-    /// `"agent"`, `"terminal"`, `"api-key"`, `"gateway"`, or guidance-only.
+    /// `"agent"`, `"terminal"`, `"api-key"`, `"gateway"`, `"account"` (the host refused to start
+    /// the agent for a signed-out account), or guidance-only.
     pub kind: String,
 }
 
@@ -57,6 +58,8 @@ pub struct SignInView<'a> {
     pub agent_name: String,
     pub methods: Vec<AuthMethodView>,
     pub signing_in_method: Option<String>,
+    /// The running sign-in can be cancelled.
+    pub cancellable: bool,
     pub api_key_edit: &'a TextEdit,
     pub gateway_url_edit: &'a TextEdit,
     pub gateway_key_edit: &'a TextEdit,
@@ -67,6 +70,11 @@ pub struct SignInView<'a> {
 }
 
 impl SignInView<'_> {
+    /// The sign-in is the account's own, outside the picker.
+    fn for_account(&self) -> bool {
+        self.methods.iter().any(|m| m.kind == "account")
+    }
+
     /// The methods a button runs: those the agent runs in place first, then a terminal's; each
     /// group keeps the agent's order (`byInPlaceFirst`).
     fn runnable(&self) -> Vec<&AuthMethodView> {
@@ -234,6 +242,10 @@ pub enum SelectorAct {
         config_id: String,
         method_id: String,
     },
+    /// Stop the sign-in that waits.
+    CancelSignIn { config_id: String },
+    /// Sign in to the account the agent's start was refused for.
+    AccountSignIn { config_id: String },
     /// Show the inline Factory API key form.
     OpenFactoryKey { config_id: String },
     /// Validate and store the typed Factory key, then reconnect.

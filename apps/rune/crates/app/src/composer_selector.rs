@@ -437,6 +437,11 @@ impl State {
                     self.selector_sign_in(host, &config_id, &method_id, Some(input));
                 }
             }
+            SelectorAct::CancelSignIn { config_id } => self.selector_cancel_sign_in(host, &config_id),
+            SelectorAct::AccountSignIn { config_id } => {
+                self.selector_close(host, tx);
+                self.recover_setup_sign_in(host, &config_id);
+            }
             SelectorAct::OpenFactoryKey { .. } => {
                 let draft = self.draft_mut(host);
                 draft.factory_key_open = true;

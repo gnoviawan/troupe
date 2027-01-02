@@ -97,7 +97,7 @@ describe('web-protocol.types — event/request type registries (AC2)', () => {
   })
 
   it('exports exactly 203 request types, including Crew approvals, routines, group chats, hand-offs, initiative and per-device approve', () => {
-    expect(WS_REQUEST_TYPES).toHaveLength(203)
+    expect(WS_REQUEST_TYPES).toHaveLength(204)
     const expected = [
       'connect.status',
       'connect.link',
@@ -166,6 +166,7 @@ describe('web-protocol.types — event/request type registries (AC2)', () => {
       // A signed device polls its own approval state while it is pending.
       'get_auth_status',
       'authenticate_agent',
+      'cancel_agent_auth',
       'logout_agent',
       'delete_agent_session',
       'respond_elicitation',

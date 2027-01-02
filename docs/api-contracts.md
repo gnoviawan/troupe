@@ -367,6 +367,14 @@ own browser); Troupe never invents a client-side login-URL redirect. Apart
 from the opt-in Factory key described below, it does not store provider
 credentials. The `authenticate` invoke uses `{ agentId, methodId }`.
 
+`cancel_agent_auth {agentId}` stops a waiting `authenticate_agent` with ACP
+`$/cancel_request`. For Codex, a `kill_agent` does the same before it stops the
+agent, and a sign-in that waits 20 minutes fails as timed out. For Codex the
+host also declares `clientCapabilities.auth._meta.gateway: true`. It keeps a
+gateway that signed in (`gateway {baseUrl, apiKey?}`) in memory only, and gives
+it to later processes of the same config and `CODEX_HOME`. A sign-in with
+another method, a `logout_agent`, or the end of the host process forgets it.
+
 **2c. Factory Droid key.** The Factory API Key button in Agent Chat opens a
 password input rather than calling ACP `authenticate` without a key. The renderer
 sends the candidate to the host via `acp_factory_key_save` (Tauri) or authenticated
@@ -440,8 +448,11 @@ available if the provider uses a localhost callback instead.
 
 - WS request `acp_deliver_auth_redirect {agentId, url}` → the host validates **http(s) scheme AND loopback
   host** (`localhost`, `*.localhost`, `127.0.0.0/8`, `[::1]`) — non-loopback is
-  rejected before any fetch (SSRF guard) — then GETs the URL with redirects
-  disabled and returns the HTTP status. The agent's own callback listener binds
+  rejected before any fetch (SSRF guard) — then GETs the URL and returns the
+  HTTP status. It follows at most one redirect, and only to the same loopback
+  origin (scheme, host and port): Codex finishes its login on `/success`. Any
+  other redirect is returned as it is. The request does not queue behind the
+  `authenticate_agent` it completes. The agent's own callback listener binds
   the port embedded in the pasted URL, so replay needs no port knowledge.
 - On desktop the same dialog appears but "Open" completes the localhost callback
   natively — no paste-back needed. Windows has no shim (native open works).
@@ -581,6 +592,7 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `kill_agent` | idempotent | Stops an agent. Every live session of the agent ends with `session_closed`. |
 | `list_agents` | read | Returns the live agents as identity-and-capability summaries. |
 | `authenticate_agent` | command | Runs one of the agent's advertised ACP auth methods (`{agentId, methodId}`). Stores no reply. |
+| `cancel_agent_auth` | idempotent | Cancels the `authenticate_agent` that waits on an agent (`{agentId}`): the host sends `$/cancel_request` for it and replies `{cancelled}` (`false` when none waits). It does not queue behind the sign-in. The cancelled `authenticate_agent` fails with `AUTHENTICATE_CANCELLED`, at the latest 5 s later when the agent does not answer. |
 | `logout_agent` | idempotent | Calls the agent's ACP `logout`. |
 | `acp_deliver_auth_redirect` | command | Replays a pasted loopback OAuth redirect URL to the agent's callback listener on the host and returns `{status}`. Stores no reply. |
 | `create_session` | create | Creates a session (ACP `session/new`) in a registered project. When Cursor refuses an untrusted folder, the error message starts with `Workspace Trust Required: `. A non-ephemeral retry with `trustWorkspace: true` trusts that folder. A device that may not approve cannot send it. |

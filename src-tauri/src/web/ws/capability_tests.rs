@@ -38,6 +38,7 @@ const MUTATIONS: &[&str] = &[
     "set_catalog_opt_in",
     "install_acp_agent",
     "authenticate_agent",
+    "cancel_agent_auth",
     "logout_agent",
     "delete_agent_session",
     "respond_elicitation",

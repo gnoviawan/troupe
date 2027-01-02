@@ -325,7 +325,7 @@ impl CodexAgentService {
                     );
                     let message = match source {
                     HomeSource::Linked => format!(
-                        "The Codex account \"{}\" is not signed in. Run `codex login` for that account, then retry.",
+                        "The Codex account \"{}\" is not signed in. Sign in to it in Settings → Accounts, then retry.",
                         account.account_name
                     ),
                     HomeSource::ProjectEnv => "The Codex profile set by CODEX_HOME in the project environment is not signed in. Run `codex login` with that CODEX_HOME, then retry."

@@ -41,7 +41,7 @@ pub(super) fn sign_in_form<S: 'static>(
             .iter()
             .find(|m| &m.id == mid)
             .map_or(mid.as_str(), |m| m.name.as_str());
-        return out.child(
+        out = out.child(
             Button::new(format!("Signing in with {}…", name.strip_prefix("Sign in with ").unwrap_or(name)))
                 .variant(ButtonVariant::Default)
                 .size(size)
@@ -49,6 +49,18 @@ pub(super) fn sign_in_form<S: 'static>(
                 .build(t)
                 .w_full(),
         );
+        if sign.cancellable {
+            let act = SelectorAct::CancelSignIn { config_id: sign.config_id.clone() };
+            out = out.child(action(t, "Cancel", ButtonVariant::Outline, size, false, format!("{key}-auth-cancel"), act, hooks));
+        }
+        return out;
+    }
+
+    if sign.for_account() {
+        let act = SelectorAct::AccountSignIn { config_id: sign.config_id.clone() };
+        return out
+            .child(action(t, "Sign in", ButtonVariant::Default, size, disabled, format!("{key}-account-sign-in"), act, hooks))
+            .child(action(t, "Try again", ButtonVariant::Secondary, size, disabled, format!("{key}-retry"), retry_act, hooks));
     }
 
     let factory = sign.methods.iter().find(|m| m.id == "factory-api-key");
@@ -250,6 +262,19 @@ pub(super) fn sign_in_form<S: 'static>(
         out = out.child(note(t, copy, phone));
     }
     out
+}
+
+#[allow(clippy::too_many_arguments)]
+fn action<S: 'static>(t: &Tokens, label: &str, variant: ButtonVariant, size: ButtonSize, disabled: bool, key: String, act: SelectorAct, hooks: &SelectorHooks<S>) -> El {
+    let on = hooks.act.clone();
+    Button::new(label.to_owned())
+        .variant(variant)
+        .size(size)
+        .disabled(disabled)
+        .build(t)
+        .key(key)
+        .w_full()
+        .on_press(move |s: &mut S, tx: &mut Tx| on(s, act.clone(), tx))
 }
 
 fn small(phone: bool) -> rune::TextStyle {

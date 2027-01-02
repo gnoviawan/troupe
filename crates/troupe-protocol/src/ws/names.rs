@@ -70,6 +70,8 @@ wire_enum! {
         // ACP agent-advertised `authenticate` method (e.g. `pi_terminal_login`).
         // Post-auth request routed to `AcpManager::authenticate` on the host.
         AuthenticateAgent = "authenticate_agent",
+        // Cancels the `authenticate_agent` that waits on an agent.
+        CancelAgentAuth = "cancel_agent_auth",
         LogoutAgent = "logout_agent",
         DeleteAgentSession = "delete_agent_session",
         RespondElicitation = "respond_elicitation",
