@@ -146,6 +146,9 @@ fn every_ws_request_round_trips() {
             WsRequestType::CrewProjectsSet => {
                 drop(round_trip::<CrewProjectsSetPayload>(&label, body));
             }
+            WsRequestType::CrewTeamAnswer => {
+                drop(round_trip::<CrewTeamAnswerPayload>(&label, body));
+            }
             WsRequestType::CrewMessengerConnect => {
                 drop(round_trip::<CrewMessengerConnectPayload>(&label, body));
             }
@@ -210,6 +213,7 @@ fn check_reply_payload(name: &str, label: &str, body: &Value) {
         "crew_picture_get" => drop(round_trip::<CrewPicture>(label, body)),
         "crew_folder_add" | "crew_folder_remove" => drop(round_trip::<CrewFolders>(label, body)),
         "crew_projects_set" => drop(round_trip::<CrewProjects>(label, body)),
+        "crew_team_answer" => drop(round_trip::<CrewTeamProposal>(label, body)),
         "crew_messenger_connect" | "crew_messenger_set" | "crew_messenger_disconnect" => {
             drop(round_trip::<CrewMessengerReply>(label, body));
         }
@@ -251,6 +255,9 @@ fn every_ws_reply_round_trips() {
                 let of_a_job = reply.err.details.as_ref();
                 if let Some(details) = of_a_job.filter(|_| code.starts_with("CREW_WORK_")) {
                     round_trip::<CrewWorkReply>(&label, details);
+                }
+                if let Some(details) = of_a_job.filter(|_| name.starts_with("crew_team_answer.")) {
+                    round_trip::<CrewTeamRefused>(&label, details);
                 }
             }
         }
@@ -354,6 +361,7 @@ fn check_watch_body(name: &str, label: &str, body: &Value) {
         agents if agents.starts_with("agents.delta.") => {
             drop(round_trip::<AgentsWatchDelta>(label, body));
         }
+        "crew.teams.state" | "crew.teams.delta" => drop(round_trip::<CrewTeams>(label, body)),
         "crew.works.state" => drop(round_trip::<CrewWorksWatchState>(label, body)),
         "crew.works.delta" => drop(round_trip::<CrewWorksWatchDelta>(label, body)),
         "crew.messenger.state" | "crew.messenger.delta" => {

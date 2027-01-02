@@ -396,6 +396,7 @@ export const WS_COMMAND_CLASSES: Readonly<
   crew_folder_add: ['idempotent', null],
   crew_folder_remove: ['idempotent', null],
   crew_projects_set: ['idempotent', null],
+  crew_team_answer: ['idempotent', null],
   crew_group_upsert: ['idempotent', null],
   crew_group_delete: ['idempotent', null],
   crew_group_messages: ['read', null],

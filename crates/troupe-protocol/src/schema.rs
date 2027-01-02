@@ -206,6 +206,9 @@ pub fn protocol_schema() -> Value {
     add::<ws::CrewFolders>(g);
     add::<ws::CrewProjectsSetPayload>(g);
     add::<ws::CrewProjects>(g);
+    add::<ws::CrewTeams>(g);
+    add::<ws::CrewTeamAnswerPayload>(g);
+    add::<ws::CrewTeamRefused>(g);
     add::<ws::CrewRemembered>(g);
     add::<ws::CrewRememberedSetPayload>(g);
     add::<ws::CrewMade>(g);

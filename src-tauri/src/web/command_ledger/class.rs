@@ -176,6 +176,8 @@ pub const WS_COMMAND_CLASSES: &[(&str, CommandClass)] = &[
     ("crew_folder_add", CommandClass::idempotent()),
     ("crew_folder_remove", CommandClass::idempotent()),
     ("crew_projects_set", CommandClass::idempotent()),
+    // By the proposal: an answered one answers what it became.
+    ("crew_team_answer", CommandClass::idempotent()),
     ("crew_group_upsert", CommandClass::idempotent()),
     ("crew_group_delete", CommandClass::idempotent()),
     ("crew_group_messages", CommandClass::read()),

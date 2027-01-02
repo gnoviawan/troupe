@@ -1533,6 +1533,172 @@ export type CrewSkills = {
 }
 
 /**
+ * `crew_team_answer` payload. The reply is the [`CrewTeamProposal`] as it is
+ * then. The same answer again changes nothing.
+ */
+export type CrewTeamAnswerPayload = {
+  /** The group that is made. Without it none is. */
+  group?: CrewTeamGroup
+  /**
+   * Who is hired. Someone who is not here is left out, and has no seat in the
+   * group either.
+   */
+  people?: Array<CrewTeamHire>
+  proposalId: string
+  /** `false` refuses all of it, and the rest is not read. */
+  yes: boolean
+}
+
+/** The group of a team. */
+export type CrewTeamGroup = {
+  /** What the group is for. */
+  brief: string
+  /**
+   * The group that was made. A team that was made without it left the group
+   * out. An answer does not send it.
+   */
+  groupId?: string
+  /** One of `members`. Without it nobody leads. */
+  lead?: CrewTeamSeat
+  members: Array<CrewTeamSeat>
+  name: string
+}
+
+/** Someone to hire, as the card showed them at the press. */
+export type CrewTeamHire = {
+  /** The face, as `avatar` of a member. */
+  avatar?: string
+  /** Of one of the people of the proposal. */
+  key: string
+  name: string
+  role: string
+  title: string
+}
+
+/** Someone to hire. */
+export type CrewTeamPerson = {
+  /** Apps that would help. Only words: nobody gets an app by the press. */
+  apps?: Array<string>
+  /** Names the person within the proposal. It stays when the name changes. */
+  key: string
+  /**
+   * The member that was hired. Someone without it in a team that was made was
+   * left out.
+   */
+  memberId?: string
+  name: string
+  /**
+   * What the person does: the whole text that becomes their role. An AI wrote
+   * it, and the user reads all of it before the press. Empty once the proposal
+   * was answered.
+   */
+  role: string
+  /** The job title. */
+  title: string
+  /** One line on why, in the words of who suggests it. */
+  why: string
+}
+
+/** A team that a teammate suggested. */
+export type CrewTeamProposal = {
+  /** When it was answered or replaced (epoch ms). */
+  closedAt?: number
+  /** The chat and the turn that the card stands under. */
+  from: CrewNoteFrom
+  group?: CrewTeamGroup
+  id: string
+  /** Who suggested it. */
+  memberId: string
+  /**
+   * The people, by `key`, that are on the crew and whose role could not be
+   * saved yet. Only with `making`.
+   */
+  missing?: Array<string>
+  people: Array<CrewTeamPerson>
+  state: CrewTeamState
+}
+
+/**
+ * Why nothing was made. `nameTaken`: somebody on the crew, or another one of
+ * these people, has the name of `person`. `groupNameTaken`: a group has the
+ * name. `crewFull`: there is room for `room` more people. `tooManyGroups`: no
+ * group can be added. `leadLeftOut`: who leads the group is not in it.
+ * `memberGone`: `memberId`, who was to be in the group, left the crew.
+ * `emptyGroup`: nobody would be in the group. `nothing`: there is nobody to hire
+ * and no group to make. `closed`: it was answered otherwise before, or replaced,
+ * and `current` says how.
+ */
+export type CrewTeamRefusal =
+  | 'nameTaken'
+  | 'groupNameTaken'
+  | 'crewFull'
+  | 'tooManyGroups'
+  | 'leadLeftOut'
+  | 'memberGone'
+  | 'emptyGroup'
+  | 'nothing'
+  | 'closed'
+  | 'unknown'
+
+export const CrewTeamRefusalValues = [
+  'nameTaken',
+  'groupNameTaken',
+  'crewFull',
+  'tooManyGroups',
+  'leadLeftOut',
+  'memberGone',
+  'emptyGroup',
+  'nothing',
+  'closed',
+  'unknown'
+] as const
+
+/** `err.details` of a refused `crew_team_answer`. */
+export type CrewTeamRefused = {
+  current?: CrewTeamProposal
+  memberId?: string
+  /** Whom it is about, by `key`. */
+  person?: string
+  reason: CrewTeamRefusal
+  room?: number
+}
+
+/** Someone in the group of a team. */
+export type CrewTeamSeat =
+  | {
+      key: string
+      kind: 'person'
+    }
+  | {
+      id: string
+      kind: 'member'
+    }
+
+/**
+ * What became of a proposal: `open` waits for a person. With `making` a person
+ * said yes and something is still `missing`; the same press goes on with it.
+ * `replaced` by another one that the same teammate suggested since.
+ */
+export type CrewTeamState = 'open' | 'making' | 'made' | 'refused' | 'replaced' | 'unknown'
+
+export const CrewTeamStateValues = [
+  'open',
+  'making',
+  'made',
+  'refused',
+  'replaced',
+  'unknown'
+] as const
+
+/**
+ * The `teams` scope of the `crew` watch: its state and every delta hold all
+ * proposals that are kept, the oldest first.
+ */
+export type CrewTeams = {
+  proposals: Array<CrewTeamProposal>
+}
+
+/**
  * A job a member goes on with until it is done: an entry of `works` in the
  * `works` scope of the `crew` watch. Its card stands under the answer
  * `turnId` of `chatId`.
@@ -3496,6 +3662,7 @@ export type WsRequestType =
   | 'crew_folder_add'
   | 'crew_folder_remove'
   | 'crew_projects_set'
+  | 'crew_team_answer'
   | 'crew_group_upsert'
   | 'crew_group_delete'
   | 'crew_group_messages'
@@ -3730,6 +3897,7 @@ export const WsRequestTypeValues = [
   'crew_folder_add',
   'crew_folder_remove',
   'crew_projects_set',
+  'crew_team_answer',
   'crew_group_upsert',
   'crew_group_delete',
   'crew_group_messages',

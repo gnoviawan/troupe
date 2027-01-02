@@ -2274,6 +2274,35 @@
   },
   {
     "file": "ws-request.json",
+    "name": "crew_team_answer",
+    "_handwritten": true,
+    "source": "src-tauri/src/crew/teams/mod.rs",
+    "frame": {
+      "id": "req-crew_team_answer",
+      "type": "crew_team_answer",
+      "payload": {
+        "proposalId": "team-1",
+        "yes": true,
+        "people": [
+          {
+            "key": "p1",
+            "name": "Scout Kid",
+            "title": "Price research",
+            "role": "Read the prices of the five shops every morning and write down what changed.",
+            "avatar": "3.1.0.2.0"
+          }
+        ],
+        "group": {
+          "name": "Market watch",
+          "brief": "Know what the other shops ask.",
+          "members": [{ "kind": "person", "key": "p1" }, { "kind": "member", "id": "ana" }],
+          "lead": { "kind": "member", "id": "ana" }
+        }
+      }
+    }
+  },
+  {
+    "file": "ws-request.json",
     "name": "crew_group_upsert",
     "_handwritten": true,
     "source": "src-tauri/src/web/ws/crew.rs",
@@ -2712,6 +2741,124 @@
       "err": {
         "code": "CREW_PROJECTS_LIMIT",
         "message": "The crew can know 12 projects. Take one away first."
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_team_answer",
+    "_handwritten": true,
+    "source": "src-tauri/src/crew/teams/mod.rs",
+    "frame": {
+      "id": "req-crew_team_answer",
+      "ok": true,
+      "payload": {
+        "id": "team-1",
+        "memberId": "ana",
+        "from": {
+          "by": "member",
+          "at": 1766109003000,
+          "chatId": "chat-ana",
+          "turnId": "turn-7",
+          "place": { "kind": "personal" }
+        },
+        "state": "made",
+        "people": [
+          {
+            "key": "p1",
+            "name": "Scout Kid",
+            "title": "Price research",
+            "role": "",
+            "why": "You ask for prices every morning.",
+            "apps": ["Google Sheets"],
+            "memberId": "scout-kid"
+          },
+          {
+            "key": "p2",
+            "name": "Penny",
+            "title": "Bookkeeping",
+            "role": "",
+            "why": "Invoices wait for a week now."
+          }
+        ],
+        "group": {
+          "name": "Market watch",
+          "brief": "Know what the other shops ask.",
+          "members": [{ "kind": "person", "key": "p1" }, { "kind": "member", "id": "ana" }],
+          "lead": { "kind": "member", "id": "ana" },
+          "groupId": "market-watch"
+        },
+        "closedAt": 1766109603000
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_team_answer.name_taken",
+    "_handwritten": true,
+    "source": "src-tauri/src/crew/teams/mod.rs",
+    "frame": {
+      "id": "req-crew_team_answer",
+      "ok": false,
+      "err": {
+        "code": "VALIDATION_ERROR",
+        "message": "the team was not made: nameTaken",
+        "details": { "reason": "nameTaken", "person": "p1", "memberId": "scout" }
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_team_answer.closed",
+    "_handwritten": true,
+    "source": "src-tauri/src/crew/teams/mod.rs",
+    "frame": {
+      "id": "req-crew_team_answer",
+      "ok": false,
+      "err": {
+        "code": "REVISION_CONFLICT",
+        "message": "the team was not made: closed",
+        "details": {
+          "reason": "closed",
+          "current": {
+            "id": "team-1",
+            "memberId": "ana",
+            "from": {
+              "by": "member",
+              "at": 1766109003000,
+              "chatId": "chat-ana",
+              "turnId": "turn-7",
+              "place": { "kind": "personal" }
+            },
+            "state": "made",
+            "people": [
+              {
+                "key": "p1",
+                "name": "Scout Kid",
+                "title": "Price research",
+                "role": "",
+                "why": "You ask for prices every morning.",
+                "apps": ["Google Sheets"],
+                "memberId": "scout-kid"
+              },
+              {
+                "key": "p2",
+                "name": "Penny",
+                "title": "Bookkeeping",
+                "role": "",
+                "why": "Invoices wait for a week now."
+              }
+            ],
+            "group": {
+              "name": "Market watch",
+              "brief": "Know what the other shops ask.",
+              "members": [{ "kind": "person", "key": "p1" }, { "kind": "member", "id": "ana" }],
+              "lead": { "kind": "member", "id": "ana" },
+              "groupId": "market-watch"
+            },
+            "closedAt": 1766109603000
+          }
+        }
       }
     }
   },
@@ -7758,6 +7905,112 @@
             },
             "undone": false,
             "canUndo": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "file": "ws-watch.json",
+    "name": "crew.teams.state",
+    "_handwritten": true,
+    "source": "src-tauri/src/crew/teams/mod.rs",
+    "frame": {
+      "type": "watch",
+      "watch": "crew",
+      "scope": "teams",
+      "revision": { "hostEpoch": "fixture-epoch", "n": 1 },
+      "reset": true,
+      "state": {
+        "proposals": [
+          {
+            "id": "team-1",
+            "memberId": "ana",
+            "from": {
+              "by": "member",
+              "at": 1766109003000,
+              "chatId": "chat-ana",
+              "turnId": "turn-7",
+              "place": { "kind": "personal" }
+            },
+            "state": "open",
+            "people": [
+              {
+                "key": "p1",
+                "name": "Scout",
+                "title": "Price research",
+                "role": "Read the prices of the five shops every morning and write down what changed.",
+                "why": "You ask for prices every morning.",
+                "apps": ["Google Sheets"]
+              },
+              {
+                "key": "p2",
+                "name": "Penny",
+                "title": "Bookkeeping",
+                "role": "Match payments to invoices.",
+                "why": "Invoices wait for a week now."
+              }
+            ],
+            "group": {
+              "name": "Market watch",
+              "brief": "Know what the other shops ask.",
+              "members": [{ "kind": "person", "key": "p1" }, { "kind": "member", "id": "ana" }],
+              "lead": { "kind": "member", "id": "ana" }
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "file": "ws-watch.json",
+    "name": "crew.teams.delta",
+    "_handwritten": true,
+    "source": "src-tauri/src/crew/teams/mod.rs",
+    "frame": {
+      "type": "watch",
+      "watch": "crew",
+      "scope": "teams",
+      "revision": { "hostEpoch": "fixture-epoch", "n": 2 },
+      "delta": {
+        "proposals": [
+          {
+            "id": "team-1",
+            "memberId": "ana",
+            "from": {
+              "by": "member",
+              "at": 1766109003000,
+              "chatId": "chat-ana",
+              "turnId": "turn-7",
+              "place": { "kind": "personal" }
+            },
+            "state": "making",
+            "people": [
+              {
+                "key": "p1",
+                "name": "Scout",
+                "title": "Price research",
+                "role": "Read the prices of the five shops every morning and write down what changed.",
+                "why": "You ask for prices every morning.",
+                "apps": ["Google Sheets"],
+                "memberId": "scout"
+              },
+              {
+                "key": "p2",
+                "name": "Penny",
+                "title": "Bookkeeping",
+                "role": "Match payments to invoices.",
+                "why": "Invoices wait for a week now."
+              }
+            ],
+            "group": {
+              "name": "Market watch",
+              "brief": "Know what the other shops ask.",
+              "members": [{ "kind": "person", "key": "p1" }, { "kind": "member", "id": "ana" }],
+              "lead": { "kind": "member", "id": "ana" },
+              "groupId": "market-watch"
+            },
+            "missing": ["p1"]
           }
         ]
       }

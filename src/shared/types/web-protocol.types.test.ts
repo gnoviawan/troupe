@@ -262,6 +262,7 @@ describe('web-protocol.types — event/request type registries (AC2)', () => {
       'crew_folder_add',
       'crew_folder_remove',
       'crew_projects_set',
+      'crew_team_answer',
       'crew_group_upsert',
       'crew_group_delete',
       'crew_group_messages',

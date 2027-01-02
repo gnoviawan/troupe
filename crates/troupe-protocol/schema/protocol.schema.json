@@ -2424,6 +2424,255 @@
       "required": ["members", "changes"],
       "type": "object"
     },
+    "CrewTeamAnswerPayload": {
+      "description": "`crew_team_answer` payload. The reply is the [`CrewTeamProposal`] as it is\nthen. The same answer again changes nothing.",
+      "properties": {
+        "group": {
+          "$ref": "#/$defs/CrewTeamGroup",
+          "description": "The group that is made. Without it none is."
+        },
+        "people": {
+          "description": "Who is hired. Someone who is not here is left out, and has no seat in the\ngroup either.",
+          "items": {
+            "$ref": "#/$defs/CrewTeamHire"
+          },
+          "type": "array"
+        },
+        "proposalId": {
+          "type": "string"
+        },
+        "yes": {
+          "description": "`false` refuses all of it, and the rest is not read.",
+          "type": "boolean"
+        }
+      },
+      "required": ["proposalId", "yes"],
+      "type": "object"
+    },
+    "CrewTeamGroup": {
+      "description": "The group of a team.",
+      "properties": {
+        "brief": {
+          "description": "What the group is for.",
+          "type": "string"
+        },
+        "groupId": {
+          "description": "The group that was made. A team that was made without it left the group\nout. An answer does not send it.",
+          "type": "string"
+        },
+        "lead": {
+          "$ref": "#/$defs/CrewTeamSeat",
+          "description": "One of `members`. Without it nobody leads."
+        },
+        "members": {
+          "items": {
+            "$ref": "#/$defs/CrewTeamSeat"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": ["name", "brief", "members"],
+      "type": "object"
+    },
+    "CrewTeamHire": {
+      "description": "Someone to hire, as the card showed them at the press.",
+      "properties": {
+        "avatar": {
+          "description": "The face, as `avatar` of a member.",
+          "type": "string"
+        },
+        "key": {
+          "description": "Of one of the people of the proposal.",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "role": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": ["key", "name", "title", "role"],
+      "type": "object"
+    },
+    "CrewTeamPerson": {
+      "description": "Someone to hire.",
+      "properties": {
+        "apps": {
+          "description": "Apps that would help. Only words: nobody gets an app by the press.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "key": {
+          "description": "Names the person within the proposal. It stays when the name changes.",
+          "type": "string"
+        },
+        "memberId": {
+          "description": "The member that was hired. Someone without it in a team that was made was\nleft out.",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "role": {
+          "description": "What the person does: the whole text that becomes their role. An AI wrote\nit, and the user reads all of it before the press. Empty once the proposal\nwas answered.",
+          "type": "string"
+        },
+        "title": {
+          "description": "The job title.",
+          "type": "string"
+        },
+        "why": {
+          "description": "One line on why, in the words of who suggests it.",
+          "type": "string"
+        }
+      },
+      "required": ["key", "name", "title", "role", "why"],
+      "type": "object"
+    },
+    "CrewTeamProposal": {
+      "description": "A team that a teammate suggested.",
+      "properties": {
+        "closedAt": {
+          "description": "When it was answered or replaced (epoch ms).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "from": {
+          "$ref": "#/$defs/CrewNoteFrom",
+          "description": "The chat and the turn that the card stands under."
+        },
+        "group": {
+          "$ref": "#/$defs/CrewTeamGroup"
+        },
+        "id": {
+          "type": "string"
+        },
+        "memberId": {
+          "description": "Who suggested it.",
+          "type": "string"
+        },
+        "missing": {
+          "description": "The people, by `key`, that are on the crew and whose role could not be\nsaved yet. Only with `making`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "people": {
+          "items": {
+            "$ref": "#/$defs/CrewTeamPerson"
+          },
+          "type": "array"
+        },
+        "state": {
+          "$ref": "#/$defs/CrewTeamState"
+        }
+      },
+      "required": ["id", "memberId", "from", "state", "people"],
+      "type": "object"
+    },
+    "CrewTeamRefusal": {
+      "description": "Why nothing was made. `nameTaken`: somebody on the crew, or another one of\nthese people, has the name of `person`. `groupNameTaken`: a group has the\nname. `crewFull`: there is room for `room` more people. `tooManyGroups`: no\ngroup can be added. `leadLeftOut`: who leads the group is not in it.\n`memberGone`: `memberId`, who was to be in the group, left the crew.\n`emptyGroup`: nobody would be in the group. `nothing`: there is nobody to hire\nand no group to make. `closed`: it was answered otherwise before, or replaced,\nand `current` says how.",
+      "enum": [
+        "nameTaken",
+        "groupNameTaken",
+        "crewFull",
+        "tooManyGroups",
+        "leadLeftOut",
+        "memberGone",
+        "emptyGroup",
+        "nothing",
+        "closed",
+        "unknown"
+      ],
+      "type": "string"
+    },
+    "CrewTeamRefused": {
+      "description": "`err.details` of a refused `crew_team_answer`.",
+      "properties": {
+        "current": {
+          "$ref": "#/$defs/CrewTeamProposal"
+        },
+        "memberId": {
+          "type": "string"
+        },
+        "person": {
+          "description": "Whom it is about, by `key`.",
+          "type": "string"
+        },
+        "reason": {
+          "$ref": "#/$defs/CrewTeamRefusal"
+        },
+        "room": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": ["reason"],
+      "type": "object"
+    },
+    "CrewTeamSeat": {
+      "description": "Someone in the group of a team.",
+      "oneOf": [
+        {
+          "description": "One of the people of the proposal, by `key`.",
+          "properties": {
+            "key": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "person",
+              "type": "string"
+            }
+          },
+          "required": ["kind", "key"],
+          "type": "object"
+        },
+        {
+          "description": "A member that is on the crew, by id.",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "member",
+              "type": "string"
+            }
+          },
+          "required": ["kind", "id"],
+          "type": "object"
+        }
+      ]
+    },
+    "CrewTeamState": {
+      "description": "What became of a proposal: `open` waits for a person. With `making` a person\nsaid yes and something is still `missing`; the same press goes on with it.\n`replaced` by another one that the same teammate suggested since.",
+      "enum": ["open", "making", "made", "refused", "replaced", "unknown"],
+      "type": "string"
+    },
+    "CrewTeams": {
+      "description": "The `teams` scope of the `crew` watch: its state and every delta hold all\nproposals that are kept, the oldest first.",
+      "properties": {
+        "proposals": {
+          "items": {
+            "$ref": "#/$defs/CrewTeamProposal"
+          },
+          "type": "array"
+        }
+      },
+      "required": ["proposals"],
+      "type": "object"
+    },
     "CrewWork": {
       "description": "A job a member goes on with until it is done: an entry of `works` in the\n`works` scope of the `crew` watch. Its card stands under the answer\n`turnId` of `chatId`.",
       "properties": {
@@ -5851,6 +6100,7 @@
         "crew_folder_add",
         "crew_folder_remove",
         "crew_projects_set",
+        "crew_team_answer",
         "crew_group_upsert",
         "crew_group_delete",
         "crew_group_messages",

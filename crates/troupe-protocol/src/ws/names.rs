@@ -342,6 +342,12 @@ wire_enum! {
         // [`super::CrewProjectsSetPayload`] → [`super::CrewProjects`]. An older
         // host does not say `takesProjects` in its Crew view.
         CrewProjectsSet = "crew_projects_set",
+        // What a person says to a team that a teammate suggested:
+        // [`super::CrewTeamAnswerPayload`] → [`super::CrewTeamProposal`]. A
+        // refusal is `not_found`, or `VALIDATION_ERROR` or `REVISION_CONFLICT`
+        // with [`super::CrewTeamRefused`] as its `err.details`. An older host
+        // does not say `takesTeams` in its Crew view.
+        CrewTeamAnswer = "crew_team_answer",
         CrewGroupUpsert = "crew_group_upsert",
         CrewGroupDelete = "crew_group_delete",
         // A group's conversation: `crew_group_messages` `{ groupId, before?,

@@ -109,6 +109,7 @@ const SENT_AGAIN: &[WsRequestType] = &[
     CrewRuleFromRequest,
     CrewRuleOfferAnswer,
     CrewSkillAnswer,
+    CrewTeamAnswer,
     CrewIdeaAnswer,
     // Refused when it was changed since.
     CrewInitiativeSet,
