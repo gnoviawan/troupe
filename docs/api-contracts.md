@@ -638,13 +638,14 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `crew_rule_offers` | read | `{memberId?}` → `{offers}`: rules a person may want after allowing the same thing again and again (see Rule offers). |
 | `crew_rule_offer_answer` | command | Write access and `command_id`; `{offerId, answer}`: `accept` makes the rule and returns `{rule}`, `keep_asking` returns `{}`. `accept` also needs a device that may approve (`APPROVE_NOT_ALLOWED` before anything is saved). |
 | `crew_done_alone` | read | `{memberId?, since}` → `{total, groups}`: what members did without asking, at most 7 days back (see Done without asking). |
-| `crew_list` | read | The Crew view: `{ version, members, groups, rules, projects?, pausedUntil, pendingMoves?, retainedChats?, roles, truncatedRoles?, asks, takesAnotherAi, takesNewTopic, takesFolders, takesProjects, takesPictures, readOnly, readOnlyReason? }`, where `asks` says how much "Ask me first" asks, for members and in groups (see [Members that ask first](#members-that-ask-first)), each member has `chats`, its chats as `{ chatId, place, ended }` (see [A member's chats](#a-members-chats)), `folders` when it was given any (see [The folders a member works in](#the-folders-a-member-works-in)), and `picture` when it has one of its own (see [A member's own picture](#a-members-own-picture)), `retainedChats` lists let-go members' chats as `{ chatId, memberId, home, place?, name?, avatar?, picture?, leftAt? }` (`home` is the parked folder name under `.let-go/`, or `null` when the member had no folder), and `roles` maps each member id to its `ROLE.md` text (read up to 64 KiB; `truncatedRoles` lists members whose file is longer), `pendingMoves` lists let-go folder moves still to finish, and `readOnly` means the record is kept untouched: a newer Troupe saved it, or it could not be read or backed up (`readOnlyReason` says which). On boot a corrupt file is copied to `crew.json.corrupt-<ms>` before an empty crew loads, and loaded entries that break the upsert rules are dropped after the file is copied to `crew.json.invalid-<ms>`. `unsupported` on a host without Crew. |
+| `crew_list` | read | The Crew view: `{ version, members, groups, rules, projects?, pausedUntil, pendingMoves?, retainedChats?, roles, truncatedRoles?, asks, takesAnotherAi, takesNewTopic, takesFolders, takesProjects, takesPictures, takesTeams, readOnly, readOnlyReason? }`, where `asks` says how much "Ask me first" asks, for members and in groups (see [Members that ask first](#members-that-ask-first)), each member has `chats`, its chats as `{ chatId, place, ended }` (see [A member's chats](#a-members-chats)), `folders` when it was given any (see [The folders a member works in](#the-folders-a-member-works-in)), and `picture` when it has one of its own (see [A member's own picture](#a-members-own-picture)), `retainedChats` lists let-go members' chats as `{ chatId, memberId, home, place?, name?, avatar?, picture?, leftAt? }` (`home` is the parked folder name under `.let-go/`, or `null` when the member had no folder), and `roles` maps each member id to its `ROLE.md` text (read up to 64 KiB; `truncatedRoles` lists members whose file is longer), `pendingMoves` lists let-go folder moves still to finish, and `readOnly` means the record is kept untouched: a newer Troupe saved it, or it could not be read or backed up (`readOnlyReason` says which). On boot a corrupt file is copied to `crew.json.corrupt-<ms>` before an empty crew loads, and loaded entries that break the upsert rules are dropped after the file is copied to `crew.json.invalid-<ms>`. `unsupported` on a host without Crew. |
 | `crew_member_upsert` | idempotent | Payload `{ member, role? }`. Adds or replaces the member with `member.id` (a lowercase slug); the first upsert creates its home folder `<data dir>/crew/<id>/` with `ROLE.md` and `MEMORY.md`, and `role` rewrites `ROLE.md`. The host keeps the stored `createdAt`, `chatId` and `folders`, whatever the client sends. `picture` that is left out stays as it is, and `null` takes it away (see [A member's own picture](#a-members-own-picture)). A new member may not take the id of a let-go member whose chat is still in `retainedChats`, whose folder move is still pending, or whose folder is still under `crew/.let-go/`: that is `VALIDATION_ERROR`, and the message names a free id to hire instead (`<id>-2`, `<id>-3` and so on; the display name can stay the same). So a path an earlier hire's chat, launch or role read still holds is that hire's parked folder or nothing, never a later hire's home. `canAsk` must name other existing members. `oneAtATime` (default `false`) has the member do one thing at a time, for an app that allows one login (see Order under Crew group chats); a member sent without it is saved with `false`. Limits: id 48 characters, name and title 80, avatar and other keys 200, each `brain.configOptions` value 1 KiB, 32 entries per list, `role` 64 KiB, 100 members. The record saves before `ROLE.md`; a pre-rename `ROLE.md` failure keeps the old file, while a post-rename directory-sync failure leaves the new role visible. Both return `CREW_WRITE_FAILED`; landed record and role changes still reach watchers. A record that landed but could not be synced still gets its home and `ROLE.md`, then answers `CREW_WRITE_FAILED`. At start the host makes the missing home of a member on the crew, with an empty role. List/watch replies use a cached committed view refreshed by the writer, rather than reading files during snapshots. Replies the new view; a refused member is `VALIDATION_ERROR`. From a device that may not approve, a change that lets the member ask less is `APPROVE_NOT_ALLOWED` (see [Devices that may not approve](#devices-that-may-not-approve)). |
 | `crew_member_let_go` | command | Payload `{ memberId }`. Removes the member from the record, its groups and every `canAsk`, and moves its home folder to `crew/.let-go/<id>-<epoch ms>/`; no file is deleted and its chats stay. The personal chat is listed as a quick chat from then on, and the others stay in no chat list (see [A member's chats](#a-members-chats)). The same save records all of them in `retainedChats` with the parked folder, the member's name and face, and the time: from then on they reopen there, never in a later hire's home (at most 1000 personal chats; past that the oldest is forgotten and no longer reopens). The save that removes the member records the move in `pendingMoves` (at most 100; past that the removal of a member that has a home folder is refused with `VALIDATION_ERROR`). Destination names are at most 90 bytes including any numeric suffix. A visible but non-durable journal save returns `CREW_WRITE_FAILED` and retains removal plus intent without moving the folder. Both parent directories must sync before recovery clears an intent; metadata errors retain it. A move a crash or error interrupted is finished by the next write or boot. When a folder came back at the old place by then, both are kept: it is parked beside the first one as `<id>-<epoch ms>-<n>`. The move is refused, and stays pending, when `crew/.let-go/` is a link or not a folder directly in the crew folder. Hiring that id again is refused (see `crew_member_upsert`). Replies the new view; an unknown member is `not_found`. |
 | `crew_picture_add` | idempotent | Write access; `{data}` (`CrewPictureAddPayload`, a small square PNG as base64) stores a picture and returns its mark as `{picture}` (`CrewPictureAdded`). See [A member's own picture](#a-members-own-picture). |
 | `crew_picture_get` | read | View access; `{picture}` returns `{picture, data}` (`CrewPicture`), the PNG as base64; `not_found` when no picture with that mark is stored. |
 | `crew_folder_add` | idempotent | Write access and a device that may approve; `{memberId, path, insteadOf?}` (`CrewFolderAddPayload`) gives the member a folder to work in and returns the `CrewFolders`. See [The folders a member works in](#the-folders-a-member-works-in). |
 | `crew_folder_remove` | idempotent | Write access; `{memberId, folderId, undone?}` (`CrewFolderRemovePayload`) takes one away again, or puts it back with `undone: true`, which needs a device that may approve, and returns the `CrewFolders`. Nothing on the disk is touched. |
+| `crew_team_answer` | idempotent | Write access; `{proposalId, yes, people, group?}` (`CrewTeamAnswerPayload`) says yes or no to a team that a member suggested, and returns the `CrewTeamProposal` as it is then. See [A member suggests a team](#a-member-suggests-a-team) |
 | `crew_projects_set` | idempotent | Write access; `{projects}` (`CrewProjectsSetPayload`) makes these ids the projects that everybody in the crew knows, in this order and no others, and returns the `CrewProjects`. An id that is new in the list needs a device that may approve. See [The projects the crew knows](#the-projects-the-crew-knows) |
 | `crew_group_upsert` | idempotent | Payload `{ group, baseRevision? }` (`group` is `{ id, name, members, lead?, brief, hopCap, approvals?, archived?, keepsToItself?, answers? }`, `hopCap` 1 to 10, default 3, `brief` up to 8 KiB, at most 32 members and 50 groups). Members and the lead must be crew members, the lead one of the group's. `approvals` is `ask` (default) or `allowAll` and holds for the group's turns, see [Crew approvals (B9)](#crew-approvals-b9). An `archived` group takes no new messages. While a group has `keepsToItself` (default `false`), what members do in it is not told in their own chats, see [What a member knows from its other chats](#what-a-member-knows-from-its-other-chats), and what they learn in it is told only in it, see [Notes of a group that keeps to itself](#notes-of-a-group-that-keeps-to-itself). `answers` is `everyone` (default) or `lead`, see [Who answers in a group](#who-answers-in-a-group). Leaving out `approvals`, `archived`, `keepsToItself` or `answers` keeps the stored value. `baseRevision` refuses an edit over an older state (see [Edits from two devices](#edits-from-two-devices)). From a device that may not approve, a group that becomes `allowAll` is `APPROVE_NOT_ALLOWED` (see [Devices that may not approve](#devices-that-may-not-approve)). Replies the new view. |
 | `crew_group_delete` | idempotent | Payload `{ groupId }`. Stops the group's work and deletes its conversation. The chats its members have for the group are deleted too, after the reply (see [A member's chats](#a-members-chats)). A group already gone is not an error. Replies the new view. |
@@ -1220,11 +1221,12 @@ The agent of a member's chat keeps what it was told, so the host tells it only w
 
 | Block | Holds | Told again |
 |---|---|---|
-| `<troupe-role member="<id>">` | `ROLE.md` after what holds for every member: what it always asks about first, and that work that repeats becomes a routine. Or that `ROLE.md` is empty now | Whole, when it changed |
+| `<troupe-role member="<id>">` | `ROLE.md` after what holds for every member: what it always asks about first, that work that repeats becomes a routine, and, once a client watched `teams`, that it suggests a team instead of sending the user to hire. Or that `ROLE.md` is empty now | Whole, when it changed |
 | `<troupe-memory>` | `MEMORY.md`, how to save a note and to change one, and what is worth a note, which is less for a member that learns skills | The notes that were added, those that have other words under the same id, and the ids of those that are gone, when that is shorter and says all of the change. Whole otherwise |
 | `<troupe-skills>` | The name of each skill that counts in this chat and when it is used, and how to follow and to save one. The part about saving only for a member that learns, and nothing at all when it has no skill and does not learn | Whole, when it changed |
 | `<troupe-place name="<group>">` | In a group's chat: the brief, the members, how to answer, the folder for its files | Whole, when it changed |
 | `<troupe-projects>` | The projects that the member knows and how they are (see [The projects the crew knows](#the-projects-the-crew-knows)) | Whole, when a project was picked, went, moved or got another name or branch, and when a chat there began, ended or waits. Not for other numbers alone, such as that of changed files. Once more in one sentence when there are none any more |
+| `<troupe-team>` | What became of a team the member suggested in this place: who was hired under which name and id, the group, who was left out, or that the user said no (see [A member suggests a team](#a-member-suggests-a-team)) | Never. It goes with the next turn there until one ends well |
 | `<troupe-from-phone app="Telegram">` | In each turn the person wrote in a messenger: that they read the answer on their phone, that lines with `> ` are not their words, and that commands, money, posts and deleting wait for a screen of Troupe. When the message came late, also when it was written | Its name alone, and when it was written |
 
 A group's message still has its own `<troupe-group>` block before it, with what was said meanwhile.
@@ -1447,7 +1449,7 @@ Every session subscription holds a bounded channel (256 items, plus room for the
 
 The project list, the chat-history index, the agent roster, a project's file changes, shared store keys and a project's terminal set are state, not session logs. They reach a client through `watch` instead of `seq = 0` broadcasts, which a client could miss, receive twice or never receive on a socket without a session subscription.
 
-- `watch{watch, scope?}` with `watch` one of `projects`, `chat_history`, `agents`, `chat_activity`, `chat_details`, `crew` (scope `""` for the crew itself, `requests`, `routines`, `initiative`, `remembered`, `made`, `skills`, `works`, `messenger`, `groups` or `group:<groupId>`), `fs` and `terminals` (scope = a project id) or `store` (scope = a store key: `shared/...`, or `device/<deviceId>/...` of the connection's own device; any other key is refused with `STORE_KEY_SCOPE`). The host queues one top-level frame `{"type":"watch","watch","scope","revision":{"hostEpoch","n":1},"reset":true,"state":...}` and then replies `{watch, scope, revision}`, so the client holds the state when the reply arrives. `unwatch{watch, scope?}` is idempotent. View-only connections may watch. An unknown watch or scope is `unsupported`; an `fs` watch of an unknown or archived project is `not_found`; a `store` watch on a host without a store is `STORE_UNAVAILABLE`; a full connection queue is `rate_limited`. `watch_project` and `unwatch_project` no longer exist.
+- `watch{watch, scope?}` with `watch` one of `projects`, `chat_history`, `agents`, `chat_activity`, `chat_details`, `crew` (scope `""` for the crew itself, `requests`, `routines`, `initiative`, `remembered`, `made`, `skills`, `works`, `teams`, `messenger`, `groups` or `group:<groupId>`), `fs` and `terminals` (scope = a project id) or `store` (scope = a store key: `shared/...`, or `device/<deviceId>/...` of the connection's own device; any other key is refused with `STORE_KEY_SCOPE`). The host queues one top-level frame `{"type":"watch","watch","scope","revision":{"hostEpoch","n":1},"reset":true,"state":...}` and then replies `{watch, scope, revision}`, so the client holds the state when the reply arrives. `unwatch{watch, scope?}` is idempotent. View-only connections may watch. An unknown watch or scope is `unsupported`; an `fs` watch of an unknown or archived project is `not_found`; a `store` watch on a host without a store is `STORE_UNAVAILABLE`; a full connection queue is `rate_limited`. `watch_project` and `unwatch_project` no longer exist.
 - Each change is a delta frame `{"type":"watch","watch","scope","revision":{"hostEpoch","n"},"delta":...}`. `n` counts per connection and watch, and a socket receives each watch once, whatever sessions it subscribed to. A second `watch` of the same watch replaces the subscription and restarts at `n = 1` with fresh state.
 - State and deltas: `projects` — state `{projects, defaultProjectId}` (what `GET /projects` returns), delta the replacement state; `chat_history` — state the persisted-session index (what `list_persisted_sessions` returns, empty without durable history), delta `{changed: [sessionId]}` (empty list: changed in bulk) which the client answers by refetching; `agents` — state the live agent summaries, delta `{event, payload}` for `agent_spawned`, `agent_crashed`, `agent_error` and `agent_disconnected` (a kill or an idle reap arrives as `agent_disconnected` with a `reason`; applying one is idempotent). `agents` also carries the transient `{event: "browser_open_request", payload: {agentId, url}}`, which is not roster state, so a delta lost to a gap is lost. `chat_history` also carries `{changed: [], event: "worktree_branch_renamed", payload: {worktreePath, oldBranch, newBranch}}` for a branch rename. `fs` — state `{root}` (a state after the first one tells the client to refresh its trees), delta `{root, paths}` for one debounced batch of changes, and a last delta `{ended: true, reason}` when the project is no longer watchable (the host then releases the subscription; the client asks again). `store` — state and delta `{exists, value?}`, the value the key holds after a write or delete from any connection. `terminals` — state and delta `{terminals: [{terminalId, projectId, cwd, attached}]}`, the project's terminals including detached ones, replaced after each spawn, kill, reap, first attach or last detach, with no claim credential (`list_preserved` still issues claims). `chat_activity` — state `{sessions: {sessionId: {busy, needsYou, unread, turnEnd, projectId}}}`, delta `{sessionId, busy, needsYou, unread, turnEnd, projectId}`, one chat's record as it stands. The relay derives the record from the session events it numbers, so a connection with no subscription to the session gets it too: `busy` while a prompt turn is open (`user_prompt` without its `prompt_complete`) or `agent_working` is true, cleared by `session_closed` and by the agent's `agent_crashed` or `agent_disconnected`; `needsYou` while the relay holds a pending permission, question or elicitation of the session (host `host:` tickets are not counted); `unread` while the newest `prompt_complete` the host saw (`turnEnd`, `{seq, logEpoch}`) is past the session's last-read marker (`mark_chat_read`), and never for a chat a crew member has besides its personal one; `projectId` is the project in the session's persisted record (`null` without one), so a surface counts a chat it never opened under its project. A record with every flag false means the chat has nothing to show and leaves the state (a read turn end is not kept, so `turnEnd` is `null` then). Records live in memory, and a deleted session's record is dropped along with any later event of it. A host restart starts with no records: the agents it ran are gone, so nothing is busy or needs the user, and the New activity of turns that ended before the restart is lost, because the last-read markers it is compared with live in memory too (rebuilding the turn ends from the session logs without them would flag every chat ever answered). Every chat list (the desktop Chats panel and tab chrome, the phone drawer) and every project-level count (the rail's Needs you badges and activity marks, the status bar pill, the phone's Needs you count and its screen-reader announcements) reads this watch; a surface showing an unread chat sends `mark_chat_read` at `turnEnd`. `chat_details` is described below. `crew` — state and delta the Crew view (what `crew_list` returns), the whole view after each change.
 - `chat_details` says what each chat asks and does, for a list that shows more than a dot. State `{sessions: {sessionId: Details}}`, delta `{sessionId, ...Details}`, one chat's details as they stand, where `Details` is `{ask, step, failure, last}`. All four fields are always written, `null` when there is nothing to say. A chat with four nulls is not in the state, and a delta with four nulls removes it. The texts are data, never finished copy.
@@ -3069,6 +3071,99 @@ gone; drop them and take no older copy of them. Its `entries` are the same turns
 for a client that does not know `removed`. The state of the scope has `canTakeBack: true`; a
 host without this command leaves it out.
 
+### A member suggests a team
+
+A member can suggest people to hire, a group, or both, in its own chat and in a group. Nothing is
+there before a person says yes, and one yes makes all of it. The types are in
+`crates/troupe-protocol/src/ws/team.rs`. A host that takes this says `takesTeams: true` in the Crew
+view. An older one refuses the scope as `unsupported`.
+
+`watch {watch:"crew", scope:"teams"}` starts with `{proposals: CrewTeamProposal[]}`, the oldest
+first, and every delta is that whole value again. Watch it only when the client draws the card: the
+host remembers for good that somebody did, and members suggest teams from then on. A view-only
+connection may watch and does not count, because it cannot press.
+
+```json
+{
+  "id": "0b7c…", "memberId": "nina", "state": "open",
+  "from": { "by": "member", "at": 1766966400000, "chatId": "chat-nina", "turnId": "turn-7" },
+  "people": [
+    { "key": "p1", "name": "Scout", "title": "Price research", "role": "Read the prices of …",
+      "why": "You ask for prices every morning.", "apps": ["Google Sheets"] }
+  ],
+  "group": { "name": "Market watch", "brief": "Know what the others ask.",
+    "members": [{ "kind": "person", "key": "p1" }, { "kind": "member", "id": "nina" }],
+    "lead": { "kind": "member", "id": "nina" } }
+}
+```
+
+- **Where the card stands:** `from` has the shape of a note's (`CrewNoteFrom`), so the card stands
+  under that answer, as a suggested routine does. In a group `turnId` is the `chatTurnId` of the
+  group's turn.
+- **`state`:** `open` waits for a person. `making` was pressed and is not whole yet: everybody is
+  hired, and `missing` has the `key`s of those whose role could not be saved. `made`, `refused` and
+  `replaced` are over and have `closedAt`. `replaced` means that the member suggested another team
+  instead. Draw a state you do not know as one that is over.
+- **After the yes** a person has the `memberId` they got, and the name and title the user gave them.
+  One without a `memberId` was left out. The group has its `groupId`, or none when it was left out.
+  A proposal that is over has empty `role`s: they are in the homes of the members.
+- **`apps` are a wish.** The host connects nothing. New members start as those that a person hires
+  by hand: on the AI of who suggested them, with its default model, no apps, folders or projects,
+  and they ask first.
+
+`crew_team_answer` is what the person pressed, with everything as the card showed it:
+
+```json
+{ "proposalId": "0b7c…", "yes": true,
+  "people": [{ "key": "p1", "name": "Scout", "title": "Price research", "role": "…" }],
+  "group": { "name": "Market watch", "brief": "…", "members": [], "lead": null } }
+```
+
+Who is not in `people` is left out, and so is their seat in the group. Without `group` there is
+none. A `no` needs only the `proposalId`. It answers the proposal as it is then. The same answer
+again answers the same and makes nothing, from any device and after a restart. In `making` the same
+yes goes on with what is missing.
+
+A refusal made nothing, and the card waits on. `err.details` is a `CrewTeamRefused`:
+
+| `reason` | Means | Also has |
+|---|---|---|
+| `nameTaken` | A member, or another one of these people, has that name. Upper case and spaces do not count | `person` (its `key`), `memberId` when a member has it |
+| `groupNameTaken` | A group has that name | |
+| `crewFull` | There is not room for all of them | `room`, how many more fit |
+| `tooManyGroups` | The crew can have no more groups | |
+| `leadLeftOut` | Who leads the group is not in it, or was left out | |
+| `memberGone` | A member in the group is not on the crew any more | `memberId` |
+| `emptyGroup` | Nobody is left in the group | |
+| `nothing` | There are neither people nor a group | |
+| `closed` | It was answered otherwise, or replaced. The code is `REVISION_CONFLICT` | `current`, the proposal as it is |
+
+Every other one has the code `VALIDATION_ERROR`. A name, title, role or brief that is not allowed
+has that code without `details`, and a proposal that is not there is `not_found`.
+
+**The host tool** is `crew_team_propose` `{people?: [{name, title, role, why, apps?}], group?: {name,
+brief, members, lead?}}`. In `members` and `lead` stand names from `people`, members by name or id,
+and `"me"`. It answers `{proposalId, note}`, or one of these codes, each with what to do, so that
+the member corrects itself before the user sees anything: `invalid_input`, `name_taken`,
+`group_name_taken`, `crew_full`, `too_many_groups`, `lead_left_out`, `unknown_teammate`, `said_no`,
+`being_made`, `no_card` (no client that draws the card was there yet), `wrong_chat` (a chat that the
+user does not read), `not_a_member_chat`, `no_turn` and `unavailable`. At most 10 people, 8,000
+bytes for a role, 240 characters for a `why` and 5 apps each.
+
+- **One at a time.** The same team again is the card that waits. Another one takes its place.
+- **After a no** the member gets `said_no` until the user wrote to it again. A routine, a round of a
+  job or a teammate is not the user.
+- **Who suggested it hears the end** once, as `<troupe-team>`, in the place where it suggested it.
+  After a yes a turn begins there by itself: in its own chat as a turn of the user, in a group as a
+  message that names it, both with the words "I set up the team you suggested.". While the member is
+  paused it hears it with its next turn.
+- **The roles are not the user's words.** No address, account or amount in them counts as one that
+  the user wrote. Only the lines that the user changed before the yes do.
+- **On the disk** they are in `crew-teams.json`. First what will be made is saved, with its ids, then
+  everybody and the group in one write of `crew.json`, then the roles. So a host that stopped in
+  between either finds nobody hired, and the card waits again, or finishes at its next start. What is
+  over goes after 30 days, and with the member or the group it was suggested in.
+
 ### Work until it is done
 
 A member that ends its answer with parts of the job missing can go on by itself, round after
@@ -3650,7 +3745,8 @@ described under Crew routines, `initiative` under Crew initiative, `skills` unde
 [What a member knows how to do](#what-a-member-knows-how-to-do), `remembered` under
 [What a member remembers](#what-a-member-remembers), `made` under
 [What a member made](#what-a-member-made), `works` under
-[Work until it is done](#work-until-it-is-done), and `messenger` under
+[Work until it is done](#work-until-it-is-done), `teams` under
+[A member suggests a team](#a-member-suggests-a-team), and `messenger` under
 [Writing with the crew from a messenger](#writing-with-the-crew-from-a-messenger). The unscoped `crew`
 watch continues to publish the Crew view, now schema 2 with `rules` in
 `crew.json`. Version 1 records load with an empty rules list.
@@ -3969,15 +4065,16 @@ that asks (see [Groups that ask first](#groups-that-ask-first)). Two limits:
   The same holds in a group on `allowAll`, where every member may ask every other one and
   `canAsk` does not count.
 
-Eight of the host's own MCP tools, `crew_hand_off`, `crew_until_done`, `crew_routine_propose`,
-`crew_look_back`, `crew_projects`, `crew_skill_read`, `crew_skill_save` and `crew_note_change`, are allowed once without the user,
+Nine of the host's own MCP tools, `crew_hand_off`, `crew_until_done`, `crew_routine_propose`,
+`crew_team_propose`, `crew_look_back`, `crew_projects`, `crew_skill_read`, `crew_skill_save` and
+`crew_note_change`, are allowed once without the user,
 before the guard, and leave no entry in `crew_requests`. Each checks the member itself, and the
 work the first three start is judged again. This needs an
 allow-once option and a call the host can place at its own server, which only Claude's
 adapter lets it do: `_meta.claudeCode` of the request has the `toolName`
 `mcp__troupe__<tool>` and the `mcpServer` `{name: "troupe", source: "dynamic"}`, a server the
 client gave the session. One of that name from the user's own Claude settings has another
-source and asks. On every other agent the host answers the eight tools as it answers every
+source and asks. On every other agent the host answers the nine tools as it answers every
 tool. The name `troupe` is the host's: a server a client or the user's list gives under it is
 left out of the session.
 
@@ -4008,6 +4105,8 @@ they do. A test holds the marks of each one and names what it touches
   each change and can take it back.
 - `crew_routine_propose` is closed, so Codex does not ask for it: the routine does not run
   until the user turns it on.
+- `crew_team_propose` is closed too: it puts a card in the chat, and nobody is hired before the
+  user presses it.
 - The canvas tools other than `export` are closed. So the host refuses what would reach past the
   canvas through `run_command`, `batch` or `key` (`host_mcp/canvas_policy.rs`). An export with a
   `path` goes through the `export` tool, which is destructive because it can replace a file.
