@@ -10,7 +10,7 @@ import fs from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
 import readline from 'node:readline'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { extension, startFakeModel } from './fakes.mjs'
 
 const [binArg, workArg] = process.argv.slice(2)
@@ -195,10 +195,10 @@ async function startAgent(command = launcher) {
       prompt: blocks([text]),
       _meta: { steering: { idleBehavior: 'promptRequired' } }
     })
-  agent.open = async (config = {}) => {
+  agent.open = async (config = {}, cwd = project) => {
     host.config = config
     host.heard = []
-    const opened = await agent.ok('session/new', { cwd: project, mcpServers: [] })
+    const opened = await agent.ok('session/new', { cwd, mcpServers: [] })
     opened.socket = host.sockets.at(-1)
     await until('bound', () =>
       host.heard.some((m) => m.t === 'bound' && m.session === opened.sessionId)
@@ -365,6 +365,18 @@ test('MCP servers, system prompt and approvals', async (agent) => {
   await agent.prompt(s, tool('write', { path: '@.env', content: 'a' }))
   assert.ok(!fs.existsSync(path.join(project, '.env')))
   assert.equal(gates().at(-1).files[0] === path.join(project, '.env'), legacyPaths)
+})
+
+test('approved edits keep Unicode spaces of the folder and of file URLs', async (agent) => {
+  const folder = path.join(work, 'two\u3000words')
+  fs.mkdirSync(folder)
+  const { sessionId: s } = await agent.open({ mode: 'acceptEdits' }, folder)
+  await agent.prompt(s, tool('write', { path: 'in.txt', content: 'a' }))
+  const named = path.join(folder, 'a\u00a0b.txt')
+  await agent.prompt(s, tool('write', { path: pathToFileURL(named).href, content: 'a' }))
+  assert.equal(gates().length, 0)
+  assert.deepEqual(fs.readdirSync(folder).sort(), ['a\u00a0b.txt', 'in.txt'])
+  assert.ok(!fs.existsSync(path.join(work, 'two words')))
 })
 
 test('dialogs', async (agent) => {

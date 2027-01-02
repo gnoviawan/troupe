@@ -292,3 +292,22 @@ fn a_pi_cut_passes_over_a_refused_prompt_and_an_idle_compaction() {
     as_pi(&mut turns);
     assert!(cut_after(&turns, 0, &history).is_err());
 }
+
+#[test]
+fn a_pi_cut_keeps_a_failed_prompt_that_pi_stored() {
+    let mut turns = saved_turns(&saved(&[
+        ("first", "one", ""),
+        ("repeat", "", ""),
+        ("repeat", "two", ""),
+        ("last", "three", ""),
+    ]));
+    as_pi(&mut turns);
+    let history = replayed(&[
+        ("first", "one", "w"),
+        ("repeat", "", "x"),
+        ("repeat", "two", "y"),
+        ("last", "three", "z"),
+    ]);
+    assert_eq!(cut_after(&turns, 1, &history), before(2));
+    assert_eq!(cut_after(&turns, 2, &history), before(3));
+}

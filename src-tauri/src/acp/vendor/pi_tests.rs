@@ -795,6 +795,11 @@ fn a_windows_shim_of_pi_runs_without_a_shell() {
     let own = "@ECHO off\r\n\"%node%\" \"%~dp0pi-launcher.js\" %*\r\nEXIT /B 0\r\n";
     assert_eq!(lead(own).unwrap(), dir.path().join("pi-launcher.js"));
     assert!(lead("@echo off\r\nother %*\r\n").is_err());
+    let beside = dir.path().join("node.exe");
+    std::fs::write(&beside, "").unwrap();
+    std::fs::write(&shim, pnpm).unwrap();
+    assert_eq!(PathBuf::from(direct(node, &shim).unwrap().0), beside);
+    assert_eq!(lead(own).unwrap(), dir.path().join("pi-launcher.js"));
     assert_eq!(
         direct(node, Path::new("/bin/pi")).unwrap(),
         ("/bin/pi".into(), vec![])

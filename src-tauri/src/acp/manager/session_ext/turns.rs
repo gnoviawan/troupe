@@ -180,12 +180,29 @@ pub(super) fn as_pi(saved: &mut [SavedTurn]) {
 }
 
 /// Whether a prompt Pi left unanswered comes again later and is answered
-/// there. Pi stores nothing of a prompt it refused.
-fn retried(saved: &[SavedTurn], matched: &[Option<usize>], at: usize, to: usize) -> bool {
+/// there, and Pi's history lacks a copy of it. Pi stores nothing of a prompt
+/// it refused, but keeps one that failed or was cancelled later.
+fn retried(
+    saved: &[SavedTurn],
+    matched: &[Option<usize>],
+    at: usize,
+    to: usize,
+    history: &[ReplayedTurn],
+) -> bool {
     let turn = &saved[at];
     let silent = |t: &Turn| t.reply.is_empty() && t.ids.is_empty();
-    turn.pi
-        && silent(&turn.turn)
+    if !turn.pi || !silent(&turn.turn) {
+        return false;
+    }
+    let prompt = plain(&turn.turn.prompt);
+    let copies = (at..to)
+        .filter(|&i| saved[i].kind == PromptKind::Prompt && plain(&saved[i].turn.prompt) == prompt)
+        .count();
+    let stored = history
+        .iter()
+        .filter(|r| alike(&turn.turn.prompt, &r.turn.prompt))
+        .count();
+    stored < copies
         && (at + 1..to).any(|later| {
             let other = &saved[later].turn;
             matched[later].is_none()
@@ -293,7 +310,7 @@ fn align(saved: &[SavedTurn], replayed: &[ReplayedTurn]) -> Vec<Option<usize>> {
         let mut free = from.1;
         let mut pending: Vec<usize> = Vec::new();
         for &at in &open {
-            if retried(saved, &matched, at, to.0) {
+            if retried(saved, &matched, at, to.0, &replayed[free..to.1]) {
                 continue;
             }
             let turn = &saved[at].turn;

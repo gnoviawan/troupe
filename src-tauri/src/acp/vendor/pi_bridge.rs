@@ -129,11 +129,18 @@ pub(super) fn direct(node: &Path, pi: &Path) -> io::Result<(String, Vec<String>)
     }
     let script = shim_script(pi)
         .ok_or_else(|| io::Error::other("the batch file of pi names no script to run"))?;
-    // Pi's installer may bring a Node.js of its own and prefer it.
-    let own = std::env::var_os("LOCALAPPDATA")
-        .map(|data| Path::new(&data).join("pi-node").join("current").join("node.exe"))
-        .filter(|own| own.is_file())
-        .filter(|_| std::fs::read_to_string(pi).is_ok_and(|body| body.contains("pi-node")));
+    // The Node.js the shim itself prefers: Pi's installer may bring one, and
+    // npm and pnpm take one beside the shim.
+    let body = std::fs::read_to_string(pi)?.to_ascii_lowercase();
+    let own = if body.contains("pi-node") {
+        std::env::var_os("LOCALAPPDATA")
+            .map(|data| Path::new(&data).join("pi-node").join("current").join("node.exe"))
+    } else if body.contains("%dp0%\\node.exe") || body.contains("%~dp0\\node.exe") {
+        pi.parent().map(|dir| dir.join("node.exe"))
+    } else {
+        None
+    }
+    .filter(|own| own.is_file());
     Ok((show(own.as_deref().unwrap_or(node)), vec![show(&script)]))
 }
 

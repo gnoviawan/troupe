@@ -6,7 +6,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const config = JSON.parse(fs.readFileSync(process.env.TROUPE_PI_SESSION, 'utf8'))
 const MARK = `troupe-bridge:${config.mark}:`
@@ -120,7 +120,7 @@ function target(tool, input, cwd) {
   if (config.legacyPaths) {
     let p = spaced(input)
     if (p.startsWith('@')) p = p.slice(1)
-    const file = spaced(resolveToolPath(p, cwd))
+    const file = resolveToolPath(p, cwd)
     if (tool !== 'read') return file
     return variants(file).find(exists) ?? file
   }
@@ -134,8 +134,17 @@ function target(tool, input, cwd) {
   return file
 }
 
-/** Whether Pi opens `file` itself when it is given `file`. */
-const holds = (tool, file, cwd) => target(tool, file, cwd) === file
+/**
+ * A spelling of `file` that Pi opens as `file`. Older Pi replaces the Unicode
+ * spaces of an absolute path, but not those of `cwd` or of a file URL.
+ */
+function pinned(tool, file, cwd) {
+  const opens = (spelling) => target(tool, spelling, cwd) === file
+  if (opens(file)) return file
+  if (!config.legacyPaths) return null
+  const below = `.${path.sep}${path.relative(cwd, file)}`
+  return [below, pathToFileURL(file).href].find(opens) ?? null
+}
 
 const plainName = (part) => part.toLowerCase().replace(/[. ]+$/, '')
 
@@ -232,9 +241,10 @@ export default function troupe(pi) {
       if (verdict?.allow === true) {
         // What was judged is what runs.
         if (file && verdict.pin) {
-          if (!holds(name, file, ctx.cwd)) return { block: true, reason: 'Troupe cannot check this path in this version of Pi.' }
-          event.input.path = file
-          if (event.input.path !== file) return { block: true, reason: 'Troupe cannot check this path.' }
+          const spelling = pinned(name, file, ctx.cwd)
+          if (!spelling) return { block: true, reason: 'Troupe cannot check this path in this version of Pi.' }
+          event.input.path = spelling
+          if (event.input.path !== spelling) return { block: true, reason: 'Troupe cannot check this path.' }
         }
         return undefined
       }
