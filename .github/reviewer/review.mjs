@@ -33,11 +33,15 @@ import { fileURLToPath } from 'node:url'
 import { createSdkMcpServer, query, tool } from '@anthropic-ai/claude-agent-sdk'
 import { z } from 'zod'
 import {
+  coverageLines,
+  fitDiff,
   hasBotReview,
   MARKER_PREFIX,
   REVIEWS_PER_PAGE,
   reviewOutcome,
-  shouldTryNextKey
+  shouldTryNextKey,
+  truncateDiff,
+  verdict
 } from './reviews.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -154,8 +158,7 @@ async function loadDiff() {
   const response = await gh(`/repos/${repo}/pulls/${prNumber}`, {
     headers: { accept: 'application/vnd.github.diff' }
   })
-  const text = await response.text()
-  return text.length > MAX_DIFF_CHARS ? `${text.slice(0, MAX_DIFF_CHARS)}\n…[truncated]\n` : text
+  return truncateDiff(await response.text(), MAX_DIFF_CHARS)
 }
 
 const git = (...args) =>
@@ -166,17 +169,17 @@ async function loadContextDiff() {
   if (baseSha !== '') {
     try {
       const mergeBase = git('merge-base', baseSha, headSha).trim()
-      for (const unified of [15, 8, 3]) {
-        const text = git('diff', `-U${unified}`, '--no-color', mergeBase, headSha)
-        if (text.length <= MAX_DIFF_CHARS) return { text, unified }
-      }
+      return fitDiff(
+        (unified) => git('diff', `-U${unified}`, '--no-color', mergeBase, headSha),
+        MAX_DIFF_CHARS
+      )
     } catch (error) {
       console.log(
         `local diff unavailable (${String(error.message).split('\n')[0]}); using API diff`
       )
     }
   }
-  return { text: await loadDiff(), unified: 3 }
+  return { ...(await loadDiff()), unified: 3 }
 }
 
 // Changed files, new-file line ranges of each hunk, and status.
@@ -241,14 +244,13 @@ function relatedFiles(files) {
 const flatten = (v) => String(v).replace(/\s+/g, ' ').trim()
 const skipReview = (message) => console.log(`::warning::${redact(flatten(message))}`)
 
-function reviewBody(findings) {
-  const verdict = findings.length === 0 ? 'CLEAN' : 'FINDINGS'
-  const lines = ['## Thermo review', '', `**Verdict:** ${verdict}`]
+function reviewBody(findings, coverage) {
+  const lines = ['## Thermo review', '', `**Verdict:** ${verdict(findings, coverage)}`]
   for (const f of findings) {
     lines.push(`- **${f.severity}** \`${flatten(f.file)}:${f.line}\` — ${flatten(f.title)}`)
     lines.push(`  ${flatten(f.scenario)} ${flatten(f.detail)}`)
   }
-  lines.push('', marker)
+  lines.push(...coverageLines(coverage), '', marker)
   return redact(lines.join('\n'))
 }
 
@@ -281,7 +283,7 @@ async function main() {
   }
 
   const instructions = await readFile(join(HERE, 'instructions.md'), 'utf8')
-  const { text: diff, unified } = await loadContextDiff()
+  const { text: diff, unified, coverage } = await loadContextDiff()
   const changedFiles = parseDiff(diff)
   const related = relatedFiles(changedFiles)
   const discussion = await loadDiscussion()
@@ -324,7 +326,7 @@ async function main() {
   if (process.env.PROMPT_ONLY === '1') {
     console.log(prompt.slice(prompt.indexOf('## This run'), prompt.indexOf('<diff')))
     console.log(
-      `prompt_chars=${prompt.length} diff_chars=${diff.length} discussion_chars=${discussion.length} context_lines=${unified} files=${changedFiles.size}`
+      `prompt_chars=${prompt.length} diff_chars=${diff.length} discussion_chars=${discussion.length} context_lines=${unified} files=${changedFiles.size} omitted=${coverage?.omitted.length ?? 0}`
     )
     return
   }
@@ -590,7 +592,7 @@ async function main() {
     return
   }
   if (outcome.kind === 'fail') throw new Error(outcome.message)
-  const body = reviewBody(findings)
+  const body = reviewBody(findings, coverage)
   if (dryRun) {
     console.log('--- DRY RUN: review not posted ---')
     console.log(body)
