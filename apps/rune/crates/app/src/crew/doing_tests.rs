@@ -42,3 +42,21 @@ fn a_step_never_shows_the_name_a_machine_gave_it() {
         assert_eq!(step_title(&tool(call.clone())), words, "{call}");
     }
 }
+
+/// The host keeps what the AI says of itself as a call that is done. Nobody did anything.
+#[test]
+fn a_notice_of_the_ai_is_no_step_and_no_work() {
+    let (read, notice) = (json!({"toolCallId": "call-1", "timestamp": 2}), json!({"toolCallId": "troupe-trace:warning:1", "timestamp": 3}));
+    let asked = json!({"id": "turn:one", "role": "user", "streaming": false, "timestamp": 1, "blocks": []});
+    let asked = serde_json::from_value(asked).expect("a message");
+    let mut s = State::default();
+    s.session.chat.acp.messages.insert("chat".into(), vec![asked]);
+    let mut with = |calls: &[&Value]| {
+        let calls: Vec<Object> = calls.iter().map(|call| tool((*call).clone())).collect();
+        let steps = super::super::skill_steps::in_chat(&s, "chat", &[], &calls).len();
+        s.session.chat.acp.tool_calls.insert("chat".into(), calls);
+        (steps, has_begun(&s, "chat", "one"))
+    };
+    assert_eq!(with(&[&notice]), (0, false));
+    assert_eq!(with(&[&notice, &read]), (1, true));
+}

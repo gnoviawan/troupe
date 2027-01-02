@@ -59,11 +59,16 @@ pub fn installed() -> Option<Arc<AutomationService>> {
     INSTALLED.get().cloned()
 }
 
-/// Called by the agent spawn path every transport shares, so agent nodes can
-/// launch any agent a client has started.
-pub fn record_spawned_agent(config: &AgentConfig) {
+/// Called when a client spawned an agent in `project_id`, so agent nodes can
+/// launch any agent a client has started. Spawns the host makes itself are
+/// not recorded: their env was resolved from here.
+pub fn record_spawned_agent(
+    config: &AgentConfig,
+    project_id: Option<&str>,
+    split: agents::EnvSplit,
+) {
     if let Some(service) = INSTALLED.get() {
-        service.engine.agents().record(config);
+        service.engine.agents().record_spawn(config, project_id, split);
     }
 }
 

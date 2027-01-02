@@ -45,7 +45,7 @@ import {
   sessionTurnBusy,
   waitForTurnClear
 } from '../../prompt-queue-orchestration'
-import { dropAgentPromptsInSession } from '../child-approvals'
+import { dropTurnPrompts, noteNativeChildPrompt } from '../child-approvals'
 import {
   type KeptFromPick,
   keepingUserPicks,
@@ -1525,6 +1525,7 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
     // Render clocks: an approval/question never waits on a flush clock, and the
     // buffered tool call / text it refers to lands first (never after the modal).
     flushCoalescedSync()
+    noteNativeChildPrompt(e.requestId, e.subagentId)
     set((s) => {
       // Keep an existing pending request for this id; never silently drop it.
       if (s.pendingPermissions[e.requestId]) return {}
@@ -1593,6 +1594,7 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
     // Render clocks: an approval/question never waits on a flush clock, and the
     // buffered tool call / text it refers to lands first (never after the modal).
     flushCoalescedSync()
+    noteNativeChildPrompt(e.requestId, e.subagentId)
     set((s) => {
       if (s.pendingElicitations[e.requestId]) return {}
       return {
@@ -1639,6 +1641,7 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
     // Render clocks: an approval/question never waits on a flush clock, and the
     // buffered tool call / text it refers to lands first (never after the modal).
     flushCoalescedSync()
+    noteNativeChildPrompt(e.questionId, e.subagentId)
     set((s) => {
       // Keep an existing pending question for this id; never silently drop it.
       if (s.pendingQuestions[e.questionId]) return {}
@@ -1802,13 +1805,9 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
       // this session; the backend resolves it 'cancelled', so clear the stale
       // store entry too. An orchestrated subagent's prompts are its own
       // agent's and wait on its run (see child-approvals.ts).
-      const pendingPermissions = dropAgentPromptsInSession(
-        s.pendingPermissions,
-        e.sessionId,
-        e.agentId
-      )
-      const pendingQuestions = dropAgentPromptsInSession(s.pendingQuestions, e.sessionId, e.agentId)
-      const pendingElicitations = dropAgentPromptsInSession(
+      const pendingPermissions = dropTurnPrompts(s.pendingPermissions, e.sessionId, e.agentId)
+      const pendingQuestions = dropTurnPrompts(s.pendingQuestions, e.sessionId, e.agentId)
+      const pendingElicitations = dropTurnPrompts(
         s.pendingElicitations ?? {},
         e.sessionId,
         e.agentId

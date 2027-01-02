@@ -61,6 +61,8 @@ pub(crate) struct SubagentRecords {
     codex_threads: HashMap<String, HashMap<String, ThreadState>>,
     /// The agent on the connection; kept across chats.
     agent: AgentFamily,
+    /// The agent sends no usage for its native subagents.
+    no_native_usage: bool,
 }
 
 fn key(root: &str, call: &str) -> Key {
@@ -84,6 +86,14 @@ impl SubagentRecords {
 
     pub(crate) fn agent(&self) -> AgentFamily {
         self.agent
+    }
+
+    pub(crate) fn no_native_usage(&self) -> bool {
+        self.no_native_usage
+    }
+
+    pub(crate) fn set_no_native_usage(&mut self) {
+        self.no_native_usage = true;
     }
 
     pub(crate) fn set_agent(&mut self, agent: AgentFamily) {

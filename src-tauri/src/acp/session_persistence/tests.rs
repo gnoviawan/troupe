@@ -3687,13 +3687,13 @@ fn file_change_summary_update_gate_and_huge_path() {
         json!({"toolCallId":"e", "status":"completed",
             "locations":[{"path":"/a.ts"}], "diffStat":{"added":2, "removed":1}})
     );
-    // An update with locations but neither a file-change kind nor diff
-    // content stays structural only.
+    // An update with locations but neither a kind nor diff content keeps one
+    // path and no diff stat; the fold keeps a file change's own paths.
     let plain = reduced_tool(
         "tool_call_update",
-        json!({"toolCallId":"e", "status":"completed", "locations":[{"path":"/a.ts"}]}),
+        json!({"toolCallId":"e", "status":"completed", "locations":[{"path":"/a.ts"}, {"path":"/b.ts"}]}),
     );
-    assert_eq!(plain, json!({"toolCallId":"e", "status":"completed"}));
+    assert_eq!(plain, json!({"toolCallId":"e", "status":"completed", "locations":[{"path":"/a.ts"}]}));
     // An update whose own kind is a file-change kind is admitted.
     let kinded = reduced_tool(
         "tool_call_update",

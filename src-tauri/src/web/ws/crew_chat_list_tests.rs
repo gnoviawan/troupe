@@ -108,6 +108,18 @@ async fn a_members_chat_for_a_group_opens_and_nobody_writes_in_it_or_deletes_it(
     });
     let refused = ask("record_agent_switch", switch).await;
     assert_eq!(refused.err.unwrap().code, "not_the_personal_chat");
+
+    // A copy would be a chat in the member's home that is no member's, where
+    // nothing asks first.
+    for chat in [own, chat] {
+        let frame = json!({
+            "id": "r1", "type": "fork_session", "command_id": format!("fork-{chat}"),
+            "payload": { "sessionId": chat }
+        });
+        let refused = route(&frame.to_string(), &env).await.err.unwrap();
+        assert_eq!(refused.code, "unsupported");
+        assert_eq!(refused.message, "A crew member's chat cannot be forked.");
+    }
     assert_eq!(sessions.last_seq(chat).unwrap(), 0, "nothing was written");
 
     for only_if_empty in [true, false] {

@@ -20,7 +20,7 @@ impl State {
         let (kind, payload) = match &effect {
             Effect::SpawnAgent { config, project_id, session_id, .. } => (
                 WsRequestType::SpawnAgent,
-                json!({ "config": config, "projectId": project_id, "sessionId": session_id }),
+                self.with_project_env(json!({ "config": config, "projectId": project_id, "sessionId": session_id }), false),
             ),
             Effect::NewSession { agent_id, cwd, mcp_servers, ephemeral, promotable, project_id, additional_directories, session_kind, .. } => {
                 let mut payload = json!({ "agentId": agent_id, "cwd": cwd, "mcpServers": mcp_servers, "ephemeral": ephemeral });
@@ -41,6 +41,7 @@ impl State {
                 if std::mem::take(&mut self.agent_auth.trust.grant_next) {
                     payload["trustWorkspace"] = json!(true);
                 }
+                self.offer_trust_question(&mut payload, None);
                 (WsRequestType::CreateSession, payload)
             }
             Effect::KillAgent { agent_id, .. } => (WsRequestType::KillAgent, json!({ "agentId": agent_id })),
@@ -133,7 +134,7 @@ impl State {
             }
             Effect::RemapChatTab { from, to } => {
                 // A switch made here still has the message it sends in the composer: only the note goes along.
-                if self.session.chat.acp.switches_here(from) { self.hand_on_note(from, to) } else { self.hand_on_typed(from, to) }
+                if self.session.chat.acp.switches_here(from) && !self.session.chat.acp.in_account_handoff(from) { self.hand_on_note(from, to) } else { self.hand_on_typed(from, to) }
                 log::info!("[chat] the tab of {from} now shows {to}");
                 self.move_session_temps(from, to);
                 self.move_session_card(from, to);
@@ -221,7 +222,10 @@ impl State {
         match &result {
             Err(e) if self.hold_command_for_trust(&effect, e) => return,
             Err(_) => {}
-            Ok(_) => self.end_command_trust_retry(&effect),
+            Ok(reply) => {
+                self.end_command_trust_retry(&effect);
+                self.note_held_back_session(&effect, reply.as_ref());
+            }
         }
         if let Effect::DisposeEphemeralSession { session_id, .. } = &effect {
             self.forget_oneshot_session(session_id);
@@ -249,6 +253,7 @@ impl State {
                 self.acp_step(Event::AgentCommandDone(effect, reply));
             }
             Err(e) => {
+                self.note_claude_signed_out(&e);
                 if authenticate {
                     log::warn!("[chat] an agent authenticate was refused: {}", e.code);
                 } else {

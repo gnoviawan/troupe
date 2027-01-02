@@ -24,6 +24,7 @@ pub mod decide;
 mod relaunch;
 pub(crate) mod schedule;
 pub(crate) mod supervisor;
+mod windows;
 
 pub const CLAUDE_CONFIG_ID: &str = "acp-registry:claude-acp";
 
@@ -294,3 +295,6 @@ pub fn resume_notice(account: &str, window: &str, reset: &str) -> String {
 #[cfg(test)]
 #[path = "real_loop_tests.rs"]
 pub(crate) mod real_loop_tests;
+
+#[cfg(test)]
+mod prompt_error_tests;

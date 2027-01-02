@@ -10,7 +10,8 @@ use std::time::Duration;
 
 use futures::future::{BoxFuture, FutureExt, Shared};
 
-use super::{ClaudeAgentService, ClaudeAuthMode, ANTHROPIC_API_KEY_ENV, CLAUDE_CONFIG_DIR_ENV};
+use super::{ClaudeAgentService, ClaudeAuthMode};
+use crate::acp::claude_accounts::usage::auth as usage_auth;
 use crate::acp::claude_accounts::usage::{
     parse_probe_output, ClaudeAccountUsage, ClaudeUsageStatus,
 };
@@ -44,7 +45,8 @@ try {
       five_hour: limits.five_hour ?? null,
       seven_day: limits.seven_day ?? null,
       seven_day_opus: limits.seven_day_opus ?? null,
-      seven_day_sonnet: limits.seven_day_sonnet ?? null
+      seven_day_sonnet: limits.seven_day_sonnet ?? null,
+      model_scoped: limits.model_scoped ?? null
     } : null
   })
 } catch (error) {
@@ -57,6 +59,43 @@ try {
 #[async_trait::async_trait]
 pub(crate) trait ClaudeUsageProbe: Send + Sync {
     async fn probe(&self, config_dir: Option<&Path>) -> Result<String, String>;
+
+    /// Whether the CLI confirms a login, asked when a read looks signed out.
+    async fn logged_in(&self, _config_dir: Option<&Path>) -> Option<bool> {
+        None
+    }
+
+    /// Why this install can read no usage at all.
+    fn unsupported(&self) -> Option<&'static str> {
+        None
+    }
+}
+
+/// One usage read of `config_dir`, with a signed-out verdict confirmed.
+pub(super) async fn read_usage(
+    probe: &dyn ClaudeUsageProbe,
+    account_id: &str,
+    config_dir: Option<&Path>,
+    checked_at: i64,
+) -> ClaudeAccountUsage {
+    if let Some(reason) = probe.unsupported() {
+        return usage_auth::unavailable(account_id, reason, checked_at);
+    }
+    let probed = std::panic::AssertUnwindSafe(probe.probe(config_dir))
+        .catch_unwind()
+        .await
+        .unwrap_or_else(|_| {
+            log::error!("[claude-accounts] the usage probe panicked");
+            Err(PROBE_STOPPED.to_string())
+        });
+    let usage = match probed {
+        Ok(output) => parse_probe_output(account_id, &output, checked_at),
+        Err(message) => ClaudeAccountUsage::error(account_id, message, checked_at),
+    };
+    if usage.status != ClaudeUsageStatus::SignedOut {
+        return usage;
+    }
+    usage_auth::confirm_signed_out(usage, probe.logged_in(config_dir).await)
 }
 
 /// The probe over `node` and the SDK inside the managed Claude ACP install.
@@ -66,6 +105,17 @@ pub(super) struct SystemClaudeUsageProbe {
 
 #[async_trait::async_trait]
 impl ClaudeUsageProbe for SystemClaudeUsageProbe {
+    async fn logged_in(&self, config_dir: Option<&Path>) -> Option<bool> {
+        super::cli::json_login_state(self.install_root.as_deref(), config_dir).await
+    }
+
+    fn unsupported(&self) -> Option<&'static str> {
+        self.install_root
+            .as_deref()
+            .is_some_and(super::bundled::has_standalone)
+            .then_some("Usage needs the npm install of Claude Agent ACP")
+    }
+
     async fn probe(&self, config_dir: Option<&Path>) -> Result<String, String> {
         let sdk = self
             .install_root
@@ -82,21 +132,23 @@ impl ClaudeUsageProbe for SystemClaudeUsageProbe {
         let path = crate::acp::config::runtime_resolution_path();
         let node = resolve_runtime_executable("node", &path)
             .ok_or_else(|| "Node.js is not installed".to_string())?;
-        let mut command = tokio::process::Command::new(node);
+        let mut command = std::process::Command::new(node);
         crate::process_util::background_command_hygiene(&mut command);
+        super::cli::scope_env(
+            &mut command,
+            config_dir,
+            super::auth_env::StripScope::of_dir(config_dir.is_some()),
+        );
+        let mut command = tokio::process::Command::from(command);
         command
             .args(["--input-type=module", "-e", PROBE_SCRIPT])
             .current_dir(std::env::temp_dir())
             .env("PATH", path)
             .env("TERMUL_CLAUDE_SDK", sdk)
-            .env_remove(ANTHROPIC_API_KEY_ENV)
             .kill_on_drop(true)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null());
-        if let Some(dir) = config_dir {
-            command.env(CLAUDE_CONFIG_DIR_ENV, dir);
-        }
         let child = command
             .spawn()
             .map_err(|_| "Could not start the Claude usage check".to_string())?;
@@ -115,6 +167,8 @@ type RunningRead = Shared<BoxFuture<'static, ClaudeAccountUsage>>;
 struct CachedRead {
     usage: ClaudeAccountUsage,
     attempted_at: i64,
+    /// When the probe behind `usage` ran. Live reports move `checked_at` only.
+    probed_at: i64,
 }
 
 #[derive(Default)]
@@ -122,6 +176,8 @@ struct Entry {
     last: Option<CachedRead>,
     /// The number of the running probe, and the future every caller joins.
     running: Option<(u64, RunningRead)>,
+    /// Windows running agents reported while the probe ran.
+    live: Vec<crate::acp::claude_accounts::usage::ClaudeUsageWindow>,
 }
 
 /// The usage reads of every Account. One probe runs per Account at a time.
@@ -159,7 +215,7 @@ impl UsageBook {
             .and_then(|entry| entry.last.as_ref())
             .is_none_or(|read| {
                 now.saturating_sub(read.attempted_at) >= millis(USAGE_MIN_AGE)
-                    && now.saturating_sub(read.usage.checked_at) >= max_age_ms
+                    && now.saturating_sub(read.probed_at) >= max_age_ms
             })
     }
 
@@ -189,17 +245,7 @@ impl UsageBook {
         let id = account_id.clone();
         let task = tokio::spawn(async move {
             let checked_at = chrono::Utc::now().timestamp_millis();
-            let probed = std::panic::AssertUnwindSafe(probe.probe(dir.as_deref()))
-                .catch_unwind()
-                .await
-                .unwrap_or_else(|_| {
-                    log::error!("[claude-accounts] the usage probe panicked");
-                    Err(PROBE_STOPPED.to_string())
-                });
-            let usage = match probed {
-                Ok(output) => parse_probe_output(&id, &output, checked_at),
-                Err(message) => ClaudeAccountUsage::error(&id, message, checked_at),
-            };
+            let usage = read_usage(probe.as_ref(), &id, dir.as_deref(), checked_at).await;
             book.finish(&id, number, usage.clone());
             usage
         });
@@ -226,6 +272,8 @@ impl UsageBook {
         };
         entry.running = None;
         let attempted_at = usage.checked_at;
+        let live = std::mem::take(&mut entry.live);
+        let usage = live_usage::with_live(usage, live, entry.last.as_ref());
         match &mut entry.last {
             Some(last)
                 if usage.status == ClaudeUsageStatus::Error
@@ -237,6 +285,7 @@ impl UsageBook {
                 *last = Some(CachedRead {
                     usage,
                     attempted_at,
+                    probed_at: attempted_at,
                 });
             }
         }
@@ -327,6 +376,10 @@ impl ClaudeAgentService {
         Some((fullest, read.checked_at))
     }
 }
+
+#[path = "live_usage.rs"]
+mod live_usage;
+pub(crate) use live_usage::LiveChange;
 
 #[cfg(test)]
 #[path = "usage_tests.rs"]

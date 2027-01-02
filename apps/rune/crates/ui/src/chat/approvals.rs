@@ -77,6 +77,13 @@ pub struct Asker<'a> {
     pub face: Option<El>,
 }
 
+/// Who the plan on a review card comes from.
+pub(super) struct Whose<'a> {
+    pub(super) asking: Option<Asking<'a>>,
+    pub(super) teammate: Option<&'a str>,
+    pub(super) face: Option<El>,
+}
+
 /// The command a call would run, for the terminal block: its input's `command`, joined when the
 /// agent sends it as words.
 fn command(call: Option<&model::acp::types::Object>) -> Option<String> {
@@ -163,10 +170,27 @@ pub fn permission_prompt<S: 'static>(
     lenses: Lenses<S>,
     asker: Option<Asker<'_>>,
 ) -> El {
+    permission_prompt_with(t, p, asking, phone, lenses, asker, None)
+}
+
+/// [`permission_prompt`], with `open_url` for the web links of a plan it shows.
+pub fn permission_prompt_with<S: 'static>(
+    t: &'static Tokens,
+    p: &PendingPermission,
+    asking: Option<Asking<'_>>,
+    phone: bool,
+    lenses: Lenses<S>,
+    asker: Option<Asker<'_>>,
+    open_url: Option<super::exit_plan::OpenUrl<S>>,
+) -> El {
     let c = &t.colors;
     let (asker, face) = asker.map_or((None, None), |asker| (Some(asker.name), asker.face));
     let in_crew = face.is_some();
     let refuse = if in_crew { Weight::Quiet } else { Weight::Refuse };
+    let plan = super::exit_plan::requested(p);
+    let reviews = plan.is_some();
+    // No other card in Crew has a shield, and a plan's answers are ways to go on.
+    let shields = !in_crew && !reviews;
     let choices = choices(&p.options);
     let primary = primary_allow(&choices).map(str::to_owned);
     let respond = |option: Option<String>| {
@@ -180,6 +204,9 @@ pub fn permission_prompt<S: 'static>(
                 log::info!("[chat] ignored an early tap on a permission request");
                 return;
             }
+            if reviews {
+                log::info!("[chat] plan review answered: {}", option.as_deref().unwrap_or("cancel"));
+            }
             (lenses.step)(s, Event::RespondPermission(request.clone(), option.clone()));
         }
     };
@@ -192,10 +219,9 @@ pub fn permission_prompt<S: 'static>(
             Weight::Secondary
         };
         let mut b = answer(t, choice.name.clone(), weight, phone).wrap();
-        // No other card in Crew has a shield.
-        if choice.allows() && !in_crew {
+        if choice.allows() && shields {
             b = b.icon(&i::SHIELD_CHECK);
-        } else if choice.rejects() && !in_crew {
+        } else if choice.rejects() && shields {
             b = b.icon(&i::SHIELD_ALERT);
         }
         b.build(t).key(format!("permission-option-{}", choice.id)).on_press(respond(Some(choice.id.clone())))
@@ -215,9 +241,15 @@ pub fn permission_prompt<S: 'static>(
         (allows.chain(others).map(button).collect(), rejects.map(button).chain(cancel).collect())
     };
 
+    if let Some(plan) = plan {
+        let whose = Whose { asking, teammate: asker, face };
+        return super::exit_plan::card(t, p, &plan, whose, phone, lenses, open_url, start, end);
+    }
+
     let title = permission_tool_title(p.tool_call.as_ref());
     let run = command(p.tool_call.as_ref());
     let why = explanation(p.tool_call.as_ref(), &[&title, run.as_deref().unwrap_or_default()]);
+    let args = if run.is_none() && why.is_none() { super::approval_args::arguments(p.tool_call.as_ref(), &title) } else { None };
     let block = detail(&title, run);
     // A command is no sentence, and a long title is in the block.
     let does = asker.filter(|_| asking.is_none() && block.is_none()).zip(model::crew_activity::act(&title));
@@ -277,13 +309,16 @@ pub fn permission_prompt<S: 'static>(
         .child(col().grow(1.0).min_w(0.0).gap(2.0).child(heading).child(line));
     let mut card = col().key(format!("permission-{}", p.request_id)).role("region").label(head_words).w_full().shrink().min_h(0.0);
     // In a window too short for the card what is asked scrolls, and the answers stay, a gap under it.
-    let answers_gap = if block.is_some() || why.is_some() { 16.0 } else { 12.0 };
+    let answers_gap = if block.is_some() || why.is_some() || args.is_some() { 16.0 } else { 12.0 };
     let mut asked = col().key("permission-asked").w_full().gap(12.0).shrink().min_h(0.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(head);
     if let Some((words, prompt)) = block {
         asked = asked.child(terminal(t, "permission-command", words, prompt, phone));
     }
     if let Some(why) = why {
         asked = asked.child(terminal(t, "permission-detail", why, false, phone));
+    }
+    if let Some(args) = args {
+        asked = asked.child(terminal(t, "permission-arguments", args, false, phone));
     }
     let note = |words: &str| text(words.to_owned()).color(c.muted_foreground).wrap();
     if choices.is_empty() {
@@ -389,3 +424,7 @@ impl Picks {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "claude_cards_tests.rs"]
+mod claude_cards_tests;

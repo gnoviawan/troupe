@@ -920,6 +920,14 @@ impl EventSink for RoomsSink {
         let Some(chat) = event.sid.as_deref() else {
             return;
         };
+        let tool = match event.type_ {
+            events::EVENT_TOOL_CALL => &event.payload["toolCall"],
+            events::EVENT_TOOL_CALL_UPDATE => &event.payload["update"],
+            _ => &Value::Null,
+        };
+        if crate::acp::session_trace::is_carrier(tool) {
+            return;
+        }
         crate::crew::told::hears(chat, event);
         crate::crew::remembered::hears(chat, event, || self.newest_turn(chat));
         crate::crew::made::hears(chat, event, || self.newest_turn(chat));

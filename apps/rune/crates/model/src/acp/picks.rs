@@ -101,6 +101,9 @@ impl State {
         };
         let agent_id = session.agent_id.clone();
         let pick = run.is_none().then(|| self.book.picks_on_the_way.send(&session_id, Sent::default()));
+        if pick.is_some() {
+            self.kept_mode_picked(&session_id, None);
+        }
         fx.push(Effect::SetMode {
             agent_id,
             session_id,
@@ -171,6 +174,7 @@ impl State {
         if pick.is_some() {
             // Before the agent answers: a restore's next value may go out meanwhile.
             self.book.reopened.picked(&session_id, &config_id);
+            self.kept_mode_picked(&session_id, Some(&config_id));
             self.keep_from_model_pick(&session_id, &config_id);
         }
         fx.push(Effect::SetConfigOption {

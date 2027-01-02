@@ -19,7 +19,7 @@ use crate::web::prompt_turn::{
 use crate::web::WsRelaySink;
 
 mod reopen;
-pub(crate) use reopen::{owner_for_send, RecoverError};
+pub(crate) use reopen::{owner_for_send, owner_in_move, RecoverError};
 
 /// A chat the host opened on a new agent.
 pub(crate) struct OpenedChat {
@@ -99,6 +99,11 @@ pub(crate) async fn live_owner(acp: &AcpManager, chat: &SessionId) -> Option<Age
     None
 }
 
+/// Stands before a text for a crew member that would be a command of its
+/// agent. Another AI wrote it, and a command such as one that adds a plugin
+/// runs without the question the member has to ask.
+const FROM_A_CHAT: &str = "Another chat sent this:";
+
 /// Start a turn of `text` on `session_id` and return once the agent accepted
 /// it. The turn finishes in the background. When `agent_id` lost the chat, it is
 /// opened again once: the agent stopped since it was found, or was closed
@@ -114,6 +119,11 @@ pub(crate) async fn start_text_turn(
     turn_prefix: &str,
     log_tag: &'static str,
 ) -> Result<(), PromptTurnError> {
+    let sent = match crate::crew::installed().and_then(|crew| crew.member_of_chat(&session_id.0)) {
+        Some(_) if text.trim_start().starts_with('/') => format!("{FROM_A_CHAT}\n{text}"),
+        _ => text.clone(),
+    };
+    let sent = vec![ContentBlock::Text(TextContent::new(sent))];
     let blocks = vec![ContentBlock::Text(TextContent::new(text))];
     let turn_id = format!("{turn_prefix}-{}", uuid::Uuid::new_v4());
     let chat = redact_session_id(&session_id.0);
@@ -123,7 +133,7 @@ pub(crate) async fn start_text_turn(
         let request = PromptTurnRequest {
             agent_id: agent_id.clone(),
             session_id: session_id.clone(),
-            content: blocks.clone(),
+            content: sent.clone(),
             record_content: blocks.clone(),
             turn_id: Some(turn_id.clone()),
             origin: TurnOrigin::Host,

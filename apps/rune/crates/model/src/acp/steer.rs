@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 use super::types::{ChatMessage, Object, Role};
 use super::wire_display::wire_blocks_to_display_with_skills;
-use super::{Effect, Env, State, clamp};
+use super::{Effect, Env, State};
 
 /// `user_steer`: input the agent took into its running turn.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -258,7 +258,7 @@ impl State {
             // Nobody framed what was typed on a phone.
             (None, content)
         };
-        let content: Vec<Value> = blocks.into_iter().map(clamp::content_block).collect();
+        let content: Vec<Value> = blocks.into_iter().map(super::pdf_block::prompt_block).collect();
         if content.is_empty() || !self.sessions.contains_key(&session_id) {
             return;
         }

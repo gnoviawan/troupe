@@ -146,6 +146,7 @@ pub(crate) struct HistoryBook {
     /// Opens redirected to their continuation, answered once its queue
     /// flushed.
     pub(crate) redirected: Vec<OpenId>,
+    pub(super) accounts: super::account_scope::AccountScope,
 }
 
 impl HistoryBook {
@@ -444,6 +445,7 @@ impl State {
             return;
         };
         let text = error_text(error);
+        self.note_reopen_failure(&session_id, error);
         if let Some(session) = self.sessions.get_mut(&session_id) {
             let shown = if error.is(&SIGNED_OUT) {
                 SIGNED_OUT
@@ -623,6 +625,12 @@ impl State {
             ));
             return fx.push(Effect::ReadAgentConfigs { open: id });
         }
+        if !owner_connected
+            && let (Some(config_id), Some(_)) = (text(&meta, "agentConfigId"), text(&meta, "cwd"))
+            && self.hold_for_accounts(id, &open.session_id, &config_id, fx)
+        {
+            return;
+        }
         if open.turn_live && !owner_connected {
             fx.push(Effect::warn(
                 SOURCE,
@@ -657,11 +665,7 @@ impl State {
         match (owner_connected, config_id, cwd) {
             (false, Some(config_id), Some(cwd)) if !open.owner_refused => {
                 // `readReuseScope`: a chat with its own Account gets an agent keyed to it.
-                let scope = self
-                    .book
-                    .own_account_chats
-                    .contains(&open.session_id)
-                    .then(|| open.session_id.clone());
+                let scope = self.reopen_scope(&config_id, &open.session_id);
                 let options = EnsureOptions {
                     silent: true,
                     surface_definite: true,
@@ -980,7 +984,9 @@ impl State {
             super::turn::finalize_streaming(self.messages.get_mut(&session_id));
         }
         self.end_reopen(*id, open.keep_error, fx);
-        match open.selection {
+        self.note_kept_mode(&session_id, reply);
+        let kept_only = || self.stricter_kept_mode(&session_id).map(|_| Default::default());
+        match open.selection.or_else(kept_only) {
             Some(picks) => self.restore_reopened(*id, session_id, picks, fx),
             None => self.finish_open(*id, None, fx),
         }

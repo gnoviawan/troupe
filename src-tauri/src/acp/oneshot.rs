@@ -32,7 +32,7 @@ use crate::acp::config::{AgentConfig, AgentId, SessionId};
 use crate::acp::events::{self, SessionModelState};
 use crate::acp::headless::{codex_config, rule, Rule};
 use crate::acp::manager::{
-    gate_mcp_servers, AcpManager, SessionCreationContext, ACP_AUTH_REQUIRED_PREFIX,
+    gate_mcp_servers, AcpManager, InitialOptions, SessionCreationContext, ACP_AUTH_REQUIRED_PREFIX,
 };
 use crate::acp::session::ToolAllowlist;
 use crate::crew::session_asking::ask_about_all;
@@ -199,6 +199,7 @@ impl OneShotSession {
                     project_id,
                     ephemeral: true,
                     tool_allowlist: Some(tools),
+                    initial_options: InitialOptions::for_new(model.as_deref(), ASKING_MODES[0]),
                     ..SessionCreationContext::default()
                 },
             )

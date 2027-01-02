@@ -241,6 +241,19 @@ async fn a_turn_that_did_not_work_out_leaves_the_news_for_the_next() {
     }
 }
 
+/// An agent may take a command alone, without what the host adds to it.
+#[tokio::test]
+async fn a_command_leaves_the_news_for_the_next() {
+    let host = quiet();
+    let _installed = test_install::install(Arc::clone(&host.engine));
+    let ana = host.agent("ana", vec![]);
+    host.did_elsewhere("Is it paid?");
+    assert!(host.own_turn_of("ana", "/usage").await.unwrap());
+    assert_eq!(times(&ana, BLOCK), 0);
+    assert!(host.asks_ana().await);
+    assert_eq!(times(&ana, BLOCK), 1);
+}
+
 #[tokio::test]
 async fn two_turns_at_the_same_moment_are_not_both_told() {
     let host = quiet();

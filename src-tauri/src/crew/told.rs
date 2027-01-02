@@ -15,8 +15,8 @@
 //!
 //! | Agent | How the host hears of a compaction |
 //! |---|---|
-//! | The adapters for Claude and Codex | A tool call "Compact conversation" |
-//! | OpenCode 2 | A marker on `session_info_update` |
+//! | The adapter for Codex | A tool call "Compact conversation" |
+//! | The adapter for Claude, OpenCode 2 | A marker on `session_info_update` |
 //! | Any that reports its use | The context in use falls by half |
 //! | Any | A turn that is a slash command counts as one |
 //! | The others | Not at all: [`TURNS`] is there for them |
@@ -608,8 +608,8 @@ pub(crate) fn hears(chat: &str, event: &AcpEvent) {
     }
 }
 
-/// Whether `call` stands for a compaction. An adapter sends it to a client that
-/// does not take the protocol's own update for that, as this host does not.
+/// Whether `call` stands for a compaction. An adapter sends it when it does not
+/// send the protocol's own update for that.
 pub(super) fn is_compaction(call: &Value) -> bool {
     call["kind"] == "think" && call["title"] == "Compact conversation"
 }

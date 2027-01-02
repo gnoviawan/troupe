@@ -221,3 +221,53 @@ fn the_phone_caption_is_a_button_that_fills_the_field() {
     assert_eq!(draft(&rt), "Run the tests");
     assert_eq!(prompts(&rt.state), sent, "the tap sends nothing");
 }
+
+#[test]
+fn the_setting_hides_suggestions_and_drops_new_ones() {
+    use model::prompt_suggestion::SETTING;
+    let mut rt = chat_at((1280.0, 800.0));
+    suggest(&mut rt, "agent-1", &["Run the tests"]);
+    assert!(shown(&rt, HINT), "on by default");
+    // Another device turned them off.
+    rt.update_if(|s, _| {
+        s.settings.settings.insert(SETTING.into(), json!(false));
+        true
+    });
+    rt.frame(0.3);
+    assert!(!shown(&rt, HINT));
+    crate::tests::tap(&mut rt, FIELD);
+    press(&mut rt, Key::Tab);
+    assert_eq!(draft(&rt), "", "Tab takes no hidden suggestion");
+    rt.update_if(|s, _| {
+        s.session.composer.suggestions.clear();
+        true
+    });
+    suggest(&mut rt, "agent-1", &["Commit this"]);
+    assert!(rt.state.session.composer.suggestions.is_empty());
+}
+
+#[test]
+fn the_preferences_page_turns_suggestions_off_and_on() {
+    use model::prompt_suggestion::enabled;
+    let mut rt = chat_at((1280.0, 2400.0));
+    suggest(&mut rt, "agent-1", &["Run the tests"]);
+    rt.update_if(|s, _| {
+        s.open_settings(Some("preferences"));
+        true
+    });
+    let settle = |rt: &mut Runtime<State>| {
+        for _ in 0..30 {
+            rt.frame(0.05);
+        }
+    };
+    settle(&mut rt);
+    assert!(shown(&rt, "prompt-suggestions-switch"));
+    assert!(enabled(&rt.state.settings), "on by default");
+    crate::tests::tap(&mut rt, "prompt-suggestions-switch");
+    settle(&mut rt);
+    assert!(!enabled(&rt.state.settings));
+    assert!(rt.state.session.composer.suggestions.is_empty());
+    crate::tests::tap(&mut rt, "prompt-suggestions-switch");
+    settle(&mut rt);
+    assert!(enabled(&rt.state.settings));
+}

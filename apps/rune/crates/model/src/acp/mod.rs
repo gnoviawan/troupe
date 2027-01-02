@@ -6,6 +6,7 @@
 //! [`step`] applies one event and returns the effects the app runs. The model
 //! reads no clock and draws no randomness: [`Env`] carries both.
 
+mod account_scope;
 mod agent_commands;
 mod agent_update;
 #[cfg(test)]
@@ -16,6 +17,9 @@ pub mod answer;
 mod browser_open_tests;
 #[cfg(test)]
 mod answer_tests;
+mod child_requests;
+#[cfg(test)]
+mod child_requests_tests;
 pub mod approvals;
 pub mod asking;
 #[cfg(test)]
@@ -47,6 +51,7 @@ mod discovery;
 mod effect;
 mod ensure;
 mod event;
+pub mod fork;
 mod handoff;
 pub mod mention_transcript;
 #[cfg(test)]
@@ -56,6 +61,12 @@ mod history_owner;
 #[cfg(test)]
 mod history_owner_tests;
 mod history_install;
+mod history_progress;
+#[cfg(test)]
+mod history_progress_tests;
+pub mod pdf_block;
+#[cfg(test)]
+mod pdf_block_tests;
 pub(crate) mod host_error;
 mod import;
 #[cfg(test)]
@@ -70,6 +81,9 @@ mod launch_failed_tests;
 pub mod launch_failed;
 mod launcher_options;
 pub mod limit_follow;
+mod claude_limit;
+#[cfg(test)]
+mod claude_limit_tests;
 pub mod mcp;
 mod mcp_install;
 mod mcp_oauth;
@@ -108,6 +122,7 @@ mod restart_tests;
 #[cfg(test)]
 mod reopen_prompt_tests;
 mod own_options;
+mod reopen_mode;
 mod reopen_selection;
 mod restore;
 #[cfg(test)]
@@ -145,6 +160,9 @@ mod switch_run;
 #[cfg(test)]
 mod switch_tests;
 mod tool_call;
+pub mod tool_extras;
+#[cfg(test)]
+mod tool_extras_tests;
 mod transcript;
 pub mod turn;
 pub mod types;
@@ -358,6 +376,8 @@ pub struct Book {
     /// Unknown dispatch ids whose subagent text was dropped and logged.
     #[serde(skip)]
     pub orphans_logged: BTreeSet<String>,
+    #[serde(skip)]
+    pub(crate) child_requests: child_requests::ChildRequests,
     /// Turn ids whose end already applied, oldest first, capped.
     #[serde(skip)]
     pub ended_prompt_turns: VecDeque<String>,
@@ -702,6 +722,7 @@ pub fn step(state: &mut State, event: Event, env: &mut Env<'_>) -> Vec<Effect> {
         Event::PermissionResolved(event) => state.on_permission_resolved(event),
         Event::QuestionRequest(event, seq) => state.on_question_request(event, seq),
         Event::QuestionCancelled(event) => state.on_question_cancelled(event),
+        Event::ElicitationCancelled(event) => state.on_elicitation_cancelled(event),
         Event::ElicitationRequest(event, seq) => state.on_elicitation_request(event, seq),
         Event::BrowserTicketClosed(event) => state.on_browser_ticket_closed(event),
         Event::ModeUpdate(event) => state.on_mode_update(event, env, &mut fx),

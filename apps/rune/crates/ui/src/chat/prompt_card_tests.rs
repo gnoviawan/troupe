@@ -202,6 +202,26 @@ fn the_answers_of_a_teammates_ai_stand_in_its_order_in_crew() {
     holds(&rt);
 }
 
+/// A plan to review is the teammate's too, with every answer their AI gave.
+#[test]
+fn a_teammates_plan_stands_under_their_name_and_face() {
+    let options = json!([{ "optionId": "exit-plan-default", "name": "Yes, go on", "kind": "allow_once" }, { "optionId": "reject", "name": "No, keep planning", "kind": "reject_once" }]);
+    for (phone, width) in [(false, 680.0), (true, 366.0)] {
+        for in_crew in [true, false] {
+            let call = json!({ "title": "Approve Plan", "kind": "switch_mode", "rawInput": { "plan": "Ask the roaster for twelve bags." } });
+            let p = json!({ "requestId": "p", "agentId": "a", "sessionId": "s", "options": options, "toolCall": call });
+            let p = serde_json::from_value(p).expect("a permission request");
+            let face = move || in_crew.then(|| col().key("face").size(36.0, 36.0));
+            let rt = show(width, Form::default(), move |_, t| permission_prompt(t, &p, None, phone, lenses(), Some(Asker { name: "Mia", face: face() })));
+            assert!(says(&rt, "Mia has a plan") && !says(&rt, "Ready to code?"), "{width}");
+            assert_eq!(rt.presented("face").is_some(), in_crew);
+            at(&rt, "permission-option-exit-plan-default");
+            at(&rt, "permission-option-reject");
+            holds(&rt);
+        }
+    }
+}
+
 /// A chat that is nobody's asks in the words of an AI, and a teammate in a sentence with their name.
 #[test]
 fn a_teammates_request_is_a_sentence_and_no_full_stop_stands_alone() {

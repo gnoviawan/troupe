@@ -1,21 +1,23 @@
 //! What native sub-agents and their chat write to each other: whose work a
-//! sub-agent does from then on, and the replies that its card shows.
+//! sub-agent does from then on, the task on its record, and the replies that
+//! its card shows.
 
 use parking_lot::Mutex;
 use serde_json::{json, Map, Value};
 
-use super::native_subagents::SessionRoute;
+use super::{change, SessionRoute};
 use crate::acp::session::DriverState;
-use crate::acp::subagents::{bounded_id, SUBAGENT_META_KEY};
+use crate::acp::subagents::{bounded_id, native_prompt, SUBAGENT_META_KEY};
 
 /// The tool with which Claude writes to a sub-agent.
 const SEND_MESSAGE_TOOL: &str = "SendMessage";
 
-/// RFD `session_message`. Only a child's message to its own parent (the
-/// launch reply, or a hand-back report) reaches the chat, as the content of
-/// the child's card. Of a prompt to a child only its sender counts, for whom
-/// the child works then. Each linked message comes as two views; only the
-/// recipient's view is content.
+/// RFD `session_message`. Its sender is who the recipient works for from then
+/// on. A child's message to its own parent (the launch
+/// reply, or a hand-back report) reaches the chat as the content of the
+/// child's card. The first message a parent sends its child is the task on
+/// the child's record; later ones are dropped. Each linked message comes as
+/// two views; only the recipient's view counts.
 pub(super) fn rfd_message(
     state: &Mutex<DriverState>,
     view: &str,
@@ -28,12 +30,13 @@ pub(super) fn rfd_message(
         log::warn!("[acp] session_message has no usable recipientSessionId or content; dropped");
         return SessionRoute::Claimed(Vec::new());
     };
-    let sender_route = bounded_id(update.get("senderSessionId"))
-        .and_then(|sender| state.lock().subagent_route(sender));
-    let Some(route) =
-        sender_route.filter(|route| recipient == view && route.parent_session_id == recipient)
-    else {
+    if recipient != view {
         return SessionRoute::Claimed(Vec::new());
+    }
+    let sender = bounded_id(update.get("senderSessionId"));
+    let sender_route = sender.and_then(|sender| state.lock().subagent_route(sender));
+    let Some(route) = sender_route.filter(|route| route.parent_session_id == recipient) else {
+        return task(state, sender, recipient, content);
     };
     let content: Vec<Value> = content
         .iter()
@@ -60,6 +63,45 @@ pub(super) fn rfd_message(
         "sessionId": route.root_session_id,
         "update": update,
     })])
+}
+
+/// A message to `child` from its parent, or from a sender the agent does not
+/// name.
+fn task(
+    state: &Mutex<DriverState>,
+    sender: Option<&str>,
+    child: &str,
+    content: &[Value],
+) -> SessionRoute {
+    let dropped = SessionRoute::Claimed(Vec::new());
+    let mut state = state.lock();
+    let Some(route) = state.subagent_route(child) else {
+        return dropped;
+    };
+    if route.seeded || sender.is_some_and(|sender| sender != route.parent_session_id) {
+        return dropped;
+    }
+    let open = state
+        .subagent_records()
+        .record(&route.root_session_id, &route.dispatch_id)
+        .is_some_and(|record| record.prompt.is_none());
+    if !open {
+        return dropped;
+    }
+    let Some(prompt) = native_prompt::prompt_of(content) else {
+        log::debug!(
+            "[acp] native subagent {} got a message without text; no task kept",
+            crate::logging::redact_session_id(child)
+        );
+        return dropped;
+    };
+    log::info!(
+        "[acp] native subagent {} keeps its first message as its task",
+        crate::logging::redact_session_id(child)
+    );
+    change(&mut state, child, |record| {
+        native_prompt::keep_first_prompt(record, prompt);
+    })
 }
 
 /// Whose work the one does that a message goes to, when the host does not know
@@ -105,3 +147,7 @@ pub(super) fn note_message_call(
         state.subagent_message_to_someone(sender);
     }
 }
+
+#[cfg(test)]
+#[path = "native_subagent_messages_tests.rs"]
+mod tests;

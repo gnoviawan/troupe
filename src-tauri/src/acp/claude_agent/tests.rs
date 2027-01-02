@@ -268,8 +268,8 @@ fn policy_runtimes(
     }
 }
 
-/// `claude_status` is the single policy source: Node 22+ + npm + the
-/// external CLI, in that evaluation order, with the renderer's copy as
+/// `claude_status` is the single policy source: Node 22+ + npm,
+/// in that evaluation order, with the renderer's copy as
 /// the unavailable reason.
 #[test]
 fn claude_status_is_the_single_policy_source() {
@@ -298,11 +298,8 @@ fn claude_status_is_the_single_policy_source() {
         &policy_runtimes(Some(22), true, false),
         SupportedAcpAgentStatus::InstallRequired,
     );
-    assert_eq!(status, SupportedAcpAgentStatus::ManualInstall);
-    assert_eq!(
-        reason,
-        Some("Install Claude Code CLI from Anthropic, then run `claude auth login` in a terminal.")
-    );
+    assert_eq!(status, SupportedAcpAgentStatus::InstallRequired);
+    assert_eq!(reason, None, "the adapter brings its own Claude CLI");
 
     // Clear runtime → the caller's clear-status (catalog: install-required,
     // installed overlay: ready) and no reason.
@@ -703,7 +700,7 @@ async fn api_key_is_injected_only_for_the_managed_claude_install() {
             .prepare_managed_config(&mut managed)
             .await
             .unwrap_err(),
-        "ACP_CLAUDE_ACCOUNT_SIGNED_OUT: Claude Code CLI is not signed in. Run `claude auth login`, then retry."
+        "ACP_CLAUDE_ACCOUNT_SIGNED_OUT: Claude Code CLI is not signed in. Sign in to it in Settings → Accounts, then retry."
     );
     let cli_store: Arc<dyn ClaudeCredentialStore> =
         Arc::new(InMemoryClaudeCredentialStore::default());

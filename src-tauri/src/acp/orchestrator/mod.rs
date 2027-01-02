@@ -27,6 +27,7 @@ mod agents;
 mod cascade;
 mod durable;
 mod engine;
+mod launch_env;
 mod ledger;
 mod lifecycle;
 mod outcomes;
@@ -43,11 +44,14 @@ mod wake;
 mod worktree;
 
 #[cfg(test)]
+mod native_subagents_tests;
+#[cfg(test)]
 pub(crate) mod work_turn_tests;
 
 #[cfg(test)]
 pub(crate) use engine::engine_with_installed;
 pub use engine::OrchestratorEngine;
+pub(crate) use launch_env::stored_agent_configs;
 pub(crate) use profiles::apply_to_session;
 #[allow(unused_imports)]
 pub use profiles::{Launchable, ResolvedProfile, SubagentApprovals, SubagentProfile};

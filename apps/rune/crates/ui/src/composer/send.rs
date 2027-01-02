@@ -43,6 +43,13 @@ pub enum Attachment {
         #[serde(default)]
         size: usize,
     },
+    /// A binary file sent as an embedded `resource` blob (a PDF for Claude).
+    FileBlob {
+        id: String,
+        name: String,
+        mime_type: String,
+        base64: String,
+    },
 }
 
 impl Attachment {
@@ -65,6 +72,14 @@ impl Attachment {
                     "uri": format!("attachment:///{}", encode_uri_component(name)),
                     "mimeType": mime_type,
                     "text": text,
+                },
+            }),
+            Attachment::FileBlob { name, mime_type, base64, .. } => json!({
+                "type": "resource",
+                "resource": {
+                    "uri": format!("attachment:///{}", encode_uri_component(name)),
+                    "mimeType": mime_type,
+                    "blob": base64,
                 },
             }),
         }

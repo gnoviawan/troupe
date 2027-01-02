@@ -64,6 +64,7 @@ import {
   type ComuStopChangedEvent,
   type ConfigOptionsUpdateEvent,
   type ContentBlock,
+  type ElicitationCancelledEvent,
   type ElicitationRequestEvent,
   type MessageChunkEvent,
   type ModelsUpdateEvent,
@@ -103,6 +104,7 @@ import { getAgentChatSessionIdsInAllTrees, useWorkspaceStore } from '@/stores/wo
 import type { QueuedPrompt } from '../prompt-queue-orchestration'
 import { usePromptSuggestionStore } from '../prompt-suggestion-store'
 import { attachAgentRosterWatch } from './agent-roster-watch'
+import { dismissCancelledElicitation } from './child-approvals'
 import { noteOwnPick, persistComposerOptions } from './composer-options'
 import {
   dropHiddenToolCalls,
@@ -844,6 +846,9 @@ export function initAcpEventListeners(): () => void {
     ),
     acpApi.onEvent<ElicitationRequestEvent>(ACP_EVENTS.elicitationRequest, (e, eventSeq) =>
       useAcpStore.getState()._onElicitationRequest(e, eventSeq)
+    ),
+    acpApi.onEvent<ElicitationCancelledEvent>(ACP_EVENTS.elicitationCancelled, (e) =>
+      dismissCancelledElicitation(useAcpStore.setState, e)
     ),
     acpApi.onEvent<PromptCompleteEvent>(ACP_EVENTS.promptComplete, (e, eventSeq) =>
       useAcpStore.getState()._onPromptComplete(e, eventSeq)

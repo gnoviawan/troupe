@@ -67,6 +67,9 @@ fn only_what_is_known_to_read_changed_nothing() {
     }
     let plan = json!({ "toolCall": { "toolCallId": "p", "kind": "think", "planTool": true } });
     assert_eq!(after(("tool_call", plan)), cut_off(false));
+    let mut notice = tool("Nearly at the limit", "other");
+    notice.1["toolCall"]["toolCallId"] = json!("troupe-trace:warning:1");
+    assert_eq!(after(notice), cut_off(false), "no tool ran");
     let helper = json!({ "toolCall": {
         "toolCallId": "h", "kind": "read", "_meta": { SUBAGENT_META_KEY: { "activity": "idle" } }
     }});

@@ -53,6 +53,8 @@ pub(super) fn emit_turn_outcome(
     turn_id: Option<String>,
     outcome: &Result<StopReason, events::AcpErrorDetail>,
 ) {
+    // Before the error, as a `usage_update` of the turn would be.
+    super::claude_status::turn_ended(sinks, agent_id, session_id, outcome.as_ref().err());
     let (stop_reason, error) = match outcome {
         Ok(stop_reason) => (events::PromptStopReason::from(*stop_reason), None),
         Err(detail) => {

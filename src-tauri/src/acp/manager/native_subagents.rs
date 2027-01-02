@@ -36,7 +36,6 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
-use super::native_subagent_messages as messages;
 use crate::acp::config::{AgentConfig, AgentId};
 use crate::acp::session::{ChildRoute, DriverState};
 use crate::acp::session_persistence::SessionPersistence;
@@ -45,6 +44,9 @@ use crate::acp::subagents::{
     SUBAGENT_META_KEY,
 };
 use crate::web::EventSink;
+
+#[path = "native_subagent_messages.rs"]
+mod messages;
 
 /// `clientCapabilities` key that turns the native form on.
 const SUBAGENTS_CAPABILITY_KEY: &str = "subagents";
@@ -150,6 +152,11 @@ pub(super) fn uses_native_subagents(config: &AgentConfig) -> bool {
     })
 }
 
+/// True when `config` launches the Claude adapter.
+pub(super) fn is_claude_adapter(config: &AgentConfig) -> bool {
+    adapter_version(config, VERIFIED_ADAPTERS[0].package).is_some()
+}
+
 /// Add `subagents: {}` to the serialized `initialize` client capabilities.
 pub(super) fn advertise_subagents(initialize: &mut Value) {
     if let Some(caps) = initialize
@@ -174,6 +181,7 @@ pub(super) async fn deliver_session_update(
     let SessionRoute::Claimed(updates) = route_session_update(state, params, now) else {
         return Ok(false);
     };
+    super::child_requests::end_stopped(state).await;
     deliver_routed(state, persistence, sinks, agent_id, updates).await?;
     Ok(true)
 }
@@ -266,6 +274,7 @@ pub(super) fn route_session_update(
                 {
                     let status = update.get("status").and_then(Value::as_str);
                     state.note_subagent_tool_event(session_id, call, status, kind == "tool_call");
+                    state.note_child_call_kind(session_id, update);
                 }
                 return SessionRoute::Claimed(vec![rerouted(params, &route)]);
             }
@@ -477,7 +486,9 @@ fn announce(
         .parent_dispatch_id
         .is_some()
         .then(|| route.parent_session_id.clone());
-    let record = state.subagent_records().upsert(
+    let records = state.subagent_records();
+    let no_usage = records.no_native_usage();
+    let record = records.upsert(
         &route.root_session_id,
         &route.dispatch_id,
         || subagents::DispatchEntry {
@@ -491,7 +502,10 @@ fn announce(
             ),
             view: subagents::ToolView::default(),
         },
-        |entry| fill(&mut entry.record),
+        |entry| {
+            entry.record.caps.usage &= !no_usage;
+            fill(&mut entry.record);
+        },
     );
     let Some(record) = record else {
         return SessionRoute::Claimed(Vec::new());
@@ -748,6 +762,12 @@ fn adapter_version(config: &AgentConfig, package: &str) -> Option<(u64, u64, u64
                 return Some(version);
             }
         }
+    }
+    if bin == "claude-agent-acp" {
+        let record = crate::acp::claude_agent::bundled::standalone_record(std::path::Path::new(
+            &config.command,
+        ))?;
+        return parse_exact_semver(&record.version);
     }
     None
 }

@@ -620,7 +620,10 @@ async fn start_claimed_prompt(
     // Here, with the claim held: no other turn of the chat can be told the same.
     // One that goes on after an account limit is still the answer that the turn
     // before it began, which was told.
-    let news = match (ephemeral, after_limit) {
+    // A command may reach the agent without the blocks around it: the turn after
+    // it is told then.
+    let goes_bare = !after_limit && is_command(&content);
+    let news = match (ephemeral || goes_bare, after_limit) {
         (true, _) => None,
         (false, true) => news_of_cut_off(&session_id.0),
         (false, false) => news_for(&session_id.0),

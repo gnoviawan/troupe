@@ -156,7 +156,14 @@ pub(super) async fn complete_send_prompt(
     let AcceptedSendPrompt { id, running } = accepted;
     match complete_prompt_turn(acp, running).await {
         Ok(stop_reason) => ok_with_payload(id, &PromptReply::Stop(stop_reason)),
-        Err(error) => acp_err_to_reply(id, error),
+        Err(error) => match crate::acp::manager::strip_lost_tag(&error) {
+            Some(message) => WsReply::err_with_code(
+                id,
+                crate::acp::manager::ACP_SESSION_LOST,
+                message.to_string(),
+            ),
+            None => acp_err_to_reply(id, error),
+        },
     }
 }
 

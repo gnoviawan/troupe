@@ -207,6 +207,23 @@ impl Env {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_the_users_own_command_is_one_for_the_agent_of_a_member() {
+    let env = member_chat("turns-ugo", "chat-turns-ugo", "Ugo buys tea.").await;
+    let command = "/plugin install tea";
+    env.user_turn(command).await.unwrap();
+    env.host_turn(command).await.unwrap();
+
+    let received = env.received(2).await;
+    assert_eq!(received[0][0], command);
+    assert_eq!(
+        received[1][0],
+        "Another chat sent this:\n/plugin install tea"
+    );
+    let recorded = env.recorded_prompts().await;
+    assert_eq!(recorded, vec![vec![command.to_string()]; 2]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_role_reaches_the_agent_once_and_never_the_transcript() {
     let env = member_chat("turns-leo", "chat-turns-leo", "Leo answers billing email.").await;
 

@@ -112,6 +112,9 @@ pub(in crate::crew::rooms) fn left(
             "tool_call_update" => &record.payload["update"],
             _ => continue,
         };
+        if crate::acp::session_trace::is_carrier(tool) {
+            continue;
+        }
         // A call without an id is one that nobody can look up.
         let id = tool["toolCallId"].as_str().unwrap_or_default();
         calls.entry(id).or_default().note(tool);

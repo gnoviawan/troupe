@@ -244,7 +244,7 @@ impl OrchestratorEngine {
         let run_log = crate::logging::redact_session_id(run.as_str());
         // The recovery epoch read here fences this recovery: a cancel bumps
         // it, and the send below reserves the run only while it still matches.
-        let Some((parent_session, profile_id, model, task, epoch)) = self
+        let Some((root, parent_session, profile_id, model, task, epoch)) = self
             .ledger
             .lock()
             .runs
@@ -252,6 +252,7 @@ impl OrchestratorEngine {
             .filter(|entry| entry.is_interrupted())
             .map(|entry| {
                 (
+                    entry.root.clone(),
                     entry.parent_session_id.clone(),
                     entry.profile_id.clone(),
                     entry.model.clone(),
@@ -282,7 +283,7 @@ impl OrchestratorEngine {
                 return false;
             }
         }
-        let policy = match self.restored_policy(&profile_id, model) {
+        let policy = match self.restored_policy(&profile_id, model, (&owner, &root)) {
             Ok(policy) => policy,
             Err(reason) => {
                 let reason = format!("could not resume after the host restart: {reason}");
@@ -342,6 +343,7 @@ impl OrchestratorEngine {
         &self,
         profile_id: &str,
         model: Option<String>,
+        (owner, root): (&AgentId, &str),
     ) -> Result<(AgentConfig, SubagentProfile, Option<String>), String> {
         let settings = self.settings.get();
         if !settings.enabled {
@@ -357,7 +359,7 @@ impl OrchestratorEngine {
             return Err(format!("agent {} is not allowed", profile.id));
         }
         let config = self
-            .resolve_agent(&profile.agent_id)
+            .resolve_under(&profile.agent_id, None, owner, root)
             .map_err(|error| error.to_string())?;
         let model = model.or_else(|| profile.model.clone());
         Ok((config, profile, model))

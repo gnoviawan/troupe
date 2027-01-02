@@ -15,7 +15,9 @@
 //! `binary.{os-arch}` target, is recorded in the manifest as a best-effort
 //! audit value (not validated, not used to gate the install). The catalog's
 //! `compute_binary_status` reports any HTTPS archive as `install-required`
-//! (clickable) regardless of a digest.
+//! (clickable) regardless of a digest. The standalone Claude executable is
+//! the exception: it can receive the host's API key, so its digest is
+//! required and verified (`claude`).
 //!
 //! # Per-agent serialization
 //!
@@ -52,7 +54,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -68,6 +70,8 @@ use crate::acp::atomic_file::{self, NewerSchema};
 use crate::acp::catalog::{CatalogAgent, HostCapability, SupportedAcpAgentStatus};
 use crate::acp::AcpCatalogService;
 use crate::acp_registry_snapshot::is_safe_agent_id;
+
+mod claude;
 
 // ---------------------------------------------------------------------------
 // Wire types (camelCase serde, byte-identical to the TS shapes)
@@ -333,35 +337,12 @@ impl NpmPackageInstaller for SystemNpmPackageInstaller {
         crate::process_util::background_command_hygiene(&mut command);
         command
             .args(npm.prepend_args)
-            .args([
-                "install",
-                "--ignore-scripts",
-                "--no-audit",
-                "--no-fund",
-                "--save-exact",
-                "--prefix",
-            ])
+            .args(claude::NPM_ARGS)
             .arg(prefix)
             .arg(package_spec)
             .env("PATH", path)
-            .env_remove("ANTHROPIC_API_KEY")
-            .kill_on_drop(true)
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null());
-        let child = command
-            .spawn()
-            .map_err(|_| "could not start npm for Claude ACP installation".to_string())?;
-        let output = tokio::time::timeout(Duration::from_secs(180), child.wait_with_output())
-            .await
-            .map_err(|_| "npm timed out while installing Claude ACP".to_string())?
-            .map_err(|_| "npm failed while installing Claude ACP".to_string())?;
-        if !output.status.success() {
-            return Err(format!(
-                "npm exited with status {} while installing Claude ACP",
-                output.status
-            ));
-        }
-        Ok(())
+            .env_remove("ANTHROPIC_API_KEY");
+        claude::run_npm(command, claude::NPM_TIMEOUT).await
     }
 }
 
@@ -657,7 +638,8 @@ impl AcpInstallService {
     /// Install the pinned Claude ACP npm package into Troupe's host cache.
     /// This path is deliberately separate from registry npx launch: package
     /// installation is explicit, version-locked, staged, and atomically
-    /// activated. It never installs or modifies the external Claude CLI.
+    /// activated. Without Node.js 22+ or npm it installs the registry's
+    /// standalone executable instead.
     pub async fn install_claude_agent(
         self: &Arc<Self>,
         agent: &CatalogAgent,
@@ -680,31 +662,28 @@ impl AcpInstallService {
             ));
         }
         // Single policy source (see `claude_agent::claude_runtime_block`):
-        // Node.js 22+ with npm, then the external Claude Code CLI.
-        match crate::acp::claude_agent::claude_runtime_block(
+        // npm with Node.js 22+, else the standalone executable.
+        if let Some(block) = crate::acp::claude_agent::claude_runtime_block(
             host.runtimes.node_major,
             host.runtimes.npm,
-            host.runtimes.claude_cli,
         ) {
-            Some(crate::acp::claude_agent::ClaudeRuntimeBlock::NodeTooOld) => {
-                return Err(InstallError::new(
-                    code::NOT_INSTALLABLE,
-                    "Claude Agent ACP requires Node.js 22 or newer. Upgrade Node.js and restart Troupe.",
-                ));
+            if let Some(installed) = self
+                .install_claude_standalone(agent, host, None, None)
+                .await
+            {
+                return installed;
             }
-            Some(crate::acp::claude_agent::ClaudeRuntimeBlock::NpmMissing) => {
-                return Err(InstallError::new(
-                    code::NOT_INSTALLABLE,
-                    "Claude Agent ACP requires npm. Install npm alongside Node.js 22 or newer.",
-                ));
-            }
-            Some(crate::acp::claude_agent::ClaudeRuntimeBlock::CliMissing) => {
-                return Err(InstallError::new(
-                    code::NOT_INSTALLABLE,
-                    "Claude Code CLI is missing. Install it from Anthropic before installing Claude Agent ACP.",
-                ));
-            }
-            None => {}
+            return Err(InstallError::new(
+                code::NOT_INSTALLABLE,
+                match block {
+                    crate::acp::claude_agent::ClaudeRuntimeBlock::NodeTooOld => {
+                        "Claude Agent ACP requires Node.js 22 or newer. Upgrade Node.js and restart Troupe."
+                    }
+                    crate::acp::claude_agent::ClaudeRuntimeBlock::NpmMissing => {
+                        "Claude Agent ACP requires npm. Install npm alongside Node.js 22 or newer."
+                    }
+                },
+            ));
         }
 
         let package_spec = agent
@@ -797,6 +776,9 @@ impl AcpInstallService {
                 "Claude ACP entrypoint is not a regular file inside the package",
             ));
         }
+        claude::verify_npm_cli(&staging).inspect_err(|_| {
+            let _ = fs::remove_dir_all(&tmp_dir);
+        })?;
         let relative_from_stage = staged_entrypoint.strip_prefix(&staging).map_err(|error| {
             let _ = fs::remove_dir_all(&tmp_dir);
             InstallError::new(code::PATH_TRAVERSAL_DETECTED, error.to_string())

@@ -72,6 +72,7 @@
 //! `RequestPermissionOutcome::Cancelled`, which the agent treats as denial (the
 //! tool call does not execute).
 
+mod child_tickets;
 mod elicitations;
 mod mcp_installs;
 mod outcome;
@@ -445,7 +446,9 @@ impl PermissionRendezvous {
         }
         self.insert(
             field("sessionId").unwrap_or_default().to_string(),
-            field("turnId").filter(|turn_id| !turn_id.is_empty()),
+            field("turnId")
+                .filter(|turn_id| !turn_id.is_empty())
+                .filter(|_| !crate::acp::session::child_requests::outlives_turn(payload)),
             QueuedTicket {
                 request_id: request_id.to_string(),
                 agent_id: AgentId(field("agentId").unwrap_or("unknown").to_string()),
@@ -734,10 +737,7 @@ impl PermissionRendezvous {
     ) -> usize {
         let mut state = self.state.lock();
         state.end_turn(session_id, turn_id);
-        let released = match agent_id {
-            Some(agent_id) => state.release_agent_session(session_id, agent_id),
-            None => state.release_session(session_id),
-        };
+        let released = state.release_turn_scoped(session_id, agent_id);
         let mut resolved = self.resolved.lock();
         for id in &released {
             resolved.record(id);

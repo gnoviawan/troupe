@@ -896,3 +896,40 @@ async fn a_reply_over_the_cap_fails_and_the_session_stays_usable() {
     );
     session.dispose().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn f27_a_claude_one_shot_keeps_the_auth_of_the_user_settings() {
+    let Some(mock) = Mock::new().await else {
+        return;
+    };
+    std::fs::write(
+        mock.dir.join("settings.json"),
+        r#"{"apiKeyHelper":"echo fake","permissions":{"allow":["Bash"]},"env":{"ANTHROPIC_AUTH_TOKEN":"fake"}}"#,
+    )
+    .unwrap();
+    let meta_file = mock.dir.join("meta.json");
+    let env = [
+        ("MOCK_META_FILE", meta_file.to_str().unwrap()),
+        ("CLAUDE_CONFIG_DIR", mock.dir.to_str().unwrap()),
+    ];
+    let mut request = mock.request(None, &env);
+    request.config.config_id = Some("acp-registry:claude-acp".to_string());
+    let session = OneShotSession::start(&mock.manager, request)
+        .await
+        .expect("one-shot session starts");
+    let meta: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&meta_file).unwrap()).unwrap();
+    session.dispose().await;
+    let options = &meta["claudeCode"]["options"];
+    assert_eq!(options["settings"]["apiKeyHelper"], "echo fake");
+    assert_eq!(options["env"]["ANTHROPIC_AUTH_TOKEN"], "fake");
+    assert!(options["settings"]["permissions"]["allow"].is_null());
+
+    // Another agent gets nothing of it.
+    let session = OneShotSession::start(&mock.manager, mock.request(None, &env))
+        .await
+        .expect("one-shot session starts");
+    let other = std::fs::read_to_string(&meta_file).unwrap();
+    session.dispose().await;
+    assert!(!other.contains("fake"), "{other}");
+}

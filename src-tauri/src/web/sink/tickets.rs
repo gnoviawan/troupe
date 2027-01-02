@@ -72,10 +72,8 @@ impl WsRelaySink {
         turn_id: &str,
         agent_id: Option<&AgentId>,
     ) {
-        let permissions = self.rendezvous().map_or(0, |rendezvous| {
-            rendezvous.release_turn(session_id, turn_id, agent_id)
-        });
-        let (questions, elicitations, mcp_installs) = self.release_prompts(session_id, agent_id);
+        let [permissions, questions, elicitations, mcp_installs] =
+            self.release_ended_turn(session_id, Some(turn_id), agent_id);
         if permissions + questions + elicitations + mcp_installs > 0 {
             tracing::info!(
                 session_id = %crate::logging::redact_session_id(session_id),

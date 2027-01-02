@@ -41,10 +41,16 @@ pub(crate) fn stopped_dock(s: &State, t: &'static Tokens, session_id: &str, phon
     } else {
         active_error(s, session_id).map(|raw| ui::chat::notice::format_agent_error(&raw))
     };
+    let claude = s.claude_signed_out(session_id).is_some();
+    let reason = if claude && reason.is_none() {
+        session.last_error.clone().flatten().map(|raw| ui::chat::notice::format_agent_error(&raw))
+    } else {
+        reason
+    };
     let spec = ui::chat::lifecycle::Stopped {
         key: format!("chat-stopped-{session_id}"),
         reason,
-        action: if codex { "Sign in" } else { "Resume chat" },
+        action: if codex || claude { "Sign in" } else { "Resume chat" },
         new_chat: !codex,
         phone,
     };
@@ -52,7 +58,7 @@ pub(crate) fn stopped_dock(s: &State, t: &'static Tokens, session_id: &str, phon
     Some(ui::chat::lifecycle::stopped_notice(
         t,
         spec,
-        move |s: &mut State| s.stopped_action(&act),
+        move |s: &mut State| if claude { s.claude_sign_in_chat(&act) } else { s.stopped_action(&act) },
         move |s: &mut State| s.stopped_new_chat(&new),
     ))
 }
@@ -91,6 +97,9 @@ pub(crate) fn error_notice(s: &State, t: &'static Tokens, session_id: &str, phon
         None => "Retry",
     };
     let retry = (!busy && can && other_ai.is_none()).then_some(retry);
+    // A teammate's own way to sign in is `fix`.
+    let signs_in = member.is_none() && s.claude_signed_out(session_id).is_some();
+    let retry = if !busy && signs_in { Some("Sign in") } else { retry };
     let title = match member {
         Some(_) if closed && s.crew_home_member(session_id).is_none() => "This chat didn't open.".to_owned(),
         Some(m) if closed => format!("{}'s chat didn't open.", m.name),
@@ -129,7 +138,9 @@ pub(crate) fn error_notice(s: &State, t: &'static Tokens, session_id: &str, phon
             }
         }),
         retry: Box::new(move |s: &mut State| {
-            if s.session.chat.acp.is_failed_launch(&retried) {
+            if signs_in && s.claude_signed_out(&retried).is_some() {
+                s.claude_sign_in_chat(&retried)
+            } else if s.session.chat.acp.is_failed_launch(&retried) {
                 s.retry_failed_launch(&retried)
             } else if s.can_offer_retry(&retried) {
                 s.retry_last_turn(&retried)

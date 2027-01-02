@@ -282,7 +282,7 @@ impl State {
                 kind: listed.and_then(|c| c.kind.clone()),
             },
             messages,
-            tool_calls: self.session.chat.acp.tool_calls.get(session_id).cloned().unwrap_or_default(),
+            tool_calls: model::acp::tool_extras::without_images(self.session.chat.acp.tool_calls.get(session_id).cloned().unwrap_or_default()),
         };
         let Ok(json) = serde_json::to_string(&payload) else {
             return;

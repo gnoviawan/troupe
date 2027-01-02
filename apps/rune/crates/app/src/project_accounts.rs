@@ -369,7 +369,7 @@ fn claude_group(s: &State, t: &'static Tokens, phone: bool) -> El {
             title = title.child(pill(t));
         }
         let sub = row().gap(6.0).min_w(0.0).items_center().child(dot(t, tone)).child(text(words).font(TEXT_XS).color(c.muted_foreground).single_line().truncate().min_w(0.0));
-        let ready = Readiness::of(a, u.as_ref()) == Readiness::Ready;
+        let ready = Readiness::of_provider(p, a, u.as_ref()) == Readiness::Ready;
         let choice = id.clone();
         option(
             t,

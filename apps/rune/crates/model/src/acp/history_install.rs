@@ -496,6 +496,7 @@ impl State {
             self.install_commands(session_id, list.clone(), point);
         }
         self.trim_live_window(session_id, fx);
+        self.install_progress(session_id, payload, matches!(plan, Some(Some(_))), turn_live, fx);
         match plan {
             Some(Some(entries)) if !entries.is_empty() => {
                 let entries = if turn_live {
