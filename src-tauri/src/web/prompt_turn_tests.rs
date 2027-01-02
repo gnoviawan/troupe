@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use agent_client_protocol::schema::v1::{ContentBlock, StopReason, TextContent};
+use agent_client_protocol::v1::schema::{ContentBlock, StopReason, TextContent};
 use tokio::sync::oneshot;
 use troupe_protocol::ws::{PromptOrigin, PromptOriginKind};
 

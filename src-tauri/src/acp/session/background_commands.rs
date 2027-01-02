@@ -22,7 +22,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use agent_client_protocol::schema::v1::{Meta, SessionUpdate, StopReason, ToolCallStatus};
+use agent_client_protocol::v1::schema::{Meta, SessionUpdate, StopReason, ToolCallStatus};
 use serde::Serialize;
 use serde_json::Value;
 

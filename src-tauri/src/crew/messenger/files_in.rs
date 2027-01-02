@@ -4,7 +4,7 @@
 
 use std::io;
 
-use agent_client_protocol::schema::v1::{ContentBlock, ImageContent};
+use agent_client_protocol::v1::schema::{ContentBlock, ImageContent};
 use base64::Engine as _;
 use sha2::{Digest as _, Sha256};
 

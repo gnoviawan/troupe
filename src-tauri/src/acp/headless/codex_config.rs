@@ -12,7 +12,7 @@
 use std::collections::HashMap;
 use std::ffi::OsString;
 
-use agent_client_protocol::schema::v1::ToolKind;
+use agent_client_protocol::v1::schema::ToolKind;
 use serde_json::{json, Map, Value};
 
 use crate::acp::approval_reach::registry_id;

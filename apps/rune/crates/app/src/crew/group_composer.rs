@@ -51,7 +51,7 @@ struct Menu<'a> {
 }
 
 fn menu<'a>(s: &'a State, group: &CrewGroupView, room: &GroupRoom) -> Option<Menu<'a>> {
-    let trigger = trigger(&room.draft).filter(|t| t.kind == TriggerKind::Mention)?;
+    let trigger = trigger(&room.draft, false).filter(|t| t.kind == TriggerKind::Mention)?;
     if room.dismissed == Some(trigger.range.start) {
         return None;
     }
@@ -78,7 +78,7 @@ impl State {
         room.end_stale_browse();
         // The saved draft is not here yet: it does not come back over this one.
         room.saved.touched |= room.saved.reading || room.saved.unread;
-        let at = trigger(&room.draft).map(|t| t.range.start);
+        let at = trigger(&room.draft, false).map(|t| t.range.start);
         room.dismissed = room.dismissed.filter(|dismissed| at == Some(*dismissed));
     }
 
@@ -86,7 +86,7 @@ impl State {
     pub(crate) fn pick_group_mention(&mut self, group: &str, member: &str) {
         let Some(name) = self.crew.members.iter().find(|m| m.id == member).map(|m| m.name.clone()) else { return };
         let room = self.crew_ui.rooms.group_mut(group);
-        let Some(at) = trigger(&room.draft).filter(|t| t.kind == TriggerKind::Mention) else { return };
+        let Some(at) = trigger(&room.draft, false).filter(|t| t.kind == TriggerKind::Mention) else { return };
         room.draft.undo_group(|edit| {
             edit.replace_with_pill(at.range, member.to_owned(), &name);
             edit.insert(" ");

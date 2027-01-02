@@ -10,7 +10,7 @@
 use super::*;
 use crate::acp::SteerResult;
 use crate::web::steer_turn::{steer_turn, SteerError, SteerRequest};
-use agent_client_protocol::schema::v1::{ContentBlock, TextContent};
+use agent_client_protocol::v1::schema::{ContentBlock, TextContent};
 use troupe_protocol::ws::{SteerOutcome, SteerPromptPayload, SteerPromptReply};
 
 pub(super) async fn handle_steer_prompt(

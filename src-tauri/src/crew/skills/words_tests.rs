@@ -2,7 +2,7 @@
 //! What of a message the user typed. A quote is looked for as an agent would
 //! give it ([`super::super::proof`]).
 
-use agent_client_protocol::schema::v1::{ResourceLink, TextContent};
+use agent_client_protocol::v1::schema::{ResourceLink, TextContent};
 
 use serde_json::json;
 use troupe_protocol::ws::written_by_ai;

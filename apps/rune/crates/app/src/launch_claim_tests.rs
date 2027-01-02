@@ -52,7 +52,7 @@ pub(crate) fn no_saved_picks(s: &mut State, config: &str) {
 }
 
 /// The launcher on screen, its agent warmed into `warm-1` on `agent-w`.
-fn warmed() -> (State, Host) {
+pub(crate) fn warmed() -> (State, Host) {
     let mut s = ready();
     s.open_new_chat(None, None, "test");
     let host = Host::Launcher("p-a".into());
@@ -92,7 +92,7 @@ fn mention_loaded_chat(s: &mut State, host: &Host) {
     s.session.chat.acp.messages.insert("chat-2".into(), vec![message]);
     let draft = s.draft_mut(host);
     draft.edit.insert("see @");
-    let t = trigger(&draft.edit).expect("mention");
+    let t = trigger(&draft.edit, false).expect("mention");
     put_pill(&mut draft.edit, t.range, &Pill::Conversation { title: "Build fix".into(), session_id: "chat-2".into() });
 }
 
@@ -139,7 +139,7 @@ fn the_quick_view_hides_an_empty_panes_launcher_and_drops_its_waiting_send() {
 fn mention_send(s: &mut State, host: &Host) {
     let draft = s.draft_mut(host);
     draft.edit.insert("see @");
-    let t = ui::composer::field::trigger(&draft.edit).expect("mention");
+    let t = ui::composer::field::trigger(&draft.edit, false).expect("mention");
     let pill = ui::composer::Pill::Conversation { title: "Build fix".into(), session_id: "chat-2".into() };
     ui::composer::field::put_pill(&mut draft.edit, t.range, &pill);
     s.composer_send(host);

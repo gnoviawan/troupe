@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::acp::manager::real_loop_tests::{find_python, SKIP_ENV, TIMEOUT_TEST_LOCK};
-use agent_client_protocol::schema::v1::ToolKind;
+use agent_client_protocol::v1::schema::ToolKind;
 use std::path::PathBuf;
 
 const MOCK_AGENT: &str = r#"
@@ -768,7 +768,7 @@ async fn a_one_shot_session_gets_no_termul_mcp_server_but_a_chat_session_does() 
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_request_servers_reach_session_new_minus_transports_the_agent_lacks() {
-    use agent_client_protocol::schema::v1::{McpServerHttp, McpServerSse, McpServerStdio};
+    use agent_client_protocol::v1::schema::{McpServerHttp, McpServerSse, McpServerStdio};
     let Some(mock) = Mock::new().await else {
         return;
     };

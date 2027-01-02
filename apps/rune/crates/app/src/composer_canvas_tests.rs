@@ -151,7 +151,7 @@ fn a_failed_read_says_so_in_the_panel() {
 
 fn with_pill(s: &mut State, host: &Host, ids: &[&str]) {
     let draft = s.draft_mut(host);
-    let t = trigger(&draft.edit).expect("mention");
+    let t = trigger(&draft.edit, false).expect("mention");
     put_pill(&mut draft.edit, t.range, &Pill::Canvas { label: "Foundation".into(), ids: ids.iter().map(|id| (*id).to_owned()).collect() });
     draft.edit.insert("darker");
 }
@@ -365,7 +365,7 @@ fn file(name: &str) -> ui::composer::Attachment {
 fn with_chat_mention(s: &mut State, host: &Host) {
     let draft = s.draft_mut(host);
     draft.edit.insert(" see @");
-    let t = trigger(&draft.edit).expect("mention");
+    let t = trigger(&draft.edit, false).expect("mention");
     put_pill(&mut draft.edit, t.range, &Pill::Conversation { title: "Build fix".into(), session_id: "chat-2".into() });
 }
 

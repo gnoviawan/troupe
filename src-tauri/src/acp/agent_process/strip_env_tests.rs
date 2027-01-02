@@ -2,7 +2,7 @@
 //!
 //! The child is `sh`, so this module is compiled only on Unix.
 
-use agent_client_protocol::schema::v1::EnvVariable;
+use agent_client_protocol::v1::schema::EnvVariable;
 
 use super::apply_stdio_env;
 

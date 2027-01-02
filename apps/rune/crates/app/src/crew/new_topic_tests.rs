@@ -273,6 +273,31 @@ fn send_begins_the_topic_and_the_words_go_out_once_in_its_chat() {
     }
 }
 
+/// The words go over to another chat, so a skill that was typed is known before they do.
+#[test]
+fn a_skill_typed_with_a_dollar_goes_along_into_the_topic() {
+    let mut rt = drawn(scenes::chat_scene, DESKTOP);
+    update(&mut rt, |s| {
+        s.set_setting(crate::composer_skills::SETTING, json!(true));
+        for chat in [FROM, TO] {
+            let root = s.skills_root(&Host::Chat(chat.into()));
+            let review = json!([{"name": "review", "description": "", "scope": "project", "path": "/s/review/SKILL.md"}]);
+            s.skills_listed(root, Ok(review));
+        }
+    });
+    type_in(&mut rt, "$review the beans");
+    send(&mut rt);
+    let waits = rt.state.draft(&raka()).expect("the words").edit.pills().count();
+    assert!(sent(&rt).is_empty() && waits == 1, "the skill is a pill while the topic comes");
+
+    chat_comes(&mut rt);
+    answer(&mut rt, went(TO, true));
+    watch(&mut rt);
+    let sent = sent(&rt);
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert!(sent[0].0 == TO && sent[0].1.contains("/s/review/SKILL.md"), "{sent:?}");
+}
+
 /// Raka's chat crashed with a message waiting in it.
 fn crashed_with(rt: &mut Runtime<State>, words: &str) {
     update(rt, |s| {

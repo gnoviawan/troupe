@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use agent_client_protocol::schema::v1::StopReason;
+use agent_client_protocol::v1::schema::StopReason;
 use base64::Engine as _;
 use tokio_util::sync::CancellationToken;
 use troupe_protocol::ws::CrewWorkAnswer;

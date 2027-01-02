@@ -8,7 +8,7 @@
 use std::sync::{Arc, Weak};
 use std::time::SystemTime;
 
-use agent_client_protocol::schema::v1::SessionModeState;
+use agent_client_protocol::v1::schema::SessionModeState;
 use parking_lot::Mutex;
 use serde::Serialize;
 

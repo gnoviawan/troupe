@@ -5,7 +5,7 @@
 //! cleanup and unknown frames. Fault knobs (stall / drop / delay) stay
 //! `FaultCarrier`-only (see `relay_fault_tests`).
 
-use agent_client_protocol::schema::v1::StopReason;
+use agent_client_protocol::v1::schema::StopReason;
 
 use super::carrier::Peer;
 use super::wire::{authenticate, command_request, request, send_request, ChannelPeer, Wire};

@@ -1,5 +1,5 @@
 //! The composer's field: a rich `TextEdit` whose pills carry a [`Pill`] as their id, read back
-//! as a [`Doc`], and the `/` and `@` triggers at its caret (`findSlashTrigger`,
+//! as a [`Doc`], and the `/`, `$` and `@` triggers at its caret (`findSlashTrigger`,
 //! `activeMentionToken`), with pill ends counting as boundaries as the token ends do.
 
 use std::ops::Range;
@@ -7,6 +7,7 @@ use std::ops::Range;
 use rune::TextEdit;
 
 use super::doc::{Doc, Part, Pill, is_js_space};
+use super::typed_skill;
 
 /// The id a pill carries in the field.
 pub fn pill_id(pill: &Pill) -> String {
@@ -121,11 +122,13 @@ pub fn remove_pills(edit: &mut TextEdit, gone: impl Fn(&Pill) -> bool) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TriggerKind {
     Slash,
+    /// `$`, for the skills alone. Only while the reader calls skills with it.
+    Skill,
     Mention,
 }
 
-/// A trigger at the caret: its byte range in the field (the `/` or `@` and the query after
-/// it) and the query.
+/// A trigger at the caret: its byte range in the field (the `/`, `$` or `@` and the query
+/// after it) and the query.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Trigger {
     pub kind: TriggerKind,
@@ -134,7 +137,7 @@ pub struct Trigger {
 }
 
 /// `isComposerTriggerBoundary`: the start, after whitespace, or right after a pill.
-fn is_boundary(edit: &TextEdit, i: usize) -> bool {
+pub(super) fn is_boundary(edit: &TextEdit, i: usize) -> bool {
     i == 0
         || edit.text[..i].chars().next_back().is_some_and(is_js_space)
         || edit.pills().any(|(range, _)| range.end == i)
@@ -144,16 +147,20 @@ fn in_pill(edit: &TextEdit, i: usize) -> bool {
     edit.pills().any(|(range, _)| range.start < i && i < range.end)
 }
 
-/// The `/` or `@` trigger at the caret, if any. None while text is selected.
-pub fn trigger(edit: &TextEdit) -> Option<Trigger> {
+/// The `/`, `$` or `@` trigger at the caret, if any. None while text is selected. Without
+/// `dollar` a `$` is plain text.
+pub fn trigger(edit: &TextEdit, dollar: bool) -> Option<Trigger> {
     let (a, caret) = edit.range();
     if a != caret || edit.is_composing() {
         return None;
     }
-    slash(edit, caret).or_else(|| mention(edit, caret))
+    word(edit, caret, '/', TriggerKind::Slash)
+        .or_else(|| word(edit, caret, '$', TriggerKind::Skill).filter(|t| dollar && typed_skill::is_query(&t.query) && !typed_skill::in_code(&edit.text, t.range.start)))
+        .or_else(|| mention(edit, caret))
 }
 
-fn slash(edit: &TextEdit, caret: usize) -> Option<Trigger> {
+/// The word that ends at the caret, when it starts with `mark`.
+fn word(edit: &TextEdit, caret: usize, mark: char, kind: TriggerKind) -> Option<Trigger> {
     let text = &edit.text;
     let previous = text[..caret].chars().next_back()?;
     if is_js_space(previous) || edit.pills().any(|(range, _)| range.end == caret) {
@@ -163,11 +170,11 @@ fn slash(edit: &TextEdit, caret: usize) -> Option<Trigger> {
     while start > 0 && !is_boundary(edit, start) {
         start -= text[..start].chars().next_back()?.len_utf8();
     }
-    if !text[start..].starts_with('/') || in_pill(edit, start) {
+    if !text[start..].starts_with(mark) || in_pill(edit, start) {
         return None;
     }
     Some(Trigger {
-        kind: TriggerKind::Slash,
+        kind,
         range: start..caret,
         query: text[start + 1..caret].to_owned(),
     })

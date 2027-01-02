@@ -223,8 +223,8 @@ async fn a_failed_close_by_the_user_does_not_reopen_a_copy_that_is_closing() {
     let close = || host.acp.close_session_keeping_recipe(&old, chat.clone());
     let refused = close().await.unwrap_err();
     assert!(refused.contains("mock close refused"), "{refused}");
-    let content = vec![agent_client_protocol::schema::v1::ContentBlock::Text(
-        agent_client_protocol::schema::v1::TextContent::new("hang"),
+    let content = vec![agent_client_protocol::v1::schema::ContentBlock::Text(
+        agent_client_protocol::v1::schema::TextContent::new("hang"),
     )];
     let prompt = host
         .acp

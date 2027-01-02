@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 //! What counts as the user's own words, and for how long.
 
-use agent_client_protocol::schema::v1::TextContent;
+use agent_client_protocol::v1::schema::TextContent;
 use serde_json::{json, Value};
 use troupe_crew_words::quote::Reply;
 

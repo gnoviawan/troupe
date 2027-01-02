@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use agent_client_protocol::schema::v1::{McpServer, McpServerStdio};
+use agent_client_protocol::v1::schema::{McpServer, McpServerStdio};
 
 use super::AgentLaunch;
 use crate::acp::claude_agent::ClaudeLaunchAuth;

@@ -31,6 +31,7 @@ pub mod cards_guide;
 pub mod chat_reader;
 pub mod child;
 pub mod comu_tools;
+pub(crate) mod contract;
 pub mod crew_tools;
 pub mod crew_until_done;
 pub mod mcp_install;
@@ -55,7 +56,7 @@ mod read_chat_tests;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use agent_client_protocol::schema::v1::{Plan, PlanEntry, PlanEntryPriority, PlanEntryStatus};
+use agent_client_protocol::v1::schema::{Plan, PlanEntry, PlanEntryPriority, PlanEntryStatus};
 use parking_lot::Mutex;
 use rmcp::schemars;
 use serde::{Deserialize, Serialize};
@@ -86,7 +87,7 @@ pub const ENV_PORT: &str = "TERMUL_PLAN_PORT";
 pub const ENV_TOKEN: &str = "TERMUL_PLAN_TOKEN";
 pub const ENV_SESSION_ID: &str = "TERMUL_PLAN_SESSION_ID";
 pub const ENV_AGENT_ID: &str = "TERMUL_PLAN_AGENT_ID";
-/// Set to `1` when the chat may write cards (`cards_guide`).
+/// Set to `1` when the user has cards on as the chat opens (`cards_guide`).
 pub const ENV_CARDS: &str = "TERMUL_PLAN_CARDS";
 /// Set to `1` when the chat runs in a crew member's home (`skill_tools`).
 pub const ENV_MEMBER: &str = "TERMUL_PLAN_MEMBER";

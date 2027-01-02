@@ -15,7 +15,7 @@
 //! it, and the configs then go through the same OAuth injection and
 //! transport gate as a client list.
 
-use agent_client_protocol::schema::v1::McpServer;
+use agent_client_protocol::v1::schema::McpServer;
 use serde_json::{json, Value};
 
 use super::{gate_mcp_servers, AcpManager};

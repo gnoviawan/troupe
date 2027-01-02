@@ -9,7 +9,7 @@
 //! can merge a backward log scan with live appends in either order and still
 //! converge to the forward fold of the whole log.
 
-use agent_client_protocol::schema::v1::SessionConfigOption;
+use agent_client_protocol::v1::schema::SessionConfigOption;
 use serde::Serialize;
 use serde_json::{json, Value};
 

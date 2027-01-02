@@ -218,7 +218,7 @@ async fn first_of(asked: &Asked) -> Value {
 
 fn said(tool: &str) -> Vec<ContentBlock> {
     vec![ContentBlock::Text(
-        agent_client_protocol::schema::v1::TextContent::new(tool),
+        agent_client_protocol::v1::schema::TextContent::new(tool),
     )]
 }
 

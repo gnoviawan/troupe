@@ -6,7 +6,7 @@
 //! `until` gives up before the slow round of the queue, so whatever it waits
 //! for did not need it.
 
-use agent_client_protocol::schema::v1::{ContentBlock, StopReason, TextContent};
+use agent_client_protocol::v1::schema::{ContentBlock, StopReason, TextContent};
 use serde_json::{json, Value};
 use tokio::sync::oneshot;
 

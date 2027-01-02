@@ -12,7 +12,7 @@
 
 use std::sync::Arc;
 
-use agent_client_protocol::schema::v1::{RequestPermissionOutcome, RequestPermissionResponse};
+use agent_client_protocol::v1::schema::{RequestPermissionOutcome, RequestPermissionResponse};
 use parking_lot::Mutex;
 
 use super::{DriverState, PendingPermission};

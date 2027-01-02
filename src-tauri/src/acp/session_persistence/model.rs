@@ -9,7 +9,7 @@
 
 use std::time::Duration;
 
-use agent_client_protocol::schema::v1::SessionConfigOption;
+use agent_client_protocol::v1::schema::SessionConfigOption;
 
 use super::*;
 use crate::acp::events::{models_from_config_options, SessionModelState};

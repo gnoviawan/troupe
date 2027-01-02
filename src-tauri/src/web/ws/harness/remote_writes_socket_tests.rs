@@ -5,7 +5,7 @@
 
 use std::net::SocketAddr;
 
-use agent_client_protocol::schema::v1::StopReason;
+use agent_client_protocol::v1::schema::StopReason;
 
 use super::carrier::Peer;
 use super::wire::request;

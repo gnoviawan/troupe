@@ -74,7 +74,7 @@ fn single(route: SessionRoute) -> Value {
     values.remove(0)
 }
 
-fn typed(value: Value) -> agent_client_protocol::schema::v1::SessionNotification {
+fn typed(value: Value) -> agent_client_protocol::v1::schema::SessionNotification {
     serde_json::from_value(value).expect("synthesized update must parse as a typed notification")
 }
 
@@ -104,7 +104,7 @@ fn chat_updates_pass_through_unchanged() {
 
 #[test]
 fn spawn_synthesizes_a_running_dispatch_card_on_the_chat() {
-    use agent_client_protocol::schema::v1::{SessionUpdate, ToolCallStatus};
+    use agent_client_protocol::v1::schema::{SessionUpdate, ToolCallStatus};
     let state = Mutex::new(DriverState::new());
     let card = single(route_session_update(&state, &spawned(ROOT, CHILD), 1));
     assert_eq!(card["sessionId"], ROOT);
@@ -164,7 +164,7 @@ fn spawn_without_a_usable_child_id_is_dropped() {
 
 #[test]
 fn child_history_is_rerouted_to_the_chat_with_its_dispatch_stamp() {
-    use agent_client_protocol::schema::v1::SessionUpdate;
+    use agent_client_protocol::v1::schema::SessionUpdate;
     let state = Mutex::new(DriverState::new());
     claimed(route_session_update(&state, &spawned(ROOT, CHILD), 1));
 
@@ -215,7 +215,7 @@ fn child_state_updates_are_dropped() {
 
 #[test]
 fn state_update_ends_the_dispatch_card() {
-    use agent_client_protocol::schema::v1::{SessionUpdate, ToolCallStatus};
+    use agent_client_protocol::v1::schema::{SessionUpdate, ToolCallStatus};
     let state = Mutex::new(DriverState::new());
     claimed(route_session_update(&state, &spawned(ROOT, CHILD), 1));
     let end = single(route_session_update(&state, &ended(CHILD, "completed"), 42));
@@ -356,7 +356,7 @@ fn rfd_sequence() -> Vec<Value> {
 
 #[test]
 fn rfd_sequence_reports_one_card_per_subagent_on_its_chat() {
-    use agent_client_protocol::schema::v1::{SessionUpdate, ToolCallStatus};
+    use agent_client_protocol::v1::schema::{SessionUpdate, ToolCallStatus};
     let state = Mutex::new(DriverState::new());
     let mut routed: Vec<Vec<Value>> = rfd_sequence()
         .iter()

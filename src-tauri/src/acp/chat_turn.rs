@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use agent_client_protocol::schema::v1::{ContentBlock, McpServer, TextContent};
+use agent_client_protocol::v1::schema::{ContentBlock, McpServer, TextContent};
 
 use crate::acp::config::{AgentConfig, AgentId, SessionId};
 use crate::acp::manager::{NewSessionOutcome, SessionCreationContext};

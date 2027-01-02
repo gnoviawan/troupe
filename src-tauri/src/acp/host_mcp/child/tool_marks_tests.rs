@@ -73,7 +73,7 @@ const ALL_DESTRUCTIVE_OPEN: Marks = (Some(false), Some(true), Some(true));
 const EXCEPTIONS: [&str; 3] = ["crew_hand_off", "message_parent", "subagent_answer"];
 
 const HOST_TOOLS: &[Row] = &[
-    ("ask_user", OwnChat, CLOSED),
+    ("ask_user", Reads, READ_ONLY),
     ("automation_apply_ops", LosesTroupeData, DESTRUCTIVE),
     ("automation_capabilities", Reads, READ_ONLY),
     ("automation_create", TroupeData, CLOSED),

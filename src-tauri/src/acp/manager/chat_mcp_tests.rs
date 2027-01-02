@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use agent_client_protocol::schema::v1::{
+use agent_client_protocol::v1::schema::{
     AgentCapabilities, EnvVariable, HttpHeader, McpServer, McpServerHttp, McpServerStdio,
 };
 use parking_lot::Mutex;

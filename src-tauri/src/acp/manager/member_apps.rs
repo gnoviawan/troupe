@@ -9,7 +9,7 @@
 
 use std::collections::HashSet;
 
-use agent_client_protocol::schema::v1::McpServer;
+use agent_client_protocol::v1::schema::McpServer;
 
 use super::*;
 

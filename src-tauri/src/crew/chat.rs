@@ -28,7 +28,7 @@
 //! home is checked on disk (a real folder in the crew root) before the
 //! launch, and the chat registers only if its folder still resolves to it.
 
-use agent_client_protocol::schema::v1::SessionConfigOption;
+use agent_client_protocol::v1::schema::SessionConfigOption;
 
 use super::another_ai::goes_on_from;
 use super::asking::opening_ask_rules;

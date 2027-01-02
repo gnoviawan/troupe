@@ -9,7 +9,7 @@
 //! GitHub Copilot does not run, as it has no mode that asks, and which agents
 //! only answer there.
 
-use agent_client_protocol::schema::v1::ToolKind;
+use agent_client_protocol::v1::schema::ToolKind;
 
 use super::approval_reach::registry_id;
 use super::session::ToolAllowlist;

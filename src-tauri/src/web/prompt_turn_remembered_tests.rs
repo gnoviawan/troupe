@@ -4,7 +4,7 @@
 use super::*;
 use crate::acp::manager::FakeTurn;
 use crate::crew::CrewGroup;
-use agent_client_protocol::schema::v1::StopReason;
+use agent_client_protocol::v1::schema::StopReason;
 use serde_json::json;
 use tokio::sync::oneshot;
 use troupe_protocol::ws::{CrewNoteBy, CrewRemembered};

@@ -18,8 +18,8 @@ pub(super) fn emit_chunk(host: &Host) {
         agent_id: AgentId(AGENT.to_string()),
         session_id: SessionId(SESSION.to_string()),
         role: events::ChunkRole::Agent,
-        content: agent_client_protocol::schema::v1::ContentBlock::Text(
-            agent_client_protocol::schema::v1::TextContent::new("chunk"),
+        content: agent_client_protocol::v1::schema::ContentBlock::Text(
+            agent_client_protocol::v1::schema::TextContent::new("chunk"),
         ),
         message_id: None,
         parent_tool_call_id: None,

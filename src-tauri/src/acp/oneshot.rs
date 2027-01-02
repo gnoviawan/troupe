@@ -22,7 +22,7 @@ use std::fmt;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
-use agent_client_protocol::schema::v1::{
+use agent_client_protocol::v1::schema::{
     AgentCapabilities, ContentBlock, McpServer, StopReason, TextContent,
 };
 use parking_lot::Mutex;
@@ -549,7 +549,7 @@ impl EventSink for ReplyCollector {
             events::EVENT_AGENT_ERROR
                 if payload["code"].as_i64()
                     == Some(i64::from(i32::from(
-                        agent_client_protocol::ErrorCode::AuthRequired,
+                        agent_client_protocol::ErrorCode::AUTH_REQUIRED,
                     ))) =>
             {
                 turn.auth_required = true;

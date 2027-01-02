@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use super::*;
-use agent_client_protocol::schema::v1::{ContentChunk, SessionUpdate};
+use agent_client_protocol::v1::schema::{ContentChunk, SessionUpdate};
 
 fn importing_state() -> Arc<Mutex<DriverState>> {
     let state = Arc::new(Mutex::new(DriverState::new()));

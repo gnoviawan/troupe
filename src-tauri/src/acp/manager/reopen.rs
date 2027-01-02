@@ -19,7 +19,7 @@ const MAX_MISSING_PATH_DISPLAY_CHARS: usize = 240;
 #[serde(rename_all = "camelCase")]
 pub struct SessionReopenOutcome {
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub modes: Option<agent_client_protocol::schema::v1::SessionModeState>,
+    pub modes: Option<agent_client_protocol::v1::schema::SessionModeState>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub models: Option<SessionModelState>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -60,7 +60,7 @@ pub(super) trait IntoSessionReopenOutcome {
 }
 
 fn reopen_outcome(
-    modes: Option<agent_client_protocol::schema::v1::SessionModeState>,
+    modes: Option<agent_client_protocol::v1::schema::SessionModeState>,
     config_options: Option<Vec<SessionConfigOption>>,
     legacy: Option<SessionModelState>,
 ) -> (SessionReopenOutcome, bool) {
@@ -109,7 +109,7 @@ impl IntoSessionReopenOutcome for WithLegacyModels<ResumeSessionResponse> {
     }
 }
 
-/// Stable prefix tagging an agent-side `ErrorCode::AuthRequired` (-32000)
+/// Stable prefix tagging an agent-side `ErrorCode::AUTH_REQUIRED` (-32000)
 /// failure at the manager's `Err(String)` boundary (the
 /// `ACP_TURN_IN_PROGRESS` convention). `agent_client_protocol::Error`'s
 /// `Display` drops the JSON-RPC code, so without the tag the WS taxonomy and
@@ -117,14 +117,14 @@ impl IntoSessionReopenOutcome for WithLegacyModels<ResumeSessionResponse> {
 /// generic failure. The renderer prefix-matches this string (stories 5/6).
 pub const ACP_AUTH_REQUIRED_PREFIX: &str = "ACP_AUTH_REQUIRED";
 
-/// Stable prefix tagging an agent-side `ErrorCode::ResourceNotFound` (-32002)
+/// Stable prefix tagging an agent-side `ErrorCode::RESOURCE_NOT_FOUND` (-32002)
 /// failure, the agent's answer to a reopen of a session it does not have
 /// (issue #1303: a Claude account that never saw the transcript).
 pub const ACP_RESOURCE_NOT_FOUND_PREFIX: &str = "ACP_RESOURCE_NOT_FOUND";
 
 /// Wire-string for an agent error crossing the manager's `Err(String)`
-/// boundary: `ErrorCode::AuthRequired` gets the [`ACP_AUTH_REQUIRED_PREFIX`]
-/// tag, `ErrorCode::ResourceNotFound` the [`ACP_RESOURCE_NOT_FOUND_PREFIX`]
+/// boundary: `ErrorCode::AUTH_REQUIRED` gets the [`ACP_AUTH_REQUIRED_PREFIX`]
+/// tag, `ErrorCode::RESOURCE_NOT_FOUND` the [`ACP_RESOURCE_NOT_FOUND_PREFIX`]
 /// tag, a recognized provider failure gets its `ACP_PROVIDER_*` tag
 /// ([`tag_provider_error`](crate::acp::provider_errors::tag_provider_error));
 /// every other error carries its client-safe message. The message never
@@ -132,10 +132,10 @@ pub const ACP_RESOURCE_NOT_FOUND_PREFIX: &str = "ACP_RESOURCE_NOT_FOUND";
 pub(super) fn acp_err_wire_string(error: agent_client_protocol::Error) -> String {
     let detail = events::AcpErrorDetail::from(&error);
     match error.code {
-        agent_client_protocol::ErrorCode::AuthRequired => {
+        agent_client_protocol::ErrorCode::AUTH_REQUIRED => {
             format!("{ACP_AUTH_REQUIRED_PREFIX}: {}", detail.client_message())
         }
-        agent_client_protocol::ErrorCode::ResourceNotFound => {
+        agent_client_protocol::ErrorCode::RESOURCE_NOT_FOUND => {
             format!(
                 "{ACP_RESOURCE_NOT_FOUND_PREFIX}: {}",
                 detail.client_message()
@@ -146,15 +146,15 @@ pub(super) fn acp_err_wire_string(error: agent_client_protocol::Error) -> String
 }
 
 /// Whether an agent's refusal to reopen `session_id` says that it does not have
-/// that session. Not every agent answers `ErrorCode::ResourceNotFound`: some send
+/// that session. Not every agent answers `ErrorCode::RESOURCE_NOT_FOUND`: some send
 /// `InvalidParams` or `InternalError` and say it in the message or in `data`. The
 /// words must name this session or be nothing else, so that a missing file or
 /// model is not taken for a missing session.
 fn says_session_is_lost(error: &agent_client_protocol::Error, session_id: &str) -> bool {
     use agent_client_protocol::ErrorCode;
     match error.code {
-        ErrorCode::ResourceNotFound => return true,
-        ErrorCode::AuthRequired => return false,
+        ErrorCode::RESOURCE_NOT_FOUND => return true,
+        ErrorCode::AUTH_REQUIRED => return false,
         _ => {}
     }
     let id = session_id.to_ascii_lowercase();
@@ -279,7 +279,7 @@ pub(super) enum RecoveredCwdDecision {
 /// message reports `"does not belong to cwd"` or carries `error.data.directory`
 /// alongside a cwd/directory mismatch).
 pub(super) fn detect_cwd_mismatch(error: &agent_client_protocol::Error) -> Option<CwdMismatch> {
-    if error.code != agent_client_protocol::ErrorCode::InvalidParams {
+    if error.code != agent_client_protocol::ErrorCode::INVALID_PARAMS {
         return None;
     }
     let hinted_directory = error
@@ -529,7 +529,7 @@ where
     T: IntoSessionReopenOutcome,
 {
     run_session_reopen_within(limit, req, req_state, send_reopen, |cursor| {
-        let mut list_req = agent_client_protocol::schema::v1::ListSessionsRequest::new();
+        let mut list_req = agent_client_protocol::v1::schema::ListSessionsRequest::new();
         if let Some(cursor) = cursor {
             list_req = list_req.cursor(cursor);
         }

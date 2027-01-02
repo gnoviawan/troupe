@@ -149,6 +149,44 @@ fn a_burst_is_sent_in_batches_not_per_write() {
     flusher.finish();
 }
 
+/// A build that prints a line every few milliseconds. Each message costs the host the same, so it
+/// must not send one for each line.
+#[test]
+fn steady_output_goes_out_in_fewer_messages_than_it_has_lines() {
+    let mut flusher = Flusher::start();
+    let start = Instant::now();
+    for _ in 0..100 {
+        flusher.write(b"a line of a build\n");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let allowed = start.elapsed().as_millis() / FLUSH_STEADY.as_millis() + 4;
+    let mut messages = 0;
+    while flusher.output.try_recv().is_ok() {
+        messages += 1;
+    }
+    assert!(messages <= allowed, "{messages} messages, {allowed} allowed");
+    flusher.finish();
+}
+
+/// An echo or a redraw in two parts is there soon after the second one, not a steady interval later.
+#[test]
+fn the_second_part_of_an_echo_does_not_wait_for_the_steady_pace() {
+    let mut flusher = Flusher::start();
+    // The best of a few: a busy machine only makes it later.
+    let soonest = (0..10).map(|_| {
+        std::thread::sleep(Duration::from_millis(60));
+        let start = Instant::now();
+        flusher.write(b"l");
+        assert_eq!(flusher.output.blocking_recv().expect("the first part").data, b"l");
+        flusher.write(b"s");
+        assert_eq!(flusher.output.blocking_recv().expect("the second part").data, b"s");
+        start.elapsed()
+    });
+    let soonest = soonest.min().expect("ten tries");
+    assert!(soonest < FLUSH_STEADY - FLUSH_INTERVAL, "{soonest:?}");
+    flusher.finish();
+}
+
 /// A program that prints faster than the flusher runs fills one batch with more than the log
 /// keeps. A client that attaches then still sees the end of the output, all of what fits.
 #[test]

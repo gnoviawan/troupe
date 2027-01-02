@@ -2422,7 +2422,7 @@ async fn install_acp_agent_unknown_agent_returns_catalog_agent_not_found() {
 fn spawn_outcome_serializes_full_payload_as_ws_reply() {
     let outcome = SpawnOutcome {
         agent_id: AgentId("agn_test".to_string()),
-        capabilities: agent_client_protocol::schema::v1::AgentCapabilities::default(),
+        capabilities: agent_client_protocol::v1::schema::AgentCapabilities::default(),
         auth_methods: vec![crate::acp::events::AuthMethodInfo {
             id: "cursor_login".to_string(),
             name: "Sign in with Cursor".to_string(),
@@ -2461,7 +2461,7 @@ fn spawn_outcome_serializes_full_payload_as_ws_reply() {
 fn spawn_outcome_serializes_no_auth_no_namespace() {
     let outcome = SpawnOutcome {
         agent_id: AgentId("agn_noauth".to_string()),
-        capabilities: agent_client_protocol::schema::v1::AgentCapabilities::default(),
+        capabilities: agent_client_protocol::v1::schema::AgentCapabilities::default(),
         auth_methods: vec![],
         host_auth_ready: false,
         stable_namespace: None,

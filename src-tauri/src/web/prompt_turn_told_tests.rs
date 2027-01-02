@@ -11,7 +11,7 @@ use crate::acp::manager::{AgentLaunch, FakeTurn};
 use crate::acp::orchestrator::SubagentApprovals;
 use crate::crew::memory::MemoryChange;
 use crate::crew::CrewGroup;
-use agent_client_protocol::schema::v1::{StopReason, ToolCall, ToolKind};
+use agent_client_protocol::v1::schema::{StopReason, ToolCall, ToolKind};
 use serde_json::{json, Value};
 
 const ROLE: &str = "You are this Troupe crew member.";
