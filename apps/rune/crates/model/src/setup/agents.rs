@@ -213,13 +213,21 @@ pub fn serves(entry: &SupportedEntry, config_id: &str) -> bool {
     entry.config_id == config_id || entry.config.as_ref().is_some_and(|c| c.id == config_id)
 }
 
+/// Whether the catalog has an install of the agent. A CLI found on this computer has no
+/// version. An unsaved catalog config comes from an install or from a package runner, so one
+/// that does not start through that runner is an install.
+fn installed(e: &SupportedEntry) -> bool {
+    e.installed_version.is_some()
+        || e.config.as_ref().is_some_and(|c| !c.command.is_empty() && e.runtime_launcher.as_deref() != Some(c.command.as_str()))
+}
+
 /// `featuredAgents`: the preferred agents in their order, then any other agent ready on a
-/// config the user owns (saved, host installed or custom); the rest sit behind "Show all".
+/// config the user owns (saved, installed or custom); the rest sit behind "Show all".
 /// Returns indexes into `entries`.
 #[must_use]
 pub fn featured(entries: &[SupportedEntry], saved: &[String]) -> (Vec<usize>, Vec<usize>) {
     let owned = |e: &SupportedEntry| {
-        e.status == AgentStatus::Ready && (is_custom(e) || e.installed_version.is_some() || e.config.as_ref().is_some_and(|c| saved.contains(&c.id)))
+        e.status == AgentStatus::Ready && (is_custom(e) || installed(e) || e.config.as_ref().is_some_and(|c| saved.contains(&c.id)))
     };
     let mut first: Vec<usize> = PREFERRED.iter().flat_map(|id| entries.iter().enumerate().filter(move |(_, e)| e.id == *id).map(|(i, _)| i)).collect();
     let preferred = first.clone();

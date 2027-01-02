@@ -1119,3 +1119,7 @@ fn a_refusal_knows_an_option_the_member_keeps_from_one_of_the_chat() {
     options.insert("auto_approve".to_string(), "false".to_string());
     assert!(!saves_an_option_that_never_asks(&member, "auto_approve"));
 }
+
+#[cfg(unix)]
+#[path = "antigravity_asking_tests.rs"]
+mod antigravity;

@@ -435,7 +435,7 @@ fn a_codex_row_sign_in_spawns_authenticates_and_stops_its_agent() {
             .sign_in
             .as_ref()
             .is_some_and(|sign| sign.running()),
-        "the wait state is locked while authenticate runs"
+        "the wait state shows while authenticate runs"
     );
     reply(&mut rt, auth, Ok(json!({})));
 
@@ -473,13 +473,13 @@ fn an_antigravity_sign_in_error_returns_to_the_method_pick_and_still_stops_the_a
         name: "Default".into(),
     };
     edit(&mut rt, |s| s.accounts_sign_in(target));
-    tap(&mut rt, "method-oauth-business");
     let (start, _) = last(&rt, WsRequestType::StartAntigravityAccountLogin);
     reply(
         &mut rt,
         start,
         Ok(spawn_reply("login-agent-2", "oauth-business")),
     );
+    tap(&mut rt, "method-oauth-business");
     let (auth, _) = last(&rt, WsRequestType::AuthenticateAgent);
     reply(
         &mut rt,
@@ -1261,3 +1261,6 @@ fn a_reply_from_before_an_account_was_added_keeps_its_reading() {
     let held: Vec<String> = rt.state.account_group(model::settings::accounts::Provider::Codex).usage.keys().cloned().collect();
     assert_eq!(held, ["default", "new"]);
 }
+
+#[path = "settings_accounts_sign_in_tests.rs"]
+mod sign_in;

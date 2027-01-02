@@ -50,6 +50,7 @@ pub(super) struct SetCodexAutoSwitchPayload {
 pub(super) struct SetCodexResumePayload {
     session_id: String,
     /// Epoch milliseconds; `null` cancels the chat's scheduled resume.
+    #[serde(default, deserialize_with = "crate::acp::limit_runtime::resume_at")]
     at: Option<u64>,
 }
 

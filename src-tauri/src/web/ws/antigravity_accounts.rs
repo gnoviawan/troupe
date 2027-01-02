@@ -1,9 +1,9 @@
 //! Antigravity Account WS handlers: list the Accounts and their usage, choose
 //! the Default, a Project or a chat Account, turn automatic switching on or
 //! off, schedule a resume, add, rename and remove an Account, and start a
-//! Google sign-in by spawning the Antigravity agent with that Account's
-//! `GEMINI_HOME`. The client then calls `authenticate_agent` with
-//! `oauth-personal` or `oauth-business`. No secret is logged.
+//! Google sign-in by spawning the Antigravity agent in that Account's home.
+//! The client then calls `authenticate_agent` with `oauth-personal`. No
+//! secret is logged.
 
 use super::*;
 use crate::acp::config::AgentConfig;
@@ -51,6 +51,7 @@ pub(super) struct SetAntigravityAutoSwitchPayload {
 pub(super) struct SetAntigravityResumePayload {
     session_id: String,
     /// Epoch milliseconds; `null` cancels the chat's scheduled resume.
+    #[serde(default, deserialize_with = "crate::acp::limit_runtime::resume_at")]
     at: Option<u64>,
 }
 
@@ -77,14 +78,58 @@ pub(super) struct RenameAntigravityAccountPayload {
 #[serde(rename_all = "camelCase")]
 pub(super) struct StartAntigravityAccountLoginPayload {
     account_id: String,
-    config: AgentConfig,
+    /// Absent: the host uses the agent it has.
+    #[serde(default)]
+    config: Option<AgentConfig>,
+    /// Ask for the sign-in with a pasted code.
+    #[serde(default)]
+    link: bool,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct CheckAntigravityUsagePayload {
     account_id: String,
-    config: AgentConfig,
+    /// Absent: the host uses the agent it has.
+    #[serde(default)]
+    config: Option<AgentConfig>,
+}
+
+/// The config to start, validated. The error is the reply to send.
+async fn agent_config(
+    id: &str,
+    config: Option<AgentConfig>,
+    acp: &AcpManager,
+) -> Result<AgentConfig, Box<WsReply>> {
+    let mut config = acp
+        .antigravity_agent()
+        .agent_config(config)
+        .await
+        .map_err(|error| Box::new(WsReply::err(id.to_string(), WsErrorCode::Unsupported, error)))?;
+    crate::acp::config::validate_spawn_config(&mut config)
+        .map_err(|error| Box::new(acp_err_to_reply(id.to_string(), error)))?;
+    Ok(config)
+}
+
+/// Add `limitedUntil` (epoch ms) to each account whose limit still holds.
+fn mark_limited(
+    snapshot: &mut Value,
+    limited: &std::collections::HashMap<String, std::time::SystemTime>,
+    now: std::time::SystemTime,
+) {
+    let accounts = snapshot.get_mut("accounts").and_then(Value::as_array_mut);
+    for account in accounts.into_iter().flatten() {
+        let until = account
+            .get("id")
+            .and_then(Value::as_str)
+            .and_then(|id| limited.get(id))
+            .filter(|until| **until > now)
+            .and_then(|until| until.duration_since(std::time::UNIX_EPOCH).ok())
+            .and_then(|since| u64::try_from(since.as_millis()).ok());
+        if let Some(until) = until {
+            account["limitedUntil"] = json!(until);
+        }
+    }
 }
 
 pub(super) fn handle_list_antigravity_usage(id: String, acp: &Arc<AcpManager>) -> WsReply {
@@ -102,7 +147,7 @@ pub(super) async fn handle_check_antigravity_usage(
     payload: &Value,
     acp: &Arc<AcpManager>,
 ) -> WsReply {
-    let mut parsed: CheckAntigravityUsagePayload = match serde_json::from_value(payload.clone()) {
+    let parsed: CheckAntigravityUsagePayload = match serde_json::from_value(payload.clone()) {
         Ok(parsed) => parsed,
         Err(error) => {
             return WsReply::err(
@@ -114,15 +159,12 @@ pub(super) async fn handle_check_antigravity_usage(
             )
         }
     };
-    if let Err(error) = crate::acp::config::validate_spawn_config(&mut parsed.config) {
-        return acp_err_to_reply(id, error);
-    }
-    match crate::acp::antigravity_agent::check_antigravity_usage(
-        acp,
-        &parsed.account_id,
-        parsed.config,
-    )
-    .await
+    let config = match agent_config(&id, parsed.config, acp).await {
+        Ok(config) => config,
+        Err(reply) => return *reply,
+    };
+    match crate::acp::antigravity_agent::check_antigravity_usage(acp, &parsed.account_id, config)
+        .await
     {
         Ok(usage) => ok_with_payload(id, &json!({ "usage": usage })),
         Err(error) => {
@@ -132,10 +174,18 @@ pub(super) async fn handle_check_antigravity_usage(
     }
 }
 
-/// `list_antigravity_accounts` → the secret-free Account snapshot.
+/// `list_antigravity_accounts` → the secret-free Account snapshot, with
+/// `limitedUntil` on each account at a limit.
 pub(super) async fn handle_list_antigravity_accounts(id: String, acp: &Arc<AcpManager>) -> WsReply {
     match acp.antigravity_agent().accounts_snapshot().await {
-        Ok(snapshot) => ok_with_payload(id, &snapshot),
+        Ok(snapshot) => {
+            let mut reply = ok_with_payload(id, &snapshot);
+            if let (Some(limit), Some(payload)) = (acp.antigravity_limit(), reply.payload.as_mut())
+            {
+                mark_limited(payload, &limit.limited_until(), std::time::SystemTime::now());
+            }
+            reply
+        }
         Err(error) => {
             warn!(error = %error, "list_antigravity_accounts failed");
             WsReply::err(id, WsErrorCode::Unsupported, error)
@@ -305,7 +355,7 @@ pub(super) async fn handle_set_antigravity_resume(
 }
 
 /// `set_antigravity_auto_switch { enabled }` → `{}`. On, a chat at its
-/// Account's limit continues on the signed-in Account with the most room.
+/// Account's limit continues on another signed-in Account.
 pub(super) async fn handle_set_antigravity_auto_switch(
     id: String,
     payload: &Value,
@@ -418,6 +468,7 @@ pub(super) async fn handle_remove_antigravity_account(
     let service = acp.antigravity_agent();
     match service.remove_account(&profile_id).await {
         Ok(moved) => {
+            acp.forget_antigravity_limits(&profile_id);
             info!(
                 projects = moved.moved_project_ids.len(),
                 chats = moved.moved_chat_ids.len(),
@@ -445,16 +496,17 @@ pub(super) async fn handle_remove_antigravity_account(
     }
 }
 
-/// `start_antigravity_account_login { accountId, config }` → the spawn outcome of an
-/// agent whose `GEMINI_HOME` is that Account. The client authenticates it with
-/// `oauth-personal` or `oauth-business`.
+/// `start_antigravity_account_login { accountId, config?, link? }` → the spawn
+/// outcome of an agent in that Account's home. The client authenticates it
+/// with `oauth-personal`. `link: true` in the reply means that sign-in asks
+/// for a pasted code.
 pub(super) async fn handle_start_antigravity_account_login(
     id: String,
     payload: &Value,
     acp: &Arc<AcpManager>,
     command_id: Option<String>,
 ) -> WsReply {
-    let mut parsed: StartAntigravityAccountLoginPayload = match serde_json::from_value(payload.clone()) {
+    let parsed: StartAntigravityAccountLoginPayload = match serde_json::from_value(payload.clone()) {
         Ok(parsed) => parsed,
         Err(error) => {
             return WsReply::err(
@@ -466,16 +518,21 @@ pub(super) async fn handle_start_antigravity_account_login(
             )
         }
     };
-    if let Err(error) = crate::acp::config::validate_spawn_config(&mut parsed.config) {
-        return acp_err_to_reply(id, error);
-    }
+    let config = match agent_config(&id, parsed.config, acp).await {
+        Ok(config) => config,
+        Err(reply) => return *reply,
+    };
     match acp
-        .spawn_antigravity_sign_in(parsed.config, &parsed.account_id, command_id)
+        .spawn_antigravity_sign_in(config, &parsed.account_id, command_id, parsed.link)
         .await
     {
-        Ok(outcome) => {
-            info!("Antigravity profile sign-in spawn started over ws");
-            ok_with_payload(id, &outcome)
+        Ok((outcome, link)) => {
+            info!(link, "Antigravity profile sign-in spawn started over ws");
+            let mut reply = ok_with_payload(id, &outcome);
+            if let (true, Some(payload)) = (link, reply.payload.as_mut()) {
+                payload["link"] = json!(true);
+            }
+            reply
         }
         Err(error) => {
             warn!("start_antigravity_account_login failed");

@@ -34,16 +34,92 @@ fn a_worker_chat_uses_another_account_only_with_the_users_consent() {
     );
     let follows = |reason| Ok(AccountPick::FollowsProject(reason));
     let cases: [Case<'_>; 10] = [
-        ("unmanaged caller, auto", None, true, &auto, Some("spare"), follows(FollowReason::Unmanaged)),
-        ("unmanaged caller, named", None, true, &spare, Some("spare"), follows(FollowReason::Unmanaged)),
-        ("switching off, auto", codex, false, &auto, Some("spare"), follows(FollowReason::AutoSwitchOff(Provider::Codex))),
-        ("switching off, named", codex, false, &spare, Some("spare"), follows(FollowReason::AutoSwitchOff(Provider::Codex))),
-        ("auto takes the roomiest", codex, true, &auto, Some("spare"), Ok(AccountPick::Pinned(Provider::Codex, "spare".to_string()))),
-        ("claude caller, auto", Some(Provider::Claude), true, &auto, Some("spare"), Ok(AccountPick::Pinned(Provider::Claude, "spare".to_string()))),
-        ("auto with no room", codex, true, &auto, None, follows(FollowReason::NoRoom(Provider::Codex))),
-        ("named and ready", codex, true, &spare, None, Ok(AccountPick::Pinned(Provider::Codex, "spare".to_string()))),
-        ("named, signed out", codex, true, &out, Some("spare"), Err(WorkerChatError::AccountNotReady(Provider::Codex, "out".to_string()))),
-        ("named, unknown", codex, true, &gone, Some("spare"), Err(WorkerChatError::UnknownAccount(Provider::Codex, "gone".to_string()))),
+        (
+            "unmanaged caller, auto",
+            None,
+            true,
+            &auto,
+            Some("spare"),
+            follows(FollowReason::Unmanaged),
+        ),
+        (
+            "unmanaged caller, named",
+            None,
+            true,
+            &spare,
+            Some("spare"),
+            follows(FollowReason::Unmanaged),
+        ),
+        (
+            "switching off, auto",
+            codex,
+            false,
+            &auto,
+            Some("spare"),
+            follows(FollowReason::AutoSwitchOff(Provider::Codex)),
+        ),
+        (
+            "switching off, named",
+            codex,
+            false,
+            &spare,
+            Some("spare"),
+            follows(FollowReason::AutoSwitchOff(Provider::Codex)),
+        ),
+        (
+            "auto takes the roomiest",
+            codex,
+            true,
+            &auto,
+            Some("spare"),
+            Ok(AccountPick::Pinned(Provider::Codex, "spare".to_string())),
+        ),
+        (
+            "claude caller, auto",
+            Some(Provider::Claude),
+            true,
+            &auto,
+            Some("spare"),
+            Ok(AccountPick::Pinned(Provider::Claude, "spare".to_string())),
+        ),
+        (
+            "auto with no room",
+            codex,
+            true,
+            &auto,
+            None,
+            follows(FollowReason::NoRoom(Provider::Codex)),
+        ),
+        (
+            "named and ready",
+            codex,
+            true,
+            &spare,
+            None,
+            Ok(AccountPick::Pinned(Provider::Codex, "spare".to_string())),
+        ),
+        (
+            "named, signed out",
+            codex,
+            true,
+            &out,
+            Some("spare"),
+            Err(WorkerChatError::AccountNotReady(
+                Provider::Codex,
+                "out".to_string(),
+            )),
+        ),
+        (
+            "named, unknown",
+            codex,
+            true,
+            &gone,
+            Some("spare"),
+            Err(WorkerChatError::UnknownAccount(
+                Provider::Codex,
+                "gone".to_string(),
+            )),
+        ),
     ];
     for (name, provider, auto_switch, choice, roomiest, expected) in cases {
         assert_eq!(
@@ -95,13 +171,37 @@ fn a_caller_is_managed_only_on_its_own_providers_account() {
         ))
     };
     let cases = [
-        ("acp-registry:claude-acp", on_account("acp-registry:claude-acp"), Some(Provider::Claude)),
-        ("acp-registry:codex-acp", on_account("acp-registry:codex-acp"), Some(Provider::Codex)),
-        ("acp-registry:antigravity-acp", on_account("acp-registry:antigravity-acp"), Some(Provider::Antigravity)),
+        (
+            "acp-registry:claude-acp",
+            on_account("acp-registry:claude-acp"),
+            Some(Provider::Claude),
+        ),
+        (
+            "acp-registry:codex-acp",
+            on_account("acp-registry:codex-acp"),
+            Some(Provider::Codex),
+        ),
+        (
+            "acp-registry:antigravity-acp",
+            on_account("acp-registry:antigravity-acp"),
+            Some(Provider::Antigravity),
+        ),
         ("another agent", on_account("acp-registry:gemini"), None),
-        ("claude on a fixed config dir", fixed("acp-registry:claude-acp"), None),
-        ("codex on a fixed home", fixed("acp-registry:codex-acp"), None),
-        ("antigravity on a fixed home", fixed("acp-registry:antigravity-acp"), None),
+        (
+            "claude on a fixed config dir",
+            fixed("acp-registry:claude-acp"),
+            None,
+        ),
+        (
+            "codex on a fixed home",
+            fixed("acp-registry:codex-acp"),
+            None,
+        ),
+        (
+            "antigravity on a fixed home",
+            fixed("acp-registry:antigravity-acp"),
+            None,
+        ),
     ];
     for (name, provider, expected) in cases {
         assert_eq!(provider, expected, "{name}");
@@ -142,8 +242,8 @@ fn a_worker_that_follows_its_project_is_told_why_naming_the_provider() {
 fn a_named_account_error_names_the_callers_provider() {
     assert_eq!(
         WorkerChatError::UnknownAccount(Provider::Antigravity, "a1".to_string()).message(),
-        "Troupe has no Antigravity account with ID a1. Pass \"auto\" to use the account with the \
-         most room."
+        "Troupe has no Antigravity account with ID a1. Pass \"auto\" to use this chat's \
+         account, or the least busy one when that account is at its limit."
     );
     assert_eq!(
         WorkerChatError::AccountNotReady(Provider::Codex, "x1".to_string()).message(),

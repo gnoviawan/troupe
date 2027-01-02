@@ -66,6 +66,9 @@ pub struct BrowserOpenRequestEvent {
     /// The agent opened `url` itself (Windows stderr sign-in links).
     #[serde(default)]
     pub agent_opened: Value,
+    /// The page shows an authorization code the user pastes back.
+    #[serde(default)]
+    pub paste_code: Value,
     #[serde(default)]
     pub agent_name: Value,
 }
@@ -618,6 +621,7 @@ impl State {
         let capture = EarlyBrowserOpen {
             url: url.to_owned(),
             agent_opened,
+            paste_code: event.paste_code == Value::Bool(true),
             agent_name,
         };
         if !self.agents.contains_key(agent_id) {
@@ -761,14 +765,18 @@ impl State {
 pub struct EarlyBrowserOpen {
     pub url: String,
     pub agent_opened: bool,
+    pub paste_code: bool,
     pub agent_name: Option<String>,
 }
 
-/// The `pendingSignIn` browser prompt: `agentOpened` and `agentName` only when set.
+/// The `pendingSignIn` browser prompt: `agentOpened`, `pasteCode` and `agentName` only when set.
 fn browser_prompt(capture: &EarlyBrowserOpen) -> Value {
     let mut prompt = json!({ "kind": "browser", "url": capture.url });
     if capture.agent_opened {
         prompt["agentOpened"] = json!(true);
+    }
+    if capture.paste_code {
+        prompt["pasteCode"] = json!(true);
     }
     if let Some(name) = &capture.agent_name {
         prompt["agentName"] = json!(name);

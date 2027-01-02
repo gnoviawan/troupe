@@ -50,6 +50,8 @@ pub struct Group {
     pub saving_auto: bool,
     /// Antigravity accounts whose "Check usage" round-trip is in flight.
     pub checking: BTreeSet<String>,
+    /// Antigravity usage reads still out when a check of the account finished, by account.
+    overtaken: BTreeMap<String, BTreeSet<u64>>,
     /// How many list reads went out.
     pub list_asked: u64,
     /// Chat picks the host applied, as (list reads out at the ack, chat, Account or `None`
@@ -79,6 +81,53 @@ impl Group {
             if self.usage.get(&id).is_none_or(|held| at(&read) >= at(held)) {
                 self.usage.insert(id, read);
             }
+        }
+        self.settle_usage(now_ms);
+    }
+
+    /// Takes an Antigravity check's reading. Usage reads still out (`out`) went out before it.
+    fn take_checked_usage(&mut self, mut read: Value, out: BTreeSet<u64>, now_ms: f64) {
+        if let Some(id) = read["accountId"].as_str() {
+            self.overtaken.insert(id.to_owned(), out);
+        }
+        rules::prepare_antigravity_usage(&mut read);
+        self.take_usage(std::iter::once(read), now_ms);
+    }
+
+    /// The accounts whose check finished after the usage read now answered went out. That
+    /// read is the recorded one no longer in `out`.
+    fn overtaken_accounts(&mut self, out: &BTreeSet<u64>) -> BTreeSet<String> {
+        let mut ids = BTreeSet::new();
+        self.overtaken.retain(|id, calls| {
+            let before = calls.len();
+            calls.retain(|call| out.contains(call));
+            if calls.len() < before {
+                ids.insert(id.clone());
+            }
+            !calls.is_empty()
+        });
+        ids
+    }
+
+    /// Takes an Antigravity usage list. The host forgets a reading at a new sign-in or a
+    /// restart and then lists `not_checked` with no time: that replaces the reading held,
+    /// unless a check of the account runs or finished after this list was asked for.
+    fn take_listed_usage(&mut self, reads: Vec<Value>, overtaken: &BTreeSet<String>, now_ms: f64) {
+        for mut read in reads {
+            let id = read["accountId"].as_str().unwrap_or_default().to_owned();
+            if read["status"] == "not_checked"
+                && read["checkedAt"].as_f64().unwrap_or(0.0) == 0.0
+                && self.usage.get(&id).is_some_and(|held| held["status"] != "not_checked")
+            {
+                if self.checking.contains(&id) || overtaken.contains(&id) {
+                    log::info!("[antigravity-usage] kept a check newer than the usage list");
+                } else {
+                    log::info!("[antigravity-usage] the host dropped a reading; dropping it here");
+                    self.usage.remove(&id);
+                }
+            }
+            rules::prepare_antigravity_usage(&mut read);
+            self.take_usage(std::iter::once(read), now_ms);
         }
         self.settle_usage(now_ms);
     }
@@ -136,6 +185,7 @@ pub struct AccountsUi {
     /// True only while the model settles a failed account sign-in: its refusal
     /// belongs in the sign-in dialog, not the composer's send-failure toast.
     pub auth_rejection: bool,
+    pub(crate) sign_ins: crate::settings_accounts_dialogs::SignInBook,
 }
 
 /// A Codex or Antigravity sign-in as the user moves through it (`CodexSignInRun`
@@ -152,6 +202,7 @@ pub struct AgentSignIn {
     pub started: bool,
     /// Why the last attempt failed, back at the method pick.
     pub error: Option<String>,
+    pub run: crate::settings_accounts_dialogs::Run,
 }
 
 impl AgentSignIn {
@@ -162,6 +213,7 @@ impl AgentSignIn {
             agent_id: None,
             started: false,
             error: None,
+            run: Default::default(),
         }
     }
 
@@ -180,10 +232,13 @@ pub enum AccountsCall {
     Default(Target, Vec<String>),
     AutoSwitch(Provider),
     Rename(Target),
-    Remove(Target),
+    /// `remove_*_account` and the follower projects captured before it.
+    Remove(Target, Vec<String>),
     Add(Provider),
-    /// `start_*_account_login` for the target and picked method.
-    LoginStart(Target, String),
+    /// `start_*_account_login` for the target and the attempt's number.
+    LoginStart(Target, u64),
+    /// `logout_agent` before a new sign-in, for the attempt's number.
+    Logout(u64),
     LinkStart(String),
     LinkFinish(String),
     /// `claude_account_login` for an Account id: the browser sign-in on a local host.
@@ -245,7 +300,8 @@ pub(crate) fn kind(p: Provider, act: Act) -> WsRequestType {
     }
 }
 
-/// `CODEX_SIGN_IN_METHODS` and `ANTIGRAVITY_SIGN_IN_METHODS`.
+/// `CODEX_SIGN_IN_METHODS` and the Antigravity methods. `offered_sign_in_methods` decides
+/// whether `oauth-business` shows.
 pub(crate) fn sign_in_methods(p: Provider) -> &'static [(&'static str, &'static str)] {
     match p {
         Provider::Codex => &[
@@ -253,7 +309,7 @@ pub(crate) fn sign_in_methods(p: Provider) -> &'static [(&'static str, &'static 
             ("chat-gpt-device-code", "Use a device code"),
         ],
         Provider::Antigravity => &[
-            ("oauth-personal", "Log in with Google"),
+            ("oauth-personal", "Continue with Google"),
             ("oauth-business", "Log in with Gemini Enterprise"),
         ],
         Provider::Claude => &[],
@@ -277,6 +333,12 @@ pub(crate) fn sign_in_config_id(p: Provider) -> &'static str {
 }
 
 impl State {
+    /// The Antigravity usage reads still out.
+    fn antigravity_usage_out(&self) -> BTreeSet<u64> {
+        let asked = Pending::Accounts(AccountsCall::Usage(Provider::Antigravity));
+        self.session.sync.pending.iter().filter(|(_, p)| **p == asked).map(|(call, _)| *call).collect()
+    }
+
     pub(crate) fn account_group(&self, p: Provider) -> &Group {
         &self.accounts_ui.groups[index(p)]
     }
@@ -294,6 +356,7 @@ impl State {
             self.accounts_usage(p, false);
         }
         self.token_usage_read();
+        self.accounts_load_catalog();
     }
 
     pub(crate) fn accounts_reload(&mut self, p: Provider) {
@@ -332,24 +395,16 @@ impl State {
         if self.account_group(p).checking.contains(&id) {
             return;
         }
-        let name = usage::account_name(self.account_group(p).snapshot.as_ref(), &id);
-        let config = match self.provider_sign_in_config(p) {
-            Ok(config) => config,
-            Err(message) => {
-                self.toasts.push(
-                    self.now,
-                    ToastKind::Error,
-                    format!("Could not check the usage of {name}: {message}"),
-                    None,
-                );
-                return;
-            }
-        };
+        // Without a saved config the host finds the installed agent itself.
+        let mut payload = json!({ "accountId": id });
+        if let Ok(config) = self.provider_sign_in_config(p) {
+            payload["config"] = config;
+        }
         self.account_group_mut(p).checking.insert(id.clone());
         log::info!("[antigravity-usage] check started");
         self.command(
             WsRequestType::CheckAntigravityUsage,
-            json!({ "accountId": id, "config": config }),
+            payload,
             Pending::Accounts(AccountsCall::CheckUsage(id)),
         );
     }
@@ -361,8 +416,7 @@ impl State {
         let page = self.overlays.is_open(crate::settings_view::APP) && self.settings_page().id == PAGE;
         let composers = self.composer_providers();
         let shown = if page { Provider::ALL.to_vec() } else { composers.clone() };
-        let mut wake: Option<f64> = None;
-        let mut settled = false;
+        let (mut settled, mut wake) = self.accounts_sign_in_tick(now);
         for p in Provider::ALL {
             // The composers' own tick tries their lists again; the page has the others.
             let retry = self.account_group(p).list_retry.filter(|_| page && !composers.contains(&p));
@@ -509,10 +563,11 @@ impl State {
         }
         log::info!("[settings.Accounts] {} remove", target.provider.id());
         self.accounts_ui.remove_busy = true;
+        let followers = self.followers_of_removed(&target);
         self.call(
             kind(target.provider, Act::Remove),
             json!({ "accountId": target.id }),
-            Pending::Accounts(AccountsCall::Remove(target)),
+            Pending::Accounts(AccountsCall::Remove(target, followers)),
         );
     }
 
@@ -547,8 +602,12 @@ impl State {
                         self.sync_own_account_chats();
                         // Only a list that arrived settles a saved pick; a failed read keeps it.
                         self.project_accounts_listed(p, seq);
+                        self.accounts_sign_in_listed(p, seq, true);
                     }
-                    Ok(None) => g.error = Some("The host sent no account list".into()),
+                    Ok(None) => {
+                        g.error = Some("The host sent no account list".into());
+                        self.accounts_sign_in_listed(p, seq, false);
+                    }
                     Err(e) => {
                         log::warn!(
                             "[{}Accounts.list] {} account list failed: {}",
@@ -557,12 +616,15 @@ impl State {
                             e.code
                         );
                         g.error = Some(e.message);
+                        self.accounts_sign_in_listed(p, seq, false);
                     }
                 }
             }
             AccountsCall::Usage(p) => {
                 let now = self.now;
+                let out = if p == Provider::Antigravity { self.antigravity_usage_out() } else { BTreeSet::new() };
                 let g = self.account_group_mut(p);
+                let overtaken = g.overtaken_accounts(&out);
                 g.refreshing = false;
                 g.usage_failures = if matches!(result, Ok(Some(_))) { 0 } else { g.usage_failures + 1 };
                 // With nothing to show yet, five minutes is too long to wait.
@@ -579,7 +641,11 @@ impl State {
                         // in the list held here, and its reading stays.
                         let listed = |id: &str| g.snapshot.as_ref().is_some_and(|s| model::settings::account_chip::find_account(s, id).is_some());
                         g.usage.retain(|id, _| listed(id) || reads.iter().any(|u| u["accountId"] == json!(id)));
-                        g.take_usage(reads.into_iter(), crate::ids::now_ms());
+                        if p == Provider::Antigravity {
+                            g.take_listed_usage(reads, &overtaken, crate::ids::now_ms());
+                        } else {
+                            g.take_usage(reads.into_iter(), crate::ids::now_ms());
+                        }
                     }
                     Ok(None) => log::warn!("[{}Accounts.usage] the host sent no usage", p.id()),
                     Err(e) => log::warn!("[{}Accounts.usage] usage read failed: {}", p.id(), e.code),
@@ -596,9 +662,9 @@ impl State {
                 );
                 match result {
                     Ok(Some(mut reply)) => {
-                        let read = std::iter::once(reply["usage"].take());
+                        let out = self.antigravity_usage_out();
                         self.account_group_mut(Provider::Antigravity)
-                            .take_usage(read, crate::ids::now_ms());
+                            .take_checked_usage(reply["usage"].take(), out, crate::ids::now_ms());
                     }
                     Ok(None) => {
                         self.toasts.push(
@@ -676,18 +742,11 @@ impl State {
                     Err(e) => self.accounts_ui.rename_error = Some(e.message),
                 }
             }
-            AccountsCall::Remove(target) => {
+            AccountsCall::Remove(target, followers) => {
                 self.accounts_ui.remove_busy = false;
                 match result {
                     Ok(reply) => {
-                        let moved = reply
-                            .as_ref()
-                            .and_then(|r| r["movedProjectIds"].as_array())
-                            .map_or(0, Vec::len);
-                        log::info!(
-                            "[settings.Accounts] {} account removed; {moved} projects moved",
-                            target.provider.id()
-                        );
+                        self.accounts_removed(&target, followers, reply.as_ref());
                         self.accounts_ui.removing = None;
                         self.accounts_reload(target.provider);
                         self.toasts.push(
@@ -1238,6 +1297,9 @@ fn account_row(
 #[path = "settings_accounts_usage.rs"]
 mod usage;
 pub use usage::page;
+
+#[path = "settings_accounts_remove.rs"]
+mod remove;
 
 #[cfg(test)]
 #[path = "settings_accounts_tests.rs"]

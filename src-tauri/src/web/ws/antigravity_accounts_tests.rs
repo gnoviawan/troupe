@@ -406,3 +406,78 @@ async fn starting_a_sign_in_drops_the_tier_and_the_last_check_of_that_account() 
     assert_eq!(usage[1]["planType"], Value::Null);
     assert_eq!(usage[0]["planType"], "Google AI Ultra");
 }
+
+#[test]
+fn a_resume_payload_takes_a_whole_float_time() {
+    let parse = |payload: serde_json::Value| {
+        serde_json::from_value::<SetAntigravityResumePayload>(payload).map(|parsed| parsed.at)
+    };
+    assert_eq!(
+        parse(serde_json::json!({ "sessionId": "s", "at": 1_800_000_000_000.0_f64 })).unwrap(),
+        Some(1_800_000_000_000)
+    );
+    assert_eq!(parse(json!({ "sessionId": "s" })).unwrap(), None);
+    assert_eq!(
+        parse(serde_json::json!({ "sessionId": "s", "at": null })).unwrap(),
+        None
+    );
+}
+
+#[tokio::test]
+async fn the_list_names_active_limits_until_the_account_is_removed() {
+    use std::time::{Duration, UNIX_EPOCH};
+    let (_root, acp) = manager_with_account(&[]);
+    let (limit, _inbox) = crate::acp::antigravity_limit::AntigravityLimitHandle::channel();
+    limit.mark_limited_for_test("ab12", UNIX_EPOCH + Duration::from_secs(4_000_000_000));
+    limit.mark_limited_for_test("default", UNIX_EPOCH + Duration::from_secs(1));
+    acp.set_antigravity_limit(limit.clone());
+
+    let listed = handle_list_antigravity_accounts("1".into(), &acp).await;
+    let accounts = listed.payload.unwrap()["accounts"].clone();
+    assert!(accounts[0].get("limitedUntil").is_none());
+    assert_eq!(accounts[1]["limitedUntil"].as_u64(), Some(4_000_000_000_000));
+
+    handle_remove_antigravity_account("2".into(), &json!({ "accountId": "ab12" }), &acp).await;
+    assert!(!limit.limited_until().contains_key("ab12"));
+}
+
+#[tokio::test]
+async fn a_request_without_a_config_says_when_no_agent_is_installed() {
+    let (_root, acp) = manager_with_account(&[]);
+    let payload = json!({ "accountId": "ab12" });
+    let login = handle_start_antigravity_account_login("1".into(), &payload, &acp, None).await;
+    let check = handle_check_antigravity_usage("2".into(), &payload, &acp).await;
+    for reply in [login, check] {
+        let message = reply.err.unwrap().message;
+        assert!(
+            message.starts_with("The Antigravity agent is not installed"),
+            "{message}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_host_finds_its_agent_and_offers_the_code_flow() {
+    let root = tempfile::tempdir().unwrap();
+    if crate::acp::antigravity_agent::runtime::tests::fake_cli(root.path()).is_none() {
+        return;
+    }
+    let service = AntigravityAgentService::with_runtime_for_test(root.path());
+    let acp = Arc::new(AcpManager::new(vec![]).with_antigravity_agent(Arc::new(service)));
+    for link in [true, false] {
+        let payload = json!({ "accountId": "default", "link": link });
+        let reply = handle_start_antigravity_account_login(
+            "1".into(),
+            &payload,
+            &acp,
+            Some(format!("c{link}")),
+        )
+        .await
+        .payload
+        .unwrap();
+        assert_eq!(reply.get("link").and_then(Value::as_bool), link.then_some(true));
+        let kill = json!({ "agentId": reply["agentId"], "cancelSignIn": true });
+        assert!(handle_kill_agent("2".into(), &kill, &acp).await.ok);
+    }
+}

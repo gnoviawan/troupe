@@ -20,15 +20,21 @@ fn parse_agy_version_rejects_garbage_and_empty() {
 }
 
 #[test]
-fn acp_floor_accepts_1_5_and_later() {
-    assert!(is_agy_with_acp("1.5.0"));
+fn acp_floor_accepts_1_5_32_and_later() {
+    assert!(is_agy_with_acp("1.5.32"));
+    assert!(is_agy_with_acp("v1.5.33"));
+    assert!(is_agy_with_acp("1.6.0"));
     assert!(is_agy_with_acp("1.6.3"));
     assert!(is_agy_with_acp("v2.0.0"));
     assert!(is_agy_with_acp("agy 2.1.0\n"));
 }
 
 #[test]
-fn acp_floor_rejects_pre_1_5() {
+fn acp_floor_rejects_pre_1_5_32() {
+    assert!(!is_agy_with_acp("1.5.31"));
+    assert!(!is_agy_with_acp("v1.5.9"));
+    assert!(!is_agy_with_acp("1.5.0"));
+    assert!(!is_agy_with_acp("1.5"));
     assert!(!is_agy_with_acp("1.4.9"));
     assert!(!is_agy_with_acp("v1.4.9"));
     assert!(!is_agy_with_acp("1.0.0"));
@@ -37,7 +43,7 @@ fn acp_floor_rejects_pre_1_5() {
 
 #[test]
 fn parse_scans_multi_line_output_for_a_version_token() {
-    assert!(is_agy_with_acp("Antigravity CLI\n1.5.0\n"));
+    assert!(is_agy_with_acp("Antigravity CLI\n1.5.32\n"));
     assert_eq!(
         parse_agy_version("Antigravity CLI\nversion v1.5.0\n"),
         Some((1, 5, 0))

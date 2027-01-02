@@ -351,24 +351,62 @@ pub fn claude_others(usage: Option<&Value>) -> Vec<Meter> {
         .collect()
 }
 
+/// The mark [`prepare_antigravity_usage`] leaves on a reading this client took from a host.
+const SAYS_USED: &str = "metersSayUsed";
+
+/// An Antigravity bucket's name without the trailing " Remaining" older hosts send: the
+/// number beside it is the share used.
+fn without_remaining(label: &str) -> &str {
+    const SUFFIX: &str = " remaining";
+    let trimmed = label.trim_end();
+    let Some(at) = trimmed.len().checked_sub(SUFFIX.len()) else { return label };
+    match trimmed.get(at..) {
+        Some(tail) if tail.eq_ignore_ascii_case(SUFFIX) && !trimmed[..at].trim().is_empty() => trimmed[..at].trim_end(),
+        _ => label,
+    }
+}
+
+/// Readies an Antigravity usage reading from a host for display: its labels lose a trailing
+/// " Remaining", and its [`meters`] say that their number is the share used.
+pub fn prepare_antigravity_usage(usage: &mut Value) {
+    let Some(windows) = usage.get_mut("windows").and_then(Value::as_array_mut).filter(|w| !w.is_empty()) else { return };
+    for w in windows {
+        let Some(label) = w.get_mut("label") else { continue };
+        let Some(old) = label.as_str() else { continue };
+        let short = without_remaining(old);
+        if short.len() != old.len() {
+            *label = Value::from(short);
+        }
+    }
+    usage[SAYS_USED] = Value::Bool(true);
+}
+
 /// The meters of a Codex or Antigravity row, in the host's order.
 #[must_use]
 pub fn meters(provider: Provider, usage: Option<&Value>) -> Vec<Meter> {
+    let says_used = provider == Provider::Antigravity && usage.and_then(|u| u.get(SAYS_USED)).and_then(Value::as_bool) == Some(true);
     windows(usage)
         .into_iter()
         .map(|w| {
-            let label = match provider {
+            let percent = percent_of(w).round();
+            let mut label = match provider {
                 Provider::Codex => codex_window_label(w.get("kind").and_then(Value::as_str).unwrap_or_default()).to_owned(),
-                Provider::Antigravity => w
-                    .get("label")
-                    .and_then(Value::as_str)
-                    .filter(|l| !l.is_empty())
-                    .or_else(|| w.get("modelId").and_then(Value::as_str))
-                    .unwrap_or_default()
-                    .to_owned(),
+                Provider::Antigravity => without_remaining(
+                    w.get("label")
+                        .and_then(Value::as_str)
+                        .filter(|l| !l.is_empty())
+                        .or_else(|| w.get("modelId").and_then(Value::as_str))
+                        .unwrap_or_default(),
+                )
+                .to_owned(),
                 Provider::Claude => claude_meter(w).label,
             };
-            Meter { label, percent: percent_of(w).round(), resets_at: reset_of(w), length_mins: length_of(w) }
+            // In front, so a narrow row that cuts the label's end keeps it. A full meter says
+            // "limit reached" after its label.
+            if says_used && !label.is_empty() && usage_tone(percent) != UsageTone::Critical {
+                label.insert_str(0, "Used: ");
+            }
+            Meter { label, percent, resets_at: reset_of(w), length_mins: length_of(w) }
         })
         .collect()
 }

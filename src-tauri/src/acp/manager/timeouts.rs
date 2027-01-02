@@ -21,10 +21,11 @@ use super::*;
 // diagnostic backstop. On either idle or hard timeout → cancel +
 // `CANCEL_GRACE` → an `agent_error` and a `timeout` terminator for the turn.
 
-/// `initialize` budget for Antigravity's `agy_acp_server`. Its process start
+/// `initialize` budget for Antigravity's old `agy_acp_server`. Its process start
 /// (a bundled Python runtime) alone took 27-29s on a user's Windows machine
 /// and 10-21s on a GitHub Windows runner, more when Troupe starts it for a
-/// chat, the model list and a sign-in at the same time.
+/// chat, the model list and a sign-in at the same time. `agy acp` answers in
+/// well under a second and keeps the default.
 const ANTIGRAVITY_INIT_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// `initialize` budget for codex-acp. The 2.x adapter starts the bundled
@@ -47,9 +48,7 @@ pub(super) fn initialize_timeout(config: &AgentConfig) -> Duration {
         .filter(|secs: &u64| *secs > 0)
         .map(Duration::from_secs)
         .unwrap_or_else(|| {
-            if config.config_id.as_deref()
-                == Some(crate::acp::antigravity_agent::ANTIGRAVITY_ACP_CONFIG_ID)
-            {
+            if is_old_antigravity_server(config) {
                 ANTIGRAVITY_INIT_TIMEOUT
             } else if config.config_id.as_deref()
                 == Some(crate::acp::codex_agent::CODEX_ACP_CONFIG_ID)
@@ -65,18 +64,28 @@ pub(super) fn initialize_timeout(config: &AgentConfig) -> Duration {
         })
 }
 
-/// Exit grace for Antigravity. Its Windows build is a PyInstaller one-file
+/// Exit grace for Antigravity's old server. Its Windows build is a PyInstaller one-file
 /// bundle: every start unpacks ~143 MB into `%TEMP%\_MEI*`, and the launcher
 /// removes that folder only when it exits on its own, 2.6-3.6s after stdin EOF
 /// on a GitHub Windows runner. A tree kill inside that window leaves the
 /// folder behind on every spawn and every failed start.
 const ANTIGRAVITY_EXIT_GRACE: Duration = Duration::from_secs(8);
 
+/// Exit grace for `agy acp`, which exits 0.1-1.5s after stdin EOF.
+const ANTIGRAVITY_CLI_EXIT_GRACE: Duration = Duration::from_secs(3);
+
+/// Whether `config` starts Antigravity's standalone `agy_acp_server`.
+fn is_old_antigravity_server(config: &AgentConfig) -> bool {
+    config.config_id.as_deref() == Some(crate::acp::antigravity_agent::ANTIGRAVITY_ACP_CONFIG_ID)
+        && !crate::acp::antigravity_cli::is_cli_launch(config)
+}
+
 /// How long `config`'s agent may take to exit after its protocol ends before
 /// its process tree is terminated.
 pub(super) fn agent_exit_grace(config: &AgentConfig) -> Duration {
-    if config.config_id.as_deref() == Some(crate::acp::antigravity_agent::ANTIGRAVITY_ACP_CONFIG_ID)
-    {
+    if crate::acp::antigravity_cli::is_cli_launch(config) {
+        ANTIGRAVITY_CLI_EXIT_GRACE
+    } else if is_old_antigravity_server(config) {
         ANTIGRAVITY_EXIT_GRACE
     } else {
         crate::acp::agent_process::SHUTDOWN_GRACE_PERIOD
@@ -377,3 +386,7 @@ where
         }
     }
 }
+
+#[cfg(test)]
+#[path = "timeouts_tests.rs"]
+mod tests;

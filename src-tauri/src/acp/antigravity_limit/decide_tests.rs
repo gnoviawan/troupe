@@ -6,7 +6,6 @@ use super::{
     ResumePlan,
 };
 use crate::acp::antigravity_accounts::{AntigravityAccountView, AntigravityAccountsSnapshot};
-use crate::acp::limit_runtime::roomiest_account;
 
 fn at(secs: u64) -> SystemTime {
     UNIX_EPOCH + Duration::from_secs(secs)
@@ -126,7 +125,7 @@ fn the_signed_in_accounts_rank_in_list_order() {
 }
 
 #[test]
-fn a_new_chat_takes_the_first_signed_in_account_not_at_a_limit() {
+fn a_worker_chat_prefers_its_callers_account_then_the_least_loaded() {
     let now = at(1_000);
     let snapshot = snapshot_of(vec![
         account("default", Some(false)),
@@ -135,25 +134,69 @@ fn a_new_chat_takes_the_first_signed_in_account_not_at_a_limit() {
         account("side", Some(true)),
     ]);
     let all = candidates(&snapshot, None);
+    let load = HashMap::from([
+        ("work".to_string(), 3),
+        ("spare".to_string(), 2),
+        ("side".to_string(), 1),
+    ]);
+    let pick = |caller, limited: &HashMap<String, SystemTime>, now| {
+        super::worker_account(&all, Some(caller), limited, &load, now)
+    };
+    assert_eq!(pick("work", &HashMap::new(), now), Some("work".to_string()));
     assert_eq!(
-        roomiest_account(&all, &HashMap::new(), now),
-        Some("work".to_string())
+        pick("default", &HashMap::new(), now),
+        Some("side".to_string())
     );
     let work_limited = HashMap::from([("work".to_string(), at(9_000))]);
+    assert_eq!(pick("work", &work_limited, now), Some("side".to_string()));
     assert_eq!(
-        roomiest_account(&all, &work_limited, now),
-        Some("spare".to_string())
+        pick("work", &work_limited, at(9_000)),
+        Some("work".to_string())
     );
     assert_eq!(
-        roomiest_account(&all, &work_limited, at(9_000)),
-        Some("work".to_string())
+        super::worker_account(&all, Some("work"), &work_limited, &HashMap::new(), now),
+        Some("spare".to_string()),
+        "a tie keeps list order"
     );
     let all_limited = HashMap::from([
         ("work".to_string(), at(9_000)),
         ("spare".to_string(), at(9_000)),
         ("side".to_string(), at(9_000)),
     ]);
-    assert_eq!(roomiest_account(&all, &all_limited, now), None);
+    assert_eq!(pick("work", &all_limited, now), None);
+}
+
+#[test]
+fn a_past_reset_is_unknown_and_a_near_one_waits_the_minimum() {
+    let now = at(1_000);
+    let wait = Duration::from_secs(60);
+    let decide_at = |resets_at| {
+        super::decide_waiting(
+            &LimitContext {
+                agent_account: "work",
+                chat_account: "work",
+                auto_switch: true,
+                candidates: &[],
+                limited_until: &HashMap::new(),
+                resets_at: Some(resets_at),
+                now,
+            },
+            wait,
+        )
+    };
+    let unknown = LimitDecision::Ignore {
+        reason: IgnoreReason::NoRoom,
+    };
+    assert_eq!(decide_at(at(0)), unknown);
+    assert_eq!(decide_at(now), unknown);
+    assert_eq!(
+        decide_at(at(1_005)),
+        LimitDecision::ResumeAt { at: at(1_060) }
+    );
+    assert_eq!(
+        decide_at(at(5_000)),
+        LimitDecision::ResumeAt { at: at(5_000) }
+    );
 }
 
 #[test]

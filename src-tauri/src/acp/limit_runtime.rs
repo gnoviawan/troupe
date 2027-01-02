@@ -1,7 +1,8 @@
 //! Shared pieces of the Claude, Codex and Antigravity limit supervisors: the
 //! turn clock, the set of accounts that just reached a limit, the roomiest
-//! account for a new chat, and moving one chat onto a new agent. Each
-//! supervisor keeps its own schedule and its own decision.
+//! account for a new chat, the resume time clients send, and moving one chat
+//! onto a new agent. Each supervisor keeps its own schedule and its own
+//! decision.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -92,6 +93,37 @@ pub(crate) fn roomiest_account(
     first_with_room(&rank_alternatives(candidates), limited_until, now).cloned()
 }
 
+/// The `at` of a `set_*_resume` request: epoch milliseconds as an integer or
+/// as a whole-number float (`1.8e12`), or `null`. Use with `#[serde(default)]`
+/// so a missing field stays `None`.
+pub(crate) fn resume_at<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<u64>, D::Error> {
+    use serde::de::{Error, Unexpected};
+    use serde::Deserialize;
+
+    let Some(number) = Option::<serde_json::Number>::deserialize(deserializer)? else {
+        return Ok(None);
+    };
+    if let Some(at) = number.as_u64() {
+        return Ok(Some(at));
+    }
+    let unexpected = if let Some(negative) = number.as_i64() {
+        Unexpected::Signed(negative)
+    } else {
+        let at = number.as_f64().unwrap_or(f64::NAN);
+        // 2^64 is the first float past `u64::MAX`.
+        if at.fract() == 0.0 && (0.0..18_446_744_073_709_551_616.0).contains(&at) {
+            return Ok(Some(at as u64));
+        }
+        Unexpected::Float(at)
+    };
+    Err(D::Error::invalid_value(
+        unexpected,
+        &"a whole number of milliseconds",
+    ))
+}
+
 pub(crate) enum Relaunch {
     /// The chat runs on this new agent.
     Done(AgentId),
@@ -130,8 +162,8 @@ pub(crate) async fn live_owner(
 }
 
 /// Take the chat off `old_agent` and open it on a new agent started from its
-/// recipe. `moving` holds the chat. `label` is the log prefix (`claude-limit`
-/// or `codex-limit`).
+/// recipe. `moving` holds the chat. `label` is the log prefix, such as
+/// `claude-limit`. A new agent that cannot open the chat is stopped.
 pub(crate) async fn relaunch(
     acp: &AcpManager,
     moving: &HostMove,
@@ -171,7 +203,20 @@ pub(crate) async fn relaunch(
         let _ = acp.kill(&spawned.agent_id).await;
         return Err(reason);
     }
-    reopen(acp, moving, &spawned.agent_id, session_id, &recipe, label).await?;
+    if let Err(reason) = reopen(acp, moving, &spawned.agent_id, session_id, &recipe, label).await {
+        log::warn!(
+            "[{label}] chat {} did not open on agent {}; stopping that agent",
+            redact_session_id(&session_id.0),
+            spawned.agent_id
+        );
+        if let Err(error) = acp.kill(&spawned.agent_id).await {
+            log::warn!(
+                "[{label}] stopping agent {} failed: {error}",
+                spawned.agent_id
+            );
+        }
+        return Err(reason);
+    }
     Ok(Relaunch::Done(spawned.agent_id))
 }
 

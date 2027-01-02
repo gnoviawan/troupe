@@ -13,6 +13,8 @@
 //! start in a mode known to ask is moved to one, so every tool the agent
 //! gates reaches that allowlist. The host never selects a bypass mode, and
 //! asks Claude Agent ACP to load no settings files and offer no bypass mode.
+//! `agy acp` cannot be told that, so it does not start while its saved
+//! settings let tools run unasked (`antigravity_guard`).
 
 use std::fmt;
 use std::sync::{Arc, OnceLock};
@@ -152,6 +154,13 @@ impl OneShotSession {
             manager: manager.clone(),
             agent_id: spawned.agent_id,
         };
+        // Only now is the account's `--gemini-dir` known.
+        if let Err(refusal) = manager
+            .check_saved_permissions(&agent.agent_id, "a one-shot session")
+            .await
+        {
+            return Err(OneShotError::Spawn(refusal.message()));
+        }
         let (mcp_servers, skipped) = usable_mcp_servers(&spawned.capabilities, mcp_servers);
         if !skipped.is_empty() {
             log::info!(
@@ -225,6 +234,11 @@ impl OneShotSession {
         let AgentLease { manager, agent_id } = &self.agent;
         let session = crate::logging::redact_session_id(&self.session_id.0);
         let began = Instant::now();
+        // The settings may have changed since the start.
+        manager
+            .check_saved_permissions(agent_id, "a one-shot turn")
+            .await
+            .map_err(|refusal| OneShotError::Agent(refusal.message()))?;
         self.collector.begin_turn();
         let content = vec![ContentBlock::Text(TextContent::new(text))];
         let started = manager

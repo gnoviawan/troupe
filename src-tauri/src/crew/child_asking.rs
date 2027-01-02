@@ -23,6 +23,10 @@ pub(crate) async fn ask_first(
         log::warn!("[crew-asking] a sub-agent of a group that asks first does not run");
         Err(format!("this work has to ask first, but {why}"))
     };
+    let checked = acp.check_saved_permissions(agent, "a sub-agent that must ask");
+    if let Err(why) = checked.await {
+        return refused(&format!("{}; {}", why.cause(), why.remedy()));
+    }
     let Ok(Some(controls)) = acp.reported_controls(agent, session.clone()).await else {
         return refused("the modes of the agent could not be read");
     };

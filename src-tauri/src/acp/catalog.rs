@@ -510,7 +510,7 @@ impl AcpCatalogService {
     }
 
     /// When the `antigravity-acp` agent has no Troupe-managed install, attach
-    /// a local Antigravity CLI (1.5.0+, `agy acp`) found on PATH or in a known
+    /// a local Antigravity CLI (1.5.32+, `agy acp`) found on PATH or in a known
     /// install folder. A managed install already in `installed` wins and this
     /// probe does not run.
     pub async fn apply_external_antigravity(&self, catalog: &mut AcpCatalog) {
@@ -1230,7 +1230,8 @@ pub(crate) fn apply_external_opencode_binary(catalog: &mut AcpCatalog, binary: O
 /// A row that already has `installed` (the Troupe install manifest) is left
 /// alone. `binary == None` leaves an install-required row unchanged. No
 /// version is reported: the CLI updates itself, and an update offer would
-/// replace it with the registry's build, which can be older.
+/// replace it with the registry's build, which can be older. The arguments
+/// are those of the registry's entry.
 pub(crate) fn apply_external_antigravity_binary(catalog: &mut AcpCatalog, binary: Option<&Path>) {
     let Some(binary) = binary else {
         return;
@@ -1248,7 +1249,7 @@ pub(crate) fn apply_external_antigravity_binary(catalog: &mut AcpCatalog, binary
     agent.status = SupportedAcpAgentStatus::Ready;
     agent.installed = Some(InstalledCatalogInfo {
         command: binary.to_string_lossy().into_owned(),
-        args: vec!["acp".to_string()],
+        args: vec!["acp".to_string(), "--process-per-session".to_string()],
         version: None,
     });
 }

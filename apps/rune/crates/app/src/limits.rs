@@ -25,6 +25,9 @@ use ui::overlay::ToastKind;
 use crate::State;
 use crate::sync::Pending;
 
+#[path = "limits_antigravity.rs"]
+mod antigravity;
+
 /// How long a follow waits for the host's new agent to connect here (`FOLLOW_WAIT_MS`).
 pub(crate) const FOLLOW_WAIT_S: f64 = 60.0;
 
@@ -100,6 +103,8 @@ pub struct LimitsUi {
     pub(crate) notice_send: Option<NoticeSend>,
     /// Switch notices on their way to the host, by chat and turn.
     notice_turns: BTreeSet<(String, String)>,
+    /// What each Antigravity limit arrived with, by chat.
+    arrivals: BTreeMap<String, antigravity::Arrival>,
 }
 
 /// A `set_*_resume` on the wire.
@@ -125,6 +130,8 @@ pub(crate) struct LimitCtx {
     pub limit: RateLimit,
     reset: Option<String>,
     alternatives: Vec<Choice>,
+    /// The provider has no other Account.
+    lone: bool,
 }
 
 fn set_resume(p: Provider) -> WsRequestType {
@@ -190,6 +197,7 @@ impl State {
             name: current.get("name").and_then(Value::as_str).unwrap_or(&runs_on).to_owned(),
             reset: format_reset(limit.resets_at.map(|s| s * 1000.0), now_ms),
             alternatives: lim::alternatives(provider, snapshot, &usage_of, &runs_on, now_ms),
+            lone: !lim::has_other_accounts(snapshot, &runs_on),
             limit,
         })
     }
@@ -293,11 +301,21 @@ impl State {
         } else {
             Next::NoRoom { add_account: self.writes_admitted(), resume: ctx.limit.resets_at.is_some() }
         };
+        let next = if antigravity::open_ended(ctx.provider, &ctx.limit) && !matches!(next, Next::Switching(_)) {
+            Next::Dismissible(Box::new(next))
+        } else {
+            next
+        };
+        let body = if ctx.lone {
+            lim::lone_notice_body(ctx.provider, ctx.reset.as_deref())
+        } else {
+            lim::notice_body(ctx.provider, ctx.reset.as_deref(), chosen)
+        };
         Some(LimitDock {
             key,
             at_limit: true,
             title: lim::notice_title(ctx.provider, &ctx.name, &ctx.limit),
-            body: Some(lim::notice_body(ctx.provider, ctx.reset.as_deref(), chosen)),
+            body: Some(body),
             scheduled,
             next,
             phone,
@@ -310,6 +328,7 @@ impl State {
         let at = lim::is_at_limit(ctx.provider, &ctx.limit);
         match act {
             LimitAct::Menu(open) => self.session.composer.limits.menu = open.then(|| session.to_owned()),
+            LimitAct::Dismiss if antigravity::open_ended(ctx.provider, &ctx.limit) => self.dismiss_open_limit(session),
             LimitAct::Dismiss => {
                 self.session.composer.limits.dismissed.insert(lim::dismiss_key(session, &ctx.limit));
             }
@@ -467,7 +486,8 @@ impl State {
         }
         self.call(
             set_resume(provider),
-            json!({ "sessionId": session, "at": at }),
+            // The host reads `at` as whole epoch ms.
+            json!({ "sessionId": session, "at": at as u64 }),
             Pending::LimitResume(Box::new(ResumeCall { provider, session: session.to_owned(), at: Some(at), turn, cancel: 0 })),
         );
     }
@@ -645,6 +665,8 @@ impl State {
     /// continues a newer turn replaced. Returns whether a limit went, and when to look again.
     pub(crate) fn limits_tick(&mut self, now: f64) -> (bool, Option<f64>) {
         let (passed, reset) = self.limits_reset(now);
+        let (replaced_limit, room) = self.antigravity_limits_tick(now);
+        let (passed, reset) = (passed || replaced_limit, reset.into_iter().chain(room).reduce(f64::min));
         let waiting: Vec<(String, PendingFollow)> = self.session.composer.limits.follows.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
         let mut wake = reset;
         for (session, follow) in waiting {

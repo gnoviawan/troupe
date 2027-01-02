@@ -1282,6 +1282,7 @@ impl State {
             }
         }
         self.folder_picker_catalog_settled();
+        self.accounts_catalog_settled();
     }
 
     pub(crate) fn selector_replied(

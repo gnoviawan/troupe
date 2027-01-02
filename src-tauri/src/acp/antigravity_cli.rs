@@ -3,7 +3,8 @@
 //! Since CLI 1.5.0 the Antigravity CLI serves the same ACP server through
 //! `agy acp`. A machine that already has that binary on `PATH` or in a known
 //! install folder can spawn it without downloading the catalog archive.
-//! CLI versions older than 1.5.0 are left for the catalog install path.
+//! CLI versions older than 1.5.32, the first one the ACP registry ships, are
+//! left for the catalog install path.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -13,9 +14,10 @@ use std::time::{Duration, Instant};
 use crate::acp::config::resolve_runtime_executable;
 use crate::acp::config::runtime_resolution_path;
 
-/// First CLI version whose `agy acp` subcommand exists (release 1.5.0:
-/// "Added acp to agy --help").
-const AGY_ACP_MINOR_FLOOR: (u64, u64) = (1, 5);
+/// Oldest CLI Troupe launches. `agy acp` exists since 1.5.0, but 1.5.32 is the
+/// first version the ACP registry ships; older ones miss fixes Troupe needs,
+/// such as saved permission rules in `agy acp` (1.5.30).
+const AGY_ACP_FLOOR: (u64, u64, u64) = (1, 5, 32);
 /// The binary is over 300 MB: `agy --version` took 7 s from a cold disk cache
 /// and 0.4 s after that.
 const VERSION_TIMEOUT: Duration = Duration::from_secs(10);
@@ -47,17 +49,14 @@ pub(crate) fn parse_agy_version(output: &str) -> Option<(u64, u64, u64)> {
         .find_map(|line| line.split_whitespace().find_map(parse_version_token))
 }
 
-/// `true` when the CLI reports a version whose `acp` subcommand exists
-/// (1.5.0 and up).
+/// `true` when the CLI reports a version whose `acp` subcommand Troupe
+/// supports (1.5.32 and up).
 #[must_use]
 pub(crate) fn is_agy_with_acp(output: &str) -> bool {
-    parse_agy_version(output).is_some_and(|(major, minor, _)| {
-        major > AGY_ACP_MINOR_FLOOR.0
-            || (major == AGY_ACP_MINOR_FLOOR.0 && minor >= AGY_ACP_MINOR_FLOOR.1)
-    })
+    parse_agy_version(output).is_some_and(|version| version >= AGY_ACP_FLOOR)
 }
 
-fn home_dir() -> Option<PathBuf> {
+pub(crate) fn home_dir() -> Option<PathBuf> {
     #[cfg(unix)]
     let home = std::env::var_os("HOME").map(PathBuf::from);
     #[cfg(windows)]
@@ -204,10 +203,10 @@ fn probe_log_warn(message: &str) {
     tracing::warn!("{message}");
 }
 
-/// First runnable `agy` binary whose `--version` reports a CLI with the `acp`
-/// subcommand (1.5.0+).
+/// First runnable `agy` binary whose `--version` reports a CLI with a
+/// supported `acp` subcommand (1.5.32+).
 ///
-/// Failures and pre-1.5.0 binaries are skipped. The path itself is not logged.
+/// Failures and pre-1.5.32 binaries are skipped. The path itself is not logged.
 #[must_use]
 pub(crate) fn probe_external_antigravity_cli() -> Option<PathBuf> {
     let candidates = agy_candidates();
@@ -226,9 +225,9 @@ pub(crate) fn probe_external_antigravity_cli() -> Option<PathBuf> {
                         ));
                         return Some(candidate);
                     }
-                    probe_log_info(
-                        "[acp-catalog] antigravity probe skipped reason=no-acp-subcommand",
-                    );
+                    probe_log_info(&format!(
+                        "[acp-catalog] antigravity probe skipped reason=unsupported-version version={major}.{minor}.{patch}"
+                    ));
                 } else {
                     probe_log_info(
                         "[acp-catalog] antigravity probe skipped reason=unparseable-version",

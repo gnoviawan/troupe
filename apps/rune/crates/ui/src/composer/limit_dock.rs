@@ -60,6 +60,8 @@ pub enum Next {
     NoRoom { add_account: bool, resume: bool },
     /// Nothing more than the scheduled continue.
     None,
+    /// The actions inside, with Dismiss after them: a notice that no reset ends.
+    Dismissible(Box<Next>),
 }
 
 /// A whole dock.
@@ -164,7 +166,11 @@ fn notice<S: 'static>(t: &'static Tokens, spec: &LimitDock, on: &OnLimit<S>, lay
     if let Some((clock, cancelling)) = &spec.scheduled {
         secondary.push(scheduled(t, spec, clock, *cancelling, on));
     }
-    match &spec.next {
+    let (next, dismissible) = match &spec.next {
+        Next::Dismissible(inner) => (inner.as_ref(), true),
+        next => (next, false),
+    };
+    match next {
         Next::Switching(name) => secondary.push(
             row()
                 .key(format!("{}-switching", spec.key))
@@ -211,7 +217,7 @@ fn notice<S: 'static>(t: &'static Tokens, spec: &LimitDock, on: &OnLimit<S>, lay
                     .on_press(press(on, LimitAct::Resume))
             });
         }
-        Next::Warning { .. } | Next::None => {}
+        Next::Warning { .. } | Next::Dismissible(_) | Next::None => {}
     }
     Dock {
         key: spec.key.clone(),
@@ -224,7 +230,7 @@ fn notice<S: 'static>(t: &'static Tokens, spec: &LimitDock, on: &OnLimit<S>, lay
         secondary,
         hang,
         primary,
-        dismiss: None,
+        dismiss: dismissible.then(|| dock::dismiss(t, "Dismiss", format!("{}-dismiss", spec.key)).on_press(press(on, LimitAct::Dismiss))),
         below: None,
     }
     .build(t)
@@ -300,3 +306,7 @@ fn account_menu<S: 'static>(t: &'static Tokens, spec: &LimitDock, menu: &Menu, o
     let close = on.clone();
     list.on_close(move |s: &mut S| close(s, LimitAct::Menu(false))).build(t, layer, trigger)
 }
+
+#[cfg(test)]
+#[path = "limit_dock_tests.rs"]
+mod tests;

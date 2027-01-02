@@ -65,7 +65,11 @@ const fn said(rating: Rating) -> Rating {
 /// nothing about commands, and of Claude, where the agent may judge them itself
 /// (`useAutoModeDuringPlan`).
 static AGENT_MODES: [(&str, &[(&str, Rating)]); 12] = [
-    ("antigravity-acp", &[("default", said(acts(ASKS))), ("accept-edits", acts(PARTLY))]),
+    // `auto` runs edits and the commands it judges safe. Saved allow rules
+    // apply in every mode (`antigravity_guard`).
+    ("antigravity-acp", &[
+        ("default", said(acts(ASKS))), ("accept-edits", acts(PARTLY)), ("auto", acts(SELF_REVIEW)),
+    ]),
     ("claude-acp", &[
         ("default", said(acts(ASKS))), ("acceptEdits", acts(PARTLY)), ("auto", acts(SELF_REVIEW)),
         ("bypassPermissions", acts(NEVER_ASKS)), ("dontAsk", said(ANSWERS)),
@@ -226,14 +230,15 @@ pub fn mode_reach_on(agent: &str, mode: &str) -> u8 {
 /// The reach of the mode a new chat of this agent starts in, or `None` when
 /// the host cannot know it. Claude starts in the `permissions.defaultMode` of
 /// the user's own settings, which may be `bypassPermissions`, and without one
-/// in `auto` when the model has it. `agent` is the agent's registry id, with
+/// in `auto` when the model has it. Antigravity starts in `auto` where its
+/// sandbox and the account allow that, else in `default`, or where the user's
+/// `agentMode` says. `agent` is the agent's registry id, with
 /// or without its `acp-registry:` prefix.
 #[must_use]
 pub fn start_reach(agent: &str) -> Option<u8> {
     match registry_id(agent) {
         "codex-acp" | "cursor" => Some(mode_reach("agent")),
         "devin" => Some(mode_reach("accept-edits")),
-        "antigravity-acp" => Some(ASKS),
         "opencode" => Some(mode_reach_on(agent, "build")),
         _ => None,
     }

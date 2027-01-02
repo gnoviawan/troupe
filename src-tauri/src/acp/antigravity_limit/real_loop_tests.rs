@@ -88,7 +88,10 @@ impl Host {
             .unwrap();
         let relay = Arc::new(WsRelaySink::with_persistence(64, persistence.clone()));
         let (handle, inbox) = AntigravityLimitHandle::channel();
-        let claude = Arc::new(crate::acp::claude_agent::ClaudeAgentService::without_host_state());
+        // With host state, so a rebuilt launch finds the agent registry.
+        let claude = Arc::new(
+            crate::acp::claude_agent::ClaudeAgentService::with_logins_for_test(&state, &[]),
+        );
         let acp = Arc::new(
             AcpManager::with_persistence_and_host_agents(
                 vec![relay.clone(), handle.sink()],
@@ -122,6 +125,7 @@ impl Host {
                 inbox.clock,
                 inbox.limited,
             )
+            .with_min_wait(Duration::ZERO)
             .run(inbox.rx),
         );
         Some(Self {
@@ -139,16 +143,21 @@ impl Host {
     }
 
     async fn open_chat(&self, python: &str) -> (AgentId, SessionId) {
+        self.open_chat_with(python, &[]).await
+    }
+
+    async fn open_chat_with(&self, python: &str, env: &[(&str, &str)]) -> (AgentId, SessionId) {
         let script = self.dir.path().join("mock_agent.py");
         let config = AgentConfig {
             config_id: Some(ANTIGRAVITY_CONFIG_ID.to_string()),
             name: "Antigravity".to_string(),
             command: python.to_string(),
             args: vec!["-u".to_string(), script.to_string_lossy().to_string()],
-            env: HashMap::from([
-                ("MOCK_RESUME_OK".to_string(), "1".to_string()),
-                ("MOCK_SESSION_IDS".to_string(), "1".to_string()),
-            ]),
+            env: [("MOCK_RESUME_OK", "1"), ("MOCK_SESSION_IDS", "1")]
+                .iter()
+                .chain(env)
+                .map(|(key, value)| ((*key).to_string(), (*value).to_string()))
+                .collect(),
             allow_terminal: false,
         };
         let agent_id = self
@@ -404,3 +413,6 @@ async fn a_resume_loaded_from_disk_survives_reopen_and_a_reap() {
     );
     let _ = host.acp.kill(&host.acp.list_agents()[0]).await;
 }
+
+#[path = "recovery_loop_tests.rs"]
+mod recovery;

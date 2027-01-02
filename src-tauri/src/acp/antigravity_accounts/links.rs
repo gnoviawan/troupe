@@ -1,30 +1,36 @@
 //! Links from an Account directory back to the shared Antigravity home (the
-//! host `GEMINI_HOME`, default `~/.gemini`). The Google login
-//! (`antigravity-acp/acp_token.json`), the Gemini Enterprise login, the
-//! sign-in choice (`antigravity-acp/settings.json`) and the trusted workspace
-//! list stay per Account. Conversations, harness artifacts, config and skills
-//! are shared so a chat can continue on another Account.
+//! host `GEMINI_HOME`, default `~/.gemini`). The Google login, the sign-in
+//! choice and the settings stay per Account. Conversations, harness artifacts,
+//! config and skills are shared so a chat can continue on another Account.
 //!
-//! Shared entries can be nested (`antigravity-acp/conversations`). Their parent
-//! (`antigravity-acp/`) is a real, private directory of the Account, so the
-//! private files next to the links never reach the shared home.
+//! `agy acp` keeps its state in `antigravity-cli/`, the older
+//! `agy_acp_server` in `antigravity-acp/`. Both parents are real, private
+//! directories of the Account, so the private files next to the links never
+//! reach the shared home.
 
 use std::fs;
 use std::io::{self, Read as _};
 use std::path::Path;
 use std::time::Duration;
 
-/// The agent's own directory under a home. It holds both shared and private
-/// entries, so it is never linked as a whole.
+/// The old server's directory under a home.
 pub const AGENT_DIR: &str = "antigravity-acp";
+/// The directory of `agy acp` under a home. It holds the login, so it is
+/// never linked as a whole.
+pub const CLI_DIR: &str = "antigravity-cli";
 
 /// Shared directories. A missing one is created in the shared home first, so
 /// an Account never grows a private copy that diverges from the others.
-pub const SHARED_DIRS: &[&str] = &["antigravity-acp/conversations", "antigravity-acp/brain"];
+pub const SHARED_DIRS: &[&str] = &[
+    "antigravity-acp/conversations",
+    "antigravity-acp/brain",
+    "antigravity-cli/conversations",
+    "antigravity-cli/brain",
+];
 
 /// Shared directories that are linked only when the shared home already has
 /// them. Troupe does not create these.
-pub const OPTIONAL_DIRS: &[&str] = &["config", "antigravity-cli", "artifacts"];
+pub const OPTIONAL_DIRS: &[&str] = &["config", "artifacts"];
 
 /// Shared files. Antigravity has none: every file it keeps under its own
 /// directory is either a login or rewritten in place (`os.replace`), which
@@ -37,7 +43,41 @@ pub const PRIVATE_FILES: &[&str] = &[
     "antigravity-acp/acp_business_token.json",
     "antigravity-acp/settings.json",
     "antigravity-acp/trusted_workspaces.json",
+    "antigravity-cli/antigravity-oauth-token",
+    "antigravity-cli/antigravity-oauth-token-unified",
+    "antigravity-cli/settings.json",
 ];
+
+/// Make sure `account/antigravity-cli` is a private directory. Earlier builds
+/// linked that whole folder to the shared home, which would give every
+/// Account the same login. The link goes; its target stays.
+pub fn make_cli_dir_private(account: &Path) -> io::Result<()> {
+    let dir = account.join(CLI_DIR);
+    match fs::symlink_metadata(&dir) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            remove_link(&dir, true)?;
+            log::info!(
+                "[antigravity-accounts] replaced a shared {CLI_DIR} link with a private folder"
+            );
+        }
+        Ok(meta) if meta.is_dir() => return Ok(()),
+        Ok(_) => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "not a plain directory",
+            ))
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    fs::create_dir_all(&dir)
+}
+
+/// Whether `account/antigravity-cli` is a real directory of that Account.
+#[must_use]
+pub fn cli_dir_is_private(account: &Path) -> bool {
+    ensure_real_dir_under(&account.join(CLI_DIR), account).is_ok()
+}
 
 /// Link every shared entry of `shared` into `account`. Existing correct links
 /// are kept, wrong links are replaced, and real files or directories that
@@ -56,6 +96,7 @@ pub fn ensure_links(shared: &Path, account: &Path) -> io::Result<usize> {
     }) {
         log::error!("[antigravity-accounts] a private file is listed as shared");
     }
+    make_cli_dir_private(account)?;
     let mut failed = 0;
     for name in SHARED_DIRS {
         let target = shared.join(name);
@@ -104,6 +145,17 @@ fn absolute_shared_dir(shared: &Path) -> io::Result<std::path::PathBuf> {
 
 /// Remove the shared-entry links from `account`, never their targets.
 pub fn remove_links(account: &Path) {
+    let cli = account.join(CLI_DIR);
+    if fs::symlink_metadata(&cli).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        // Unlinking the nested entries would reach into the shared home.
+        if let Err(error) = remove_link(&cli, true) {
+            log::warn!(
+                "[antigravity-accounts] could not remove shared entry {CLI_DIR}: {:?}",
+                error.kind()
+            );
+            return;
+        }
+    }
     let entries = SHARED_DIRS
         .iter()
         .chain(OPTIONAL_DIRS.iter())

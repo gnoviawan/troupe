@@ -36,6 +36,7 @@ use futures::future::{BoxFuture, Either, Fuse, FutureExt as _};
 
 use crate::acp::v2_bridge::wire::{self, LineSink, Lines, Offer};
 
+mod antigravity_mcp;
 mod bounded_lines;
 mod spare_null;
 mod stderr;
@@ -60,6 +61,7 @@ pub struct TreeKillAgent {
     exit_grace: Duration,
     v2_offer: Option<Offer>,
     vendor: Option<crate::acp::vendor::Setup>,
+    names_mcp_calls: bool,
 }
 
 impl TreeKillAgent {
@@ -72,6 +74,7 @@ impl TreeKillAgent {
             exit_grace: SHUTDOWN_GRACE_PERIOD,
             v2_offer: None,
             vendor: None,
+            names_mcp_calls: false,
         }
     }
 
@@ -100,6 +103,13 @@ impl TreeKillAgent {
     #[must_use]
     pub fn with_vendor(mut self, vendor: Option<crate::acp::vendor::Setup>) -> Self {
         self.vendor = vendor;
+        self
+    }
+
+    /// Give the MCP tool calls of `agy acp` the shape other agents use.
+    #[must_use]
+    pub fn with_named_mcp_calls(mut self, on: bool) -> Self {
+        self.names_mcp_calls = on;
         self
     }
 
@@ -136,6 +146,11 @@ impl ConnectTo<Client> for TreeKillAgent {
                     wire = open()?;
                 }
             }
+        }
+        if self.names_mcp_calls {
+            // After the v2 bridge, so that it always reads v1 frames.
+            use futures::TryStreamExt as _;
+            wire.incoming = Box::pin(wire.incoming.map_ok(antigravity_mcp::with_named_mcp_call));
         }
         run(wire, client).await
     }
@@ -719,6 +734,8 @@ mod bounded_lines_props_tests;
 mod bounded_lines_tests;
 #[cfg(test)]
 mod spare_null_tests;
+#[cfg(test)]
+mod antigravity_mcp_tests;
 
 #[cfg(test)]
 mod relinked_waker;

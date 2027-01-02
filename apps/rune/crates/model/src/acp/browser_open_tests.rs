@@ -97,3 +97,26 @@ fn agent_names_lose_bidi_and_zero_width_marks() {
     apply(&mut state, json!({ "_onBrowserOpenRequest": { "agentId": "agent-1", "url": "https://login.example/a", "agentName": "\u{2066}Claude\u{2069}" } }));
     assert_eq!(state.pending_sign_in["agent-1"]["agentName"], json!("Claude"));
 }
+
+#[test]
+fn a_paste_code_prompt_carries_its_flag_only_when_set() {
+    let mut state = registered();
+    in_flight(&mut state);
+    apply(&mut state, json!({ "_onBrowserOpenRequest": { "agentId": "agent-1", "url": "https://login.example/a", "pasteCode": true, "agentName": "Antigravity" } }));
+    assert_eq!(
+        state.pending_sign_in.get("agent-1"),
+        Some(&json!({ "kind": "browser", "url": "https://login.example/a", "pasteCode": true, "agentName": "Antigravity" }))
+    );
+    for unset in [json!(false), json!(null), json!("true")] {
+        apply(&mut state, json!({ "_onBrowserOpenRequest": { "agentId": "agent-1", "url": "https://login.example/a", "pasteCode": unset } }));
+        assert_eq!(state.pending_sign_in.get("agent-1"), Some(&json!({ "kind": "browser", "url": "https://login.example/a" })));
+    }
+}
+
+#[test]
+fn an_early_paste_code_capture_keeps_its_flag() {
+    let mut state = State::default();
+    apply(&mut state, json!({ "_onBrowserOpenRequest": { "agentId": "agent-1", "url": "https://login.example/a", "pasteCode": true } }));
+    apply(&mut state, json!({ "_onAgentSpawned": { "agentId": "agent-1" } }));
+    assert_eq!(state.pending_sign_in["agent-1"]["pasteCode"], json!(true));
+}

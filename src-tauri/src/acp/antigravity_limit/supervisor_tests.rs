@@ -231,7 +231,7 @@ async fn closing_a_chat_drops_its_scheduled_resume() {
 }
 
 #[tokio::test]
-async fn a_resume_due_after_a_restart_marks_the_chat_for_its_client() {
+async fn a_resume_that_cannot_be_rebuilt_after_a_restart_fails() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join(SCHEDULE_FILE);
     std::fs::write(

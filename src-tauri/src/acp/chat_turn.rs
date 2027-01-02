@@ -18,7 +18,7 @@ use crate::web::prompt_turn::{
 };
 use crate::web::WsRelaySink;
 
-mod reopen;
+pub(crate) mod reopen;
 pub(crate) use reopen::owner_for_send;
 
 /// A chat the host opened on a new agent.

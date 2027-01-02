@@ -66,7 +66,7 @@ impl Chat {
 /// The modes each agent offers, with the one its new chats start in first.
 #[test]
 fn each_agent_gets_its_best_asking_mode() {
-    let agents: [(&str, &[&str], &str); 9] = [
+    let agents: [(&str, &[&str], &str); 10] = [
         ("claude-acp", &CLAUDE, "default"),
         (
             "codex-acp",
@@ -82,6 +82,11 @@ fn each_agent_gets_its_best_asking_mode() {
         (
             "antigravity-acp",
             &["default", "accept-edits", "plan"],
+            "default",
+        ),
+        (
+            "antigravity-acp",
+            &["auto", "default", "accept-edits", "plan"],
             "default",
         ),
         (

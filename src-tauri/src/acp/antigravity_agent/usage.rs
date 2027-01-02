@@ -12,6 +12,7 @@ use super::{AntigravityAgentService, AntigravityLaunchAuth};
 use crate::acp::antigravity_accounts::usage::{AntigravityAccountUsage, AntigravityUsageStatus};
 
 mod check;
+mod cli;
 mod report;
 
 pub use check::check_antigravity_usage;
@@ -209,6 +210,7 @@ impl AntigravityAgentService {
     pub fn plan_used(&self) -> Option<(f64, i64)> {
         let account = self
             .resolve_account(None, &crate::acp::claude_agent::LaunchChat::None)
+            .ok()?
             .account_id;
         let usage = self.accounts_usage().ok()?;
         let read = usage

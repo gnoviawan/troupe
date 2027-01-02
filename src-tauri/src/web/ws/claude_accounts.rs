@@ -233,6 +233,7 @@ pub(super) async fn handle_set_claude_auto_switch(
 pub(super) struct SetClaudeResumePayload {
     session_id: String,
     /// Epoch milliseconds; `null` cancels the chat's scheduled resume.
+    #[serde(default, deserialize_with = "crate::acp::limit_runtime::resume_at")]
     at: Option<u64>,
 }
 

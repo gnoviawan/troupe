@@ -44,6 +44,14 @@ use crate::tests::{loaded, present, runtime_with};
 
 const URL: &str = "https://login.example/a";
 
+/// A desktop window on its own supervised host.
+fn on_local_host() -> crate::State {
+    let mut s = loaded();
+    s.host_switcher.active_host_id = model::remote_cache::LOCAL_HOST_ID.to_owned();
+    s.host_switcher.is_local_supervised = true;
+    s
+}
+
 #[test]
 fn an_agent_opened_url_hides_paste_back_on_desktop_only() {
     let opened = json!({ "kind": "browser", "url": URL, "agentOpened": true });
@@ -72,7 +80,7 @@ fn the_description_matches_whether_the_browser_opens_here() {
 
 #[test]
 fn a_granted_prompt_auto_opens_once_per_url() {
-    let mut s = loaded();
+    let mut s = on_local_host();
     s.session.chat.acp.pending_sign_in.insert("agent-1".into(), json!({ "kind": "browser", "url": URL }));
     s.session.chat.acp.auto_open_browser_url.insert("agent-1".into(), json!(URL));
     assert_eq!(s.agent_auth_due_opens(), vec![URL.to_owned()]);
@@ -91,15 +99,39 @@ fn a_granted_prompt_auto_opens_once_per_url() {
 
 #[test]
 fn the_desktop_dialog_drops_paste_back_for_an_agent_opened_url() {
-    let mut s = loaded();
+    let mut s = on_local_host();
     s.session.chat.acp.agents.insert("agent-1".into(), json!({ "id": "agent-1" }));
     s.session.chat.acp.pending_sign_in.insert("agent-1".into(), json!({ "kind": "browser", "url": URL, "agentOpened": true, "agentName": "Codex" }));
     let rt = runtime_with(s, (1280.0, 800.0));
     assert!(present(&rt, "open"), "Open stays as the fallback");
     assert!(!present(&rt, "redirect"), "no paste-back field");
     assert!(!present(&rt, "complete"), "no Complete sign-in");
-    let mut s = loaded();
+    let mut s = on_local_host();
     s.session.chat.acp.pending_sign_in.insert("agent-1".into(), json!({ "kind": "browser", "url": URL }));
     let rt = runtime_with(s, (1280.0, 800.0));
     assert!(present(&rt, "redirect") && present(&rt, "complete"), "a shim capture keeps paste-back");
+}
+
+#[test]
+fn a_desktop_window_on_a_remote_host_keeps_paste_back_and_opens_nothing() {
+    let mut s = on_local_host();
+    s.host_switcher.active_host_id = "host-b".into();
+    assert!(!s.host_is_local());
+    s.session.chat.acp.pending_sign_in.insert("agent-1".into(), json!({ "kind": "browser", "url": URL }));
+    s.session.chat.acp.auto_open_browser_url.insert("agent-1".into(), json!(URL));
+    assert!(s.agent_auth_due_opens().is_empty(), "no auto-open for a remote host");
+    s.session.chat.acp.agents.insert("agent-1".into(), json!({ "id": "agent-1" }));
+    s.session.chat.acp.pending_sign_in.insert("agent-1".into(), json!({ "kind": "browser", "url": URL, "agentOpened": true, "agentName": "Codex" }));
+    let rt = runtime_with(s, (1280.0, 800.0));
+    assert!(present(&rt, "redirect") && present(&rt, "complete"), "the paste-back field stays");
+}
+
+#[test]
+fn a_code_prompt_keeps_its_field_and_only_hides_outside_an_account_sign_in() {
+    let prompt = json!({ "kind": "browser", "url": URL, "agentOpened": true, "pasteCode": true });
+    assert!(!browser_flags(&prompt, None, true, "Antigravity").agent_opened);
+    let mut s = on_local_host();
+    s.session.chat.acp.pending_sign_in.insert("agent-1".into(), prompt);
+    s.agent_auth_dismiss("agent-1".into());
+    assert!(s.session.chat.acp.pending_sign_in.is_empty());
 }

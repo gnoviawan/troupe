@@ -394,3 +394,19 @@ async fn the_latest_resume_time_is_refused_without_a_panic() {
         "that resume time is not a real clock time"
     );
 }
+
+#[test]
+fn a_resume_payload_takes_a_whole_float_time() {
+    let parse = |payload: serde_json::Value| {
+        serde_json::from_value::<SetClaudeResumePayload>(payload).map(|parsed| parsed.at)
+    };
+    assert_eq!(
+        parse(serde_json::json!({ "sessionId": "s", "at": 1_800_000_000_000.0_f64 })).unwrap(),
+        Some(1_800_000_000_000)
+    );
+    assert_eq!(parse(json!({ "sessionId": "s" })).unwrap(), None);
+    assert_eq!(
+        parse(serde_json::json!({ "sessionId": "s", "at": null })).unwrap(),
+        None
+    );
+}

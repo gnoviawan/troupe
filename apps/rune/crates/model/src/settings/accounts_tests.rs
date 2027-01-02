@@ -94,3 +94,35 @@ fn pace_compares_use_with_the_time_that_passed() {
     assert!(!meter(20.0).ahead_of_pace(hours(0.25)), "too early to say");
     assert!(!Meter { length_mins: None, ..meter(99.0) }.ahead_of_pace(hours(1.0)));
 }
+
+#[test]
+fn antigravity_meters_read_as_usage() {
+    let mut usage = json!({ "status": "ok", "windows": [
+        { "kind": "model", "label": "Gemini Models · Weekly Limit Remaining", "modelId": "g", "percent": 9.0, "resetsAt": null },
+        { "kind": "model", "label": "Claude and GPT models · Weekly Limit", "modelId": "c", "percent": 20.0, "resetsAt": null },
+        { "kind": "model", "label": "", "modelId": "flash", "percent": 30.0, "resetsAt": null },
+        { "kind": "model", "label": "Daily remaining", "modelId": "d", "percent": 100.0, "resetsAt": null },
+    ] });
+    let labels = |usage: &Value| meters(Provider::Antigravity, Some(usage)).into_iter().map(|m| m.label).collect::<Vec<_>>();
+    assert_eq!(labels(&usage)[0], "Gemini Models · Weekly Limit");
+    prepare_antigravity_usage(&mut usage);
+    assert_eq!(usage["windows"][0]["label"], "Gemini Models · Weekly Limit", "every reader of the label loses the word");
+    assert_eq!(
+        labels(&usage),
+        ["Used: Gemini Models · Weekly Limit", "Used: Claude and GPT models · Weekly Limit", "Used: flash", "Daily"],
+        "a full meter keeps its plain label for \"limit reached\""
+    );
+    assert_eq!(meters(Provider::Codex, Some(&usage))[0].label, "5-hour");
+}
+
+#[test]
+fn only_a_trailing_remaining_word_goes() {
+    assert_eq!(without_remaining("Weekly Limit Remaining "), "Weekly Limit");
+    assert_eq!(without_remaining("Remaining quota"), "Remaining quota");
+    assert_eq!(without_remaining("Unremaining"), "Unremaining");
+    assert_eq!(without_remaining(" Remaining"), " Remaining");
+    assert_eq!(without_remaining("Modèle · Semaine"), "Modèle · Semaine");
+    let mut unchecked = json!({ "status": "not_checked", "windows": [], "checkedAt": 0 });
+    prepare_antigravity_usage(&mut unchecked);
+    assert_eq!(unchecked, json!({ "status": "not_checked", "windows": [], "checkedAt": 0 }));
+}

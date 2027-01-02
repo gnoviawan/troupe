@@ -195,7 +195,9 @@ Account: with it off, the worker follows its Project whatever `account` says.
 With it on and the caller a managed Claude, Codex or Antigravity chat on an
 Account, `account: "auto"` (the default) takes that provider's signed-in
 Account with the most room by the same ranking a chat at its limit moves by,
-and skips the Accounts that provider's supervisor saw reach a limit. A named
+and skips the Accounts that provider's supervisor saw reach a limit. For
+Antigravity it takes the caller's Account instead, or the one with the fewest
+live chats when that Account is at its limit. A named
 `account` must be an Account of that provider and signed in. The host starts
 the worker's agent on that Account, then writes it as the worker's own
 Account before the first message, so the supervisor moves the worker alone

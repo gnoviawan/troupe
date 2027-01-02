@@ -23,7 +23,8 @@ type AgentModes = (&'static str, &'static str, &'static [(&'static str, u8)]);
 
 /// The modes each agent reports, as recorded from its sessions, with the
 /// mode a new chat starts in. Claude starts where its user's settings say,
-/// so a device that may not approve is held to one that asks.
+/// and Antigravity in `auto` or `default` by host and account, so a device
+/// that may not approve is held to one that asks.
 #[test]
 fn every_mode_the_agents_report_has_its_level() {
     let agents: [AgentModes; 6] = [
@@ -40,14 +41,16 @@ fn every_mode_the_agents_report_has_its_level() {
             ("accept-edits", PARTLY), ("smart", SELF_REVIEW), ("ask", ASKS),
             ("plan", ASKS), ("bypass", NEVER_ASKS),
         ]),
-        (ANTIGRAVITY, "default", &[("default", ASKS), ("accept-edits", PARTLY)]),
+        (ANTIGRAVITY, "default", &[
+            ("default", ASKS), ("accept-edits", PARTLY), ("auto", SELF_REVIEW),
+        ]),
         // Its `auto` approves everything, and its start mode is the user's.
         (GOOSE, "approve", &[
             ("approve", ASKS), ("smart_approve", SELF_REVIEW), ("auto", NEVER_ASKS), ("chat", ASKS),
         ]),
     ];
     for (agent, start, modes) in agents {
-        let known = (agent != CLAUDE && agent != GOOSE).then(|| mode_reach(start));
+        let known = (![CLAUDE, GOOSE, ANTIGRAVITY].contains(&agent)).then(|| mode_reach(start));
         assert_eq!(start_reach(agent), known, "{agent}");
         for (mode, level) in modes {
             assert_eq!(rating(agent, mode).map(|r| r.reach), Some(*level), "{agent} {mode}");
@@ -87,6 +90,8 @@ fn a_chat_may_go_back_to_a_looser_mode_it_is_in_but_not_past_it() {
     assert!(less("agent", CODEX, "agent-full-access"));
     assert!(less("accept-edits", DEVIN, "smart"));
     assert!(less("default", ANTIGRAVITY, "accept-edits"));
+    assert!(less("accept-edits", ANTIGRAVITY, "auto"));
+    assert!(!less("auto", ANTIGRAVITY, "accept-edits"));
     // Edits run in `acceptEdits`, but commands still ask.
     assert!(less("acceptEdits", CLAUDE, "auto"));
     assert!(!less("auto", CLAUDE, "acceptEdits"));
@@ -330,6 +335,7 @@ fn a_mode_is_judged_by_its_agent_and_a_name_alone_only_when_it_is_clear() {
     let reach = |agent: &str, mode: &str| rating(agent, mode).map(|rating| rating.reach);
     assert_eq!(reach(GOOSE, "auto"), Some(NEVER_ASKS));
     assert_eq!(reach(CLAUDE, "auto"), Some(SELF_REVIEW));
+    assert_eq!(reach(ANTIGRAVITY, "auto"), Some(SELF_REVIEW));
     assert_eq!(reach("nca", "ask"), Some(PARTLY));
     assert_eq!(reach(CURSOR, "ask"), Some(ASKS));
     for (agent, mode) in [
@@ -345,6 +351,20 @@ fn a_mode_is_judged_by_its_agent_and_a_name_alone_only_when_it_is_clear() {
     assert_eq!(reach("someone", "yolo"), Some(NEVER_ASKS));
     assert!(rating("someone", "plan").is_some_and(|rating| rating.read_only));
     assert!(rating("someone", "read-only").is_some_and(|rating| !rating.read_only));
+}
+
+/// Google documents `auto` as Antigravity's start mode where a sandbox exists,
+/// so the host claims no start mode and holds a device to one that asks.
+#[test]
+fn the_start_mode_of_antigravity_is_not_known() {
+    assert_eq!(start_reach(ANTIGRAVITY), None);
+    assert_eq!(start_baseline(ANTIGRAVITY), ASKS);
+    assert_eq!(rating(ANTIGRAVITY, "auto"), Some(acts(SELF_REVIEW)));
+    assert_eq!(unset_mode(ANTIGRAVITY), Some("default"));
+    let none = BTreeMap::new();
+    let setup = |mode| StartSetup { agent: ANTIGRAVITY, mode, options: &none, asks_when_unset: false };
+    assert!(setup_asks_less(None, setup(Some("auto"))));
+    assert!(unsets_a_known_mode(setup(Some("default")), setup(None)));
 }
 
 /// What the host sets for a member that asks counts as its start.

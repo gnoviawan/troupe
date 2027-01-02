@@ -236,3 +236,19 @@ async fn a_host_without_state_reports_no_accounts() {
     let reply = handle_list_codex_accounts("1".into(), &acp).await;
     assert!(!reply.ok);
 }
+
+#[test]
+fn a_resume_payload_takes_a_whole_float_time() {
+    let parse = |payload: serde_json::Value| {
+        serde_json::from_value::<SetCodexResumePayload>(payload).map(|parsed| parsed.at)
+    };
+    assert_eq!(
+        parse(serde_json::json!({ "sessionId": "s", "at": 1_800_000_000_000.0_f64 })).unwrap(),
+        Some(1_800_000_000_000)
+    );
+    assert_eq!(parse(json!({ "sessionId": "s" })).unwrap(), None);
+    assert_eq!(
+        parse(serde_json::json!({ "sessionId": "s", "at": null })).unwrap(),
+        None
+    );
+}
