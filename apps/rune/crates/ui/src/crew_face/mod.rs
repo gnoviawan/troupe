@@ -10,14 +10,18 @@
 //! soon as it is. So [`Faces`] puts a face on the page only when all its rasters are ready. Until
 //! then the last whole drawing of the same face stands there, or nothing, and [`Faces::arrived`]
 //! tells the app's poll when the page can be built again with the whole one.
+//!
+//! A teammate can have a picture instead ([`Faces::picture`]).
 
 mod motion;
+mod own;
 mod svg;
 
 pub use svg::{Layer, PALETTE, Size, svg};
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use model::crew_face::{Face, FaceState};
@@ -124,6 +128,7 @@ pub struct Faces {
     /// What was drawn whole, the latest last.
     drawn: RefCell<HashMap<Face, Vec<Look>>>,
     built: Cell<usize>,
+    own: own::Pictures,
 }
 
 impl Default for Faces {
@@ -134,6 +139,7 @@ impl Default for Faces {
             waiting: RefCell::new(HashMap::new()),
             drawn: RefCell::new(HashMap::new()),
             built: Cell::new(0),
+            own: own::Pictures::default(),
         }
     }
 }
@@ -201,6 +207,13 @@ impl Faces {
         }
     }
 
+    /// The same with the pictures `other` has read.
+    #[must_use]
+    pub fn with_pictures_of(mut self, other: Faces) -> Self {
+        self.own = other.own.taken_over(self.cache.as_ref());
+        self
+    }
+
     /// How many SVGs this cache has drawn. A repeat frame of the same faces draws none.
     #[must_use]
     pub fn built(&self) -> usize {
@@ -214,7 +227,7 @@ impl Faces {
         let mut waiting = self.waiting.borrow_mut();
         let before = waiting.len();
         waiting.retain(|_, parts| !is_whole(parts));
-        waiting.len() != before
+        self.own.arrived() | (waiting.len() != before)
     }
 
     /// Whether no face waits any more. A picture of a page waits for this. Not the same as "all
@@ -222,7 +235,52 @@ impl Faces {
     /// this stays false until [`Self::arrived`] has the page built again.
     #[must_use]
     pub fn settled(&self) -> bool {
-        self.waiting.borrow().is_empty()
+        self.waiting.borrow().is_empty() && self.own.settled()
+    }
+
+    /// The picture that `mark` names, round, for a place that draws pixels and not elements. None until
+    /// it is here, and the character belongs there then.
+    #[must_use]
+    pub fn picture_pixels(&self, mark: &str) -> Option<Image> {
+        self.own.get(mark)
+    }
+
+    /// The picture that `mark` names in a `side`-point square, where its character would stand. None
+    /// until it is here. `edged` is for one that stands on a white page ([`Self::view_edged`]).
+    #[must_use]
+    pub fn picture(&self, mark: &str, side: f32, edged: bool) -> Option<El> {
+        let image = self.own.get(mark)?;
+        let edge = edged.then(|| fill().radius(side / 2.0).border(1.0, Color::BLACK.alpha(EDGE)));
+        let drawn = fill().pixels_fit(image.pixels(), SurfaceFit::Fit);
+        Some(el().size(side, side).shrink().a11y_hidden().child(drawn).children(edge))
+    }
+
+    /// The marks that were drawn and have to be fetched, each once.
+    #[must_use]
+    pub fn wanted_pictures(&self) -> Vec<String> {
+        self.own.take_wanted()
+    }
+
+    /// What came back for `mark`: the stored PNG, or None when it could not be had.
+    pub fn picture_landed(&self, mark: &str, png: Option<Vec<u8>>) {
+        self.own.landed(mark, png, self.cache.as_ref());
+    }
+
+    /// Whether `mark` could not be had.
+    #[must_use]
+    pub fn picture_failed(&self, mark: &str) -> bool {
+        self.own.has_failed(mark)
+    }
+
+    /// The stored PNG of `mark`, once it is here.
+    #[must_use]
+    pub fn picture_bytes(&self, mark: &str) -> Option<Rc<[u8]>> {
+        self.own.png(mark)
+    }
+
+    /// There is a new link: what is not here is asked for again.
+    pub fn ask_for_pictures_again(&self) {
+        self.own.ask_again();
     }
 
     fn image(&self, cache: &ImageCache, key: Key) -> Image {
