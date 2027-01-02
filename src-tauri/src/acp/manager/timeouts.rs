@@ -34,6 +34,10 @@ const ANTIGRAVITY_INIT_TIMEOUT: Duration = Duration::from_secs(120);
 /// 30s default and the chat could not start.
 pub(super) const CODEX_INIT_TIMEOUT: Duration = Duration::from_secs(90);
 
+/// `initialize` budget for Grok Build. Its first `npx` run downloads about
+/// 64 MB and unpacks 238 MB.
+const GROK_INIT_TIMEOUT: Duration = Duration::from_secs(120);
+
 /// How long to wait for `config`'s agent to answer `initialize`. Precedence:
 /// `TROUPE_ACP_INIT_TIMEOUT_SECS` (env, operator/diagnostic; seconds, must be
 /// > 0) → a per-agent default for slow-starting agents → [`INIT_TIMEOUT`].
@@ -51,6 +55,10 @@ pub(super) fn initialize_timeout(config: &AgentConfig) -> Duration {
                 == Some(crate::acp::codex_agent::CODEX_ACP_CONFIG_ID)
             {
                 CODEX_INIT_TIMEOUT
+            } else if crate::acp::vendor::Vendor::of(config)
+                == Some(crate::acp::vendor::Vendor::Grok)
+            {
+                GROK_INIT_TIMEOUT
             } else {
                 INIT_TIMEOUT
             }
@@ -73,6 +81,19 @@ pub(super) fn agent_exit_grace(config: &AgentConfig) -> Duration {
     } else {
         crate::acp::agent_process::SHUTDOWN_GRACE_PERIOD
     }
+}
+
+/// The web client gives up on `spawn_agent` after 150 s
+/// (`AGENT_SPAWN_TIMEOUT_MS`), and then a chat cannot start.
+const START_BUDGET: Duration = Duration::from_secs(140);
+const MIN_V2_OFFER_LIMIT: Duration = Duration::from_secs(10);
+
+/// How long an agent may take to answer the v2 offer. After it come the exit
+/// of that process and a second start with its full `init_timeout`. `None` when
+/// those leave too little time to ask.
+pub(super) fn v2_offer_limit(init_timeout: Duration, exit_grace: Duration) -> Option<Duration> {
+    let left = START_BUDGET.saturating_sub(init_timeout + exit_grace);
+    (left >= MIN_V2_OFFER_LIMIT).then(|| left.min(init_timeout))
 }
 
 /// `session/new` timeout. Precedence: `TROUPE_ACP_SESSION_NEW_TIMEOUT_SECS`

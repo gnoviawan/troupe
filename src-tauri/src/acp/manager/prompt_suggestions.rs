@@ -4,9 +4,9 @@
 //! The host advertises `clientCapabilities.session.promptSuggestions` in
 //! `initialize`; agents that predict (Claude Agent ACP 0.109+) then send a
 //! `session/update` whose `update.sessionUpdate` is
-//! `"prompt_suggestions_update"`. The `agent-client-protocol` schema this
-//! crate builds against predates that variant and its v1 `SessionUpdate`
-//! union is closed, so the typed handler cannot parse it: the driver's raw
+//! `"prompt_suggestions_update"`. The `agent-client-protocol` schema has that
+//! variant only behind `unstable_prompt_suggestions`, which the host leaves
+//! off, so the typed handler cannot parse it: the driver's raw
 //! router hands every `session/update` to [`deliver_prompt_suggestions`]
 //! first, and a match is claimed here.
 //!

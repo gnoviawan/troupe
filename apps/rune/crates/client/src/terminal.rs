@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use rune_core::machine::{Attempt, Effects};
 use serde_json::{Value, json};
 use troupe_protocol::terminal::{
-    TerminalAttachResult, TerminalStateSnapshot, WebTerminalErrReply, WebTerminalErrorCode,
+    TerminalAttachResult, TerminalOutputFormat, TerminalStateSnapshot, WebTerminalErrReply, WebTerminalErrorCode,
     WebTerminalEventPayload, WebTerminalFrame, WebTerminalOkReply, WebTerminalReply,
     WebTerminalRequest, WebTerminalRequestType,
 };
@@ -27,6 +27,8 @@ use crate::ws::DEVICE_CHALLENGE_WAIT_S;
 
 #[path = "terminal_auth.rs"]
 mod auth;
+#[path = "terminal_frame.rs"]
+mod frame;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
@@ -566,8 +568,9 @@ impl TerminalClient {
         }
         t.sync = Sync::Attaching;
         t.behind = false;
-        let mut payload =
-            json!({ "terminalId": terminal_id, "claim": t.claim, "lastSeq": t.last_seq });
+        // An older host ignores `output` and sends numbers, which are read as well.
+        let mut payload = json!({ "terminalId": terminal_id, "claim": t.claim, "lastSeq": t.last_seq,
+            "output": TerminalOutputFormat::Base64.as_str() });
         if t.last_seq > 0
             && let Some(epoch) = &t.log_epoch
         {
@@ -593,7 +596,7 @@ impl TerminalClient {
     }
 
     fn frame(&mut self, text: &str, now: f64, fx: &mut Fx) {
-        let frame = match serde_json::from_str::<WebTerminalFrame>(text) {
+        let frame = match frame::read(text) {
             Ok(frame) => frame,
             Err(e) => {
                 let value = serde_json::from_str::<Value>(text).unwrap_or_default();

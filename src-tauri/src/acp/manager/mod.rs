@@ -2,8 +2,8 @@
 //!
 //! # Threading model (the central constraint)
 //!
-//! `agent-client-protocol` 0.12 drives a connection through a scoped
-//! `Client.builder()...connect_with(transport, main_fn)` call: the connection
+//! `agent-client-protocol` drives a connection through a scoped
+//! `Builder::new(Client)...connect_with(transport, main_fn)` call: the connection
 //! and the spawned agent subprocess live only for the duration of `main_fn`.
 //! The connection's background actors run concurrently with `main_fn` and are
 //! driven by a single `block_on`.
@@ -30,7 +30,8 @@ use std::sync::{Arc, LazyLock};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use agent_client_protocol::schema::v1::{
+use agent_client_protocol::schema::ProtocolVersion;
+use agent_client_protocol::v1::schema::{
     AgentCapabilities, AuthMethod, AuthenticateRequest, CancelNotification, CloseSessionRequest,
     ContentBlock, CreateElicitationResponse, DeleteSessionRequest, ElicitationAcceptAction,
     ElicitationAction, ElicitationContentValue, EnvVariable, Implementation, InitializeRequest,
@@ -41,7 +42,6 @@ use agent_client_protocol::schema::v1::{
     SetSessionConfigOptionRequest, SetSessionConfigOptionResponse, SetSessionModeRequest,
     StopReason,
 };
-use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::{Agent, Client, ConnectionTo, LineDirection, UntypedMessage};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -55,6 +55,7 @@ use crate::acp::events::{
     ApiKeyShape, AuthMethodInfo, ConfigOptionsUpdateEvent, PromptCompleteEvent, SessionClosedEvent,
     SessionCreatedEvent, SessionInfoUpdateEvent, SessionModelState,
 };
+use crate::acp::host_mcp::contract::title_without_note;
 use crate::acp::session::{
     DriverState, HeldReopen, ReopenReservation, ReplayWindowGuard, ReportedControls,
 };
@@ -66,6 +67,7 @@ use crate::crew::host_tools::only_the_hosts;
 use crate::web::EventSink;
 
 mod ask_rules;
+mod briefing;
 mod chat_mcp;
 mod command_loop;
 mod driver;
@@ -111,7 +113,7 @@ mod sign_in;
 mod spawn_error;
 mod steer;
 pub use steer::SteerResult;
-pub(crate) use steer::STEERING_UNSUPPORTED;
+pub(crate) use steer::{STEERING_METHOD, STEERING_UNSUPPORTED};
 #[cfg(test)]
 pub(crate) use steer::supports_steering;
 #[cfg(test)]
@@ -123,11 +125,13 @@ mod timeouts;
 mod turn;
 #[cfg(test)]
 mod race_turn_props_tests;
+mod update_gate;
 mod wire;
 mod worktree_branch;
 
 use crate::telemetry::catalog::{AgentFailure, AgentFailureClass, AgentKind, AgentStage};
 use ask_rules::session_meta;
+use briefing::{send_briefed, Briefing, Channel};
 use close::*;
 use command_loop::*;
 use driver::*;
@@ -145,6 +149,8 @@ mod test_driver;
 pub(crate) use test_driver::{FakeAuth, FakeDriver, FakeTurn};
 #[cfg(test)]
 mod agent_tools_loop_tests;
+#[cfg(test)]
+mod vendor_loop_tests;
 #[cfg(test)]
 mod background_commands_tests;
 #[cfg(test)]
@@ -207,7 +213,7 @@ pub const ACP_SESSION_OWNED_BY_OTHER: &str = "ACP_SESSION_OWNED_BY_OTHER";
 pub struct NewSessionOutcome {
     pub session_id: SessionId,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub modes: Option<agent_client_protocol::schema::v1::SessionModeState>,
+    pub modes: Option<agent_client_protocol::v1::schema::SessionModeState>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub models: Option<SessionModelState>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2546,6 +2552,9 @@ impl AcpManager {
                 .sessions
                 .retain(|info| !persistence.is_temporary_session(&info.session_id.0));
         }
+        for info in &mut listed.sessions {
+            info.title = info.title.as_deref().and_then(title_without_note);
+        }
         Ok(listed)
     }
 
@@ -3402,7 +3411,7 @@ impl AcpManager {
                         let event = events::ModeUpdateEvent {
                             agent_id: own_id.clone(),
                             session_id,
-                            current_mode_id: agent_client_protocol::schema::v1::SessionModeId::new(mode_id),
+                            current_mode_id: agent_client_protocol::v1::schema::SessionModeId::new(mode_id),
                             available_modes: Vec::new(),
                         };
                         let chat = Some(event.session_id.0.as_str());
@@ -3629,7 +3638,7 @@ impl AcpManager {
         });
         let mut capabilities = AgentCapabilities::default();
         capabilities.session_capabilities.resume =
-            Some(agent_client_protocol::schema::v1::SessionResumeCapabilities::default());
+            Some(agent_client_protocol::v1::schema::SessionResumeCapabilities::default());
         self.agents.lock().insert(
             agent_id,
             AgentEntry {
@@ -3783,7 +3792,7 @@ impl AcpManager {
         });
         let mut capabilities = AgentCapabilities::default();
         capabilities.session_capabilities.resume =
-            Some(agent_client_protocol::schema::v1::SessionResumeCapabilities::default());
+            Some(agent_client_protocol::v1::schema::SessionResumeCapabilities::default());
         self.agents.lock().insert(
             agent_id,
             AgentEntry {

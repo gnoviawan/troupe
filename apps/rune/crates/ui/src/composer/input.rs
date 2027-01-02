@@ -18,30 +18,36 @@ use crate::overlay::FieldMenu as _;
 use crate::paint::pad;
 use crate::type_::{TEXT_BASE, TEXT_TOUCH_MEDIUM, TEXT_XS};
 
-fn pill_look(t: &Tokens, id: &str) -> PillStyle {
+/// Every pill's corner, and its inset from its glyph or words.
+const PILL: PillStyle = PillStyle::new().radius(6.0).pad_x(6.0);
+
+/// A pill's look by its kind. A skill is the accent on its own wash. A command is a quiet key
+/// with an edge and no glyph: the `/` it starts with is its mark.
+pub(super) fn pill_look(t: &Tokens, id: &str) -> PillStyle {
     let c = &t.colors;
-    let glyph: &'static rune::Icon = match pill_of(id) {
+    let pill = pill_of(id);
+    if let Some(Pill::Command { .. }) = pill {
+        return PILL.bg(c.foreground.alpha(0.06)).fg(c.foreground).ring(c.popover_edge, 0.5);
+    }
+    let glyph: &'static rune::Icon = match &pill {
         Some(Pill::Skill { .. }) => &i::SPARKLES,
-        Some(Pill::Command { .. }) => &i::TERMINAL,
         Some(Pill::File { abs_path, .. }) if abs_path.ends_with('/') => &i::FOLDER,
         Some(Pill::File { .. }) => &i::FILE_TEXT,
         Some(Pill::Context { .. } | Pill::Conversation { .. }) => &i::MESSAGE_SQUARE,
-        Some(Pill::Tool { id }) => tool_icon(&id),
+        Some(Pill::Tool { id }) => tool_icon(id),
         Some(Pill::Note { .. }) => &i::NOTE,
         Some(Pill::Canvas { .. }) => &i::LAYERS,
-        None => &i::FILE_TEXT,
+        Some(Pill::Command { .. }) | None => &i::FILE_TEXT,
     };
     let chosen = c.foreground.alpha(0.1);
-    let (bg, ink) = match pill_of(id) {
-        Some(Pill::Canvas { .. }) => (c.primary.alpha(0.1), c.primary),
-        Some(Pill::Skill { .. }) => (chosen, c.primary),
-        Some(Pill::Command { .. }) => (c.muted, c.foreground),
+    let (bg, ink) = match pill {
+        Some(Pill::Canvas { .. } | Pill::Skill { .. }) => (c.primary.alpha(0.1), c.primary),
         Some(Pill::Conversation { .. }) => {
-            return PillStyle::default().bg(c.foreground.alpha(0.06)).fg(c.foreground).ring(c.popover_edge, 0.5).icon(glyph);
+            return PILL.bg(c.foreground.alpha(0.06)).fg(c.foreground).ring(c.popover_edge, 0.5).icon(glyph);
         }
         _ => (chosen, c.foreground),
     };
-    PillStyle::default().bg(bg).fg(ink).icon(glyph)
+    PILL.bg(bg).fg(ink).icon(glyph)
 }
 
 pub(super) fn field<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Hooks<S>) -> El {

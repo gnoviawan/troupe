@@ -206,6 +206,15 @@ impl ClaudeAgentService {
                     let default_id = store.snapshot()?.default_account_id;
                     self.ensure_signed_in(store, &default_id, Choice::FollowDefault)
                         .await?;
+                    if store.snapshot()?.default_account_id != default_id {
+                        log::info!(
+                            "[claude-accounts] project profile unchanged: the default account changed during the sign-in check"
+                        );
+                        return Err(
+                            "The default Claude account changed while its sign-in was checked. Choose it again."
+                                .to_string(),
+                        );
+                    }
                 }
             }
         }
@@ -241,6 +250,15 @@ impl ClaudeAgentService {
                         store.snapshot()?.account_for(Some(project_id), None).to_string();
                     self.ensure_signed_in(store, &project_account, Choice::FollowProject)
                         .await?;
+                    if store.snapshot()?.account_for(Some(project_id), None) != project_account {
+                        log::info!(
+                            "[claude-accounts] chat profile unchanged: the project account changed during the sign-in check"
+                        );
+                        return Err(
+                            "The project's Claude account changed while its sign-in was checked. Choose it again."
+                                .to_string(),
+                        );
+                    }
                 }
             }
         }

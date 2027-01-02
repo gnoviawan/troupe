@@ -38,7 +38,7 @@ use std::collections::{HashMap, VecDeque};
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 
-use agent_client_protocol::schema::v1::{
+use agent_client_protocol::v1::schema::{
     Meta, PermissionOption, PermissionOptionKind, RequestPermissionOutcome,
     SelectedPermissionOutcome, ToolCallUpdate, ToolKind,
 };
@@ -92,9 +92,9 @@ pub(crate) fn claude_tool_name(meta: Option<&Meta>) -> Option<&str> {
 
 /// Directory names a headless agent may not touch at any depth: version
 /// control, agent, editor and git-hook config. Compared lowercase.
-pub(crate) const PROTECTED_DIRS: [&str; 11] = [
+pub(crate) const PROTECTED_DIRS: [&str; 12] = [
     ".git", ".github", ".husky", ".claude", ".codex", ".gemini", ".cursor", ".agents", ".vscode",
-    ".idea", ".termul",
+    ".idea", ".termul", ".grok",
 ];
 /// File names a headless agent may not touch, besides `.env*`. Compared
 /// lowercase.
@@ -188,6 +188,9 @@ impl ToolPolicies {
             .kind
             .or_else(|| calls.get(tool_call.tool_call_id.0.as_ref()).copied())?;
         if kind == ToolKind::SwitchMode {
+            return None;
+        }
+        if is_question(options) {
             return None;
         }
         let allow_once = options
@@ -322,6 +325,7 @@ impl ToolPolicies {
         let reject_once = options
             .iter()
             .find(|o| o.kind == PermissionOptionKind::RejectOnce);
+        let permitted = permitted && !is_question(options);
         let (allowed, option) = match (permitted, allow_once) {
             (true, Some(option)) => (true, Some(option)),
             _ => (false, reject_once),
@@ -335,6 +339,12 @@ impl ToolPolicies {
             outcome,
         })
     }
+}
+
+/// A question dressed as a permission request: Cursor offers each answer as
+/// an allow-once option. Only the user can pick one.
+fn is_question(options: &[PermissionOption]) -> bool {
+    options.iter().any(|o| o.option_id.0.as_ref() == "__ask_question_skip__")
 }
 
 /// A sub-agent in the session's own folder. `isolation` would give it a

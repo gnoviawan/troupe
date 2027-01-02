@@ -4,6 +4,27 @@
 //! and filesystem handlers live alongside their modules (`manager`, `events`,
 //! `config`, `client`).
 
+use agent_client_protocol::{Agent, Builder, Channel, Client, ConnectionTo, UntypedMessage};
+use futures::StreamExt as _;
+
+/// The error of a request whose agent goes away before it answers. Only the
+/// SDK can make one: it does not recognize a copy built by hand.
+pub(crate) async fn transport_closed_error() -> agent_client_protocol::Error {
+    let (mut agent, client) = Channel::duplex();
+    let leave_on_request = async move {
+        agent.rx.next().await;
+        drop(agent);
+    };
+    let ask = Builder::new(Client).connect_with(client, async |cx: ConnectionTo<Agent>| {
+        let request = UntypedMessage::new("session/prompt", serde_json::json!({}))?;
+        Ok(cx.send_request(request).block_task().await)
+    });
+    let ((), asked) = futures::join!(leave_on_request, ask);
+    asked
+        .expect("the connection itself holds")
+        .expect_err("nobody answered")
+}
+
 /// Repo-root `cargo build --manifest-path` must compile async-process with
 /// the SIGCHLD reaper.
 ///

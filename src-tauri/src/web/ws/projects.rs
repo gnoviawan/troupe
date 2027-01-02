@@ -16,7 +16,7 @@ pub(super) struct CreateSessionPayload {
     #[serde(default)]
     cwd: String,
     #[serde(default)]
-    mcp_servers: Vec<agent_client_protocol::schema::v1::McpServer>,
+    mcp_servers: Vec<agent_client_protocol::v1::schema::McpServer>,
     #[serde(default)]
     ephemeral: bool,
     /// Story 8: an ephemeral session the client may later promote to durable
@@ -35,6 +35,9 @@ pub(super) struct CreateSessionPayload {
     /// `"quick"` creates a chat with no project. The host mints the folder.
     #[serde(default)]
     kind: Option<String>,
+    /// The user trusts `cwd` after the agent refused it for lack of trust.
+    #[serde(default)]
+    trust_workspace: bool,
 }
 
 /// The project id a new session is stamped with: the explicit registered id,
@@ -197,6 +200,10 @@ pub(super) async fn handle_create_session(
         );
     }
     let was_active = registry.is_active(&project_id);
+    // `cwd` of a durable chat is inside a registered project here.
+    if parsed.trust_workspace && !parsed.ephemeral && !quick {
+        crate::acp::vendor::trust::grant(&cwd);
+    }
     match acp
         .new_session_with_context(
             &parsed.agent_id,
@@ -459,7 +466,7 @@ pub(super) struct LoadResumeSessionPayload {
     /// Absent: connect the chat's saved servers. Present, including `[]`:
     /// connect these. The host plan server is connected either way.
     #[serde(default)]
-    pub(super) mcp_servers: Option<Vec<agent_client_protocol::schema::v1::McpServer>>,
+    pub(super) mcp_servers: Option<Vec<agent_client_protocol::v1::schema::McpServer>>,
 }
 
 pub(super) async fn handle_load_session(

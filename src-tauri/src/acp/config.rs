@@ -38,7 +38,7 @@ impl std::fmt::Display for AgentId {
 /// Newtype wrapper for an ACP protocol session id, as a plain string for the
 /// renderer contract.
 ///
-/// The protocol-internal session id is `agent_client_protocol::schema::v1::SessionId`
+/// The protocol-internal session id is `agent_client_protocol::v1::schema::SessionId`
 /// (an `Arc<str>`); this wrapper is the camelCase-friendly form passed across IPC.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -58,15 +58,15 @@ impl std::fmt::Display for SessionId {
     }
 }
 
-impl From<agent_client_protocol::schema::v1::SessionId> for SessionId {
-    fn from(value: agent_client_protocol::schema::v1::SessionId) -> Self {
+impl From<agent_client_protocol::v1::schema::SessionId> for SessionId {
+    fn from(value: agent_client_protocol::v1::schema::SessionId) -> Self {
         Self(value.0.to_string())
     }
 }
 
-impl From<&SessionId> for agent_client_protocol::schema::v1::SessionId {
+impl From<&SessionId> for agent_client_protocol::v1::schema::SessionId {
     fn from(value: &SessionId) -> Self {
-        agent_client_protocol::schema::v1::SessionId::new(value.0.as_str())
+        agent_client_protocol::v1::schema::SessionId::new(value.0.as_str())
     }
 }
 
@@ -247,7 +247,7 @@ impl AgentConfig {
     pub(crate) fn to_mcp_server(
         &self,
         shim_dir: Option<&std::path::Path>,
-    ) -> agent_client_protocol::schema::v1::McpServer {
+    ) -> agent_client_protocol::v1::schema::McpServer {
         // The shim injection below is POSIX-only; keep the parameter's
         // contract explicit on Windows (where it is intentionally unused).
         #[cfg(not(unix))]
@@ -282,9 +282,9 @@ impl AgentConfig {
             env_map.insert("NO_BROWSER".to_string(), "1".to_string());
         }
 
-        let env: Vec<agent_client_protocol::schema::v1::EnvVariable> = env_map
+        let env: Vec<agent_client_protocol::v1::schema::EnvVariable> = env_map
             .iter()
-            .map(|(name, value)| agent_client_protocol::schema::v1::EnvVariable::new(name, value))
+            .map(|(name, value)| agent_client_protocol::v1::schema::EnvVariable::new(name, value))
             .collect();
 
         // Resolve the command for direct spawning. On Windows, npm/PowerShell
@@ -318,8 +318,8 @@ impl AgentConfig {
             .and_then(|path| resolve_executable_in_path(&command, path))
             .unwrap_or(command);
 
-        agent_client_protocol::schema::v1::McpServer::Stdio(
-            agent_client_protocol::schema::v1::McpServerStdio::new(
+        agent_client_protocol::v1::schema::McpServer::Stdio(
+            agent_client_protocol::v1::schema::McpServerStdio::new(
                 self.name.clone(),
                 std::path::PathBuf::from(command),
             )

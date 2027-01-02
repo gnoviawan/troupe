@@ -9,6 +9,19 @@ use theme::Tokens;
 use super::markdown_style;
 use crate::type_::MONO_XS;
 
+/// `rune_kit::math::may_have_math`, which looks at every byte for the name of a fence: here only
+/// at those that can be in one.
+pub(super) fn may_have_any(src: &str) -> bool {
+    let bytes = src.as_bytes();
+    if memchr::memchr2_iter(b'$', b'\\', bytes).any(|at| bytes[at] == b'$' || matches!(bytes.get(at + 1), Some(b'(' | b'['))) {
+        return true;
+    }
+    let is = |at: Option<usize>, word: &[u8]| at.and_then(|at| bytes.get(at..at + word.len())).is_some_and(|found| found.eq_ignore_ascii_case(word));
+    (memchr::memmem::find(bytes, b"```").is_some() || memchr::memmem::find(bytes, b"~~~").is_some())
+        && (memchr::memchr2_iter(b'x', b'X', bytes).any(|at| is(at.checked_sub(4), b"latex"))
+            || memchr::memchr2_iter(b'm', b'M', bytes).any(|at| is(Some(at), b"math")))
+}
+
 /// `md` with no formula drawn. Costs the kit's memo of the document, so only for one that may
 /// hold a formula.
 pub(super) fn as_text(md: Markdown) -> Markdown {

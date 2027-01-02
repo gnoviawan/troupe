@@ -128,3 +128,27 @@ test('the report counts a planted one-pixel change as needs-review and names the
   expect(report).toContain('- `rail.new-project` reviewed partial: Gap is wider.')
   expect(report).toContain('| rail | partial (reviewed) |')
 })
+
+test('a check the client could not read counts as neither passed nor failed', () => {
+  const surface: Surface = { ...SURFACE, steps: [{ name: 'a', actions: [], expect: [] }] }
+  const check = (pass: boolean | null) => ({
+    step: 'a',
+    text: 'It is on',
+    expect: 'present' as const,
+    pass,
+    ms: 1
+  })
+  const report = renderReport(
+    [surface],
+    {
+      [surface.id]: {
+        ...result([], 'rune-desktop'),
+        reference: { ...run(), checks: [check(true)] },
+        candidate: { ...run('rune-desktop'), checks: [check(null)] }
+      }
+    },
+    'rune-desktop against react'
+  )
+  expect(report).toContain('| 1/1 | 0/0 |')
+  expect(report).toContain('"It is on": reference pass 1 ms, candidate not read')
+})

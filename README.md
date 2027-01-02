@@ -69,7 +69,7 @@ Troupe is a free, open-source desktop app for AI coding agents. Plan, review and
 
 | Feature             | Description                                                                                                                                                                                               |
 | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Remote Access**   | Turn on remote access from the desktop status bar to open a cloudflared quick tunnel, then scan the QR code to drive your live agent chats from a phone. Requires `cloudflared` on your `PATH`            |
+| **Remote Access**   | Turn on remote access from the desktop tool strip to open a cloudflared quick tunnel, then scan the QR code to drive your live agent chats from a phone. Requires `cloudflared` on your `PATH`            |
 | **troupe-server**   | Standalone Linux server that serves the Troupe web client from a headless host, with token auth and opt-in self-update. See [Installing troupe-server](docs/deployment-guide.md#installing-troupe-server) |
 | **Mobile UI & PWA** | Phone-width layout with a chat drawer, a file explorer, and extra terminal keys. Install the web client as a PWA over HTTPS or `localhost`                                                                |
 
@@ -372,7 +372,8 @@ src/
 │   └── stores/         # Zustand stores
 ├── shared/             # Shared types (main/renderer)
 src-tauri/              # Rust backend, config & bundling
-docs/electron-old/      # Archived Electron docs & migration history
+apps/rune/              # Rune client in Rust
+crates/                 # Rust crates shared by the host and the Rune client
 ```
 
 #### Platform Adapters

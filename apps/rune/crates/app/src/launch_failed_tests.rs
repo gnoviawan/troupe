@@ -388,3 +388,84 @@ fn a_launch_shows_the_agent_it_starts_before_that_agent_runs_and_after_it_failed
     let failed = Host::Chat(failed_id(&s));
     assert_eq!(shown(&s, &failed), picked, "on the chat that failed");
 }
+
+fn untrusted() -> WsError {
+    refused("Workspace Trust Required: Cursor needs your permission", "not_implemented")
+}
+
+fn launch_refused(s: &mut State) {
+    s.open_new_chat(None, None, "test");
+    let host = Host::Launcher("p-a".into());
+    s.draft_mut(&host).edit.insert("go");
+    s.composer_send(&host);
+    s.launch_spawned(Ok(Some(json!({ "agentId": "agent-2" }))));
+    s.launch_created("agent-2".into(), Vec::new(), Err(untrusted()));
+}
+
+#[test]
+fn trusting_a_folder_sends_the_launch_again() {
+    let mut s = ready();
+    launch_refused(&mut s);
+    assert!(s.session.composer.launching.is_some(), "the launch waits for the answer");
+    assert!(calls(&s, WsRequestType::KillAgent).is_empty());
+    let mut rt = crate::tests::runtime_with(s, (1280.0, 800.0));
+    assert!(crate::tests::present(&rt, "folder-trust-path"));
+    let mut focused = None;
+    rt.update(|_, tx| focused = tx.focused().map(str::to_owned));
+    assert_eq!(focused.as_deref(), Some("cancel"), "a second Enter does not trust the folder");
+    crate::tests::tap(&mut rt, "confirm");
+    let mut s = rt.state;
+    let sent = calls(&s, WsRequestType::CreateSession);
+    assert_eq!(sent.len(), 2);
+    assert!(sent[0].get("trustWorkspace").is_none());
+    assert_eq!(sent[1]["trustWorkspace"], json!(true));
+    // A second refusal ends the launch.
+    s.launch_created("agent-2".into(), Vec::new(), Err(untrusted()));
+    assert!(s.session.composer.launching.is_none());
+}
+
+#[test]
+fn declining_trust_fails_the_launch_and_a_cancelled_launch_drops_the_question() {
+    let mut s = ready();
+    launch_refused(&mut s);
+    s.answer_folder_trust(false);
+    let id = failed_id(&s);
+    let error = s.session.chat.acp.sessions[&id].last_error.clone().flatten().unwrap();
+    assert!(error.contains(crate::agent_auth::folder_trust::DECLINED), "{error}");
+
+    let mut s = ready();
+    launch_refused(&mut s);
+    s.cancel_launch("test");
+    s.folder_trust_tick();
+    assert_eq!(calls(&s, WsRequestType::KillAgent).len(), 1);
+    s.answer_folder_trust(true);
+    assert_eq!(calls(&s, WsRequestType::CreateSession).len(), 1);
+}
+
+#[test]
+fn only_a_durable_model_session_asks_for_trust() {
+    let create = |ephemeral| model::acp::Effect::NewSession {
+        agent_id: "agent-3".into(),
+        cwd: "/w".into(),
+        mcp_servers: Vec::new(),
+        ephemeral,
+        promotable: ephemeral,
+        project_id: None,
+        worktree_path: None,
+        worktree_branch: None,
+        session_kind: None,
+        additional_directories: Vec::new(),
+        create: 1,
+        retried: false,
+    };
+    let mut s = ready();
+    assert!(!s.hold_command_for_trust(&create(true), &untrusted()));
+    s.agent_command_settled(create(false), Err(untrusted()));
+    s.answer_folder_trust(true);
+    assert_eq!(calls(&s, WsRequestType::CreateSession)[0]["trustWorkspace"], json!(true));
+    // The retry is over, so the same agent may ask again.
+    s.agent_command_settled(create(false), Ok(Some(json!({ "sessionId": "s-9" }))));
+    assert!(s.hold_command_for_trust(&create(false), &untrusted()));
+    s.answer_folder_trust(true);
+    assert!(!s.hold_command_for_trust(&create(false), &untrusted()), "a second refusal is final");
+}

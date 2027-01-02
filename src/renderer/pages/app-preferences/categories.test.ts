@@ -50,6 +50,12 @@ describe('APP_PREF_SEARCH_INDEX screen reader mode (L-28)', () => {
     )
   })
 
+  it.each(['ACP v2', 'acp v2 (preview)', 'v2'])('finds the agents with "%s"', (query) => {
+    expect(searchSettings(query, APP_PREF_SEARCH_INDEX)[0]).toEqual(
+      expect.objectContaining({ categoryId: 'ai-agents', label: 'Available agents' })
+    )
+  })
+
   it('has exactly one Screen reader mode entry, on the Terminal page', () => {
     const entries = APP_PREF_SEARCH_INDEX.filter((entry) => entry.label === 'Screen reader mode')
 

@@ -16,6 +16,7 @@ mod chips;
 mod fences;
 mod formulas;
 mod gallery;
+mod growing;
 mod highlight;
 mod links;
 mod mermaid;
@@ -70,6 +71,7 @@ pub use cards::{CardAsk, CardCall, CardEdit, CardHooks, CardPage, CardPageFace, 
 pub use chips::{EXPLICIT_SCHEME, LinkChipView, bare_urls, rewrite_chips};
 pub use fences::{PLAN_LANGUAGE, agent_prose, normalize_plan_fence_boundary, strip_empty_fences, strip_plan_fences};
 pub use highlight::{highlighter, recut};
+pub use growing::release_idle;
 pub use links::{FILE_SCHEME, LinkTarget, classify, find_paths, link_file_paths};
 pub use mermaid::{DIAGRAM_ZOOM, DiagramHooks, ZoomedDiagram, diagram_svg, diagram_zoom, fullscreen_fit, wake_on_web_diagrams};
 pub(crate) use mermaid::diagram_controls;
@@ -302,21 +304,17 @@ pub(crate) fn reply_prose<S: 'static>(t: &'static Tokens, key: &str, raw: &str, 
 }
 
 fn prose_in<S: 'static>(t: &'static Tokens, key: &str, raw: &str, streaming: bool, hooks: &Hooks<S>, settle: bool) -> El {
-    let src = display_source(raw, streaming, hooks);
-    let parts = segments(&src);
-    let last = parts.len().saturating_sub(1);
-    let defs = segments::shared_definitions(&src, &parts);
-    let mut prev: Option<Segment> = None;
-    let mut blocks = Vec::with_capacity(parts.len());
-    for (n, part) in parts.into_iter().enumerate() {
+    let runs = growing::runs(key, raw, streaming, hooks);
+    let last = runs.len().saturating_sub(1);
+    let mut blocks = Vec::with_capacity(runs.len());
+    for (n, growing::Run { part, defs, top, digest }) in runs.into_iter().enumerate() {
         // Only the last segment is still being written. Every segment draws its words on this
         // frame: a fade would hold the tail invisible (`stream_reveal`).
         let live = Live { parse: streaming && n == last, fade: streaming };
-        let top = segments::seam_margin(prev.as_ref(), &part);
         let build = || {
             // The other runs' definitions draw nothing; Copy and the full view keep the run's own text.
-            let linked = |src: &str| format!("{}{src}", defs[n]);
-            let block = match &part {
+            let linked = |src: &str| format!("{defs}{src}");
+            let block = match &*part {
                 Segment::Prose(src) => prose_run(t, &format!("{key}-seg{n}"), linked(src), live, streaming, hooks),
                 Segment::Table(src) => table::framed(t, src, &linked(src), live, hooks, &format!("{key}-table-{n}")),
                 // A fence is its own card. Its text is not a prose run, so it is not parsed as one.
@@ -330,12 +328,11 @@ fn prose_in<S: 'static>(t: &'static Tokens, key: &str, raw: &str, streaming: boo
             if top > 0.0 { block.mt(top) } else { block }
         };
         blocks.push(if settle && streaming && n < last {
-            let inputs = (&part, &defs[n], top.to_bits(), live, probe::tokens_id(t));
+            let inputs = (digest.unwrap_or_else(|| probe::hash_of(&*part)), &*defs, top.to_bits(), live, probe::tokens_id(t));
             probe::cached(format!("seg{n}"), format!("{key}-seg{n}"), inputs, hooks, build)
         } else {
             build()
         });
-        prev = Some(part);
     }
     col().key(key.to_owned()).w_full().min_w(0.0).children(blocks)
 }
@@ -357,6 +354,23 @@ pub fn thought_prose<S: 'static>(t: &'static Tokens, key: &str, raw: &str, strea
         .code_block_text(c.muted_foreground)
         .table_font(body);
     let md = markdown(t, link_file_paths(raw), streaming, hooks).render(&style);
+    col().key(key.to_owned()).w_full().min_w(0.0).child(md)
+}
+
+/// Markdown on a card that takes the composer's place for a while, as written and without the
+/// transcript's toolbars. The kit keeps no memo of its blocks: Rune parks a memo that left the
+/// screen, and a debug build can fail its check of parked elements ("dead slot has non-empty
+/// topo") when the next card comes.
+pub(crate) fn card_prose<S: 'static>(t: &'static Tokens, key: &str, raw: &str, hooks: &Hooks<S>) -> El {
+    // A capturing hook without a cache key turns the kit's memo off.
+    let captured = Rc::new(());
+    let md = markdown(t, raw.to_owned(), false, hooks)
+        .on_inline_text(move |_, _| {
+            let _ = &captured;
+            Default::default()
+        })
+        .selectable(true)
+        .render(&markdown_style(t));
     col().key(key.to_owned()).w_full().min_w(0.0).child(md)
 }
 
@@ -399,7 +413,7 @@ pub(crate) fn markdown<S: 'static>(t: &'static Tokens, src: String, streaming: b
     let link = hooks.on_link.clone();
     let as_written = hooks.href_as_written;
     let images = hooks.images.clone();
-    let formulas = rune_kit::math::may_have_math(&src);
+    let formulas = formulas::may_have_any(&src);
     let mut md = Markdown::new(src)
         .streaming(streaming)
         .on_link_tx(move |s: &mut S, url: &str, tx: &mut rune::Tx| {

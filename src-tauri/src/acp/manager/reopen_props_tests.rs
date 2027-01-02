@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use agent_client_protocol::schema::v1::{ListSessionsResponse, ResumeSessionResponse, SessionInfo};
+use agent_client_protocol::v1::schema::{ListSessionsResponse, ResumeSessionResponse, SessionInfo};
 use agent_client_protocol::{Error, ErrorCode};
 use proptest::prelude::*;
 use serde_json::json;
@@ -171,9 +171,9 @@ fn refusal() -> impl Strategy<Value = Refusal> {
             .prop_map(Refusal::Hint),
         1 => (
             prop::sample::select(vec![
-                (ErrorCode::InternalError, "session does not belong to cwd"),
-                (ErrorCode::ResourceNotFound, "no such session in this directory"),
-                (ErrorCode::InvalidParams, "unsupported transport"),
+                (ErrorCode::INTERNAL_ERROR, "session does not belong to cwd"),
+                (ErrorCode::RESOURCE_NOT_FOUND, "no such session in this directory"),
+                (ErrorCode::INVALID_PARAMS, "unsupported transport"),
             ]),
             any::<bool>(),
         ).prop_map(|((code, text), hint)| Refusal::Other(code, text, hint)),
@@ -237,7 +237,7 @@ fn case(folders: &Folders) -> impl Strategy<Value = Case> {
 impl Case {
     fn error(&self, folders: &Folders) -> Error {
         let said = &folders.all[self.said].path;
-        let invalid = i32::from(ErrorCode::InvalidParams);
+        let invalid = i32::from(ErrorCode::INVALID_PARAMS);
         match &self.refusal {
             Refusal::Moved { in_data, hint } => {
                 let text = "Session does not belong to cwd";

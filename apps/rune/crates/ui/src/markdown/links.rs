@@ -293,6 +293,12 @@ fn push_target(path: &str, out: &mut String) {
 /// (fenced or inline), links, images and `<…>` spans keep their text.
 pub fn link_file_paths(src: &str) -> String {
     let mut out = String::with_capacity(src.len() + 64);
+    link_paths(src, &mut out);
+    out
+}
+
+/// [`link_file_paths`] into `out`; whether a fence is still open at the end.
+pub(super) fn link_paths(src: &str, out: &mut String) -> bool {
     let mut fence: Option<(u8, usize)> = None;
     for line in src.split_inclusive('\n') {
         let trimmed = line.trim_start_matches(' ');
@@ -308,14 +314,18 @@ pub fn link_file_paths(src: &str) -> String {
                 fence = Some(open);
                 out.push_str(line);
             }
-            (None, _) => link_line(line, &mut out),
+            (None, _) => link_line(line, out),
         }
     }
-    out
+    fence.is_some()
 }
 
 /// One line outside a fence: plain stretches get their paths linked.
 fn link_line(line: &str, out: &mut String) {
+    // No path without a separator ([`find_paths`]), and a backslash is an escape here.
+    if memchr::memchr(b'/', line.as_bytes()).is_none() {
+        return out.push_str(line);
+    }
     let bytes = line.as_bytes();
     let mut plain = 0;
     let mut i = 0;

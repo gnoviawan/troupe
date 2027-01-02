@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use agent_client_protocol::schema::v1::TextContent;
+use agent_client_protocol::v1::schema::TextContent;
 
 use super::real_loop_tests::{find_python, IdleTimeoutGuard, SKIP_ENV, TIMEOUT_TEST_LOCK};
 use super::*;

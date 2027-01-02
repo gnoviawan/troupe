@@ -109,7 +109,7 @@ fn a_failed_child_closes_its_open_calls_as_failed() {
 
 #[test]
 fn an_orchestrated_child_turn_end_closes_its_open_calls() {
-    use agent_client_protocol::schema::v1::StopReason;
+    use agent_client_protocol::v1::schema::StopReason;
     let state = Mutex::new(DriverState::new());
     let origin = ChildOrigin {
         root_session_id: ROOT.to_string(),

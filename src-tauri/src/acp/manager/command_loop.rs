@@ -7,9 +7,10 @@ use super::import_steps::finish_history_import;
 use super::option_restore::{publish_approval_options, recorded_options};
 
 use crate::acp::legacy_models::{
-    advertises_model_config_option, resolve_models, send_legacy_set_model, send_with_legacy_models,
+    advertises_model_config_option, resolve_models, send_legacy_set_model,
 };
-use agent_client_protocol::schema::v1::PromptResponse;
+use agent_client_protocol::v1::schema::PromptResponse;
+use agent_client_protocol::{JsonRpcMessage as _, JsonRpcResponse as _};
 use futures::future::Either;
 
 use crate::acp::provider_errors::is_oauth_refresh_lock_error;
@@ -77,14 +78,11 @@ pub(super) async fn run_command_loop(
     // wedge `acp_spawn_agent` forever (H1). On timeout we report the failure
     // and return; returning ends `main_fn`, which tears the connection down and
     // kills the child via the SDK's `ChildGuard`.
-    let init_request = InitializeRequest::new(ProtocolVersion::V1)
-        .client_capabilities(client::client_capabilities(allow_terminal))
-        .client_info(Implementation::new("troupe", env!("CARGO_PKG_VERSION")).title("Troupe"));
     if profile.native_subagents {
         log::info!("[acp] agent {agent_id}: advertising native subagent sessions");
     }
     log::info!("[acp] agent {agent_id}: advertising prompt suggestions");
-    let init_message = match initialize_message(&init_request, profile.native_subagents) {
+    let init_message = match host_initialize(allow_terminal, profile.native_subagents) {
         Ok(message) => message,
         Err(error) => {
             let _ = init_tx.send(Err(InitFailure {
@@ -102,9 +100,10 @@ pub(super) async fn run_command_loop(
     )
     .await;
     let init_ms = init_started.elapsed().as_millis();
-    let (supports_session_close, supports_session_list, api_key_shapes) = match init_outcome {
+    let (supports_session_close, supports_session_list, api_key_shapes, channel) = match init_outcome {
         Ok(Ok(value)) => {
-            let mut response: InitializeResponse = match serde_json::from_value(value) {
+            let channel = Channel::of(&value);
+            let mut response = match InitializeResponse::deserialize(&value) {
                 Ok(response) => response,
                 Err(error) => {
                     let message = format!("initialize response was not valid ACP: {error}");
@@ -125,7 +124,8 @@ pub(super) async fn run_command_loop(
             // id/name/optional description) so the renderer can offer a Sign-in
             // action and call `authenticate(methodId)` before `session/new`.
             // Every advertised method is forwarded; no agent-type filtering.
-            let auth_methods = to_auth_method_infos(&response.auth_methods);
+            let mut auth_methods = to_auth_method_infos(&response.auth_methods);
+            mark_env_var_methods(&mut auth_methods, &value);
             let api_key_shapes: HashMap<String, ApiKeyShape> = auth_methods
                 .iter()
                 .filter_map(|m| Some((m.id.clone(), m.api_key?)))
@@ -141,7 +141,7 @@ pub(super) async fn run_command_loop(
             );
             log::info!(
                 "[acp] agent {agent_id} initialized in {init_ms}ms: protocol={:?} auth_methods={:?} \
-                 loadSession={} sessionCapabilities.list={} resume={} close={} steering={}",
+                 loadSession={} sessionCapabilities.list={} resume={} close={} steering={} contract={channel:?}",
                 response.protocol_version,
                 auth_method_ids,
                 response.agent_capabilities.load_session,
@@ -169,6 +169,7 @@ pub(super) async fn run_command_loop(
                 supports_session_close,
                 supports_session_list,
                 api_key_shapes,
+                channel,
             )
         }
         Ok(Err(e)) => {
@@ -240,6 +241,8 @@ pub(super) async fn run_command_loop(
                     // #2950: cold-start boundary timing for session/new.
                     let new_started = std::time::Instant::now();
                     let mcp_server_count = mcp_servers.len();
+                    let briefing =
+                        Briefing::of(channel, &mcp_servers).filter(|_| child_origin.is_none());
                     let mut request = NewSessionRequest::new(cwd.clone())
                         .mcp_servers(mcp_servers)
                         .additional_directories(additional_directories);
@@ -251,7 +254,7 @@ pub(super) async fn run_command_loop(
                     log::debug!(
                         "[acp] {req_agent_id} session/new sent, awaiting reply (timeout {timeout:?})"
                     );
-                    match tokio::time::timeout(timeout, send_with_legacy_models(&req_cx, request))
+                    match tokio::time::timeout(timeout, send_briefed(&req_cx, request, briefing.as_ref()))
                         .await
                     {
                         Ok(Ok(sent)) => {
@@ -351,6 +354,9 @@ pub(super) async fn run_command_loop(
                                 let mut state = req_state.lock();
                                 state.set_session_root(session_id.0.clone(), PathBuf::from(&cwd));
                                 state.set_ask_rules(&session_id.0, ask_rules);
+                                if let Some(briefing) = &briefing {
+                                    state.note_opened(&session_id.0, briefing.told_by_new());
+                                }
                                 if !quota_probe {
                                     state
                                         .turn_models()
@@ -592,6 +598,10 @@ pub(super) async fn run_command_loop(
                     } else {
                         ReopenLimit::Total(reopen_timeout)
                     };
+                    let briefing = mcp_servers
+                        .as_deref()
+                        .and_then(|servers| Briefing::of(channel, servers))
+                        .filter(|_| child_origin.is_none());
                     let import_request = KeptRequest::new();
                     let mut result = run_session_reopen_with_recovery(
                         ReopenRequest {
@@ -613,7 +623,7 @@ pub(super) async fn run_command_loop(
                             if let Some(meta) = session_meta(&profile, ask_rules, None) {
                                 request = request.meta(meta);
                             }
-                            let answer = send_with_legacy_models(&req_cx, request);
+                            let answer = send_briefed(&req_cx, request, briefing.as_ref());
                             let answer = reopen_reservation.unless_closed(answer);
                             // Only an import outlives its limit.
                             if import_history {
@@ -672,6 +682,11 @@ pub(super) async fn run_command_loop(
                     drop(import_request);
                     if let Ok(outcome) = &result {
                         req_state.lock().set_ask_rules(&session_id.0, ask_rules);
+                        if let Some(briefing) = &briefing {
+                            req_state
+                                .lock()
+                                .note_opened(&session_id.0, briefing.told_by_reopen());
+                        }
                         if let Some(id) =
                             events::model_config_id_from_options(outcome.config_options.as_deref())
                         {
@@ -879,6 +894,9 @@ pub(super) async fn run_command_loop(
                     // Whoever waits for this may stop. Until the agent answers,
                     // nobody knows what it holds to.
                     req_state.lock().lose_ask_rules(&session_id.0);
+                    let briefing = mcp_servers
+                        .as_deref()
+                        .and_then(|servers| Briefing::of(channel, servers));
                     let result = run_session_reopen_with_recovery(
                         ReopenRequest {
                             op: "session/resume",
@@ -899,11 +917,16 @@ pub(super) async fn run_command_loop(
                             if let Some(meta) = session_meta(&profile, ask_rules, None) {
                                 request = request.meta(meta);
                             }
-                            let answer = send_with_legacy_models(&req_cx, request);
+                            let answer = send_briefed(&req_cx, request, briefing.as_ref());
                             reopen_reservation.unless_closed(answer)
                         },
                     )
                     .await;
+                    if let (Ok(_), Some(briefing)) = (&result, &briefing) {
+                        req_state
+                            .lock()
+                            .note_opened(&session_id.0, briefing.told_by_reopen());
+                    }
                     match &result {
                         Ok(_) => req_state.lock().set_ask_rules(&session_id.0, ask_rules),
                         // The agent may finish it all the same, over an
@@ -1046,7 +1069,7 @@ pub(super) async fn run_command_loop(
                 let task_slot = slot.clone();
                 let req_cx = cx.clone();
                 spawn_request(&cx, slot, async move {
-                    let mut request = agent_client_protocol::schema::v1::ListSessionsRequest::new();
+                    let mut request = agent_client_protocol::v1::schema::ListSessionsRequest::new();
                     if let Some(cwd) = cwd {
                         request = request.cwd(std::path::PathBuf::from(cwd));
                     }
@@ -1168,6 +1191,17 @@ pub(super) async fn run_command_loop(
                     // Retry inside `race_turn` within a bounded budget so
                     // single-flight admission, idle/hard deadlines, and prompt
                     // cancellation remain enforced.
+                    let mut content = content;
+                    let cards = crate::acp::host_mcp::cards_guide::enabled();
+                    let told = turn_state
+                        .lock()
+                        .brief_prompt(&session_id.0, &mut content, cards);
+                    if let Some(told) = told {
+                        log::info!(
+                            "[acp] session {} prompt carries a note from Troupe: {told:?}",
+                            crate::logging::redact_session_id(&log_session.0)
+                        );
+                    }
                     let prompt_request = PromptRequest::new(&session_id, content);
                     let mut finished_turn = None;
                     let outcome: Result<StopReason, events::AcpErrorDetail> = race_turn(
@@ -1180,14 +1214,10 @@ pub(super) async fn run_command_loop(
                                 // A limit message from an earlier turn or failed
                                 // retry attempt is not this attempt's.
                                 turn_state.lock().quota_hits().clear(&session_id.0);
-                                let result = match turn_cx
-                                    .send_request(prompt_request.clone())
-                                    .block_task()
-                                    .await
-                                {
-                                    Ok(response) => {
+                                let result = match send_prompt(&turn_cx, &prompt_request).await {
+                                    Ok((response, raw)) => {
                                         finished_turn = turn_model.map(|model| {
-                                            FinishedTurn::new(turn_agent, model, &response)
+                                            FinishedTurn::new(turn_agent, model, &raw)
                                         });
                                         let quota =
                                             turn_state.lock().quota_hits().take(&session_id.0);
@@ -1300,6 +1330,15 @@ pub(super) async fn run_command_loop(
                     let is_replaced =
                         turn_state.lock().is_turn_replaced(&session_id.0, turn_number);
                     if !is_replaced {
+                        // A stopped turn may have ended before the agent took
+                        // the prompt, and a refused one leaves its history.
+                        let taken = matches!(
+                            &outcome,
+                            Ok(reason) if !matches!(reason, StopReason::Cancelled | StopReason::Refusal)
+                        );
+                        if let (true, Some(told)) = (taken, told) {
+                            turn_state.lock().note_heard(&session_id.0, told);
+                        }
                         turn_plan_server.end_turn(&turn_agent_id.0, &session_id.0);
                         // Issue #784: an `ask_user` call still open when the turn ends
                         // resolves as cancelled, like the `_session/question` path below.
@@ -1858,7 +1897,7 @@ pub(super) async fn run_command_loop(
                 let req_agent_id = agent_id.clone();
                 let req_state = driver_state.clone();
                 spawn_request(&cx, slot, async move {
-                    let mode_id = agent_client_protocol::schema::v1::SessionModeId::new(mode_id);
+                    let mode_id = agent_client_protocol::v1::schema::SessionModeId::new(mode_id);
                     let request = SetSessionModeRequest::new(&session_id, mode_id.clone());
                     let switch = req_state.lock().mode_switches().begin(&session_id.0);
                     let answer = req_cx.send_request(request).block_task().await;
@@ -2422,7 +2461,18 @@ pub(super) fn send_reply<T>(slot: &ReplySlot<T>, value: Result<T, String>) {
     }
 }
 
-/// Typed initialize plus the capabilities SDK 1.3 cannot set: Codex gateway
+/// The `initialize` every agent gets.
+pub(super) fn host_initialize(
+    allow_terminal: bool,
+    native_subagents: bool,
+) -> Result<UntypedMessage, String> {
+    let request = InitializeRequest::new(ProtocolVersion::V1)
+        .client_capabilities(client::client_capabilities(allow_terminal))
+        .client_info(Implementation::new("troupe", env!("CARGO_PKG_VERSION")).title("Troupe"));
+    initialize_message(&request, native_subagents)
+}
+
+/// Typed initialize plus the capabilities set as raw JSON: Codex gateway
 /// auth, prompt suggestions, and (verified Claude and Codex adapters) native
 /// subagent sessions.
 pub(super) fn initialize_message(
@@ -2442,6 +2492,18 @@ pub(super) fn initialize_message(
         auth.insert("gateway".to_string(), serde_json::json!({}));
     }
     UntypedMessage::new("initialize", &value).map_err(|error| error.to_string())
+}
+
+/// The answer to `request`, typed and raw: the schema has no field for the
+/// `usage` some agents add, which telemetry counts.
+async fn send_prompt(
+    cx: &ConnectionTo<Agent>,
+    request: &PromptRequest,
+) -> Result<(PromptResponse, Value), agent_client_protocol::Error> {
+    let message = request.to_untyped_message()?;
+    let method = message.method.clone();
+    let raw = cx.send_request(message).block_task().await?;
+    Ok((PromptResponse::from_json(&method, raw.clone())?, raw))
 }
 
 /// A plan limit becomes a turn error, so the host and the renderer can

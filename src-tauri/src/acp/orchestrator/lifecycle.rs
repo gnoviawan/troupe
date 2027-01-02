@@ -193,7 +193,7 @@ impl OrchestratorEngine {
         loop {
             let outcome = self.manager.wait_prompt(started).await;
             let turn_end = match &outcome {
-                Ok(agent_client_protocol::schema::v1::StopReason::Cancelled) => RunEnd::Cancelled,
+                Ok(agent_client_protocol::v1::schema::StopReason::Cancelled) => RunEnd::Cancelled,
                 Ok(_) => RunEnd::Completed,
                 Err(error) => RunEnd::Failed(bounded(error, 512)),
             };
@@ -281,8 +281,8 @@ impl OrchestratorEngine {
                         &queued.sender,
                         &queued.message,
                     );
-                    let content = vec![agent_client_protocol::schema::v1::ContentBlock::Text(
-                        agent_client_protocol::schema::v1::TextContent::new(queued.message),
+                    let content = vec![agent_client_protocol::v1::schema::ContentBlock::Text(
+                        agent_client_protocol::v1::schema::TextContent::new(queued.message),
                     )];
                     // It may have come from a group that asks, to a run that
                     // had other work until now.
@@ -349,8 +349,8 @@ impl OrchestratorEngine {
             agent_id: parent_agent.clone(),
             session_id: SessionId(root.to_string()),
             role: crate::acp::events::ChunkRole::User,
-            content: agent_client_protocol::schema::v1::ContentBlock::Text(
-                agent_client_protocol::schema::v1::TextContent::new(message.to_string()),
+            content: agent_client_protocol::v1::schema::ContentBlock::Text(
+                agent_client_protocol::v1::schema::TextContent::new(message.to_string()),
             ),
             message_id: Some(format!("parent-send-{}", uuid::Uuid::new_v4().simple())),
             parent_tool_call_id: Some(run.dispatch_id()),

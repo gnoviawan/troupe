@@ -179,7 +179,7 @@ impl MockAgent {
     /// Run one prompt turn to its stop reason.
     async fn prompt(&self) -> Result<StopReason, String> {
         let blocks = vec![ContentBlock::Text(
-            agent_client_protocol::schema::v1::TextContent::new("go"),
+            agent_client_protocol::v1::schema::TextContent::new("go"),
         )];
         let request = PromptTurnRequest {
             agent_id: self.agent_id.clone(),

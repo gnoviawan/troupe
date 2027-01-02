@@ -36,7 +36,7 @@ fn mentioning() -> (crate::State, Host) {
     let host = Host::Chat("chat-1".into());
     let draft = s.draft_mut(&host);
     draft.edit.insert("see @");
-    let t = trigger(&draft.edit).expect("mention");
+    let t = trigger(&draft.edit, false).expect("mention");
     put_pill(&mut draft.edit, t.range, &Pill::Conversation { title: "Build fix".into(), session_id: "chat-2".into() });
     (s, host)
 }
@@ -146,7 +146,7 @@ fn quick_launcher_waiting() -> (rune::Runtime<crate::State>, Host, u64) {
     let host = Host::Launcher(crate::new_chat::QUICK.into());
     let draft = s.draft_mut(&host);
     draft.edit.insert("see @");
-    let t = trigger(&draft.edit).expect("mention");
+    let t = trigger(&draft.edit, false).expect("mention");
     put_pill(&mut draft.edit, t.range, &Pill::Conversation { title: "Build fix".into(), session_id: "chat-2".into() });
     s.composer_send(&host);
     let call = tail_reads(s)[0].0;

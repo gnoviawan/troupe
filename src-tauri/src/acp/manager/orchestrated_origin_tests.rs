@@ -107,7 +107,7 @@ fn origin(root: &str, parent: &str) -> ChildOrigin {
 
 async fn prompt(acp: &Arc<AcpManager>, agent: &AgentId, session: &SessionId) -> Result<StopReason, String> {
     let content = vec![ContentBlock::Text(
-        agent_client_protocol::schema::v1::TextContent::new("go"),
+        agent_client_protocol::v1::schema::TextContent::new("go"),
     )];
     let started = acp.start_prompt(agent, session.clone(), content, None, None).await?;
     acp.wait_prompt(started).await

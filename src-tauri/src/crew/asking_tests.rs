@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use agent_client_protocol::schema::v1::{ContentBlock, TextContent};
+use agent_client_protocol::v1::schema::{ContentBlock, TextContent};
 
 use super::super::chat_modes::ChatMode;
 use super::*;
@@ -516,6 +516,7 @@ fn the_view_names_what_an_unset_member_gets_on_each_agent() {
             "cursor": { "level": "some", "mode": "ask" },
             "devin": { "level": "some", "mode": "ask" },
             "goose": { "level": "first", "mode": "approve" },
+            "grok-build": { "level": "first", "mode": "default" },
             "kilo": { "level": "first", "mode": "ask", "readOnly": true },
             "nca": { "level": "first", "mode": "plan", "readOnly": true },
             "opencode": { "level": "never", "mode": "build" },

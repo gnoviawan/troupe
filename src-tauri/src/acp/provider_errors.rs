@@ -197,7 +197,7 @@ pub fn classify_provider_error(detail: &AcpErrorDetail) -> Option<ProviderErrorK
         return None;
     }
     let code = detail.code?;
-    if code == i32::from(agent_client_protocol::ErrorCode::AuthRequired) {
+    if code == i32::from(agent_client_protocol::ErrorCode::AUTH_REQUIRED) {
         return None;
     }
     let lower = detail.message.to_ascii_lowercase();

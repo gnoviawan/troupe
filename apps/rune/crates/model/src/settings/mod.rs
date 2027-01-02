@@ -11,6 +11,7 @@
 
 mod normalize;
 pub mod account_chip;
+pub mod acp_v2;
 pub mod agents;
 pub mod custom_agents;
 pub mod accounts;

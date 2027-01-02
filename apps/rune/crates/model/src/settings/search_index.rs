@@ -26,7 +26,7 @@ const fn inside(entry: Entry, id: &'static str) -> Entry {
     Entry { reveal: Some(id), ..entry }
 }
 
-pub const APP: [Entry; 80] = [
+pub const APP: [Entry; 81] = [
     // Remote access (#2840). Old Troupe Connect, tunnel and pairing search terms stay as
     // keywords, so they land on this page. Same Wi-Fi draws on desktop inside Advanced.
     e(
@@ -291,7 +291,7 @@ pub const APP: [Entry; 80] = [
         None,
     ),
     e("provider", "Usage and limits", "See how much of each limit every account has used.", &["usage", "limit", "rate limit", "quota", "reset"], None),
-    e("ai-agents", "Available agents", "View ACP agent availability and warm/auth status.", &["acp", "agent", "coding assistant"], Some("settings-available-agents")),
+    e("ai-agents", "Available agents", "View ACP agent availability and warm/auth status.", &["acp", "agent", "coding assistant", "acp v2 (preview)"], Some("settings-available-agents")),
     e("ai-agents", "Close idle chats after", "How long a chat stays open after you leave it.", &["timeout", "session closed", "idle", "keep idle chats", "leave chat"], Some("agent-idle-window")),
     e("ai-agents", "Suggest automations from repeated chats", "Offer to schedule something you ask on several days.", &["automation", "schedule", "repeat", "suggestion", "recurring"], Some("suggest-automations")),
     inside(e("ai-agents", "If an answer goes quiet", "Cancel an answer that stops sending updates.", &["timeout", "idle", "silent", "turn"], Some("acpTurnIdleTimeoutSecs")), "agents-limits"),
@@ -405,6 +405,8 @@ pub const APP: [Entry; 80] = [
     // Rune's alone (#4118): React has no Glass.
     e("experimental", "Glass", "Frosted window, menus and dialogs, over any dark theme.", &["translucent", "transparent", "vibrancy", "glass", "blur", "frosted", "appearance"], Some("glass")),
     e("experimental", "Glass opacity", "How much of the desktop the window covers.", &["translucent", "transparent", "transparency", "opacity", "glass", "blur", "appearance"], Some("glass-opacity")),
+    // Rune's alone too (#4221): React has only the slash menu.
+    e("experimental", "Call skills with $", "Type $ for skills. The / menu lists commands first.", &["skill", "dollar", "slash", "command", "composer", "trigger"], Some("skills-by-dollar")),
     on(
         e("about", "Check for updates", "Your Troupe version, and a check for a newer one.", &["version", "upgrade", "update", "about"], Some("check-updates")),
         Runtime::Desktop,

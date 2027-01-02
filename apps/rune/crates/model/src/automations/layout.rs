@@ -16,7 +16,6 @@ pub const CARD_WIDTH: f64 = 192.0;
 pub const CARD_HEIGHT: f64 = 64.0;
 /// Agent and MCP tool cards hang two config slots below the card.
 pub const SLOT_DEPTH: f64 = 56.0;
-pub const HANDLE_LABEL_WIDTH: f64 = 40.0;
 const PORT_PITCH: f64 = 18.0;
 const LAST_PORT_CENTRE: f64 = 49.0;
 /// dagre's `nodesep` and `ranksep` on the automation canvas.

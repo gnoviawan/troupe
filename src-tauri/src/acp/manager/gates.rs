@@ -80,8 +80,8 @@ pub(super) async fn inject_oauth_tokens(mcp_servers: Vec<McpServer>) -> Vec<McpS
 
 async fn oauth_header(
     url: &str,
-    headers: &[agent_client_protocol::schema::v1::HttpHeader],
-) -> Option<agent_client_protocol::schema::v1::HttpHeader> {
+    headers: &[agent_client_protocol::v1::schema::HttpHeader],
+) -> Option<agent_client_protocol::v1::schema::HttpHeader> {
     if headers
         .iter()
         .any(|h| h.name.eq_ignore_ascii_case("Authorization"))
@@ -90,7 +90,7 @@ async fn oauth_header(
     }
     match crate::acp::mcp_oauth::get_valid_token(url).await {
         Ok(token) => token.map(|token| {
-            agent_client_protocol::schema::v1::HttpHeader::new(
+            agent_client_protocol::v1::schema::HttpHeader::new(
                 "Authorization",
                 format!("Bearer {token}"),
             )
@@ -151,10 +151,6 @@ pub(super) fn to_auth_method_infos(methods: &[AuthMethod]) -> Vec<AuthMethodInfo
         .map(|m| {
             let (r#type, args, env) = match m {
                 AuthMethod::Terminal(t) => ("terminal", Some(t.args.clone()), Some(t.env.clone())),
-                // `env_var` forwards `type` only — the renderer shows a
-                // disabled "not supported" entry (respawn-with-env is out of
-                // scope), so `vars`/`link` are not carried on the wire.
-                AuthMethod::EnvVar(_) => ("env_var", None, None),
                 // `AuthMethod` is `#[non_exhaustive]`; a future variant maps to
                 // `agent` (the generic sign-in action) rather than being
                 // dropped, keeping the `type` union closed.
@@ -171,6 +167,26 @@ pub(super) fn to_auth_method_infos(methods: &[AuthMethod]) -> Vec<AuthMethodInfo
             }
         })
         .collect()
+}
+
+/// Restore the type of each `env_var` method from the raw `initialize` result.
+/// ACP v1 does not define it, so the schema reads one as an `agent` method,
+/// which the clients offer as a sign-in action. For `env_var` they show a
+/// disabled "not supported" entry (respawn-with-env is out of scope), so
+/// `vars`/`link` are not carried on the wire.
+pub(super) fn mark_env_var_methods(infos: &mut [AuthMethodInfo], initialized: &Value) {
+    let advertised = initialized["authMethods"].as_array();
+    for method in advertised.into_iter().flatten() {
+        if method["type"] != "env_var" {
+            continue;
+        }
+        if let Some(info) = infos
+            .iter_mut()
+            .find(|info| method["id"] == info.id.as_str())
+        {
+            info.r#type = "env_var".to_string();
+        }
+    }
 }
 
 /// The key shape an advertised `_meta["api-key"]` asks for, from the provider
@@ -548,12 +564,16 @@ pub(super) struct AgentRuntimeProfile {
     /// real end and can be stopped. Gates only the advertisement; the router in
     /// `native_subagents.rs` handles subagent updates from any agent.
     pub(super) native_subagents: bool,
+    /// Spawned for a headless one-shot session.
+    pub(super) headless: bool,
     /// How long the agent may take to answer `initialize`
     /// ([`initialize_timeout`]).
     pub(super) init_timeout: Duration,
     /// How long the agent may take to exit after its protocol ends
     /// ([`agent_exit_grace`]).
     pub(super) exit_grace: Duration,
+    /// Offer ACP v2 first, because the user switched it on for this agent.
+    pub(super) offers_v2: bool,
     pub(super) telemetry_agent: crate::telemetry::catalog::AgentKind,
 }
 
@@ -600,7 +620,7 @@ pub(super) fn with_headless_options(
     mut meta: Meta,
     allowlist: &crate::acp::session::ToolAllowlist,
 ) -> Meta {
-    use agent_client_protocol::schema::v1::ToolKind;
+    use agent_client_protocol::v1::schema::ToolKind;
     const CLAUDE_TOOLS: [(ToolKind, &[&str]); 5] = [
         (ToolKind::Read, &["Read"]),
         (ToolKind::Search, &["Grep", "Glob"]),
@@ -688,7 +708,11 @@ pub(crate) enum SubagentSessions {
 impl AgentRuntimeProfile {
     pub(super) fn for_spawn(config: &AgentConfig, sessions: SubagentSessions) -> Self {
         let mut profile = Self::resolve(config);
-        profile.native_subagents &= sessions == SubagentSessions::Advertise;
+        let takes_subagents = sessions == SubagentSessions::Advertise;
+        profile.native_subagents &= takes_subagents;
+        // v2 has no way to withhold them.
+        profile.offers_v2 = takes_subagents && crate::acp::v2_bridge::setting::is_on(config);
+        profile.headless = !takes_subagents;
         profile
     }
 
@@ -701,8 +725,10 @@ impl AgentRuntimeProfile {
             summarize_thinking: is_claude_agent_acp(config),
             takes_ask_rules: is_claude_agent_acp(config),
             native_subagents: super::native_subagents::uses_native_subagents(config),
+            headless: false,
             init_timeout: super::initialize_timeout(config),
             exit_grace: super::agent_exit_grace(config),
+            offers_v2: false,
             telemetry_agent: crate::telemetry::catalog::AgentKind::of_config_id(
                 config.config_id.as_deref(),
             ),

@@ -1,8 +1,8 @@
 use super::*;
-use agent_client_protocol::schema::v1::{
+use agent_client_protocol::v1::schema::{
     NewSessionRequest, NewSessionResponse, SessionConfigSelectOption,
 };
-use agent_client_protocol::{Agent, ConnectionTo};
+use agent_client_protocol::{Agent, Builder, ConnectionTo, JsonRpcMessage};
 use serde_json::json;
 
 fn model_select(
@@ -180,7 +180,7 @@ async fn session_new_against(
 ) -> Result<WithLegacyModels<NewSessionResponse>, String> {
     use agent_client_protocol::{Channel, Client, Responder};
     let (agent_channel, client_channel) = Channel::duplex();
-    let agent = Agent.builder().on_receive_request(
+    let agent = Builder::new(Agent).on_receive_request(
         async move |_request: agent_client_protocol::UntypedMessage,
                     responder: Responder<Value>,
                     _cx: ConnectionTo<Client>| { responder.respond(result.clone()) },
@@ -189,10 +189,9 @@ async fn session_new_against(
     let agent_task = tokio::task::spawn_local(async move {
         let _ = agent.connect_to(agent_channel).await;
     });
-    let outcome = Client
-        .builder()
+    let outcome = Builder::new(Client)
         .connect_with(client_channel, async |cx: ConnectionTo<Agent>| {
-            send_with_legacy_models(&cx, NewSessionRequest::new("/work")).await
+            send_with_legacy_models(&cx, NewSessionRequest::new("/work").to_untyped_message()?).await
         })
         .await
         .map_err(|error| error.to_string());

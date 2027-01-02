@@ -25,7 +25,7 @@ pub(super) struct SendPromptPayload {
     text: Option<String>,
     /// Blocks-mode prompt (attachments + structured content).
     #[serde(default)]
-    content: Option<Vec<agent_client_protocol::schema::v1::ContentBlock>>,
+    content: Option<Vec<agent_client_protocol::v1::schema::ContentBlock>>,
     /// Story 1.8 T3: client-generated turn id for `prompt_complete` dedup.
     /// Optional for forward-compat (older clients omit it; dedup is a no-op).
     #[serde(default)]
@@ -36,7 +36,7 @@ pub(super) struct SendPromptPayload {
     /// draft belongs in the replayed transcript. Absent → the wire content is
     /// persisted verbatim.
     #[serde(default)]
-    display_content: Option<Vec<agent_client_protocol::schema::v1::ContentBlock>>,
+    display_content: Option<Vec<agent_client_protocol::v1::schema::ContentBlock>>,
 }
 
 pub(super) struct AcceptedSendPrompt {
@@ -69,8 +69,8 @@ pub(super) async fn accept_send_prompt(
     let content = match (parsed.content, parsed.text) {
         (Some(blocks), _) if !blocks.is_empty() => blocks,
         (_, Some(text)) if !text.trim().is_empty() => {
-            vec![agent_client_protocol::schema::v1::ContentBlock::Text(
-                agent_client_protocol::schema::v1::TextContent::new(text),
+            vec![agent_client_protocol::v1::schema::ContentBlock::Text(
+                agent_client_protocol::v1::schema::TextContent::new(text),
             )]
         }
         _ => {
