@@ -99,13 +99,22 @@ pub fn may_react() -> String {
 /// that. One inside an address is none, and neither is one in what they quote.
 #[must_use]
 pub fn asks(message: &str) -> bool {
-    let ends_word = |after: &str| !after.starts_with(char::is_alphanumeric);
     parts(message).into_iter().any(|part| match part {
         Part::Typed(words) => words
             .match_indices(['?', '\u{FF1F}', '\u{61F}'])
-            .any(|(at, mark)| ends_word(&words[at + mark.len()..])),
+            .any(|(at, mark)| mark != "?" || !is_in_address(&words[..at], &words[at + 1..])),
         Part::Quoted(_) => false,
     })
+}
+
+/// Whether the `?` between `before` and `after` belongs to an address, such as
+/// `https://shop.id/list?new` or `shop.id/list?page=2`.
+fn is_in_address(before: &str, after: &str) -> bool {
+    let in_name = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '%');
+    let value = after.trim_start_matches(in_name);
+    let word = before.rsplit(char::is_whitespace).next();
+    value.len() < after.len()
+        && (value.starts_with('=') || word.is_some_and(|word| word.contains("://")))
 }
 
 /// For the member that has to answer because nobody else did, of those the message

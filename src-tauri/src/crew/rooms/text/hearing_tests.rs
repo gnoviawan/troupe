@@ -74,6 +74,10 @@ fn a_question_is_known_by_its_mark() {
         "Really?!",
         "谁有钥匙？",
         "من لديه المفاتيح؟",
+        "部署好了吗？谢谢",
+        "ok?thanks",
+        "See https://shop.id/list?page=2, ok?thanks",
+        "Is it https://shop.id/list?",
         "> Two are left.\n\nStill?",
     ] {
         assert!(asks(question), "{question}");
@@ -82,6 +86,7 @@ fn a_question_is_known_by_its_mark() {
         "Thanks, all!",
         "Makasih ya 🙏",
         "See https://shop.id/list?page=2",
+        "See https://shop.id/list?new and shop.id/?utm_source=x",
         "> Who has the keys?\n\nThanks!",
         "",
     ] {
