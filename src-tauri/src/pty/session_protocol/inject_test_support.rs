@@ -787,7 +787,8 @@ bind() {
         )
         .unwrap();
         let mut live = LiveShell::with_home(&shell, home.clone(), true);
-        let mut frames = live.read_until_idle();
+        let mut frames = live.read_until_output_contains("rollback> ");
+        frames.extend(live.read_until_idle());
         assert!(
             String::from_utf8_lossy(&std::fs::read(home.path().join("first-bind")).unwrap())
                 .contains(r#"99;1~": kill-whole-line"#),
@@ -811,12 +812,12 @@ printf 'TYPED_COMMAND_RAN\n'
         .unwrap();
         live.forwarded.clear();
         live.write(b". \"$HOME/verify\"\r");
+        frames.extend(live.read_until_output_contains("TYPED_COMMAND_RAN\r\n"));
         frames.extend(live.read_until_idle());
         assert!(
             frames.is_empty(),
             "{shell:?}: rollback must stay raw: {frames:?}"
         );
-        assert!(String::from_utf8_lossy(&live.forwarded).contains("TYPED_COMMAND_RAN\r\n"));
         for map in ["emacs", "vi-insert", "vi-command"] {
             for kind in ["p", "s"] {
                 let bytes = std::fs::read(home.path().join(format!("{map}.after.{kind}"))).unwrap();

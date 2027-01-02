@@ -571,13 +571,8 @@ fn injected_bash_hides_the_control_prompt() {
     )
     .unwrap();
     let mut control = LiveShell::with_home(&bash, home.clone(), false);
-    control.read_until_idle();
     let prompt = b"termul-control-prompt$ ";
-    assert!(
-        control.forwarded.windows(prompt.len()).any(|w| w == prompt),
-        "control prompt missing: {:?}",
-        String::from_utf8_lossy(&control.forwarded)
-    );
+    control.read_until_output_contains("termul-control-prompt$ ");
     let mut injected = LiveShell::with_home(&bash, home, true);
     injected.handshake();
     injected.read_until_idle();
