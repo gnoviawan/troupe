@@ -144,6 +144,11 @@ impl OwnFace {
         self.photo.is_some() || self.opens()
     }
 
+    /// A Save was pressed while a picture opened, and nothing of it was sent yet.
+    pub fn waits(&self) -> bool {
+        self.then_save.is_some()
+    }
+
     /// Ends the wait of a Save that was pressed while a picture opened. Whether one waited.
     pub fn stop_waiting(&mut self) -> bool {
         self.then_save.take().is_some()

@@ -133,6 +133,15 @@ impl Pictures {
         }
     }
 
+    /// The link is back. What the old one was asked and never answered is on its way again already.
+    pub fn ask_failed_again(&self) {
+        for kept in self.marks.borrow_mut().values_mut() {
+            if matches!(kept.state, State::Failed) {
+                kept.state = State::Wanted;
+            }
+        }
+    }
+
     /// Whether one that a page was built without can be drawn now.
     pub fn arrived(&self) -> bool {
         let mut any = false;

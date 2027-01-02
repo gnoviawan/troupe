@@ -70,6 +70,9 @@ fn what_cannot_be_had_is_asked_for_again_on_a_new_link() {
     assert!(pictures.take_wanted().is_empty(), "not again and again");
     pictures.ask_again();
     assert_eq!(pictures.take_wanted(), ["broken", "gone", "lost"]);
+    pictures.landed("gone", None, Some(&cache));
+    pictures.ask_failed_again();
+    assert_eq!(pictures.take_wanted(), ["gone"], "the others are on their way");
 }
 
 #[test]

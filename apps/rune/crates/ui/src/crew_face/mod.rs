@@ -284,6 +284,11 @@ impl Faces {
         self.own.ask_again();
     }
 
+    /// The link is back: the computer may have by now what it could not give.
+    pub fn ask_for_lost_pictures_again(&self) {
+        self.own.ask_failed_again();
+    }
+
     fn image(&self, cache: &ImageCache, key: Key) -> Image {
         if let Some(image) = self.images.borrow().get(&key) {
             return image.clone();

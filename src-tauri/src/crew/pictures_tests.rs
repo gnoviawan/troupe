@@ -249,3 +249,20 @@ fn no_more_than_two_hundred_wait_unused() {
     );
     assert!(has(&store, &used) && has(&store, &new));
 }
+
+#[test]
+fn a_new_picture_stays_beside_two_hundred_from_a_clock_that_was_ahead() {
+    let (_dir, store) = a_store();
+    fs::create_dir_all(&store.pictures.folder).unwrap();
+    for at in 0..MAX_UNUSED {
+        let file = store.pictures.folder.join(format!("{at:064x}"));
+        fs::write(&file, "x").unwrap();
+        let file = fs::File::options().write(true).open(file).unwrap();
+        file.set_modified(SystemTime::now() + DAY).unwrap();
+    }
+    // Its name sorts after all of theirs, as they are numbers with zeros before them.
+    let new = add(&store, 1);
+    assert!(has(&store, &new));
+    let left = fs::read_dir(&store.pictures.folder).unwrap().count();
+    assert_eq!(left, MAX_UNUSED);
+}

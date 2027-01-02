@@ -359,6 +359,35 @@ fn a_save_that_waits_ends_when_the_link_closes() {
 }
 
 #[test]
+fn a_hire_that_waits_for_its_picture_is_kept_when_something_else_opens() {
+    let waits = |mut s: State| {
+        s.open_face_picture(Source::Bytes(plain(30, 30, RED)));
+        s.save_crew_member(false);
+        assert!(form(&mut s).saving && form(&mut s).filled(), "nothing of it was sent");
+        s
+    };
+    // In Code an edit opens over it, from About in another pane.
+    let mut s = waits(hiring_in_code());
+    s.edit_crew_member(Some("mia"));
+    assert_eq!(form(&mut s).id.as_deref(), Some("mia"));
+    s.crew_pictures_tick();
+    assert!(saves_nothing(&s));
+    crate::crew::editor::close_editor(&mut s);
+    let back = form(&mut s);
+    assert_eq!((back.id.as_deref(), back.name.text.as_str(), back.saving), (None, "Rani", false));
+    s.crew_pictures_tick();
+    assert!(own(&s).photo().is_some() && saves_nothing(&s), "the person presses Hire again");
+
+    // In Crew it waits for "Hire someone".
+    let mut s = waits(hiring());
+    assert!(s.keep_crew_hire());
+    s.edit_crew_member(None);
+    assert_eq!((form(&mut s).name.text.as_str(), form(&mut s).saving), ("Sari", false));
+    s.crew_pictures_tick();
+    assert!(own(&s).photo().is_some());
+}
+
+#[test]
 fn a_picture_that_opens_says_so_and_moves_nothing_when_it_is_there() {
     let mut s = editing(crew());
     s.face_tab(true);

@@ -166,7 +166,8 @@ impl Pictures {
             return Ok(());
         };
         let file = fs::OpenOptions::new().write(true).open(path)?;
-        file.set_modified(SystemTime::now())
+        file.set_modified(SystemTime::now())?;
+        file.sync_all()
     }
 
     /// The record is about to go from `before` to `now`: what it will not use
@@ -186,7 +187,12 @@ impl Pictures {
     /// [`MAX_UNUSED`]. A file that is no picture, such as a half-written one, is
     /// nobody's.
     pub(super) fn tidy(&self, state: &CrewState, now: SystemTime) {
-        match self.remove_unused(&used(state), now) {
+        self.tidy_after(None, state, now);
+    }
+
+    /// The same after `new` was stored, which stays: its teammate comes next.
+    fn tidy_after(&self, new: Option<&str>, state: &CrewState, now: SystemTime) {
+        match self.remove_unused(&used(state), new, now) {
             Ok(0) => {}
             Ok(gone) => log::info!("[crew] removed {gone} picture(s) that nobody used"),
             Err(error) if error.kind() == ErrorKind::NotFound => {}
@@ -194,7 +200,12 @@ impl Pictures {
         }
     }
 
-    fn remove_unused(&self, used: &BTreeSet<&str>, now: SystemTime) -> io::Result<usize> {
+    fn remove_unused(
+        &self,
+        used: &BTreeSet<&str>,
+        new: Option<&str>,
+        now: SystemTime,
+    ) -> io::Result<usize> {
         let mut unused = Vec::new();
         for entry in fs::read_dir(&self.folder)? {
             let entry = entry?;
@@ -203,12 +214,13 @@ impl Pictures {
             if found.is_file() && !name.to_str().is_some_and(|name| used.contains(name)) {
                 // A clock that went back makes none of them old.
                 let age = now.duration_since(found.modified()?).unwrap_or_default();
-                unused.push((age, entry.path()));
+                // Files from a clock that was ahead are as young as the new one.
+                unused.push((name.to_str() != new, age, entry.path()));
             }
         }
         unused.sort();
         let mut gone = 0;
-        for (at, (age, path)) in unused.into_iter().enumerate() {
+        for (at, (_, age, path)) in unused.into_iter().enumerate() {
             if at >= MAX_UNUSED || age >= KEPT_UNUSED {
                 fs::remove_file(path)?;
                 gone += 1;
@@ -245,7 +257,8 @@ impl CrewStore {
         let put = self.pictures.put(&png);
         let mark = put.map_err(|error| io_error("storing a picture", &error))?;
         if self.names_everybody() {
-            self.pictures.tidy(&self.state(), SystemTime::now());
+            self.pictures
+                .tidy_after(Some(&mark), &self.state(), SystemTime::now());
         }
         Ok(mark)
     }
