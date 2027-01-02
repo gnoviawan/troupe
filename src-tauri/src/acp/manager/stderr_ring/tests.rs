@@ -45,6 +45,17 @@ fn blank_lines_are_skipped() {
 }
 
 #[test]
+fn a_cleared_ring_keeps_only_what_comes_after() {
+    let ring = StderrRing::new(true);
+    ring.push("the first process");
+    ring.clear();
+    assert_eq!(with_stderr_tail("failed".to_string(), &ring), "failed");
+    ring.push("the second process");
+    assert_eq!(ring.tail(), "the second process");
+    assert_eq!(ring.lines.lock().bytes, "the second process".len());
+}
+
+#[test]
 fn ring_that_does_not_capture_stores_nothing() {
     let ring = StderrRing::new(false);
     ring.push("ANTHROPIC_API_KEY=sk-ant-0123456789abcdef0123");

@@ -11,9 +11,8 @@
 use rmcp::schemars;
 use serde::{Deserialize, Serialize};
 
-/// The app setting (`settings/app`) that turns cards on.
+/// The app setting that turns cards on.
 const SETTING: &str = "openUiCards";
-const SETTINGS_KEY: &str = "shared/lww/settings/app";
 
 /// Names the tool, for a chat with cards on. Part of the instructions' budget.
 pub const INSTRUCTIONS: &str = "Cards: an `openui` code block in your reply draws as a live card. \
@@ -57,20 +56,7 @@ pub fn read_guide(topic: Option<&str>) -> Result<&'static str, String> {
 
 /// Whether the user has cards on now.
 pub(crate) fn enabled() -> bool {
-    let Some(host) = super::mcp_install::live() else {
-        return false;
-    };
-    match host.store().peek(SETTINGS_KEY) {
-        Ok(stored) => stored.is_some_and(|stored| turned_on(&stored)),
-        Err(error) => {
-            log::warn!("[host-mcp] the cards setting is unreadable: {error}");
-            false
-        }
-    }
-}
-
-fn turned_on(stored: &serde_json::Value) -> bool {
-    stored["data"][SETTING] == true
+    crate::acp::app_setting::read(SETTING).is_some_and(|on| on == true)
 }
 
 #[cfg(test)]
