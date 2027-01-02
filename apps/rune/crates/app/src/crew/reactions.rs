@@ -41,7 +41,7 @@ pub(super) fn on(p: &Page, message: &Message) -> Option<Pills> {
     let wide = reactions.iter().map(|reaction| wide(look, reaction)).sum::<f32>() + GAP * (reactions.len() - 1) as f32;
     let pills = reactions.iter().enumerate().map(|(nth, reaction)| pill(look, reaction).key(format!("{key}-{nth}")));
     let over = if look.phone { (TOUCH - HIGH) / 2.0 } else { RING };
-    let drawn = row().key(key).items_center().children(pills).pin(None, None, Some(IN - RING), Some(-OUT - over));
+    let drawn = row().key(key.clone()).items_center().children(pills).pin(None, None, Some(IN - RING), Some(-OUT - over));
     Some(Pills { drawn, wide: wide + IN })
 }
 

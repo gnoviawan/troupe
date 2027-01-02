@@ -27,6 +27,8 @@ const READS: &str = "crew-group-reading";
 const STOP: &str = "crew-group-reading-stop";
 /// So many lines at most, and then how many more there are. One more is no longer than that.
 const MOST: usize = 4;
+// How the block looks: these sizes, and [`laid_out`], which has the place of its mark and what it stands
+// on. Nothing else here knows them.
 /// The side of a face, how far the next one stands from it, and the space around one.
 const FACE: f32 = 20.0;
 const STEP: f32 = 14.0;
@@ -144,7 +146,6 @@ pub(in crate::crew) fn view(p: &Page, turns: &[&Turn]) -> (El, Vec<Stand>) {
     let names = names.fold(0.0, f32::max).min(most);
     let (shown, more) = if is_long && !is_open { short(all) } else { (all, 0) };
     let stands = shown.iter().map(|line| Stand::row(&line.key())).collect();
-    let runs = turns.iter().any(|turn| turn.state != TurnState::Queued);
     let rows = shown.iter().map(|line| {
         let drawn = match line {
             Line::Works(turn) => works(p, turn, names),
@@ -154,6 +155,12 @@ pub(in crate::crew) fn view(p: &Page, turns: &[&Turn]) -> (El, Vec<Stand>) {
         drawn.key(line.key())
     });
     let rows = col().grow(1.0).min_w(0.0).children(rows).children(is_long.then(|| rest(p, more)));
+    (laid_out(p, rows, turns.iter().any(|turn| turn.state != TurnState::Queued)), stands)
+}
+
+/// The lines with the one mark that says whether anything goes on, and the room around them.
+fn laid_out(p: &Page, rows: El, runs: bool) -> El {
+    let look = p.look();
     let mark = if runs {
         ui::Spinner::new().size(SPINNER).decorative().build(p.t.colors.muted_foreground, false)
     } else {
@@ -162,7 +169,7 @@ pub(in crate::crew) fn view(p: &Page, turns: &[&Turn]) -> (El, Vec<Stand>) {
     let mark = row().key("mark").size(look.face(), line_high(p)).shrink_by(0.0).center().child(mark);
     let copy = if p.phone { talk::BETWEEN + talk::COPY_PHONE } else { 0.0 };
     let block = row().w_full().items_start();
-    let block = if look.code {
+    if look.code {
         // The mark is in the middle of the line with the next name, which is lower than a line here.
         let (over, under) = ((line_high(p) - sizes::FACE) / 2.0, sizes::ROW + if p.phone { 0.0 } else { sizes::OVER_ACTIONS + sizes::ACTIONS });
         let answer = sizes::FACE + sizes::ROW + look.prose().line_height + copy + over;
@@ -171,8 +178,7 @@ pub(in crate::crew) fn view(p: &Page, turns: &[&Turn]) -> (El, Vec<Stand>) {
     } else {
         // As high as an answer with one line, which takes the place, so that nothing moves then.
         block.gap(12.0).min_h(look.first_word() + copy).child(mark).child(rows)
-    };
-    (block, stands)
+    }
 }
 
 fn line_high(p: &Page) -> f32 {
