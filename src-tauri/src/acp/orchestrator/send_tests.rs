@@ -7,7 +7,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use parking_lot::Mutex;
-use serde_json::json;
 use tokio::runtime::Handle;
 
 use crate::acp::config::{AgentConfig, AgentId, SessionId};
