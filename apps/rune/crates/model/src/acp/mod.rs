@@ -33,6 +33,7 @@ mod close;
 pub mod codex_auth;
 #[cfg(test)]
 mod codex_auth_tests;
+pub mod codex_auth_watch;
 mod comu_consent;
 #[cfg(test)]
 mod close_tests;

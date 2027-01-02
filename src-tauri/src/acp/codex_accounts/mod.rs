@@ -602,6 +602,12 @@ impl CodexAccountStore {
         self.account_dir(id)
     }
 
+    /// The Codex home of the built-in Account.
+    #[must_use]
+    pub fn shared_dir(&self) -> &Path {
+        &self.shared_dir
+    }
+
     /// Every directory the Accounts of this host use, the shared one first.
     pub fn config_dirs(&self) -> Result<Vec<PathBuf>, String> {
         let snapshot = self.snapshot()?;

@@ -236,3 +236,27 @@ async fn a_host_without_state_reports_no_accounts() {
     let reply = handle_list_codex_accounts("1".into(), &acp).await;
     assert!(!reply.ok);
 }
+
+#[tokio::test]
+async fn removing_an_account_stops_its_live_agents() {
+    use crate::acp::codex_agent::CodexLaunchAuth;
+    use crate::acp::AgentId;
+    let (_root, acp) = manager_with_account(&[]);
+    let start = |name: &str, account: &str| {
+        let agent = AgentId(name.to_string());
+        acp.install_test_agent_with_sessions(agent.clone(), Default::default());
+        acp.codex_agent()
+            .note_live_agent(&agent, &CodexLaunchAuth::Account(account.to_string()));
+        agent
+    };
+    start("on-work", "ab12");
+    let other = start("on-default", "default");
+    let refused =
+        handle_remove_codex_account("1".into(), &json!({ "accountId": "default" }), &acp).await;
+    assert!(!refused.ok);
+    assert_eq!(acp.list_agents().len(), 2, "a refused removal stops nothing");
+    let removed =
+        handle_remove_codex_account("2".into(), &json!({ "accountId": "ab12" }), &acp).await;
+    assert!(removed.ok);
+    assert_eq!(acp.list_agents(), vec![other]);
+}

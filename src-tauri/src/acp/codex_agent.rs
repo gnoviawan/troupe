@@ -172,6 +172,8 @@ pub struct CodexAgentService {
     usage_inflight: usage::UsageInflight,
     /// The Account of each running agent that has one.
     live_agents: parking_lot::Mutex<HashMap<crate::acp::AgentId, String>>,
+    /// Cached login probes and the removals in progress.
+    auth: removal::AuthBook,
 }
 
 impl CodexAgentService {
@@ -210,6 +212,7 @@ impl CodexAgentService {
             usage_probe: Arc::new(usage::SystemCodexUsageProbe),
             usage_inflight: usage::UsageInflight::default(),
             live_agents: parking_lot::Mutex::default(),
+            auth: removal::AuthBook::default(),
         }
     }
 
@@ -385,10 +388,14 @@ fn project_path_override(env: &HashMap<String, String>) -> Option<&str> {
 }
 
 mod accounts;
+mod login_cache;
+mod removal;
 mod usage;
 pub use accounts::CodexSignInCheck;
 #[cfg(test)]
 pub(crate) use usage::CodexUsageProbe;
+#[cfg(test)]
+pub(crate) use login_cache::CountingLogins;
 
 #[cfg(test)]
 #[path = "codex_agent/tests.rs"]

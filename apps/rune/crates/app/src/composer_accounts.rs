@@ -40,6 +40,7 @@ pub struct AccountChipsUi {
     pub(crate) restarts: BTreeMap<String, Restart>,
     /// Providers whose account list a chip asked for.
     asked: BTreeSet<&'static str>,
+    removals: removal::Removals,
 }
 
 /// One chat's move onto the Account it resolves to now.
@@ -653,6 +654,7 @@ impl State {
                 wake = retry.into_iter().chain(wake).reduce(f64::min);
             }
         }
+        self.removal_reopen_stopped(now);
         let sessions: Vec<String> = self.session.composer.account_chips.restarts.keys().cloned().collect();
         for session in sessions {
             if let Some(due) = self.restart_step(&session, now) {
@@ -883,3 +885,6 @@ impl State {
         }
     }
 }
+
+#[path = "account_removal.rs"]
+mod removal;

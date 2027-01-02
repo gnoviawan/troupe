@@ -208,6 +208,8 @@ impl super::CodexAgentService {
         match auth {
             CodexLaunchAuth::Account(account_id) => {
                 agents.insert(agent_id.clone(), account_id.clone());
+                drop(agents);
+                self.apply_early_login(agent_id, account_id);
             }
             _ => {
                 agents.remove(agent_id);
@@ -216,7 +218,8 @@ impl super::CodexAgentService {
     }
 
     pub(crate) fn forget_live_agent(&self, agent_id: &AgentId) {
-        self.live_agents.lock().remove(agent_id);
+        let account_id = self.live_agents.lock().remove(agent_id);
+        self.forget_live_login(agent_id, account_id.as_deref());
     }
 
     /// Take the quota a running agent reported. Returns the Account's usage
