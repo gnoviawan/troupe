@@ -1,8 +1,10 @@
 //! What a member is told of a message that names nobody: that it may pass, who
 //! else hears it, and when to answer. The same words for every AI.
 
+use troupe_crew_words::quote::{parts, Part};
+
 use super::{one_line, Asked};
-use crate::crew::rooms::pass::WORD;
+use crate::crew::rooms::pass::{SIGN, WORD};
 use crate::crew::rooms::store::ReadBy;
 use crate::crew::{CrewGroup, CrewState};
 
@@ -57,17 +59,64 @@ pub fn hears_block(group: &CrewGroup, crew: &CrewState, member: &str, others: &[
          no tool to find it out. Nobody sees that you passed, so do not write that you have \
          nothing to add or that nothing is missing."
     ));
+    lines.push(format!(
+        "{} When nothing comes after it, you pass, and the emoji is there. It never takes the \
+         place of an answer that is yours to give.",
+        reacts()
+    ));
     lines.push(if lead == Some(member) {
         "You lead the group, but you do not have to answer each time: pass when the role of a \
-         teammate who reads it fits better. A greeting or a short thank-you needs one answer, \
-         and that one is yours."
+         teammate who reads it fits better. A greeting, a thank-you or an \"ok\" needs one \
+         answer, and that one is yours, in words or as a reaction alone. When you only react and \
+         nobody else writes, that ends it, and nobody is asked again. So never only react to a \
+         question, or to work that nobody takes."
             .to_string()
     } else {
         "A greeting or a short thank-you needs one answer, and who leads the group gives it: \
-         pass."
+         pass, or only react."
             .to_string()
     });
     lines.join("\n")
+}
+
+/// How a member reacts to the message it is told of.
+fn reacts() -> String {
+    format!(
+        "You can react to the message below, as a person in a group chat would: begin your reply \
+         with {SIGN}, with one emoji of your choice that fits what the message says. The user \
+         sees the emoji on the message at once. Most messages need none. It fits a thank-you, \
+         good news, or something that you take care of. When you need tools or time first, write \
+         the sign on its own before you begin to work, then do the work, then answer: so the \
+         user sees that you took it up."
+    )
+}
+
+/// For a member that was asked by name, or answers alone.
+#[must_use]
+pub fn may_react() -> String {
+    format!("{} You still have to answer in words.", reacts())
+}
+
+/// Whether the user asks something in `message`, as far as a question mark tells
+/// that. One inside an address is none, and neither is one in what they quote.
+#[must_use]
+pub fn asks(message: &str) -> bool {
+    parts(message).into_iter().any(|part| match part {
+        Part::Typed(words) => words
+            .match_indices(['?', '\u{FF1F}', '\u{61F}'])
+            .any(|(at, mark)| mark != "?" || !is_in_address(&words[..at], &words[at + 1..])),
+        Part::Quoted(_) => false,
+    })
+}
+
+/// Whether the `?` between `before` and `after` belongs to an address, such as
+/// `https://shop.id/list?new` or `shop.id/list?page=2`.
+fn is_in_address(before: &str, after: &str) -> bool {
+    let in_name = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '%');
+    let value = after.trim_start_matches(in_name);
+    let word = before.rsplit(char::is_whitespace).next();
+    value.len() < after.len()
+        && (value.starts_with('=') || word.is_some_and(|word| word.contains("://")))
 }
 
 /// For the member that has to answer because nobody else did, of those the message

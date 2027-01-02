@@ -29,8 +29,9 @@ const unmeasured = (status: Status) =>
 
 function passed(run?: ClientRun): string {
   if (!run) return 'n/a'
-  const total = run.checks.length + run.actions.length
-  const ok = run.checks.filter((c) => c.pass).length + run.actions.filter((a) => a.ok).length
+  const read = run.checks.filter((c) => c.pass !== null)
+  const total = read.length + run.actions.length
+  const ok = read.filter((c) => c.pass).length + run.actions.filter((a) => a.ok).length
   return run.error && total === 0 ? 'crash' : `${ok}/${total}`
 }
 
@@ -54,7 +55,7 @@ export function summaryLine(result: SurfaceResult): string {
     run
       ? [
           ...run.actions.filter((a) => !a.ok).map((a) => `${a.action}: ${a.error}`),
-          ...run.checks.filter((c) => !c.pass).map((c) => `${c.expect} "${c.text}"`),
+          ...run.checks.filter((c) => c.pass === false).map((c) => `${c.expect} "${c.text}"`),
           ...(run.error ? [run.error] : [])
         ].join('; ')
       : ''
@@ -181,7 +182,7 @@ export function renderReport(
         const ref = refChecks[i]
         const cand = candChecks[i]
         const say = (c?: typeof check) =>
-          c ? `${c.pass ? 'pass' : 'FAIL'} ${c.ms ?? 0} ms` : 'not read'
+          c && c.pass !== null ? `${c.pass ? 'pass' : 'FAIL'} ${c.ms ?? 0} ms` : 'not read'
         parts.push(`${check.expect} "${check.text}": reference ${say(ref)}, candidate ${say(cand)}`)
       }
       out.push(`  - \`${step.name}\`: ${parts.length ? cell(parts.join('; ')) : 'frame only'}`)

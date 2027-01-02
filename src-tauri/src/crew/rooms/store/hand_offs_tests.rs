@@ -329,7 +329,8 @@ fn a_limit_that_was_not_told_yet_can_be_lifted_too() {
     let changed = store.go_on(&cap, target("ana"), 3, None, 11);
     let changed = changed.unwrap().unwrap();
     assert_eq!(changed[1].state, TurnState::Stopped);
-    assert_eq!(changed[1].finished_at, Some(11));
+    // After the five that ended at 9 and later.
+    assert_eq!(changed[1].finished_at, Some(14));
     assert!(store.claim(&cap.id, 12).unwrap().is_none());
 }
 
@@ -725,4 +726,47 @@ fn a_store_from_before_hand_offs_is_upgraded() {
         .query_row("SELECT COUNT(*) FROM request", [], |row| row.get(0))
         .unwrap();
     assert_eq!(requests, 0);
+}
+
+/// Clients put what a group says in this order.
+#[test]
+fn whatever_ends_a_turn_it_ends_after_all_that_ended_before_it() {
+    const LATE: i64 = 50_000;
+    let (store, _dir) = store();
+    let dan = asker(&store, "dan");
+    let ended = store.finish(&dan.id, TurnState::Running, End::Passed, LATE);
+    let mut times = vec![ended.unwrap().unwrap().finished_at];
+
+    // A limit drops what waits, and refuses what reached it.
+    let ana = asker(&store, "ana");
+    let to_ben = asked(&store, &ana, "ben");
+    store.claim(&to_ben.id, 5).unwrap().unwrap();
+    asked(&store, &ana, "cleo");
+    let mut deep = ana.clone();
+    deep.hop = 3;
+    let handed = hand_off(&store, &deep, "ben");
+    times.extend(handed.dropped.iter().map(|turn| turn.finished_at));
+    times.push(handed.turn.unwrap().finished_at);
+    // What is put back after that does not run.
+    let back = store.requeue(&to_ben.id, Waiting::Busy, 7);
+    times.push(back.unwrap().unwrap().finished_at);
+    times.push(finish(&store, &ana, End::Passed).finished_at);
+    // Somebody lifts the limit before it was told.
+    let cap = store.queue_cap(&ana, Some(target("ana")), 10);
+    let cap = cap.unwrap().unwrap();
+    let changed = store.go_on(&cap, target("ana"), 3, None, 11);
+    times.push(changed.unwrap().unwrap()[1].finished_at);
+    // Answers with nothing left to tell.
+    let eve = asker(&store, "eve");
+    let ben = asked(&store, &eve, "ben");
+    done(&store, &eve);
+    done(&store, &run(&store, &ben.id));
+    let replies = store.queue_replies(&eve, target("eve"), 10);
+    let replies = replies.unwrap().unwrap();
+    store.tell_nobody(&eve.id).unwrap();
+    times.push(store.claim(&replies.id, 11).unwrap().unwrap().finished_at);
+
+    // Two more are of Eve and Ben, before the last.
+    let expected = [0, 1, 2, 3, 4, 5, 8].map(|after| Some(LATE + after));
+    assert_eq!(times, expected);
 }

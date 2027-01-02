@@ -14,7 +14,7 @@ use ui::{Button, ButtonSize, ButtonVariant};
 
 use super::group_parts::{ANSWERS as WHO_ANSWERS, ANSWERS_NOTE, Answerers, At, LEAD as WHO_LEADS};
 use super::group_settings::{add_menu, can_add};
-use super::group_turn::deciding;
+use super::group_turn::at_work;
 use super::groups::{ADD, ANSWERS, LEAD};
 use super::page::Page;
 use super::routine_parts::FADE;
@@ -204,7 +204,7 @@ impl Here {
             if s.turn_needs(turn) {
                 here.waiting += usize::from(turn.chat_id != m.chat_id);
             } else {
-                here.works |= turn.state == TurnState::Running && !deciding::only_reads(s, room, turn);
+                here.works |= turn.state == TurnState::Running && !at_work::only_reads(s, room, turn);
             }
         }
         here

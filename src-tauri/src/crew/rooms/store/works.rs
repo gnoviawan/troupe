@@ -4,6 +4,7 @@
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 use troupe_protocol::ws::{CrewWorkState, CrewWorkWhy};
 
+use super::ending::ends_at;
 use super::hand_offs::hops_after;
 use super::{
     insert_turn, next_rev, parse, prune, read_turn, read_turn_row, wire_name, Result, RoomStore,
@@ -167,7 +168,8 @@ impl RoomStore {
         work.changed_at = u64::try_from(now).unwrap_or_default();
         save(&tx, &mut work)?;
         round.rev = next_rev(&tx)?;
-        (round.state, round.finished_at) = (TurnState::Stopped, Some(now));
+        let ended_at = ends_at(&tx, round.group_id.as_deref(), now)?;
+        (round.state, round.finished_at) = (TurnState::Stopped, Some(ended_at));
         (round.waiting, round.waits_for, round.working) = (None, None, None);
         round.apps_wait = false;
         tx.commit()?;

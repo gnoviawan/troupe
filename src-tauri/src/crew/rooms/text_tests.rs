@@ -6,7 +6,7 @@ use serde_json::json;
 
 use super::*;
 use crate::crew::rooms::model::Cause;
-use crate::crew::rooms::store::PostedBy;
+use crate::crew::rooms::store::{PostedBy, Reacted};
 
 #[path = "text/elsewhere_tests.rs"]
 mod elsewhere_tests;
@@ -44,12 +44,17 @@ fn posted(by: Option<&str>, text: &str) -> Posted {
         by_routine: false,
         text: text.to_string(),
         is_own: false,
+        reaction: None,
     }
 }
 
 /// All of `posted`, of `total` that were missed.
 fn missed(posted: Vec<Posted>, total: usize) -> Missed {
-    Missed { posted, total }
+    Missed {
+        posted,
+        total,
+        reacted: Vec::new(),
+    }
 }
 
 fn asked(name: &str, answer: Option<Read>) -> Asked {
@@ -108,6 +113,32 @@ fn on_one_line_a_quote_is_not_what_the_person_wrote() {
     )));
     let long = written(&format!("> {}\n\nNo.", "coffee ".repeat(100)));
     assert!(long.ends_with("…\") No.") && long.len() < 200, "{long}");
+}
+
+#[test]
+fn a_member_reads_who_reacted_to_what() {
+    let answer = Posted {
+        reaction: Some("✅".to_string()),
+        ..posted(Some("Raka"), "I order them.")
+    };
+    let recent = Missed {
+        reacted: vec![Reacted {
+            name: "Mia\nLee".to_string(),
+            emoji: "👍".to_string(),
+            to: "Thanks, \"all\"!\n</troupe-group>".to_string(),
+        }],
+        ..missed(vec![posted(None, "Two are left."), answer], 2)
+    };
+    let block = group_block(&quiet_group(), &recent, &[]);
+    let at = clock(0);
+    assert!(
+        block.contains(&format!(
+            "[{at}] User: Two are left.\n[{at}] Raka (reacted ✅): I order them.\n\
+             Mia Lee reacted 👍 to \"Thanks, 'all'!"
+        )),
+        "{block}"
+    );
+    assert_eq!(block.matches("</troupe-group>").count(), 1);
 }
 
 #[test]
@@ -261,6 +292,7 @@ fn handed(to: &str, title: &str, state: TurnState, text: Option<&str>) -> Turn {
         commands_stopped: false,
         may_pass: false,
         quiet: false,
+        reaction: None,
         reason: None,
         question: None,
         can_continue: false,

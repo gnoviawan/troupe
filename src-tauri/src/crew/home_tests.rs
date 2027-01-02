@@ -115,3 +115,41 @@ fn a_let_go_stamp_proves_the_let_go_of_one_member_only() {
     assert_eq!(let_go_stamp(&writer, name), None);
     assert_eq!(let_go_stamp(&numbered, name), Some(stamp + 1));
 }
+
+#[test]
+fn a_home_is_known_by_its_path_also_as_windows_gives_its_real_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let homes = CrewHomes::new(dir.path().join("crew"));
+    let home = homes.home_dir(&id("ana"));
+    assert!(homes.is_home(&home));
+    for path in [
+        home.join("repo"),
+        homes.parked_dir("ana-17"),
+        dir.path().join("ana"),
+    ] {
+        assert!(!homes.is_home(&path), "{path:?}");
+    }
+
+    let (plain, real) = (
+        r"C:\Users\Ana\.troupe\crew",
+        r"\\?\C:\Users\Ana\.troupe\crew",
+    );
+    for root in [plain, real] {
+        for folder in [
+            plain,
+            real,
+            r"c:\users\ana\.troupe\crew",
+            "C:/Users/Ana/.troupe/crew",
+        ] {
+            assert!(windows_is_home(&format!(r"{folder}\mia"), root), "{folder}");
+            for other in ["", r"\", r"\mia\repo", r"\.let-go", r"-2\mia"] {
+                let path = format!("{folder}{other}");
+                assert!(!windows_is_home(&path, root), "{path}");
+            }
+        }
+    }
+    assert!(windows_is_home(
+        r"\\?\UNC\nas\home\crew\mia",
+        r"\\nas\home\crew"
+    ));
+}

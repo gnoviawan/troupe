@@ -50,7 +50,7 @@ import {
 const STALL = 'stall'
 const ROW = `crew-rail-group-${STALL}`
 const FIELD = 'crew-group-field'
-const READING = { key: 'crew-group-deciding' }
+const READING = { key: 'crew-group-reading' }
 const TEAM = ['ana', 'bo', 'cici']
 
 const ORDER = 'Where is the order of Pak Budi?'
@@ -62,18 +62,20 @@ const DOOR = 'Is the back door locked?'
 const CLOSE = 'Shall we close early today?'
 const VAN = 'Is the van back?'
 const BOARD = 'What goes on the board today?'
+const PRICE = 'What does a bag cost, and is it still there?'
+const THANKS = 'I am at the shop from nine tomorrow.'
 const LIST = 'We need the packing list for Friday.'
 const PRICES = 'We need the new prices for the shop.'
 const KEYS = 'Who has the keys of the van?'
 const SIGN = 'And what do we write on the sign?'
-const ALL = [ORDER, CUPS, LIDS, JAR, CAKE, LIST, PRICES, DOOR, CLOSE, VAN, BOARD]
+const ALL = [ORDER, CUPS, LIDS, JAR, PRICE, THANKS, CAKE, LIST, PRICES, DOOR, CLOSE, VAN, BOARD]
 
-/** Fails when what a teammate passes with is on screen, or one of the two pieces it is written in. */
+/** Fails when a sign that a teammate passes or reacts with is on screen, or a piece of the first. */
 async function noWord() {
   for (const el of await tree()) {
     const said = [el.text, el.label]
       .map(visible)
-      .find((text) => /<\s*\/?\s*pa|ss\s*\/>/i.test(text))
+      .find((text) => /<\s*\/?\s*(pa|react)|ss\s*\/>/i.test(text))
     if (said !== undefined) throw new Error(`the word is on screen: ${said.slice(0, 200)}`)
   }
 }
@@ -126,7 +128,26 @@ async function send(words) {
 }
 
 const readBy = (names) =>
-  pollWithin(`that ${names} read it`, READING, { text: `${names} reading it` }, 30_000)
+  pollWithin(`that ${names} read it`, READING, { text: `${names} reading` }, 30_000)
+
+/** Waits until the message with `words` says `reacted` to who hears it read. */
+async function reactedOn(words, reacted, timeoutMs = 30_000) {
+  const row = (await talk()).find((one) => one.who === null && one.words.includes(words))
+  if (!row) throw new Error(`no message with “${words}” is in the talk`)
+  const pills = { key: `crew-group-message-${row.id}` }
+  await pollWithin(`“${reacted}”`, pills, { contains: reacted }, timeoutMs)
+}
+
+/** Waits until `words` stand in the line of who is at work, and that line under everything else. */
+async function underTheTalk(words) {
+  await pollWithin(`“${words}”`, { key: 'crew-group-at-work' }, { contains: words }, 10_000)
+  const elements = await tree()
+  const line = findElement(elements, { key: 'crew-group-at-work' })
+  const rows = elements.filter((el) => /^crew-group-(message|turn)-/.test(el.key ?? ''))
+  const lowest = Math.max(...rows.map(({ rect }) => rect[1] + rect[3]))
+  if (!line || line.rect[1] < lowest - 1)
+    throw new Error(`the line is at ${line?.rect[1]}, and the talk ends at ${lowest}`)
+}
 
 /** Fails unless everybody who got a prompt with `words` was asked to answer or to pass. */
 function allHeard(words) {
@@ -250,6 +271,47 @@ async function twoRolesOrNone() {
     return `${both}, ${await snapSettled('stall-two-answers')}`
   })
 
+  await proves(
+    'have Bo begin first and end last: his answer stands under the one of Cici',
+    async () => {
+      const marks = '[FITS:couriers,shop site] [REACTS:👍] [SLOW:couriers=20] [ANSWER_AFTER:3]'
+      const from = await send(`${marks} [REPLY:60] ${PRICE}`)
+      await reactedOn(PRICE, 'Bo reacted 👍')
+      const taken = await snap('stall-taken-up')
+      const message = { says: PRICE }
+      const cici = { who: 'Cici', says: PRICE }
+      const bo = { who: 'Bo', says: PRICE }
+      await talkEnds([message, cici])
+      await reactedOn(PRICE, 'Bo and Cici reacted 👍')
+      await underTheTalk('Bo is')
+      const half = await snapSettled('stall-one-of-two')
+      await leaves(from, [message, cici, bo])
+      await talkEnds([message, cici, bo], { timeoutMs: 1_000 })
+      await goesRed('the order they began in', /the talk does not end with/, () =>
+        talkEnds([message, bo, cici], { timeoutMs: 1_000 })
+      )
+      await goesRed('an emoji nobody chose', /timed out waiting for/, () =>
+        reactedOn(PRICE, 'Ana reacted 👍', 1_000)
+      )
+      onlyAsked(PRICE, TEAM)
+      allHeard(PRICE)
+      steppedIn(PRICE, [])
+      return `${taken}, ${half}, ${await snapSettled('stall-in-the-order-of-the-ends')}`
+    }
+  )
+
+  await proves('tell them something: Ana reacts, and nobody has a row', async () => {
+    const from = await send(`[ONLY_REACTS:🙏] [PASS_AFTER:2] ${THANKS}`)
+    await reactedOn(THANKS, 'Ana reacted 🙏')
+    await leaves(from, [{ says: THANKS }])
+    // The lead would step in by now.
+    await sleep(8_000)
+    await leaves(from, [{ says: THANKS }], 1_000)
+    onlyAsked(THANKS, TEAM)
+    steppedIn(THANKS, [])
+    return await snapSettled('stall-only-an-emoji')
+  })
+
   await proves('ask for no role: Ana steps in, once', async () => {
     const from = await send(`[FITS:a baker] [PASS_AFTER:2] [REPLY:90] ${CAKE}`)
     await readBy('Ana, Bo and Cici are')
@@ -337,7 +399,7 @@ async function onlySome() {
     await sleep(3_000)
     const before = asked(CLOSE).map((one) => one.who)
     if (before.length === 0) throw new Error('nobody was asked before Stop')
-    await clickKey('crew-group-deciding-stop')
+    await clickKey('crew-group-reading-stop')
     await pollGone('those who read it', READING, 15_000)
     const ends = [{ says: CLOSE }, { who: 'stopped', says: 'were stopped before the end.' }]
     await leaves(from, ends, 20_000)
@@ -500,7 +562,7 @@ async function twoInARow() {
       // Each has a turn for both messages now, and is one reader all the same.
       await readBy('Ana and Bo are')
       await goesRed('a reader for each message', /timed out/, () =>
-        pollWithin('', READING, { text: '4 teammates are reading it' }, 300)
+        pollWithin('', READING, { text: 'Ana, Bo, Ana and Bo are reading' }, 300)
       )
       const reading = await snapSettled('shop-team-two-messages')
       const ends = [

@@ -118,7 +118,7 @@ mod sign_in;
 mod spawn_error;
 mod steer;
 pub use steer::SteerResult;
-pub(crate) use steer::STEERING_UNSUPPORTED;
+pub(crate) use steer::{STEERING_METHOD, STEERING_UNSUPPORTED};
 #[cfg(test)]
 pub(crate) use steer::supports_steering;
 #[cfg(test)]

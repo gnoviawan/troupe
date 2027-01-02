@@ -83,6 +83,19 @@ pub(super) fn agent_exit_grace(config: &AgentConfig) -> Duration {
     }
 }
 
+/// The web client gives up on `spawn_agent` after 150 s
+/// (`AGENT_SPAWN_TIMEOUT_MS`), and then a chat cannot start.
+const START_BUDGET: Duration = Duration::from_secs(140);
+const MIN_V2_OFFER_LIMIT: Duration = Duration::from_secs(10);
+
+/// How long an agent may take to answer the v2 offer. After it come the exit
+/// of that process and a second start with its full `init_timeout`. `None` when
+/// those leave too little time to ask.
+pub(super) fn v2_offer_limit(init_timeout: Duration, exit_grace: Duration) -> Option<Duration> {
+    let left = START_BUDGET.saturating_sub(init_timeout + exit_grace);
+    (left >= MIN_V2_OFFER_LIMIT).then(|| left.min(init_timeout))
+}
+
 /// `session/new` timeout. Precedence: `TROUPE_ACP_SESSION_NEW_TIMEOUT_SECS`
 /// (env, operator/diagnostic; seconds, must be > 0) → in-process UI override
 /// ([`set_session_new_timeout_override`]) → [`SESSION_NEW_TIMEOUT`]. Useful

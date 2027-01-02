@@ -349,7 +349,7 @@ fn what_came_of_a_tall_card_is_in_view_in_a_group() {
         rt.update(|s, _| s.apply(requests_frame(list)));
         for n in 0..20 {
             rt.frame(FRAME);
-            result_shows(&rt, talk, "perm-raka", "crew-group-turn-t-raka", &format!("{size:?}, frame {n}"));
+            result_shows(&rt, talk, "perm-raka", "crew-group-at-work", &format!("{size:?}, frame {n}"));
         }
         assert!(!present(&rt, "crew-approval-perm-raka"));
     }

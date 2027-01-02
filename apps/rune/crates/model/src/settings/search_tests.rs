@@ -114,6 +114,14 @@ fn a_keyword_finds_its_setting() {
 }
 
 #[test]
+fn the_acp_v2_switch_is_found() {
+    for query in ["ACP v2", "acp v2 (preview)", "v2"] {
+        let hits = search(query, &super::super::search_index::APP.iter().collect::<Vec<_>>());
+        assert_eq!(hits.first().map(|hit| hit.entry.label), Some("Available agents"), "{query}");
+    }
+}
+
+#[test]
 fn hits_come_best_first() {
     let hits = search("update", &index());
     assert!(hits.windows(2).all(|w| w[0].score >= w[1].score));

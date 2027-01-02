@@ -44,7 +44,9 @@ use prune::prune;
 use prune::MAX_ENTRIES;
 mod ran_on;
 use ran_on::json;
+mod reaction;
 mod read_mark;
+pub use reaction::Reacted;
 mod runs;
 pub use read_mark::ReadMark;
 pub use runs::{command_of_run, STILL_WORKING};
@@ -311,6 +313,16 @@ CREATE INDEX idx_entry_answer_due ON entry(id) WHERE answer_due = 1;
     r#"
 CREATE INDEX idx_entry_quiet ON entry(group_id, seq) WHERE quiet = 1;
 "#,
+    // The emoji a member put on the message of its turn ([`reaction`]), and the
+    // order in which the turns of a group ended ([`ending`]).
+    r#"
+ALTER TABLE entry ADD COLUMN reaction TEXT;
+CREATE INDEX idx_entry_finished ON entry(group_id, finished_at) WHERE finished_at IS NOT NULL;
+"#,
+    // The member of the turn was told that its reaction alone ends the matter.
+    r#"
+ALTER TABLE entry ADD COLUMN ends_it INTEGER NOT NULL DEFAULT 0;
+"#,
 ];
 
 /// The `reason` of a turn that did not fail but began a new chat, see
@@ -361,6 +373,8 @@ pub struct Posted {
     pub text: String,
     /// The member who reads it said it, in another of its chats.
     pub is_own: bool,
+    /// The emoji that its member put on the message it answers.
+    pub reaction: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -920,6 +934,7 @@ fn read_turn_row(row: &Row<'_>) -> Result<Turn> {
         commands_stopped: row.get("commands_stopped")?,
         may_pass: row.get("may_pass")?,
         quiet: row.get("quiet")?,
+        reaction: row.get("reaction")?,
         question: parse(row, "question_json")?,
         can_continue: row.get("can_continue")?,
         retry_of: row.get("retry_of")?,
@@ -958,6 +973,7 @@ fn read_posted(row: &Row<'_>) -> Result<Posted> {
         by_routine: is_by_routine(row)?,
         text: row.get("text")?,
         is_own: false,
+        reaction: row.get("reaction")?,
     })
 }
 

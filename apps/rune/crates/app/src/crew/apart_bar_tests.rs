@@ -337,7 +337,10 @@ fn a_waiting_row_leads_to_the_chat_that_is_in_no_list() {
         let needs = json!({"busy": true, "needsYou": true, "unread": false});
         s.rail.live.activity.replace(json!({"sessions": {"raka-teammates": needs}})).expect("the activity");
         let mut rt = runtime_with(s, size);
-        assert!(says(&rt, "Waiting, Raka needs your answer in another chat first."), "{size:?}");
+        if !present(&rt, "crew-group-waits-in-t-raka") {
+            crate::crew_rooms_tests::open_at_work(&mut rt);
+        }
+        assert!(crate::crew_rooms_tests::at_work(&rt, "Waiting, Raka needs your answer in another chat first."), "{size:?}");
         tap_settled(&mut rt, "crew-group-waits-in-t-raka");
         assert_eq!(rt.state.crew.crew_page, CrewPage::Chat { session_id: "raka-teammates".into() });
     }

@@ -22,7 +22,7 @@ use super::group_parts::{
     TOLD_NOTE, asks_notes,
     at_once, back_to, before_acting, fold, hop_labels, setting, under_words,
 };
-use super::group_turn::deciding;
+use super::group_turn::at_work;
 use super::groups::{ADD, ANSWERS, FULL, HOPS, LEAD, name_ok};
 use super::member_view::{BACK_AT, how_to_update};
 use super::page::Page;
@@ -544,7 +544,7 @@ fn working_now(s: &State, group: &str) -> Option<String> {
     let mut read = 0;
     if let Some(room) = s.crew_ui.rooms.group(group) {
         for turn in room.room.turns().filter(|turn| turn.state == TurnState::Running) {
-            if deciding::only_reads(s, room, turn) {
+            if at_work::only_reads(s, room, turn) {
                 read += 1;
             } else if !names.contains(&turn.member_name.as_str()) {
                 names.push(&turn.member_name);

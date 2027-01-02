@@ -7,8 +7,8 @@ use serde_json::json;
 use crate::composer::Host;
 use crate::crew::code_scenes::group_tab;
 use crate::crew::room_scenes::turn;
-use crate::crew_rooms_tests::{rect, scene, update};
-use crate::tests::{runtime_with, tap};
+use crate::crew_rooms_tests::{rect, says, scene, update};
+use crate::tests::{present, runtime_with, tap};
 use crate::{State, crew};
 
 /// A link of 300 signs: one word that no line has room for.
@@ -169,71 +169,47 @@ fn a_long_link_breaks_inside_the_box() {
     }
 }
 
+/// The line of who works is the last thing in the talk, and the first word takes its place: who stands
+/// over it does not move, and the spinner stood where the face of the answer comes.
 #[test]
 fn nothing_moves_when_the_first_word_comes() {
-    for size in [WIDE, PHONE] {
-        let mut s = State::default();
-        group_tab(&mut s, crew::group_writing_two_scene);
-        s.session.host = Some(crate::host::Host::quiet());
+    for (size, code) in [(WIDE, true), (PHONE, true), ((1440.0, 900.0), false), (PHONE, false)] {
+        let mut s = if code { State::default() } else { scene(crew::group_writing_two_scene) };
+        if code {
+            group_tab(&mut s, crew::group_writing_two_scene);
+            s.session.host = Some(crate::host::Host::quiet());
+        }
         let mut rt = runtime_with(s, size);
         update(&mut rt, |_| {});
-        let row = "crew-group-turn-t-mia";
-        let name = |rt: &Runtime<State>| find(rt, row, "Mia").rect;
-        let (before, high) = (name(&rt), rect(&rt, row)[3]);
-        let waits = find(&rt, row, "Mia is ").rect;
+        let (over, mia) = ("crew-group-turn-t-raka", "crew-group-turn-t-mia");
+        assert!(present(&rt, "crew-group-works-t-mia") && !present(&rt, mia), "{size:?} {code}");
+        let (before, block) = (rect(&rt, over), rect(&rt, "crew-group-at-work"));
         update(&mut rt, |s| {
             let live = json!([{"turnId": "t-mia", "from": 0, "text": "The first two chats are answered."}]);
             s.crew_room_watched("group:shop-team", &json!({"groupId": "shop-team", "entries": [], "live": live}), true);
         });
-        assert_eq!(name(&rt), before, "{size:?}");
+        assert!(!present(&rt, "crew-group-at-work"), "{size:?} {code}: nobody works without words");
+        find(&rt, mia, "The first two chats");
+        let (after, row) = (rect(&rt, over), rect(&rt, mia));
         // On a phone the last answer has room for Copy, from before its first word.
-        assert!((rect(&rt, row)[3] - high).abs() < 3.0, "{size:?}: {high} {:?}", rect(&rt, row));
-        let words = find(&rt, row, "The first two chats").rect;
-        assert!((words[1] - waits[1]).abs() < 3.0, "{size:?}: {waits:?} {words:?}");
-        // The words begin under the face, at the edge of the column.
-        let edge = rect(&rt, crate::crew::group_transcript::ENTRIES)[0];
-        assert!((words[0] - edge).abs() < 1.0 && before[0] > edge + 20.0, "{size:?}: {edge} {words:?} {before:?}");
+        assert!((before[1] - after[1]).abs() < 3.0, "{size:?} {code}: {before:?} {after:?}");
+        assert!((block[1] - row[1]).abs() < 3.0 && (block[3] - row[3]).abs() < 3.0, "{size:?} {code}: {block:?} {row:?}");
     }
 }
 
-/// In Crew the line with the name comes with the first word. It took the talk up by as much.
+/// Where a teammate looked is over what they say, and not before they say anything.
 #[test]
-fn nothing_moves_in_crew_when_the_first_word_comes() {
+fn where_somebody_looked_comes_with_their_first_word() {
     for size in [(1440.0, 900.0), PHONE] {
         let mut rt = runtime_with(scene(crew::group_writing_two_scene), size);
-        update(&mut rt, |_| {});
+        let looked = turn(4, "t-mia", "Mia", &json!({"state": "running", "finishedAt": null, "rev": 9, "lookedIn": [{"kind": "personal"}]}));
+        let hears = |rt: &mut Runtime<State>, delta: serde_json::Value| update(rt, |s| s.crew_room_watched("group:shop-team", &delta, true));
+        hears(&mut rt, json!({"groupId": "shop-team", "entries": [looked]}));
+        let words = "Mia looked in Mia's chat with you";
+        assert!(!says(&rt, words), "{size:?}");
+        let live = json!([{"turnId": "t-mia", "from": 0, "text": "The first two chats are answered."}]);
+        hears(&mut rt, json!({"groupId": "shop-team", "entries": [], "live": live}));
         let row = "crew-group-turn-t-mia";
-        let before = rect(&rt, row);
-        update(&mut rt, |s| {
-            let live = json!([{"turnId": "t-mia", "from": 0, "text": "The first two chats are answered."}]);
-            s.crew_room_watched("group:shop-team", &json!({"groupId": "shop-team", "entries": [], "live": live}), true);
-        });
-        find(&rt, row, "The first two chats");
-        assert!(near(before, rect(&rt, row)), "{size:?}: {before:?} {:?}", rect(&rt, row));
-    }
-}
-
-/// Under something that shows before the first word, the line of a turn at work was 20 px high and that
-/// of the first words is 24, 22 on a phone.
-#[test]
-fn nothing_moves_in_crew_when_the_first_word_comes_under_what_somebody_did() {
-    for size in [(1440.0, 900.0), PHONE] {
-        for detailed in [false, true] {
-            let mut s = scene(crew::group_writing_two_scene);
-            s.crew.detailed = detailed;
-            let mut rt = runtime_with(s, size);
-            let looked = turn(4, "t-mia", "Mia", &json!({"state": "running", "finishedAt": null, "rev": 9, "lookedIn": [{"kind": "personal"}]}));
-            let hears = |rt: &mut Runtime<State>, delta: serde_json::Value| update(rt, |s| s.crew_room_watched("group:shop-team", &delta, true));
-            hears(&mut rt, json!({"groupId": "shop-team", "entries": [looked]}));
-            let row = "crew-group-turn-t-mia";
-            find(&rt, row, "Mia looked in Mia's chat with you");
-            find(&rt, row, "Mia is ");
-            let before = rect(&rt, row);
-            let live = json!([{"turnId": "t-mia", "from": 0, "text": "The first two chats are answered."}]);
-            hears(&mut rt, json!({"groupId": "shop-team", "entries": [], "live": live}));
-            find(&rt, row, "The first two chats");
-            let after = rect(&rt, row);
-            assert!(near(before, after), "{size:?} {detailed}: {before:?} {after:?}");
-        }
+        assert!(find(&rt, row, words).rect[1] < find(&rt, row, "The first two chats").rect[1], "{size:?}");
     }
 }

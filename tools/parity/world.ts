@@ -688,7 +688,8 @@ export async function resetSharedSettings(world: World): Promise<void> {
     ...(current.value?.data ?? {}),
     colorTheme: 'termul',
     appearanceMode: 'dark',
-    uiZoomLevel: 1
+    uiZoomLevel: 1,
+    acpV2Agents: []
   })
   await writeShared(world, 'settings/keyboard-shortcuts', {})
   await writeShared(world, 'settings/toc', { isVisible: true, maxHeadingLevel: 3, width: 240 })

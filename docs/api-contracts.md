@@ -2554,6 +2554,14 @@ know files, and one that does shows only the files.
 - `mayPass: true` and `quiet: true` are on turns of a message that everyone in the group hears,
   see [Who answers in a group](#who-answers-in-a-group). Both are left out otherwise, and by older
   hosts.
+- `reaction: "👍"` is the one emoji that the member put on the message `requestId`, see
+  [Who answers in a group](#who-answers-in-a-group). It is left out when there is none, and by
+  older hosts.
+- `finishedAt` is when the turn ended, and never changes. Answers in its order stand as they came
+  in: in a group each end has a later one than all before it, also a refusal and what a limit
+  drops. Only the turns of one message that is taken back share one, and turns that an older host
+  ended can. Then `seq` decides. After the clock of the computer went back by more than a minute,
+  new answers stand before those with the old time until the clock is past it again.
 - `ranOn: { "agentId": "acp-registry:…", "model": "…" }` is the AI and the model the member's chat
   ran on when it took the turn. It stays when the member gets another AI later. `model` is left
   out when the agent does not say it, and `ranOn` before the chat took the turn, when the AI is
@@ -2600,8 +2608,23 @@ without `mayPass`. It comes once for a message, and not after a person stopped o
 the message, or took the message back. It is queued in the same delta of the group's watch that has
 the last `quiet: true`. Only when the host could not save it at that moment does it come later.
 
-Members pass with the word `<pass/>`. The host keeps it from `text` and from `live`. It stands only
-in the member's own transcript of the chat it has for the group.
+Instead of an answer, or before it, a member can put one emoji on the message: `reaction` on its
+turn. It can come while the turn still runs, and always before the words it stands in front of. A
+member that only reacted has passed: its turn is `quiet`, and a client shows the emoji on the
+message all the same. The emoji stays as it is. It goes when the turn is stopped or fails before the
+member said anything. Of several turns of a member on one message the newest with a `reaction`
+counts. A member that the message names can react too and still has to answer. Hand-offs, messages of
+routines and late work get no reaction.
+
+A reaction alone takes the message when it is that of who led as it began, everyone else who heard
+the message passed or only reacted, and the message has no question mark outside an address or a
+quote. Then the lead gets no second turn. It is told so, and decides by itself whether a thank-you
+or an "ok" needs words. When somebody failed, was cut off by a restart or was let go, the lead gets
+its turn in any case.
+
+Members pass with the word `<pass/>` and react with the sign `<react 👍/>`. The host keeps both from
+`text` and from `live`. They stand only in the member's own transcript of the chat it has for the
+group.
 
 While a `running` turn waits for an answer, `question` is the oldest question of its work
 that nobody answered yet (one left in the chat from other work is not shown):
@@ -2726,7 +2749,8 @@ How it runs:
   stops its turns and deletes its entries. An **archived** group refuses messages and
   retries; open turns go on.
 - A group keeps its newest 5000 entries, and a message for as long as one of its turns. Turns that
-  are `quiet` do not count: it keeps the newest 1000 of them, and none longer than their message.
+  are `quiet` and have no `reaction` do not count: it keeps the newest 1000 of them. No `quiet` turn
+  is kept longer than its message.
 
 Members hand work to each other:
 

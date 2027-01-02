@@ -45,6 +45,10 @@ code-crew-face-picture-home
 code-crew-first-chat
 code-crew-folded
 code-crew-group
+code-crew-group-at-work 1440x900 390x844 320x640
+code-crew-group-at-work-asks
+code-crew-group-at-work-many 1440x900 390x844 320x640
+code-crew-group-at-work-open
 code-crew-group-beside 1440x900 1024x768
 code-crew-group-box-skills
 code-crew-group-deciding 1440x900 390x844 320x640
@@ -54,6 +58,9 @@ code-crew-group-deciding-many 1440x900 390x844 320x640
 code-crew-group-deciding-nobody
 code-crew-group-deciding-two
 code-crew-group-long-talk 1440x900 390x844 320x640
+code-crew-group-order-first
+code-crew-group-reactions 1440x900 390x844 320x640
+code-crew-group-reactions-light
 code-crew-group-replied 1440x900 390x844 320x640
 code-crew-group-reply 1440x900 390x844 320x640
 code-crew-group-routine-new
@@ -370,6 +377,14 @@ crew-group-approval
 crew-group-archive-routines
 crew-group-archive-undo
 crew-group-archived
+crew-group-at-work 1440x900 390x844 320x640
+crew-group-at-work-asks 1440x900 390x844 320x640
+crew-group-at-work-detailed
+crew-group-at-work-half
+crew-group-at-work-light
+crew-group-at-work-many 1440x900 390x844 320x640
+crew-group-at-work-open 1440x900 390x844 320x640
+crew-group-at-work-writes
 crew-group-box-ask
 crew-group-box-skills
 crew-group-box-skills-many
@@ -415,6 +430,9 @@ crew-group-new-early
 crew-group-new-many
 crew-group-nobody
 crew-group-only-words
+crew-group-order
+crew-group-order-both
+crew-group-order-first 1440x900 390x844 320x640
 crew-group-panel-closed
 crew-group-paused
 crew-group-picture
@@ -428,6 +446,8 @@ crew-group-pictures-missing-light
 crew-group-pictures-mixed
 crew-group-pictures-mixed-light
 crew-group-pictures-shapes
+crew-group-reactions 1440x900 390x844 320x640
+crew-group-reactions-light
 crew-group-read-already 1440x900 390x844 320x640
 crew-group-remembered
 crew-group-remembered-kept

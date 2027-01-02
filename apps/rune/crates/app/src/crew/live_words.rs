@@ -1,7 +1,8 @@
 //! How the words of a group's turns come in: they stand still while a card waits for an answer, so
 //! that the card does too, and a turn whose words stop coming says what its teammate does instead.
 //! Where the card is out of view, the turns whose words it holds say where it waits. After the
-//! answer the talk stays where it was: what was held is read from there on.
+//! answer the talk stays where it was: what was held is read from there on. So it does when somebody
+//! else sends an answer while a card waits: that stands under the card, which does not go up for it.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -10,6 +11,7 @@ use model::crew_rooms::{self, Room, Turn};
 use serde_json::Value;
 
 use super::card_places::Side;
+use super::group_turn::at_work;
 use super::rooms::{GroupRoom, RoomsUi};
 use crate::State;
 
@@ -34,6 +36,8 @@ pub(crate) struct Pulses {
     turns: BTreeMap<String, Pulse>,
     /// Held words came out under who was at the end of the talk, which it does not follow since.
     came_out: Option<f64>,
+    /// How many had left the block of those at work, while a card waits in view.
+    left: Option<usize>,
 }
 
 impl Pulses {
@@ -159,10 +163,16 @@ impl State {
         if changed {
             tx.settle_keep_scroll();
         }
+        let left = |id: &String| Some((id.clone(), at_work::left(self, self.crew_ui.rooms.group(id)?)));
+        let left: BTreeMap<String, usize> = waits.iter().filter_map(left).collect();
         let rooms = &mut self.crew_ui.rooms;
         for (id, group) in &mut rooms.groups {
-            let came_out = group.room.keep_words(waits.contains(id));
-            changed |= came_out;
+            let left = left.get(id).copied();
+            let before = std::mem::replace(&mut group.pulses.left, left);
+            let sent = before.is_some() && left.is_some() && before != left;
+            let held = group.room.keep_words(waits.contains(id));
+            changed |= held;
+            let came_out = held || sent;
             let talk = crew_rooms::scope(id);
             let at_end = shown.contains(id) && !self.session.chat.reader.is_away(&talk);
             let key = ui::chat::scroll_key(&talk);
