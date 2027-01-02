@@ -104,7 +104,8 @@ impl Stage for Status {
         match asked.method.as_str() {
             "session/load" | "session/resume" => {
                 self.chats.remove(session);
-                if frame.get("error").is_none() {
+                // Only a saved chat has a saved goal.
+                if frame.get("error").is_none() && ctx.launch.store.is_some() {
                     tell(out, session, "status.reopened", json!({}));
                 }
             }

@@ -146,6 +146,25 @@ fn replayed_compactions_leave_only_dividers() {
     let out = rig.update(done("c1"));
     assert_eq!(trace(&out).unwrap()["title"], "Context compacted");
     assert!(line(&out).is_none() && told(&out).is_empty());
+    assert!(told(&rig.reply(2, json!({}))).is_empty());
+}
+
+#[tokio::test]
+async fn a_reopened_chat_with_a_store_has_its_goal_checked() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = crate::acp::session_persistence::SessionPersistence::open(dir.path().join("s"))
+        .await
+        .unwrap();
+    let mut rig = Rig::with(Launch {
+        store: Some(store),
+        ..Launch::default()
+    });
+    let cwd = rig.cwd();
+    rig.host(
+        2,
+        "session/resume",
+        json!({ "sessionId": "ses_1", "cwd": cwd }),
+    );
     let out = rig.reply(2, json!({}));
     assert_eq!(told(&out), [json!({ "kind": "status.reopened" })]);
 }
