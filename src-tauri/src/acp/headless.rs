@@ -23,9 +23,9 @@ pub(crate) enum Rule {
     /// that takes more than an answer; then a mode in which the agent only
     /// answers will not do.
     Asks { acts: Option<&'static str> },
-    /// In the mode the agent starts in, which asks about nothing: whoever
-    /// allowed `execute` allowed everything a command can do.
-    Unasked,
+    /// In an agent of the host's own that has only the allowed tools, and only
+    /// while the host can tell that it is in effect: [`super::oneshot`].
+    Confined,
 }
 
 /// The rule for a session of the agent `config_id` that may use `tools`, or
@@ -58,10 +58,7 @@ pub(crate) fn rule(config_id: Option<&str>, tools: &ToolAllowlist) -> Result<Rul
         "goose" => Err(
             "Goose does not say which kind of tool it asks about, and skips the question for tools that were always allowed in an earlier chat; use another agent",
         ),
-        "opencode" if runs => Ok(Rule::Unasked),
-        "opencode" => Err(
-            "OpenCode runs commands without asking in every mode, so it runs only in a step that allows running commands (full access); allow that, or use another agent",
-        ),
+        "opencode" => Ok(Rule::Confined),
         _ => Ok(Rule::Asks {
             // Kilo runs its commands in the mode in which it only answers.
             acts: match (edits, runs && agent != "kilo") {

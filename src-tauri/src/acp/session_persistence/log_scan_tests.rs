@@ -117,6 +117,7 @@ fn fold_counts_count_bubbles_not_meta_records() {
             tool_count: 2,
             state: FoldState {
                 open_role: Some("agent"),
+                open_id: None,
             },
         }
     );

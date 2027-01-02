@@ -7,6 +7,9 @@ use theme::Tokens;
 use crate::State;
 use crate::crew::failures::{Failure, in_circles};
 
+#[path = "opencode_notice.rs"]
+pub(crate) mod opencode;
+
 /// The error the chat shows (`activeError`): its last error, unless dismissed or the
 /// signed-out Codex note the stopped dock words itself. A teammate's chat has no such dock.
 fn active_error(s: &State, session_id: &str) -> Option<String> {
@@ -70,9 +73,13 @@ pub(crate) fn stopped_dock(s: &State, t: &'static Tokens, session_id: &str, phon
 /// `ChatErrorNotice` for the chat's last error, unless the reader dismissed it. A crashed or
 /// stopped chat offers Resume chat, which starts it again on a new process.
 pub(crate) fn error_notice(s: &State, t: &'static Tokens, session_id: &str, phone: bool) -> Option<El> {
+    let member = s.crew_member_for_chat(session_id);
+    // A teammate's failure is told in Crew's words, whatever AI they think with.
+    if member.is_none() && let Some(notice) = opencode::error_notice(s, t, session_id, phone) {
+        return notice;
+    }
     let session = s.session.chat.acp.sessions.get(session_id)?;
     let raw = active_error(s, session_id)?;
-    let member = s.crew_member_for_chat(session_id);
     // Their chat opens again now: the failure it is about is over.
     if member.is_some() && s.chat_reopening(session_id) {
         return None;
@@ -114,7 +121,7 @@ pub(crate) fn error_notice(s: &State, t: &'static Tokens, session_id: &str, phon
     let (details, retried, dismissed) = (session_id.to_owned(), session_id.to_owned(), session_id.to_owned());
     let code = session.last_error_code.flatten();
     let data = session.last_error_data.as_ref().and_then(Option::as_ref);
-    let failure = member.map(|m| s.member_failure(m, &raw, code, data));
+    let failure = member.map(|m| s.opencode_member_failure(session_id).unwrap_or_else(|| s.member_failure(m, &raw, code, data)));
     let spec = ui::chat::notice::Spec {
         key: format!("chat-error-{session_id}"),
         title: &title,
@@ -146,7 +153,7 @@ pub(crate) fn error_notice(s: &State, t: &'static Tokens, session_id: &str, phon
                 s.claude_sign_in_chat(&retried)
             } else if s.session.chat.acp.is_failed_launch(&retried) {
                 s.retry_failed_launch(&retried)
-            } else if s.can_offer_retry(&retried) {
+            } else if s.can_offer_retry(&retried) && !s.opencode_signed_out(&retried) {
                 s.retry_last_turn(&retried)
             } else {
                 s.retry_stopped(&retried)

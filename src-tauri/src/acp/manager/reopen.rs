@@ -521,14 +521,15 @@ pub(super) async fn run_session_reopen_with_recovery<ReopenFn, ReopenFut, T>(
     cx: &ConnectionTo<Agent>,
     req_state: &Mutex<DriverState>,
     limit: ReopenLimit<'_>,
-    send_reopen: ReopenFn,
+    mut send_reopen: ReopenFn,
 ) -> Result<SessionReopenOutcome, String>
 where
     ReopenFn: FnMut(String, Vec<PathBuf>) -> ReopenFut,
     ReopenFut: Future<Output = Result<T, agent_client_protocol::Error>>,
     T: IntoSessionReopenOutcome,
 {
-    run_session_reopen_within(limit, req, req_state, send_reopen, |cursor| {
+    let (session_id, cwd, dirs) = (req.session_id, req.cwd, req.additional_directories);
+    let result = run_session_reopen_within(limit, req, req_state, &mut send_reopen, |cursor| {
         let mut list_req = agent_client_protocol::v1::schema::ListSessionsRequest::new();
         if let Some(cursor) = cursor {
             list_req = list_req.cursor(cursor);
@@ -536,7 +537,17 @@ where
         let cx = cx.clone();
         async move { cx.send_request(list_req).block_task().await }
     })
-    .await
+    .await;
+    let Err(error) = &result else { return result };
+    let again = || send_reopen(cwd.to_string(), dirs.to_vec());
+    match super::opencode_sessions::reopen_fresh(req_state, session_id, limit, error, again).await {
+        Some(Ok(outcome)) => {
+            record_reopen_state(req_state, session_id, cwd, &outcome, false);
+            Ok(outcome)
+        }
+        Some(failed) => failed,
+        None => result,
+    }
 }
 
 /// Single-future test helper preserving the pre-#1976 `run_session_reopen`

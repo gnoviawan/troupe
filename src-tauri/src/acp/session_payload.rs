@@ -59,6 +59,7 @@ use crate::acp::subagents::SUBAGENT_META_KEY;
 mod controls;
 mod progress;
 mod subagent_messages;
+mod turn_usage;
 
 pub(crate) use controls::CONTROLS_RECORD_TYPES;
 pub use controls::{ControlsFold, SessionControls};
@@ -156,6 +157,9 @@ pub struct LastTurnError {
     /// With `went_in_circles`: how many times the same step came.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub times: Option<u64>,
+    /// What the host made of an OpenCode failure.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opencode: Option<crate::acp::opencode_turn::Failure>,
 }
 
 /// The renderer `ChatMessage` shape. camelCase keys; `seq` always present
@@ -191,6 +195,13 @@ pub struct MaterializedChatMessage {
     /// its `user_prompt` says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub knows: Option<PromptKnows>,
+    /// The tokens of the turn, on its last reply.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_usage: Option<crate::acp::opencode_turn::TurnUsage>,
+    /// The ACP `messageId` of the run, so a live chunk of the same message
+    /// joins it after a reattach. Absent in logs that do not fold by it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_id: Option<String>,
 }
 
 /// One materialized agent-switch marker (CAP-2): rendered by the timeline as
@@ -387,7 +398,8 @@ pub fn materialize_session_payload(
         tool_calls,
         commands: last_command_list(records),
         controls: ControlsFold::of_records(records).controls(),
-        progress: SessionProgress::of_records(records),
+        progress: SessionProgress::of_records(records)
+            .saved_under(metadata.stable_agent_namespace.as_deref()),
         exhausted: None,
     }
 }
@@ -996,6 +1008,7 @@ fn last_turn_error(records: &[PersistedEventRecord]) -> Option<LastTurnError> {
         times: error
             .and_then(|error| error.get("times"))
             .and_then(Value::as_u64),
+        opencode: crate::acp::opencode_turn::Failure::of_record(error),
     })
 }
 
@@ -1053,6 +1066,7 @@ pub(crate) fn fold_session_records(
     let mut messages: Vec<MaterializedChatMessage> = Vec::new();
     let mut switches: Vec<MaterializedAgentSwitch> = Vec::new();
     let mut open_role: Option<&'static str> = None;
+    let mut open_id: Option<u64> = None;
 
     for record in records {
         match record.type_.as_str() {
@@ -1150,6 +1164,8 @@ pub(crate) fn fold_session_records(
                                 origin: None,
                                 via: None,
                                 knows: None,
+                                turn_usage: None,
+                                message_id: None,
                             });
                             continue;
                         }
@@ -1168,6 +1184,8 @@ pub(crate) fn fold_session_records(
                     origin: prompt_part(&record.payload, "origin"),
                     via: prompt_part(&record.payload, "via"),
                     knows: prompt_part(&record.payload, "knows"),
+                    turn_usage: None,
+                    message_id: None,
                 });
             }
             // Steered input joins the running turn: a user bubble that closes
@@ -1201,6 +1219,8 @@ pub(crate) fn fold_session_records(
                     origin: None,
                     via: prompt_part(&record.payload, "via"),
                     knows: None,
+                    turn_usage: None,
+                    message_id: None,
                 });
             }
             "message_chunk" if is_subagent_chunk(&record.payload) => {}
@@ -1219,7 +1239,8 @@ pub(crate) fn fold_session_records(
                     // Mirrors the renderer's `if (!content) continue`.
                     continue;
                 };
-                if open_role == Some(role) {
+                let id = crate::acp::opencode_status::fold_key(&record.payload);
+                if open_role == Some(role) && crate::acp::opencode_status::joins(open_id, id) {
                     // Same run still open: coalesce into the trailing bubble
                     // (`appendBlocks` semantics).
                     if let Some(last) = messages.last_mut() {
@@ -1233,6 +1254,7 @@ pub(crate) fn fold_session_records(
                     continue;
                 }
                 open_role = Some(role);
+                open_id = id;
                 messages.push(MaterializedChatMessage {
                     id: format!("snapshot:{role}:{}", record.seq),
                     role,
@@ -1245,6 +1267,9 @@ pub(crate) fn fold_session_records(
                     origin: None,
                     via: None,
                     knows: None,
+                    turn_usage: None,
+                    message_id: crate::acp::opencode_status::fold_id(&record.payload)
+                        .map(str::to_string),
                 });
             }
             // Split boundaries: a tool card or a completed turn forces the
@@ -1255,6 +1280,7 @@ pub(crate) fn fold_session_records(
             // fold and the incremental `fold_step` stay in agreement.
             "tool_call" | "prompt_complete" if !is_interrupted_marker(record) => {
                 open_role = None;
+                turn_usage::attach(&mut messages, record);
             }
             // `tool_call_update` never splits (updates preserve the original
             // card seq); every other durable event (session_info_update,

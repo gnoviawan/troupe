@@ -74,6 +74,8 @@ mod model;
 mod normalize;
 pub(crate) mod tool_extras;
 mod open_work;
+#[cfg(test)]
+mod opencode_status_tests;
 mod sent_prompts;
 pub(crate) use sent_prompts::SENT;
 mod progress;

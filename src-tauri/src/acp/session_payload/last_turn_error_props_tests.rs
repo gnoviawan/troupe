@@ -126,6 +126,7 @@ fn expected(log: &[(String, Value)]) -> Option<LastTurnError> {
         code: error.and_then(|e| e.get("code")).and_then(Value::as_i64),
         provider_code: string("providerCode"),
         times: None,
+        opencode: None,
     })
 }
 

@@ -19,11 +19,18 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::opencode::safety::Own;
 use super::{claude_settings, plain, trust, Env};
 use crate::acp::session_persistence::SessionPersistence;
 
 const STORE_FILE: &str = "claude-trusted-folders.json";
 const CLAUDE_NAMESPACE: &str = "config:acp-registry:claude-acp";
+/// OpenCode shares this flow and keeps decisions of its own.
+const OPENCODE_FILE: &str = "opencode-trusted-folders.json";
+const OPENCODE_NAMESPACES: [&str; 2] = [
+    "config:acp-registry:opencode",
+    "config:acp-registry:opencode-v2",
+];
 const MAX_CONFIG_BYTES: u64 = 64 * 1024 * 1024;
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -39,6 +46,7 @@ struct Stored {
 
 /// One writer at a time, and what a host without a store keeps.
 static MEMORY: LazyLock<Mutex<Stored>> = LazyLock::new(Mutex::default);
+static OPENCODE_MEMORY: LazyLock<Mutex<Stored>> = LazyLock::new(Mutex::default);
 
 /// The trust decisions of the live Claude agents, by agent id.
 static AGENTS: LazyLock<Mutex<HashMap<String, Arc<Gate>>>> = LazyLock::new(Mutex::default);
@@ -47,7 +55,7 @@ static AGENTS: LazyLock<Mutex<HashMap<String, Arc<Gate>>>> = LazyLock::new(Mutex
 static REFUSED: LazyLock<Mutex<HashMap<PathBuf, Instant>>> = LazyLock::new(Mutex::default);
 const WINDOW: Duration = Duration::from_secs(10 * 60);
 
-fn canonical(path: &Path) -> PathBuf {
+pub(super) fn canonical(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
@@ -74,6 +82,8 @@ pub(crate) struct Gate {
     /// `.claude.json` files that may hold Claude Code's own trust.
     configs: Vec<PathBuf>,
     own_settings: Option<PathBuf>,
+    /// Set for an OpenCode agent: the user's own OpenCode config.
+    opencode: Option<Own>,
     /// New sessions of clients that cannot ask, by folder.
     unasked: Mutex<HashMap<PathBuf, usize>>,
 }
@@ -107,18 +117,48 @@ impl Gate {
             store,
             namespace,
             own_settings: own.map(|dir| canonical(&dir.join("settings.json"))),
+            opencode: None,
             home: home.map(|home| canonical(&home)),
             configs,
             unasked: Mutex::default(),
         }
     }
 
+    /// The decisions for an OpenCode agent.
+    pub(super) fn opencode(
+        own: Own,
+        store: Option<Arc<SessionPersistence>>,
+        namespace: Option<String>,
+    ) -> Self {
+        Self {
+            store,
+            namespace,
+            home: None,
+            configs: Vec::new(),
+            own_settings: None,
+            opencode: Some(own),
+            unasked: Mutex::default(),
+        }
+    }
+
+    fn tag(&self) -> &'static str {
+        if self.opencode.is_some() {
+            "[acp-opencode]"
+        } else {
+            "[acp-claude]"
+        }
+    }
+
     fn with_stored<T>(&self, change: bool, act: impl FnOnce(&mut Stored) -> T) -> T {
-        let mut memory = MEMORY.lock();
+        let (memory, name) = match self.opencode {
+            Some(_) => (&OPENCODE_MEMORY, OPENCODE_FILE),
+            None => (&MEMORY, STORE_FILE),
+        };
+        let mut memory = memory.lock();
         let Some(store) = &self.store else {
             return act(&mut memory);
         };
-        let file = store.root().join(STORE_FILE);
+        let file = store.root().join(name);
         let mut stored = load(&file);
         let result = act(&mut stored);
         if change {
@@ -138,7 +178,15 @@ impl Gate {
             stored.withheld.remove(&key);
             stored.trusted.insert(key);
         });
-        log::info!("[acp-claude] the user trusted a folder");
+        log::info!("{} the user trusted a folder", self.tag());
+    }
+
+    /// Whether the settings of `folder` may run or allow something.
+    fn needs_trust(&self, folder: &Path) -> bool {
+        match &self.opencode {
+            Some(own) => super::opencode::safety::needs_trust(folder, own),
+            None => claude_settings::needs_trust(folder, self.own_settings.as_deref()),
+        }
     }
 
     /// Whether a session in `cwd` must not apply the folder's settings.
@@ -148,7 +196,7 @@ impl Gate {
         }
         let given = cwd;
         let cwd = canonical(cwd);
-        if !claude_settings::needs_trust(&cwd, self.own_settings.as_deref()) {
+        if !self.needs_trust(&cwd) {
             return false;
         }
         if crate::acp::quick_chat::chat_id_of_canonical(&cwd).is_some()
@@ -171,7 +219,11 @@ impl Gate {
             .filter(|p| !stored.withheld.contains(&plain(p)))
             .collect();
         if self.has_chats(&open) {
-            log::info!("[acp-claude] this folder has earlier Claude chats");
+            if self.opencode.is_some() {
+                log::info!("[acp-opencode] this folder has earlier OpenCode chats");
+            } else {
+                log::info!("[acp-claude] this folder has earlier Claude chats");
+            }
             return false;
         }
         true
@@ -181,7 +233,7 @@ impl Gate {
     pub(crate) fn enforce(&self) {
         if !self.enforced() {
             self.with_stored(true, |stored| stored.asks = true);
-            log::info!("[acp-claude] folder trust is on for this host");
+            log::info!("{} folder trust is on for this host", self.tag());
         }
     }
 
@@ -191,6 +243,13 @@ impl Gate {
 
     /// Whether the session about to open in `cwd` goes without its settings.
     pub(super) fn holds_back(&self, cwd: &Path, new: bool) -> bool {
+        let folder = canonical(cwd);
+        if self.opencode.is_some() && crate::crew::is_home(&folder) {
+            // The host opens the chats in the home of a crew member, and nobody
+            // is there to ask. Files can come there from anywhere.
+            let trusted = |stored: &mut Stored| stored.trusted.contains(&plain(&folder));
+            return self.needs_trust(&folder) && !self.with_stored(false, trusted);
+        }
         if new && self.unasked.lock().contains_key(&canonical(cwd)) {
             return false;
         }
@@ -203,7 +262,10 @@ impl Gate {
         if !self.with_stored(false, |stored| stored.withheld.contains(&key)) {
             self.with_stored(true, |stored| stored.withheld.insert(key));
         }
-        log::info!("[acp-claude] session runs without the settings of an untrusted folder");
+        log::info!(
+            "{} session runs without the settings of an untrusted folder",
+            self.tag()
+        );
     }
 
     /// Claude Code's own rule: the folder or a parent was accepted in its
@@ -250,8 +312,11 @@ impl Gate {
         let mut seen = HashMap::new();
         store.list_sessions().into_iter().any(|chat| {
             let namespace = chat.stable_agent_namespace.as_deref();
-            let claude = namespace == Some(CLAUDE_NAMESPACE)
-                || (namespace.is_some() && namespace == self.namespace.as_deref());
+            let known = match self.opencode {
+                Some(_) => namespace.is_some_and(|n| OPENCODE_NAMESPACES.contains(&n)),
+                None => namespace == Some(CLAUDE_NAMESPACE),
+            };
+            let claude = known || (namespace.is_some() && namespace == self.namespace.as_deref());
             claude
                 && !chat.discovered
                 && *seen.entry(chat.cwd).or_insert_with_key(|cwd| {
@@ -318,10 +383,17 @@ pub(crate) fn admit(
     if ephemeral {
         return Ok(Admission::HeldBack);
     }
-    log::info!("[acp-claude] asking for trust in a folder");
+    log::info!("{} asking for trust in a folder", gate.tag());
     let mut refused = REFUSED.lock();
     refused.retain(|_, at| at.elapsed() < WINDOW);
     refused.insert(key, Instant::now());
+    if gate.opencode.is_some() {
+        return Err(format!(
+            "{}: OpenCode needs your permission to use the config in {}. Start a new OpenCode chat in this folder in Troupe to allow it.",
+            trust::REQUIRED,
+            plain(path)
+        ));
+    }
     Err(format!(
             "{}: Claude needs your permission to use the settings in {}. Start a new Claude chat in this folder in Troupe to allow it, or trust the folder once in Claude Code.",
             trust::REQUIRED,

@@ -387,6 +387,7 @@ impl WsRelaySink {
         // Strip the `acp:` prefix to get the WS `type` (AC2).
         let type_ = event.type_.strip_prefix("acp:").unwrap_or(event.type_);
         let tier = tier_of(type_);
+        self.steer_after_sees(event);
 
         // Story 1.7: snapshot `permission_request` events into the server-side
         // rendezvous (if attached). The ticket holds the immutable args (the

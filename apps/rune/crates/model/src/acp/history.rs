@@ -147,6 +147,7 @@ pub(crate) struct HistoryBook {
     /// flushed.
     pub(crate) redirected: Vec<OpenId>,
     pub(super) accounts: super::account_scope::AccountScope,
+    pub(super) opencode_deletes: super::opencode_sessions::DeleteChoices,
 }
 
 impl HistoryBook {
@@ -1058,7 +1059,7 @@ impl State {
         } = command
         {
             let loads = open.capabilities.get("loadSession") == Some(&Value::Bool(true));
-            if !(loads && resume_misses_session(&error)) {
+            if !(loads && resume_misses_session(&error)) || super::opencode_sessions::lacks_session(&open.capabilities, &error) {
                 return self.fail_open(id, &error, fx);
             }
             fx.push(Effect::warn(

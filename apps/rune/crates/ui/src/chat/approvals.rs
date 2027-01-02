@@ -96,7 +96,7 @@ fn command(call: Option<&model::acp::types::Object>) -> Option<String> {
 }
 
 /// Longer than this, or on several lines, the detail block shows what the chip cuts.
-const CHIP_CHARS: usize = 60;
+pub(super) const CHIP_CHARS: usize = 60;
 
 /// What the block under the head shows, and whether it is a command. A command that is the
 /// title already stays in the chip; a chip that can't hold its title hands it to the block.
@@ -191,7 +191,15 @@ pub fn permission_prompt_with<S: 'static>(
     let reviews = plan.is_some();
     // No other card in Crew has a shield, and a plan's answers are ways to go on.
     let shields = !in_crew && !reviews;
-    let choices = choices(&p.options);
+    let mut choices = choices(&p.options);
+    let oc = super::opencode_tools::ask(p.tool_call.as_ref()).map(|oc| oc.of(asker));
+    if let Some(oc) = &oc {
+        for choice in &mut choices {
+            if let Some(label) = oc.label(&choice.kind) {
+                choice.name = label;
+            }
+        }
+    }
     let primary = primary_allow(&choices).map(str::to_owned);
     let respond = |option: Option<String>| {
         let request = p.request_id.clone();
@@ -250,24 +258,32 @@ pub fn permission_prompt_with<S: 'static>(
     let run = command(p.tool_call.as_ref());
     let why = explanation(p.tool_call.as_ref(), &[&title, run.as_deref().unwrap_or_default()]);
     // In Crew a request is words. What the AI itself says of it stays, as its command does.
-    let args = if !in_crew && run.is_none() && why.is_none() { super::approval_args::arguments(p.tool_call.as_ref(), &title) } else { None };
+    let args = match &oc {
+        Some(oc) if !in_crew || run.is_some() => oc.input(p.tool_call.as_ref()),
+        None if !in_crew && run.is_none() && why.is_none() => super::approval_args::arguments(p.tool_call.as_ref(), &title),
+        _ => None,
+    };
+    let title = oc.as_ref().map_or(title, |oc| oc.subject.clone());
+    let preview = oc.as_ref().and_then(|_| super::opencode_tools::preview::<S>(t, p.tool_call.as_ref()));
     let block = detail(&title, run);
+    let body = if phone { TEXT_TOUCH } else { TEXT_SM };
+    let who = asker.filter(|_| asking.is_none());
     // A command is no sentence, and a long title is in the block.
-    let does = asker.filter(|_| asking.is_none() && block.is_none()).zip(model::crew_activity::act(&title));
+    let does = who.filter(|_| block.is_none()).zip(model::crew_activity::act(&title));
     let lead = match (&asking, asker) {
         (Some(a), _) => format!("{} sub-agent wants to run", a.child.name),
         (None, Some(name)) => format!("{name} wants to run"),
         (None, None) => "The agent is waiting for permission to run".to_owned(),
     };
-    let body = if phone { TEXT_TOUCH } else { TEXT_SM };
     let said = |words: String| text(words).font(body).color(c.muted_foreground).wrap().min_w(0.0).shrink();
     let name = text(title).font(if phone { MONO_TOUCH } else { MONO_XS }).color(c.foreground).min_w(0.0).shrink();
     // The block below says it in full; without one the chip wraps instead of cutting.
     let name = if block.is_some() { name.single_line().truncate() } else { name.wrap_anywhere() };
     let chip = row().min_w(0.0).shrink().px(6.0).py(2.0).radius(4.0).fill(c.muted).child(name);
-    let line = match does {
-        Some((name, does)) => said(format!("{name} wants to {}.", does.trim_end_matches('.'))).color(c.foreground),
-        None => row()
+    let line = match (&oc, does) {
+        (Some(oc), _) => oc.sentence(t, asking.as_ref().map(|a| a.child.name.as_str()), in_worktree(&asking), block.is_some(), phone),
+        (None, Some((name, does))) => said(format!("{name} wants to {}.", does.trim_end_matches('.'))).color(c.foreground),
+        (None, None) => row()
             .w_full()
             .gap(4.0)
             .items_center()
@@ -310,7 +326,7 @@ pub fn permission_prompt_with<S: 'static>(
         .child(col().grow(1.0).min_w(0.0).gap(2.0).child(heading).child(line));
     let mut card = col().key(format!("permission-{}", p.request_id)).role("region").label(head_words).w_full().shrink().min_h(0.0);
     // In a window too short for the card what is asked scrolls, and the answers stay, a gap under it.
-    let answers_gap = if block.is_some() || why.is_some() || args.is_some() { 16.0 } else { 12.0 };
+    let answers_gap = if block.is_some() || why.is_some() || args.is_some() || preview.is_some() { 16.0 } else { 12.0 };
     let mut asked = col().key("permission-asked").w_full().gap(12.0).shrink().min_h(0.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(head);
     if let Some((words, prompt)) = block {
         asked = asked.child(terminal(t, "permission-command", words, prompt, phone));
@@ -321,6 +337,7 @@ pub fn permission_prompt_with<S: 'static>(
     if let Some(args) = args {
         asked = asked.child(terminal(t, "permission-arguments", args, false, phone));
     }
+    asked = asked.children(preview);
     let note = |words: &str| text(words.to_owned()).color(c.muted_foreground).wrap();
     if choices.is_empty() {
         let words = match asker {
@@ -329,9 +346,10 @@ pub fn permission_prompt_with<S: 'static>(
         };
         asked = asked.child(note(&words).font(body).pl(64.0).pr(INSET));
     }
-    card = card.child(asked.thin_bar(t)).child(col().w_full().px(INSET).pt(answers_gap).pb(if has_reject && asker.is_none() { 8.0 } else { 16.0 }).child(actions(phone, start, end)));
+    card = card.child(asked.thin_bar(t)).child(col().w_full().px(INSET).pt(answers_gap).pb(if has_reject && asker.is_none() { 8.0 } else { 16.0 }).child(if oc.is_some() && phone && !in_crew { super::opencode_tools::stacked(start, end) } else { actions(phone, start, end) }));
     if has_reject && asker.is_none() {
-        card = card.child(note("Choose an option to resume the agent. This request stays here until you respond.").font(small(phone)).px(INSET).pb(12.0));
+        let hint = oc.as_ref().map_or_else(|| "Choose an option to resume the agent. This request stays here until you respond.".to_owned(), super::opencode_tools::Ask::note);
+        card = card.child(note(&hint).font(small(phone)).px(INSET).pb(12.0));
     }
     panel(t, card)
 }

@@ -85,7 +85,7 @@ impl Cursor {
         log::info!("[acp-vendor] cursor starts again in its chat's folder (trust={trust})");
         self.workspace = Some(cwd.to_path_buf());
         let id = core.id();
-        out.restart = Some(Restart { args });
+        out.restart = Some(Restart { args, env: Vec::new() });
         out.agent.push(call(
             id.clone(),
             "initialize",

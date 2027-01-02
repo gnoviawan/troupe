@@ -152,6 +152,7 @@ pub(crate) fn apply_rfd(
         }
         Some(_) => record.caps.stop = None,
     }
+    super::opencode::describe(record, update);
     let Some(RfdState { state, usage }) = state else {
         return;
     };

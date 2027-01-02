@@ -155,6 +155,14 @@ mod turn;
 mod race_turn_props_tests;
 mod update_gate;
 mod claude_signals;
+mod opencode;
+mod opencode_errors;
+mod opencode_prompt;
+pub(crate) mod opencode_safety;
+mod opencode_sessions;
+pub(crate) use opencode_sessions::{mend_gone_choices, skip_gone_choice};
+mod opencode_status;
+mod opencode_turns;
 mod wire;
 mod worktree_branch;
 
@@ -181,11 +189,15 @@ mod agent_tools_loop_tests;
 #[cfg(test)]
 mod vendor_loop_tests;
 #[cfg(test)]
+mod opencode_composer_loop_tests;
+#[cfg(test)]
 mod codex_contract_tests;
 #[cfg(test)]
 mod codex_vendor_loop_tests;
 #[cfg(test)]
 mod claude_wire_loop_tests;
+#[cfg(test)]
+mod opencode_tools_loop_tests;
 #[cfg(test)]
 mod background_commands_tests;
 #[cfg(test)]
@@ -1367,6 +1379,7 @@ impl AcpManager {
         ),
         String,
     > {
+        crate::acp::opencode_launch::refresh_for_spawn(config).await;
         crate::acp::factory_key::normalize_launch_args(config);
         crate::acp::factory_key::inject(config)?;
         let claude = self
@@ -2687,6 +2700,7 @@ impl AcpManager {
         let tx = self.command_tx(agent_id)?;
         let mut listed: ListSessionsResponse =
             send_command(&tx, |reply| AcpCommand::ListSessions { cwd, cursor, reply }).await?;
+        opencode_sessions::drop_children(&mut listed);
         if let Some(persistence) = &self.persistence {
             listed
                 .sessions
@@ -3308,6 +3322,7 @@ impl AcpManager {
             }
         }
         persistence.delete_session(session_id).await?;
+        crate::acp::vendor::opencode::relink::forget(persistence, session_id);
         // At once: a queued edit must not go out while the rest is cleaned up.
         if let Some(crew) = crate::crew::installed() {
             crew.requests.chat_deleted(session_id);

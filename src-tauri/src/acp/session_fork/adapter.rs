@@ -6,7 +6,7 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use super::cursors::{Replay, ReplayedTurn};
-use super::ForkError;
+use super::{opencode, ForkError};
 use crate::acp::agent_process::{SideError, SideProcess};
 use crate::acp::manager::stderr_ring::redact_line;
 use crate::acp::manager::{agent_unavailable, ForkLaunch, ACP_AUTH_REQUIRED_PREFIX};
@@ -27,6 +27,9 @@ pub(crate) struct ForkSupport {
 
 impl ForkSupport {
     pub(crate) fn of(initialized: &Value) -> Self {
+        if let Some(support) = opencode::support(initialized) {
+            return support;
+        }
         let name = initialized
             .pointer("/agentInfo/name")
             .and_then(Value::as_str)
@@ -48,19 +51,28 @@ pub(super) struct Adapter {
     pub(super) support: ForkSupport,
     wait: Duration,
     deletes: bool,
+    opencode: bool,
 }
 
 impl Adapter {
     pub(super) async fn start(launch: &ForkLaunch) -> Result<Self, ForkError> {
         let mut config = launch.config.clone();
-        config
-            .env
-            .insert("CLAUDE_AGENT_ACP_PROTOCOL".into(), "v1".into());
+        let opencode = launch.is_opencode();
+        if opencode {
+            opencode::isolate(&mut config);
+        } else {
+            config
+                .env
+                .insert("CLAUDE_AGENT_ACP_PROTOCOL".into(), "v1".into());
+        }
         let process = SideProcess::spawn(&config.to_mcp_server(None)).map_err(|error| {
             log::warn!(
                 "[acp-fork] the adapter did not start: {}",
                 redact_line(&error)
             );
+            if opencode {
+                return opencode::not_started();
+            }
             ForkError::Agent(agent_unavailable("Claude could not be started"))
         })?;
         let mut adapter = Self {
@@ -71,19 +83,20 @@ impl Adapter {
             },
             wait: launch.init_timeout,
             deletes: false,
+            opencode,
         };
-        let initialized = adapter
-            .ask(
-                "initialize",
-                json!({
-                    "protocolVersion": 1,
-                    // `compaction` keeps a compaction summary from reading as a user message.
-                    "clientCapabilities": { "session": { "cursors": {}, "compaction": {} } },
-                    "clientInfo": { "name": "troupe", "title": "Troupe", "version": env!("CARGO_PKG_VERSION") },
-                }),
-                |_| {},
-            )
-            .await?;
+        let hello = json!({
+            "protocolVersion": 1,
+            // `compaction` keeps a compaction summary from reading as a user message.
+            "clientCapabilities": { "session": { "cursors": {}, "compaction": {} } },
+            "clientInfo": { "name": "troupe", "title": "Troupe", "version": env!("CARGO_PKG_VERSION") },
+        });
+        let hello = if opencode {
+            opencode::initialize()
+        } else {
+            hello
+        };
+        let initialized = adapter.ask("initialize", hello, |_| {}).await?;
         adapter.support = ForkSupport::of(&initialized);
         adapter.deletes = initialized
             .pointer("/agentCapabilities/sessionCapabilities/delete")
@@ -108,11 +121,22 @@ impl Adapter {
             Ok(Err(error)) => error,
             Err(_) => {
                 log::warn!("[acp-fork] {method} took longer than {:?}", self.wait);
+                if self.opencode {
+                    return Err(opencode::slow());
+                }
                 return Err(ForkError::Failed(
                     "Claude took too long to answer. Try again.",
                 ));
             }
         };
+        if self.opencode {
+            let why = match &failure {
+                SideError::Refused { code, message } => format!("{code}: {}", redact_line(message)),
+                SideError::Gone(why) => redact_line(why),
+            };
+            log::warn!("[acp-opencode] {method} of the fork failed: {why}");
+            return Err(opencode::refusal(&failure));
+        }
         Err(match failure {
             SideError::Refused { code, message } => {
                 log::warn!(
@@ -180,12 +204,18 @@ impl Adapter {
         if let Some(cursor) = cursor {
             params["cursorId"] = json!(cursor);
         }
+        let failed = if self.opencode {
+            params = opencode::fork_params(session, cwd);
+            opencode::failed()
+        } else {
+            ForkError::Failed("Claude could not fork this chat.")
+        };
         let forked = self.ask("session/fork", params, |_| {}).await?;
         let id = forked
             .get("sessionId")
             .and_then(Value::as_str)
             .filter(|id| !id.is_empty() && *id != session)
-            .ok_or(ForkError::Failed("Claude could not fork this chat."))?
+            .ok_or(failed)?
             .to_string();
         self.wait = self.wait.min(CLOSE_WAIT);
         // Stopping the process ends it too.

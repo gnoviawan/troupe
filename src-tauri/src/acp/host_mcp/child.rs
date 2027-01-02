@@ -34,7 +34,7 @@ use crate::acp::host_mcp::canvas_skill::{self, GetCanvasStyleInput, ReadCanvasGu
 use crate::acp::host_mcp::canvas_tools;
 use crate::acp::host_mcp::comu_tools::{self, ReadComuGuideInput};
 use crate::acp::host_mcp::{
-    session_instructions, FrameKind, FrameReply, FrameRequest, TermulAskUserInput, TermulPlanInput,
+    FrameKind, FrameReply, FrameRequest, TermulAskUserInput, TermulPlanInput,
     TermulSetTitleInput, ENV_AGENT_ID, ENV_CARDS, ENV_MEMBER, ENV_PORT, ENV_SESSION_ID, ENV_TOKEN,
 };
 
@@ -42,6 +42,7 @@ mod automation;
 mod cards;
 mod crew;
 mod mcp_install;
+mod opencode;
 mod read_chat;
 mod skills;
 mod subagents;
@@ -509,7 +510,15 @@ impl ServerHandler for TermulPlanServer {
                 .enable_prompts()
                 .build(),
         )
-        .with_instructions(session_instructions(self.config.cards))
+        .with_instructions(self.instructions())
+    }
+
+    async fn call_tool(
+        &self,
+        request: rmcp::model::CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<rmcp::model::CallToolResponse, ErrorData> {
+        self.call_for(request, context).await
     }
 
     async fn list_resources(

@@ -717,6 +717,7 @@ impl ThreadControl {
         let config = self
             .agent_config(&agent_key, &project_id)
             .ok_or_else(|| ThreadControlError::UnknownAgent(agent_key.clone()))?;
+        let agent_key = crate::acp::agent_aliases::resolved_id(agent_key, config.config_id.as_deref());
         let _starting = self.reserve_running(&acp).await?;
         // The project may have been archived or removed while this start
         // waited for its place: check it again before spawning.

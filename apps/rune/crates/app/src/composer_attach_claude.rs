@@ -118,6 +118,9 @@ impl State {
         if attachments.is_empty() {
             return Ok(Cow::Borrowed(attachments));
         }
+        if self.opencode_host(host) {
+            return self.opencode_attachments(host, attachments);
+        }
         // An agent this client can't name gets the attachments as they were staged.
         let Some(config) = self.attach_config(host) else { return Ok(Cow::Borrowed(attachments)) };
         let sent = attach_claude::for_send(attachments, self.config_is_claude(&config));

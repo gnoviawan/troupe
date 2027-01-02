@@ -104,9 +104,12 @@ mod prompt_turn_tests;
 #[cfg(test)]
 mod prompt_turn_crew_tests;
 pub mod route_deadline;
+mod prompt_record;
 pub mod steer_turn;
 #[cfg(test)]
 mod steer_turn_tests;
+#[cfg(test)]
+mod opencode_steer_tests;
 pub mod router;
 pub mod search_api;
 pub mod server_config_file;

@@ -59,8 +59,8 @@ use super::rooms::{may_be_unseen, open_work_asks_for, turn_asks_for, AsksFor};
 use super::session_asking::option_after_switch;
 use super::store::CrewStore;
 use crate::acp::approval_reach::{
-    approval_options_reach, is_listed, is_mode_id, listed_agents, mode_option_value, mode_reach_on,
-    rating, registry_id, unset_mode, ASKS, NEVER_ASKS,
+    approval_options_reach, is_listed, is_mode_id, is_opencode, listed_agents, mode_option_value,
+    mode_reach_on, rating, registry_id, unset_mode, ASKS, NEVER_ASKS,
 };
 use crate::acp::config::{AgentId, SessionId};
 use crate::acp::manager::{AskRules, ConfigOptionValue, NoAskRules};
@@ -533,6 +533,18 @@ impl CrewStore {
                 // as new once it may act without asking.
                 let seen = memory.or_else(|| opened.then(|| modes.as_opened()));
                 self.asking.modes.put(&chat.0, seen.unwrap_or_default());
+                if is_opencode(&modes.agent) {
+                    // The list of agents says that OpenCode can ask; this one
+                    // cannot.
+                    for for_group in [false, true] {
+                        let seen = Seen {
+                            chosen: chosen_mode(&member.brain, None),
+                            asks: Asks::of(&modes.agent, "build", &member.brain),
+                        };
+                        self.asking.note(&chat.0, for_group, seen);
+                    }
+                    self.announce_asks();
+                }
                 return Err(refuse(why));
             }
         };
@@ -834,6 +846,9 @@ fn own(member: &CrewMember) -> Needs {
 /// The registry id of the agent the chat runs on, which a member that got
 /// another agent keeps for its open chat.
 fn agent_kind(acp: &AcpManager, agent: &AgentId, member: &CrewMember) -> String {
+    if let Some(kind) = acp.opencode_kind_that_asks(agent) {
+        return kind.to_string();
+    }
     let running = acp.agent_config_id(agent);
     let kind = running.as_deref().unwrap_or(&member.brain.agent_id);
     registry_id(kind).to_string()

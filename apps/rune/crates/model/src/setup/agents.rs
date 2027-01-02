@@ -191,6 +191,9 @@ fn managed_npm(id: &str) -> bool {
 #[must_use]
 pub fn detail(entry: &SupportedEntry, status: Status) -> String {
     match status {
+        Status::Ready if entry.external_version.as_ref().is_some_and(|v| !v.is_empty()) => {
+            format!("v{} · Found on this computer", entry.external_version.as_deref().unwrap_or_default())
+        }
         Status::Ready => match (&entry.installed_version, &entry.runtime_launcher) {
             (Some(version), _) => format!("v{version}"),
             (None, Some(launcher)) => format!("Runs with {launcher}"),
@@ -281,7 +284,7 @@ pub fn serves(entry: &SupportedEntry, config_id: &str) -> bool {
 #[must_use]
 pub fn owned(entry: &SupportedEntry, saved: &[String]) -> bool {
     entry.status == AgentStatus::Ready
-        && (is_custom(entry) || entry.installed_version.is_some() || entry.config.as_ref().is_some_and(|c| saved.contains(&c.id)))
+        && (is_custom(entry) || entry.installed_version.is_some() || entry.external_version.is_some() || entry.config.as_ref().is_some_and(|c| saved.contains(&c.id)))
 }
 
 /// `featuredAgents`: the preferred agents in their order, then any other agent ready on a

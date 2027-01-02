@@ -130,7 +130,8 @@ impl State {
                 .any(|a| matches!(a, ui::composer::Attachment::FileRef { .. }))
         });
         let Some(draft) = self.draft(host) else { return };
-        let doc = field::doc_of(&draft.edit);
+        let mut doc = field::doc_of(&draft.edit);
+        self.opencode_doc(host, &mut doc);
         // A skill pill keeps only its name in the field: its path comes from the skills list.
         let skills = self.skill_paths(host);
         let attachments = match self.attachments_for_send(host, &draft.attachments) {
@@ -530,7 +531,7 @@ impl State {
         } else if sends_block(&launch.send, "resource") && !takes("embeddedContext") {
             Some(crate::composer_agents::NO_EMBED)
         } else {
-            ui::composer::attach_claude::launch_refusal(&launch.send, &launch.config_id, launch.spawn.get("config"))
+            ui::composer::attach_opencode::launch_refusal(&launch.send, &launch.config_id, launch.spawn.get("config"), reply.get("capabilities"))
         };
         if let Some(refusal) = refusal {
             log::warn!("[launch] {agent_id} takes none of the draft's attachments; the draft stays");
@@ -620,7 +621,7 @@ impl State {
         };
         if (sends_block(&launch.send, "image") && !takes("image"))
             || (sends_block(&launch.send, "resource") && !takes("embeddedContext"))
-            || ui::composer::attach_claude::launch_refusal(&launch.send, &launch.config_id, launch.spawn.get("config")).is_some()
+            || ui::composer::attach_opencode::launch_refusal(&launch.send, &launch.config_id, launch.spawn.get("config"), self.session.chat.acp.agents.get(&agent_id).and_then(|a| a.get("capabilities"))).is_some()
         {
             log::info!("[launch] the warm agent {agent_id} takes none of the draft's attachments; starting another");
             return None;
@@ -773,7 +774,8 @@ impl State {
             return Ok(None);
         }
         let Some(draft) = self.draft(&host) else { return Ok(None) };
-        let doc = field::doc_of(&draft.edit);
+        let mut doc = field::doc_of(&draft.edit);
+        self.opencode_doc(&host, &mut doc);
         let chats = self.session.composer.launch_chats.as_ref();
         let skills = self.skill_paths(&host);
         let attachments = self.attachments_for_send(&host, &draft.attachments).map_err(|_| ())?;

@@ -19,6 +19,7 @@ pub(crate) const ICON_GAP: f32 = 10.0;
 pub(crate) enum Tone {
     Warning,
     Destructive,
+    Neutral,
 }
 
 impl Tone {
@@ -26,6 +27,7 @@ impl Tone {
         match self {
             Tone::Warning => t.colors.warning,
             Tone::Destructive => t.colors.destructive,
+            Tone::Neutral => t.colors.muted_foreground,
         }
     }
 }

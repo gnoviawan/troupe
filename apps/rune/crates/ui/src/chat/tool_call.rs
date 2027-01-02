@@ -134,6 +134,10 @@ fn one_line(text: &str) -> String {
 }
 
 pub fn describe(tool: &Object) -> Summary {
+    super::opencode_tools::describe(tool, described(tool))
+}
+
+fn described(tool: &Object) -> Summary {
     let input = tool.get("rawInput");
     let title = tool.get("title").and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty());
     let k = kind(tool);
@@ -507,7 +511,7 @@ pub(super) fn card_in<S: 'static>(t: &'static Tokens, key: &str, tool: &Object, 
     let failed = status == "failed";
     let running = is_running(tool);
     let detail_items: Vec<&Value> = items.iter().filter(|it| !(has_diff && is_diff(it))).collect();
-    let has_detail = !detail_items.is_empty() || (!has_diff && !result.is_empty()) || !terminal_output.is_empty() || super::exit_plan::has_detail(tool);
+    let has_detail = !detail_items.is_empty() || (!has_diff && !result.is_empty()) || !terminal_output.is_empty() || super::exit_plan::has_detail(tool) || super::opencode_tools::has_script(tool);
     let lang = (kind(tool) == "read").then(|| path(tool).and_then(rune_kit::syntax::lang_for_path)).flatten();
     let json = pretty_prints_json(tool);
 
@@ -625,13 +629,15 @@ pub(super) fn card_in<S: 'static>(t: &'static Tokens, key: &str, tool: &Object, 
         body = body.child(answer_line(t, key, &words, answer.is_some_and(|a| a.cancelled)));
     }
     if has_detail && shown.open {
-        let blocks: Vec<El> = if let Some(plan) = super::exit_plan::detail(t, key, tool, links) {
+        let mut blocks: Vec<El> = if let Some(plan) = super::exit_plan::detail(t, key, tool, links) {
             plan
         } else if !detail_items.is_empty() {
             detail_items.iter().enumerate().filter_map(|(n, it)| item(t, &format!("{key}-item{n}"), it, lang, json, (terminal_output, exit), shown.pictures)).collect()
         } else if !result.is_empty() {
             let pretty = if json && lang.is_none() { pretty_json(&result) } else { None };
             vec![result_block(t, key, pretty.as_deref().unwrap_or(&result), lang)]
+        } else if terminal_output.is_empty() && super::opencode_tools::has_script(tool) {
+            Vec::new()
         } else {
             let words = match exit {
                 Some(code) => format!("{terminal_output}\nexit {code}"),
@@ -639,6 +645,7 @@ pub(super) fn card_in<S: 'static>(t: &'static Tokens, key: &str, tool: &Object, 
             };
             vec![result_block(t, key, &words, lang)]
         };
+        blocks.extend(super::opencode_tools::script(t, key, tool, |key, words| result_block(t, key, words, None)));
         body = body.child(
             // No `w_full`: a full width plus the 16 pt inset ran every open result 16 pt past
             // the column. A column child stretches to what the margin leaves.

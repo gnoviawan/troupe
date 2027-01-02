@@ -232,7 +232,7 @@ fn agent_event_lazy(
     let (kind, key, end) = match name {
         EVENT_PROMPT_COMPLETE => {
             let stop_reason = payload.get("stopReason").and_then(|value| value.as_str())?;
-            if stop_reason == "cancelled" {
+            if stop_reason == "cancelled" || crate::acp::opencode_turn::is_hint(payload) {
                 return None;
             }
             (Kind::TurnFinished, "turnId", Some(TurnEnd::of(stop_reason, payload)))

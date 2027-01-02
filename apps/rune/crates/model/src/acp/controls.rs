@@ -318,6 +318,9 @@ impl State {
         env: &mut Env<'_>,
         fx: &mut Vec<Effect>,
     ) {
+        if self.is_opencode(&event.session_id) {
+            return self.on_opencode_mode(event, env, fx);
+        }
         let session_id = event.session_id.as_str();
         if let Some(session) = self.sessions.get_mut(session_id) {
             let modes = session.rest.get("modes").filter(|modes| !modes.is_null());
@@ -403,6 +406,9 @@ impl State {
         env: &mut Env<'_>,
         fx: &mut Vec<Effect>,
     ) {
+        if self.is_opencode(&event.session_id) || self.opencode_agent(&event.agent_id).is_some() {
+            return self.on_opencode_options(event, env, fx);
+        }
         let session_id = event.session_id.as_str();
         if let Some(session) = self.sessions.get_mut(session_id) {
             let logged = session.rest.get("creationEchoLogged").cloned();
@@ -493,6 +499,7 @@ impl State {
         env: &mut Env<'_>,
         fx: &mut Vec<Effect>,
     ) -> Option<String> {
+        self.opencode_fill_modes(session_id);
         let session = self.sessions.get(session_id)?;
         let config_id = self.config_id_for_agent(&session.agent_id)?;
         let present = |key: &str| {

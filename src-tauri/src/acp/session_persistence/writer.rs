@@ -486,17 +486,12 @@ fn append_record_then(
         // Map the persisted open-role string to its static fold-bucket
         // label before the mutable mutations below (a `&str` borrowed from
         // `current` cannot live past them).
-        let open_role: Option<&'static str> = match current.fold_open_role.as_deref() {
-            Some("thought") => Some("thought"),
-            Some("agent") => Some("agent"),
-            _ => None,
-        };
-        let state = FoldState { open_role };
+        let state = FoldState::saved(current.fold_open_role.as_deref());
         let (next, opens_message) = fold_step(state, &record.type_, &record.payload);
         if opens_message {
             current.message_count += 1;
         }
-        current.fold_open_role = next.open_role.map(str::to_string);
+        current.fold_open_role = next.to_saved();
     }
     if record.type_ == "user_prompt" && current.title.is_none() {
         current.title = Some(derive_title(&record.payload));
@@ -528,7 +523,8 @@ fn append_record_then(
             }
         }
     }
-    if record.type_ == "session_info_update" {
+    // An update without a `title` (a status marker, a goal) leaves it alone.
+    if record.type_ == "session_info_update" && record.payload.get("title").is_some() {
         // AD-1: once BackgroundGenerated/LocalAlias owns the title, a later
         // agent-supplied session_info_update must NOT overwrite it. Also set
         // the provenance to AgentSupplied on the non-protected path so a

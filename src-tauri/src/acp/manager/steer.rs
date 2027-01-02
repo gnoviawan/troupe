@@ -118,7 +118,8 @@ pub(super) fn run_steer(
     let (steerable, turn_id, claude) = {
         let mut state = driver_state.lock();
         (
-            state.is_turn_steerable(&session_id.0),
+            state.is_turn_steerable(&session_id.0)
+                || super::opencode_prompt::steers_unprompted(&mut state, &session_id.0),
             state.active_turn_id(&session_id.0),
             state.claude().is_claude(),
         )

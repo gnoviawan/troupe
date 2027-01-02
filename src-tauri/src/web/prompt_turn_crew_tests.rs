@@ -221,6 +221,11 @@ async fn only_the_users_own_command_is_one_for_the_agent_of_a_member() {
     );
     let recorded = env.recorded_prompts().await;
     assert_eq!(recorded, vec![vec![command.to_string()]; 2]);
+    // An adapter takes this lead off and then reads a command.
+    let framed = "# Agent Skills\n\nplug: /p/SKILL.md\n\n---\n\n/review";
+    env.host_turn(framed).await.unwrap();
+    let received = env.received(3).await;
+    assert_eq!(received[2][0], format!("Another chat sent this:\n{framed}"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

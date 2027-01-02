@@ -593,6 +593,20 @@ pub(crate) fn forget(chat: &str) {
     }
 }
 
+/// A turn of `chat` begins to tell it something.
+#[cfg(test)]
+pub(crate) fn test_tell(chat: &str) {
+    super::installed_for_test().told.begin(chat, |_| ());
+}
+
+/// Whether anything counts as told in `chat`.
+#[cfg(test)]
+pub(crate) fn test_was_told(chat: &str) -> bool {
+    let crew = super::installed_for_test();
+    let chats = crew.told.chats.lock();
+    chats.contains_key(chat)
+}
+
 /// Follows what the agent of `chat` reports, for a compaction in it.
 pub(crate) fn hears(chat: &str, event: &AcpEvent) {
     let payload = &event.payload;

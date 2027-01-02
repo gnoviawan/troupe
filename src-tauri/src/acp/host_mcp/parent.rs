@@ -36,6 +36,7 @@ mod canvas;
 mod comu;
 mod crew;
 mod mcp_install;
+pub(crate) mod opencode;
 mod read_chat;
 mod routes;
 mod skills;
@@ -269,6 +270,7 @@ impl HostPlanServer {
         // (If the thread failed to bind, `port` is 0 — `register_session`
         // will surface a 0 port and the child will fail to connect + log.)
         let _ = port_rx.recv();
+        opencode::remember(&server);
         server
     }
 
@@ -650,7 +652,26 @@ impl HostPlanServer {
     /// `hung_up` resolves when the child closes the connection.
     async fn process_request(
         &self,
+        mut req: FrameRequest,
+        hung_up: impl Future<Output = ()>,
+    ) -> FrameReply {
+        match self.route_shared(&mut req) {
+            opencode::Routed::Plain => self.dispatch(req, false, hung_up).await,
+            opencode::Routed::Answered(reply) => reply,
+            opencode::Routed::Session(watch) => {
+                let reply = self.dispatch(req, true, hung_up).await;
+                if let Some(watch) = watch {
+                    watch.done(&reply);
+                }
+                reply
+            }
+        }
+    }
+
+    async fn dispatch(
+        &self,
         req: FrameRequest,
+        shared: bool,
         hung_up: impl Future<Output = ()>,
     ) -> FrameReply {
         // Look up the token. Unknown token = reject (don't disclose which
@@ -740,6 +761,10 @@ impl HostPlanServer {
             let sessions = routable;
             match sessions.len() {
                 _ if bound_is_open => bound_session_id.clone(),
+                // A shared server named its caller: no other session may take it.
+                _ if shared => {
+                    return FrameReply::err_code(CanvasErrorCode::NoActiveTurn.as_str(), "no active turn");
+                }
                 1 => {
                     let active_session_id = sessions.iter().next().expect("len checked").clone();
                     log::info!(

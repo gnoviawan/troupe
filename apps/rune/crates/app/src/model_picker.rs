@@ -200,6 +200,7 @@ impl State {
             opens_below,
             pinned: panel.pinned,
             account: None,
+            connect: None,
             edit_sections: pill.edit_sections,
             rest_sections: pill.rest_sections,
             capabilities: None,

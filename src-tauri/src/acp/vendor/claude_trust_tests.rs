@@ -227,6 +227,23 @@ fn the_home_of_a_crew_member_needs_no_question_and_what_lies_in_it_does() {
     assert!(gate.untrusted(&inside));
 }
 
+/// Files can come there from anywhere, and a plugin runs with no question.
+#[test]
+fn what_runs_in_the_home_of_a_crew_member_on_opencode_is_held_back() {
+    let crew = crate::crew::installed_for_test();
+    let id = crate::crew::MemberId::parse("trust-opencode").unwrap();
+    let home = crew.homes().home_dir(&id);
+    std::fs::create_dir_all(&home).unwrap();
+    let gate = Gate::opencode(Own::default(), None, None);
+    assert!(!gate.holds_back(&home, true));
+
+    std::fs::write(home.join("opencode.json"), r#"{"plugin":["./x.js"]}"#).unwrap();
+    assert!(gate.holds_back(&home, true));
+    assert!(gate.holds_back(&home, false));
+    // No card asks for trust in a home.
+    assert!(!gate.untrusted(&home));
+}
+
 #[tokio::test]
 async fn only_a_client_that_can_ask_turns_the_gate_on() {
     let rig = Rig::new();

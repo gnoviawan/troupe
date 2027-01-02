@@ -45,6 +45,9 @@ pub enum SteerOutcome {
     /// The reply was lost or outcome-unknown: the steer may have landed. Held
     /// until its `user_steer` or its turn end, with no failure shown.
     Uncertain,
+    /// The host got no answer from the agent. Held like [`Self::Uncertain`], but the user
+    /// decides whether it goes again.
+    Unanswered,
 }
 
 /// The `steer_prompt` command an [`Effect::SteerPrompt`] sent has settled.
@@ -113,6 +116,7 @@ impl State {
             blocks,
             steer_id,
         });
+        self.book.late_steers.sent(session_id, item.get("id").and_then(Value::as_str).unwrap_or_default(), &item);
         self.book.steers.entry(session_id.to_owned()).or_default().push(item);
     }
 
@@ -134,6 +138,7 @@ impl State {
             SteerOutcome::Unavailable => "unavailable",
             SteerOutcome::Failed { .. } => "failed",
             SteerOutcome::Uncertain => "uncertain",
+            SteerOutcome::Unanswered => "unanswered",
         };
         fx.push(Effect::info(
             "acp-store:prompt-steer",
@@ -147,8 +152,14 @@ impl State {
             .is_none_or(|session| session.status == super::types::SessionStatus::Closed);
         match outcome {
             // Its reply was lost but the host recorded it: done, not requeued.
-            SteerOutcome::Failed { .. } | SteerOutcome::Uncertain if landed => {}
-            SteerOutcome::Injected => {}
+            SteerOutcome::Failed { .. } | SteerOutcome::Uncertain | SteerOutcome::Unanswered if landed => {}
+            SteerOutcome::Injected => self.show_steer_early(&session_id, &steer_id, &item, env),
+            SteerOutcome::Unanswered => {
+                if !closed {
+                    self.book.parked_steers.entry(session_id.clone()).or_default().push(super::steer_late::unanswered(item));
+                }
+            }
+            SteerOutcome::PromptRequired if self.steer_waits_here(&session_id) => self.steer_waits(&session_id, item, fx),
             SteerOutcome::Uncertain => {
                 // Held out of the queue: no false failure, no second Steer. A
                 // chat closed meanwhile discarded its queue: this goes with it.
@@ -170,6 +181,7 @@ impl State {
                         turn_id: self.turn_to_stop(&session_id),
                     });
                 }
+                self.book.late_steers.forget(&session_id, &steer_id);
                 self.hold_send_now(&session_id, item);
                 // Waits while another steer is still out (`resume_send_now`).
                 self.resume_send_now(&session_id, env, fx);
@@ -251,14 +263,15 @@ impl State {
         // A read-only chat's steer leads with its guard: off the display, kept
         // on the message like a prompt's.
         let content = event.content.unwrap_or_default();
-        let (guard, blocks) = if event.via.is_none() {
+        let (guard, content) = if event.via.is_none() {
             let (guard, blocks) = super::transcript::split_read_only_guard(content);
-            (guard, wire_blocks_to_display_with_skills(blocks).0)
+            let own = self.book.late_steers.own_blocks(&session_id, event.steer_id.as_deref(), &blocks);
+            let clamped = |blocks: Vec<Value>| blocks.into_iter().map(super::pdf_block::prompt_block).collect();
+            (guard, own.unwrap_or_else(|| clamped(wire_blocks_to_display_with_skills(blocks).0)))
         } else {
             // Nobody framed what was typed on a phone.
-            (None, content)
+            (None, content.into_iter().map(super::pdf_block::prompt_block).collect())
         };
-        let content: Vec<Value> = blocks.into_iter().map(super::pdf_block::prompt_block).collect();
         if content.is_empty() || !self.sessions.contains_key(&session_id) {
             return;
         }
@@ -266,6 +279,9 @@ impl State {
             .steer_id
             .filter(|id| !id.is_empty())
             .map_or_else(|| env.new_id("msg"), |id| format!("steer:{id}"));
+        if self.messages.get_mut(&session_id).is_some_and(|list| super::steer_late::stamp_early(list, &id, event_seq)) {
+            return;
+        }
         if self
             .messages
             .get(&session_id)

@@ -310,12 +310,7 @@ pub fn emit_session_update(
                 parent_tool_call_id,
                 sender: None,
             };
-            events::fan_out(
-                sinks,
-                Some(event.session_id.0.as_str()),
-                events::EVENT_MESSAGE_CHUNK,
-                &event,
-            );
+            crate::acp::opencode_status::fan_out_chunk(sinks, &event);
         }
         SessionUpdate::AgentThoughtChunk(chunk) => {
             let message_id = chunk_message_id(&chunk);
@@ -329,12 +324,7 @@ pub fn emit_session_update(
                 parent_tool_call_id,
                 sender: None,
             };
-            events::fan_out(
-                sinks,
-                Some(event.session_id.0.as_str()),
-                events::EVENT_MESSAGE_CHUNK,
-                &event,
-            );
+            crate::acp::opencode_status::fan_out_chunk(sinks, &event);
         }
         SessionUpdate::ToolCall(tool_call) => {
             let event = ToolCallEvent {
@@ -451,6 +441,7 @@ pub fn emit_session_update(
             let (rate_limit, limit_reached) = events::split_claude_limit(
                 crate::acp::claude_accounts::usage::claude_rate_limit(update.meta.as_ref()),
             );
+            let marks = crate::acp::opencode_status::UsageMarks::of_update(agent_id, update.meta.as_ref());
             let event = UsageUpdateEvent {
                 agent_id: agent_id.clone(),
                 session_id,
@@ -460,12 +451,7 @@ pub fn emit_session_update(
                 rate_limit,
                 limit_reached,
             };
-            events::fan_out(
-                sinks,
-                Some(event.session_id.0.as_str()),
-                events::EVENT_USAGE_UPDATE,
-                &event,
-            );
+            crate::acp::opencode_status::fan_out_usage(sinks, &event, marks);
         }
         // Any future (non_exhaustive) variants have no dedicated event;
         // ignore them — but log so a silently-dropped update can be diagnosed

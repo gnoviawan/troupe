@@ -167,7 +167,6 @@ impl OneShotSession {
         let agent_name = config.name.clone();
         // `make_it_ask` still sets it and checks the answer before each prompt.
         let listed = config.config_id.as_deref().and_then(listed_asking_mode);
-        let first_mode = listed.unwrap_or("default");
         let rule = rule(config.config_id.as_deref(), &tools);
         let ready =
             rule.and_then(|rule| codex_config::turn_off(&mut config, &tools).map(|()| rule));
@@ -175,7 +174,11 @@ impl OneShotSession {
             log::warn!("[acp-oneshot] {agent_name} is not started: {why}");
             OneShotError::CannotAsk(why.to_string())
         })?;
+        // A confined run starts in a mode of its own.
+        let listed = listed.filter(|_| rule != Rule::Confined);
+        let first_mode = listed.unwrap_or("default");
         let collector = Arc::new(ReplyCollector::default());
+        let _plan = opencode::plan(&mut config, &cwd, &tools, &mcp_servers);
         let spawned = manager
             .spawn_private(
                 config,
@@ -192,6 +195,14 @@ impl OneShotSession {
         let agent = AgentLease {
             manager: manager.clone(),
             agent_id: spawned.agent_id,
+        };
+        // Also one that runs under an id of its user.
+        let rule = if opencode::check(&agent.agent_id, &spawned.capabilities)? {
+            Rule::Confined
+        } else if rule == Rule::Confined {
+            return Err(opencode::refuse(&agent.agent_id, "it is no OpenCode"));
+        } else {
+            rule
         };
         let (mcp_servers, skipped) = usable_mcp_servers(&spawned.capabilities, mcp_servers);
         if !skipped.is_empty() {
@@ -229,6 +240,9 @@ impl OneShotSession {
             })?;
         let session_id = created.session_id;
         let _ = collector.session_id.set(session_id.0.clone());
+        if rule == Rule::Confined {
+            opencode::ensure(&agent.agent_id, &session_id, created.modes.as_ref())?;
+        }
         if let Some(model) = &model {
             select_model(manager, &agent.agent_id, &session_id, created.models, model).await?;
         }
@@ -357,6 +371,7 @@ impl OneShotSession {
     /// Stop the agent and wait (bounded) for its driver to exit.
     pub async fn dispose(self) {
         let AgentLease { manager, agent_id } = &self.agent;
+        manager.drop_oneshot_session(agent_id, &self.session_id).await;
         if let Err(error) = manager.kill(agent_id).await {
             log::warn!("[acp-oneshot] agent {agent_id} dispose failed: {error}");
         }
@@ -397,7 +412,7 @@ async fn make_it_ask(
     rule: Rule,
 ) -> Result<(), OneShotError> {
     let Rule::Asks { acts } = rule else {
-        return Ok(());
+        return opencode::ensure(agent_id, session_id, None);
     };
     let only_answers = ask_about_all(manager, agent_id, session_id).await;
     let error = match (only_answers, acts) {
@@ -586,6 +601,9 @@ impl EventSink for ReplyCollector {
         }
     }
 }
+
+#[path = "oneshot_opencode.rs"]
+mod opencode;
 
 #[cfg(test)]
 #[path = "oneshot_tests.rs"]

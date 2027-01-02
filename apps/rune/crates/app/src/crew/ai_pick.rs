@@ -400,6 +400,7 @@ fn ready(config: &StoredConfig) -> SupportedEntry {
         runtime_launcher: None,
         unavailable_reason: None,
         installed_version: None,
+        external_version: None,
     }
 }
 

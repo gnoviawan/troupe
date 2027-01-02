@@ -24,12 +24,14 @@
 //! where the `AcpManager` is built.
 
 mod agents;
+mod aliases;
 mod cascade;
 mod durable;
 mod engine;
 mod launch_env;
 mod ledger;
 mod lifecycle;
+mod opencode;
 mod outcomes;
 mod profiles;
 mod run;
@@ -52,6 +54,8 @@ pub(crate) mod work_turn_tests;
 pub(crate) use engine::engine_with_installed;
 pub use engine::OrchestratorEngine;
 pub(crate) use launch_env::stored_agent_configs;
+#[cfg(test)]
+pub(crate) use opencode::hold as hold_opencode;
 pub(crate) use profiles::apply_to_session;
 #[allow(unused_imports)]
 pub use profiles::{Launchable, ResolvedProfile, SubagentApprovals, SubagentProfile};
@@ -110,6 +114,9 @@ pub fn install(
     handle: Handle,
 ) -> Arc<OrchestratorEngine> {
     let host_plan_server = manager.host_plan_server();
+    if let Some(installs) = &installed_agents {
+        crate::acp::opencode_launch::attach(Arc::clone(installs));
+    }
     let mut engine =
         OrchestratorEngine::new(manager, data_dir, installed_agents, handle).with_relay(relay);
     engine.store = store;

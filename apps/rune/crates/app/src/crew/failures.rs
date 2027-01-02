@@ -118,9 +118,12 @@ impl State {
         format!("{reached} {on}")
     }
 
-    /// When the limit is over that the last error of this chat is about. Only Antigravity's error says
-    /// it, in epoch ms.
+    /// When the limit is over that the last error of this chat is about, in epoch ms. Only Antigravity's
+    /// error says it, and the host's verdict on OpenCode's.
     fn error_resets_at(&self, session: &str) -> Option<f64> {
+        if let Some(failure) = self.session.chat.acp.opencode_failure(session) {
+            return failure.resets_at;
+        }
         let data = self.session.chat.acp.sessions.get(session)?.last_error_data.as_ref()?.as_ref()?;
         if data["agent"] != "antigravity" {
             return None;

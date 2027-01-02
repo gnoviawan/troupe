@@ -28,6 +28,9 @@ pub struct PromptCompleteEvent {
     /// What went wrong, when something did.
     #[serde(default)]
     pub error: Option<Value>,
+    /// The tokens the turn used.
+    #[serde(default)]
+    pub usage: Option<Value>,
 }
 
 /// What is known of the turns of a chat that failed.
@@ -314,6 +317,7 @@ impl State {
             return;
         }
         self.book.history.turn_ended(session_id);
+        self.opencode_turn_usage(&event);
         if let Some(turn_id) = event.turn_id.as_deref().filter(|id| !id.is_empty()) {
             if self.book.reconcile.others.get(session_id).is_some_and(|other| other == turn_id) {
                 self.book.reconcile.others.remove(session_id);
@@ -378,6 +382,7 @@ impl State {
                     .insert(event.agent_id.clone(), json!("error"));
             }
             self.last_error_after_stop(session_id, &event.stop_reason);
+            self.opencode_turn_ended(&event, event_seq, fx);
             if let Some(session) = self.sessions.get_mut(session_id) {
                 session.opencode_notice = None;
             }
@@ -491,13 +496,16 @@ impl State {
         if let Some(reason) = &end.stop_reason {
             self.last_error_after_stop(session_id, reason);
         }
+        let held = self.opencode_holds_queue(session_id);
         self.forget_prompt_turn(session_id);
         if self.indexed(session_id) {
             fx.push(Effect::PersistSession {
                 session_id: session_id.to_owned(),
             });
         }
-        self.flush_next_queued_prompt(session_id, env, fx);
+        if !held {
+            self.flush_next_queued_prompt(session_id, env, fx);
+        }
         self.resume_send_now(session_id, env, fx);
     }
 
@@ -533,6 +541,7 @@ impl State {
             ),
         ));
         if !event.working {
+            self.end_opencode_work(&event.session_id, fx);
             self.flush_next_queued_prompt(&event.session_id, env, fx);
             // A send-now (or a steer's fallback) waiting on that work goes now,
             // as at a turn end.

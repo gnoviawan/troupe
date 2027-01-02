@@ -12,6 +12,7 @@ use super::super::chat_modes::ChatMode;
 use super::*;
 use crate::acp::chat_turn::{live_owner, owner_for_send};
 use crate::acp::claude_limit::real_loop_tests::{texts, Host};
+use crate::acp::manager::real_loop_tests::find_python;
 use crate::acp::limit_runtime::{relaunch, send_notice, NotTaken, Relaunch};
 use crate::crew::requests::{ApprovalRequest, RequestState};
 use crate::crew::{chat::open_member_chat, installed_for_test, test_member};
@@ -559,7 +560,7 @@ fn the_view_names_what_an_unset_member_gets_on_each_agent() {
             "grok-build": { "level": "first", "mode": "default" },
             "kilo": { "level": "first", "mode": "ask", "readOnly": true },
             "nca": { "level": "first", "mode": "plan", "readOnly": true },
-            "opencode": { "level": "never", "mode": "build" },
+            "opencode": { "level": "first", "mode": "troupe-ask" },
         })
     );
 }
@@ -581,7 +582,7 @@ fn the_view_says_what_a_chosen_mode_does_and_never_guesses_that_it_asks() {
     );
     assert_eq!(
         asks_on("opencode", Some("plan")),
-        asks(AskLevel::Never, "build")
+        asks(AskLevel::First, "troupe-ask")
     );
     assert_eq!(
         asks_on("goose", Some("auto")),
@@ -633,7 +634,7 @@ fn the_view_says_how_much_each_member_asks_in_an_asking_group() {
             "codex": { "level": "first", "mode": "read-only" },
             "cursor": { "level": "some", "mode": "ask", "readOnly": true },
             "kilo": { "level": "first", "mode": "ask", "readOnly": true },
-            "opencode": { "level": "never", "mode": "build" },
+            "opencode": { "level": "first", "mode": "troupe-ask" },
         } })
     );
 }
@@ -702,7 +703,8 @@ fn what_a_member_does_for_a_group_does_not_change_what_its_own_chat_says() {
     assert_eq!(view.hooks_still_off, ["ana"]);
 }
 
-/// No mode of OpenCode asks about commands, so the member does not run, also
+/// An OpenCode without the mode that Troupe adds, such as an old one, asks about
+/// no command in any mode, so the member does not run, also
 /// when one is chosen: a hire may have copied it from a sub-agent profile.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_member_on_an_agent_that_never_asks_does_not_run() {
@@ -1400,4 +1402,78 @@ fn a_refusal_knows_an_option_the_member_keeps_from_one_of_the_chat() {
     let options = &mut member.brain.config_options;
     options.insert("auto_approve".to_string(), "false".to_string());
     assert!(!saves_an_option_that_never_asks(&member, "auto_approve"));
+}
+
+/// An OpenCode under a custom id is held to the same check.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_member_on_a_custom_opencode_entry_is_checked_as_opencode() {
+    let Some(crew) = Crew::start().await else {
+        return;
+    };
+    let id = "asking-custom-opencode";
+    crew.set(id, |member| {
+        member.brain.agent_id = "custom-crew-opencode".into();
+        member.brain.mode = Some("plan".into());
+    });
+    let mut config = crew.host.mock_agent_config(&[
+        ("MOCK_SESSION_IDS", "unique"),
+        ("MOCK_MODES", "build;build,plan,troupe-ask"),
+    ]);
+    config.config_id = Some("custom-crew-opencode".into());
+    config.args.push("@opencode/cli".into());
+    config.args.push("acp".into());
+    let resolve = move |_: &str| Some(config.clone());
+    let chat = open_member_chat(&crew.host.acp, &crew.store, id, &resolve).await;
+    let chat = SessionId(chat.expect("the member chat opens"));
+    // This scripted agent is no OpenCode 2, so its `troupe-ask` is not Troupe's.
+    match crew.turn(&chat).await {
+        Err(PromptTurnError::CannotAsk(refusal)) => assert_eq!(refusal.why, CannotAskWhy::NoAskingMode),
+        other => panic!("the turn was not refused: {other:?}"),
+    }
+    assert_eq!(crew.asks(id), asks(AskLevel::Never, "build"));
+    crew.stop_agents().await;
+}
+
+/// One whole turn on OpenCode 2, whose asking mode Troupe adds. The process has
+/// no approvals the user saved, whatever the member is set to, so a group that
+/// asks can have the next turn.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_member_on_opencode_runs_in_the_asking_mode_when_it_has_to_ask() {
+    let Some(crew) = Crew::start().await else {
+        return;
+    };
+    let id = "asking-opencode-two";
+    crew.set(id, |member| {
+        member.brain.agent_id = "opencode".into();
+        member.approvals = SubagentApprovals::AllowAll;
+    });
+    let home = tempfile::tempdir().unwrap();
+    let script = home.path().join("mock.py");
+    std::fs::write(&script, crate::acp::manager::opencode_safety::tests::MOCK).unwrap();
+    let at_home = home.path().to_str().unwrap();
+    let mut config = crew.host.mock_agent_config(&[
+        ("HOME", at_home),
+        ("USERPROFILE", at_home),
+        ("XDG_CONFIG_HOME", at_home),
+    ]);
+    config.config_id = Some("acp-registry:opencode".into());
+    config.name = "OpenCode".into();
+    config.command = find_python().expect("python runs the scripted agents").into();
+    config.args = vec!["-u".into(), script.to_string_lossy().into_owned()];
+    let resolve = move |_: &str| Some(config.clone());
+    let chat = open_member_chat(&crew.host.acp, &crew.store, id, &resolve).await;
+    let chat = SessionId(chat.expect("the member chat opens"));
+    let agent = crew.agent(&chat).await;
+    assert_eq!(crew.host.acp.opencode_kind_that_asks(&agent), Some("opencode"));
+
+    assert_eq!(crew.turn(&chat).await.unwrap(), "build");
+    assert_eq!(crew.group_turn(&chat).await.unwrap(), "troupe-ask");
+    assert_eq!(crew.turn(&chat).await.unwrap(), "build");
+    crew.set(id, |member| member.approvals = SubagentApprovals::Ask);
+    for chosen in [None, Some("plan")] {
+        crew.set(id, |member| member.brain.mode = chosen.map(str::to_string));
+        assert_eq!(crew.turn(&chat).await.unwrap(), "troupe-ask", "{chosen:?}");
+        assert_eq!(crew.asks(id), asks(AskLevel::First, "troupe-ask"));
+    }
+    crew.stop_agents().await;
 }

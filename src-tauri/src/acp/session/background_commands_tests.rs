@@ -510,3 +510,16 @@ fn a_command_serializes_with_a_state_tag() {
         json!({"toolCallId":"t1","title":"Watch","command":null,"startedAtMs":1000,"state":"ended","endedAtMs":5000})
     );
 }
+
+#[test]
+fn opencode_child_calls_are_no_background_commands() {
+    let mut commands = BackgroundCommands::default();
+    feed(
+        &mut commands,
+        "s",
+        &[json!({"sessionUpdate":"tool_call","toolCallId":"ses_k:c1","title":"Kid: sleep 3","kind":"execute",
+            "status":"in_progress","_meta":{"opencode/child-session":{"id":"ses_k","parentID":"s","depth":1}}})],
+        1,
+    );
+    assert!(commands.end_turn("s", TurnEnd::Stopped, |_| false).is_none());
+}

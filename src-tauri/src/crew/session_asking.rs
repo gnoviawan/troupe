@@ -18,6 +18,7 @@ use super::rooms::{installed_work_for, WorkFor};
 use crate::acp::approval_reach::{option_that_never_asks, rating, registry_id, ASKS};
 use crate::acp::config::{AgentId, SessionId};
 use crate::acp::manager::AskRules;
+use crate::acp::vendor::opencode::safety;
 use crate::acp::work_turn::WorkTurn;
 use crate::acp::AcpManager;
 
@@ -65,11 +66,14 @@ async fn has_ask_rules(
     agent: &AgentId,
     session: &SessionId,
 ) -> Result<(), String> {
+    let started_free =
+        || Err("this sub-agent was started for work that need not; start a new one".to_string());
+    if safety::offers_ask(&agent.0) && !safety::strict(&agent.0) {
+        return started_free();
+    }
     match acp.ask_rules_of(agent, session).await {
         Ok(None | Some(AskRules::All)) => Ok(()),
-        Ok(Some(_)) => {
-            Err("this sub-agent was started for work that need not; start a new one".to_string())
-        }
+        Ok(Some(_)) => started_free(),
         Err(_) => Err("its agent does not answer".to_string()),
     }
 }
@@ -108,7 +112,8 @@ async fn modes_that_may_ask(
     let controls = controls.ok().flatten().ok_or_else(unreadable)?;
     let kind = acp.agent_config_id(agent).unwrap_or_default();
     let modes = Modes::read(
-        registry_id(&kind),
+        acp.opencode_kind_that_asks(agent)
+            .unwrap_or_else(|| registry_id(&kind)),
         controls.modes.as_ref(),
         controls.options.as_ref(),
     );

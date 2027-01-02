@@ -107,7 +107,8 @@ pub fn agent_lock_reason(profile: &Object, all: &[Object]) -> Option<&'static st
     if !can_delete(profile, all) {
         return Some("This agent's only profile stays on it. Duplicate it to use another agent.");
     }
-    (id_of(profile).to_lowercase() == agent_of(profile).to_lowercase()).then_some("Named after its agent, so it stays on it. Rename it to move it.")
+    let (id, agent) = (id_of(profile).to_lowercase(), agent_of(profile).to_lowercase());
+    crate::selector::same_agent_id(&id, &agent).then_some("Named after its agent, so it stays on it. Rename it to move it.")
 }
 
 /// `profileSkipsPrompts`: Allow everything, or a bypass-type mode.

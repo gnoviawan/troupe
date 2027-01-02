@@ -183,11 +183,16 @@ pub fn no_choices(t: &Tokens, asker: Option<&str>, phone: bool) -> El {
 /// picked or skipped, and the buttons, which take the next line in a narrow card. A phone has no
 /// keys to name.
 pub fn footer(t: &Tokens, rows: usize, status: Option<String>, buttons: Vec<El>, phone: bool) -> El {
+    footer_with(t, rows, status, buttons, phone, "esc close")
+}
+
+/// [`footer`] with `escape` as the hint for the Escape key.
+pub fn footer_with(t: &Tokens, rows: usize, status: Option<String>, buttons: Vec<El>, phone: bool, escape: &str) -> El {
     let c = &t.colors;
     let note = |words: String| text(words).font(small(phone)).color(c.muted_foreground);
     let hint = (rows > 0 && !phone).then(|| {
         let digits = if rows > 1 { format!("1–{}", rows.min(9)) } else { "1".to_owned() };
-        note(format!("↑↓ move · {digits} pick · esc close")).a11y_hidden()
+        note(format!("↑↓ move · {digits} pick · {escape}")).a11y_hidden()
     });
     // The status takes the room between, so it stands beside the buttons; on a line of their own
     // the buttons take it and keep the right edge.

@@ -48,7 +48,8 @@ pub(crate) fn bottom(s: &State, t: &'static Tokens, session_id: &str, place: Pla
     // same column and as wide; opened, it grows upward over the chat.
     // A crew member's chat reads as a conversation, so it has none.
     let tray = (matches!(name, "composer-dock" | "work-dock") && s.crew_member_for_chat(session_id).is_none()).then(|| crate::chat_agents_tray::agents_tray(s, t, session_id, place)).flatten();
-    let stack = col().key(stack_key(name, session_id)).w_full().shrink().min_h(0.0).children(tray).children(prompt_cards(s, t, session_id, phone)).children(parts);
+    let goal = matches!(name, "composer-dock" | "work-dock").then(|| crate::chat_goal::goal_card(s, t, session_id, phone)).flatten().map(|card| card.mb(8.0));
+    let stack = col().key(stack_key(name, session_id)).w_full().shrink().min_h(0.0).children(tray).children(prompt_cards(s, t, session_id, phone)).children(goal).children(parts);
     let narrow = s.composer_narrow(&Host::Chat(session_id.to_owned()));
     // A teammate's message box is as wide as their words, and as far from the edge as a group's.
     let (stack, edge) = if s.crew_member_for_chat(session_id).is_some() {

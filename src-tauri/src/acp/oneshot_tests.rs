@@ -411,7 +411,6 @@ async fn an_agent_whose_questions_do_not_hold_is_not_started() {
     for (agent, tool, modes, part) in [
         ("goose", ToolKind::Execute, goose, "Goose"),
         ("cline", ToolKind::Other, "plan,act", "sub-agents"),
-        ("opencode", ToolKind::Edit, "build,plan", "full access"),
         ("codex-acp", ToolKind::Other, "read-only,agent", "Codex"),
         ("kilo", ToolKind::Read, "code,plan,ask", "Kilo"),
     ] {
@@ -423,11 +422,19 @@ async fn an_agent_whose_questions_do_not_hold_is_not_started() {
         );
         assert!(!mock.pid_file().exists(), "{agent} was started");
     }
-    // OpenCode stays in the mode it starts in, also at the prompt.
-    let modes = [("MOCK_MODES", "build,plan")];
+    // One whose tools the host cannot limit gets no prompt, whatever its step
+    // allows, also in a mode that asks by its name.
     let execute = [ToolKind::Execute];
-    let started = mock.mode_on("opencode", &execute, &modes).await;
-    assert_eq!(started, Ok("mode=build".to_string()));
+    for modes in ["build,plan", "build,plan,troupe-ask", "troupe-run"] {
+        let steps: [&[ToolKind]; 3] = [&[], &[ToolKind::Edit], &execute];
+        for tools in steps {
+            let started = mock.mode_on("opencode", tools, &[("MOCK_MODES", modes)]).await;
+            assert!(
+                matches!(&started, Err(OneShotError::Spawn(why)) if why.contains("cannot limit")),
+                "{modes} {tools:?}: {started:?}"
+            );
+        }
+    }
     // Kilo runs commands in `ask`, but edits nothing there.
     let modes = [("MOCK_MODES", "code,plan,ask")];
     let started = mock.mode_on("kilo", &execute, &modes).await;

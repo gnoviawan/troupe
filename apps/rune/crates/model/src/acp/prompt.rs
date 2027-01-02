@@ -257,7 +257,8 @@ impl State {
             _ => None,
         };
         let turn_id = env.ids.next_id();
-        let busy = session.turn_busy();
+        let goal_control = self.is_goal_control(session_id, &turn.blocks);
+        let busy = if goal_control { super::opencode_goal::turn_open(session) } else { session.turn_busy() };
         // A mid-reopen session waits too: until the open repoints its agent, a dispatch
         // would reach the old (possibly dead) one.
         let awaiting_agent =
@@ -273,7 +274,7 @@ impl State {
         let awaiting_launch = self.book.awaiting_launch.contains(session_id);
         let hold = turn.queued_origin.is_none()
             && !matches!(turn.caller, Caller::Resend | Caller::Launch)
-            && (queued_before || retry_armed || awaiting_launch);
+            && ((queued_before && !goal_control) || retry_armed || awaiting_launch);
         // A Retry's resend never queues: its bubble is already on screen, and a
         // queued copy would paint a second one when it flushes (`!skipUserAppend`).
         if (busy || awaiting_agent || hold) && switch.is_none() && turn.caller != Caller::Resend {
@@ -282,7 +283,7 @@ impl State {
                 Some(origin) => Some((origin, true)),
                 None => {
                     let item = queue_item(&turn.blocks, turn.display.as_ref(), turn.record_display, env);
-                    Some((item, turn.caller == Caller::Launch))
+                    Some((item, turn.caller == Caller::Launch || goal_control))
                 }
             };
             if let Some((item, front)) = item {
@@ -477,11 +478,16 @@ impl State {
                 code,
             } => {
                 let raw = message.clone();
-                let expired = !agent_dead && super::auth_retry::is_auth_retriable(&HostError::new(raw.clone(), code));
+                let judged = (!agent_dead && switch.is_none())
+                    .then(|| self.opencode_reply_failed(&session_id, &dispatch.agent_id, &settled.turn_id, &dispatch.open_turn_id, &raw, code.as_deref()))
+                    .flatten();
+                let expired = !agent_dead && judged.is_none() && super::auth_retry::is_auth_retriable(&HostError::new(raw.clone(), code));
                 // `String(error)`, as the store keeps and shows it.
-                let message = format!("Error: {message}");
+                let message = judged.as_ref().map_or_else(|| format!("Error: {message}"), |judged| judged.message.clone());
                 self.reset_busy_retry(&session_id);
-                self.fail_prompt_turn(&session_id, message.clone(), agent_dead);
+                if !judged.as_ref().is_some_and(|judged| judged.late) {
+                    self.fail_prompt_turn(&session_id, message.clone(), agent_dead);
+                }
                 let mut rejection = None;
                 match dispatch.caller {
                     Caller::Switch(_) => failure = Some(raw),
@@ -510,6 +516,9 @@ impl State {
                         });
                     }
                     Caller::QueueFlush => {}
+                }
+                if judged.is_some_and(|judged| judged.quiet) {
+                    rejection = None;
                 }
                 if expired {
                     self.reauthenticate_for_prompt(&dispatch.agent_id, &session_id, &settled.turn_id, rejection, fx);
@@ -669,6 +678,9 @@ impl State {
             return;
         };
         if session.status == SessionStatus::Closed || session.turn_busy() {
+            return;
+        }
+        if self.hold_unanswered_steers(session_id, fx) {
             return;
         }
         // A steer whose reply was uncertain and that never landed goes first.

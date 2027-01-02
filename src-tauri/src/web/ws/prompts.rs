@@ -94,10 +94,12 @@ pub(super) async fn accept_send_prompt(
     // (handoff summary + `---`) when the caller supplies displayContent.
     // Empty display_content = no override (a zero-block record would replay
     // as a ghost row and hide the turn).
-    let record_content = parsed
-        .display_content
-        .filter(|d| !d.is_empty())
-        .unwrap_or_else(|| content.clone());
+    let record_content = crate::web::prompt_record::recorded(
+        parsed
+            .display_content
+            .filter(|d| !d.is_empty())
+            .unwrap_or_else(|| content.clone()),
+    );
 
     match accept_typed_turn(
         acp,

@@ -120,7 +120,12 @@ pub(crate) async fn start_text_turn(
     log_tag: &'static str,
 ) -> Result<(), PromptTurnError> {
     let sent = match crate::crew::installed().and_then(|crew| crew.member_of_chat(&session_id.0)) {
-        Some(_) if text.trim_start().starts_with('/') => format!("{FROM_A_CHAT}\n{text}"),
+        Some(_)
+            if text.trim_start().starts_with('/')
+                || crate::acp::vendor::opencode::may_hide_a_command(&text) =>
+        {
+            format!("{FROM_A_CHAT}\n{text}")
+        }
         _ => text.clone(),
     };
     let sent = vec![ContentBlock::Text(TextContent::new(sent))];

@@ -106,3 +106,27 @@ fn a_time_that_is_over_is_not_named() {
     let at = now + 7_200_000.0;
     assert_eq!(can_go_on("Leo", at), format!("{}.", goes_on("Leo", at).replace("goes on", "can go on")));
 }
+
+/// The host's verdict on a failed OpenCode turn, in the words every teammate has.
+#[test]
+fn a_verdict_of_the_host_is_told_in_the_words_of_crew() {
+    let at = (crate::ids::now_ms() + 7_200_000.0).floor();
+    let drawn = |verdict: serde_json::Value| {
+        let mut s = State::default();
+        member_limit_told_scene(&mut s);
+        let mia = s.session.chat.acp.sessions.get_mut(CHAT).expect("her chat");
+        mia.last_error = Some(Some("No".into()));
+        mia.last_error_data = None;
+        mia.rest.insert("opencodeFailure".into(), verdict);
+        runtime_with(s, SIZES[0])
+    };
+    let rt = drawn(json!({"kind": "limit", "name": "provider.quota", "message": "No", "resetsAt": at}));
+    assert!(says(&rt, "'s limit is reached.") && says(&rt, &can_go_on("Mia", at)));
+    assert!(!says(&rt, "Usage limit reached."), "the words of Code stay in Code");
+    let mut rt = drawn(json!({"kind": "sign-in", "message": "No"}));
+    assert!(says(&rt, "Mia's AI is not signed in.") && !says(&rt, "Sign in to continue."));
+    tap(&mut rt, &format!("{NOTICE}-fix"));
+    assert!(says(&rt, "Thinks with"));
+    let rt = drawn(json!({"kind": "failed", "name": "provider.no-route", "message": "No"}));
+    assert!(says(&rt, "The model Mia thinks with is not there any more."));
+}

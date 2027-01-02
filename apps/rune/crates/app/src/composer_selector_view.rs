@@ -377,8 +377,7 @@ impl State {
         let other_catalog = other.and_then(known);
         // A teammate's picker prepares no chat, so an error of one is none of it.
         let other_error = other.filter(|_| other_catalog.is_none() && ctx.usual.is_none()).and_then(|id| self.other_prepare_error(ctx, id));
-        project(
-            &PanelInputs {
+        let inputs = &PanelInputs {
                 ui,
                 is_draft: ctx.is_draft,
                 current_config_id: ctx.current.as_deref(),
@@ -400,8 +399,8 @@ impl State {
                 known_catalog: &known,
                 cached_options_of: &cached,
                 usual: ctx.usual.as_ref(),
-            },
-        )
+            };
+        self.opencode_projection(ctx, project(inputs), inputs)
     }
 
     /// The chat's switch gate (`useSwitchGate`): (blocked, a turn alone blocks).
@@ -470,6 +469,7 @@ impl State {
             opens_below: place == Place::Start,
             pinned: draft.selector.pinned,
             account: self.account_view(host),
+            connect: self.opencode_connect_offer(&projection),
             edit_sections: pill.edit_sections,
             rest_sections: pill.rest_sections,
             capabilities,
@@ -520,6 +520,7 @@ impl State {
             (None, Some(model)) => model.clone(),
             (None, None) => agent_name.clone().unwrap_or_else(|| "Agent".to_owned()),
         };
+        let label = self.opencode_pill(ctx, label);
         let agent_aria = match (&armed_name, &agent_name) {
             (Some(armed), _) => format!("Agent and model. Switching to {armed} on the next send"),
             (None, Some(name)) => format!("Agent and model. Currently {name}"),

@@ -11,6 +11,10 @@ use serde_json::Value;
 
 use crate::markdown::strip_plan_fences;
 
+#[path = "timeline_followup.rs"]
+mod followup;
+pub(super) use followup::{is_row as is_followup_row, view as followup_divider};
+
 /// One timeline entry inside a turn.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Item {
@@ -349,6 +353,12 @@ impl Grouper<'_> {
         let last = items.len().checked_sub(1);
         for (n, item) in items.into_iter().enumerate() {
             match item {
+                Item::Tool(i) if model::acp::opencode::turns::is_follow_up(&self.tools[i]) => {
+                    if self.has_work(&turn) {
+                        self.flush(&mut user, &mut turn, &mut turn_index, false);
+                        self.out.push(followup::divider(tool_id(&self.tools[i]), i));
+                    }
+                }
                 Item::Message(i) if self.messages[i].role == Role::User => {
                     if user.is_some() || !turn.is_empty() {
                         self.flush(&mut user, &mut turn, &mut turn_index, false);
@@ -416,7 +426,10 @@ impl Grouper<'_> {
         let above = trace_rows;
         self.out.extend(above);
         if !activity.is_empty() || active {
-            let started = user_index.map(|i| self.messages[i].timestamp).filter(|&t| t > 0.0);
+            let started = user_index
+                .map(|i| self.messages[i].timestamp)
+                .filter(|&t| t > 0.0)
+                .or_else(|| followup::started(&self.out, self.tools));
             let ended = turn.iter().filter_map(|item| self.timestamp(item)).reduce(f64::max);
             let duration_ms = match (active, started, ended) {
                 (false, Some(s), Some(e)) if e > s => Some(e - s),

@@ -416,3 +416,17 @@ fn bounded_trims_and_cuts() {
     assert_eq!(bounded("abcdef", 3), "abc");
     assert_eq!(bounded("", 3), "");
 }
+
+#[test]
+fn the_record_carries_the_tokens_of_its_turns() {
+    let run = child_run(RunBody::Live {
+        child_agent: AgentId("agent-child".to_string()),
+        session: SessionId("sess-child".to_string()),
+        awaiting_permission: false,
+    });
+    run.capture
+        .note_turn_end(&serde_json::json!({ "usage": { "input": 1000, "output": 100, "total": 1100 } }));
+    let usage = run.record().usage.unwrap();
+    assert_eq!(usage.total_tokens, Some(1100));
+    assert_eq!(usage.tool_uses, Some(0));
+}

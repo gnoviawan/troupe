@@ -42,7 +42,7 @@ pub fn section(c: &Ctx) -> El {
         let mut spec = samples::spec(sample, &format!("sink-sheet-{sample:?}"), &fields);
         spec.agent_icons = Some(&c.s.icons);
         spec.phone_sheet = true;
-        let context = (sample == Sample::MoreOptions).then_some(ContextUse { percent: 41, compact: None });
+        let context = (sample == Sample::MoreOptions).then_some(ContextUse { percent: 41, compact: None, stale: false });
         let body = sheet_body(c.t, &spec, context, PHONE_WIDTH, &hooks(), Rc::new(|_, _| {}), &mut c.layer.borrow_mut());
         let surface = col().w(PHONE_WIDTH).h(sheet::HEIGHT).radius(12.0).fill(colors.popover).border(0.5, colors.border).child(body);
         out = out.child(cell(c.t, &format!("Phone: {}", sample.name()), surface));

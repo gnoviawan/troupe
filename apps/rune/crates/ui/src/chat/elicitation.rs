@@ -319,7 +319,10 @@ pub fn prompt<S: 'static>(t: &'static Tokens, p: &PendingElicitation, form: &For
         // The wire message often repeats a question's description (Devin sends the first
         // question as the message): no duplicate line then.
         let note = fields.iter().all(|f| f.description.as_deref() != Some(message.as_str())).then(|| message.clone()).filter(|m| !m.is_empty());
-        return stepper(t, &id, shape, note, p.allow_other == Some(true), form, phone, lenses, hooks, asker);
+        let note = super::opencode_asks::note(&fields, note);
+        // OpenCode's forms say per question whether typing is allowed.
+        let other = p.allow_other == Some(true) && !super::opencode_asks::shaped(&fields);
+        return stepper(t, &id, shape, note, other, form, phone, lenses, hooks, asker);
     }
     let caption = |words: String| text(words).font(small(phone)).color(c.muted_foreground).wrap();
     let head = col()
@@ -453,9 +456,13 @@ pub fn prompt<S: 'static>(t: &'static Tokens, p: &PendingElicitation, form: &For
     // Three answers, three weights: Cancel (dismiss, the agent may ask again) is quiet on its own
     // at the start, its words on the card's text edge; Decline (a refusal) stands beside the
     // primary answer.
-    let cancel = button("Cancel", "cancel", Weight::Quiet).ml(if phone { -16.0 } else { -12.0 });
     let send = button(if mode == "url" { "Done" } else { submit_words(asker) }, "accept", Weight::Primary);
-    let foot = footer(t, phone, vec![cancel], vec![button("Decline", "decline", Weight::Refuse), send]);
+    let foot = if super::opencode_asks::stops(&fields) {
+        footer(t, phone, Vec::new(), vec![button(super::opencode_asks::DISMISS, "cancel", Weight::Refuse), send])
+    } else {
+        let cancel = button("Cancel", "cancel", Weight::Quiet).ml(if phone { -16.0 } else { -12.0 });
+        footer(t, phone, vec![cancel], vec![button("Decline", "decline", Weight::Refuse), send])
+    };
     let card = col().key(format!("elicitation-{}", p.request_id)).role("dialog").label(message).w_full().child(head).child(body).child(foot);
     panel(t, card)
 }

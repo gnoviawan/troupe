@@ -94,6 +94,7 @@ pub struct RailUi {
     /// deletes the whole conversation; the desktop rail's quick and older rows delete only
     /// their own session.
     pub delete_from_recents: bool,
+    pub opencode_delete: crate::opencode_delete::Choice,
     /// The chat rename field has held focus, so focus leaving it saves (`onBlur`).
     pub rename_focused: bool,
     /// The title the renamed chat's row showed when its field opened (a folded chain shows its
@@ -319,6 +320,7 @@ impl State {
                 r.chat = None;
                 r.chat_row = None;
                 r.delete_from_recents = false;
+                r.opencode_delete.reset();
             }
             crate::chat_select::MESSAGE_SHEET => self.session.chat.selection.sheet = None,
             crate::chat_select::MESSAGE_SELECT => self.message_select_closed(),
