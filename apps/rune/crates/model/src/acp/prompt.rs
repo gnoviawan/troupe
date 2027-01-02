@@ -481,6 +481,9 @@ impl State {
                 let judged = (!agent_dead && switch.is_none())
                     .then(|| self.opencode_reply_failed(&session_id, &dispatch.agent_id, &settled.turn_id, &dispatch.open_turn_id, &raw, code.as_deref()))
                     .flatten();
+                if !agent_dead && judged.is_none() {
+                    self.note_refused_prompt(&dispatch.agent_id, &session_id, &settled.turn_id, &raw, code.as_deref());
+                }
                 let expired = !agent_dead && judged.is_none() && super::auth_retry::is_auth_retriable(&HostError::new(raw.clone(), code));
                 // `String(error)`, as the store keeps and shows it.
                 let message = judged.as_ref().map_or_else(|| format!("Error: {message}"), |judged| judged.message.clone());

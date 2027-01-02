@@ -146,6 +146,14 @@ pub(super) fn install<S: 'static>(
     phone: bool,
     hooks: &SelectorHooks<S>,
 ) -> El {
+    if let Some(guide) = tab.entry.as_ref().and_then(model::selector::entries::install_guide) {
+        let on = hooks.act.clone();
+        let actions = super::setup::guide_actions(t, &format!("{key}-guide"), guide, phone, true, move |s: &mut S, act, tx: &mut Tx| on(s, SelectorAct::Guide(act), tx));
+        return col()
+            .w_full()
+            .child(message(t, guide.title, Some(guide.text), Lead::None, phone))
+            .child(row().w_full().px(ROW_PX).pb(ROW_PX).child(actions));
+    }
     if reason.is_some() || !can_install {
         return message(t, format!("{} is not available", tab.name), Some(reason.as_deref().unwrap_or("Set it up in Settings to use it here.")), Lead::None, phone);
     }

@@ -505,3 +505,36 @@ fn the_acp_v2_switch_saves_the_setting() {
     tap(&mut rt, "acp-v2-codex-acp-switch");
     assert_eq!(saved(&rt), [json!(["acp-registry:codex-acp"])]);
 }
+
+const PI_COMMAND: &str = "npm install -g --ignore-scripts @earendil-works/pi-coding-agent";
+
+fn pi_catalog(status: &str) -> Value {
+    json!({ "host": { "os": "linux", "arch": "x86_64", "runtimes": {} }, "agents": [
+        { "id": "pi-acp", "name": "pi ACP", "version": "0.0.36", "status": status, "distribution": { "npx": { "package": "pi-acp@0.0.36" } } }
+    ]})
+}
+
+#[test]
+fn pi_without_its_cli_shows_how_to_install_it_and_checks_again() {
+    let mut rt = opened();
+    edit(&mut rt, |s| {
+        s.session.host = Some(crate::host::Host::quiet());
+        s.refresh_acp_catalog();
+    });
+    let (call, _) = calls(&rt, WsRequestType::ListAcpCatalog).pop().expect("a catalog read");
+    reply(&mut rt, call, Ok(pi_catalog("manual-install")));
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    assert!(rt.elements().into_iter().any(|e| e.text.is_some_and(|t| t.contains(PI_COMMAND) && t.contains("https://pi.dev"))));
+    tap(&mut rt, "guide-copy");
+    assert_eq!(clipboard.text().as_deref().map(String::as_str), Some(PI_COMMAND));
+    assert!(toasted(&rt, "Command copied"));
+    tap(&mut rt, "guide-link");
+    assert!(rt.take_url_requests().iter().any(|url| url.starts_with("https://pi.dev")));
+    tap(&mut rt, "guide-check-again");
+    let (call, payload) = calls(&rt, WsRequestType::ListAcpCatalog).pop().unwrap();
+    assert_eq!(payload, json!({ "refresh": true }));
+    reply(&mut rt, call, Ok(pi_catalog("ready")));
+    assert!(present(&rt, "agent-row-pi-acp"));
+    assert!(!present(&rt, "guide-check-again"));
+}

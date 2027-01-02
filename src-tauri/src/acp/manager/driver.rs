@@ -708,7 +708,7 @@ pub(super) async fn drive_connection(
     // `TreeKillAgent` is `AcpAgent` on unix; on Windows it puts the agent in a
     // kill-on-close Job Object so killing it also reaps self-spawned workers.
     let claude = super::claude_signals::adapter(&config, &agent_id, persistence.as_ref());
-    let signals = claude.is_some() || opencode;
+    let signals = claude.is_some() || opencode || vendor.as_ref().is_some_and(|v| v.signals());
     let agent = TreeKillAgent::new(server)
         .with_exit_grace(profile.exit_grace)
         .with_named_mcp_calls(crate::acp::antigravity_cli::is_cli_launch(&config))

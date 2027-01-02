@@ -13,6 +13,8 @@ use super::DriverState;
 pub(crate) struct SessionExtCaps {
     /// The agent is Codex.
     pub codex: bool,
+    /// The host's Pi adapter serves these.
+    pub pi: bool,
     /// `_session/read` replays a history without opening the session.
     pub read: bool,
     /// `session/options` previews the controls of a stored session.

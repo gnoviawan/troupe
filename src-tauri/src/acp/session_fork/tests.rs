@@ -440,3 +440,53 @@ async fn what_cannot_be_forked_is_refused_and_leaves_nothing() {
     assert!(check_source(&found).is_err());
     host.acp.kill_all().await;
 }
+
+/// Each agent has its own way to fork, and a fork would be a chat of nobody in
+/// which the member's rules do not count.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn no_chat_of_a_crew_member_is_forked_on_any_agent() {
+    const NO: &str = "A crew member's chat cannot be forked.";
+    let refused = |result: Result<SessionMetadata, ForkError>| match result {
+        Err(ForkError::Refused(reason)) => reason,
+        other => panic!("not refused: {:?}", other.err()),
+    };
+    let Some(host) = host().await else { return };
+    let crew = crate::crew::installed_for_test();
+    for agent in ["codex-acp", "opencode", "antigravity-acp", "pi-acp"] {
+        let own = format!("fork-own-{agent}");
+        let group = format!("fork-group-{agent}");
+        let plain = format!("fork-plain-{agent}");
+        for id in [&own, &group, &plain] {
+            let registration = SessionRegistration {
+                session_id: id.clone(),
+                stable_agent_namespace: Some(format!("config:acp-registry:{agent}")),
+                project_id: Some(PROJECT.to_string()),
+                cwd: host.cwd().into(),
+                ..Default::default()
+            };
+            host.persistence
+                .register_session(registration)
+                .await
+                .unwrap();
+        }
+        let mut member = crate::crew::test_member(&own);
+        member.brain.agent_id = agent.into();
+        member.approvals = crate::acp::orchestrator::SubagentApprovals::AllowAll;
+        let view = crew.upsert_member(member, None).unwrap();
+        let hire = view.state.member(&own).unwrap().created_at;
+        let member = crate::crew::MemberId::parse(&own).unwrap();
+        crew.set_member_chat(&member, hire, Some(&own)).unwrap();
+        crate::crew::place::test_place_chat(&format!("fork-raka-{agent}"), &group);
+
+        for before in [None, Some("two")] {
+            for chat in [&own, &group] {
+                let answer = fork(&host, &SessionId(chat.clone()), before).await;
+                assert_eq!(refused(answer), NO, "{chat}");
+            }
+            let answer = fork(&host, &SessionId(plain.clone()), before).await;
+            assert_ne!(refused(answer), NO, "{plain}");
+        }
+    }
+    assert!(requests(&host, "initialize").is_empty());
+    host.acp.kill_all().await;
+}

@@ -314,3 +314,180 @@ fn guidance_methods_keep_the_unsupported_toast() {
     assert_eq!(toasts(&s), ["This sign-in method is not supported yet."]);
     assert!(spawns(&s).is_empty() && authenticates(&s).is_empty());
 }
+
+// ----- Sign in on a chat's error -----
+
+const PI: &str = "acp-registry:pi-acp";
+const SIGN_IN: &str = "chat-error-chat-1-sign-in";
+const RETRY: &str = "chat-error-chat-1-retry";
+const SAID: &str = "Authentication required: 401: Incorrect API key provided";
+
+fn pi_agent(id: &str) -> Value {
+    json!({ "id": id, "agentId": id, "capabilities": { "loadSession": true },
+        "authMethods": [{ "id": "pi_terminal_login", "name": "Launch pi in the terminal", "type": "terminal", "args": ["--terminal-login"] }] })
+}
+
+fn waiting(s: &State, kind: WsRequestType) -> Option<(u64, Value)> {
+    s.session.sync.sent.iter().rev().find_map(|c| match c {
+        WsCommand::Call { call, kind: k, payload, .. } if *k == kind && s.session.sync.pending.contains_key(call) => Some((*call, payload.clone())),
+        _ => None,
+    })
+}
+
+fn answer(s: &mut State, kind: WsRequestType, result: Result<Value, troupe_protocol::ws::WsError>) -> Value {
+    let (call, payload) = waiting(s, kind).unwrap_or_else(|| panic!("no {kind:?} waits"));
+    s.apply(client::ws::Output::Reply { call, result: result.map(Some) });
+    s.flush_chat();
+    payload
+}
+
+/// A Pi chat whose turn failed with `message` and `code`, as the host reports it.
+fn failed_chat(message: &str, code: i32) -> (rune::Runtime<State>, String) {
+    let mut s = showing_alpha();
+    s.apply(crate::tests::read_reply(8, Value::Null));
+    s.apply(crate::tests::read_reply(9, Value::Null));
+    s.agents_loaded(Some(json!([{ "id": PI, "name": "Pi", "command": "npx", "args": ["-y", "pi-acp@0.0.36"], "env": {} }])));
+    s.chats_listed(Ok(Some(json!([{ "sessionId": "chat-1", "projectId": "p-a", "cwd": "/w/alpha", "title": "Plan",
+        "stableAgentNamespace": format!("config:{PI}"), "discovered": false, "lastActivityAt": 5 }]))));
+    s.install_chat("chat-1", json!({ "agentId": "a1", "turnActive": false, "cwd": "/w/alpha", "projectId": "p-a", "agentConfigId": PI }));
+    let acp = &mut s.session.chat.acp;
+    acp.agents.insert("a1".into(), pi_agent("a1"));
+    acp.agent_status.insert("a1".into(), json!("connected"));
+    acp.config_to_live_agent.insert(format!("{PI}\0/w/alpha\0project\0p-a"), json!("a1"));
+    s.session.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+    s.sync_chats();
+    s.acp_step(model::acp::Event::SendPrompt("chat-1".into(), "hello".into()));
+    s.flush_chat();
+    let turn = waiting(&s, WsRequestType::SendPrompt).expect("the prompt goes").1["turnId"].as_str().unwrap().to_owned();
+    s.apply_chat_event(troupe_protocol::ws::WsEvent {
+        sid: Some("chat-1".into()),
+        seq: 3,
+        kind: troupe_protocol::ws::WsEventType::PromptComplete,
+        payload: json!({ "agentId": "a1", "sessionId": "chat-1", "stopReason": "error", "turnId": turn, "error": { "message": message, "code": code } }),
+    });
+    answer(&mut s, WsRequestType::SendPrompt, Err(troupe_protocol::ws::WsError { code: "not_implemented".into(), message: message.into(), details: None }));
+    let mut rt = crate::tests::runtime_with(s, (1280.0, 800.0));
+    rt.settle_all();
+    rt.frame(0.1);
+    (rt, turn)
+}
+
+fn act(rt: &mut rune::Runtime<State>, f: impl FnOnce(&mut State)) {
+    rt.update(|s, _| {
+        f(s);
+        s.login_terminal_tick();
+        s.flush_chat();
+    });
+    rt.settle_all();
+    rt.frame(0.1);
+}
+
+fn end_login(rt: &mut rune::Runtime<State>, code: i32) {
+    act(rt, |s| {
+        let (call, _) = spawns(s).pop().expect("the login terminal spawns");
+        spawn_reply(s, call, "pty-1");
+        s.login_terminal_tick();
+        exit(s, "pty-1", Some(code));
+    });
+}
+
+#[test]
+fn a_chats_auth_error_signs_in_through_the_terminal_and_reloads_the_chat() {
+    use crate::tests::{present, tap};
+    // The code alone says it is an auth error.
+    let (mut rt, turn) = failed_chat("Configure a provider", -32000);
+    assert!(present(&rt, RETRY), "Retry stays");
+    tap(&mut rt, SIGN_IN);
+    let sent = spawns(&rt.state);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].1["program"], "npx");
+    assert_eq!(sent[0].1["args"], json!(["-y", "pi-acp@0.0.36", "--terminal-login"]));
+    assert_eq!(sent[0].1["projectId"], "p-a");
+    tap(&mut rt, SIGN_IN);
+    assert_eq!(spawns(&rt.state).len(), 1, "a second press opens no second terminal");
+
+    end_login(&mut rt, 0);
+    assert_eq!(rt.state.session.chat.acp.credential_epoch(PI, "p-a"), 1);
+    assert!(rt.state.session.chat.acp.is_reloading("chat-1"));
+    assert!(waiting(&rt.state, WsRequestType::SpawnAgent).is_none(), "only the reload starts a process");
+    act(&mut rt, |s| {
+        assert_eq!(answer(s, WsRequestType::KillAgent, Ok(json!({})))["agentId"], "a1");
+        let history = json!({
+            "metadata": { "id": "chat-1", "agentId": "a1", "agentConfigId": PI, "cwd": "/w/alpha", "projectId": "p-a", "lastSeq": 3,
+                "lastTurnError": { "stopReason": "error", "message": "Configure a provider", "code": -32000 } },
+            "messages": [{ "id": format!("turn:{turn}"), "role": "user", "seq": 1, "timestamp": 1, "streaming": false, "blocks": [{ "type": "text", "text": "hello" }] }],
+            "toolCalls": []
+        });
+        answer(s, WsRequestType::GetSessionPayloadTail, Ok(history));
+        answer(s, WsRequestType::SpawnAgent, Ok(pi_agent("a2")));
+        answer(s, WsRequestType::LoadSession, Ok(json!({})));
+        s.session.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+    });
+    assert_eq!(rt.state.session.chat.acp.sessions["chat-1"].agent_id, "a2");
+    assert!(!present(&rt, SIGN_IN));
+    assert!(waiting(&rt.state, WsRequestType::SendPrompt).is_none(), "the prompt waits for Retry");
+    tap(&mut rt, RETRY);
+    act(&mut rt, |_| {});
+    assert_eq!(waiting(&rt.state, WsRequestType::SendPrompt).expect("Retry sends").1["agentId"], "a2");
+}
+
+#[test]
+fn a_failed_login_from_a_chat_keeps_the_offer() {
+    let (mut rt, _) = failed_chat(SAID, -32603);
+    crate::tests::tap(&mut rt, SIGN_IN);
+    end_login(&mut rt, 1);
+    assert!(toasts(&rt.state).contains(&"Pi sign-in exited with code 1.".to_owned()));
+    assert!(!rt.state.session.chat.acp.is_reloading("chat-1"));
+    assert!(rt.state.chat_offers_terminal_sign_in("chat-1"));
+}
+
+#[test]
+fn other_errors_of_a_chat_keep_only_retry() {
+    let (rt, _) = failed_chat("Internal error", -32603);
+    assert!(crate::tests::present(&rt, RETRY));
+    assert!(!crate::tests::present(&rt, SIGN_IN));
+}
+
+#[test]
+fn a_reload_after_sign_in_asks_first_while_background_work_runs() {
+    let (mut rt, _) = failed_chat(SAID, -32000);
+    let s = &mut rt.state;
+    s.chat_terminal_sign_in_begin("chat-1");
+    s.session.chat.acp.sessions.get_mut("chat-1").unwrap().background_commands = Some(json!({ "agentId": "a1", "commands": [{ "state": "running" }] }));
+    let (call, _) = spawns(s).pop().unwrap();
+    spawn_reply(s, call, "pty-1");
+    exit(s, "pty-1", Some(0));
+    s.login_terminal_tick();
+    assert_eq!(s.agent_auth.login.confirming.as_deref(), Some("chat-1"));
+    s.settle_reload_confirm(false);
+    s.login_terminal_tick();
+    assert_eq!(s.agent_auth.login.confirming, None);
+    assert!(!s.session.chat.acp.is_reloading("chat-1"));
+}
+
+#[test]
+fn chats_that_share_a_sign_in_ask_to_reload_one_at_a_time() {
+    let (mut rt, _) = failed_chat(SAID, -32000);
+    let s = &mut rt.state;
+    s.install_chat("chat-2", json!({ "agentId": "a1", "turnActive": false, "cwd": "/w/alpha", "projectId": "p-a", "agentConfigId": PI }));
+    s.chat_terminal_sign_in_begin("chat-1");
+    s.agent_auth.login.runs.get_mut("a1").unwrap().chats.push("chat-2".into());
+    for id in ["chat-1", "chat-2"] {
+        s.session.chat.acp.sessions.get_mut(id).unwrap().background_commands = Some(json!({ "agentId": "a1", "commands": [{ "state": "running" }] }));
+    }
+    let (call, _) = spawns(s).pop().unwrap();
+    spawn_reply(s, call, "pty-1");
+    exit(s, "pty-1", Some(0));
+    let asked = |s: &State| s.session.chat.lifecycle.reload_confirm.as_ref().map(|c| c.session_id.clone());
+    s.login_terminal_tick();
+    s.login_terminal_tick();
+    assert_eq!(asked(s).as_deref(), Some("chat-1"));
+    s.settle_reload_confirm(false);
+    s.login_terminal_tick();
+    assert_eq!(asked(s).as_deref(), Some("chat-2"));
+    assert_eq!(s.agent_auth.login.confirming.as_deref(), Some("chat-2"));
+    s.settle_reload_confirm(true);
+    s.login_terminal_tick();
+    assert!(s.session.chat.acp.is_reloading("chat-2"));
+    assert!(!s.session.chat.acp.is_reloading("chat-1"));
+}

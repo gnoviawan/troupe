@@ -134,7 +134,10 @@ fn root_view(s: &State, t: &Tokens) -> Vec<El> {
     let host = s.session.composer.sheet_host.as_ref();
     let can_pick = host.is_some_and(|h| !s.composer_locked(h));
     let can_pick_images = can_pick && host.is_some_and(|h| s.attach_caps(h).image || s.attach_caps(h).temp_files);
-    let connectors = host.map_or_else(|| "None added".to_owned(), |h| crate::composer_connectors::summary(&s.connectors(h)));
+    let connectors = match host.map(|h| s.connectors(h)) {
+        Some(c) => c.shown().then(|| crate::composer_connectors::summary(&c)),
+        None => Some("None added".to_owned()),
+    };
     let trigger = |key: &str, c: &'static str, title: &str, subtitle: &str| {
         sheet_row(t, key, well_text(t, c), title, subtitle, false)
             .on_press(move |s: &mut State, tx: &mut Tx| s.sheet_add(c, tx))
@@ -162,18 +165,17 @@ fn root_view(s: &State, t: &Tokens) -> Vec<El> {
     if s.skills_by_dollar() {
         triggers.push(trigger("add-skills", "$", "Skills", "Skills in this project and your home folder"));
     }
+    let mut tools = vec![
+        sheet_row(t, "add-tools", well(t, &i::WRENCH), "Troupe tools", "Browser, canvas, computer use, automations and orchestration", true)
+            .on_press(|s: &mut State| s.overlays.open(ADD_TOOLS)),
+    ];
+    if let Some(connectors) = connectors {
+        tools.push(sheet_row(t, "add-connectors", well(t, &i::SERVER), "Connectors", &connectors, true).on_press(|s: &mut State| s.open_sheet_connectors()));
+    }
     let mut rows = vec![
         tiles,
         group(t, triggers),
-        group(
-            t,
-            vec![
-                sheet_row(t, "add-tools", well(t, &i::WRENCH), "Troupe tools", "Browser, canvas, computer use, automations and orchestration", true)
-                    .on_press(|s: &mut State| s.overlays.open(ADD_TOOLS)),
-                sheet_row(t, "add-connectors", well(t, &i::SERVER), "Connectors", &connectors, true)
-                    .on_press(|s: &mut State| s.open_sheet_connectors()),
-            ],
-        ),
+        group(t, tools),
     ];
     // The chat of a teammate in Code.
     let skills = host.and_then(|host| crate::crew::use_skill::sheet_entry(s, t, host));

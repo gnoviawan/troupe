@@ -25,7 +25,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use agent_client_protocol::v1::schema::{
-    AgentCapabilities, ContentBlock, McpServer, StopReason, TextContent,
+    AgentCapabilities, ContentBlock, McpServer, SessionModeState, StopReason, TextContent,
 };
 use parking_lot::Mutex;
 use tokio_util::sync::CancellationToken;
@@ -179,6 +179,7 @@ impl OneShotSession {
         // A confined run starts in a mode of its own.
         let listed = listed.filter(|_| rule != Rule::Confined);
         let first_mode = listed.unwrap_or("default");
+        let pi = crate::acp::vendor::launches_pi(&config);
         let collector = Arc::new(ReplyCollector::default());
         let _plan = opencode::plan(&mut config, &cwd, &tools, &mcp_servers);
         let spawned = manager
@@ -249,6 +250,9 @@ impl OneShotSession {
             })?;
         let session_id = created.session_id;
         let _ = collector.session_id.set(session_id.0.clone());
+        if pi {
+            ensure_pi_asks(created.modes.as_ref())?;
+        }
         if rule == Rule::Confined {
             opencode::ensure(&agent.agent_id, &session_id, created.modes.as_ref())?;
         }
@@ -465,6 +469,20 @@ async fn select_model(
             log::warn!("[acp-oneshot] agent {agent_id} model switch failed: {error}");
             OneShotError::ModelUnavailable(error)
         })
+}
+
+/// Pi asks about nothing by itself. Only the host's adapter holds it to the
+/// allowlist, and says so with the mode it starts a one-shot session in.
+fn ensure_pi_asks(modes: Option<&SessionModeState>) -> Result<(), OneShotError> {
+    let asking = listed_asking_mode("pi-acp");
+    if modes.is_some_and(|modes| Some(modes.current_mode_id.0.as_ref()) == asking) {
+        return Ok(());
+    }
+    log::warn!("[acp-oneshot] refused Pi: its tools cannot be limited");
+    Err(OneShotError::Spawn(
+        "Pi runs tools without asking, and Troupe could not limit them. Install Pi 0.99 or later and Node.js, or choose another agent."
+            .to_string(),
+    ))
 }
 
 /// The servers `session/new` accepts for an agent with `capabilities`, and

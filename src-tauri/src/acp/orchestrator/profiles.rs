@@ -198,6 +198,25 @@ impl Launchable {
     }
 }
 
+/// Why a run of `profile` cannot start on an agent with `capabilities`: Pi
+/// without the host's adapter asks about nothing.
+pub(crate) fn cannot_ask(
+    capabilities: &agent_client_protocol::v1::schema::AgentCapabilities,
+    profile: &SubagentProfile,
+) -> Option<String> {
+    let unbridged = capabilities
+        .meta
+        .as_ref()
+        .is_some_and(|meta| meta.contains_key(crate::acp::vendor::NO_MCP_KEY));
+    let asks = profile.approvals == SubagentApprovals::Ask
+        && profile.mode.as_deref() != Some("fullAccess");
+    (unbridged && asks).then(|| {
+        log::warn!("[orchestrator] refused a Pi run that could not ask for approval");
+        "Pi cannot ask for approval here. Install Pi 0.99 or later and Node.js, or let this sub-agent run without approvals."
+            .to_string()
+    })
+}
+
 /// Apply the profile to a run's fresh session, each step best-effort: the
 /// model (`model`: the start's, else the profile's), then the mode, then
 /// each config option, after the model since an option such as a thinking

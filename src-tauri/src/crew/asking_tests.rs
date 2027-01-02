@@ -561,6 +561,7 @@ fn the_view_names_what_an_unset_member_gets_on_each_agent() {
             "kilo": { "level": "first", "mode": "ask", "readOnly": true },
             "nca": { "level": "first", "mode": "plan", "readOnly": true },
             "opencode": { "level": "first", "mode": "troupe-ask" },
+            "pi-acp": { "level": "some", "mode": "default" },
         })
     );
 }

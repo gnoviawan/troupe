@@ -116,3 +116,37 @@ fn the_phone_sheet_lists_the_servers_and_a_row_switches_one() {
     tap(&mut rt, "connector-linear");
     assert_eq!(enabled(&rt.state, "linear"), Some(true), "the row switched Linear on");
 }
+
+fn advertise(s: &mut State, agent: &str, no_mcp: bool) {
+    let caps = json!({ "mcpCapabilities": {}, "_meta": { "troupe/noMcp": no_mcp } });
+    s.session.chat.acp.agents.insert(agent.into(), json!({ "id": agent, "capabilities": caps }));
+}
+
+#[test]
+fn an_agent_that_takes_no_mcp_servers_shows_no_connectors() {
+    let mut rt = chat_on_desktop();
+    for (no_mcp, shown) in [(true, false), (false, true)] {
+        rt.update(|s, _| advertise(s, "agent-1", no_mcp));
+        rt.frame(0.1);
+        assert_eq!(present(&rt, "composer-chat-chat-1-connectors"), shown);
+    }
+    let mut phone = crate::tests::runtime_with(rt.state, (390.0, 844.0));
+    phone.update(|s, _| advertise(s, "agent-1", true));
+    phone.frame(0.1);
+    crate::tests::tap_settled(&mut phone, "composer-chat-chat-1-add");
+    assert!(present(&phone, "add-tools"));
+    assert!(!present(&phone, "add-connectors"));
+}
+
+#[test]
+fn the_launcher_hides_connectors_for_an_agent_that_takes_none() {
+    let mut s = crate::tests::loaded();
+    s.agents_loaded(Some(json!([{ "id": "acp-registry:pi-acp", "name": "Pi", "command": "npx", "args": [] }])));
+    let host = crate::composer::Host::Launcher("p-a".into());
+    assert!(s.connectors(&host).shown(), "nothing is known yet");
+    advertise(&mut s, "a1", true);
+    s.session.chat.acp.config_to_live_agent.insert("acp-registry:pi-acp\0/w/alpha\0project\0p-a".into(), json!("a1"));
+    assert!(!s.connectors(&host).shown());
+    advertise(&mut s, "a1", false);
+    assert!(s.connectors(&host).shown());
+}

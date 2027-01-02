@@ -11,9 +11,10 @@
 //! - [`native`] maps ACP subagent sessions (RFD and AIR forms); the driver's
 //!   router (`manager/native_subagents.rs`) owns the child session routes.
 //! - [`tools`] maps the dispatch tool calls of agents without subagent
-//!   sessions, through the ordered [`tools::TOOL_MAPPERS`] chain: Codex
-//!   collab, Claude meta, the Cursor, OpenCode and Gemini CLI mappers in
-//!   [`agent_tools`], then a conservative heuristic.
+//!   sessions, through the ordered [`tools::TOOL_MAPPERS`] chain: the Pi
+//!   marker ([`pi_subagent`]), Codex collab, Claude meta, the Cursor,
+//!   OpenCode and Gemini CLI mappers in [`agent_tools`], then a conservative
+//!   heuristic.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -23,6 +24,7 @@ mod codex_collab;
 pub(crate) mod native;
 pub(crate) mod native_prompt;
 pub(crate) mod opencode;
+mod pi_subagent;
 mod registry;
 mod stop;
 mod tools;
@@ -84,6 +86,10 @@ pub(crate) enum SubagentSource {
     OpencodeTask,
     GeminiAgent,
     ToolHeuristic,
+    /// A call the Pi wire adapter marked. Clients drop a record with a source
+    /// they do not know, so this one goes out as `tool-heuristic`.
+    #[serde(rename(serialize = "tool-heuristic"), skip_deserializing)]
+    PiSubagent,
     /// The host's own orchestrator started the agent as a subagent.
     Orchestrated,
 }

@@ -114,7 +114,8 @@ pub fn agent_lock_reason(profile: &Object, all: &[Object]) -> Option<&'static st
 /// `profileSkipsPrompts`: Allow everything, or a bypass-type mode.
 #[must_use]
 pub fn skips_prompts(profile: &Object) -> bool {
-    str_of(profile, "approvals") == "allowAll" || mode_skips_prompts(str_of(profile, "mode"))
+    let pi_full = str_of(profile, "mode") == "fullAccess" && crate::selector::canonical_agent_id(agent_of(profile)) == crate::selector::entries::PI_AGENT_ID;
+    pi_full || str_of(profile, "approvals") == "allowAll" || mode_skips_prompts(str_of(profile, "mode"))
 }
 
 /// A mode in which the agent itself never asks, whatever Troupe is set to.

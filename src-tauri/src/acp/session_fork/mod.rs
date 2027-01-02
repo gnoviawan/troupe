@@ -1,4 +1,4 @@
-//! Fork a Claude or Codex chat into a new chat, at its end or before one of
+//! Fork a Claude, Codex or Pi chat into a new chat, at its end or before one of
 //! its user messages. An OpenCode chat forks at its end only.
 //!
 //! A short-lived process of the chat's adapter does the work, so the agent
@@ -32,7 +32,7 @@ use crate::acp::session_persistence::{
 use crate::acp::SessionId;
 use crate::logging::redact_session_id;
 
-const ONLY_CLAUDE: &str = "Only Claude, Codex and OpenCode chats can be forked.";
+const ONLY_CLAUDE: &str = "Only Claude, Codex, OpenCode and Pi chats can be forked.";
 const NO_FORK: &str =
     "This version of Claude cannot fork chats. Update the Claude agent and try again.";
 const NO_CURSOR: &str =

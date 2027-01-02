@@ -3,6 +3,7 @@
 
 use crate::overlay::FieldMenu as _;
 use model::selector::SetupPhase;
+use model::selector::entries::InstallGuide;
 use rune::{El, Span, TextEdit, Tx, col, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
@@ -481,4 +482,42 @@ pub(super) fn setup_view<S: 'static>(
         .child(back)
         .child(hero_el)
         .child(col().w_full().px(ROW_PX).gap(8.0).child(actions_el))
+}
+
+/// A press under an [`InstallGuide`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GuideAct {
+    /// The install command is on the clipboard.
+    Copied,
+    CheckAgain,
+}
+
+/// What to do about an [`InstallGuide`]: check again, copy its command, open its page. Onboarding,
+/// Settings and the selector share it. `check_again` is false where the page has its own.
+pub fn guide_actions<S: 'static>(
+    t: &Tokens,
+    key: &str,
+    guide: &'static InstallGuide,
+    phone: bool,
+    check_again: bool,
+    on: impl Fn(&mut S, GuideAct, &mut Tx) + Clone + 'static,
+) -> El {
+    let size = if phone || crate::pointer::coarse() { ButtonSize::Touch } else { ButtonSize::Xs };
+    let button = |label: &str, variant: ButtonVariant, glyph: &'static rune::Icon, name: &str| {
+        Button::new(label).variant(variant).size(size).icon(glyph).build(t).key(format!("{key}-{name}"))
+    };
+    let again = on.clone();
+    let check = check_again.then(|| {
+        button("Check again", ButtonVariant::Secondary, &i::REFRESH_CW, "check-again").on_press(move |s: &mut S, tx: &mut Tx| again(s, GuideAct::CheckAgain, tx))
+    });
+    let copy = button("Copy command", ButtonVariant::Ghost, &i::COPY, "copy").on_press(move |s: &mut S, tx: &mut Tx| {
+        tx.copy(guide.command.to_owned());
+        on(s, GuideAct::Copied, tx);
+    });
+    let link = button(guide.link_label, ButtonVariant::Ghost, &i::EXTERNAL_LINK, "link").on_press(move |_: &mut S, tx: &mut Tx| {
+        if tx.open_url(guide.url).is_err() {
+            log::warn!("[agents] could not open the install page {}", guide.url);
+        }
+    });
+    row().key(key.to_owned()).w_full().gap(4.0).flex_wrap().items_center().children(check).child(copy).child(link)
 }

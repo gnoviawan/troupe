@@ -1,6 +1,6 @@
 //! Tokens used per day, agent and model, summed from the transcripts Claude
-//! Code and Codex keep on this host. Only token counts, model names and times
-//! leave a transcript line. No prompt, path or project name does.
+//! Code, Codex and Pi keep on this host. Only token counts, model names and
+//! times leave a transcript line. No prompt, path or project name does.
 //!
 //! A transcript only grows, so a file is read on from where the last read
 //! stopped, and an unchanged file is not opened again.
@@ -16,10 +16,13 @@ use serde::Serialize;
 
 mod claude;
 mod codex;
+mod pi;
+
+pub use pi::sessions_dir as pi_sessions_dir;
 
 /// The longest history a client can ask for.
 pub const MAX_DAYS: u32 = 90;
-/// Folders below a transcript root that are searched. Both agents nest less.
+/// Folders below a transcript root that are searched. Every agent nests less.
 const MAX_DEPTH: usize = 6;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
@@ -27,6 +30,7 @@ const MAX_DEPTH: usize = 6;
 pub enum TranscriptAgent {
     Claude,
     Codex,
+    Pi,
 }
 
 /// Token counts. The four never overlap: cached tokens are not in `input`.
@@ -108,6 +112,7 @@ struct Transcript {
     seen: Option<(u64, SystemTime)>,
     requests: Vec<Request>,
     codex: codex::State,
+    pi: pi::State,
 }
 
 /// Where an agent keeps its transcripts.
@@ -209,6 +214,7 @@ impl Transcript {
             match agent {
                 TranscriptAgent::Claude => claude::read_line(text, &mut self.requests),
                 TranscriptAgent::Codex => self.codex.read_line(text, &mut self.requests),
+                TranscriptAgent::Pi => self.pi.read_line(text, &mut self.requests),
             }
         }
         self.seen = seen;
@@ -283,8 +289,8 @@ type Read<'a> = &'a (TranscriptAgent, Transcript);
 type Counted = (DateTime<Utc>, Arc<str>, Tokens);
 
 /// Sum the requests of the days `day_of` accepts. A copied request counts once,
-/// where it was first made: a resumed Claude chat and a forked Codex thread start
-/// with a copy of the chat they came from.
+/// where it was first made: a resumed Claude chat, a forked Codex thread and a
+/// forked Pi session start with a copy of the chat they came from.
 fn sum<'a>(
     transcripts: impl Iterator<Item = Read<'a>>,
     day_of: impl Fn(DateTime<Utc>) -> Option<NaiveDate>,
@@ -296,8 +302,9 @@ fn sum<'a>(
             *total = total.plus(tokens);
         }
     };
-    // Claude names each request, so a name is one request wherever it is written.
-    let mut replies: HashMap<u64, Counted> = HashMap::new();
+    // Claude and Pi name each request, so a name is one request wherever it is
+    // written.
+    let mut replies: HashMap<(TranscriptAgent, u64), Counted> = HashMap::new();
     let mut threads: Vec<&Transcript> = Vec::new();
     for (agent, transcript) in transcripts {
         if *agent == TranscriptAgent::Codex {
@@ -311,7 +318,7 @@ fn sum<'a>(
             };
             // Each line of one reply carries the counts so far.
             replies
-                .entry(key)
+                .entry((*agent, key))
                 .and_modify(|(at, _, tokens)| {
                     *at = (*at).min(request.at);
                     *tokens = tokens.max(request.tokens);
@@ -319,8 +326,8 @@ fn sum<'a>(
                 .or_insert_with(|| (request.at, Arc::clone(&request.model), request.tokens));
         }
     }
-    for (at, model, tokens) in replies.values() {
-        add(TranscriptAgent::Claude, *at, model, *tokens);
+    for ((agent, _), (at, model, tokens)) in &replies {
+        add(*agent, *at, model, *tokens);
     }
     codex::count_threads(&threads, |request| {
         add(

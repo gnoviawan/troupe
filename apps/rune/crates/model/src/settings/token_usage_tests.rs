@@ -61,3 +61,13 @@ fn today_is_the_date_of_the_readers_clock() {
     assert_eq!(today(noon, 14 * 60), last_day() + 86_400_000.0);
     assert_eq!(today(last_day() + 3_600_000.0, -300), last_day() - 86_400_000.0);
 }
+
+#[test]
+fn pi_rows_count_under_pi() {
+    let row = |agent: &str, n: u64| json!({ "day": "2026-12-31", "agent": agent, "model": "gpt", "input": n, "output": 0 });
+    let history = History::from_value(&json!({ "until": "2026-12-31", "rows": [row("pi", 8), row("codex", 5), row("pi", 2)] })).unwrap();
+    let week = history.range(PERIODS[0], last_day());
+    assert_eq!(week.total.total(), 15.0);
+    let seen: Vec<_> = week.models.iter().map(|m| (m.agent.id(), m.agent.heading(), m.total)).collect();
+    assert_eq!(seen, [("pi", "Pi", 10.0), ("codex", "Codex", 5.0)], "one model of two agents is two rows");
+}

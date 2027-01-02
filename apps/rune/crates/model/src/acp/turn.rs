@@ -383,6 +383,7 @@ impl State {
             }
             self.last_error_after_stop(session_id, &event.stop_reason);
             self.opencode_turn_ended(&event, event_seq, fx);
+            self.note_ended_turn(&event, fx);
             if let Some(session) = self.sessions.get_mut(session_id) {
                 session.opencode_notice = None;
             }

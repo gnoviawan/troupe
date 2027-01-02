@@ -340,6 +340,7 @@ impl State {
                 PickFor::Profile(id) => self.subagent_retry_models(id),
                 PickFor::Teammate(_) | PickFor::Hire | PickFor::Looks(_) => self.teammate_retry_models(of),
             },
+            SelectorAct::Guide(act) => self.install_guide_act(act),
             SelectorAct::RefreshModels
             | SelectorAct::OpenSetup(_)
             | SelectorAct::SetupBack

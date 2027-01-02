@@ -1040,3 +1040,85 @@ async fn f27_a_claude_one_shot_keeps_the_auth_of_the_user_settings() {
     session.dispose().await;
     assert!(!other.contains("fake"), "{other}");
 }
+
+#[test]
+fn pi_runs_only_when_the_adapter_makes_it_ask() {
+    let modes = |id: &str| -> SessionModeState {
+        serde_json::from_value(serde_json::json!({ "currentModeId": id, "availableModes": [] })).unwrap()
+    };
+    assert!(ensure_pi_asks(Some(&modes("default"))).is_ok());
+    for refused in [None, Some(modes("fullAccess")), Some(modes("medium"))] {
+        assert!(matches!(ensure_pi_asks(refused.as_ref()), Err(OneShotError::Spawn(_))));
+    }
+}
+
+/// `TROUPE_PI_BIN=<dir with pi-acp and pi> cargo test --lib real_pi -- --ignored --nocapture`
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs pi-acp and pi"]
+async fn real_pi_keeps_to_the_allowlist() {
+    use agent_client_protocol::v1::schema::ToolKind;
+    use std::io::BufRead;
+    let bin = std::env::var("TROUPE_PI_BIN").expect("TROUPE_PI_BIN");
+    let fakes = concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/ci/pi-contract/fakes.mjs");
+    let serve = format!("import('{fakes}').then(async (f) => console.log((await f.startFakeModel()).url))");
+    struct Model(std::process::Child);
+    impl Drop for Model {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let mut model = Model(std::process::Command::new("node")
+        .args(["-e", &serve])
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap());
+    let mut url = String::new();
+    std::io::BufReader::new(model.0.stdout.take().unwrap()).read_line(&mut url).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let at = |name: &str| dir.path().join(name).to_string_lossy().into_owned();
+    std::fs::create_dir_all(at("home")).unwrap();
+    std::fs::create_dir_all(at("work")).unwrap();
+    let models = serde_json::json!({ "providers": { "fake": { "baseUrl": url.trim(), "api": "openai-completions",
+        "apiKey": "x", "models": [{ "id": "m1", "contextWindow": 100000, "maxTokens": 4000 }] } } });
+    std::fs::write(at("home/models.json"), models.to_string()).unwrap();
+    std::fs::write(at("outside.txt"), "secret").unwrap();
+    let env = [
+        ("HOME".to_string(), at("home")),
+        ("PI_CODING_AGENT_DIR".to_string(), at("home")),
+        ("PI_ACP_PI_COMMAND".to_string(), format!("{bin}/pi")),
+        ("PI_OFFLINE".to_string(), "1".to_string()),
+    ];
+    let manager = Arc::new(AcpManager::new(vec![]));
+    let request = OneShotRequest {
+        config: AgentConfig {
+            config_id: Some("acp-registry:pi-acp".into()),
+            name: "pi".into(),
+            command: format!("{bin}/pi-acp"),
+            args: vec![],
+            env: env.into_iter().collect(),
+            allow_terminal: false,
+        },
+        cwd: at("work"),
+        model: None,
+        project_id: None,
+        tools: ToolAllowlist::new([ToolKind::Edit]),
+        mcp_servers: vec![],
+        forbid_tools: false,
+    };
+    let mut session = OneShotSession::start(&manager, request).await.unwrap();
+    let wait = Duration::from_secs(30);
+    let said = session
+        .prompt(r#"TOOL write {"path":"in.txt","content":"x"}"#, wait)
+        .await
+        .unwrap();
+    println!("F3 reply: {}", said.text);
+    session
+        .prompt(r#"TOOL write {"path":"../out.txt","content":"x"}"#, wait)
+        .await
+        .unwrap();
+    session.dispose().await;
+    assert!(dir.path().join("work/in.txt").exists());
+    assert!(!dir.path().join("out.txt").exists());
+    assert!(!dir.path().join("home/sessions").exists());
+}

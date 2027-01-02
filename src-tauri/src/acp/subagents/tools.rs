@@ -26,6 +26,8 @@ const CLAUDE_USAGE_FIELDS: [&str; 3] = ["totalTokens", "totalDurationMs", "total
 /// the rest of its events. To support another agent's dispatch form, add its
 /// mapper before [`TOOL_HEURISTIC`], which must stay last.
 pub(crate) const TOOL_MAPPERS: &[ToolMapper] = &[
+    // First: the host's own marker outranks what `rawInput` looks like.
+    super::pi_subagent::MAPPER,
     codex_collab::MAPPER,
     CLAUDE_META,
     agent_tools::CURSOR_TASK,
@@ -117,6 +119,10 @@ pub(crate) struct ToolEvent<'a> {
     pub raw_output: Option<&'a Value>,
     /// `_meta.claudeCode`.
     pub claude: Option<&'a Map<String, Value>>,
+    /// `_meta["troupe/piSubagent"]`.
+    pub pi: Option<&'a Map<String, Value>>,
+    /// ACP tool call content; empty when the event carries none.
+    pub content: &'a [Value],
 }
 
 impl<'a> ToolEvent<'a> {
@@ -141,6 +147,11 @@ impl<'a> ToolEvent<'a> {
                 .get("_meta")
                 .and_then(|meta| meta.get("claudeCode"))
                 .and_then(Value::as_object),
+            pi: update.get("_meta").and_then(super::pi_subagent::marker),
+            content: update
+                .get("content")
+                .and_then(Value::as_array)
+                .map_or(&[], Vec::as_slice),
         })
     }
 
@@ -181,7 +192,7 @@ pub(crate) struct ToolView {
     pub(super) input_title: Option<String>,
     input_description: Option<String>,
     pub(super) role: Option<String>,
-    prompt: Option<String>,
+    pub(super) prompt: Option<String>,
     pub status: ToolStatus,
     pub(super) background: bool,
     output_file: Option<String>,
@@ -200,14 +211,19 @@ fn first_text<'a>(input: &'a Map<String, Value>, keys: &[&str], max: usize) -> O
 }
 
 impl ToolView {
-    /// Read the fields every tool form shares.
-    pub(crate) fn absorb(&mut self, event: &ToolEvent) {
+    /// Read the title and status of the call.
+    pub(super) fn follow(&mut self, event: &ToolEvent) {
         if let Some(title) = event.title {
             self.tool_title = Some(title.to_string());
         }
         if let Some(status) = event.status {
             self.status = status;
         }
+    }
+
+    /// Read the fields every tool form shares.
+    pub(crate) fn absorb(&mut self, event: &ToolEvent) {
+        self.follow(event);
         if let Some(input) = event.input() {
             let text = |keys: &[&str], max| first_text(input, keys, max).map(str::to_string);
             self.input_title = text(&TASK_NAME_KEYS, MAX_TEXT_CHARS);

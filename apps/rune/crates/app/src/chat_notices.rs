@@ -168,9 +168,12 @@ pub(crate) fn error_notice(s: &State, t: &'static Tokens, session_id: &str, phon
         }),
     };
     let signed = session_id.to_owned();
-    let sign_in = (member.is_none() && s.chat_offers_sign_in(session_id)).then(|| {
+    let offers = member.is_none() && (s.chat_offers_sign_in(session_id) || s.chat_offers_terminal_sign_in(session_id));
+    let sign_in = offers.then(|| {
         Box::new(move |s: &mut State| {
-            s.recover_chat_sign_in(&signed);
+            if !s.recover_chat_sign_in(&signed) {
+                s.chat_terminal_sign_in_begin(&signed);
+            }
         }) as Box<dyn Fn(&mut State)>
     });
     Some(ui::chat::notice::error_notice_with(t, spec, actions, sign_in))

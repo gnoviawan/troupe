@@ -83,12 +83,17 @@ pub(crate) fn has_accounts(agent_id: &str) -> bool {
 impl State {
     /// The step opened: a fresh catalog and every account list.
     pub(crate) fn onboarding_agents_opened(&mut self) {
-        self.onboarding_check_agents();
+        self.refresh_acp_catalog();
+        self.onboarding_agents_checking();
     }
 
     /// "Check again" (`recheck` and `signIn.reload`).
     pub(crate) fn onboarding_check_agents(&mut self) {
-        self.refresh_acp_catalog();
+        self.recheck_acp_catalog();
+        self.onboarding_agents_checking();
+    }
+
+    fn onboarding_agents_checking(&mut self) {
         self.first_run.agents_step.checking = self.session.composer.selector.acp_catalog_asked;
         for p in Provider::ALL {
             let unread = self.account_group(p).snapshot.is_none();
@@ -285,7 +290,7 @@ impl State {
         match result {
             Ok(_) => {
                 log::info!("[onboarding] An agent installed");
-                self.onboarding_check_agents();
+                self.onboarding_agents_opened();
             }
             Err(e) => {
                 log::warn!("[onboarding] An agent install failed");
@@ -373,7 +378,22 @@ fn agent_row(s: &State, t: &'static Tokens, entry: &SupportedEntry, chosen: bool
         .fill(if chosen { c.foreground.alpha(0.03) } else { c.card })
         .border(1.0, if chosen { c.foreground.alpha(0.12) } else { c.border })
         .child(row().w_full().min_h(56.0).flex_wrap().px(12.0).py(10.0).gap(12.0).items_center().child(lead).child(end));
-    if s.first_run.agents_step.guides.contains(&entry.id) && status == rules::Status::ManualInstall {
+    let open = s.first_run.agents_step.guides.contains(&entry.id) && status == rules::Status::ManualInstall;
+    if let Some(guide) = model::selector::entries::install_guide(entry).filter(|_| open) {
+        let actions = ui::composer::selector::setup::guide_actions(t, &format!("onboarding-guide-{}", entry.id), guide, phone, false, |s: &mut State, act, _: &mut Tx| s.install_guide_act(act));
+        card = card.child(
+            col()
+                .w_full()
+                .gap(8.0)
+                .pt(12.0)
+                .pb(12.0)
+                .pr(12.0)
+                .pl(if phone { 12.0 } else { 56.0 })
+                .border_sides([1.0, 0.0, 0.0, 0.0], c.border.alpha(0.6))
+                .child(text(rules::manual_guide(entry, None)).key("guide").font(TEXT_XS).color(c.muted_foreground).wrap().w_full().selectable(true))
+                .child(actions),
+        );
+    } else if open {
         let command = rules::manual_command(entry, s.session.composer.selector.acp_catalog.as_ref());
         card = card.child(
             text(rules::manual_guide(entry, command.as_deref()))

@@ -492,7 +492,7 @@ fn foot<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Hooks<S>, layer: &m
     let ring = spec.usage.as_ref().filter(|u| u.shown());
     let mode = shown_mode(spec).filter(|_| !spec.narrow);
     let model = model_size(spec);
-    let connects = !phone && !matches!(spec.foot, Foot::Member { .. });
+    let connects = !phone && spec.connectors.shown() && !matches!(spec.foot, Foot::Member { .. });
     let quiet_mode = mode.map(super::controls::mode_words).filter(|(_, danger)| !danger);
     let alone = [
         ring.map(super::controls::ring_width),

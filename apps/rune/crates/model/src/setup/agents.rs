@@ -6,6 +6,7 @@
 
 use serde_json::Value;
 
+use crate::selector::entries::install_guide;
 use crate::selector::{AgentStatus, SupportedEntry};
 use crate::settings::agents::{Derived, RegistryAgent, derive_agent_config, is_custom, platform_arch};
 
@@ -207,6 +208,7 @@ pub fn detail(entry: &SupportedEntry, status: Status) -> String {
             "Troupe installs it with npm".to_owned()
         }
         Status::Installable => "Troupe downloads and installs it".to_owned(),
+        Status::ManualInstall if let Some(guide) = install_guide(entry) => guide.detail.to_owned(),
         Status::ManualInstall => "Install it yourself, then check again".to_owned(),
         Status::NeedsRuntime(runtime) => format!("Install {}, then restart Troupe", runtime.name()),
         Status::Unavailable => "Not offered for this system".to_owned(),
@@ -226,9 +228,13 @@ pub fn manual_command(entry: &SupportedEntry, catalog: Option<&Value>) -> Option
     }
 }
 
-/// `manualInstallGuide`: the text "How to install" opens. Claude's own reason wins.
+/// `manualInstallGuide`: the text "How to install" opens. Claude's own reason wins, and Pi's
+/// says how to install its CLI.
 #[must_use]
 pub fn manual_guide(entry: &SupportedEntry, command: Option<&str>) -> String {
+    if let Some(guide) = install_guide(entry) {
+        return guide.text.to_owned();
+    }
     if entry.id == "claude-acp"
         && let Some(reason) = &entry.unavailable_reason
     {

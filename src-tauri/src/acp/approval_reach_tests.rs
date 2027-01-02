@@ -309,7 +309,7 @@ fn a_move_to_an_agent_that_never_asks_asks_less_with_its_start_mode_named() {
 }
 
 /// What only the agent itself says is enough to pick a mode, not to tell the
-/// user that it asks first. So it is with Cline, whose sub-agents never ask.
+/// user that it asks first. So it is with Cline and Pi, whose sub-agents never ask.
 #[test]
 fn an_agents_own_word_is_told_apart_from_what_its_source_shows() {
     for (agent, mode, shown) in [
@@ -317,6 +317,7 @@ fn an_agents_own_word_is_told_apart_from_what_its_source_shows() {
         ("kilo", "ask", true), ("nca", "plan", true),
         (CLAUDE, "default", false), (CLAUDE, "dontAsk", false), (ANTIGRAVITY, "default", false),
         (CURSOR, "ask", false), (DEVIN, "ask", false), ("someone", "default", false),
+        ("pi-acp", "default", false),
     ] {
         let rating = rating(agent, mode).unwrap();
         assert_eq!((rating.reach, rating.shown), (ASKS, shown), "{agent} {mode}");
@@ -444,4 +445,17 @@ fn leaving_the_mode_to_codex_may_never_ask_but_its_default_stays_open() {
     assert_eq!(start_baseline(CODEX), SELF_REVIEW);
     assert!(!setup_asks_less(None, setup(CODEX, Some("agent"))));
     assert!(setup_asks_less(None, setup(CODEX, Some("permission-profile:team"))));
+}
+
+#[test]
+fn pi_asks_only_in_the_modes_of_its_adapter() {
+    assert_eq!(mode_reach_on("acp-registry:pi-acp", "default"), ASKS);
+    assert_eq!(mode_reach_on("pi-acp", "acceptEdits"), PARTLY);
+    assert_eq!(mode_reach_on("pi-acp", "fullAccess"), NEVER_ASKS);
+    // A thinking level from before.
+    assert_eq!(mode_reach_on("pi-acp", "medium"), NEVER_ASKS);
+    assert_eq!(start_reach("pi-acp"), Some(NEVER_ASKS));
+    assert_eq!(unset_mode("pi-acp"), Some("default"));
+    assert!(mode_surely_stricter("pi-acp", "default", "fullAccess"));
+    assert!(!mode_surely_stricter("pi-acp", "default", "medium"));
 }

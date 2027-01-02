@@ -427,3 +427,43 @@ fn back_is_off_while_the_landing_waits_for_its_save() {
     assert!(!rt.state.onboarding_shown());
     assert_eq!(rt.state.session.composer.picked.as_deref(), Some("acp-registry:codex-acp"));
 }
+
+const PI_COMMAND: &str = "npm install -g --ignore-scripts @earendil-works/pi-coding-agent";
+
+fn pi_catalog(status: &str) -> Value {
+    json!({ "host": { "os": "linux", "arch": "x86_64", "runtimes": {} }, "agents": [
+        { "id": "pi-acp", "name": "pi ACP", "version": "0.0.36", "status": status, "distribution": { "npx": { "package": "pi-acp@0.0.36" } } }
+    ]})
+}
+
+#[test]
+fn pi_without_its_cli_shows_how_to_install_it_and_checks_again() {
+    let mut s = on_agents_step();
+    s.session.host = Some(crate::host::Host::quiet());
+    s.acp_catalog_fetched(Ok(pi_catalog("manual-install")));
+    let mut rt = runtime(s);
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    assert!(shows(&rt, "Needs Pi 0.99 or later"));
+    assert!(!present(&rt, "onboarding-guide-pi-acp"));
+    crate::tests::tap_settled(&mut rt, "onboarding-agent-action-pi-acp");
+    assert!(texts(&rt).iter().any(|t| t.contains(PI_COMMAND) && t.contains("https://pi.dev")));
+    tap(&mut rt, "onboarding-guide-pi-acp-copy");
+    assert_eq!(clipboard.text().as_deref().map(String::as_str), Some(PI_COMMAND));
+    tap(&mut rt, "onboarding-guide-pi-acp-link");
+    assert!(rt.take_url_requests().iter().any(|url| url.starts_with("https://pi.dev")));
+    rt.update_if(|s, _| {
+        s.session.sync.sent.clear();
+        true
+    });
+    tap(&mut rt, "onboarding-check-again");
+    assert!(rt.state.session.sync.sent.iter().any(|c| matches!(c, Command::Call { kind: WsRequestType::ListAcpCatalog, payload, .. } if *payload == json!({ "refresh": true }))));
+    assert!(rt.state.first_run.agents_step.checking);
+    rt.update_if(|s, _| {
+        s.acp_catalog_fetched(Ok(pi_catalog("ready")));
+        true
+    });
+    rt.frame(0.05);
+    assert!(shows(&rt, "Continue with pi ACP"));
+    assert!(!present(&rt, "onboarding-guide-pi-acp"));
+}

@@ -228,7 +228,7 @@ pub(super) fn media_update(session: &str, call: &str, content: Value) -> Value {
 
 /// The skills and the user's words of a prompt the composer framed as
 /// `# Agent Skills\n\nname: path\n\n---\n\nwords`.
-fn framed_skills(prompt: &str) -> Option<(Vec<(&str, &str)>, &str)> {
+pub(super) fn framed_skills(prompt: &str) -> Option<(Vec<(&str, &str)>, &str)> {
     let body = prompt.strip_prefix("# Agent Skills\n\n")?;
     let (header, words) = body.split_once("\n\n---\n\n").unwrap_or((body, ""));
     let skills = header
@@ -284,8 +284,8 @@ pub(super) fn native_skills(
                 .get_key_value(name)
                 .filter(|_| cursor_reads(path))
                 .map(|(command, _)| command.as_str()),
-            // `codex_skills` sends Codex's own mentions.
-            Vendor::Codex => None,
+            // `codex_skills` and `pi_wire` send these agents' own mentions.
+            Vendor::Codex | Vendor::Pi => None,
         };
         match known {
             Some(command) => native.push(format!("/{command}")),

@@ -28,10 +28,18 @@ mod grok_modes;
 mod grok_tools;
 pub(crate) mod installed;
 pub(crate) mod opencode;
+mod pi;
+mod pi_ask;
+mod pi_bridge;
+mod pi_setup;
+mod pi_wire;
 mod shared;
 pub(crate) mod trust;
 
 use crate::acp::config::AgentConfig;
+pub(crate) use pi::{launches as launches_pi, MARK as PI_MARK, NO_MCP_KEY};
+pub(crate) use pi_bridge::{Heard, Inbox};
+pub(crate) use pi_wire::BUILTIN as PI_COMMANDS;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Vendor {
@@ -39,6 +47,7 @@ pub(crate) enum Vendor {
     Grok,
     OpenCode,
     Codex,
+    Pi,
 }
 
 fn program_name(command: &str) -> String {
@@ -58,6 +67,9 @@ impl Vendor {
             Some("acp-registry:cursor") => return Some(Self::Cursor),
             Some("acp-registry:grok-build") => return Some(Self::Grok),
             _ => {}
+        }
+        if pi::launches(config) {
+            return Some(Self::Pi);
         }
         if codex::launches(config) {
             return Some(Self::Codex);
@@ -91,6 +103,7 @@ impl Vendor {
             Self::Grok => "grok",
             Self::OpenCode => "opencode",
             Self::Codex => "codex",
+            Self::Pi => "pi",
         }
     }
 }
@@ -133,13 +146,18 @@ impl Setup {
         self
     }
 
+    /// Whether the adapter sends `session_trace::SIGNAL`s.
+    pub(crate) fn signals(&self) -> bool {
+        self.vendor == Vendor::Pi
+    }
+
     /// The sinks the browser shim reports to.
     #[cfg(unix)]
     pub(crate) fn shim_sinks(
         &self,
         sinks: &[Arc<dyn crate::web::EventSink>],
     ) -> Vec<Arc<dyn crate::web::EventSink>> {
-        if self.vendor == Vendor::Codex {
+        if matches!(self.vendor, Vendor::Codex | Vendor::Pi) {
             return sinks.to_vec();
         }
         self.shim.0.lock().sinks = sinks.to_vec();
@@ -179,7 +197,7 @@ impl Setup {
                 {
                     set("GROK_DISABLE_AUTOUPDATER", "1");
                 }
-                Vendor::Grok | Vendor::OpenCode | Vendor::Codex => {}
+                Vendor::Grok | Vendor::OpenCode | Vendor::Codex | Vendor::Pi => {}
             }
             if self.vendor == Vendor::Cursor && installed::is_managed(&stdio.command, &stdio.args) {
                 cursor::insert_flags(&mut stdio.args, &["--disable-auto-update".to_string()]);
@@ -197,6 +215,14 @@ impl Setup {
                 },
             ))),
             Vendor::Codex => Side::Codex(Box::new(codex::Codex::start(server))),
+            Vendor::Pi => {
+                let role = match (self.headless, matches!(self.launch.role, opencode::Role::Orchestrated)) {
+                    (true, _) => pi::Role::Headless,
+                    (_, true) => pi::Role::Child,
+                    _ => pi::Role::Chat,
+                };
+                Side::Pi(Box::new(pi::Pi::start(server, role)))
+            }
         };
         Adapter {
             core: Core {
@@ -544,6 +570,7 @@ enum Side {
     Grok(Box<grok::Grok>),
     OpenCode(Box<opencode::OpenCode>),
     Codex(Box<codex::Codex>),
+    Pi(Box<pi::Pi>),
 }
 
 pub(crate) struct Adapter {
@@ -556,11 +583,26 @@ fn is_open(method: &str) -> bool {
 }
 
 impl Adapter {
+    /// What reaches the adapter beside the agent's output.
+    pub(crate) fn inbox(&mut self) -> Option<Inbox> {
+        match &mut self.side {
+            Side::Pi(side) => side.inbox(),
+            _ => None,
+        }
+    }
+
     /// When [`Self::tick`] is due.
     pub(crate) fn deadline(&self) -> Option<std::time::Instant> {
         match &self.side {
             Side::OpenCode(side) => side.deadline(),
             _ => None,
+        }
+    }
+
+    pub(crate) fn heard(&mut self, heard: Heard) -> Out {
+        match &mut self.side {
+            Side::Pi(side) => side.heard(heard),
+            _ => Out::default(),
         }
     }
 
@@ -609,6 +651,9 @@ impl Adapter {
 
     fn host_frame(&mut self, mut frame: Value) -> Out {
         if let Side::Codex(side) = &mut self.side {
+            return side.host_sent(frame);
+        }
+        if let Side::Pi(side) = &mut self.side {
             return side.host_sent(frame);
         }
         let mut out = Out::default();
@@ -683,13 +728,16 @@ impl Adapter {
             Side::Cursor(side) => side.host_sent(&mut self.core, &mut out, &method, frame),
             Side::Grok(side) => side.host_sent(&mut self.core, &mut out, &method, frame),
             Side::OpenCode(side) => side.host_sent(&mut self.core, &mut out, &method, frame),
-            Side::Codex(_) => out.agent.push(frame),
+            Side::Codex(_) | Side::Pi(_) => out.agent.push(frame),
         }
         out
     }
 
     fn agent_frame(&mut self, frame: Value) -> Out {
         if let Side::Codex(side) = &mut self.side {
+            return side.agent_sent(frame);
+        }
+        if let Side::Pi(side) = &mut self.side {
             return side.agent_sent(frame);
         }
         let mut out = Out::default();
@@ -705,7 +753,7 @@ impl Adapter {
                         Side::Cursor(side) => side.own_reply(&mut self.core, &mut out, frame),
                         Side::Grok(side) => side.own_reply(&mut self.core, &mut out, frame),
                         Side::OpenCode(side) => side.own_reply(&mut self.core, &mut out, frame),
-                        Side::Codex(_) => out.host.push(frame),
+                        Side::Codex(_) | Side::Pi(_) => out.host.push(frame),
                     }
                     return out;
                 };
@@ -734,7 +782,7 @@ impl Adapter {
                     Side::Cursor(side) => side.replied(&mut self.core, &mut out, sent, frame),
                     Side::Grok(side) => side.replied(&mut self.core, &mut out, sent, frame),
                     Side::OpenCode(side) => side.replied(&mut self.core, &mut out, sent, frame),
-                    Side::Codex(_) => out.host.push(frame),
+                    Side::Codex(_) | Side::Pi(_) => out.host.push(frame),
                 }
             }
             (Some(method), None) if method == "session/update" => {
@@ -771,7 +819,7 @@ impl Adapter {
                     Side::Cursor(side) => side.update(&mut self.core, &mut out, &session, frame),
                     Side::Grok(side) => side.update(&mut self.core, &mut out, &session, frame),
                     Side::OpenCode(side) => side.update(&mut self.core, &mut out, &session, frame),
-                    Side::Codex(_) => out.host.push(frame),
+                    Side::Codex(_) | Side::Pi(_) => out.host.push(frame),
                 }
             }
             (Some(method), Some(id)) => {
@@ -795,12 +843,12 @@ impl Adapter {
                     Side::OpenCode(side) => {
                         side.request(&mut self.core, &mut out, &method, id, frame);
                     }
-                    Side::Codex(_) => out.host.push(frame),
+                    Side::Codex(_) | Side::Pi(_) => out.host.push(frame),
                 }
                 self.core.origin = Value::Null;
             }
             (Some(method), None) => match &mut self.side {
-                Side::Cursor(_) | Side::Codex(_) => out.host.push(frame),
+                Side::Cursor(_) | Side::Codex(_) | Side::Pi(_) => out.host.push(frame),
                 Side::Grok(side) => side.notified(&mut self.core, &mut out, &method, frame),
                 Side::OpenCode(side) => side.notified(&mut self.core, &mut out, &method, frame),
             },
@@ -817,6 +865,7 @@ impl Side {
             Self::Grok(_) => Vendor::Grok,
             Self::OpenCode(_) => Vendor::OpenCode,
             Self::Codex(_) => Vendor::Codex,
+            Self::Pi(_) => Vendor::Pi,
         }
     }
 }
