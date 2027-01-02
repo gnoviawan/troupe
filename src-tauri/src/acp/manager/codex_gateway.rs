@@ -114,11 +114,16 @@ pub(super) fn is_codex(agent_id: &AgentId) -> bool {
 /// Declare gateway support the way codex-acp reads it. Other agents keep the
 /// default capabilities.
 pub(super) fn advertise(agent_id: &AgentId, mut initialize: UntypedMessage) -> UntypedMessage {
+    advertise_in(agent_id, &mut initialize.params);
+    initialize
+}
+
+/// [`advertise`] on the params of an `initialize`.
+pub(super) fn advertise_in(agent_id: &AgentId, params: &mut Value) {
     if !is_codex(agent_id) {
-        return initialize;
+        return;
     }
-    if let Some(auth) = initialize
-        .params
+    if let Some(auth) = params
         .pointer_mut("/clientCapabilities/auth")
         .and_then(Value::as_object_mut)
     {
@@ -127,7 +132,6 @@ pub(super) fn advertise(agent_id: &AgentId, mut initialize: UntypedMessage) -> U
             meta.insert(METHOD.to_string(), Value::Bool(true));
         }
     }
-    initialize
 }
 
 /// Give a new process the gateway remembered for its config, before anyone

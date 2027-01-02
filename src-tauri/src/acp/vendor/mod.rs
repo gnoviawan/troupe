@@ -68,6 +68,13 @@ impl Vendor {
         (grok && has("agent") && has("stdio")).then_some(Self::Grok)
     }
 
+    /// Whether the adapter can sit in front of the ACP v2 bridge. Codex's
+    /// only rewrites standard frames, one for one, and never starts the
+    /// process again.
+    pub(crate) fn takes_v2(self) -> bool {
+        self == Self::Codex
+    }
+
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Cursor => "cursor",
@@ -112,6 +119,10 @@ impl Setup {
         }
         self.shim.0.lock().sinks = sinks.to_vec();
         vec![self.shim.clone()]
+    }
+
+    pub(crate) fn takes_v2(&self) -> bool {
+        self.vendor.takes_v2()
     }
 
     /// Adjust the launch environment and return the adapter.

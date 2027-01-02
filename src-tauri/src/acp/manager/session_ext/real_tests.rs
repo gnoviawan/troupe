@@ -349,3 +349,56 @@ async fn real_codex_adapter() {
     );
     r.h.end().await;
 }
+
+/// The same extensions through the ACP v2 bridge.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs TROUPE_CODEX_ACP pointing at a codex-acp binary"]
+async fn real_codex_adapter_on_v2() {
+    let binary = std::env::var("TROUPE_CODEX_ACP").expect("TROUPE_CODEX_ACP");
+    let h = Host::new(false).await;
+    std::fs::write(h.dir.path().join("tee.py"), TEE).unwrap();
+    std::fs::create_dir(h.dir.path().join("home")).unwrap();
+    let r = Real {
+        h,
+        binary,
+        port: model().await,
+    };
+    let h = &r.h;
+    let mut config = r.config("mock");
+    config
+        .env
+        .insert(crate::acp::v2_bridge::setting::TEST_SWITCH.into(), "1".into());
+    let agent = h.acp.spawn(config).await.unwrap().agent_id;
+    assert_eq!(h.sent("initialize")[0]["params"]["protocolVersion"], 2);
+    let offered = json!(h.acp.capabilities(&agent).unwrap())["_meta"][META_KEY].clone();
+    println!("v2 negotiated: {offered}");
+    assert_eq!(offered["forkAtTurn"], true);
+
+    let foreign = r.foreign_chat(&agent).await;
+    let imported = h.import(&agent, &foreign).await;
+    println!(
+        "v2 imported: title={:?} model={:?} prompts={:?}",
+        imported.title,
+        imported.model_id,
+        h.prompts(&foreign).await
+    );
+    assert_eq!(r.count(READ_METHOD), 1);
+    assert_eq!(h.prompts(&foreign).await, ["foreign one", "foreign two"]);
+    assert!(imported.title.is_some() && imported.model_id.is_some());
+
+    let own = h.chat(&agent).await;
+    for (turn, words) in [("t1", "alpha"), ("t2", "beta"), ("t3", "gamma")] {
+        h.say(&agent, &own, turn, words).await;
+    }
+    let whole = h.fork(&agent, &own, ForkAt::Whole).await.unwrap().metadata;
+    assert_eq!(h.prompts(&whole.session_id).await, ["alpha", "beta", "gamma"]);
+    h.acp.close_session(&agent, own.clone()).await.unwrap();
+    let cut = h
+        .fork(&agent, &own, ForkAt::AfterTurn("turn:t2".into()))
+        .await
+        .unwrap()
+        .metadata;
+    println!("v2 fork after t2: {:?}", h.prompts(&cut.session_id).await);
+    assert_eq!(h.prompts(&cut.session_id).await, ["alpha", "beta"]);
+    r.h.end().await;
+}

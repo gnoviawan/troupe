@@ -109,6 +109,8 @@ export interface AppSettings {
    * `$TERMUL_AGENT_IDLE_REAP_SECS` or the 30-minute default. The env var
    * wins over this value. */
   agentIdleWindowSecs: number | null
+  /** Config ids of the agents the host offers ACP v2 to. Absent: none. */
+  acpV2Agents?: string[]
   /**
    * OS/web notification when a terminal tab that was producing output for a
    * long stretch (typically an in-terminal AI harness) goes idle (GH-645).

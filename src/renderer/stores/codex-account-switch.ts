@@ -28,7 +28,7 @@ import {
   isBackgroundWorkBlock,
   lastOwnUserPromptBlocks,
   renewAgentCredentials,
-  runsCurrentLaunch,
+  runsCurrentAccount,
   switchBlockedReason,
   useAcpStore
 } from '@/stores/acp-store'
@@ -59,7 +59,7 @@ export function isCodexSession(state: AcpState, sessionId: string): boolean {
 
 export function runsProjectAccount(state: AcpState, sessionId: string): boolean {
   const session = state.sessions[sessionId]
-  return runsCurrentLaunch(
+  return runsCurrentAccount(
     state,
     session.agentId,
     CODEX_AGENT_CONFIG_ID,

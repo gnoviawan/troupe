@@ -78,14 +78,11 @@ pub(super) async fn run_command_loop(
     // wedge `acp_spawn_agent` forever (H1). On timeout we report the failure
     // and return; returning ends `main_fn`, which tears the connection down and
     // kills the child via the SDK's `ChildGuard`.
-    let init_request = InitializeRequest::new(ProtocolVersion::V1)
-        .client_capabilities(client::client_capabilities(allow_terminal))
-        .client_info(Implementation::new("troupe", env!("CARGO_PKG_VERSION")).title("Troupe"));
     if profile.native_subagents {
         log::info!("[acp] agent {agent_id}: advertising native subagent sessions");
     }
     log::info!("[acp] agent {agent_id}: advertising prompt suggestions");
-    let init_message = match super::session_ext::with_cursors(initialize_message(&init_request, profile.native_subagents), &driver_state) {
+    let init_message = match super::session_ext::with_cursors(host_initialize(allow_terminal, profile.native_subagents), &driver_state) {
         Ok(message) => super::codex_gateway::advertise(&agent_id, message),
         Err(error) => {
             let _ = init_tx.send(Err(InitFailure {
@@ -2488,6 +2485,17 @@ pub(super) fn send_reply<T>(slot: &ReplySlot<T>, value: Result<T, String>) {
     if let Some(tx) = slot.lock().take() {
         let _ = tx.send(value);
     }
+}
+
+/// The `initialize` every agent gets.
+pub(super) fn host_initialize(
+    allow_terminal: bool,
+    native_subagents: bool,
+) -> Result<UntypedMessage, String> {
+    let request = InitializeRequest::new(ProtocolVersion::V1)
+        .client_capabilities(client::client_capabilities(allow_terminal))
+        .client_info(Implementation::new("troupe", env!("CARGO_PKG_VERSION")).title("Troupe"));
+    initialize_message(&request, native_subagents)
 }
 
 /// Typed initialize plus the capabilities set as raw JSON: Codex gateway
