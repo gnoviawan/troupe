@@ -20,10 +20,7 @@ use crate::acp::config::{AgentConfig, AgentId, SessionId};
 use crate::acp::events;
 use crate::web::EventSink;
 
-/// Event name: a running Claude agent reported new plan limits
-/// (`{ usage: ClaudeAccountUsage }`), or lost its login
-/// (`{ invalidated: accountId }`). Agent-level (`sid = None`).
-pub(crate) const EVENT_CLAUDE_USAGE_UPDATE: &str = "acp:claude_usage_update";
+pub(crate) use crate::acp::events::EVENT_CLAUDE_USAGE_UPDATE;
 
 const AUTH_METHOD: &str = "auth/status_update";
 const LEGACY_AUTH_METHOD: &str = "_auth/status_update";
