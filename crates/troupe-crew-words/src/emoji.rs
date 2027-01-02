@@ -11,6 +11,8 @@ use std::ops::RangeInclusive;
 const JOINER: char = '\u{200D}';
 /// Asks for the picture of what can also be drawn as a letter.
 const AS_PICTURE: char = '\u{FE0F}';
+/// Asks for the letter.
+const AS_LETTER: char = '\u{FE0E}';
 const SKIN: RangeInclusive<char> = '\u{1F3FB}'..='\u{1F3FF}';
 /// The longest that exists, a family, has four.
 const MOST_JOINED: usize = 4;
@@ -38,6 +40,18 @@ pub fn one(text: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// How much at the start of `text` is drawn as emoji, in bytes. Flags count here too, and nothing that
+/// is a letter or a digit.
+pub(crate) fn drawn(text: &str) -> usize {
+    let is_flag = |c: char| {
+        matches!(c, '\u{1F38C}' | '\u{1F3C1}' | '\u{1F3F3}'..='\u{1F3F4}' | '\u{1F6A9}'
+            | '\u{1F1E6}'..='\u{1F1FF}' | '\u{E0020}'..='\u{E007F}')
+    };
+    let is_sign = |c: char| matches!(c, JOINER | AS_PICTURE | AS_LETTER) || SKIN.contains(&c);
+    let is_drawn = |c: char| is_picture(c) || is_sign(c) || is_flag(c);
+    text.find(|c| !is_drawn(c)).unwrap_or(text.len())
 }
 
 fn is_picture(c: char) -> bool {

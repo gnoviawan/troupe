@@ -62,6 +62,7 @@ fn who_comes_later_reads_who_answered_and_the_lead_that_it_may_pass() {
 fn who_is_asked_by_name_may_react_and_still_has_to_answer() {
     let told = may_react();
     assert!(told.contains(SIGN) && told.contains("Most messages need none."));
+    assert!(told.contains("write the sign on its own before you begin to work"));
     assert!(told.ends_with("You still have to answer in words."));
 }
 
@@ -74,6 +75,10 @@ fn a_question_is_known_by_its_mark() {
         "Really?!",
         "谁有钥匙？",
         "من لديه المفاتيح؟",
+        "部署好了吗？谢谢",
+        "ok?thanks",
+        "See https://shop.id/list?page=2, ok?thanks",
+        "Is it https://shop.id/list?",
         "> Two are left.\n\nStill?",
     ] {
         assert!(asks(question), "{question}");
@@ -82,6 +87,7 @@ fn a_question_is_known_by_its_mark() {
         "Thanks, all!",
         "Makasih ya 🙏",
         "See https://shop.id/list?page=2",
+        "See https://shop.id/list?new and shop.id/?utm_source=x",
         "> Who has the keys?\n\nThanks!",
         "",
     ] {

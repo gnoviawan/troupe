@@ -2542,8 +2542,10 @@ know files, and one that does shows only the files.
   [Who answers in a group](#who-answers-in-a-group). It is left out when there is none, and by
   older hosts.
 - `finishedAt` is when the turn ended, and never changes. Answers in its order stand as they came
-  in: in a group no two have the same one, and one that a client hears of later has a later one.
-  Turns that were dropped together before they began can share one. Then `seq` decides.
+  in: in a group each end has a later one than all before it, also a refusal and what a limit
+  drops. Only the turns of one message that is taken back share one, and turns that an older host
+  ended can. Then `seq` decides. After the clock of the computer went back by more than a minute,
+  new answers stand before those with the old time until the clock is past it again.
 - `ranOn: { "agentId": "acp-registry:…", "model": "…" }` is the AI and the model the member's chat
   ran on when it took the turn. It stays when the member gets another AI later. `model` is left
   out when the agent does not say it, and `ranOn` before the chat took the turn, when the AI is
@@ -2598,9 +2600,11 @@ member said anything. Of several turns of a member on one message the newest wit
 counts. A member that the message names can react too and still has to answer. Hand-offs, messages of
 routines and late work get no reaction.
 
-A reaction alone takes the message when it is that of the lead, nobody wrote anything, and the
-message has no question mark at the end of a word. Then the lead gets no second turn. It is told so,
-and decides by itself whether a thank-you or an "ok" needs words.
+A reaction alone takes the message when it is that of who led as it began, everyone else who heard
+the message passed or only reacted, and the message has no question mark outside an address or a
+quote. Then the lead gets no second turn. It is told so, and decides by itself whether a thank-you
+or an "ok" needs words. When somebody failed, was cut off by a restart or was let go, the lead gets
+its turn in any case.
 
 Members pass with the word `<pass/>` and react with the sign `<react 👍/>`. The host keeps both from
 `text` and from `live`. They stand only in the member's own transcript of the chat it has for the
