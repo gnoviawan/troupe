@@ -435,6 +435,7 @@ impl State {
             ),
         ));
         if !event.working {
+            self.end_opencode_work(&event.session_id, fx);
             self.flush_next_queued_prompt(&event.session_id, env, fx);
             // A send-now (or a steer's fallback) waiting on that work goes now,
             // as at a turn end.

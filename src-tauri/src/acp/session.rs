@@ -361,8 +361,10 @@ impl DriverState {
         turn: TurnEnd,
     ) -> Option<BackgroundCommandList> {
         let records = &self.subagent_records;
+        // OpenCode's adapter marks the shells that go on; no other call does.
+        let marked = self.opencode.on();
         self.background_commands.end_turn(session_id, turn, |call| {
-            records.get(session_id, call).is_some()
+            marked || records.get(session_id, call).is_some()
         })
     }
 

@@ -149,6 +149,8 @@ mod opencode_safety;
 mod opencode_sessions;
 mod opencode_status;
 mod opencode_turns;
+#[cfg(test)]
+mod opencode_turns_loop_tests;
 mod wire;
 mod worktree_branch;
 

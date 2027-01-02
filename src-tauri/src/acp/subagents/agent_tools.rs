@@ -8,6 +8,7 @@
 //! - OpenCode: the `task` tool, kind `think`, `rawInput {description,
 //!   prompt, subagent_type}`. Its result carries `rawOutput.metadata
 //!   {sessionId, model {providerID, modelID}, background?, jobId?}`.
+//!   OpenCode 2 names it `subagent` (`super::opencode`).
 //! - Gemini CLI: the `invoke_agent` tool, kind `think`, titled
 //!   `Delegating to agent '<name>'`, with no `rawInput`. Its content is the
 //!   subagent's final report. Only claimed on a Gemini CLI connection.
@@ -158,11 +159,12 @@ pub(crate) fn apply_cursor_task(
 }
 
 fn claims_opencode(event: &ToolEvent) -> bool {
-    event.kind == Some("think")
-        && event.input().is_some_and(|input| {
-            bounded_text(input.get("subagent_type"), MAX_TEXT_CHARS).is_some()
-                && bounded_text(input.get("prompt"), MAX_PROMPT_CHARS).is_some()
-        })
+    event.kind == Some("think") && super::opencode::claims(event)
+        || event.kind == Some("think")
+            && event.input().is_some_and(|input| {
+                bounded_text(input.get("subagent_type"), MAX_TEXT_CHARS).is_some()
+                    && bounded_text(input.get("prompt"), MAX_PROMPT_CHARS).is_some()
+            })
 }
 
 fn apply_opencode(
@@ -187,6 +189,7 @@ fn apply_opencode(
 /// metadata}` when failed. A background launch completes at launch with
 /// `metadata.background`.
 fn absorb_opencode(view: &mut ToolView, event: &ToolEvent) {
+    super::opencode::absorb(view, event);
     let Some(output) = event.raw_output.and_then(Value::as_object) else {
         return;
     };

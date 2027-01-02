@@ -749,8 +749,7 @@ pub(super) async fn drive_connection(
             host_plan_server.clone(),
             agent_id.clone(),
         )));
-    let _child_requests = profile
-        .native_subagents
+    let _child_requests = (profile.native_subagents || (opencode && !profile.headless))
         .then(|| super::child_requests::watch(&driver_state, &sinks, &agent_id));
     if super::gates::is_claude_agent_acp(&config) {
         driver_state.lock().subagent_records().set_no_native_usage();

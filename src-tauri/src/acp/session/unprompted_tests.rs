@@ -174,3 +174,13 @@ fn a_reported_end_cuts_the_quiet_period_short() {
     work.note("s1", &tool_call("d", ToolCallStatus::Pending), start);
     assert_eq!(work.next_deadline(), Some(start + UNPROMPTED_STALE));
 }
+
+#[test]
+fn an_adapter_can_hold_work_open() {
+    let mut work = UnpromptedWork::default();
+    let start = Instant::now();
+    assert!(work.hold("s", start));
+    assert!(!work.hold("s", start + UNPROMPTED_QUIET / 2));
+    assert!(work.take_quiet(start + UNPROMPTED_QUIET).is_empty());
+    assert_eq!(work.take_quiet(start + UNPROMPTED_QUIET * 2), ["s"]);
+}
