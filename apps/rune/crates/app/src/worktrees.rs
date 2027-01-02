@@ -24,6 +24,10 @@ use crate::host::Fetch;
 /// The overlay key of the New Worktree dialog.
 pub const NEW_WORKTREE: &str = "new-worktree";
 
+/// Appended to the create toast when the project switched away before creation finished, so
+/// the notice rides the same toast instead of hiding a warning behind a second one.
+const TERMINAL_NOT_OPENED: &str = " Terminal not opened: no active pane to open a terminal in. Switch to a workspace pane first.";
+
 /// What a `/worktree/*` reply is for.
 #[derive(Clone, Debug, PartialEq)]
 pub enum WorktreeFetch {
@@ -462,8 +466,11 @@ impl State {
             }
             WorktreeFetch::Create { progress } => self.worktree_created(&progress, result),
             WorktreeFetch::Symlinks { name, branch, project, path, warning } => {
-                self.worktree_symlinked(&name, &branch, warning.as_deref(), result);
-                self.open_worktree_terminal(&project, path);
+                let (kind, title, mut detail) = self.worktree_symlinked(&name, &branch, warning.as_deref(), result);
+                if !self.open_worktree_terminal(&project, path) {
+                    detail.push_str(TERMINAL_NOT_OPENED);
+                }
+                self.toasts.push(self.now, kind, title, Some(&detail));
             }
             WorktreeFetch::List { project, root, request } => {
                 if self.session.worktrees.list_reads.get(&project) == Some(&request) {
@@ -553,21 +560,23 @@ impl State {
             self.close_new_worktree();
         }
         if symlinks.is_empty() {
-            match &created.warning {
-                Some(warning) => self.toasts.push(
-                    self.now,
+            let (kind, title, mut detail) = match &created.warning {
+                Some(warning) => (
                     ToastKind::Warning,
                     "Worktree created with warnings",
-                    Some(&format!("\"{}\" created successfully on branch \"{}\". {warning}", created.name, created.branch)),
+                    format!("\"{}\" created successfully on branch \"{}\". {warning}", created.name, created.branch),
                 ),
-                None => self.toasts.push(
-                    self.now,
+                None => (
                     ToastKind::Info,
                     "Worktree created",
-                    Some(&format!("\"{}\" created successfully on branch \"{}\".", created.name, created.branch)),
+                    format!("\"{}\" created successfully on branch \"{}\".", created.name, created.branch),
                 ),
             };
-            return self.open_worktree_terminal(&project, created.path);
+            if !self.open_worktree_terminal(&project, created.path) {
+                detail.push_str(TERMINAL_NOT_OPENED);
+            }
+            self.toasts.push(self.now, kind, title, Some(&detail));
+            return;
         }
         let request = HttpRequest {
             method: Method::Post,
@@ -580,21 +589,19 @@ impl State {
         self.worktree_request(request, tag);
     }
 
-    /// Opens a terminal in a new worktree when its project is on screen.
-    fn open_worktree_terminal(&mut self, project: &str, path: String) {
+    /// Opens a terminal in a new worktree when its project is on screen. Returns whether one
+    /// opened; the caller folds the not-opened notice into its own toast so a warning is not
+    /// hidden behind a second toast in the collapsed stack.
+    fn open_worktree_terminal(&mut self, project: &str, path: String) -> bool {
         if self.active_project().map(|p| p.id.as_str()) == Some(project) {
             self.spawn_terminal_in(None, Some(path));
+            true
         } else {
-            self.toasts.push(
-                self.now,
-                ToastKind::Info,
-                "Worktree ready \u{2014} terminal not opened",
-                Some("No active pane to open a terminal in. Switch to a workspace pane first."),
-            );
+            false
         }
     }
 
-    fn worktree_symlinked(&mut self, name: &str, branch: &str, warning: Option<&str>, result: Result<Value, HttpError>) {
+    fn worktree_symlinked(&mut self, name: &str, branch: &str, warning: Option<&str>, result: Result<Value, HttpError>) -> (ToastKind, &'static str, String) {
         if let Err(e) = &result {
             log::warn!("[worktree] symlink setup failed code={}", error_code(e));
         }
@@ -621,11 +628,10 @@ impl State {
             }
             None => ("Worktree created", format!("\"{name}\" created on branch \"{branch}\". Symlink setup had issues.")),
         };
-        let (kind, title, detail) = match warning {
+        match warning {
             Some(warning) => (ToastKind::Warning, "Worktree created with warnings", format!("{detail} {warning}")),
             None => (ToastKind::Info, title, detail),
-        };
-        self.toasts.push(self.now, kind, title, Some(&detail));
+        }
     }
 
     /// The switcher's symlink setup: non-blocking (the worktree exists), but a failed request
