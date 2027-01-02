@@ -520,6 +520,7 @@ wire_enum! {
         QuestionCancelled = "question_cancelled",
         PermissionResolved = "permission_resolved",
         ElicitationRequest = "elicitation_request",
+        ElicitationCancelled = "elicitation_cancelled",
         McpInstallRequest = "mcp_install_request",
         McpInstallResolved = "mcp_install_resolved",
         McpRegistryChanged = "mcp_registry_changed",

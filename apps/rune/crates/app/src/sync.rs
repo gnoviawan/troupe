@@ -1088,6 +1088,9 @@ impl State {
                 self.replay_pending_permissions(&reply.session_id, reply.pending_permissions);
                 self.replay_pending_consents(&reply.session_id, reply.pending_consents);
                 self.replay_pending_questions(&reply.session_id, reply.pending_questions);
+                if reply.pending_elicitations.is_some() {
+                    self.session.chat.acp.note_listed_requests(&reply.session_id, reply.head_seq);
+                }
                 self.replay_pending_elicitations(&reply.session_id, reply.pending_elicitations);
             }
             Output::Snapshot(snapshot) => self.install_snapshot(snapshot),

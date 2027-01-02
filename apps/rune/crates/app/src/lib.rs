@@ -35,6 +35,8 @@ mod agent_switch_tests;
 mod quick_chat_switch_tests;
 mod answers;
 #[cfg(test)]
+mod child_requests_tests;
+#[cfg(test)]
 mod answers_tests;
 mod automation_agents;
 #[cfg(test)]

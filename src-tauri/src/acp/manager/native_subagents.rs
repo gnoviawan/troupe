@@ -45,6 +45,10 @@ use crate::acp::subagents::{
 };
 use crate::web::EventSink;
 
+#[path = "native_subagent_messages.rs"]
+mod messages;
+use messages::rfd_message;
+
 /// `clientCapabilities` key that turns the native form on.
 const SUBAGENTS_CAPABILITY_KEY: &str = "subagents";
 /// An adapter whose native subagent wire Troupe verified, and for which
@@ -149,6 +153,11 @@ pub(super) fn uses_native_subagents(config: &AgentConfig) -> bool {
     })
 }
 
+/// True when `config` launches the Claude adapter.
+pub(super) fn is_claude_adapter(config: &AgentConfig) -> bool {
+    adapter_version(config, VERIFIED_ADAPTERS[0].package).is_some()
+}
+
 /// Add `subagents: {}` to the serialized `initialize` client capabilities.
 pub(super) fn advertise_subagents(initialize: &mut Value) {
     if let Some(caps) = initialize
@@ -173,6 +182,7 @@ pub(super) async fn deliver_session_update(
     let SessionRoute::Claimed(updates) = route_session_update(state, params, now) else {
         return Ok(false);
     };
+    super::child_requests::end_stopped(state).await;
     deliver_routed(state, persistence, sinks, agent_id, updates).await?;
     Ok(true)
 }
@@ -262,6 +272,7 @@ pub(super) fn route_session_update(
                 {
                     let status = update.get("status").and_then(Value::as_str);
                     state.note_subagent_tool_event(session_id, call, status, kind == "tool_call");
+                    state.note_child_call_kind(session_id, update);
                 }
                 return SessionRoute::Claimed(vec![rerouted(params, &route)]);
             }
@@ -455,55 +466,6 @@ fn child_config(state: &mut DriverState, child: &str, update: &Map<String, Value
     change(state, child, |record| record.model = Some(model))
 }
 
-/// RFD `session_message`. Only a child's message to its own parent (the
-/// launch reply, or a hand-back report) reaches the chat, as the content of
-/// the child's card. A prompt to a child is dropped. Each linked message
-/// comes as two views; only the recipient's view counts.
-fn rfd_message(
-    state: &Mutex<DriverState>,
-    view: &str,
-    update: &Map<String, Value>,
-) -> SessionRoute {
-    let recipient = bounded_id(update.get("recipientSessionId"));
-    let content = update.get("content").and_then(Value::as_array);
-    let (Some(recipient), Some(content)) = (recipient, content) else {
-        log::warn!("[acp] session_message has no usable recipientSessionId or content; dropped");
-        return SessionRoute::Claimed(Vec::new());
-    };
-    let sender_route = bounded_id(update.get("senderSessionId"))
-        .and_then(|sender| state.lock().subagent_route(sender));
-    let Some(route) =
-        sender_route.filter(|route| recipient == view && route.parent_session_id == recipient)
-    else {
-        return SessionRoute::Claimed(Vec::new());
-    };
-    let content: Vec<Value> = content
-        .iter()
-        .filter(|block| block.get("type").and_then(Value::as_str) == Some("text"))
-        .map(|block| json!({ "type": "content", "content": block }))
-        .collect();
-    if content.is_empty() {
-        return SessionRoute::Claimed(Vec::new());
-    }
-    let mut update = json!({
-        "sessionUpdate": "tool_call_update",
-        "toolCallId": route.dispatch_id,
-        "content": content,
-    });
-    // The record marks the reply as the subagent's result, which history keeps.
-    if let Some(record) = state
-        .lock()
-        .subagent_records()
-        .record(&route.root_session_id, &route.dispatch_id)
-    {
-        update["_meta"] = json!({ SUBAGENT_META_KEY: record.meta_value() });
-    }
-    SessionRoute::Claimed(vec![json!({
-        "sessionId": route.root_session_id,
-        "update": update,
-    })])
-}
-
 /// Register `child` under `parent`, create its record with `fill`, and
 /// synthesize its dispatch card on the chat.
 fn announce(
@@ -522,7 +484,9 @@ fn announce(
         .parent_dispatch_id
         .is_some()
         .then(|| route.parent_session_id.clone());
-    let record = state.subagent_records().upsert(
+    let records = state.subagent_records();
+    let no_usage = records.no_native_usage();
+    let record = records.upsert(
         &route.root_session_id,
         &route.dispatch_id,
         || subagents::DispatchEntry {
@@ -536,7 +500,10 @@ fn announce(
             ),
             view: subagents::ToolView::default(),
         },
-        |entry| fill(&mut entry.record),
+        |entry| {
+            entry.record.caps.usage &= !no_usage;
+            fill(&mut entry.record);
+        },
     );
     let Some(record) = record else {
         return SessionRoute::Claimed(Vec::new());

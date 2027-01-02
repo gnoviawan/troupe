@@ -1,6 +1,7 @@
 use super::exit::announced_reason;
 use super::*;
 use crate::acp::agent_process::TreeKillAgent;
+use crate::acp::session::child_requests::ChildRequestKind;
 use crate::acp::session::RequestElicitationRoute;
 
 /// Entry point for an agent's dedicated driver thread.
@@ -701,6 +702,12 @@ pub(super) async fn drive_connection(
             host_plan_server.clone(),
             agent_id.clone(),
         )));
+    let _child_requests = profile
+        .native_subagents
+        .then(|| super::child_requests::watch(&driver_state, &sinks, &agent_id));
+    if super::gates::is_claude_agent_acp(&config) {
+        driver_state.lock().subagent_records().set_no_native_usage();
+    }
     let notif_plan_server = host_plan_server.clone();
     // AD-8: capture persistence into the notification closure so the host can
     // gate `session_info_update` fan-out on `title_source`. When a background
@@ -989,20 +996,20 @@ pub(super) async fn drive_connection(
                     state.signal_idle(&session_string);
                     state.signal_idle(session_id.0.as_ref());
                 }
-                let (request_id, turn_id) = {
+                let (request_id, turn_id, owned) = {
                     let mut state = perm_state.lock();
                     state.bind_tool_call(
                         tool_call.tool_call_id.0.to_string(),
                         session_string.clone(),
                     );
-                    (
-                        state.register_permission(
-                            session_string.clone(),
-                            tool_call.tool_call_id.0.to_string(),
-                            responder,
-                        ),
-                        state.active_turn_id(&session_string),
-                    )
+                    let request_id = state.register_permission(
+                        session_string.clone(),
+                        tool_call.tool_call_id.0.to_string(),
+                        responder,
+                    );
+                    let asker = Some(session_id.0.as_ref());
+                    let owned = super::child_requests::own(&mut state, &request_id, asker, ChildRequestKind::Permission);
+                    (request_id, state.active_turn_id(&session_string), owned)
                 };
                 crew_request.request_id = request_id.clone();
                 crew_request.state = crate::crew::requests::RequestState::Pending;
@@ -1022,9 +1029,11 @@ pub(super) async fn drive_connection(
                     options,
                     turn_id,
                 };
-                events::fan_out(
+                super::child_requests::fan_out(
+                    &perm_state,
+                    owned,
                     &perm_sinks,
-                    Some(event.session_id.0.as_str()),
+                    event.session_id.0.as_str(),
                     events::EVENT_PERMISSION_REQUEST,
                     &event,
                 );
@@ -1068,9 +1077,11 @@ pub(super) async fn drive_connection(
                     state.signal_idle(&session_string);
                     state.signal_idle(&request.session_id);
                 }
-                let question_id = {
+                let (question_id, owned) = {
                     let mut state = question_state.lock();
-                    state.register_question(session_string.clone(), responder)
+                    let id = state.register_question(session_string.clone(), responder);
+                    let owned = super::child_requests::own(&mut state, &id, Some(&request.session_id), ChildRequestKind::Question);
+                    (id, owned)
                 };
                 let event = events::AskUserQuestionEvent {
                     agent_id: question_agent_id.clone(),
@@ -1090,9 +1101,11 @@ pub(super) async fn drive_connection(
                         })
                         .collect(),
                 };
-                events::fan_out(
+                super::child_requests::fan_out(
+                    &question_state,
+                    owned,
                     &question_sinks,
-                    Some(event.session_id.0.as_str()),
+                    event.session_id.0.as_str(),
                     events::EVENT_QUESTION_REQUEST,
                     &event,
                 );
@@ -1107,6 +1120,7 @@ pub(super) async fn drive_connection(
                 use agent_client_protocol::v1::schema::{
                     CreateElicitationResponse, ElicitationAction, ElicitationMode, ElicitationScope,
                 };
+                let asker = super::child_requests::asker(request.scope());
                 let session_string = match request.scope() {
                     ElicitationScope::Session(session) => {
                         elicit_state.lock().chat_session_for(session.session_id.0.as_ref())
@@ -1212,9 +1226,12 @@ pub(super) async fn drive_connection(
                     }
                 };
                 let message = request.message.clone();
-                let request_id = elicit_state
-                    .lock()
-                    .register_elicitation(session_string.clone(), responder);
+                let (request_id, owned) = {
+                    let mut state = elicit_state.lock();
+                    let id = state.register_elicitation(session_string.clone(), responder);
+                    let owned = super::child_requests::own(&mut state, &id, asker.as_deref(), ChildRequestKind::Elicitation);
+                    (id, owned)
+                };
                 // Boundary log: counts/kinds only — field names/values and the
                 // message text are user-visible payload, never logged.
                 let kinds: Vec<&str> = fields.iter().map(|field| field.kind.as_str()).collect();
@@ -1234,9 +1251,11 @@ pub(super) async fn drive_connection(
                     fields,
                     allow_other,
                 };
-                events::fan_out(
+                super::child_requests::fan_out(
+                    &elicit_state,
+                    owned,
                     &elicit_sinks,
-                    Some(event.session_id.0.as_str()),
+                    event.session_id.0.as_str(),
                     events::EVENT_ELICITATION_REQUEST,
                     &event,
                 );

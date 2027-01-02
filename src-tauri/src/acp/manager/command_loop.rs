@@ -14,7 +14,7 @@ use agent_client_protocol::{JsonRpcMessage as _, JsonRpcResponse as _};
 use futures::future::Either;
 
 use crate::acp::provider_errors::is_oauth_refresh_lock_error;
-use crate::acp::session::{cancel_permissions, ClosingReservation, PendingElicitation};
+use crate::acp::session::{ClosingReservation, PendingElicitation};
 use crate::telemetry::agent_usage::FinishedTurn;
 use crate::telemetry::catalog::{AgentFailureClass, AgentStage};
 
@@ -163,6 +163,9 @@ pub(super) async fn run_command_loop(
                 );
             }
             driver_state.lock().subagent_records().set_agent(family);
+            if crate::acp::subagents::native_prompt::sends_no_usage(agent_name) {
+                driver_state.lock().subagent_records().set_no_native_usage();
+            }
 
             spawned.store(true, Ordering::Release);
             let _ = init_tx.send(Ok(InitOutcome {
@@ -1052,6 +1055,7 @@ pub(super) async fn run_command_loop(
                 for elicitation in pending_elicitations {
                     cancel_elicitation(elicitation);
                 }
+                crate::acp::session::child_requests::flush_child_requests(&driver_state);
                 if waiter.is_some() {
                     if let Err(error) = cx.send_notification(CancelNotification::new(&session_id)) {
                         log::warn!("[acp] failed to cancel agent prompt before close: {error}");
@@ -1333,6 +1337,8 @@ pub(super) async fn run_command_loop(
                     // turn may have begun since, also during the write below.
                     let is_replaced =
                         turn_state.lock().is_turn_replaced(&session_id.0, turn_number);
+                    let ended =
+                        super::child_requests::ended_turn(&turn_state, &session_id.0, turn_number, &outcome);
                     if !is_replaced {
                         // A stopped turn may have ended before the agent took
                         // the prompt, and a refused one leaves its history.
@@ -1347,10 +1353,10 @@ pub(super) async fn run_command_loop(
                         // Issue #784: an `ask_user` call still open when the turn ends
                         // resolves as cancelled, like the `_session/question` path below.
                         turn_plan_server.cancel_asks_for_session(&session_id.0);
-                        cancel_permissions(&turn_state, &session_id.0).await;
+                        super::child_requests::cancel_turn_permissions(&turn_state, &session_id.0, ended).await;
                     }
                     let pending =
-                        turn_state.lock().finish_own_turn(&session_id.0, turn_number);
+                        turn_state.lock().finish_ended_turn(&session_id.0, ended);
                     let Some(pending) = pending else {
                         // What the session holds is the new turn's, and a
                         // terminator would end that one for the clients. They
@@ -1384,16 +1390,17 @@ pub(super) async fn run_command_loop(
                     // Issue #411: model-abandoned questions are first-class
                     // outcomes — a turn that ends without the user answering
                     // resolves the parked question responders as cancelled.
-                    let pending_questions = turn_state.lock().finish_turn_questions(&session_id.0);
+                    let pending_questions = turn_state.lock().drain_turn_questions(&session_id.0, ended);
                     for question in pending_questions {
                         let _ = question.responder.respond(serde_json::json!({
                             "questionId": question.question_id,
                             "cancelled": true,
                         }));
                     }
-                    for elicitation in turn_state.lock().finish_turn_elicitations(&session_id.0) {
+                    for elicitation in turn_state.lock().drain_turn_elicitations(&session_id.0, ended) {
                         cancel_elicitation(elicitation);
                     }
+                    crate::acp::session::child_requests::flush_child_requests(&turn_state);
 
                     // #2205: before the run settles, close the tool calls an
                     // orchestrated child left open (empty for a chat session).
@@ -1802,6 +1809,7 @@ pub(super) async fn run_command_loop(
                 {
                     cancel_elicitation(elicitation);
                 }
+                crate::acp::session::child_requests::flush_child_requests(&driver_state);
                 let result = cx.send_notification(CancelNotification::new(&session_id));
                 // Stop with no prompt turn open ends the agent's own work at
                 // once instead of after the quiet period. An agent that keeps
@@ -1842,10 +1850,14 @@ pub(super) async fn run_command_loop(
                     })
                 };
                 let result = match child {
-                    Ok(Some(child)) => cx
-                        .send_notification(CancelNotification::new(&SessionId::new(child.as_str())))
-                        .map(|()| StopSubagentOutcome::Sent)
-                        .map_err(|error| StopSubagentError::Failed(error.to_string())),
+                    Ok(Some(child)) => {
+                        let sent = cx.send_notification(CancelNotification::new(&SessionId::new(child.as_str())));
+                        if sent.is_ok() {
+                            super::child_requests::end_of(&driver_state, &child).await;
+                        }
+                        sent.map(|()| StopSubagentOutcome::Sent)
+                            .map_err(|error| StopSubagentError::Failed(error.to_string()))
+                    }
                     Ok(None) => Ok(StopSubagentOutcome::AlreadyEnded),
                     Err(refusal) => Err(refusal),
                 };

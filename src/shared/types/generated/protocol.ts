@@ -1829,6 +1829,7 @@ export type WsEventType =
   | 'question_cancelled'
   | 'permission_resolved'
   | 'elicitation_request'
+  | 'elicitation_cancelled'
   | 'mcp_install_request'
   | 'mcp_install_resolved'
   | 'mcp_registry_changed'
@@ -1875,6 +1876,7 @@ export const WsEventTypeValues = [
   'question_cancelled',
   'permission_resolved',
   'elicitation_request',
+  'elicitation_cancelled',
   'mcp_install_request',
   'mcp_install_resolved',
   'mcp_registry_changed',

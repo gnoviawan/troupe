@@ -33,6 +33,8 @@ pub(crate) struct ChildRoute {
     pub work: WorkTurn,
     /// It runs inside the chat's own agent and uses the chat's MCP servers.
     pub in_chat: bool,
+    /// An orchestrated run's own session, not a native subagent.
+    pub seeded: bool,
 }
 
 #[derive(Default)]
@@ -79,6 +81,7 @@ impl SubagentRoutes {
             ended: false,
             work: origin.work.clone(),
             in_chat: false,
+            seeded: true,
         };
         self.evict_if_full();
         self.children.insert(child.to_string(), route.clone());
@@ -121,6 +124,7 @@ impl SubagentRoutes {
             ended: false,
             work,
             in_chat,
+            seeded: false,
         };
         self.evict_if_full();
         self.note_at_work(child, &route);
@@ -259,7 +263,11 @@ impl super::DriverState {
     /// Record a native subagent session spawned from `parent`.
     pub(crate) fn register_subagent(&mut self, parent: &str, child: &str) -> Option<ChildRoute> {
         let route = self.subagents.register(parent, child);
-        if let Some(evicted) = self.subagents.take_evicted() { self.tool_policies.forget_crew(&evicted); }
+        if let Some(evicted) = self.subagents.take_evicted() {
+            self.tool_policies.forget_crew(&evicted);
+            self.inherited_calls.forget(&evicted);
+            self.child_stopped(&evicted);
+        }
         route
     }
 
@@ -271,12 +279,17 @@ impl super::DriverState {
         session_id: &str,
     ) -> ChildRoute {
         let route = self.subagents.seed(origin, session_id);
-        if let Some(evicted) = self.subagents.take_evicted() { self.tool_policies.forget_crew(&evicted); }
+        if let Some(evicted) = self.subagents.take_evicted() {
+            self.tool_policies.forget_crew(&evicted);
+            self.inherited_calls.forget(&evicted);
+            self.child_stopped(&evicted);
+        }
         route
     }
 
     /// Mark a running native subagent session ended.
     pub(crate) fn end_subagent(&mut self, child: &str) -> Option<ChildRoute> {
+        self.child_stopped(child);
         self.subagents.mark_ended(child)
     }
 

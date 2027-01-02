@@ -121,6 +121,22 @@
   },
   {
     "file": "ws-event.json",
+    "name": "elicitation_cancelled",
+    "_handwritten": true,
+    "source": "src-tauri/src/acp/session/child_requests.rs ElicitationCancelledEvent",
+    "frame": {
+      "sid": "sess-fixture",
+      "seq": 9,
+      "type": "elicitation_cancelled",
+      "payload": {
+        "agentId": "agent-fixture",
+        "sessionId": "sess-fixture",
+        "requestId": "elicit-fixture"
+      }
+    }
+  },
+  {
+    "file": "ws-event.json",
     "name": "permission_resolved",
     "_handwritten": true,
     "source": "src-tauri/src/acp/events.rs PermissionResolvedEvent",
