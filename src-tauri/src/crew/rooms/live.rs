@@ -6,7 +6,9 @@
 //! words since its last tool call. So the saved answer takes the place of the
 //! same words. A tool's output, the thinking and the words of a sub-agent are
 //! never here. The word with which a member passes ([`pass`]) is held back, and so
-//! is all that can still become it.
+//! are the sign of a reaction and all that can still become one of them. The words
+//! after a reaction stream on, and the reaction itself goes to the store
+//! ([`RoomStore::reacted`](super::store::RoomStore::reacted)).
 //!
 //! The watchers of a group get what was added since they last heard, all its
 //! turns in one delta, at most once every [`EVERY`].
@@ -47,21 +49,29 @@ struct Words {
     /// The entry of the group that shows them.
     turn: String,
     group: String,
+    /// As the agent wrote it.
     text: String,
+    /// So much of `text` was looked at.
+    looked_at: usize,
     /// The next words do not go on with these.
     is_whole: bool,
-    /// So much of `text` was checked and may be shown.
-    checked: usize,
-    /// So much of `text` the watchers were sent.
+    /// What of `text` was checked and may be shown.
+    shown: String,
+    /// So much of `shown` the watchers were sent.
     sent: usize,
     /// Somebody may have words that `text` replaced.
     is_stale: bool,
-    /// There is a secret behind `checked`: no more is shown.
+    /// There is a secret behind `shown`: no more is shown.
     is_held: bool,
     /// The entry has ended, or never was one that runs in a group.
     is_over: bool,
     /// Somebody could read words of the entry, perhaps others than these.
     was_read: bool,
+    /// The first emoji that the member put on the message, in these words or in
+    /// earlier ones of the turn.
+    reaction: Option<String>,
+    /// The store has it.
+    is_kept: bool,
 }
 
 impl Words {
@@ -73,10 +83,13 @@ impl Words {
     }
 
     fn clear(&mut self) {
+        // It may have come since the last look.
+        self.look();
         self.text = String::new();
         // Also when nothing was sent: a new watcher starts with what is checked.
-        self.is_stale |= self.checked > 0;
-        (self.checked, self.sent) = (0, 0);
+        self.is_stale |= !self.shown.is_empty();
+        self.shown = String::new();
+        (self.looked_at, self.sent) = (0, 0);
         (self.is_whole, self.is_held) = (false, false);
     }
 
@@ -97,34 +110,49 @@ impl Words {
     }
 
     fn check(&mut self) {
-        let end = whole_words(&self.text);
-        if self.is_held || end <= self.checked {
+        let Some(mut text) = self.look().filter(|_| !self.is_held) else {
+            return;
+        };
+        let end = whole_words(&text);
+        if end <= self.shown.len() {
             return;
         }
-        let end = end.min(pass::may_show(&self.text));
-        if end <= self.checked {
-            return;
-        }
-        let before = cut(&self.text, self.checked.saturating_sub(CHECK_FROM));
+        let before = cut(&text, self.shown.len().saturating_sub(CHECK_FROM));
         let from = before.rfind(char::is_whitespace).unwrap_or(0);
-        if contains_secret(&self.text[from..end]) {
+        if contains_secret(&text[from..end]) {
             self.is_held = true;
-        } else {
-            self.checked = end;
+            return;
         }
+        text.truncate(end);
+        if !text.starts_with(&self.shown) {
+            (self.sent, self.is_stale) = (0, true);
+        }
+        self.shown = text;
+    }
+
+    /// What of `text` a person may read, when there is more of it than at the last
+    /// look. A reaction in it is kept.
+    fn look(&mut self) -> Option<String> {
+        if self.looked_at == self.text.len() {
+            return None;
+        }
+        self.looked_at = self.text.len();
+        let so_far = pass::so_far(&self.text);
+        self.reaction = self.reaction.take().or(so_far.reaction);
+        Some(so_far.text)
     }
 
     fn has_news(&self) -> bool {
-        !self.is_over && (self.is_stale || self.checked > self.sent)
+        !self.is_over && (self.is_stale || self.shown.len() > self.sent)
     }
 
     /// What the watchers do not have yet. `from` is counted in UTF-16 units, as
     /// most clients count text.
     fn take_news(&mut self) -> Value {
-        let from = self.text[..self.sent].encode_utf16().count();
-        let text = &self.text[self.sent..self.checked];
+        let from = self.shown[..self.sent].encode_utf16().count();
+        let text = &self.shown[self.sent..];
         let news = json!({ "turnId": self.turn, "from": from, "text": text });
-        self.sent = self.checked;
+        self.sent = self.shown.len();
         self.is_stale = false;
         news
     }
@@ -136,6 +164,8 @@ struct News {
     groups: BTreeSet<String>,
     /// The turns whose first words these are.
     spoke: Vec<String>,
+    /// The turns whose member reacted to the message, with the emoji.
+    reacted: Vec<(String, String)>,
 }
 
 /// How much of `text`, which is still being written, ends with a whole word.
@@ -254,26 +284,46 @@ impl Live {
     /// All words of `group`, for somebody who begins to watch it.
     pub(super) fn all(&self, group: &str) -> Value {
         let chats = self.chats.lock();
-        let shown = |words: &&Words| words.group == group && words.checked > 0;
+        let shown = |words: &&Words| words.group == group && !words.shown.is_empty();
         let live = chats.values().filter(shown);
-        live.map(|words| json!({ "turnId": words.turn, "text": words.text[..words.checked] }))
+        live.map(|words| json!({ "turnId": words.turn, "text": words.shown }))
             .collect()
     }
 
     /// Checks what is new.
     fn check(&self) -> News {
         let mut chats = self.chats.lock();
-        let mut spoke = Vec::new();
+        let (mut spoke, mut reacted) = (Vec::new(), Vec::new());
         for words in chats.values_mut() {
             words.check();
-            if words.checked > 0 && !words.was_read {
+            if !words.shown.is_empty() && !words.was_read {
                 words.was_read = true;
                 spoke.push(words.turn.clone());
+            }
+            if let Some(emoji) = words.reaction.as_ref().filter(|_| !words.is_kept) {
+                reacted.push((words.turn.clone(), emoji.clone()));
+                words.is_kept = true;
             }
         }
         let news = chats.values().filter(|words| words.has_news());
         let groups = news.map(|words| words.group.clone()).collect();
-        News { groups, spoke }
+        News {
+            groups,
+            spoke,
+            reacted,
+        }
+    }
+
+    /// How the member of `turn` reacted to the message, also when nobody has looked
+    /// at its last words yet.
+    pub(super) fn reaction(&self, turn: &str) -> Option<String> {
+        let mut chats = self.chats.lock();
+        // After a move to another account two chats can have the turn.
+        let mut of_turn = chats.values_mut().filter(|words| words.turn == turn);
+        of_turn.find_map(|words| {
+            words.check();
+            words.reaction.clone()
+        })
     }
 
     /// What is new in `group` for those who watch it.
@@ -313,6 +363,10 @@ pub(super) async fn keep_sending(engine: Weak<RoomsEngine>, due: Arc<Notify>) {
             return;
         };
         let news = engine.live().check();
+        // Before the words, which the member wrote after it.
+        for (turn, emoji) in &news.reacted {
+            engine.keep_reaction(turn, emoji);
+        }
         // Before anybody reads them: what a person has read stays in the talk.
         for turn in &news.spoke {
             if let Err(error) = engine.store().spoke(turn) {

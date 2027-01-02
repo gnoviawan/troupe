@@ -6,7 +6,7 @@
 use rusqlite::{params, Connection, OptionalExtension};
 
 use super::topic::topic_of;
-use super::{read_posted, read_turn_row, Posted, Result, RoomStore};
+use super::{reaction, read_posted, read_turn_row, Posted, Reacted, Result, RoomStore};
 use crate::crew::rooms::model::{Cause, Turn};
 
 /// What was posted in a group since a chat last had a turn there.
@@ -16,6 +16,8 @@ pub struct Missed {
     pub posted: Vec<Posted>,
     /// How much there is in all.
     pub total: usize,
+    /// Who reacted since then and wrote nothing.
+    pub reacted: Vec<Reacted>,
 }
 
 /// Another member that the same message went to.
@@ -168,7 +170,12 @@ impl RoomStore {
                 .as_ref()
                 .is_some_and(|by| by.id == turn.member_id);
         }
-        Ok(Missed { posted, total })
+        let reacted = reaction::since(&db, turn, seen, before_topic)?;
+        Ok(Missed {
+            posted,
+            total,
+            reacted,
+        })
     }
 
     /// The other members that the message of `turn`, which was claimed and goes

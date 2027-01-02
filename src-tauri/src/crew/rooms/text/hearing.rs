@@ -1,8 +1,10 @@
 //! What a member is told of a message that names nobody: that it may pass, who
 //! else hears it, and when to answer. The same words for every AI.
 
+use troupe_crew_words::quote::{parts, Part};
+
 use super::{one_line, Asked};
-use crate::crew::rooms::pass::WORD;
+use crate::crew::rooms::pass::{SIGN, WORD};
 use crate::crew::rooms::store::ReadBy;
 use crate::crew::{CrewGroup, CrewState};
 
@@ -57,17 +59,53 @@ pub fn hears_block(group: &CrewGroup, crew: &CrewState, member: &str, others: &[
          no tool to find it out. Nobody sees that you passed, so do not write that you have \
          nothing to add or that nothing is missing."
     ));
+    lines.push(format!(
+        "{} Alone it is your whole reply: you pass, and the emoji is there. It never takes the \
+         place of an answer that is yours to give.",
+        reacts()
+    ));
     lines.push(if lead == Some(member) {
         "You lead the group, but you do not have to answer each time: pass when the role of a \
-         teammate who reads it fits better. A greeting or a short thank-you needs one answer, \
-         and that one is yours."
+         teammate who reads it fits better. A greeting, a thank-you or an \"ok\" needs one \
+         answer, and that one is yours, in words or as a reaction alone. When you only react and \
+         nobody else writes, that ends it, and nobody is asked again. So never only react to a \
+         question, or to work that nobody takes."
             .to_string()
     } else {
         "A greeting or a short thank-you needs one answer, and who leads the group gives it: \
-         pass."
+         pass, or only react."
             .to_string()
     });
     lines.join("\n")
+}
+
+/// How a member reacts to the message it is told of.
+fn reacts() -> String {
+    format!(
+        "You can react to the message below, as a person in a group chat would: begin your reply \
+         with {SIGN}, with one emoji of your choice that fits what the message says. The user \
+         sees the emoji on the message. Most messages need none. It fits a thank-you, good news, \
+         or something that you take care of."
+    )
+}
+
+/// For a member that was asked by name, or answers alone.
+#[must_use]
+pub fn may_react() -> String {
+    format!("{} You still have to answer in words.", reacts())
+}
+
+/// Whether the user asks something in `message`, as far as a question mark tells
+/// that. One inside an address is none, and neither is one in what they quote.
+#[must_use]
+pub fn asks(message: &str) -> bool {
+    let ends_word = |after: &str| !after.starts_with(char::is_alphanumeric);
+    parts(message).into_iter().any(|part| match part {
+        Part::Typed(words) => words
+            .match_indices(['?', '\u{FF1F}', '\u{61F}'])
+            .any(|(at, mark)| ends_word(&words[at + mark.len()..])),
+        Part::Quoted(_) => false,
+    })
 }
 
 /// For the member that has to answer because nobody else did, of those the message

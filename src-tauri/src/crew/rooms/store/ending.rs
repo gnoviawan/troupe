@@ -30,10 +30,28 @@ fn quiet(end: &End) -> String {
     }
 }
 
+/// Whether the reaction of a turn that ends with `end` stays, as SQL over its row.
+/// Who broke off before a word has taken nothing and said nothing.
+fn keeps_reaction(end: &End) -> &'static str {
+    match end {
+        End::Done(_) | End::Passed | End::Failed(STILL_WORKING) => "1",
+        End::Failed(_) | End::InCircles(_) | End::Stopped | End::LetGo => "spoke",
+    }
+}
+
+/// When a turn ended that is saved now, as SQL over its row: at `?7`, and after all
+/// that ended before it in its group. Clients put the answers in this order, so one
+/// that comes later must never stand between two that are there. Two can end in the
+/// same millisecond, and an end that could not be saved at once is saved again. A
+/// clock that was set back further than this is believed.
+const ENDED_AT: &str = "MAX(?7, COALESCE((SELECT MAX(finished_at) + 1 FROM entry AS other
+     WHERE other.group_id = entry.group_id AND other.finished_at < ?7 + 60000), 0))";
+
 impl RoomStore {
     /// Ends a turn that is in `from`. `None` when it already left it.
     pub fn finish(&self, id: &str, from: TurnState, end: End, now: i64) -> Result<Option<Turn>> {
         let quiet = quiet(&end);
+        let keeps_reaction = keeps_reaction(&end);
         let is_by_person = end == End::Stopped;
         let times = match end {
             End::InCircles(times) => Some(times),
@@ -57,7 +75,8 @@ impl RoomStore {
         self.change_and(
             id,
             &format!(
-                "state = ?3, text = ?4, truncated = ?5, reason = COALESCE(?6, reason), finished_at = ?7,
+                "state = ?3, text = ?4, truncated = ?5, reason = COALESCE(?6, reason),
+                 finished_at = {ENDED_AT}, reaction = CASE WHEN {keeps_reaction} THEN reaction END,
                  times = ?9, waiting = NULL, waits_for = NULL, question_json = NULL,
                  started_at = {started_at}, quiet = {quiet},
                  posted_rev = CASE WHEN ?3 IN ('done', 'failed') AND NOT {quiet} THEN ?2 END"
