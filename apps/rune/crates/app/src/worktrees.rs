@@ -24,6 +24,10 @@ use crate::host::Fetch;
 /// The overlay key of the New Worktree dialog.
 pub const NEW_WORKTREE: &str = "new-worktree";
 
+/// Appended to the create toast when the project switched away before creation finished, so
+/// the notice rides the same toast instead of hiding a warning behind a second one.
+const TERMINAL_NOT_OPENED: &str = " Terminal not opened: no active pane to open a terminal in. Switch to a workspace pane first.";
+
 /// What a `/worktree/*` reply is for.
 #[derive(Clone, Debug, PartialEq)]
 pub enum WorktreeFetch {
@@ -32,7 +36,7 @@ pub enum WorktreeFetch {
     /// The streamed `POST /worktree/create` of a progress op.
     Create { progress: String },
     /// `POST /worktree/create-symlinks` after the dialog's create; the terminal opens after it.
-    Symlinks { name: String, branch: String, project: String, path: String },
+    Symlinks { name: String, branch: String, project: String, path: String, warning: Option<String> },
     /// `POST /worktree/list` re-listing a project's worktrees; only the latest read applies.
     List { project: String, root: String, request: u64 },
     /// `/worktree/resolve-base-branch` for a launcher's New worktree.
@@ -461,9 +465,12 @@ impl State {
                 }
             }
             WorktreeFetch::Create { progress } => self.worktree_created(&progress, result),
-            WorktreeFetch::Symlinks { name, branch, project, path } => {
-                self.worktree_symlinked(&name, &branch, result);
-                self.open_worktree_terminal(&project, path);
+            WorktreeFetch::Symlinks { name, branch, project, path, warning } => {
+                let (kind, title, mut detail) = self.worktree_symlinked(&name, &branch, warning.as_deref(), result);
+                if !self.open_worktree_terminal(&project, path) {
+                    detail.push_str(TERMINAL_NOT_OPENED);
+                }
+                self.toasts.push(self.now, kind, title, Some(&detail));
             }
             WorktreeFetch::List { project, root, request } => {
                 if self.session.worktrees.list_reads.get(&project) == Some(&request) {
@@ -553,13 +560,23 @@ impl State {
             self.close_new_worktree();
         }
         if symlinks.is_empty() {
-            self.toasts.push(
-                self.now,
-                ToastKind::Info,
-                "Worktree created",
-                Some(&format!("\"{}\" created successfully on branch \"{}\".", created.name, created.branch)),
-            );
-            return self.open_worktree_terminal(&project, created.path);
+            let (kind, title, mut detail) = match &created.warning {
+                Some(warning) => (
+                    ToastKind::Warning,
+                    "Worktree created with warnings",
+                    format!("\"{}\" created successfully on branch \"{}\". {warning}", created.name, created.branch),
+                ),
+                None => (
+                    ToastKind::Info,
+                    "Worktree created",
+                    format!("\"{}\" created successfully on branch \"{}\".", created.name, created.branch),
+                ),
+            };
+            if !self.open_worktree_terminal(&project, created.path) {
+                detail.push_str(TERMINAL_NOT_OPENED);
+            }
+            self.toasts.push(self.now, kind, title, Some(&detail));
+            return;
         }
         let request = HttpRequest {
             method: Method::Post,
@@ -568,25 +585,23 @@ impl State {
             command_id: None,
         };
         // The terminal waits for the links, so its shell starts with them in place.
-        let tag = WorktreeFetch::Symlinks { name: created.name, branch: created.branch, project, path: created.path };
+        let tag = WorktreeFetch::Symlinks { name: created.name, branch: created.branch, project, path: created.path, warning: created.warning };
         self.worktree_request(request, tag);
     }
 
-    /// Opens a terminal in a new worktree when its project is on screen.
-    fn open_worktree_terminal(&mut self, project: &str, path: String) {
+    /// Opens a terminal in a new worktree when its project is on screen. Returns whether one
+    /// opened; the caller folds the not-opened notice into its own toast so a warning is not
+    /// hidden behind a second toast in the collapsed stack.
+    fn open_worktree_terminal(&mut self, project: &str, path: String) -> bool {
         if self.active_project().map(|p| p.id.as_str()) == Some(project) {
             self.spawn_terminal_in(None, Some(path));
+            true
         } else {
-            self.toasts.push(
-                self.now,
-                ToastKind::Info,
-                "Worktree ready \u{2014} terminal not opened",
-                Some("No active pane to open a terminal in. Switch to a workspace pane first."),
-            );
+            false
         }
     }
 
-    fn worktree_symlinked(&mut self, name: &str, branch: &str, result: Result<Value, HttpError>) {
+    fn worktree_symlinked(&mut self, name: &str, branch: &str, warning: Option<&str>, result: Result<Value, HttpError>) -> (ToastKind, &'static str, String) {
         if let Err(e) = &result {
             log::warn!("[worktree] symlink setup failed code={}", error_code(e));
         }
@@ -613,7 +628,10 @@ impl State {
             }
             None => ("Worktree created", format!("\"{name}\" created on branch \"{branch}\". Symlink setup had issues.")),
         };
-        self.toasts.push(self.now, ToastKind::Info, title, Some(&detail));
+        match warning {
+            Some(warning) => (ToastKind::Warning, "Worktree created with warnings", format!("{detail} {warning}")),
+            None => (ToastKind::Info, title, detail),
+        }
     }
 
     /// The switcher's symlink setup: non-blocking (the worktree exists), but a failed request

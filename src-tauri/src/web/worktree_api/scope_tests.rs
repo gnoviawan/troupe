@@ -6,6 +6,7 @@ fn entry(path: &str) -> GitWorktreeEntry {
         branch: "b".to_string(),
         path: path.to_string(),
         head_commit: "abc".to_string(),
+        warning: None,
     }
 }
 

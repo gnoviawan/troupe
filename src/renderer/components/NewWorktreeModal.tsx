@@ -266,10 +266,17 @@ export function NewWorktreeModal({ isOpen, onClose, projectId }: NewWorktreeModa
       }
 
       if (result.success && result.data) {
+        const createWarning = result.data.warning
         // Register through the single-flight reconciler (the only writer of
         // `project.worktrees`). The switcher pick is not touched.
         await reconcileProjectWorktrees(projectId)
 
+        // The create toast shows before the terminal opens so a warning is
+        // never held back by a stuck spawn; a terminal-not-opened notice
+        // updates the same toast instead of covering the warning in the
+        // collapsed stack (Rune parity).
+        let toastTitle = createWarning ? 'Worktree created with warnings' : 'Worktree created'
+        let toastDescription = `"${result.data.name}" created successfully on branch "${result.data.branch}".${createWarning ? ` ${createWarning}` : ''}`
         // Create symlinks for enabled directories
         const enabledDirs = Array.from(enabledSymlinkDirs)
         if (enabledDirs.length > 0) {
@@ -284,43 +291,54 @@ export function NewWorktreeModal({ isOpen, onClose, projectId }: NewWorktreeModa
               const skipped = symlinkResult.data.filter((r) => r.status === 'skipped').length
               const failed = symlinkResult.data.filter((r) => r.status === 'failed').length
               if (failed > 0) {
-                toast('Worktree created with symlink warnings', {
-                  description: `${created} symlink(s) created, ${skipped} skipped, ${failed} failed.`
-                })
+                toastTitle = createWarning
+                  ? 'Worktree created with warnings'
+                  : 'Worktree created with symlink warnings'
+                toastDescription = `${created} symlink(s) created, ${skipped} skipped, ${failed} failed.${createWarning ? ` ${createWarning}` : ''}`
               } else {
-                toast('Worktree created', {
-                  description: `"${result.data.name}" created on branch "${result.data.branch}" with ${created} symlink(s).`
-                })
+                toastTitle = createWarning ? 'Worktree created with warnings' : 'Worktree created'
+                toastDescription = `"${result.data.name}" created on branch "${result.data.branch}" with ${created} symlink(s).${createWarning ? ` ${createWarning}` : ''}`
               }
             } else {
               // Symlink creation failed but worktree was created successfully
-              toast('Worktree created', {
-                description: `"${result.data.name}" created on branch "${result.data.branch}". Symlink setup had issues.`
-              })
+              toastTitle = createWarning ? 'Worktree created with warnings' : 'Worktree created'
+              toastDescription = `"${result.data.name}" created on branch "${result.data.branch}". Symlink setup had issues.${createWarning ? ` ${createWarning}` : ''}`
             }
           } catch {
             // Symlink failure is non-blocking
-            toast('Worktree created', {
-              description: `"${result.data.name}" created on branch "${result.data.branch}". Symlink setup skipped.`
-            })
+            toastTitle = createWarning ? 'Worktree created with warnings' : 'Worktree created'
+            toastDescription = `"${result.data.name}" created on branch "${result.data.branch}". Symlink setup skipped.${createWarning ? ` ${createWarning}` : ''}`
           }
         } else {
-          toast('Worktree created', {
-            description: `"${result.data.name}" created successfully on branch "${result.data.branch}".`
-          })
+          toastTitle = createWarning ? 'Worktree created with warnings' : 'Worktree created'
+          toastDescription = `"${result.data.name}" created successfully on branch "${result.data.branch}".${createWarning ? ` ${createWarning}` : ''}`
         }
+
+        // The toast is held (duration: Infinity) while the terminal open is
+        // still pending: with the normal 4s lifetime it could already be
+        // animating out when a slow spawn fails, and the terminal-not-opened
+        // update would vanish unread. Once the outcome is known the same
+        // toast is re-shown with the normal lifetime, success included.
+        const showCreateToast = (id?: string | number, duration?: number) => {
+          const options = { id, description: toastDescription, duration }
+          return createWarning || toastTitle.includes('warnings')
+            ? toast.warning(toastTitle, options)
+            : toast(toastTitle, options)
+        }
+        const toastId = showCreateToast(undefined, Infinity)
 
         // Open a terminal in the new worktree (the switcher pick is unchanged).
         // Best-effort — a spawn failure must not block the (already successful) creation.
-        const outcome = await openTerminalAtCwd(projectId, result.data.path)
-        if (outcome.status === 'no-pane') {
-          toast('Worktree ready — terminal not opened', {
-            description: 'No active pane to open a terminal in. Switch to a workspace pane first.'
-          })
-        } else if (outcome.status === 'spawn-failed') {
-          toast('Worktree ready — terminal not opened', {
-            description: outcome.error || 'Could not open a terminal in the new worktree.'
-          })
+        try {
+          const outcome = await openTerminalAtCwd(projectId, result.data.path)
+          if (outcome.status === 'no-pane') {
+            toastDescription +=
+              ' Terminal not opened: no active pane to open a terminal in. Switch to a workspace pane first.'
+          } else if (outcome.status === 'spawn-failed') {
+            toastDescription += ` Terminal not opened: ${outcome.error || 'Could not open a terminal in the new worktree.'}`
+          }
+        } finally {
+          showCreateToast(toastId, 4000)
         }
 
         onClose()

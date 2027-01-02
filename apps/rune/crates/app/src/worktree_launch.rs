@@ -566,6 +566,9 @@ impl State {
                 return;
             }
         };
+        if let Some(warning) = &created.warning {
+            self.toasts.push(self.now, ui::overlay::ToastKind::Warning, "Worktree created with warnings", Some(warning));
+        }
         if let Some(launch) = &mut self.session.worktrees.launch {
             launch.path = Some(created.path.clone());
         }

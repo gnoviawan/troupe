@@ -132,6 +132,57 @@ fn create_streams_progress_then_opens_a_terminal_and_closes() {
 }
 
 #[test]
+fn a_warning_stays_visible_when_the_project_switched_before_create_finished() {
+    let mut rt = desktop();
+    open(&mut rt);
+    typed(&mut rt, "hero");
+    tap(&mut rt, "create");
+    let id = progress(&rt);
+    rt.update_if(|s, _| {
+        s.select_project("p-b");
+        true
+    });
+    frame(&mut rt);
+    reply(
+        &mut rt,
+        WorktreeFetch::Create { progress: id },
+        Ok(json!({"name": "hero", "branch": "hero", "path": "/w/alpha/.termul/worktrees/hero", "headCommit": "abc", "warning": "Add .termul/ to .gitignore."})),
+    );
+    let toasts = rt.state.toasts.visible();
+    assert_eq!(toasts.len(), 1, "the terminal notice must not hide the warning in the collapsed stack: {toasts:?}");
+    assert_eq!(toasts[0].title, "Worktree created with warnings");
+    let detail = toasts[0].description.as_deref().unwrap_or_default();
+    assert!(detail.contains("Add .termul/ to .gitignore."), "{detail}");
+    assert!(detail.contains("Terminal not opened"), "{detail}");
+}
+
+#[test]
+fn a_warning_survives_the_symlink_reply_when_the_project_switched() {
+    let mut rt = desktop();
+    rt.update_if(|s, _| {
+        s.select_project("p-b");
+        true
+    });
+    frame(&mut rt);
+    reply(
+        &mut rt,
+        WorktreeFetch::Symlinks {
+            name: "hero".into(),
+            branch: "hero".into(),
+            project: "p-a".into(),
+            path: "/w/alpha/.termul/worktrees/hero".into(),
+            warning: Some("Add .termul/ to .gitignore.".into()),
+        },
+        Ok(json!([{"status": "created"}])),
+    );
+    let toasts = rt.state.toasts.visible();
+    assert_eq!(toasts.len(), 1, "one combined toast, not a warning hidden behind the terminal notice: {toasts:?}");
+    let detail = toasts[0].description.as_deref().unwrap_or_default();
+    assert!(detail.contains("Add .termul/ to .gitignore."), "{detail}");
+    assert!(detail.contains("Terminal not opened"), "{detail}");
+}
+
+#[test]
 fn a_failed_create_keeps_the_dialog_with_the_hosts_reason() {
     let mut rt = desktop();
     open(&mut rt);

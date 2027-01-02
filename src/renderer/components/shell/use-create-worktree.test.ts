@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   createSymlinks: vi.fn(),
   reconcile: vi.fn(),
   toastSuccess: vi.fn(),
+  toastWarning: vi.fn(),
   toastError: vi.fn(),
   log: vi.fn(),
   order: [] as string[]
@@ -23,7 +24,9 @@ vi.mock('@/lib/worktree-reconciler', async (importOriginal) => ({
   reconcileProjectWorktrees: mocks.reconcile
 }))
 vi.mock('@/lib/log-api', () => ({ logFrontendError: mocks.log }))
-vi.mock('sonner', () => ({ toast: { success: mocks.toastSuccess, error: mocks.toastError } }))
+vi.mock('sonner', () => ({
+  toast: { success: mocks.toastSuccess, error: mocks.toastError, warning: mocks.toastWarning }
+}))
 
 const NEW_PATH = '/work/.termul/worktrees/fix-login'
 const initialProjects = useProjectStore.getState().projects
@@ -121,6 +124,24 @@ describe('useCreateWorktree', () => {
     })
     expect(mocks.createSymlinks).not.toHaveBeenCalled()
     expect(setPick).toHaveBeenCalledWith('p1', NEW_PATH)
+  })
+
+  it('shows the host create warning instead of a plain success toast', async () => {
+    const warning = "Worktree created, but Troupe couldn't update .gitignore: Permission denied"
+    mocks.create.mockResolvedValue({
+      success: true,
+      data: { name: 'fix-login', branch: 'fix-login', path: NEW_PATH, headCommit: '', warning }
+    })
+    const { result } = renderHook(() => useCreateWorktree(seed()))
+    let status = ''
+    await act(async () => {
+      status = await result.current.create('fix-login')
+    })
+    expect(status).toBe('created')
+    expect(mocks.toastWarning).toHaveBeenCalledWith('Worktree created with warnings', {
+      description: warning
+    })
+    expect(mocks.toastSuccess).not.toHaveBeenCalled()
   })
 
   it('does not pick a worktree the reconciled project does not list', async () => {

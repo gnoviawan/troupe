@@ -39,6 +39,7 @@ impl WorktreeManager {
                         branch,
                         path,
                         head_commit: head,
+                        warning: None,
                     });
                 } else {
                     // Reset partial entry (bare/detached — filtered)
@@ -73,6 +74,7 @@ impl WorktreeManager {
                 branch,
                 path,
                 head_commit: head,
+                warning: None,
             });
         }
 
@@ -186,7 +188,9 @@ impl WorktreeManager {
             note_launch_created(&target, branch);
         }
 
-        ensure_termul_gitignored(Path::new(project_path))?;
+        // Best-effort (#4139): Git already created the checkout, so a failed
+        // `.gitignore` update is a warning on the entry, never a failed create.
+        let warning = ensure_termul_gitignored(Path::new(project_path));
 
         let entry_name = Path::new(&target)
             .file_name()
@@ -198,6 +202,7 @@ impl WorktreeManager {
             branch: branch.to_string(),
             path: target,
             head_commit: String::new(), // Will be populated on next list
+            warning,
         })
     }
 
@@ -594,19 +599,35 @@ pub(super) fn is_only_plain_folder_names(name: &str) -> bool {
         && !name.split(['/', '\\']).any(|segment| segment == ".")
 }
 
-/// Add `.termul/` to the checkout's `.gitignore`. A `.gitignore` that is a
+/// Add `.termul/` to the checkout's `.gitignore`, best-effort: returns a
+/// user-facing warning naming `.gitignore` when the update could not be made
+/// (#4139), `None` when `.termul/` is ignored. A `.gitignore` that is a
 /// symlink (or any non-regular file) is repository-controlled and may point
 /// outside the checkout, so it is left untouched rather than written through.
-pub(super) fn ensure_termul_gitignored(project_path: &Path) -> Result<(), WorktreeError> {
+pub(super) fn ensure_termul_gitignored(project_path: &Path) -> Option<String> {
     let gitignore_path = project_path.join(".gitignore");
+    let failed = |e: &std::io::Error| {
+        log::warn!(
+            "[worktree-create] .gitignore update failed in {:?}: {e}",
+            project_path
+        );
+        Some(format!(
+            "Worktree created, but Troupe couldn't update .gitignore: {e}. Add .termul/ to it so worktrees stay out of git status."
+        ))
+    };
     match std::fs::symlink_metadata(&gitignore_path) {
         Ok(meta) if meta.file_type().is_file() => {
-            let content = std::fs::read_to_string(&gitignore_path)
-                .map_err(|e| WorktreeError::IoError(e.to_string()))?;
-            if !content.lines().any(|l| l.trim() == ".termul/") {
-                let updated = format!("{}\n.termul/\n", content.trim_end());
-                std::fs::write(&gitignore_path, updated)
-                    .map_err(|e| WorktreeError::IoError(e.to_string()))?;
+            let content = match std::fs::read_to_string(&gitignore_path) {
+                Ok(content) => content,
+                Err(e) => return failed(&e),
+            };
+            if content.lines().any(|l| l.trim() == ".termul/") {
+                return None;
+            }
+            let updated = format!("{}\n.termul/\n", content.trim_end());
+            match std::fs::write(&gitignore_path, updated) {
+                Ok(()) => None,
+                Err(e) => failed(&e),
             }
         }
         Ok(_) => {
@@ -614,16 +635,22 @@ pub(super) fn ensure_termul_gitignored(project_path: &Path) -> Result<(), Worktr
                 "[worktree-create] skipped .gitignore update: not a regular file in {:?}",
                 project_path
             );
+            Some(
+                "Worktree created, but Troupe couldn't update .gitignore: it is not a regular file, and Git does not follow a symlinked .gitignore. Replace it with a regular .gitignore containing .termul/ so worktrees stay out of git status."
+                    .to_string(),
+            )
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            std::fs::OpenOptions::new()
+            match std::fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)
                 .open(&gitignore_path)
                 .and_then(|mut f| std::io::Write::write_all(&mut f, b".termul/\n"))
-                .map_err(|e| WorktreeError::IoError(e.to_string()))?;
+            {
+                Ok(()) => None,
+                Err(e) => failed(&e),
+            }
         }
-        Err(e) => return Err(WorktreeError::IoError(e.to_string())),
+        Err(e) => failed(&e),
     }
-    Ok(())
 }

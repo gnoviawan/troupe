@@ -466,6 +466,10 @@ pub struct Listed {
     pub path: String,
     #[serde(default)]
     pub outside_project_root: bool,
+    /// Create-only non-fatal warning from the host (#4139); absent on list
+    /// entries and on creates that fully succeeded.
+    #[serde(default)]
+    pub warning: Option<String>,
 }
 
 /// cyrb53, as JavaScript computes it over UTF-16 code units.

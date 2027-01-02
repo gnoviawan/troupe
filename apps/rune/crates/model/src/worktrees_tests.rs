@@ -153,6 +153,22 @@ fn frames_parse() {
 }
 
 #[test]
+fn listed_decodes_with_and_without_the_create_warning() {
+    let with: Listed = serde_json::from_value(json!({
+        "name": "a", "branch": "a", "path": "/repo/.termul/worktrees/a", "headCommit": "",
+        "warning": "Worktree created, but Troupe couldn't update .gitignore: Permission denied"
+    })).unwrap();
+    assert_eq!(
+        with.warning.as_deref(),
+        Some("Worktree created, but Troupe couldn't update .gitignore: Permission denied")
+    );
+    let without: Listed = serde_json::from_value(json!({
+        "name": "a", "branch": "a", "path": "/repo/.termul/worktrees/a", "headCommit": ""
+    })).unwrap();
+    assert_eq!(without.warning, None);
+}
+
+#[test]
 fn ids_match_the_web_reconciler() {
     assert_eq!(worktree_id_for_path("/repo/.termul/worktrees/feat", 0), "wt-0cad93d799d029");
     assert_eq!(worktree_id_for_path("/repo/.termul/worktrees/feat/", 1), "wt-14da25ab2a28f1");
@@ -163,9 +179,9 @@ fn ids_match_the_web_reconciler() {
 fn merge_keeps_ids_adds_new_and_prunes() {
     let stored = vec![wt("keep", "a", "old", "/repo/.termul/worktrees/a"), wt("gone", "b", "b", "/repo/.termul/worktrees/b")];
     let listed = vec![
-        Listed { name: "repo".into(), branch: "main".into(), path: "/repo".into(), outside_project_root: false },
-        Listed { name: "a".into(), branch: "renamed".into(), path: "/repo/.termul/worktrees/a/".into(), outside_project_root: false },
-        Listed { name: "c".into(), branch: "c".into(), path: "/elsewhere/c".into(), outside_project_root: true },
+        Listed { name: "repo".into(), branch: "main".into(), path: "/repo".into(), outside_project_root: false, warning: None },
+        Listed { name: "a".into(), branch: "renamed".into(), path: "/repo/.termul/worktrees/a/".into(), outside_project_root: false, warning: None },
+        Listed { name: "c".into(), branch: "c".into(), path: "/elsewhere/c".into(), outside_project_root: true, warning: None },
     ];
     let merged = merge_worktrees(&stored, &listed, "/repo", "now");
     assert_eq!(merged.len(), 2);
