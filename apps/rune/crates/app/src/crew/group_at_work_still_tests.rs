@@ -124,6 +124,24 @@ fn the_keyboard_waits_for_no_button() {
     }
 }
 
+/// Raka and Nina start 12 ms apart, she first, and Mia has to wait. Nobody changes places for it.
+#[test]
+fn who_reads_keeps_the_place_when_they_start() {
+    for size in [DESKTOP, PHONE] {
+        let all = |s: &mut State| at_its_end(s, &[(4, "Raka"), (5, "Nina"), (6, "Mia")].map(|(seq, name)| heard(seq, name, "m2", &json!({"rev": seq, "state": "queued", "startedAt": null, "finishedAt": null}))));
+        let mut rt = in_place(all, size);
+        let faces = |rt: &Runtime<State>| ["face-t-raka", "face-t-nina", "face-t-mia"].map(|key| rect(rt, key)[0]);
+        let before = faces(&rt);
+        assert!(before.is_sorted(), "{size:?}: {before:?}");
+        for (seq, name, at) in [(5, "Nina", 89), (4, "Raka", 101)] {
+            let starts = json!({"rev": 20 + seq, "state": "running", "startedAt": READ + at, "finishedAt": null});
+            update_in_place(&mut rt, |s| hears(s, &[heard(seq, name, "m2", &starts)], &[]));
+            assert_eq!(reads(&rt).as_deref(), Some("Raka, Nina and Mia are reading"), "{size:?}");
+            assert_eq!(faces(&rt), before, "{size:?}: {name}");
+        }
+    }
+}
+
 /// Each leaves without a word, and the line closes with the last one.
 #[test]
 fn nothing_moves_when_nobody_answers_and_the_line_is_open() {

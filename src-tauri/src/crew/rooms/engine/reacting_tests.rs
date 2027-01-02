@@ -9,11 +9,11 @@ const REACTS: &str = "<react 👍/>";
 impl Host {
     /// The agent of `member` uses a tool in the turn it runs.
     fn reads_a_file(&self, member: &str) {
-        self.uses(member, "orders.csv");
+        self.uses_tool(member, "orders.csv");
     }
 
     /// The same with a tool that is called `title`.
-    fn uses(&self, member: &str, title: &str) {
+    fn uses_tool(&self, member: &str, title: &str) {
         let updates = [
             json!({
                 "sessionUpdate": "tool_call", "toolCallId": title, "title": title,
@@ -303,7 +303,7 @@ async fn a_member_asked_by_name_may_react_and_is_told_to_answer() {
         let turn = host.send("Two are left", &["ben"]).remove(0);
         host.runs(&turn).await;
         // Every chat is told to do this first, and it is no work.
-        host.uses("ben", "mcp__troupe__set_session_title");
+        host.uses_tool("ben", "mcp__troupe__set_session_title");
         let turn = host.replies(&turn, &mut ben_ends, reply).await;
         assert_eq!((turn.state, turn.quiet), (TurnState::Done, false));
         assert!(!turn.worked, "{reply:?}");

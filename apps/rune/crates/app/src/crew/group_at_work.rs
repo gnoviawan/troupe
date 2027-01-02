@@ -120,10 +120,12 @@ impl<'a> Line<'a> {
     }
 }
 
-/// Who works, who reads and who waits, in that order.
+/// Who works, who reads and who waits, in that order. Those who read start within a moment of each other
+/// and in any order, so they keep the one in which the message went to them.
 fn lines<'a>(p: &Page, turns: &[&'a Turn]) -> Vec<Line<'a>> {
-    let (reads, others): (Vec<&Turn>, Vec<&Turn>) = turns.iter().copied().partition(|turn| only_reads(p.s, p.room, turn));
+    let (mut reads, others): (Vec<&Turn>, Vec<&Turn>) = turns.iter().copied().partition(|turn| only_reads(p.s, p.room, turn));
     let (waits, works): (Vec<&Turn>, Vec<&Turn>) = others.into_iter().partition(|turn| turn.state == TurnState::Queued);
+    reads.sort_by_key(|turn| turn.seq);
     let reads = (!reads.is_empty()).then_some(Line::Reads(reads));
     works.into_iter().map(Line::Works).chain(reads).chain(waits.into_iter().map(Line::Waits)).collect()
 }
