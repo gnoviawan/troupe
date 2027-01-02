@@ -365,8 +365,13 @@ fn rfd_sequence_reports_one_card_per_subagent_on_its_chat() {
         .collect();
     assert_eq!(
         routed.iter().map(Vec::len).collect::<Vec<_>>(),
-        [1, 0, 0, 1, 1, 1, 2],
-        "the launch prompt views are dropped; everything else lands once, and the end closes the child's open call"
+        [1, 1, 0, 1, 1, 1, 2],
+        "the launch prompt lands once; everything else lands once, and the end closes the child's open call"
+    );
+    assert_eq!(
+        record_of(&routed[1][0])["prompt"],
+        "Run the e2e suite",
+        "the launch prompt is the record's"
     );
 
     let card = routed[0].remove(0);
@@ -632,10 +637,12 @@ fn a_nested_rfd_reply_lands_on_the_nested_card() {
         "termul-subagent:sess-grandchild"
     );
     let prompt = rfd_message(GRANDCHILD, "toolu_send", CHILD, GRANDCHILD, "keep going");
+    let noted = single(route_session_update(&state, &prompt, 4));
     assert!(
-        claimed(route_session_update(&state, &prompt, 4)).is_empty(),
+        noted["update"].get("content").is_none(),
         "a parent's message to its child is not a reply"
     );
+    assert_eq!(record_of(&noted)["prompt"], "keep going");
 }
 
 /// A SubagentHandback report as the adapter's `linkedSessionMessages` sends
@@ -933,6 +940,7 @@ async fn rfd_updates_fan_out_on_the_chat_session() {
         kinds,
         [
             crate::acp::events::EVENT_TOOL_CALL,
+            crate::acp::events::EVENT_TOOL_CALL_UPDATE,
             crate::acp::events::EVENT_TOOL_CALL,
             crate::acp::events::EVENT_MESSAGE_CHUNK,
             crate::acp::events::EVENT_TOOL_CALL_UPDATE,
@@ -946,15 +954,15 @@ async fn rfd_updates_fan_out_on_the_chat_session() {
         "running"
     );
     assert_eq!(
-        seen[2].payload["parentToolCallId"],
+        seen[3].payload["parentToolCallId"],
         "termul-subagent:sess-child"
     );
     assert_eq!(
-        seen[4].payload["update"]["_meta"]["termul/subagent"]["activity"],
+        seen[5].payload["update"]["_meta"]["termul/subagent"]["activity"],
         "idle"
     );
-    assert_eq!(seen[5].payload["update"]["toolCallId"], "toolu_bash");
-    assert_eq!(seen[5].payload["update"]["status"], "completed");
+    assert_eq!(seen[6].payload["update"]["toolCallId"], "toolu_bash");
+    assert_eq!(seen[6].payload["update"]["status"], "completed");
 }
 
 fn record_of(routed: &Value) -> &Value {

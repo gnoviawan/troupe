@@ -41,6 +41,9 @@ impl State {
         self.replay_pending_permissions(&session_id, pending_permissions.clone());
         self.replay_pending_consents(&session_id, snapshot.pending_consents.clone());
         self.replay_pending_questions(&session_id, pending_questions.clone());
+        if pending_elicitations.is_some() {
+            self.session.chat.acp.note_listed_prompts(&session_id, snapshot.watermark);
+        }
         self.replay_pending_elicitations(&session_id, pending_elicitations.clone());
         if !self.session.chat.acp.sessions.contains_key(&session_id) {
             log::warn!(

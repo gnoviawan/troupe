@@ -18,6 +18,9 @@ mod browser_open_tests;
 mod answer_tests;
 pub mod approvals;
 pub mod asking;
+mod outliving;
+#[cfg(test)]
+mod outliving_tests;
 #[cfg(test)]
 mod asking_tests;
 mod auth_retry;
@@ -341,6 +344,9 @@ pub struct Book {
     /// Per session, the highest host seq the installed history covers. A
     /// live event at or below it is a replay of what already shows.
     pub history_watermarks: BTreeMap<String, f64>,
+    /// Per session, the host seq its last list of pending prompts covers.
+    #[serde(skip)]
+    pub listed_prompts: BTreeMap<String, f64>,
     /// Per session, the cursor the live-turn reattach lowered to just before
     /// the open turn's prompt: covered tool events above it restore cards.
     #[serde(skip)]

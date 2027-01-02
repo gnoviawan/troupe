@@ -173,6 +173,7 @@ pub(super) async fn deliver_session_update(
     let SessionRoute::Claimed(updates) = route_session_update(state, params, now) else {
         return Ok(false);
     };
+    super::outliving::end_child_permissions(state, sinks, agent_id).await;
     deliver_routed(state, persistence, sinks, agent_id, updates).await?;
     Ok(true)
 }
@@ -455,10 +456,10 @@ fn child_config(state: &mut DriverState, child: &str, update: &Map<String, Value
     change(state, child, |record| record.model = Some(model))
 }
 
-/// RFD `session_message`. Only a child's message to its own parent (the
-/// launch reply, or a hand-back report) reaches the chat, as the content of
-/// the child's card. A prompt to a child is dropped. Each linked message
-/// comes as two views; only the recipient's view counts.
+/// RFD `session_message`. A child's message to its own parent (the launch
+/// reply, or a hand-back report) reaches the chat as the content of the
+/// child's card. Each linked message comes as two views; only the recipient's
+/// view of a reply counts. The first prompt to a child goes on its record.
 fn rfd_message(
     state: &Mutex<DriverState>,
     view: &str,
@@ -467,9 +468,18 @@ fn rfd_message(
     let recipient = bounded_id(update.get("recipientSessionId"));
     let content = update.get("content").and_then(Value::as_array);
     let (Some(recipient), Some(content)) = (recipient, content) else {
+        if super::native_messages::is_bodiless(update) {
+            log::debug!("[acp] session_message without content; ignored");
+            return SessionRoute::Claimed(Vec::new());
+        }
         log::warn!("[acp] session_message has no usable recipientSessionId or content; dropped");
         return SessionRoute::Claimed(Vec::new());
     };
+    if let Some(routed) =
+        super::native_messages::note_prompt(state, view, update, recipient, content)
+    {
+        return routed;
+    }
     let sender_route = bounded_id(update.get("senderSessionId"))
         .and_then(|sender| state.lock().subagent_route(sender));
     let Some(route) =
@@ -567,7 +577,7 @@ fn announce(
 /// change on its dispatch card. An unchanged record (a repeated end report:
 /// the adapter re-sends current states after `session/load`) reports
 /// nothing, so the card keeps its first `endedAt`.
-fn change(state: &mut DriverState, child: &str, edit: impl FnOnce(&mut Subagent)) -> SessionRoute {
+pub(super) fn change(state: &mut DriverState, child: &str, edit: impl FnOnce(&mut Subagent)) -> SessionRoute {
     let Some(route) = state.subagent_route(child) else {
         log::warn!(
             "[acp] native subagent {} reported before it was announced; dropped",

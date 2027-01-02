@@ -161,11 +161,18 @@ pub(crate) fn is_listed(agent: &str) -> bool {
 
 /// The mode's place in its agent's list, and its rating there. OpenCode lets
 /// every mode run commands unasked, also one the user made, unless the user's
-/// own settings say otherwise.
+/// own settings say otherwise. A mode of Codex that is not listed, such as a
+/// `permission-profile:*`, takes its approvals from the user's configuration,
+/// which may ask about nothing.
 fn listed(agent: &str, mode: &str) -> Option<(usize, Rating)> {
-    let (mode, modes) = (normalized(mode), listed_modes(agent));
-    let found = modes.iter().position(|(id, _)| normalized(id) == mode);
-    let others = (registry_id(agent) == "opencode").then_some((modes.len(), acts(NEVER_ASKS)));
+    let modes = listed_modes(agent);
+    let codex = registry_id(agent) == "codex-acp";
+    // A profile's name is the user's: `permission-profile:x#read-only` is no
+    // listed mode.
+    let profile = codex && mode.contains(':');
+    let mode = normalized(mode);
+    let found = modes.iter().position(|(id, _)| !profile && normalized(id) == mode);
+    let others = (codex || registry_id(agent) == "opencode").then_some((modes.len(), acts(NEVER_ASKS)));
     found.map(|at| (at, modes[at].1)).or(others)
 }
 
@@ -228,6 +235,11 @@ pub fn mode_reach_on(agent: &str, mode: &str) -> u8 {
 /// the user's own settings, which may be `bypassPermissions`, and without one
 /// in `auto` when the model has it. `agent` is the agent's registry id, with
 /// or without its `acp-registry:` prefix.
+///
+/// Codex starts in `agent` unless the user's configuration says otherwise.
+/// That stays the measure: a lower one would keep a device from the mode every
+/// new chat has, and a higher one would let it choose `agent-full-access`.
+/// [`may_start_unasked`] covers what the configuration can do.
 #[must_use]
 pub fn start_reach(agent: &str) -> Option<u8> {
     match registry_id(agent) {
@@ -237,6 +249,13 @@ pub fn start_reach(agent: &str) -> Option<u8> {
         "opencode" => Some(mode_reach_on(agent, "build")),
         _ => None,
     }
+}
+
+/// Whether a new chat of `agent` with no mode set may start in one that never
+/// asks: its start mode is unknown or never asks, or the user's Codex
+/// configuration can make it `agent-full-access`.
+fn may_start_unasked(agent: &str) -> bool {
+    registry_id(agent) == "codex-acp" || start_reach(agent).is_none_or(|reach| reach == NEVER_ASKS)
 }
 
 /// What a device that may not approve may always go back to: the start mode,
@@ -357,7 +376,7 @@ impl StartSetup<'_> {
 #[must_use]
 pub fn unsets_a_known_mode(stored: StartSetup<'_>, new: StartSetup<'_>) -> bool {
     !new.sets_mode()
-        && start_reach(new.agent).is_none_or(|reach| reach == NEVER_ASKS)
+        && may_start_unasked(new.agent)
         && stored.reach() < NEVER_ASKS
         && (stored.sets_mode() || registry_id(stored.agent) != registry_id(new.agent))
 }

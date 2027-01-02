@@ -23,6 +23,9 @@ pub struct PromptCompleteEvent {
     pub stop_reason: String,
     #[serde(default)]
     pub turn_id: Option<String>,
+    /// Approvals of subagents that stay open after the turn.
+    #[serde(default)]
+    pub kept_permissions: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -318,15 +321,7 @@ impl State {
             append_plan_snapshot(messages, &plan);
         }
         finalize_streaming(self.messages.get_mut(session_id));
-        let raised_here = |prompt_session: &str, prompt_agent: &str| {
-            prompt_session == session_id && prompt_agent == event.agent_id
-        };
-        self.pending_permissions
-            .retain(|_, p| !raised_here(&p.session_id, &p.agent_id));
-        self.pending_questions
-            .retain(|_, q| !raised_here(&q.session_id, &q.agent_id));
-        self.pending_elicitations
-            .retain(|_, e| !raised_here(&e.session_id, &e.agent_id));
+        self.end_turn_prompts(&event, fx);
         if self.sessions.contains_key(session_id) {
             if event.stop_reason == "end_turn"
                 && let Some(usage) = self.session_usage.get_mut(session_id)

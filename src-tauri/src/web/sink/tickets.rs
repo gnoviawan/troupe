@@ -27,6 +27,7 @@ impl WsRelaySink {
             session_id: SessionId(session_id.to_string()),
             request_id: request_id.to_string(),
             answered_by,
+            refused_tool: None,
         };
         if let Ok(payload) = serde_json::to_value(&event) {
             self.emit(&AcpEvent {
@@ -46,7 +47,8 @@ impl WsRelaySink {
             Some(agent_id) => rendezvous.release_agent_session(session_id, agent_id),
             None => rendezvous.release_session(session_id),
         });
-        let (questions, elicitations, mcp_installs) = self.release_prompts(session_id, agent_id);
+        let (questions, elicitations, mcp_installs) =
+            self.release_prompts(session_id, agent_id, false);
         if permissions + questions + elicitations + mcp_installs > 0 {
             tracing::info!(
                 session_id = %crate::logging::redact_session_id(session_id),
@@ -75,7 +77,8 @@ impl WsRelaySink {
         let permissions = self.rendezvous().map_or(0, |rendezvous| {
             rendezvous.release_turn(session_id, turn_id, agent_id)
         });
-        let (questions, elicitations, mcp_installs) = self.release_prompts(session_id, agent_id);
+        let (questions, elicitations, mcp_installs) =
+            self.release_prompts(session_id, agent_id, true);
         if permissions + questions + elicitations + mcp_installs > 0 {
             tracing::info!(
                 session_id = %crate::logging::redact_session_id(session_id),
@@ -88,6 +91,37 @@ impl WsRelaySink {
         }
     }
 
+    /// Release what the end of a turn, or a stop of it, ends in `session_id`.
+    /// Async questions stay, and so do the permissions in `kept`.
+    pub fn release_ended_turn(
+        &self,
+        session_id: &str,
+        turn_id: Option<&str>,
+        agent_id: Option<&AgentId>,
+        kept: &[String],
+    ) {
+        if let (Some(turn_id), true) = (turn_id, kept.is_empty()) {
+            return self.release_turn_tickets(session_id, turn_id, agent_id);
+        }
+        let permissions = self.rendezvous().map_or(0, |rendezvous| {
+            rendezvous.release_turn_keeping(session_id, turn_id, agent_id, kept)
+        });
+        let (questions, elicitations, mcp_installs) =
+            self.release_prompts(session_id, agent_id, true);
+        if permissions + questions + elicitations + mcp_installs > 0 {
+            tracing::info!(
+                session_id = %crate::logging::redact_session_id(session_id),
+                permissions,
+                questions,
+                elicitations,
+                mcp_installs,
+                kept = kept.len(),
+                "released pending approvals after the turn ended"
+            );
+            self.refresh_chat_activity(session_id);
+        }
+    }
+
     /// Release the question, elicitation and MCP install tickets of
     /// `session_id`: all of them, or only `agent_id`'s. Returns the three
     /// counts.
@@ -95,19 +129,27 @@ impl WsRelaySink {
         &self,
         session_id: &str,
         agent_id: Option<&AgentId>,
+        turn_only: bool,
     ) -> (usize, usize, usize) {
         let questions = self.question_rendezvous();
+        let elicitations = |all: &dyn Fn() -> usize| {
+            if turn_only {
+                self.elicitations.release_turn(session_id, agent_id)
+            } else {
+                all()
+            }
+        };
         match agent_id {
             Some(agent_id) => (
                 questions.map_or(0, |rendezvous| {
                     rendezvous.release_agent_session(session_id, agent_id)
                 }),
-                self.elicitations.release_agent_session(session_id, agent_id),
+                elicitations(&|| self.elicitations.release_agent_session(session_id, agent_id)),
                 self.mcp_installs.release_agent_session(session_id, agent_id),
             ),
             None => (
                 questions.map_or(0, |rendezvous| rendezvous.release_session(session_id)),
-                self.elicitations.release_session(session_id),
+                elicitations(&|| self.elicitations.release_session(session_id)),
                 self.mcp_installs.release_session(session_id),
             ),
         }

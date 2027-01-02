@@ -451,6 +451,7 @@ impl State {
             return;
         }
         self.cancel_running_subagents(std::slice::from_ref(&id), env.now, fx);
+        self.end_outliving_prompts(&id);
         if self.on_restarting_session_closed(&id, event.agent_id.as_deref()) {
             return;
         }

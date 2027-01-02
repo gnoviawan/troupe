@@ -421,7 +421,9 @@ fn start_failure(error: &OneShotError) -> &'static str {
         OneShotError::ModelUnavailable(_) => "model_unavailable",
         OneShotError::Timeout(_) => "agent_timeout",
         OneShotError::ToolUsed => "agent_used_tool",
-        OneShotError::Cancelled | OneShotError::Agent(_) => "agent_failed",
+        OneShotError::Cancelled | OneShotError::ToolRefused(_) | OneShotError::Agent(_) => {
+            "agent_failed"
+        }
     }
 }
 

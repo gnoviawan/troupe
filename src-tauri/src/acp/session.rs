@@ -36,6 +36,7 @@ mod briefings;
 mod commands;
 mod drained;
 mod mode_switches;
+mod outliving;
 mod quota_hits;
 mod reopening;
 pub(crate) mod replay_import;
@@ -128,6 +129,8 @@ pub(crate) struct DriverState {
     /// Structured questions (issue #411) keyed by a globally-unique question id.
     pending_questions: HashMap<String, PendingQuestion>,
     pending_elicitations: HashMap<String, PendingElicitation>,
+    /// Which pending requests outlive their turn.
+    outliving: outliving::Outliving,
     /// Canonicalized workspace root per active session, used to sandbox `fs`
     /// reads/writes to the session's `cwd`.
     session_roots: HashMap<String, PathBuf>,
@@ -1089,6 +1092,11 @@ impl DriverState {
     /// Mark a session's turn finished and return any still-pending permissions
     /// for that session (to be resolved cancelled). Idempotent.
     pub(crate) fn finish_turn(&mut self, session_id: &str) -> DrainedPermissions {
+        self.clear_turn(session_id);
+        self.drain_session(session_id)
+    }
+
+    fn clear_turn(&mut self, session_id: &str) {
         if self.active_turns.remove(session_id).is_some() {
             self.last_active.touch();
         }
@@ -1099,7 +1107,6 @@ impl DriverState {
                 let _ = waiter.send(());
             }
         }
-        self.drain_session(session_id)
     }
 
     /// Whether another turn than `number` runs in the session: a forced close
@@ -1148,7 +1155,7 @@ impl DriverState {
             active_turns: self.active_turns.len(),
             pending_permissions: self.pending_permissions.len(),
             pending_questions: self.pending_questions.len(),
-            pending_elicitations: self.pending_elicitations.len()
+            pending_elicitations: self.blocking_elicitations()
                 + usize::from(self.sign_in.is_pending()),
             running_terminals,
             running_subagents: self.subagents.running_count(),

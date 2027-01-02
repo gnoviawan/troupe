@@ -350,7 +350,7 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, place: ui::composer::v
 pub(crate) fn composer_shown(s: &State, session_id: &str) -> bool {
     let Some(session) = s.session.chat.acp.sessions.get(session_id) else { return false };
     (session.status != model::acp::types::SessionStatus::Closed || s.resumable_stop(session_id))
-        && !s.session.chat.acp.pending_elicitations.values().any(|e| e.session_id == session_id)
+        && s.session.chat.acp.blocking_elicitation(session_id).is_none()
         && s.pending_mcp_install(session_id).is_none()
         && crate::chat_docks::pending_question(s, session_id).is_none()
 }

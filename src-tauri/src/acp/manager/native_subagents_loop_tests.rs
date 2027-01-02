@@ -287,13 +287,14 @@ async fn an_rfd_adapter_reports_each_subagent_on_its_chat() {
         kinds,
         [
             "acp:tool_call",
+            "acp:tool_call_update",
             "acp:tool_call",
             "acp:message_chunk",
             "acp:message_chunk",
             "acp:tool_call_update",
             "acp:tool_call_update",
         ],
-        "the launch prompt and child usage are dropped; everything else lands in order"
+        "child usage is dropped; the launch prompt and everything else land once, in order"
     );
     assert!(events
         .iter()
@@ -305,17 +306,21 @@ async fn an_rfd_adapter_reports_each_subagent_on_its_chat() {
     assert_eq!(dispatch["status"], "in_progress");
     assert_eq!(dispatch["_meta"]["termul/subagent"]["activity"], "running");
     assert_eq!(
-        events[1].2["toolCall"]["_meta"]["claudeCode"]["parentToolUseId"],
+        events[1].2["update"]["_meta"]["termul/subagent"]["prompt"],
+        "Read the repo"
+    );
+    assert_eq!(
+        events[2].2["toolCall"]["_meta"]["claudeCode"]["parentToolUseId"],
         "termul-subagent:child-1"
     );
-    assert_eq!(events[2].2["parentToolCallId"], "termul-subagent:child-1");
-    assert_eq!(events[3].2["content"]["text"], "parent text");
+    assert_eq!(events[3].2["parentToolCallId"], "termul-subagent:child-1");
+    assert_eq!(events[4].2["content"]["text"], "parent text");
 
-    let reply = &events[4].2["update"];
+    let reply = &events[5].2["update"];
     assert_eq!(reply["toolCallId"], "termul-subagent:child-1");
     assert_eq!(reply["content"][0]["content"]["text"], "child report");
 
-    let end = &events[5].2["update"];
+    let end = &events[6].2["update"];
     assert_eq!(end["toolCallId"], "termul-subagent:child-1");
     assert_eq!(end["status"], "completed");
     assert_eq!(

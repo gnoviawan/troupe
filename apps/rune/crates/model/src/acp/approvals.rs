@@ -33,6 +33,9 @@ pub struct PendingPermission {
     pub options: Value,
     /// The call the request is about, clamped; `null` when it could not be kept.
     pub tool_call: Option<Object>,
+    /// The native subagent that asks (`outliving`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subagent_id: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -62,6 +65,9 @@ pub struct PendingElicitation {
     pub fields: Vec<Object>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allow_other: Option<bool>,
+    /// The agent does not wait for the answer (`outliving`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub async_delivery: bool,
 }
 
 /// Something that raised a prompt in a session, as an agent.
@@ -97,6 +103,8 @@ pub struct PermissionRequestEvent {
     pub options: Value,
     #[serde(rename = "_meta", default)]
     pub meta: Option<Value>,
+    #[serde(default)]
+    pub subagent_id: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -146,6 +154,8 @@ pub struct ElicitationRequestEvent {
     pub fields: Option<Vec<Object>>,
     #[serde(default)]
     pub allow_other: Option<bool>,
+    #[serde(default)]
+    pub async_delivery: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -244,6 +254,7 @@ impl State {
         let Some(record) = record else {
             return;
         };
+        self.end_child_prompts(session_id, &record, fx);
         let (true, SubagentState::Idle { .. }, Some(agent)) = (
             record.source == "orchestrated",
             &record.state,
@@ -301,6 +312,7 @@ impl State {
                 session_id: event.session_id,
                 options: event.options,
                 tool_call,
+                subagent_id: event.subagent_id,
             },
         );
     }
@@ -387,6 +399,9 @@ impl State {
         if !event.session_id.is_empty() && self.book.history_covered(&event.session_id, event_seq) {
             return;
         }
+        if event.async_delivery && self.listed_before(&event.session_id, event_seq) {
+            return;
+        }
         let asked = Err("Error: The ACP agent requested more information".to_owned());
         if (!event.session_id.is_empty() && self.settle_collector(&event.session_id, asked))
             || self.pending_elicitations.contains_key(&event.request_id)
@@ -425,6 +440,7 @@ impl State {
                 url: event.url,
                 fields,
                 allow_other: event.allow_other,
+                async_delivery: event.async_delivery,
             },
         );
     }
