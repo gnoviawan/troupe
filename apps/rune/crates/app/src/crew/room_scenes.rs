@@ -9,6 +9,8 @@ use crate::State;
 
 #[path = "deciding_scenes.rs"]
 pub mod deciding_scenes;
+#[path = "group_card_scenes.rs"]
+pub mod group_card_scenes;
 
 /// 2026-12-19 10:02 UTC, when the shown conversations begin.
 const START: i64 = 1_797_674_520_000;
