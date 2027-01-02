@@ -290,7 +290,7 @@ impl CodexAgentService {
             "could not be checked for a sign-in"
         };
         Err(signed_out_error(format!(
-            "{subject} {state}. Sign in to it in Settings → Provider, then choose it again."
+            "{subject} {state}. Sign in to it in Settings → Accounts, then choose it again."
         )))
     }
 

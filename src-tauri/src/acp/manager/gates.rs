@@ -595,12 +595,16 @@ pub(super) struct AgentRuntimeProfile {
     /// real end and can be stopped. Gates only the advertisement; the router in
     /// `native_subagents.rs` handles subagent updates from any agent.
     pub(super) native_subagents: bool,
+    /// Spawned for a headless one-shot session.
+    pub(super) headless: bool,
     /// How long the agent may take to answer `initialize`
     /// ([`initialize_timeout`]).
     pub(super) init_timeout: Duration,
     /// How long the agent may take to exit after its protocol ends
     /// ([`agent_exit_grace`]).
     pub(super) exit_grace: Duration,
+    /// Offer ACP v2 first, because the user switched it on for this agent.
+    pub(super) offers_v2: bool,
     pub(super) telemetry_agent: crate::telemetry::catalog::AgentKind,
 }
 
@@ -735,7 +739,11 @@ pub(crate) enum SubagentSessions {
 impl AgentRuntimeProfile {
     pub(super) fn for_spawn(config: &AgentConfig, sessions: SubagentSessions) -> Self {
         let mut profile = Self::resolve(config);
-        profile.native_subagents &= sessions == SubagentSessions::Advertise;
+        let takes_subagents = sessions == SubagentSessions::Advertise;
+        profile.native_subagents &= takes_subagents;
+        // v2 has no way to withhold them.
+        profile.offers_v2 = takes_subagents && crate::acp::v2_bridge::setting::is_on(config);
+        profile.headless = !takes_subagents;
         profile
     }
 
@@ -748,8 +756,10 @@ impl AgentRuntimeProfile {
             summarize_thinking: is_claude_agent_acp(config),
             takes_ask_rules: is_claude_agent_acp(config),
             native_subagents: super::native_subagents::uses_native_subagents(config),
+            headless: false,
             init_timeout: super::initialize_timeout(config),
             exit_grace: super::agent_exit_grace(config),
+            offers_v2: false,
             telemetry_agent: crate::telemetry::catalog::AgentKind::of_config_id(
                 config.config_id.as_deref(),
             ),

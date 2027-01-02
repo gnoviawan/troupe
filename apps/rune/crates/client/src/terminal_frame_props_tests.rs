@@ -67,6 +67,7 @@ fn messages() -> Vec<Value> {
         include_str!("../../../../../crates/troupe-protocol/fixtures/terminal-frame.json"),
         include_str!("../../../../../crates/troupe-protocol/fixtures/terminal-reply.json"),
         include_str!("../../../../../crates/troupe-protocol/fixtures/terminal-control-frame.json"),
+        include_str!("../../../../../crates/troupe-protocol/fixtures/terminal-base64-frame.json"),
     ];
     let mut all: Vec<Value> = Vec::new();
     for file in recorded {
@@ -77,6 +78,9 @@ fn messages() -> Vec<Value> {
     let snapshot = json!({ "cwd": "/w", "gitBranch": "main", "gitStatus": git, "exitCode": -1, "exited": true });
     all.push(json!({ "type": "replay", "terminalId": "t", "chunks": [{ "seq": 3, "data": [0, 27, 255] }, { "seq": 4, "data": [] }],
         "gap": true, "reset": true, "logEpoch": "e", "latestSeq": 4, "snapshot": snapshot }));
+    all.push(json!({ "type": "data_base64", "terminalId": "t", "seq": 3, "data": "ABv/" }));
+    all.push(json!({ "type": "replay_base64", "terminalId": "t", "chunks": [{ "seq": 3, "data": "ABv/" }, { "seq": 4, "data": "" }],
+        "gap": true, "reset": false, "logEpoch": "e", "latestSeq": 4, "snapshot": { "cwd": null, "gitBranch": null, "gitStatus": null, "exitCode": null, "exited": false } }));
     all.push(json!({ "type": "gap", "terminalId": "t", "lastSeq": 9 }));
     all.push(json!({ "type": "authChallenge", "payload": { "version": 2, "hostId": "h", "publicSpki": "k", "nonce": "n", "expiresAt": 1, "carrier": "terminal" } }));
     all
@@ -86,9 +90,10 @@ fn messages() -> Vec<Value> {
 const NAMES: [&str; 14] = ["type", "id", "success", "data", "error", "code", "terminalId", "seq", "lastSeq", "payload", "snapshot", "chunks", "gitStatus", "new"];
 
 /// Values that are right somewhere, and some that JSON readers treat differently.
-const VALUES: [&str; 27] = [
+const VALUES: [&str; 33] = [
     "true", "false", "null", "0", "7", "256", "-1", "-0", "5.0", "1e2", "1e999", "18446744073709551615", "18446744073709551616", "\"data\"",
     "\"d\\u0061ta\"", "\"replay\"", "\"gap\"", "\"event\"", "\"none\"", "\"\\ud800\"", "\"\\n\\u00e9\"", "[]", "[1, 2]", "[256]", "[\"1\"]", "{}", "{\"x\": {}}",
+    "\"data_base64\"", "\"replay_base64\"", "\"data_\"", "\"aGk=\"", "\"aGk\"", "\"a\\u0047k=\"",
 ];
 
 #[derive(Clone, Debug)]
@@ -167,9 +172,29 @@ fn changed(message: &Value, changes: &[Change]) -> String {
     text
 }
 
+/// What the protocol's types make of a message: as ever, and base64 output as the numbers it
+/// stands for.
+fn by_the_protocol(text: &str) -> serde_json::Result<WebTerminalFrame> {
+    let numbers = |data: &mut Value| -> Option<()> {
+        *data = json!(STANDARD.decode(data.as_str()?).ok()?);
+        Some(())
+    };
+    let base64 = || -> Option<WebTerminalFrame> {
+        let mut message = serde_json::to_value(serde_json::from_str::<WebTerminalBase64Frame>(text).ok()?).ok()?;
+        if message["type"] == "data_base64" {
+            message["type"] = "data".into();
+            numbers(&mut message["data"])?;
+        } else {
+            message["type"] = "replay".into();
+            message["chunks"].as_array_mut()?.iter_mut().try_for_each(|chunk| numbers(&mut chunk["data"]))?;
+        }
+        serde_json::from_value(message).ok()
+    };
+    serde_json::from_str(text).or_else(|error| base64().ok_or(error))
+}
+
 fn same(text: &str) -> Result<(), TestCaseError> {
-    let general = serde_json::from_str::<WebTerminalFrame>(text);
-    let quick = read(text);
+    let (general, quick) = (by_the_protocol(text), read(text));
     prop_assert_eq!(quick.as_ref().ok(), general.as_ref().ok(), "{}", text);
     prop_assert_eq!(quick.err().map(|e| e.to_string()), general.err().map(|e| e.to_string()));
     Ok(())
@@ -198,6 +223,14 @@ fn messages_between_two_kinds_are_read_as_before() {
         r#"{"type":"data","terminalId":"t","seq":1,"data":[1],"data":[2]}"#.to_owned(),
         r#"["data","t",1,[1,2]]"#.to_owned(),
         r#"["r",true,{}]"#.to_owned(),
+        // One form under the type of the other.
+        r#"{"type":"data","terminalId":"t","seq":1,"data":"aGk="}"#.to_owned(),
+        r#"{"type":"data_base64","terminalId":"t","seq":1,"data":[1]}"#.to_owned(),
+        r#"{"type":"data_base64x","terminalId":"t","seq":1,"data":"aGk="}"#.to_owned(),
+        r#"{"type":{"data":null},"terminalId":"t","seq":1,"data":[1]}"#.to_owned(),
+        r#"{"type":"data_base64","terminalId":"t","seq":1,"data":"aGk=","id":"r","success":true}"#.to_owned(),
+        r#"{"type":"data_base64","terminalId":"t","seq":1,"data":"aGk=","new":1}"#.to_owned(),
+        r#"{"type":"data_base64","terminalId":"t","seq":1,"data":"a"}"#.to_owned(),
         r#"["replay","t",[[1,[7]]],true,false,"e",1,["/w",null,null,null,false]]"#.to_owned(),
         replay("", "", ""),
     ];
@@ -219,9 +252,9 @@ fn the_hosts_output_is_read_the_quick_way() {
     for message in messages() {
         // The client never took this one up.
         assert_eq!(read(&message.to_string()).is_ok(), message["type"] != "routes.changed", "{message}");
-        let carries_output = ["data", "replay"].iter().any(|kind| message["type"] == *kind);
+        let carries_output = ["data", "replay", "data_base64", "replay_base64"].iter().any(|kind| message["type"] == *kind);
         assert_eq!(output(&message.to_string()).is_some(), carries_output, "{message}");
         seen += usize::from(carries_output);
     }
-    assert_eq!(seen, 3);
+    assert_eq!(seen, 5);
 }

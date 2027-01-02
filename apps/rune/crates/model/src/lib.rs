@@ -73,7 +73,6 @@ pub mod crew_routines;
 pub mod crew_routines_ended;
 pub mod crew_rules;
 pub mod crew_schedule;
-pub mod crew_signs;
 pub mod crew_skills;
 pub mod crew_skipped;
 pub mod crew_sources;

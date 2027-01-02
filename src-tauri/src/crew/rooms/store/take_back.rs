@@ -4,6 +4,7 @@
 
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
+use super::ending::ends_at;
 use super::{next_rev, read_turn_row, unseen, PostedBy, Result, RoomStore};
 use crate::crew::rooms::model::{Turn, TurnState};
 
@@ -48,7 +49,7 @@ impl RoomStore {
         if !readers.is_empty() {
             return Ok(TakeBack::Read(readers));
         }
-        let turns = end_turns(&tx, id, now)?;
+        let turns = end_turns(&tx, id, ends_at(&tx, Some(group), now)?)?;
         tx.execute(
             "UPDATE entry SET kind = ?2, rev = ?3, group_id = NULL, text = NULL,
                  mentions_json = NULL, files_json = NULL, only_files = 0, posted_rev = NULL,
@@ -105,7 +106,7 @@ fn readers(tx: &Transaction<'_>, group: &str, message: &str, posted: i64) -> Res
 
 /// Deletes the turns on the message `id`, none of which started. Answers them
 /// as stopped, for clients that only know changed turns.
-fn end_turns(tx: &Transaction<'_>, id: &str, now: i64) -> Result<Vec<Turn>> {
+fn end_turns(tx: &Transaction<'_>, id: &str, ended_at: i64) -> Result<Vec<Turn>> {
     let mut turns = tx
         .prepare_cached("SELECT * FROM entry WHERE request_id = ?1 AND kind = 'turn' ORDER BY seq")?
         .query_map(params![id], read_turn_row)?
@@ -117,7 +118,7 @@ fn end_turns(tx: &Transaction<'_>, id: &str, now: i64) -> Result<Vec<Turn>> {
         turn.waits_for = None;
         turn.working = None;
         turn.apps_wait = false;
-        turn.finished_at = turn.finished_at.or(Some(now));
+        turn.finished_at = turn.finished_at.or(Some(ended_at));
     }
     tx.execute(
         "DELETE FROM entry WHERE request_id = ?1 AND kind = 'turn'",

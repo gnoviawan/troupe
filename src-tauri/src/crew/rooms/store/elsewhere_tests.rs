@@ -413,6 +413,7 @@ fn a_store_from_before_the_mark_opens_and_an_older_host_reads_it_after() {
             "entry.commands_stopped INTEGER 1",
             // It has a default.
             "entry.did_more INTEGER 1",
+            "entry.ends_it INTEGER 1",
             "entry.files_json TEXT 0",
             "entry.follows TEXT 0",
             "entry.looked_json TEXT 0",
@@ -425,6 +426,7 @@ fn a_store_from_before_the_mark_opens_and_an_older_host_reads_it_after() {
             // It has a default.
             "entry.quiet INTEGER 1",
             "entry.ran_on_json TEXT 0",
+            "entry.reaction TEXT 0",
             "entry.routine_json TEXT 0",
             // It has a default.
             "entry.spoke INTEGER 1",
@@ -433,6 +435,8 @@ fn a_store_from_before_the_mark_opens_and_an_older_host_reads_it_after() {
             "entry.waits_for TEXT 0",
             "entry.waits_in_json TEXT 0",
             "entry.work_id TEXT 0",
+            // It has a default.
+            "entry.worked INTEGER 1",
             "entry.working INTEGER 0",
             "entry.written_at INTEGER 0"
         ]

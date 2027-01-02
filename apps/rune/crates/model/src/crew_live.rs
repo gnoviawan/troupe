@@ -5,8 +5,22 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 
-/// The words so far, by turn.
-type Words = BTreeMap<String, String>;
+/// The words so far.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Words {
+    by_turn: BTreeMap<String, String>,
+    /// The turns with words, in the order in which those began to come. A turn whose words all went,
+    /// because its member used a tool, begins anew with the next ones: what is new comes under what
+    /// somebody else wrote meanwhile.
+    began: Vec<String>,
+}
+
+impl Words {
+    fn keep(&mut self, runs: impl Fn(&str) -> bool) {
+        self.by_turn.retain(|turn, _| runs(turn));
+        self.began.retain(|turn| runs(turn));
+    }
+}
 
 /// What came, and what shows: the same, until the words stand still for a while.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -18,17 +32,21 @@ pub struct Live {
 impl Live {
     /// All words there are now, with the state of a watch. An older host has none.
     pub fn newest(&mut self, state: &Value) {
-        self.came.clear();
+        self.came.by_turn.clear();
         self.changed(state);
+        let Words { by_turn, began } = &mut self.came;
+        began.retain(|turn| by_turn.contains_key(turn));
     }
 
     /// What was said since. Each piece takes the place of everything from `from` on.
     pub fn changed(&mut self, delta: &Value) {
+        let Words { by_turn, began } = &mut self.came;
         let pieces = delta.get("live").and_then(Value::as_array);
         for piece in pieces.into_iter().flatten() {
             let Some(turn) = piece.get("turnId").and_then(Value::as_str) else { continue };
             let from = piece.get("from").and_then(Value::as_u64).unwrap_or(0);
-            let words = self.came.entry(turn.to_owned()).or_default();
+            let words = by_turn.entry(turn.to_owned()).or_default();
+            let goes_on = from > 0 || words.trim().is_empty();
             match place(words, from) {
                 Some(at) => {
                     words.truncate(at);
@@ -37,12 +55,18 @@ impl Live {
                 // A piece before it is missing. The next state has them all.
                 None => words.clear(),
             }
+            if !goes_on || words.trim().is_empty() {
+                began.retain(|one| one != turn);
+            }
+            if !words.trim().is_empty() && !began.iter().any(|one| one == turn) {
+                began.push(turn.to_owned());
+            }
         }
     }
 
     pub fn keep(&mut self, runs: impl Fn(&str) -> bool) {
         for words in [Some(&mut self.came), self.still.as_mut()].into_iter().flatten() {
-            words.retain(|turn, _| runs(turn));
+            words.keep(&runs);
         }
     }
 
@@ -70,6 +94,13 @@ impl Live {
         said(self.shown(), turn)
     }
 
+    /// How many others began to write what shows before this turn did.
+    #[must_use]
+    pub fn began(&self, turn: &str) -> usize {
+        let began = &self.shown().began;
+        began.iter().position(|one| one == turn).unwrap_or(began.len())
+    }
+
     /// Words came, shown or not.
     #[must_use]
     pub fn came(&self, turn: &str) -> bool {
@@ -79,18 +110,18 @@ impl Live {
     /// Words came that do not show.
     #[must_use]
     pub fn holds(&self, turn: &str) -> bool {
-        self.shown().get(turn) != self.came.get(turn)
+        self.shown().by_turn.get(turn) != self.came.by_turn.get(turn)
     }
 
     /// The turn said something, also when that does not count any more.
     #[must_use]
     pub fn spoke(&self, turn: &str) -> bool {
-        self.shown().contains_key(turn)
+        self.shown().by_turn.contains_key(turn)
     }
 }
 
 fn said<'a>(words: &'a Words, turn: &str) -> Option<&'a str> {
-    words.get(turn).map(String::as_str).filter(|words| !words.trim().is_empty())
+    words.by_turn.get(turn).map(String::as_str).filter(|words| !words.trim().is_empty())
 }
 
 /// Where the UTF-16 unit `unit` of `words` is, in bytes.

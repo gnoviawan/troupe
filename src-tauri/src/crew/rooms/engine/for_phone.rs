@@ -259,11 +259,15 @@ impl RoomsEngine {
         let Some(message) = message else {
             return Ok(found);
         };
-        let turns = self.store.turns_for(&message)?.into_iter();
         // The user hears nothing of who passed.
-        let turns = turns.filter(|turn| !turn.quiet);
+        let (quiet, turns): (Vec<Turn>, Vec<Turn>) = self
+            .store
+            .turns_for(&message)?
+            .into_iter()
+            .partition(|turn| turn.quiet);
         // The rounds of a job are not waited for: the job says when it is over.
         let (later, turns): (Vec<Turn>, Vec<Turn>) = turns
+            .into_iter()
             .filter(|turn| turn.work_id.is_none())
             .partition(|turn| turn.follows.is_some());
         // Somebody answers also when all who heard it passed.
@@ -316,6 +320,17 @@ impl RoomsEngine {
         found.said_later = told.map(|turn| self.said_there(group, turn)).collect();
         let mut all = turns.iter().chain(later);
         found.is_open |= all.any(|turn| self.is_looked_for(turn));
+        let is_stopped = turns.iter().any(|turn| turn.state == TurnState::Stopped);
+        let has_more = is_stopped || !found.said.is_empty() || !found.failed.is_empty();
+        if !found.is_open && !has_more {
+            // A reaction was the whole answer, unless the user stopped the rest. The
+            // lead's stands first.
+            let reacted = quiet.iter().find(|turn| turn.reaction.is_some());
+            found.said = reacted
+                .map(|turn| self.said_there(group, turn))
+                .into_iter()
+                .collect();
+        }
         Ok(found)
     }
 
@@ -341,7 +356,12 @@ impl RoomsEngine {
             turn: turn.id.clone(),
             said_in: said_in(turn),
             member: turn.member_id.clone(),
-            text: turn.text.clone().filter(|text| !text.trim().is_empty()),
+            // Who only reacted said the emoji.
+            text: turn
+                .text
+                .clone()
+                .filter(|text| !text.trim().is_empty())
+                .or_else(|| turn.reaction.clone()),
             read: turn.said_rev.map(|rev| ReadUpTo::Group {
                 group: group.to_string(),
                 rev,

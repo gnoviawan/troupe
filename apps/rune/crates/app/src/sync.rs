@@ -439,6 +439,9 @@ impl State {
         if let Some(same) = same_computer {
             self.crew_link_replaced(same);
         }
+        if replaced {
+            self.fetches_link_replaced();
+        }
         self.acp_catalog_link_replaced();
         self.catalog_link_replaced();
         self.card_calls_link_replaced();

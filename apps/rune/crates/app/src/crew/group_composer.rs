@@ -28,7 +28,7 @@ use ui::{Button, ButtonSize, ButtonVariant};
 
 use super::group_file_view;
 use super::group_transcript::portrait;
-use super::group_turn::deciding;
+use super::group_turn::at_work;
 use super::rooms::GroupRoom;
 use super::take_back::{self, LastMessage};
 use super::talk::Look;
@@ -221,7 +221,7 @@ fn strip(s: &State, group: &CrewGroupView, room: &GroupRoom, (message, mentions)
     };
     // Who only reads the last message has done so by the time that the next one goes.
     let (reads, runs): (Vec<&Turn>, Vec<&Turn>) =
-        room.room.turns().filter(|turn| turn.state == TurnState::Running).partition(|turn| deciding::only_reads(s, room, turn));
+        room.room.turns().filter(|turn| turn.state == TurnState::Running).partition(|turn| at_work::only_reads(s, room, turn));
     let reads: Vec<&str> = reads.iter().filter_map(|turn| turn.chat_id.as_deref()).collect();
     let works = |m: &CrewMemberView| runs.iter().any(|turn| turn.member_id == m.id) || takes_no_more(s, m, &reads);
     let names = |of: &[&CrewMemberView]| of.iter().map(|m| m.name.clone()).collect::<Vec<_>>();

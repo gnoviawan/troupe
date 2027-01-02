@@ -151,7 +151,7 @@ async fn a_signed_out_account_is_refused_with_its_code_and_the_choice_stays() {
     assert_eq!(err.code, "antigravity_account_signed_out");
     assert_eq!(
         err.message,
-        "The Antigravity account \"Work\" is not signed in. Sign in to it in Settings → Provider, then choose it again."
+        "The Antigravity account \"Work\" is not signed in. Sign in to it in Settings → Accounts, then choose it again."
     );
     let reply =
         handle_set_default_antigravity_account("2".into(), &json!({ "accountId": "ab12" }), &acp)

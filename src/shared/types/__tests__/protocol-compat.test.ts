@@ -154,7 +154,8 @@ const FILE_TYPES: Array<[string, string]> = [
   ['terminal-request.json', 'WebTerminalRequest'],
   ['terminal-reply.json', 'WebTerminalFrame'],
   ['terminal-frame.json', 'WebTerminalFrame'],
-  ['terminal-control-frame.json', 'WebTerminalRoutesChanged']
+  ['terminal-control-frame.json', 'WebTerminalRoutesChanged'],
+  ['terminal-base64-frame.json', 'WebTerminalBase64Frame']
 ]
 
 describe('troupe-protocol fixtures', () => {

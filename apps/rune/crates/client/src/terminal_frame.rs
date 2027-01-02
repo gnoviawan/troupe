@@ -1,15 +1,25 @@
 //! Reads a `/terminal/ws` message.
 //!
 //! [`WebTerminalFrame`] is `untagged`: serde first builds a general tree of the whole message,
-//! a value for each byte of output, and then tries every kind of message on it. So the two kinds
+//! a value for each byte of output, and then tries every kind of message on it. So the kinds
 //! that carry output are read straight into their own types first. These take exactly the fields
 //! the host writes. A message with any other field, a missing one or a wrong one is read as
 //! before, so what is read and what is refused stays the same.
+//!
+//! A host that knows `"output": "base64"` in an `attach` sends output as `data_base64` and
+//! `replay_base64`, an older one as `data` and `replay`. Both read the same here.
 
-use serde::Deserialize;
+use std::borrow::Cow;
+use std::fmt;
+
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
+use serde::de::value::SeqAccessDeserializer;
+use serde::de::{self, SeqAccess, Visitor};
+use serde::{Deserialize, Deserializer};
 use troupe_protocol::terminal::{
-    DataTag, GitStatus, ReplayTag, TerminalStateSnapshot, WebTerminalDataFrame, WebTerminalFrame, WebTerminalReplayChunk,
-    WebTerminalReplayFrame,
+    DataTag, GitStatus, ReplayTag, TerminalStateSnapshot, WebTerminalBase64Frame, WebTerminalDataFrame, WebTerminalFrame,
+    WebTerminalReplayChunk, WebTerminalReplayFrame,
 };
 
 /// Reads one message.
@@ -19,7 +29,7 @@ use troupe_protocol::terminal::{
 pub(crate) fn read(text: &str) -> serde_json::Result<WebTerminalFrame> {
     match output(text) {
         Some(frame) => Ok(frame),
-        None => serde_json::from_str(text),
+        None => serde_json::from_str(text).or_else(|error| base64_with_more(text).ok_or(error)),
     }
 }
 
@@ -27,29 +37,113 @@ pub(crate) fn read(text: &str) -> serde_json::Result<WebTerminalFrame> {
 /// fails at its first field or two.
 fn output(text: &str) -> Option<WebTerminalFrame> {
     if let Ok(Data { kind, terminal_id, seq, data }) = serde_json::from_str(text) {
-        return Some(WebTerminalFrame::Data(WebTerminalDataFrame { kind, terminal_id, seq, data }));
+        let data = data.of(Form::of(&kind, "data")?)?;
+        return Some(WebTerminalFrame::Data(WebTerminalDataFrame { kind: DataTag, terminal_id, seq, data }));
     }
-    let replay: Replay = serde_json::from_str(text).ok()?;
-    Some(WebTerminalFrame::Replay(replay.into()))
+    let Replay { kind, terminal_id, chunks, gap, reset, log_epoch, latest_seq, snapshot } = serde_json::from_str(text).ok()?;
+    let form = Form::of(&kind, "replay")?;
+    let chunks = chunks.into_iter().map(|Chunk { seq, data }| Some(WebTerminalReplayChunk { seq, data: data.of(form)? }));
+    Some(WebTerminalFrame::Replay(WebTerminalReplayFrame {
+        kind: ReplayTag,
+        terminal_id,
+        chunks: chunks.collect::<Option<_>>()?,
+        gap,
+        reset,
+        log_epoch,
+        latest_seq,
+        snapshot: snapshot.into(),
+    }))
+}
+
+/// Output as base64 from a host that adds a field to it some day.
+fn base64_with_more(text: &str) -> Option<WebTerminalFrame> {
+    let bytes = |data: String| STANDARD.decode(data).ok();
+    Some(match serde_json::from_str(text).ok()? {
+        WebTerminalBase64Frame::Data(frame) => WebTerminalFrame::Data(WebTerminalDataFrame {
+            kind: DataTag,
+            terminal_id: frame.terminal_id,
+            seq: frame.seq,
+            data: bytes(frame.data)?,
+        }),
+        WebTerminalBase64Frame::Replay(frame) => {
+            let chunks = frame.chunks.into_iter().map(|chunk| Some(WebTerminalReplayChunk { seq: chunk.seq, data: bytes(chunk.data)? }));
+            WebTerminalFrame::Replay(WebTerminalReplayFrame {
+                kind: ReplayTag,
+                terminal_id: frame.terminal_id,
+                chunks: chunks.collect::<Option<_>>()?,
+                gap: frame.gap,
+                reset: frame.reset,
+                log_epoch: frame.log_epoch,
+                latest_seq: frame.latest_seq,
+                snapshot: frame.snapshot,
+            })
+        }
+    })
+}
+
+/// The two forms output is written in.
+#[derive(Clone, Copy, PartialEq)]
+enum Form {
+    Numbers,
+    Base64,
+}
+
+impl Form {
+    /// What the `type` of a message says, for `name` and its base64 twin.
+    fn of(kind: &str, name: &str) -> Option<Self> {
+        match kind.strip_prefix(name)? {
+            "" => Some(Self::Numbers),
+            "_base64" => Some(Self::Base64),
+            _ => None,
+        }
+    }
+}
+
+/// Output in either form. Base64 is decoded from the message itself, without a copy of the text.
+struct Bytes(Form, Vec<u8>);
+
+impl Bytes {
+    fn of(self, form: Form) -> Option<Vec<u8>> {
+        (self.0 == form).then_some(self.1)
+    }
+}
+
+impl<'de> Deserialize<'de> for Bytes {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Either;
+        impl<'de> Visitor<'de> for Either {
+            type Value = Bytes;
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("bytes as numbers or as base64")
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, numbers: A) -> Result<Bytes, A::Error> {
+                Vec::deserialize(SeqAccessDeserializer::new(numbers)).map(|bytes| Bytes(Form::Numbers, bytes))
+            }
+            fn visit_str<E: de::Error>(self, text: &str) -> Result<Bytes, E> {
+                STANDARD.decode(text).map(|bytes| Bytes(Form::Base64, bytes)).map_err(E::custom)
+            }
+        }
+        deserializer.deserialize_any(Either)
+    }
 }
 
 // The fields are in the order of the protocol's types: an array is read by position.
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Data {
-    #[serde(rename = "type")]
-    kind: DataTag,
+struct Data<'a> {
+    #[serde(rename = "type", borrow)]
+    kind: Cow<'a, str>,
     terminal_id: String,
     seq: u64,
-    data: Vec<u8>,
+    data: Bytes,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Replay {
-    #[serde(rename = "type")]
-    kind: ReplayTag,
+struct Replay<'a> {
+    #[serde(rename = "type", borrow)]
+    kind: Cow<'a, str>,
     terminal_id: String,
     chunks: Vec<Chunk>,
     gap: bool,
@@ -63,7 +157,7 @@ struct Replay {
 #[serde(deny_unknown_fields)]
 struct Chunk {
     seq: u64,
-    data: Vec<u8>,
+    data: Bytes,
 }
 
 #[derive(Deserialize)]
@@ -87,9 +181,8 @@ struct Git {
     has_changes: bool,
 }
 
-impl From<Replay> for WebTerminalReplayFrame {
-    fn from(replay: Replay) -> Self {
-        let Replay { kind, terminal_id, chunks, gap, reset, log_epoch, latest_seq, snapshot } = replay;
+impl From<Snapshot> for TerminalStateSnapshot {
+    fn from(snapshot: Snapshot) -> Self {
         let Snapshot { cwd, git_branch, git_status, exit_code, exited } = snapshot;
         let git_status = git_status.map(|Git { modified, staged, untracked, ahead, behind, has_changes }| GitStatus {
             modified,
@@ -99,16 +192,7 @@ impl From<Replay> for WebTerminalReplayFrame {
             behind,
             has_changes,
         });
-        Self {
-            kind,
-            terminal_id,
-            chunks: chunks.into_iter().map(|Chunk { seq, data }| WebTerminalReplayChunk { seq, data }).collect(),
-            gap,
-            reset,
-            log_epoch,
-            latest_seq,
-            snapshot: TerminalStateSnapshot { cwd, git_branch, git_status, exit_code, exited },
-        }
+        Self { cwd, git_branch, git_status, exit_code, exited }
     }
 }
 

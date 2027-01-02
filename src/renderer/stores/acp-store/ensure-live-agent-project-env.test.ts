@@ -4,13 +4,16 @@ vi.mock('@/lib/log-api', () => ({ logFrontendError: vi.fn() }))
 vi.mock('@/lib/tauri-runtime', () => ({ isTauriContext: vi.fn(() => false) }))
 
 import { seedProjectStore } from '@/lib/test-utils/store'
+import { useAppSettingsStore } from '@/stores/app-settings-store'
 import type { Project } from '@/types/project'
 import { agentReuseKey, detachedReuseKey } from '../acp-reuse-keys'
 import { ephemeralSessionIds } from './ephemeral-ids'
 import {
   _resetDefiniteSpawnRejectionsForTesting,
   _resetInFlightPreparedForTesting,
-  ensureLiveAgent
+  ensureLiveAgent,
+  runsCurrentAccount,
+  runsCurrentLaunch
 } from './shared-state'
 import type { AcpState } from './types'
 
@@ -239,6 +242,38 @@ describe('ensureLiveAgent — project environment variables (#1118)', () => {
 
     expect(await ensureLiveAgent(get, set, 'cfg-1', '/work/app')).toBe('agent-host')
     expect(state.spawnAgent).not.toHaveBeenCalled()
+    expect(state.killAgent).not.toHaveBeenCalled()
+  })
+})
+
+describe('ensureLiveAgent — the ACP v2 switch', () => {
+  const switchV2 = (agents: string[]): void =>
+    useAppSettingsStore.getState().updateSetting('acpV2Agents', agents)
+
+  beforeEach(() => {
+    _resetDefiniteSpawnRejectionsForTesting()
+    seedProjectStore([])
+    switchV2([])
+  })
+
+  it('starts a new agent after the switch moved, both ways, and restarts no running chat', async () => {
+    const { state, get, set } = makeStore()
+    state.spawnAgent.mockImplementation(async () => {
+      const agent = `agent-${state.spawnAgent.mock.calls.length}`
+      state.agentStatus[agent] = 'connected'
+      return agent
+    })
+    const warm = () => ensureLiveAgent(get, set, 'cfg-1', '/work/app')
+    expect(await warm()).toBe('agent-1')
+    switchV2(['cfg-2'])
+    expect(await warm(), 'another agent was switched').toBe('agent-1')
+
+    switchV2(['cfg-2', 'cfg-1'])
+    expect(runsCurrentLaunch(get(), 'agent-1', 'cfg-1', '/work/app')).toBe(false)
+    expect(runsCurrentAccount(get(), 'agent-1', 'cfg-1', '/work/app')).toBe(true)
+    expect(await warm()).toBe('agent-2')
+    switchV2(['cfg-2'])
+    expect(await warm()).toBe('agent-3')
     expect(state.killAgent).not.toHaveBeenCalled()
   })
 })

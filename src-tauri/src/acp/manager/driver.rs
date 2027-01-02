@@ -2,6 +2,7 @@ use super::exit::announced_reason;
 use super::*;
 use crate::acp::agent_process::TreeKillAgent;
 use crate::acp::session::RequestElicitationRoute;
+use crate::acp::v2_bridge::wire::{find_program_of, Offer};
 
 /// Entry point for an agent's dedicated driver thread.
 ///
@@ -305,6 +306,35 @@ pub(super) fn run_agent(
     runtime.shutdown_timeout(RUNTIME_SHUTDOWN_GRACE);
 }
 
+/// The v2 offer of an agent the user switched v2 on for. An agent that does
+/// not take it starts twice, and the host's own `initialize` waits for that.
+fn v2_offer(
+    profile: &mut AgentRuntimeProfile,
+    allow_terminal: bool,
+    agent: &McpServer,
+    stderr_ring: &Arc<StderrRing>,
+) -> Option<Offer> {
+    if !profile.offers_v2 {
+        return None;
+    }
+    let initialize = host_initialize(allow_terminal, profile.native_subagents).ok()?;
+    let Some(limit) = v2_offer_limit(profile.init_timeout, profile.exit_grace) else {
+        log::warn!(
+            "[acp-v2] the start timeout of {:?} leaves no time to offer ACP v2",
+            profile.init_timeout
+        );
+        return None;
+    };
+    profile.init_timeout += limit + profile.exit_grace;
+    let stderr_ring = stderr_ring.clone();
+    Some(Offer {
+        initialize: initialize.params,
+        limit,
+        find_program: find_program_of(agent),
+        refused: Arc::new(move || stderr_ring.clear()),
+    })
+}
+
 /// How long the driver runtime waits for its blocking pool on the way out.
 /// Reads of exited processes return at once, so only a pipe still held by an
 /// outside process ever uses it up.
@@ -600,7 +630,7 @@ pub(super) async fn drive_connection(
     spawned: Arc<AtomicBool>,
     driver_state: Arc<Mutex<DriverState>>,
     persistence: Option<Arc<SessionPersistence>>,
-    profile: AgentRuntimeProfile,
+    mut profile: AgentRuntimeProfile,
     stderr_ring: Arc<StderrRing>,
 ) -> Result<(), events::AcpErrorDetail> {
     // Forward the agent subprocess's stdio to the log at `debug` (opt-in via
@@ -633,9 +663,11 @@ pub(super) async fn drive_connection(
     // Watcher: poll the shim's `urls` sink and fan each captured URL out as an
     // agent-level `acp:browser_open_request`. Dropping the handle stops the
     // thread; it also self-terminates when the shim dir is removed at teardown.
+    let vendor = crate::acp::vendor::Setup::of(&config, profile.headless, shim_dir.is_some());
     #[cfg(unix)]
     let _shim_watcher = shim_dir.as_ref().map(|dir| {
-        crate::acp::browser_shim::ShimWatcher::spawn(agent_id.clone(), dir.clone(), sinks.clone())
+        let sinks = vendor.as_ref().map_or_else(|| sinks.clone(), |v| v.shim_sinks(&sinks));
+        crate::acp::browser_shim::ShimWatcher::spawn(agent_id.clone(), dir.clone(), sinks)
     });
 
     if config.config_id.as_deref() == Some(crate::acp::antigravity_agent::ANTIGRAVITY_ACP_CONFIG_ID)
@@ -652,10 +684,17 @@ pub(super) async fn drive_connection(
     let trace_raw = !redact_output
         && crate::brand_env::value("ACP_TRACE_RAW")
             .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+    let server = config.to_mcp_server(shim_dir.as_deref());
+    let v2_offer = v2_offer(&mut profile, config.allow_terminal, &server, &stderr_ring);
+    if v2_offer.is_some() {
+        log::info!("[acp-v2] agent {agent_id}: offering ACP v2 (preview)");
+    }
     // `TreeKillAgent` is `AcpAgent` on unix; on Windows it puts the agent in a
     // kill-on-close Job Object so killing it also reaps self-spawned workers.
-    let agent = TreeKillAgent::new(config.to_mcp_server(shim_dir.as_deref()))
+    let agent = TreeKillAgent::new(server)
         .with_exit_grace(profile.exit_grace)
+        .with_v2_offer(v2_offer)
+        .with_vendor(vendor)
         .with_debug(
             move |line: &str, direction: LineDirection| match direction {
                 LineDirection::Stderr => {
@@ -1206,6 +1245,12 @@ pub(super) async fn drive_connection(
                     return Ok(());
                 }
                 if elicit_state.lock().is_ephemeral(&session_string) {
+                    if crate::acp::vendor::translated(request.meta.as_ref()) {
+                        let _ = responder.respond_with_result(Err(
+                            agent_client_protocol::Error::method_not_found(),
+                        ));
+                        return Ok(());
+                    }
                     let _ = responder
                         .respond(CreateElicitationResponse::new(ElicitationAction::Cancel));
                     return Ok(());

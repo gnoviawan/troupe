@@ -525,6 +525,19 @@ fn a_read_mark_reply_with_a_new_field_still_parses_and_a_request_does_not() {
     assert!(serde_json::from_value::<ChatReadMark>(body).is_err());
 }
 
+/// An app from before base64 output can't read it, so it must never be sent there unasked.
+#[test]
+fn base64_output_frames_round_trip_and_are_no_ordinary_frames() {
+    let frames = fixtures("terminal-base64-frame.json");
+    for name in ["data_base64", "replay_base64"] {
+        let frame = &frames[name];
+        assert_eq!(frame["type"], name);
+        round_trip::<WebTerminalBase64Frame>(name, frame);
+        assert!(serde_json::from_value::<WebTerminalFrame>(frame.clone()).is_err(), "{name}");
+    }
+    assert_eq!(frames.len(), 2);
+}
+
 #[test]
 fn terminal_route_control_frames_round_trip() {
     for (name, frame) in fixtures("terminal-control-frame.json") {

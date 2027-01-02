@@ -184,7 +184,7 @@ Typical renderer changes involve:
 Typical native/runtime changes involve:
 
 1. Implementing or updating a Rust manager/module in `src-tauri/src/`
-2. Exposing commands via `src-tauri/src/commands.rs`
+2. Exposing commands via `src-tauri/src/commands/`
 3. Updating shared contracts in `src/shared/types/ipc.types.ts` or related files
 4. Wiring renderer adapters under `src/renderer/lib/`
 
@@ -193,7 +193,7 @@ Typical native/runtime changes involve:
 Terminal behavior crosses several layers:
 
 - Rust PTY management in `src-tauri/src/pty/`
-- IPC command handlers in `src-tauri/src/commands.rs`
+- IPC command handlers in `src-tauri/src/commands/`
 - Renderer adapters in `src/renderer/lib/tauri-terminal-api.ts` and `src/renderer/lib/api.ts`
 - UI behavior in `src/renderer/components/terminal/ConnectedTerminal.tsx`
 - persisted terminal/session structures in `src/shared/types/persistence.types.ts`
@@ -203,7 +203,7 @@ Terminal behavior crosses several layers:
 Browser tab work spans:
 
 - `src-tauri/src/browser_tab_manager.rs`
-- browser commands in `commands.rs`
+- browser commands in `commands/`
 - `src/renderer/lib/browser-api.ts`
 - `src/renderer/components/browser/*`
 - annotation stores/hooks and the injected overlay resource
@@ -223,7 +223,7 @@ host scopes them per device or shares them (see `docs/api-contracts.md`).
 - Small device-local files (what's new, update channel, backup and rollback records) stay in their
   own plugin-store files.
 
-Project env vars are persisted in local store data, but secret-marked values are redacted before persistence and must be re-entered after app restart until secure OS storage is added.
+Project env vars are persisted in the `project-prefs` record. The value of a secret-marked variable goes to the OS keychain (`src-tauri/src/secrets.rs`; the Rune client uses `/host/project-secrets`), and the record keeps only `[REDACTED]`. The React web client has no secure storage and persists no env vars.
 
 ## File Watching and Editor Behavior
 
@@ -237,8 +237,8 @@ The file explorer and editor support live file watching through the filesystem A
 
 `.github/workflows/pr-validation.yml` runs on every push to the PR, but not on title or description edits. Its jobs run in parallel and none waits on another:
 
-- Checks: `bun scripts/ci/checks.ts` runs the rebrand check, `bun run ci` (Biome), the three typechecks, the shell tests, `bun run build:web` and `bun run build:frontend:tauri` at once, then lists every failure. Run it locally the same way, or name checks to run a subset: `bun scripts/ci/checks.ts biome tsc:web`.
-- Test (1/12) to Test (12/12): `bun run test`, split into 12 shards on 4-vCPU runners with 4 workers each. The frontend suite uses no database, so the shards share nothing. `scripts/ci/shard.ts` splits the files longest first by the file times of the newest dev run that finished before the PR run started, or by `scripts/ci/test-timings.json` when there is none. Every shard checks that the split covers each file exactly once, and that its junit report has exactly its own files. Together the two checks prove that the shards ran every file once. The Test step fails after 1 minute. The seed comes from the run id, so a rerun runs the same order. Each shard uploads its junit report as `bun-junit-<n>`, and dev runs also upload `test-timings-<n>`. `bun tools/ci-audit/test-parity.ts <run-id>` prints each shard's step and job times and the totals.
+- Checks: `bun scripts/ci/checks.ts` runs the rebrand check, `bun run ci` (Biome), the three typechecks, the shell tests, the Troupe Connect tests (`infra/connect`), the reviewer tests (`.github/reviewer`), `bun run build:web` and `bun run build:frontend:tauri` at once, then lists every failure. Run it locally the same way, or name checks to run a subset: `bun scripts/ci/checks.ts biome tsc:web`.
+- Test (1/4) to Test (4/4): `bun run test`, split into 4 shards on `ubuntu-latest` runners. The frontend suite uses no database, so the shards share nothing. `scripts/ci/shard.ts` splits the files longest first by the file times of the newest dev run that finished before the PR run started, or by `scripts/ci/test-timings.json` when there is none. Every shard checks that the split covers each file exactly once, and that its junit report has exactly its own files. Together the two checks prove that the shards ran every file once. The Test step fails after 4 minutes. The seed comes from the run id, so a rerun runs the same order. Each shard uploads its junit report as `bun-junit-<n>`, and dev runs also upload `test-timings-<n>`. `bun tools/ci-audit/test-parity.ts <run-id>` prints each shard's step and job times and the totals.
 - Rust Checks, Standalone Server Build and Rust Windows Smoke Check, when the PR changes Rust inputs: `cargo clippy --all-targets -- -D warnings` (it type-checks every target, so there is no separate `cargo check` on Linux), `cargo test`, the `troupe-server` build, and a Windows `cargo check --all-targets` plus build. They also run on every push to `dev`, which seeds the Rust caches that PRs restore. The Windows check skips a PR whose Rust files hold no per-OS code (`scripts/ci/native-legs.mjs`); it runs on `dev` after the merge.
 
 `.github/workflows/rune.yml` and `.github/workflows/browser-conformance.yml` run on Linux for every PR that changes their inputs. Their macOS and Windows jobs run on `dev` after the merge. A PR runs them too when it is ready for review and it changes a file that holds platform code: a `cfg` for one OS, a dependency, the Rune pin, a workflow, or the browser code (`scripts/ci/native-legs.mjs` decides). To run every OS on another branch, dispatch Rune with `all_os`, or dispatch Browser Conformance. If you merge a PR that skipped these jobs, a red `dev` run of either workflow is yours to fix.

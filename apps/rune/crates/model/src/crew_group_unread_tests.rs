@@ -13,7 +13,7 @@ fn said(id: &str, seq: i64, member: &str, said: i64) -> Value {
     json!({
         "kind": "turn", "id": id, "seq": seq, "rev": said, "saidRev": said, "groupId": "shop-team", "requestId": "m1",
         "memberId": member, "memberName": member, "cause": "message", "state": "done", "text": "Done",
-        "createdAt": 1000 + seq, "startedAt": 1000 + seq, "finishedAt": 2000 + said,
+        "createdAt": 1000 + seq, "startedAt": 1000 + seq, "finishedAt": 1000 + said,
     })
 }
 
@@ -29,12 +29,12 @@ fn room(entries: &[Value]) -> Room {
 
 /// The id of the item the line stands above.
 fn line(room: &Room, part: NewPart) -> Option<String> {
-    let reading = room.read(false, &BTreeSet::new(), |_| false);
+    let reading = room.read(false, &BTreeSet::new(), |_| crate::crew_rooms::Known::default());
     part.begins(&reading).map(|at| match &reading.items[at] {
         Item::Message(message) => message.id.clone(),
         Item::Turn(turn) => turn.id.clone(),
         Item::Chain { cap, .. } => format!("chain of {}", cap.id),
-        Item::Deciding(_) | Item::Stopped(_) => unreachable!("nothing in it is new"),
+        Item::AtWork(_) | Item::Stopped(_) => unreachable!("nothing in it is new"),
     })
 }
 

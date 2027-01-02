@@ -7,8 +7,10 @@ use super::Result;
 
 /// Entries of one group that a person sees; past it the oldest finished ones go.
 pub(super) const MAX_ENTRIES: i64 = 5000;
-/// Its quiet turns, which nobody sees. They take no room from the others.
+/// Its turns that leave nothing in the talk. They take no room from the others.
 pub(super) const MAX_QUIET: i64 = 1000;
+/// Such a turn. One with a reaction is seen on its message.
+const UNSEEN: &str = "quiet = 1 AND reaction IS NULL";
 
 /// Drops the oldest entries of a group, or of the hand-offs outside one, past
 /// the cap, and the quiet ones past theirs. What belongs to a request with a turn
@@ -21,7 +23,7 @@ pub(super) fn prune(tx: &Transaction<'_>, group: Option<&str>) -> Result<()> {
         let sql = format!("SELECT COUNT(*) FROM entry WHERE group_id IS ?1 {and}");
         tx.query_row(&sql, params![group], |row| row.get(0))
     };
-    let quiet = count("AND quiet = 1")?;
+    let quiet = count(&format!("AND {UNSEEN}"))?;
     let past = (count("")? - quiet - MAX_ENTRIES).max(0);
     let quiet_past = (quiet - MAX_QUIET).max(0);
     if past == 0 && quiet_past == 0 {
@@ -45,10 +47,10 @@ pub(super) fn prune(tx: &Transaction<'_>, group: Option<&str>) -> Result<()> {
                      WHERE group_id IS ?1 AND capped IS NOT NULL AND cap_turn IS NULL
                  UNION SELECT id FROM entry WHERE group_id IS ?1 AND answer_due = 1),
              old AS (
-                 SELECT seq FROM (SELECT seq FROM entry WHERE group_id IS ?1 AND NOT quiet
+                 SELECT seq FROM (SELECT seq FROM entry WHERE group_id IS ?1 AND NOT ({UNSEEN})
                      AND request_id NOT IN (SELECT request_id FROM kept)
                      ORDER BY seq LIMIT ?2)
-                 UNION SELECT seq FROM (SELECT seq FROM entry WHERE group_id IS ?1 AND quiet = 1
+                 UNION SELECT seq FROM (SELECT seq FROM entry WHERE group_id IS ?1 AND {UNSEEN}
                      AND request_id NOT IN (SELECT request_id FROM kept)
                      ORDER BY seq LIMIT ?3))
              DELETE FROM entry WHERE seq IN (SELECT seq FROM old)

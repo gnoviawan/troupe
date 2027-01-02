@@ -1,3 +1,4 @@
+import { PersistenceKeys } from '@shared/types/persistence.types'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -16,6 +17,7 @@ const { mockRegistryCatalog, mockListCatalog } = vi.hoisted(() => ({
   },
   mockListCatalog: vi.fn()
 }))
+const mockWrite = vi.hoisted(() => vi.fn(async () => ({ success: true })))
 const toast = vi.hoisted(() => ({ success: vi.fn(), warning: vi.fn(), error: vi.fn() }))
 vi.mock('sonner', () => ({ toast }))
 
@@ -24,7 +26,11 @@ vi.mock('@/hooks/use-acp-registry-catalog', () => ({
 }))
 vi.mock('@/lib/api', async (importActual) => {
   const actual = await importActual<typeof import('@/lib/api')>()
-  return { ...actual, acpCatalogApi: { ...actual.acpCatalogApi, listCatalog: mockListCatalog } }
+  return {
+    ...actual,
+    acpCatalogApi: { ...actual.acpCatalogApi, listCatalog: mockListCatalog },
+    persistenceApi: { ...actual.persistenceApi, write: mockWrite }
+  }
 })
 vi.mock('@/components/agents/CustomAcpAgentDialog', () => ({
   CustomAcpAgentDialog: () => null,
@@ -67,6 +73,8 @@ import { AcpAgentsSettings } from '@/components/settings/AcpAgentsSettings'
 import type { StoredAgentConfig } from '@/lib/acp-agents-persistence'
 import type { RegistryAgent } from '@/lib/agents/acp-registry'
 import { useAcpStore } from '@/stores/acp-store'
+import { useAppSettingsStore } from '@/stores/app-settings-store'
+import { DEFAULT_APP_SETTINGS } from '@/types/settings'
 
 function npxRegistryAgent(version: string): RegistryAgent {
   return {
@@ -176,6 +184,68 @@ describe('AcpAgentsSettings per-agent update', () => {
     render(<AcpAgentsSettings />)
 
     await screen.findByText('Latest')
+  })
+})
+
+describe('AcpAgentsSettings ACP v2 switch', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    useAcpStore.setState({ agentConfigs: [] })
+    const agent = (id: string, name: string) => ({
+      id,
+      name,
+      version: '1.0.0',
+      description: '',
+      source: 'bundled',
+      distribution: { npx: { package: `${id}@1.0.0`, args: [] } },
+      runtimeRequirements: ['npx'],
+      status: 'ready',
+      platformTargets: [],
+      installed: null
+    })
+    mockListCatalog.mockResolvedValue({
+      success: true,
+      data: {
+        host: { os: 'linux', arch: 'x86_64', runtimes: { npx: true } },
+        agents: [
+          agent('claude-acp', 'Claude'),
+          agent('codex-acp', 'Codex'),
+          agent('gemini', 'Gemini')
+        ]
+      }
+    })
+  })
+
+  it('is off for the agents that know v2, and absent for the others', async () => {
+    useAppSettingsStore.setState({ settings: DEFAULT_APP_SETTINGS })
+    render(<AcpAgentsSettings />)
+
+    const switches = await screen.findAllByRole('switch', { name: /^ACP v2 \(preview\) for / })
+    expect(switches.map((s) => s.getAttribute('aria-checked'))).toEqual(['false', 'false'])
+    expect(screen.getByText('Gemini')).toBeDefined()
+    expect(screen.getAllByText(/Applies the next time the agent starts\./)).toHaveLength(2)
+  })
+
+  it('turns one agent on and off and leaves the others', async () => {
+    useAppSettingsStore.setState({
+      settings: { ...DEFAULT_APP_SETTINGS, acpV2Agents: ['acp-registry:claude-acp'] }
+    })
+    render(<AcpAgentsSettings />)
+
+    const ofAgent = (name: string) =>
+      screen.findByRole('switch', { name: `ACP v2 (preview) for ${name}` })
+    const codex = await ofAgent('Codex')
+    fireEvent.click(codex)
+    expect(codex.getAttribute('aria-checked')).toBe('true')
+    fireEvent.click(await ofAgent('Claude'))
+    const saved = (acpV2Agents: string[]) => [
+      PersistenceKeys.appSettings,
+      { ...DEFAULT_APP_SETTINGS, acpV2Agents }
+    ]
+    expect(mockWrite.mock.calls).toEqual([
+      saved(['acp-registry:claude-acp', 'acp-registry:codex-acp']),
+      saved(['acp-registry:codex-acp'])
+    ])
   })
 })
 

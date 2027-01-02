@@ -39,6 +39,16 @@ on:
       - 'crates/troupe-fuzzy/**'
       # A test holds the masks of Rune's bug report to these.
       - 'src-tauri/src/acp/manager/stderr_ring.rs'
+      # Other files outside apps/rune that Rune tests read. The scope step below
+      # runs the full suite for those read outside `model` and `ui`.
+      - 'src-tauri/src/web/command_ledger.rs'
+      - 'src-tauri/src/web/command_ledger/class.rs'
+      - 'src-tauri/src/web/config.rs'
+      - 'src-tauri/resources/cards-guide/**'
+      - 'src/shared/remote-access/*.json'
+      - 'src/shared/types/__fixtures__/**'
+      - 'tools/parity/fixtures/project-icons/**'
+      - 'tools/parity/fixtures/sidebar-layout/**'
       - 'tools/parity/vectors/**'
       # The TypeScript sources the store vectors pin (both manifests in
       # tools/parity/vectors/out/). A change to one runs the model's
@@ -331,7 +341,9 @@ jobs:
           while IFS= read -r -d '' file; do
             [ -n "$file" ] || continue
             case "$file" in
-              apps/rune/*|scripts/rune/*|crates/troupe-protocol/*|crates/troupe-update/*|crates/troupe-crew-words/*|crates/troupe-fuzzy/*|.github/workflows/rune.yml)
+              apps/rune/*|scripts/rune/*|crates/troupe-protocol/*|crates/troupe-update/*|crates/troupe-crew-words/*|crates/troupe-fuzzy/*|.github/workflows/rune.yml|\
+              src-tauri/src/web/command_ledger.rs|src-tauri/src/web/command_ledger/class.rs|src-tauri/src/web/config.rs|\
+              src/shared/types/__fixtures__/automation.json|tools/parity/fixtures/project-icons/*)
                 echo "rune code path: $file"
                 rune_code=true
                 ;;

@@ -350,13 +350,25 @@ impl State {
 
     /// Why a turn has not started, with what is known of its member.
     pub(super) fn waiting_words(&self, turn: &Turn) -> WaitingWords {
-        let group = |id: &str| self.group_named(id).map(|group| group.name.as_str());
+        words::waiting_words(turn, |id| self.group_called(id), self.waiter(turn))
+    }
+
+    /// The same in a few words, after the name.
+    pub(super) fn waiting_short(&self, turn: &Turn) -> String {
+        words::waiting_short(turn, |id| self.group_called(id), self.waiter(turn))
+    }
+
+    fn group_called(&self, id: &str) -> Option<&str> {
+        self.group_named(id).map(|group| group.name.as_str())
+    }
+
+    fn waiter(&self, turn: &Turn) -> Waiter {
         let paused = self.crew.members.iter().any(|member| member.id == turn.member_id && member.paused);
         let needs_you = match &turn.waits_for {
             Some(WaitsFor::Place(Some(place))) => self.crew.chats_at(&turn.member_id, place).any(|chat| self.chat_needs_you(chat, false)),
             _ => false,
         };
-        words::waiting_words(turn, group, Waiter { paused, needs_you })
+        Waiter { paused, needs_you }
     }
 
     /// Why a turn did not finish, with the settings that can be the reason.

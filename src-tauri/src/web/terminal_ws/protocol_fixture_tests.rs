@@ -59,13 +59,10 @@ async fn every_terminal_reply_and_frame_is_written_as_recorded() {
             }
             Some("data") => {
                 let data = serde_json::from_value(frame["data"].clone()).expect("output bytes");
-                let chunk = WebTerminalDataFrame {
-                    kind: DataTag,
-                    terminal_id: text_field(&frame, "terminalId"),
-                    seq: seq_field(&frame, "seq"),
-                    data,
-                };
-                send_json(&tx, chunk).await
+                let seq = seq_field(&frame, "seq");
+                let chunk = crate::pty::manager::TerminalOutputChunk { seq, data };
+                let terminal_id = text_field(&frame, "terminalId");
+                output::OutputFormat::Numbers.send(&tx, &terminal_id, chunk).await
             }
             Some("gap") => {
                 let gap = WebTerminalGapFrame {

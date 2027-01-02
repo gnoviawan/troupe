@@ -11,7 +11,7 @@ This page covers the desktop app's **internal IPC contract** between the React r
 
 This contract is implemented through:
 
-- Tauri `invoke` commands defined in `src-tauri/src/commands.rs`
+- Tauri `invoke` commands defined in `src-tauri/src/commands/`
 - Event listeners emitted from the runtime and consumed in renderer adapters
 - Shared TypeScript contracts in `src/shared/types/ipc.types.ts`
 
@@ -586,7 +586,7 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `authenticate_agent` | command | Runs one of the agent's advertised ACP auth methods (`{agentId, methodId}`). Stores no reply. |
 | `logout_agent` | idempotent | Calls the agent's ACP `logout`. |
 | `acp_deliver_auth_redirect` | command | Replays a pasted loopback OAuth redirect URL to the agent's callback listener on the host and returns `{status}`. Stores no reply. |
-| `create_session` | create | Creates a session (ACP `session/new`) in a registered project. |
+| `create_session` | create | Creates a session (ACP `session/new`) in a registered project. When Cursor refuses an untrusted folder, the error message starts with `Workspace Trust Required: `. A non-ephemeral retry with `trustWorkspace: true` trusts that folder. A device that may not approve cannot send it. |
 | `load_session` | command | Reopens an agent session with ACP `session/load`. |
 | `resume_session` | command | Reopens an agent session with ACP `session/resume`. The reply carries `replaySnapshot: null`, because history comes from `get_session_payload` and `recover_session_snapshot`. |
 | `close_session` | command | Closes a session and leaves the agent running. A running turn is cancelled first. |
@@ -646,7 +646,7 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `crew_projects_set` | idempotent | Write access; `{projects}` (`CrewProjectsSetPayload`) makes these ids the projects that everybody in the crew knows, in this order and no others, and returns the `CrewProjects`. An id that is new in the list needs a device that may approve. See [The projects the crew knows](#the-projects-the-crew-knows) |
 | `crew_group_upsert` | idempotent | Payload `{ group, baseRevision? }` (`group` is `{ id, name, members, lead?, brief, hopCap, approvals?, archived?, keepsToItself?, answers? }`, `hopCap` 1 to 10, default 3, `brief` up to 8 KiB, at most 32 members and 50 groups). Members and the lead must be crew members, the lead one of the group's. `approvals` is `ask` (default) or `allowAll` and holds for the group's turns, see [Crew approvals (B9)](#crew-approvals-b9). An `archived` group takes no new messages. While a group has `keepsToItself` (default `false`), what members do in it is not told in their own chats, see [What a member knows from its other chats](#what-a-member-knows-from-its-other-chats), and what they learn in it is told only in it, see [Notes of a group that keeps to itself](#notes-of-a-group-that-keeps-to-itself). `answers` is `everyone` (default) or `lead`, see [Who answers in a group](#who-answers-in-a-group). Leaving out `approvals`, `archived`, `keepsToItself` or `answers` keeps the stored value. `baseRevision` refuses an edit over an older state (see [Edits from two devices](#edits-from-two-devices)). From a device that may not approve, a group that becomes `allowAll` is `APPROVE_NOT_ALLOWED` (see [Devices that may not approve](#devices-that-may-not-approve)). Replies the new view. |
 | `crew_group_delete` | idempotent | Payload `{ groupId }`. Stops the group's work and deletes its conversation. The chats its members have for the group are deleted too, after the reply (see [A member's chats](#a-members-chats)). A group already gone is not an error. Replies the new view. |
-| `crew_group_messages` | read | `{groupId, before?, limit?}` → `{entries, hasMore}`, oldest first; `limit` is 1 to 100, default 50, and does not count turns that are `quiet`, which come besides. See Crew group chats below. |
+| `crew_group_messages` | read | `{groupId, before?, limit?}` → `{entries, hasMore, olderTurns}`, oldest first; `limit` is 1 to 100, default 50, and does not count turns that are `quiet`, which come besides, nor the `olderTurns`. See Crew group chats below. |
 | `crew_turn_steps` | read | `{turnId}` → `{steps}`: the tools the member used in that turn, at most the newest 100, oldest first. |
 | `crew_group_file` | idempotent | Write access; `{groupId, fileId, name, mimeType, size, offset, data}` keeps one part of a file for a message that is still to be sent and returns `{received, file?}`. See [Files in a group](#files-in-a-group). |
 | `crew_group_send` | command | Write access and `command_id`; `{groupId, text, mentions, files?, newTopic?}` posts a person's message and returns `{entries}`: the message and the turns it began. |
@@ -1410,12 +1410,13 @@ For a `folder` or a `list`, `?id=<id>` answers `{success: true, data: CrewMadeIt
 
 ### Log epochs and the replay cursor
 
-A replay cursor is `(logEpoch, lastSeq)`: `lastSeq` only means something against the log incarnation `logEpoch` names. A durable session's epoch is minted at creation and stored in its `metadata.json` (`logEpoch`; a legacy file gets one when the store is loaded, written back at that load), so it survives a host restart. It rotates on a restart when the session's seq frontier had run ahead of the disk: a live-only event (e.g. `permission_request`) takes a seq the JSONL never holds, the first one marks the metadata (`headAheadOfDurable`, host-internal), and a load that finds the mark mints a new epoch and clears it. A non-durable session's epoch is minted per process; a terminal's per spawn. `WS_PROTOCOL_VERSION` is 7 (3 introduced the epoch fields, 4 the `gap` and `heartbeat` frames, 5 the `watch` and `unwatch` requests and the `watch` frame, 6 the removal of the `projects_changed`, `chat_history_changed` and sid-less agent events, 7 the `fs`, `store` and `terminals` watches and the removal of `watch_project`, `unwatch_project`, `fs_changed`, `fs_watch_ended`, `worktree_branch_renamed` and the sid-less `browser_open_request`).
+A replay cursor is `(logEpoch, lastSeq)`: `lastSeq` only means something against the log incarnation `logEpoch` names. A durable session's epoch is minted at creation and stored in its `metadata.json` (`logEpoch`; a legacy file gets one when the store is loaded, written back at that load), so it survives a host restart. It rotates on a restart when the session's seq frontier had run ahead of the disk: a live-only event (e.g. `permission_request`) takes a seq the JSONL never holds, the first one marks the metadata (`headAheadOfDurable`, host-internal), and a load that finds the mark mints a new epoch and clears it. A non-durable session's epoch is minted per process; a terminal's per spawn. `WS_PROTOCOL_VERSION` is 7 (3 introduced the epoch fields, 4 the `gap` and `heartbeat` frames, 5 the `watch` and `unwatch` requests and the `watch` frame, 6 the removal of the `projects_changed`, `chat_history_changed` and sid-less agent events, 7 the `fs`, `store` and `terminals` watches and the removal of `watch_project`, `unwatch_project`, `fs_changed`, `fs_watch_ended`, `worktree_branch_renamed` and the sid-less `browser_open_request`). Each side refuses another number, so a change that an older side can ignore, like a new optional field, keeps it.
 
 - `subscribe{sessionId, lastSeq?, logEpoch?}` replies `{sessionId, replayed, logEpoch, headSeq}`; `headSeq` is the allocated seq frontier read under the seq lock at registration. Events with `seq <= headSeq` are replay (the durable log may skip non-durable seqs); events above it are live. A different `logEpoch`, or `lastSeq > headSeq`, replies `stale` and registers nothing: the client installs `recover_session_snapshot` instead (server history mode) and continues from its `(logEpoch, watermark)`. In live-only mode there is no snapshot: the client drops the cursor and subscribes live, and reports the session as degraded. A client also never sends a nonzero cursor without its epoch: it takes the same snapshot path.
 - `recover_session_snapshot` replies `{sessionId, watermark, headSeq, logEpoch, events}`; `get_session_cursor` replies `{sessionId, watermark, logEpoch?, headSeq?}` (the epoch fields are absent for a session the host does not know). `get_session_payload` carries `metadata.logEpoch` (omitted when the session has none).
 - `get_session_payload` and `get_session_payload_tail` carry the session's newest context usage and plan, however old the record is: `usage: {used, size, cost?, seq}` from its newest `usage_update` with a token count (a report of only a plan limit has 0 tokens and is skipped), and `plan: {entries, seq}` from its newest `plan_update`, with the entries as in the event. Each key is absent when the session has no such record. Empty `entries` mean that there is no plan any more. `seq` is the record's, so a client that already has a newer one from the same `metadata.logEpoch` keeps it; with another epoch the payload's values are the newer ones, because seqs can repeat. The rate limits of a `usage_update` are left out, and `get_session_payload_before` carries neither key.
 - Terminal `attach{terminalId, claim, lastSeq, logEpoch?}`: a cursor from another spawn's epoch, or ahead of the log head, replays the whole retained log with `reset: true` (the `replay` frame and the attach reply both carry `reset` and `logEpoch`); the client clears the terminal first. Clients send the epoch they learned with the cursor; a nonzero cursor with no known epoch goes out as `logEpoch: ""`, which matches no epoch, so it replays everything with `reset`. The host applies the same rule itself: a nonzero cursor with no `logEpoch` is refused too. The desktop `terminal_attach` command takes the same optional `logEpoch`.
+- Terminal `attach{…, output?: "base64"}`: the host sends this connection the terminal's output as `data_base64` and `replay_base64`, the same frames as `data` and `replay` with each piece of output as a base64 string instead of a list of numbers. It holds until the next `attach` of that terminal on this connection. Without `output`, and on a host that doesn't know the field or its value, the output comes as `data` and `replay`, so a client that asks reads both. React doesn't ask.
 
 ### Bounded delivery, gap frames and heartbeat
 
@@ -2537,6 +2538,29 @@ know files, and one that does shows only the files.
 - `mayPass: true` and `quiet: true` are on turns of a message that everyone in the group hears,
   see [Who answers in a group](#who-answers-in-a-group). Both are left out otherwise, and by older
   hosts.
+- `reaction: "👍"` is the one emoji that the member put on the message `requestId`, see
+  [Who answers in a group](#who-answers-in-a-group). It is left out when there is none, and by
+  older hosts.
+- `worked: true` says that the member did more than write or react: it used a tool, or left something
+  such as a file, a note or a question. Writing its plan, naming the chat and looking for a tool are
+  no work. It is there at the latest when the turn ends. So a turn that is `done` with a `reaction`
+  and without `text` was only that emoji when `worked` is left out, and work that ended without a
+  word when it is there. Older hosts leave it out.
+- `finishedAt` is when the turn ended, and never changes. Answers in its order stand as they came
+  in: in a group each end has a later one than all before it, also a refusal and what a limit
+  drops. The `at` of a message follows the same rule, so it is later than all ends before it and
+  earlier than all after it. Only the turns of one message that is taken back share one, and turns
+  that an older host ended can. Then `seq` decides. After the clock of the computer went back by
+  more than a minute, new answers stand before those with the old time until the clock is past it
+  again.
+- `olderTurns` is beside `entries` in every page and in the state of a group's watch. Pages are cut
+  by `seq`, and a talk stands by `finishedAt`, so somebody who was asked before the page may have
+  answered between its entries or under them, or is still at it. These are the turns from before
+  the page that are open, and of those that ended after its first entry was made the 100 that ended
+  last, ordered by `seq`, `quiet` ones too. Each is an entry like the others and comes again with
+  the page it is from, so keep entries by `id`. Count them out when you look for the oldest `seq`
+  to ask for the page `before`. An older host leaves them out, and an older client that does not
+  read them gets what it always got.
 - `ranOn: { "agentId": "acp-registry:…", "model": "…" }` is the AI and the model the member's chat
   ran on when it took the turn. It stays when the member gets another AI later. `model` is left
   out when the agent does not say it, and `ranOn` before the chat took the turn, when the AI is
@@ -2583,8 +2607,23 @@ without `mayPass`. It comes once for a message, and not after a person stopped o
 the message, or took the message back. It is queued in the same delta of the group's watch that has
 the last `quiet: true`. Only when the host could not save it at that moment does it come later.
 
-Members pass with the word `<pass/>`. The host keeps it from `text` and from `live`. It stands only
-in the member's own transcript of the chat it has for the group.
+Instead of an answer, or before it, a member can put one emoji on the message: `reaction` on its
+turn. It can come while the turn still runs, and always before the words it stands in front of. A
+member that only reacted has passed: its turn is `quiet`, and a client shows the emoji on the
+message all the same. The emoji stays as it is. It goes when the turn is stopped or fails before the
+member said anything. Of several turns of a member on one message the newest with a `reaction`
+counts. A member that the message names can react too and still has to answer. Hand-offs, messages of
+routines and late work get no reaction.
+
+A reaction alone takes the message when it is that of who led as it began, everyone else who heard
+the message passed or only reacted, and the message has no question mark outside an address or a
+quote. Then the lead gets no second turn. It is told so, and decides by itself whether a thank-you
+or an "ok" needs words. When somebody failed, was cut off by a restart or was let go, the lead gets
+its turn in any case.
+
+Members pass with the word `<pass/>` and react with the sign `<react 👍/>`. The host keeps both from
+`text` and from `live`. They stand only in the member's own transcript of the chat it has for the
+group.
 
 While a `running` turn waits for an answer, `question` is the oldest question of its work
 that nobody answered yet (one left in the chat from other work is not shown):
@@ -2709,7 +2748,8 @@ How it runs:
   stops its turns and deletes its entries. An **archived** group refuses messages and
   retries; open turns go on.
 - A group keeps its newest 5000 entries, and a message for as long as one of its turns. Turns that
-  are `quiet` do not count: it keeps the newest 1000 of them, and none longer than their message.
+  are `quiet` and have no `reaction` do not count: it keeps the newest 1000 of them. No `quiet` turn
+  is kept longer than its message.
 
 Members hand work to each other:
 
@@ -2858,7 +2898,7 @@ something went wrong, and with that one `times`. A group that keeps to itself ha
 none either.
 
 `watch {watch:"crew", scope:"group:<groupId>"}` starts with the newest 50 entries,
-`{groupId, entries, hasMore, canTakeBack, takesFiles, takesNewTopic, live}`. A delta is `{groupId, entries}` with only new and
+`{groupId, entries, hasMore, olderTurns, canTakeBack, takesFiles, takesNewTopic, live}`. A delta is `{groupId, entries}` with only new and
 changed entries, and `removed` when a message was taken back. When the group is deleted the watch ends with one last delta
 `{groupId, entries: [], deleted: true}`. An unknown group is `not_found`. One made with the id of
 a deleted group is empty from the start, also while the old entries could not be deleted yet.

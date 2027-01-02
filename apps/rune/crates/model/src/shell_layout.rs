@@ -58,9 +58,6 @@ pub const GIT_HISTORY_DETAIL_WIDTH: Bounds = Bounds {
     default: 400.0,
 };
 
-/// The rail's width when collapsed to icons (`COLLAPSED_WIDTH`).
-pub const COLLAPSED_RAIL_WIDTH: f64 = 56.0;
-
 /// The views the side panel remembers per project. SSH is a mode, never a view.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

@@ -27,93 +27,26 @@
 //! Job creation failure is logged (`warn`) and the agent runs without
 //! tree-kill, exactly as before this transport existed.
 
-use std::collections::VecDeque;
-use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
 use agent_client_protocol::v1::schema::McpServer;
 use agent_client_protocol::{Client, ConnectTo, LineDirection, Role};
-use futures::future::Either;
+use futures::future::{BoxFuture, Either, Fuse, FutureExt as _};
+
+use crate::acp::v2_bridge::wire::{self, LineSink, Lines, Offer};
 
 mod bounded_lines;
 mod spare_null;
+mod stderr;
+pub(crate) mod stdio_env;
+mod vendor_link;
+
+use stderr::drain_stderr;
+use stdio_env::apply_stdio_env;
 
 type DebugCallback = Arc<dyn Fn(&str, LineDirection) + Send + Sync + 'static>;
 
-/// Apply ACP stdio env entries. When the Codex account gate set
-/// [`STRIP_CODEX_API_CREDENTIALS`](crate::acp::codex_agent::STRIP_CODEX_API_CREDENTIALS),
-/// also drop that marker and the two credential names from the child,
-/// including values inherited from this process. The Antigravity account gate
-/// does the same with
-/// [`STRIP_ANTIGRAVITY_API_CREDENTIALS`](crate::acp::antigravity_agent::STRIP_ANTIGRAVITY_API_CREDENTIALS)
-/// for `GEMINI_API_KEY` and `GOOGLE_API_KEY`. The host environment is left
-/// unchanged.
-pub(super) fn apply_stdio_env(
-    command: &mut std::process::Command,
-    env: &[agent_client_protocol::v1::schema::EnvVariable],
-) {
-    let marked = |marker: &str| env.iter().any(|var| var.name == marker && var.value == "1");
-    let codex_marker = crate::acp::codex_agent::STRIP_CODEX_API_CREDENTIALS;
-    let antigravity_marker = crate::acp::antigravity_agent::STRIP_ANTIGRAVITY_API_CREDENTIALS;
-    let strip_codex = marked(codex_marker);
-    let strip_antigravity = marked(antigravity_marker);
-    // Project env values arrive unexpanded from the renderer (it has no
-    // process env): expand `$VAR`/`${VAR}`/`%VAR%` against the host process
-    // env, the same expansion the PTY spawn path applies in
-    // `merge_environment`, so an ACP agent does not receive a literal `$HOME`.
-    let base = host_env();
-    for env_var in env {
-        if strip_codex && is_stripped_codex_credential(&env_var.name) {
-            continue;
-        }
-        if strip_antigravity && is_stripped_antigravity_credential(&env_var.name) {
-            continue;
-        }
-        let value = crate::pty::env_expand::expand_env_references(
-            &env_var.value,
-            &base,
-            cfg!(target_os = "windows"),
-        );
-        command.env(&env_var.name, value);
-    }
-    if strip_codex {
-        command.env_remove(codex_marker);
-        command.env_remove("OPENAI_API_KEY");
-        command.env_remove("CODEX_ACCESS_TOKEN");
-    }
-    if strip_antigravity {
-        command.env_remove(antigravity_marker);
-        for name in crate::acp::antigravity_agent::STRIPPED_CREDENTIALS {
-            command.env_remove(name);
-        }
-    }
-}
-
-/// The process env that references in the env of an agent are expanded with.
-/// Non-Unicode entries are skipped: they cannot be named by a reference.
-pub(super) fn host_env() -> HashMap<String, String> {
-    std::env::vars_os()
-        .filter_map(|(key, value)| {
-            Some((key.to_str()?.to_string(), value.to_str()?.to_string()))
-        })
-        .collect()
-}
-
-fn is_stripped_codex_credential(name: &str) -> bool {
-    name == "OPENAI_API_KEY"
-        || name == "CODEX_ACCESS_TOKEN"
-        || name == crate::acp::codex_agent::STRIP_CODEX_API_CREDENTIALS
-}
-
-fn is_stripped_antigravity_credential(name: &str) -> bool {
-    crate::acp::antigravity_agent::STRIPPED_CREDENTIALS.contains(&name)
-        || name == crate::acp::antigravity_agent::STRIP_ANTIGRAVITY_API_CREDENTIALS
-}
-
-const STDERR_CAPTURE_LIMIT: usize = 64 * 1024;
-const STDERR_READ_BUFFER_SIZE: usize = 8 * 1024;
-const STDERR_LINE_TRUNCATION_MARKER: &str = "… [stderr line truncated]";
 /// How long an agent may take to exit after its protocol ends before its
 /// whole tree is terminated, unless the agent asks for longer with
 /// [`TreeKillAgent::with_exit_grace`].
@@ -125,6 +58,8 @@ pub struct TreeKillAgent {
     server: McpServer,
     debug_callback: Option<DebugCallback>,
     exit_grace: Duration,
+    v2_offer: Option<Offer>,
+    vendor: Option<crate::acp::vendor::Setup>,
 }
 
 impl TreeKillAgent {
@@ -135,7 +70,18 @@ impl TreeKillAgent {
             server,
             debug_callback: None,
             exit_grace: SHUTDOWN_GRACE_PERIOD,
+            v2_offer: None,
+            vendor: None,
         }
+    }
+
+    /// Offer ACP v2 first. The client speaks v1 either way: an agent that
+    /// takes the offer is bridged, and any other starts again as a fresh
+    /// process that never saw it.
+    #[must_use]
+    pub fn with_v2_offer(mut self, offer: Option<Offer>) -> Self {
+        self.v2_offer = offer;
+        self
     }
 
     /// Let the agent exit on its own for up to `grace` once the connection
@@ -147,6 +93,13 @@ impl TreeKillAgent {
     #[must_use]
     pub fn with_exit_grace(mut self, grace: Duration) -> Self {
         self.exit_grace = grace;
+        self
+    }
+
+    /// Translate the agent's own methods (`acp::vendor`).
+    #[must_use]
+    pub fn with_vendor(mut self, vendor: Option<crate::acp::vendor::Setup>) -> Self {
+        self.vendor = vendor;
         self
     }
 
@@ -167,7 +120,24 @@ impl ConnectTo<Client> for TreeKillAgent {
         self,
         client: impl ConnectTo<<Client as Role>::Counterpart>,
     ) -> Result<(), agent_client_protocol::Error> {
-        connect(self.server, self.debug_callback, self.exit_grace, client).await
+        if let Some(vendor) = self.vendor {
+            return vendor_link::connect(self.server, self.debug_callback, vendor, client).await;
+        }
+        let open = || open(&self.server, self.debug_callback.clone(), self.exit_grace);
+        let mut wire = open()?;
+        if let Some(offer) = &self.v2_offer {
+            match wire.offer_v2(offer).await {
+                Ok(bridged) => wire = bridged,
+                Err(reason) => {
+                    log::warn!(
+                        "[acp-v2] the agent does not take ACP v2 ({reason}); starting it again on v1"
+                    );
+                    (offer.refused)();
+                    wire = open()?;
+                }
+            }
+        }
+        run(wire, client).await
     }
 }
 
@@ -448,105 +418,6 @@ use process::TreeGuard;
 mod deferred_exit;
 use deferred_exit::{log_deferred_exit, spawn_deferred_teardown, wait_for_exit_within};
 
-#[derive(Default)]
-struct StderrTail {
-    bytes: VecDeque<u8>,
-    truncated: bool,
-}
-
-impl StderrTail {
-    fn push(&mut self, bytes: &[u8]) {
-        self.bytes.extend(bytes.iter().copied());
-        let overflow = self.bytes.len().saturating_sub(STDERR_CAPTURE_LIMIT);
-        if overflow > 0 {
-            self.truncated = true;
-            drop(self.bytes.drain(..overflow));
-        }
-    }
-
-    fn into_string(mut self) -> String {
-        let stderr = String::from_utf8_lossy(self.bytes.make_contiguous()).into_owned();
-        if self.truncated {
-            format!("[stderr truncated; showing last {STDERR_CAPTURE_LIMIT} bytes]\n{stderr}")
-        } else {
-            stderr
-        }
-    }
-}
-
-/// Splits stderr bytes into bounded lines (`\n` or `\r\n`) for the debug
-/// callback.
-#[derive(Default)]
-struct StderrDebugLines {
-    current: Vec<u8>,
-    truncated: bool,
-}
-
-impl StderrDebugLines {
-    fn push(&mut self, bytes: &[u8], callback: &DebugCallback) {
-        for &byte in bytes {
-            if byte == b'\n' {
-                self.emit(callback);
-            } else if self.current.len() < STDERR_CAPTURE_LIMIT {
-                self.current.push(byte);
-            } else {
-                self.truncated = true;
-            }
-        }
-    }
-
-    fn finish(&mut self, callback: &DebugCallback) {
-        if !self.current.is_empty() || self.truncated {
-            self.emit(callback);
-        }
-    }
-
-    fn emit(&mut self, callback: &DebugCallback) {
-        if self.current.last() == Some(&b'\r') {
-            self.current.pop();
-        }
-        let mut line = String::from_utf8_lossy(&self.current).into_owned();
-        if self.truncated {
-            line.push_str(STDERR_LINE_TRUNCATION_MARKER);
-        }
-        callback(&line, LineDirection::Stderr);
-        self.current.clear();
-        self.truncated = false;
-    }
-}
-
-/// Read stderr to EOF, feeding the debug callback, and return the bounded
-/// tail for exit reporting.
-async fn drain_stderr(
-    mut stderr: impl futures::AsyncRead + Unpin,
-    debug_callback: Option<DebugCallback>,
-) -> String {
-    use futures::AsyncReadExt as _;
-
-    let mut tail = StderrTail::default();
-    let mut lines = StderrDebugLines::default();
-    let mut buffer = vec![0_u8; STDERR_READ_BUFFER_SIZE];
-    loop {
-        match stderr.read(&mut buffer).await {
-            Ok(0) => break,
-            Ok(read) => {
-                tail.push(&buffer[..read]);
-                if let Some(callback) = debug_callback.as_ref() {
-                    lines.push(&buffer[..read], callback);
-                }
-            }
-            Err(error) => {
-                log::warn!("[acp] failed to read agent stderr; no longer capturing: {error}");
-                break;
-            }
-        }
-    }
-    if let Some(callback) = debug_callback.as_ref() {
-        lines.finish(callback);
-    }
-    tail.into_string()
-}
-
 struct ExitedChild {
     guard: TreeGuard,
     status: std::process::ExitStatus,
@@ -656,26 +527,77 @@ where
     }
 }
 
-async fn connect(
-    server: McpServer,
+/// A running agent process: its protocol lines, and the stderr future that
+/// must be polled for it to stay healthy.
+struct Wire {
+    outgoing: LineSink,
+    incoming: Lines,
+    stderr: Fuse<BoxFuture<'static, ()>>,
+    stderr_rx: futures::channel::oneshot::Receiver<String>,
+    guard: TreeGuard,
+}
+
+impl Wire {
+    /// This process on v2 behind a bridge. Otherwise the reason, once the
+    /// process is over.
+    async fn offer_v2(mut self, offer: &Offer) -> Result<Self, String> {
+        let started = std::time::Instant::now();
+        let answer = Box::pin(wire::offer(offer, &mut self.outgoing, &mut self.incoming));
+        let taken = match futures::future::select(answer, &mut self.stderr).await {
+            Either::Left((taken, _)) => taken,
+            Either::Right(((), answer)) => answer.await,
+        };
+        let taken = match taken {
+            Ok(taken) => taken,
+            Err(reason) => {
+                self.end().await;
+                return Err(reason);
+            }
+        };
+        log::info!(
+            "[acp-v2] agent process {} took ACP v2 in {}ms",
+            self.guard.pid,
+            started.elapsed().as_millis()
+        );
+        (self.outgoing, self.incoming) = wire::bridged(taken, self.outgoing, self.incoming);
+        Ok(self)
+    }
+
+    /// End the process here, so that it does not run next to the one after it.
+    async fn end(mut self) {
+        drop(self.outgoing);
+        let grace = self.guard.drop_grace.take();
+        let grace = grace.unwrap_or(SHUTDOWN_GRACE_PERIOD);
+        let exit = Box::pin(tokio::time::timeout(grace, self.guard.wait()));
+        let exited = match futures::future::select(exit, &mut self.stderr).await {
+            Either::Left((exited, _)) => exited,
+            Either::Right(((), exit)) => exit.await,
+        };
+        self.guard.terminate();
+        if exited.is_err() {
+            log::debug!("[acp] the agent process did not exit within {grace:?}; terminated it");
+            let _ = tokio::time::timeout(SHUTDOWN_GRACE_PERIOD, self.guard.wait()).await;
+        }
+    }
+}
+
+fn open(
+    server: &McpServer,
     debug_callback: Option<DebugCallback>,
     exit_grace: Duration,
-    client: impl ConnectTo<<Client as Role>::Counterpart>,
-) -> Result<(), agent_client_protocol::Error> {
+) -> Result<Wire, agent_client_protocol::Error> {
     use futures::io::BufReader;
     use futures::StreamExt as _;
 
-    let (child_stdin, child_stdout, child_stderr, mut guard) = process::spawn(&server)?;
+    let (child_stdin, child_stdout, child_stderr, mut guard) = process::spawn(server)?;
     guard.drop_grace = (exit_grace > SHUTDOWN_GRACE_PERIOD).then_some(exit_grace);
-    let pid = guard.pid;
 
     let (stderr_tx, stderr_rx) = futures::channel::oneshot::channel::<String>();
     let stderr_callback = debug_callback.clone();
-    let stderr_future = Box::pin(async move {
+    let stderr = async move {
         let captured = drain_stderr(child_stderr, stderr_callback).await;
         drop(stderr_tx.send(captured));
-    });
-    let child_wait = Box::pin(wait_for_child(guard, stderr_rx));
+    };
 
     // Bounded so an agent that never ends a line cannot exhaust memory; an
     // oversized line fails the connection (#1597).
@@ -683,9 +605,7 @@ async fn connect(
         BufReader::new(child_stdout),
         bounded_lines::MAX_AGENT_STDOUT_LINE_BYTES,
     );
-    let incoming_lines: std::pin::Pin<
-        Box<dyn futures::Stream<Item = std::io::Result<String>> + Send>,
-    > = if let Some(callback) = debug_callback.clone() {
+    let incoming_lines: Lines = if let Some(callback) = debug_callback.clone() {
         Box::pin(stdout_lines.inspect(move |result| {
             if let Ok(line) = result {
                 callback(line, LineDirection::Stdout);
@@ -710,9 +630,7 @@ async fn connect(
         next.map(|line| line.map(|line| line.map(spare_null::without_spare_null)))
     }));
 
-    let outgoing_sink: std::pin::Pin<
-        Box<dyn futures::Sink<String, Error = std::io::Error> + Send>,
-    > = Box::pin(futures::sink::unfold(
+    let outgoing_sink: LineSink = Box::pin(futures::sink::unfold(
         (child_stdin, debug_callback, Some(stdout_eof_rx), false),
         async move |(mut writer, callback, mut stdout_eof_rx, mut stdout_eof_seen),
                     line: String| {
@@ -730,14 +648,36 @@ async fn connect(
         },
     ));
 
+    Ok(Wire {
+        outgoing: outgoing_sink,
+        incoming: incoming_lines,
+        stderr: stderr.boxed().fuse(),
+        stderr_rx,
+        guard,
+    })
+}
+
+async fn run(
+    wire: Wire,
+    client: impl ConnectTo<<Client as Role>::Counterpart>,
+) -> Result<(), agent_client_protocol::Error> {
+    let Wire {
+        outgoing,
+        incoming,
+        stderr,
+        stderr_rx,
+        guard,
+    } = wire;
+    let pid = guard.pid;
+    let child = wait_for_child(guard, stderr_rx).boxed();
     let protocol_future = Box::pin(ConnectTo::<Client>::connect_to(
-        agent_client_protocol::Lines::new(outgoing_sink, incoming_lines),
+        agent_client_protocol::Lines::new(outgoing, incoming),
         client,
     ));
 
     // Race the protocol against child exit (same shape as the crate).
     let main_race = Box::pin(async move {
-        match futures::future::select(protocol_future, child_wait).await {
+        match futures::future::select(protocol_future, child).await {
             Either::Left((result, child_wait)) => {
                 result?;
                 match futures::future::select(child_wait, timer(SHUTDOWN_GRACE_PERIOD)).await {
@@ -767,7 +707,7 @@ async fn connect(
     });
 
     // Collect stderr concurrently; once the main race settles it is moot.
-    match futures::future::select(main_race, stderr_future).await {
+    match futures::future::select(main_race, stderr).await {
         Either::Left((result, _)) => result,
         Either::Right(((), main_race)) => main_race.await,
     }

@@ -97,3 +97,144 @@ fn auth_retriable_errors_match_the_typescript_classifier() {
         .collect();
     assert!(wrong.is_empty(), "misclassified with a code: {wrong:?}");
 }
+
+struct Counter(u32);
+
+impl crate::Ids for Counter {
+    fn next_id(&mut self) -> String {
+        self.0 += 1;
+        format!("id{}", self.0)
+    }
+}
+
+fn start_queued_prompt_auth_retry() -> (super::State, Counter, super::Effect) {
+    use serde_json::json;
+
+    use super::prompt::{DispatchOutcome, PromptSettled};
+    use super::{Effect, Env, Event, State, step};
+
+    let mut value = serde_json::to_value(State::default()).expect("default state");
+    value["agents"] = json!({
+        "agent-1": {
+            "id": "agent-1",
+            "authMethods": [{ "id": "oauth", "name": "OAuth" }]
+        }
+    });
+    value["sessions"] = json!({
+        "s1": {
+            "id": "s1",
+            "agentId": "agent-1",
+            "status": "active",
+            "title": null,
+            "activeTurn": false,
+            "openTurnId": null,
+            "lastError": null
+        }
+    });
+    value["sessionIndex"] = json!([{ "id": "s1", "agentId": "agent-1" }]);
+    value["promptQueues"] = json!({
+        "s1": [{ "id": "q1", "blocks": [{ "type": "text", "text": "queued" }] }]
+    });
+    let mut state: State = serde_json::from_value(value).expect("fixture state");
+    let mut ids = Counter(0);
+    let mut env = Env {
+        now: 1_000.0,
+        ids: &mut ids,
+        server_history: true,
+    };
+
+    let mut dispatch_fx = Vec::new();
+    state.flush_next_queued_prompt("s1", &mut env, &mut dispatch_fx);
+    let turn_id = dispatch_fx
+        .iter()
+        .find_map(|effect| match effect {
+            Effect::DispatchPrompt { turn_id, .. } => Some(turn_id.clone()),
+            _ => None,
+        })
+        .expect("queued prompt dispatched");
+
+    let fail_fx = step(
+        &mut state,
+        Event::PromptSettled(PromptSettled {
+            session_id: "s1".into(),
+            turn_id,
+            outcome: DispatchOutcome::Failed {
+                message: "ACP_AUTH_REQUIRED: sign in".into(),
+                agent_dead: false,
+                code: None,
+            },
+        }),
+        &mut env,
+    );
+    assert!(
+        !fail_fx
+            .iter()
+            .any(|effect| matches!(effect, Effect::Toast { .. })),
+        "toast must wait until sign-in ends: {fail_fx:?}"
+    );
+    let auth_effect = fail_fx
+        .into_iter()
+        .find(|effect| matches!(effect, Effect::Authenticate { .. }))
+        .expect("sign-in started");
+    (state, ids, auth_effect)
+}
+
+fn has_queued_auth_toast(effects: &[super::Effect]) -> bool {
+    effects.iter().any(|effect| {
+        matches!(
+            effect,
+            super::Effect::Toast {
+                level,
+                message,
+                detail: None,
+            } if level == "error"
+                && message == "Failed to send queued message: Error: ACP_AUTH_REQUIRED: sign in"
+        )
+    })
+}
+
+#[test]
+fn queued_prompt_auth_failure_defers_toast_until_sign_in_succeeds() {
+    use serde_json::json;
+
+    use super::{Env, Event, step};
+
+    let (mut state, mut ids, auth_effect) = start_queued_prompt_auth_retry();
+    let mut env = Env {
+        now: 1_000.0,
+        ids: &mut ids,
+        server_history: true,
+    };
+
+    let settle_fx = step(
+        &mut state,
+        Event::AgentCommandDone(auth_effect, json!({})),
+        &mut env,
+    );
+    assert!(
+        has_queued_auth_toast(&settle_fx),
+        "toast must be emitted when sign-in succeeds: {settle_fx:?}"
+    );
+}
+
+#[test]
+fn queued_prompt_auth_failure_defers_toast_until_sign_in_fails() {
+    use super::{Env, Event, step};
+
+    let (mut state, mut ids, auth_effect) = start_queued_prompt_auth_retry();
+    let mut env = Env {
+        now: 1_000.0,
+        ids: &mut ids,
+        server_history: true,
+    };
+
+    let settle_fx = step(
+        &mut state,
+        Event::AgentCommandFailed(auth_effect, "sign-in cancelled".into(), None),
+        &mut env,
+    );
+    assert!(
+        has_queued_auth_toast(&settle_fx),
+        "toast must be emitted when sign-in fails: {settle_fx:?}"
+    );
+}

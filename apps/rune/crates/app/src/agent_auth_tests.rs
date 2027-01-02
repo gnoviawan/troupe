@@ -7,6 +7,8 @@ fn splits_only_a_trailing_code() {
     assert_eq!(super::agent_auth::split_code("Enter this code: AB--1234"), None);
     assert_eq!(super::agent_auth::split_code("Enter this code: abcd-1234"), None);
     assert_eq!(super::agent_auth::split_code(": ABCD-1234"), None);
+    assert_eq!(super::agent_auth::split_code("Enter this code: ABCD-EFGH"), None);
+    assert_eq!(super::agent_auth::split_code("Sign in to Grok and confirm this code: ABCD-EFGH").map(|(_, c)| c).as_deref(), Some("ABCD-EFGH"));
 }
 
 #[test]

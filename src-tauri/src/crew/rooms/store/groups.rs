@@ -1,9 +1,33 @@
 //! What a group shows as a whole, and that it shows nothing once it is gone.
 
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension};
 use troupe_crew_words::talks::Talk;
 
 use super::{files, read_entry, read_mark, read_posted, unseen, Page, Result, RoomStore, Summary};
+use crate::crew::rooms::model::{Entry, MAX_PAGE};
+
+/// The turns of `group` from before a page that begins with `first`: all that are
+/// open, and the last [`MAX_PAGE`] that ended after `first` was there. The talk stands
+/// by when things were sent, so without them a page misses what came between its
+/// entries, and it would come up there once the older page is read.
+fn beside(db: &Connection, group: &str, first: &Entry) -> Result<Vec<Entry>> {
+    let since = match first {
+        Entry::Message(message) => message.at,
+        Entry::Turn(turn) => turn.created_at,
+    };
+    let limit = i64::try_from(MAX_PAGE).unwrap_or(i64::MAX);
+    let mut query = db.prepare_cached(
+        "SELECT * FROM entry WHERE seq IN (
+             SELECT seq FROM entry
+                 WHERE state IN ('queued', 'running') AND group_id = ?1 AND seq < ?2
+             UNION SELECT seq FROM (SELECT seq FROM entry
+                 WHERE group_id = ?1 AND finished_at > ?3 AND seq < ?2
+                 ORDER BY finished_at DESC LIMIT ?4)
+         ) ORDER BY seq",
+    )?;
+    let turns = query.query_map(params![group, first.seq(), since, limit], read_entry)?;
+    turns.collect()
+}
 
 impl RoomStore {
     /// The newest entries of `group`, or those before `before`: `limit` that show,
@@ -14,6 +38,7 @@ impl RoomStore {
             return Ok(Page {
                 entries: Vec::new(),
                 has_more: false,
+                older_turns: Vec::new(),
             });
         }
         let db = self.db.lock();
@@ -32,9 +57,14 @@ impl RoomStore {
         let entries = query
             .query_map(params![group, before, next.unwrap_or(0)], read_entry)?
             .collect::<Result<Vec<_>>>()?;
+        let older_turns = match entries.first().filter(|_| next.is_some()) {
+            Some(first) => beside(&db, group, first)?,
+            None => Vec::new(),
+        };
         Ok(Page {
             entries,
             has_more: next.is_some(),
+            older_turns,
         })
     }
 
@@ -99,3 +129,7 @@ impl RoomStore {
         Ok(entries)
     }
 }
+
+#[cfg(test)]
+#[path = "groups_tests.rs"]
+mod tests;

@@ -96,6 +96,34 @@ pub fn waiting_words<'a>(turn: &Turn, group: impl Fn(&str) -> Option<&'a str>, m
     }
 }
 
+/// Why a queued turn has not started, in a few words after its member's name: "busy in Launch".
+/// [`waiting_words`] has the whole sentence.
+#[must_use]
+pub fn waiting_short<'a>(turn: &Turn, group: impl Fn(&str) -> Option<&'a str>, member: Waiter) -> String {
+    let needs_you = member.needs_you;
+    let in_place = |place: &str| if needs_you { format!("needs your answer in {place} first") } else { format!("busy in {place}") };
+    let is_here = |place: &CrewPlace| matches!(place, CrewPlace::Group { id } if turn.group_id.as_ref() == Some(id));
+    match (&turn.waiting, &turn.waits_for) {
+        (Some(Waiting::Paused), _) if member.paused => "paused".to_owned(),
+        (Some(Waiting::Paused), _) => "waits, the crew is paused".to_owned(),
+        (_, Some(WaitsFor::Host)) => "waits for another job to end".to_owned(),
+        (_, Some(WaitsFor::Place(_))) if turn.apps_wait && !needs_you => "waits for something that still runs".to_owned(),
+        (_, Some(WaitsFor::Place(Some(place)))) if is_here(place) => {
+            if needs_you { "needs your answer here first" } else { "still on something here" }.to_owned()
+        }
+        (_, Some(WaitsFor::Place(Some(place)))) => match place {
+            CrewPlace::Group { id } => in_place(group(id).unwrap_or("another chat")),
+            CrewPlace::Personal => in_place("the chat with you"),
+            CrewPlace::Teammates if !needs_you => "busy for a teammate".to_owned(),
+            CrewPlace::Initiative if !needs_you => "busy with an idea".to_owned(),
+            CrewPlace::Teammates | CrewPlace::Initiative => in_place("another chat"),
+        },
+        (_, Some(WaitsFor::Place(None))) => in_place("another chat"),
+        (Some(Waiting::Busy), None) => "on another job".to_owned(),
+        (Some(Waiting::Other) | None, None) => "next".to_owned(),
+    }
+}
+
 /// The computer runs `jobs` turns, and no more at once. None on an older host.
 fn full_words(jobs: Option<u32>) -> String {
     match jobs {

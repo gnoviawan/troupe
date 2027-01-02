@@ -113,3 +113,9 @@ fn nothing_of_the_word_shows_while_it_is_written() {
     assert!(shows_nothing("```xml\n"));
     assert!(!shows_nothing("```sh\nls"));
 }
+
+#[test]
+fn an_answer_does_not_begin_with_an_empty_line() {
+    assert_eq!(text("\n\n  Two bags.\n").unwrap(), "  Two bags.\n");
+    assert_eq!(so_far("\n\n  Two ba").text, "  Two ba");
+}

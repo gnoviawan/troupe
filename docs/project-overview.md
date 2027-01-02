@@ -60,7 +60,7 @@ The repository is a **single desktop application** rather than a multi-part mono
 - **Dual renderer bootstrap:** browser-safe `App.tsx` and Tauri-first `TauriApp.tsx`
 - **Runtime adapter layer:** `src/renderer/lib/` isolates Tauri-specific APIs from UI components
 - **Store-driven UI:** Zustand stores model projects, terminals, workspace panes, editor tabs, browser sessions, updater state, and settings
-- **Native command boundary:** Tauri commands in `src-tauri/src/commands.rs` expose PTY, browser tab, migration, and tracker capabilities through a consistent `IpcResult<T>` shape
+- **Native command boundary:** Tauri commands in `src-tauri/src/commands/` expose PTY, browser tab, migration, and tracker capabilities through a consistent `IpcResult<T>` shape
 - **Specialized native managers:** `PtyManager`, `BrowserTabManager`, `MigrationManager`, plus CWD/Git/exit-code trackers
 - **Release discipline:** GitHub Actions validate lint/typecheck/tests/Rust checks and build signed updater artifacts
 

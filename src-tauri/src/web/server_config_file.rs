@@ -51,23 +51,6 @@ pub struct TelemetryConfig {
     pub enabled: bool,
 }
 
-impl ServerConfigFile {
-    /// Recompose the answers the operator gave, for pre-filling the
-    /// reconfigure form.
-    pub fn into_answers(self) -> ServerSetupAnswers {
-        ServerSetupAnswers {
-            host: self.host,
-            port: self.port,
-            sessions_dir: self.sessions_dir,
-            projects_file: self.projects_file,
-            allow_remote_writes: self.allow_remote_writes,
-            update_channel: self.update_channel,
-            update_interval_secs: self.update_interval_secs,
-            telemetry: self.telemetry,
-        }
-    }
-}
-
 /// The wire shape for the onboarding wizard and the `/server/config`
 /// reconfigure form — identical fields to [`ServerConfigFile`].
 pub type ServerSetupAnswers = ServerConfigFile;

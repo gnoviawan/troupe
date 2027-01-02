@@ -338,7 +338,7 @@ pub(super) fn looks_like_svg(bytes: &[u8]) -> bool {
     if !trimmed.starts_with('<') {
         return false;
     }
-    let head = &trimmed[..trimmed.len().min(8192)];
+    let head = &trimmed[..trimmed.floor_char_boundary(8192)];
     let lower = head.to_ascii_lowercase();
     let Some(idx) = lower.find("<svg") else {
         return false;

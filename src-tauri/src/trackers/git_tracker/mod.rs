@@ -264,13 +264,6 @@ impl GitTracker {
         // for simplicity - it will just skip when empty
     }
 
-    /// Update a terminal's tracked CWD from the transport-neutral CWD tracker.
-    pub fn update_terminal_cwd(&self, terminal_id: &str, cwd: String) {
-        if let Some(state) = self.terminal_states.write().get_mut(terminal_id) {
-            state.update_terminal_cwd(cwd);
-        }
-    }
-
     /// Get the current branch for a terminal
     pub fn get_branch(&self, terminal_id: &str) -> Option<String> {
         self.terminal_states

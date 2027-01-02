@@ -12,7 +12,7 @@ pub use elsewhere::elsewhere_block;
 mod files;
 pub use files::{files_block, names_line, without_names_line, Given};
 mod hearing;
-pub use hearing::{hears_block, nobody_answered};
+pub use hearing::{asks, hears_block, may_react, nobody_answered};
 mod look_back;
 pub use look_back::{list_text, piece_text, Listed};
 mod topic;
@@ -158,6 +158,14 @@ pub fn group_block(group: &CrewGroup, missed: &Missed, also_asked: &[Asked]) -> 
         if shown.iter().any(|posted| posted.is_own) {
             block.push_str(WROTE_BEFORE);
         }
+    }
+    for reacted in &missed.reacted {
+        block.push_str(&format!(
+            "{} reacted {} to {}\n",
+            one_line(&reacted.name),
+            reacted.emoji,
+            in_quotes(&reacted.to)
+        ));
     }
     block.push_str(&asked_too(also_asked, shown));
     block.push_str(&format!(
@@ -531,6 +539,10 @@ fn recent_lines(recent: &[Posted]) -> Vec<String> {
             Some(_) if posted.is_own => YOU.to_string(),
             Some(by) => one_line(&by.name),
         };
+        let name = match &posted.reaction {
+            Some(emoji) => format!("{name} (reacted {emoji})"),
+            None => name,
+        };
         let flat = match &posted.member {
             None => written(&posted.text),
             Some(_) => flat(&posted.text),
@@ -577,10 +589,15 @@ fn written(text: &str) -> String {
 /// How the `words` begin that a person quotes. They cannot end their own
 /// quotation marks.
 fn quoting(words: &str) -> String {
+    format!("(quoting {})", in_quotes(words))
+}
+
+/// The start of `words` on one line.
+fn in_quotes(words: &str) -> String {
     let flat = flat(words).replace('"', "'");
     let short: String = flat.chars().take(MAX_QUOTE_BESIDE).collect();
     let more = if short.len() < flat.len() { "…" } else { "" };
-    format!("(quoting \"{}{more}\")", escape_troupe_tags(&short))
+    format!("\"{}{more}\"", escape_troupe_tags(&short))
 }
 
 /// What a person quotes in the message `text`, as [`quoting`] says it, and what

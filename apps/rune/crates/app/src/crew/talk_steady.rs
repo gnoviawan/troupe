@@ -8,7 +8,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use model::acp::types::{ChatMessage, Role};
-use rune::{El, ScrollPos};
+use rune::{El, ScrollPos, Tx};
 
 use super::{BETWEEN, COPY_PHONE, Look};
 use crate::State;
@@ -51,7 +51,7 @@ impl Stand {
 struct Rows {
     /// What stands, from the top.
     stands: Vec<Stand>,
-    /// The height of the tallest card since then.
+    /// The height of the tallest card since then, or of the block of who is at work.
     card: f32,
     /// The person's last message, and whether every step shows.
     at: String,
@@ -146,7 +146,7 @@ impl Steady {
         self.0.get_mut().insert(talk.to_owned(), Rows { card, of_scene: true, ..Rows::default() });
     }
 
-    /// A card of a talk is so high.
+    /// A card of a talk, or its block of who is at work, is so high.
     pub(in crate::crew) fn card(&mut self, talk: &str, height: f32) {
         if let Some(rows) = self.0.get_mut().get_mut(talk) {
             rows.card = rows.card.max(height);
@@ -162,6 +162,15 @@ impl Steady {
 /// what follows in the same place.
 pub(in crate::crew) fn at(s: &State, last: Option<&str>) -> String {
     format!("{} {}", last.unwrap_or_default(), s.crew.detailed)
+}
+
+/// `block` stands at the end of the talk named `talk` and goes as one.
+pub(in crate::crew) fn is_high(block: El, talk: &str) -> El {
+    let talk = talk.to_owned();
+    block.on_layout_tx(move |s: &mut State, rect: [f32; 4], tx: &mut Tx| {
+        s.crew_ui.talk.steady.card(&talk, rect[3]);
+        tx.live_only();
+    })
 }
 
 /// Whether a person wrote a message of a teammate's chat, and not the host.

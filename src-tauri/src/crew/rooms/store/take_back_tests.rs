@@ -233,3 +233,20 @@ fn a_message_of_another_group_is_not_known() {
     assert_eq!(room.take_back(&ids[1]), TakeBack::Unknown, "a turn");
     assert_eq!(room.shown().len(), 2);
 }
+
+#[test]
+fn a_turn_taken_back_ends_after_what_ended_before_it() {
+    let room = Room::new();
+    let before = room.post("Before", &["ana"], None).remove(1);
+    room.run(&before);
+    let ended = room
+        .store
+        .finish(&before, TurnState::Running, End::Passed, 50_000);
+    ended.unwrap().unwrap();
+    let message = room.post("Oops", &["ben"], None).remove(0);
+    let TakeBack::Gone(turns) = room.take_back(&message) else {
+        panic!("somebody read it");
+    };
+    // And after the message that is taken back.
+    assert_eq!(turns[0].finished_at, Some(50_002));
+}

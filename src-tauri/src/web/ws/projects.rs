@@ -35,6 +35,9 @@ pub(super) struct CreateSessionPayload {
     /// `"quick"` creates a chat with no project. The host mints the folder.
     #[serde(default)]
     kind: Option<String>,
+    /// The user trusts `cwd` after the agent refused it for lack of trust.
+    #[serde(default)]
+    trust_workspace: bool,
 }
 
 /// The project id a new session is stamped with: the explicit registered id,
@@ -197,6 +200,10 @@ pub(super) async fn handle_create_session(
         );
     }
     let was_active = registry.is_active(&project_id);
+    // `cwd` of a durable chat is inside a registered project here.
+    if parsed.trust_workspace && !parsed.ephemeral && !quick {
+        crate::acp::vendor::trust::grant(&cwd);
+    }
     match acp
         .new_session_with_context(
             &parsed.agent_id,

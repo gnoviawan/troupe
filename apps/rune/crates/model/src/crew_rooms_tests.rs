@@ -42,7 +42,12 @@ fn ids(turns: &[&Turn]) -> String {
     turns.iter().map(|t| t.id.as_str()).collect::<Vec<_>>().join(",")
 }
 
-/// "m:id", "t:id", "c:cap", and "d:ids" and "s:ids" of rows that stand for several, in reading order.
+/// Something of the turn waits for the person, if `is`.
+fn shows(is: bool) -> Known {
+    Known { shows: is, needs: is, ..Known::default() }
+}
+
+/// "m:id", "t:id", "c:cap", and "w:ids" and "s:ids" of rows that stand for several, in reading order.
 fn shown(reading: &Reading<'_>) -> Vec<String> {
     reading
         .items
@@ -51,7 +56,7 @@ fn shown(reading: &Reading<'_>) -> Vec<String> {
             Item::Message(m) => format!("m:{}", m.id),
             Item::Turn(t) => format!("t:{}", t.id),
             Item::Chain { cap, .. } => format!("c:{}", cap.id),
-            Item::Deciding(turns) => format!("d:{}", ids(turns)),
+            Item::AtWork(turns) => format!("w:{}", ids(turns)),
             Item::Stopped(turns) => format!("s:{}", ids(turns)),
         })
         .collect()
@@ -62,7 +67,7 @@ fn plan(reading: &Reading<'_>, id: &str) -> Vec<String> {
 }
 
 fn simple(room: &Room) -> Reading<'_> {
-    room.read(false, &BTreeSet::new(), |_| false)
+    room.read(false, &BTreeSet::new(), |_| Known::default())
 }
 
 #[test]
@@ -123,28 +128,165 @@ fn older_work_that_was_still_running_is_read_again() {
     assert!(room.has_more);
 }
 
+fn done(rev: i64, at: i64, text: &str) -> Value {
+    json!({"rev": rev, "state": "done", "text": text, "finishedAt": at})
+}
+
+/// B, who began later, is done first, and A answers under B.
 #[test]
-fn a_bubble_stays_where_it_is_when_its_text_arrives() {
-    let mut room = room(&[
-        message("m1", 1),
-        turn("t1", 2, json!({"startedAt": 2000})),
-        turn("t2", 3, json!({"memberId": "raka", "startedAt": 1900})),
-        message("m2", 4),
-    ]);
-    let before = shown(&simple(&room));
-    assert_eq!(before, ["m:m1", "m:m2", "t:t2", "t:t1"], "turns sit where they started");
-    room.changed(&json!({"entries": [turn("t2", 3, json!({"rev": 9, "startedAt": 1900, "finishedAt": 9000, "state": "done", "text": "Here"}))]}));
-    assert_eq!(shown(&simple(&room)), before);
+fn answers_stand_in_the_order_in_which_they_were_sent() {
+    let mut room = room(&[message("m1", 1), turn("a", 2, json!({})), turn("b", 3, json!({}))]);
+    assert_eq!(shown(&simple(&room)), ["m:m1", "w:a,b"]);
+    room.changed(&json!({"entries": [turn("b", 3, done(10, 5000, "B"))]}));
+    assert_eq!(shown(&simple(&room)), ["m:m1", "t:b", "w:a"], "who works is under it");
+    room.changed(&json!({"entries": [{"kind": "message", "id": "m2", "seq": 4, "rev": 11, "at": 6000, "text": "Thanks"}]}));
+    assert_eq!(shown(&simple(&room)), ["m:m1", "t:b", "m:m2", "w:a"]);
+    room.changed(&json!({"entries": [turn("a", 2, done(12, 7000, "A"))]}));
+    assert_eq!(shown(&simple(&room)), ["m:m1", "t:b", "m:m2", "t:a"], "the last one to answer is last");
 }
 
 #[test]
-fn a_waiting_turn_comes_last_until_it_starts() {
+fn who_writes_stands_over_who_works_and_what_is_sent_over_who_writes() {
+    let words = |turn: &str| json!({"entries": [], "live": [{"turnId": turn, "from": 0, "text": "So"}]});
+    let mut room = room(&[message("m1", 1), turn("a", 2, json!({})), turn("b", 3, json!({})), turn("c", 4, json!({}))]);
+    room.changed(&words("c"));
+    assert_eq!(shown(&simple(&room)), ["m:m1", "t:c", "w:a,b"]);
+    room.changed(&words("a"));
+    assert_eq!(shown(&simple(&room)), ["m:m1", "t:c", "t:a", "w:b"], "who began to write first keeps the place");
+    assert_eq!(room.last_answer().map(|turn| turn.id.as_str()), Some("a"));
+    room.changed(&json!({"entries": [turn("a", 2, done(10, 5000, "A"))]}));
+    assert_eq!(shown(&simple(&room)), ["m:m1", "t:a", "t:c", "w:b"]);
+    assert_eq!(room.last_answer().map(|turn| turn.id.as_str()), Some("c"));
+}
+
+/// A writes, uses a tool, and C begins meanwhile: what A writes then comes under C.
+#[test]
+fn who_writes_again_after_a_tool_stands_under_who_began_meanwhile() {
+    let words = |turn: &str, text: &str| json!({"entries": [], "live": [{"turnId": turn, "from": 0, "text": text}]});
+    let mut room = room(&[message("m1", 1), turn("a", 2, json!({})), turn("c", 4, json!({}))]);
+    for (turn, text) in [("a", "Let me see"), ("a", ""), ("c", "So"), ("a", "I saw it")] {
+        room.changed(&words(turn, text));
+    }
+    assert_eq!(shown(&simple(&room)), ["m:m1", "t:c", "t:a"]);
+    assert_eq!(room.last_answer().map(|turn| turn.id.as_str()), Some("a"));
+}
+
+/// Who was asked long ago works or answers now, and is on a page that was not read.
+#[test]
+fn the_newest_page_comes_with_the_older_turns_that_stand_in_it() {
+    let messages = |from: i64, to: i64| (from..=to).map(|n| message(&format!("m{n}"), n)).collect::<Vec<_>>();
+    let (works, late) = (turn("a", 5, json!({})), turn("b", 6, done(60, 1052, "Late")));
+    let page = json!({"entries": messages(51, 53), "hasMore": true, "olderTurns": [works, late]});
+    let mut room = Room::default();
+    room.newest(&page);
+    let talk = ["m:m51", "t:b", "m:m52", "m:m53", "w:a"];
+    assert_eq!(shown(&simple(&room)), talk);
+    assert_eq!(room.oldest_seq(), Some(51), "entries 1 to 50 are still to be read");
+
+    // What was read stays where it is when the page before it comes, and each is there once.
+    let mut older = messages(1, 50);
+    (older[4], older[5]) = (works.clone(), late.clone());
+    let mut all = room.clone();
+    all.older(&json!({"entries": older, "hasMore": false, "olderTurns": []}));
+    let all = shown(&simple(&all));
+    assert_eq!((all.len(), &all[48..]), (53, &talk.map(str::to_owned)[..]));
+
+    // After a break the host tells of them again, so what was read before is kept.
+    room.older(&json!({"entries": messages(49, 50), "hasMore": true, "olderTurns": [works, late]}));
+    room.newest(&page);
+    assert_eq!(room.oldest_seq(), Some(49));
+    assert_eq!(shown(&simple(&room)).len(), 7);
+}
+
+/// The card does not go down with each answer of the others: they come under it.
+#[test]
+fn who_asks_the_person_stays_where_they_asked() {
+    let asks = |t: &Turn| Known { shows: t.id == "a", needs: t.id == "a", asked: (t.id == "a").then_some(4000), pauses: false, ends: false };
+    let answered = |t: &Turn| Known { needs: false, ..asks(t) };
+    let mut room = room(&[message("m1", 1), turn("a", 2, json!({})), turn("b", 3, json!({})), turn("c", 4, done(9, 3000, "C"))]);
+    let read = |room: &Room, know: &dyn Fn(&Turn) -> Known| shown(&room.read(false, &BTreeSet::new(), know));
+    assert_eq!(read(&room, &asks), ["m:m1", "t:c", "t:a", "w:b"]);
+    room.changed(&json!({"entries": [turn("b", 3, done(10, 5000, "B"))]}));
+    assert_eq!(read(&room, &asks), ["m:m1", "t:c", "t:a", "t:b"]);
+    assert_eq!(read(&room, &answered), ["m:m1", "t:c", "t:a", "t:b", "w:a"], "their answer stays, and they work on");
+    room.changed(&json!({"entries": [turn("a", 2, done(12, 7000, "A"))]}));
+    assert_eq!(read(&room, &answered), ["m:m1", "t:c", "t:b", "t:a"]);
+}
+
+#[test]
+fn who_wrote_and_does_something_else_now_is_at_work_again() {
+    let mut room = room(&[message("m1", 1), turn("a", 2, json!({}))]);
+    room.changed(&json!({"entries": [], "live": [{"turnId": "a", "from": 0, "text": "So"}]}));
+    let pauses = room.read(false, &BTreeSet::new(), |_| Known { pauses: true, ..Known::default() });
+    assert_eq!(shown(&pauses), ["m:m1", "t:a", "w:a"]);
+}
+
+#[test]
+fn a_waiting_turn_is_the_last_of_those_who_are_open() {
     let queued = json!({"state": "queued", "waiting": "busy", "startedAt": null});
-    let mut room = room(&[turn("t1", 1, queued), message("m2", 5)]);
-    assert_eq!(shown(&simple(&room)), ["m:m2", "t:t1"]);
+    let mut room = room(&[turn("t1", 1, queued), turn("t2", 2, json!({})), message("m2", 5)]);
+    assert_eq!(shown(&simple(&room)), ["m:m2", "w:t2,t1"]);
     // Taken, while the host looks for a free place for its agent.
     room.changed(&json!({"entries": [turn("t1", 1, json!({"rev": 9, "state": "running", "startedAt": null}))]}));
-    assert_eq!(shown(&simple(&room)), ["m:m2", "t:t1"]);
+    assert_eq!(shown(&simple(&room)), ["m:m2", "w:t2,t1"]);
+}
+
+/// Of several turns on one message the newest with a reaction counts.
+#[test]
+fn a_member_has_one_reaction_on_a_message() {
+    let on = |id: &str, seq: i64, name: &str, emoji: &str, quiet: bool| {
+        turn(id, seq, json!({"memberId": name.to_lowercase(), "memberName": name, "state": "done", "quiet": quiet, "reaction": emoji}))
+    };
+    let room = room(&[
+        message("m1", 1),
+        on("t1", 2, "Mia", "\u{1F525}", true),
+        on("t2", 3, "Raka", "\u{1F389}", true),
+        on("t3", 4, "Bima", "\u{1F44D}", false),
+        on("t4", 5, "Mia", "\u{1F44D}", false),
+        on("t5", 6, "Leo", "good", false),
+    ]);
+    let reactions = |message: &str| room.reactions(message).into_iter().map(|one| (one.emoji, one.names.join(","))).collect::<Vec<_>>();
+    let expected = [("\u{1F389}", "Raka"), ("\u{1F44D}", "Bima,Mia")].map(|(emoji, names)| (emoji.to_owned(), names.to_owned()));
+    assert_eq!(reactions("m1"), expected, "words are no reaction");
+    assert!(reactions("m2").is_empty());
+}
+
+/// Who is asked by name has to answer, and the emoji is that answer.
+#[test]
+fn who_was_asked_by_name_and_only_reacted_has_no_empty_answer() {
+    let room = room(&[
+        message("m1", 1),
+        turn("t1", 2, json!({"state": "done", "finishedAt": 1500, "reaction": "👍"})),
+        turn("t2", 3, json!({"memberId": "mia", "memberName": "Mia", "state": "done", "finishedAt": 1600, "text": "On it.", "reaction": "🎉"})),
+        message("m2", 4),
+        turn("t3", 5, json!({"requestId": "m2", "state": "done", "finishedAt": 1700, "reaction": "👍"})),
+    ]);
+    for detailed in [false, true] {
+        assert_eq!(shown(&room.read(detailed, &BTreeSet::new(), |_| Known::default())), ["m:m1", "m:m2", "t:t2"], "{detailed}");
+    }
+    assert_eq!((room.reactions("m1").len(), room.reactions("m2").len()), (2, 1));
+    assert!(room.only_read("m2") && !room.only_read("m1"));
+}
+
+/// The host says that they worked, so the row is there without their chat and after a restart too.
+#[test]
+fn who_reacted_and_then_worked_without_a_word_keeps_the_row() {
+    let over = |id: &str, seq: i64, name: &str, more: Value| {
+        let mut turn = turn(id, seq, json!({"memberId": name.to_lowercase(), "memberName": name, "state": "done", "finishedAt": 1000 + seq, "reaction": "👍"}));
+        turn.as_object_mut().expect("a turn").extend(more.as_object().expect("fields").clone());
+        turn
+    };
+    let room = room(&[
+        message("m1", 1),
+        over("t1", 2, "Raka", json!({"worked": true})),
+        over("t2", 3, "Mia", json!({})),
+        over("t3", 4, "Nina", json!({"worked": true, "mayPass": true, "quiet": true})),
+    ]);
+    for detailed in [false, true] {
+        assert_eq!(shown(&room.read(detailed, &BTreeSet::new(), |_| Known::default())), ["m:m1", "t:t1"], "{detailed}");
+    }
+    assert_eq!(room.reactions("m1")[0].names, ["Raka", "Mia", "Nina"]);
+    assert!(!room.only_read("m1"));
 }
 
 #[test]
@@ -157,25 +299,25 @@ fn a_hand_off_is_a_row_until_it_says_something() {
         handoff("h3", 5, "t1", "Nina", "Leo", json!({"state": "refused", "reason": "not_in_group", "startedAt": null})),
     ]);
     let reading = simple(&room);
-    assert_eq!(shown(&reading), ["m:m1", "t:t1"]);
+    assert_eq!(shown(&reading), ["m:m1", "t:t1", "w:h1,h2"], "who works for somebody is at work too");
     assert_eq!(plan(&reading, "t1"), ["h1", "h2"], "in the order they were asked, without the refused one");
     assert_eq!(reading.asked("t1").count(), 3);
-    let detailed = room.read(true, &BTreeSet::new(), |_| false);
-    assert_eq!(shown(&detailed), ["m:m1", "t:t1", "t:h1"], "Detailed follows the work as it runs");
+    let detailed = room.read(true, &BTreeSet::new(), |_| Known::default());
+    assert_eq!(shown(&detailed), ["m:m1", "t:t1", "w:h1,h2"]);
     room.changed(&json!({"entries": [handoff("h1", 3, "t1", "Nina", "Bima", json!({"rev": 9, "state": "done", "text": "14 kg"}))]}));
     let reading = simple(&room);
-    assert_eq!(shown(&reading), ["m:m1", "t:t1", "t:h1"]);
+    assert_eq!(shown(&reading), ["m:m1", "t:t1", "t:h1", "w:h2"]);
     assert_eq!(plan(&reading, "t1"), ["h1", "h2"]);
 }
 
 #[test]
 fn a_hand_off_that_needs_the_user_shows_by_itself() {
     let room = room(&[turn("t1", 2, json!({})), handoff("h1", 3, "t1", "Nina", "Raka", json!({}))]);
-    let reading = room.read(false, &BTreeSet::new(), |t| t.id == "h1");
-    assert_eq!(shown(&reading), ["t:t1", "t:h1"]);
+    let reading = room.read(false, &BTreeSet::new(), |t| shows(t.id == "h1"));
+    assert_eq!(shown(&reading), ["t:h1", "w:t1"]);
     // One whose asker is on an older page has no row to be in.
     let room = self::room(&[handoff("h1", 3, "t1", "Nina", "Raka", json!({}))]);
-    assert_eq!(shown(&simple(&room)), ["t:h1"]);
+    assert_eq!(shown(&simple(&room)), ["w:h1"]);
 }
 
 #[test]
@@ -203,7 +345,7 @@ fn a_retry_takes_the_place_of_what_failed() {
         turn("t1", 2, json!({"state": "failed", "reason": "turn_failed"})),
         turn("t2", 3, json!({"retryOf": "t1"})),
     ]);
-    assert_eq!(shown(&simple(&room)), ["t:t2"]);
+    assert_eq!(shown(&simple(&room)), ["w:t2"]);
 }
 
 fn looped() -> Room {
@@ -228,10 +370,10 @@ fn a_chain_that_hit_the_limit_is_one_line() {
     assert_eq!(words, ["Mia asked Raka", "Raka asked Bima", "Bima asked Raka"]);
     assert!(!open);
     assert!(plan(&reading, "t1").is_empty(), "the line stands for its row");
-    let opened = room.read(false, &BTreeSet::from(["c1".to_owned()]), |_| false);
+    let opened = room.read(false, &BTreeSet::from(["c1".to_owned()]), |_| Known::default());
     assert_eq!(shown(&opened), ["m:m1", "t:t1", "c:c1", "t:h1", "t:h2", "t:c1"]);
     assert_eq!(plan(&opened, "h2"), ["h3"], "the one that never answered is a row again");
-    let detailed = room.read(true, &BTreeSet::new(), |_| false);
+    let detailed = room.read(true, &BTreeSet::new(), |_| Known::default());
     assert!(shown(&detailed).iter().all(|item| !item.starts_with("c:")));
 }
 
@@ -420,7 +562,7 @@ fn what_a_member_asks_after_its_turn_shows_at_the_new_entry() {
         turn("t1", 2, json!({"state": "done", "text": "My helper looks.", "finishedAt": 1500})),
         turn("t2", 3, json!({"follows": "t1", "chatTurnId": "subagent-wake-1"})),
     ]);
-    assert_eq!(shown(&simple(&room)), ["m:m1", "t:t1", "t:t2"]);
+    assert_eq!(shown(&simple(&room)), ["m:m1", "t:t1", "w:t2"]);
     let at = |request: Value| -> Vec<&str> {
         let request = serde_json::from_value(request).expect("a request");
         room.turns().filter(|turn| turn.asked_for(&request)).map(|turn| turn.id.as_str()).collect()
@@ -563,21 +705,19 @@ fn quiet(rev: i64) -> Value {
 #[test]
 fn those_who_decide_are_one_row_at_the_end() {
     let mut room = heard([json!({}), json!({}), json!({"state": "queued", "startedAt": null})]);
-    assert_eq!(shown(&simple(&room)), ["m:m1", "d:t1,t2,t3"]);
+    assert_eq!(shown(&simple(&room)), ["m:m1", "w:t1,t2,t3"]);
     // A later message does not leave them behind in the middle of the talk.
     room.changed(&json!({"entries": [message("m2", 9)]}));
-    assert_eq!(shown(&simple(&room)), ["m:m1", "m:m2", "d:t1,t2,t3"]);
+    assert_eq!(shown(&simple(&room)), ["m:m1", "m:m2", "w:t1,t2,t3"]);
 }
 
 #[test]
 fn who_begins_to_write_asks_or_needs_something_has_a_row() {
     let mut room = heard([json!({}), json!({}), json!({})]);
     room.changed(&json!({"entries": [], "live": [{"turnId": "t2", "from": 0, "text": "Two"}]}));
-    assert_eq!(shown(&simple(&room)), ["m:m1", "t:t2", "d:t1,t3"]);
-    let needs = room.read(false, &BTreeSet::new(), |t| t.id == "t3");
-    assert_eq!(shown(&needs), ["m:m1", "t:t2", "t:t3", "d:t1"]);
-    room.changed(&json!({"entries": [handoff("t9", 9, "t1", "Nina", "Bima", json!({}))]}));
-    assert_eq!(shown(&simple(&room)), ["m:m1", "t:t1", "t:t2", "d:t3"]);
+    assert_eq!(shown(&simple(&room)), ["m:m1", "t:t2", "w:t1,t3"]);
+    let needs = room.read(false, &BTreeSet::new(), |t| shows(t.id == "t3"));
+    assert_eq!(shown(&needs), ["m:m1", "t:t3", "t:t2", "w:t1"]);
 }
 
 #[test]
@@ -593,7 +733,7 @@ fn of_three_who_heard_it_one_answers_and_nothing_else_is_left() {
     };
     room.changed(&json!({"entries": [pass("t1", 2), answer, pass("t3", 4)]}));
     assert_eq!(shown(&simple(&room)), ["m:m1", "t:t2"]);
-    assert_eq!(shown(&room.read(true, &BTreeSet::new(), |_| false)), ["m:m1", "t:t2"], "nor in Detailed");
+    assert_eq!(shown(&room.read(true, &BTreeSet::new(), |_| Known::default())), ["m:m1", "t:t2"], "nor in Detailed");
     assert_eq!(room.turns().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["t2"]);
     assert!(room.turn("t1").is_none() && room.running_request().is_none());
 }
@@ -601,7 +741,7 @@ fn of_three_who_heard_it_one_answers_and_nothing_else_is_left() {
 #[test]
 fn a_quiet_turn_never_shows_whatever_is_said_about_it() {
     let room = heard([quiet(9), quiet(9), quiet(9)]);
-    assert_eq!(shown(&room.read(true, &BTreeSet::new(), |_| true)), ["m:m1"]);
+    assert_eq!(shown(&room.read(true, &BTreeSet::new(), |_| shows(true))), ["m:m1"]);
 }
 
 /// The host takes a message back while nobody has read it.

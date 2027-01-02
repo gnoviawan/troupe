@@ -114,6 +114,10 @@ pub(crate) struct GroupRoom {
     pub open_rows: BTreeSet<String>,
     /// Limit turns whose chain of hand-offs is open.
     pub open_chains: BTreeSet<String>,
+    /// Whether the line of who is at work is open (`group_at_work`).
+    pub(super) at_work: super::group_turn::at_work::Fold,
+    /// When its turns asked the person (`group_order`).
+    pub(super) asked: super::group_transcript::Asked,
     steps: BTreeMap<String, Steps>,
     /// The highlighted row of the @ menu.
     pub highlight: usize,
@@ -148,6 +152,8 @@ impl Default for GroupRoom {
             opened: BTreeMap::new(),
             open_rows: BTreeSet::new(),
             open_chains: BTreeSet::new(),
+            at_work: Default::default(),
+            asked: Default::default(),
             steps: BTreeMap::new(),
             highlight: 0,
             dismissed: None,
@@ -390,6 +396,7 @@ impl State {
         let shown = self.groups_on_screen();
         for id in &shown {
             self.read_shown_steps(id, self.crew.detailed);
+            changed |= self.note_asks(id);
         }
         if let Some(own) = self.own_chat_on_screen().map(super::handoffs::own_room) {
             self.read_shown_steps(&own, false);
@@ -460,6 +467,8 @@ impl State {
             self.settle_take_back(id);
         }
         self.crew_ui.rooms.group_mut(id).let_files_go();
+        self.note_asks(id);
+        self.crew_ui.rooms.group_mut(id).fold_when_done();
     }
 
     pub(crate) fn crew_room_refused(&mut self, scope: &str, error: &WsError) {

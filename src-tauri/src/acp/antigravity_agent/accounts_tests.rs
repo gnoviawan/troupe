@@ -78,7 +78,7 @@ async fn choosing_a_signed_out_account_leaves_the_store_unchanged() {
     assert_eq!(
         strip_signed_out_tag(&error),
         Some(
-            "The Antigravity account \"Work\" is not signed in. Sign in to it in Settings → Provider, then choose it again."
+            "The Antigravity account \"Work\" is not signed in. Sign in to it in Settings → Accounts, then choose it again."
         )
     );
     assert!(service
@@ -272,7 +272,7 @@ fn a_terminal_login_points_to_the_troupe_ui() {
     let error = service.run_account_cli_login("default").unwrap_err();
     assert_eq!(error, super::CLI_LOGIN_UNSUPPORTED);
     assert!(
-        error.contains("Settings → Provider → Antigravity"),
+        error.contains("Settings → Accounts → Antigravity"),
         "{error}"
     );
 }

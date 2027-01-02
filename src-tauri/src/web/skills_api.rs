@@ -41,14 +41,6 @@ pub struct SkillsQuery {
     pub project_root: Option<String>,
 }
 
-/// `GET /skills/:name?projectRoot=` path + query. Mirrors
-/// `read_agent_skill(name, project_root)`.
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SkillNamePath {
-    pub name: String,
-}
-
 /// `GET /skills?projectRoot=` — list installed agent skills. Reuses
 /// `crate::skills::list_agent_skills` (same function the
 /// `#[tauri::command] list_agent_skills_cmd` calls). Returns

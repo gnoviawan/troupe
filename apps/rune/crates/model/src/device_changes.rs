@@ -9,9 +9,6 @@
 use troupe_protocol::ws::DeviceAccess;
 
 pub mod copy {
-    pub const APPROVE: &str = "Approve";
-    pub const DENY: &str = "Deny";
-    pub const CODE_PLACEHOLDER: &str = "6-digit code";
     pub const MAKE_CHANGES: &str = "Make changes";
     pub const CHANGES_TOO_SOON: &str = "Wait a minute, then try again.";
     pub const CHANGES_FAILED: &str = "Couldn't ask. Try again.";

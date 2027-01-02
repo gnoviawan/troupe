@@ -69,7 +69,7 @@ impl State {
     fn group_taught_by(&self, id: &str, turn: &str) -> Option<To> {
         let group = self.group_named(id).filter(|group| !group.archived)?;
         let room = self.crew_ui.rooms.group(id)?;
-        if room.room.turns().any(Turn::open) || super::group_transcript::last_answer(room).as_deref() != Some(turn) {
+        if room.room.turns().any(Turn::open) || room.room.last_answer().is_none_or(|last| last.id != turn) {
             return None;
         }
         let turn = room.room.turn(turn).filter(|turn| turn.state == TurnState::Done && !self.turn_needs(turn))?;

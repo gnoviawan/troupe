@@ -13,6 +13,7 @@
 
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
+use super::ending::ended_at;
 use super::{
     change_turn, insert_turn, prune, read_turn, read_turn_row, word, works, Result, RoomStore,
     Scope,
@@ -165,7 +166,11 @@ impl RoomStore {
                 change_turn(
                     &tx,
                     &id,
-                    "state = 'refused', reason = ?3, finished_at = ?4, reported_to = from_turn_id",
+                    &format!(
+                        "state = 'refused', reason = ?3, finished_at = {},
+                         reported_to = from_turn_id",
+                        ended_at("entry.group_id", "?4")
+                    ),
                     "state = 'queued'",
                     &[&wire_name(&refused), &now],
                 )?;
@@ -463,6 +468,7 @@ impl RoomStore {
         };
         let id = insert_turn(&tx, &new, now)?;
         let mut changed: Vec<Turn> = read_turn(&tx, &id)?.into_iter().collect();
+        let ended_at = ended_at("entry.group_id", "?3");
         // One that has not started has nothing to tell any more.
         for id in ids(
             &tx,
@@ -472,9 +478,11 @@ impl RoomStore {
             changed.extend(change_turn(
                 &tx,
                 &id,
-                "can_continue = 0, waiting = NULL, waits_for = NULL,
-                 finished_at = CASE state WHEN 'queued' THEN ?3 ELSE finished_at END,
-                 state = CASE state WHEN 'queued' THEN 'stopped' ELSE state END",
+                &format!(
+                    "can_continue = 0, waiting = NULL, waits_for = NULL,
+                     finished_at = CASE state WHEN 'queued' THEN {ended_at} ELSE finished_at END,
+                     state = CASE state WHEN 'queued' THEN 'stopped' ELSE state END"
+                ),
                 "can_continue",
                 &[&now],
             )?);
@@ -587,7 +595,10 @@ pub(super) fn begin_report(tx: &Transaction<'_>, turn: &Turn, now: i64) -> Resul
             return Ok(());
         }
         tx.execute(
-            "UPDATE entry SET state = 'stopped', finished_at = ?2 WHERE id = ?1",
+            &format!(
+                "UPDATE entry SET state = 'stopped', finished_at = {} WHERE id = ?1",
+                ended_at("entry.group_id", "?2")
+            ),
             params![turn.id, now],
         )?;
         return Ok(());
@@ -714,7 +725,12 @@ pub(super) fn give_back(tx: &Transaction<'_>, turn: &Turn, now: i64) -> Result<(
     }
     if matches!(turn.cause, Cause::Handoff | Cause::Replies) && is_capped(tx, &turn.request_id)? {
         tx.execute(
-            "UPDATE entry SET state = 'stopped', waiting = NULL, waits_for = NULL, finished_at = ?2 WHERE id = ?1",
+            &format!(
+                "UPDATE entry SET state = 'stopped', waiting = NULL, waits_for = NULL,
+                     finished_at = {}
+                 WHERE id = ?1",
+                ended_at("entry.group_id", "?2")
+            ),
             params![turn.id, now],
         )?;
     }
@@ -734,12 +750,15 @@ fn cap(tx: &Transaction<'_>, request: &str, limit: Refused, now: i64) -> Result<
          AND cause IN ('handoff', 'replies') ORDER BY seq",
         request,
     )?;
+    let ended_at = ended_at("entry.group_id", "?3");
     let mut dropped = Vec::with_capacity(queued.len());
     for id in queued {
         dropped.extend(change_turn(
             tx,
             &id,
-            "state = 'stopped', waiting = NULL, waits_for = NULL, finished_at = ?3",
+            &format!(
+                "state = 'stopped', waiting = NULL, waits_for = NULL, finished_at = {ended_at}"
+            ),
             "state = 'queued'",
             &[&now],
         )?);

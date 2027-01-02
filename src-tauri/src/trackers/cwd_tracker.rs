@@ -39,7 +39,7 @@ pub struct CwdTracker {
     /// cleanup paths such as `stop_tracking` and `shutdown`, must acquire `publish_lock`
     /// FIRST and hold it until state mutation/cleanup (and any event emission) completes.
     /// Inside `publish_lock`, the `maps` lock is acquired and released BEFORE calling
-    /// git or emit (the maps lock is never held across git or emit).
+    /// emit (the maps lock is never held across emit).
     /// Lock order is always `publish_lock` then `maps`. Readers such as `get_cwd` and
     /// test accessors take only `maps` and never acquire `publish_lock`, ensuring no
     /// deadlock is possible when `GitTracker` or event listeners call `get_cwd`.
@@ -50,9 +50,6 @@ pub struct CwdTracker {
 
     /// Transport-neutral event fan-out (Tauri renderer + web subscribers).
     events: TerminalEventHub,
-
-    /// Weak reference to git tracker for updating terminal repository state.
-    git_tracker: Arc<RwLock<Option<std::sync::Weak<super::git_tracker::GitTracker>>>>,
 
     /// Initial broadcast receiver subscribed at construction before polling starts.
     initial_rx: Arc<Mutex<Option<broadcast::Receiver<TerminalEvent>>>>,
@@ -65,9 +62,6 @@ pub struct CwdTracker {
 
     /// Whether the terminal is visible (procfs polling only occurs when true).
     is_visible: Arc<AtomicBool>,
-
-    /// Poll counter for testing/debugging (increments each time we poll).
-    poll_count: Arc<AtomicBool>,
 }
 
 impl CwdTracker {
@@ -81,20 +75,11 @@ impl CwdTracker {
             publish_lock: Arc::new(Mutex::new(())),
             maps: Arc::new(RwLock::new(TrackerMaps::default())),
             events,
-            git_tracker: Arc::new(RwLock::new(None)),
             initial_rx: Arc::new(Mutex::new(Some(rx))),
             poll_handle: Arc::new(RwLock::new(None)),
             is_polling_started: Arc::new(AtomicBool::new(false)),
             is_visible: Arc::new(AtomicBool::new(true)),
-            poll_count: Arc::new(AtomicBool::new(false)),
         }
-    }
-
-    /// Sets the git tracker instance to notify when terminal CWD changes.
-    ///
-    /// Stores a weak reference to avoid cyclic Arc references.
-    pub fn set_git_tracker(&self, git_tracker: &Arc<super::git_tracker::GitTracker>) {
-        *self.git_tracker.write() = Some(Arc::downgrade(git_tracker));
     }
 
     /// Detects the current working directory for a given process ID.
@@ -168,7 +153,6 @@ impl CwdTracker {
 
         if should_emit {
             Self::emit_cwd_changed(
-                &self.git_tracker,
                 &self.events,
                 terminal_id,
                 &last_known_cwd,
@@ -252,9 +236,7 @@ impl CwdTracker {
         let tracked_maps = self.maps.clone();
         let is_visible = self.is_visible.clone();
         let events = self.events.clone();
-        let git_tracker = self.git_tracker.clone();
         let poll_handle = self.poll_handle.clone();
-        let poll_count = self.poll_count.clone();
 
         let initial_rx = self
             .initial_rx
@@ -268,8 +250,6 @@ impl CwdTracker {
                 tracked_maps,
                 is_visible,
                 events,
-                git_tracker,
-                poll_count,
                 initial_rx,
             )
             .await;
@@ -284,8 +264,6 @@ impl CwdTracker {
         tracked_maps: Arc<RwLock<TrackerMaps>>,
         is_visible: Arc<AtomicBool>,
         events: TerminalEventHub,
-        git_tracker: Arc<RwLock<Option<std::sync::Weak<super::git_tracker::GitTracker>>>>,
-        poll_count: Arc<AtomicBool>,
         initial_rx: broadcast::Receiver<TerminalEvent>,
     ) {
         let mut event_rx: Option<broadcast::Receiver<TerminalEvent>> = Some(initial_rx);
@@ -298,8 +276,7 @@ impl CwdTracker {
                     if !is_visible.load(Ordering::Relaxed) {
                         continue;
                     }
-                    poll_count.fetch_xor(true, Ordering::Relaxed);
-                    Self::poll_tracked_terminals(&publish_lock, &tracked_maps, &git_tracker, &events);
+                    Self::poll_tracked_terminals(&publish_lock, &tracked_maps, &events);
                 }
                 res = async {
                     match event_rx.as_mut() {
@@ -307,7 +284,7 @@ impl CwdTracker {
                         None => std::future::pending().await,
                     }
                 } => {
-                    Self::handle_event_recv(&publish_lock, &tracked_maps, &git_tracker, &events, &mut event_rx, res);
+                    Self::handle_event_recv(&publish_lock, &tracked_maps, &events, &mut event_rx, res);
                 }
             }
         }
@@ -317,7 +294,6 @@ impl CwdTracker {
     fn handle_event_recv(
         publish_lock: &Arc<Mutex<()>>,
         maps: &Arc<RwLock<TrackerMaps>>,
-        git_tracker: &Arc<RwLock<Option<std::sync::Weak<super::git_tracker::GitTracker>>>>,
         events: &TerminalEventHub,
         event_rx: &mut Option<broadcast::Receiver<TerminalEvent>>,
         res: Result<TerminalEvent, broadcast::error::RecvError>,
@@ -329,7 +305,7 @@ impl CwdTracker {
                 terminal_id,
                 ..
             }) if kind == "PromptReady" => {
-                Self::apply_prompt_cwd(publish_lock, maps, git_tracker, events, &terminal_id, &cwd);
+                Self::apply_prompt_cwd(publish_lock, maps, events, &terminal_id, &cwd);
             }
             Ok(_) => {}
             Err(broadcast::error::RecvError::Lagged(n)) => {
@@ -364,7 +340,6 @@ impl CwdTracker {
         Self::apply_prompt_cwd(
             &self.publish_lock,
             &self.maps,
-            &self.git_tracker,
             &self.events,
             terminal_id,
             cwd,
@@ -391,16 +366,13 @@ impl CwdTracker {
             .insert(terminal_id.to_string(), cwd.to_string());
     }
 
-    /// Emits a CwdChanged event to the event hub and updates the GitTracker.
+    /// Emits a CwdChanged event to the event hub.
+    /// `GitTracker` reads the folder itself (`get_cwd`).
     fn emit_cwd_changed(
-        git_tracker: &Arc<RwLock<Option<std::sync::Weak<super::git_tracker::GitTracker>>>>,
         events: &TerminalEventHub,
         terminal_id: &str,
         cwd: &str,
     ) {
-        if let Some(git) = git_tracker.read().as_ref().and_then(|g| g.upgrade()) {
-            git.update_terminal_cwd(terminal_id, cwd.to_string());
-        }
         events.emit(TerminalEvent::CwdChanged {
             terminal_id: terminal_id.to_string(),
             cwd: cwd.to_string(),
@@ -413,7 +385,6 @@ impl CwdTracker {
     fn apply_prompt_cwd(
         publish_lock: &Arc<Mutex<()>>,
         maps: &Arc<RwLock<TrackerMaps>>,
-        git_tracker: &Arc<RwLock<Option<std::sync::Weak<super::git_tracker::GitTracker>>>>,
         events: &TerminalEventHub,
         terminal_id: &str,
         cwd: &str,
@@ -436,7 +407,7 @@ impl CwdTracker {
         };
 
         if let Some((term_id, new_cwd)) = update {
-            Self::emit_cwd_changed(git_tracker, events, &term_id, &new_cwd);
+            Self::emit_cwd_changed(events, &term_id, &new_cwd);
         }
     }
 
@@ -446,7 +417,6 @@ impl CwdTracker {
         Self::apply_poll_step(
             &self.publish_lock,
             &self.maps,
-            &self.git_tracker,
             &self.events,
             terminal_id,
             detected_cwd,
@@ -459,7 +429,6 @@ impl CwdTracker {
     fn apply_poll_step(
         publish_lock: &Arc<Mutex<()>>,
         maps: &Arc<RwLock<TrackerMaps>>,
-        git_tracker: &Arc<RwLock<Option<std::sync::Weak<super::git_tracker::GitTracker>>>>,
         events: &TerminalEventHub,
         terminal_id: &str,
         detected_cwd: &str,
@@ -482,7 +451,7 @@ impl CwdTracker {
         };
 
         if let Some((term_id, new_cwd)) = update {
-            Self::emit_cwd_changed(git_tracker, events, &term_id, &new_cwd);
+            Self::emit_cwd_changed(events, &term_id, &new_cwd);
             true
         } else {
             false
@@ -493,7 +462,6 @@ impl CwdTracker {
     fn poll_tracked_terminals(
         publish_lock: &Arc<Mutex<()>>,
         maps: &Arc<RwLock<TrackerMaps>>,
-        git_tracker: &Arc<RwLock<Option<std::sync::Weak<super::git_tracker::GitTracker>>>>,
         events: &TerminalEventHub,
     ) {
         let snapshots: Vec<(String, u32)> = {
@@ -510,7 +478,6 @@ impl CwdTracker {
                 Self::apply_poll_step(
                     publish_lock,
                     maps,
-                    git_tracker,
                     events,
                     &terminal_id,
                     &new_cwd,
@@ -523,26 +490,6 @@ impl CwdTracker {
     #[cfg(test)]
     pub fn tracked_count(&self) -> usize {
         self.maps.read().tracked.len()
-    }
-
-    /// Returns the current visibility state (for testing).
-    #[cfg(test)]
-    pub fn is_tracking_visible(&self) -> bool {
-        self.is_visible.load(Ordering::Relaxed)
-    }
-
-    /// Returns whether polling has been started (for testing).
-    #[cfg(test)]
-    pub fn is_polling_active(&self) -> bool {
-        self.is_polling_started.load(Ordering::Relaxed)
-    }
-
-    /// Returns and resets the poll count (for testing).
-    /// This increments each time the polling loop runs.
-    /// Useful for verifying that polling is actually occurring.
-    #[cfg(test)]
-    pub fn take_poll_count(&self) -> bool {
-        self.poll_count.fetch_and(false, Ordering::Relaxed)
     }
 
     /// Checks whether a terminal ID is buffered in pending (for testing).

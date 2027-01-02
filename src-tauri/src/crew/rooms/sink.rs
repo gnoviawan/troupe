@@ -30,6 +30,7 @@ use super::works::Opened;
 use crate::acp::events;
 use crate::acp::limit_runtime::is_notice_turn;
 use crate::acp::orchestrator::WAKE_TURN_PREFIX;
+use crate::acp::session_persistence::is_upkeep_tool;
 use crate::acp::work_turn::WorkTurn;
 use crate::crew::circles::{ended_so, Circles};
 use crate::crew::store::now_ms;
@@ -864,6 +865,21 @@ impl RoomsSink {
             self.live.pause(chat);
         } else {
             self.live.clear(chat);
+            self.counts_as_work(chat, tool);
+        }
+    }
+
+    /// Keeps that the turn on screen used `tool`, unless the member only got itself ready
+    /// with it.
+    fn counts_as_work(&self, chat: &str, tool: &Value) {
+        if tool.as_object().is_some_and(is_upkeep_tool) {
+            return;
+        }
+        let Some((engine, turn)) = self.engine().zip(self.shown_turn(chat)) else {
+            return;
+        };
+        if let Err(error) = engine.store().used_a_tool(&turn) {
+            log::warn!("[crew-rooms] that turn {turn} used a tool was not saved: {error}");
         }
     }
 }

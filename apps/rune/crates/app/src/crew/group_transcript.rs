@@ -1,6 +1,7 @@
 //! A group's conversation: what the person wrote on the right, what each member said under their
-//! face, and a line for the hand-offs that ran into the limit. One turn is in `group_turn.rs`,
-//! what it handed to others in `group_plan.rs`.
+//! face, and a line for the hand-offs that ran into the limit. One turn is in `group_turn.rs`, who did
+//! not say anything yet in `group_at_work.rs`, what a turn handed to others in `group_plan.rs`, and in
+//! what order all of it stands in `group_order.rs`.
 
 use std::cell::{OnceCell, RefCell};
 use std::collections::BTreeMap;
@@ -13,7 +14,7 @@ use model::crew_hearing::Hears;
 use model::crew_mentions;
 use model::crew_requests::ApprovalRequest;
 use model::crew_room_words as words;
-use model::crew_rooms::{self, Item, Message, Reading, Turn, TurnState};
+use model::crew_rooms::{self, Item, Message, Reading, Turn};
 use rune::{El, col, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
@@ -21,13 +22,19 @@ use ui::ThinBar as _;
 use ui::markdown::{Hooks, Kept, LinkTarget, Mentions};
 use ui::{Button, ButtonSize, ButtonVariant};
 
-use super::group_turn::deciding;
+use super::group_turn::at_work;
 use super::made::Homes;
 use super::rooms::GroupRoom;
 use super::routines::posted;
 use super::talk::{self, Look, Said, steady::{self, Stand}};
 use super::talk_seen::Marks;
 use crate::State;
+
+#[path = "group_order.rs"]
+mod order;
+#[path = "reactions.rs"]
+mod reactions;
+pub(super) use order::{Asked, has_row, known, reading, row_of};
 
 /// How near the top the page before this one is read.
 const NEAR_TOP: f32 = 240.0;
@@ -194,23 +201,12 @@ pub(super) fn hooks(s: &State, t: &'static Tokens, chat: &str, font: rune::TextS
     hooks
 }
 
-pub(super) fn reading<'a>(s: &State, room: &'a GroupRoom) -> Reading<'a> {
-    // What somebody began and then tried again has its steps with the newer turn.
-    let begun = |turn: &Turn| deciding::has_begun(s, room, turn) && !room.room.retried(&turn.id);
-    let mut out = room.room.read(s.crew.detailed, &room.open_chains, |turn| s.turn_shows(turn) || begun(turn));
-    if !s.crew.detailed {
-        super::works_rounds::leave_out(s, &room.room, &mut out);
-    }
-    super::works_group::leave_out(s, room, &mut out);
-    out
-}
-
 fn key(item: &Item) -> String {
     match item {
         Item::Message(message) => format!("crew-group-message-{}", message.id),
         Item::Turn(turn) => format!("crew-group-turn-{}", turn.id),
         Item::Chain { cap, .. } => format!("crew-group-chain-{}", cap.id),
-        Item::Deciding(_) => deciding::ROW.to_owned(),
+        Item::AtWork(_) => at_work::ROW.to_owned(),
         Item::Stopped(turns) => format!("crew-group-stopped-{}", turns[0].id),
     }
 }
@@ -226,7 +222,7 @@ pub(super) fn shown_keys(s: &State, group: &str, from: i64) -> Vec<String> {
     let seq = |item: &&Item| match item {
         Item::Message(message) => message.seq,
         Item::Turn(turn) | Item::Chain { cap: turn, .. } => turn.seq,
-        Item::Deciding(turns) | Item::Stopped(turns) => turns[0].seq,
+        Item::AtWork(turns) | Item::Stopped(turns) => turns[0].seq,
     };
     let Some(room) = s.crew_ui.rooms.group(group) else { return Vec::new() };
     reading(s, room).items.iter().filter(|item| seq(item) >= from).map(key).collect()
@@ -248,7 +244,7 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
         homes: OnceCell::new(),
     };
     if phone {
-        page.last = deciding::last(&page).unwrap_or_else(|| last_answer(room));
+        page.last = at_work::last(&page).unwrap_or_else(|| room.room.last_answer().map(|turn| turn.id.clone()));
     }
     let look = page.look();
     let (top, bottom) = look.ends();
@@ -263,21 +259,22 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
         .children(room.room.has_more.then(|| earlier(&page)));
     let mut marks = Marks::of(s, look, &page.talk);
     let new_at = s.crew_ui.rooms.reads.new_at(&group.id, &page.reading);
-    let mut stands = Vec::new();
+    let (mut stands, mut at_work_now) = (Vec::new(), None);
     for (n, item) in page.reading.items.iter().enumerate() {
         let (at, said, drawn) = match item {
             Item::Message(message) => (message.at, None, posted::marker(&page, message).unwrap_or_else(|| written(&page, message))),
             Item::Turn(turn) => {
                 stands.extend(goes_again(&page, turn));
-                let said = turn.said().or(room.room.writing(turn)).and(turn.finished_at.or(turn.started_at));
-                (turn.started_at.unwrap_or(turn.created_at), said, super::group_turn::view(&page, turn))
+                let said = turn.said().or(room.room.writing(turn)).map(|_| turn.sent_at());
+                (turn.sent_at(), said, super::group_turn::view(&page, turn))
             }
             Item::Chain { cap, turns, open } => (cap.created_at, None, chain(&page, cap, turns, *open)),
-            Item::Deciding(turns) => {
-                stands.push(Stand::row(deciding::ROW));
-                (turns[0].created_at, None, deciding::view(&page, turns))
+            Item::AtWork(turns) => {
+                let (drawn, lines) = at_work::view(&page, turns);
+                at_work_now = Some((drawn.key(key(item)), lines));
+                continue;
             }
-            Item::Stopped(turns) => (turns[0].created_at, None, deciding::stopped(&page, turns)),
+            Item::Stopped(turns) => (turns[0].sent_at(), None, at_work::stopped(&page, turns)),
         };
         let lines = match new_at {
             Some(new_at) => marks.lines(at as f64, new_at == Some(n)),
@@ -287,7 +284,7 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
         let drawn = match item {
             Item::Message(message) => super::unseen::message(s, drawn, &page.talk, &message.id),
             Item::Turn(turn) => super::reply::marked(s, look, &turn.id, drawn),
-            Item::Chain { .. } | Item::Deciding(_) | Item::Stopped(_) => drawn,
+            Item::Chain { .. } | Item::AtWork(_) | Item::Stopped(_) => drawn,
         };
         let topic = match item {
             Item::Message(message) if message.new_topic => {
@@ -314,15 +311,20 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
     let held = ui::workspace::swapped("crew-group-held", s.crew_ui.rooms.held());
     // The end of an answer and what it made come in one frame, and nothing under them glides.
     let made = ui::workspace::swapped("crew-group-made", s.made_shape());
-    // So do an answer and the row of those who decide, which gives it its place.
-    let decide = ui::workspace::swapped("crew-group-decided", deciding::shape(s));
-    if asks || news || held || made || decide || room.room.keeps_words() {
+    // So do an answer and the line of who was at work, which gives it its place.
+    let left = ui::workspace::swapped("crew-group-at-work", at_work::shape(s));
+    if asks || news || held || made || left || room.room.keeps_words() {
         content = content.instant_changes();
     }
     stands.extend(strays.iter().map(|request| Stand::card(&request.request_id)));
     content = content
         .children(strays.into_iter().map(|request| stray(&page, request)))
         .children(waiting.iter().map(|seat| super::work_view::stray_chat(&page, seat)));
+    // Who is at work stands under all that is there, also under what waits for the person.
+    if let Some((drawn, lines)) = at_work_now {
+        content = content.child(drawn);
+        stands.extend(lines);
+    }
     content = talk::near(s, content, &stands);
 
     let session = page.talk.clone();
@@ -368,13 +370,12 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
     })
 }
 
-/// What of a turn goes again: the cards that wait, and the row for its first word.
+/// What of a turn goes again: the cards that wait.
 fn goes_again(p: &Page, turn: &Turn) -> Vec<Stand> {
     let requests = p.s.turn_requests(turn).filter(|r| r.is_pending() && p.s.crew_turn_shows(r)).map(|r| Stand::card(&r.request_id));
     let question = p.s.turn_question(turn).map(|asks| Stand::card(&asks.question_id));
     let blocked = p.s.turn_blocked(turn).then(|| Stand::card(&turn.id));
-    let is_silent = turn.open() && turn.said().or(p.room.room.writing(turn)).is_none();
-    requests.chain(question).chain(blocked).chain(is_silent.then(|| Stand::row(&turn.id))).collect()
+    requests.chain(question).chain(blocked).collect()
 }
 
 /// The way to the page before this one, for a transcript too short to scroll and a read that failed.
@@ -394,17 +395,6 @@ fn earlier(p: &Page) -> El {
                 s.read_older_messages(&id);
             }),
     )
-}
-
-/// The turn with the last answer there is, once nobody works any more, or the one that runs and
-/// will be that, also before its first word.
-pub(super) fn last_answer(room: &GroupRoom) -> Option<String> {
-    let turns = || room.room.turns();
-    let works = |turn: &Turn| turn.state == TurnState::Running || room.room.writing(turn).is_some();
-    let is_busy = turns().any(|turn| turn.state == TurnState::Running);
-    let answers = turns().filter(|turn| turn.said().is_some() || works(turn));
-    let last = answers.max_by_key(|turn| (turn.started_at.unwrap_or(turn.created_at), turn.seq));
-    last.filter(|turn| !is_busy || works(turn)).map(|turn| turn.id.clone())
 }
 
 fn empty(p: &Page) -> El {
@@ -441,7 +431,7 @@ fn written(p: &Page, message: &Message) -> El {
     });
     let own = p.said(&message.id, typed);
     let copy = (!p.phone && has_words).then(|| talk::copy(p.s, p.look(), own));
-    talk::held(p.look(), talk::written(p.look(), via, files, copy, body), own, false)
+    talk::held(p.look(), talk::written(p.look(), via, files, copy, body, reactions::on(p, message)), own, false)
 }
 
 /// "Raka asked Bima · Bima asked Raka": the hand-offs a limit ended, as one line that opens.

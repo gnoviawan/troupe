@@ -213,8 +213,6 @@ pub struct Reader {
     /// The width the subagent panel's prompts last laid out in: a prompt is clamped when it
     /// wraps past three lines there (`PromptTurn` measures its rendered lines).
     subagent_prompt_width: Option<f32>,
-    /// Subagent rows that last laid out under 36rem, by session and row (`subagents.rs`).
-    subagent_narrow: BTreeSet<(String, String)>,
     /// Per session, which way the last Previous or Next stepped (`siblingSwitch(dir)`), and how
     /// many steps the open detail has taken since it opened.
     subagent_steps: BTreeMap<String, (tray_motion::Dir, u32)>,

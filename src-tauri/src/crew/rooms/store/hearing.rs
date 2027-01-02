@@ -6,7 +6,7 @@
 //! mark goes in the transaction that queues the ordinary turn, so there is one
 //! for a message, also when the host stops in between.
 
-use rusqlite::{params, Connection, Transaction};
+use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
 use super::{insert_turn, read_turn, read_turn_row, NewTurn, Result, RoomStore, Target, Turn};
 
@@ -45,7 +45,7 @@ impl RoomStore {
     pub fn spoke(&self, id: &str) -> Result<()> {
         self.db
             .lock()
-            .prepare_cached("UPDATE entry SET spoke = 1 WHERE id = ?1 AND may_pass AND NOT spoke")?
+            .prepare_cached("UPDATE entry SET spoke = 1 WHERE id = ?1 AND NOT spoke")?
             .execute(params![id])
             .map(|_| ())
     }
@@ -58,6 +58,16 @@ impl RoomStore {
             .prepare_cached(
                 "UPDATE entry SET did_more = 1 WHERE id = ?1 AND state = 'running' AND NOT did_more",
             )?
+            .execute(params![id])
+            .map(|_| ())
+    }
+
+    /// The member of the turn `id` used a tool. Clients hear of it with the next change
+    /// of the turn, its end at the latest.
+    pub fn used_a_tool(&self, id: &str) -> Result<()> {
+        self.db
+            .lock()
+            .prepare_cached("UPDATE entry SET worked = 1 WHERE id = ?1 AND NOT worked")?
             .execute(params![id])
             .map(|_| ())
     }
@@ -77,6 +87,34 @@ impl RoomStore {
             params![id],
             |row| row.get(0),
         )
+    }
+
+    /// Keeps whether the member of the turn `id` is told that its reaction alone ends
+    /// the matter.
+    pub fn set_ends_it(&self, id: &str, ends_it: bool) -> Result<()> {
+        self.db
+            .lock()
+            .prepare_cached("UPDATE entry SET ends_it = ?2 WHERE id = ?1")?
+            .execute(params![id, ends_it])
+            .map(|_| ())
+    }
+
+    /// The text of the message `id`, when who was told that its reaction ends the matter
+    /// reacted, and every other turn on it ended by itself. One that failed, or that the
+    /// member did not get, may be the one that the message was for.
+    pub fn ended_by_reaction(&self, id: &str) -> Result<Option<String>> {
+        self.db
+            .lock()
+            .query_row(
+                "SELECT text FROM entry AS message WHERE id = ?1 AND kind = 'message'
+                 AND EXISTS (SELECT 1 FROM entry AS turn WHERE turn.request_id = message.id
+                     AND turn.may_pass AND turn.ends_it AND turn.reaction IS NOT NULL)
+                 AND NOT EXISTS (SELECT 1 FROM entry AS turn WHERE turn.request_id = message.id
+                     AND turn.may_pass AND turn.state <> 'done')",
+                params![id],
+                |row| row.get(0),
+            )
+            .optional()
     }
 
     /// The turns of the members who heard a message that is over for all of them

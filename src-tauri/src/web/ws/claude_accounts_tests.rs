@@ -368,3 +368,29 @@ async fn the_browser_sign_in_refuses_a_malformed_payload_and_an_unknown_account_
     assert_eq!(err.code, "unsupported");
     assert_eq!(err.message, "That Claude account does not exist");
 }
+
+#[tokio::test]
+async fn the_latest_resume_time_is_refused_without_a_panic() {
+    let (_root, acp) = manager_with_account(&[]);
+    let (handle, inbox) = crate::acp::claude_limit::ClaudeLimitHandle::channel();
+    crate::acp::claude_limit::start(
+        &acp,
+        &Arc::new(crate::web::WsRelaySink::new()),
+        handle,
+        inbox,
+        &tokio::runtime::Handle::current(),
+    );
+    let reply = handle_set_claude_resume(
+        "1".into(),
+        &json!({ "sessionId": "chat", "at": u64::MAX }),
+        &acp,
+    )
+    .await;
+    assert!(!reply.ok);
+    // Windows cannot hold this time; Unix can, and refuses the unknown chat.
+    #[cfg(windows)]
+    assert_eq!(
+        reply.err.unwrap().message,
+        "that resume time is not a real clock time"
+    );
+}

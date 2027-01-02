@@ -165,9 +165,14 @@ impl RoomsEngine {
             }
         };
         self.sink.set_told(&work.chat, &work.turn, &said);
+        // What the group has is without the sign of a reaction before it.
+        let behind = |posted: &str| {
+            let at = said.find(posted)?;
+            pass::shows_nothing(&said[..at]).then(|| &said[at + posted.len()..])
+        };
         let new = posted
             .as_deref()
-            .and_then(|posted| said.strip_prefix(posted))
+            .and_then(behind)
             .unwrap_or(&said)
             .trim_start();
         (!new.is_empty()).then(|| pass::read(new))

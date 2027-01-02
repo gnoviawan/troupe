@@ -8,9 +8,9 @@
 //! | 1 | Take: the chat for this place is free, and so is a place of the member and of the host ([`super::places`]) | `running`, `start_rev`: up to there it hears what was posted | Queues the turn again: no agent got anything of it |
 //! | 2 | Hold a place for the agent of that chat ([`crate::crew::open_agents`]) | `started_at` | Fails the turn (`host_stopped`). It is never sent twice; the user tries again |
 //! | 3 | Open the chat for the place, a new one when there is none, its session is gone or a new topic began ([`super::topic`]) | The crew record gets the chat before anybody writes in it | As 2. The next turn finds the chat, still empty, and opens another |
-//! | 4 | Write the texts and put the files in the member's home. They go by what this very chat holds | - | As 2 |
+//! | 4 | Write the texts and put the files in the member's home. They go by what this very chat holds | `ends_it` when they say that the member's reaction ends the matter | As 2 |
 //! | 5 | Prompt. The agent takes it | `chat_id`, `chat_turn_id`: from here on the chat has heard what was posted up to `start_rev` | As 2, and Try again says in the same chat that it is a second try |
-//! | 6 | The member works. It hands off, asks, and waits for answers | Hand-offs, `question`; requests in their own ledger | As 2. What it asked is over |
+//! | 6 | The member works. It hands off, asks, and waits for answers | `worked` with its first tool, hand-offs, `question`; requests in their own ledger | As 2. What it asked is over |
 //! | 7 | The turn ends, also after the host moved the chat to another account | `done` and the last words, or `failed` or `stopped` | The answer is in the chat only; as 2 |
 //! | 8 | The chat goes on: a sub-agent reports, an edited draft goes out | An entry of its own ([`super::late`]), from its first words or question on | Fails that entry. An owed report comes again and gets a new one |
 //!
@@ -25,7 +25,12 @@
 //! | 6 | A person can read its first words, or it does something a person should see: asks, suggests a skill or a routine, changes something without asking | `spoke`, `did_more` | As 2. The turn is `quiet` when it has neither, handed nothing on and began no job |
 //! | 7 | It ends without words. What it made and noted is looked for, for a moment | `did_more` when there is something | As 6. Files that are found only at the next start leave it `quiet` |
 //! | 7 | It passed, or ended before it said or did anything | `quiet`, with no text and no `posted_rev` | - |
-//! | 9 | All of them are over and nobody took the message: one ordinary turn for the lead | `answer_due` goes as that turn is queued, in one transaction | Queues it at its next start. It runs as in the table above and is queued once |
+//! | 9 | All of them are over and nobody took the message, also not the lead with a reaction alone: one ordinary turn for the lead | `answer_due` goes as that turn is queued, in one transaction | Queues it at its next start. It runs as in the table above and is queued once |
+//!
+//! Each of them, and who is asked by name, may put an emoji on the message. It is
+//! `reaction` on the turn from the moment its sign is whole in 6, before the words
+//! after it show. It goes with a turn that is stopped or fails before it said
+//! anything.
 //!
 //! A person's Stop on one of them, or on the message, takes `answer_due` away with
 //! the end of the turn, and so does taking the message back.

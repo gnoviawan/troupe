@@ -128,6 +128,39 @@ fn a_late_refusal_for_a_replaced_attach_leaves_the_new_one_alone() {
     );
 }
 
+/// An app from before this doesn't ask, and the host then sends numbers. This one must ask each time it
+/// attaches, also after a reconnect, and show the same whatever host answers.
+#[test]
+fn the_app_asks_for_base64_and_shows_what_either_host_sends() {
+    let snapshot = json!({ "cwd": "/w", "gitBranch": null, "gitStatus": null, "exitCode": null, "exited": false });
+    let shown = |kind: &str, bytes: Value, more: Value| {
+        let mut host = Host::new();
+        host.connect();
+        host.attach();
+        assert_eq!(host.request("attach")["payload"]["output"], "base64");
+        let chunks = json!([{ "seq": 1, "data": bytes }, { "seq": 2, "data": more }]);
+        let mut out = host.frame(json!({ "type": format!("replay{kind}"), "terminalId": "term-1", "chunks": chunks, "gap": false, "reset": false,
+            "logEpoch": "e", "latestSeq": 2, "snapshot": snapshot }));
+        out.extend(host.frame(json!({ "type": format!("data{kind}"), "terminalId": "term-1", "seq": 3, "data": more })));
+        host.step(Event::Socket(SocketEvent::Closed { socket: host.socket.unwrap(), code: Some(1006) }));
+        host.sent.clear();
+        host.now += 120.0;
+        host.step(Event::Tick);
+        host.step(Event::Socket(SocketEvent::Opened(host.socket.unwrap())));
+        let id = host.request("authenticate")["id"].clone();
+        host.frame(json!({ "id": id, "success": true, "data": {} }));
+        let again = &host.request("attach")["payload"];
+        assert_eq!((&again["output"], &again["lastSeq"]), (&json!("base64"), &json!(3)));
+        out.retain(|output| matches!(output, Output::Replay { .. } | Output::Data { .. }));
+        out
+    };
+    let old = shown("", json!([104, 105]), json!([0, 255, 10]));
+    let Output::Replay { bytes, .. } = &old[0] else { panic!("{old:?}") };
+    assert_eq!(bytes, b"hi\x00\xff\n");
+    assert_eq!(old.len(), 2);
+    assert_eq!(shown("_base64", json!("aGk="), json!("AP8K")), old);
+}
+
 impl Host {
     fn call(&mut self, call: u64, kind: WebTerminalRequestType, payload: Value) -> Vec<Output> {
         self.step(Event::Command(Command::Call { call, kind, payload, ledgered: true }))
