@@ -604,6 +604,7 @@ impl State {
         let agent_wide = saved_agent_wide_values(&saved, options);
         // A reopened chat keeps its own model and values.
         if self.book.reopened.contains(&session_id) {
+            let agent_wide = self.without_looser_mode(&session_id, agent_wide);
             return self.start_apply(run, agent_wide, baseline, current, fx);
         }
         let target = saved

@@ -105,6 +105,7 @@ mod restart_tests;
 #[cfg(test)]
 mod reopen_prompt_tests;
 mod own_options;
+mod reopen_mode;
 mod reopen_selection;
 mod restore;
 #[cfg(test)]

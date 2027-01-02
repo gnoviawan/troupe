@@ -897,7 +897,9 @@ impl State {
             super::turn::finalize_streaming(self.messages.get_mut(&session_id));
         }
         self.end_reopen(*id, open.keep_error, fx);
-        match open.selection {
+        self.note_kept_mode(&session_id, reply);
+        let kept_only = || self.stricter_kept_mode(&session_id).map(|_| Default::default());
+        match open.selection.or_else(kept_only) {
             Some(picks) => self.restore_reopened(*id, session_id, picks, fx),
             None => self.finish_open(*id, None, fx),
         }
