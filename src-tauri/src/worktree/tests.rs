@@ -30,6 +30,7 @@ fn test_list_parses_basic_entry() {
                     branch,
                     path,
                     head_commit: head,
+                    warning: None,
                 });
             } else {
                 current_path = None;
@@ -82,6 +83,7 @@ fn test_list_filters_detached_head() {
                     branch,
                     path,
                     head_commit: head,
+                    warning: None,
                 });
             } else {
                 current_path = None;
@@ -138,6 +140,7 @@ fn test_list_multiple_entries() {
                     branch,
                     path,
                     head_commit: head,
+                    warning: None,
                 });
             } else {
                 current_path = None;
@@ -191,6 +194,7 @@ fn test_list_filters_bare() {
                     branch,
                     path,
                     head_commit: head,
+                    warning: None,
                 });
             } else {
                 current_path = None;
@@ -239,6 +243,7 @@ fn test_empty_output() {
                     branch,
                     path,
                     head_commit: head,
+                    warning: None,
                 });
             } else {
                 current_path = None;
@@ -413,6 +418,76 @@ fn test_create_without_progress_succeeds() {
     .expect("create without a progress callback must succeed");
     assert_eq!(entry.branch, "chat/wt-plain");
     assert!(Path::new(&entry.path).exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// #4139: a read-only `.gitignore` must not turn a successful
+/// `git worktree add` into a reported failure. The create succeeds, the
+/// worktree is listed, `.gitignore` is untouched, and the entry carries a
+/// warning naming the file Troupe could not update.
+#[cfg(unix)]
+#[test]
+fn test_create_with_readonly_gitignore_succeeds_with_warning() {
+    use std::os::unix::fs::PermissionsExt;
+    if !git_available() {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!(
+        "termul-wt-readonly-gitignore-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    for args in [
+        ["init", "-q"].as_slice(),
+        ["config", "user.email", "t@example.com"].as_slice(),
+        ["config", "user.name", "T"].as_slice(),
+    ] {
+        run_git(args, Some(dir.to_str().unwrap())).unwrap();
+    }
+    std::fs::write(dir.join("file.txt"), "x").unwrap();
+    std::fs::write(dir.join(".gitignore"), "target/\n").unwrap();
+    run_git(&["add", "-A"], Some(dir.to_str().unwrap())).unwrap();
+    run_git(&["commit", "-qm", "init"], Some(dir.to_str().unwrap())).unwrap();
+    std::fs::set_permissions(
+        dir.join(".gitignore"),
+        std::fs::Permissions::from_mode(0o444),
+    )
+    .unwrap();
+
+    let entry = WorktreeManager::create(
+        dir.to_str().unwrap(),
+        "wt-readonly",
+        "chat/wt-readonly",
+        true,
+        None,
+        None,
+        None,
+    )
+    .expect("create must succeed when only the .gitignore update fails");
+    assert!(Path::new(&entry.path).exists());
+    let listed = WorktreeManager::list(dir.to_str().unwrap()).unwrap();
+    assert!(
+        listed.iter().any(|e| e.branch == "chat/wt-readonly"),
+        "created worktree must be listed: {listed:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join(".gitignore")).unwrap(),
+        "target/\n",
+        ".gitignore must be untouched"
+    );
+    let warning = entry.warning.expect("entry must carry a warning");
+    assert!(
+        warning.contains(".gitignore"),
+        "warning must name the file: {warning}"
+    );
+    let _ = std::fs::set_permissions(
+        dir.join(".gitignore"),
+        std::fs::Permissions::from_mode(0o644),
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 

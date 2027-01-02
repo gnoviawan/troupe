@@ -1,3 +1,4 @@
+import { toast } from 'sonner'
 import { logFrontendError } from '@/lib/log-api'
 import { randomUUID } from '@/lib/uuid'
 import { worktreeApi } from '@/lib/worktree-api'
@@ -125,6 +126,8 @@ export async function prepareLaunchWorktree(
   })
   let worktreePathResult: string | null =
     createResult.success && createResult.data ? createResult.data.path : null
+  let createWarning: string | undefined =
+    createResult.success && createResult.data ? createResult.data.warning : undefined
   let worktreeBranchResult: string = branchName
   if (!worktreePathResult) {
     const failCode = createResult.success ? 'UNKNOWN' : createResult.code
@@ -160,6 +163,7 @@ export async function prepareLaunchWorktree(
       })
       if (retryResult.success && retryResult.data) {
         worktreePathResult = retryResult.data.path
+        createWarning = retryResult.data.warning
         worktreeBranchResult = retryBranch
       } else {
         const retryCode = retryResult.success ? 'UNKNOWN' : retryResult.code
@@ -190,6 +194,9 @@ export async function prepareLaunchWorktree(
 
   if (!worktreePathResult) {
     return { launchCwd: projectRoot }
+  }
+  if (createWarning) {
+    toast.warning('Worktree created with warnings', { description: createWarning })
   }
 
   // CAP-5: carry over untracked files listed in `.worktree-include`.

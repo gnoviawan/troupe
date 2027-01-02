@@ -32,6 +32,11 @@ pub struct GitWorktreeEntry {
     pub branch: String,
     pub path: String,
     pub head_commit: String,
+    /// Create-only: a non-fatal problem after Git succeeded (e.g. the
+    /// `.gitignore` update failed). Absent on list entries and on creates
+    /// that fully succeeded, so older clients decode unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]

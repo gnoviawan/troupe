@@ -266,6 +266,7 @@ export function NewWorktreeModal({ isOpen, onClose, projectId }: NewWorktreeModa
       }
 
       if (result.success && result.data) {
+        const createWarning = result.data.warning
         // Register through the single-flight reconciler (the only writer of
         // `project.worktrees`). The switcher pick is not touched.
         await reconcileProjectWorktrees(projectId)
@@ -284,29 +285,29 @@ export function NewWorktreeModal({ isOpen, onClose, projectId }: NewWorktreeModa
               const skipped = symlinkResult.data.filter((r) => r.status === 'skipped').length
               const failed = symlinkResult.data.filter((r) => r.status === 'failed').length
               if (failed > 0) {
-                toast('Worktree created with symlink warnings', {
-                  description: `${created} symlink(s) created, ${skipped} skipped, ${failed} failed.`
+                toast(createWarning ? 'Worktree created with warnings' : 'Worktree created with symlink warnings', {
+                  description: `${created} symlink(s) created, ${skipped} skipped, ${failed} failed.${createWarning ? ` ${createWarning}` : ''}`
                 })
               } else {
-                toast('Worktree created', {
-                  description: `"${result.data.name}" created on branch "${result.data.branch}" with ${created} symlink(s).`
+                toast(createWarning ? 'Worktree created with warnings' : 'Worktree created', {
+                  description: `"${result.data.name}" created on branch "${result.data.branch}" with ${created} symlink(s).${createWarning ? ` ${createWarning}` : ''}`
                 })
               }
             } else {
               // Symlink creation failed but worktree was created successfully
-              toast('Worktree created', {
-                description: `"${result.data.name}" created on branch "${result.data.branch}". Symlink setup had issues.`
+              toast(createWarning ? 'Worktree created with warnings' : 'Worktree created', {
+                description: `"${result.data.name}" created on branch "${result.data.branch}". Symlink setup had issues.${createWarning ? ` ${createWarning}` : ''}`
               })
             }
           } catch {
             // Symlink failure is non-blocking
-            toast('Worktree created', {
-              description: `"${result.data.name}" created on branch "${result.data.branch}". Symlink setup skipped.`
+            toast(createWarning ? 'Worktree created with warnings' : 'Worktree created', {
+              description: `"${result.data.name}" created on branch "${result.data.branch}". Symlink setup skipped.${createWarning ? ` ${createWarning}` : ''}`
             })
           }
         } else {
-          toast('Worktree created', {
-            description: `"${result.data.name}" created successfully on branch "${result.data.branch}".`
+          toast(createWarning ? 'Worktree created with warnings' : 'Worktree created', {
+            description: `"${result.data.name}" created successfully on branch "${result.data.branch}".${createWarning ? ` ${createWarning}` : ''}`
           })
         }
 

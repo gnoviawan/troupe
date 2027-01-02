@@ -32,7 +32,7 @@ pub enum WorktreeFetch {
     /// The streamed `POST /worktree/create` of a progress op.
     Create { progress: String },
     /// `POST /worktree/create-symlinks` after the dialog's create; the terminal opens after it.
-    Symlinks { name: String, branch: String, project: String, path: String },
+    Symlinks { name: String, branch: String, project: String, path: String, warning: Option<String> },
     /// `POST /worktree/list` re-listing a project's worktrees; only the latest read applies.
     List { project: String, root: String, request: u64 },
     /// `/worktree/resolve-base-branch` for a launcher's New worktree.
@@ -461,8 +461,8 @@ impl State {
                 }
             }
             WorktreeFetch::Create { progress } => self.worktree_created(&progress, result),
-            WorktreeFetch::Symlinks { name, branch, project, path } => {
-                self.worktree_symlinked(&name, &branch, result);
+            WorktreeFetch::Symlinks { name, branch, project, path, warning } => {
+                self.worktree_symlinked(&name, &branch, warning.as_deref(), result);
                 self.open_worktree_terminal(&project, path);
             }
             WorktreeFetch::List { project, root, request } => {
@@ -553,12 +553,20 @@ impl State {
             self.close_new_worktree();
         }
         if symlinks.is_empty() {
-            self.toasts.push(
-                self.now,
-                ToastKind::Info,
-                "Worktree created",
-                Some(&format!("\"{}\" created successfully on branch \"{}\".", created.name, created.branch)),
-            );
+            match &created.warning {
+                Some(warning) => self.toasts.push(
+                    self.now,
+                    ToastKind::Warning,
+                    "Worktree created with warnings",
+                    Some(warning),
+                ),
+                None => self.toasts.push(
+                    self.now,
+                    ToastKind::Info,
+                    "Worktree created",
+                    Some(&format!("\"{}\" created successfully on branch \"{}\".", created.name, created.branch)),
+                ),
+            }
             return self.open_worktree_terminal(&project, created.path);
         }
         let request = HttpRequest {
@@ -568,7 +576,7 @@ impl State {
             command_id: None,
         };
         // The terminal waits for the links, so its shell starts with them in place.
-        let tag = WorktreeFetch::Symlinks { name: created.name, branch: created.branch, project, path: created.path };
+        let tag = WorktreeFetch::Symlinks { name: created.name, branch: created.branch, project, path: created.path, warning: created.warning };
         self.worktree_request(request, tag);
     }
 
@@ -586,7 +594,7 @@ impl State {
         }
     }
 
-    fn worktree_symlinked(&mut self, name: &str, branch: &str, result: Result<Value, HttpError>) {
+    fn worktree_symlinked(&mut self, name: &str, branch: &str, warning: Option<&str>, result: Result<Value, HttpError>) {
         if let Err(e) = &result {
             log::warn!("[worktree] symlink setup failed code={}", error_code(e));
         }
@@ -613,7 +621,11 @@ impl State {
             }
             None => ("Worktree created", format!("\"{name}\" created on branch \"{branch}\". Symlink setup had issues.")),
         };
-        self.toasts.push(self.now, ToastKind::Info, title, Some(&detail));
+        let (kind, title, detail) = match warning {
+            Some(warning) => (ToastKind::Warning, "Worktree created with warnings", format!("{detail} {warning}")),
+            None => (ToastKind::Info, title, detail),
+        };
+        self.toasts.push(self.now, kind, title, Some(&detail));
     }
 
     /// The switcher's symlink setup: non-blocking (the worktree exists), but a failed request

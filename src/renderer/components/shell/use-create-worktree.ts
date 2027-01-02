@@ -115,7 +115,11 @@ export function useCreateWorktree(project: CreateProject): UseCreateWorktree {
               '[workspace-switcher] created worktree is not listed after reconcile; not picked'
           })
         }
-        toast.success('Worktree created')
+        if (created.warning) {
+          toast.warning('Worktree created with warnings', { description: created.warning })
+        } else {
+          toast.success('Worktree created')
+        }
         return 'created'
       } catch (err) {
         const reason = err instanceof Error ? err.message : String(err)

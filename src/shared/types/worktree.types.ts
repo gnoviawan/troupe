@@ -8,6 +8,12 @@ export interface WorktreeInfo {
    * folder (listed but not actionable, AD-9). Absent on desktop.
    */
   outsideProjectRoot?: boolean
+  /**
+   * Create only: a non-fatal problem after Git succeeded (e.g. the
+   * `.gitignore` update failed, #4139). Absent on list entries and on
+   * creates that fully succeeded.
+   */
+  warning?: string
 }
 
 export interface BranchInfo {

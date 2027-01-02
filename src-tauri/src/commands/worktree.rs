@@ -23,12 +23,7 @@ pub async fn worktree_list(project_path: String) -> Result<IpcResult<Vec<Worktre
         Ok(entries) => {
             let infos: Vec<WorktreeInfo> = entries
                 .into_iter()
-                .map(|e| WorktreeInfo {
-                    name: e.name,
-                    branch: e.branch,
-                    path: e.path,
-                    head_commit: e.head_commit,
-                })
+                .map(WorktreeInfo::from)
                 .collect();
             Ok(IpcResult::success(infos))
         }
@@ -160,12 +155,7 @@ async fn worktree_create_effect(
     match result {
         Ok(entry) => {
             emit_progress("done");
-            Ok(IpcResult::success(WorktreeInfo {
-                name: entry.name,
-                branch: entry.branch,
-                path: entry.path,
-                head_commit: entry.head_commit,
-            }))
+            Ok(IpcResult::success(WorktreeInfo::from(entry)))
         }
         Err(e) => {
             log::warn!(
@@ -557,6 +547,8 @@ pub struct WorktreeInfo {
     pub branch: String,
     pub path: String,
     pub head_commit: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
 }
 
 impl From<GitWorktreeEntry> for WorktreeInfo {
@@ -566,6 +558,7 @@ impl From<GitWorktreeEntry> for WorktreeInfo {
             branch: entry.branch,
             path: entry.path,
             head_commit: entry.head_commit,
+            warning: entry.warning,
         }
     }
 }

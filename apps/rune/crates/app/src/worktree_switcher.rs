@@ -358,7 +358,10 @@ impl State {
             };
             self.worktree_request(request, WorktreeFetch::SwitcherSymlinks);
         }
-        self.toasts.push(self.now, ToastKind::Success, "Worktree created", None);
+        match &created.warning {
+            Some(warning) => self.toasts.push(self.now, ToastKind::Warning, "Worktree created with warnings", Some(warning)),
+            None => self.toasts.push(self.now, ToastKind::Success, "Worktree created", None),
+        }
         if self.session.worktrees.switcher.open.as_deref() == Some(job.project.as_str()) {
             self.close_worktree_switcher();
         }
