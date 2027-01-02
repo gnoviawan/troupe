@@ -1,5 +1,7 @@
 //! How a turn ends in the store, and whether anything of it belongs in the talk.
 
+use rusqlite::{params, Connection};
+
 use super::{cut, hand_offs, hearing, wire_name, Result, RoomStore, STILL_WORKING};
 use crate::acp::provider_errors::WENT_IN_CIRCLES;
 use crate::crew::rooms::model::{Cause, End, Turn, TurnState, MAX_REPLY_BYTES};
@@ -39,13 +41,24 @@ fn keeps_reaction(end: &End) -> &'static str {
     }
 }
 
-/// When a turn ended that is saved now, as SQL over its row: at `?7`, and after all
-/// that ended before it in its group. Clients put the answers in this order, so one
-/// that comes later must never stand between two that are there. Two can end in the
-/// same millisecond, and an end that could not be saved at once is saved again. A
-/// clock that was set back further than this is believed.
-const ENDED_AT: &str = "MAX(?7, COALESCE((SELECT MAX(finished_at) + 1 FROM entry AS other
-     WHERE other.group_id = entry.group_id AND other.finished_at < ?7 + 60000), 0))";
+/// The `finished_at` of a turn of `group` whose end is saved at `now`, as SQL with
+/// both as SQL. Every end has it from here: at `now`, and after all that ended before
+/// it in its group. Clients put the answers in this order, so one that comes later
+/// must never stand between two that are there. Two can end in the same millisecond,
+/// and an end that could not be saved at once is saved again. A clock that was set
+/// back by more than a minute is believed.
+pub(super) fn ended_at(group: &str, now: &str) -> String {
+    format!(
+        "MAX({now}, COALESCE((SELECT MAX(finished_at) + 1 FROM entry AS other
+             WHERE other.group_id = {group} AND other.finished_at < {now} + 60000), 0))"
+    )
+}
+
+/// [`ended_at`] for turns that are deleted instead.
+pub(super) fn ends_at(db: &Connection, group: Option<&str>, now: i64) -> Result<i64> {
+    let sql = format!("SELECT {}", ended_at("?1", "?2"));
+    db.query_row(&sql, params![group, now], |row| row.get(0))
+}
 
 impl RoomStore {
     /// Ends a turn that is in `from`. `None` when it already left it.
@@ -70,13 +83,14 @@ impl RoomStore {
         } else {
             "started_at"
         };
+        let ended_at = ended_at("entry.group_id", "?7");
         let whole = text.as_deref();
         let kept = whole.map(|text| cut(text, MAX_REPLY_BYTES));
         self.change_and(
             id,
             &format!(
                 "state = ?3, text = ?4, truncated = ?5, reason = COALESCE(?6, reason),
-                 finished_at = {ENDED_AT}, reaction = CASE WHEN {keeps_reaction} THEN reaction END,
+                 finished_at = {ended_at}, reaction = CASE WHEN {keeps_reaction} THEN reaction END,
                  times = ?9, waiting = NULL, waits_for = NULL, question_json = NULL,
                  started_at = {started_at}, quiet = {quiet},
                  posted_rev = CASE WHEN ?3 IN ('done', 'failed') AND NOT {quiet} THEN ?2 END"
