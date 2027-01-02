@@ -40,6 +40,7 @@ mod tools;
 mod turns;
 
 pub(crate) use live::{live, Live};
+pub(crate) use prompt::leads_with_command;
 
 /// `_meta` key on `agentCapabilities` that tells clients this adapter runs.
 pub(crate) const CAPABILITY: &str = "troupe/opencode";

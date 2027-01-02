@@ -653,6 +653,9 @@ impl State {
         if session.status == SessionStatus::Closed || session.turn_busy() {
             return;
         }
+        if self.hold_unanswered_steers(session_id, fx) {
+            return;
+        }
         // A steer whose reply was uncertain and that never landed goes first.
         if let Some(parked) = self.book.parked_steers.remove(session_id) {
             let queue = self.prompt_queues.entry(session_id.to_owned()).or_default();

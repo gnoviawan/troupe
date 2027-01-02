@@ -23,8 +23,7 @@ pub(crate) struct Safety {}
 #[derive(Default)]
 pub(crate) struct Sessions {}
 
-#[derive(Default)]
-pub(crate) struct Prompt {}
+pub(crate) use super::opencode_prompt::Prompt;
 
 #[derive(Default)]
 pub(crate) struct Turns {}

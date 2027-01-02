@@ -575,6 +575,11 @@ impl State {
             }
             return;
         }
+        if let Some(open) = super::steer_late::continued(&mut self.messages, self.tool_calls.get(&session_id), &session_id, role, event.message_id.as_deref()) {
+            append_block(&mut open.blocks, content);
+            open.streaming = true;
+            return;
+        }
         let list = self
             .messages
             .get(&session_id)

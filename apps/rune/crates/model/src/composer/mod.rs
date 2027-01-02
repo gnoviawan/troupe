@@ -5,3 +5,4 @@
 pub mod doc;
 pub mod uri;
 pub mod wire;
+pub mod opencode;

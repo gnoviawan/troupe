@@ -174,14 +174,14 @@ pub(crate) fn max_payload_seq(payload: &Value) -> f64 {
 /// `openTurnPromptSeq`: the host seq of the prompt that opened the
 /// trailing turn, when it is a real prompt.
 pub(crate) fn open_turn_prompt_seq(messages: &[ChatMessage]) -> Option<f64> {
-    let last = messages.iter().rev().find(|m| m.role == Role::User)?;
+    let last = messages.iter().rev().find(|m| m.role == Role::User && !super::steer_late::is_steered(m))?;
     let prompt = !boundary(last) && has_visible_content(last);
     last.seq
         .filter(|seq| prompt && seq.is_finite() && *seq > 0.0)
 }
 
 /// `deriveOpenTurn`: the turn a trailing unanswered prompt leaves open.
-fn derive_open_turn(messages: &[ChatMessage], turn_active: Option<bool>) -> Option<String> {
+pub(crate) fn derive_open_turn(messages: &[ChatMessage], turn_active: Option<bool>) -> Option<String> {
     if turn_active == Some(false) {
         return None;
     }
@@ -189,7 +189,7 @@ fn derive_open_turn(messages: &[ChatMessage], turn_active: Option<bool>) -> Opti
         .iter()
         .enumerate()
         .rev()
-        .find(|(_, m)| m.role == Role::User)?;
+        .find(|(_, m)| m.role == Role::User && !super::steer_late::is_steered(m))?;
     if turn_active != Some(true) && messages[index + 1..].iter().any(|m| m.role == Role::Agent) {
         return None;
     }

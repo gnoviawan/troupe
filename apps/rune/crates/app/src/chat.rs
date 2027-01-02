@@ -517,6 +517,9 @@ impl State {
                 let plan = matches!(event.kind, WsEventType::PlanUpdate | WsEventType::ToolCall | WsEventType::ToolCallUpdate);
                 let before = if plan { self.plan_fold(session) } else { None };
                 self.acp_step(e);
+                if event.kind == WsEventType::CommandsUpdate {
+                    self.keep_opencode_commands(session);
+                }
                 if plan {
                     self.note_plan(session);
                     // The plan finished (it folds) or a new one opened it: the card's height
