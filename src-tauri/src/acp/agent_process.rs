@@ -564,20 +564,20 @@ impl Wire {
     }
 
     /// End the process here, so that it does not run next to the one after it.
-    /// An agent that needs its exit grace gets it first.
     async fn end(mut self) {
         drop(self.outgoing);
-        if let Some(grace) = self.guard.drop_grace.take() {
-            let exit = Box::pin(tokio::time::timeout(grace, self.guard.wait()));
-            let exited = match futures::future::select(exit, &mut self.stderr).await {
-                Either::Left((exited, _)) => exited,
-                Either::Right(((), exit)) => exit.await,
-            };
-            if exited.is_err() {
-                log::warn!("[acp] the agent process did not exit within {grace:?}; terminating it");
-            }
-        }
+        let grace = self.guard.drop_grace.take();
+        let grace = grace.unwrap_or(SHUTDOWN_GRACE_PERIOD);
+        let exit = Box::pin(tokio::time::timeout(grace, self.guard.wait()));
+        let exited = match futures::future::select(exit, &mut self.stderr).await {
+            Either::Left((exited, _)) => exited,
+            Either::Right(((), exit)) => exit.await,
+        };
         self.guard.terminate();
+        if exited.is_err() {
+            log::debug!("[acp] the agent process did not exit within {grace:?}; terminated it");
+            let _ = tokio::time::timeout(SHUTDOWN_GRACE_PERIOD, self.guard.wait()).await;
+        }
     }
 }
 
