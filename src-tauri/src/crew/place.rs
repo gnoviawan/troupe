@@ -244,6 +244,7 @@ impl CrewState {
                 gone,
                 name: Some(member.name.clone()),
                 avatar: member.avatar.clone(),
+                picture: member.picture.clone(),
                 left_at: Some(now),
             });
         }

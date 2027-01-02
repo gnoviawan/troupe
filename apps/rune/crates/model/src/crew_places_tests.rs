@@ -26,7 +26,8 @@ fn placed() -> State {
         ],
         "retainedChats": [
             {"chatId": "cleo-own", "memberId": "cleo", "home": null, "place": {"kind": "personal"}, "name": "Cleo"},
-            {"chatId": "cleo-shop", "memberId": "cleo", "home": null, "place": {"kind": "group", "id": "shop"}, "name": "Cleo"},
+            {"chatId": "cleo-shop", "memberId": "cleo", "home": null, "place": {"kind": "group", "id": "shop"}, "name": "Cleo",
+             "avatar": "face2:1.3.0.0.4", "picture": "a1"},
             {"chatId": "dina-own", "memberId": "dina", "home": null}
         ]
     }))
@@ -113,6 +114,8 @@ fn somebody_who_left_keeps_their_name_and_their_place() {
     assert_eq!(shop, ["raka-shop", "cleo-shop"]);
     let name = |chat: &str| crew.past_member(chat).map(|who| who.name.as_str());
     assert_eq!(name("cleo-shop"), Some("Cleo"));
+    let cleo = crew.past_member("cleo-shop").expect("Cleo");
+    assert_eq!((cleo.rest["avatar"].as_str(), cleo.rest["picture"].as_str()), (Some("face2:1.3.0.0.4"), Some("a1")), "and the face she had");
     assert_eq!(name("cleo-own"), None, "a quick chat is nobody's work");
     assert_eq!(name("raka-shop"), None, "Raka is on the crew");
 }

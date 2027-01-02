@@ -9,7 +9,7 @@ use super::*;
 use crate::crew::another_ai::{go_on_with, GoOn};
 use crate::crew::chat::OpenMemberChatError;
 use crate::crew::memory::{MemoryChange, MemoryView};
-use crate::crew::{CrewError, CrewGroupEdit, CrewMember, CrewStore, CrewView};
+use crate::crew::{CrewError, CrewGroupEdit, CrewMemberEdit, CrewStore, CrewView};
 use troupe_protocol::ws::CrewRememberedSetPayload;
 
 pub(super) fn no_crew(id: String) -> WsReply {
@@ -70,7 +70,7 @@ pub(super) fn handle_crew_list(id: String) -> WsReply {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct MemberUpsertPayload {
-    member: CrewMember,
+    member: CrewMemberEdit,
     /// The new ROLE.md text; omitted keeps the file as it is.
     #[serde(default)]
     role: Option<String>,
@@ -91,7 +91,7 @@ pub(super) async fn handle_crew_member_upsert(
             Err(reply) => return *reply,
         };
     let Some(store) = crate::crew::installed() else { return no_crew(id); };
-    let member_id = parsed.member.id.clone();
+    let member_id = parsed.member.member.id.clone();
     let result = if refusal.is_some() {
         store.upsert_member_keeping_approvals(parsed.member, parsed.role)
     } else {

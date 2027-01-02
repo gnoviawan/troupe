@@ -1422,7 +1422,7 @@ fn setup_host_caches(state: &mut State, wake: &Waker) {
     state.session.chat.images.get_or_insert_with(|| chat_images::ChatImages::new(wake.clone()));
     state.session.chat.clips = std::rc::Rc::new(chat_clips::ChatClips::new(wake.clone()));
     state.agent_icons = ui::agent_icon::AgentIcons::new(wake.clone());
-    state.crew_faces = ui::crew_face::Faces::new(wake.clone());
+    state.crew_faces = ui::crew_face::Faces::new(wake.clone()).with_pictures_of(std::mem::take(&mut state.crew_faces));
     state.session.viewers.images = Some(rune::ImageCache::new(wake.clone()));
     let editor_images = editor_images::EditorImages::new(wake.clone());
     let lookup = editor_images.clone();
@@ -1642,7 +1642,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= live_changed;
     changed |= state.crew_pause_tick(now, tx);
     changed |= state.crew_wait_tick(now, tx);
-    changed |= state.crew_faces.arrived();
+    changed |= state.crew_faces.arrived() | state.crew_pictures_tick();
     changed |= state.crew_code_tick();
     changed |= state.crew_routines_tick();
     state.page_shown_tick(tx);
@@ -2031,6 +2031,25 @@ fn window_spec() -> AppSpec<State> {
             ("code-model-picker", crew::brain_pick_scenes::composer_scene),
             ("code-model-sheet", crew::brain_pick_scenes::composer_sheet_scene),
             ("crew-edit-name", crew::edit_name_scene),
+            ("crew-face-character", crew::face_picker::scenes::character_scene),
+            ("crew-face-picture-empty", crew::face_picker::scenes::empty_scene),
+            ("crew-face-picture", crew::face_picker::scenes::chosen_scene),
+            ("crew-face-picture-moved", crew::face_picker::scenes::moved_scene),
+            ("crew-face-picture-light", crew::face_picker::scenes::light_scene),
+            ("crew-face-picture-error", crew::face_picker::scenes::error_scene),
+            ("crew-face-picture-error-kept", crew::face_picker::scenes::error_kept_scene),
+            ("crew-face-picture-opens", crew::face_picker::scenes::opens_scene),
+            ("crew-face-picture-opens-another", crew::face_picker::scenes::opens_another_scene),
+            ("crew-face-picture-saved", crew::face_picker::scenes::saved_scene),
+            ("crew-face-picture-chat", crew::face_picker::scenes::chat_scene),
+            ("crew-face-picture-chat-light", crew::face_picker::scenes::chat_light_scene),
+            ("crew-face-picture-group", crew::face_picker::scenes::group_scene),
+            ("crew-face-picture-about", crew::face_picker::scenes::about_scene),
+            ("code-crew-face-picture", crew::face_picker::scenes::code_chat_scene),
+            ("code-crew-face-picture-home", crew::face_picker::scenes::code_home_scene),
+            ("crew-hire-face", crew::face_picker::scenes::hire_scene),
+            ("crew-hire-face-picture", crew::face_picker::scenes::hire_picture_scene),
+            ("code-crew-hire-face-picture", crew::face_picker::scenes::code_hire_picture_scene),
             ("crew-hire-apps", crew::hire_apps_scene),
             ("crew-hire-no-apps", crew::hire_no_apps_scene),
             ("crew-hire-no-agent", crew::hire_no_agent_scene),

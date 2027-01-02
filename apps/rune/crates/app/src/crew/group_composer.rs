@@ -128,6 +128,14 @@ fn is_picture_name(words: &str) -> bool {
     !words.contains('\n') && is_image_mime(guess_mime_type(name))
 }
 
+/// Whether a paste is a file and not words. A copied table brings a picture of itself along: its words
+/// are what is wanted. A copied picture can bring its file name along, which is not.
+pub(super) fn brings_only_a_file(content: &rune::ClipboardContent) -> bool {
+    let words = content.text();
+    let is_picture = content.image().is_some() && (words.trim().is_empty() || is_picture_name(words));
+    !content.files().is_empty() || is_picture
+}
+
 /// Send, and show the end of the conversation, where the message lands.
 fn send(s: &mut State, id: &str, tx: &mut rune::Tx) {
     if !s.group_send_was_stop(id) && s.send_group_message(id) {
@@ -281,11 +289,7 @@ fn field(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &GroupRoom,
         .on_edit_menu(move |s: &mut State| s.group_draft(&edited))
         .on_input_change(move |s: &mut State, _: &mut rune::Tx| s.group_draft_changed(&changed))
         .on_input_paste(move |s: &mut State, content: &rune::ClipboardContent, _: &mut rune::Tx| {
-            // A copied table brings a picture of itself along: its words are what is wanted. A copied
-            // picture can bring its file name along, which is not.
-            let words = content.text();
-            let is_picture = content.image().is_some() && (words.trim().is_empty() || is_picture_name(words));
-            let only_file = !content.files().is_empty() || is_picture;
+            let only_file = brings_only_a_file(content);
             if only_file {
                 s.composer_paste(&Host::Group(pasted.clone()), content);
             }

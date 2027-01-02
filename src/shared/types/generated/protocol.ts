@@ -941,6 +941,34 @@ export type CrewPageTryPayload = {
   url: string
 }
 
+/** The reply to `crew_picture_get`. What a mark stands for never changes. */
+export type CrewPicture = {
+  /** The PNG as base64, written by the host from the pixels alone. */
+  data: string
+  picture: string
+}
+
+/** Payload of `crew_picture_add`. */
+export type CrewPictureAddPayload = {
+  /** The picture as base64: a PNG, as wide as it is high. */
+  data: string
+}
+
+/** The reply to `crew_picture_add`. */
+export type CrewPictureAdded = {
+  /**
+   * The mark of the stored picture, for `picture` of a member: the SHA-256
+   * of its bytes, in lowercase hex.
+   */
+  picture: string
+}
+
+/** Payload of `crew_picture_get`. */
+export type CrewPictureGetPayload = {
+  /** The mark that a member carries as `picture`. */
+  picture: string
+}
+
 /**
  * What one chat of a crew member is for. It never changes for a chat. A
  * client leaves out a chat whose `kind` it does not know.
@@ -1050,6 +1078,11 @@ export type CrewRetainedChat = {
    * host let go; the chat's own title says it then.
    */
   name?: string
+  /**
+   * The mark of the member's own picture when it was let go
+   * (`crew_picture_get`). Absent when it had none.
+   */
+  picture?: string
   /** Older hosts send none: then it is the personal chat. */
   place?: CrewPlace
 }
@@ -3463,6 +3496,8 @@ export type WsRequestType =
   | 'crew_skill_delete'
   | 'crew_member_upsert'
   | 'crew_member_let_go'
+  | 'crew_picture_add'
+  | 'crew_picture_get'
   | 'crew_folder_add'
   | 'crew_folder_remove'
   | 'crew_projects_set'
@@ -3696,6 +3731,8 @@ export const WsRequestTypeValues = [
   'crew_skill_delete',
   'crew_member_upsert',
   'crew_member_let_go',
+  'crew_picture_add',
+  'crew_picture_get',
   'crew_folder_add',
   'crew_folder_remove',
   'crew_projects_set',

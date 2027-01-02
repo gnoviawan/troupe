@@ -1521,6 +1521,53 @@
       "required": ["url"],
       "type": "object"
     },
+    "CrewPicture": {
+      "description": "The reply to `crew_picture_get`. What a mark stands for never changes.",
+      "properties": {
+        "data": {
+          "description": "The PNG as base64, written by the host from the pixels alone.",
+          "type": "string"
+        },
+        "picture": {
+          "type": "string"
+        }
+      },
+      "required": ["picture", "data"],
+      "type": "object"
+    },
+    "CrewPictureAddPayload": {
+      "description": "Payload of `crew_picture_add`.",
+      "properties": {
+        "data": {
+          "description": "The picture as base64: a PNG, as wide as it is high.",
+          "type": "string"
+        }
+      },
+      "required": ["data"],
+      "type": "object"
+    },
+    "CrewPictureAdded": {
+      "description": "The reply to `crew_picture_add`.",
+      "properties": {
+        "picture": {
+          "description": "The mark of the stored picture, for `picture` of a member: the SHA-256\nof its bytes, in lowercase hex.",
+          "type": "string"
+        }
+      },
+      "required": ["picture"],
+      "type": "object"
+    },
+    "CrewPictureGetPayload": {
+      "description": "Payload of `crew_picture_get`.",
+      "properties": {
+        "picture": {
+          "description": "The mark that a member carries as `picture`.",
+          "type": "string"
+        }
+      },
+      "required": ["picture"],
+      "type": "object"
+    },
     "CrewPlace": {
       "description": "What one chat of a crew member is for. It never changes for a chat. A\nclient leaves out a chat whose `kind` it does not know.",
       "oneOf": [
@@ -1697,6 +1744,10 @@
         },
         "name": {
           "description": "The member's name when it was let go. Absent for a member an older\nhost let go; the chat's own title says it then.",
+          "type": "string"
+        },
+        "picture": {
+          "description": "The mark of the member's own picture when it was let go\n(`crew_picture_get`). Absent when it had none.",
           "type": "string"
         },
         "place": {
@@ -5798,6 +5849,8 @@
         "crew_skill_delete",
         "crew_member_upsert",
         "crew_member_let_go",
+        "crew_picture_add",
+        "crew_picture_get",
         "crew_folder_add",
         "crew_folder_remove",
         "crew_projects_set",

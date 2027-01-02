@@ -71,13 +71,32 @@ pub(super) fn note(t: &'static Tokens, e: &Editor, phone: bool) -> Option<El> {
 }
 
 impl Editor {
+    /// A save is on its way to the computer. One that waits for its picture to open is still only here.
+    fn on_its_way(&self) -> bool {
+        self.saving && !self.own.waits()
+    }
+
+    /// A save that waits for its picture is taken back: the person is on the way out, and presses it
+    /// again if they stay.
+    pub(super) fn hold(&mut self) {
+        if self.own.stop_waiting() {
+            self.saving = false;
+        }
+    }
+
+    /// The form goes off the screen with all that is in it.
+    fn kept(mut self) -> Self {
+        self.hold();
+        self
+    }
+
     /// Whether a hire holds something a person put in. A picked job or profile is one press, so
     /// what it wrote does not count.
     pub(super) fn filled(&self) -> bool {
         let typed = |now: &str, opened: &str| !now.trim().is_empty() && now != opened;
         let model = self.profile.as_ref().map_or("", |profile| profile.model.as_str());
         self.id.is_none()
-            && !self.saving
+            && !self.on_its_way()
             && (typed(&self.name.text, "")
                 || typed(&self.title.text, &self.title_opened)
                 || typed(&self.role.text, &self.role_opened)
@@ -86,6 +105,7 @@ impl Editor {
                 || !self.works.is_empty()
                 || self.allow
                 || self.face_picked
+                || self.own.picked()
                 || self.agent_picked
                 || self.options.is_some()
                 || self.model != model)
@@ -100,6 +120,9 @@ impl State {
 
     /// A way out of the hire that can be pressed by mistake.
     pub(super) fn leave_hire(&mut self) {
+        if let Some(e) = &mut self.crew_ui.editor {
+            e.hold();
+        }
         leave(self, &FORM);
     }
 
@@ -126,7 +149,7 @@ impl State {
     pub(super) fn keep_crew_hire(&mut self) -> bool {
         let Some(left) = self.crew_ui.editor.take_if(|e| !e.in_code && e.filled()) else { return false };
         log::info!("[crew] keeping the hire that was open");
-        self.crew_ui.code_tabs.left = Some(left);
+        self.crew_ui.code_tabs.left = Some(left.kept());
         // The menus and the question that were over it.
         editor::close_editor(self);
         self.say_hire_kept();
@@ -208,7 +231,7 @@ impl State {
         let before = aside.len();
         aside.retain(|e| !e.in_code);
         let waited = aside.len() < before;
-        let open = self.crew_ui.editor.as_ref().is_some_and(|e| e.id.is_none() && e.in_code && !e.saving);
+        let open = self.crew_ui.editor.as_ref().is_some_and(|e| e.id.is_none() && e.in_code && !e.on_its_way());
         if open {
             log::info!("[crew] the hire closed with its tab");
             editor::close_editor(self);
@@ -231,9 +254,9 @@ impl State {
 
     fn hire_aside(&mut self, which: impl Fn(&Editor) -> bool) {
         let ui = &mut self.crew_ui;
-        if let Some(hire) = ui.editor.take_if(|e| e.id.is_none() && !e.saving && which(e)) {
+        if let Some(hire) = ui.editor.take_if(|e| e.id.is_none() && !e.on_its_way() && which(e)) {
             ui.code_tabs.aside.retain(|e| e.in_code != hire.in_code);
-            ui.code_tabs.aside.push(hire);
+            ui.code_tabs.aside.push(hire.kept());
         }
     }
 

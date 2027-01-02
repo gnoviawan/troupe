@@ -42,6 +42,9 @@ thread_local! {
     static WAKE: RefCell<Option<Waker>> = const { RefCell::new(None) };
     static INSTALLED: Cell<bool> = const { Cell::new(false) };
     static ZONES: RefCell<ZoneMap> = RefCell::new(ZoneMap { zones: Vec::new(), size: (0.0, 0.0) });
+    /// Where a picture for a teammate's face can be dropped, and who takes it. It lies over every
+    /// composer.
+    static FACE: RefCell<Option<([f32; 4], Inbox)>> = const { RefCell::new(None) };
     static HOVER: RefCell<Hover> = RefCell::new(Hover { current: None, dirty: false });
 }
 
@@ -58,6 +61,19 @@ pub fn take_drops() -> Vec<Arrival> {
 /// The composers drawn last frame, for the drag hit-test.
 pub fn publish_zones(zones: Vec<DropZone>, size: (f32, f32)) {
     ZONES.with(|map| *map.borrow_mut() = ZoneMap { zones, size });
+}
+
+/// The place for a picture that was drawn last frame, if one was.
+pub fn publish_face_zone(zone: Option<([f32; 4], Inbox)>) {
+    FACE.with(|face| *face.borrow_mut() = zone);
+}
+
+fn face_under(x: f32, y: f32) -> Option<Inbox> {
+    FACE.with(|face| {
+        let face = face.borrow();
+        let ([left, top, w, h], inbox) = face.as_ref()?;
+        (x >= *left && x < left + w && y >= *top && y < top + h).then(|| inbox.clone())
+    })
 }
 
 /// The composer a web file drag is over, when that changed since the last poll.
@@ -154,9 +170,11 @@ pub fn pick(answer: Arrival, kind: PickKind, inbox: Inbox, wake: Waker) -> bool 
     };
     input.set_id(PICK_INPUT_ID);
     input.set_type("file");
-    input.set_multiple(kind != PickKind::Camera);
-    if kind != PickKind::Files {
-        input.set_accept("image/*");
+    input.set_multiple(!matches!(kind, PickKind::Camera | PickKind::Picture));
+    match kind {
+        PickKind::Files => {}
+        PickKind::Photos | PickKind::Camera => input.set_accept("image/*"),
+        PickKind::Picture => input.set_accept("image/png,image/jpeg,image/webp"),
     }
     if kind == PickKind::Camera {
         let _ = input.set_attribute("capture", "environment");
@@ -184,6 +202,7 @@ pub fn pick(answer: Arrival, kind: PickKind, inbox: Inbox, wake: Waker) -> bool 
             own.borrow_mut().take();
         });
         match files {
+            Some(files) if files.length() > 0 && kind == PickKind::Picture => read_face(list(&files), inbox, wake),
             Some(files) if files.length() > 0 => read_into(answer, list(&files), inbox, wake),
             _ => {
                 inbox.borrow_mut().push(answer);
@@ -215,9 +234,10 @@ pub fn install_drop(wake: Waker) {
         }
         event.prevent_default();
         let (x, y) = event_point(&event);
-        let hit = zone_under(x, y);
+        let face = face_under(x, y).is_some();
+        let hit = zone_under(x, y).filter(|_| !face);
         if let Some(data) = event.data_transfer() {
-            let _ = data.set_drop_effect(if hit.is_some() { "copy" } else { "none" });
+            let _ = data.set_drop_effect(if face || hit.is_some() { "copy" } else { "none" });
         }
         set_hover(hit.map(|(host, _)| host));
     });
@@ -230,6 +250,12 @@ pub fn install_drop(wake: Waker) {
         event.prevent_default();
         set_hover(None);
         let (x, y) = event_point(&event);
+        if let Some(inbox) = face_under(x, y) {
+            if let Some(wake) = WAKE.with(|w| w.borrow().clone()) {
+                read_face(files, inbox, wake);
+            }
+            return;
+        }
         let Some((host, epoch)) = zone_under(x, y) else {
             log::info!("[composer] a file drop landed outside a composer");
             return;
@@ -312,6 +338,16 @@ fn transfer_files(data: &DataTransfer) -> Vec<File> {
         log::info!("[composer] {} repeated transfer file(s) dropped", candidates.len() - keep.len());
     }
     candidates.into_iter().enumerate().filter(|(n, _)| keep.contains(n)).map(|(_, f)| f).collect()
+}
+
+/// Reads a picture for a teammate's face. The form hears at once that it comes, as reading it can take
+/// a while.
+fn read_face(mut files: Vec<File>, inbox: Inbox, wake: Waker) {
+    files.truncate(1);
+    let started = Arrival { epoch: crate::ids::random_u64(), reading: true, ..Arrival::default() };
+    inbox.borrow_mut().push(started.clone());
+    wake();
+    read_into(Arrival { reading: false, ..started }, files, inbox, wake);
 }
 
 /// Reads each file's bytes up to its kind's limit (none past it, none of a type the rule

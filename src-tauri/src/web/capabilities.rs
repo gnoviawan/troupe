@@ -506,6 +506,7 @@ pub fn ws_requirement(request_type: &str) -> Requirement {
         | "crew_routine_runs"
         | "crew_initiative"
         | "crew_list"
+        | "crew_picture_get"
         | "crew_group_messages"
         | "crew_group_mark_read"
         | "crew_handoffs"

@@ -40,6 +40,8 @@ code-crew-chat-via-light
 code-crew-check
 code-crew-collapsed
 code-crew-expanded
+code-crew-face-picture
+code-crew-face-picture-home
 code-crew-first-chat
 code-crew-folded
 code-crew-group
@@ -70,6 +72,7 @@ code-crew-group-topic-waits
 code-crew-group-topics
 code-crew-group-until-away
 code-crew-groups
+code-crew-hire-face-picture
 code-crew-hire-folders 1440x1600 390x2000 320x2200
 code-crew-hire-pick 1440x900 390x844
 code-crew-hire-profile
@@ -322,6 +325,20 @@ crew-done-alone
 crew-done-alone-menu
 crew-done-alone-page
 crew-edit-name 1440x900 390x844 320x640
+crew-face-character 1440x900 390x844 320x640
+crew-face-picture 1440x900 390x844 320x640
+crew-face-picture-about
+crew-face-picture-chat 1440x900 390x844 320x640
+crew-face-picture-chat-light
+crew-face-picture-empty 1440x900 390x844 320x640
+crew-face-picture-error
+crew-face-picture-error-kept
+crew-face-picture-group 1440x900 390x844 320x640
+crew-face-picture-light 1440x900 390x844
+crew-face-picture-moved 1440x900 390x844 320x640
+crew-face-picture-opens 1440x900 390x844 320x640
+crew-face-picture-opens-another 1440x900 390x844
+crew-face-picture-saved
 crew-faces-done
 crew-faces-idle
 crew-faces-working
@@ -481,6 +498,8 @@ crew-group-writing-held
 crew-group-writing-two
 crew-hire 1440x900 390x844 320x640
 crew-hire-apps 1440x900 390x844 320x640
+crew-hire-face 1440x900 390x844 320x640
+crew-hire-face-picture 1440x900 390x844 320x640
 crew-hire-form 1440x900 390x844 320x640
 crew-hire-instead
 crew-hire-jobs

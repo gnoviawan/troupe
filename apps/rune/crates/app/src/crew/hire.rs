@@ -373,7 +373,10 @@ fn app_row(
 
 impl State {
     /// The phone's way back from the form to the jobs. What was typed stays.
-    fn hire_back(&mut self) {
+    pub(super) fn hire_back(&mut self) {
+        if let Some(e) = &mut self.crew_ui.editor {
+            e.hold();
+        }
         match &mut self.crew_ui.editor {
             Some(e) if !e.saving => e.on_form = false,
             _ => self.leave_hire(),

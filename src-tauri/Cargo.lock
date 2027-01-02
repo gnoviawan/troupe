@@ -9448,6 +9448,7 @@ dependencies = [
  "hmac 0.13.0",
  "html5ever",
  "idna",
+ "image",
  "javascriptcore-rs",
  "keyring 3.6.3",
  "lazy_static",

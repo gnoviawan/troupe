@@ -56,6 +56,7 @@ pub mod crew_made;
 pub mod crew_mentions;
 pub mod crew_messenger;
 pub mod crew_offers;
+pub mod crew_picture;
 pub mod crew_places;
 pub mod crew_posts;
 pub mod crew_profile;
