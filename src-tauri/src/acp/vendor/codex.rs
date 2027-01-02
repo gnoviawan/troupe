@@ -145,12 +145,9 @@ impl Codex {
     fn request(&mut self, method: &str, id: String, params: &mut Value) {
         let session = text(params, "sessionId").unwrap_or_default().to_string();
         match method {
-            "session/new" | "session/load" | "session/resume" | "session/fork" => {
+            "session/new" | "session/load" | "session/resume" => {
                 let names = self.configs.open(params);
-                let mut session = session;
-                if method == "session/fork" {
-                    session.clear();
-                } else if !session.is_empty() {
+                if !session.is_empty() {
                     // `session/load` replays before it answers.
                     self.sessions.entry(session.clone()).or_default().names = names.clone();
                 }

@@ -396,3 +396,99 @@ fn skills_listed_before_the_session_opened_count() {
     let sent = rig.host(call(json!(3), STEERING, steer));
     assert_eq!(sent["params"]["prompt"][0]["text"], "$imagegen");
 }
+
+#[test]
+fn lifecycle_and_sign_in_frames_pass_unchanged() {
+    let mut rig = Rig::new();
+    // Also where the host's server needs an alias.
+    std::fs::write(
+        rig.dir.path().join("home/config.toml"),
+        "[mcp_servers.troupe]\ncommand = \"x\"\n",
+    )
+    .unwrap();
+    let cwd = rig.cwd();
+    let update = |u: Value| note("session/update", json!({ "sessionId": "s", "update": u }));
+    let exchanges = [
+        (
+            call(
+                json!(20),
+                "initialize",
+                json!({ "protocolVersion": 1, "clientCapabilities": {
+                "session": { "cursors": {} }, "auth": { "_meta": { "gateway": true } } } }),
+            ),
+            reply(
+                json!(20),
+                json!({ "protocolVersion": 1,
+                "_meta": { "sessionRead": { "supported": true } } }),
+            ),
+        ),
+        (
+            call(
+                json!(21),
+                "session/new",
+                json!({ "cwd": cwd, "mcpServers": [],
+                "_meta": { "codex": { "ephemeral": true } } }),
+            ),
+            reply(json!(21), json!({ "sessionId": "s" })),
+        ),
+        (
+            call(
+                json!(22),
+                "_session/read",
+                json!({ "sessionId": "old", "cwd": cwd,
+                "replayFrom": { "type": "start" } }),
+            ),
+            reply(json!(22), json!({ "cursorId": "k1" })),
+        ),
+        (
+            call(
+                json!(23),
+                "session/fork",
+                json!({ "sessionId": "s", "cwd": cwd,
+                "mcpServers": [], "cursorId": "k1" }),
+            ),
+            reply(json!(23), json!({ "sessionId": "forked" })),
+        ),
+        (
+            call(json!(24), "session/options", json!({ "cwd": cwd })),
+            reply(json!(24), json!({ "configOptions": [] })),
+        ),
+        (
+            call(
+                json!(25),
+                "session/resume",
+                json!({ "sessionId": "busy", "cwd": cwd, "mcpServers": [] }),
+            ),
+            json!({ "jsonrpc": "2.0", "id": 25, "error": { "code": -32600, "message": "in use",
+                "data": { "reason": "thread_active_writer", "threadId": "busy" } } }),
+        ),
+    ];
+    for (asked, answer) in exchanges {
+        assert_eq!(rig.host(asked.clone()), asked);
+        assert_eq!(rig.agent(answer.clone()), answer);
+    }
+    let meta = json!({ "codex": { "keep": [1, 2] } });
+    for frame in [
+        update(json!({ "sessionUpdate": "cursor_update", "cursorId": "k1",
+            "capabilities": { "fork": {} }, "anchor": { "position": "before", "messageId": "m1" } })),
+        update(json!({ "sessionUpdate": "subagent_update", "sessionId": "kid", "_meta": meta })),
+        update(
+            json!({ "sessionUpdate": "session_message", "messageId": "m2",
+            "recipientSessionId": "s", "content": [], "_meta": meta }),
+        ),
+        update(
+            json!({ "sessionUpdate": "tool_call", "toolCallId": "mcp_startup.docs.1",
+            "kind": "other", "status": "failed", "title": "mcp__docs__startup" }),
+        ),
+    ] {
+        assert_eq!(rig.agent(frame.clone()), frame);
+    }
+    let renamed = rig.update(
+        "s",
+        json!({ "sessionUpdate": "tool_call",
+        "toolCallId": "mcp_startup.troupe_host.1", "kind": "other", "status": "failed",
+        "title": "mcp__troupe_host__startup" }),
+    );
+    assert_eq!(renamed["toolCallId"], "mcp_startup.troupe_host.1");
+    assert_eq!(renamed["title"], "mcp__troupe__startup");
+}
