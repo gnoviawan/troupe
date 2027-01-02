@@ -38,7 +38,8 @@ pub(crate) fn bottom(s: &State, t: &'static Tokens, session_id: &str, place: Pla
     // The tray holds a 38-point slot (its strip and the 6-point gap) above the topmost card, in the
     // same column and as wide; opened, it grows upward over the chat.
     let tray = (name == "composer-dock").then(|| crate::chat_agents_tray::agents_tray(s, t, session_id, place)).flatten();
-    let stack = col().w_full().shrink().min_h(0.0).children(tray).children(prompt_cards(s, t, session_id, phone)).children(parts);
+    let goal = (name == "composer-dock").then(|| crate::chat_goal::goal_card(s, t, session_id, phone)).flatten().map(|card| card.mb(8.0));
+    let stack = col().w_full().shrink().min_h(0.0).children(tray).children(prompt_cards(s, t, session_id, phone)).children(goal).children(parts);
     let narrow = s.composer_narrow(&Host::Chat(session_id.to_owned()));
     gutter(format!("{name}-{session_id}"), phone, narrow, 12.0, 24.0, stack).shrink().min_h(0.0)
 }

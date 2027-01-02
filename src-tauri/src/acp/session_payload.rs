@@ -181,6 +181,10 @@ pub struct MaterializedChatMessage {
     /// for a person's own prompt and in records of older hosts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<PromptOrigin>,
+    /// The ACP `messageId` of the run, so a live chunk of the same message
+    /// joins it after a reattach. Absent in logs that do not fold by it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_id: Option<String>,
 }
 
 /// One materialized agent-switch marker (CAP-2): rendered by the timeline as
@@ -377,7 +381,8 @@ pub fn materialize_session_payload(
         tool_calls,
         commands: last_command_list(records),
         controls: ControlsFold::of_records(records).controls(),
-        progress: SessionProgress::of_records(records),
+        progress: SessionProgress::of_records(records)
+            .saved_under(metadata.stable_agent_namespace.as_deref()),
         exhausted: None,
     }
 }
@@ -1034,6 +1039,7 @@ pub(crate) fn fold_session_records(
     let mut messages: Vec<MaterializedChatMessage> = Vec::new();
     let mut switches: Vec<MaterializedAgentSwitch> = Vec::new();
     let mut open_role: Option<&'static str> = None;
+    let mut open_id: Option<u64> = None;
 
     for record in records {
         match record.type_.as_str() {
@@ -1128,6 +1134,7 @@ pub(crate) fn fold_session_records(
                                 handoff_boundary: true,
                                 steered: false,
                                 origin: None,
+                                message_id: None,
                             });
                             continue;
                         }
@@ -1144,6 +1151,7 @@ pub(crate) fn fold_session_records(
                     handoff_boundary: false,
                     steered: false,
                     origin: prompt_origin(&record.payload),
+                    message_id: None,
                 });
             }
             // Steered input joins the running turn: a user bubble that closes
@@ -1175,6 +1183,7 @@ pub(crate) fn fold_session_records(
                     handoff_boundary: false,
                     steered: true,
                     origin: None,
+                    message_id: None,
                 });
             }
             "message_chunk" if is_subagent_chunk(&record.payload) => {}
@@ -1193,7 +1202,8 @@ pub(crate) fn fold_session_records(
                     // Mirrors the renderer's `if (!content) continue`.
                     continue;
                 };
-                if open_role == Some(role) {
+                let id = crate::acp::opencode_status::fold_key(&record.payload);
+                if open_role == Some(role) && crate::acp::opencode_status::joins(open_id, id) {
                     // Same run still open: coalesce into the trailing bubble
                     // (`appendBlocks` semantics).
                     if let Some(last) = messages.last_mut() {
@@ -1207,6 +1217,7 @@ pub(crate) fn fold_session_records(
                     continue;
                 }
                 open_role = Some(role);
+                open_id = id;
                 messages.push(MaterializedChatMessage {
                     id: format!("snapshot:{role}:{}", record.seq),
                     role,
@@ -1217,6 +1228,8 @@ pub(crate) fn fold_session_records(
                     handoff_boundary: false,
                     steered: false,
                     origin: None,
+                    message_id: crate::acp::opencode_status::fold_id(&record.payload)
+                        .map(str::to_string),
                 });
             }
             // Split boundaries: a tool card or a completed turn forces the

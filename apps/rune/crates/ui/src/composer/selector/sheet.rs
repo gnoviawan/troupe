@@ -29,6 +29,8 @@ pub struct ContextUse {
     pub percent: u32,
     /// The Compact button, when the agent lists `/compact`.
     pub compact: Option<CompactView>,
+    /// The share is from before a compaction.
+    pub stale: bool,
 }
 
 /// The Context row's Compact button (`CompactControl` and `useCompactRequest`).
@@ -56,12 +58,13 @@ pub fn sheet_body<S: 'static>(
 /// The context window: its share in words and as a bar, and Compact.
 fn context_row<S: 'static>(t: &'static Tokens, context: ContextUse, on_compact: Rc<dyn Fn(&mut S, &mut Tx)>) -> El {
     let c = &t.colors;
-    let ContextUse { percent, compact } = context;
-    let ink = reading_ink(t, usage_tone(f64::from(percent)));
+    let ContextUse { percent, compact, stale } = context;
+    let ink = if stale { c.muted_foreground } else { reading_ink(t, usage_tone(f64::from(percent))) };
+    let share = if stale { format!("{percent}% before compacting") } else { format!("{percent}%") };
     let words = row()
         .gap(8.0)
         .child(text("Context").font(TEXT_TOUCH).color(c.foreground))
-        .child(text(format!("{percent}%")).font(tabular(TEXT_TOUCH)).color(ink));
+        .child(text(share.clone()).font(tabular(TEXT_TOUCH)).color(ink).wrap().min_w(0.0).shrink());
     let bar = row()
         .a11y_hidden()
         .w_full()
@@ -74,7 +77,7 @@ fn context_row<S: 'static>(t: &'static Tokens, context: ContextUse, on_compact: 
     let failed = failed.then(|| text("Compact didn't finish").key(format!("{KEY}-compact-failed")).font(TEXT_TOUCH).color(c.destructive));
     let line = row()
         .key(format!("{KEY}-usage-context"))
-        .label(format!("Context, {percent}%"))
+        .label(format!("Context, {share}"))
         .w_full()
         .min_h(56.0)
         .px(ROW_PX)

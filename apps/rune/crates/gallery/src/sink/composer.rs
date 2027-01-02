@@ -233,6 +233,8 @@ pub(super) fn draw(t: &'static Tokens, icons: &AgentIcons, key: &str, name: &str
             open: context,
             compact: context.then_some(CompactView { phase: CompactPhase::Idle, blocked: false }),
             cost: context.then(|| "$1.84".to_owned()),
+            per_turn: false,
+            stale: false,
         }),
         cta: None,
     };

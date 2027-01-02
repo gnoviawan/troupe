@@ -102,6 +102,34 @@ pub struct CompactRequest {
     usage_updated_at: Option<f64>,
     /// The signals the reducer saw last.
     seen: Option<CompactSignals>,
+    /// [`Outcome::count`] at the press.
+    outcomes: u64,
+}
+
+/// The last compaction that ended in a chat. `count` grows with each one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Outcome {
+    pub count: u64,
+    pub failed: bool,
+}
+
+impl CompactRequest {
+    /// Note the outcomes before the press.
+    pub fn after(&mut self, last: Option<Outcome>) {
+        self.outcomes = last.map_or(0, |last| last.count);
+    }
+
+    /// [`Self::tick`], reading an outcome that came after the press even when the turn
+    /// ended in the same frame.
+    pub fn tick_with(&mut self, now: f64, mut signals: CompactSignals, last: Option<Outcome>) -> Option<f64> {
+        if let Some(last) = last.filter(|last| last.count > self.outcomes && self.state.phase == CompactPhase::Pending) {
+            self.state.saw_activity = true;
+            if last.failed {
+                signals.compaction = Some(Compaction::Failed);
+            }
+        }
+        self.tick(now, signals)
+    }
 }
 
 impl CompactRequest {

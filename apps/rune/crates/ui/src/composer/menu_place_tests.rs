@@ -152,7 +152,7 @@ fn view(s: &S, _: &mut rune::Cx<S>) -> El {
             open: s.open == "mode",
             disabled: false,
         }),
-        usage: Some(UsageView { used: 50.0, size: 100.0, baseline: 0.0, open: s.open == "context", compact: None, cost: None }),
+        usage: Some(UsageView { used: 50.0, size: 100.0, baseline: 0.0, open: s.open == "context", compact: None, cost: None, per_turn: false, stale: false }),
         cta: None,
     };
     let pane = col()

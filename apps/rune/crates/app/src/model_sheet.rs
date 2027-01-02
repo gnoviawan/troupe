@@ -90,7 +90,7 @@ impl State {
     fn sheet_compact(&mut self, host: &Host) {
         let Host::Chat(session) = host else { return };
         let signals = self.sheet_compact_signals(session);
-        if self.sheet_compact_view(host).is_none_or(|k| k.blocked) || !self.session.composer.model_sheet.compact.request(self.now, signals) {
+        if self.sheet_compact_view(host).is_none_or(|k| k.blocked) || !Self::request_compact(&mut self.session.composer.model_sheet.compact, &self.session.chat.acp, session, self.now, signals) {
             return;
         }
         log::info!("[composer] compact requested from the model sheet");
@@ -104,7 +104,7 @@ impl State {
         let chat = acp.sessions.get(session);
         CompactSignals {
             connected: chat.is_some_and(|c| c.status == model::acp::types::SessionStatus::Active),
-            active_turn: chat.is_some_and(|c| c.active_turn),
+            active_turn: chat.is_some_and(|c| c.active_turn || (c.turn_busy() && acp.is_opencode(session))),
             compaction: chat.and_then(|c| c.opencode_notice.as_ref()).and_then(|n| n.compaction),
             usage_updated_at: acp.session_usage.get(session).and_then(|u| u.updated_at),
         }
@@ -129,7 +129,7 @@ impl State {
         }
         let Host::Chat(session) = &host else { return None };
         let signals = self.sheet_compact_signals(session);
-        self.session.composer.model_sheet.compact.tick(now, signals)
+        self.session.composer.model_sheet.compact.tick_with(now, signals, self.session.chat.acp.compaction_outcome(session))
     }
 
     /// The chat's modes as an option, named as the desktop's mode chip names them.
@@ -150,8 +150,9 @@ impl State {
 
     /// The chat's context window for the end of the options.
     pub(crate) fn sheet_context(&self, host: &Host) -> Option<ContextUse> {
-        let percent = self.usage_view(host)?.percent().round() as u32;
-        Some(ContextUse { percent, compact: self.sheet_compact_view(host) })
+        let usage = self.usage_view(host)?;
+        let percent = usage.percent().round() as u32;
+        Some(ContextUse { percent, compact: self.sheet_compact_view(host), stale: usage.stale })
     }
 }
 

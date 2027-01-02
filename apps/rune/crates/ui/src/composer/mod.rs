@@ -11,6 +11,7 @@ pub mod attach_claude;
 mod attachments;
 pub mod connectors;
 pub mod controls;
+mod stale_usage;
 pub mod field;
 pub mod limit_dock;
 mod foot;

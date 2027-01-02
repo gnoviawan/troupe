@@ -142,6 +142,37 @@ pub(crate) struct FoldState {
     /// Fold role of the currently-open chunk run ("agent"/"thought"), or
     /// None when no run is open.
     pub open_role: Option<&'static str>,
+    /// Digest of the open run's `messageId`, for chunks that fold by it.
+    pub open_id: Option<u64>,
+}
+
+impl FoldState {
+    /// The state `SessionMetadata::fold_open_role` holds.
+    pub(crate) fn saved(saved: Option<&str>) -> Self {
+        let (role, id) = match saved.and_then(|saved| saved.split_once(':')) {
+            Some((role, id)) => (Some(role), u64::from_str_radix(id, 16).ok()),
+            None => (saved, None),
+        };
+        let open_role = match role {
+            Some("thought") => Some("thought"),
+            Some("agent") => Some("agent"),
+            _ => None,
+        };
+        Self {
+            open_role,
+            open_id: id.filter(|_| open_role.is_some()),
+        }
+    }
+
+    /// The state as `SessionMetadata::fold_open_role`: `agent`, or
+    /// `agent:<digest>` for a run that folds by id.
+    pub(crate) fn to_saved(self) -> Option<String> {
+        let role = self.open_role?;
+        Some(match self.open_id {
+            Some(id) => format!("{role}:{id:x}"),
+            None => role.to_string(),
+        })
+    }
 }
 
 /// One fold step: given the current state and the NEXT record (seq order),
@@ -162,7 +193,7 @@ pub(crate) fn fold_step(state: FoldState, type_: &str, payload: &Value) -> (Fold
     match type_ {
         // A steer is a user bubble inside the running turn: it opens a
         // message and closes the open chunk run, like `user_prompt`.
-        "user_prompt" | "user_steer" => (FoldState { open_role: None }, true),
+        "user_prompt" | "user_steer" => (FoldState::default(), true),
         "message_chunk" if is_subagent_chunk(payload) => (state, false),
         "message_chunk" => {
             let role = if payload.get("role").and_then(Value::as_str) == Some("thought") {
@@ -175,7 +206,10 @@ pub(crate) fn fold_step(state: FoldState, type_: &str, payload: &Value) -> (Fold
                 // `continue`).
                 return (state, false);
             };
-            if state.open_role == Some(role) {
+            let open_id = crate::acp::opencode_status::fold_key(payload);
+            if state.open_role == Some(role)
+                && crate::acp::opencode_status::joins(state.open_id, open_id)
+            {
                 // Same run still open: coalesce (no new bubble).
                 return (state, false);
             }
@@ -183,7 +217,8 @@ pub(crate) fn fold_step(state: FoldState, type_: &str, payload: &Value) -> (Fold
                 // An empty text chunk may never open a bubble.
                 return (state, false);
             }
-            (FoldState { open_role: Some(role) }, true)
+            let open_role = Some(role);
+            (FoldState { open_role, open_id }, true)
         }
         // Issue #842: a synthetic `interrupted` marker only terminates the
         // turn — it must NOT close the open chunk run (a resumed stream
@@ -193,7 +228,7 @@ pub(crate) fn fold_step(state: FoldState, type_: &str, payload: &Value) -> (Fold
         {
             (state, false)
         }
-        "tool_call" | "prompt_complete" | "agent_switch" => (FoldState { open_role: None }, false),
+        "tool_call" | "prompt_complete" | "agent_switch" => (FoldState::default(), false),
         _ => (state, false),
     }
 }

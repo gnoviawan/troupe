@@ -30,7 +30,10 @@ pub(crate) struct Prompt {}
 pub(crate) struct Turns {}
 
 #[derive(Default)]
-pub(crate) struct Status {}
+pub(crate) struct Status {
+    /// Chats whose goal this process reported or checked.
+    pub(crate) goals_seen: std::collections::HashSet<String>,
+}
 
 #[derive(Default)]
 pub(crate) struct Errors {}

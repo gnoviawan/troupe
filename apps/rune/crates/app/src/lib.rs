@@ -78,6 +78,9 @@ mod chat_chips;
 mod chat_cards;
 mod chat_diagrams;
 mod chat_docks;
+mod chat_goal;
+#[cfg(test)]
+mod chat_goal_tests;
 #[cfg(test)]
 mod chat_docks_tests;
 #[cfg(test)]

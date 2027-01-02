@@ -298,6 +298,12 @@ pub struct Usage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<f64>,
     pub source: String,
+    /// The agent reports once per turn, so there is no setup baseline.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub per_turn: bool,
+    /// The count is from before a compaction.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stale: bool,
 }
 
 /// One row of a session's plan. An agent sends it as an open object, and
