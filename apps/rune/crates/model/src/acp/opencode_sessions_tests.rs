@@ -107,3 +107,10 @@ fn a_delete_follows_the_users_choice() {
     assert_eq!(first_step(&run(&mut state, Event::SessionCommandDone(step, json!({})))), history);
     assert!(!state.deletes_stored_opencode("s"));
 }
+
+#[test]
+fn the_trace_of_a_continued_chat_is_a_handoff() {
+    use crate::acp::tool_extras::{TraceKind, parse};
+    let call = json!({ "toolCallId": "troupe-trace:info:handoff-1", "title": "t" });
+    assert_eq!(parse(call.as_object().unwrap()).unwrap().kind, TraceKind::Handoff);
+}

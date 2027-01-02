@@ -143,8 +143,12 @@ fn opencode_sessions_png() {
     ask(&mut rt, json!({ "_onUserPrompt": [{ "agentId": "agent-1", "sessionId": "oc", "turnId": "t1", "content": [{ "type": "text", "text": "Fix the parser" }] }, 2] }));
     ask(&mut rt, json!({ "_onMessageChunk": [{ "sessionId": "oc", "role": "agent", "content": { "type": "text", "text": "The parser now accepts empty lines." } }] }));
     ask(&mut rt, json!({ "_onPromptComplete": [{ "agentId": "agent-1", "sessionId": "oc", "turnId": "t1", "stopReason": "end_turn" }, 4] }));
-    let detail = "This chat continues in a new OpenCode session. Your next message carries this summary.\n\n# Conversation handoff\n\nUser: Fix the parser\nAgent: The parser now accepts empty lines.";
-    ask(&mut rt, json!({ "_onToolCall": [{ "agentId": "agent-1", "sessionId": "oc", "toolCall": { "toolCallId": "troupe-trace:info:1", "kind": "other", "status": "completed",
-        "title": "OpenCode no longer had this conversation", "content": [{ "type": "content", "content": { "type": "text", "text": detail } }] } }, 5] }));
+    let detail = "OpenCode no longer had this conversation. The next message carries this summary.\n\nUser: Fix the parser\nAgent: The parser now accepts empty lines.";
+    ask(&mut rt, json!({ "_onToolCall": [{ "agentId": "agent-1", "sessionId": "oc", "toolCall": { "toolCallId": "troupe-trace:info:handoff-1", "kind": "other", "status": "completed",
+        "title": "Continued in a new OpenCode session", "content": [{ "type": "content", "content": { "type": "text", "text": detail } }] } }, 5] }));
+    let toggle = rt.elements().into_iter().filter_map(|e| e.key).find(|k| k.ends_with("-toggle") && k.contains("handoff")).or_else(|| {
+        rt.elements().into_iter().find(|e| e.label.as_deref() == Some("Continued in a new OpenCode session")).and_then(|e| e.key)
+    });
+    crate::tests::tap_settled(&mut rt, &toggle.expect("the divider"));
     save(&mut rt, "continued");
 }

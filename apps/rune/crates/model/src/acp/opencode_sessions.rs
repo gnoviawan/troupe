@@ -10,6 +10,9 @@ use super::host_error::HostError;
 use super::types::SessionStatus;
 use super::{Effect, State};
 
+/// How the id of the trace starts that marks a chat continued in a new session.
+pub(super) const HANDOFF_TRACE: &str = "info:handoff-";
+
 /// What the next delete of each stopped chat does with its OpenCode session: true deletes it.
 pub(crate) type DeleteChoices = BTreeMap<String, bool>;
 

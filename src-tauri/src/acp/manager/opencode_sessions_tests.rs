@@ -699,3 +699,6 @@ async fn a_stopped_chat_is_deleted_in_opencode_only_on_request() {
         .await
         .is_err());
 }
+
+#[path = "opencode_real_tests.rs"]
+mod real;

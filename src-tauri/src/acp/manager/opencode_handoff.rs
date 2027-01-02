@@ -202,6 +202,14 @@ pub(super) fn summary(
     ))
 }
 
+/// `summary` without its framing.
+pub(super) fn body(summary: &str) -> &str {
+    summary
+        .strip_prefix(HEADER)
+        .and_then(|rest| rest.trim_start().strip_prefix(PREAMBLE))
+        .map_or(summary, str::trim_start)
+}
+
 #[cfg(test)]
 #[path = "opencode_handoff_tests.rs"]
 mod tests;

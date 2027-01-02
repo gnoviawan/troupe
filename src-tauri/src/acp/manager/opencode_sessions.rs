@@ -22,7 +22,7 @@ const SUMMARY_MESSAGES: usize = 200;
 /// How many earlier parts of a switched chat a summary reads.
 const SUMMARY_PARTS: usize = 4;
 const MODE_WAIT: Duration = Duration::from_secs(10);
-const NOTICE: &str = "OpenCode no longer had this conversation";
+const NOTICE: &str = "Continued in a new OpenCode session";
 
 /// Take a signal of this area.
 pub(super) async fn deliver(
@@ -309,9 +309,11 @@ impl AcpManager {
             self.keep_fresh_mode(agent, chat, &mode, outcome).await;
         }
         if let Some(summary) = fresh.summary {
-            let id = session_trace::id(Kind::Info, &uuid::Uuid::new_v4().simple().to_string());
+            let id = format!("handoff-{}", uuid::Uuid::new_v4().simple());
+            let id = session_trace::id(Kind::Info, &id);
             let detail = format!(
-                "This chat continues in a new OpenCode session. Your next message carries this summary.\n\n{summary}"
+                "OpenCode no longer had this conversation. The next message carries this summary.\n\n{}",
+                handoff::body(&summary)
             );
             let carrier = session_trace::carrier(&id, NOTICE, &detail, false, false);
             match serde_json::from_value(carrier) {
