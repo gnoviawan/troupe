@@ -4,6 +4,9 @@
 //! scrolled put back. The place in the window alone would call every scroll a move, and the place in
 //! the list alone would miss a strip over the message box, the keyboard, and a talk that follows its
 //! end. The person knows where a card goes that they scroll; they do not know it of the others.
+//!
+//! [`waits_to_stand`] is the same pause for a button that is on no card, such as Stop and Skip in the
+//! line of who is at work.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -19,6 +22,8 @@ pub(super) struct Places {
     lists: BTreeMap<String, List>,
     /// By the list and the card's id: two panes can show the same card.
     cards: BTreeMap<(String, String), Card>,
+    /// Buttons that are on no card, in the same way.
+    buttons: BTreeMap<(String, String), Card>,
 }
 
 /// A viewport that has cards in it.
@@ -45,6 +50,22 @@ struct Card {
 pub(super) enum Side {
     Above,
     Below,
+}
+
+impl Card {
+    /// Something that was laid out from `edges[0]` to `edges[1]` for the first time.
+    fn new(edges: [f32; 2], by_hand: f32, at: f64) -> Self {
+        Self { edges, stood: edges.map(|edge| edge + by_hand), since: at }
+    }
+
+    /// It was laid out again.
+    fn laid(&mut self, edges: [f32; 2], by_hand: f32, at: f64) {
+        let stands = edges.map(|edge| edge + by_hand);
+        self.edges = edges;
+        if stands.iter().zip(self.stood).any(|(now, before)| (now - before).abs() > SLACK) {
+            (self.stood, self.since) = (stands, at);
+        }
+    }
 }
 
 impl List {
@@ -90,16 +111,26 @@ impl Places {
 
     /// A card was laid out at `rect`, in the frame that was drawn at `at`.
     fn drawn(&mut self, list: &str, id: &str, rect: [f32; 4], at: f64) {
-        let by_hand = self.lists.get(list).map_or(0.0, |list| list.by_hand);
-        let [_, y, _, height] = rect;
-        let edges = [y, y + height];
-        let stands = edges.map(|edge| edge + by_hand);
-        let new = Card { edges, stood: stands, since: at };
-        let card = self.cards.entry((list.to_owned(), id.to_owned())).or_insert(new);
-        card.edges = edges;
-        if stands.iter().zip(card.stood).any(|(now, before)| (now - before).abs() > SLACK) {
-            (card.stood, card.since) = (stands, at);
-        }
+        let (edges, by_hand) = ([rect[1], rect[1] + rect[3]], self.by_hand(list));
+        let card = self.cards.entry((list.to_owned(), id.to_owned()));
+        card.or_insert_with(|| Card::new(edges, by_hand, at)).laid(edges, by_hand, at);
+    }
+
+    fn by_hand(&self, list: &str) -> f32 {
+        self.lists.get(list).map_or(0.0, |list| list.by_hand)
+    }
+
+    /// A button was laid out at `rect`. What scrolls it can be a list in the list.
+    fn button_drawn(&mut self, list: &str, id: &str, rect: [f32; 4], at: f64) {
+        let by_hand = self.by_hand(list) + self.by_hand(&inside(list));
+        let edges = [rect[1], rect[1] + rect[3]];
+        let button = self.buttons.entry((list.to_owned(), id.to_owned()));
+        button.or_insert_with(|| Card::new(edges, by_hand, at)).laid(edges, by_hand, at);
+    }
+
+    /// Since when a button stands where it is. None before its first layout.
+    pub(super) fn button_since(&self, list: &str, id: &str) -> Option<f64> {
+        self.buttons.get(&(list.to_owned(), id.to_owned())).map(|button| button.since)
     }
 
     fn card(&self, list: &str, id: &str) -> Option<&Card> {
@@ -161,6 +192,37 @@ pub(crate) fn scrolls(list: El, name: &str) -> El {
             tx.live_only();
         }
     })
+}
+
+/// The name of a list of its own in the list `list`, for [`scrolls`].
+pub(super) fn inside(list: &str) -> String {
+    format!("{list}/inside")
+}
+
+/// `button`, keyed `id` in the list `list`, with what a press of it does. It can come under the pointer,
+/// or move there, just before a press that was meant for something else. So for a moment the pointer and
+/// the finger do nothing on it. It looks as always, and the keyboard is at the button that it is at.
+pub(super) fn waits_to_stand(button: El, list: &str, id: &str, press: impl Fn(&mut State) + 'static) -> El {
+    let name = || (list.to_owned(), id.to_owned());
+    let (laid, gone, pressed) = (name(), name(), name());
+    button
+        .key(id.to_owned())
+        .on_layout_tx(move |s: &mut State, rect: [f32; 4], tx: &mut Tx| {
+            s.crew_ui.approval.stood.places.button_drawn(&laid.0, &laid.1, rect, tx.clock());
+            tx.live_only();
+        })
+        .on_unmount(move |s: &mut State, tx: &mut Tx| {
+            s.crew_ui.approval.stood.places.buttons.remove(&gone);
+            tx.live_only();
+        })
+        .on_press(move |s: &mut State, tx: &mut Tx| {
+            let by_pointer = tx.press_point().is_some();
+            if by_pointer && !s.crew_button_settled(&pressed.0, &pressed.1, tx.clock()) {
+                log::info!("[crew.rooms] a press came before the button had stood long enough");
+                return tx.live_only();
+            }
+            press(s);
+        })
 }
 
 /// The card of request or question `id`, in the list named `list`.

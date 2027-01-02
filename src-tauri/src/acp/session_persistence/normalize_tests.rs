@@ -527,3 +527,17 @@ fn claude_todowrite_and_codex_update_plan_are_plan_tools() {
         assert_eq!(kept["toolCall"]["planTool"], json!(true), "{title}");
     }
 }
+
+#[test]
+fn what_an_agent_does_to_get_ready_is_told_from_work() {
+    let is_upkeep = |title: &str, name: &str| {
+        let call = json!({ "title": title, "_meta": { "claudeCode": { "toolName": name } } });
+        super::is_upkeep_tool(call.as_object().unwrap())
+    };
+    assert!(is_upkeep("mcp__troupe__set_session_title", ""));
+    assert!(is_upkeep("troupe/set_session_title", ""));
+    assert!(is_upkeep("Find tools", "ToolSearch"));
+    assert!(is_upkeep("Update todos", "TodoWrite"));
+    assert!(!is_upkeep("Read orders.csv", "Read"));
+    assert!(!is_upkeep("mcp__gmail__search_messages", ""));
+}

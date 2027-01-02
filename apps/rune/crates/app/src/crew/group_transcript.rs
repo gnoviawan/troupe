@@ -334,7 +334,7 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
             Item::Message(message) if message.routine.is_none() => Some(message.id.as_str()),
             _ => None,
         });
-        content = steady::keep(s, look, &session, ENTRIES, content, stands, &format!("{} {:?}", steady::at(s, typed), room.at_work));
+        content = steady::keep(s, look, &session, ENTRIES, content, stands, &steady::at(s, typed));
     }
     let content = super::works_group::watched(content, session.clone());
     let (at_end, top) = (session.clone(), group.id.clone());

@@ -10,7 +10,7 @@
 //! | 3 | Open the chat for the place, a new one when there is none, its session is gone or a new topic began ([`super::topic`]) | The crew record gets the chat before anybody writes in it | As 2. The next turn finds the chat, still empty, and opens another |
 //! | 4 | Write the texts and put the files in the member's home. They go by what this very chat holds | `ends_it` when they say that the member's reaction ends the matter | As 2 |
 //! | 5 | Prompt. The agent takes it | `chat_id`, `chat_turn_id`: from here on the chat has heard what was posted up to `start_rev` | As 2, and Try again says in the same chat that it is a second try |
-//! | 6 | The member works. It hands off, asks, and waits for answers | Hand-offs, `question`; requests in their own ledger | As 2. What it asked is over |
+//! | 6 | The member works. It hands off, asks, and waits for answers | `worked` with its first tool, hand-offs, `question`; requests in their own ledger | As 2. What it asked is over |
 //! | 7 | The turn ends, also after the host moved the chat to another account | `done` and the last words, or `failed` or `stopped` | The answer is in the chat only; as 2 |
 //! | 8 | The chat goes on: a sub-agent reports, an edited draft goes out | An entry of its own ([`super::late`]), from its first words or question on | Fails that entry. An owed report comes again and gets a new one |
 //!

@@ -2541,6 +2541,11 @@ know files, and one that does shows only the files.
 - `reaction: "👍"` is the one emoji that the member put on the message `requestId`, see
   [Who answers in a group](#who-answers-in-a-group). It is left out when there is none, and by
   older hosts.
+- `worked: true` says that the member did more than write or react: it used a tool, or left something
+  such as a file, a note or a question. Writing its plan, naming the chat and looking for a tool are
+  no work. It is there at the latest when the turn ends. So a turn that is `done` with a `reaction`
+  and without `text` was only that emoji when `worked` is left out, and work that ended without a
+  word when it is there. Older hosts leave it out.
 - `finishedAt` is when the turn ended, and never changes. Answers in its order stand as they came
   in: in a group each end has a later one than all before it, also a refusal and what a limit
   drops. Only the turns of one message that is taken back share one, and turns that an older host

@@ -284,6 +284,9 @@ pub struct Turn {
     /// The emoji its member put on the message they heard, also when they had nothing to say.
     #[serde(default, deserialize_with = "soft")]
     pub reaction: Option<String>,
+    /// Its member did more than write or react, such as to use a tool. An older host does not say so.
+    #[serde(default)]
+    pub worked: bool,
 }
 
 /// The AI and the model a turn ran on.
@@ -319,11 +322,12 @@ impl Turn {
         self.text.as_deref().filter(|text| !text.trim().is_empty())
     }
 
-    /// The emoji on the message is all that came of it. Who is asked by name has to answer, and this is
-    /// their answer, so it isn't `quiet`.
+    /// The emoji on the message is all that its member did. Who is asked by name has to answer, and this
+    /// is their answer, so it isn't `quiet`. Who worked and then ended without a word leaves a row that
+    /// says so.
     #[must_use]
     pub fn only_reacted(&self) -> bool {
-        self.state == TurnState::Done && self.reaction.is_some() && self.said().is_none()
+        self.state == TurnState::Done && self.reaction.is_some() && self.said().is_none() && !self.worked
     }
 
     /// The host takes `crew_turn_retry` for it. Nobody asked for what a member did by themselves.

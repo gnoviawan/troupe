@@ -323,6 +323,10 @@ CREATE INDEX idx_entry_finished ON entry(group_id, finished_at) WHERE finished_a
     r#"
 ALTER TABLE entry ADD COLUMN ends_it INTEGER NOT NULL DEFAULT 0;
 "#,
+    // The member of the turn used a tool, whatever came of it.
+    r#"
+ALTER TABLE entry ADD COLUMN worked INTEGER NOT NULL DEFAULT 0;
+"#,
 ];
 
 /// The `reason` of a turn that did not fail but began a new chat, see
@@ -935,6 +939,7 @@ fn read_turn_row(row: &Row<'_>) -> Result<Turn> {
         may_pass: row.get("may_pass")?,
         quiet: row.get("quiet")?,
         reaction: row.get("reaction")?,
+        worked: row.get("worked")? || row.get("did_more")?,
         question: parse(row, "question_json")?,
         can_continue: row.get("can_continue")?,
         retry_of: row.get("retry_of")?,

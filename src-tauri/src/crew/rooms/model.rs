@@ -380,6 +380,11 @@ pub struct Turn {
     /// a quiet turn too.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reaction: Option<String>,
+    /// The member did something that is neither words nor a reaction: it used a tool,
+    /// or left something a person should see. So a turn that ended with only a reaction
+    /// is not nothing.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub worked: bool,
     pub question: Option<Value>,
     pub can_continue: bool,
     pub retry_of: Option<String>,

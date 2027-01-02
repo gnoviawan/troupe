@@ -229,6 +229,27 @@ fn who_was_asked_by_name_and_only_reacted_has_no_empty_answer() {
     assert!(room.only_read("m2") && !room.only_read("m1"));
 }
 
+/// The host says that they worked, so the row is there without their chat and after a restart too.
+#[test]
+fn who_reacted_and_then_worked_without_a_word_keeps_the_row() {
+    let over = |id: &str, seq: i64, name: &str, more: Value| {
+        let mut turn = turn(id, seq, json!({"memberId": name.to_lowercase(), "memberName": name, "state": "done", "finishedAt": 1000 + seq, "reaction": "👍"}));
+        turn.as_object_mut().expect("a turn").extend(more.as_object().expect("fields").clone());
+        turn
+    };
+    let room = room(&[
+        message("m1", 1),
+        over("t1", 2, "Raka", json!({"worked": true})),
+        over("t2", 3, "Mia", json!({})),
+        over("t3", 4, "Nina", json!({"worked": true, "mayPass": true, "quiet": true})),
+    ]);
+    for detailed in [false, true] {
+        assert_eq!(shown(&room.read(detailed, &BTreeSet::new(), |_| Known::default())), ["m:m1", "t:t1"], "{detailed}");
+    }
+    assert_eq!(room.reactions("m1")[0].names, ["Raka", "Mia", "Nina"]);
+    assert!(!room.only_read("m1"));
+}
+
 #[test]
 fn a_hand_off_is_a_row_until_it_says_something() {
     let mut room = room(&[
