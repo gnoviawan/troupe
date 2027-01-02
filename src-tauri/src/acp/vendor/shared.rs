@@ -257,6 +257,9 @@ pub(super) fn native_skills(
     commands: &HashMap<String, Option<String>>,
     params: &mut Value,
 ) {
+    if vendor == Vendor::OpenCode {
+        return;
+    }
     let Some(block) = params
         .get_mut("prompt")
         .and_then(Value::as_array_mut)
@@ -270,6 +273,7 @@ pub(super) fn native_skills(
     let mut native = Vec::new();
     for (name, path) in skills {
         let known = match vendor {
+            Vendor::OpenCode => None,
             // Grok loads the one skill a prompt starts with, and names its file.
             Vendor::Grok => commands
                 .iter()

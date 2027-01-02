@@ -26,6 +26,7 @@ mod grok_ask;
 mod grok_modes;
 mod grok_tools;
 pub(crate) mod installed;
+pub(crate) mod opencode;
 mod shared;
 pub(crate) mod trust;
 
@@ -35,6 +36,7 @@ use crate::acp::config::AgentConfig;
 pub(crate) enum Vendor {
     Cursor,
     Grok,
+    OpenCode,
 }
 
 fn program_name(command: &str) -> String {
@@ -65,13 +67,17 @@ impl Vendor {
                 .args
                 .iter()
                 .any(|a| a == "@xai-official/grok" || a.starts_with("@xai-official/grok@"));
-        (grok && has("agent") && has("stdio")).then_some(Self::Grok)
+        if grok && has("agent") && has("stdio") {
+            return Some(Self::Grok);
+        }
+        opencode::is_opencode(config).then_some(Self::OpenCode)
     }
 
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Cursor => "cursor",
             Self::Grok => "grok",
+            Self::OpenCode => "opencode",
         }
     }
 }
@@ -83,6 +89,7 @@ pub struct Setup {
     headless: bool,
     shim: Arc<Shim>,
     shimmed: bool,
+    launch: opencode::Launch,
 }
 
 impl Setup {
@@ -97,7 +104,20 @@ impl Setup {
             headless,
             shim: Arc::default(),
             shimmed,
+            launch: opencode::Launch {
+                role: if headless { opencode::Role::Headless } else { opencode::Role::Chat },
+                ..Default::default()
+            },
         })
+    }
+
+    pub(crate) fn is_opencode(&self) -> bool {
+        self.vendor == Vendor::OpenCode
+    }
+
+    pub(crate) fn with_launch(mut self, launch: opencode::Launch) -> Self {
+        self.launch = launch;
+        self
     }
 
     /// The sinks the browser shim reports to.
@@ -139,7 +159,7 @@ impl Setup {
                 {
                     set("GROK_DISABLE_AUTOUPDATER", "1");
                 }
-                Vendor::Grok => {}
+                Vendor::Grok | Vendor::OpenCode => {}
             }
             if self.vendor == Vendor::Cursor && installed::is_managed(&stdio.command, &stdio.args) {
                 cursor::insert_flags(&mut stdio.args, &["--disable-auto-update".to_string()]);
@@ -149,6 +169,13 @@ impl Setup {
         let side = match self.vendor {
             Vendor::Cursor => Side::Cursor(Box::new(cursor::Cursor::new(&env, args))),
             Vendor::Grok => Side::Grok(Box::new(grok::Grok::new(&env, &args, self.headless))),
+            Vendor::OpenCode => Side::OpenCode(Box::new(opencode::OpenCode::new(
+                self.launch,
+                match server {
+                    McpServer::Stdio(stdio) => Some(stdio),
+                    _ => None,
+                },
+            ))),
         };
         Adapter {
             core: Core {
@@ -239,6 +266,8 @@ impl Env {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Restart {
     pub args: Vec<String>,
+    /// Variables to set for the new process.
+    pub env: Vec<(String, String)>,
 }
 
 /// What one frame leads to.
@@ -492,6 +521,7 @@ impl Core {
 enum Side {
     Cursor(Box<cursor::Cursor>),
     Grok(Box<grok::Grok>),
+    OpenCode(Box<opencode::OpenCode>),
 }
 
 pub(crate) struct Adapter {
@@ -504,6 +534,22 @@ fn is_open(method: &str) -> bool {
 }
 
 impl Adapter {
+    /// When [`Self::tick`] is due.
+    pub(crate) fn deadline(&self) -> Option<std::time::Instant> {
+        match &self.side {
+            Side::OpenCode(side) => side.deadline(),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn tick(&mut self, now: std::time::Instant) -> Out {
+        let mut out = Out::default();
+        if let Side::OpenCode(side) = &mut self.side {
+            side.tick(&mut out, now);
+        }
+        out
+    }
+
     /// One frame from the host to the agent.
     pub(crate) fn host_sent(&mut self, mut frame: Value) -> Out {
         let mut out = Out::default();
@@ -515,6 +561,11 @@ impl Adapter {
         else {
             match id.and_then(|id| self.core.asked.remove(&id.to_string())) {
                 Some(asked) => self.core.answered(&mut out, asked, &frame),
+                None if self.side.vendor() == Vendor::OpenCode => {
+                    if let Side::OpenCode(side) = &mut self.side {
+                        side.answered(&mut out, frame);
+                    }
+                }
                 None => out.agent.push(frame),
             }
             return out;
@@ -574,6 +625,7 @@ impl Adapter {
         match &mut self.side {
             Side::Cursor(side) => side.host_sent(&mut self.core, &mut out, &method, frame),
             Side::Grok(side) => side.host_sent(&mut self.core, &mut out, &method, frame),
+            Side::OpenCode(side) => side.host_sent(&mut self.core, &mut out, &method, frame),
         }
         out
     }
@@ -592,6 +644,7 @@ impl Adapter {
                     match &mut self.side {
                         Side::Cursor(side) => side.own_reply(&mut self.core, &mut out, frame),
                         Side::Grok(side) => side.own_reply(&mut self.core, &mut out, frame),
+                        Side::OpenCode(side) => side.own_reply(&mut self.core, &mut out, frame),
                     }
                     return out;
                 };
@@ -619,6 +672,7 @@ impl Adapter {
                 match &mut self.side {
                     Side::Cursor(side) => side.replied(&mut self.core, &mut out, sent, frame),
                     Side::Grok(side) => side.replied(&mut self.core, &mut out, sent, frame),
+                    Side::OpenCode(side) => side.replied(&mut self.core, &mut out, sent, frame),
                 }
             }
             (Some(method), None) if method == "session/update" => {
@@ -654,6 +708,7 @@ impl Adapter {
                 match &mut self.side {
                     Side::Cursor(side) => side.update(&mut self.core, &mut out, &session, frame),
                     Side::Grok(side) => side.update(&mut self.core, &mut out, &session, frame),
+                    Side::OpenCode(side) => side.update(&mut self.core, &mut out, &session, frame),
                 }
             }
             (Some(method), Some(id)) => {
@@ -674,12 +729,16 @@ impl Adapter {
                         side.request(&mut self.core, &mut out, &method, id, frame);
                     }
                     Side::Grok(side) => side.request(&mut self.core, &mut out, &method, id, frame),
+                    Side::OpenCode(side) => {
+                        side.request(&mut self.core, &mut out, &method, id, frame);
+                    }
                 }
                 self.core.origin = Value::Null;
             }
             (Some(method), None) => match &mut self.side {
                 Side::Cursor(_) => out.host.push(frame),
                 Side::Grok(side) => side.notified(&mut self.core, &mut out, &method, frame),
+                Side::OpenCode(side) => side.notified(&mut self.core, &mut out, &method, frame),
             },
             (None, None) => out.host.push(frame),
         }
@@ -692,6 +751,7 @@ impl Side {
         match self {
             Self::Cursor(_) => Vendor::Cursor,
             Self::Grok(_) => Vendor::Grok,
+            Self::OpenCode(_) => Vendor::OpenCode,
         }
     }
 }

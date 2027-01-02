@@ -566,6 +566,8 @@ pub(super) struct AgentRuntimeProfile {
     pub(super) native_subagents: bool,
     /// Spawned for a headless one-shot session.
     pub(super) headless: bool,
+    /// Spawned for an orchestrated run.
+    pub(super) orchestrated: bool,
     /// How long the agent may take to answer `initialize`
     /// ([`initialize_timeout`]).
     pub(super) init_timeout: Duration,
@@ -727,6 +729,7 @@ impl AgentRuntimeProfile {
         // v2 has no way to withhold them.
         profile.offers_v2 = takes_subagents && crate::acp::v2_bridge::setting::is_on(config);
         profile.headless = sessions == SubagentSessions::Withhold;
+        profile.orchestrated = sessions == SubagentSessions::Orchestrated;
         profile
     }
 
@@ -740,6 +743,7 @@ impl AgentRuntimeProfile {
             takes_ask_rules: is_claude_agent_acp(config),
             native_subagents: super::native_subagents::uses_native_subagents(config),
             headless: false,
+            orchestrated: false,
             init_timeout: super::initialize_timeout(config),
             exit_grace: super::agent_exit_grace(config),
             offers_v2: false,

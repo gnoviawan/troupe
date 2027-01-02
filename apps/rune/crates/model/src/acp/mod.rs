@@ -61,6 +61,7 @@ mod history_install;
 mod history_progress;
 #[cfg(test)]
 mod history_progress_tests;
+pub mod opencode;
 pub mod pdf_block;
 #[cfg(test)]
 mod pdf_block_tests;

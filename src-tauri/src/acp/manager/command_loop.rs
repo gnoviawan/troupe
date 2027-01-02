@@ -164,6 +164,7 @@ pub(super) async fn run_command_loop(
                 driver_state.lock().subagent_records().set_no_native_usage();
             }
             super::claude_setup::note_agent(&driver_state, &profile, agent_name);
+            super::opencode::note_agent(&driver_state, &agent_id);
 
             spawned.store(true, Ordering::Release);
             let _ = init_tx.send(Ok(InitOutcome {
