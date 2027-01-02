@@ -478,3 +478,7 @@ impl State {
 #[cfg(test)]
 #[path = "group_outbox_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "group_press_tests.rs"]
+mod press_tests;
