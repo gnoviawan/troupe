@@ -9,7 +9,7 @@ use crate::tests::{present, runtime_with, tap};
 
 fn entry(id: &str, agent: &str) -> Value {
     json!({ "sessionId": id, "projectId": "p-a", "cwd": "/work", "title": "Fix the parser", "runtimeAgentId": "agent-9",
-        "stableAgentNamespace": format!("config:acp-registry:{agent}"), "status": "closed", "createdAt": 1.0, "lastActivityAt": 5.0 })
+        "stableAgentNamespace": format!("config:acp-registry:{agent}"), "status": "closed", "createdAt": 1.0, "lastActivityAt": 1_798_800_000_000.0 })
 }
 
 fn change(rt: &mut Runtime<State>, f: impl FnOnce(&mut State)) {
@@ -118,20 +118,18 @@ fn an_earlier_opencode_part_of_a_chat_counts() {
 #[test]
 #[ignore]
 fn opencode_sessions_png() {
-    fn save(rt: &mut Runtime<State>, name: &str) {
+    fn save(rt: &mut Runtime<State>, key: &str, name: &str) {
         change(rt, |_| {});
-        let px = rt.capture_subtree_pixels("troupe-root").unwrap_or_else(|e| panic!("{e:?}"));
+        let px = rt.capture_subtree_pixels(key).unwrap_or_else(|e| panic!("{e:?}"));
         let (w, h) = px.size();
         let path = std::env::temp_dir().join(format!("opencode-{name}.png"));
         image::save_buffer(&path, &px.rgba(), w, h, image::ColorType::Rgba8).unwrap();
         println!("{}", path.display());
     }
-    for (size, name) in [((1280.0, 800.0), "delete"), ((390.0, 844.0), "delete-phone")] {
-        let mut rt = app(size, json!([entry("oc", "opencode")]));
-        ask_delete(&mut rt, "oc");
-        tap(&mut rt, KEY);
-        save(&mut rt, name);
-    }
+    let mut rt = desktop();
+    ask_delete(&mut rt, "oc");
+    tap(&mut rt, KEY);
+    save(&mut rt, "delete-chat-dialog", "delete");
     let mut rt = desktop();
     change(&mut rt, |s| {
         s.session.host = Some(crate::host::Host::quiet());
@@ -150,5 +148,5 @@ fn opencode_sessions_png() {
         rt.elements().into_iter().find(|e| e.label.as_deref() == Some("Continued in a new OpenCode session")).and_then(|e| e.key)
     });
     crate::tests::tap_settled(&mut rt, &toggle.expect("the divider"));
-    save(&mut rt, "continued");
+    save(&mut rt, "troupe-root", "continued");
 }
