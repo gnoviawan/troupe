@@ -35,10 +35,11 @@ async fn a_turn_that_never_ran_is_posted_once_more_and_answered() {
     let (again, release, runs) = hold();
     let ana = host.agent("ana", vec![lost(), again]);
     let turn = host.send("Is it paid?", &[]).remove(0);
-    runs.await.unwrap();
     let in_chat = Some(chat_turn_again(&turn.id));
     let taken = |turn: &Turn| turn.chat_turn_id == in_chat;
+    // First, for it has an end when no second post comes.
     host.until(&turn.id, taken).await;
+    runs.await.unwrap();
     host.say("ana", "Yes.");
     release.send(()).unwrap();
 
