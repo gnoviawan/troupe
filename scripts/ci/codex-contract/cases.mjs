@@ -140,10 +140,8 @@ export const cases = {
     assert.equal(typeof finished(agent, 'c2').rawOutput.error.message, 'string')
   },
 
-  async 'the MCP timeout in CODEX_CONFIG applies'({ start, open, model, app, contract }) {
-    // Such an entry fails each session that comes without the server.
-    const usual = await start({ config: { mcp_servers: { troupe: contract.mcpConfig } } })
-    await open(usual.agent, { mcpServers: [app('troupe')] })
+  // The host ends a long `ask_user` call early because of this limit.
+  async 'Codex ends an MCP call at its timeout'({ start, open, model, app }) {
     const { agent } = await start({
       config: { mcp_servers: { troupe: { tool_timeout_sec: 2 } } }
     })
