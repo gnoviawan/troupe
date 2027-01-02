@@ -43,12 +43,21 @@ impl WsRelaySink {
     /// cancel) only that agent's, so an orchestrated subagent's prompts
     /// raised under the chat outlive a stop of the chat's turn.
     pub fn release_session_tickets(&self, session_id: &str, agent_id: Option<&AgentId>) {
+        self.release_tickets(session_id, agent_id, false);
+    }
+
+    /// What a stop of `agent_id`'s turn in `session_id` ends. Async questions
+    /// stay.
+    pub fn release_stopped_tickets(&self, session_id: &str, agent_id: &AgentId) {
+        self.release_tickets(session_id, Some(agent_id), true);
+    }
+
+    fn release_tickets(&self, session_id: &str, agent_id: Option<&AgentId>, stop: bool) {
         let permissions = self.rendezvous().map_or(0, |rendezvous| match agent_id {
             Some(agent_id) => rendezvous.release_agent_session(session_id, agent_id),
             None => rendezvous.release_session(session_id),
         });
-        let (questions, elicitations, mcp_installs) =
-            self.release_prompts(session_id, agent_id, false);
+        let (questions, elicitations, mcp_installs) = self.release_prompts(session_id, agent_id, stop);
         if permissions + questions + elicitations + mcp_installs > 0 {
             tracing::info!(
                 session_id = %crate::logging::redact_session_id(session_id),
@@ -74,11 +83,8 @@ impl WsRelaySink {
         turn_id: &str,
         agent_id: Option<&AgentId>,
     ) {
-        let permissions = self.rendezvous().map_or(0, |rendezvous| {
-            rendezvous.release_turn(session_id, turn_id, agent_id)
-        });
-        let (questions, elicitations, mcp_installs) =
-            self.release_prompts(session_id, agent_id, true);
+        let [permissions, questions, elicitations, mcp_installs] =
+            self.release_ended_turn(session_id, Some(turn_id), agent_id);
         if permissions + questions + elicitations + mcp_installs > 0 {
             tracing::info!(
                 session_id = %crate::logging::redact_session_id(session_id),
@@ -88,37 +94,6 @@ impl WsRelaySink {
                 mcp_installs,
                 "released pending approvals after the turn ended"
             );
-        }
-    }
-
-    /// Release what the end of a turn, or a stop of it, ends in `session_id`.
-    /// Async questions stay, and so do the permissions in `kept`.
-    pub fn release_ended_turn(
-        &self,
-        session_id: &str,
-        turn_id: Option<&str>,
-        agent_id: Option<&AgentId>,
-        kept: &[String],
-    ) {
-        if let (Some(turn_id), true) = (turn_id, kept.is_empty()) {
-            return self.release_turn_tickets(session_id, turn_id, agent_id);
-        }
-        let permissions = self.rendezvous().map_or(0, |rendezvous| {
-            rendezvous.release_turn_keeping(session_id, turn_id, agent_id, kept)
-        });
-        let (questions, elicitations, mcp_installs) =
-            self.release_prompts(session_id, agent_id, true);
-        if permissions + questions + elicitations + mcp_installs > 0 {
-            tracing::info!(
-                session_id = %crate::logging::redact_session_id(session_id),
-                permissions,
-                questions,
-                elicitations,
-                mcp_installs,
-                kept = kept.len(),
-                "released pending approvals after the turn ended"
-            );
-            self.refresh_chat_activity(session_id);
         }
     }
 
@@ -129,27 +104,24 @@ impl WsRelaySink {
         &self,
         session_id: &str,
         agent_id: Option<&AgentId>,
-        turn_only: bool,
+        stop: bool,
     ) -> (usize, usize, usize) {
         let questions = self.question_rendezvous();
-        let elicitations = |all: &dyn Fn() -> usize| {
-            if turn_only {
-                self.elicitations.release_turn(session_id, agent_id)
-            } else {
-                all()
-            }
-        };
         match agent_id {
             Some(agent_id) => (
                 questions.map_or(0, |rendezvous| {
                     rendezvous.release_agent_session(session_id, agent_id)
                 }),
-                elicitations(&|| self.elicitations.release_agent_session(session_id, agent_id)),
+                if stop {
+                    self.elicitations.release_stopped(session_id, agent_id)
+                } else {
+                    self.elicitations.release_agent_session(session_id, agent_id)
+                },
                 self.mcp_installs.release_agent_session(session_id, agent_id),
             ),
             None => (
                 questions.map_or(0, |rendezvous| rendezvous.release_session(session_id)),
-                elicitations(&|| self.elicitations.release_session(session_id)),
+                self.elicitations.release_session(session_id),
                 self.mcp_installs.release_session(session_id),
             ),
         }

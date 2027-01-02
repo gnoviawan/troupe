@@ -137,36 +137,6 @@ where
     F: FnOnce() -> Fut,
     Fut: std::future::Future<Output = ()>,
 {
-    import_with(acp, persistence, request, None, cleanup).await
-}
-
-/// Import the fork of the chat `source`, which takes over its place and gets
-/// `title`.
-pub(crate) async fn import_fork<F, Fut>(
-    acp: &Arc<AcpManager>,
-    persistence: &Arc<SessionPersistence>,
-    request: ImportAgentSessionRequest,
-    origin: (&SessionMetadata, String),
-    cleanup: F,
-) -> Result<SessionMetadata, ImportAgentSessionError>
-where
-    F: FnOnce() -> Fut,
-    Fut: std::future::Future<Output = ()>,
-{
-    import_with(acp, persistence, request, Some(origin), cleanup).await
-}
-
-async fn import_with<F, Fut>(
-    acp: &Arc<AcpManager>,
-    persistence: &Arc<SessionPersistence>,
-    request: ImportAgentSessionRequest,
-    origin: Option<(&SessionMetadata, String)>,
-    cleanup: F,
-) -> Result<SessionMetadata, ImportAgentSessionError>
-where
-    F: FnOnce() -> Fut,
-    Fut: std::future::Future<Output = ()>,
-{
     let session_id = request.session_id.trim().to_string();
     // A directory name may end in whitespace on POSIX: only the emptiness check trims.
     let cwd = request.cwd.clone();
@@ -205,6 +175,7 @@ where
         worktree_branch: present(request.worktree_branch),
         ..Default::default()
     };
+    crate::acp::vendor::claude_trust::before_import(&request.agent_id.0, &cwd);
     let registered = persistence
         .register_unfinished_import(registration, created_at, request.title)
         .await
@@ -216,25 +187,16 @@ where
         return Err(ImportAgentSessionError::AlreadyKnown);
     }
 
-    let imported = async {
-        // Before the history: a failed import must not count as a project chat.
-        if let Some((source, title)) = origin {
-            persistence
-                .inherit_from(&session_id, source, Some(title))
-                .await
-                .map_err(|error| ImportAgentSessionError::Persistence(error.to_string()))?;
-        }
-        load_and_close(
-            acp,
-            persistence,
-            &request.agent_id,
-            &session_id,
-            &cwd,
-            updated_at,
-        )
-        .await
-    };
-    match imported.await {
+    match load_and_close(
+        acp,
+        persistence,
+        &request.agent_id,
+        &session_id,
+        &cwd,
+        updated_at,
+    )
+    .await
+    {
         Ok(metadata) => {
             log::info!(
                 "[acp-import] success session_id={log_id} messages={}",

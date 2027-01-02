@@ -35,6 +35,8 @@ mod agent_switch_tests;
 mod quick_chat_switch_tests;
 mod answers;
 #[cfg(test)]
+mod child_requests_tests;
+#[cfg(test)]
 mod answers_tests;
 mod automation_agents;
 #[cfg(test)]
@@ -78,6 +80,8 @@ mod chat_diagrams;
 mod chat_docks;
 #[cfg(test)]
 mod chat_docks_tests;
+#[cfg(test)]
+mod claude_cards_tests;
 mod chat_clips;
 #[cfg(test)]
 mod panel_motion_tests;
@@ -90,6 +94,7 @@ mod chat_selection;
 mod chat_agents_tray;
 mod chat_images;
 mod chat_follows;
+mod chat_fork;
 #[cfg(test)]
 mod chat_follows_tests;
 mod chat_lifecycle;
@@ -97,9 +102,9 @@ mod chat_lifecycle;
 mod chat_lifecycle_tests;
 mod chat_lightbox;
 mod chat_notices;
-mod chat_fork;
+mod codex_reopen;
 #[cfg(test)]
-mod chat_fork_tests;
+mod codex_reopen_tests;
 mod chat_reopen_events;
 #[cfg(test)]
 mod chat_reopen_events_tests;
@@ -144,6 +149,8 @@ mod composer;
 mod composer_accounts;
 #[cfg(test)]
 mod composer_accounts_tests;
+#[cfg(test)]
+mod account_lifecycle_tests;
 mod composer_agents;
 mod composer_attach;
 #[cfg(target_arch = "wasm32")]
@@ -372,6 +379,8 @@ mod codex_limits_tests;
 mod codex_failure;
 #[cfg(test)]
 mod limits_tests;
+#[cfg(test)]
+mod settings_accounts_live_tests;
 mod look;
 mod mcp_card;
 #[cfg(test)]

@@ -20,31 +20,36 @@ const SOURCE: &str = "acp.reopenSelection";
 /// The chats that were opened again, whose model and values no heal changes (`reopenRestores`).
 /// While the restore runs: the options the user set meanwhile, which it leaves alone.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct Reopened(BTreeMap<String, Option<BTreeSet<String>>>);
+pub(crate) struct Reopened {
+    chats: BTreeMap<String, Option<BTreeSet<String>>>,
+    /// The saved mode each keeps where it is stricter (`reopen_mode`).
+    pub(super) modes: BTreeMap<String, super::reopen_mode::KeptMode>,
+}
 
 impl Reopened {
     pub(crate) fn contains(&self, session_id: &str) -> bool {
-        self.0.contains_key(session_id)
+        self.chats.contains_key(session_id)
     }
 
     /// The chat stays on what it runs on.
     pub(crate) fn keep(&mut self, session_id: &str) {
-        self.0.insert(session_id.to_owned(), None);
+        self.chats.insert(session_id.to_owned(), None);
     }
 
     /// The user set an option (`noteUserPick`).
     pub(crate) fn picked(&mut self, session_id: &str, option: &str) {
-        if let Some(Some(picks)) = self.0.get_mut(session_id) {
+        if let Some(Some(picks)) = self.chats.get_mut(session_id) {
             picks.insert(option.to_owned());
         }
     }
 
     pub(crate) fn user_picked(&self, session_id: &str, option: &str) -> bool {
-        matches!(self.0.get(session_id), Some(Some(picks)) if picks.contains(option))
+        matches!(self.chats.get(session_id), Some(Some(picks)) if picks.contains(option))
     }
 
     pub(crate) fn forget(&mut self, session_id: &str) {
-        self.0.remove(session_id);
+        self.chats.remove(session_id);
+        self.modes.remove(session_id);
     }
 }
 
@@ -73,7 +78,7 @@ pub fn shown_picks(models: Option<&Value>, modes: Option<&Value>, options: &[Val
 
 impl State {
     /// `reopenedChatSelection`: the model and scoped values the chat last ran on, or `None` when
-    /// it stored none. The mode is the agent's.
+    /// it stored none. The mode is the agent's, unless the saved one is stricter (`reopen_mode`).
     pub(super) fn reopened_selection(&self, session_id: &str) -> Option<LauncherPicks> {
         let session = self.sessions.get(session_id)?;
         let control = |key: &str| session.rest.get(key).filter(|value| !value.is_null());
@@ -103,10 +108,14 @@ impl State {
                     "Session {session_id} reopened without its last model: the agent no longer offers it; kept the agent's model and values"
                 ),
             ));
+            if self.stricter_kept_mode(&session_id).is_some() {
+                self.book.reopened.chats.insert(session_id.clone(), Some(BTreeSet::new()));
+                return self.start_launcher(session_id, LauncherPicks::default(), LauncherCaller::Reopen(id), fx);
+            }
             self.book.reopened.keep(&session_id);
             return self.finish_open(id, None, fx);
         }
-        self.book.reopened.0.insert(session_id.clone(), Some(BTreeSet::new()));
+        self.book.reopened.chats.insert(session_id.clone(), Some(BTreeSet::new()));
         self.start_launcher(session_id, picks, LauncherCaller::Reopen(id), fx);
     }
 

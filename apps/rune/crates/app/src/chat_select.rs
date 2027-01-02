@@ -225,6 +225,7 @@ pub fn message_sheet(s: &State, t: &'static Tokens, window: (f32, f32), layer: &
             s.close(MESSAGE_SHEET);
             (lenses.edit_message)(s, &session, typed.clone(), tx);
         }));
+        rows.extend(crate::chat_fork::message_row(s, t, &sheet.session, &sheet.message_id));
     }
     if sheet.retry {
         let session = sheet.session.clone();
@@ -232,9 +233,6 @@ pub fn message_sheet(s: &State, t: &'static Tokens, window: (f32, f32), layer: &
             s.close(MESSAGE_SHEET);
             (lenses.retry)(s, &session);
         }));
-    }
-    if sheet.reply {
-        rows.extend(crate::chat_fork::sheet_row(s, t, &sheet.session, Some(&sheet.message_id), MESSAGE_SHEET));
     }
     crate::phone::sheet(MESSAGE_SHEET, sheet.title().to_owned(), s)
         .child(rune::col().w_full().items_stretch().children(rows))

@@ -67,6 +67,8 @@ enum Step {
         sent: Option<String>,
         rest: VecDeque<(String, Value)>,
     },
+    /// A reopened chat's stricter saved mode is out, after all else.
+    KeptMode,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -303,6 +305,12 @@ impl State {
                 }
                 self.launcher_next_value(run, fx);
             }
+            Step::KeptMode => {
+                if let Some(message) = &failure {
+                    warn("mode", message, fx);
+                }
+                self.finish_launcher(run, fx);
+            }
             Step::Values { sent: None, .. } | Step::Readvertising { .. } => {}
         }
     }
@@ -440,7 +448,7 @@ impl State {
             };
             *sent = None;
             let Some((id, value)) = rest.pop_front() else {
-                return self.finish_launcher(run, fx);
+                return self.launcher_kept_mode(run, fx);
             };
             if entry.handled.as_deref() == Some(id.as_str()) {
                 continue;
@@ -450,8 +458,11 @@ impl State {
             let restores = entry.restores();
             let model = entry.picks.model_id.clone().filter(|_| restores);
             let session = self.sessions.get(&session_id);
-            if !open(session) || (model.is_some() && self.current_model(&session_id) != model) {
+            if !open(session) {
                 return self.finish_launcher(run, fx);
+            }
+            if model.is_some() && self.current_model(&session_id) != model {
+                return self.launcher_kept_mode(run, fx);
             }
             let skip = |what: &str, fx: &mut Vec<Effect>| {
                 fx.push(Effect::warn(
@@ -500,6 +511,25 @@ impl State {
                 *sent = Some(id.clone());
             }
             return self.set_config_option(session_id, id, wire, UNSAVED, Some(run), fx);
+        }
+    }
+
+    /// The last step of a reopened chat's restore: its saved mode, where that is stricter.
+    fn launcher_kept_mode(&mut self, run: RunId, fx: &mut Vec<Effect>) {
+        let kept = self.book.launchers.get(&run).filter(|entry| entry.restores()).and_then(|entry| {
+            let (mode, option) = self.stricter_kept_mode(&entry.session_id)?;
+            Some((entry.session_id.clone(), mode, option))
+        });
+        let Some((session_id, mode, option)) = kept else {
+            return self.finish_launcher(run, fx);
+        };
+        if let Some(entry) = self.book.launchers.get_mut(&run) {
+            entry.step = Step::KeptMode;
+        }
+        self.keeping_mode(&session_id, fx);
+        match option {
+            Some(option) => self.set_config_option(session_id, option, json!(mode), UNSAVED, Some(run), fx),
+            None => self.set_mode(session_id, mode, Some(run), fx),
         }
     }
 

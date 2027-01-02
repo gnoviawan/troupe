@@ -245,12 +245,11 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
                 }
             }
         }
-        "load_session" | "resume_session" if fork_session::may_continue(&req.payload) => {
-            fork_session::handle_reopen_or_continue(id, &req.type_, &req.payload, acp, relay).await
+        "load_session" | "resume_session" if codex_reopen::may_continue(&req.payload) => {
+            codex_reopen::handle_reopen_or_continue(id, &req.type_, &req.payload, acp, relay).await
         }
         "load_session" => handle_load_session(id, &req.payload, acp).await,
         "resume_session" => handle_resume_session(id, &req.payload, acp).await,
-        "fork_session" => fork_session::handle_fork_session(id, &req.payload, acp, relay, registry).await,
         "close_session" => handle_close_session(id, &req.payload, acp).await,
         "dispose_ephemeral_session" => {
             handle_dispose_ephemeral_session(id, &req.payload, acp, relay, subscribed_clients).await
@@ -263,6 +262,18 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
             handle_register_discovered_session(id, &req.payload, acp, relay).await
         }
         "import_agent_session" => handle_import_agent_session(id, &req.payload, acp, relay).await,
+        "fork_session" => {
+            super::fork_session::handle_fork_session(
+                id,
+                &req.payload,
+                acp,
+                relay,
+                registry,
+                history_mode,
+                req.command_id.clone(),
+            )
+            .await
+        }
         // Watches (projects, chat-history index, agent roster, project file
         // changes, store keys, project terminal set): the full state now,
         // deltas under a contiguous revision after. A project's file watcher

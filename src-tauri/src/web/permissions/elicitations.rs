@@ -129,13 +129,11 @@ impl ElicitationTickets {
         })
     }
 
-    /// Drop the tickets a turn end or a stop of `session_id` ends: those of
-    /// `agent_id`, or all without one, except async questions.
-    pub fn release_turn(&self, session_id: &str, agent_id: Option<&AgentId>) -> usize {
+    /// Drop the tickets a stop of `agent_id`'s turn in `session_id` ends: all
+    /// but async questions.
+    pub fn release_stopped(&self, session_id: &str, agent_id: &AgentId) -> usize {
         self.release_where(|ticket| {
-            ticket.session_id == session_id
-                && agent_id.is_none_or(|agent| ticket.agent_id == *agent)
-                && !ticket.outlives_turn()
+            ticket.session_id == session_id && ticket.agent_id == *agent_id && !ticket.outlives_turn()
         })
     }
 
@@ -163,6 +161,18 @@ impl ElicitationTickets {
     /// how many.
     pub fn release_agent(&self, agent_id: &AgentId) -> usize {
         self.release_where(|ticket| ticket.agent_id == *agent_id)
+    }
+
+    /// Drop the tickets of `session_id` that end with a turn of `agent_id`
+    /// (of any agent without one). A native subagent's and async questions
+    /// stay.
+    pub fn release_turn(&self, session_id: &str, agent_id: Option<&AgentId>) -> usize {
+        self.release_where(|ticket| {
+            ticket.session_id == session_id
+                && agent_id.is_none_or(|agent_id| ticket.agent_id == *agent_id)
+                && !crate::acp::session::child_requests::outlives_turn(&ticket.request)
+                && !ticket.outlives_turn()
+        })
     }
 
     fn release_where(&self, matches: impl Fn(&ElicitationTicket) -> bool) -> usize {

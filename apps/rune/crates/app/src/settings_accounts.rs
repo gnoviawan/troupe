@@ -562,6 +562,7 @@ impl State {
                         g.error = Some(e.message);
                     }
                 }
+                self.account_list_settled(p);
             }
             AccountsCall::Usage(p) => {
                 let now = self.now;
@@ -691,8 +692,8 @@ impl State {
                             "[settings.Accounts] {} account removed; {moved} projects moved",
                             target.provider.id()
                         );
-                        self.account_removed(&target, reply.as_ref());
                         self.accounts_ui.removing = None;
+                        self.account_removed(&target, reply.as_ref());
                         self.accounts_reload(target.provider);
                         self.toasts.push(
                             self.now,
@@ -1040,8 +1041,9 @@ fn claude_body(
                     ),
             );
         }
-        Some("unavailable") => {
-            return out.child(small(t, "This login has no plan limits to show.".into()));
+        Some("unavailable" | "signed_out") => {
+            let note = rules::claude_usage_note(u).unwrap_or_default();
+            return out.child(small(t, note).key("usage-unavailable"));
         }
         _ => {}
     }
@@ -1134,7 +1136,7 @@ fn account_row(
         .is_some_and(|snap| snap["defaultAccountId"] == json!(id));
     let projects = s.projects_by_account(p).remove(&id).unwrap_or_default();
     let signing = s.accounts_signing_in(&id);
-    let readiness = Readiness::of(account, usage);
+    let readiness = Readiness::of_provider(p, account, usage);
     let (tone, meta) = match p {
         Provider::Claude => rules::claude_status(account, usage, signing, projects.len()),
         _ => rules::other_status(account, usage, &projects),
@@ -1240,6 +1242,9 @@ fn account_row(
     }
     out
 }
+
+#[path = "settings_accounts_live.rs"]
+pub(crate) mod live;
 
 #[path = "settings_accounts_usage.rs"]
 mod usage;

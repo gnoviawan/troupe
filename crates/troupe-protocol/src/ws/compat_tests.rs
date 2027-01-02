@@ -152,7 +152,6 @@ fn a_strict_request_at_its_defaults_has_only_its_first_fields() {
         ),
         plain::<ws::ChatReadMark>(json!({ "sessionId": "s", "seq": 1 })),
         plain::<ws::SteerPromptPayload>(json!({ "agentId": "a", "sessionId": "s" })),
-        plain::<ws::ForkSessionPayload>(json!({ "agentId": "a", "sessionId": "s" })),
         plain::<ws::StoreReadPayload>(json!({ "key": "k" })),
         plain::<ws::StoreWritePayload>(json!({ "key": "k", "value": null })),
         plain::<ws::StoreDeletePayload>(json!({ "key": "k" })),

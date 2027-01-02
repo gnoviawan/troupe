@@ -140,6 +140,7 @@ fn age(service: &ClaudeAgentService, id: &str, minutes: i64) {
     let mut entries = service.usage.entries.lock();
     let read = entries.get_mut(id).unwrap().last.as_mut().unwrap();
     read.attempted_at -= minutes * 60_000;
+    read.probed_at -= minutes * 60_000;
     read.usage.checked_at -= minutes * 60_000;
 }
 

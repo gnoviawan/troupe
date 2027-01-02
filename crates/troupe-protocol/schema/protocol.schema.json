@@ -242,6 +242,7 @@
         "browser_policy_changed",
         "comu_policy_changed",
         "codex_usage_update",
+        "claude_usage_update",
         "automation_changed",
         "automation_resync"
       ],
@@ -1399,43 +1400,6 @@
         }
       },
       "required": ["token", "expiresAtMs"],
-      "type": "object"
-    },
-    "ForkSessionPayload": {
-      "additionalProperties": false,
-      "description": "`fork_session` request payload. The agent must advertise\n`capabilities._meta.troupeSessions.fork`.",
-      "properties": {
-        "afterTurn": {
-          "description": "Keep the history up to and including the turn this user message\nopened (`turn:<turnId>` or `user:seq-<seq>`). Absent: the whole chat.",
-          "type": "string"
-        },
-        "agentId": {
-          "description": "A live agent of the chat's kind.",
-          "type": "string"
-        },
-        "sessionId": {
-          "type": "string"
-        }
-      },
-      "required": ["agentId", "sessionId"],
-      "type": "object"
-    },
-    "ForkSessionReply": {
-      "description": "`fork_session` reply payload.",
-      "properties": {
-        "ownAccount": {
-          "description": "The new chat has an account choice of its own, kept from the source.",
-          "type": "boolean"
-        },
-        "session": {
-          "description": "Its entry in the chat history index."
-        },
-        "sessionId": {
-          "description": "The new chat.",
-          "type": "string"
-        }
-      },
-      "required": ["sessionId", "session", "ownAccount"],
       "type": "object"
     },
     "FsWatchChangeDelta": {
@@ -3777,6 +3741,7 @@
         "question_cancelled",
         "permission_resolved",
         "elicitation_request",
+        "elicitation_cancelled",
         "mcp_install_request",
         "mcp_install_resolved",
         "mcp_registry_changed",

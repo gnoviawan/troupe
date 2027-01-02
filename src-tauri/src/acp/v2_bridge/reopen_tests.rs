@@ -87,3 +87,36 @@ fn a_resumed_session_without_commands_says_so() {
         assert_eq!(told[1..], commands, "{method}");
     }
 }
+
+#[test]
+fn initial_options_get_their_v2_type() {
+    for method in ["session/new", "session/load", "session/resume"] {
+        let mut bridge = opened("other");
+        let open = json!({ "sessionId": "s", "cwd": "/w", "configOptions": [
+            { "configId": "model", "value": "haiku" },
+            { "configId": "fast", "type": "boolean", "value": true },
+        ] });
+        let out = bridge.host_says(request(2, method, open));
+        assert_eq!(
+            out.to_agent[0]["params"]["configOptions"],
+            json!([
+                { "configId": "model", "type": "id", "value": "haiku" },
+                { "configId": "fast", "type": "boolean", "value": true },
+            ]),
+            "{method}"
+        );
+    }
+}
+
+#[test]
+fn notices_and_compaction_pass_when_the_host_asked_for_them() {
+    let mut bridge = opened("other");
+    let asked = json!({ "clientCapabilities": { "session": { "notices": {}, "compaction": {} } } });
+    bridge.host_says(request(2, "initialize", asked));
+    for kind in ["notice", "compaction_update", "compaction_summary_chunk"] {
+        let told = update("s", json!({ "sessionUpdate": kind, "x": 1 }));
+        assert_eq!(bridge.agent_says(told.clone()), [told], "{kind}");
+    }
+    let cursor = update("s", json!({ "sessionUpdate": "cursor_update" }));
+    assert!(bridge.agent_says(cursor).is_empty());
+}

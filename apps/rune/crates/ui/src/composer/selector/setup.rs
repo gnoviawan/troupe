@@ -35,6 +35,33 @@ pub(super) fn sign_in_form<S: 'static>(
     let touch = phone || crate::pointer::coarse();
     let size = if touch { ButtonSize::Touch } else { ButtonSize::Sm };
     let mut out = col().w_full().gap(8.0);
+    // No agent started: the provider Account is signed out. Try again stays for a sign-in
+    // made elsewhere.
+    if let Some(method) = sign.methods.iter().find(|m| m.kind == super::ACCOUNT_KIND) {
+        let (on, again) = (hooks.act.clone(), hooks.act.clone());
+        let act = SelectorAct::SignInMethod { config_id: sign.config_id.clone(), method_id: method.id.clone() };
+        return out
+            .child(
+                Button::new(method.name.clone())
+                    .variant(ButtonVariant::Default)
+                    .size(size)
+                    .disabled(disabled)
+                    .build(t)
+                    .key(format!("{key}-auth-{}", method.id))
+                    .w_full()
+                    .on_press(move |s: &mut S, tx: &mut Tx| on(s, act.clone(), tx)),
+            )
+            .child(
+                Button::new("Try again")
+                    .variant(ButtonVariant::Secondary)
+                    .size(size)
+                    .disabled(disabled)
+                    .build(t)
+                    .key(format!("{key}-auth-retry"))
+                    .w_full()
+                    .on_press(move |s: &mut S, tx: &mut Tx| again(s, retry_act.clone(), tx)),
+            );
+    }
     if let Some(mid) = &sign.signing_in_method {
         let name = sign
             .methods

@@ -139,9 +139,12 @@ pub(crate) async fn relaunch(
     old_agent: Option<&AgentId>,
     label: &str,
 ) -> Result<Relaunch, String> {
-    let mut recipe = acp
-        .launch_recipe(session_id)
-        .ok_or_else(|| "the host has no launch recipe for this chat".to_string())?;
+    let Some(mut recipe) = acp.launch_recipe(session_id) else {
+        if old_agent.is_none() {
+            return crate::acp::limit_recovery::reopen(acp, moving, session_id, label).await;
+        }
+        return Err("the host has no launch recipe for this chat".to_string());
+    };
     // A crew chat moves into its member's home, or its parked folder once
     // the member was let go: the folder it launched in has moved away.
     let crew = crate::crew::reopen_home(&session_id.0, &recipe.cwd).await?;

@@ -2,6 +2,8 @@
 
 use std::collections::HashMap;
 
+use super::child_env;
+
 /// Apply ACP stdio env entries. When the Codex account gate set
 /// [`STRIP_CODEX_API_CREDENTIALS`](crate::acp::codex_agent::STRIP_CODEX_API_CREDENTIALS),
 /// also drop that marker and the Codex credential names from the child,
@@ -25,6 +27,9 @@ pub(super) fn apply_stdio_env(
     // `merge_environment`, so an ACP agent does not receive a literal `$HOME`.
     let expand = expander();
     for env_var in env {
+        if child_env::withheld(env, &env_var.name) {
+            continue;
+        }
         if strip_codex && is_stripped_codex_credential(&env_var.name) {
             continue;
         }
@@ -43,14 +48,13 @@ pub(super) fn apply_stdio_env(
             command.env_remove(name);
         }
     }
+    child_env::scrub(command, env);
 }
 
 /// Fills in the variables of an env value from this process's environment.
 /// Non-Unicode entries are skipped: they cannot be named by a reference.
 pub(crate) fn expander() -> impl Fn(&str) -> String {
-    let base: HashMap<String, String> = std::env::vars_os()
-        .filter_map(|(key, value)| Some((key.to_str()?.to_string(), value.to_str()?.to_string())))
-        .collect();
+    let base: HashMap<String, String> = child_env::expansion_base();
     move |value| {
         crate::pty::env_expand::expand_env_references(value, &base, cfg!(target_os = "windows"))
     }

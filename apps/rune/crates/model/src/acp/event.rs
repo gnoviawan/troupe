@@ -58,6 +58,8 @@ pub enum Event {
     QuestionRequest(QuestionRequestEvent, #[serde(default)] Option<f64>),
     #[serde(rename = "_onQuestionCancelled")]
     QuestionCancelled(QuestionCancelledEvent),
+    #[serde(rename = "_onElicitationCancelled")]
+    ElicitationCancelled(super::child_requests::ElicitationCancelledEvent),
     #[serde(rename = "_onElicitationRequest")]
     ElicitationRequest(ElicitationRequestEvent, #[serde(default)] Option<f64>),
     #[serde(rename = "_onBrowserTicketClosed")]
@@ -308,9 +310,6 @@ pub enum Event {
     /// "Reload this chat": move it onto a new agent process (`reloadAgentChat`).
     #[serde(rename = "reloadChat")]
     ReloadChat(String),
-    /// Copy the chat into a new one, up to the turn of this message or whole.
-    #[serde(rename = "forkChat")]
-    ForkChat(String, #[serde(default)] Option<String>, #[serde(default)] Option<super::fork::Listed>),
     /// Retry of a crashed, stopped or retired chat: reopen it on a new process and send its
     /// last prompt again. The client may pass the wire it built for that prompt
     /// (`retryWireBlocks`); without one, or when the last prompt changed, its blocks go as they are.

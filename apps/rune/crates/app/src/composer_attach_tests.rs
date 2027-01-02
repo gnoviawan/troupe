@@ -279,6 +279,7 @@ fn files_read_by_bytes_follow_add_files_and_toast_each_refusal_once() {
             Attachment::Image { .. } => "image",
             Attachment::FileRef { .. } => "ref",
             Attachment::FileEmbed { .. } => "embed",
+            Attachment::FileBlob { .. } => "blob",
         })
         .collect();
     assert_eq!(kinds, ["image", "embed"]);
@@ -608,6 +609,7 @@ fn a_drop_on_the_composer_keeps_an_image_and_text_and_refuses_the_rest() {
                 "embed"
             }
             Attachment::FileRef { .. } => "ref",
+            Attachment::FileBlob { .. } => "blob",
         })
         .collect();
     assert_eq!(kinds, ["image", "embed"]);

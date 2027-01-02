@@ -422,7 +422,11 @@ pub fn replay_accounts(vector: &Value) -> Result<usize, String> {
             "antigravityLabel" => json!(rules::meters(Provider::Antigravity, Some(&json!({ "status": "ok", "windows": [args[0]] })))[0].label),
             other => return Err(format!("step {index}: no read {other}")),
         };
-        if let Some(problem) = diff(&format!("step {index} result"), &step["result"], &got) {
+        // Rune only: a confirmed Claude login wins over a signed-out usage read
+        // (`Readiness::of_provider`). React still lets the read win.
+        let diverged = (event["action"] == "status" && args[0]["signedIn"] == true && args[1]["status"] == "signed_out")
+            .then(|| json!({ "tone": "ok", "meta": "Max" }));
+        if let Some(problem) = diff(&format!("step {index} result"), diverged.as_ref().unwrap_or(&step["result"]), &got) {
             return Err(problem);
         }
     }

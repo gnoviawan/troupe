@@ -130,8 +130,9 @@ pub(super) struct LoginCode(String);
 impl LoginCode {
     pub(super) fn parse(pasted: &str) -> Option<Self> {
         let code: String = pasted.split_whitespace().collect();
-        let usable =
-            !code.is_empty() && code.len() <= MAX_CODE_CHARS && !code.chars().any(char::is_control);
+        let usable = code.len() <= MAX_CODE_CHARS
+            && !code.chars().any(char::is_control)
+            && has_code_shape(&code);
         usable.then_some(Self(code))
     }
 }
@@ -191,10 +192,31 @@ pub(super) fn keep_tail(output: &mut String, text: &str) {
     output.drain(..cut);
 }
 
-/// Whether the CLI refused a code as cut short. It then waits for another.
-pub(super) fn reports_incomplete_code(output: &str) -> bool {
-    output.contains("Invalid code")
+/// Replies after which the CLI waits for another code. The first is the
+/// wording of older CLIs, the others that of 2.1.355.
+const RETRY_REPLIES: &[&str] = &[
+    "Invalid code",
+    "look like the full code",
+    "including the # in the middle",
+    "looks like a verification code",
+    "a web address, not the code",
+    "That address only works in a browser on this machine",
+];
+
+/// Whether `code` has the `code#state` shape the Claude page shows. A web
+/// address with a fragment has that shape too and is no code.
+fn has_code_shape(code: &str) -> bool {
+    !code.contains("://")
+        && code
+            .split_once('#')
+            .is_some_and(|(code, state)| !code.is_empty() && !state.is_empty())
 }
+
+/// Whether the CLI refused a code and waits for another.
+fn reports_incomplete_code(output: &str) -> bool {
+    RETRY_REPLIES.iter().any(|reply| output.contains(reply))
+}
+
 
 /// What a link session is doing.
 enum Phase {
@@ -433,8 +455,10 @@ impl ClaudeAgentService {
     /// [`Self::cancel_login`], or times out.
     pub async fn start_link_login(&self, id: &str) -> Result<String, String> {
         let dir = self.sign_in_dir(id)?;
-        let Some(mut command) = claude_cli_command(&["auth", "login"], dir.as_deref())? else {
-            return Err("Claude Code CLI is not installed or is not on PATH".to_string());
+        let root = self.install_root.as_deref();
+        let Some(mut command) = claude_cli_command(root, &["auth", "login"], dir.as_deref())?
+        else {
+            return Err(super::cli::CLI_MISSING.to_string());
         };
         command
             .kill_on_drop(true)

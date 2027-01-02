@@ -285,15 +285,17 @@ impl AgentConfig {
         // `node.exe <script>`, prepending the script ahead of the user args.
         // A resolution failure falls back to the legacy PATH/PATHEXT lookup so
         // any real spawn error stays observable.
+        let program = crate::acp::claude_agent::pinned_node(self);
+        let program = program.as_deref().unwrap_or(&self.command);
         let (command, args): (String, Vec<String>) =
-            match crate::pty::manager::resolve_spawn_program(&self.command) {
+            match crate::pty::manager::resolve_spawn_program(program) {
                 Ok(resolved) => {
                     let mut args = resolved.prepend_args;
                     args.extend(self.args.iter().cloned());
                     (resolved.program, args)
                 }
                 Err(_) => (
-                    crate::trackers::git_tracker::resolve_executable(&self.command),
+                    crate::trackers::git_tracker::resolve_executable(program),
                     self.args.clone(),
                 ),
             };

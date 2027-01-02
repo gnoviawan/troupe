@@ -1,252 +1,86 @@
-use serde_json::{Value, json};
+use serde_json::json;
 
-use super::fork::ForkSupport;
-use super::types::SessionStatus;
-use super::{Effect, Env, Event, OpenHistoryRequest, State, step};
-use crate::Ids;
+use super::*;
+use crate::composer::doc::note_token;
+use crate::notes::NoteKind;
 
-struct Counter(u32);
-
-impl Ids for Counter {
-    fn next_id(&mut self) -> String {
-        self.0 += 1;
-        format!("id{}", self.0)
-    }
+fn message(id: &str, role: &str, text: &str) -> ChatMessage {
+    serde_json::from_value(json!({ "id": id, "role": role, "blocks": [{ "type": "text", "text": text }], "streaming": false, "timestamp": 1 })).unwrap()
 }
 
-fn run(state: &mut State, event: Event) -> Vec<Effect> {
-    let mut ids = Counter(0);
-    let mut env = Env { now: 1_000.0, ids: &mut ids, server_history: true };
-    step(state, event, &mut env)
+fn state(ids: &[&str]) -> State {
+    let mut state = State::default();
+    let session = json!({ "id": "s", "agentId": "a", "status": "active", "title": null, "activeTurn": false, "openTurnId": null });
+    state.sessions.insert("s".into(), serde_json::from_value(session).unwrap());
+    state.messages.insert("s".into(), ids.iter().map(|id| message(id, "user", id)).collect());
+    state
 }
 
-fn take(fx: &[Effect], wanted: impl Fn(&Effect) -> bool) -> Effect {
-    fx.iter().find(|e| wanted(e)).cloned().unwrap_or_else(|| panic!("missing effect in {fx:?}"))
-}
-
-fn toast(fx: &[Effect]) -> Option<String> {
-    fx.iter().find_map(|e| match e {
-        Effect::Toast { level, detail, .. } if level == "error" => detail.clone(),
-        _ => None,
-    })
-}
-
-fn caps() -> Value {
-    json!({ "loadSession": true, "sessionCapabilities": { "resume": {} },
-        "_meta": { "troupeSessions": { "codex": true, "read": true, "fork": true, "forkAtTurn": true } } })
-}
-
-fn message(id: &str, role: &str, seq: u32) -> Value {
-    json!({ "id": id, "role": role, "seq": seq, "timestamp": 1, "streaming": false,
-        "blocks": [{ "type": "text", "text": format!("text {seq}") }] })
-}
-
-fn state(status: &str) -> State {
-    let mut value = serde_json::to_value(State::default()).expect("a state");
-    value["sessions"] = json!({ "s1": { "id": "s1", "agentId": "a1", "status": status, "title": null,
-        "activeTurn": false, "openTurnId": null, "lastError": null, "cwd": "/work", "projectId": "p1" } });
-    value["messages"] = json!({ "s1": [
-        message("switch-splice:s0:turn:t0", "user", 0), message("turn:t1", "user", 1),
-        message("r1", "agent", 2), message("turn:t2", "user", 3), message("r2", "agent", 4)] });
-    value["sessionIndex"] = json!([{ "id": "s1", "agentId": "a1", "agentConfigId": "codex", "cwd": "/work", "projectId": "p1" }]);
-    value["agents"] = json!({ "a1": { "id": "a1", "capabilities": caps() } });
-    value["agentStatus"] = json!({ "a1": "connected" });
-    value["configToLiveAgent"] = json!({ "codex\u{0}/work": "a1" });
-    value["agentConfigs"] = json!([{ "id": "codex", "name": "Codex", "command": "codex-acp", "args": [] }]);
-    serde_json::from_value(value).expect("a state")
-}
-
-fn fork(at: Option<&str>) -> Event {
-    Event::ForkChat("s1".into(), at.map(str::to_owned), None)
-}
-
-fn is_fork(e: &Effect) -> bool {
-    matches!(e, Effect::ForkSession { .. })
+fn advertise(state: &mut State, agent: &str, at_message: bool) {
+    state.agents.insert(agent.into(), json!({ "capabilities": { "_meta": { "troupe/fork": { "supported": true, "atMessage": at_message } } } }));
 }
 
 #[test]
-fn only_an_agent_that_forks_offers_it() {
-    let mut s = state("active");
-    assert_eq!(s.fork_support("s1"), ForkSupport { whole: true, at_turn: true });
-    assert!(s.offers_fork_at("s1", "r1"));
-    assert!(!s.offers_fork_at("s1", "switch-splice:s0:turn:t0"), "an earlier session's turn");
-    s.sessions.get_mut("s1").unwrap().active_turn = true;
-    assert!(s.offers_fork_at("s1", "r1") && !s.offers_fork_at("s1", "r2"), "not the running turn");
-    s.agents.insert("a1".into(), json!({ "capabilities": { "loadSession": true } }));
-    assert_eq!(s.fork_support("s1"), ForkSupport::default());
-    assert!(!s.may_continue_fresh("a1"));
+fn the_advertised_capability_decides() {
+    let mut state = state(&["turn:1"]);
+    let claude = Some(CLAUDE_CONFIG_ID);
+    assert_eq!(state.fork_support("s", claude), Some(ForkSupport { at_message: true }));
+    assert_eq!(state.fork_support("s", Some("other")), None);
+
+    state.agents.insert("b".into(), json!({ "capabilities": {} }));
+    state.config_to_live_agent.insert(format!("{CLAUDE_CONFIG_ID}\0/w"), json!("b"));
+    assert_eq!(state.fork_support("s", claude), None, "another agent of its kind cannot");
+
+    advertise(&mut state, "a", false);
+    assert_eq!(state.fork_support("s", claude), Some(ForkSupport { at_message: false }));
+    assert_eq!(state.fork_support("s", None), Some(ForkSupport { at_message: false }));
+
+    state.agent_switches.insert("s".into(), vec![json!({ "toConfigId": "x", "newSessionId": "s2" })]);
+    assert_eq!(state.fork_support("s", claude), None);
 }
 
 #[test]
-fn a_fork_at_a_turn_opens_the_new_chat() {
-    let mut s = state("active");
-    let sent = take(&run(&mut s, fork(Some("r1"))), is_fork);
-    assert!(matches!(&sent, Effect::ForkSession { agent_id, after_turn: Some(t), .. } if agent_id == "a1" && t == "turn:t1"));
-    assert!(s.is_forking("s1"));
-    assert!(run(&mut s, fork(None)).is_empty(), "one fork at a time");
-    let reply = json!({ "sessionId": "s2", "ownAccount": true,
-        "session": { "sessionId": "s2", "projectId": "p1", "stableAgentNamespace": "config:codex", "title": "x (fork)" } });
-    let fx = run(&mut s, Event::AgentCommandDone(sent, reply));
-    take(&fx, |e| matches!(e, Effect::ChatForked { from, session_id, .. } if from == "s1" && session_id == "s2"));
-    assert!(!s.is_forking("s1"));
-    assert!(s.book.own_account_chats.contains("s2"));
+fn a_whole_fork_waits_for_the_turn() {
+    let mut state = state(&[]);
+    assert!(state.fork_blocked_reason("s").is_some());
+    assert_eq!(state.fork_blocked_reason("unopened"), None);
+    state.messages.insert("s".into(), vec![message("turn:1", "user", "hi")]);
+    assert_eq!(state.fork_blocked_reason("s"), None);
+    state.sessions.get_mut("s").unwrap().active_turn = true;
+    assert_eq!(state.fork_blocked_reason("s"), Some(BUSY));
 }
 
 #[test]
-fn a_failed_fork_says_why() {
-    let mut s = state("active");
-    let sent = take(&run(&mut s, fork(None)), is_fork);
-    let fx = run(&mut s, Event::AgentCommandFailed(sent, "nope".into(), Some("unsupported".into())));
-    assert_eq!(toast(&fx).as_deref(), Some("nope"));
-    assert!(!s.is_forking("s1"));
-    assert!(toast(&run(&mut s, fork(Some("gone")))).is_some());
+fn forks_start_before_later_prompts_the_host_holds() {
+    let mut state = state(&["turn:0", "turn:1", "turn:2", "steer:3", "msg-4", "user:seq-5", "turn:6"]);
+    state.book.reconcile.refused.extend(["0".to_owned(), "6".to_owned()]);
+    state.messages.get_mut("s").unwrap()[3].rest.insert("steered".into(), json!(true));
+    let offered: Vec<bool> = ["turn:0", "turn:1", "turn:2", "steer:3", "msg-4", "user:seq-5", "turn:6", "nope"]
+        .iter()
+        .map(|id| state.fork_point("s", id).is_some())
+        .collect();
+    assert_eq!(offered, [false, false, true, false, false, true, false, false]);
 }
 
 #[test]
-fn a_fork_starts_an_agent_when_none_runs() {
-    let mut s = state("closed");
-    s.agent_status.insert("a1".into(), json!("disconnected"));
-    s.config_to_live_agent.clear();
-    let spawn = take(&run(&mut s, fork(None)), |e| matches!(e, Effect::SpawnAgent { .. }));
-    let fx = run(&mut s, Event::AgentCommandDone(spawn, json!({ "agentId": "a2", "capabilities": caps() })));
-    take(&fx, |e| matches!(e, Effect::ForkSession { agent_id, after_turn: None, .. } if agent_id == "a2"));
-}
-
-fn payload(id: &str, messages: Value) -> Value {
-    json!({ "metadata": { "id": id, "agentId": "a1", "agentConfigId": "codex", "cwd": "/work", "projectId": "p1", "lastSeq": 2 },
-        "messages": messages, "toolCalls": [] })
-}
-
-fn read(e: &Effect) -> bool {
-    matches!(e, Effect::ReadSessionPayload { .. } | Effect::ReloadSessionPayload { .. })
-}
-
-/// Answer the calls of an open until its resume.
-fn until_resume(s: &mut State, mut fx: Vec<Effect>, id: &str, body: &Value) -> Effect {
-    for _ in 0..8 {
-        let next = take(&fx, |e| read(e) || matches!(e, Effect::ListHostAgents { .. } | Effect::SpawnAgent { .. } | Effect::ResumeSession { .. }));
-        fx = match next {
-            Effect::ResumeSession { .. } => return next,
-            Effect::ListHostAgents { .. } => {
-                let owner = json!([{ "id": "a1", "configId": "codex", "capabilities": caps(), "ownsSession": [id] }]);
-                run(s, Event::AgentCommandDone(next, owner))
-            }
-            Effect::SpawnAgent { .. } => run(s, Event::AgentCommandDone(next, json!({ "agentId": "a1", "capabilities": caps() }))),
-            _ => run(s, Event::SessionPayloadRead(next, Ok(Some(body.clone())))),
-        };
-    }
-    panic!("no resume: {fx:?}")
-}
-
-fn reopen(s: &mut State) -> Effect {
-    let fx = run(s, Event::OpenHistorySession(OpenHistoryRequest("s1".into(), None, 7)));
-    until_resume(s, fx, "s1", &payload("s1", json!([message("turn:t1", "user", 1), message("r1", "agent", 2)])))
+fn older_history_counts_only_when_it_is_the_chats_own() {
+    let mut state = state(&["turn:1", "turn:2"]);
+    state.book.durable_history.insert("s".into());
+    assert!(state.fork_point("s", "turn:1").is_some());
+    state.messages.get_mut("s").unwrap().insert(0, message("switch-splice:o:turn:9", "user", "old"));
+    assert!(state.fork_point("s", "switch-splice:o:turn:9").is_none());
+    assert!(state.fork_point("s", "turn:1").is_none());
+    assert!(state.fork_point("s", "turn:2").is_some());
 }
 
 #[test]
-fn a_continued_chat_moves_to_its_fresh_session() {
-    let mut s = state("closed");
-    s.book.open_chat_tabs.insert("s1".into());
-    let resume = reopen(&mut s);
-    assert!(s.may_continue_fresh("a1"));
-    run(&mut s, Event::SendPrompt("s1".into(), "queued".into()));
-    let fx = run(&mut s, Event::AgentCommandDone(resume, json!({ "continuedIn": { "newSessionId": "s2", "configId": "codex" } })));
-    let mut next = payload("s2", json!([]));
-    next["metadata"]["continuedFrom"] = json!("s1");
-    let resume = until_resume(&mut s, fx, "s2", &next);
-    assert!(matches!(&resume, Effect::ResumeSession { session_id, .. } if session_id == "s2"));
-    let fx = run(&mut s, Event::AgentCommandDone(resume, json!({})));
-    take(&fx, |e| matches!(e, Effect::RemapChatTab { from, to } if from == "s1" && to == "s2"));
-    take(&fx, |e| matches!(e, Effect::DispatchPrompt { session_id, .. } if session_id == "s2"));
-    take(&fx, |e| matches!(e, Effect::ActionResolved { request: 7, .. }));
-    assert_eq!(s.sessions["s2"].status, SessionStatus::Active);
-    assert!(s.messages["s2"][0].id.ends_with("turn:t1"), "the old transcript stays in front");
-}
-
-#[test]
-fn a_provider_mismatch_offers_a_fork() {
-    let mut s = state("closed");
-    let resume = reopen(&mut s);
-    let fx = run(&mut s, Event::AgentCommandFailed(resume, "Other provider.".into(), Some("ACP_MODEL_PROVIDER_MISMATCH".into())));
-    assert!(!fx.iter().any(|e| matches!(e, Effect::LoadSession { .. })));
-    assert_eq!(s.provider_mismatch("s1"), Some("Other provider."));
-    run(&mut s, Event::MarkResumeFailed("s1".into(), "could not reconnect".into()));
-    assert_eq!(s.provider_mismatch("s1"), Some("Other provider."));
-    let resume = reopen(&mut s);
-    run(&mut s, Event::AgentCommandDone(resume, json!({})));
-    assert_eq!(s.provider_mismatch("s1"), None);
-}
-
-#[test]
-fn a_busy_thread_is_shown_without_a_load() {
-    let mut s = state("closed");
-    let resume = reopen(&mut s);
-    let fx = run(&mut s, Event::AgentCommandFailed(resume, "In use, session not found".into(), Some("ACP_THREAD_ACTIVE_WRITER".into())));
-    assert!(!fx.iter().any(|e| matches!(e, Effect::LoadSession { .. })));
-    assert_eq!(s.sessions["s1"].last_error, Some(Some("Resume failed: In use, session not found".into())));
-    assert_eq!(s.provider_mismatch("s1"), None);
-}
-
-#[test]
-fn only_one_shot_creates_are_marked() {
-    let mut s = state("closed");
-    s.selected_agent_config_id = Some("codex".into());
-    let create = |e: &Effect| matches!(e, Effect::NewSession { .. });
-    let once = take(&run(&mut s, Event::GenerateCommitMessage("/work".into(), "diff".into(), 4)), create);
-    assert!(s.creates_one_shot(&once));
-    let warm = serde_json::from_value(json!({ "createSession": ["a1", "/work", [], "p1", { "ephemeral": true, "backendEphemeral": true }] })).expect("an event");
-    let warm = take(&run(&mut s, warm), create);
-    assert!(!s.creates_one_shot(&warm));
-}
-
-fn continued() -> Value {
-    json!({ "continuedIn": { "newSessionId": "s2", "configId": "codex" } })
-}
-
-#[test]
-fn a_continuation_that_fails_does_not_reopen_the_old_session() {
-    let mut s = state("closed");
-    let resume = reopen(&mut s);
-    let fx = run(&mut s, Event::AgentCommandDone(resume, continued()));
-    let resume = until_resume(&mut s, fx, "s2", &payload("s2", json!([])));
-    let fx = run(&mut s, Event::AgentCommandFailed(resume, "boom".into(), None));
-    assert!(!fx.iter().any(|e| matches!(e, Effect::ResumeSession { .. } | Effect::ListHostAgents { .. })));
-    take(&fx, |e| matches!(e, Effect::ActionRejected { request: Some(7), .. }));
-    assert!(!s.history_opening("s1"));
-}
-
-#[test]
-fn a_retry_sends_its_prompt_to_the_fresh_session() {
-    let mut s = state("closed");
-    let fx = run(&mut s, Event::RetryCrashedSession("s1".into(), None));
-    let resume = until_resume(&mut s, fx, "s1", &payload("s1", json!([message("turn:t1", "user", 1)])));
-    let fx = run(&mut s, Event::AgentCommandDone(resume, continued()));
-    let resume = until_resume(&mut s, fx, "s2", &payload("s2", json!([])));
-    let fx = run(&mut s, Event::AgentCommandDone(resume, json!({})));
-    let sent = take(&fx, |e| matches!(e, Effect::DispatchPrompt { .. }));
-    assert!(matches!(&sent, Effect::DispatchPrompt { session_id, blocks, .. } if session_id == "s2" && blocks[0]["text"] == "text 1"));
-    assert!(s.suppress_queue_flush.is_empty());
-    assert!(!s.is_retrying_crashed("s1") && !s.is_retrying_crashed("s2"));
-}
-
-#[test]
-fn a_chat_only_the_app_lists_can_be_forked() {
-    let mut s = state("closed");
-    assert!(!s.fork_support("other").whole);
-    assert!(s.fork_support_listed("other", || Some("codex".into())).whole);
-    let listed = super::fork::Listed { config_id: Some("codex".into()), cwd: Some("/work".into()), project_id: None };
-    let fx = run(&mut s, Event::ForkChat("other".into(), None, Some(listed)));
-    take(&fx, |e| matches!(e, Effect::ForkSession { agent_id, session_id, .. } if agent_id == "a1" && session_id == "other"));
-}
-
-#[test]
-fn a_reopened_chat_keeps_its_config_for_a_later_fork() {
-    let mut s = state("closed");
-    s.session_index.clear();
-    let resume = reopen(&mut s);
-    run(&mut s, Event::AgentCommandDone(resume, json!({})));
-    s.agents.clear();
-    s.agent_status.clear();
-    s.config_to_live_agent.clear();
-    take(&run(&mut s, fork(None)), |e| matches!(e, Effect::SpawnAgent { .. }));
+fn the_draft_takes_the_text_of_notes_along() {
+    assert_eq!(fork_draft(&message("m", "user", "plain"), &[]), "plain");
+    assert_eq!(fork_draft(&message("m", "user", "# Conversation handoff\n\nsum\n\n---\n\nnext"), &[]), "next");
+    let note = ThreadNote { id: "n1".into(), kind: NoteKind::Excerpt, excerpt: Some("quoted".into()), comment: "why".into(), ..ThreadNote::default() };
+    let typed = format!("see {} and {}", note_token("quoted", "n1"), note_token("gone", "n2"));
+    let draft = parse_display(&fork_draft(&message("m", "user", &typed), &[note]));
+    let pills: Vec<&Pill> = draft.pills().collect();
+    let context = |text: &str| Pill::Context { text: text.into(), language: None };
+    assert_eq!(pills, [&context("quoted\n\nwhy"), &context("gone")]);
 }

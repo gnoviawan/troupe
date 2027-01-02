@@ -15,6 +15,11 @@ use agent_client_protocol::v1::schema::{EnvVariable, McpServer};
 use serde_json::{json, Map, Value};
 
 mod ask;
+pub(crate) mod claude;
+mod claude_payload;
+mod claude_settings;
+mod claude_status;
+pub(crate) mod claude_trust;
 mod codex;
 mod cursor;
 mod grok;

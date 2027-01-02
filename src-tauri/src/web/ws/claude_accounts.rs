@@ -403,6 +403,11 @@ pub(super) async fn handle_remove_claude_account(
                 moved_chats = removed.moved_chat_ids.len(),
                 "Claude account removed over ws"
             );
+            crate::acp::removed_account::retire_agents(
+                acp,
+                crate::acp::removed_account::Provider::Claude,
+                &account,
+            );
             WsReply::ok(id, Some(json!(removed)))
         }
         Err(_) if matches!(service.has_account(&account), Ok(false)) => {

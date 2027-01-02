@@ -55,7 +55,10 @@ fn a_signed_out_account_cannot_be_chosen() {
     assert_eq!(readiness(Provider::Codex, &snap, &none, Some("gone")), Readiness::Unconfirmed);
     assert_eq!(readiness(Provider::Claude, &snap, &none, Some("gone")), Readiness::Ready);
     let signed_out = |id: &str| (id == "a2").then(|| json!({ "status": "signed_out" }));
-    assert_eq!(readiness(Provider::Claude, &snap, &signed_out, Some("a2")), Readiness::SignedOut);
+    assert_eq!(readiness(Provider::Claude, &snap, &signed_out, Some("a2")), Readiness::Ready, "a confirmed Claude login wins");
+    let mut unknown = snap.clone();
+    unknown["accounts"][1]["signedIn"] = Value::Null;
+    assert_eq!(readiness(Provider::Claude, &unknown, &signed_out, Some("a2")), Readiness::SignedOut);
     assert_eq!(readiness(Provider::Codex, &snap, &signed_out, Some("a2")), Readiness::Ready, "Codex reads the account alone");
 }
 

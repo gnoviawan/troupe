@@ -124,7 +124,6 @@ fn permission_request_serializes_request_id() {
         ),
         options: vec![],
         turn_id: None,
-        subagent_id: None,
     };
     let value = serde_json::to_value(&event).unwrap();
     assert_eq!(value["requestId"], "req-7");
@@ -144,7 +143,6 @@ fn permission_request_serializes_turn_id_when_set() {
         ),
         options: vec![],
         turn_id: Some("turn-1".to_string()),
-        subagent_id: None,
     };
     let value = serde_json::to_value(&event).unwrap();
     assert_eq!(value["turnId"], "turn-1");
@@ -158,7 +156,6 @@ fn prompt_complete_serializes_stop_reason_snake_case() {
         stop_reason: StopReason::EndTurn.into(),
         turn_id: None,
         error: None,
-        kept_permissions: Vec::new(),
     };
     let value = serde_json::to_value(&event).unwrap();
     assert_eq!(value["stopReason"], "end_turn");
@@ -234,7 +231,6 @@ fn prompt_complete_serializes_turn_id_when_set() {
         stop_reason: StopReason::EndTurn.into(),
         turn_id: Some("turn-123".to_string()),
         error: None,
-        kept_permissions: Vec::new(),
     };
     let value = serde_json::to_value(&event).unwrap();
     assert_eq!(value["turnId"], "turn-123");

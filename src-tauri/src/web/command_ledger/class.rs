@@ -195,9 +195,9 @@ pub const WS_COMMAND_CLASSES: &[(&str, CommandClass)] = &[
         "import_agent_session",
         CommandClass::command(Replay::Payload),
     ),
+    // The fork carries the commandId, so a resend finds it.
+    ("fork_session", CommandClass::create()),
     ("spawn_agent", CommandClass::create()),
-    // A resend of the same commandId must not fork twice.
-    ("fork_session", CommandClass::command(Replay::Payload)),
     ("list_claude_accounts", CommandClass::read()),
     ("list_claude_usage", CommandClass::read()),
     ("set_default_claude_account", CommandClass::idempotent()),
@@ -423,6 +423,7 @@ pub fn class_of(request_type: &str) -> Option<(&'static str, CommandClass)> {
 fn identifying_fields(request_type: &str) -> &'static [&'static str] {
     match request_type {
         "create_session" => &["agentId", "cwd", "projectId", "kind"],
+        "fork_session" => &["sessionId", "beforeMessageId"],
         "rename_session" => &["sessionId"],
         "spawn_agent" => &[
             "config.name",
@@ -438,7 +439,6 @@ fn identifying_fields(request_type: &str) -> &'static [&'static str] {
         "register_discovered_session" | "import_agent_session" => {
             &["agentId", "sessionId", "cwd", "projectId"]
         }
-        "fork_session" => &["agentId", "sessionId", "afterTurn"],
         "record_agent_switch" => &["sessionId", "fromConfigId", "toConfigId", "newSessionId"],
         "crew_request_edit" | "crew_rule_from_request" => &["requestId"],
         "crew_rule_set_enabled" | "crew_rule_delete" => &["ruleId"],

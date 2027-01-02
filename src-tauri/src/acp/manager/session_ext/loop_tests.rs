@@ -5,6 +5,7 @@ use super::*;
 use crate::acp::agent_session_import::{import_agent_session, ImportAgentSessionRequest};
 use crate::acp::codex_agent::{CodexAgentService, CodexSignInCheck, CODEX_ACP_CONFIG_ID};
 use crate::acp::manager::real_loop_tests::{find_python, SKIP_ENV, TIMEOUT_TEST_LOCK};
+use crate::acp::session_fork::{fork_session, ForkError, ForkRequest};
 use crate::web::prompt_turn::{run_prompt_turn, PromptTurnRequest, TurnOrigin};
 use crate::web::WsRelaySink;
 
@@ -172,16 +173,24 @@ impl Host {
 
     pub async fn fork(
         &self,
-        agent: &AgentId,
         chat: &SessionId,
-        at: ForkAt,
-    ) -> Result<super::fork::Forked, ForkError> {
+        before: Option<&str>,
+    ) -> Result<crate::acp::session_persistence::SessionMetadata, ForkError> {
+        self.fork_if(chat, before, Ok(())).await
+    }
+
+    async fn fork_if(
+        &self,
+        chat: &SessionId,
+        before: Option<&str>,
+        wanted: Result<(), ForkError>,
+    ) -> Result<crate::acp::session_persistence::SessionMetadata, ForkError> {
         let request = ForkRequest {
-            agent_id: agent.clone(),
             session_id: chat.0.clone(),
-            at,
+            before_message_id: before.map(str::to_string),
+            command_id: None,
         };
-        self.acp.fork_chat(request, |_| async {}).await
+        fork_session(&self.acp, &self.store, request, || wanted.clone()).await
     }
 
     pub async fn prompts(&self, chat: &str) -> Vec<String> {
@@ -351,8 +360,8 @@ async fn a_provider_mismatch_is_tagged_and_a_fork_continues() {
     let chat = SessionId("old".into());
     let error = h.resume(&agent, &chat).await.unwrap_err();
     assert_eq!(error, "ACP_MODEL_PROVIDER_MISMATCH: other provider");
-    let forked = h.fork(&agent, &chat, ForkAt::Whole).await.unwrap();
-    assert_eq!(h.prompts(&forked.metadata.session_id).await, ["one"]);
+    let forked = h.fork(&chat, None).await.unwrap();
+    assert_eq!(h.prompts(&forked.session_id).await, ["one"]);
     h.end().await;
 }
 
@@ -442,46 +451,45 @@ async fn an_open_chat_forks_at_a_turn() {
         json!({})
     );
     let caps = json!(h.acp.capabilities(&agent).unwrap());
-    assert_eq!(caps["_meta"][META_KEY]["forkAtTurn"], json!(true));
+    assert_eq!(
+        caps["_meta"]["troupe/fork"],
+        json!({ "supported": true, "atMessage": true })
+    );
     let chat = h.chat(&agent).await;
-    for (turn, words) in [("t1", "one"), ("t2", "two"), ("t3", "three")] {
+    for (turn, words) in [
+        ("t1", "one"),
+        ("t2", "two"),
+        ("t3", "three"),
+        ("t4", "/status"),
+    ] {
         h.say(&agent, &chat, turn, words).await;
     }
-    let forked = h
-        .fork(&agent, &chat, ForkAt::AfterTurn("turn:t2".into()))
-        .await
-        .unwrap()
-        .metadata;
+    let forked = h.fork(&chat, Some("turn:t3")).await.unwrap();
     assert_eq!(h.prompts(&forked.session_id).await, ["one", "two"]);
     assert_eq!(forked.project_id.as_deref(), Some("p1"));
     assert_eq!(forked.cwd, h.cwd());
-    assert!(forked.title.unwrap().ends_with("(fork)"));
+    assert_eq!(forked.model_id.as_deref(), Some("m1"));
     assert_eq!(forked.status, PersistedSessionStatus::Closed);
-    // The open chat was read by another process, and stays open.
+    assert_eq!(h.threads(), 2);
+    // A private process did the work, and the chat stays open.
     let reads = h.sent(READ_METHOD);
-    assert_ne!(reads[0]["pid"], h.sent("session/fork")[0]["pid"]);
+    assert_ne!(reads[0]["pid"], h.sent("session/new")[0]["pid"]);
     assert_eq!(h.acp.owns_session(&agent, chat.clone()).await, Ok(true));
 
-    let whole = h
-        .fork(&agent, &chat, ForkAt::AfterTurn("turn:t3".into()))
-        .await
-        .unwrap()
-        .metadata;
-    assert_eq!(h.prompts(&whole.session_id).await.len(), 3);
+    // Only a local command follows: Codex copies all it stored.
+    let most = h.fork(&chat, Some("turn:t4")).await.unwrap();
+    assert_eq!(h.prompts(&most.session_id).await.len(), 3);
     assert!(h.sent("session/fork")[1]["params"]["cursorId"].is_null());
 
-    // A closed chat is read on the same agent.
+    // A closed chat, whose agent is gone, forks through another of its kind.
     h.acp.close_session(&agent, chat.clone()).await.unwrap();
-    let first = h
-        .fork(&agent, &chat, ForkAt::AfterTurn("turn:t1".into()))
-        .await
-        .unwrap()
-        .metadata;
+    h.acp.kill(&agent).await.unwrap();
+    h.agent("").await;
+    let first = h.fork(&chat, Some("turn:t2")).await.unwrap();
     assert_eq!(h.prompts(&first.session_id).await, ["one"]);
     assert!(matches!(
-        h.fork(&agent, &chat, ForkAt::AfterTurn("turn:nope".into()))
-            .await,
-        Err(ForkError::Refused(_))
+        h.fork(&chat, Some("turn:nope")).await,
+        Err(ForkError::NotFound(_))
     ));
     h.end().await;
 }
@@ -489,20 +497,19 @@ async fn an_open_chat_forks_at_a_turn() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_failed_fork_leaves_nothing() {
     let Some(h) = host().await else { return };
-    let agent = h.agent("empty").await;
+    let agent = h.agent("").await;
     let chat = h.chat(&agent).await;
     h.say(&agent, &chat, "t1", "one").await;
     assert!(matches!(
-        h.fork(&agent, &chat, ForkAt::Whole).await,
-        Err(ForkError::Import(_))
+        h.fork_if(&chat, None, Err(ForkError::Busy("gone"))).await,
+        Err(ForkError::Busy("gone"))
     ));
     assert_eq!(h.threads(), 1);
     assert_eq!(h.store.list_sessions().len(), 1);
     let old = h.agent("old").await;
-    assert!(matches!(
-        h.fork(&old, &chat, ForkAt::Whole).await,
-        Err(ForkError::Refused(_))
-    ));
+    let other = h.chat(&old).await;
+    h.say(&old, &other, "t1", "one").await;
+    assert!(matches!(h.fork(&other, None).await, Err(ForkError::Refused(_))));
     h.end().await;
 }
 
@@ -532,13 +539,9 @@ async fn a_fork_keeps_the_account_of_its_source() {
         .await
         .unwrap();
     h.say(&agent, &chat, "t1", "one").await;
-    let forked = h.fork(&agent, &chat, ForkAt::Whole).await.unwrap();
-    assert!(forked.own_account);
+    let forked = h.fork(&chat, None).await.unwrap();
     let snapshot = accounts.accounts_snapshot().await.unwrap();
-    assert_eq!(
-        snapshot.chat_profiles.get(&forked.metadata.session_id),
-        Some(&work)
-    );
+    assert_eq!(snapshot.chat_profiles.get(&forked.session_id), Some(&work));
     h.end().await;
 }
 
@@ -561,7 +564,7 @@ async fn a_quick_chat_forks_into_its_folder() {
         .unwrap()
         .session_id;
     h.say(&agent, &chat, "t1", "one").await;
-    let forked = h.fork(&agent, &chat, ForkAt::Whole).await.unwrap().metadata;
+    let forked = h.fork(&chat, None).await.unwrap();
     assert_eq!(forked.quick_chat_id, Some(folder));
     assert_eq!(
         forked.kind,

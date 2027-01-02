@@ -34,34 +34,8 @@ fn elicit(id: &str, open: bool, seq: Option<u32>) -> Value {
     json!({ "_onElicitationRequest": [request, seq] })
 }
 
-fn ask(id: &str, child: Option<&str>) -> Value {
-    let mut request = json!({ "agentId": "a1", "sessionId": "s1", "requestId": id, "options": [] });
-    if let Some(child) = child {
-        request["subagentId"] = json!(child);
-    }
-    json!({ "_onPermissionRequest": [request, null] })
-}
-
-fn end(turn: &str, reason: &str, kept: &[&str]) -> Value {
-    let mut event = json!({ "agentId": "a1", "sessionId": "s1", "stopReason": reason, "turnId": turn });
-    if !kept.is_empty() {
-        event["keptPermissions"] = json!(kept);
-    }
-    json!({ "_onPromptComplete": [event, null] })
-}
-
-fn child(id: &str, activity: &str) -> Value {
-    let call = format!("termul-subagent:{id}");
-    let mut record = json!({
-        "id": id, "rootSessionId": "s1", "dispatchToolCallId": call, "source": "acp-rfd",
-        "title": "Explore", "background": false, "activity": activity,
-        "caps": { "stop": null, "transcript": "live", "liveProgress": true, "usage": true },
-    });
-    if activity == "idle" {
-        record["end"] = json!({ "reason": "completed" });
-    }
-    json!({ "_onToolCallUpdate": [{ "agentId": "a1", "sessionId": "s1",
-        "update": { "toolCallId": call, "_meta": { "termul/subagent": record } } }, null] })
+fn end(turn: &str, reason: &str) -> Value {
+    json!({ "_onPromptComplete": [{ "agentId": "a1", "sessionId": "s1", "stopReason": reason, "turnId": turn }, null] })
 }
 
 fn closed() -> Value {
@@ -72,10 +46,6 @@ fn questions(s: &State) -> Vec<&str> {
     s.pending_elicitations.keys().map(String::as_str).collect()
 }
 
-fn approvals(s: &State) -> Vec<&str> {
-    s.pending_permissions.keys().map(String::as_str).collect()
-}
-
 #[test]
 fn an_async_question_outlives_turns_and_goes_with_its_session() {
     let mut s = state();
@@ -84,8 +54,8 @@ fn an_async_question_outlives_turns_and_goes_with_its_session() {
     let saved = serde_json::to_value(&s.pending_elicitations).unwrap();
     assert_eq!(saved["open"]["asyncDelivery"], true);
     assert!(saved["blocking"].get("asyncDelivery").is_none(), "absent when unset");
-    apply(&mut s, end("t1", "end_turn", &[]));
-    apply(&mut s, end("t2", "cancelled", &[]));
+    apply(&mut s, end("t1", "end_turn"));
+    apply(&mut s, end("t2", "cancelled"));
     assert_eq!(questions(&s), ["open"]);
     apply(&mut s, elicit("blocking", false, Some(3)));
     apply(&mut s, closed());
@@ -100,42 +70,14 @@ fn a_refused_answer_brings_an_async_question_back_as_one() {
     s.respond_elicitation("open", "accept".into(), None, &mut fx);
     let Some(super::Effect::Answer(answer)) = fx.pop() else { panic!("an answer") };
     s.on_answer_failed(answer, "no", None, &mut fx);
-    apply(&mut s, end("t1", "end_turn", &[]));
+    apply(&mut s, end("t1", "end_turn"));
     assert_eq!(questions(&s), ["open"]);
-}
-
-#[test]
-fn a_turn_end_keeps_the_approvals_it_names() {
-    let mut s = state();
-    apply(&mut s, ask("own", None));
-    apply(&mut s, ask("kid", Some("c1")));
-    apply(&mut s, ask("dropped", Some("c2")));
-    apply(&mut s, end("t1", "end_turn", &["kid"]));
-    assert_eq!(approvals(&s), ["kid"]);
-    apply(&mut s, end("t2", "cancelled", &[]));
-    assert!(approvals(&s).is_empty());
-}
-
-#[test]
-fn a_childs_approvals_go_when_it_stops_working() {
-    for over in ["idle", "unknown"] {
-        let mut s = state();
-        apply(&mut s, ask("own", None));
-        apply(&mut s, ask("one", Some("c1")));
-        apply(&mut s, ask("two", Some("c2")));
-        apply(&mut s, child("c1", "requires_action"));
-        assert_eq!(approvals(&s).len(), 3);
-        apply(&mut s, child("c1", over));
-        assert_eq!(approvals(&s), ["own", "two"], "{over}");
-        apply(&mut s, closed());
-        assert!(approvals(&s).is_empty());
-    }
 }
 
 #[test]
 fn a_replay_does_not_bring_back_an_async_question_the_host_left_out() {
     let mut s = state();
-    s.note_listed_prompts("s1", 10);
+    s.note_listed_requests("s1", 10);
     apply(&mut s, elicit("listed", true, None));
     apply(&mut s, elicit("over", true, Some(8)));
     apply(&mut s, elicit("listed", true, Some(9)));

@@ -77,7 +77,7 @@ pub enum Request {
     KillTerminal { terminal_id: String },
     /// A chat tab's Reload this chat.
     ReloadChat { session_id: String },
-    /// A chat tab's Fork this chat.
+    /// A chat tab's Fork chat.
     ForkChat { session_id: String },
     /// A chat tab's Open in new window.
     PopOutChat { session_id: String },

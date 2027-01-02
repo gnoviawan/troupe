@@ -72,8 +72,8 @@
 //! `RequestPermissionOutcome::Cancelled`, which the agent treats as denial (the
 //! tool call does not execute).
 
+mod child_tickets;
 mod elicitations;
-mod kept;
 mod mcp_installs;
 mod questions;
 mod tombstones;
@@ -93,7 +93,6 @@ use crate::web::sink::ClientId;
 use crate::web::store::unix_ms;
 
 pub use elicitations::ElicitationTickets;
-pub use kept::kept_permissions;
 pub use mcp_installs::McpInstallTickets;
 pub use questions::{QuestionRendezvous, QuestionRespondError, QuestionRespondOutcome};
 pub use tombstones::RESOLVED_TOMBSTONE_CAPACITY;
@@ -204,8 +203,6 @@ struct State {
     /// `session_id → the latest turn ids released by a turn end`, newest
     /// last. A request of one of these turns is never registered.
     ended_turns: HashMap<String, VecDeque<String>>,
-    /// Requests that outlived their turn.
-    kept: kept::Kept,
 }
 
 impl State {
@@ -473,7 +470,9 @@ impl PermissionRendezvous {
         }
         self.insert(
             field("sessionId").unwrap_or_default().to_string(),
-            field("turnId").filter(|turn_id| !turn_id.is_empty()),
+            field("turnId")
+                .filter(|turn_id| !turn_id.is_empty())
+                .filter(|_| !crate::acp::session::child_requests::outlives_turn(payload)),
             QueuedTicket {
                 request_id: request_id.to_string(),
                 agent_id: AgentId(field("agentId").unwrap_or("unknown").to_string()),
@@ -520,10 +519,7 @@ impl PermissionRendezvous {
             return;
         }
         let mut state = self.state.lock();
-        if turn_id.is_some_and(|turn_id| state.turn_ended(&session_id, turn_id))
-            && (!state.kept.holds(&ticket.request_id)
-                || self.resolved.lock().contains(&ticket.request_id))
-        {
+        if turn_id.is_some_and(|turn_id| state.turn_ended(&session_id, turn_id)) {
             warn!(
                 "[permissions] dropping a permission_request of an already-ended turn (session {})",
                 crate::logging::redact_session_id(&session_id)
@@ -748,10 +744,7 @@ impl PermissionRendezvous {
     ) -> usize {
         let mut state = self.state.lock();
         state.end_turn(session_id, turn_id);
-        let released = match agent_id {
-            Some(agent_id) => state.release_agent_session(session_id, agent_id),
-            None => state.release_session(session_id),
-        };
+        let released = state.release_turn_scoped(session_id, agent_id);
         let mut resolved = self.resolved.lock();
         for id in &released {
             resolved.record(id);

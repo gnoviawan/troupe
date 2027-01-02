@@ -171,9 +171,6 @@ impl State {
     pub(crate) fn end_opens_for_host_switch(&mut self) {
         // The tabs that asked go with the old window: no toast and no failed restore for them.
         self.session.chat.restore.forget_opens();
-        for toast in std::mem::take(&mut self.session.chat.lifecycle.fork_toasts).into_values() {
-            self.toasts.dismiss(toast);
-        }
         self.acp_step(Event::EndHistoryOpens("The computer was changed".into()));
     }
 }

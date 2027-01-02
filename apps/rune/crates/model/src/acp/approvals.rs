@@ -33,9 +33,6 @@ pub struct PendingPermission {
     pub options: Value,
     /// The call the request is about, clamped; `null` when it could not be kept.
     pub tool_call: Option<Object>,
-    /// The native subagent that asks (`outliving`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub subagent_id: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -103,6 +100,7 @@ pub struct PermissionRequestEvent {
     pub options: Value,
     #[serde(rename = "_meta", default)]
     pub meta: Option<Value>,
+    /// The native subagent this request belongs to (`child_requests`).
     #[serde(default)]
     pub subagent_id: Option<String>,
 }
@@ -122,6 +120,9 @@ pub struct QuestionRequestEvent {
     pub allow_free_text: Option<bool>,
     #[serde(default)]
     pub multi_select: Option<bool>,
+    /// The native subagent this request belongs to (`child_requests`).
+    #[serde(default)]
+    pub subagent_id: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -156,6 +157,9 @@ pub struct ElicitationRequestEvent {
     pub allow_other: Option<bool>,
     #[serde(default)]
     pub async_delivery: bool,
+    /// The native subagent this request belongs to (`child_requests`).
+    #[serde(default)]
+    pub subagent_id: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -254,7 +258,6 @@ impl State {
         let Some(record) = record else {
             return;
         };
-        self.end_child_prompts(session_id, &record, fx);
         let (true, SubagentState::Idle { .. }, Some(agent)) = (
             record.source == "orchestrated",
             &record.state,
@@ -286,6 +289,10 @@ impl State {
         if self.book.history_covered(&event.session_id, event_seq) {
             return;
         }
+        let child = event.subagent_id.as_deref();
+        if !self.admit_child_request(&event.session_id, &event.request_id, child, event_seq) {
+            return;
+        }
         if let Some(ticket) = browser_ticket(&event) {
             self.on_browser_consent_ticket(ticket, fx);
             return;
@@ -312,7 +319,6 @@ impl State {
                 session_id: event.session_id,
                 options: event.options,
                 tool_call,
-                subagent_id: event.subagent_id,
             },
         );
     }
@@ -361,6 +367,10 @@ impl State {
         if self.book.history_covered(&event.session_id, event_seq) {
             return;
         }
+        let child = event.subagent_id.as_deref();
+        if !self.admit_child_request(&event.session_id, &event.question_id, child, event_seq) {
+            return;
+        }
         let asked = Err("Error: The ACP agent asked an interactive question".to_owned());
         if self.settle_collector(&event.session_id, asked)
             || self.pending_questions.contains_key(&event.question_id)
@@ -383,11 +393,13 @@ impl State {
 
     pub(crate) fn on_permission_resolved(&mut self, event: PermissionResolvedEvent) {
         self.note_request_closed(&event.request_id);
+        self.forget_child_request(&event.request_id);
         self.pending_permissions.remove(&event.request_id);
     }
 
     pub(crate) fn on_question_cancelled(&mut self, event: QuestionCancelledEvent) {
         self.note_request_closed(&event.question_id);
+        self.forget_child_request(&event.question_id);
         self.pending_questions.remove(&event.question_id);
     }
 
@@ -400,6 +412,10 @@ impl State {
             return;
         }
         if event.async_delivery && self.listed_before(&event.session_id, event_seq) {
+            return;
+        }
+        let child = event.subagent_id.as_deref();
+        if !self.admit_child_request(&event.session_id, &event.request_id, child, event_seq) {
             return;
         }
         let asked = Err("Error: The ACP agent requested more information".to_owned());

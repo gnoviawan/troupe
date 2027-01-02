@@ -39,6 +39,7 @@ mod ring_replay;
 mod session_log;
 mod steer_hold;
 pub use steer_hold::SteerHold;
+mod child_tickets;
 mod tickets;
 mod watch_bridge;
 

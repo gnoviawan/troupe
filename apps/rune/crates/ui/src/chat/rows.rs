@@ -28,8 +28,9 @@ pub(super) fn build<S: 'static>(ctx: &Ctx<S>, s: &S, r: &Row, n: usize) -> El {
             }
             scan_message(ctx, m);
             let steered = is_steered(m);
-            let inputs = ("user", stamp(ctx, s, *i), last, steered, Shown::of(ctx, s, &m.id));
-            cached_row(ctx, &r.key, inputs, || user(ctx, s, &m.id, &message_text(m), &m.blocks, last, steered))
+            let fork = super::fork::offered(ctx, s, *i, m);
+            let inputs = ("user", stamp(ctx, s, *i), last, steered, fork, Shown::of(ctx, s, &m.id));
+            cached_row(ctx, &r.key, inputs, || user(ctx, s, &m.id, &message_text(m), &m.blocks, last, steered, fork))
         }),
         RowKind::Reply { index, tail, turn } => messages.get(*index).map(|m| {
             scan_message(ctx, m);
@@ -38,18 +39,18 @@ pub(super) fn build<S: 'static>(ctx: &Ctx<S>, s: &S, r: &Row, n: usize) -> El {
             let tail = *tail && !m.streaming;
             // The tail's Copy takes the whole turn's text, so its version holds the turn's stamps.
             let turn_stamps: Vec<u64> = if tail { turn.iter().filter(|&&i| i < messages.len()).map(|&i| stamp(ctx, s, i)).collect() } else { Vec::new() };
-            let fork = if tail { super::fork::Offer::at(ctx, s, *index) } else { super::fork::Offer::None };
-            let inputs = ("reply", stamp(ctx, s, *index), streaming, tail, last, retry, fork, turn_stamps, Shown::of(ctx, s, &m.id));
+            let inputs = ("reply", stamp(ctx, s, *index), streaming, tail, last, retry, turn_stamps, Shown::of(ctx, s, &m.id));
             cached_row(ctx, &r.key, inputs, || {
                 let words = message_text(m);
                 // The tail's Copy takes the whole turn's text (`agentCopyText = turnText ?? text`).
                 let copy = turn_text(messages, turn).unwrap_or_else(|| words.clone());
-                reply(ctx, s, m, &words, &copy, streaming, tail, last, retry, fork)
+                reply(ctx, s, m, &words, &copy, streaming, tail, last, retry)
             })
         }),
         RowKind::Activity(a) => Some(activity(ctx, s, &r.key, a)),
         RowKind::Switch(i) => ctx.switches(s).get(*i).map(|record| super::switch::separator(ctx, s, &r.key, record)),
         RowKind::Worktree => (ctx.lenses.worktree_card)(s, ctx.t, &ctx.session),
+        RowKind::Trace(i) => ctx.tools(s).get(*i).and_then(model::acp::tool_extras::parse).map(|trace| super::trace::row_of(ctx, s, &r.key, &trace)),
     };
     // Rows pad inside rather than gap: virtual rows measure each row's own box.
     let mut out = col().w_full().child(body.unwrap_or_else(el));
@@ -133,7 +134,7 @@ enum Second {
 /// and on the phone `⋯`, which opens the actions sheet. Hover reveals the row unless it is
 /// pinned (the last message); the phone, which has no hover, always shows it with 44 px
 /// targets (`touchSlots`).
-fn actions<S: 'static>(ctx: &Ctx<S>, id: &str, text: String, second: Second, pinned: bool, fork: Option<El>, more: Option<MessageSheet>) -> El {
+fn actions<S: 'static>(ctx: &Ctx<S>, id: &str, text: String, second: Second, fork: Option<El>, pinned: bool, more: Option<MessageSheet>) -> El {
     let t = ctx.t;
     let size = if ctx.phone { IconActionSize::Default } else { IconActionSize::Sm };
     let user = matches!(second, Second::Edit(_));
@@ -228,7 +229,8 @@ pub(crate) fn is_steered(m: &model::acp::types::ChatMessage) -> bool {
 
 /// The user's turn: its attachments, then a tinted bubble at the end of the row,
 /// `max-w-[85%]`, with its actions.
-fn user<S: 'static>(ctx: &Ctx<S>, s: &S, id: &str, words: &str, blocks: &[serde_json::Value], last: bool, steered: bool) -> El {
+#[allow(clippy::too_many_arguments)]
+fn user<S: 'static>(ctx: &Ctx<S>, s: &S, id: &str, words: &str, blocks: &[serde_json::Value], last: bool, steered: bool, fork: Option<bool>) -> El {
     // Edit keeps the raw token text, so the composer re-seeds with its chips inline.
     let edit = if words.is_empty() { Second::None } else { Second::Edit(words.to_owned()) };
     let copy = crate::composer::wire::copy_text(words);
@@ -264,7 +266,8 @@ fn user<S: 'static>(ctx: &Ctx<S>, s: &S, id: &str, words: &str, blocks: &[serde_
     if !words.is_empty() {
         content = content.child(bubble);
     }
-    let content = content.child(actions(ctx, id, copy, edit, last, None, sheet.clone()));
+    let fork = fork.filter(|_| !words.is_empty()).and_then(|busy| super::fork::button(ctx, s, id, busy));
+    let content = content.child(actions(ctx, id, copy, edit, fork, last, sheet.clone()));
     let mut out = col().w_full().py(8.0).items_end().hover_group().child(long_press(ctx, content, sheet));
     if let Some(hint) = select_hint(ctx, s, id, true) {
         out = out.child(hint);
@@ -276,7 +279,7 @@ fn user<S: 'static>(ctx: &Ctx<S>, s: &S, id: &str, words: &str, blocks: &[serde_
 /// A visible reply: its prose in a ghost bubble, then the turn's actions on its tail, shown
 /// at rest only on the last row.
 #[allow(clippy::too_many_arguments)]
-fn reply<S: 'static>(ctx: &Ctx<S>, s: &S, m: &model::acp::types::ChatMessage, words: &str, copy: &str, streaming: bool, tail: bool, pinned: bool, retry: bool, fork: super::fork::Offer) -> El {
+fn reply<S: 'static>(ctx: &Ctx<S>, s: &S, m: &model::acp::types::ChatMessage, words: &str, copy: &str, streaming: bool, tail: bool, pinned: bool, retry: bool) -> El {
     let id = m.id.as_str();
     let prose = markdown::reply_prose(ctx.t, &format!("md-{id}"), words, streaming, &ctx.hooks.for_message(id));
     let mut content = col().key(message_key(id)).w_full().min_w(0.0).gap(4.0).child(prose);
@@ -297,7 +300,7 @@ fn reply<S: 'static>(ctx: &Ctx<S>, s: &S, m: &model::acp::types::ChatMessage, wo
         .and_then(|sheet| phone_sheet(ctx, s, sheet));
     if tail {
         let second = if retry { Second::Retry } else { Second::None };
-        content = content.child(actions(ctx, id, copy.to_owned(), second, pinned, fork.button(ctx, id), sheet.clone()));
+        content = content.child(actions(ctx, id, copy.to_owned(), second, None, pinned, sheet.clone()));
     }
     let mut out = col().w_full().py(8.0).hover_group().child(long_press(ctx, content, sheet));
     if let Some(hint) = select_hint(ctx, s, id, tail) {
@@ -617,7 +620,7 @@ pub(super) fn enter_ids_of(rows: &[Row], messages: &[model::acp::types::ChatMess
         match &row.kind {
             RowKind::User(i) | RowKind::Reply { index: i, .. } => out.extend(messages.get(*i).map(|m| m.id.clone())),
             RowKind::Activity(a) => out.extend(a.items.iter().filter_map(|item| item_id(messages, tools, item))),
-            RowKind::Switch(_) | RowKind::Worktree => {}
+            RowKind::Switch(_) | RowKind::Worktree | RowKind::Trace(_) => {}
         }
     }
     out
@@ -689,7 +692,7 @@ pub(super) fn tool_card<S: 'static>(ctx: &Ctx<S>, s: &S, tool: &model::acp::type
         clips,
         ring: reader.ring_of(&key, now),
     };
-    tool_call::card(ctx.t, &key, tool, shown, actions)
+    tool_call::card_in(ctx.t, &key, tool, shown, actions, Some(&ctx.hooks))
 }
 
 #[cfg(test)]

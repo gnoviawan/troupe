@@ -365,13 +365,8 @@ fn rfd_sequence_reports_one_card_per_subagent_on_its_chat() {
         .collect();
     assert_eq!(
         routed.iter().map(Vec::len).collect::<Vec<_>>(),
-        [1, 1, 0, 1, 1, 1, 2],
-        "the launch prompt lands once; everything else lands once, and the end closes the child's open call"
-    );
-    assert_eq!(
-        record_of(&routed[1][0])["prompt"],
-        "Run the e2e suite",
-        "the launch prompt is the record's"
+        [1, 0, 1, 1, 1, 1, 2],
+        "the launch prompt lands once as the task; everything else lands once, and the end closes the child's open call"
     );
 
     let card = routed[0].remove(0);
@@ -403,6 +398,11 @@ fn rfd_sequence_reports_one_card_per_subagent_on_its_chat() {
     assert_eq!(call.tool_call_id.0.as_ref(), "termul-subagent:sess-child");
     assert_eq!(call.title, "e2e agent");
     assert_eq!(call.status, ToolCallStatus::InProgress);
+
+    assert_eq!(
+        record_of(&routed[2].remove(0))["prompt"],
+        "Run the e2e suite"
+    );
 
     let child_call = routed[3].remove(0);
     assert_eq!(child_call["sessionId"], ROOT);
@@ -637,12 +637,12 @@ fn a_nested_rfd_reply_lands_on_the_nested_card() {
         "termul-subagent:sess-grandchild"
     );
     let prompt = rfd_message(GRANDCHILD, "toolu_send", CHILD, GRANDCHILD, "keep going");
-    let noted = single(route_session_update(&state, &prompt, 4));
+    let task = single(route_session_update(&state, &prompt, 4));
     assert!(
-        noted["update"].get("content").is_none(),
+        task["update"].get("content").is_none(),
         "a parent's message to its child is not a reply"
     );
-    assert_eq!(record_of(&noted)["prompt"], "keep going");
+    assert_eq!(record_of(&task)["prompt"], "keep going");
 }
 
 /// A SubagentHandback report as the adapter's `linkedSessionMessages` sends
@@ -1411,4 +1411,72 @@ fn a_codex_failed_turn_ends_failed_with_its_message() {
         record["end"],
         json!({ "reason": "failed", "error": "Subagent work failed" })
     );
+}
+
+mod claude_standalone {
+    use super::super as manager;
+    use std::collections::HashMap;
+    use std::path::Path;
+
+    use manager::gates::{is_claude_agent_acp, AgentRuntimeProfile};
+    use crate::acp::claude_agent::bundled::{StandaloneRecord, STANDALONE_RECORD};
+    use crate::acp::config::AgentConfig;
+
+    fn config(command: &str) -> AgentConfig {
+        AgentConfig {
+            config_id: Some("custom".to_string()),
+            name: "Claude".to_string(),
+            command: command.to_string(),
+            args: Vec::new(),
+            env: HashMap::new(),
+            allow_terminal: false,
+        }
+    }
+
+    fn installed(dir: &Path, version: &str) -> AgentConfig {
+        let record = StandaloneRecord {
+            version: version.to_string(),
+            command: "claude-agent-acp".to_string(),
+            sha256: "a".repeat(64),
+        };
+        std::fs::write(
+            dir.join(STANDALONE_RECORD),
+            serde_json::to_vec(&record).unwrap(),
+        )
+        .unwrap();
+        config(dir.join("claude-agent-acp").to_str().unwrap())
+    }
+
+    #[test]
+    fn the_standalone_executable_is_a_claude_agent() {
+        for command in [
+            "/state/acp-registry-binaries/claude-acp/claude-agent-acp",
+            r"C:\state\claude-acp\claude-agent-acp.exe",
+            "claude-agent-acp",
+        ] {
+            assert!(is_claude_agent_acp(&config(command)), "{command}");
+            assert!(AgentRuntimeProfile::resolve(&config(command)).takes_ask_rules);
+        }
+        assert!(!is_claude_agent_acp(&config("/usr/bin/codex-acp")));
+    }
+
+    #[test]
+    fn native_subagents_follow_the_recorded_standalone_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let gated = |version: &str| {
+            AgentRuntimeProfile::resolve(&installed(dir.path(), version)).native_subagents
+        };
+        assert!(gated("0.120.1"));
+        assert!(!gated("0.70.0"));
+        assert!(!gated("1.0.0"));
+        assert!(!gated("0.121.0-beta.1"));
+    }
+
+    #[test]
+    fn a_standalone_executable_without_a_record_keeps_the_legacy_form() {
+        let dir = tempfile::tempdir().unwrap();
+        let command = dir.path().join("claude-agent-acp");
+        let profile = AgentRuntimeProfile::resolve(&config(command.to_str().unwrap()));
+        assert!(!profile.native_subagents);
+    }
 }

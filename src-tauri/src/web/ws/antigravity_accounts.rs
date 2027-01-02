@@ -424,6 +424,11 @@ pub(super) async fn handle_remove_antigravity_account(
                 chats = moved.moved_chat_ids.len(),
                 "Antigravity profile removed over ws"
             );
+            crate::acp::removed_account::retire_agents(
+                acp,
+                crate::acp::removed_account::Provider::Antigravity,
+                &profile_id,
+            );
             WsReply::ok(
                 id,
                 Some(json!({

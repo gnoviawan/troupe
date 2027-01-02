@@ -56,7 +56,7 @@ pub(crate) fn agent_ref_data(s: &State, agent_id: &str, name: Option<&str>) -> A
 
 /// `selectAgentIdentity`: the config a live agent was started from, by its reuse key, else by
 /// a chat index row it runs.
-fn live_config_id(s: &State, agent_id: &str) -> Option<String> {
+pub(crate) fn live_config_id(s: &State, agent_id: &str) -> Option<String> {
     if agent_id.is_empty() {
         return None;
     }

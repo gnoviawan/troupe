@@ -146,7 +146,7 @@ fn mark_retried(mut command: Effect) -> Effect {
 /// `isAuthRetriableSessionError`: a failure `classifySetupError` files
 /// under `auth`.
 pub(crate) fn is_auth_retriable(error: &HostError) -> bool {
-    if super::fork::is_explained(error) {
+    if super::codex_reopen::is_explained(error) {
         return false;
     }
     setup_category(error, None) == SetupCategory::Auth

@@ -124,6 +124,7 @@ pub(crate) struct HistoryBook {
     /// Opens redirected to their continuation, answered once its queue
     /// flushed.
     pub(crate) redirected: Vec<OpenId>,
+    pub(super) accounts: super::account_scope::AccountScope,
 }
 
 impl HistoryBook {
@@ -369,7 +370,6 @@ impl State {
         // Without its walk, an open does not go on when the one it was redirected to fails.
         self.book.history.walks.clear();
         self.book.switch.not_followed.clear();
-        self.book.forks.forget_runs();
         let ids: Vec<OpenId> = self.book.history.opens.keys().copied().collect();
         for id in ids {
             let Some(session_id) = self.open_of(id).map(|open| open.session_id.clone()) else {
@@ -393,6 +393,7 @@ impl State {
             return;
         };
         let text = error_text(error);
+        self.note_reopen_failure(&session_id, error);
         if let Some(session) = self.sessions.get_mut(&session_id) {
             let shown = if error.is(&SIGNED_OUT) {
                 SIGNED_OUT
@@ -563,6 +564,12 @@ impl State {
             ));
             return fx.push(Effect::ReadAgentConfigs { open: id });
         }
+        if !owner_connected
+            && let (Some(config_id), Some(_)) = (text(&meta, "agentConfigId"), text(&meta, "cwd"))
+            && self.hold_for_accounts(id, &open.session_id, &config_id, fx)
+        {
+            return;
+        }
         if open.turn_live && !owner_connected {
             fx.push(Effect::warn(
                 SOURCE,
@@ -594,11 +601,7 @@ impl State {
         match (owner_connected, config_id, cwd) {
             (false, Some(config_id), Some(cwd)) => {
                 // `readReuseScope`: a chat with its own Account gets an agent keyed to it.
-                let scope = self
-                    .book
-                    .own_account_chats
-                    .contains(&open.session_id)
-                    .then(|| open.session_id.clone());
+                let scope = self.reopen_scope(&config_id, &open.session_id);
                 let options = EnsureOptions {
                     silent: true,
                     surface_definite: true,
@@ -876,7 +879,6 @@ impl State {
         if self.follow_continuation(*id, reply, fx) {
             return;
         }
-        self.note_reopened_config(&open.session_id, &open.live_agent, &open.payload);
         let session_id = open.session_id.clone();
         if let (Some(baseline), Some(session)) =
             (&open.baseline, self.sessions.get_mut(&session_id))
@@ -902,7 +904,9 @@ impl State {
             super::turn::finalize_streaming(self.messages.get_mut(&session_id));
         }
         self.end_reopen(*id, open.keep_error, fx);
-        match open.selection {
+        self.note_kept_mode(&session_id, reply);
+        let kept_only = || self.stricter_kept_mode(&session_id).map(|_| Default::default());
+        match open.selection.or_else(kept_only) {
             Some(picks) => self.restore_reopened(*id, session_id, picks, fx),
             None => self.finish_open(*id, None, fx),
         }
@@ -954,11 +958,10 @@ impl State {
             return self.attach_live_turn(id, (open.turn_live && !open.ended) || open.begun.is_some(), fx);
         }
         let session_id = open.session_id.clone();
-        if super::fork::is_explained(&error) {
+        if super::codex_reopen::is_explained(&error) {
             if matches!(command, Effect::LoadSession { .. }) {
                 self.restore_history_transcript(&session_id, &open.payload, open.head_anchored, fx);
             }
-            self.note_reopened_config(&session_id, &open.live_agent, &open.payload);
             self.fail_open(id, &error, fx);
             return self.note_explained_refusal(&session_id, &error);
         }

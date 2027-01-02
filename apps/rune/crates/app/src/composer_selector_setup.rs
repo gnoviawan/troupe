@@ -533,6 +533,9 @@ impl State {
         method_id: &str,
         input: Option<Value>,
     ) {
+        if self.claude_sign_in_picker(host, config_id, method_id) {
+            return;
+        }
         let cwd = self.selector_ctx(host).cwd;
         let project = self.project_of(host);
         let Some(agent_id) = self
@@ -714,6 +717,9 @@ impl State {
         cwd: &str,
         draft: &'a Draft,
     ) -> Option<SignInView<'a>> {
+        if let Some(view) = self.claude_sign_in_view(config_id, name, cwd, draft) {
+            return Some(view);
+        }
         let project = self.project_of(host);
         let live = self.session.chat.acp.live_agent_for(config_id, cwd, project.as_deref());
         // The host refused to start the agent: its account signs in outside the picker.

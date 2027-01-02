@@ -85,7 +85,7 @@ pub struct Slots<'a> {
     pub terminal_closing: &'a dyn Fn(&str) -> bool,
     /// Why a chat's Reload this chat is unavailable, or None when enabled.
     pub reload_blocked: &'a dyn Fn(&str) -> Option<String>,
-    /// Whether a chat's menu offers Fork this chat.
+    /// Whether a chat's menu offers Fork chat.
     pub can_fork: &'a dyn Fn(&str) -> bool,
     /// The app can open a chat in a window of its own.
     pub pop_out: bool,

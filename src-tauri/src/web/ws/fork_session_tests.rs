@@ -1,53 +1,96 @@
+use super::super::commands::execute_request;
+use super::super::tests::{test_env, test_outbound};
 use super::*;
-use crate::web::ws::protocol_fixture_tests::assert_refusal;
+use crate::acp::claude_limit::real_loop_tests::PROJECT;
+use crate::acp::session_fork::tests::{chat, host, requests};
+use crate::web::command_ledger::{lookup_created, Settled};
+use crate::web::project_registry::ProjectSummary;
 
-#[test]
-fn a_continued_chat_names_its_next_session() {
-    let reply = continued_reply(
-        "r".into(),
-        "sess-next".into(),
-        "acp-registry:codex-acp".into(),
-    );
-    assert!(reply.ok);
-    assert_eq!(
-        reply.payload,
-        Some(json!({ "continuedIn": {
-            "newSessionId": "sess-next", "configId": "acp-registry:codex-acp"
-        } }))
-    );
+fn projects(archived: bool, path: &str) -> Vec<ProjectSummary> {
+    vec![ProjectSummary {
+        id: PROJECT.into(),
+        name: "One".into(),
+        color: "blue".into(),
+        path: Some(path.into()),
+        is_archived: archived,
+        is_default: false,
+    }]
 }
 
-#[test]
-fn a_tagged_refusal_keeps_its_tag_as_the_code() {
-    let reply = acp_err_to_reply(
-        "r".into(),
-        "ACP_MODEL_PROVIDER_MISMATCH: This chat uses model provider \"mock\" and cannot continue on \"openai\". Continue it on \"mock\", or start a new session.".into(),
-    );
-    assert_refusal("resume_session.model_provider_mismatch", &reply);
-    let busy = acp_err_to_reply("r".into(), "ACP_THREAD_ACTIVE_WRITER: busy".into());
-    assert_eq!(busy.err.expect("error").code, "ACP_THREAD_ACTIVE_WRITER");
-    assert!(reopen_refusal("r", "something else").is_none());
+async fn send(env: &HandlerEnv, command: Option<&str>, payload: Value) -> WsReply {
+    let mut wire = json!({ "id": "r", "type": "fork_session", "payload": payload });
+    if let Some(command) = command {
+        wire["command_id"] = json!(command);
+    }
+    execute_request(serde_json::from_value(wire).unwrap(), env).await
 }
 
-#[test]
-fn only_a_client_that_asks_is_continued() {
-    assert!(may_continue(&json!({ "continueIfMissing": true })));
-    assert!(!may_continue(&json!({})));
-    assert!(!may_continue(&json!({ "continueIfMissing": "true" })));
+fn code(reply: WsReply) -> String {
+    reply.err.expect("a refusal").code.to_string()
 }
 
-#[tokio::test]
-async fn a_malformed_or_unknown_fork_is_refused() {
-    let acp = Arc::new(AcpManager::new(vec![]));
-    let relay = Arc::new(WsRelaySink::new());
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_resent_fork_makes_one_chat() {
+    let Some(host) = host().await else { return };
+    let (_, source) = chat(&host, "", &["one", "two"]).await;
     let registry = Arc::new(ProjectRegistry::new());
-    let code = |reply: WsReply| reply.err.expect("error").code;
-    let bad = handle_fork_session("r".into(), &json!({}), &acp, &relay, &registry).await;
-    assert_eq!(code(bad), "unsupported");
-    let payload = json!({ "agentId": "a", "sessionId": "s" });
-    let none = handle_fork_session("r".into(), &payload, &acp, &relay, &registry).await;
-    assert_eq!(code(none), "unsupported");
-    let bad =
-        handle_reopen_or_continue("r".into(), "resume_session", &json!({}), &acp, &relay).await;
-    assert_eq!(code(bad), "unsupported");
+    let (tx, _rx) = test_outbound();
+    let mut env = test_env(
+        &host.acp,
+        &host.relay,
+        &registry,
+        &tx,
+        &Arc::new(Subscriptions::default()),
+    );
+    let payload = json!({ "sessionId": source.0, "beforeMessageId": "turn:two" });
+
+    assert_eq!(
+        code(send(&env, None, payload.clone()).await),
+        "invalid_command_id"
+    );
+    assert_eq!(
+        code(send(&env, Some("c1"), payload.clone()).await),
+        "unsupported"
+    );
+    env.history_mode = HistoryMode::Server;
+    assert_eq!(
+        code(send(&env, Some("c2"), json!({ "cwd": "/" })).await),
+        "unsupported"
+    );
+    assert_eq!(
+        code(send(&env, Some("c3"), payload.clone()).await),
+        "not_found"
+    );
+    registry.set(projects(true, &host.cwd()), None);
+    assert_eq!(
+        code(send(&env, Some("c4"), payload.clone()).await),
+        "unsupported"
+    );
+    registry.set(projects(false, &host.cwd()), None);
+    assert!(requests(&host, "session/fork").is_empty());
+
+    let reply = send(&env, Some("c5"), payload.clone()).await;
+    assert!(reply.ok, "{reply:?}");
+    let entry = reply.payload.unwrap();
+    assert_eq!(entry["projectId"], PROJECT);
+    assert_eq!(entry["messageCount"], 2);
+    let again = send(&env, Some("c5"), payload).await;
+    assert_eq!(again.payload.unwrap(), entry);
+    assert_eq!(requests(&host, "session/fork").len(), 1);
+
+    let found = lookup_created("fork_session", "c5", &host.acp, &host.relay).await;
+    assert!(
+        matches!(found, Some(Settled::Accepted { payload: Some(found), .. }) if found == entry)
+    );
+    host.acp.kill_all().await;
+}
+
+#[test]
+fn each_failure_has_its_code() {
+    let of = |error| code(refusal("r".into(), error));
+    assert_eq!(of(ForkError::NotFound("x")), "not_found");
+    assert_eq!(of(ForkError::Refused("x")), "unsupported");
+    assert_eq!(of(ForkError::Busy("x")), "FORK_BUSY");
+    assert_eq!(of(ForkError::Failed("x")), "FORK_FAILED");
+    assert_eq!(code(leaving("r".into())), "project_busy");
 }

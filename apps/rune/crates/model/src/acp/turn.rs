@@ -23,9 +23,6 @@ pub struct PromptCompleteEvent {
     pub stop_reason: String,
     #[serde(default)]
     pub turn_id: Option<String>,
-    /// Approvals of subagents that stay open after the turn.
-    #[serde(default)]
-    pub kept_permissions: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -321,7 +318,7 @@ impl State {
             append_plan_snapshot(messages, &plan);
         }
         finalize_streaming(self.messages.get_mut(session_id));
-        self.end_turn_prompts(&event, fx);
+        self.drop_turn_requests(session_id, &event.agent_id, fx);
         if self.sessions.contains_key(session_id) {
             if event.stop_reason == "end_turn"
                 && let Some(usage) = self.session_usage.get_mut(session_id)

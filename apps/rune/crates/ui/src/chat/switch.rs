@@ -45,8 +45,8 @@ pub(super) fn separator<S: 'static>(ctx: &Ctx<S>, s: &S, key: &str, record: &Val
     let t = ctx.t;
     let c = &t.colors;
     let field = |k: &str| record.get(k).and_then(Value::as_str).unwrap_or("");
-    if model::acp::fork::is_fresh_start(record) {
-        return super::fork::fresh_start(ctx, s, key, field("toConfigId"));
+    if model::acp::codex_reopen::is_fresh_start(record) {
+        return super::codex_reopen::fresh_start(ctx, s, key, field("toConfigId"));
     }
     let configs = &(ctx.lenses.acp)(s).agent_configs;
     let from = config_name(configs, field("fromConfigId"), "previous agent");

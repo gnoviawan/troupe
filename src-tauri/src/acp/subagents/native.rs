@@ -156,6 +156,7 @@ pub(crate) fn apply_rfd(
         return;
     };
     if let Some(usage) = usage {
+        record.caps.usage = true;
         let current = record.usage.get_or_insert_with(SubagentUsage::default);
         current.input_tokens = usage.input_tokens.or(current.input_tokens);
         current.output_tokens = usage.output_tokens.or(current.output_tokens);
@@ -178,21 +179,6 @@ fn keeps_outcome(now: &SubagentState, next: &SubagentState) -> bool {
         SubagentState::Running | SubagentState::RequiresAction => false,
     };
     known && vague
-}
-
-/// Keep the first task a parent gives its child as the record's prompt. A
-/// later message is a follow-up and changes nothing.
-pub(crate) fn note_prompt(record: &mut Subagent, content: &[Value]) {
-    if record.prompt.is_some() {
-        return;
-    }
-    let text: Vec<&str> = content
-        .iter()
-        .filter(|block| block.get("type").and_then(Value::as_str) == Some("text"))
-        .filter_map(|block| block.get("text").and_then(Value::as_str))
-        .collect();
-    let text = Value::String(text.join("\n\n"));
-    record.prompt = bounded_text(Some(&text), MAX_PROMPT_CHARS).map(str::to_string);
 }
 
 /// Fill an AIR `subagent_spawned` announce into `record`.

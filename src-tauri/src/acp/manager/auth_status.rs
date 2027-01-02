@@ -1,6 +1,6 @@
 //! The ACP `auth/status_update` notification and its legacy twin
 //! `_auth/status_update`. A managed Codex agent's report drops the cached
-//! login of its Account. Only the state is read; the display fields (email,
+//! login of its Account, and a Claude agent's goes to `claude_status`. Only the state is read; the display fields (email,
 //! workspace) are neither kept nor logged.
 
 use std::sync::Arc;
@@ -72,8 +72,13 @@ impl AuthStatusWatch {
     }
 
     pub(super) fn deliver(&self, update: &AuthStatusUpdate) {
+        use agent_client_protocol::JsonRpcMessage as _;
         if let Some(codex) = &self.codex {
             codex.take_live_login(&self.agent_id, &update.params, update.legacy);
+        } else if let Ok(claude) =
+            super::claude_status::AuthStatusUpdate::parse_message(update.method(), &update.params)
+        {
+            super::claude_status::deliver_auth(&self.agent_id, &claude);
         }
     }
 }

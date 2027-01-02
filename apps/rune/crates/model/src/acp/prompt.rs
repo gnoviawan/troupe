@@ -423,6 +423,15 @@ impl State {
         };
         let session_id = dispatch.session_id.clone();
         let caller = dispatch.caller.clone();
+        if let DispatchOutcome::Failed { code: Some(code), .. } = &settled.outcome
+            && code == super::restart::lost_session::LOST_CODE
+            // A resend that fails so too is reported: one recovery per prompt.
+            && matches!(caller, Caller::User | Caller::Launch | Caller::QueueFlush | Caller::SendNow)
+            && self.recover_lost_session(&session_id, &dispatch.agent_id, &dispatch.user_message_id, dispatch.user_blocks.clone(), env, fx)
+        {
+            self.reset_busy_retry(&session_id);
+            return;
+        }
         let switch = match caller {
             Caller::Switch(id) => Some(id),
             _ => None,
@@ -678,10 +687,14 @@ impl State {
     pub fn queued_file_uris(&self, session_id: &str) -> Vec<String> {
         let held = self.book.parked_steers.get(session_id);
         let queue = self.prompt_queues.get(session_id);
+        // And those of a prompt that may go again once its lost session is back.
+        let sent = self.book.dispatches.values().filter(|d| d.session_id == session_id).map(|d| d.user_blocks.as_slice());
+        let again = self.blocks_to_recover(session_id, sent);
         held.into_iter()
             .chain(queue)
             .flatten()
             .flat_map(|item| item_blocks(item, "blocks"))
+            .chain(again)
             .filter(|block| block.get("type").and_then(Value::as_str) == Some("resource_link"))
             .filter_map(|block| block.get("uri").and_then(Value::as_str).map(str::to_owned))
             .collect()

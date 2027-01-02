@@ -22,7 +22,7 @@ mod turns;
 pub(super) use contract::{note_contract_heard, note_reopened, remember_new_contract};
 pub(crate) use errors::{is_final_refusal, tagged_reopen_error};
 pub(super) use errors::{reopen_error, retry_busy_thread};
-pub(crate) use fork::{ForkAt, ForkError, ForkRequest};
+pub(crate) use fork::CodexFork;
 pub(crate) use fresh::{NotReopened, ReopenCall};
 
 pub(crate) const READ_METHOD: &str = "_session/read";
@@ -68,15 +68,17 @@ fn negotiated(raw: &Value, asks_cursors: bool) -> SessionExtCaps {
         .as_str()
         .is_some_and(|name| name.contains("codex-acp"));
     let codex = asks_cursors || named;
-    let read = raw["_meta"]["sessionRead"]["supported"] == true;
+    // Claude offers the same methods, and `acp::session_fork` and the import
+    // have their own ways with it.
+    let read = codex && raw["_meta"]["sessionRead"]["supported"] == true;
     let close = session["close"].is_object();
     // A fork stays open on the agent, and its history is read once it is closed.
     let fork = codex && session["fork"].is_object() && close;
     SessionExtCaps {
         codex,
         read,
-        options: session["options"].is_object(),
-        ephemeral: session["_meta"]["ephemeral"].is_object(),
+        options: codex && session["options"].is_object(),
+        ephemeral: codex && session["_meta"]["ephemeral"].is_object(),
         close,
         delete: session["delete"].is_object(),
         fork,
@@ -101,8 +103,15 @@ pub(super) fn negotiate(
     if let Some(meta) = capabilities.meta.as_mut() {
         meta.remove(META_KEY);
     }
-    if caps.read || caps.codex || caps.ephemeral {
-        capabilities.meta.get_or_insert_with(Meta::new).insert(
+    if caps.codex {
+        let meta = capabilities.meta.get_or_insert_with(Meta::new);
+        if caps.fork {
+            meta.insert(
+                super::fork_launch::FORK_META_KEY.to_string(),
+                json!({ "supported": true, "atMessage": caps.cursors }),
+            );
+        }
+        meta.insert(
             META_KEY.to_string(),
             json!({
                 "codex": caps.codex,

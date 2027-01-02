@@ -22,38 +22,38 @@ use crate::telemetry::catalog::{AgentFailureClass, AgentStage};
 /// cross-process OAuth refresh lock error (issue #1471). 10 s gives the winning
 /// process time to finish its refresh (observed ~40 s) while the losing turn
 /// keeps its single-flight admission.
-const OAUTH_LOCK_RETRY_DELAY: Duration = Duration::from_secs(10);
+const REFRESH_LOCK_RETRY_DELAY: Duration = Duration::from_secs(10);
 /// Total time a prompt keeps retrying the OAuth refresh lock error. Covers the
 /// winner's refresh (~40 s observed) and Claude's 60 s stale-lock reclaim with
 /// margin; past it the turn fails with the agent's own wording.
-const OAUTH_LOCK_RETRY_BUDGET: Duration = Duration::from_secs(90);
+const REFRESH_LOCK_RETRY_BUDGET: Duration = Duration::from_secs(90);
 
 /// Test override for `(retry_delay, retry_budget)`: real-loop tests shrink the
 /// retry cadence and budget so recovery, exhaustion, and cancel tests finish in
 /// milliseconds. `None` (the default everywhere outside tests) keeps the
 /// production timings.
 #[cfg(test)]
-static OAUTH_LOCK_RETRY_OVERRIDE: std::sync::LazyLock<
+static REFRESH_LOCK_RETRY_OVERRIDE: std::sync::LazyLock<
     parking_lot::Mutex<Option<(Duration, Duration)>>,
 > = std::sync::LazyLock::new(|| parking_lot::Mutex::new(None));
 
-fn oauth_lock_retry_policy() -> (Duration, Duration) {
+fn refresh_lock_retry_policy() -> (Duration, Duration) {
     #[cfg(test)]
     {
-        OAUTH_LOCK_RETRY_OVERRIDE
+        REFRESH_LOCK_RETRY_OVERRIDE
             .lock()
-            .unwrap_or((OAUTH_LOCK_RETRY_DELAY, OAUTH_LOCK_RETRY_BUDGET))
+            .unwrap_or((REFRESH_LOCK_RETRY_DELAY, REFRESH_LOCK_RETRY_BUDGET))
     }
     #[cfg(not(test))]
     {
-        (OAUTH_LOCK_RETRY_DELAY, OAUTH_LOCK_RETRY_BUDGET)
+        (REFRESH_LOCK_RETRY_DELAY, REFRESH_LOCK_RETRY_BUDGET)
     }
 }
 
 /// Set the in-process OAuth-lock retry `(delay, budget)` override (test-only).
 #[cfg(test)]
 pub(super) fn set_oauth_lock_retry_override(policy: Option<(Duration, Duration)>) {
-    *OAUTH_LOCK_RETRY_OVERRIDE.lock() = policy;
+    *REFRESH_LOCK_RETRY_OVERRIDE.lock() = policy;
 }
 
 /// The agent driver's main loop: complete `initialize`, then service commands
@@ -81,8 +81,8 @@ pub(super) async fn run_command_loop(
     if profile.native_subagents {
         log::info!("[acp] agent {agent_id}: advertising native subagent sessions");
     }
-    log::info!("[acp] agent {agent_id}: advertising prompt suggestions");
-    let init_message = match super::session_ext::with_cursors(host_initialize(allow_terminal, profile.native_subagents), &driver_state) {
+    let suggestions = super::prompt_suggestions::enabled_for(&agent_id);
+    let init_message = match super::session_ext::with_cursors(host_initialize(allow_terminal, profile.native_subagents, suggestions), &driver_state) {
         Ok(message) => super::codex_gateway::advertise(&agent_id, message),
         Err(error) => {
             let _ = init_tx.send(Err(InitFailure {
@@ -139,6 +139,7 @@ pub(super) async fn run_command_loop(
                 &mut response.agent_capabilities,
                 response.meta.as_ref(),
             );
+            super::fork_launch::note_fork_support(&mut response.agent_capabilities, &value);
             log::info!(
                 "[acp] agent {agent_id} initialized in {init_ms}ms: protocol={:?} auth_methods={:?} \
                  loadSession={} sessionCapabilities.list={} resume={} close={} steering={} contract={channel:?}",
@@ -159,6 +160,10 @@ pub(super) async fn run_command_loop(
                 );
             }
             driver_state.lock().subagent_records().set_agent(family);
+            if crate::acp::subagents::native_prompt::sends_no_usage(agent_name) {
+                driver_state.lock().subagent_records().set_no_native_usage();
+            }
+            super::claude_setup::note_agent(&driver_state, &profile, agent_name);
             super::session_ext::negotiate(&driver_state, &mut response.agent_capabilities, &value);
             super::codex_gateway::restore(&cx, &agent_id, &auth_methods).await;
 
@@ -231,6 +236,7 @@ pub(super) async fn run_command_loop(
                 quota_probe,
                 throwaway,
                 ask_rules,
+                initial,
                 reply,
             } => {
                 let slot = reply_slot(reply);
@@ -260,7 +266,7 @@ pub(super) async fn run_command_loop(
                     log::debug!(
                         "[acp] {req_agent_id} session/new sent, awaiting reply (timeout {timeout:?})"
                     );
-                    match tokio::time::timeout(timeout, send_briefed(&req_cx, request, briefing.as_ref()))
+                    match tokio::time::timeout(timeout, super::initial_options::send_with_options(&req_cx, request, briefing.as_ref(), &initial))
                         .await
                     {
                         Ok(Ok(sent)) => {
@@ -611,6 +617,7 @@ pub(super) async fn run_command_loop(
                         .and_then(|servers| Briefing::of(channel, servers))
                         .filter(|_| child_origin.is_none());
                     let import_request = KeptRequest::new();
+                    let initial = mark.as_ref().map(|mark| mark.initial().clone()).unwrap_or_default();
                     let mut result = run_session_reopen_with_recovery(
                         ReopenRequest {
                             op: "session/load",
@@ -631,7 +638,7 @@ pub(super) async fn run_command_loop(
                             if let Some(meta) = session_meta(&profile, ask_rules, None) {
                                 request = request.meta(meta);
                             }
-                            let answer = send_briefed(&req_cx, request, briefing.as_ref());
+                            let answer = super::initial_options::send_with_options(&req_cx, request, briefing.as_ref(), &initial);
                             let answer = reopen_reservation.unless_closed(answer);
                             // Only an import outlives its limit.
                             if import_history {
@@ -923,7 +930,7 @@ pub(super) async fn run_command_loop(
                             if let Some(meta) = session_meta(&profile, ask_rules, None) {
                                 request = request.meta(meta);
                             }
-                            let answer = send_briefed(&req_cx, request, briefing.as_ref());
+                            let answer = super::initial_options::send_with_options(&req_cx, request, briefing.as_ref(), mark.initial());
                             reopen_reservation.unless_closed(answer)
                         },
                     )
@@ -1052,6 +1059,7 @@ pub(super) async fn run_command_loop(
                 for elicitation in pending_elicitations {
                     cancel_elicitation(elicitation);
                 }
+                crate::acp::session::child_requests::flush_child_requests(&driver_state);
                 if waiter.is_some() {
                     if let Err(error) = cx.send_notification(CancelNotification::new(&session_id)) {
                         log::warn!("[acp] failed to cancel agent prompt before close: {error}");
@@ -1207,11 +1215,12 @@ pub(super) async fn run_command_loop(
                             crate::logging::redact_session_id(&log_session.0)
                         );
                     }
+                    super::claude_commands::arrange_prompt(&turn_state, &session_id.0, &mut content).await;
                     let prompt_request = PromptRequest::new(&session_id, content);
                     let mut finished_turn = None;
                     let outcome: Result<StopReason, events::AcpErrorDetail> = race_turn(
                         async {
-                            let (retry_delay, retry_budget) = oauth_lock_retry_policy();
+                            let (retry_delay, retry_budget) = refresh_lock_retry_policy();
                             let started = tokio::time::Instant::now();
                             let mut attempt: u32 = 0;
                             loop {
@@ -1334,7 +1343,8 @@ pub(super) async fn run_command_loop(
                     // turn may have begun since, also during the write below.
                     let is_replaced =
                         turn_state.lock().is_turn_replaced(&session_id.0, turn_number);
-                    let mut keep_children = false;
+                    let ended =
+                        super::child_requests::ended_turn(&turn_state, &session_id.0, turn_number, &outcome);
                     if !is_replaced {
                         // A stopped turn may have ended before the agent took
                         // the prompt, and a refused one leaves its history.
@@ -1350,21 +1360,14 @@ pub(super) async fn run_command_loop(
                         // Issue #784: an `ask_user` call still open when the turn ends
                         // resolves as cancelled, like the `_session/question` path below.
                         turn_plan_server.cancel_asks_for_session(&session_id.0);
-                        keep_children = super::outliving::end_turn_permissions(
-                            &turn_state,
-                            &session_id.0,
-                            turn_number,
-                            &outcome,
-                        )
-                        .await;
+                        super::child_requests::cancel_turn_permissions(&turn_state, &session_id.0, ended).await;
                     }
-                    let ended = super::outliving::finish_turn(
-                        &turn_state,
-                        &session_id.0,
-                        turn_number,
-                        keep_children,
+                    let lost = super::lost_session::LostSession::of(
+                        &turn_state, turn_persistence.as_ref(), &session_id.0, turn_number, &outcome,
                     );
-                    let Some((pending, kept)) = ended else {
+                    let pending =
+                        turn_state.lock().finish_ended_turn(&session_id.0, ended);
+                    let Some(pending) = pending else {
                         // What the session holds is the new turn's, and a
                         // terminator would end that one for the clients. They
                         // heard `session_closed` for this one.
@@ -1397,16 +1400,17 @@ pub(super) async fn run_command_loop(
                     // Issue #411: model-abandoned questions are first-class
                     // outcomes — a turn that ends without the user answering
                     // resolves the parked question responders as cancelled.
-                    let pending_questions = turn_state.lock().finish_turn_questions(&session_id.0);
+                    let pending_questions = turn_state.lock().drain_turn_questions(&session_id.0, ended);
                     for question in pending_questions {
                         let _ = question.responder.respond(serde_json::json!({
                             "questionId": question.question_id,
                             "cancelled": true,
                         }));
                     }
-                    for elicitation in turn_state.lock().end_turn_elicitations(&session_id.0) {
+                    for elicitation in turn_state.lock().drain_turn_elicitations(&session_id.0, ended) {
                         cancel_elicitation(elicitation);
                     }
+                    crate::acp::session::child_requests::flush_child_requests(&turn_state);
 
                     // #2205: before the run settles, close the tool calls an
                     // orchestrated child left open (empty for a chat session).
@@ -1446,13 +1450,12 @@ pub(super) async fn run_command_loop(
                             crate::logging::redact_session_id(&log_session.0)
                         );
                     } else {
-                        super::turn::emit_kept_outcome(
+                        emit_turn_outcome(
                             &turn_sinks,
                             &turn_agent_id,
                             &session_id,
                             turn_turn_id.clone(),
                             &outcome,
-                            kept,
                         );
                     }
                     // After the terminator, so counting never delays it. An
@@ -1484,6 +1487,12 @@ pub(super) async fn run_command_loop(
                             // A provider failure keeps its stable tag so the
                             // reply carries the code the error event already has.
                             let message = crate::acp::provider_errors::tag_provider_error(&detail);
+                            let holder = super::lost_session::Holder {
+                                cx: &turn_cx, state: &turn_state, persistence: turn_persistence.as_ref(),
+                                plan_server: &turn_plan_server, sinks: &turn_sinks,
+                                agent_id: &turn_agent_id, session_id: &session_id,
+                            };
+                            let message = super::lost_session::release(lost, holder, message).await;
                             if !is_ephemeral {
                                 if let Some(persistence) = &turn_persistence {
                                     if let Err(error) =
@@ -1817,6 +1826,7 @@ pub(super) async fn run_command_loop(
                 {
                     cancel_elicitation(elicitation);
                 }
+                crate::acp::session::child_requests::flush_child_requests(&driver_state);
                 let result = cx.send_notification(CancelNotification::new(&session_id));
                 // Stop with no prompt turn open ends the agent's own work at
                 // once instead of after the quiet period. An agent that keeps
@@ -1857,10 +1867,14 @@ pub(super) async fn run_command_loop(
                     })
                 };
                 let result = match child {
-                    Ok(Some(child)) => cx
-                        .send_notification(CancelNotification::new(&SessionId::new(child.as_str())))
-                        .map(|()| StopSubagentOutcome::Sent)
-                        .map_err(|error| StopSubagentError::Failed(error.to_string())),
+                    Ok(Some(child)) => {
+                        let sent = cx.send_notification(CancelNotification::new(&SessionId::new(child.as_str())));
+                        if sent.is_ok() {
+                            super::child_requests::end_of(&driver_state, &child).await;
+                        }
+                        sent.map(|()| StopSubagentOutcome::Sent)
+                            .map_err(|error| StopSubagentError::Failed(error.to_string()))
+                    }
                     Ok(None) => Ok(StopSubagentOutcome::AlreadyEnded),
                     Err(refusal) => Err(refusal),
                 };
@@ -2491,25 +2505,37 @@ pub(super) fn send_reply<T>(slot: &ReplySlot<T>, value: Result<T, String>) {
 pub(super) fn host_initialize(
     allow_terminal: bool,
     native_subagents: bool,
+    prompt_suggestions: bool,
 ) -> Result<UntypedMessage, String> {
     let request = InitializeRequest::new(ProtocolVersion::V1)
         .client_capabilities(client::client_capabilities(allow_terminal))
         .client_info(Implementation::new("troupe", env!("CARGO_PKG_VERSION")).title("Troupe"));
-    initialize_message(&request, native_subagents)
+    initialize_message_with(&request, native_subagents, prompt_suggestions)
 }
 
 /// Typed initialize plus the capabilities set as raw JSON: Codex gateway
 /// auth, prompt suggestions, and (verified Claude and Codex adapters) native
 /// subagent sessions.
+#[cfg(test)]
 pub(super) fn initialize_message(
     request: &InitializeRequest,
     native_subagents: bool,
+) -> Result<UntypedMessage, String> {
+    initialize_message_with(request, native_subagents, true)
+}
+
+pub(super) fn initialize_message_with(
+    request: &InitializeRequest,
+    native_subagents: bool,
+    prompt_suggestions: bool,
 ) -> Result<UntypedMessage, String> {
     let mut value = serde_json::to_value(request).map_err(|error| error.to_string())?;
     if native_subagents {
         super::native_subagents::advertise_subagents(&mut value);
     }
-    super::prompt_suggestions::advertise_prompt_suggestions(&mut value);
+    if prompt_suggestions {
+        super::prompt_suggestions::advertise_prompt_suggestions(&mut value);
+    }
     if let Some(auth) = value
         .get_mut("clientCapabilities")
         .and_then(|caps| caps.get_mut("auth"))

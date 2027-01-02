@@ -4244,7 +4244,7 @@ describe('WsAcpTransport visibility-triggered reconnect (web idle persist)', () 
   })
 
   // CLI-F2: per-type timers, each >= the host's own bound for that operation.
-  it('keeps install_acp_agent pending past the former 60s timer and times out at 330s', async () => {
+  it('keeps install_acp_agent pending past the former 60s timer and times out at 750s', async () => {
     vi.useFakeTimers()
     const transport = new WsAcpTransport({
       url: 'ws://test/ws',
@@ -4266,7 +4266,7 @@ describe('WsAcpTransport visibility-triggered reconnect (web idle persist)', () 
         settled = { err }
       }
     )
-    await vi.advanceTimersByTimeAsync(300_000) // host bound: 120s download + 180s child
+    await vi.advanceTimersByTimeAsync(720_000) // host bound: 120s download + 600s install
     expect(settled).toBeUndefined()
     await vi.advanceTimersByTimeAsync(29_999)
     expect(settled).toBeUndefined()

@@ -300,7 +300,7 @@ pub(super) fn cut_after(
     saved: &[SavedTurn],
     at: usize,
     replayed: &[ReplayedTurn],
-) -> Result<Cut, String> {
+) -> Result<Cut, &'static str> {
     let later = || (at + 1..saved.len()).filter(|&i| saved[i].kind != PromptKind::Local);
     if is_last_stored(saved, at) {
         return Ok(Cut::Whole);
@@ -308,7 +308,7 @@ pub(super) fn cut_after(
     let matched = align(saved, replayed);
     let kept = (0..=at).rev().find_map(|i| matched[i].map(|r| (i, r)));
     let dropped = (at + 1..saved.len()).find_map(|i| matched[i].map(|r| (i, r)));
-    let unknown = || "Could not find this turn in the agent's history.".to_string();
+    let unknown = || "Could not find this turn in the agent's history.";
     let gap_from = kept.map_or(0, |(_, r)| r + 1);
     let gap_to = dropped.map_or(replayed.len(), |(_, r)| r);
     let stored = |range: std::ops::Range<usize>| {
@@ -335,13 +335,12 @@ pub(super) fn cut_after(
         .any(|i| saved[i].kind == PromptKind::Command);
     if command_after {
         return Err(
-            "A command such as /compact or /review follows this turn, so the chat cannot be forked here."
-                .into(),
+            "A command such as /compact or /review follows this turn, so the chat cannot be forked here.",
         );
     }
     match replayed.get(cut) {
         None => Ok(Cut::Whole),
         Some(turn) if cut > 0 => turn.before.clone().map(Cut::At).ok_or_else(unknown),
-        Some(_) => Err("The agent has no history up to this turn.".into()),
+        Some(_) => Err("The agent has no history up to this turn."),
     }
 }

@@ -373,10 +373,6 @@ async fn a_live_childs_approval_outlives_a_normal_turn_end_until_the_child_is_id
     assert_eq!(asked[1]["subagentId"], "kid");
     assert_eq!(asked[1]["sessionId"], "chat");
     let kept = asked[1]["requestId"].as_str().unwrap().to_string();
-    assert_eq!(
-        chat.last("acp:prompt_complete")["keptPermissions"],
-        json!([kept])
-    );
     assert_eq!(chat.heard(1).await["outcome"]["outcome"], "cancelled");
     assert!(chat.unanswered(2));
     assert_eq!(chat.listed_permissions(), std::slice::from_ref(&kept));
@@ -464,10 +460,7 @@ async fn a_cancel_or_a_close_clears_kept_approvals() {
         .expect("stopped"));
     chat.finish(turn).await;
     assert_eq!(chat.heard(2).await["outcome"]["outcome"], "cancelled");
-    assert!(chat
-        .last("acp:prompt_complete")
-        .get("keptPermissions")
-        .is_none());
+    assert!(chat.listed_permissions().is_empty());
 
     // The agent itself ends the turn as cancelled.
     chat.run("t3", json!({ "steps": [ask(3, "kid"), end("cancelled")] }))

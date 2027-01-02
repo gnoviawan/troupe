@@ -178,6 +178,7 @@ impl ErrorDetail {
         let info = data.get("codexErrorInfo").and_then(Value::as_str);
         matches!(kind, Some("rate_limited" | "quota_exhausted"))
             || matches!(info, Some("usageLimitExceeded" | "rateLimitExceeded"))
+            || super::claude_limit::names_limit(data)
     }
 }
 
@@ -391,12 +392,18 @@ impl State {
                 updated_at: None,
                 source: "reported".into(),
             });
-            let mut limit = rejected_rate_limit(
+            let mut fallback = rejected_rate_limit(
                 event.message.as_deref().unwrap_or_default(),
                 detail.data.as_ref(),
             );
-            crate::settings::codex_limits::carry_quota_error(&mut limit, detail.code, detail.data.as_ref());
-            usage.rate_limit = Some(limit);
+            crate::settings::codex_limits::carry_quota_error(&mut fallback, detail.code, detail.data.as_ref());
+            usage.rate_limit = Some(super::claude_limit::after_error(
+                usage.rate_limit.as_ref(),
+                fallback,
+                detail.data.as_ref(),
+                config_id.as_deref(),
+                env.now,
+            ));
             usage.updated_at = Some(env.now);
         }
         session.last_error = detail.describe(event.message.as_deref());

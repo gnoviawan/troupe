@@ -206,6 +206,7 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
         crate::chat_view::layer(s, t, phone, layer);
         crate::chat_select::selection_layer(s, t, cx, phone, layer);
         crate::composer_attach::layer(s, t, window, layer);
+        crate::composer_accounts::sign_in::dialog(s, t, layer);
         crate::agent_auth::dialog(s, t, layer);
         crate::link_open::menu(s, t, layer);
         // The thread's composer and other fields have the text field menu too.
@@ -275,6 +276,7 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
     crate::project_busy::layer(s, t, layer);
     crate::saved_chat_view::layer(s, t, layer);
     crate::new_project_view::build_picker(s, t, phone, window.1, layer);
+    crate::composer_accounts::sign_in::dialog(s, t, layer);
     crate::agent_auth::dialog(s, t, layer);
     crate::snapshots_view::dialogs(s, t, phone, layer);
     crate::ssh_view::dialogs(s, t, layer);
@@ -678,7 +680,7 @@ fn main_area(
             // close-in-flight row to guard yet.
             terminal_closing: &|_| false,
             reload_blocked: &|session: &str| s.session.chat.acp.reload_blocked_reason(session).map(str::to_owned),
-            can_fork: &|session: &str| s.can_fork_chat(session),
+            can_fork: &|session: &str| s.fork_support(session).is_some(),
             pop_out: crate::thread_window::supported(),
             dark: true,
             caption,

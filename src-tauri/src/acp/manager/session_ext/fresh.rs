@@ -181,7 +181,7 @@ impl AcpManager {
     ) -> Result<(), String> {
         let id = source.session_id.as_str();
         persistence
-            .inherit_from(&next.session_id, source, None)
+            .inherit_from(&next.session_id, source)
             .await
             .map_err(|e| e.to_string())?;
         let launched = self.agent_launch(&call.agent_id).map(|l| l.codex);
@@ -191,18 +191,17 @@ impl AcpManager {
             &next.session_id,
             launched.as_ref(),
         )?;
-        let saved = self.saved_options(id).await;
-        if !saved.is_empty() {
-            let mut outcome = SessionReopenOutcome {
-                modes: made.modes,
-                models: made.models,
-                config_options: made.config_options,
-                answered_by_host: false,
-                recovered_cwd: None,
-            };
-            self.restore_options(&call.agent_id, &made.session_id, &saved, &mut outcome)
-                .await;
-        } else if let Some(model) = source.model_id.clone() {
+        let mut outcome = SessionReopenOutcome {
+            modes: made.modes,
+            models: made.models,
+            config_options: made.config_options,
+            answered_by_host: false,
+            recovered_cwd: None,
+        };
+        let carried = self
+            .carry_saved(&call.agent_id, &call.session_id, &made.session_id, &mut outcome)
+            .await;
+        if let Some(model) = source.model_id.clone().filter(|_| !carried) {
             let set = self.set_model(&call.agent_id, made.session_id.clone(), model);
             if let Err(error) = set.await {
                 log::info!("[acp-sessions] the fresh session keeps its own model: {error}");

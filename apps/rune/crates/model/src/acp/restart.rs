@@ -32,6 +32,8 @@ const BACKGROUND_AGENTS_RUNNING: &str = "Background agents are still running. Wa
 pub(crate) enum Kind {
     Reload,
     Retry,
+    /// The agent lost the session before it took a prompt (`lost_session`).
+    Recover,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -144,7 +146,7 @@ impl State {
     /// A Retry of the crashed chat is running (`inFlightCrashedRetries`).
     #[must_use]
     pub fn is_retrying_crashed(&self, session_id: &str) -> bool {
-        self.book.restarts.runs.get(session_id).is_some_and(|run| run.kind == Kind::Retry)
+        self.book.restarts.runs.get(session_id).is_some_and(|run| run.kind != Kind::Reload)
     }
 
     /// The background agents and commands still running in the chat, which a reload stops
@@ -244,9 +246,12 @@ impl State {
     /// The host continued a restarting chat in the fresh session `to`.
     pub(super) fn move_restart(&mut self, from: &str, to: &str, before: &[ChatMessage]) {
         let Some(mut run) = self.book.restarts.runs.remove(from) else { return };
-        if run.kind == Kind::Retry {
+        if run.kind != Kind::Reload {
             let prompt = last_own_user_prompt_blocks(before).or_else(|| last_own_user_prompt_blocks(&run.shown));
-            run.moved = Some(prompt.filter(|blocks| !blocks.is_empty()).map(<[Value]>::to_vec));
+            run.moved = Some(match &run.wire {
+                Some(wire) if run.kind == Kind::Recover => Some(wire.display.clone()),
+                _ => prompt.filter(|blocks| !blocks.is_empty()).map(<[Value]>::to_vec),
+            });
             self.suppress_queue_flush.remove(from);
             self.suppress_queue_flush.insert(to.to_owned(), Value::Bool(true));
         }
@@ -345,7 +350,7 @@ impl State {
         }
         match run.kind {
             Kind::Reload => self.cancel_running_subagents(std::slice::from_ref(&session_id), run.started, fx),
-            Kind::Retry => {
+            Kind::Retry | Kind::Recover => {
                 self.suppress_queue_flush.insert(session_id.clone(), Value::Bool(true));
             }
         }
@@ -392,7 +397,7 @@ impl State {
                     None if reopened => fx.push(Effect::info(SOURCE, "Reloaded a chat".into())),
                     None => {}
                 },
-                Kind::Retry if let Some(prompt) = run.moved.clone() => {
+                Kind::Retry | Kind::Recover if let Some(prompt) = run.moved.clone() => {
                     self.suppress_queue_flush.remove(&session_id);
                     if let (true, Some(display)) = (reopened, prompt) {
                         match run.wire.filter(|wire| wire.display == display) {
@@ -406,6 +411,9 @@ impl State {
                         }
                     }
                     self.flush_next_queued_prompt(&session_id, env, fx);
+                }
+                Kind::Recover => {
+                    self.recovered(&session_id, run, error.map(|error| error.message), env, fx);
                 }
                 Kind::Retry => {
                     let continued = run.superseded || self.book.restarts.continued.contains(&session_id);
@@ -456,6 +464,9 @@ fn can_reopen(capabilities: &Value) -> bool {
     capabilities.pointer("/sessionCapabilities/resume").is_some_and(|resume| !resume.is_null())
         || capabilities.get("loadSession") == Some(&Value::Bool(true))
 }
+
+#[path = "lost_session.rs"]
+pub(crate) mod lost_session;
 
 #[cfg(test)]
 impl super::Book {

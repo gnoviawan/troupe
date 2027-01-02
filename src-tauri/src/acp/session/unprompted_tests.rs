@@ -165,3 +165,23 @@ fn expected_work_counts_before_its_first_update() {
     assert!(!work.expect("s", now));
     assert_eq!(work.take_quiet(now + UNPROMPTED_QUIET), ["s"]);
 }
+
+#[test]
+fn a_reported_end_cuts_the_quiet_period_short() {
+    let mut work = UnpromptedWork::default();
+    let start = Instant::now();
+    work.finish("s1", start);
+    assert_eq!(work.next_deadline(), None, "no work, nothing to end");
+
+    work.note("s1", &tool_call("c", ToolCallStatus::InProgress), start);
+    work.finish("s1", start);
+    // The last words of the turn neither extend nor restart it.
+    assert!(!work.note("s1", &chunk(), start + Duration::from_millis(100)));
+    assert_eq!(work.next_deadline(), Some(start + UNPROMPTED_SETTLE));
+    assert_eq!(work.take_quiet(start + UNPROMPTED_SETTLE), vec!["s1".to_string()]);
+
+    work.note("s1", &chunk(), start);
+    work.finish("s1", start);
+    work.note("s1", &tool_call("d", ToolCallStatus::Pending), start);
+    assert_eq!(work.next_deadline(), Some(start + UNPROMPTED_STALE));
+}

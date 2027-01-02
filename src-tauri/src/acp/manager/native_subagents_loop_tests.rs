@@ -294,7 +294,7 @@ async fn an_rfd_adapter_reports_each_subagent_on_its_chat() {
             "acp:tool_call_update",
             "acp:tool_call_update",
         ],
-        "child usage is dropped; the launch prompt and everything else land once, in order"
+        "child usage is dropped; everything else lands in order"
     );
     assert!(events
         .iter()
@@ -305,10 +305,9 @@ async fn an_rfd_adapter_reports_each_subagent_on_its_chat() {
     assert_eq!(dispatch["title"], "Explore");
     assert_eq!(dispatch["status"], "in_progress");
     assert_eq!(dispatch["_meta"]["termul/subagent"]["activity"], "running");
-    assert_eq!(
-        events[1].2["update"]["_meta"]["termul/subagent"]["prompt"],
-        "Read the repo"
-    );
+    let task = &events[1].2["update"]["_meta"]["termul/subagent"];
+    assert_eq!(task["prompt"], "Read the repo");
+    assert_eq!(task["caps"]["usage"], false);
     assert_eq!(
         events[2].2["toolCall"]["_meta"]["claudeCode"]["parentToolUseId"],
         "termul-subagent:child-1"

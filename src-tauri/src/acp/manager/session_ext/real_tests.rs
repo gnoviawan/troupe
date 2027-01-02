@@ -220,11 +220,7 @@ async fn real_codex_adapter() {
     ] {
         h.say(&agent, &own, turn, words).await;
     }
-    let forked = h
-        .fork(&agent, &own, ForkAt::AfterTurn("turn:t2".into()))
-        .await
-        .unwrap()
-        .metadata;
+    let forked = h.fork(&own, Some("turn:t3")).await.unwrap();
     let cursor = h.sent("session/fork").last().unwrap()["params"]["cursorId"].clone();
     println!(
         "I7 fork after t2: cursor={cursor} title={:?} prompts={:?}",
@@ -239,18 +235,14 @@ async fn real_codex_adapter() {
     h.resume(&agent, &SessionId(forked.session_id.clone()))
         .await
         .unwrap();
-    let whole = h.fork(&agent, &own, ForkAt::Whole).await.unwrap().metadata;
+    let whole = h.fork(&own, None).await.unwrap();
     println!(
         "I7 whole fork: prompts={:?}",
         h.prompts(&whole.session_id).await
     );
-    assert_eq!(h.prompts(&whole.session_id).await.len(), 3);
+    assert_eq!(h.prompts(&whole.session_id).await.len(), 4);
     // The imported chat's third turn carried the contract note.
-    let cut = h
-        .fork(&agent, &chat, ForkAt::AfterTurn("turn:f3".into()))
-        .await
-        .unwrap()
-        .metadata;
+    let cut = h.fork(&chat, Some("turn:f4")).await.unwrap();
     println!(
         "I7 fork of the imported chat: prompts={:?}",
         h.prompts(&cut.session_id).await
@@ -339,7 +331,7 @@ async fn real_codex_adapter() {
     let refused = h.resume(&other, &own).await.unwrap_err();
     println!("I5 mismatch: {refused}");
     assert!(refused.starts_with("ACP_MODEL_PROVIDER_MISMATCH: "));
-    let moved = h.fork(&other, &own, ForkAt::Whole).await.unwrap().metadata;
+    let moved = h.fork(&own, None).await.unwrap();
     let moved = SessionId(moved.session_id);
     h.resume(&other, &moved).await.unwrap();
     h.say(&other, &moved, "m1", "on the other provider").await;
@@ -365,9 +357,10 @@ async fn real_codex_adapter_on_v2() {
     };
     let h = &r.h;
     let mut config = r.config("mock");
-    config
-        .env
-        .insert(crate::acp::v2_bridge::setting::TEST_SWITCH.into(), "1".into());
+    config.env.insert(
+        crate::acp::v2_bridge::setting::TEST_SWITCH.into(),
+        "1".into(),
+    );
     let agent = h.acp.spawn(config).await.unwrap().agent_id;
     assert_eq!(h.sent("initialize")[0]["params"]["protocolVersion"], 2);
     let offered = json!(h.acp.capabilities(&agent).unwrap())["_meta"][META_KEY].clone();
@@ -390,14 +383,13 @@ async fn real_codex_adapter_on_v2() {
     for (turn, words) in [("t1", "alpha"), ("t2", "beta"), ("t3", "gamma")] {
         h.say(&agent, &own, turn, words).await;
     }
-    let whole = h.fork(&agent, &own, ForkAt::Whole).await.unwrap().metadata;
-    assert_eq!(h.prompts(&whole.session_id).await, ["alpha", "beta", "gamma"]);
+    let whole = h.fork(&own, None).await.unwrap();
+    assert_eq!(
+        h.prompts(&whole.session_id).await,
+        ["alpha", "beta", "gamma"]
+    );
     h.acp.close_session(&agent, own.clone()).await.unwrap();
-    let cut = h
-        .fork(&agent, &own, ForkAt::AfterTurn("turn:t2".into()))
-        .await
-        .unwrap()
-        .metadata;
+    let cut = h.fork(&own, Some("turn:t3")).await.unwrap();
     println!("v2 fork after t2: {:?}", h.prompts(&cut.session_id).await);
     assert_eq!(h.prompts(&cut.session_id).await, ["alpha", "beta"]);
     r.h.end().await;

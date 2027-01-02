@@ -25,25 +25,12 @@ pub(super) fn emit_turn_terminator(
     stop_reason: events::PromptStopReason,
     error: Option<events::TurnErrorSummary>,
 ) {
-    emit_terminator(sinks, agent_id, session_id, turn_id, stop_reason, error, Vec::new());
-}
-
-fn emit_terminator(
-    sinks: &[Arc<dyn EventSink>],
-    agent_id: &AgentId,
-    session_id: &SessionId,
-    turn_id: Option<String>,
-    stop_reason: events::PromptStopReason,
-    error: Option<events::TurnErrorSummary>,
-    kept_permissions: Vec<String>,
-) {
     let event = PromptCompleteEvent {
         agent_id: agent_id.clone(),
         session_id: session_id.clone(),
         stop_reason,
         turn_id,
         error,
-        kept_permissions,
     };
     events::fan_out(
         sinks,
@@ -58,7 +45,6 @@ fn emit_terminator(
 /// reports the failure), then the session-scoped terminator — the ACP stop
 /// reason, or `timeout` (typed [`events::AcpErrorDetail::timed_out`] marker)
 /// / `error`.
-#[cfg(test)]
 pub(super) fn emit_turn_outcome(
     sinks: &[Arc<dyn EventSink>],
     agent_id: &AgentId,
@@ -66,18 +52,8 @@ pub(super) fn emit_turn_outcome(
     turn_id: Option<String>,
     outcome: &Result<StopReason, events::AcpErrorDetail>,
 ) {
-    emit_kept_outcome(sinks, agent_id, session_id, turn_id, outcome, Vec::new());
-}
-
-/// The same, naming the permission requests that stay open after the turn.
-pub(super) fn emit_kept_outcome(
-    sinks: &[Arc<dyn EventSink>],
-    agent_id: &AgentId,
-    session_id: &SessionId,
-    turn_id: Option<String>,
-    outcome: &Result<StopReason, events::AcpErrorDetail>,
-    kept: Vec<String>,
-) {
+    // Before the error, as a `usage_update` of the turn would be.
+    super::claude_status::turn_ended(sinks, agent_id, session_id, outcome.as_ref().err());
     let (stop_reason, error) = match outcome {
         Ok(stop_reason) => (events::PromptStopReason::from(*stop_reason), None),
         Err(detail) => {
@@ -96,7 +72,7 @@ pub(super) fn emit_kept_outcome(
             )
         }
     };
-    emit_terminator(sinks, agent_id, session_id, turn_id, stop_reason, error, kept);
+    emit_turn_terminator(sinks, agent_id, session_id, turn_id, stop_reason, error);
 }
 
 /// The durable copy of a failed turn's error. The session log replays it on

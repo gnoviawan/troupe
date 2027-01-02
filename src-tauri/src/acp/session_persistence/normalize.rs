@@ -22,6 +22,7 @@ pub fn is_durable_event(type_: &str) -> bool {
         type_,
         "permission_request"
             | "permission_resolved"
+            | "elicitation_cancelled"
             | "mcp_install_request"
             | "mcp_install_resolved"
             | "mcp_registry_changed"
@@ -31,6 +32,7 @@ pub fn is_durable_event(type_: &str) -> bool {
             | "comu_session_active"
             | "agent_working"
             | "codex_usage_update"
+            | "claude_usage_update"
             | "background_commands"
             | "prompt_suggestions"
             | "auth_required"
@@ -437,17 +439,20 @@ fn add_child_call_summary(
 }
 
 /// The chat's own tool call: keep what its transcript row shows after a
-/// reload, the title and path with credentials masked. The path is kept only
-/// from an event that names the call's kind, and a file-changing call already
-/// has its paths from [`add_file_change_summary`]: a bare progress update must
-/// not replace them.
+/// reload, the title and path with credentials masked. A file-changing event
+/// keeps the paths from [`add_file_change_summary`]. An update that names no
+/// kind keeps its path too, and the folds let no such path replace those of a
+/// file change (`tool_extras::keeps_claimed_paths`).
 fn add_own_call_summary(
     tool: &serde_json::Map<String, Value>,
     reduced: &mut serde_json::Map<String, Value>,
 ) {
     add_masked_title(tool, reduced);
     let kind = tool.get("kind").and_then(Value::as_str);
-    if kind.is_some() && !is_file_change_kind(kind) {
+    if kind.is_none() && (reduced.contains_key("locations") || tool.contains_key("diffStat")) {
+        return;
+    }
+    if !is_file_change_kind(kind) {
         add_masked_path(tool, reduced);
     }
 }
@@ -679,7 +684,10 @@ pub(crate) fn normalize_durable_payload(type_: &str, payload: &Value) -> Value {
                 meta.get(crate::acp::subagents::SUBAGENT_META_KEY).is_some()
                     || meta.get("claudeCode").is_some()
             });
-            if !plan && !of_subagent {
+            if super::tool_extras::is_trace(tool) {
+                add_masked_title(tool, &mut reduced);
+                super::tool_extras::add_trace_detail(tool, &mut reduced);
+            } else if !plan && !of_subagent {
                 add_own_call_summary(tool, &mut reduced);
             }
             if let Some(meta) = meta {

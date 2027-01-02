@@ -1,12 +1,11 @@
-//! The driver's side of the requests that outlive their turn
-//! (`session::outliving`): async questions and the approvals of native
-//! subagents.
+//! The driver's side of the async questions that outlive their turn
+//! (`session::outliving`).
 
 use agent_client_protocol::v1::schema::{CreateElicitationRequest, ElicitationMode, Meta};
 use serde_json::{Map, Value};
 
 use super::*;
-use crate::acp::session::{DrainedPermissions, PendingElicitation, TurnEnd};
+use crate::acp::session::PendingElicitation;
 
 /// Whether an elicitation is a question the agent does not wait for.
 pub(super) fn is_async(meta: Option<&Meta>) -> bool {
@@ -16,24 +15,22 @@ pub(super) fn is_async(meta: Option<&Meta>) -> bool {
         == Some("async")
 }
 
-/// Park an elicitation. Returns its id and whether it outlives the turn.
-pub(super) fn park_elicitation(
-    state: &Mutex<DriverState>,
-    session_id: String,
+/// Keep the elicitation just parked as `request_id` open across turns when
+/// it is an async question. Returns whether it stays.
+pub(super) fn keep_open(
+    state: &mut DriverState,
+    request_id: &str,
     request: &CreateElicitationRequest,
-    responder: agent_client_protocol::Responder<CreateElicitationResponse>,
-) -> (String, bool) {
+) -> bool {
     let asked_async =
         matches!(request.mode, ElicitationMode::Form(_)) && is_async(request.meta.as_ref());
-    let mut state = state.lock();
-    let request_id = state.register_elicitation(session_id, responder);
-    let open = asked_async && state.keep_question_open(&request_id);
+    let open = asked_async && state.keep_question_open(request_id);
     if open {
         log::info!(
             "[acp] elicitation {request_id} is an async question; it stays open across turns"
         );
     }
-    (request_id, open)
+    open
 }
 
 fn has_answer(content: &Map<String, Value>) -> bool {
@@ -84,73 +81,4 @@ pub(super) fn take_elicitation(
         events::emit_agent_working(sinks, agent_id, &taken.session_id, true);
     }
     Some(taken)
-}
-
-/// End the approvals a turn leaves behind. Returns whether those of working
-/// native children stay.
-pub(super) async fn end_turn_permissions(
-    state: &Mutex<DriverState>,
-    session_id: &str,
-    number: u64,
-    outcome: &Result<StopReason, events::AcpErrorDetail>,
-) -> bool {
-    let (keep, drained) = {
-        let mut state = state.lock();
-        let keep = state.turn_leaves_children(session_id, number, TurnEnd::of(outcome));
-        (keep, state.drain_turn(session_id, keep))
-    };
-    drained.cancel().await;
-    keep
-}
-
-/// [`DriverState::finish_own_turn`] after [`end_turn_permissions`], with the
-/// ids of the approvals that stay open.
-pub(super) fn finish_turn(
-    state: &Mutex<DriverState>,
-    session_id: &str,
-    number: u64,
-    keep: bool,
-) -> Option<(DrainedPermissions, Vec<String>)> {
-    let (drained, kept) = state.lock().end_own_turn(session_id, number, keep)?;
-    if !kept.is_empty() {
-        log::info!(
-            "[acp] session {}: {} approval(s) of running subagents stay open after the turn",
-            crate::logging::redact_session_id(session_id),
-            kept.len()
-        );
-    }
-    Some((drained, kept))
-}
-
-/// End the approvals of native children that stopped working, and tell the
-/// relay and the clients.
-pub(super) async fn end_child_permissions(
-    state: &Mutex<DriverState>,
-    sinks: &[Arc<dyn EventSink>],
-    agent_id: &AgentId,
-) {
-    let ended = state.lock().drain_ended_children();
-    let Some((ended, drained)) = ended else {
-        return;
-    };
-    log::info!(
-        "[acp] {agent_id}: {} approval(s) ended with their subagent's work",
-        ended.len()
-    );
-    drained.cancel().await;
-    for (request_id, session_id) in ended {
-        let event = events::PermissionResolvedEvent {
-            agent_id: agent_id.clone(),
-            session_id: SessionId::new(session_id),
-            request_id,
-            answered_by: None,
-            refused_tool: None,
-        };
-        events::fan_out(
-            sinks,
-            Some(event.session_id.0.as_str()),
-            events::EVENT_PERMISSION_RESOLVED,
-            &event,
-        );
-    }
 }

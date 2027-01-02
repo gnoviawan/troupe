@@ -128,7 +128,12 @@ impl OpenWorkFold {
 
     /// The `tool_call_update` payloads that end the open work, in first-seen
     /// order, each flagged when it ends a sub-agent record.
+    #[cfg(test)]
     fn ends(self, session_id: &str, now_ms: u64) -> Vec<(Value, bool)> {
+        self.ends_because(session_id, now_ms, HOST_RESTARTED_ERROR)
+    }
+
+    fn ends_because(self, session_id: &str, now_ms: u64, why: &str) -> Vec<(Value, bool)> {
         let mut open: Vec<(String, OpenCall)> = self
             .calls
             .into_iter()
@@ -142,8 +147,7 @@ impl OpenWorkFold {
                 let update = match call.record {
                     Some(mut record) if active => {
                         record["activity"] = json!("idle");
-                        record["end"] =
-                            json!({ "reason": "unexplained", "error": HOST_RESTARTED_ERROR });
+                        record["end"] = json!({ "reason": "unexplained", "error": why });
                         record["endedAt"] = json!(now_ms);
                         json!({
                             "toolCallId": id,
@@ -235,6 +239,16 @@ pub(super) fn reconcile_open_work(
     metadata: &mut SessionMetadata,
     now_ms: u64,
 ) -> OpenWorkOutcome {
+    end_open_work(root, metadata, now_ms, HOST_RESTARTED_ERROR)
+}
+
+/// [`reconcile_open_work`] with `why` as the error of each ended sub-agent.
+pub(super) fn end_open_work(
+    root: &Path,
+    metadata: &mut SessionMetadata,
+    now_ms: u64,
+    why: &str,
+) -> OpenWorkOutcome {
     let path = root.join(&metadata.storage_key).join(TOOL_CALLS_FILE);
     let session = crate::logging::redact_session_id(&metadata.session_id);
     let mut outcome = OpenWorkOutcome::default();
@@ -261,7 +275,7 @@ pub(super) fn reconcile_open_work(
             return outcome;
         }
     };
-    let payloads = fold.ends(&metadata.session_id, now_ms);
+    let payloads = fold.ends_because(&metadata.session_id, now_ms, why);
     if payloads.is_empty() {
         if metadata.open_work_checkpoint != Some(len) {
             metadata.open_work_checkpoint = Some(len);

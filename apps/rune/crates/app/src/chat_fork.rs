@@ -1,193 +1,245 @@
-//! Forking a chat from its menus and from the dock of a chat made on another model provider,
-//! and the marks a create or a reopen carries for a Codex agent.
+//! "Fork chat" and "Edit from here": the host copies a Claude or Codex chat into a new one
+//! (`fork_session`), which then opens. A fork before a message has that message in its composer.
 
-use model::acp::fork::Listed;
-use model::acp::{Effect, Event};
+use model::acp::fork::{ForkSupport, fork_draft};
 use model::chats::Chat;
-use model::log_ids::redact_session_id;
+use model::log_ids::{redact_in, redact_session_id};
 use model::settings::accounts::Provider;
-use rune::El;
+use rune::{El, col, text};
 use serde_json::{Value, json};
 use theme::Tokens;
-use theme::icons::GIT_BRANCH;
-use troupe_protocol::ws::{ForkSessionPayload, WsError, WsRequestType};
-use ui::chat::fork::{FORK_CHAT, FORK_HERE, FORKING, Mismatch, mismatch_notice};
+use troupe_protocol::ws::{WsError, WsRequestType};
+use ui::chat::fork::{EDIT_FROM_HERE, FORK_CHAT, FORK_ICON, ForkOffer};
 use ui::overlay::{MenuItem, ToastKind};
 
-use crate::State;
+use crate::composer::Host;
 use crate::sync::Pending;
+use crate::{Route, State};
 
-fn fork_label(s: &State, session_id: &str) -> &'static str {
-    if s.session.chat.acp.is_forking(session_id) { FORKING } else { FORK_CHAT }
+const LOG: &str = "[chat-fork]";
+const FAILED: &str = "Could not fork this chat";
+const RUNNING: &str = "A fork is being made.";
+
+/// The fork the host is making. One at a time.
+pub(crate) struct Forking {
+    source: String,
+    /// The text for the new chat's composer.
+    draft: Option<String>,
+    toast: u64,
+}
+
+/// The host's words without the code in front of them.
+fn reason(error: &WsError) -> String {
+    match error.code.as_str() {
+        "not_implemented" => return "Update Troupe on the host to fork chats.".into(),
+        "forbidden" => return "This device cannot change chats on the host.".into(),
+        _ => {}
+    }
+    let message = error.message.trim();
+    match message.split_once(": ") {
+        Some((code, rest)) if code.contains('_') && code.bytes().all(|b| b.is_ascii_uppercase() || b == b'_') => rest.to_owned(),
+        _ => message.to_owned(),
+    }
 }
 
 impl State {
-    /// Whether the chat's menus offer to fork the whole chat.
-    pub(crate) fn can_fork_chat(&self, session_id: &str) -> bool {
-        self.writes_admitted()
-            && self.session.chat.acp.fork_support_listed(session_id, || self.chat_config_id(session_id)).whole
-            && !self.session.chats.get(session_id).is_some_and(|c| c.is_crew() || c.discovered)
-    }
-
-    /// Fork the chat, up to the turn of `message_id` or whole.
-    pub(crate) fn fork_chat(&mut self, session_id: &str, message_id: Option<String>) {
-        let row = self.session.chats.get(session_id);
-        let listed = Listed {
-            config_id: self.chat_config_id(session_id),
-            cwd: row.and_then(|c| c.cwd.clone()).filter(|cwd| !cwd.is_empty()),
-            project_id: row.and_then(|c| c.project_id.clone()).filter(|p| !p.is_empty()),
-        };
-        self.acp_step(Event::ForkChat(session_id.to_owned(), message_id, Some(listed)));
-    }
-
-    /// Marks a `create_session` of a one-shot run and a reopen that may continue elsewhere.
-    pub(crate) fn mark_session_call(&self, effect: &Effect, payload: &mut Value) {
+    /// What forking `session` offers here.
+    pub(crate) fn fork_support(&self, session: &str) -> Option<ForkSupport> {
+        // A chat's own window stays on that chat.
+        if !self.writes_admitted() || matches!(self.route, Route::ThreadWindow(_)) {
+            return None;
+        }
         let acp = &self.session.chat.acp;
-        match effect {
-            Effect::NewSession { agent_id, .. } if acp.creates_one_shot(effect) && acp.keeps_one_shots_out(agent_id) => {
-                payload["oneShot"] = json!(true);
-            }
-            // A chat's own window stays on the session it was opened for.
-            Effect::LoadSession { agent_id, .. } | Effect::ResumeSession { agent_id, .. }
-                if acp.may_continue_fresh(agent_id) && !matches!(self.route, crate::Route::ThreadWindow(_)) =>
-            {
-                payload["continueIfMissing"] = json!(true);
-            }
-            _ => {}
+        match self.session.chats.get(session) {
+            Some(chat) if chat.discovered || chat.is_crew() || !crate::rail_menus::can_rename(chat) => return None,
+            Some(_) => {}
+            None if self.notes_project(session).is_none() && !self.is_quick_chat(session) => return None,
+            None => {}
         }
+        acp.fork_support(session, self.chat_config_id(session).as_deref())
     }
 
-    /// Runs a fork effect; any other effect comes back.
-    pub(crate) fn run_fork_effect(&mut self, effect: Effect) -> Option<Effect> {
-        match &effect {
-            Effect::ForkSession { agent_id, session_id, after_turn, .. } => {
-                log::info!("[chat] fork {}", redact_session_id(session_id));
-                let payload = ForkSessionPayload { agent_id: agent_id.clone(), session_id: session_id.clone(), after_turn: after_turn.clone() };
-                let toast = self.toasts.push(self.now, ToastKind::Loading, "Forking chat…", None);
-                self.toasts.stick(toast);
-                self.session.chat.lifecycle.fork_toasts.insert(session_id.clone(), toast);
-                self.command(WsRequestType::ForkSession, json!(payload), Pending::Agent(Box::new(effect)));
+    pub(crate) fn forking(&self) -> bool {
+        self.session.chat.fork.is_some()
+    }
+
+    /// None when the chat offers no fork, else why it cannot be forked now.
+    fn fork_offer(&self, session: &str) -> Option<Option<&'static str>> {
+        self.fork_support(session)?;
+        Some(if self.forking() { Some(RUNNING) } else { self.session.chat.acp.fork_blocked_reason(session) })
+    }
+
+    fn fork_draft_of(&self, session: &str, message: &str) -> Option<String> {
+        if !self.fork_support(session)?.at_message {
+            return None;
+        }
+        let message = self.session.chat.acp.fork_point(session, message)?;
+        Some(fork_draft(message, &self.notes_of(session))).filter(|draft| !draft.trim().is_empty())
+    }
+
+    /// Tells the transcript of `session` which messages offer "Edit from here".
+    pub(crate) fn offer_forks(&self, session: &str) {
+        let chat = &self.session.chat;
+        let offer = self.fork_support(session).filter(|support| support.at_message).map(|_| ForkOffer {
+            points: chat.acp.fork_points(session),
+            busy: self.forking(),
+            start: |s: &mut State, session, message| s.fork_chat(session, Some(message)),
+        });
+        chat.reader.offer_fork(session, offer);
+    }
+
+    /// Asks the host for a fork of `session`, whole or up to the message `before`.
+    pub(crate) fn fork_chat(&mut self, session: &str, before: Option<&str>) {
+        if self.forking() {
+            return log::info!("{LOG} ignored: another fork is being made");
+        }
+        let mut payload = json!({ "sessionId": session });
+        let draft = match before {
+            Some(message) => {
+                let Some(draft) = self.fork_draft_of(session, message) else {
+                    return log::info!("{LOG} ignored: the message offers no fork");
+                };
+                payload["beforeMessageId"] = json!(message);
+                // The new chat opens beside this one.
+                self.focus_chat_pane(session);
+                Some(draft)
             }
-            Effect::ChatForked { session_id, session, own_account, .. } => {
-                self.list_fork(session_id, session);
-                if *own_account {
-                    self.accounts_reload(Provider::Codex);
+            None => {
+                match self.fork_offer(session) {
+                    Some(None) => {}
+                    Some(Some(why)) => {
+                        self.toasts.push(self.now, ToastKind::Info, why, None);
+                        return;
+                    }
+                    None => return log::info!("{LOG} ignored: the chat offers no fork"),
                 }
+                None
+            }
+        };
+        log::info!("{LOG} forking {} {}", redact_session_id(session), if draft.is_some() { "before a message" } else { "whole" });
+        let title = if draft.is_some() { "Opening a new chat from here…" } else { "Forking chat…" };
+        let toast = self.toasts.push(self.now, ToastKind::Loading, title, None);
+        self.toasts.stick(toast);
+        self.session.chat.fork = Some(Forking { source: session.to_owned(), draft, toast });
+        self.command(WsRequestType::ForkSession, payload, Pending::ForkChat);
+    }
+
+    pub(crate) fn fork_settled(&mut self, result: Result<Option<Value>, WsError>) {
+        let Some(Forking { source, draft, toast }) = self.session.chat.fork.take() else { return };
+        self.toasts.dismiss(toast);
+        let entry = match result {
+            Ok(entry) => entry.unwrap_or_default(),
+            Err(error) if crate::chat::is_outcome_uncertain(&error) => {
+                log::warn!("{LOG} the outcome for {} is unknown: {}", redact_session_id(&source), error.code);
                 self.list_chats();
-                if matches!(self.route, crate::Route::ThreadWindow(_)) {
-                    self.pop_out_chat(session_id);
-                } else {
-                    self.open_chat(session_id);
-                }
+                self.toasts.push(self.now, ToastKind::Warning, "The fork may not be finished", Some("Look for the new chat in the chat list."));
+                return;
             }
-            _ => return Some(effect),
-        }
-        None
-    }
-
-    /// The new chat is in the list before the host's next list lands.
-    fn list_fork(&mut self, session_id: &str, session: &Value) {
-        if let Some(namespace) = session.get("stableAgentNamespace").and_then(Value::as_str).filter(|ns| !ns.is_empty()) {
-            self.session.composer.namespaces.insert(session_id.to_owned(), namespace.to_owned());
-        }
-        if self.session.chats.get(session_id).is_some() {
+            Err(error) => {
+                log::warn!("{LOG} forking {} failed: {}: {}", redact_session_id(&source), error.code, redact_in(&error.message, &source));
+                return self.toast_error(FAILED, &reason(&error));
+            }
+        };
+        let Ok(chat) = serde_json::from_value::<Chat>(entry.clone()) else {
+            log::warn!("{LOG} the host's answer for {} names no chat", redact_session_id(&source));
+            self.list_chats();
+            self.toasts.push(self.now, ToastKind::Warning, "The fork may not be finished", Some("Look for the new chat in the chat list."));
             return;
+        };
+        let id = chat.session_id.clone();
+        log::info!("{LOG} forked {} into {}", redact_session_id(&source), redact_session_id(&id));
+        self.adopt_fork(&source, chat, &entry);
+        if let Some(draft) = draft {
+            // A saved draft: the fork's history no longer holds this message.
+            self.restore_saved_text(&Host::Chat(id.clone()), &draft);
         }
-        match serde_json::from_value::<Chat>(session.clone()) {
-            Ok(chat) => {
-                self.session.chats.list_mut().insert(0, chat);
-                self.rail.listed.extend(model::acp::index_entry_from_summary(session));
-            }
-            Err(e) => log::warn!("[chat] unreadable list entry of a fork: {e}"),
+        if self.overlays.is_open(crate::DRAWER) {
+            self.close(crate::DRAWER);
         }
+        self.open_chat(&id);
+        self.request_launch_focus(&id);
     }
 
-    /// A fork's answer, or a reopen's that continues the chat in another session.
-    pub(crate) fn fork_command_settled(&mut self, effect: &Effect, result: &Result<Option<Value>, WsError>) {
-        match effect {
-            Effect::ForkSession { session_id, .. } => {
-                if let Some(toast) = self.session.chat.lifecycle.fork_toasts.remove(session_id) {
-                    self.toasts.dismiss(toast);
-                }
-            }
-            Effect::LoadSession { session_id, .. } | Effect::ResumeSession { session_id, .. } => {
-                let next = result.as_ref().ok().and_then(Option::as_ref).and_then(|r| r.pointer("/continuedIn/newSessionId")).and_then(Value::as_str);
-                if let Some(next) = next {
-                    self.list_continuation(session_id, next);
-                }
-            }
-            _ => {}
+    /// The chat list and the index learn the fork before the next list brings it.
+    fn adopt_fork(&mut self, source: &str, chat: Chat, entry: &Value) {
+        let id = chat.session_id.clone();
+        if let Some(namespace) = entry.get("stableAgentNamespace").and_then(Value::as_str) {
+            self.session.composer.namespaces.insert(id.clone(), namespace.to_owned());
         }
-    }
-
-    fn list_continuation(&mut self, from: &str, to: &str) {
-        log::info!("[chat] {} goes on in a fresh session", redact_session_id(from));
-        if let Some(namespace) = self.session.composer.namespaces.get(from).cloned() {
-            self.session.composer.namespaces.insert(to.to_owned(), namespace);
-        }
-        if self.session.chats.get(to).is_none()
-            && let Some(mut chat) = self.session.chats.get(from).cloned()
-        {
-            chat.session_id = to.to_owned();
-            chat.continued_from = Some(from.to_owned());
-            chat.absorbed.clear();
+        if self.session.chats.get(&id).is_none() {
             self.session.chats.list_mut().insert(0, chat);
         }
-        if self.session.chat.acp.book.own_account_chats.contains(from) {
-            // Known before the list is read again, so that read restarts nothing.
-            let mut chats = self.session.chat.acp.book.own_account_chats.clone();
-            chats.insert(to.to_owned());
-            self.acp_step(Event::SetOwnAccountChats(chats.into_iter().collect()));
-            self.accounts_reload(Provider::Codex);
+        if let Some(row) = model::acp::index_entry_from_summary(entry) {
+            self.session.chat.acp.adopt_listed_index(std::slice::from_ref(&row));
+            let known = |e: &serde_json::Map<String, Value>| e.get("id").and_then(Value::as_str) == Some(id.as_str());
+            if !self.rail.listed.iter().any(known) {
+                self.rail.listed.push(row);
+            }
         }
-        self.list_chats();
+        let config = self.chat_config_id(&id);
+        let provider = config.as_deref().and_then(model::settings::account_chip::provider_for_config).unwrap_or(Provider::Claude);
+        let group = self.account_group_mut(provider);
+        if let Some(snapshot) = &group.snapshot {
+            let own = snapshot.get("chatAccounts").and_then(|chats| chats.get(source)?.as_str()).map(str::to_owned);
+            let kept = own.is_some();
+            if kept {
+                group.ack_chat(&id, own);
+            }
+            self.accounts_reload(provider);
+            if kept && provider == Provider::Codex {
+                // Known before the fork opens, so that the next list restarts nothing.
+                let mut chats = self.session.chat.acp.book.own_account_chats.clone();
+                chats.insert(id);
+                self.acp_step(model::acp::Event::SetOwnAccountChats(chats.into_iter().collect()));
+            }
+        }
     }
 }
 
-/// "Fork this chat" in a chat's menu.
-pub(crate) fn menu_item(s: &State, session_id: &str, menu: &'static str) -> Option<MenuItem> {
-    if !s.can_fork_chat(session_id) {
-        return None;
-    }
-    let id = session_id.to_owned();
-    let busy = s.session.chat.acp.is_forking(session_id);
-    Some(MenuItem::new(fork_label(s, session_id)).icon(&GIT_BRANCH).disabled(busy).on_select(move |s: &mut State| {
-        s.close(menu);
-        s.fork_chat(&id, None);
-    }))
+/// "Fork chat" in the rail's chat menu.
+pub(crate) fn menu_item(s: &State, session: &str) -> Option<MenuItem> {
+    let blocked = s.fork_offer(session)?;
+    let session = session.to_owned();
+    let item = MenuItem::new(FORK_CHAT).icon(FORK_ICON).disabled(blocked.is_some()).on_select(move |s: &mut State| {
+        s.close(crate::rail::CHAT_MENU);
+        s.fork_chat(&session, None);
+    });
+    Some(match blocked {
+        Some(why) => item.help(why),
+        None => item,
+    })
 }
 
-/// "Fork this chat" in the phone's More sheet, or "Fork from here" in a message's.
-pub(crate) fn sheet_row(s: &State, t: &Tokens, session_id: &str, message_id: Option<&str>, sheet: &'static str) -> Option<El> {
-    let acp = &s.session.chat.acp;
-    let (offered, label, key) = match message_id {
-        Some(message) => (s.writes_admitted() && acp.offers_fork_at(session_id, message), FORK_HERE, "message-sheet-fork"),
-        None => (s.can_fork_chat(session_id), FORK_CHAT, "more-fork-chat"),
-    };
-    if !offered {
-        return None;
+/// A sheet row that closes `sheet` and forks; a blocked one says why under its label.
+fn sheet_row(t: &Tokens, key: &str, label: &str, sheet: &'static str, blocked: Option<&str>, session: &str, before: Option<&str>) -> El {
+    let row = ui::mobile::sheet_row(t, FORK_ICON, label, false).key(key.to_owned());
+    if let Some(why) = blocked {
+        return col()
+            .key(format!("{key}-row"))
+            .w_full()
+            .opacity(0.7)
+            .child(row.disabled(true))
+            .child(text(why.to_owned()).font(ui::type_::TEXT_TOUCH).color(t.colors.muted_foreground).wrap().px(36.0).pb(8.0));
     }
-    if acp.is_forking(session_id) {
-        return Some(ui::mobile::sheet_row(t, &GIT_BRANCH, FORKING, false).key(key).disabled(true).opacity(0.7));
-    }
-    let (id, message) = (session_id.to_owned(), message_id.map(str::to_owned));
-    Some(ui::mobile::sheet_row(t, &GIT_BRANCH, label, false).key(key).on_press(move |s: &mut State| {
+    let (session, before) = (session.to_owned(), before.map(str::to_owned));
+    row.on_press(move |s: &mut State| {
         s.close(sheet);
-        s.fork_chat(&id, message.clone());
-    }))
+        s.fork_chat(&session, before.as_deref());
+    })
 }
 
-/// The dock of a stopped chat that was made on another model provider.
-pub(crate) fn mismatch_dock(s: &State, t: &'static Tokens, session_id: &str, phone: bool) -> Option<El> {
-    let acp = &s.session.chat.acp;
-    let reason = acp.provider_mismatch(session_id)?;
-    let spec = Mismatch { key: format!("chat-mismatch-{session_id}"), reason, busy: acp.is_forking(session_id), phone };
-    let (fork, retry, new) = (session_id.to_owned(), session_id.to_owned(), session_id.to_owned());
-    Some(mismatch_notice(
-        t,
-        spec,
-        move |s: &mut State| s.fork_chat(&fork, None),
-        move |s: &mut State| s.resume_stopped_chat(&retry),
-        move |s: &mut State| s.stopped_new_chat(&new),
-    ))
+/// "Fork chat" in a phone sheet.
+pub(crate) fn chat_row(s: &State, t: &Tokens, key: &str, sheet: &'static str, session: &str) -> Option<El> {
+    Some(sheet_row(t, key, FORK_CHAT, sheet, s.fork_offer(session)?, session, None))
 }
+
+/// "Edit from here" in a message's phone sheet.
+pub(crate) fn message_row(s: &State, t: &Tokens, session: &str, message: &str) -> Option<El> {
+    s.fork_draft_of(session, message)?;
+    let blocked = s.forking().then_some(RUNNING);
+    Some(sheet_row(t, "message-sheet-fork", EDIT_FROM_HERE, crate::chat_select::MESSAGE_SHEET, blocked, session, Some(message)))
+}
+
+#[cfg(test)]
+#[path = "chat_fork_tests.rs"]
+mod tests;

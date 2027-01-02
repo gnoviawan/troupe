@@ -13,7 +13,7 @@ use crate::acp::manager::{ApiKey, AuthCredential, GatewayAuthInput};
 // browser automatically — these handlers only own the request/reply half.
 
 /// `spawn_agent` → `AcpManager::spawn(config)`. Request payload
-/// `{ config, projectId?, sessionId? }`.
+/// `{ config, projectId?, sessionId?, agentEnv?, projectEnv? }`.
 /// Reply payload = the [`SpawnOutcome`] (camelCase:
 /// `agentId`/`capabilities`/`authMethods`/`stableNamespace?`) — the
 /// authoritative spawn metadata so the renderer populates the store
@@ -53,6 +53,7 @@ pub(super) async fn handle_spawn_agent(
         return acp_err_to_reply(id, e);
     }
     let config = parsed.config.clone();
+    let project_id = parsed.project_id.clone();
     match acp
         .spawn_with_command_id(
             parsed.config,
@@ -67,7 +68,11 @@ pub(super) async fn handle_spawn_agent(
         .await
     {
         Ok(outcome) => {
-            crate::automation::service::record_spawned_agent(&config);
+            crate::automation::service::record_spawned_agent(
+                &config,
+                project_id.as_deref(),
+                crate::automation::agents::EnvSplit::from_payload(payload),
+            );
             ok_with_payload(id, &outcome)
         }
         Err(e) => acp_err_to_reply(id, e),

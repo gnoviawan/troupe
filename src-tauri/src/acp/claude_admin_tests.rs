@@ -38,3 +38,17 @@ fn a_help_flag_anywhere_in_account_args_prints_usage_and_adds_nothing() {
     assert_eq!(run(&service, &["add", "Work"]), ExitCode::SUCCESS);
     assert!(account_names(&service).contains(&"Work".to_string()));
 }
+
+#[test]
+fn a_missing_cli_points_at_the_adapter_install() {
+    assert!(super::missing_cli_hint(false)
+        .unwrap()
+        .contains("troupe-server claude install"));
+    assert_eq!(super::missing_cli_hint(true), None);
+}
+
+#[test]
+fn the_install_message_names_what_was_installed() {
+    assert!(super::installed_message("node").contains("package"));
+    assert!(super::installed_message("/s/claude-acp/claude-agent-acp").contains("Standalone"));
+}

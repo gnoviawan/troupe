@@ -219,6 +219,18 @@ pub(crate) fn tool_call(
     book: &mut Book,
     fx: &mut Vec<Effect>,
     session_id: &str,
+    mut call: Object,
+) -> Option<Object> {
+    let images = super::tool_extras::hold_images(&mut call);
+    let mut clamped = bounded(book, fx, session_id, call)?;
+    images.restore(&mut clamped);
+    Some(clamped)
+}
+
+fn bounded(
+    book: &mut Book,
+    fx: &mut Vec<Effect>,
+    session_id: &str,
     call: Object,
 ) -> Option<Object> {
     let id = match call.get("toolCallId") {

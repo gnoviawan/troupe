@@ -1,301 +1,211 @@
-//! Fork a chat: `session/fork` copies the agent's history, whole or up to a
-//! turn, and the import copies that into a new chat of Troupe.
+//! The Codex half of forking a chat (`acp::session_fork`): a private agent
+//! reads the source's history and makes the fork with `session/fork`.
 //!
 //! Troupe resumes without a replay, so live cursors are incomplete. The
 //! cursor of a turn is looked up when it is needed, in a `_session/read` of
 //! the source. The agent refuses that read on the connection that holds the
-//! session, so a private agent does it then.
-
-use std::collections::HashSet;
+//! session, so a private agent does the work, as for Claude.
 
 use serde_json::json;
 
+use super::super::fork_launch::NoForkLaunch;
 use super::turns::{cut_after, find_saved, is_last_stored, replayed_turns, saved_turns, Cut};
 use super::*;
-use crate::acp::agent_session_import::{
-    import_fork, ImportAgentSessionError, ImportAgentSessionRequest,
-};
 use crate::acp::claude_agent::LaunchChat;
 use crate::acp::codex_agent::CodexLaunchAuth;
-use crate::acp::session_persistence::SessionMetadata;
-use crate::logging::redact_session_id;
+use crate::acp::session_fork::ForkError;
+use crate::acp::session_persistence::{PersistedEventRecord, SessionMetadata};
 
-/// Chats with a fork on its way.
-static FORKING: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);
+const NO_FORK: &str =
+    "This version of Codex cannot fork chats. Update the Codex agent and try again.";
+const NO_CURSOR: &str =
+    "This version of Codex cannot fork a chat at an earlier message. Update the Codex agent and try again.";
 
-struct ForkSlot(String);
+/// The agent that last refused to reopen a chat made on another model
+/// provider. A fork of the chat goes on with that agent's provider.
+static REFUSED_BY: LazyLock<Mutex<HashMap<String, AgentId>>> = LazyLock::new(Mutex::default);
 
-impl ForkSlot {
-    fn claim(id: &str) -> Option<Self> {
-        FORKING
-            .lock()
-            .insert(id.to_string())
-            .then(|| Self(id.into()))
-    }
-}
-
-impl Drop for ForkSlot {
-    fn drop(&mut self) {
-        FORKING.lock().remove(&self.0);
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum ForkAt {
-    Whole,
-    /// After the turn whose prompt clients know by this id.
-    AfterTurn(String),
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct ForkRequest {
-    pub agent_id: AgentId,
-    pub session_id: String,
-    pub at: ForkAt,
-}
-
-#[derive(Debug)]
-pub(crate) enum ForkError {
-    NotFound,
-    /// The request cannot be served as asked.
-    Refused(String),
-    Agent(String),
-    Import(ImportAgentSessionError),
-}
-
-#[derive(Debug)]
-pub(crate) struct Forked {
-    pub metadata: SessionMetadata,
-    /// The new chat has an Account choice of its own.
-    pub own_account: bool,
-}
-
-/// An agent started for one read.
-struct Reader<'a> {
+/// A private agent that makes one fork.
+pub(crate) struct CodexFork<'a> {
     acp: &'a AcpManager,
     agent: AgentId,
+    /// The Account of the agent the chat last ran on.
+    launched: Option<CodexLaunchAuth>,
 }
 
-impl Drop for Reader<'_> {
+impl Drop for CodexFork<'_> {
     fn drop(&mut self) {
         self.acp.kill_detached(&self.agent);
     }
 }
 
-fn fork_title(source: &SessionMetadata) -> String {
-    let title = source.title.as_deref().map(str::trim).unwrap_or_default();
-    let title = title.strip_suffix(" (fork)").unwrap_or(title);
-    if title.is_empty() {
-        "Forked chat".to_string()
-    } else {
-        format!("{title} (fork)")
+impl AcpManager {
+    pub(in super::super) fn note_reopen_outcome<T>(
+        &self,
+        agent_id: &AgentId,
+        session_id: &str,
+        outcome: &Result<T, String>,
+    ) {
+        let mut refused = REFUSED_BY.lock();
+        match outcome {
+            Ok(_) => {
+                refused.remove(session_id);
+            }
+            Err(error) if error.starts_with(troupe_protocol::ws::ACP_MODEL_PROVIDER_MISMATCH) => {
+                refused.retain(|_, agent| self.agent_launch(agent).is_some());
+                refused.insert(session_id.to_string(), agent_id.clone());
+            }
+            Err(_) => {}
+        }
+    }
+
+    /// Start the agent that forks `chat`, when its agent is Codex.
+    pub(crate) async fn codex_fork(
+        &self,
+        chat: &SessionMetadata,
+        owner: Option<&AgentId>,
+    ) -> Result<Option<CodexFork<'_>>, NoForkLaunch> {
+        let id = SessionId(chat.session_id.clone());
+        let refused = REFUSED_BY.lock().get(&id.0).cloned();
+        let live = |agent: &AgentId| self.agent_launch(agent);
+        let launch = owner
+            .and_then(live)
+            .or_else(|| refused.as_ref().and_then(live))
+            .or_else(|| self.launch_recipe(&id).and_then(|r| live(&r.agent_id)));
+        let (config, known) = match launch {
+            Some(launch) => (launch.config.clone(), Some(launch)),
+            None => match self.fork_config(chat, owner) {
+                Some((config, known)) => (config, known),
+                None => match self.any_sibling(chat) {
+                    Some(config) => (config, None),
+                    None => return Ok(None),
+                },
+            },
+        };
+        if !launches_codex(&config) {
+            return Ok(None);
+        }
+        if self.process_shutdown.load(Ordering::Acquire) {
+            return Err(NoForkLaunch::Failed(agent_unavailable(
+                "Troupe is shutting down",
+            )));
+        }
+        let project_id = match &known {
+            Some(launch) => launch.project_id.clone(),
+            None => chat.project_id.clone(),
+        };
+        let launched = known.map(|launch| launch.codex);
+        let scope = match &launched {
+            Some(CodexLaunchAuth::Account(account_id)) => LaunchChat::New {
+                account_id: account_id.clone(),
+            },
+            _ => LaunchChat::Existing(id),
+        };
+        let spawned = self
+            .spawn_private(
+                config,
+                project_id.as_deref(),
+                &scope,
+                Vec::new(),
+                SubagentSessions::Withhold,
+            )
+            .await
+            .map_err(NoForkLaunch::Failed)?;
+        Ok(Some(CodexFork {
+            acp: self,
+            agent: spawned.agent_id,
+            launched,
+        }))
+    }
+
+    /// The launch of a live agent of the chat's kind, in any project.
+    fn any_sibling(&self, chat: &SessionMetadata) -> Option<AgentConfig> {
+        let namespace = chat.stable_agent_namespace.as_deref()?;
+        self.list_agents().into_iter().find_map(|agent| {
+            let config = self.agent_launch(&agent)?.config;
+            (stable_agent_namespace(&config).as_deref() == Some(namespace)).then_some(config)
+        })
     }
 }
 
-impl AcpManager {
-    /// `cleanup` forgets what the relay holds of a fork whose import failed.
-    pub(crate) async fn fork_chat<F, Fut>(
-        self: &Arc<Self>,
-        request: ForkRequest,
-        cleanup: F,
-    ) -> Result<Forked, ForkError>
-    where
-        F: FnOnce(String) -> Fut,
-        Fut: Future<Output = ()>,
-    {
-        let chat = redact_session_id(&request.session_id);
-        log::info!(
-            "[acp-fork] start chat={chat} at_turn={}",
-            request.at != ForkAt::Whole
-        );
-        let result = self.fork_once(request, cleanup).await;
-        match &result {
-            Ok(forked) => log::info!(
-                "[acp-fork] chat={chat} forked into {}",
-                redact_session_id(&forked.metadata.session_id)
-            ),
-            Err(error) => log::warn!("[acp-fork] chat={chat} failed: {error:?}"),
+impl CodexFork<'_> {
+    /// Make the fork of `source`, whole or up to the user message `before`.
+    pub(crate) async fn fork(
+        &self,
+        source: &SessionMetadata,
+        records: &[PersistedEventRecord],
+        before: Option<&str>,
+    ) -> Result<String, ForkError> {
+        if !self.acp.offers(&self.agent, "fork") {
+            return Err(ForkError::Refused(NO_FORK));
         }
-        result
-    }
-
-    async fn fork_once<F, Fut>(
-        self: &Arc<Self>,
-        request: ForkRequest,
-        cleanup: F,
-    ) -> Result<Forked, ForkError>
-    where
-        F: FnOnce(String) -> Fut,
-        Fut: Future<Output = ()>,
-    {
-        let ForkRequest {
-            agent_id,
-            session_id,
-            at,
-        } = request;
-        let persistence = self
-            .persistence()
-            .ok_or_else(|| ForkError::Refused("session persistence unavailable".into()))?;
-        let source = persistence
-            .metadata(&session_id)
-            .map_err(|_| ForkError::NotFound)?;
-        let namespace = self
-            .stable_agent_namespace(&agent_id)
-            .map_err(ForkError::Agent)?;
-        if namespace != source.stable_agent_namespace {
-            return Err(ForkError::Refused(
-                "This chat belongs to another agent.".into(),
-            ));
-        }
-        if !self.offers(&agent_id, "fork") {
-            return Err(ForkError::Refused("This agent cannot fork chats.".into()));
-        }
-        let crew = crate::crew::reopen_home(&session_id, &source.cwd).await;
-        if !matches!(crew, Ok(None)) {
-            return Err(ForkError::Refused(
-                "A crew member's chat cannot be forked.".into(),
-            ));
-        }
-        let _slot = ForkSlot::claim(&session_id)
-            .ok_or_else(|| ForkError::Refused("This chat is being forked already.".into()))?;
-
-        let cut = match &at {
-            ForkAt::Whole => Cut::Whole,
-            ForkAt::AfterTurn(turn) => {
-                self.find_cut(&persistence, &agent_id, &source, turn)
-                    .await?
-            }
+        let cut = match before {
+            Some(message) => self.find_cut(source, records, message).await?,
+            None => Cut::Whole,
         };
-        let mut params = json!({ "sessionId": session_id, "cwd": source.cwd, "mcpServers": [] });
+        let mut params =
+            json!({ "sessionId": source.session_id, "cwd": source.cwd, "mcpServers": [] });
         if let Cut::At(cursor) = &cut {
             params["cursorId"] = json!(cursor);
         }
-        let made = self
+        self.acp
             .on_driver(
-                &agent_id,
+                &self.agent,
                 |_| Ok(()),
                 |driver, ()| Box::pin(async move { driver.fork_and_release(params).await }),
             )
             .await
-            .map_err(ForkError::Agent)?;
-
-        let launched = self.agent_launch(&agent_id).map(|launch| launch.codex);
-        let own_account = self
-            .codex_agent
-            .inherit_chat_account(
-                source.project_id.as_deref(),
-                &session_id,
-                &made,
-                launched.as_ref(),
-            )
-            .map_err(|error| {
-                log::warn!("[acp-fork] the account was not kept: {error}");
-                ForkError::Refused("The account of this chat could not be kept.".into())
-            });
-        let imported = match own_account {
-            Ok(own_account) => {
-                let title = fork_title(&source);
-                let import = ImportAgentSessionRequest {
-                    agent_id: agent_id.clone(),
-                    session_id: made.clone(),
-                    cwd: source.cwd.clone(),
-                    title: Some(title.clone()),
-                    updated_at: None,
-                    project_id: source.project_id.clone(),
-                    worktree_path: source.worktree_path.clone(),
-                    worktree_branch: source.worktree_branch.clone(),
-                };
-                let gone = made.clone();
-                import_fork(self, &persistence, import, (&source, title), || {
-                    cleanup(gone)
-                })
-                .await
-                .map(|metadata| Forked {
-                    metadata,
-                    own_account,
-                })
-                .map_err(ForkError::Import)
-            }
-            Err(error) => Err(error),
-        };
-        if imported.is_err() {
-            self.codex_agent.forget_chat_account(&made);
-            if let Err(error) = self.delete_agent_session(&agent_id, SessionId(made)).await {
-                log::warn!("[acp-fork] the unused fork stays on the agent: {error}");
-            }
-        }
-        imported
+            .map_err(ForkError::Agent)
     }
 
     async fn find_cut(
         &self,
-        persistence: &Arc<SessionPersistence>,
-        agent_id: &AgentId,
         source: &SessionMetadata,
-        turn: &str,
+        records: &[PersistedEventRecord],
+        before: &str,
     ) -> Result<Cut, ForkError> {
-        let id = source.session_id.as_str();
-        let _ = persistence.flush_session(id).await;
-        let records = persistence
-            .replay_after_async(id.to_string(), 0)
-            .await
-            .map_err(|error| {
-                ForkError::Import(ImportAgentSessionError::Persistence(error.to_string()))
-            })?;
-        let saved = saved_turns(&records);
-        let at = find_saved(&saved, turn)
-            .ok_or_else(|| ForkError::Refused("This turn is not in the saved history.".into()))?;
-        // The last turn needs no look at the agent's history.
+        let saved = saved_turns(records);
+        let at = find_saved(&saved, before)
+            .and_then(|at| at.checked_sub(1))
+            .ok_or(ForkError::Refused(
+                "There is nothing before the first message. Start a new chat to change it.",
+            ))?;
+        if !self.acp.offers(&self.agent, "forkAtTurn") {
+            return Err(ForkError::Refused(NO_CURSOR));
+        }
+        // Nothing Codex stored comes later: no look at its history is needed.
         if is_last_stored(&saved, at) {
             return Ok(Cut::Whole);
         }
-        if !self.offers(agent_id, "forkAtTurn") {
-            return Err(ForkError::Refused(
-                "This agent can only fork the whole chat.".into(),
-            ));
-        }
         let updates = self
-            .read_aside(agent_id, source)
+            .acp
+            .collect_history(&self.agent, &source.session_id, &source.cwd)
             .await
             .map_err(ForkError::Agent)?;
         cut_after(&saved, at, &replayed_turns(&updates)).map_err(ForkError::Refused)
     }
 
-    /// The history of `source`, read where the session is not open.
-    async fn read_aside(
-        &self,
-        agent_id: &AgentId,
-        source: &SessionMetadata,
-    ) -> Result<Vec<Value>, String> {
-        let session = SessionId(source.session_id.clone());
-        if !self.owns_session(agent_id, session.clone()).await? {
-            return self
-                .collect_history(agent_id, &session.0, &source.cwd)
-                .await;
-        }
-        let launch = self
-            .agent_launch(agent_id)
-            .ok_or("this agent cannot read the history of an open chat")?;
-        let chat = match launch.codex {
-            CodexLaunchAuth::Account(account_id) => LaunchChat::New { account_id },
-            _ => LaunchChat::Existing(session.clone()),
-        };
-        log::info!("[acp-fork] starting a reader for the history of an open chat");
-        let spawned = self
-            .spawn_private(
-                launch.config,
-                launch.project_id.as_deref(),
-                &chat,
-                Vec::new(),
-                SubagentSessions::Withhold,
+    pub(crate) fn keep_account(&self, source: &SessionMetadata, fork: &str) -> Result<(), String> {
+        self.acp
+            .codex_agent
+            .inherit_chat_account(
+                source.project_id.as_deref(),
+                &source.session_id,
+                fork,
+                self.launched.as_ref(),
             )
-            .await?;
-        let reader = Reader {
-            acp: self,
-            agent: spawned.agent_id,
-        };
-        self.collect_history(&reader.agent, &session.0, &source.cwd)
+            .map(|_| ())
+    }
+
+    pub(crate) async fn discard(&self, fork: &str) {
+        self.acp.codex_agent.forget_chat_account(fork);
+        if let Err(error) = self
+            .acp
+            .delete_agent_session(&self.agent, SessionId(fork.to_string()))
             .await
+        {
+            log::warn!("[acp-fork] the unused fork stays on the agent: {error}");
+        }
     }
 }
 

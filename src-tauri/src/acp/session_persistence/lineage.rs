@@ -26,13 +26,11 @@ impl SessionPersistence {
     }
 
     /// Give the chat `session_id`, made from `source`, the quick-chat folder,
-    /// the MCP servers and the title of `source`. `title` replaces that title
-    /// and is kept against the agent's own.
+    /// the MCP servers and the title of `source`.
     pub(crate) async fn inherit_from(
         &self,
         session_id: &str,
         source: &SessionMetadata,
-        title: Option<String>,
     ) -> Result<()> {
         let registration = self.inner.registration_lock.lock().await;
         let entry = self
@@ -52,16 +50,9 @@ impl SessionPersistence {
             if metadata.mcp_server_ids.is_none() {
                 metadata.mcp_server_ids.clone_from(&source.mcp_server_ids);
             }
-            match title {
-                Some(title) => {
-                    metadata.title = Some(title);
-                    metadata.title_source = Some(TitleSource::BackgroundGenerated);
-                }
-                None if source.title.is_some() => {
-                    metadata.title.clone_from(&source.title);
-                    metadata.title_source.clone_from(&source.title_source);
-                }
-                None => {}
+            if source.title.is_some() {
+                metadata.title.clone_from(&source.title);
+                metadata.title_source.clone_from(&source.title_source);
             }
             before
         };

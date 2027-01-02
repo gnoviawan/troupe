@@ -32,7 +32,6 @@ class Refuse(Exception):
     def __init__(self, code, message, data=None): self.e = {"code": code, "message": message, "data": data}
 
 def replay(sid, turns):
-    if mode == "empty": return
     update(sid, {"sessionUpdate": "session_info_update", "title": "Agent title"})
     for i, t in enumerate(turns):
         chunk(sid, "user_message_chunk", "u" + t["id"], t["prompt"])

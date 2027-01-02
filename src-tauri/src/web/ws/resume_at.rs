@@ -1,26 +1,32 @@
-//! The `at` of a `set_*_resume` payload.
+//! The `at` of a `set_*_resume` request.
 
 use serde::{Deserialize, Deserializer};
 use serde_json::Number;
 
-/// Epoch milliseconds or `null`. Older Rune clients send the time as a float
-/// (`2000000000000.0`), so a whole-number float is taken too.
-pub(super) fn deserialize<'de, D: Deserializer<'de>>(input: D) -> Result<Option<u64>, D::Error> {
-    let Some(at) = Option::<Number>::deserialize(input)? else {
+/// 2^64, the first float past `u64`.
+const PAST_U64: f64 = 18_446_744_073_709_551_616.0;
+
+/// Epoch milliseconds as an integer, or as a float without a fraction:
+/// earlier Rune clients sent `2000000000000.0`. `null` stays `None`.
+pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<u64>, D::Error> {
+    let Some(at) = Option::<Number>::deserialize(deserializer)? else {
         return Ok(None);
     };
     if let Some(at) = at.as_u64() {
         return Ok(Some(at));
     }
     match at.as_f64() {
-        // `u64::MAX as f64` rounds up to 2^64, which does not fit.
-        Some(float)
-            if at.is_f64() && float >= 0.0 && float.fract() == 0.0 && float < u64::MAX as f64 =>
-        {
+        Some(float) if at.is_f64() && float.fract() == 0.0 && (0.0..PAST_U64).contains(&float) => {
             Ok(Some(float as u64))
         }
         _ => Err(serde::de::Error::custom(format!(
-            "invalid value: {at}, expected whole epoch milliseconds"
+            "invalid value: {at}, expected a whole number of milliseconds"
         ))),
     }
 }
+
+#[cfg(test)]
+#[path = "resume_at_tests.rs"]
+mod tests;

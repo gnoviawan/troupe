@@ -59,13 +59,13 @@ fn replayed(turns: &[(&str, &str, &str)]) -> Vec<ReplayedTurn> {
     replayed_turns(&out)
 }
 
-fn cut(s: &[(&str, &str, &str)], at: usize, r: &[(&str, &str, &str)]) -> Result<Cut, String> {
+fn cut(s: &[(&str, &str, &str)], at: usize, r: &[(&str, &str, &str)]) -> Result<Cut, &'static str> {
     let s = saved_turns(&saved(s));
     assert_eq!(find_saved(&s, &format!("turn:t{at}")), Some(at));
     cut_after(&s, at, &replayed(r))
 }
 
-fn before(i: usize) -> Result<Cut, String> {
+fn before(i: usize) -> Result<Cut, &'static str> {
     Ok(Cut::At(format!("before:{i}")))
 }
 
@@ -163,7 +163,7 @@ fn capabilities_come_from_the_raw_answer() {
     let mut other = init();
     other["agentInfo"]["name"] = json!("claude-agent-acp");
     let caps = negotiated(&other, false);
-    assert!(!caps.codex && !caps.fork);
+    assert!(!caps.codex && !caps.fork && !caps.read && !caps.ephemeral);
 }
 
 #[test]

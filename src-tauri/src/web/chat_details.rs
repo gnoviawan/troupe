@@ -425,6 +425,7 @@ impl ChatDetailsTable {
             | "question_request"
             | "question_cancelled"
             | "elicitation_request"
+            | "elicitation_cancelled"
             | "mcp_install_request"
             | "mcp_install_resolved" => return Touch::Now,
             _ => return Touch::Nothing,

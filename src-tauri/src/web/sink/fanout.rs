@@ -403,12 +403,6 @@ impl WsRelaySink {
                     rdz.register_event(&event.payload);
                 }
             }
-            "permission_resolved" => {
-                let request_id = event.payload.get("requestId").and_then(Value::as_str);
-                if let (Some(rdz), Some(request_id)) = (self.rendezvous(), request_id) {
-                    rdz.withdraw(request_id);
-                }
-            }
             "question_request" => {
                 if let Some(rdz) = self.question_rendezvous() {
                     rdz.register_event(&event.payload);
@@ -469,9 +463,11 @@ impl WsRelaySink {
                     .flatten()
                     .map(|agent_id| crate::acp::AgentId(agent_id.to_string()));
                 match (type_, &terminated_turn) {
-                    ("prompt_complete", turn_id) => {
-                        let kept = crate::web::permissions::kept_permissions(&event.payload);
-                        self.release_ended_turn(sid, turn_id.as_deref(), turn_agent.as_ref(), &kept);
+                    ("prompt_complete", Some(turn_id)) => {
+                        self.release_turn_tickets(sid, turn_id, turn_agent.as_ref());
+                    }
+                    ("prompt_complete", None) => {
+                        self.release_turnless_tickets(sid, turn_agent.as_ref());
                     }
                     // The chat is gone with everything waiting under it, its
                     // subagents' approvals included, unless another agent holds
@@ -506,6 +502,9 @@ impl WsRelaySink {
                     {
                         self.release_question_ticket(question_id);
                     }
+                }
+                if matches!(type_, "permission_resolved" | "elicitation_cancelled") {
+                    self.release_withdrawn(type_, &event.payload);
                 }
                 // Session-scoped: assign seq, persist, append and fan out in
                 // one critical section.

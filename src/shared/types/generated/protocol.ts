@@ -112,6 +112,7 @@ export type AgentsWatchEvent =
   | 'browser_policy_changed'
   | 'comu_policy_changed'
   | 'codex_usage_update'
+  | 'claude_usage_update'
   | 'automation_changed'
   | 'automation_resync'
 
@@ -126,6 +127,7 @@ export const AgentsWatchEventValues = [
   'browser_policy_changed',
   'comu_policy_changed',
   'codex_usage_update',
+  'claude_usage_update',
   'automation_changed',
   'automation_resync'
 ] as const
@@ -686,31 +688,6 @@ export type EnsureGithubRepoRequest = {
 export type EphemeralGithubCloneToken = {
   expiresAtMs: number
   token: string
-}
-
-/**
- * `fork_session` request payload. The agent must advertise
- * `capabilities._meta.troupeSessions.fork`.
- */
-export type ForkSessionPayload = {
-  /**
-   * Keep the history up to and including the turn this user message
-   * opened (`turn:<turnId>` or `user:seq-<seq>`). Absent: the whole chat.
-   */
-  afterTurn?: string
-  /** A live agent of the chat's kind. */
-  agentId: string
-  sessionId: string
-}
-
-/** `fork_session` reply payload. */
-export type ForkSessionReply = {
-  /** The new chat has an account choice of its own, kept from the source. */
-  ownAccount: boolean
-  /** Its entry in the chat history index. */
-  session: unknown
-  /** The new chat. */
-  sessionId: string
 }
 
 /** One debounced batch of changed paths under the project root. */
@@ -1862,6 +1839,7 @@ export type WsEventType =
   | 'question_cancelled'
   | 'permission_resolved'
   | 'elicitation_request'
+  | 'elicitation_cancelled'
   | 'mcp_install_request'
   | 'mcp_install_resolved'
   | 'mcp_registry_changed'
@@ -1908,6 +1886,7 @@ export const WsEventTypeValues = [
   'question_cancelled',
   'permission_resolved',
   'elicitation_request',
+  'elicitation_cancelled',
   'mcp_install_request',
   'mcp_install_resolved',
   'mcp_registry_changed',

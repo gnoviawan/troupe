@@ -332,7 +332,8 @@ impl ClaudeAgentService {
         // the keychain. An id that is already removed has nothing to sign out.
         let known = self.has_account(id)?;
         if let Some(dir) = store.config_dir(id).filter(|_| known) {
-            match run_cli(&["auth", "logout"], Some(dir), LOGOUT_TIMEOUT, None).await {
+            let root = self.install_root.as_deref();
+            match run_cli(root, &["auth", "logout"], Some(dir), LOGOUT_TIMEOUT, None).await {
                 Ok(true) => log::info!("[claude-accounts] signed out before removal"),
                 Ok(false) => log::warn!("[claude-accounts] sign-out did not succeed"),
                 Err(_error) => {
@@ -375,7 +376,8 @@ impl ClaudeAgentService {
         let ticket = self
             .logins
             .begin(id, super::logins::LoginKind::Browser { _cancel: cancel_tx });
-        let result = run_cli(&["auth", "login"], dir, LOGIN_TIMEOUT, Some(cancel_rx)).await;
+        let root = self.install_root.as_deref();
+        let result = run_cli(root, &["auth", "login"], dir, LOGIN_TIMEOUT, Some(cancel_rx)).await;
         self.logins.end(id, ticket);
         match result {
             Ok(true) => {
@@ -415,13 +417,15 @@ impl ClaudeAgentService {
 /// (a message, or its sender dropped) stops the CLI. Returns once the CLI is
 /// gone.
 async fn run_cli(
+    install_root: Option<&std::path::Path>,
     args: &[&str],
     config_dir: Option<PathBuf>,
     timeout: Duration,
     cancel: Option<tokio::sync::oneshot::Receiver<()>>,
 ) -> Result<bool, String> {
-    let Some(mut command) = claude_cli_command(args, config_dir.as_deref())? else {
-        return Err("Claude Code CLI is not installed or is not on PATH".to_string());
+    let Some(mut command) = claude_cli_command(install_root, args, config_dir.as_deref())?
+    else {
+        return Err(super::cli::CLI_MISSING.to_string());
     };
     command
         .kill_on_drop(true)

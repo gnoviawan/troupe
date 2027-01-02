@@ -7,11 +7,12 @@ use tokio::sync::mpsc;
 use super::decide::{self, ChatHolder, LimitContext, LimitDecision, ResumePlan, SHORTEST_WINDOW};
 use super::relaunch::Relaunch;
 use super::schedule::{Schedule, ScheduledResume};
+use super::windows::{self, ChatModel, Handled, TurnLimits};
 use super::{
     resume_notice, switch_notice, window_name, AccountRef, ClaudeLimitAction,
     ClaudeLimitActionEvent, Input, LimitedAccounts, TurnClock, CLAUDE_CONFIG_ID,
 };
-use crate::acp::claude_accounts::usage::{ClaudeAccountUsage, ClaudeRateLimit};
+use crate::acp::claude_accounts::usage::ClaudeRateLimit;
 use crate::acp::claude_accounts::ClaudeAccountsSnapshot;
 use crate::acp::claude_agent::ClaudeLaunchAuth;
 use crate::acp::config::{AgentId, SessionId};
@@ -24,7 +25,7 @@ use crate::web::WsRelaySink;
 const CANCEL_WAIT: Duration = Duration::from_secs(10);
 
 /// The agent repeats its usage update; each limit is handled once.
-#[derive(PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 struct Attempt {
     session_id: String,
     resets_at: Option<i64>,
@@ -38,6 +39,7 @@ pub(crate) struct Supervisor {
     grace: Duration,
     limited: Arc<LimitedAccounts>,
     attempts: HashSet<Attempt>,
+    turns: TurnLimits,
     clock: Arc<TurnClock>,
 }
 
@@ -62,6 +64,7 @@ impl Supervisor {
             grace,
             limited,
             attempts: HashSet::new(),
+            turns: TurnLimits::default(),
             clock,
         }
     }
@@ -101,12 +104,16 @@ impl Supervisor {
             }
             Input::TurnStarted { session_id, seq } => {
                 self.drop_resume(&session_id, "a turn of the chat started", true);
+                self.turns.started(&session_id.0);
                 self.clock.settle(&session_id.0, seq);
             }
             Input::Closed {
                 session_id,
                 deleted,
-            } => self.drop_resume(&session_id, "the chat was closed", !deleted),
+            } => {
+                self.turns.forget(&session_id.0);
+                self.drop_resume(&session_id, "the chat was closed", !deleted);
+            }
             Input::AgentStopped { agent_id } => {
                 log::debug!("[claude-limit] agent {agent_id} stopped");
                 self.forget_unheld_recipes();
@@ -166,6 +173,17 @@ impl Supervisor {
             return;
         };
         let claude = self.acp.claude_agent();
+        if let Some(handled) = self
+            .turns
+            .handled(&session_id.0, &agent_account)
+            .filter(|handled| handled.resets_at.is_some())
+        {
+            self.extend_limit(&session_id, handled, &limit);
+            return;
+        }
+        // A prompt that starts during either read belongs to a newer turn.
+        // Moving the chat would cancel that turn, so the move is skipped.
+        let turn_mark = self.clock.now();
         let snapshot = match claude.profile_list().await {
             Ok(snapshot) => snapshot,
             Err(error) => {
@@ -184,14 +202,29 @@ impl Supervisor {
         } else {
             Vec::new()
         };
-        let resets_at = limit
-            .resets_at
-            .or_else(|| primary_reset(usage.iter().find(|u| u.account_id == agent_account)));
-        if !self.attempts.insert(Attempt {
+        let model = if usage.is_empty() {
+            ChatModel::default()
+        } else {
+            ChatModel::of_chat(&self.acp, &session_id.0).await
+        };
+        let usage = windows::for_model(&usage, &model);
+        let (resets_at, kind) = windows::blocking_reset(
+            &limit,
+            usage.iter().find(|u| u.account_id == agent_account),
+            &model,
+        );
+        let attempt = Attempt {
             session_id: session_id.0.clone(),
             resets_at,
             account_id: agent_account.clone(),
-        }) {
+        };
+        let handled = Handled {
+            account_id: agent_account.clone(),
+            resets_at,
+            scheduled: None,
+        };
+        if !self.attempts.insert(attempt.clone()) {
+            self.turns.note(&session_id.0, handled);
             return;
         }
         let now = SystemTime::now();
@@ -199,6 +232,16 @@ impl Supervisor {
             &agent_account,
             resets_at.map_or(now + SHORTEST_WINDOW, epoch),
         );
+        if self.clock.started_since(&session_id.0, turn_mark) {
+            // The account stays limited. This signal did not move the chat,
+            // so a later limit for the same reset can still switch or resume.
+            self.attempts.remove(&attempt);
+            log::info!(
+                "[claude-limit] chat {chat} started a newer turn during the limit check; left alone"
+            );
+            return;
+        }
+        self.turns.note(&session_id.0, handled.clone());
         let candidates =
             decide::rank_alternatives(&decide::candidates(&snapshot, &usage, Some(&agent_account)));
         let decision = decide::decide(&LimitContext {
@@ -211,7 +254,7 @@ impl Supervisor {
             now,
         });
         log::info!("[claude-limit] chat {chat} reached its limit: {decision:?}");
-        let window = window_name(limit.kind.as_deref());
+        let window = window_name(kind.as_deref());
         let name = |id: &str| account_ref(&snapshot, id);
         match decision {
             LimitDecision::Switch { to } => {
@@ -235,6 +278,7 @@ impl Supervisor {
                         "[claude-limit] chat {chat} changed its account first; it continues there"
                     ),
                     Err(error) => {
+                        self.attempts.remove(&attempt);
                         log::warn!(
                             "[claude-limit] switching the account of chat {chat} failed: {}",
                             scrub(&error, &session_id)
@@ -261,9 +305,16 @@ impl Supervisor {
                     project_id: project_id.clone(),
                     at,
                     account_id: Some(agent_account),
-                    window: limit.kind,
+                    window: kind,
                     turn_mark: self.clock.now(),
                 });
+                self.turns.note(
+                    &session_id.0,
+                    Handled {
+                        scheduled: Some(at),
+                        ..handled
+                    },
+                );
                 self.emit(
                     &session_id,
                     &project_id,
@@ -272,6 +323,54 @@ impl Supervisor {
             }
             LimitDecision::Ignore { .. } => {}
         }
+    }
+
+    /// The same turn reported its limit again with a later reset: the account
+    /// stays limited, and a scheduled resume waits, until then. The decision
+    /// already taken stands.
+    fn extend_limit(
+        &mut self,
+        session_id: &SessionId,
+        mut handled: Handled,
+        limit: &ClaudeRateLimit,
+    ) {
+        let Some(at) = limit.resets_at else {
+            return;
+        };
+        let slack = crate::acp::claude_accounts::live::SAME_RESET_SECS;
+        if handled
+            .resets_at
+            .is_some_and(|known| at <= known.saturating_add(slack))
+        {
+            return;
+        }
+        log::info!(
+            "[claude-limit] chat {} reported a later reset in the same turn",
+            redact_session_id(&session_id.0)
+        );
+        self.limited.mark(&handled.account_id, epoch(at));
+        self.attempts.insert(Attempt {
+            session_id: session_id.0.clone(),
+            resets_at: Some(at),
+            account_id: handled.account_id.clone(),
+        });
+        handled.resets_at = Some(at);
+        if let Some(mut entry) = handled
+            .scheduled
+            .and_then(|was| self.schedule.get_at(&session_id.0, was))
+        {
+            entry.at = at;
+            entry.window.clone_from(&limit.kind);
+            let project_id = entry.project_id.clone();
+            self.schedule.insert(entry);
+            handled.scheduled = Some(at);
+            self.emit(
+                session_id,
+                &project_id,
+                ClaudeLimitAction::ResumeScheduled { at: at * 1000 },
+            );
+        }
+        self.turns.note(&session_id.0, handled);
     }
 
     fn set_resume(&mut self, session_id: &SessionId, at: Option<SystemTime>) -> Result<(), String> {
@@ -347,8 +446,8 @@ impl Supervisor {
         let session_id = SessionId(entry.session_id.clone());
         let chat = redact_session_id(&entry.session_id);
         let finish = |this: &Self| this.release_recipe(&entry.session_id);
-        if self.acp.launch_recipe(&session_id).is_none() {
-            log::warn!("[claude-limit] chat {chat} was due to continue, but the host restarted since; it continues when a client reopens it");
+        if !crate::acp::limit_recovery::can_resume(&self.acp, &session_id, CLAUDE_CONFIG_ID).await {
+            log::warn!("[claude-limit] chat {chat} was due to continue, but the host restarted since and cannot reopen it; it continues when a client reopens it");
             self.emit(
                 &session_id,
                 &entry.project_id,
@@ -510,13 +609,6 @@ fn account_ref(snapshot: &ClaudeAccountsSnapshot, id: &str) -> AccountRef {
     }
 }
 
-fn primary_reset(usage: Option<&ClaudeAccountUsage>) -> Option<i64> {
-    let (_, reset) = decide::most_used(usage)?;
-    chrono::DateTime::parse_from_rfc3339(reset?)
-        .ok()
-        .map(|at| at.timestamp())
-}
-
 fn epoch(secs: i64) -> SystemTime {
     UNIX_EPOCH + Duration::from_secs(u64::try_from(secs).unwrap_or(0))
 }
@@ -536,3 +628,7 @@ async fn sleep_or_forever(wait: Option<Duration>) {
 #[cfg(test)]
 #[path = "supervisor_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "limit_check_tests.rs"]
+mod limit_check_tests;
