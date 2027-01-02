@@ -158,8 +158,11 @@ pub(super) fn prose(s: &State, t: &'static Tokens, id: &str, said: &str, open: b
     })
 }
 
-/// The member's face as pixels, for a chip in running text.
+/// The member's picture, or their character while it is not here, as pixels for a chip in running text.
 pub(super) fn portrait(s: &State, m: &CrewMemberView) -> Option<rune::Pixels> {
+    if let Some(picture) = super::member_view::picture_of(s, m).and_then(|mark| s.crew_faces.picture_pixels(mark)) {
+        return Some(picture.pixels().clone());
+    }
     let avatar = m.rest.get("avatar").and_then(serde_json::Value::as_str);
     let image = s.crew_faces.portrait(model::crew_face::Face::of_member(&m.id, avatar), PORTRAIT)?;
     Some(image.pixels().clone())
@@ -174,6 +177,7 @@ pub(super) fn hooks(s: &State, t: &'static Tokens, chat: &str, font: rune::TextS
     std::ptr::from_ref(t).hash(&mut key);
     for m in &s.crew.members {
         (&m.id, m.rest.get("avatar").and_then(serde_json::Value::as_str), faces[&m.id].is_some()).hash(&mut key);
+        super::member_view::picture_of(s, m).map(|mark| (mark, s.crew_faces.picture_pixels(mark).is_some())).hash(&mut key);
     }
     let style = ui::mention_pill(t);
     hooks.mentions = Some(Mentions {
