@@ -48,11 +48,17 @@ impl LogDerived for CachedProgress {
 
 impl SessionPersistence {
     /// The session's newest context usage and plan.
-    pub(super) async fn last_progress_async(
+    pub(crate) async fn last_progress_async(
         self: &Arc<Self>,
         session_id: &str,
     ) -> Result<SessionProgress> {
-        self.read_through::<CachedProgress>(session_id).await
+        let progress = self.read_through::<CachedProgress>(session_id).await?;
+        if progress.usage.is_none() {
+            return Ok(progress);
+        }
+        let metadata = self.metadata(session_id).ok();
+        let namespace = metadata.and_then(|metadata| metadata.stable_agent_namespace);
+        Ok(progress.saved_under(namespace.as_deref()))
     }
 }
 
@@ -75,6 +81,11 @@ static USAGE_NEEDLE: LazyLock<memmem::Finder<'static>> =
 static PLAN_NEEDLE: LazyLock<memmem::Finder<'static>> =
     LazyLock::new(|| memmem::Finder::new(b"\"type\":\"plan_update\""));
 
+static INFO_NEEDLE: LazyLock<memmem::Finder<'static>> =
+    LazyLock::new(|| memmem::Finder::new(b"\"type\":\"session_info_update\""));
+static GOAL_NEEDLE: LazyLock<memmem::Finder<'static>> =
+    LazyLock::new(|| memmem::Finder::new(b"\"goal\":"));
+
 /// The newest context usage and plan in the log at `path`: one backward pass
 /// that stops once it has both. Only lines naming a type it still lacks are
 /// parsed, so a chat with thousands of usage reports and no plan parses one.
@@ -88,7 +99,10 @@ fn newest_progress(path: &Path, session_id: &str) -> io::Result<SessionProgress>
     let end = file.metadata()?.len();
     scan_lines_backward(&mut file, end, 0, |line, terminated| {
         let wanted = (progress.usage.is_none() && USAGE_NEEDLE.find(line).is_some())
-            || (progress.plan.is_none() && PLAN_NEEDLE.find(line).is_some());
+            || (progress.plan.is_none() && PLAN_NEEDLE.find(line).is_some())
+            || (progress.goal.is_none()
+                && INFO_NEEDLE.find(line).is_some()
+                && GOAL_NEEDLE.find(line).is_some());
         if !terminated || !wanted {
             return ControlFlow::Continue(());
         }

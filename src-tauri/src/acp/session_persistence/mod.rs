@@ -73,6 +73,8 @@ mod model;
 mod normalize;
 pub(crate) mod tool_extras;
 mod open_work;
+#[cfg(test)]
+mod opencode_status_tests;
 mod progress;
 mod session_cache;
 mod sweep;

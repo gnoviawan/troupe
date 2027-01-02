@@ -114,6 +114,9 @@ pub struct SessionInfoUpdateEvent {
     /// Absent: no change. `null`: clear the retry line.
     #[serde(default, with = "nullable")]
     pub retry: Option<Option<RetryNotice>>,
+    /// Absent: no change. `null`: the goal is cleared.
+    #[serde(default, with = "nullable")]
+    pub goal: Option<Option<Value>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -128,6 +131,12 @@ pub struct UsageUpdateEvent {
     pub rate_limit: Option<Value>,
     #[serde(default)]
     pub limit_reached: Option<Value>,
+    /// The agent reports once per turn.
+    #[serde(default)]
+    pub per_turn: bool,
+    /// The count is from before a compaction.
+    #[serde(default)]
+    pub stale: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -731,6 +740,7 @@ impl State {
         event: SessionInfoUpdateEvent,
         fx: &mut Vec<Effect>,
     ) {
+        self.note_opencode_status(&event, fx);
         let Some(session) = self.sessions.get_mut(&event.session_id) else {
             return;
         };
@@ -786,6 +796,8 @@ impl State {
                     rate_limit: None,
                     updated_at: None,
                     source: "reported".into(),
+                    per_turn: false,
+                    stale: false,
                 });
                 Usage {
                     rate_limit: Some(limit),
@@ -795,6 +807,7 @@ impl State {
             }
             _ => {
                 let baseline_used = match prev {
+                    _ if event.per_turn => 0.0,
                     Some(prev) if prev.used > 0.0 => prev.baseline_used,
                     _ => event.used,
                 };
@@ -810,6 +823,8 @@ impl State {
                     },
                     updated_at: Some(env.now),
                     source: "reported".into(),
+                    per_turn: event.per_turn,
+                    stale: event.stale,
                 }
             }
         };

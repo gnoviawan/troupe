@@ -251,6 +251,8 @@ impl State {
             open: self.draft(host).is_some_and(|d| d.usage_open),
             compact: self.ring_compact_view(id),
             cost: model::reported_cost::reported(usage.cost.as_ref()),
+            per_turn: usage.per_turn,
+            stale: usage.stale,
         })
     }
 
@@ -273,7 +275,8 @@ impl State {
         }
         let signals = self.sheet_compact_signals(session);
         let now = self.now;
-        if !self.session.composer.compacts.entry(session.to_owned()).or_default().request(now, signals) {
+        let request = self.session.composer.compacts.entry(session.to_owned()).or_default();
+        if !Self::request_compact(request, &self.session.chat.acp, session, now, signals) {
             return;
         }
         log::info!("[composer] compact requested from the context card");
@@ -288,7 +291,7 @@ impl State {
         for session in sessions {
             let signals = self.sheet_compact_signals(&session);
             let Some(request) = self.session.composer.compacts.get_mut(&session) else { continue };
-            if let Some(due) = request.tick(now, signals) {
+            if let Some(due) = request.tick_with(now, signals, self.session.chat.acp.compaction_outcome(&session)) {
                 wake = Some(wake.map_or(due, |w: f64| w.min(due)));
             }
             if request.phase() == model::compact::CompactPhase::Idle {

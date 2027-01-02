@@ -9,6 +9,7 @@
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::acp::opencode_status::{saved_by_opencode, Goal, UsageMarks, GOAL};
 use crate::acp::session_persistence::PersistedEventRecord;
 
 /// What a `usage_update` says about the chat. Its `rateLimit` and
@@ -21,6 +22,8 @@ pub struct ContextUsage {
     pub size: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cost: Option<Value>,
+    #[serde(flatten)]
+    pub marks: UsageMarks,
     pub seq: u64,
 }
 
@@ -34,6 +37,7 @@ impl ContextUsage {
             used: count("used")?,
             size: count("size")?,
             cost: record.payload.get("cost").cloned(),
+            marks: UsageMarks::of(&record.payload),
             seq: record.seq,
         })
     }
@@ -57,6 +61,38 @@ impl SessionPlan {
     }
 }
 
+/// The newest goal a `session_info_update` set. A cleared goal is kept as
+/// `None`, so an older record cannot bring it back, and is not sent.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SessionGoal {
+    pub goal: Option<Goal>,
+    pub seq: u64,
+}
+
+impl SessionGoal {
+    fn of_record(record: &PersistedEventRecord) -> Option<Self> {
+        let goal = record.payload.get(GOAL)?;
+        Some(Self {
+            goal: if goal.is_null() {
+                None
+            } else {
+                Some(Goal::of(goal)?)
+            },
+            seq: record.seq,
+        })
+    }
+
+    fn is_unset(goal: &Option<Self>) -> bool {
+        goal.as_ref().is_none_or(|goal| goal.goal.is_none())
+    }
+
+    fn serialize<S: serde::Serializer>(goal: &Option<Self>, out: S) -> Result<S::Ok, S::Error> {
+        goal.as_ref()
+            .and_then(|goal| goal.goal.as_ref())
+            .serialize(out)
+    }
+}
+
 /// The payload's `usage` and `plan`, each absent when no record set it.
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
 pub struct SessionProgress {
@@ -64,6 +100,11 @@ pub struct SessionProgress {
     pub usage: Option<ContextUsage>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub plan: Option<SessionPlan>,
+    #[serde(
+        skip_serializing_if = "SessionGoal::is_unset",
+        serialize_with = "SessionGoal::serialize"
+    )]
+    pub goal: Option<SessionGoal>,
 }
 
 impl SessionProgress {
@@ -73,11 +114,15 @@ impl SessionProgress {
         match record.type_.as_str() {
             "usage_update" => Self {
                 usage: ContextUsage::of_record(record),
-                plan: None,
+                ..Self::default()
             },
             "plan_update" => Self {
-                usage: None,
                 plan: SessionPlan::of_record(record),
+                ..Self::default()
+            },
+            "session_info_update" => Self {
+                goal: SessionGoal::of_record(record),
+                ..Self::default()
             },
             _ => Self::default(),
         }
@@ -105,11 +150,28 @@ impl SessionProgress {
         if other.plan.as_ref().map(|plan| plan.seq) > self.plan.as_ref().map(|plan| plan.seq) {
             self.plan = other.plan;
         }
+        if other.goal.as_ref().map(|goal| goal.seq) > self.goal.as_ref().map(|goal| goal.seq) {
+            self.goal = other.goal;
+        }
     }
 
-    /// Both values are set, so no older record can change them.
+    /// Both values are set, so no older record can change them. Only an
+    /// agent that reports usage once per turn has goals.
     #[must_use]
     pub fn is_complete(&self) -> bool {
-        self.usage.is_some() && self.plan.is_some()
+        self.plan.is_some()
+            && self
+                .usage
+                .as_ref()
+                .is_some_and(|usage| !usage.marks.per_turn || self.goal.is_some())
+    }
+
+    /// Read usage saved before the host marked it by the agent that saved it.
+    #[must_use]
+    pub fn saved_under(mut self, namespace: Option<&str>) -> Self {
+        if let Some(usage) = self.usage.as_mut() {
+            usage.marks.per_turn |= saved_by_opencode(namespace);
+        }
+        self
     }
 }

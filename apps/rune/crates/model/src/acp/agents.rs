@@ -391,6 +391,8 @@ impl State {
                 rate_limit: None,
                 updated_at: None,
                 source: "reported".into(),
+                per_turn: false,
+                stale: false,
             });
             let fallback = rejected_rate_limit(
                 event.message.as_deref().unwrap_or_default(),

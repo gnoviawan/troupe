@@ -58,6 +58,7 @@ mod mention_transcript_tests;
 mod history;
 mod history_owner;
 mod history_install;
+pub mod opencode_goal;
 mod history_progress;
 #[cfg(test)]
 mod history_progress_tests;
@@ -378,6 +379,8 @@ pub struct Book {
     pub orphans_logged: BTreeSet<String>,
     #[serde(skip)]
     pub(crate) child_requests: child_requests::ChildRequests,
+    #[serde(skip)]
+    pub(crate) compactions: opencode_goal::Compactions,
     /// Turn ids whose end already applied, oldest first, capped.
     #[serde(skip)]
     pub ended_prompt_turns: VecDeque<String>,

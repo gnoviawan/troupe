@@ -51,6 +51,7 @@ pub mod subagent_detail;
 pub mod subagent_panel;
 pub mod subagent_update;
 pub mod strips;
+pub mod goal;
 pub mod suggestion;
 pub mod subagents;
 mod switch;

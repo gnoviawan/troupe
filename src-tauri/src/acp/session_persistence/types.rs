@@ -220,7 +220,7 @@ impl SessionMetadata {
     pub(super) fn adopt_fold_counts(&mut self, counts: FoldCounts) {
         self.message_count = counts.message_count;
         self.tool_count = counts.tool_count;
-        self.fold_open_role = counts.state.open_role.map(str::to_string);
+        self.fold_open_role = counts.state.to_saved();
         self.fold_counted = true;
     }
 }

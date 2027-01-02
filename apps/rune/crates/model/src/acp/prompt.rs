@@ -241,7 +241,8 @@ impl State {
             _ => None,
         };
         let turn_id = env.ids.next_id();
-        let busy = session.turn_busy();
+        let goal_control = self.is_goal_control(session_id, &turn.blocks);
+        let busy = if goal_control { super::opencode_goal::turn_open(session) } else { session.turn_busy() };
         // A mid-reopen session waits too: until the open repoints its agent, a dispatch
         // would reach the old (possibly dead) one.
         let awaiting_agent =
@@ -260,14 +261,14 @@ impl State {
         let awaiting_launch = self.book.awaiting_launch.contains(session_id);
         let hold = turn.queued_origin.is_none()
             && !matches!(turn.caller, Caller::Resend | Caller::Launch)
-            && (queued_before || retry_armed || awaiting_launch);
+            && ((queued_before && !goal_control) || retry_armed || awaiting_launch);
         // A Retry's resend never queues: its bubble is already on screen, and a
         // queued copy would paint a second one when it flushes (`!skipUserAppend`).
         if (busy || awaiting_agent || hold) && switch.is_none() && turn.caller != Caller::Resend {
             let drain = !busy && !awaiting_agent && !retry_armed;
             let item = match turn.queued_origin {
                 Some(origin) => Some((origin, true)),
-                None => Some((queue_item(&turn.blocks, turn.display.as_ref(), env), turn.caller == Caller::Launch)),
+                None => Some((queue_item(&turn.blocks, turn.display.as_ref(), env), turn.caller == Caller::Launch || goal_control)),
             };
             if let Some((item, front)) = item {
                 let queue = self.prompt_queues.entry(session_id.to_owned()).or_default();

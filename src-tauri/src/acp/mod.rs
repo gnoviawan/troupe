@@ -63,6 +63,7 @@ pub mod session;
 pub mod session_fork;
 pub mod session_payload;
 pub(crate) mod session_trace;
+pub(crate) mod opencode_status;
 pub mod session_persistence;
 pub(crate) mod subagents;
 pub mod terminal;
