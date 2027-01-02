@@ -215,6 +215,18 @@ impl Watch {
         self.expect = None;
     }
 
+    /// The user added to this work: give it time to show.
+    pub(super) fn nudged(&mut self, now: Instant, times: &Times) {
+        self.last = now;
+        self.after_text = false;
+        self.idle = false;
+        self.gap = times.poll;
+        self.next = now + times.settle;
+        if let Some(asked) = &mut self.asked {
+            asked.2 = true;
+        }
+    }
+
     pub(super) fn saw(&mut self, sign: Sign, now: Instant, times: &Times) {
         match sign {
             Sign::None => return,

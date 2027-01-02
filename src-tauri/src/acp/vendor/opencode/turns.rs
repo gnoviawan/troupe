@@ -550,6 +550,11 @@ impl Turns {
                 }
             }
             "session/cancel" => return self.cancel(ctx, out, session, frame),
+            watch::STEER => {
+                if let Some(watch) = self.chats.get_mut(session).and_then(|t| t.watch.as_mut()) {
+                    watch.nudged(ctx.now, &self.times);
+                }
+            }
             "session/close" | "session/delete" => {
                 self.chats.remove(session);
                 self.shells.retain(|shell| shell.root != session);

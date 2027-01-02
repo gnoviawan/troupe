@@ -562,3 +562,14 @@ fn stopping_a_held_run_stops_its_children() {
     assert_eq!(closed, [&json!("ses_k"), &json!("ses_1")]);
     assert_eq!(chat(&rig).children, 0);
 }
+
+#[test]
+fn a_steer_voids_the_idle_answer_of_a_probe() {
+    let mut rig = after_turn(rig(Role::Chat));
+    say(&mut rig, "follow-up");
+    let probe = rig.tick(secs(1));
+    let steer = json!({ "sessionId": "ses_1", "prompt": [{ "type": "text", "text": "more" }] });
+    assert_eq!(rig.host(9, "_session/steering", steer).agent.len(), 1);
+    assert!(!ended(&idle(&mut rig, &probe)));
+    assert!(chat(&rig).working);
+}
