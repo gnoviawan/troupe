@@ -45,7 +45,8 @@ pub fn layer(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, layer: &m
         && e.id.is_some()
     {
         let title = "Edit name and face";
-        let body = who_fields(s, t, touch).into_iter().chain(problems(s, t, touch));
+        let panel = super::face_picker::panel(s, t, touch, super::face_picker::Place::Page);
+        let body = who_fields(s, t, touch).into_iter().chain([panel]).chain(problems(s, t, touch));
         let close = |s: &mut State| {
             if !s.crew_ui.editor.as_ref().is_some_and(|e| e.saving) {
                 close_editor(s);
@@ -157,6 +158,7 @@ pub(super) fn name_input(s: &State, t: &'static Tokens, phone: bool) -> El {
         .key("crew-hire-name")
         .max_len(MAX_NAME)
         .on_edit_menu(|s: &mut State| &mut s.crew_ui.editor.as_mut().expect("open editor").name)
+        .on_input_paste(|s: &mut State, content, _| s.paste_face_picture(content))
         .on_input_key(|s: &mut State, key, _| {
             if key.key == rune::Key::Enter {
                 s.save_crew_member(false);
@@ -336,17 +338,26 @@ pub(super) fn save_button(s: &State, t: &'static Tokens, size: ButtonSize) -> El
     };
     let button = Button::new(words)
         .size(size)
-        .disabled(locked(s) || !s.crew.loaded || name.is_empty())
+        .disabled(locked(s) || !s.crew.loaded || name.is_empty() || unchanged(s, e))
         .build(t)
         .key("crew-hire-save")
         .on_press(|s: &mut State| s.save_crew_member(false));
     if name.is_empty() { button.help(NO_NAME) } else { button }
 }
 
+/// An edit with nothing in it that is not saved already.
+fn unchanged(s: &State, e: &Editor) -> bool {
+    let member = e.id.as_ref().and_then(|id| s.crew.members.iter().find(|m| m.id == *id));
+    member.is_some_and(|m| {
+        let same_words = m.name == e.name.text.trim() && m.job == e.title.text.trim();
+        same_words && e.face == e.face_opened && e.own.change() == super::face_picker::own::Change::Nothing
+    })
+}
+
 /// Their face, name and job.
 fn who_fields(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
     vec![
-        super::face_picker::header(s, field(t, "Name", phone, name_input(s, t, phone))),
+        super::face_picker::header(s, t, field(t, "Name", phone, name_input(s, t, phone))),
         field(t, "Job", phone, title_input(s, t, phone)),
     ]
 }

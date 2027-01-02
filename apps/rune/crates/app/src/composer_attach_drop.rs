@@ -162,6 +162,8 @@ impl State {
         }
         let size = cx.layout_size("troupe-root").unwrap_or([0.0, 0.0]);
         crate::composer_attach_web::publish_zones(zones, (size[0], size[1]));
+        let face = self.face_drops().and_then(|inbox| Some((cx.layout(crate::crew::face_picker::DROP)?, inbox)));
+        crate::composer_attach_web::publish_face_zone(face);
     }
 
     /// A web drag moved onto a composer, or left every composer.

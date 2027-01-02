@@ -89,6 +89,9 @@ pub enum PickKind {
     Files,
     Photos,
     Camera,
+    /// One picture, of a kind Troupe opens by itself: a phone turns its own into one of these, and its
+    /// sheet has the camera too.
+    Picture,
 }
 
 /// The attachments' shared state on `ComposerUi`.
