@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 
 use super::model::{MemberId, MAX_PARKED_NAME_BYTES, MAX_ROLE_BYTES};
 use crate::acp::atomic_file;
+use crate::path_validation::plain_windows_client_path;
 
 pub const ROLE_FILE: &str = "ROLE.md";
 pub const MEMORY_FILE: &str = "MEMORY.md";
@@ -74,6 +75,15 @@ impl CrewHomes {
     /// lies in a home can come from anywhere, as a repository the member got.
     #[must_use]
     pub fn is_home(&self, path: &Path) -> bool {
+        if cfg!(windows) {
+            let roots = [Some(&self.root), self.real_root.as_ref()];
+            let path = path.to_string_lossy();
+            let mut roots = roots
+                .into_iter()
+                .flatten()
+                .map(|root| root.to_string_lossy());
+            return roots.any(|root| windows_is_home(&path, &root));
+        }
         let named = path.file_name().and_then(|name| name.to_str());
         named.is_some_and(|name| !name.starts_with('.'))
             && path.parent().is_some_and(|parent| {
@@ -250,6 +260,16 @@ impl CrewHomes {
         atomic_file::sync_directory(&self.root)?;
         atomic_file::sync_directory(&self.root.join(LET_GO_DIR))
     }
+}
+
+/// The Windows half of [`CrewHomes::is_home`], for every system to test. There the
+/// real path of a folder begins with `\\?\`, and capitals in a path make no difference.
+fn windows_is_home(path: &str, root: &str) -> bool {
+    let spelled = |path: &str| plain_windows_client_path(path).to_lowercase();
+    let (path, root) = (spelled(path), spelled(root));
+    let named = path.strip_prefix(root.trim_end_matches('\\'));
+    let named = named.and_then(|rest| rest.strip_prefix('\\'));
+    named.is_some_and(|name| !name.is_empty() && !name.starts_with('.') && !name.contains('\\'))
 }
 
 /// Whether `name` is a let-go folder name this build makes for `id`:
