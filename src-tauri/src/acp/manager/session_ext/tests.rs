@@ -99,6 +99,8 @@ fn local_commands_are_told_from_real_turns() {
         ("hi", "", "")
     ])));
     assert!(!has_no_real_turn(&[record(1, "tool_call", json!({}))]));
+    let startup = json!({ "toolCall": { "toolCallId": "mcp_startup.troupe.1" } });
+    assert!(has_no_real_turn(&[record(1, "tool_call", startup)]));
 }
 
 #[test]

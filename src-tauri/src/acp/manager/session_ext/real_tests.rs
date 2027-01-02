@@ -282,7 +282,7 @@ async fn real_codex_adapter() {
     )
     .await
     .unwrap();
-    let meta = h.sent("session/new").last().unwrap()["params"]["_meta"].clone();
+    let meta = h.sent("session/new").last().unwrap()["params"]["_meta"]["codex"].clone();
     let answer = once
         .prompt("one shot", Duration::from_secs(60))
         .await
@@ -290,10 +290,10 @@ async fn real_codex_adapter() {
     once.dispose().await;
     let after = listed().await;
     println!(
-        "I4 one-shot _meta={meta} reply={:?} listed sessions {before} -> {after}",
+        "I4 one-shot _meta.codex={meta} reply={:?} listed sessions {before} -> {after}",
         answer.text
     );
-    assert_eq!(meta["codex"]["ephemeral"], true);
+    assert_eq!(meta["ephemeral"], true);
     assert_eq!(before, after);
 
     // I5: another Codex client holds the thread.
@@ -312,17 +312,18 @@ async fn real_codex_adapter() {
     );
     assert!(held.starts_with("ACP_THREAD_ACTIVE_WRITER: "));
     assert_eq!(r.count("session/resume") - resumes, 5);
-    outside.kill_all().await;
+    outside.kill(&holder).await.unwrap();
 
     // F29
     let local = h.chat(&agent).await;
     for (i, command) in ["/status", "/skills", "/mcp", "/plan"].iter().enumerate() {
         h.say(&agent, &local, &format!("l{i}"), command).await;
     }
-    h.acp.kill_all().await;
+    h.acp.kill(&agent).await.unwrap();
     let agent = r.agent("mock").await;
-    let Err(NotReopened::Continued(next)) = h.reopen(&agent, &local).await else {
-        panic!("not continued")
+    let next = match h.reopen(&agent, &local).await {
+        Err(NotReopened::Continued(next)) => next,
+        other => panic!("not continued: {other:?}"),
     };
     let next = SessionId(next.session_id);
     h.reopen(&agent, &next).await.unwrap();
@@ -333,7 +334,7 @@ async fn real_codex_adapter() {
     );
 
     // I5: another provider.
-    h.acp.kill_all().await;
+    h.acp.kill(&agent).await.unwrap();
     let other = r.agent("other").await;
     let refused = h.resume(&other, &own).await.unwrap_err();
     println!("I5 mismatch: {refused}");

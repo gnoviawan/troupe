@@ -58,12 +58,19 @@ fn blocks_of(record: &PersistedEventRecord) -> &[Value] {
         .map_or(&[], Vec::as_slice)
 }
 
+/// The adapter reports an MCP server that failed to start as a tool call.
+/// It belongs to no turn.
+fn is_startup_report(id: &Value) -> bool {
+    id.as_str().is_some_and(|id| id.starts_with("mcp_startup."))
+}
+
 /// Whether Codex can have stored nothing of this transcript: every prompt was
 /// a local command, or there was none.
 pub(super) fn has_no_real_turn(records: &[PersistedEventRecord]) -> bool {
     records.iter().all(|record| match record.type_.as_str() {
         "user_prompt" => prompt_kind(blocks_of(record)) == PromptKind::Local,
-        "user_steer" | "tool_call" => false,
+        "user_steer" => false,
+        "tool_call" => is_startup_report(&record.payload["toolCall"]["toolCallId"]),
         _ => true,
     })
 }
@@ -131,7 +138,9 @@ pub(super) fn saved_turns(records: &[PersistedEventRecord]) -> Vec<SavedTurn> {
                     turn.reply.push_str(text_of(&payload["content"]));
                 }
             }
-            "tool_call" => add_id(turn, &payload["toolCall"]["toolCallId"]),
+            "tool_call" if !is_startup_report(&payload["toolCall"]["toolCallId"]) => {
+                add_id(turn, &payload["toolCall"]["toolCallId"]);
+            }
             _ => {}
         }
     }
@@ -166,6 +175,7 @@ pub(super) fn replayed_turns(updates: &[Value]) -> Vec<ReplayedTurn> {
         }
         let message = update["messageId"].as_str();
         match kind {
+            "tool_call" if is_startup_report(&update["toolCallId"]) => continue,
             "user_message_chunk" | "agent_message_chunk" | "agent_thought_chunk" | "tool_call" => {}
             _ => continue,
         }
