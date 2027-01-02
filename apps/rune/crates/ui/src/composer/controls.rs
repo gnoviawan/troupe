@@ -28,7 +28,7 @@ pub enum Risk {
 /// `MODE_KINDS`: the known modes' risk and glyph.
 pub fn mode_kind(id: &str) -> (Risk, &'static rune::Icon) {
     match id {
-        "default" => (Risk::Ask, &super::glyphs::SHIELD),
+        "default" | "troupe-ask" => (Risk::Ask, &super::glyphs::SHIELD),
         "plan" => (Risk::Ask, &i::LIST_CHECKS),
         "ask" => (Risk::Ask, &i::MESSAGE_QUESTION),
         "read-only" => (Risk::Ask, &i::EYE),

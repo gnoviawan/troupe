@@ -2059,12 +2059,12 @@ A mode is compared with the looser of two: the current mode (of the chat, member
 
 | Level | Modes |
 |---|---|
-| Asks | `default`, `plan`, `ask`, `read-only`, and any mode the host does not know |
+| Asks | `default`, `plan`, `ask`, `read-only`, OpenCode `troupe-ask`, and any mode the host does not know |
 | Asks except for a fixed kind of action | Claude `acceptEdits`, Devin and Antigravity `accept-edits`, Codex `workspace-write` |
 | The agent reviews its own requests | Claude `auto`, Codex and Cursor `agent`, Devin `smart` |
 | Never asks | `bypassPermissions`, Devin `bypass`, `agent-full-access`, Goose `auto`, OpenCode `build` and `plan`, and ids that contain `bypass`, `yolo`, `full-access`, `auto-approve` or `dangerous` |
 
-New chats start in `agent` for Codex and Cursor, in `accept-edits` for Devin, in `default` for Antigravity and in `build` for OpenCode. The host does not know where any other agent starts: Claude starts in the `permissions.defaultMode` of the user's own settings, which may be `bypassPermissions`. There, such a device is held to a mode that asks. A chat or profile with no mode set still starts where its agent starts.
+New chats start in `agent` for Codex and Cursor, in `accept-edits` for Devin, in `default` for Antigravity and in `build` for OpenCode. The host does not know where any other agent starts: Claude starts in the `permissions.defaultMode` of the user's own settings, which may be `bypassPermissions`. There, such a device is held to a mode that asks. A chat or profile with no mode set still starts where its agent starts. One exception: an OpenCode sub-agent profile with `approvals: "ask"` and no mode starts in `troupe-ask`.
 
 For a crew member set to "Ask me first" the start mode does not count, in `crew_member_upsert` nor in its home chat: the host puts that chat in a mode that asks, so such a device cannot choose Codex `agent` for it. Nor can it leave the mode open on an agent the host knows no asking mode of. A mode the host does not know is logged when such a device sets it.
 
@@ -2113,9 +2113,9 @@ A mode counts as asking, or as read-only, only when that is known for shell comm
 | Claude, Antigravity | `default` | acts after a yes, by the agent's own word | `some` |
 | Cursor, Devin | `ask` | only answers, by the agent's own word | `some` |
 | GitHub Copilot | its own | not known. A chat in `autopilot` is refused | not in the view |
-| OpenCode | none | does not run: its turns are refused | `never` |
+| OpenCode | `troupe-ask` | acts after a yes | `first` |
 
-- **OpenCode** runs shell commands unasked in `build`, in `plan`, which refuses edits only, and in modes a user made, unless the user's OpenCode settings say otherwise. So every mode of it counts as never asking.
+- **OpenCode** runs shell commands unasked in `build`, in `plan`, which refuses edits only, and in modes a user made, unless the user's OpenCode settings say otherwise. So every mode of it counts as never asking, except `troupe-ask`. The host adds that mode to OpenCode 2.6 and later. An older OpenCode has no such mode, and its turns that must ask are refused. A custom agent entry that runs OpenCode counts as OpenCode.
 - **`plan` of Claude, Cursor, Antigravity and GitHub Copilot** is not claimed: nothing shows that commands ask there. A member with no mode chosen leaves it for the mode above.
 - **An agent that is not in the table** gets a mode whose name says that it asks, or keeps its own. The view does not say that such a member asks.
 
@@ -2135,7 +2135,7 @@ The host keeps which mode it set and which one the chat had before in `crew-mode
 
 A turn that must ask is refused, and nothing is sent or recorded, in these cases:
 
-- The agent has no mode that asks at least for some things. This holds for OpenCode whatever mode is chosen.
+- The agent has no mode that asks at least for some things. This holds for an OpenCode older than 2.6, whatever mode is chosen.
 - The chat is in a mode that never asks, and the host cannot tell whether another one that it offers does.
 - The agent does not take the mode within 10 seconds, or then reports that it is in a looser one, or in one the host does not know.
 - The chat reports an option that turns every question off, such as `auto_approve` of Cline, also when that option was chosen for the member. The message then says to turn it off in the member's settings too.
