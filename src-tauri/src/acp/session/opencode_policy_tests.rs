@@ -8,7 +8,6 @@ use super::*;
 struct Fixture {
     _dir: tempfile::TempDir,
     root: PathBuf,
-    home: PathBuf,
     session: String,
     _shared: Shared,
     policies: ToolPolicies,
@@ -35,8 +34,8 @@ impl Fixture {
         let session = uuid::Uuid::new_v4().to_string();
         policies.set(session.clone(), ToolAllowlist::new(kinds.iter().copied()).with_subagents());
         let shared = Shared::new(&session);
-        shared.hold(&session, Reach { home: Some(home.clone()), servers: vec!["gh_".into()] });
-        Self { _dir: dir, root, home, session, _shared: shared, policies }
+        shared.hold(&session, Reach { home: Some(home), servers: vec!["gh_".into()] });
+        Self { _dir: dir, root, session, _shared: shared, policies }
     }
 
     fn allows(&self, name: &str, kind: &str, input: Value) -> bool {
@@ -117,7 +116,7 @@ fn every_file_of_a_patch_counts() {
 #[test]
 fn a_link_out_of_the_folder_is_refused() {
     let f = Fixture::new(&ALL);
-    std::os::unix::fs::symlink(&f.home, f.root.join("link")).unwrap();
+    std::os::unix::fs::symlink(f.root.with_file_name("home"), f.root.join("link")).unwrap();
     assert!(!f.allows("read", "read", json!({ "path": "link/x" })));
     // OpenCode folds `..` before it follows a link.
     std::fs::create_dir_all(f.root.join("a/b")).unwrap();
