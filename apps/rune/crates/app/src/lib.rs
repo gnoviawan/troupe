@@ -411,6 +411,8 @@ mod model_sheet_install_tests;
 mod model_sheet_tests;
 mod new_chat;
 #[cfg(test)]
+mod glow_tests;
+#[cfg(test)]
 mod new_chat_tests;
 mod new_project;
 #[cfg(test)]

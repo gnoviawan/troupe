@@ -1,5 +1,5 @@
 use super::atlas::build;
-use super::{CELL_H, CELL_W, FRAME, GLYPH_ALPHA, GLYPHS, MAX_DPR, MIPS, SLOTS, pixel_size};
+use super::{CELL_H, CELL_W, FRAME, GLYPH_ALPHA, GLYPHS, MAX_DPR, MIPS, SLOTS, Show, pixel_size};
 
 #[test]
 fn glyph_alpha_matches_the_react_glow() {
@@ -8,16 +8,16 @@ fn glyph_alpha_matches_the_react_glow() {
 
 #[test]
 fn a_slot_stays_on_one_mark_and_a_second_slot_gets_the_next() {
-    let a = super::retain("glow-test-a", [0.1, 0.2, 0.3], false);
-    let again = super::retain("glow-test-a", [0.4, 0.5, 0.6], true);
-    let b = super::retain("glow-test-b", [1.0, 1.0, 1.0], false);
+    let a = super::retain("glow-test-a", [0.1, 0.2, 0.3], Show::Moving);
+    let again = super::retain("glow-test-a", [0.4, 0.5, 0.6], Show::Still);
+    let b = super::retain("glow-test-b", [1.0, 1.0, 1.0], Show::Moving);
     assert_eq!(a, again);
     assert_ne!(a, b);
     SLOTS.with(|slots| {
         let slot = slots.borrow();
         let a = slot.get("glow-test-a").expect("slot a");
         assert_eq!(a.ink, [0.4, 0.5, 0.6]);
-        assert!(a.reduced);
+        assert_eq!(a.show, Show::Still);
         assert_eq!(a.built, FRAME.with(|c| c.get()));
     });
 }

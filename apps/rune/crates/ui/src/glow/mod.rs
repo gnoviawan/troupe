@@ -5,6 +5,9 @@
 //! GPU path cannot be built, the slot stays empty, as the canvas stays empty
 //! when WebGPU is missing.
 //!
+//! The glow moves while it can be seen ([`Show`]): what hides it stops its pictures and its frames,
+//! and a software GPU gets one still picture, as reduced motion does.
+//!
 //! The slot does not take pointer hits and is hidden from assistive tech.
 //! Glyph alpha is [`GLYPH_ALPHA`]. Reduced motion draws one still frame.
 //! The slot fades out over 200 ms when it leaves, and at once when motion is reduced.
@@ -16,7 +19,7 @@ mod shaders;
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 
-use rune::{Color, El, Spring, SpringPair, Transition, el};
+use rune::{Color, Cycle, El, RenderTier, Spring, SpringPair, Transition, el};
 
 pub use gpu::{Gpu, Prep};
 
@@ -26,6 +29,9 @@ pub const GLYPH_ALPHA: f32 = 0.07;
 pub const FRAME_SEC: f32 = 1.0 / 30.0;
 /// A time step longer than this is clamped (`createAsciiGlow`).
 pub const DT_CAP: f32 = 0.1;
+/// Wakes the window for each picture and changes nothing itself: a steady full opacity. The
+/// compositor would otherwise have to ask for every frame the screen can show.
+const WAKE: Cycle = Cycle { period: 1.0, phase: 0.0, stops: &[(0.0, 1.0), (1.0, 1.0)], still: 1.0, fps: 1.0 / FRAME_SEC };
 /// The field texture is this fraction of the slot (`SCENE_SCALE`).
 pub const SCENE_SCALE: f32 = 0.25;
 /// Device pixels kept under this (`MAX_PIXELS`).
@@ -40,10 +46,21 @@ pub const MIPS: usize = 5;
 /// Effect marks for glow slots. The canvas editor uses `0x00ca_0000` and up.
 const FIRST_MARK: u32 = 0x00c1_0000;
 
+/// How much of the glow there is to see.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Show {
+    Moving,
+    /// One still picture.
+    Still,
+    /// Something opaque lies over all of it: no new picture and no frames, and it goes on where
+    /// it was once it shows again.
+    Hidden,
+}
+
 struct Slot {
     mark: u32,
     ink: [f32; 3],
-    reduced: bool,
+    show: Show,
     /// The frame counter when the view last built this slot.
     built: u64,
 }
@@ -52,6 +69,25 @@ thread_local! {
     static SLOTS: RefCell<BTreeMap<String, Slot>> = const { RefCell::new(BTreeMap::new()) };
     static NEXT: Cell<u32> = const { Cell::new(FIRST_MARK) };
     static FRAME: Cell<u64> = const { Cell::new(1) };
+    static TIER: Cell<Option<RenderTier>> = const { Cell::new(None) };
+}
+
+/// Notes what draws the window. The app calls it once per build, as it does for reduced motion.
+pub fn sync_tier(tier: Option<RenderTier>) {
+    TIER.with(|c| c.set(tier));
+}
+
+/// What a glow shows that nothing covers: one still picture where the processor draws the window,
+/// since a moving one takes whole cores of it (and the web client's CPU canvas shows none).
+pub fn uncovered(reduced: bool) -> Show {
+    if reduced || TIER.with(Cell::get).is_some_and(RenderTier::is_software) { Show::Still } else { Show::Moving }
+}
+
+/// Whether moving glows wake the window with a timer of their own. Until Rune knows what draws the
+/// window (and in tests, whose clock plays every wake) they ask for frames instead
+/// ([`Gpu::animating`]).
+fn timed() -> bool {
+    TIER.with(Cell::get) == Some(RenderTier::HardwareGpu)
 }
 
 /// One glow the view built this frame, with the rect it was given (`x, y, w, h` points).
@@ -59,14 +95,14 @@ pub struct Place {
     pub mark: u32,
     pub rect: [f32; 4],
     pub ink: [f32; 3],
-    pub reduced: bool,
+    pub show: Show,
 }
 
 /// The backdrop element. `key` is stable for one chat or one launcher.
-pub fn backdrop(key: impl Into<String>, ink: Color, reduced: bool) -> El {
+pub fn backdrop(key: impl Into<String>, ink: Color, show: Show) -> El {
     let key = key.into();
-    let mark = retain(&key, [ink.r, ink.g, ink.b], reduced);
-    let exit = if reduced {
+    let mark = retain(&key, [ink.r, ink.g, ink.b], show);
+    let exit = if show != Show::Moving {
         Transition::none()
     } else {
         // Enter at full opacity (`initial={false}`). Leave on `--duration-quick`, the close
@@ -77,20 +113,22 @@ pub fn backdrop(key: impl Into<String>, ink: Color, reduced: bool) -> El {
         Transition::asymmetric(Transition::identity(), Transition::opacity())
             .springs(SpringPair::new(Spring::NONE, Spring::new((exit / 1000.0).max(0.001), 0.0)))
     };
-    el().key(key)
+    let slot = el()
+        .key(key)
         .effect(mark)
         .a11y_hidden()
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .transition(exit)
+        .transition(exit);
+    if show == Show::Moving && timed() { slot.cycle(WAKE) } else { slot }
 }
 
-fn retain(key: &str, ink: [f32; 3], reduced: bool) -> u32 {
+fn retain(key: &str, ink: [f32; 3], show: Show) -> u32 {
     let built = FRAME.with(Cell::get);
     SLOTS.with(|slots| {
         let mut slots = slots.borrow_mut();
         if let Some(slot) = slots.get_mut(key) {
             slot.ink = ink;
-            slot.reduced = reduced;
+            slot.show = show;
             slot.built = built;
             return slot.mark;
         }
@@ -104,7 +142,7 @@ fn retain(key: &str, ink: [f32; 3], reduced: bool) -> u32 {
             Slot {
                 mark,
                 ink,
-                reduced,
+                show,
                 built,
             },
         );
@@ -124,7 +162,7 @@ pub fn placed(mut presented: impl FnMut(&str) -> Option<[f32; 4]>) -> Vec<Place>
                     mark: slot.mark,
                     rect,
                     ink: slot.ink,
-                    reduced: slot.reduced,
+                    show: slot.show,
                 })
             })
             .collect()

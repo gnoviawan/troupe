@@ -190,8 +190,8 @@ fn heading(t: &'static Tokens, project_id: &str, name: &str) -> El {
 }
 
 /// The ASCII glow under the launcher (`AgentLauncher` mounts `AsciiGlow` on every launcher).
-fn glow(t: &'static Tokens, project_id: &str) -> El {
-    ui::glow::backdrop(format!("launcher-glow-{project_id}"), t.colors.foreground, ui::base::shimmer_text::reduced_motion())
+fn glow(s: &State, t: &'static Tokens, project_id: &str) -> El {
+    ui::glow::backdrop(format!("launcher-glow-{project_id}"), t.colors.foreground, crate::chat_start::glow_shows(s))
 }
 
 /// The launcher's start block (`chat-start.tsx`): the greeting 24 points over the composer,
@@ -224,7 +224,7 @@ pub fn launcher(s: &State, t: &'static Tokens, project_id: &str, name: &str) -> 
                 .thin_bar(t),
         )
         .child(el().key("launcher-tab-bar").h(44.0));
-    el().key(format!("launcher-{project_id}")).w_full().h_full().grow(1.0).child(glow(t, project_id)).child(block)
+    el().key(format!("launcher-{project_id}")).w_full().h_full().grow(1.0).child(glow(s, t, project_id)).child(block)
 }
 
 /// The phone launcher (Paper "2.6g"): the greeting in the middle of the room above, 28 points
@@ -253,5 +253,5 @@ pub fn launcher_phone(s: &State, t: &'static Tokens, project_id: &str, name: &st
                 .pb(24.0)
                 .child(composer(s, t, &host, Place::Phone)),
         );
-    el().key(format!("launcher-{project_id}")).w_full().h_full().grow(1.0).child(glow(t, project_id)).child(block)
+    el().key(format!("launcher-{project_id}")).w_full().h_full().grow(1.0).child(glow(s, t, project_id)).child(block)
 }

@@ -7,7 +7,20 @@ const W: u32 = 256;
 const H: u32 = 128;
 const RED: [f32; 3] = [1.0, 0.0, 0.0];
 
+/// The machine's adapter; without one a test is skipped, or fails where CI says there must be one.
 fn device() -> Option<(wgpu::Device, wgpu::Queue)> {
+    let found = adapter();
+    if found.is_none() {
+        assert!(
+            std::env::var_os("TROUPE_REQUIRE_GPU").is_none(),
+            "TROUPE_REQUIRE_GPU is set and no adapter was found"
+        );
+        eprintln!("skipped: no wgpu adapter on this machine");
+    }
+    found
+}
+
+fn adapter() -> Option<(wgpu::Device, wgpu::Queue)> {
     let instance =
         wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
     let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
@@ -95,14 +108,7 @@ fn frame(device: &wgpu::Device, queue: &wgpu::Queue, pipes: &Pipes, elapsed: f32
 
 #[test]
 fn the_glow_draws_faint_glyphs_in_its_ink_and_moves() {
-    let Some((device, queue)) = device() else {
-        assert!(
-            std::env::var_os("TROUPE_REQUIRE_GPU").is_none(),
-            "TROUPE_REQUIRE_GPU is set and no adapter was found"
-        );
-        eprintln!("skipped: no wgpu adapter on this machine");
-        return;
-    };
+    let Some((device, queue)) = device() else { return };
     let atlas = super::super::atlas::build().expect("Paper Mono");
     let pipes = Pipes::new(&device, &queue, SOURCE, true, &atlas);
     let first = frame(&device, &queue, &pipes, 0.0);
@@ -121,4 +127,93 @@ fn the_glow_draws_faint_glyphs_in_its_ink_and_moves() {
         assert!(share > 0.01 && share < 0.9, "{name}: glyphs, not a blank or a flood: {share}");
     }
     assert_ne!(first, later, "the field moves");
+}
+
+/// A glow prepared frame by frame, as the window's compositor does it.
+struct Glow {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    gpu: Gpu,
+    key: DeviceKey,
+}
+
+impl Glow {
+    fn new() -> Option<Self> {
+        let (device, queue) = device()?;
+        Some(Self { device, queue, gpu: Gpu::new(), key: DeviceKey::next() })
+    }
+
+    /// `count` frames of `dt` seconds; returns how many pictures they drew.
+    fn frames(&mut self, show: Show, count: usize, dt: f32) -> usize {
+        let before = self.slot().map_or(0, |slot| slot.drawn);
+        for _ in 0..count {
+            let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            self.gpu.prepare(Prep {
+                device: &self.device,
+                queue: &self.queue,
+                encoder: &mut encoder,
+                format: SOURCE,
+                srgb_blend: true,
+                key: self.key,
+                dt,
+                ppp: 1.0,
+                max_texture: 8192,
+                places: &[Place { mark: 1, rect: [0.0, 0.0, 64.0, 32.0], ink: RED, show }],
+            });
+            self.queue.submit([encoder.finish()]);
+        }
+        self.slot().map_or(0, |slot| slot.drawn) - before
+    }
+
+    fn slot(&self) -> Option<&SlotGpu> {
+        self.gpu.slots.get(&1)
+    }
+
+    fn elapsed(&self) -> f32 {
+        self.slot().map_or(0.0, |slot| slot.elapsed)
+    }
+}
+
+#[test]
+fn a_hidden_glow_draws_nothing_and_goes_on_where_it_was() {
+    let Some(mut glow) = Glow::new() else { return };
+    assert!(glow.frames(Show::Moving, 10, 1.0 / 30.0) >= 9);
+    assert!(glow.gpu.moving());
+    let at = glow.elapsed();
+    assert_eq!(glow.frames(Show::Hidden, 50, 1.0 / 30.0), 0, "nobody sees it");
+    assert!(!glow.gpu.moving(), "and it asks for no frame");
+    assert_eq!(glow.elapsed(), at, "its time stands still");
+    // The first frame after a rest brings the whole rest as its `dt`.
+    glow.frames(Show::Moving, 1, 60.0);
+    assert_eq!(glow.elapsed(), at, "it shows again where it was");
+    assert!(glow.gpu.moving());
+    assert!(glow.gpu.animating(), "without a timer it asks for its frames");
+    super::super::sync_tier(Some(rune::RenderTier::HardwareGpu));
+    assert!(!glow.gpu.animating(), "and with one it does not");
+    assert!(glow.frames(Show::Moving, 10, 1.0 / 30.0) >= 9, "and moves on");
+}
+
+#[test]
+fn a_glow_hidden_from_the_start_draws_once_it_shows() {
+    let Some(mut glow) = Glow::new() else { return };
+    assert_eq!(glow.frames(Show::Hidden, 5, 1.0 / 30.0), 0);
+    assert_eq!(glow.frames(Show::Moving, 1, 1.0 / 30.0), 1);
+}
+
+#[test]
+fn a_still_glow_draws_one_picture_and_rests() {
+    let Some(mut glow) = Glow::new() else { return };
+    assert_eq!(glow.frames(Show::Still, 30, 1.0 / 30.0), 1);
+    assert!(!glow.gpu.moving());
+}
+
+/// The window's timer and the display are a little early or late, and a picture that waits for
+/// the next frame because of it halves the rate.
+#[test]
+fn a_moving_glow_draws_about_thirty_pictures_a_second_at_any_frame_rate() {
+    let Some(mut glow) = Glow::new() else { return };
+    for fps in [30.3_f32, 30.0, 60.0, 60.2, 120.0, 144.0] {
+        let drawn = glow.frames(Show::Moving, (fps * 2.0) as usize, 1.0 / fps);
+        assert!((56..=72).contains(&drawn), "{fps} frames a second: {drawn} pictures in 2 s");
+    }
 }

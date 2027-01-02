@@ -99,8 +99,17 @@ fn hero(s: &State, t: &'static Tokens, session_id: &str) -> El {
 
 /// The ASCII glow under an empty chat (`ChatStartGlow`). It covers the chat and fades out
 /// on the first send. Reduced motion removes it at once.
-pub(crate) fn glow(t: &'static Tokens, session_id: &str) -> El {
-    ui::glow::backdrop(format!("chat-glow-{session_id}"), t.colors.foreground, ui::base::shimmer_text::reduced_motion())
+pub(crate) fn glow(s: &State, t: &'static Tokens, session_id: &str) -> El {
+    ui::glow::backdrop(format!("chat-glow-{session_id}"), t.colors.foreground, glow_shows(s))
+}
+
+/// What the glow has to show: nothing under Settings, a full-window page that is solid unless the
+/// look is glass.
+pub(crate) fn glow_shows(s: &State) -> ui::glow::Show {
+    if s.settings_window().is_some() && !ui::glass::on() {
+        return ui::glow::Show::Hidden;
+    }
+    ui::glow::uncovered(ui::base::shimmer_text::reduced_motion())
 }
 
 /// The start screen in the chat's stage. Phone: the greeting in the middle of the room above

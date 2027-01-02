@@ -97,6 +97,6 @@ impl<S: 'static> Compositor<S> for ShellCompositor {
         if self.canvas.has_editors() {
             return true;
         }
-        self.glow.animating()
+        self.glow.moving()
     }
 }

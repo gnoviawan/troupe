@@ -12,7 +12,11 @@ use rune::render::EffectSite;
 
 use super::atlas::Atlas;
 use super::shaders::{ASCII, BLIT, FIELD, UNIFORM_FLOATS};
-use super::{DT_CAP, FRAME_SEC, GLYPH_ALPHA, Place, end_frame, live_marks, pixel_size};
+use super::{DT_CAP, FRAME_SEC, GLYPH_ALPHA, Place, Show, end_frame, live_marks, pixel_size};
+
+/// When the next picture is due. A little under [`FRAME_SEC`]: a frame that comes just before it
+/// would otherwise leave the picture to the next frame, at half the rate.
+const DUE: f32 = FRAME_SEC * 0.9;
 
 const SOURCE: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
@@ -53,8 +57,13 @@ struct Pipes {
 struct SlotGpu {
     elapsed: f32,
     since: f32,
+    /// It was hidden in the last frame.
+    hidden: bool,
     ink: [f32; 3],
     reduced_done: bool,
+    /// Pictures drawn, for tests.
+    #[cfg(test)]
+    drawn: usize,
     picture: Option<Picture>,
 }
 
@@ -114,8 +123,13 @@ impl Gpu {
     }
 
     /// True while a visible slot is still moving. Reduced motion draws once and rests.
-    pub fn animating(&self) -> bool {
+    pub fn moving(&self) -> bool {
         !page_hidden() && self.moving.get()
+    }
+
+    /// True while a moving slot needs the host to ask for its frames: no timer wakes the window.
+    pub fn animating(&self) -> bool {
+        self.moving() && !super::timed()
     }
 
     /// Updates pictures for `prep.places`. The UI pass then calls [`Gpu::paint`].
@@ -140,7 +154,11 @@ impl Gpu {
         let mut moving = false;
         let pipes = self.pipes.take().expect("ensure just built the pipelines");
         for place in prep.places {
-            if !place.reduced {
+            if place.show == Show::Hidden {
+                self.slots.entry(place.mark).or_default().hidden = true;
+                continue;
+            }
+            if place.show == Show::Moving {
                 moving = true;
             }
             let Some((size, scene, ratio)) =
@@ -149,12 +167,16 @@ impl Gpu {
                 continue;
             };
             let slot = self.slots.entry(place.mark).or_default();
-            let dt = if prep.dt.is_finite() {
+            // The rest before this frame is no time of the glow's.
+            let rested = std::mem::take(&mut slot.hidden);
+            let dt = if rested {
+                0.0
+            } else if prep.dt.is_finite() {
                 prep.dt.clamp(0.0, DT_CAP)
             } else {
                 0.0
             };
-            if !place.reduced {
+            if place.show == Show::Moving {
                 slot.elapsed += dt;
             }
             slot.since += dt;
@@ -164,13 +186,13 @@ impl Gpu {
                 .as_ref()
                 .is_none_or(|p| p.size != size || p.scene != scene);
             let ink_changed = slot.ink != ink;
-            let due = !place.reduced && (slot.picture.is_none() || slot.since >= FRAME_SEC);
-            let still = place.reduced && !slot.reduced_done;
+            let due = place.show == Show::Moving && (slot.picture.is_none() || slot.since >= DUE);
+            let still = place.show == Show::Still && !slot.reduced_done;
             if size_changed || ink_changed || due || still {
                 if size_changed || slot.picture.is_none() {
                     slot.picture = Some(make_picture(prep.device, &pipes, size, scene));
                 }
-                let elapsed = if place.reduced { 0.0 } else { slot.elapsed };
+                let elapsed = if place.show == Show::Still { 0.0 } else { slot.elapsed };
                 draw_passes(
                     &pipes,
                     slot,
@@ -184,9 +206,13 @@ impl Gpu {
                         ratio,
                     },
                 );
+                #[cfg(test)]
+                {
+                    slot.drawn += 1;
+                }
                 slot.since = 0.0;
                 slot.ink = ink;
-                slot.reduced_done = place.reduced;
+                slot.reduced_done = place.show == Show::Still;
             }
         }
         self.moving.set(moving);
