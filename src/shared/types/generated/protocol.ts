@@ -2602,6 +2602,14 @@ export type TerminalKind = 'shell' | 'agent'
 export const TerminalKindValues = ['shell', 'agent'] as const
 
 /**
+ * `output` of an `attach` payload: how this connection wants the terminal's output. Without
+ * it, or on a host that doesn't know the value, it comes as numbers.
+ */
+export type TerminalOutputFormat = 'base64'
+
+export const TerminalOutputFormatValues = ['base64'] as const
+
+/**
  * `spawn` request payload. With `program` set the PTY runs that executable
  * with `args` instead of a login shell. Unknown keys pass through.
  */
@@ -2734,6 +2742,21 @@ export type WebTerminalAuthChallenge = {
   type: 'authChallenge'
 }
 
+/**
+ * The output frames of a connection whose `attach` asked for `"output": "base64"`, in place of
+ * `data` and `replay`. They are no part of [`WebTerminalFrame`]: no other client gets one.
+ */
+export type WebTerminalBase64Frame = WebTerminalDataBase64Frame | WebTerminalReplayBase64Frame
+
+/** [`WebTerminalDataFrame`] with the bytes as base64. */
+export type WebTerminalDataBase64Frame = {
+  /** Raw output bytes, as base64 with padding. */
+  data: string
+  seq: number
+  terminalId: string
+  type: 'data_base64'
+}
+
 /** One sequenced output chunk of an attached terminal. */
 export type WebTerminalDataFrame = {
   /** Raw output bytes. */
@@ -2850,6 +2873,24 @@ export type WebTerminalOkReply = {
   data: unknown
   id: string
   success: true
+}
+
+/** [`WebTerminalReplayChunk`] with the bytes as base64. */
+export type WebTerminalReplayBase64Chunk = {
+  data: string
+  seq: number
+}
+
+/** [`WebTerminalReplayFrame`] with the bytes as base64. */
+export type WebTerminalReplayBase64Frame = {
+  chunks: Array<WebTerminalReplayBase64Chunk>
+  gap: boolean
+  latestSeq: number
+  logEpoch: string
+  reset: boolean
+  snapshot: TerminalStateSnapshot
+  terminalId: string
+  type: 'replay_base64'
 }
 
 /** One chunk of a replay. */

@@ -20,6 +20,9 @@ pub(super) enum Channel {
     SystemPrompt,
     /// Antigravity's own field, from before ACP had one.
     AntigravityMeta,
+    /// Grok's `_meta.rules`, which only a new session takes. A reopened one
+    /// may be older than this and gets the contract with a prompt.
+    GrokRules,
     FirstPrompt,
 }
 
@@ -31,6 +34,8 @@ impl Channel {
             Self::SystemPrompt
         } else if caps["_meta"]["antigravity"]["systemPrompt"]["append"] == true {
             Self::AntigravityMeta
+        } else if initialized["_meta"]["troupe/rules"] == true {
+            Self::GrokRules
         } else {
             Self::FirstPrompt
         }
@@ -93,6 +98,7 @@ impl Briefing {
             Channel::AntigravityMeta => {
                 params["_meta"]["antigravity"]["systemPrompt"]["append"] = json!(text);
             }
+            Channel::GrokRules => params["_meta"]["rules"] = json!(text),
             Channel::FirstPrompt => {}
         }
     }
@@ -107,8 +113,11 @@ pub(super) async fn send_briefed<Req: JsonRpcRequest>(
     briefing: Option<&Briefing>,
 ) -> Result<WithLegacyModels<Req::Response>, agent_client_protocol::Error> {
     let plain = request.to_untyped_message()?;
-    let Some(briefing) = briefing.filter(|briefing| briefing.channel != Channel::FirstPrompt)
-    else {
+    let Some(briefing) = briefing.filter(|briefing| match briefing.channel {
+        Channel::FirstPrompt => false,
+        Channel::GrokRules => plain.method == "session/new",
+        _ => true,
+    }) else {
         return send_with_legacy_models::<Req::Response>(cx, plain).await;
     };
     let mut briefed = plain.clone();

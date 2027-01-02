@@ -19,6 +19,44 @@ pub enum Segment {
     Code(String),
 }
 
+impl Segment {
+    pub(super) fn text(&self) -> &str {
+        let (Segment::Prose(text) | Segment::Table(text) | Segment::Code(text)) = self;
+        text
+    }
+
+    pub(super) fn push(&mut self, more: &str) {
+        let (Segment::Prose(text) | Segment::Table(text) | Segment::Code(text)) = self;
+        text.push_str(more);
+    }
+
+    /// Nothing of it is drawn.
+    pub(super) fn is_blank(&self) -> bool {
+        self.text().trim().is_empty()
+    }
+
+    /// Whether `next`, right after it, is the same run. Each code block is its own.
+    pub(super) fn takes(&self, next: &Segment) -> bool {
+        self.kind() == next.kind() && self.kind() != Kind::Code
+    }
+
+    pub(super) fn kind(&self) -> Kind {
+        match self {
+            Segment::Prose(_) => Kind::Prose,
+            Segment::Table(_) => Kind::Table,
+            Segment::Code(_) => Kind::Code,
+        }
+    }
+}
+
+/// What kind of run it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Kind {
+    Prose,
+    Table,
+    Code,
+}
+
 /// Where a line sits: in prose, inside a fence of a prose run (the marker run only), or inside
 /// a top-level code run.
 #[derive(Clone, Copy)]
@@ -32,7 +70,26 @@ enum Open {
 /// table line. Blank runs
 /// are dropped.
 pub fn segments(src: &str) -> Vec<Segment> {
-    let (starts, indented) = blocks(src);
+    let mut parts = split(src).parts;
+    parts.retain(|part| !part.is_blank());
+    parts
+}
+
+/// A definition's place in the reply, and its text as [`definitions_outside`] writes it.
+pub(super) type Definition = (std::ops::Range<usize>, String);
+
+/// A reply's runs as one pass over it finds them.
+pub(super) struct Split {
+    /// The runs, blank ones too: together they are the reply.
+    pub parts: Vec<Segment>,
+    /// The reference definitions, in reply order.
+    pub defs: Vec<Definition>,
+    /// A fence is still open at the end.
+    pub open: bool,
+}
+
+pub(super) fn split(src: &str) -> Split {
+    let Blocks { starts, indented, defs } = blocks(src);
     let mut out: Vec<Segment> = Vec::new();
     let mut fence: Option<Open> = None;
     let mut at = 0;
@@ -80,15 +137,19 @@ pub fn segments(src: &str) -> Vec<Segment> {
             (_, false) => out.push(Segment::Prose(line.to_owned())),
         }
     }
-    out.retain(|s| match s {
-        Segment::Prose(t) | Segment::Table(t) | Segment::Code(t) => !t.trim().is_empty(),
-    });
-    out
+    Split { parts: out, defs, open: fence.is_some() }
 }
 
 /// The parser options rune-kit's `Markdown` renders with.
-fn options() -> Options {
+pub(super) fn options() -> Options {
     Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS
+}
+
+/// What the toolkit's parser says about a reply.
+struct Blocks {
+    starts: Vec<usize>,
+    indented: Vec<std::ops::Range<usize>>,
+    defs: Vec<Definition>,
 }
 
 /// The byte offsets of the lines that open a top-level fenced code block, ascending, and the
@@ -96,11 +157,13 @@ fn options() -> Options {
 /// would: a fence may sit 0-3 spaces in, and one in a list item, a block quote or an HTML
 /// block is not top level; four spaces in (past any list item's own indent) make an indented
 /// code block, whose lines never open or close a fence.
-fn blocks(src: &str) -> (Vec<usize>, Vec<std::ops::Range<usize>>) {
+fn blocks(src: &str) -> Blocks {
     let mut depth = 0usize;
     let mut out = Vec::new();
     let mut indented = Vec::new();
-    for (event, range) in Parser::new_ext(src, options()).into_offset_iter() {
+    let parser = Parser::new_ext(src, options());
+    let defs = definitions(src, &parser);
+    for (event, range) in parser.into_offset_iter() {
         match event {
             Event::Start(Tag::CodeBlock(CodeBlockKind::Indented)) => {
                 indented.push(range);
@@ -115,11 +178,11 @@ fn blocks(src: &str) -> (Vec<usize>, Vec<std::ops::Range<usize>>) {
             _ => {}
         }
     }
-    (out, indented)
+    Blocks { starts: out, indented, defs }
 }
 
-/// For each run, the reference-link definitions (`[label]: destination`) the reply makes in
-/// other runs, as Markdown to put before the run's own source. Each run parses only its own
+/// The reference-link definitions (`[label]: destination`) the reply makes outside the run `part`
+/// at `range`, as Markdown to put before the run's own source. Each run parses only its own
 /// source, so a link defined across a fence would draw as literal text without them. The
 /// toolkit's own parser (pulldown-cmark, same options) decides what a definition is and keeps
 /// the first of a label, as one document would; each is copied byte for byte from the reply,
@@ -127,36 +190,29 @@ fn blocks(src: &str) -> (Vec<usize>, Vec<std::ops::Range<usize>>) {
 /// take them as code, and a live run only grows at its end. Code runs get none. A definition
 /// inside a block quote or list item is written out from its parsed label, destination and
 /// title instead: its own lines carry the container's `>` or marker.
-pub(super) fn shared_definitions(src: &str, parts: &[Segment]) -> Vec<String> {
-    let defs = collected_definitions(src);
-    let mut at = 0;
-    parts
-        .iter()
-        .map(|part| {
-            let (Segment::Prose(run) | Segment::Table(run) | Segment::Code(run)) = part;
-            let start = src[at..].find(run.as_str()).map_or(at, |i| at + i);
-            let range = start..start + run.len();
-            at = range.end;
-            if matches!(part, Segment::Code(_)) {
-                return String::new();
-            }
-            let mut out = String::new();
-            for (_, text) in defs.iter().filter(|(d, _)| !range.contains(&d.start)) {
-                out.push_str(text);
-                out.push('\n');
-            }
-            if !out.is_empty() {
-                out.push('\n');
-            }
-            out
-        })
-        .collect()
+pub(super) fn definitions_outside(defs: &[Definition], range: &std::ops::Range<usize>, part: &Segment) -> String {
+    let mut out = String::new();
+    if part.kind() == Kind::Code {
+        return out;
+    }
+    for (_, text) in defs.iter().filter(|(d, _)| !range.contains(&d.start)) {
+        out.push_str(text);
+        out.push('\n');
+    }
+    if !out.is_empty() {
+        out.push('\n');
+    }
+    out
 }
 
 /// Every reference definition in `src`, as Markdown to put before a piece parsed on its own.
 /// A gallery splits one reply, so a link before the images still needs a definition that sits after them.
 pub(super) fn definition_prefix(src: &str) -> String {
-    let defs = collected_definitions(src);
+    // Without this there is no definition, and nothing to read the text for.
+    if !src.contains("]:") {
+        return String::new();
+    }
+    let defs = definitions(src, &Parser::new_ext(src, options()));
     if defs.is_empty() {
         return String::new();
     }
@@ -169,9 +225,8 @@ pub(super) fn definition_prefix(src: &str) -> String {
     out
 }
 
-fn collected_definitions(src: &str) -> Vec<(std::ops::Range<usize>, String)> {
-    let parser = Parser::new_ext(src, options());
-    let mut defs: Vec<(std::ops::Range<usize>, String)> = parser
+fn definitions(src: &str, parser: &Parser<'_>) -> Vec<Definition> {
+    let mut defs: Vec<Definition> = parser
         .reference_definitions()
         .iter()
         .filter_map(|(label, d)| {
@@ -218,9 +273,8 @@ pub(super) const TABLE_MARGIN: f32 = 4.0;
 /// begins as far away as below a paragraph, the card's own margin counted in.
 pub(super) fn seam_margin(prev: Option<&Segment>, part: &Segment) -> f32 {
     match (prev, part) {
-        (Some(Segment::Prose(p)), Segment::Code(_)) => edge_margin(p, false),
-        (Some(Segment::Code(_)), Segment::Prose(p)) => edge_margin(p, true),
-        (Some(Segment::Table(_)), Segment::Prose(p)) => edge_margin(p, true).max(own_margins(&Node::Para, 0, false).1) - TABLE_MARGIN,
+        (Some(Segment::Prose(p)), Segment::Code(_)) => edge(p, false).unwrap_or(0.0),
+        (Some(above), Segment::Prose(p)) => above_prose(above.kind(), edge(p, true).unwrap_or(0.0)),
         _ => 0.0,
     }
 }
@@ -342,6 +396,15 @@ fn blocks_of(src: &str) -> Vec<Node> {
     stack.into_iter().next().map(|(_, top)| top).unwrap_or_default()
 }
 
+/// The space above a prose run whose first block has the top margin `edge` ([`seam_margin`]).
+pub(super) fn above_prose(above: Kind, edge: f32) -> f32 {
+    match above {
+        Kind::Code => edge,
+        Kind::Table => edge.max(own_margins(&Node::Para, 0, false).1) - TABLE_MARGIN,
+        Kind::Prose => 0.0,
+    }
+}
+
 /// rune-kit's own margins (`markdown::render::margins`/`own_margins`) for block `b`, `i` its
 /// place among its siblings and `in_item` whether they are a list item's.
 fn own_margins(b: &Node, i: usize, in_item: bool) -> (f32, f32) {
@@ -365,10 +428,10 @@ const LIST_GAP: f32 = 4.0;
 
 /// rune-kit's margin (`markdown::render::collapsed`) at the top or bottom edge of a prose run:
 /// a quote or a list has no padding or border, so its first child's top margin and its last
-/// child's bottom margin collapse through it.
-fn edge_margin(src: &str, top: bool) -> f32 {
+/// child's bottom margin collapse through it. None without a block.
+pub(super) fn edge(src: &str, top: bool) -> Option<f32> {
     let blocks = blocks_of(src);
-    let Some(mut b) = (if top { blocks.first() } else { blocks.last() }) else { return 0.0 };
+    let mut b = if top { blocks.first() } else { blocks.last() }?;
     let (mut i, mut in_item) = (if top { 0 } else { blocks.len() - 1 }, false);
     let mut edge = 0.0f32;
     loop {
@@ -391,7 +454,7 @@ fn edge_margin(src: &str, top: bool) -> f32 {
             }
             _ => None,
         };
-        let Some(n) = next else { return edge };
+        let Some(n) = next else { return Some(edge) };
         (b, i, in_item) = n;
     }
 }

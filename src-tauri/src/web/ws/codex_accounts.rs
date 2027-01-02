@@ -1,5 +1,5 @@
 //! Codex Account WS handlers: list the Accounts, choose the Default or a
-//! Project Account, turn the automatic-switching placeholder on or off, add,
+//! Project Account, turn automatic switching on or off, add,
 //! rename and remove an Account, and start a ChatGPT sign-in by spawning the
 //! Codex agent with that Account's home. The client then calls `authenticate`
 //! (`chat-gpt` or `chat-gpt-device-code`). No secret is logged.
@@ -282,8 +282,8 @@ pub(super) async fn handle_set_codex_resume(
     }
 }
 
-/// `set_codex_auto_switch { enabled }` → `{}`. The flag is stored. Automatic
-/// switching itself waits until a usage probe exists.
+/// `set_codex_auto_switch { enabled }` → `{}`. On, a chat at its
+/// Account's limit continues on the signed-in Account with the most room.
 pub(super) async fn handle_set_codex_auto_switch(
     id: String,
     payload: &Value,

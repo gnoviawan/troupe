@@ -493,3 +493,82 @@ async fn a_signed_out_spawn_carries_the_signed_out_tag() {
         Some("The Claude account \"Work\" is not signed in. Sign in to it in Settings → Accounts, then retry.")
     );
 }
+
+/// Changes the stored accounts during the first sign-in probe.
+struct ChangeDuringProbe(parking_lot::Mutex<Option<Box<dyn FnOnce() + Send>>>);
+
+#[async_trait::async_trait]
+impl ClaudeRuntimeProbe for ChangeDuringProbe {
+    async fn ensure_supported(&self) -> Result<(), String> {
+        Ok(())
+    }
+
+    async fn cli_authentication_status(
+        &self,
+        _config_dir: Option<&Path>,
+    ) -> Result<Option<bool>, String> {
+        if let Some(change) = self.0.lock().take() {
+            change();
+        }
+        Ok(Some(true))
+    }
+}
+
+fn change_during_probe(h: &mut Host, change: impl FnOnce(&ClaudeAccountStore) + Send + 'static) {
+    let accounts = Arc::clone(&h.accounts);
+    h.service.runtime_probe = Arc::new(ChangeDuringProbe(parking_lot::Mutex::new(Some(
+        Box::new(move || change(&accounts)),
+    ))));
+}
+
+#[tokio::test]
+async fn following_the_default_refuses_when_it_changes_during_the_check() {
+    let mut h = host(|_| None);
+    let work = h.accounts.add("Work").unwrap();
+    let other = h.accounts.add("Other").unwrap();
+    h.accounts
+        .set_project_account("office", Some(&work.id), None)
+        .unwrap();
+    change_during_probe(&mut h, move |accounts| {
+        accounts.set_default(&other.id).unwrap();
+    });
+
+    let error = h
+        .service
+        .set_project_account("office", None, None, SignInCheck::Required)
+        .await
+        .unwrap_err();
+    assert!(
+        error.contains("changed while its sign-in was checked"),
+        "{error}"
+    );
+    let snapshot = h.accounts.snapshot().unwrap();
+    assert_eq!(snapshot.account_for(Some("office"), None), work.id);
+}
+
+#[tokio::test]
+async fn following_the_project_refuses_when_its_account_changes_during_the_check() {
+    let mut h = host(|_| None);
+    let work = h.accounts.add("Work").unwrap();
+    let other = h.accounts.add("Other").unwrap();
+    h.accounts
+        .set_chat_account("office", "chat", Some(&work.id), None)
+        .unwrap();
+    change_during_probe(&mut h, move |accounts| {
+        accounts
+            .set_project_account("office", Some(&other.id), None)
+            .unwrap();
+    });
+
+    let error = h
+        .service
+        .set_chat_account("office", "chat", None, None, SignInCheck::Required)
+        .await
+        .unwrap_err();
+    assert!(
+        error.contains("changed while its sign-in was checked"),
+        "{error}"
+    );
+    let snapshot = h.accounts.snapshot().unwrap();
+    assert_eq!(snapshot.account_for(Some("office"), Some("chat")), work.id);
+}

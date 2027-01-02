@@ -82,10 +82,6 @@ impl NotesUi {
         self.drafts.entry(chat.to_owned()).or_insert_with(|| TextEdit::new(""))
     }
 
-    pub fn edit_mut(&mut self, note: &ThreadNote) -> &mut TextEdit {
-        self.edits.entry(note.id.clone()).or_insert_with(|| TextEdit::new(&note.comment))
-    }
-
     pub fn is_unreadable(&self, chat: &str) -> bool {
         self.unreadable.contains(chat)
     }

@@ -38,6 +38,7 @@ use futures::future::Either;
 
 mod bounded_lines;
 mod spare_null;
+mod vendor_link;
 
 type DebugCallback = Arc<dyn Fn(&str, LineDirection) + Send + Sync + 'static>;
 
@@ -125,6 +126,7 @@ pub struct TreeKillAgent {
     server: McpServer,
     debug_callback: Option<DebugCallback>,
     exit_grace: Duration,
+    vendor: Option<crate::acp::vendor::Setup>,
 }
 
 impl TreeKillAgent {
@@ -135,6 +137,7 @@ impl TreeKillAgent {
             server,
             debug_callback: None,
             exit_grace: SHUTDOWN_GRACE_PERIOD,
+            vendor: None,
         }
     }
 
@@ -147,6 +150,13 @@ impl TreeKillAgent {
     #[must_use]
     pub fn with_exit_grace(mut self, grace: Duration) -> Self {
         self.exit_grace = grace;
+        self
+    }
+
+    /// Translate the agent's own methods (`acp::vendor`).
+    #[must_use]
+    pub fn with_vendor(mut self, vendor: Option<crate::acp::vendor::Setup>) -> Self {
+        self.vendor = vendor;
         self
     }
 
@@ -167,6 +177,9 @@ impl ConnectTo<Client> for TreeKillAgent {
         self,
         client: impl ConnectTo<<Client as Role>::Counterpart>,
     ) -> Result<(), agent_client_protocol::Error> {
+        if let Some(vendor) = self.vendor {
+            return vendor_link::connect(self.server, self.debug_callback, vendor, client).await;
+        }
         connect(self.server, self.debug_callback, self.exit_grace, client).await
     }
 }

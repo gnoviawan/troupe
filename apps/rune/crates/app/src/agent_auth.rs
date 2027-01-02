@@ -18,6 +18,9 @@ use ui::{Button, ButtonSize, ButtonVariant, Input};
 use crate::State;
 use crate::sync::Pending;
 
+#[path = "folder_trust.rs"]
+pub(crate) mod folder_trust;
+
 /// One browser prompt's paste-back draft and delivery.
 #[derive(Clone, Default)]
 pub struct BrowserAuth {
@@ -40,6 +43,8 @@ pub struct AgentAuthUi {
     pub auto_opened: BTreeMap<String, String>,
     /// The login terminals of terminal sign-in methods.
     pub login: crate::login_terminal::LoginTerminalUi,
+    /// The question whether Cursor may work in a folder.
+    pub trust: folder_trust::FolderTrustUi,
 }
 
 /// How one browser prompt behaves (`BrowserAuthDialogHost`'s props).
@@ -170,7 +175,9 @@ pub(crate) fn split_code(message: &str) -> Option<(String, String)> {
         && code
             .split('-')
             .all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit()));
-    if text.is_empty() || bare.len() < 4 || !bare.chars().any(|c| c.is_ascii_digit()) || !shaped {
+    // The host's own words for Grok's device code, which can be letters only.
+    let named = text == "Sign in to Grok and confirm this code";
+    if text.is_empty() || bare.len() < 4 || !(named || bare.chars().any(|c| c.is_ascii_digit())) || !shaped {
         return None;
     }
     Some((text.to_owned(), code.to_owned()))
@@ -233,6 +240,7 @@ impl State {
     /// Copy as the fallback. Never logs the URL.
     pub(crate) fn agent_auth_tick(&mut self, tx: &mut Tx) {
         self.login_terminal_tick();
+        self.folder_trust_tick();
         for url in self.agent_auth_due_opens() {
             if tx.open_url(&url).is_err() {
                 log::warn!("[agent-auth] the sign-in page did not auto-open");
@@ -409,7 +417,9 @@ fn elicitation_dialog(s: &State, t: &'static Tokens, agent_id: &str, prompt: &Va
     let request = prompt.get("requestId").and_then(Value::as_str).unwrap_or_default().to_owned();
     let accepted = s.agent_auth.accepted.contains(&prompt_key(agent_id, &request));
     let mut body = col().key("elicitation-body").w_full().gap(16.0).items_stretch();
-    if let Some((text_before, code)) = split_code(message) {
+    let split = split_code(message);
+    let coded = split.is_some();
+    if let Some((text_before, code)) = split {
         let copy_code = code.clone();
         let (code_label, code_glyph) = s.copy_words(&copy_key(&code), "Copy code");
         body = body
@@ -434,7 +444,13 @@ fn elicitation_dialog(s: &State, t: &'static Tokens, agent_id: &str, prompt: &Va
     let id_dismiss = agent_id.to_owned();
     let id_close = agent_id.to_owned();
     Dialog::new(format!("agent-auth-elicitation-{agent_id}"), format!("Sign in to {name}"))
-        .description(if accepted { "Finish signing in on the page that opened. This closes on its own when sign-in is done." } else { "Open the sign-in page on this or any other device and enter the code below." })
+        .description(if accepted {
+            "Finish signing in on the page that opened. This closes on its own when sign-in is done."
+        } else if coded {
+            "Open the sign-in page on this or any other device and enter the code below."
+        } else {
+            "Open the sign-in page on this or any other device."
+        })
         .width(480.0)
         .child(body)
         .footer(Button::new(if accepted { "Hide" } else { "Cancel sign-in" }).variant(ButtonVariant::Outline).size(ButtonSize::Sm).build(t).key("dismiss").on_press(move |s: &mut State| s.agent_auth_dismiss(id_dismiss.clone())))
@@ -453,6 +469,7 @@ fn elicitation_dialog(s: &State, t: &'static Tokens, agent_id: &str, prompt: &Va
 
 /// Every pending agent sign-in prompt, as React's global host shows them.
 pub fn dialog(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
+    folder_trust::dialog(s, t, layer);
     for (agent_id, prompt) in &s.session.chat.acp.pending_sign_in {
         match prompt.get("kind").and_then(Value::as_str) {
             Some("elicitation") => elicitation_dialog(s, t, agent_id, prompt, layer),

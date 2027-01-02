@@ -413,12 +413,6 @@ impl State {
         self.session.git.mutating = !self.session.git.busy_roots.is_empty();
     }
 
-    /// Whether a Git write is running on `cwd`'s repository: the chat Changes discard and its
-    /// rail wait for that write alone (issue #2751).
-    pub(crate) fn git_write_busy_in(&self, cwd: &str) -> bool {
-        self.session.git.busy_roots.contains(&normalize_path(cwd))
-    }
-
     fn run_git(&mut self, effects: Vec<Effect>) {
         for effect in effects {
             match effect {

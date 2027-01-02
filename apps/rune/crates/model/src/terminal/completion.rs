@@ -129,18 +129,6 @@ fn blank(text: &str) -> bool {
     text.encode_utf16().all(|u| matches!(u, 0x09..=0x0d | 0x20 | 0xa0 | 0x1680 | 0x2000..=0x200a | 0x2028 | 0x2029 | 0x202f | 0x205f | 0x3000 | 0xfeff))
 }
 
-/// A UTF-16 offset as a char offset into `text`, clamped to its end.
-fn char_offset(text: &str, units: u64) -> usize {
-    let mut seen = 0u64;
-    for (i, ch) in text.chars().enumerate() {
-        if seen >= units {
-            return i;
-        }
-        seen += ch.len_utf16() as u64;
-    }
-    text.chars().count()
-}
-
 impl Scheduler {
     #[must_use]
     pub fn snapshot(&self) -> Snapshot<'_> {
@@ -318,15 +306,4 @@ impl Scheduler {
         out.push(Effect::Request { terminal_id: context.terminal_id.clone(), request });
         self.in_flight = Some(InFlight { request_id, context });
     }
-}
-
-/// The caret's char offset in `draft` as the UTF-16 offset the host counts, and back.
-#[must_use]
-pub fn utf16_cursor(draft: &str, chars: usize) -> u64 {
-    draft.chars().take(chars).map(|c| c.len_utf16() as u64).sum()
-}
-
-#[must_use]
-pub fn char_cursor(draft: &str, units: u64) -> usize {
-    char_offset(draft, units)
 }

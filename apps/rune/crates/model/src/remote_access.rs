@@ -16,8 +16,6 @@ use crate::device_trust::RemotePolicy;
 
 /// The page id (`REMOTE_ACCESS_PAGE_ID`).
 pub const PAGE: &str = "remote-access";
-/// The retired page id; it stays an alias so old links and search hits work.
-pub const ALIAS_PAGE: &str = "troupe-connect";
 
 /// Row anchors, the same keys in both clients (`REMOTE_ACCESS_ANCHORS`).
 pub mod anchor {

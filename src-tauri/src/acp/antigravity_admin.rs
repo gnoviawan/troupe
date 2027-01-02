@@ -2,7 +2,7 @@
 //! (`troupe-server antigravity account ...`). They run before the server binds a
 //! socket. They print account ids and names only — never login details.
 //! Antigravity has no terminal sign-in: `login` explains that the Google
-//! sign-in runs from Settings → Provider → Antigravity in the Troupe UI, and
+//! sign-in runs from Settings → Accounts → Antigravity in the Troupe UI, and
 //! exits non-zero.
 
 use std::path::PathBuf;

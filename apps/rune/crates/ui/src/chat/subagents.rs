@@ -492,22 +492,7 @@ impl super::Reader {
     pub fn subagent_avatar_flies(&self, session: &str) -> bool {
         !self.subagent_steps.contains_key(session)
     }
-
-    /// Whether the subagent row `row` in `session` last laid out under 36rem (576 pt). A row
-    /// not yet measured counts as wide.
-    pub fn is_subagent_row_narrow(&self, session: &str, row: &str) -> bool {
-        self.subagent_narrow.contains(&(session.to_owned(), row.to_owned()))
-    }
-
-    /// Records the row's laid-out width; true when it crossed 36rem.
-    pub fn set_subagent_row_width(&mut self, session: &str, row: &str, width: f32) -> bool {
-        let entry = (session.to_owned(), row.to_owned());
-        if width < NARROW_BELOW { self.subagent_narrow.insert(entry) } else { self.subagent_narrow.remove(&entry) }
-    }
 }
-
-/// `@max-[36rem]`: rows narrower than this hide their chips and status word.
-pub const NARROW_BELOW: f32 = 576.0;
 
 #[cfg(test)]
 #[path = "subagents_tests.rs"]

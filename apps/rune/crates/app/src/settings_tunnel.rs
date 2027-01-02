@@ -115,13 +115,6 @@ fn post(path: &str, body: Value) -> HttpRequest {
     HttpRequest { method: Method::Post, path: path.into(), body: Some(body), command_id: None }
 }
 impl State {
-    /// "Pair a device" has no route on this desktop: End-to-end encrypted relay only keeps the
-    /// tunnel off, so `pairing.create` would fail with `PAIRING_UNAVAILABLE` (#2840). Connect
-    /// devices enroll by signing in to Troupe Connect instead (React `relayOnlyBlocksPairing`).
-    pub(crate) fn pairing_blocked_by_relay_only(&self) -> bool {
-        !crate::settings_about::is_web(self) && self.about.tunnel.relay_only && !self.about.tunnel.running
-    }
-
     /// The web address follows the saved End-to-end encrypted only switch, as the host and React's
     /// `addressBlocked` do; `relay_only` alone misses it once the computer is unlinked.
     pub(crate) fn web_address_blocked(&self) -> bool {
