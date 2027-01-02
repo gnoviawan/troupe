@@ -285,7 +285,7 @@ fn chat_at(size: (f32, f32)) -> Runtime<State> {
 fn opencode_composer_png() {
     fn save(rt: &mut Runtime<State>, name: &str) {
         settle(rt);
-        let px = rt.capture_subtree_pixels("troupe-root").unwrap();
+        let px = rt.capture_subtree_pixels("overlay-root").unwrap();
         let (w, h) = px.size();
         let path = std::env::temp_dir().join(format!("opencode-{name}.png"));
         image::save_buffer(&path, &px.rgba(), w, h, image::ColorType::Rgba8).unwrap();

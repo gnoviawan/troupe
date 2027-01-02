@@ -200,9 +200,14 @@ pub fn project(mut p: PanelProjection, inp: &PanelInputs<'_>, source: &Source<'_
         }
         if !theirs.is_empty() {
             let mut kept = std::mem::take(others);
+            let mut done = Vec::new();
             for tab in &p.all_tabs {
                 let id = &tab.config_id;
                 if theirs.contains(id) {
+                    if done.contains(&id) {
+                        continue;
+                    }
+                    done.push(id);
                     if let Some(catalog) = (inp.known_catalog)(id) {
                         let hits = search(catalog.options, query, &(source.recent)(id));
                         others.extend(hits.into_iter().map(|model| ModelHit { config_id: id.clone(), model }));
