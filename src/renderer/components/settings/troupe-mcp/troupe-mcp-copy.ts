@@ -26,7 +26,7 @@ export const WORKS_WITH = [
 
 const PROMPT_STEPS = `1. Add it to your own MCP settings for all my projects.
 2. If you can't add it yourself, give me the exact steps for this app.
-3. Reload, or tell me to restart you. Then call troupe's list_projects and tell me how many projects you see.`
+3. Reload, or tell me to restart you. Then call troupe-app's list_projects and tell me how many projects you see.`
 
 /**
  * The one prompt for every AI app. It never holds the token: on this
@@ -38,8 +38,8 @@ export function connectPrompt(
 ): string {
   const details =
     target.kind === 'local'
-      ? `Name:     troupe\nCommand:  ${target.command}`
-      : `Name:     troupe\nURL:      ${target.url}\nToken:    read it from the TROUPE_TOKEN env variable (send it as a Bearer token)`
+      ? `Name:     troupe-app\nCommand:  ${target.command}`
+      : `Name:     troupe-app\nURL:      ${target.url}\nToken:    read it from the TROUPE_TOKEN env variable (send it as a Bearer token)`
   return `Connect yourself to my Troupe app with MCP, then check it works.\n\n${details}\n\n${PROMPT_STEPS}`
 }
 
