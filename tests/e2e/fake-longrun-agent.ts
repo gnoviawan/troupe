@@ -191,7 +191,7 @@ import { appendFileSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } fr
 import { dirname, join } from 'node:path'
 import { type AsksLike, type CheckStep, checkTurn, runCheckTurn } from './fake-check-turns'
 import { type CrewTurn, crewTurn, hostBlocks, toldOf } from './fake-crew-turns'
-import { type Choice, choiceOf, heardAs, PASS } from './fake-group-turns'
+import { type Choice, choiceOf, heardAs, PASS, reactsWith } from './fake-group-turns'
 import { madeTurn, writeLikeClaude } from './fake-made-turns'
 import { phoneTurn } from './fake-phone-turns'
 
@@ -1166,7 +1166,7 @@ function roleOf(sessionId: string): string {
 /** Prompts whose member has read them and answers, so they run as any other one. */
 const answering = new Set<number | string>()
 
-/** Reads as long as `choice` says, writes its file, and then passes, answers `msg` or just ends. */
+/** Reacts, reads as long as `choice` says, writes its file, and then passes, answers `msg` or ends. */
 async function runChoice(
   msg: JsonRpcMessage & { id: number | string },
   sessionId: string,
@@ -1182,6 +1182,7 @@ async function runChoice(
   }
   inFlightBySession.set(sessionId, inFlight)
   const isOver = (): boolean => inFlightBySession.get(sessionId) !== inFlight
+  if (choice.reacts) sayText(sessionId, `${reactsWith(choice.reacts)}\n\n`)
   await new Promise((done) => setTimeout(done, choice.seconds * 1000))
   if (isOver()) return
   if (choice.file) {

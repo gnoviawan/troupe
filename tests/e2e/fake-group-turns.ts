@@ -9,11 +9,17 @@
  *   the one who leads answers, so a message that has no marker brings one answer.
  * - `[PASS_AFTER:<seconds>]` is how long a teammate reads before it passes (1).
  * - `[ANSWER_AFTER:<seconds>]` is how long one reads before it answers (0).
+ * - `[SLOW:<words>=<seconds>]` is that time for whose role has the words.
+ * - `[REACTS:<emoji>]` has who it fits put that emoji on the message before it reads on.
+ * - `[ONLY_REACTS:<emoji>]` is the same, and then it ends without a word.
  * - `[LEAVES:<file>]` has who it fits write that file in its own folder and end without a word.
  * - `[LEAVES_AND_PASSES:<file>]` is the same, and then it passes.
  */
 
 import { hostBlocks } from './fake-crew-turns'
+
+/** How a teammate puts `emoji` on the message it was told. */
+export const reactsWith = (emoji: string): string => `<react ${emoji}/>`
 
 /** How a teammate passes, in two pieces, so that a part of the word is on its way for a moment. */
 export const PASS = ['<pa', 'ss/>'] as const
@@ -32,6 +38,8 @@ export interface Choice {
   end: 'answers' | 'passes' | 'quits'
   /** How long it reads first. */
   seconds: number
+  /** The emoji it puts on the message before it reads on. */
+  reacts?: string
   /** A file it writes before that. */
   file?: string
 }
@@ -39,17 +47,21 @@ export interface Choice {
 /** `text` is what a person sees of the prompt, `whole` has what the host added, `role` is ROLE.md. */
 export function choiceOf(text: string, whole: string, role: string): Choice | null {
   if (!heardAs(whole).hears) return null
+  const isIn = (words: string): boolean => role.toLowerCase().includes(words.trim().toLowerCase())
   const fits = /\[FITS:([^\]]+)\]/.exec(text)?.[1].split(',')
   const answers = fits
-    ? fits.some((words) => role.toLowerCase().includes(words.trim().toLowerCase()))
+    ? fits.some(isIn)
     : hostBlocks(whole).some((block) => block.includes('You lead the group'))
   const marker = answers ? /\[ANSWER_AFTER:(\d+)\]/ : /\[PASS_AFTER:(\d+)\]/
-  const seconds = marker.exec(text)?.[1]
+  const slow = /\[SLOW:([^\]=]+)=(\d+)\]/.exec(text)
+  const seconds = answers && slow && isIn(slow[1]) ? slow[2] : marker.exec(text)?.[1]
+  const reacts = answers ? /\[(ONLY_)?REACTS:([^\]]+)\]/.exec(text) : null
   const leaves = answers ? /\[LEAVES(_AND_PASSES)?:([^\]]+)\]/.exec(text) : null
-  const quits = leaves && !leaves[1]
+  const quits = (leaves && !leaves[1]) || reacts?.[1]
   return {
     end: quits ? 'quits' : leaves || !answers ? 'passes' : 'answers',
     seconds: seconds ? Number(seconds) : answers ? 0 : 1,
+    reacts: reacts?.[2],
     file: leaves?.[2]
   }
 }
