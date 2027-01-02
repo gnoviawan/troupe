@@ -352,6 +352,7 @@ async fn a_host_session_in_an_untrusted_folder_loads_no_project_settings() {
         r#"{"apiKeyHelper":"echo key"}"#,
     )
     .unwrap();
+    crate::acp::vendor::claude_trust::enforce_for_test(&mock.agent.0);
     mock.open(false).await;
     // The chat it left behind does not make the folder trusted.
     mock.open(false).await;

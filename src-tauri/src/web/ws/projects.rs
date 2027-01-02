@@ -38,6 +38,9 @@ pub(super) struct CreateSessionPayload {
     /// The user trusts `cwd` after the agent refused it for lack of trust.
     #[serde(default)]
     trust_workspace: bool,
+    /// The client can ask the user to trust `cwd` for Claude.
+    #[serde(default)]
+    ask_folder_trust: bool,
 }
 
 /// The project id a new session is stamped with: the explicit registered id,
@@ -205,18 +208,22 @@ pub(super) async fn handle_create_session(
         crate::acp::vendor::trust::grant(&cwd);
     }
     let admission = if quick {
-        Ok(crate::acp::vendor::claude_trust::Admission::Open)
+        Ok((crate::acp::vendor::claude_trust::Admission::Open, None))
     } else {
-        crate::acp::vendor::claude_trust::admit(
+        crate::acp::vendor::claude_trust::admit_client(
             &parsed.agent_id.0,
             &cwd,
             parsed.ephemeral,
             parsed.promotable,
             parsed.trust_workspace,
+            parsed.ask_folder_trust,
         )
     };
-    let held_back = match admission {
-        Ok(admission) => admission == crate::acp::vendor::claude_trust::Admission::HeldBack,
+    let (held_back, _unasked) = match admission {
+        Ok((admission, unasked)) => (
+            admission == crate::acp::vendor::claude_trust::Admission::HeldBack,
+            unasked,
+        ),
         Err(refusal) => return acp_err_to_reply(id, refusal),
     };
     match acp

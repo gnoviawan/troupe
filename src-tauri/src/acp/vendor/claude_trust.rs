@@ -5,6 +5,10 @@
 //! such a thing, a client's new chat is refused until the user trusts the
 //! folder (`trust::grant`), and every other session runs without the folder's
 //! settings. The host keeps the grants beside its chats.
+//!
+//! Only a client that can ask (`askFolderTrust` on `create_session`) meets
+//! this. A client without the question opens its chats as before, and the
+//! host holds back its own sessions only once such a client has used it.
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -29,6 +33,8 @@ struct Stored {
     /// Folders in which a session ran without their settings. The chats that
     /// left there prove no trust.
     withheld: BTreeSet<String>,
+    /// A client that can ask for trust has opened a Claude session here.
+    asks: bool,
 }
 
 /// One writer at a time, and what a host without a store keeps.
@@ -68,6 +74,8 @@ pub(crate) struct Gate {
     /// `.claude.json` files that may hold Claude Code's own trust.
     configs: Vec<PathBuf>,
     own_settings: Option<PathBuf>,
+    /// New sessions of clients that cannot ask, by folder.
+    unasked: Mutex<HashMap<PathBuf, usize>>,
 }
 
 impl Gate {
@@ -101,6 +109,7 @@ impl Gate {
             own_settings: own.map(|dir| canonical(&dir.join("settings.json"))),
             home: home.map(|home| canonical(&home)),
             configs,
+            unasked: Mutex::default(),
         }
     }
 
@@ -164,6 +173,26 @@ impl Gate {
             return false;
         }
         true
+    }
+
+    /// From now on this host holds back sessions in untrusted folders.
+    pub(crate) fn enforce(&self) {
+        if !self.enforced() {
+            self.with_stored(true, |stored| stored.asks = true);
+            log::info!("[acp-claude] folder trust is on for this host");
+        }
+    }
+
+    fn enforced(&self) -> bool {
+        self.with_stored(false, |stored| stored.asks)
+    }
+
+    /// Whether the session about to open in `cwd` goes without its settings.
+    pub(super) fn holds_back(&self, cwd: &Path, new: bool) -> bool {
+        if new && self.unasked.lock().contains_key(&canonical(cwd)) {
+            return false;
+        }
+        self.enforced() && self.untrusted(cwd)
     }
 
     /// A session in `cwd` runs without the folder's settings.
@@ -298,6 +327,46 @@ pub(crate) fn admit(
     ))
 }
 
+/// Lets the new sessions of one agent in one folder load its settings while
+/// a client that cannot ask for trust opens one there.
+pub(crate) struct Unasked(Arc<Gate>, PathBuf);
+
+impl Drop for Unasked {
+    fn drop(&mut self) {
+        let mut unasked = self.0.unasked.lock();
+        if let Some(count) = unasked.get_mut(&self.1) {
+            *count -= 1;
+            if *count == 0 {
+                unasked.remove(&self.1);
+            }
+        }
+    }
+}
+
+/// [`admit`] for any client. `asks`: the client can ask the user for trust.
+pub(crate) fn admit_client(
+    agent: &str,
+    cwd: &str,
+    ephemeral: bool,
+    promotable: bool,
+    granted: bool,
+    asks: bool,
+) -> Result<(Admission, Option<Unasked>), String> {
+    let Some(gate) = gate(agent) else {
+        return Ok((Admission::Open, None));
+    };
+    if asks || granted {
+        gate.enforce();
+        return admit(agent, cwd, ephemeral, promotable, granted).map(|a| (a, None));
+    }
+    if ephemeral && !promotable {
+        return Ok((Admission::Open, None));
+    }
+    let key = canonical(Path::new(cwd));
+    *gate.unasked.lock().entry(key.clone()).or_default() += 1;
+    Ok((Admission::Open, Some(Unasked(gate, key))))
+}
+
 /// The reply for a held-back session.
 pub(crate) fn held_back(outcome: &impl serde::Serialize) -> Value {
     let mut reply = serde_json::to_value(outcome).unwrap_or_default();
@@ -312,10 +381,15 @@ pub(crate) fn held_back(outcome: &impl serde::Serialize) -> Value {
 pub(crate) fn before_import(agent: &str, cwd: &str) {
     if let Some(gate) = gate(agent) {
         let path = Path::new(cwd);
-        if gate.untrusted(path) {
+        if gate.holds_back(path, false) {
             gate.withhold(path);
         }
     }
+}
+
+#[cfg(test)]
+pub(crate) fn enforce_for_test(agent: &str) {
+    gate(agent).unwrap().enforce();
 }
 
 #[cfg(test)]

@@ -549,7 +549,8 @@ impl State {
             self.toasts.push(self.now, ui::overlay::ToastKind::Warning, model::acp::MCP_SKIPPED, Some(&detail));
         }
         // `kind: "quick"` asks the host for the chat's folder; the client sends none.
-        let create = create_payload(&agent_id, &launch, &servers);
+        let mut create = create_payload(&agent_id, &launch, &servers);
+        self.offer_trust_question(&mut create, Some(&launch.config_id));
         self.command(WsRequestType::CreateSession, create, Pending::LaunchSession(agent_id, self.session.composer.launch_seq, servers));
     }
 

@@ -25,7 +25,7 @@ pub(super) fn plan_path(path: &str, caps: Caps) -> PathPlan {
 }
 
 impl State {
-    fn config_is_claude(&self, id: &str) -> bool {
+    pub(crate) fn config_is_claude(&self, id: &str) -> bool {
         if attach_claude::is_claude(id, None) {
             return true;
         }

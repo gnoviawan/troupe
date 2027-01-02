@@ -162,6 +162,7 @@ fn an_untrusted_folder_loses_only_its_own_settings() {
     )
     .unwrap();
     let mut claude = adapter(dir.path());
+    claude.gate.enforce();
     let mut sources = |given: Value| {
         let sent = send(
             &mut claude,

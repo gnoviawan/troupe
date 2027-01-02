@@ -70,6 +70,17 @@ fn asks(e: &WsError) -> bool {
 }
 
 impl State {
+    /// Tells the host that this client can ask the user to trust a folder for Claude.
+    pub(crate) fn offer_trust_question(&self, create: &mut Value, config: Option<&str>) {
+        if create.get("cwd").is_none() || create.get("kind").is_some() {
+            return;
+        }
+        let config = config.map(str::to_owned).or_else(|| crate::agent_icons::live_config_id(self, create["agentId"].as_str()?));
+        if config.is_some_and(|id| self.config_is_claude(&id)) {
+            create["askFolderTrust"] = json!(true);
+        }
+    }
+
     /// Notes a warm session that runs without its folder's settings.
     pub(crate) fn note_held_back_session(&mut self, effect: &Effect, reply: Option<&Value>) {
         if let (Effect::NewSession { ephemeral: true, promotable: true, .. }, Some(reply)) = (effect, reply)
@@ -188,6 +199,7 @@ impl State {
                 };
                 let mut create = crate::launch::create_payload(&agent_id, launch, &servers);
                 create["trustWorkspace"] = json!(true);
+                self.offer_trust_question(&mut create, Some(&launch.config_id));
                 self.agent_auth.trust.retried.push(Retried::Launch(agent_id.clone()));
                 self.command(WsRequestType::CreateSession, create, Pending::LaunchSession(agent_id, seq, servers));
             }

@@ -424,18 +424,19 @@ for line in sys.stdin:
         let (acp, registry) = (acp.clone(), registry.clone());
         async move { projects::handle_create_session("r".into(), &payload, &acp, &registry, None).await }
     };
-    let warm = create(json!({ "ephemeral": true, "promotable": true })).await;
+    let warm = create(json!({ "ephemeral": true, "promotable": true, "askFolderTrust": true })).await;
     assert_eq!(warm.payload.unwrap()["folderTrustPending"], true);
-    let refused = create(json!({})).await.err.unwrap();
+    let refused = create(json!({ "askFolderTrust": true })).await.err.unwrap();
     assert!(refused.message.starts_with("Workspace Trust Required: Claude"), "{}", refused.message);
-    assert!(create(json!({ "trustWorkspace": true })).await.ok);
-    let warm = create(json!({ "ephemeral": true, "promotable": true })).await;
+    assert!(create(json!({})).await.ok, "a client that cannot ask is not refused");
+    assert!(create(json!({ "trustWorkspace": true, "askFolderTrust": true })).await.ok);
+    let warm = create(json!({ "ephemeral": true, "promotable": true, "askFolderTrust": true })).await;
     assert!(warm.payload.unwrap().get("folderTrustPending").is_none());
     let sent: Vec<Value> = std::fs::read_to_string(path("journal"))
         .unwrap()
         .lines()
         .map(|l| serde_json::from_str::<Value>(l).unwrap()["_meta"]["claudeCode"]["options"]["settingSources"].clone())
         .collect();
-    assert_eq!(sent, [json!(["user"]), Value::Null, Value::Null]);
+    assert_eq!(sent, [json!(["user"]), Value::Null, Value::Null, Value::Null]);
     let _ = acp.kill(&agent).await;
 }

@@ -173,7 +173,7 @@ impl Claude {
                 frame.to_string()
             }
             m if is_open(m) || m == "session/fork" => {
-                let asked = self.prepare(&mut frame["params"]);
+                let asked = self.prepare(&mut frame["params"], m == "session/new");
                 if !session.is_empty() {
                     let chat = self.chats.entry(session.clone()).or_default();
                     chat.asked = asked.clone();
@@ -185,12 +185,15 @@ impl Claude {
                 frame.to_string()
             }
             "session/prompt" => {
-                let prompt = list(&frame["params"], "prompt")
-                    .first()
-                    .and_then(|block| text(block, "text"))
-                    .unwrap_or_default();
+                // The host moves a command after the blocks that came with it.
+                let blocks = list(&frame["params"], "prompt");
+                let manual = [blocks.first(), blocks.last()]
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|block| text(block, "text"))
+                    .any(|prompt| prompt.trim_start().starts_with("/compact"));
                 let chat = self.chats.entry(session.clone()).or_default();
-                chat.status.manual = prompt.trim_start().starts_with("/compact");
+                chat.status.manual = manual;
                 if let Some(id) = id {
                     self.sent.insert(id, (method, session, Value::Null));
                 }
@@ -205,7 +208,7 @@ impl Claude {
         }
     }
 
-    fn prepare(&self, params: &mut Value) -> Value {
+    fn prepare(&self, params: &mut Value, new: bool) -> Value {
         let cwd = Path::new(text(params, "cwd").unwrap_or_default()).to_path_buf();
         let meta = object(params, "_meta");
         let claude = meta.entry("claudeCode").or_insert_with(|| json!({}));
@@ -222,7 +225,7 @@ impl Claude {
             .and_then(Value::as_array);
         let loads_project =
             sources.is_none_or(|sources| sources.iter().any(|s| s == "project" || s == "local"));
-        if loads_project && self.gate.untrusted(&cwd) {
+        if loads_project && self.gate.holds_back(&cwd, new) {
             let kept: Vec<Value> = match sources {
                 Some(sources) => sources.iter().filter(|s| *s == "user").cloned().collect(),
                 None => vec![json!("user")],

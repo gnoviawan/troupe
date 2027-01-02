@@ -174,6 +174,7 @@ async fn earlier_claude_chats_count_unless_they_ran_without_settings() {
     let second = rig.root.join("second");
     settings(&second, "settings.json", HOOKS);
     let _live = Registered::new("trust-b", gate.clone());
+    gate.enforce();
     before_import("trust-b", &second.to_string_lossy());
     chat(&store, "imported", &second, CLAUDE_NAMESPACE).await;
     assert!(gate.untrusted(&second));
@@ -210,4 +211,26 @@ fn a_quick_chat_needs_no_question() {
     let (_, dir) = quick_chat::prepare_new_chat_dir().unwrap();
     settings(&dir, "settings.json", HOOKS);
     assert!(!rig.gate(None).untrusted(&dir));
+}
+
+#[tokio::test]
+async fn only_a_client_that_can_ask_turns_the_gate_on() {
+    let rig = Rig::new();
+    let store = rig.store().await;
+    let gate = Arc::new(rig.gate(Some(store.clone())));
+    let _live = Registered::new("trust-c", gate.clone());
+    let cwd = rig.cwd();
+    assert!(!gate.holds_back(&rig.work, false), "no client asked yet");
+    let (admission, unasked) = admit_client("trust-c", &cwd, false, false, false, false).unwrap();
+    assert_eq!(admission, Admission::Open);
+    drop(unasked);
+    assert!(!gate.enforced());
+
+    assert!(admit_client("trust-c", &cwd, false, false, false, true).is_err());
+    assert!(rig.gate(Some(store)).holds_back(&rig.work, false), "kept on disk");
+    let (_, unasked) = admit_client("trust-c", &cwd, false, false, false, false).unwrap();
+    assert!(!gate.holds_back(&rig.work, true));
+    assert!(gate.holds_back(&rig.work, false));
+    drop(unasked);
+    assert!(gate.holds_back(&rig.work, true));
 }

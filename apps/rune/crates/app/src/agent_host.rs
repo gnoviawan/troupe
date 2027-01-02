@@ -41,6 +41,7 @@ impl State {
                 if std::mem::take(&mut self.agent_auth.trust.grant_next) {
                     payload["trustWorkspace"] = json!(true);
                 }
+                self.offer_trust_question(&mut payload, None);
                 (WsRequestType::CreateSession, payload)
             }
             Effect::KillAgent { agent_id, .. } => (WsRequestType::KillAgent, json!({ "agentId": agent_id })),
