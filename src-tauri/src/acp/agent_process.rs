@@ -41,6 +41,7 @@ mod side_process;
 pub(crate) use side_process::{SideError, SideProcess};
 pub(crate) mod child_env;
 mod claude_oneshot;
+mod line_filter;
 mod spare_null;
 mod vendor_link;
 
@@ -127,6 +128,7 @@ pub struct TreeKillAgent {
     exit_grace: Duration,
     vendor: Option<crate::acp::vendor::Setup>,
     oneshot_auth: Option<Arc<claude_oneshot::OneshotAuth>>,
+    filter: Option<line_filter::Filter>,
 }
 
 impl TreeKillAgent {
@@ -139,6 +141,7 @@ impl TreeKillAgent {
             exit_grace: SHUTDOWN_GRACE_PERIOD,
             vendor: None,
             oneshot_auth: None,
+            filter: None,
         }
     }
 
@@ -172,6 +175,13 @@ impl TreeKillAgent {
         self
     }
 
+    /// Rewrite single lines of the plain connection.
+    #[must_use]
+    pub(crate) fn with_filter(mut self, filter: Option<crate::acp::vendor::claude::Claude>) -> Self {
+        self.filter = filter.map(|f| std::sync::Arc::new(parking_lot::Mutex::new(f)));
+        self
+    }
+
     /// Invoke `callback` for every line sent (stdin) or received
     /// (stdout/stderr). Same contract as `AcpAgent::with_debug`.
     #[must_use]
@@ -197,6 +207,7 @@ impl ConnectTo<Client> for TreeKillAgent {
             self.debug_callback,
             self.exit_grace,
             self.oneshot_auth,
+            self.filter,
             client,
         )
         .await
@@ -693,6 +704,7 @@ async fn connect(
     debug_callback: Option<DebugCallback>,
     exit_grace: Duration,
     oneshot_auth: Option<Arc<claude_oneshot::OneshotAuth>>,
+    filter: Option<line_filter::Filter>,
     client: impl ConnectTo<<Client as Role>::Counterpart>,
 ) -> Result<(), agent_client_protocol::Error> {
     use futures::io::BufReader;
@@ -733,7 +745,7 @@ async fn connect(
     let (stdout_eof_tx, stdout_eof_rx) = futures::channel::oneshot::channel();
     let mut stdout_eof_tx = Some(stdout_eof_tx);
     let mut incoming_lines = incoming_lines;
-    let incoming_lines = Box::pin(futures::stream::poll_fn(move |cx| {
+    let incoming_lines: std::pin::Pin<Box<dyn futures::Stream<Item = std::io::Result<String>> + Send>> = Box::pin(futures::stream::poll_fn(move |cx| {
         let next = incoming_lines.as_mut().poll_next(cx);
         if matches!(next, std::task::Poll::Ready(None)) {
             if let Some(tx) = stdout_eof_tx.take() {
@@ -742,13 +754,15 @@ async fn connect(
         }
         next.map(|line| line.map(|line| line.map(spare_null::without_spare_null)))
     }));
+    let incoming_lines = line_filter::incoming(filter.clone(), incoming_lines);
 
     let outgoing_sink: std::pin::Pin<
         Box<dyn futures::Sink<String, Error = std::io::Error> + Send>,
     > = Box::pin(futures::sink::unfold(
-        (child_stdin, debug_callback, Some(stdout_eof_rx), false, oneshot_auth),
-        async move |(mut writer, callback, mut stdout_eof_rx, mut stdout_eof_seen, oneshot_auth),
+        (child_stdin, debug_callback, Some(stdout_eof_rx), false, oneshot_auth, filter),
+        async move |(mut writer, callback, mut stdout_eof_rx, mut stdout_eof_seen, oneshot_auth, filter),
                     line: String| {
+            let line = line_filter::outgoing(filter.as_ref(), line);
             if let Some(callback) = callback.as_ref() {
                 callback(&line, LineDirection::Stdin);
             }
@@ -763,7 +777,7 @@ async fn connect(
                 &mut stdout_eof_seen,
             )
             .await?;
-            Ok::<_, std::io::Error>((writer, callback, stdout_eof_rx, stdout_eof_seen, oneshot_auth))
+            Ok::<_, std::io::Error>((writer, callback, stdout_eof_rx, stdout_eof_seen, oneshot_auth, filter))
         },
     ));
 

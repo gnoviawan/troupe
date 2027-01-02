@@ -583,7 +583,7 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `authenticate_agent` | command | Runs one of the agent's advertised ACP auth methods (`{agentId, methodId}`). Stores no reply. |
 | `logout_agent` | idempotent | Calls the agent's ACP `logout`. |
 | `acp_deliver_auth_redirect` | command | Replays a pasted loopback OAuth redirect URL to the agent's callback listener on the host and returns `{status}`. Stores no reply. |
-| `create_session` | create | Creates a session (ACP `session/new`) in a registered project. When Cursor refuses an untrusted folder, the error message starts with `Workspace Trust Required: `. A non-ephemeral retry with `trustWorkspace: true` trusts that folder. A device that may not approve cannot send it. |
+| `create_session` | create | Creates a session (ACP `session/new`) in a registered project. When Cursor or Claude refuses an untrusted folder, the error message starts with `Workspace Trust Required: `. A non-ephemeral retry with `trustWorkspace: true` trusts that folder. A promotable Claude session in such a folder opens without the settings of the folder, and its reply has `folderTrustPending: true`: the client must not promote it. A device that may not approve cannot send it. |
 | `load_session` | command | Reopens an agent session with ACP `session/load`. |
 | `resume_session` | command | Reopens an agent session with ACP `session/resume`. The reply carries `replaySnapshot: null`, because history comes from `get_session_payload` and `recover_session_snapshot`. |
 | `close_session` | command | Closes a session and leaves the agent running. A running turn is cancelled first. |

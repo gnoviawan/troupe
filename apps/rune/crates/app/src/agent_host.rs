@@ -221,7 +221,10 @@ impl State {
         match &result {
             Err(e) if self.hold_command_for_trust(&effect, e) => return,
             Err(_) => {}
-            Ok(_) => self.end_command_trust_retry(&effect),
+            Ok(reply) => {
+                self.end_command_trust_retry(&effect);
+                self.note_held_back_session(&effect, reply.as_ref());
+            }
         }
         if let Effect::DisposeEphemeralSession { session_id, .. } = &effect {
             self.forget_oneshot_session(session_id);

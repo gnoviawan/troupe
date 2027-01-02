@@ -648,10 +648,13 @@ pub(super) async fn drive_connection(
             .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
     // `TreeKillAgent` is `AcpAgent` on unix; on Windows it puts the agent in a
     // kill-on-close Job Object so killing it also reaps self-spawned workers.
+    let claude = super::claude_signals::adapter(&config, &agent_id, persistence.as_ref());
+    let signals = claude.is_some();
     let agent = TreeKillAgent::new(config.to_mcp_server(shim_dir.as_deref()))
         .with_exit_grace(profile.exit_grace)
         .with_claude_oneshot_auth(profile.takes_ask_rules)
         .with_vendor(vendor)
+        .with_filter(claude)
         .with_debug(
             move |line: &str, direction: LineDirection| match direction {
                 LineDirection::Stderr => {
@@ -784,6 +787,9 @@ pub(super) async fn drive_connection(
                     &raw_agent_id,
                     &raw.0,
                 ) {
+                    return Ok(agent_client_protocol::Handled::Yes);
+                }
+                if signals && super::claude_signals::deliver(&raw_state, raw_persistence.as_ref(), &raw_sinks, &raw_agent_id, &raw.0).await? {
                     return Ok(agent_client_protocol::Handled::Yes);
                 }
                 raw_state.lock().note_crew_notification(&raw.0);

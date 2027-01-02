@@ -600,6 +600,13 @@ impl State {
     fn claim_warm_chat(&mut self, launch: &Launch) -> Option<(String, String)> {
         let key = model::acp::State::prepare_key(&launch.config_id, &launch.cwd);
         let warm = self.session.chat.acp.prepared_sessions.get(&key)?;
+        if !self.agent_auth.trust.none_held_back() {
+            let warm = warm.clone();
+            if self.pass_over_held_back(&key, &warm) {
+                return None;
+            }
+        }
+        let warm = self.session.chat.acp.prepared_sessions.get(&key)?;
         let agent_id = self.session.chat.acp.sessions.get(warm)?.agent_id.clone();
         let takes = |name: &str| {
             self.session.chat
