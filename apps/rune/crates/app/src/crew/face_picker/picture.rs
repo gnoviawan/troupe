@@ -96,7 +96,7 @@ fn empty(s: &State, t: &'static Tokens, phone: bool) -> El {
         .on_press(|s: &mut State, tx: &mut Tx| s.pick_face_picture(tx));
     let place = col()
         .min_h(PLACE)
-        .p(16.0)
+        .padding(16.0)
         .gap(12.0)
         .items_center()
         .justify_center()
@@ -216,6 +216,6 @@ pub(super) fn sizes(s: &State, t: &'static Tokens, phone: bool) -> El {
         .grow(1.0)
         .child(text(name.to_owned()).font(sans(if phone { 15.0 } else { 13.0 }, 500.0, 20.0)).color(c.foreground).single_line().truncate())
         .child(note(t, "In a chat and in the list", phone));
-    let card = row().w_full().p(12.0).gap(12.0).items_center().radius(10.0).fill(c.card).border(1.0, c.border).children(faces).child(words);
+    let card = row().w_full().padding(12.0).gap(12.0).items_center().radius(10.0).fill(c.card).border(1.0, c.border).children(faces).child(words);
     col().key("crew-face-sizes").w_full().gap(6.0).child(super::title(t, "How it looks", phone)).child(card)
 }
