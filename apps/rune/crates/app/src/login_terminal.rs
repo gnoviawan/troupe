@@ -313,6 +313,7 @@ impl State {
             let Some((chat, agent_id)) = self.agent_auth.login.waiting.pop_front() else { return };
             self.reload_signed_in_chat(&chat, &agent_id);
         }
+    }
 }
 
 #[path = "opencode_sign_in.rs"]
