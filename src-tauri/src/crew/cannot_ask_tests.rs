@@ -12,13 +12,14 @@ fn refusal(asks_for: Option<AsksFor>, why: CannotAskWhy) -> CannotAsk {
     }
 }
 
-fn all_reasons() -> [CannotAskWhy; 10] {
+fn all_reasons() -> [CannotAskWhy; 11] {
     [
         CannotAskWhy::NoAskingMode,
         CannotAskWhy::UnclearModes,
         CannotAskWhy::NotKnownToAsk,
         CannotAskWhy::OptionNeverAsks("auto_approve".to_string()),
         CannotAskWhy::SavedOptionNeverAsks("auto_approve".to_string()),
+        CannotAskWhy::ActsUnasked(Refusal::Policy("always-proceed")),
         CannotAskWhy::NotSet("default".to_string()),
         CannotAskWhy::Unreadable,
         CannotAskWhy::StillWorking(BackgroundWork::default()),
@@ -154,11 +155,25 @@ fn only_the_members_own_rule_sends_the_user_to_the_members_setting() {
 }
 
 #[test]
+fn saved_settings_that_skip_questions_name_the_fix() {
+    let why = CannotAskWhy::ActsUnasked(Refusal::Policy("always-proceed"));
+    assert_eq!(
+        refusal(None, why).to_string(),
+        "Ana has to ask first, so this was not sent: the Antigravity CLI setting \
+         toolPermission is \"always-proceed\", so Antigravity runs tools without asking. Set \
+         toolPermission to \"request-review\" in the Antigravity CLI settings, or set Ana to \
+         \"Just do it\"."
+    );
+}
+
+#[test]
 fn only_a_fault_of_the_moment_is_worth_another_try() {
     let may_pass = all_reasons().map(|why| refusal(None, why).may_pass());
     assert_eq!(
         may_pass,
-        [false, false, false, false, false, true, true, true, true, true]
+        [
+            false, false, false, false, false, false, true, true, true, true, true
+        ]
     );
     let late = refusal(None, CannotAskWhy::NotSet("default".to_string()));
     assert!(late.to_string().contains("Send it again."));

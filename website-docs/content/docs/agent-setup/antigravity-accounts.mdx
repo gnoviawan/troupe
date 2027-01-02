@@ -7,44 +7,58 @@ If you use Google Antigravity with more than one Google account, for example a p
 
 Accounts apply to the **Google Antigravity** agent from the agent registry. To set up the agent itself, see [Install an agent](/docs/agent-setup/install-agents). For Claude, see [Claude accounts](/docs/agent-setup/claude-accounts). For Codex, see [Codex accounts](/docs/agent-setup/codex-accounts).
 
+If the Antigravity CLI (`agy`) version 1.5.32 or later is already on your computer, Troupe uses it. If your CLI is older, run `agy update` or install the agent from **Settings** > **Agents**.
+
+The steps on this page describe the current Troupe app. The older app still shows the earlier sign-in choices, and its Gemini Enterprise choice does not work with the current Antigravity agent.
+
 ## Antigravity needs a Google login
 
-Every Antigravity account is a Google login: a personal Google account, or a Gemini Enterprise account. Troupe does not offer API key accounts for Antigravity, and it does not pass `GEMINI_API_KEY` or `GOOGLE_API_KEY` to the agent when it runs an account Troupe added.
+Every Antigravity account is a Google login: a personal Google account, or a Gemini Enterprise account. Troupe does not offer API key accounts for Antigravity, and it does not pass `GEMINI_API_KEY`, `GOOGLE_API_KEY` or `AGY_ADC_AUTH` to the agent when it runs an account Troupe added.
 
 Before an Antigravity chat starts, Troupe checks that the project's account is signed in. If it is not, the chat does not start and Troupe says which login is missing. Sign the account in from **Settings** > **Accounts**, as shown below, then try again.
+
+If Troupe cannot read its list of Antigravity accounts, Antigravity chats do not start, so that no chat runs on the wrong account. The error says that the account list is damaged or could not be read. Troupe keeps one backup copy of a damaged list next to `antigravity-accounts.json` in its data folder.
 
 ## See your accounts
 
 Open Settings with `Ctrl+,` (`Cmd+,` on macOS) and click **Accounts**. The **Antigravity** group lists every account, whether it is signed in, its plan, and which projects use it.
 
-The first account is called **Default**. It is the Antigravity login on this computer. It uses the `.gemini` folder in your home folder (`~/.gemini`), or the folder set by `GEMINI_HOME`. Troupe shows a name you choose for each account, never its email address.
+The first account is called **Default**. It is the Antigravity login on this computer. It uses the `.gemini` folder in your home folder (`~/.gemini`), or the folder set by `GEMINI_HOME`. To learn whether it is signed in, Troupe asks the Antigravity CLI. When the CLI cannot check, for example without a network connection, the state is unknown. Troupe shows a name you choose for each account, never its email address.
 
 ## Add an account and sign in
 
-1. In **Settings** > **Accounts**, find the **Antigravity** group and click **Add account**.
+1. In **Settings** > **Accounts**, find the **Antigravity** group and click **Add account**. If the Antigravity agent is not installed, Troupe says so and offers to open **Settings** > **Agents**.
 2. Type a short name, such as `Work`, and click **Continue**. The account starts signed out.
-3. Troupe asks how to sign in. Pick one:
-   - **Log in with Google** signs in with a personal Google account.
-   - **Log in with Gemini Enterprise** signs in with a work account that has Gemini Enterprise.
-4. Troupe starts the Antigravity agent for the account. While it starts, the dialog says **Starting Antigravity… this can take up to a minute on Windows.**
-5. A sign-in window opens the Google page. Sign in with the account you want to add. When the sign-in finishes, Troupe says the account is signed in. The dialog shows the account's usage as **not checked yet**: Troupe reads usage only when you click **Check usage** on the account's row.
+3. Click **Continue with Google**. This works for personal Google accounts and for Gemini Enterprise accounts.
+4. Your browser opens the Google sign-in page. Sign in with the account you want to add.
+5. Troupe checks that the account is signed in, then says so. The dialog shows the account's usage as **not checked yet**: Troupe reads usage only when you click **Check usage** on the account's row.
 
-On Windows, the Antigravity agent opens the Google page in your browser itself. Troupe also shows a dialog, titled **Finish signing in to** and the agent's name, with the sign-in link, and does not open the page a second time. If the page did not open, click **Open** or **Copy** in that dialog. In the browser version, the dialog also asks you to paste back the localhost address your browser lands on after you sign in.
+### Sign in with a code
 
-The sign-in works in the desktop app and in the browser version. If the sign-in does not finish, the account stays in the list, signed out. Click **Sign in** in the account's **⋯** menu to try again.
+In the browser version, and when Troupe runs on another computer such as a server, **Continue with Google** signs in with a code. In the desktop app on your own computer you can also click **Sign in with a code** to use another browser or device.
+
+Google supports the code sign-in for personal Google accounts only. For a Gemini Enterprise account, use the desktop app on the computer that runs Troupe. If you use the browser version on that same computer, click **Sign in on the host's browser**.
+
+1. Open the sign-in link that Troupe shows, in any browser.
+2. Sign in with Google. The page then shows an authorization code.
+3. Paste the code into Troupe and click **Complete sign-in**. You can also paste the full address of that page.
+
+If Antigravity does not accept the code, start the sign-in again and use the new code.
+
+You can cancel a sign-in at any time. A sign-in that takes longer than 10 minutes stops. If the sign-in does not finish, the account stays in the list, signed out. Click **Sign in** in the account's **⋯** menu to try again.
 
 If the server is read-only for remote clients, the browser version shows your accounts but cannot add, sign in, rename or remove them. Use the desktop app, or a browser that can make changes.
 
 Each account has a **⋯** menu with these actions:
 
 - **Make default**: projects that follow the default use this account. Sign in to the account first.
-- **Sign in** or **Sign in again**: repeat the sign-in, for example after the login expires.
+- **Sign in** or **Sign in again**: repeat the sign-in, for example after the login expires or to use another Google account. **Sign in again** signs out the current login first.
 - **Rename**: change the name Troupe shows.
-- **Remove**: sign Antigravity out of the account on this computer. Its chat history stays. Projects that used it move to the default account, and their open Antigravity chats start again on it. You cannot remove **Default**.
+- **Remove**: sign Antigravity out of the account on this computer. Its chat history stays. Projects that used it move to the default account, and chats that had it as their own account follow their project again. Those open Antigravity chats start again. You cannot remove **Default**.
 
-Every account shares the same Antigravity conversations and their artifacts with the Default account, so another account can continue the same chat. When they exist, the hooks, skills and MCP settings in the Default account's `config` folder are shared too. Only the login and the list of trusted folders are separate.
+Every account shares the same Antigravity conversations and their artifacts with the Default account, so another account can continue the same chat. When they exist, the hooks, skills and MCP settings in the Default account's `config` folder are shared too. The login and the Antigravity CLI settings in `antigravity-cli/settings.json` are separate for each account.
 
-On macOS, Antigravity keeps the Default account's login in the keychain. An account you add keeps its login in a file in its own folder instead, so two accounts never share one keychain entry.
+Antigravity usually keeps the Default account's login in the keychain of your system. An account you add keeps its login in a file in its own folder instead, so two accounts never share one login.
 
 ## Choose the account for a project
 
@@ -64,36 +78,37 @@ The button shows a pin when the chat has its own account. Picking the account th
 
 Before a chat starts, the account button in the agent launcher is **Account for this project**. Its first row is **Follow default**.
 
-If the project's environment variables set an absolute `GEMINI_HOME`, Antigravity uses that folder instead of the account you picked.
+If the project's environment variables set an absolute `GEMINI_HOME`, Antigravity uses that folder instead of the account you picked. To sign in to such a folder, run `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 agy acp --gemini-dir <folder> --login`.
 
 ## Usage and limits
 
-Each account row shows the plan the Antigravity agent reports for that account, for example **Google AI Pro**. The agent names the plan when it starts a chat, so the plan shows after the account's first chat or usage check. Troupe asks for nothing extra to get it.
+Each account row shows the plan the Antigravity agent reports for that account, for example **Google AI Pro**. The agent names the plan when it starts a chat, so the plan shows after the account's first chat. For an account you added, a usage check also shows it. Troupe asks for nothing extra to get it.
 
-To see how much quota an account has left, click **Check usage** on its row. Troupe starts the Antigravity agent for that account and runs the agent's own `/usage` command. The row then shows one bar per quota the agent lists, for example **Gemini Models · Weekly Limit Remaining**, and the time of the check. The `/usage` command does not run the model, so a check uses no tokens. When the agent has no quota to report, for example "Not applicable for current authentication method.", the row shows the agent's words instead of bars.
+To see how much quota an account has used, click **Check usage** on its row. Troupe asks Antigravity for the quota of that account. The row then shows one bar per quota, for example **Used: Gemini Models · Weekly Limit**, with the percent used and the time of the check. A check does not run the model, so it uses no tokens. When Antigravity has no quota to report, for example "No account quota summary is available for this account.", the row shows that reason instead of bars.
 
-Troupe checks only when you click **Check usage**. It never checks in the background, when you open Settings, on a timer, or when a chat reaches a limit. The bars and the account button in the chat box show the last check until you check again. They clear when Troupe restarts, when you sign in to the account again, and when you remove it. **Check usage** needs a connection that can make changes and a signed-in account. On Windows the agent can take up to a minute to start, so a check can take a while.
+Troupe checks only when you click **Check usage**. It never checks in the background, when you open Settings, on a timer, or when a chat reaches a limit. The bars and the account button in the chat box show the last check until you check again. They clear when Troupe restarts, when you sign in to the account again, and when you remove it. **Check usage** needs a connection that can make changes and a signed-in account.
 
 A check is only for you to read. Troupe never uses it to decide that an account reached its limit, to pick an account for a chat, or to choose when a chat continues.
 
-Each check opens a short session in an empty folder that Troupe owns, never in a project. The Antigravity agent keeps that session in its own session list for the account.
+For the Default account, Troupe runs `agy usage`. For an account you added, each check opens a short session in an empty folder that Troupe owns, never in a project. The Antigravity agent keeps that session in its own session list for the account.
 
 You can also type `/usage` in any Antigravity chat to see the same report there.
 
 Troupe does not read or send the account's Google login. Only the Antigravity agent uses it.
 
-Troupe learns that an account reached its limit from the Antigravity agent. When a chat's turn ends with Antigravity's "Usage Limit Reached" message, Troupe marks that account as limited until the reset time the message gives.
+Troupe learns that an account reached its limit from the Antigravity agent. When a chat's turn ends with a quota message such as "You have exhausted your quota on this model.", Troupe marks that account as limited for that group of models: Gemini models, or Claude and GPT models. The mark lasts until the reset time in the message. When the message gives no time, Troupe does not look it up. It keeps the mark for 5 hours.
 
 ## Switch accounts when you hit a limit
 
-When Antigravity says the chat's account reached its usage limit, a notice at the top of the chat box says so and shows when the limit resets, if Antigravity said when.
+When Antigravity says the chat's account reached its usage limit, a notice at the top of the chat box says so and shows when the limit resets. If Antigravity did not say when, the notice says that the reset time is unknown.
 
 In the notice at the limit, you can:
 
-- Click **Switch to** _account_ **and continue**. Troupe moves this chat to that account and continues it with a short message. It does not send your last message again. Troupe suggests the first signed-in account in your list.
+- Click **Switch to** _account_ **and continue**. Troupe moves this chat to that account and continues it with a short message. It does not send your last message again. Troupe suggests the first signed-in account in your list that is not at a limit.
 - Click **Other account** to pick a different one.
-- Click **Continue when it resets** when no other account has room. Troupe continues the chat when the limit resets. Click **Cancel** to stop the wait.
+- Click **Continue when it resets** when no other account has room and the reset time is known. Troupe continues the chat when the limit resets. Click **Cancel** to stop the wait.
 - Click **Add account** to sign in to another account.
+- Click **×** (**Dismiss**) to close a notice that has no reset time.
 
 ### Switch automatically
 
@@ -101,7 +116,9 @@ In the notice at the limit, you can:
 
 When a chat reaches its account's limit, Troupe moves only that chat to the first signed-in account in your list that has not reached its limit, and continues it with a short message, for example "Troupe moved this chat from Antigravity account Work to Spare because Work reached its usage limit. Continue the task you were working on." Troupe does this on the computer that runs it, so it also works when no window has the chat open. Your last message is not sent again.
 
-When no other account has room, Troupe continues the chat when the limit resets. The notice shows when, for example "Continues at 14:05", on every device that has the chat open. Click **Cancel** to stop the wait. The wait stays in place if you close the app, and it is still there after Troupe starts again.
+When no other account has room and the reset time is known, Troupe continues the chat when the limit resets, at least one minute later. The notice shows when, for example "Continues at 14:05", on every device that has the chat open. Click **Cancel** to stop the wait. The wait stays in place if you close the app, and it is still there after Troupe starts again.
+
+If a move to another account fails, the chat keeps its earlier account. Troupe stops after it continued one chat three times in a row without a successful turn.
 
 Turn the switch off to choose yourself in the notice.
 
@@ -124,6 +141,7 @@ When Troupe runs as a server for the browser version, the browser can list, add,
 ```bash
 troupe-server antigravity account list
 troupe-server antigravity account add "Work"
+troupe-server antigravity account login <id>
 troupe-server antigravity account rename <id> "Office"
 troupe-server antigravity account default <id>
 troupe-server antigravity account project <project-id> <id>
@@ -131,6 +149,12 @@ troupe-server antigravity account project <project-id> default
 troupe-server antigravity account remove <id>
 ```
 
-`list` prints each account's ID, name, and whether it is signed in. Antigravity has no sign-in that works in a terminal, so `troupe-server antigravity account login <id>` only tells you to sign in from **Settings** > **Accounts** > **Antigravity** in the desktop app or the browser version.
+`list` prints each account's ID, name, and whether it is signed in. `login` works for personal Google accounts. It prints a Google sign-in link. Open it in any browser, sign in, and paste the code back into the terminal. The Antigravity agent must be installed on the server.
 
 For more about running the server, see [Browser and phone](/docs/remote).
+
+## Saved Antigravity permission rules
+
+The Antigravity CLI applies its saved permission rules in every mode. If `toolPermission` is `always-proceed` or `proceed-in-sandbox`, or an allow rule lets commands, file edits, MCP tools or web requests run without asking, Troupe cannot hold the agent to its own tool limits.
+
+Troupe then refuses to start an automation step with Antigravity, and refuses turns of a Crew member set to ask first. The error says what to change. Set `toolPermission` to `request-review`, or remove the allow rule with `/permissions` in the Antigravity CLI.

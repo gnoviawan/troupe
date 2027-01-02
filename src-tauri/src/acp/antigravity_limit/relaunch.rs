@@ -9,11 +9,22 @@ use crate::acp::claude_limit::schedule::ScheduledResume;
 use crate::acp::config::{AgentId, SessionId};
 use crate::acp::limit_runtime::{next_step, NextStep, NotTaken};
 use crate::acp::manager::{HostMove, PromptAcceptHook};
+use crate::acp::AntigravitySignInCheck;
 use crate::logging::redact_session_id;
 
 pub(super) use crate::acp::limit_runtime::Relaunch;
 
 const LABEL: &str = "antigravity-limit";
+
+/// One move of a chat to another account.
+pub(super) struct Move {
+    pub(super) from: AccountRef,
+    pub(super) to: AccountRef,
+    pub(super) notice: String,
+    /// The chat's own choice before the supervisor saved `to` (`Some(None)`:
+    /// it followed its project). `None` when the supervisor saved nothing.
+    pub(super) undo: Option<Option<String>>,
+}
 
 impl Supervisor {
     pub(super) async fn move_chat(
@@ -21,10 +32,14 @@ impl Supervisor {
         session_id: &SessionId,
         project_id: &str,
         old_agent: &AgentId,
-        from: AccountRef,
-        to: AccountRef,
-        notice: String,
+        change: Move,
     ) {
+        let Move {
+            from,
+            to,
+            notice,
+            undo,
+        } = change;
         let chat = redact_session_id(&session_id.0);
         let turn_mark = self.clock.now();
         let account_id = Some(to.id.clone());
@@ -65,6 +80,10 @@ impl Supervisor {
                     "[antigravity-limit] chat {chat} did not continue on the new account: {}",
                     scrub(&reason, session_id)
                 );
+                if let Some(previous) = undo {
+                    self.restore_choice(session_id, project_id, previous.as_deref(), &to.id)
+                        .await;
+                }
                 self.emit(
                     session_id,
                     project_id,
@@ -73,6 +92,39 @@ impl Supervisor {
             }
         }
         drop(moving);
+    }
+
+    /// Put back the chat's choice, unless someone changed it since the
+    /// supervisor saved `saved`.
+    pub(super) async fn restore_choice(
+        &self,
+        session_id: &SessionId,
+        project_id: &str,
+        previous: Option<&str>,
+        saved: &str,
+    ) {
+        let chat = redact_session_id(&session_id.0);
+        let restored = self
+            .acp
+            .antigravity_agent()
+            .set_chat_account(
+                project_id,
+                &session_id.0,
+                previous,
+                Some(saved),
+                AntigravitySignInCheck::Skip,
+            )
+            .await;
+        match restored {
+            Ok(true) => log::info!("[antigravity-limit] chat {chat} has its account back"),
+            Ok(false) => {
+                log::info!("[antigravity-limit] chat {chat} changed its account meanwhile; kept");
+            }
+            Err(error) => log::warn!(
+                "[antigravity-limit] chat {chat} did not get its account back: {}",
+                scrub(&error, session_id)
+            ),
+        }
     }
 
     pub(super) async fn relaunch(
@@ -85,13 +137,13 @@ impl Supervisor {
     }
 
     pub(super) async fn send_notice(
-        &self,
+        &mut self,
         agent_id: &AgentId,
         session_id: &SessionId,
         notice: &str,
         on_taken: Option<PromptAcceptHook>,
     ) -> Result<(), NotTaken> {
-        crate::acp::limit_runtime::send_notice(
+        let taken = crate::acp::limit_runtime::send_notice(
             &self.acp,
             &self.relay,
             agent_id,
@@ -100,7 +152,12 @@ impl Supervisor {
             LABEL,
             on_taken,
         )
-        .await
+        .await;
+        // A try that the chat did not take continued nothing.
+        if taken.is_ok() {
+            self.guard.continuing(&session_id.0);
+        }
+        taken
     }
 
     /// The chat of `resume` did not take the turn with `notice`: it is tried

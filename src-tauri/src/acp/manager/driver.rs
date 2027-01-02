@@ -429,15 +429,15 @@ pub(super) async fn handle_session_notification(
         );
         return Ok(());
     }
-    // Antigravity reports a used-up quota as turn text. Mark the session so
-    // the turn's end becomes a plan-limit error (`command_loop`).
-    if state
+    // Antigravity reports a used-up quota and other failures as turn text.
+    // Mark the session so the turn's end becomes an error (`command_loop`).
+    let reported = state
         .lock()
         .quota_hits()
-        .note(&session_id, &notification.update)
-    {
+        .note(&session_id, &notification.update);
+    if let Some(what) = reported {
         log::info!(
-            "[acp-antigravity] session {} reported its usage limit",
+            "[acp-antigravity] session {} reported {what}",
             crate::logging::redact_session_id(&session_id)
         );
     }
@@ -711,6 +711,7 @@ pub(super) async fn drive_connection(
     let signals = claude.is_some() || opencode;
     let agent = TreeKillAgent::new(server)
         .with_exit_grace(profile.exit_grace)
+        .with_named_mcp_calls(crate::acp::antigravity_cli::is_cli_launch(&config))
         .with_claude_oneshot_auth(profile.takes_ask_rules)
         .with_v2_offer(v2_offer)
         .with_vendor(vendor)

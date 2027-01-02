@@ -1,9 +1,11 @@
 //! Worker chats an agent starts with the `start_chat` host tool. Each is a
 //! real, persisted chat in the caller's project and folder, on its own host
 //! agent, started and prompted with no client connected. A caller on a
-//! managed Claude, Codex or Antigravity Account gets a worker on that
-//! provider's signed-in Account with the most room, written as the chat's own
-//! Account, so the provider's limit supervisor moves it like any chat.
+//! managed Claude, Codex or Antigravity Account gets a worker on a signed-in
+//! Account of that provider: the one with the most room for Claude and Codex,
+//! the caller's own or the least loaded one for Antigravity. It is written as
+//! the chat's own Account, so the provider's limit supervisor moves it like
+//! any chat.
 
 use std::sync::{Arc, Weak};
 use std::time::SystemTime;
@@ -26,6 +28,7 @@ use crate::web::project_registry::ProjectRegistry;
 use crate::web::prompt_turn::PromptTurnError;
 use crate::web::WsRelaySink;
 
+mod placement;
 mod provider;
 mod slots;
 
@@ -38,7 +41,8 @@ pub const MAX_LIVE_CHILDREN: usize = 6;
 /// The Account a new worker chat runs on, of its caller's provider.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AccountChoice {
-    /// The signed-in Account with the most room.
+    /// The signed-in Account with the most room. For Antigravity: the
+    /// caller's Account when it has room, else the least loaded one.
     Auto,
     Account(String),
 }
@@ -141,14 +145,15 @@ impl WorkerChatError {
                  with send_to_chat."
             ),
             Self::UnknownAccount(provider, id) => format!(
-                "Troupe has no {} account with ID {id}. Pass \"auto\" to use the account \
-                 with the most room.",
-                provider.name()
+                "Troupe has no {} account with ID {id}. Pass \"auto\" to use {}.",
+                provider.name(),
+                provider.auto_pick()
             ),
             Self::AccountNotReady(provider, id) => format!(
-                "The {} account with ID {id} is not signed in. Pass \"auto\" to use the \
-                 account with the most room, or ask the user to sign in to it.",
-                provider.name()
+                "The {} account with ID {id} is not signed in. Pass \"auto\" to use {}, or ask \
+                 the user to sign in to it.",
+                provider.name(),
+                provider.auto_pick()
             ),
             Self::NotYourChat(id) => format!(
                 "Chat {id} was not started by this chat. send_to_chat only reaches chats this \
@@ -275,6 +280,7 @@ pub struct WorkerChats {
     relay: Arc<WsRelaySink>,
     runtime: tokio::runtime::Handle,
     children: Mutex<Children>,
+    placing: placement::Placing,
     /// Test seam; the installed registry otherwise.
     registry: std::sync::OnceLock<Arc<ProjectRegistry>>,
 }
@@ -290,6 +296,7 @@ pub fn install(
         relay: Arc::clone(relay),
         runtime: runtime.clone(),
         children: Mutex::new(Children::default()),
+        placing: placement::Placing::default(),
         registry: std::sync::OnceLock::new(),
     });
     acp.set_worker_chats(Arc::clone(&chats));
@@ -410,7 +417,12 @@ impl WorkerChats {
             _ => false,
         };
         let slot = self.reserve(&acp, &request.caller)?;
-        let account = child_account(&acp, &recipe, &request.account).await?;
+        let group = crate::acp::antigravity_limit::group_of_saved(
+            metadata.model_id.as_deref(),
+            metadata.model_name.as_deref(),
+        );
+        let (account, placed) =
+            child_account(&acp, &recipe, &request.account, &self.placing, group).await?;
         let chat = match &account {
             ChildAccount::Pinned(_, account) => LaunchChat::New {
                 account_id: account.id.clone(),
@@ -460,6 +472,8 @@ impl WorkerChats {
             }
         };
         let child = created.session_id.clone();
+        // The live chat counts as load from here on.
+        drop(placed);
         if let (Some(registry), Some(project)) = (&registry, project_id.as_deref()) {
             if registry.project_left_while_starting(project, was_active) {
                 log::warn!("[worker-chats] chat {caller}: the project was removed while a worker chat started; stopping it");
@@ -642,11 +656,13 @@ fn turn_refusal(session_id: &SessionId, error: PromptTurnError) -> WorkerChatErr
 
 /// Read what [`pick_account`] needs from the caller's provider and name the
 /// Account it picks.
-async fn child_account(
+async fn child_account<'a>(
     acp: &AcpManager,
     recipe: &LaunchRecipe,
     choice: &AccountChoice,
-) -> Result<ChildAccount, WorkerChatError> {
+    placing: &'a placement::Placing,
+    group: Option<crate::acp::antigravity_limit::ModelGroup>,
+) -> Result<(ChildAccount, Option<placement::Placed<'a>>), WorkerChatError> {
     let provider = Provider::of(&recipe.launch);
     let accounts = match provider {
         Some(provider) => Some(
@@ -663,9 +679,22 @@ async fn child_account(
     let candidates = accounts
         .as_ref()
         .map_or(&[][..], |accounts| accounts.candidates.as_slice());
-    let roomiest = provider.and_then(|provider| {
-        roomiest_account(candidates, &provider.limited_until(acp), SystemTime::now())
-    });
+    let (roomiest, placed) = match provider {
+        Some(Provider::Antigravity) => {
+            if auto_switch && *choice == AccountChoice::Auto {
+                placement::place(placing, acp, recipe, candidates, group)
+                    .await
+                    .unzip()
+            } else {
+                (None, None)
+            }
+        }
+        Some(provider) => (
+            roomiest_account(candidates, &provider.limited_until(acp), SystemTime::now()),
+            None,
+        ),
+        None => (None, None),
+    };
     match pick_account(
         provider,
         auto_switch,
@@ -673,14 +702,17 @@ async fn child_account(
         candidates,
         roomiest.as_deref(),
     )? {
-        AccountPick::FollowsProject(reason) => Ok(ChildAccount::FollowsProject(reason)),
+        AccountPick::FollowsProject(reason) => Ok((ChildAccount::FollowsProject(reason), None)),
         AccountPick::Pinned(provider, id) => {
             let name = accounts
                 .iter()
                 .flat_map(|accounts| &accounts.profiles)
                 .find(|account| account.id == id)
                 .map_or_else(|| id.clone(), |account| account.name.clone());
-            Ok(ChildAccount::Pinned(provider, AccountRef { id, name }))
+            Ok((
+                ChildAccount::Pinned(provider, AccountRef { id, name }),
+                placed,
+            ))
         }
     }
 }

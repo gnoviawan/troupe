@@ -178,8 +178,35 @@ impl Choice {
     }
 }
 
+/// When the limit the host saw an Antigravity Account reach ends, epoch ms, while that is ahead.
+fn limited_until(account: &Value, now_ms: f64) -> Option<f64> {
+    account.get("limitedUntil").and_then(Value::as_f64).filter(|until| *until > now_ms)
+}
+
+/// When the next limited Account of a snapshot has room again, epoch ms.
+#[must_use]
+pub fn next_room(snapshot: &Value, now_ms: f64) -> Option<f64> {
+    let accounts = snapshot.get("accounts").and_then(Value::as_array)?;
+    accounts.iter().filter_map(|a| limited_until(a, now_ms)).reduce(f64::min)
+}
+
+/// Whether a snapshot holds any Account beside `current_id`.
+#[must_use]
+pub fn has_other_accounts(snapshot: &Value, current_id: &str) -> bool {
+    let accounts = snapshot.get("accounts").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+    accounts.iter().filter_map(|a| a.get("id").and_then(Value::as_str)).any(|id| id != current_id)
+}
+
+/// Whether a turn error's `data` reports an Antigravity plan limit.
+#[must_use]
+pub fn is_antigravity_limit_error(data: Option<&Value>) -> bool {
+    let text = |key: &str| data.and_then(|d| d.get(key)).and_then(Value::as_str);
+    text("agent") == Some("antigravity") && matches!(text("errorKind"), Some("quota_exhausted" | "rate_limited"))
+}
+
 /// `rankAlternatives` and its twins: the other signed-in Accounts. Claude and Codex drop the
-/// full ones and put the most room first; Antigravity keeps the list order and shows no usage.
+/// full ones and put the most room first; Antigravity drops the ones the host saw reach a
+/// limit (`limitedUntil`), keeps the list order and shows no usage.
 #[must_use]
 pub fn alternatives(provider: Provider, snapshot: &Value, usage_of: &dyn Fn(&str) -> Option<Value>, current_id: &str, now_ms: f64) -> Vec<Choice> {
     let accounts = snapshot.get("accounts").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
@@ -195,6 +222,9 @@ pub fn alternatives(provider: Provider, snapshot: &Value, usage_of: &dyn Fn(&str
             _ => Readiness::of_provider(provider, account, usage.as_ref()),
         };
         if readiness != Readiness::Ready {
+            continue;
+        }
+        if provider == Provider::Antigravity && limited_until(account, now_ms).is_some() {
             continue;
         }
         let window = match provider {
@@ -270,7 +300,8 @@ pub fn notice_title(provider: Provider, name: &str, limit: &RateLimit) -> String
 /// a menu; Codex and Antigravity offer the best Account by name (Codex with its usage).
 #[must_use]
 pub fn notice_body(provider: Provider, reset: Option<&str>, best: Option<&Choice>) -> String {
-    let first = reset.map_or_else(|| "It resets soon.".to_owned(), sentence);
+    let unknown = if provider == Provider::Antigravity { "The reset time is unknown." } else { "It resets soon." };
+    let first = reset.map_or_else(|| unknown.to_owned(), sentence);
     let second = match (provider, best) {
         (_, None) => "No other account has room left right now.".to_owned(),
         (Provider::Claude, Some(_)) => "Your draft is kept.".to_owned(),
@@ -281,6 +312,16 @@ pub fn notice_body(provider: Provider, reset: Option<&str>, best: Option<&Choice
         (Provider::Antigravity, Some(b)) => format!("Switch to {} and continue?", b.name),
     };
     format!("{first} {second}")
+}
+
+/// [`notice_body`] for a provider with one Account only: Antigravity says nothing about other
+/// Accounts then.
+#[must_use]
+pub fn lone_notice_body(provider: Provider, reset: Option<&str>) -> String {
+    if provider == Provider::Antigravity {
+        return reset.map_or_else(|| "The reset time is unknown.".to_owned(), sentence);
+    }
+    notice_body(provider, reset, None)
 }
 
 /// A turn newer than the one a scheduled continue was for (`turnReplaced`): `scheduled` is the

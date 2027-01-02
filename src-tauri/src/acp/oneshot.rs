@@ -17,6 +17,8 @@
 //! agents for which that is not enough. One that names no modes runs: the host
 //! cannot tell whether it asks. Claude Agent ACP is asked to load no settings
 //! files and offer no bypass mode.
+//! `agy acp` takes no such settings, so it does not start while its saved
+//! settings let tools run unasked (`antigravity_guard`).
 
 use std::fmt;
 use std::sync::{Arc, OnceLock};
@@ -196,6 +198,13 @@ impl OneShotSession {
             manager: manager.clone(),
             agent_id: spawned.agent_id,
         };
+        // Only now is the account's `--gemini-dir` known.
+        if let Err(refusal) = manager
+            .check_saved_permissions(&agent.agent_id, "a one-shot session")
+            .await
+        {
+            return Err(OneShotError::Spawn(refusal.message()));
+        }
         // Also one that runs under an id of its user.
         let rule = if opencode::check(&agent.agent_id, &spawned.capabilities)? {
             Rule::Confined
@@ -295,6 +304,11 @@ impl OneShotSession {
             Ok(asks) => asks?,
             Err(_) => return Err(OneShotError::Timeout(timeout)),
         }
+        // The settings may have changed since the start.
+        manager
+            .check_saved_permissions(agent_id, "a one-shot turn")
+            .await
+            .map_err(|refusal| OneShotError::Agent(refusal.message()))?;
         self.collector.begin_turn();
         let content = vec![ContentBlock::Text(TextContent::new(text))];
         let started = manager

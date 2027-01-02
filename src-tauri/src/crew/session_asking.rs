@@ -71,6 +71,11 @@ async fn has_ask_rules(
     if safety::offers_ask(&agent.0) && !safety::strict(&agent.0) {
         return started_free();
     }
+    // `agy acp` takes no such rules: what it may do unasked is in its settings.
+    let checked = acp.check_saved_permissions(agent, "a sub-agent that must ask");
+    if let Err(why) = checked.await {
+        return Err(format!("{}; {}", why.cause(), why.remedy()));
+    }
     match acp.ask_rules_of(agent, session).await {
         Ok(None | Some(AskRules::All)) => Ok(()),
         Ok(Some(_)) => started_free(),

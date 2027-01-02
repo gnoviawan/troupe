@@ -182,8 +182,8 @@ pub(crate) async fn live_owner(
 }
 
 /// Take the chat off `old_agent` and open it on a new agent started from its
-/// recipe. `moving` holds the chat. `label` is the log prefix (`claude-limit`
-/// or `codex-limit`).
+/// recipe. `moving` holds the chat. `label` is the log prefix, such as
+/// `claude-limit`. A new agent that cannot open the chat is stopped.
 pub(crate) async fn relaunch(
     acp: &AcpManager,
     moving: &HostMove,
@@ -226,9 +226,20 @@ pub(crate) async fn relaunch(
         let _ = acp.kill(&spawned.agent_id).await;
         return Err(reason);
     }
-    reopen(acp, moving, &spawned.agent_id, session_id, &recipe, label)
-        .await
-        .map_err(|failure| failure.to_string())?;
+    if let Err(failure) = reopen(acp, moving, &spawned.agent_id, session_id, &recipe, label).await {
+        log::warn!(
+            "[{label}] chat {} did not open on agent {}; stopping that agent",
+            redact_session_id(&session_id.0),
+            spawned.agent_id
+        );
+        if let Err(error) = acp.kill(&spawned.agent_id).await {
+            log::warn!(
+                "[{label}] stopping agent {} failed: {error}",
+                spawned.agent_id
+            );
+        }
+        return Err(failure.to_string());
+    }
     Ok(Relaunch::Done(spawned.agent_id))
 }
 

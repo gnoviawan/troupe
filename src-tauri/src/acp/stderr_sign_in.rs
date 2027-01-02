@@ -1,5 +1,8 @@
 //! A sign-in URL an agent printed to stderr after opening the browser itself.
 //!
+//! This applies to the old Antigravity server only. `agy acp`, the ACP server
+//! of the Antigravity CLI, does not print this line.
+//!
 //! Antigravity (`agy_acp_server`) opens its Google sign-in page with Python's
 //! `webbrowser` and then prints
 //! `Open the following link to authenticate the ACP server: <url>` to stderr.

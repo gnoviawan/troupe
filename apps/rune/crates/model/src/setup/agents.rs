@@ -280,15 +280,24 @@ pub fn serves(entry: &SupportedEntry, config_id: &str) -> bool {
     entry.config_id == config_id || entry.config.as_ref().is_some_and(|c| c.id == config_id)
 }
 
+/// Whether the catalog has an install of the agent. A CLI found on this computer has no
+/// version. An unsaved catalog config comes from an install or from a package runner, so one
+/// that does not start through that runner is an install.
+fn installed(e: &SupportedEntry) -> bool {
+    e.installed_version.is_some()
+        || e.external_version.is_some()
+        || e.config.as_ref().is_some_and(|c| !c.command.is_empty() && e.runtime_launcher.as_deref() != Some(c.command.as_str()))
+}
+
 /// Ready on a config the user owns: saved, installed by the host or their own.
 #[must_use]
 pub fn owned(entry: &SupportedEntry, saved: &[String]) -> bool {
     entry.status == AgentStatus::Ready
-        && (is_custom(entry) || entry.installed_version.is_some() || entry.external_version.is_some() || entry.config.as_ref().is_some_and(|c| saved.contains(&c.id)))
+        && (is_custom(entry) || installed(entry) || entry.config.as_ref().is_some_and(|c| saved.contains(&c.id)))
 }
 
 /// `featuredAgents`: the preferred agents in their order, then any other agent ready on a
-/// config the user owns (saved, host installed or custom); the rest sit behind "Show all".
+/// config the user owns (saved, installed or custom); the rest sit behind "Show all".
 /// Returns indexes into `entries`.
 #[must_use]
 pub fn featured(entries: &[SupportedEntry], saved: &[String]) -> (Vec<usize>, Vec<usize>) {

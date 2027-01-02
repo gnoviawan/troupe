@@ -59,6 +59,16 @@ impl Provider {
         }
     }
 
+    /// What `auto` picks, in words for the caller.
+    pub(super) fn auto_pick(self) -> &'static str {
+        match self {
+            Self::Claude | Self::Codex => "the account with the most room",
+            Self::Antigravity => {
+                "this chat's account, or the least busy one when that account is at its limit"
+            }
+        }
+    }
+
     /// The Accounts, with a fresh usage read when automatic switching is on.
     /// Antigravity reads none, since its usage checks are for display only.
     pub(super) async fn accounts(self, acp: &AcpManager) -> Result<Accounts, String> {

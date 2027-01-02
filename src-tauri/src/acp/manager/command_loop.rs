@@ -1242,7 +1242,7 @@ pub(super) async fn run_command_loop(
                             let mut attempt: u32 = 0;
                             loop {
                                 attempt += 1;
-                                // A limit message from an earlier turn or failed
+                                // A failure message from an earlier turn or failed
                                 // retry attempt is not this attempt's.
                                 turn_state.lock().quota_hits().clear(&session_id.0);
                                 let result = match send_prompt(&turn_cx, &prompt_request).await {
@@ -1251,9 +1251,12 @@ pub(super) async fn run_command_loop(
                                         finished_turn = turn_model.map(|model| {
                                             FinishedTurn::new(turn_agent, model, &raw)
                                         });
-                                        let quota =
-                                            turn_state.lock().quota_hits().take(&session_id.0);
-                                        plan_limit_outcome(&response, quota)
+                                        let failure = turn_state.lock().quota_hits().take(
+                                            &session_id.0,
+                                            response.stop_reason,
+                                            cancel_token.is_cancelled(),
+                                        );
+                                        plan_limit_outcome(&response, failure, turn_model)
                                     }
                                     Err(error) => {
                                         turn_state.lock().quota_hits().clear(&session_id.0);
@@ -2632,15 +2635,20 @@ async fn send_prompt(
 }
 
 /// A plan limit becomes a turn error, so the host and the renderer can
-/// switch accounts: the Antigravity "Usage Limit Reached" message the turn
-/// streamed (`quota`), else a Codex plan limit on the prompt result. Any
-/// other result keeps its stop reason.
+/// switch accounts: the failure message an Antigravity turn ended on
+/// (`failure`), else a Codex plan limit on the prompt result. Any other
+/// result keeps its stop reason.
 fn plan_limit_outcome(
     response: &PromptResponse,
-    quota: Option<crate::acp::antigravity_accounts::usage::AntigravityQuotaHit>,
+    failure: Option<crate::acp::antigravity_accounts::usage::AntigravityTurnFailure>,
+    model: Option<crate::telemetry::model_kind::ModelKind>,
 ) -> Result<StopReason, events::AcpErrorDetail> {
-    if let Some(hit) = quota {
-        return Err(events::AcpErrorDetail::antigravity_plan_limit(hit.reset_at));
+    if let Some(failure) = failure {
+        return Err(events::AcpErrorDetail::antigravity_turn_failure(
+            failure,
+            model,
+            chrono::Utc::now().timestamp_millis(),
+        ));
     }
     codex_plan_limit_outcome(response)
 }

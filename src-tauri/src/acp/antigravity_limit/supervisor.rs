@@ -1,14 +1,14 @@
-use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tokio::sync::mpsc;
 
 use super::decide::{self, ChatHolder, LimitContext, LimitDecision, ResumePlan, SHORTEST_WINDOW};
-use super::relaunch::Relaunch;
+use super::guard::{Attempt, Guard, MAX_AUTO_CONTINUATIONS, MIN_AUTO_WAIT};
+use super::relaunch::{Move, Relaunch};
 use super::{
     resume_notice, switch_notice, window_name, AccountRef, AntigravityLimitAction,
-    AntigravityLimitActionEvent, Input, LimitedAccounts, TurnClock, ANTIGRAVITY_CONFIG_ID,
+    AntigravityLimitActionEvent, GroupLimits, Input, ModelGroup, TurnClock, ANTIGRAVITY_CONFIG_ID,
 };
 use crate::acp::antigravity_accounts::AntigravityAccountsSnapshot;
 use crate::acp::antigravity_agent::AntigravityLaunchAuth;
@@ -22,20 +22,14 @@ use crate::web::WsRelaySink;
 
 const CANCEL_WAIT: Duration = Duration::from_secs(10);
 
-#[derive(PartialEq, Eq, Hash)]
-struct Attempt {
-    session_id: String,
-    resets_at: Option<i64>,
-    account_id: String,
-}
-
 pub(super) struct Supervisor {
     pub(super) acp: Arc<AcpManager>,
     pub(super) relay: Arc<WsRelaySink>,
     pub(super) schedule: Schedule,
     grace: Duration,
-    limited: Arc<LimitedAccounts>,
-    attempts: HashSet<Attempt>,
+    min_wait: Duration,
+    limited: Arc<GroupLimits>,
+    pub(super) guard: Guard,
     pub(super) clock: Arc<TurnClock>,
 }
 
@@ -46,7 +40,7 @@ impl Supervisor {
         schedule: Schedule,
         grace: Duration,
         clock: Arc<TurnClock>,
-        limited: Arc<LimitedAccounts>,
+        limited: Arc<GroupLimits>,
     ) -> Self {
         // A resume loaded from disk was not held when it was scheduled. Hold
         // it now so a reap after a client reopens the chat keeps the recipe.
@@ -58,10 +52,17 @@ impl Supervisor {
             relay,
             schedule,
             grace,
+            min_wait: MIN_AUTO_WAIT,
             limited,
-            attempts: HashSet::new(),
+            guard: Guard::default(),
             clock,
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn with_min_wait(mut self, min_wait: Duration) -> Self {
+        self.min_wait = min_wait;
+        self
     }
 
     pub(super) async fn run(mut self, mut inbox: mpsc::UnboundedReceiver<Input>) {
@@ -88,11 +89,14 @@ impl Supervisor {
                 session_id,
                 kind,
                 resets_at,
+                group,
                 undecided,
             } => {
-                self.on_limit(agent_id, session_id, kind, resets_at).await;
+                self.on_limit(agent_id, session_id, kind, resets_at, group)
+                    .await;
                 drop(undecided);
             }
+            Input::TurnSucceeded { session_id } => self.guard.forget(&session_id.0),
             Input::SetResume {
                 session_id,
                 at,
@@ -101,13 +105,17 @@ impl Supervisor {
                 let _ = reply.send(self.set_resume(&session_id, at));
             }
             Input::TurnStarted { session_id, seq } => {
+                self.guard.turn_started(&session_id.0);
                 self.drop_resume(&session_id, "a turn of the chat started", true);
                 self.clock.settle(&session_id.0, seq);
             }
             Input::Closed {
                 session_id,
                 deleted,
-            } => self.drop_resume(&session_id, "the chat was closed", !deleted),
+            } => {
+                self.guard.forget(&session_id.0);
+                self.drop_resume(&session_id, "the chat was closed", !deleted);
+            }
             Input::AgentStopped { agent_id } => {
                 log::debug!("[antigravity-limit] agent {agent_id} stopped");
                 self.forget_unheld_recipes();
@@ -115,7 +123,7 @@ impl Supervisor {
         }
     }
 
-    /// Forget the recipe of every chat whose agent stopped and that neither
+    /// Forget the recipe of every chat whose agent stopped and that no
     /// supervisor is holding for a scheduled resume.
     fn forget_unheld_recipes(&self) {
         self.acp.forget_recipes_without_agent();
@@ -154,6 +162,7 @@ impl Supervisor {
         session_id: SessionId,
         kind: String,
         reported_reset: Option<i64>,
+        group: Option<ModelGroup>,
     ) {
         let chat = redact_session_id(&session_id.0);
         let Some(launch) = self.acp.agent_launch(&agent_id) else {
@@ -174,7 +183,24 @@ impl Supervisor {
             return;
         };
         let antigravity = self.acp.antigravity_agent();
-        // A prompt that starts during either read belongs to a newer turn.
+        // Marked before the account read: clients reload the account list
+        // as soon as the limit arrives.
+        let group = group.or_else(|| super::limits::saved_group(&self.acp, &session_id));
+        // Only the reset the agent named in its limit message counts. A usage
+        // check the user ran is display only.
+        let now = SystemTime::now();
+        let resets_at = reported_reset
+            .map(|ms| ms.div_euclid(1000))
+            .filter(|at| epoch(*at) > now);
+        if resets_at.is_none() {
+            log::info!("[antigravity-limit] chat {chat}: no reset time is known for this limit");
+        }
+        self.limited.mark(
+            &agent_account,
+            group,
+            resets_at.map_or(now + SHORTEST_WINDOW, epoch),
+        );
+        // A prompt that starts during the read belongs to a newer turn.
         // Moving the chat would cancel that turn, so the move is skipped.
         let turn_mark = self.clock.now();
         let snapshot = match antigravity.profile_list().await {
@@ -187,32 +213,20 @@ impl Supervisor {
         let chat_account = snapshot
             .account_for(Some(&project_id), Some(&session_id.0))
             .to_string();
-        // Only the reset the agent named in its limit message counts. A usage
-        // check the user ran is display only.
-        let resets_at = reported_reset.map(|ms| ms.div_euclid(1000));
-        if resets_at.is_none() {
-            log::info!("[antigravity-limit] chat {chat}: no reset time is known for this limit");
-        }
-        if !self.attempts.insert(Attempt {
+        let attempt = Attempt {
             session_id: session_id.0.clone(),
             resets_at,
             account_id: agent_account.clone(),
-        }) {
+            group,
+        };
+        if !self.guard.admit(&attempt, now) {
+            log::info!("[antigravity-limit] chat {chat} reported the same limit again; skipped");
             return;
         }
-        let now = SystemTime::now();
-        self.limited.mark(
-            &agent_account,
-            resets_at.map_or(now + SHORTEST_WINDOW, epoch),
-        );
         if self.clock.started_since(&session_id.0, turn_mark) {
             // The account stays limited. This signal did not move the chat,
             // so a later limit for the same reset can still switch or resume.
-            self.attempts.remove(&Attempt {
-                session_id: session_id.0.clone(),
-                resets_at,
-                account_id: agent_account.clone(),
-            });
+            self.guard.withdraw(&attempt);
             log::info!(
                 "[antigravity-limit] chat {chat} started a newer turn during the limit check; left alone"
             );
@@ -220,16 +234,39 @@ impl Supervisor {
         }
         let candidates =
             decide::rank_alternatives(&decide::candidates(&snapshot, Some(&agent_account)));
-        let decision = decide::decide(&LimitContext {
-            agent_account: &agent_account,
-            chat_account: &chat_account,
-            auto_switch: snapshot.auto_switch,
-            candidates: &candidates,
-            limited_until: &self.limited.snapshot(),
-            resets_at: resets_at.map(epoch),
-            now,
-        });
-        log::info!("[antigravity-limit] chat {chat} reached its limit: {decision:?}");
+        let decision = decide::decide_waiting(
+            &LimitContext {
+                agent_account: &agent_account,
+                chat_account: &chat_account,
+                auto_switch: snapshot.auto_switch,
+                candidates: &candidates,
+                limited_until: &self.limited.snapshot(group),
+                resets_at: resets_at.map(epoch),
+                now,
+            },
+            self.min_wait,
+        );
+        log::info!("[antigravity-limit] chat {chat} reached its limit ({group:?}): {decision:?}");
+        if !matches!(decision, LimitDecision::Ignore { .. })
+            && !self.guard.may_continue(&session_id.0)
+        {
+            log::warn!(
+                "[antigravity-limit] chat {chat} reached a limit after {MAX_AUTO_CONTINUATIONS} \
+                 automatic continuations in a row; stopped"
+            );
+            self.guard.end_streak(&session_id.0);
+            self.emit(
+                &session_id,
+                &project_id,
+                AntigravityLimitAction::Failed {
+                    reason: format!(
+                        "Troupe continued this chat {MAX_AUTO_CONTINUATIONS} times, and each time \
+                         it reached a usage limit again. Send a message to continue."
+                    ),
+                },
+            );
+            return;
+        }
         let window = window_name(Some(kind.as_str()));
         let name = |id: &str| account_ref(&snapshot, id);
         match decision {
@@ -246,19 +283,20 @@ impl Supervisor {
                 match applied {
                     Ok(true) => {
                         let (from, to) = (name(&agent_account), name(&to));
-                        let notice = switch_notice(&from.name, &to.name, window);
-                        self.move_chat(&session_id, &project_id, &agent_id, from, to, notice)
+                        let change = Move {
+                            notice: switch_notice(&from.name, &to.name, window),
+                            from,
+                            to,
+                            undo: Some(snapshot.chat_profiles.get(&session_id.0).cloned()),
+                        };
+                        self.move_chat(&session_id, &project_id, &agent_id, change)
                             .await;
                     }
                     Ok(false) => log::info!(
                         "[antigravity-limit] chat {chat} changed its account first; it continues there"
                     ),
                     Err(error) => {
-                        self.attempts.remove(&Attempt {
-                            session_id: session_id.0.clone(),
-                            resets_at,
-                            account_id: agent_account.clone(),
-                        });
+                        self.guard.withdraw(&attempt);
                         log::warn!(
                             "[antigravity-limit] switching the account of chat {chat} failed: {}",
                             scrub(&error, &session_id)
@@ -273,8 +311,13 @@ impl Supervisor {
             }
             LimitDecision::Restart => {
                 let (from, to) = (name(&agent_account), name(&chat_account));
-                let notice = switch_notice(&from.name, &to.name, window);
-                self.move_chat(&session_id, &project_id, &agent_id, from, to, notice)
+                let change = Move {
+                    notice: switch_notice(&from.name, &to.name, window),
+                    from,
+                    to,
+                    undo: None,
+                };
+                self.move_chat(&session_id, &project_id, &agent_id, change)
                     .await;
             }
             LimitDecision::ResumeAt { at } => {
@@ -328,6 +371,7 @@ impl Supervisor {
                 let account_id = account_id.clone();
                 let project_id = recipe.launch.project_id.clone().unwrap_or_default();
                 let at = epoch_secs(at);
+                self.guard.end_streak(&session_id.0);
                 self.schedule.insert(ScheduledResume {
                     session_id: session_id.0.clone(),
                     project_id: project_id.clone(),
@@ -378,7 +422,9 @@ impl Supervisor {
         let session_id = SessionId(entry.session_id.clone());
         let chat = redact_session_id(&entry.session_id);
         let finish = |this: &mut Self| this.release_recipe(&entry.session_id);
-        if !crate::acp::limit_recovery::can_resume(&self.acp, &session_id, ANTIGRAVITY_CONFIG_ID).await {
+        if !crate::acp::limit_recovery::can_resume(&self.acp, &session_id, ANTIGRAVITY_CONFIG_ID)
+            .await
+        {
             log::warn!("[antigravity-limit] chat {chat} was due to continue, but the host restarted since and cannot reopen it; it continues when a client reopens it");
             self.emit(
                 &session_id,
@@ -457,7 +503,7 @@ impl Supervisor {
                 }
                 agent
             }
-            (_, owner) => match self.relaunch(&moving, &session_id, owner.as_ref()).await {
+            (_, owner) => match self.start_again(&moving, &session_id, owner.as_ref()).await {
                 Ok(Relaunch::Done(relaunched)) => relaunched,
                 Ok(Relaunch::HeldElsewhere(holder)) => {
                     log::info!(
@@ -509,6 +555,30 @@ impl Supervisor {
             Ok(()) => finish(self),
             Err(why) => self.did_not_go_on(entry, notice, why),
         }
+    }
+
+    /// Relaunch from the recipe, or from the saved chat after a host restart.
+    /// An agent rebuilt that way which runs on no managed account is stopped.
+    async fn start_again(
+        &self,
+        moving: &crate::acp::manager::HostMove,
+        session_id: &SessionId,
+        owner: Option<&AgentId>,
+    ) -> Result<Relaunch, String> {
+        let rebuilt = owner.is_none() && self.acp.launch_recipe(session_id).is_none();
+        let started = self.relaunch(moving, session_id, owner).await?;
+        if let (true, Relaunch::Done(agent)) = (rebuilt, &started) {
+            let managed = self.acp.agent_launch(agent).is_some_and(|launch| {
+                matches!(launch.antigravity, AntigravityLaunchAuth::Account(_))
+            });
+            if !managed {
+                let _ = self.acp.kill(agent).await;
+                return Err(
+                    "This chat does not run on an Antigravity account Troupe manages.".to_string(),
+                );
+            }
+        }
+        Ok(started)
     }
 
     pub(super) async fn live_owner(
@@ -580,3 +650,7 @@ async fn sleep_or_forever(wait: Option<Duration>) {
 #[cfg(test)]
 #[path = "supervisor_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "supervisor_guard_tests.rs"]
+mod guard_tests;

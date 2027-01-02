@@ -1477,3 +1477,6 @@ async fn a_member_on_opencode_runs_in_the_asking_mode_when_it_has_to_ask() {
     }
     crew.stop_agents().await;
 }
+#[cfg(unix)]
+#[path = "antigravity_asking_tests.rs"]
+mod antigravity;

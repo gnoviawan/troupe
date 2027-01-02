@@ -78,7 +78,7 @@ fn add_creates_a_linked_account_dir_and_keeps_the_login_private() {
     assert!(agent_dir.is_dir() && !agent_dir.file_type().is_symlink());
     // Optional dirs are linked only when the shared home already has them.
     assert!(is_link_to(&dir.join("config"), &f.shared.join("config")));
-    assert!(fs::symlink_metadata(dir.join("antigravity-cli")).is_err());
+    assert!(links::cli_dir_is_private(&dir));
     assert!(fs::symlink_metadata(dir.join("artifacts")).is_err());
     fs::create_dir_all(f.shared.join("antigravity-cli")).unwrap();
     fs::create_dir_all(f.shared.join("artifacts")).unwrap();
@@ -86,10 +86,10 @@ fn add_creates_a_linked_account_dir_and_keeps_the_login_private() {
         fs::write(f.shared.join(private), b"secret").unwrap();
     }
     assert_eq!(links::ensure_links(&f.shared, &dir).unwrap(), 0);
-    assert!(is_link_to(
-        &dir.join("antigravity-cli"),
-        &f.shared.join("antigravity-cli")
-    ));
+    assert!(links::cli_dir_is_private(&dir));
+    for shared in ["antigravity-cli/conversations", "antigravity-cli/brain"] {
+        assert!(is_link_to(&dir.join(shared), &f.shared.join(shared)));
+    }
     assert!(is_link_to(
         &dir.join("artifacts"),
         &f.shared.join("artifacts")
@@ -944,15 +944,57 @@ fn a_private_directory_is_merged_into_the_shared_dir_and_replaced_with_a_junctio
 }
 
 #[test]
-fn a_damaged_store_fails_mutations_but_resolves_to_the_builtin_account() {
+fn a_damaged_store_fails_mutations_and_resolution_and_is_backed_up_once() {
     let f = fixture();
     fs::create_dir_all(&f.state).unwrap();
     fs::write(f.state.join("antigravity-accounts.json"), b"{not json").unwrap();
     let s = store(&f);
     assert!(s.add("Work").is_err());
-    let resolution = s.resolve(Some("p1"), None);
-    assert_eq!(resolution.account_id, BUILTIN_ACCOUNT_ID);
-    assert_eq!(resolution.config_dir, None);
+    assert!(s.try_resolve(Some("p1"), None).is_err());
+    assert!(s.try_resolve_id("abc").is_err());
+    assert!(s.snapshot().is_err());
+    let backups = || {
+        fs::read_dir(&f.state)
+            .unwrap()
+            .filter(|e| {
+                e.as_ref()
+                    .unwrap()
+                    .file_name()
+                    .to_string_lossy()
+                    .contains(".corrupt-")
+            })
+            .count()
+    };
+    assert_eq!(backups(), 1);
+    fs::write(f.state.join("antigravity-accounts.json"), b"{other").unwrap();
+    assert!(s.snapshot().is_err());
+    assert_eq!(backups(), 2);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_whole_folder_link_of_an_earlier_build_becomes_private() {
+    let f = fixture();
+    let s = store(&f);
+    let account = s.add("Work").unwrap();
+    let dir = s.config_dir(&account.id).unwrap();
+    let shared_cli = f.shared.join(links::CLI_DIR);
+    fs::write(shared_cli.join("antigravity-oauth-token"), b"host").unwrap();
+    fs::remove_dir_all(dir.join(links::CLI_DIR)).unwrap();
+    std::os::unix::fs::symlink(&shared_cli, dir.join(links::CLI_DIR)).unwrap();
+    assert!(!links::cli_dir_is_private(&dir));
+
+    s.try_resolve_id(&account.id).unwrap();
+    assert!(links::cli_dir_is_private(&dir));
+    assert!(!dir.join("antigravity-cli/antigravity-oauth-token").exists());
+    assert!(shared_cli.join("antigravity-oauth-token").is_file());
+
+    // Removing an account that still has the old link keeps the shared files.
+    fs::remove_dir_all(dir.join(links::CLI_DIR)).unwrap();
+    std::os::unix::fs::symlink(&shared_cli, dir.join(links::CLI_DIR)).unwrap();
+    s.remove(&account.id).unwrap();
+    assert!(shared_cli.join("antigravity-oauth-token").is_file());
+    assert!(shared_cli.join("conversations").is_dir());
 }
 
 #[test]

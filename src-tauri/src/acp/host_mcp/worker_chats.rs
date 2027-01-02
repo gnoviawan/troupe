@@ -6,8 +6,10 @@ use serde::{Deserialize, Serialize};
 pub const START_CHAT_DESCRIPTION: &str = "Start a new Troupe chat that works in parallel with \
 this one, in the same project and folder, and send it `prompt` as its first message. When this \
 chat runs on a Claude, Codex or Antigravity account Troupe manages and the user allows automatic \
-account switching for that provider, the new chat runs on the signed-in account of the same \
-provider with the most room; otherwise it uses the project's account. It is a normal chat the \
+account switching for that provider, the new chat runs on a signed-in account of the same \
+provider: for Claude and Codex the one with the most room, for Antigravity this chat's account, \
+or the one with the fewest live chats when this chat's account is at its limit. Otherwise it \
+uses the project's account. It is a normal chat the \
 user can open. It does not see this conversation: put the whole task and every detail it needs \
 in `prompt`. Returns its chat ID and account. Follow it with read_chat and send follow-ups with \
 send_to_chat. A chat started this way cannot start chats itself, and one chat may have at most 6 \
@@ -41,10 +43,12 @@ pub struct StartChatInput {
     /// A short title for the new chat.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
-    /// `auto` (the default) picks the signed-in account with the most room,
-    /// of this chat's provider (Claude, Codex or Antigravity); or an account
-    /// ID of that provider from Troupe. Ignored when this chat does not run
-    /// on an account Troupe manages.
+    /// `auto` (the default) picks a signed-in account of this chat's
+    /// provider: the one with the most room for Claude or Codex; for
+    /// Antigravity this chat's account, or the one with the fewest live
+    /// chats when that account is at its limit. Or an account ID of that
+    /// provider from Troupe. Ignored when this chat does not run on an
+    /// account Troupe manages.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account: Option<String>,
 }
