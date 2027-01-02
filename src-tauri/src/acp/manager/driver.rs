@@ -59,6 +59,7 @@ pub(super) fn run_agent(
     let _gateway = super::codex_gateway::attach(&agent_id, &config, &agents);
     let agent_kind = agent_kind(&config).to_string();
     let agent_command = config.command.clone();
+    host_plan_server.limit_asks_of(&agent_id.0, &config);
     let result = runtime.block_on(drive_connection(
         config,
         sinks.clone(),
@@ -75,6 +76,7 @@ pub(super) fn run_agent(
         stderr_ring.clone(),
     ));
 
+    host_plan_server.forget_ask_limit(&agent_id.0);
     let was_spawned = spawned.load(Ordering::Acquire);
 
     // Drain any permissions that leaked because the connection ended (crash /
