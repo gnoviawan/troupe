@@ -65,6 +65,7 @@ mod controls;
 mod cursor_replay;
 mod cwd;
 mod diff_stat;
+mod fork;
 mod imported;
 mod jsonl;
 mod mcp_list;

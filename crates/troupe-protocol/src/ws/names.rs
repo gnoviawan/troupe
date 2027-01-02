@@ -34,6 +34,8 @@ wire_enum! {
         ListSessions = "list_sessions",
         RegisterDiscoveredSession = "register_discovered_session",
         ImportAgentSession = "import_agent_session",
+        // Copy a Claude chat into a new chat, whole or up to a user message.
+        ForkSession = "fork_session",
         SpawnAgent = "spawn_agent",
         KillAgent = "kill_agent",
         ListAgents = "list_agents",

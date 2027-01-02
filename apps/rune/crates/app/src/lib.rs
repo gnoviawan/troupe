@@ -92,6 +92,7 @@ mod chat_selection;
 mod chat_agents_tray;
 mod chat_images;
 mod chat_follows;
+mod chat_fork;
 #[cfg(test)]
 mod chat_follows_tests;
 mod chat_lifecycle;

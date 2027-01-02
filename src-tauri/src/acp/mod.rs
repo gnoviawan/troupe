@@ -56,6 +56,7 @@ pub mod provider_errors;
 pub mod quick_chat;
 pub mod safe_url;
 pub mod session;
+pub mod session_fork;
 pub mod session_payload;
 pub mod session_persistence;
 pub(crate) mod subagents;

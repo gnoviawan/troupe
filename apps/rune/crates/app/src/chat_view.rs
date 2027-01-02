@@ -295,6 +295,7 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, place: ui::composer::v
     let body = if start {
         crate::chat_start::start_screen(s, t, session_id, phone)
     } else if loaded {
+        s.offer_forks(session_id);
         let transcript = ui::chat::transcript_on(t, s, session_id, lenses(), hooks_pane(s, Some(session_id), None, pane.as_deref()), place == ui::composer::view::Place::Phone);
         crate::chat_start::stage(s, session_id, transcript)
     } else {

@@ -31,6 +31,7 @@ pub mod diff;
 mod diff_offset;
 pub mod exit_plan;
 pub mod enter;
+pub mod fork;
 pub mod latest;
 pub mod elicitation;
 pub mod elicitation_questions;
@@ -249,6 +250,8 @@ pub struct Reader {
     /// Per session, the key of the last reply drawn in a row of its own, and the commit it got
     /// that row in ([`Reader::reply_moved`]).
     last_reply: std::cell::RefCell<BTreeMap<String, (Option<String>, Option<u64>)>>,
+    /// Per session, where a fork can start ([`Reader::offer_fork`]).
+    forks: fork::Offers,
 }
 
 impl Reader {
