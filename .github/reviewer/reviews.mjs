@@ -166,3 +166,56 @@ export function discussionSection({ reviews, comments, headSha }) {
     .filter((line, i, all) => line !== '' || all[i - 1] !== '')
     .join('\n')
 }
+
+const MAX_LISTED_FILES = 100
+
+// The first `max` characters of a diff that is too long for the prompt.
+// `coverage` is null for a whole diff. For a cut one it counts the files and
+// names those that were cut or left out.
+export function truncateDiff(text, max) {
+  if (text.length <= max) return { text, coverage: null }
+  const files = [...text.matchAll(/^diff --git "?a\/(.+?)"? "?b\/(.+?)"?$/gm)]
+  const whole = files.filter((_, i) => (files[i + 1]?.index ?? text.length) <= max).length
+  return {
+    text: `${text.slice(0, max)}\n…[truncated]\n`,
+    coverage: { total: files.length, omitted: files.slice(whole).map((file) => file[2]) }
+  }
+}
+
+// The diff with the widest context that fits in `max`. A diff that is too long
+// even with the narrowest context is truncated here: GitHub refuses to serve
+// the diff of a PR with more than 300 files or 20,000 lines.
+// `diffWith(unified)` returns the diff with that many lines of context.
+export function fitDiff(diffWith, max) {
+  let text = ''
+  for (const unified of [15, 8, 3]) {
+    text = diffWith(unified)
+    if (text.length <= max) return { text, coverage: null, unified }
+  }
+  return { ...truncateDiff(text, max), unified: 3 }
+}
+
+// No findings in a part of the diff is no CLEAN verdict for the PR.
+export function verdict(findings, coverage) {
+  if (findings.length > 0) return 'FINDINGS'
+  return coverage ? 'PARTIAL' : 'CLEAN'
+}
+
+// The lines that say which files a truncated review did not read in full.
+export function coverageLines(coverage) {
+  if (!coverage) return []
+  const { total, omitted } = coverage
+  const listed = omitted.slice(0, MAX_LISTED_FILES)
+  const more = omitted.length - listed.length
+  return [
+    '',
+    `**Partial review:** the diff was too long. ${omitted.length} of ${total} files were not reviewed in full.`,
+    '',
+    '<details><summary>Files not reviewed in full</summary>',
+    '',
+    ...listed.map((file) => `- \`${file.replace(/[`\r\n]/g, '')}\``),
+    ...(more > 0 ? [`- and ${more} more`] : []),
+    '',
+    '</details>'
+  ]
+}
