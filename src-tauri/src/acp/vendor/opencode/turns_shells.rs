@@ -6,26 +6,26 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use super::{object, text};
+use crate::acp::vendor::{object, text};
 
 /// How often the processes are looked at.
-pub(super) const POLL: Duration = Duration::from_secs(1);
+pub(in crate::acp::vendor::opencode) const POLL: Duration = Duration::from_secs(1);
 
 /// One command that runs in the background.
-pub(super) struct Shell {
+pub(in crate::acp::vendor::opencode) struct Shell {
     /// The session whose tool call started it.
-    pub session: String,
-    pub root: String,
-    pub call: String,
-    pub id: String,
-    pub pid: u32,
+    pub(in crate::acp::vendor::opencode) session: String,
+    pub(in crate::acp::vendor::opencode) root: String,
+    pub(in crate::acp::vendor::opencode) call: String,
+    pub(in crate::acp::vendor::opencode) id: String,
+    pub(in crate::acp::vendor::opencode) pid: u32,
     /// Tells this process from a later one with the same pid.
     born: Option<u64>,
-    pub since: Instant,
+    pub(in crate::acp::vendor::opencode) since: Instant,
 }
 
 /// The shell a completed tool call left running: its id and process.
-pub(super) fn launched(update: &Value) -> Option<(String, u32)> {
+pub(in crate::acp::vendor::opencode) fn launched(update: &Value) -> Option<(String, u32)> {
     let meta = &update["rawOutput"]["metadata"];
     if text(update, "status") != Some("completed") || text(meta, "status") != Some("running") {
         return None;
@@ -42,7 +42,7 @@ pub(super) fn launched(update: &Value) -> Option<(String, u32)> {
 }
 
 impl Shell {
-    pub(super) fn new(
+    pub(in crate::acp::vendor::opencode) fn new(
         session: &str,
         root: &str,
         call: &str,
@@ -61,24 +61,24 @@ impl Shell {
         }
     }
 
-    pub(super) fn alive(&self) -> bool {
+    pub(in crate::acp::vendor::opencode) fn alive(&self) -> bool {
         alive(self.pid) && (self.born.is_none() || born(self.pid) == self.born)
     }
 
     /// Mark the call that started this shell, so the driver lists it.
-    pub(super) fn mark(&self, update: &mut Value) {
+    pub(in crate::acp::vendor::opencode) fn mark(&self, update: &mut Value) {
         object(update, "_meta").insert("terminal_info".into(), json!({ "terminal_id": self.id }));
     }
 
     /// The update that ends the listing.
-    pub(super) fn exit(&self) -> Value {
+    pub(in crate::acp::vendor::opencode) fn exit(&self) -> Value {
         json!({ "sessionUpdate": "tool_call_update", "toolCallId": self.call,
             "_meta": { "terminal_exit": { "terminal_id": self.id } } })
     }
 }
 
 #[cfg(unix)]
-pub(super) fn alive(pid: u32) -> bool {
+pub(in crate::acp::vendor::opencode) fn alive(pid: u32) -> bool {
     let Ok(raw) = libc::pid_t::try_from(pid) else {
         return false;
     };
@@ -90,7 +90,7 @@ pub(super) fn alive(pid: u32) -> bool {
 }
 
 #[cfg(windows)]
-pub(super) fn alive(pid: u32) -> bool {
+pub(in crate::acp::vendor::opencode) fn alive(pid: u32) -> bool {
     use winapi::um::handleapi::CloseHandle;
     use winapi::um::processthreadsapi::OpenProcess;
     use winapi::um::synchapi::WaitForSingleObject;
@@ -112,7 +112,7 @@ pub(super) fn alive(pid: u32) -> bool {
 }
 
 #[cfg(not(any(unix, windows)))]
-pub(super) fn alive(_pid: u32) -> bool {
+pub(in crate::acp::vendor::opencode) fn alive(_pid: u32) -> bool {
     false
 }
 
@@ -132,7 +132,7 @@ fn stat(_pid: u32) -> Option<(char, u64)> {
 }
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub(super) fn parse_stat(line: &str) -> Option<(char, u64)> {
+pub(in crate::acp::vendor::opencode) fn parse_stat(line: &str) -> Option<(char, u64)> {
     // The name may hold spaces and brackets.
     let rest = &line[line.rfind(')')? + 1..];
     let mut fields = rest.split_whitespace();

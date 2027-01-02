@@ -265,9 +265,10 @@ impl Watch {
     }
 
     pub(super) fn answer(&mut self, seen: Seen, now: Instant, times: &Times) {
-        let Some((_, _, late)) = self.asked.take() else {
+        let Some((_, sent, late)) = self.asked.take() else {
             return;
         };
+        let now = now.max(sent);
         match seen {
             Seen::Busy => {
                 self.busy = true;

@@ -9,7 +9,7 @@ use super::*;
 
 const MOCK: &str = r#"
 import json, os, subprocess, sys, threading, time
-journal = sys.argv[2]
+journal = sys.argv[1]
 lock = threading.Lock()
 busy = False
 sid = "ses_root"
@@ -80,23 +80,23 @@ for line in sys.stdin:
         else: kid(type="status", status="interrupted")
         reply(i, {})
     elif m == "session/prompt":
-        text = " ".join(b.get("text", "") for b in p["prompt"])
-        if "/review hang" in text:
+        text = p["prompt"][0].get("text", "")
+        if text.startswith("/review hang"):
             busy = True; end(i); later(hang)
-        elif "/review" in text:
+        elif text.startswith("/review"):
             busy = True; end(i); later(work)
-        elif "ask" in text:
+        elif text == "ask":
             launch()
             send({"id": "ask", "method": "session/request_permission", "params": {"sessionId": sid,
                   "toolCall": {"toolCallId": "ses_kid:x", "title": "echo", "kind": "execute", "status": "pending",
                                "_meta": {"opencode/child-session": {"id": "ses_kid", "parentID": sid, "depth": 1}}},
                   "options": [{"optionId": "once", "name": "Allow once", "kind": "allow_once"}]}})
             say("launched"); end(i)
-        elif "kid" in text:
+        elif text == "kid":
             launch(); say("launched"); end(i); later(finish_kid)
-        elif "hold" in text:
+        elif text == "hold":
             launch(); say("launched"); end(i)
-        elif "shell" in text:
+        elif text == "shell":
             shell(); say("started"); end(i)
         else:
             say("echo"); end(i)
@@ -144,7 +144,7 @@ impl Mock {
             allow_terminal: false,
         };
         let agent = acp
-            .spawn_with_sinks(config, false, vec![], None, sessions)
+            .spawn_with_sinks(config, false, vec![log.clone()], None, sessions)
             .await
             .unwrap()
             .agent_id;
@@ -364,4 +364,208 @@ async fn an_orchestrated_run_waits_for_the_follow_up() {
     assert_eq!(mock.turn("kid").await, StopReason::EndTurn);
     assert_eq!(mock.said().concat(), "launched\n\nfollow-up");
     let _ = mock.acp.kill(&mock.agent).await;
+}
+
+/// Against a real `opencode acp` whose model follows `@@base64(steps)@@`
+/// scripts. `TROUPE_LIVE_OPENCODE` names the binary and `TROUPE_LIVE_CWD` a
+/// project; the environment holds the OpenCode config.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs a real OpenCode and a scripted model"]
+async fn live_opencode() {
+    use base64::Engine;
+    let script = |steps: Value| {
+        format!(
+            "@@{}@@",
+            base64::engine::general_purpose::STANDARD.encode(steps.to_string())
+        )
+    };
+    let live = |sessions| async move {
+        let log = Arc::new(Log::default());
+        let acp = Arc::new(AcpManager::new(vec![log.clone()]));
+        let ask =
+            json!({ "permissions": [{ "action": "edit", "resource": "*", "effect": "ask" }] });
+        let config = AgentConfig {
+            config_id: Some("acp-registry:opencode".into()),
+            name: "OpenCode".into(),
+            command: std::env::var("TROUPE_LIVE_OPENCODE").unwrap(),
+            args: vec!["acp".into()],
+            env: HashMap::from([("OPENCODE_CONFIG_CONTENT".to_string(), ask.to_string())]),
+            allow_terminal: false,
+        };
+        let spawned = acp
+            .spawn_with_sinks(config, false, vec![log.clone()], None, sessions)
+            .await
+            .unwrap();
+        let version = serde_json::to_value(&spawned.capabilities).unwrap()["_meta"]
+            ["troupe/opencode"]["version"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let cwd = std::env::var("TROUPE_LIVE_CWD").unwrap();
+        let sid = acp
+            .new_session(&spawned.agent_id, cwd, vec![])
+            .await
+            .unwrap()
+            .session_id;
+        let mock = Mock {
+            acp,
+            log,
+            agent: spawned.agent_id,
+            sid,
+            dir: tempfile::tempdir().unwrap(),
+        };
+        mock.until("commands", |m| !m.events("acp:commands_update").is_empty())
+            .await;
+        (mock, version)
+    };
+    let launch = |steps: Value| {
+        script(json!([
+        { "tool": "subagent", "args": { "agent": "general", "description": "Look around", "prompt": script(steps) } },
+        { "delay": 300, "text": "launched" } ]))
+    };
+    let (m, version) = live(SubagentSessions::Advertise).await;
+    let forwards = !version.starts_with("2.6");
+    println!("OpenCode {version}");
+
+    m.turn(&launch(json!([{ "delay": 1500, "text": "kid done" }])))
+        .await;
+    println!("child at turn end: {}", m.record());
+    assert_eq!(m.record()["activity"], "running");
+    assert_eq!(m.record()["role"], "general");
+    m.until("child end", |m| m.record()["end"]["reason"] == "completed")
+        .await;
+    m.until("follow-up end", |m| m.working() == [true, false])
+        .await;
+    println!("said: {:?}", m.said());
+    assert!(!m.said().concat().contains("kid done"));
+
+    let file = format!("live-{}.txt", std::process::id());
+    m.turn(&launch(json!([{ "delay": 1200, "tool": "write", "args": { "path": file, "content": "x" } }, { "text": "wrote" }]))).await;
+    m.until("request", |m| {
+        !m.events("acp:permission_request").is_empty()
+    })
+    .await;
+    let asked = m.events("acp:permission_request").remove(0);
+    assert!(asked["subagentId"].is_string(), "{asked}");
+    if forwards {
+        m.turn(&script(json!([{ "text": "between" }]))).await;
+        let id = asked["requestId"].as_str().unwrap().to_string();
+        m.acp
+            .respond_permission(&m.agent, id, Some("once".into()))
+            .await
+            .unwrap();
+        m.until("second child end", |m| {
+            m.record()["end"]["reason"] == "completed"
+        })
+        .await;
+        println!("child request survived the next turn");
+    } else {
+        let id = asked["requestId"].as_str().unwrap().to_string();
+        m.acp
+            .respond_permission(&m.agent, id, Some("once".into()))
+            .await
+            .unwrap();
+        m.until("second child end", |m| {
+            m.record()["end"]["reason"] == "completed"
+        })
+        .await;
+    }
+    m.until("idle", |m| m.working().last() == Some(&false))
+        .await;
+
+    m.turn(&launch(json!([{ "delay": 60000, "text": "never" }])))
+        .await;
+    let id = m.record()["id"].as_str().unwrap().to_string();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    m.acp
+        .stop_subagent(&m.agent, m.sid.0.clone(), id)
+        .await
+        .unwrap();
+    m.until("child stop", |m| m.record()["end"]["reason"] == "cancelled")
+        .await;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    m.until("idle", |m| m.working().last() == Some(&false))
+        .await;
+    println!("one child stopped");
+
+    m.turn(&script(json!([{ "tool": "shell", "args": { "command": "sleep 2", "background": true } }, { "text": "bg" }]))).await;
+    let state = |m: &Mock| {
+        m.events("acp:background_commands")
+            .last()
+            .map(|e| e["commands"][0]["state"].clone())
+    };
+    assert_eq!(state(&m), Some(json!("running")));
+    m.until("shell end", |m| state(m) == Some(json!("ended")))
+        .await;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    m.until("idle", |m| m.working().last() == Some(&false))
+        .await;
+    println!("shell tracked to its end");
+
+    let began = std::time::Instant::now();
+    assert_eq!(
+        m.turn(&format!(
+            "/review {}",
+            script(json!([{ "delay": 1500, "text": "reviewed" }]))
+        ))
+        .await,
+        StopReason::EndTurn
+    );
+    println!("/review took {:?}", began.elapsed());
+    assert!(began.elapsed() >= Duration::from_millis(1400));
+    assert_eq!(m.said().concat().contains("reviewed"), forwards);
+
+    let notices = |m: &Mock| {
+        m.calls()
+            .iter()
+            .filter(|c| {
+                c["toolCallId"]
+                    .as_str()
+                    .unwrap_or("")
+                    .starts_with("troupe-trace:warning")
+            })
+            .count()
+    };
+    let began = std::time::Instant::now();
+    m.turn(&format!("/review {}", script(json!([{ "err": 401 }]))))
+        .await;
+    println!(
+        "failing /review took {:?}, notices {}",
+        began.elapsed(),
+        notices(&m)
+    );
+    assert_eq!(notices(&m), usize::from(forwards));
+
+    let mark = std::env::temp_dir().join(format!("live-stop-{}", std::process::id()));
+    let words = format!(
+        "/review {}",
+        script(json!([{ "text": "stopping soon", "tool": "shell",
+        "args": { "command": format!("sleep 4; touch {}", mark.display()) } }]))
+    );
+    let stop = async {
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        m.acp.cancel_prompt(&m.agent, m.sid.clone()).await.unwrap();
+    };
+    let (reason, ()) = tokio::join!(m.turn(&words), stop);
+    assert_eq!(reason, StopReason::Cancelled);
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert!(!mark.exists(), "the command went on after stop");
+    assert_eq!(
+        m.turn(&script(json!([{ "text": "after stop" }]))).await,
+        StopReason::EndTurn
+    );
+    assert!(m.said().concat().contains("after stop"));
+    println!("stop works and the chat goes on");
+    let _ = m.acp.kill(&m.agent).await;
+
+    let (m, _) = live(SubagentSessions::Orchestrated).await;
+    assert_eq!(
+        m.turn(&launch(json!([{ "delay": 1500, "text": "kid done" }])))
+            .await,
+        StopReason::EndTurn
+    );
+    println!("run said: {:?}", m.said().concat());
+    assert!(m.said().concat().contains("FOLLOW-UP"));
+    assert!(!m.said().concat().contains("kid done"));
+    let _ = m.acp.kill(&m.agent).await;
 }

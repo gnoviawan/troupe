@@ -254,8 +254,8 @@ impl Turns {
         out.host.extend(stop.reply);
         for frame in stop.queued {
             let method = text(&frame, "method").unwrap_or_default().to_string();
-            out.agent
-                .extend(self.take(ctx, out, &method, session, frame));
+            let next = self.take(ctx, out, &method, session, frame);
+            out.agent.extend(next);
         }
     }
 }

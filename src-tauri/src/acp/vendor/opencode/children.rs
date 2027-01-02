@@ -162,7 +162,7 @@ impl Stage for Children {
 
     fn replied(
         &mut self,
-        ctx: &mut Ctx,
+        _ctx: &mut Ctx,
         out: &mut Out,
         asked: &Asked,
         frame: Value,
