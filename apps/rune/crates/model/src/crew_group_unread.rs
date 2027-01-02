@@ -90,7 +90,7 @@ impl NewPart {
         let holds = |item: &Item<'_>| match item {
             Item::Turn(turn) => reading.asked(&turn.id).any(|turn| self.has(turn)),
             Item::Chain { turns, .. } => turns.iter().any(|turn| self.has(turn)),
-            Item::Message(_) | Item::Deciding(_) | Item::Stopped(_) => false,
+            Item::Message(_) | Item::AtWork(_) | Item::Stopped(_) => false,
         };
         let first = reading.items.iter().position(stands).or_else(|| reading.items.iter().position(holds))?;
         let asks = |at: &usize| matches!(&reading.items[*at], Item::Message(message) if message.routine.is_some() && message.rev > self.after);
