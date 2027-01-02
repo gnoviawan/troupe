@@ -1,0 +1,15 @@
+# Deletes the chat whose Home row starts with MATCH (a regex): a long press on the row, Delete
+# chat, then the confirm. Ends on Home once the row is gone.
+appId: ${APP_ID}
+---
+- longPressOn: "(?s).*${MATCH}, .*"
+- tapOn: "Delete chat"
+- extendedWaitUntil:
+    visible: "Delete .*\\?"
+    timeout: 5000
+# Its buttons take no tap while the sheet comes up.
+- waitForAnimationToEnd
+- tapOn: "Delete chat"
+- extendedWaitUntil:
+    notVisible: "(?s).*${MATCH}, .*"
+    timeout: 15000

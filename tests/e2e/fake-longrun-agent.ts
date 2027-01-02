@@ -22,6 +22,15 @@
  * - CHUNK_CHARS (default 200): text length per chunk.
  * - WIRE_LOG: when set, every inbound line is appended to that file (via
  *   stderr-style fs append; useful for debugging protocol mismatches).
+ * - START_PLAN_FILE (Android send-feedback suite): a JSON file read at each
+ *   `initialize`, `{"delayMs": 5000, "fail": false}`. The answer waits that
+ *   long, then is an error when `fail` is set. No file: answer at once.
+ *   `"steer": true` makes the agent say it takes messages into a running turn
+ *   (`_session/steering`); a steered message is answered with `[STEERED] <text>`.
+ *   `"models": "composer"` gives sessions in any folder the composer fixture
+ *   below, and `"models": "own-settings"` a model list where each model has
+ *   settings of its own: none, an effort, or another effort with two switches.
+ *   It is read as each session opens.
  *
  * Prompt markers (crash-recovery suite): `[DURATION:n]` overrides the turn
  * length for that prompt, and `[CRASH]`/`[CRASH:<seconds>]` makes the agent
@@ -48,6 +57,23 @@
  * external markdown link (link-safety confirm), an inline image (lightbox)
  * and a subagent tool call (details dialog) — then ends it at once.
  *
+ * `[READ]` (Android reading suite): one markdown reply with a heading, a
+ * code block whose fence names its file, a table of numbers, a run of four
+ * inline `data:` images, a path in inline code and a long bare URL on its
+ * own line, then ends the turn at once.
+ *
+ * `[CARD]` (Android cards suite): one reply with an `openui` fence between two
+ * lines of prose, whose segments change its sums and whose button sends a
+ * `[REPLY:40]` message, then ends the turn at once.
+ *
+ * `[CARD:REPORT]` (Android cards-charts suite): one reply with a card of charts and a
+ * tilted label, and one of the standard list whose follow-up sends a `[REPLY:40]`
+ * message, then ends the turn at once.
+ *
+ * `[CARD:TOOLS]` (Android card-tools suite): one reply whose card reads a tool
+ * of the project, shows two formulas and holds an `HtmlView` page that says
+ * what it could not reach, then ends the turn at once.
+ *
  * `[REPLY:<chars>]` (chat-minimize-gap suite): answers with one reply of
  * `<chars>` characters of wrapping prose, then ends the turn at once. The
  * reply closes with `Replied to: <prompt text>` so a spec can tell turns apart.
@@ -61,7 +87,8 @@
  * Composer fixture (mobile-composer-row suite, additive): a `session/new`
  * whose cwd contains `composer-row-e2e` advertises two modes plus a model and
  * a thought-level config option (so the composer toolbar has every chip), and
- * answers `session/set_config_option` for them. A `[USAGE]` prompt marker
+ * answers `session/set_config_option` for them. A `session/load` there answers
+ * the same defaults, as an agent that starts again does. A `[USAGE]` prompt marker
  * reports a baseline and a grown context-window snapshot (with a reported
  * cost) so the context ring appears. Any other cwd or prompt behaves as before.
  *
@@ -71,11 +98,18 @@
  *   tool calls (src/auth.ts +10, src/session.ts +4, src/token.ts +3 -2:
  *   +17 -2 in total): the content of the chat dock's plan bar and the
  *   status pill's changed files.
+ * - `[WRITE]` with `[DOCK]` also writes each edit's new text under the
+ *   session's cwd, as a real agent would, so git lists the files (the Android
+ *   Changes list reads `/git/status`). Without it nothing touches the disk.
  * - `[ASK:permission]`, `[ASK:permission-none]` (a request with no
  *   options), `[ASK:question]` or `[ASK:elicitation]` sends the matching
  *   agent-to-client request. When the client answers, the agent streams one
  *   chunk `[ANSWERED <kind> <outcome>]` (outcome: the chosen optionId, the
- *   chosen values, the elicitation action, or `cancelled`).
+ *   chosen values, the elicitation action, or `cancelled`). `[ASK:plan]` is a
+ *   permission request to leave plan mode, with a six-step plan as its input.
+ *
+ * `[QUIET]` with `[DURATION:n]` (Android steer flow): the turn stays open and
+ * writes nothing by itself, so a message steered into it stays on the screen.
  *
  * Mobile approval edge states suite (additive): every `[ASK:<kind>]` accepts
  * an optional delay, `[ASK:<kind>:<seconds>]`, so the request can reach a chat
@@ -94,6 +128,33 @@
  * - With it (Claude 0.78 native form): `subagent_spawned` on the chat, the
  *   subagents' traffic under their own session ids, and a
  *   `subagent_state_update` when each one ends (the first at about 45 %).
+ * With `[DOCK]` too, the dock content goes out first (the Android dead-ui flow
+ * opens a changed file's diff and a subagent from the same turn).
+ *
+ * `[COMMANDS]` (Android composer menus suite): the agent lists its slash
+ * commands with one ACP `available_commands_update` (review, compact, init;
+ * init takes an input hint), streams one chunk `Commands listed.` and ends the
+ * turn at once. The host relays it as `commands_update` and keeps the list on
+ * the session, so the composer's `/` menu shows them.
+ *
+ * `[CONNECTORS]` (Android connectors suite): one line that names the MCP
+ * servers of the session's last `session/new`, `session/load` or
+ * `session/resume`, without the host's own `troupe`, each with its transport
+ * and the names of its variables, then the turn ends at once.
+ *
+ * `[INSTALL]` (Android install suite): the agent calls the host's `mcp_install`
+ * with one pasted stdio server, "E2E notes", and the turn waits for the
+ * client's answer. Then it streams `[ANSWERED install <outcome>]` (`installed`,
+ * `already_exists`, `declined`, ...) and ends.
+ *
+ * Android chat-states suite (additive):
+ * - `[MD]` answers with one markdown reply (headings, a nested list, inline
+ *   code, a code block, a table, a quote and a long bare URL) and ends the turn.
+ * - `[FAIL]` fails the prompt with a JSON-RPC error, as an overloaded provider.
+ * - `[THINK]` streams one thought chunk, then a short reply 6 s later.
+ * - `[CONTROLS]` sends the composer fixture's model and thought-level options
+ *   (`config_option_update`) before the turn runs, so the host holds them for
+ *   a chat made on another device.
  *
  * `[BG_TAIL:<seconds>]` with `[SUBAGENTS]`: the RFD subagent form (Claude
  * 0.90+), sent whether or not the host advertised the capability (the host
@@ -138,7 +199,8 @@
 
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { appendFileSync, unlinkSync } from 'node:fs'
+import { appendFileSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
+import { dirname, isAbsolute, join } from 'node:path'
 
 type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue }
 interface JsonRpcMessage {
@@ -167,6 +229,21 @@ const wireLog = (line: string): void => {
     appendFileSync(WIRE_LOG, `${line}\n`)
   } catch {
     /* best effort */
+  }
+}
+
+const START_PLAN_FILE = process.env.START_PLAN_FILE ?? ''
+function startPlan(): { delayMs: number; fail: boolean; steer: boolean; models?: string } {
+  try {
+    const plan = JSON.parse(readFileSync(START_PLAN_FILE, 'utf8'))
+    return {
+      delayMs: Number(plan.delayMs) || 0,
+      fail: plan.fail === true,
+      steer: plan.steer === true,
+      models: typeof plan.models === 'string' ? plan.models : undefined
+    }
+  } catch {
+    return { delayMs: 0, fail: false, steer: false }
   }
 }
 
@@ -199,6 +276,10 @@ interface InFlight {
   awaitingElicitation?: boolean
   /** `[SUBAGENTS]` turns run on their own timers, not the chunk clock. */
   scripted?: boolean
+  /** `[QUIET]`: no chunks on the clock. */
+  quiet?: boolean
+  /** `[TOOL_AT_END]`: the tool call that runs over the turn's last seconds. */
+  toolAtEnd?: { callId: string; started: boolean; status: 'completed' | 'failed' }
 }
 
 function promptText(prompt: JsonValue | undefined): string {
@@ -230,6 +311,26 @@ function durationSeconds(prompt: JsonValue | undefined): number | undefined {
   const match = /\[DURATION:(\d+(?:\.\d+)?)\]/.exec(promptText(prompt))
   return match ? Number(match[1]) : undefined
 }
+
+/**
+ * `[TOOL_AT_END]` marker (Android turn-duration lane, additive): a streamed turn
+ * starts an `execute` tool call TOOL_AT_END_LEAD_SEC before its end, completes
+ * it at the end, and its `[DONE …]` chunk opens a new reply bubble after the
+ * card. The turn's last item then starts at its end, so a client that measures
+ * "Worked for" from the prompt to the last item reads the whole turn.
+ * `[TOOL_AT_END:failed]` ends the call failed, the turn and its reply as usual.
+ */
+function toolAtEnd(prompt: JsonValue | undefined): InFlight['toolAtEnd'] {
+  const match = /\[TOOL_AT_END(:failed)?\]/.exec(promptText(prompt))
+  if (!match) return undefined
+  return {
+    callId: `tool-at-end-${randomUUID().slice(0, 6)}`,
+    started: false,
+    status: match[1] ? 'failed' : 'completed'
+  }
+}
+
+const TOOL_AT_END_LEAD_SEC = 2
 
 /** `[ELICIT]` marker: issue an `elicitation/create` request mid-turn. */
 function elicitationRequested(prompt: JsonValue | undefined): boolean {
@@ -304,6 +405,135 @@ function replyRichTurn(id: number | string | undefined, sessionId: string): void
   respond(id, { stopReason: 'end_turn' })
 }
 
+/** The `[READ]` turn: one reply with every block the Android reader draws, then `end_turn`. */
+function replyReadingTurn(id: number | string | undefined, sessionId: string): void {
+  const image = `data:image/png;base64,${TINY_PNG_BASE64}`
+  const md = [
+    '### Footer fix',
+    '',
+    'The footer is `position: fixed`, so short screens lose the form. I moved it into the page flow in `src/styles/login.css`.',
+    '',
+    '```css login.css',
+    '.footer {',
+    '  position: static;',
+    '  margin-top: auto;',
+    '}',
+    '```',
+    '',
+    '| Suite | Before | After |',
+    '| --- | --- | --- |',
+    '| visual | 41.2 s | 38.9 s |',
+    '| login | 6.4 s | 6.1 s |',
+    '',
+    `![Footer before](${image}) ![Footer after](${image}) ![Signup before](${image}) ![Signup after](${image})`,
+    '',
+    'Checked against:',
+    '',
+    'https://example.com/docs/a-very-long-path/that-keeps-going/footer-position-behaviour-on-short-screens.html#fixed'
+  ].join('\n')
+  notify('session/update', {
+    sessionId,
+    update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: md } }
+  })
+  respond(id, { stopReason: 'end_turn' })
+}
+
+/** The `[CARD]` turn: one reply that a client draws as a card, then `end_turn`. */
+function replyCardTurn(id: number | string | undefined, sessionId: string): void {
+  const md = [
+    'Two ways to spend the week:',
+    '',
+    '```openui',
+    '$plan = "coast"',
+    'nights = $plan == "coast" ? 6 : 4',
+    'root = Card([head, pick, days, sums, costs, go], null, 4)',
+    'head = Row([Title("A week in Java", "lg"), Spacer(), Badge("Dry season", "success")], 2, "center")',
+    'pick = SegmentedControl($plan, [{value: "coast", label: "Coast"}, {value: "hills", label: "Hills"}], true)',
+    'days = List(["Old town on foot", $plan == "coast" ? "Karimunjawa by ferry" : "Dieng by car"], "number")',
+    'sums = Grid([Card([Caption("Nights"), Title(nights + " nights", "xl")], "soft", 1, 3), Card([Caption("In all"), Title("$" + nights * 80, "xl")], "soft", 1, 3)], 2, 120, 3)',
+    'costs = Table(["What", "Where to book", "Each", "Sum"], [["Room", "Any site with free cancelling", 60, nights * 60], ["Food", "Along the way", 20, nights * 20]])',
+    'go = Row([Button("Plan this trip", @ToAssistant("[REPLY:40] Plan the " + $plan + " trip"), "solid"), Button("Start over", @Reset($plan), "ghost")], 2)',
+    '```',
+    '',
+    'Prices are from last month.'
+  ].join('\n')
+  notify('session/update', {
+    sessionId,
+    update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: md } }
+  })
+  respond(id, { stopReason: 'end_turn' })
+}
+
+/** The `[CARD:REPORT]` turn: one reply of two cards, then `end_turn`. */
+function replyReportTurn(id: number | string | undefined, sessionId: string): void {
+  const md = [
+    'The numbers of the week:',
+    '',
+    '```openui',
+    '$tilt = "45"',
+    'rows = [{day: "Mon", New: 12, Back: 8}, {day: "Tue", New: 30, Back: 12}, {day: "Wed", New: 22, Back: 18}, {day: "Thu", New: 41, Back: 20}, {day: "Fri", New: 38, Back: 31}]',
+    'root = Card([Title("Visitors", "lg"), Chart("bar", rows, "day", ["New", "Back"], "number", true, 200), Title("A block on a slope"), slope, SegmentedControl($tilt, [{value: "0", label: "Level"}, {value: "45", label: "Steep"}], true)], null, 4)',
+    'slope = Svg([Polygon("20,140 160,140 160,0", "surface", "border", 1), label], "0 0 200 160", "A slope of 45 degrees")',
+    'label = G([SvgText("Uphill pull", 0, 0, 14, "ink", "middle", "semibold")], "translate(80 70) rotate(-" + $tilt + ")")',
+    '```',
+    '',
+    'And as a report:',
+    '',
+    '```openui',
+    'root = Stack([Card([CardHeader("Failures", "This week"), Tabs([TabItem("a", "Tests", [failed]), TabItem("b", "Steps", [Steps([StepsItem("Sign in", "Then wait")])])]), Callout("warning", "One is still open", "The login test.")]), FollowUpBlock([FollowUpItem("[REPLY:40] Fix the login test")])])',
+    'failed = Table([Col("Test", ["login", "upload"]), Col("Runs", [3, 1], "number"), Col("State", [Tag("open", null, "sm", "danger"), Tag("fixed", null, "sm", "success")])])',
+    '```',
+    '',
+    'That is all of it.'
+  ].join('\n')
+  notify('session/update', {
+    sessionId,
+    update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: md } }
+  })
+  respond(id, { stopReason: 'end_turn' })
+}
+
+/** What the page of the `[CARD:TOOLS]` turn runs: each line it writes is one thing it was refused, or got. */
+const PROBING_PAGE = `<p id=o style="margin:8px"></p><p id=n style="margin:8px"></p><button id=b style="margin:8px;height:44px">Leave this page</button>
+<script>
+const out = []
+const say = (what, got) => { out.push(what + (got ? ' reached' : ' blocked')); o.textContent = out.sort().join(', ') }
+const reach = (what, f) => { try { say(what, f() !== null) } catch { say(what, false) } }
+reach('storage', () => localStorage.length)
+reach('cookies', () => document.cookie)
+reach('app', () => parent.document.body)
+reach('popup', () => window.open('https://example.com'))
+fetch('https://example.com', { mode: 'no-cors' }).then(() => say('network', true), () => say('network', false))
+fetch('file:///etc/hosts').then(() => say('files', true), () => say('files', false))
+addEventListener('message', (e) => { n.textContent = 'The card says ' + e.data.people })
+b.onclick = () => { location = 'https://example.com' }
+</script>`
+
+/** The `[CARD:TOOLS]` turn: a card with a tool, formulas and a page of its own, then `end_turn`. */
+function replyCardToolsTurn(id: number | string | undefined, sessionId: string): void {
+  const md = [
+    'Your issues, and what a loan costs:',
+    '',
+    '```openui',
+    '$people = 2',
+    'issues = Query("mcp__tracker__list_issues", {state: "open"}, {rows: []})',
+    'root = Card([Title("Open issues"), Text(@Count(issues.rows) + " issues"), more, sum, loan, line, page], null, 4)',
+    'more = Button("One more person", @Set($people, $people + 1))',
+    'sum = Text("For " + $people + " people")',
+    'loan = Math("M = P \\\\frac{r(1+r)^n}{(1+r)^n - 1}")',
+    'line = Text("where $r$ is the monthly rate and $\\\\frac{r}{12}$ a part of it")',
+    `page = HtmlView(${JSON.stringify(PROBING_PAGE)}, null, "A page of its own", {people: $people})`,
+    '```',
+    '',
+    'That is all.'
+  ].join('\n')
+  notify('session/update', {
+    sessionId,
+    update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: md } }
+  })
+  respond(id, { stopReason: 'end_turn' })
+}
+
 /** Reply length (characters) when the prompt text carries a `[REPLY:n]` marker, else null. */
 function replyChars(prompt: JsonValue | undefined): number | null {
   const match = /\[REPLY:(\d+)\]/.exec(promptText(prompt))
@@ -374,6 +604,69 @@ const COMPOSER_CWD_MARKER = 'composer-row-e2e'
 
 type ComposerOptionValues = Record<string, string>
 const composerValuesBySession = new Map<string, ComposerOptionValues>()
+/** The sessions whose models each have settings of their own (START_PLAN_FILE). */
+const ownSettingsSessions = new Set<string>()
+
+/** Not the composer fixture's: a client remembers what each model was set to. */
+const OWN_SETTINGS_MODELS = [
+  { value: 'auto', name: 'Auto' },
+  { value: 'swift-2', name: 'Swift 2' },
+  { value: 'deep-3', name: 'Deep 3' }
+]
+
+function selectOption(
+  id: string,
+  name: string,
+  category: string | undefined,
+  value: string | undefined,
+  initial: string,
+  names: string[]
+): JsonValue {
+  const options = names.map((each) => ({ value: each.toLowerCase(), name: each }))
+  return {
+    id,
+    name,
+    ...(category ? { category } : {}),
+    type: 'select',
+    currentValue: options.some((each) => each.value === value) ? value! : initial,
+    options
+  }
+}
+
+/** Only the model's own settings, as agents list them: another model, another list. */
+function ownSettingsOptions(values: ComposerOptionValues): JsonValue[] {
+  const model = values.model ?? 'auto'
+  const list: JsonValue[] = [
+    {
+      id: 'model',
+      name: 'Model',
+      category: 'model',
+      type: 'select',
+      currentValue: model,
+      options: OWN_SETTINGS_MODELS
+    }
+  ]
+  const effort = (initial: string, names: string[]): JsonValue =>
+    selectOption('thought_level', 'Thinking', 'thought_level', values.thought_level, initial, names)
+  if (model === 'swift-2') list.push(effort('medium', ['Low', 'Medium', 'High']))
+  if (model === 'deep-3') {
+    list.push(
+      effort('high', ['High', 'Max']),
+      selectOption('speed', 'Speed', 'model_config', values.speed, 'standard', [
+        'Standard',
+        'Fast'
+      ]),
+      selectOption('ultracode', 'Ultracode', undefined, values.ultracode, 'off', ['Off', 'On'])
+    )
+  }
+  return list
+}
+
+function sessionConfigOptions(sessionId: string, values: ComposerOptionValues): JsonValue[] {
+  return ownSettingsSessions.has(sessionId)
+    ? ownSettingsOptions(values)
+    : composerConfigOptions(values)
+}
 
 function composerConfigOptions(values: ComposerOptionValues): JsonValue[] {
   return [
@@ -403,6 +696,30 @@ function composerConfigOptions(values: ComposerOptionValues): JsonValue[] {
   ]
 }
 
+/**
+ * The answer to a session that opens, new or again, on the agent's defaults: with models and modes in
+ * a composer folder or when the start plan gives them, else null.
+ */
+function composerSession(sessionId: string, cwd: string): JsonValue | null {
+  const { models } = startPlan()
+  if (!models && !cwd.includes(COMPOSER_CWD_MARKER)) return null
+  if (models === 'own-settings') ownSettingsSessions.add(sessionId)
+  else ownSettingsSessions.delete(sessionId)
+  composerValuesBySession.set(sessionId, {})
+  return {
+    sessionId,
+    modes: {
+      currentModeId: 'default',
+      availableModes: [
+        { id: 'default', name: 'Default' },
+        { id: 'plan', name: 'Plan' }
+      ]
+    },
+    models: [],
+    configOptions: sessionConfigOptions(sessionId, {})
+  }
+}
+
 /** Report a baseline then a grown context window, so the ring clears its 1% floor. */
 function reportUsage(sessionId: string): void {
   const update = (used: number, extra: Record<string, JsonValue> = {}): void =>
@@ -414,10 +731,16 @@ function reportUsage(sessionId: string): void {
   update(70_000, { cost: { amount: 0.0421, currency: 'USD' } })
 }
 
-type AskKind = 'permission' | 'permission-none' | 'question' | 'elicitation' | 'elicitation-boolean'
+type AskKind =
+  | 'permission'
+  | 'permission-none'
+  | 'plan'
+  | 'question'
+  | 'elicitation'
+  | 'elicitation-boolean'
 
 const ASK_MARKER =
-  /\[ASK:(permission-none|permission|question|elicitation-boolean|elicitation)(?::(\d+(?:\.\d+)?))?\]/
+  /\[ASK:(permission-none|permission|plan|question|elicitation-boolean|elicitation)(?::(\d+(?:\.\d+)?))?\]/
 
 /** The agent-to-client request an `[ASK:<kind>]` marker asks for, else null. */
 function askKind(prompt: JsonValue | undefined): AskKind | null {
@@ -434,6 +757,19 @@ function askDelaySeconds(prompt: JsonValue | undefined): number {
 /** Outstanding agent-to-client requests, keyed by the id this agent minted. */
 const pendingAsks = new Map<string, { sessionId: string; kind: AskKind }>()
 let nextAskId = 1
+
+const PLAN_TEXT = [
+  '# Rate limit the upload route',
+  '',
+  '1. Add a token bucket per user',
+  '2. Return 429 with a retry time',
+  '3. Read the limit from the config',
+  '4. Cover the burst case in tests',
+  '5. Count requests without a user by address',
+  '6. Write one line in the changelog',
+  '',
+  'Nothing else in the route changes.'
+].join('\n')
 
 function ask(sessionId: string, kind: AskKind): void {
   const id = `fake-ask-${nextAskId++}`
@@ -460,6 +796,25 @@ function ask(sessionId: string, kind: AskKind): void {
                 { optionId: 'allow-always', name: 'Always allow', kind: 'allow_always' },
                 { optionId: 'allow-once', name: 'Allow once', kind: 'allow_once' }
               ]
+      })
+      break
+    case 'plan':
+      // A request to leave plan mode as claude-agent-acp 0.120.1 sends it: the plan is the tool's input.
+      send('session/request_permission', {
+        sessionId,
+        toolCall: {
+          toolCallId: `fake-perm-${id}`,
+          title: 'Ready to code?',
+          kind: 'switch_mode',
+          status: 'pending',
+          rawInput: { plan: PLAN_TEXT }
+        },
+        options: [
+          { optionId: 'exit-plan-auto', name: 'Yes, and use auto mode', kind: 'allow_always' },
+          { optionId: 'exit-plan-bypass', name: 'Yes, and bypass permissions', kind: 'allow_always' },
+          { optionId: 'exit-plan-default', name: 'Yes, manually approve edits', kind: 'allow_once' },
+          { optionId: 'reject', name: 'No, keep planning', kind: 'reject_once' }
+        ]
       })
       break
     case 'question':
@@ -539,7 +894,7 @@ function onAskAnswered(
 }
 
 /** `[DOCK]`: the plan and changed-files content of the mobile chat dock. */
-function pushDock(sessionId: string): void {
+function pushDock(sessionId: string, write = false): void {
   notify('session/update', {
     sessionId,
     update: {
@@ -564,7 +919,13 @@ function pushDock(sessionId: string): void {
       newText: 'keep\nnew1\nnew2\nnew3\nend'
     }
   ]
+  const cwd = cwdBySession.get(sessionId)
   edits.forEach((edit, i) => {
+    if (write && cwd) {
+      const file = join(cwd, edit.path)
+      mkdirSync(dirname(file), { recursive: true })
+      writeFileSync(file, `${edit.newText}\n`)
+    }
     notify('session/update', {
       sessionId,
       update: {
@@ -577,6 +938,98 @@ function pushDock(sessionId: string): void {
         content: [{ type: 'diff', path: edit.path, oldText: edit.oldText, newText: edit.newText }]
       }
     })
+  })
+}
+
+/** `[COMMANDS]`: the agent's slash commands, then the turn ends. */
+function replyCommandsTurn(id: number | string | undefined, sessionId: string): void {
+  const update = (body: JsonValue): void => notify('session/update', { sessionId, update: body })
+  update({
+    sessionUpdate: 'available_commands_update',
+    availableCommands: [
+      { name: 'review', description: 'Review the changes so far' },
+      { name: 'compact', description: 'Shorten the chat to save context' },
+      {
+        name: 'init',
+        description: 'Write AGENTS.md for this project',
+        input: { hint: 'what to focus on' }
+      }
+    ]
+  })
+  update({
+    sessionUpdate: 'agent_message_chunk',
+    content: { type: 'text', text: 'Commands listed.' }
+  })
+  respond(id, { stopReason: 'end_turn' })
+}
+
+/** `[MD]`: one markdown reply with every block the chat renders, then `end_turn`. */
+function replyMarkdownTurn(id: number | string | undefined, sessionId: string): void {
+  const md = [
+    '## Summary of the change',
+    '',
+    'I updated the **session refresh** so it retries once with `backoffMs = 250` before failing.',
+    '',
+    '### What changed',
+    '',
+    '1. `src/session.ts` now owns the retry.',
+    '2. `src/token.ts` drops the duplicate expiry check.',
+    '   - nested bullet with *emphasis*',
+    '   - another nested bullet',
+    '3. Tests cover both paths.',
+    '',
+    '```ts',
+    'export async function refresh(token: Token): Promise<Session> {',
+    '  const next = await fetchSession(token, { retries: 1, backoffMs: 250 })',
+    '  return next ?? fail("session refresh failed")',
+    '}',
+    '```',
+    '',
+    '| File | Added | Removed |',
+    '| --- | ---: | ---: |',
+    '| src/auth.ts | 10 | 0 |',
+    '| src/session.ts | 4 | 0 |',
+    '| src/token.ts | 3 | 2 |',
+    '',
+    '> Note: the old path stays behind a flag for one release.',
+    '',
+    'Docs: https://github.com/troupe-e2e/alpha-app/blob/main/docs/a-very-long-path/that-keeps-going/session-refresh-retry-behaviour.md#retry-once'
+  ].join('\n')
+  notify('session/update', {
+    sessionId,
+    update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: md } }
+  })
+  respond(id, { stopReason: 'end_turn' })
+}
+
+/** `[THINK]`: a thought chunk, a reply after THINK_MS, then `end_turn`. */
+const THINK_MS = 6000
+
+function replyThinkingTurn(id: number | string | undefined, sessionId: string): void {
+  const update = (body: JsonValue): void => notify('session/update', { sessionId, update: body })
+  update({
+    sessionUpdate: 'agent_thought_chunk',
+    content: { type: 'text', text: 'Checking where the session refresh retries before I answer.' }
+  })
+  setTimeout(() => {
+    update({
+      sessionUpdate: 'agent_message_chunk',
+      content: { type: 'text', text: 'Thought it through.' }
+    })
+    respond(id, { stopReason: 'end_turn' })
+  }, THINK_MS)
+}
+
+/** `[CONTROLS]`: the composer fixture's model and thought-level options, sent mid-session. */
+function pushControls(sessionId: string): void {
+  const values = composerValuesBySession.get(sessionId) ?? {}
+  composerValuesBySession.set(sessionId, values)
+  notify('session/update', {
+    sessionId,
+    update: {
+      sessionUpdate: 'config_option_update',
+      configOptions: sessionConfigOptions(sessionId, values)
+    }
   })
 }
 
@@ -801,6 +1254,47 @@ interface StdioMcpConfig {
  */
 const troupeMcpBySession = new Map<string, StdioMcpConfig>()
 
+/** Each session's cwd from `session/new` / `session/load`, where `[WRITE]` writes. */
+const cwdBySession = new Map<string, string>()
+
+function rememberCwd(sid: string, p: Record<string, JsonValue>): void {
+  const cwd = typeof p.cwd === 'string' ? p.cwd : ''
+  if (isAbsolute(cwd)) cwdBySession.set(sid, cwd)
+}
+
+/** What `[CONNECTORS]` says about each session. */
+const connectorsBySession = new Map<string, string>()
+
+/** Never a value: the chat's reply lands in screenshots. */
+function rememberConnectors(sid: string, params: Record<string, JsonValue>): void {
+  const servers = (Array.isArray(params.mcpServers) ? params.mcpServers : []) as {
+    name?: string
+    type?: string
+    env?: { name: string }[]
+  }[]
+  const listed = servers
+    .filter((server) => server.name !== 'troupe')
+    .map((server) =>
+      [server.name, server.type ?? 'stdio', ...(server.env ?? []).map((v) => v.name)].join(' ')
+    )
+  connectorsBySession.set(sid, listed.join(', ') || 'none')
+}
+
+/** `[CONNECTORS]`: what the session was started with, then the turn ends. */
+function replyConnectorsTurn(id: number | string | undefined, sessionId: string): void {
+  notify('session/update', {
+    sessionId,
+    update: {
+      sessionUpdate: 'agent_message_chunk',
+      content: {
+        type: 'text',
+        text: `Connectors here: ${connectorsBySession.get(sessionId) ?? 'unknown'}.`
+      }
+    }
+  })
+  respond(id, { stopReason: 'end_turn' })
+}
+
 /** The `troupe` stdio entry of a `mcpServers` param list, else null. */
 function troupeMcpConfig(params: Record<string, JsonValue>): StdioMcpConfig | null {
   const list = params.mcpServers
@@ -901,6 +1395,10 @@ function callTroupeMcp(
 const BG_SHELL_MARKER = /\[BG_SHELL:(\d+(?:\.\d+)?)\]/
 const BG_OPEN_MARKER = /\[BG_OPEN:(\d+(?:\.\d+)?)\]/
 const UNPROMPTED_MARKER = /\[UNPROMPTED:(\d+(?:\.\d+)?)\]/
+const INSTALL_MARKER = '[INSTALL]'
+const INSTALL_SOURCE = JSON.stringify({
+  mcpServers: { 'E2E notes': { command: 'node', args: ['/srv/e2e-notes/server.js', '--read-only'] } }
+})
 // The agent id stops at the first `:`, so ids with a `:` cannot be spawned.
 const SPAWN_HEAD = /\[SPAWN:([^\s:\]]+):/
 
@@ -1003,6 +1501,7 @@ function hasMarkerTurn(prompt: JsonValue | undefined): boolean {
     BG_SHELL_MARKER.test(text) ||
     BG_OPEN_MARKER.test(text) ||
     UNPROMPTED_MARKER.test(text) ||
+    text.includes(INSTALL_MARKER) ||
     parseSpawn(text) !== null
   )
 }
@@ -1113,6 +1612,21 @@ function runMarkerTurn(id: number | string, sessionId: string, text: string): vo
         Number(unpromptedSeconds) * 1000
       )
     }
+  }
+
+  if (ownText.includes(INSTALL_MARKER)) {
+    message('I need the E2E notes connector for this. ')
+    const server = troupeMcpBySession.get(sessionId)
+    const call = server
+      ? callTroupeMcp(server, 'mcp_install', { source: { kind: 'import', json: INSTALL_SOURCE } })
+      : Promise.resolve('no troupe stdio MCP server')
+    void call.then((result) => {
+      if (inFlightBySession.get(sessionId)?.id !== id) return
+      const outcome = /"outcome\\*":\s*\\*"(\w+)/.exec(JSON.stringify(result))?.[1]
+      message(`[ANSWERED install ${outcome ?? JSON.stringify(result)}]`)
+      endTurn()
+    })
+    return
   }
 
   if (spawn) {
@@ -1228,7 +1742,33 @@ function tick(): void {
       continue
     }
     const elapsed = (Date.now() - inFlight.startedAt) / 1000
-    if (elapsed >= (inFlight.durationSec ?? DURATION_SEC)) {
+    const turnSec = inFlight.durationSec ?? DURATION_SEC
+    const tool = inFlight.toolAtEnd
+    if (tool && !tool.started && elapsed >= turnSec - TOOL_AT_END_LEAD_SEC) {
+      tool.started = true
+      notify('session/update', {
+        sessionId: inFlight.sessionId,
+        update: {
+          sessionUpdate: 'tool_call',
+          toolCallId: tool.callId,
+          title: 'Run the e2e check',
+          kind: 'execute',
+          status: 'in_progress',
+          rawInput: { command: 'true', description: 'Run the e2e check' }
+        }
+      })
+    }
+    if (elapsed >= turnSec) {
+      if (tool?.started) {
+        notify('session/update', {
+          sessionId: inFlight.sessionId,
+          update: {
+            sessionUpdate: 'tool_call_update',
+            toolCallId: tool.callId,
+            status: tool.status
+          }
+        })
+      }
       notify('session/update', {
         sessionId: inFlight.sessionId,
         update: {
@@ -1243,6 +1783,8 @@ function tick(): void {
       inFlightBySession.delete(inFlight.sessionId)
       continue
     }
+    // The tool call holds the turn's last seconds: the next text is the `[DONE …]` reply.
+    if (tool?.started || inFlight.quiet) continue
     inFlight.chunks++
     const idx = inFlight.chunks
     notify('session/update', {
@@ -1300,14 +1842,22 @@ function handle(msg: JsonRpcMessage): void {
     case 'initialize': {
       const caps = p.clientCapabilities
       nativeSubagents = caps !== null && typeof caps === 'object' && 'subagents' in caps
-      respond(id, {
-        protocolVersion: 1,
-        // `loadSession` is a boolean on the wire — a string like 'persistent'
-        // deserializes as false and the host reports loadSession=false,
-        // which downgrades every reopen to read-only 'local'.
-        agentCapabilities: { loadSession: true, promptCapabilities: {} },
-        authMethods: []
-      })
+      const plan = startPlan()
+      setTimeout(() => {
+        if (plan.fail) {
+          respondError(id, -32603, 'the fake agent was told not to start')
+          return
+        }
+        respond(id, {
+          protocolVersion: 1,
+          // `loadSession` is a boolean on the wire — a string like 'persistent'
+          // deserializes as false and the host reports loadSession=false,
+          // which downgrades every reopen to read-only 'local'.
+          agentCapabilities: { loadSession: true, promptCapabilities: {} },
+          authMethods: [],
+          ...(plan.steer ? { _meta: { steering: { supported: true } } } : {})
+        })
+      }, plan.delayMs)
       break
     }
     case 'newSession':
@@ -1315,23 +1865,12 @@ function handle(msg: JsonRpcMessage): void {
       const sid = `sess-${randomUUID().slice(0, 8)}`
       const troupeMcp = troupeMcpConfig(p)
       if (troupeMcp) troupeMcpBySession.set(sid, troupeMcp)
-      if (String(p.cwd ?? '').includes(COMPOSER_CWD_MARKER)) {
-        composerValuesBySession.set(sid, {})
-        respond(id, {
-          sessionId: sid,
-          modes: {
-            currentModeId: 'default',
-            availableModes: [
-              { id: 'default', name: 'Default' },
-              { id: 'plan', name: 'Plan' }
-            ]
-          },
-          models: [],
-          configOptions: composerConfigOptions({})
-        })
-        break
-      }
-      respond(id, { sessionId: sid, modes: [], models: [] })
+      rememberCwd(sid, p)
+      rememberConnectors(sid, p)
+      respond(
+        id,
+        composerSession(sid, String(p.cwd ?? '')) ?? { sessionId: sid, modes: [], models: [] }
+      )
       break
     }
     case 'setSessionConfigOption':
@@ -1343,7 +1882,7 @@ function handle(msg: JsonRpcMessage): void {
         break
       }
       values[String(p.configId)] = String(p.value)
-      respond(id, { configOptions: composerConfigOptions(values) })
+      respond(id, { configOptions: sessionConfigOptions(sid, values) })
       break
     }
     case 'loadSession':
@@ -1355,7 +1894,12 @@ function handle(msg: JsonRpcMessage): void {
       const sid = String(p.sessionId ?? `sess-${randomUUID().slice(0, 8)}`)
       const troupeMcp = troupeMcpConfig(p)
       if (troupeMcp) troupeMcpBySession.set(sid, troupeMcp)
-      respond(id, { sessionId: sid, modes: [], models: [] })
+      rememberCwd(sid, p)
+      rememberConnectors(sid, p)
+      respond(
+        id,
+        composerSession(sid, String(p.cwd ?? '')) ?? { sessionId: sid, modes: [], models: [] }
+      )
       break
     }
     case 'prompt':
@@ -1371,8 +1915,45 @@ function handle(msg: JsonRpcMessage): void {
         void runHandOffs(id, sessionId, handOffs)
         return
       }
+      if (promptText(p.prompt).includes('[COMMANDS]')) {
+        replyCommandsTurn(id, sessionId)
+        return
+      }
+      if (promptText(p.prompt).includes('[CONNECTORS]')) {
+        replyConnectorsTurn(id, sessionId)
+        return
+      }
+      if (promptText(p.prompt).includes('[CONTROLS]')) pushControls(sessionId)
+      if (promptText(p.prompt).includes('[MD]')) {
+        replyMarkdownTurn(id, sessionId)
+        return
+      }
+      if (promptText(p.prompt).includes('[FAIL]')) {
+        respondError(id, -32603, 'Internal error: the model provider returned 529 overloaded')
+        return
+      }
+      if (promptText(p.prompt).includes('[THINK]')) {
+        replyThinkingTurn(id, sessionId)
+        return
+      }
       if (/\[RICH\]/.test(promptText(p.prompt))) {
         replyRichTurn(id, sessionId)
+        return
+      }
+      if (promptText(p.prompt).includes('[READ]')) {
+        replyReadingTurn(id, sessionId)
+        return
+      }
+      if (promptText(p.prompt).includes('[CARD:TOOLS]')) {
+        replyCardToolsTurn(id, sessionId)
+        return
+      }
+      if (promptText(p.prompt).includes('[CARD]')) {
+        replyCardTurn(id, sessionId)
+        return
+      }
+      if (promptText(p.prompt).includes('[CARD:REPORT]')) {
+        replyReportTurn(id, sessionId)
         return
       }
       const chars = replyChars(p.prompt)
@@ -1382,6 +1963,8 @@ function handle(msg: JsonRpcMessage): void {
       }
       const subagentSec = subagentSeconds(p.prompt)
       if (subagentSec !== null && id !== undefined) {
+        if (promptText(p.prompt).includes('[DOCK]'))
+          pushDock(sessionId, promptText(p.prompt).includes('[WRITE]'))
         runSubagentTurn(id, sessionId, subagentSec, backgroundTailSeconds(p.prompt))
         return
       }
@@ -1396,7 +1979,9 @@ function handle(msg: JsonRpcMessage): void {
         startedAt: Date.now(),
         chunks: 0,
         durationSec: durationSeconds(p.prompt),
-        awaitingElicitation: elicit
+        awaitingElicitation: elicit,
+        quiet: promptText(p.prompt).includes('[QUIET]'),
+        toolAtEnd: toolAtEnd(p.prompt)
       })
       if (elicit) {
         // Session-scoped form elicitation on the Devin wire: `sessionId`
@@ -1435,7 +2020,8 @@ function handle(msg: JsonRpcMessage): void {
         // observes a dead child with an in-flight turn, same as a real crash.
         setTimeout(() => process.exit(1), Math.max(0, crashAfterSec * 1000))
       }
-      if (promptText(p.prompt).includes('[DOCK]')) pushDock(sessionId)
+      if (promptText(p.prompt).includes('[DOCK]'))
+        pushDock(sessionId, promptText(p.prompt).includes('[WRITE]'))
       const asked = askKind(p.prompt)
       if (asked) {
         const askDelaySec = askDelaySeconds(p.prompt)
@@ -1448,6 +2034,22 @@ function handle(msg: JsonRpcMessage): void {
           }, askDelaySec * 1000)
         }
       }
+      break
+    }
+    case '_session/steering': {
+      const sessionId = String(p.sessionId ?? 'unknown')
+      if (!inFlightBySession.has(sessionId)) {
+        respond(id, { outcome: 'promptRequired', reason: 'noRunningTurn' })
+        break
+      }
+      respond(id, { outcome: 'injected' })
+      notify('session/update', {
+        sessionId,
+        update: {
+          sessionUpdate: 'agent_message_chunk',
+          content: { type: 'text', text: `[STEERED] ${promptText(p.prompt)}` }
+        }
+      })
       break
     }
     case 'cancel':

@@ -1,0 +1,184 @@
+# Q1: one composer, on Home, where every chat starts. The host's newest Fake Longrun chat ran on a model with an
+# effort, so the model chip names both before a chat starts.
+# Pass at rest: one line (one-home-rest.png); a tap opens it (one-home-chips.png), and Back closes it
+# with the draft still in the line (one-home-closed.png).
+# Pass on Home: `/` lists the models above the keyboard and a pick
+# changes the chip (one-home-slash.png); `@guide` finds the file and a tap picks it
+# (one-home-mention.png) as a highlighted pill (one-home-picked.png).
+# Pass from Files: "Mention in chat" opens Home's composer with the file in it (one-from-files.png), and
+# Back returns to the file.
+# Pass in a quick chat: `@` says there is no project folder (one-new-no-project.png), and a project
+# picked from there answers the same `@guide` (one-new-picked-project.png).
+# Video Q1-review.mp4 covers the whole flow.
+appId: ${APP_ID}
+---
+- runFlow: common/workspace.yaml
+# Asked in the project's own folder too, the agent offers the same models.
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /agent/start?models=composer
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /chats/create?prompt=%5BCONTROLS%5D%20%5BREPLY%3A8%5D%20Q1%20last%20chat&subdir=composer-row-e2e
+- extendedWaitUntil:
+    visible: "(?s).*Q1 last chat, .*"
+    timeout: 30000
+- runFlow:
+    file: common/show.yaml
+    env:
+      WHAT: alpha-app
+- extendedWaitUntil:
+    visible: "New task in alpha-app.*"
+    timeout: 15000
+- runFlow: common/home-agent.yaml
+- startRecording: Q1-review
+- takeScreenshot: one-home-rest
+- tapOn: "Start a task"
+- extendedWaitUntil:
+    visible: "Model, (Opus|Sonnet) 5\\.5, Fake Longrun"
+    timeout: 15000
+- assertVisible: "Effort, .+"
+- assertVisible: "Project alpha-app, change"
+- assertVisible: "Branch main, .*"
+- takeScreenshot: one-home-chips
+- inputText: "Half a thought"
+- hideKeyboard
+- extendedWaitUntil:
+    notVisible: "Project alpha-app, change"
+    timeout: 5000
+- assertVisible: "Half a thought"
+- takeScreenshot: one-home-closed
+- tapOn: "Start a task"
+- eraseText: 20
+- inputText: "/"
+- extendedWaitUntil:
+    visible: "Sonnet 5\\.5.*"
+    timeout: 10000
+- takeScreenshot: one-home-slash
+- eraseText: 5
+- inputText: "/sonnet"
+# The chip keeps saying Opus, so the filter is proven by an effort row going.
+- extendedWaitUntil:
+    notVisible: "Low"
+    timeout: 10000
+- tapOn: "Sonnet 5\\.5(, current)?"
+- extendedWaitUntil:
+    visible: "Model, Sonnet 5\\.5, Fake Longrun"
+    timeout: 10000
+- inputText: "Read @guide"
+- extendedWaitUntil:
+    visible: "Mention docs/guide.md"
+    timeout: 15000
+- takeScreenshot: one-home-mention
+- tapOn: "Mention docs/guide.md"
+# The field draws the file as a pill: a no-break space holds the glyph before its name.
+- extendedWaitUntil:
+    visible:
+      text: "(?s)Read .guide\\.md ?"
+      focused: true
+    timeout: 10000
+- takeScreenshot: one-home-picked
+- eraseText: 60
+
+- hideKeyboard
+- extendedWaitUntil:
+    notVisible: "Project alpha-app, change"
+    timeout: 5000
+
+- tapOn: "Files"
+# With changes in the project the tab opens on them. A second visit finds the file still open.
+- extendedWaitUntil:
+    visible: "README.md, file.*|\\d+ of \\d+ in the commit|Mention in chat"
+    timeout: 30000
+- runFlow:
+    when:
+      visible: "\\d+ of \\d+ in the commit"
+    commands:
+      - tapOn: "All files"
+      - extendedWaitUntil:
+          visible: "README.md, file.*"
+          timeout: 15000
+- runFlow:
+    when:
+      visible: "README.md, file.*"
+    commands:
+      - tapOn: "README.md, file.*"
+- extendedWaitUntil:
+    visible: "Mention in chat"
+    timeout: 15000
+- tapOn: "Mention in chat"
+# A no-break space holds the pill's glyph before the file's name.
+- extendedWaitUntil:
+    visible:
+      text: "(?s).README\\.md ?"
+      focused: true
+    timeout: 10000
+- assertVisible: "Project alpha-app, change"
+- takeScreenshot: one-from-files
+- eraseText: 30
+- hideKeyboard
+- extendedWaitUntil:
+    notVisible: "Project alpha-app, change"
+    timeout: 5000
+- pressKey: back
+- extendedWaitUntil:
+    visible: "Mention in chat"
+    timeout: 10000
+- pressKey: back
+- tapOn: "Chats.*"
+- extendedWaitUntil:
+    visible: "Search chats"
+    timeout: 10000
+
+- runFlow: common/open-composer.yaml
+# A quick chat has no folder: `@` says so and offers a project, and then it searches there.
+- tapOn: "Project alpha-app.*"
+- extendedWaitUntil:
+    visible: "beta-service"
+    timeout: 10000
+- tapOn:
+    text: "Quick chat"
+    below: "Start in"
+- extendedWaitUntil:
+    visible: "Quick chat, no project, change"
+    timeout: 10000
+- tapOn: "Start a task"
+- inputText: "Read @guide"
+- extendedWaitUntil:
+    visible: "No project folder to search"
+    timeout: 10000
+- takeScreenshot: one-new-no-project
+- tapOn: "Pick a project"
+- extendedWaitUntil:
+    visible: "beta-service"
+    timeout: 10000
+- tapOn:
+    text: "alpha-app"
+    below: "Start in"
+- extendedWaitUntil:
+    visible: "Mention docs/guide.md"
+    timeout: 15000
+- takeScreenshot: one-new-picked-project
+- stopRecording
+# What stays here waits in alpha-app's composer as its draft, and the project sheet took the focus.
+- tapOn: "Start a task"
+- eraseText: 30
+- extendedWaitUntil:
+    visible: "New task in alpha-app"
+    timeout: 5000
+- hideKeyboard
+- runFlow: common/home.yaml
+- runFlow:
+    file: common/show.yaml
+    env:
+      WHAT: All chats
+- runFlow:
+    file: common/delete-chat.yaml
+    env:
+      MATCH: Q1 last chat
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /agent/start

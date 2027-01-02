@@ -1,0 +1,16 @@
+# On Settings: Appearance > THEME (System, Light or Dark). The sheet closes with the pick.
+appId: ${APP_ID}
+---
+- scrollUntilVisible:
+    element: "Appearance.*"
+    direction: DOWN
+- tapOn: "Appearance.*"
+- extendedWaitUntil:
+    visible: "(?s).*Same as the phone.*"
+    timeout: 10000
+- waitForAnimationToEnd
+- tapOn: "${THEME}.*"
+- extendedWaitUntil:
+    notVisible: "(?s).*Same as the phone.*"
+    timeout: 5000
+- waitForAnimationToEnd

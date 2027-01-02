@@ -1,0 +1,24 @@
+# Home > the fixture's seeded chat in alpha-app, then a clean composer (a turn left running
+# by an earlier flow is cancelled). The row is picked by its merged description ("<title>,
+# <status>, <project>, <time>"): the chat's top bar and the screen reader's announcement
+# hold the plain title.
+appId: ${APP_ID}
+---
+- runFlow: home.yaml
+- extendedWaitUntil:
+    visible: "(?s).*Seeded chat from the fixture, .*"
+    timeout: 30000
+- tapOn: "(?s).*Seeded chat from the fixture, .*"
+- waitForAnimationToEnd
+- extendedWaitUntil:
+    visible: "(?s).*Replied to:.*Seeded chat from the fixture.*|Cancel turn|Chat menu"
+    timeout: 30000
+- assertVisible: "Chat menu"
+- runFlow:
+    when:
+      visible: "Cancel turn"
+    commands:
+      - tapOn: "Cancel turn"
+      - extendedWaitUntil:
+          notVisible: "Cancel turn"
+          timeout: 30000

@@ -1,0 +1,26 @@
+# Lane 6: answer a permission request. Pass: the agent continues with the answer (permission.png).
+appId: ${APP_ID}
+---
+- runFlow: common/workspace.yaml
+- runFlow: common/open-seeded-chat.yaml
+- runFlow:
+    file: common/send.yaml
+    env:
+      PROMPT: "[ASK:permission][DURATION:40] lane six needs a permission"
+- extendedWaitUntil:
+    visible: "Allow once"
+    timeout: 30000
+- takeScreenshot: permission-asked
+- tapOn: "Allow once"
+- extendedWaitUntil:
+    visible: "(?s).*ANSWERED permission allow-once.*"
+    timeout: 30000
+- takeScreenshot: permission
+- runFlow:
+    when:
+      visible: "Cancel turn"
+    commands:
+      - tapOn: "Cancel turn"
+      - extendedWaitUntil:
+          notVisible: "Cancel turn"
+          timeout: 30000

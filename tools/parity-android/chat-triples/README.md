@@ -1,0 +1,3 @@
+`triples.sh` builds one "mockup | Android | PWA" comparison image per chat state in `states.tsv` (a missing source becomes a labelled blank panel) plus `index.tsv` of the sources used.
+Run `./triples.sh <run-id> [--out DIR] [--pwa DIR] [--mockup DIR] [--states a,b,c] [--video]` with `gh` (authenticated for gnoviawan/troupe) and `ffmpeg` on PATH; it writes `<out>/<state>.png` and deletes its downloads.
+Android shots come from that Android E2E run's `android-e2e-screenshots` artifact (`--video` adds `chat-states/*.mp4` from `android-e2e-logs`), mockups from `../mockup` then the local `_bmad-output/ux-mobile-android/mockup/shots`, and PWA captures from `/root/mobile-research/chat-audit/pwa`.

@@ -1,0 +1,28 @@
+# On Home: puts the fixture's agent on the composer, since the first ready agent on the host is a
+# registry one with no chats. The open composer's model chip reads "Model, <model>, <agent>" beside
+# its effort, "<model>. <agent>" without one, and "Default model" for an agent whose model is not known yet. Leaves the composer closed.
+appId: ${APP_ID}
+---
+- tapOn: "Start a task"
+- extendedWaitUntil:
+    visible: "Default model\\. .*|(?s)(Model, .+,|.+\\.) Fake Longrun"
+    timeout: 30000
+- runFlow:
+    when:
+      notVisible: "(?s)(Model, .+,|.+\\.) Fake Longrun"
+    commands:
+      - tapOn: "Default model\\. .*"
+      - extendedWaitUntil:
+          visible: "More agents"
+          timeout: 10000
+      - waitForAnimationToEnd
+      - tapOn: "Fake Longrun"
+      - pressKey: back
+      - extendedWaitUntil:
+          notVisible: "More agents"
+          timeout: 5000
+- assertVisible: "(?s)(Model, .+,|.+\\.) Fake Longrun"
+- pressKey: back
+- extendedWaitUntil:
+    notVisible: "(?s)(Model, .+,|.+\\.) Fake Longrun"
+    timeout: 5000

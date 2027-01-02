@@ -1,0 +1,10 @@
+# Closes the keyboard, and does nothing without one, where Maestro's hideKeyboard would press Back
+# and leave the page. The keyboard has a "Back" button of its own, so this goes before a tap on the
+# "Back" of a page with an open keyboard.
+appId: ${APP_ID}
+---
+- runFlow:
+    when:
+      visible: "Switch input method"
+    commands:
+      - hideKeyboard

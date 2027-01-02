@@ -1,0 +1,9 @@
+# The app may install apps now: on Wi-Fi the version ${NEXT} comes while the app is open.
+appId: ${APP_ID}
+---
+- runFlow: ../flows/common/workspace.yaml
+- runFlow: settings.yaml
+- extendedWaitUntil:
+    visible: "Version ${NEXT} is ready"
+    timeout: 90000
+- takeScreenshot: 04-settings-ready

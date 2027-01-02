@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- The app under test (staging id; the benchmark build types keep the suffix). -->
+    <queries>
+        <package android:name="dev.usetroupe.android.staging" />
+    </queries>
+
+</manifest>

@@ -1,0 +1,58 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="{{policy}}">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+html, body { margin: 0; height: 100%; overflow: hidden; background: transparent }
+iframe { display: block; border: 0; width: 100%; height: 100% }
+</style>
+<body>
+<script>
+// Keeps an agent's page in a frame that may run scripts and nothing else, and talks for the app
+// with that frame's first document alone. A frame that loads a second document is taken away.
+'use strict'
+addEventListener('message', (first) => {
+  const app = first.ports[0]
+  const tell = (message) => app.postMessage(JSON.stringify(message))
+  const frame = document.createElement('iframe')
+  frame.sandbox = 'allow-scripts'
+  frame.referrerPolicy = 'no-referrer'
+  let page = null
+  let loads = 0
+  let now = null
+  let told = false
+  const leave = () => {
+    if (page) page.close()
+    frame.remove()
+    tell({ card: 'left' })
+  }
+  const pass = () => {
+    frame.style.colorScheme = now.scheme
+    if (!page) return
+    page.postMessage({ card: 'scheme', scheme: now.scheme })
+    // Told once, it also hears when there are none left.
+    if (told || Object.keys(now.data).length) page.postMessage(now.data)
+    told = told || Object.keys(now.data).length > 0
+  }
+  frame.addEventListener('load', () => { if (++loads > 1) leave() })
+  addEventListener('message', (event) => {
+    if (page || event.source !== frame.contentWindow || event.data?.card !== 'start' || !event.ports[0]) return
+    page = event.ports[0]
+    page.onmessage = ({ data }) => {
+      if (data?.card === 'left') leave()
+      else if (data?.card === 'height') tell({ card: 'height', height: Number(data.height) })
+      else if (data?.card === 'hold') tell({ card: 'hold' })
+    }
+    pass()
+  })
+  app.onmessage = ({ data }) => {
+    const message = JSON.parse(data)
+    now = message.now
+    pass()
+    if (message.html === undefined) return
+    frame.title = message.title
+    frame.srcdoc = message.html
+    document.body.append(frame)
+  }
+}, { once: true })
+</script>

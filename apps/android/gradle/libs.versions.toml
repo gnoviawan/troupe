@@ -1,0 +1,123 @@
+# Every dependency coordinate for apps/android lives here. Module build files and
+# build-logic reference entries by alias; never hard-code a coordinate elsewhere.
+[versions]
+agp = "9.5.3"
+kotlin = "2.5.0"
+coroutines = "1.11.0"
+serialization = "1.13.0"
+atomicfu = "0.33.0"
+composeBom = "2026.12.00"
+activity = "1.13.1"
+coreKtx = "1.20.0"
+lifecycle = "2.11.1"
+navigation3 = "1.2.2"
+browser = "1.9.0"
+okhttp = "5.5.1"
+camerax = "1.4.2"
+mlkitBarcode = "17.3.0"
+# Draws the QR code of a pairing link; ML Kit only reads them.
+zxing = "3.5.3"
+datastore = "1.3.0"
+unifiedpushConnector = "3.3.6"
+unifiedpushEmbeddedFcm = "3.1.0"
+room = "2.8.5"
+# Room 2.8.5 is built against androidx.sqlite 2.6.2; iOS bundles that SQLite.
+sqlite = "2.6.2"
+okio = "3.17.0"
+ksp = "2.3.16"
+junit = "4.13.2"
+robolectric = "4.18.1"
+roborazzi = "1.82.0"
+benchmark = "1.6.0-alpha04"
+profileinstaller = "1.4.1"
+androidxTestExtJunit = "1.3.0"
+uiautomator = "2.4.0"
+androidsvg = "1.4"
+latexCompose = "1.9.1"
+# iOS only: the CryptoKit provider behind :core:net's P256Crypto seam.
+cryptographyKotlin = "0.6.0"
+
+[libraries]
+kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
+kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
+kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
+kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
+kotlin-test = { module = "org.jetbrains.kotlin:kotlin-test", version.ref = "kotlin" }
+kotlin-test-junit = { module = "org.jetbrains.kotlin:kotlin-test-junit", version.ref = "kotlin" }
+atomicfu = { module = "org.jetbrains.kotlinx:atomicfu", version.ref = "atomicfu" }
+cryptography-provider-cryptokit = { module = "dev.whyoleg.cryptography:cryptography-provider-cryptokit", version.ref = "cryptographyKotlin" }
+
+androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
+androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activity" }
+androidx-lifecycle-runtime-compose = { module = "androidx.lifecycle:lifecycle-runtime-compose", version.ref = "lifecycle" }
+androidx-lifecycle-process = { module = "androidx.lifecycle:lifecycle-process", version.ref = "lifecycle" }
+androidx-lifecycle-viewmodel-compose = { module = "androidx.lifecycle:lifecycle-viewmodel-compose", version.ref = "lifecycle" }
+androidx-browser = { module = "androidx.browser:browser", version.ref = "browser" }
+androidx-navigation3-runtime = { module = "androidx.navigation3:navigation3-runtime", version.ref = "navigation3" }
+androidx-navigation3-ui = { module = "androidx.navigation3:navigation3-ui", version.ref = "navigation3" }
+
+compose-bom = { module = "androidx.compose:compose-bom", version.ref = "composeBom" }
+compose-ui = { module = "androidx.compose.ui:ui" }
+compose-ui-tooling = { module = "androidx.compose.ui:ui-tooling" }
+compose-ui-tooling-preview = { module = "androidx.compose.ui:ui-tooling-preview" }
+compose-ui-test-junit4 = { module = "androidx.compose.ui:ui-test-junit4" }
+compose-ui-test-manifest = { module = "androidx.compose.ui:ui-test-manifest" }
+compose-foundation = { module = "androidx.compose.foundation:foundation" }
+compose-material3 = { module = "androidx.compose.material3:material3" }
+
+androidx-camera-core = { module = "androidx.camera:camera-core", version.ref = "camerax" }
+androidx-camera-camera2 = { module = "androidx.camera:camera-camera2", version.ref = "camerax" }
+androidx-camera-lifecycle = { module = "androidx.camera:camera-lifecycle", version.ref = "camerax" }
+androidx-camera-view = { module = "androidx.camera:camera-view", version.ref = "camerax" }
+# Push messages from a computer (Web Push). The second one receives through Google Play services
+# with the computer's own VAPID key: no Firebase project and no proprietary library.
+unifiedpush-connector = { module = "org.unifiedpush.android:connector", version.ref = "unifiedpushConnector" }
+unifiedpush-embedded-fcm-distributor = { module = "org.unifiedpush.android:embedded-fcm-distributor", version.ref = "unifiedpushEmbeddedFcm" }
+zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
+mlkit-barcode-scanning = { module = "com.google.mlkit:barcode-scanning", version.ref = "mlkitBarcode" }
+
+okhttp = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp" }
+
+# Agent logos: the same SVG files and host overlay icons the PWA draws.
+androidsvg = { module = "com.caverock:androidsvg-aar", version.ref = "androidsvg" }
+latex-renderer = { module = "io.github.huarangmeng:latex-renderer", version.ref = "latexCompose" }
+latex-fonts-katex = { module = "io.github.huarangmeng:latex-fonts-katex", version.ref = "latexCompose" }
+mockwebserver3 = { module = "com.squareup.okhttp3:mockwebserver3", version.ref = "okhttp" }
+
+androidx-datastore-preferences = { module = "androidx.datastore:datastore-preferences", version.ref = "datastore" }
+androidx-datastore-preferences-core = { module = "androidx.datastore:datastore-preferences-core", version.ref = "datastore" }
+androidx-room-runtime = { module = "androidx.room:room-runtime", version.ref = "room" }
+androidx-room-compiler = { module = "androidx.room:room-compiler", version.ref = "room" }
+androidx-sqlite-bundled = { module = "androidx.sqlite:sqlite-bundled", version.ref = "sqlite" }
+okio = { module = "com.squareup.okio:okio", version.ref = "okio" }
+
+junit = { module = "junit:junit", version.ref = "junit" }
+robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
+roborazzi = { module = "io.github.takahirom.roborazzi:roborazzi", version.ref = "roborazzi" }
+roborazzi-compose = { module = "io.github.takahirom.roborazzi:roborazzi-compose", version.ref = "roborazzi" }
+
+# Startup and frame performance: the profile installer ships in the app; the rest runs in the
+# :baselineprofile and :macrobenchmark test modules only.
+androidx-profileinstaller = { module = "androidx.profileinstaller:profileinstaller", version.ref = "profileinstaller" }
+androidx-benchmark-macro-junit4 = { module = "androidx.benchmark:benchmark-macro-junit4", version.ref = "benchmark" }
+androidx-test-ext-junit = { module = "androidx.test.ext:junit", version.ref = "androidxTestExtJunit" }
+androidx-test-uiautomator = { module = "androidx.test.uiautomator:uiautomator", version.ref = "uiautomator" }
+
+# build-logic classpath
+android-gradle-plugin = { module = "com.android.tools.build:gradle", version.ref = "agp" }
+kotlin-gradle-plugin = { module = "org.jetbrains.kotlin:kotlin-gradle-plugin", version.ref = "kotlin" }
+compose-compiler-gradle-plugin = { module = "org.jetbrains.kotlin:compose-compiler-gradle-plugin", version.ref = "kotlin" }
+kotlin-serialization-gradle-plugin = { module = "org.jetbrains.kotlin:kotlin-serialization", version.ref = "kotlin" }
+ksp-gradle-plugin = { module = "com.google.devtools.ksp:symbol-processing-gradle-plugin", version.ref = "ksp" }
+roborazzi-gradle-plugin = { module = "io.github.takahirom.roborazzi:roborazzi-gradle-plugin", version.ref = "roborazzi" }
+baselineprofile-gradle-plugin = { module = "androidx.benchmark:benchmark-baseline-profile-gradle-plugin", version.ref = "benchmark" }
+
+[plugins]
+troupe-android-application = { id = "troupe.android.application" }
+troupe-android-library = { id = "troupe.android.library" }
+troupe-android-compose = { id = "troupe.android.compose" }
+troupe-android-feature = { id = "troupe.android.feature" }
+troupe-android-screenshots = { id = "troupe.android.screenshots" }
+troupe-kmp-library = { id = "troupe.kmp.library" }
+troupe-kmp-android-library = { id = "troupe.kmp.android.library" }
+troupe-android-benchmark = { id = "troupe.android.benchmark" }

@@ -1,0 +1,246 @@
+# V59: the model sheet from the model chip. The user's own agents stand at the side and the plus
+# leads to all others; the models of the current one are beside them.
+# A model leads to its page, and a level there closes the sheet. The level in the chip opens that page at once.
+# The mode chip opens the modes.
+# Then the mic, with the microphone revoked: refusing the system prompt shows the
+# warning banner with Allow. The chat runs in a `composer-row-e2e` folder, where the fake agent
+# offers two modes, a model and an effort option, and `[CONTROLS]` has the host hold the model and
+# effort for a chat made on another device; the phone reads all of them from the history page.
+appId: ${APP_ID}
+---
+- runFlow: common/workspace.yaml
+# Asked in the project's own folder too, the agent offers the same models.
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /agent/start?models=composer
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /chats/create?prompt=%5BCONTROLS%5D%20%5BREPLY%3A8%5D%20C2%20agent%20sheet&subdir=composer-row-e2e
+      OUTPUT: chat
+- extendedWaitUntil:
+    visible: "(?s).*C2 agent sheet, .*"
+    timeout: 30000
+- tapOn: "(?s).*C2 agent sheet, .*"
+- waitForAnimationToEnd
+- extendedWaitUntil:
+    visible: "Message Fake Longrun"
+    timeout: 30000
+- takeScreenshot: composer-rest
+- tapOn: "Message"
+- waitForAnimationToEnd
+- takeScreenshot: composer-idle
+# The name of the model leads to the list, its level to its page.
+- tapOn: "(?s)(Model, .+,|.+\\.) Fake Longrun"
+- waitForAnimationToEnd
+- extendedWaitUntil:
+    visible: "Fake Second"
+    timeout: 10000
+- assertVisible: "Fake Longrun"
+- assertVisible: "More agents"
+- assertVisible: "Sonnet 5.5"
+# The list shows the level each model is on; the others stand on the page of the model.
+- assertVisible: "Medium"
+- takeScreenshot: b1-agent-sheet
+# The plus leads to the Agents page, where one is installed or signed in, and Back to the chat.
+- tapOn: "More agents"
+- extendedWaitUntil:
+    visible: "(?s).*Programs that do the work\\..*"
+    timeout: 15000
+- waitForAnimationToEnd
+- takeScreenshot: b1-more-agents
+- tapOn: "Back"
+- waitForAnimationToEnd
+- runFlow:
+    file: common/open-agent-sheet.yaml
+    env:
+      AGENT: "Fake Longrun"
+      TILE: "Fake Second"
+- waitForAnimationToEnd
+- tapOn: "Opus 5.5"
+- waitForAnimationToEnd
+- extendedWaitUntil:
+    visible: "Medium"
+    timeout: 15000
+- assertVisible: "Effort"
+- assertVisible: "Fake Second"
+- takeScreenshot: b1-model-opus
+# Its level is the second tap, and it closes the sheet.
+- tapOn: "High"
+- extendedWaitUntil:
+    notVisible: "Fake Second"
+    timeout: 5000
+- extendedWaitUntil:
+    visible: "Model, Opus 5\\.5, Fake Longrun"
+    timeout: 10000
+- assertVisible: "Effort, High"
+# The level alone is one tap less: its page, and Back leads to the models.
+- tapOn: "Effort, High"
+- extendedWaitUntil:
+    visible: "Medium"
+    timeout: 10000
+- waitForAnimationToEnd
+- takeScreenshot: b1-level
+- pressKey: back
+- extendedWaitUntil:
+    visible: "Sonnet 5.5"
+    timeout: 5000
+- pressKey: back
+- extendedWaitUntil:
+    notVisible: "Fake Second"
+    timeout: 5000
+# The modes the host sent, in words. A pick closes the sheet.
+- tapOn: "Mode: Always ask"
+- extendedWaitUntil:
+    visible: "How much can it do alone\\?"
+    timeout: 10000
+- assertVisible: "Asks before edits and commands"
+- waitForAnimationToEnd
+- takeScreenshot: b3-mode-sheet
+- tapOn: "Plan mode"
+- extendedWaitUntil:
+    notVisible: "How much can it do alone\\?"
+    timeout: 5000
+- assertVisible: "Mode: Plan mode"
+- takeScreenshot: chips-plan-high
+# The computer restarts, so the chat has no agent. A model picked now shows at once. The next message
+# starts an agent, which comes up on Opus, Medium and Always ask; `[CONTROLS]` has it say what the
+# message ran on: the pick, with the effort of that model and not the one Opus was set to.
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /server/restart?downMs=20000
+- extendedWaitUntil:
+    visible: "Reconnecting"
+    timeout: 25000
+- extendedWaitUntil:
+    notVisible: "Reconnecting"
+    timeout: 90000
+- tapOn: "Model, Opus 5\\.5, Fake Longrun"
+- extendedWaitUntil:
+    visible: "Fake Second"
+    timeout: 10000
+- waitForAnimationToEnd
+- tapOn: "Sonnet 5.5"
+- waitForAnimationToEnd
+# Its page, then the list. A model that is known to have nothing to set has closed the sheet by itself.
+- repeat:
+    times: 2
+    while:
+      visible: "More agents"
+    commands:
+      - pressKey: back
+      - waitForAnimationToEnd
+- extendedWaitUntil:
+    notVisible: "Fake Second"
+    timeout: 5000
+- extendedWaitUntil:
+    visible: "Model, Sonnet 5\\.5, Fake Longrun"
+    timeout: 30000
+- assertVisible: "Effort, Medium"
+- takeScreenshot: resting-pick
+- runFlow:
+    file: common/send.yaml
+    env:
+      PROMPT: "[CONTROLS] [REPLY:8] on what do you run"
+- extendedWaitUntil:
+    visible: "(?s).*Replied to:.*on what do you run.*"
+    timeout: 60000
+- extendedWaitUntil:
+    visible: "Dictate"
+    timeout: 30000
+- assertVisible: "Model, Sonnet 5\\.5, Fake Longrun"
+- assertVisible: "Effort, Medium"
+- assertVisible: "Mode: Plan mode"
+- takeScreenshot: resting-pick-answered
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /agent/start
+# Dictation (Q3). The CI emulator has Google's recognizer and a silent microphone. The row shows
+# the language it listens in, the sheet offers the phone's own, Indonesian can be picked on this
+# English phone, and the row stays through the silence (a pause used to close it) until the user
+# cancels.
+- tapOn: "Dictate"
+- extendedWaitUntil:
+    visible: "Dictation language, .*"
+    timeout: 10000
+# The app remembers the language, so a second run on the same device starts in Indonesian.
+- runFlow:
+    when:
+      visible: "Dictation language, Indonesian"
+    commands:
+      - tapOn: "Dictation language, Indonesian"
+      - extendedWaitUntil:
+          visible: "United States"
+          timeout: 10000
+      - waitForAnimationToEnd
+      - tapOn: "United States"
+- extendedWaitUntil:
+    visible: "Dictation language, English"
+    timeout: 10000
+- takeScreenshot: voice-listening
+- tapOn: "Dictation language, English"
+- extendedWaitUntil:
+    visible: "United States"
+    timeout: 10000
+- waitForAnimationToEnd
+- takeScreenshot: voice-languages
+- tapOn: "More languages"
+- tapOn: "Search languages"
+- inputText: "Indones"
+- extendedWaitUntil:
+    visible: "Indonesian"
+    timeout: 10000
+- waitForAnimationToEnd
+- takeScreenshot: voice-languages-search
+# The row, above the keyboard; the keyboard suggests the same word.
+- tapOn:
+    text: "Indonesian"
+    index: 0
+- extendedWaitUntil:
+    visible: "Dictation language, Indonesian"
+    timeout: 10000
+- takeScreenshot: voice-indonesian
+- extendedWaitUntil:
+    visible: "Try again|Change language|Download"
+    timeout: 40000
+- assertVisible: "Cancel dictation"
+- takeScreenshot: voice-silence
+- tapOn: "Cancel dictation"
+- extendedWaitUntil:
+    visible: "Dictate"
+    timeout: 5000
+# Voice: refuse the microphone, then the banner offers Allow (H3). launchApp grants every
+# permission by default (common/workspace.yaml), so relaunch with the microphone revoked, and
+# come back to the chat whether the app reopens it or lands on Home.
+- launchApp:
+    appId: ${APP_ID}
+    stopApp: true
+    permissions:
+      android.permission.RECORD_AUDIO: deny
+- extendedWaitUntil:
+    visible: "Chat menu|(?s).*C2 agent sheet, .*"
+    timeout: 30000
+- runFlow:
+    when:
+      notVisible: "Chat menu"
+    commands:
+      - tapOn: "(?s).*C2 agent sheet, .*"
+      - extendedWaitUntil:
+          visible: "Chat menu"
+          timeout: 30000
+# The CI emulator has Google's recognizer, so the mic is there; the system asks first.
+- tapOn: "Dictate"
+- extendedWaitUntil:
+    visible:
+      id: "com.android.permissioncontroller:id/permission_deny_button"
+    timeout: 10000
+- tapOn:
+    id: "com.android.permissioncontroller:id/permission_deny_button"
+- extendedWaitUntil:
+    visible: "Troupe needs the microphone to dictate."
+    timeout: 10000
+- assertVisible: "Allow"
+- takeScreenshot: h3-mic-blocked

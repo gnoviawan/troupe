@@ -1,0 +1,187 @@
+# V58: the effort and the other settings are those of the model that is picked. The fake agent offers three
+# models here: Auto has nothing to set, Swift 2 an effort (Low, Medium, High) and Deep 3 another one
+# (High, Max) with a Speed and a switch. No chat of it has said so, so the phone asks the agent.
+# Pass before a chat: Auto shows no level (settings-auto.png); each other model shows its own, what is set
+# on one is not carried to the next, and it is still there when the model is picked again
+# (settings-swift.png, settings-deep.png).
+# Pass at Send: `[CONTROLS]` has the agent say what it runs on, and that is Deep 3 on Max
+# (settings-sent.png).
+# Pass in the chat: the effort goes with Auto (settings-chat-auto.png) and comes back with Swift 2, on that
+# model's own level (settings-chat-swift.png).
+appId: ${APP_ID}
+---
+- runFlow: common/workspace.yaml
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /agent/start?models=own-settings
+- runFlow:
+    file: common/show.yaml
+    env:
+      WHAT: alpha-app
+- extendedWaitUntil:
+    visible: "New task in alpha-app.*"
+    timeout: 15000
+- runFlow: common/home-agent.yaml
+- tapOn: "Start a task"
+- tapOn: "(?s)(Model, .+,|.+\\.) Fake Longrun"
+- extendedWaitUntil:
+    visible: "Deep 3"
+    timeout: 60000
+- waitForAnimationToEnd
+- assertNotVisible: "Effort"
+- takeScreenshot: settings-auto
+
+# A model leads to its page, and a level there closes the sheet.
+- tapOn: "Swift 2"
+- extendedWaitUntil:
+    visible: "Low"
+    timeout: 30000
+- assertVisible: "Effort"
+- waitForAnimationToEnd
+- assertNotVisible: "Speed"
+- takeScreenshot: settings-swift
+- tapOn: "Low"
+- extendedWaitUntil:
+    notVisible: "More agents"
+    timeout: 5000
+- extendedWaitUntil:
+    visible: "Model, Swift 2, Fake Longrun"
+    timeout: 10000
+- assertVisible: "Effort, Low"
+
+# Low is no level of Deep 3, so it comes on its own one.
+- tapOn: "Model, Swift 2, Fake Longrun"
+- extendedWaitUntil:
+    visible: "Deep 3"
+    timeout: 10000
+- waitForAnimationToEnd
+- tapOn: "Deep 3"
+- extendedWaitUntil:
+    visible: "Speed"
+    timeout: 30000
+- assertVisible: "Ultracode"
+- waitForAnimationToEnd
+- assertNotVisible: "Low"
+- takeScreenshot: settings-deep
+- tapOn: "Max"
+- extendedWaitUntil:
+    notVisible: "More agents"
+    timeout: 5000
+- extendedWaitUntil:
+    visible: "Model, Deep 3, Fake Longrun"
+    timeout: 10000
+- assertVisible: "Effort, Max"
+- tapOn: "Model, Deep 3, Fake Longrun"
+- extendedWaitUntil:
+    visible: "Swift 2"
+    timeout: 10000
+- waitForAnimationToEnd
+- tapOn: "Swift 2"
+- extendedWaitUntil:
+    visible: "Low"
+    timeout: 10000
+- waitForAnimationToEnd
+- pressKey: back
+- extendedWaitUntil:
+    visible: "Auto"
+    timeout: 5000
+- pressKey: back
+- extendedWaitUntil:
+    notVisible: "More agents"
+    timeout: 5000
+- extendedWaitUntil:
+    visible: "Model, Swift 2, Fake Longrun"
+    timeout: 10000
+- assertVisible: "Effort, Low"
+- tapOn: "Model, Swift 2, Fake Longrun"
+- extendedWaitUntil:
+    visible: "Deep 3"
+    timeout: 10000
+- waitForAnimationToEnd
+- tapOn: "Deep 3"
+- extendedWaitUntil:
+    visible: "Speed"
+    timeout: 10000
+- waitForAnimationToEnd
+- pressKey: back
+- extendedWaitUntil:
+    visible: "Auto"
+    timeout: 5000
+- pressKey: back
+- extendedWaitUntil:
+    notVisible: "More agents"
+    timeout: 5000
+- extendedWaitUntil:
+    visible: "Model, Deep 3, Fake Longrun"
+    timeout: 10000
+- assertVisible: "Effort, Max"
+
+- tapOn: "Start a task"
+- inputText: "[CONTROLS] [REPLY:40] V58 own settings"
+- tapOn: "Start chat"
+- extendedWaitUntil:
+    visible: "(?s).*Replied to:.*V58 own settings.*"
+    timeout: 60000
+- extendedWaitUntil:
+    visible: "Dictate"
+    timeout: 30000
+- tapOn: "Message"
+- extendedWaitUntil:
+    visible: "Model, Deep 3, Fake Longrun"
+    timeout: 10000
+- assertVisible: "Effort, Max"
+- waitForAnimationToEnd
+- takeScreenshot: settings-sent
+
+# Auto has nothing to set, so the sheet closes without a second tap.
+- tapOn: "Model, Deep 3, Fake Longrun"
+- extendedWaitUntil:
+    visible: "Swift 2"
+    timeout: 10000
+- waitForAnimationToEnd
+- tapOn: "Auto"
+- extendedWaitUntil:
+    notVisible: "More agents"
+    timeout: 15000
+- extendedWaitUntil:
+    visible: "Auto\\. Fake Longrun"
+    timeout: 15000
+- takeScreenshot: settings-chat-auto
+- tapOn: "Auto\\. Fake Longrun"
+- extendedWaitUntil:
+    visible: "Swift 2"
+    timeout: 10000
+- waitForAnimationToEnd
+- tapOn: "Swift 2"
+- extendedWaitUntil:
+    visible: "Medium"
+    timeout: 15000
+- waitForAnimationToEnd
+- takeScreenshot: settings-chat-swift
+- pressKey: back
+- extendedWaitUntil:
+    visible: "Auto"
+    timeout: 5000
+- pressKey: back
+- extendedWaitUntil:
+    notVisible: "More agents"
+    timeout: 5000
+- extendedWaitUntil:
+    visible: "Model, Swift 2, Fake Longrun"
+    timeout: 15000
+- assertVisible: "Effort, Medium"
+
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /agent/start
+- runFlow: common/home.yaml
+- runFlow:
+    file: common/show.yaml
+    env:
+      WHAT: All chats
+- runFlow:
+    file: common/delete-chat.yaml
+    env:
+      MATCH: V58 own settings

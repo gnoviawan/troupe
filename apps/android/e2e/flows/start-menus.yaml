@@ -1,0 +1,135 @@
+# C6: start a chat (chat v2 flow A). Pass: Home's composer shows the project and its branch
+# (start-strip.png); the project chip lists the projects and Quick chat (start-in.png), and a project
+# without git has no branch (start-no-git.png); `@guide` finds the
+# file (start-mention.png); the Add sheet starts with the pushed JPEG (start-add-sheet.png) and a tap
+# attaches it inside the composer card (start-attached.png); in a running chat a `/` typed
+# mid-sentence opens the menu (start-slash.png) and the picked command is sent where it was typed
+# (start-sent.png); a chat picked behind "Files and chats" (start-files-and-chats.png) and a tool
+# picked behind "Troupe tools" (start-tools.png) reach the agent with what was said in that chat
+# (start-named-chat.png). Video C6-review.mp4 covers the whole flow.
+appId: ${APP_ID}
+---
+- addMedia:
+    - "../media/c1-photo.jpg"
+- runFlow: common/workspace.yaml
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /chats/create?prompt=%5BREPLY%3A20%5D%20C6%20named%20chat
+- startRecording: C6-review
+- runFlow: common/open-composer.yaml
+- extendedWaitUntil:
+    visible: "Branch main, .*"
+    timeout: 15000
+- takeScreenshot: start-strip
+- tapOn: "Project alpha-app, change"
+- extendedWaitUntil:
+    visible: "No project, just a question"
+    timeout: 10000
+- waitForAnimationToEnd
+- takeScreenshot: start-in
+- tapOn:
+    text: "beta-service"
+    below: "Start in"
+- extendedWaitUntil:
+    visible: "Project beta-service, change"
+    timeout: 10000
+- assertNotVisible: "Branch .*"
+- waitForAnimationToEnd
+- takeScreenshot: start-no-git
+- tapOn: "Project beta-service, change"
+- tapOn:
+    text: "alpha-app"
+    below: "Start in"
+- extendedWaitUntil:
+    visible: "Branch main, .*"
+    timeout: 10000
+- tapOn: "Start a task"
+- inputText: "Fix @guide"
+- extendedWaitUntil:
+    visible: "Mention docs/guide.md"
+    timeout: 15000
+- takeScreenshot: start-mention
+- tapOn: "Mention docs/guide.md"
+- extendedWaitUntil:
+    notVisible: "Mention docs/guide.md"
+    timeout: 5000
+- tapOn: "Add to chat"
+- extendedWaitUntil:
+    visible: "Recent photo 1"
+    timeout: 15000
+- assertVisible: "(?s)Files and chats on .*"
+- takeScreenshot: start-add-sheet
+- tapOn: "Recent photo 1"
+- extendedWaitUntil:
+    visible: "Recent photo 1, attached"
+    timeout: 15000
+- back
+- extendedWaitUntil:
+    notVisible: "Recent photo 1, attached"
+    timeout: 10000
+- assertVisible: "Photo .*"
+- takeScreenshot: start-attached
+# What stays here waits in alpha-app's composer as its draft.
+- tapOn: "Remove c1-photo.*"
+- tapOn: "Start a task"
+- eraseText: 30
+- hideKeyboard
+- extendedWaitUntil:
+    notVisible: "Project alpha-app, change"
+    timeout: 5000
+- runFlow: common/open-seeded-chat.yaml
+# The fake agent lists review, compact and init with one available_commands_update.
+- runFlow:
+    file: common/send.yaml
+    env:
+      PROMPT: "[COMMANDS] list them"
+- extendedWaitUntil:
+    visible: "(?s).*Commands listed\\..*"
+    timeout: 30000
+- tapOn: "Message"
+- inputText: "Please /rev"
+- extendedWaitUntil:
+    visible: "/review, Review the changes so far"
+    timeout: 10000
+- takeScreenshot: start-slash
+- tapOn: "/review, Review the changes so far"
+# [REPLY:20] makes the fake agent answer at once and echo the prompt text it got.
+- inputText: "[REPLY:20]"
+- tapOn: "Send message"
+- extendedWaitUntil:
+    visible: "(?s).*Replied to:.*Please /review.*"
+    timeout: 30000
+- takeScreenshot: start-sent
+- tapOn: "Add to chat"
+- tapOn: "(?s)Files and chats on .*"
+- scrollUntilVisible:
+    element: "(?s).*C6 named chat"
+    direction: DOWN
+- waitForAnimationToEnd
+- takeScreenshot: start-files-and-chats
+- tapOn: "(?s).*C6 named chat"
+- extendedWaitUntil:
+    notVisible: "Files and chats"
+    timeout: 10000
+- tapOn: "Add to chat"
+- tapOn: "Troupe tools"
+- extendedWaitUntil:
+    visible: "For the next message only."
+    timeout: 10000
+- waitForAnimationToEnd
+- takeScreenshot: start-tools
+- tapOn: "Canvas"
+- extendedWaitUntil:
+    notVisible: "For the next message only."
+    timeout: 10000
+- tapOn: "Message"
+- inputText: "[REPLY:40] go on"
+- tapOn: "Send message"
+# The fake agent answers with every text block it got.
+- extendedWaitUntil:
+    visible: "(?s).*Replied to:.*\\(conversation: .*C6 named chat \\[termul-chat:.*\\(Use the canvas tools from the troupe MCP server\\).*"
+    timeout: 30000
+- assertVisible: "(?s).*attached by the user as context.*"
+- takeScreenshot: start-named-chat
+- stopRecording

@@ -1,0 +1,67 @@
+# V07: a chat in a new worktree. Pass: "Work on" offers the project's folder and a new worktree from
+# main (launch-work-on.png); its page takes a name (launch-name-worktree.png) and the chip
+# shows the pick (launch-new-worktree.png); the chat that starts names that branch in the header
+# (launch-worktree-chat.png); and the next chat is back on the project's folder and lists that worktree
+# with the chat that uses it (launch-worktree-listed.png).
+appId: ${APP_ID}
+---
+- runFlow: common/workspace.yaml
+- runFlow:
+    file: common/show.yaml
+    env:
+      WHAT: alpha-app
+- extendedWaitUntil:
+    visible: "New task in alpha-app.*"
+    timeout: 15000
+- runFlow: common/home-agent.yaml
+- runFlow: common/open-composer.yaml
+- extendedWaitUntil:
+    visible: "Branch main, This folder, change"
+    timeout: 15000
+- tapOn: "Branch main, This folder, change"
+- extendedWaitUntil:
+    visible: "main, in the project folder"
+    timeout: 10000
+- waitForAnimationToEnd
+- takeScreenshot: launch-work-on
+- tapOn: "Name and base of the new worktree"
+- extendedWaitUntil:
+    visible: "Start from"
+    timeout: 10000
+- tapOn: "Branch name, chat/[0-9a-f]{8} when left empty"
+- inputText: "v12 named"
+- extendedWaitUntil:
+    visible: "The branch will be v12-named"
+    timeout: 10000
+- takeScreenshot: launch-name-worktree
+- tapOn: "Use new worktree"
+- extendedWaitUntil:
+    visible: "Branch New worktree, change"
+    timeout: 10000
+- takeScreenshot: launch-new-worktree
+- tapOn: "Start a task"
+- inputText: "[REPLY:40] V07 worktree"
+- tapOn: "Start chat"
+- extendedWaitUntil:
+    visible: "(?s).*Replied to:.*V07 worktree.*"
+    timeout: 90000
+- extendedWaitUntil:
+    visible: "(?s).*v12-named.*"
+    timeout: 15000
+- takeScreenshot: launch-worktree-chat
+- runFlow: common/home.yaml
+- runFlow: common/open-composer.yaml
+- extendedWaitUntil:
+    visible: "Branch main, This folder, change"
+    timeout: 15000
+- tapOn: "Branch main, This folder, change"
+- extendedWaitUntil:
+    visible: "main, in the project folder"
+    timeout: 10000
+- scrollUntilVisible:
+    element:
+      text: "(?s).*Used by .*V07 worktree.*"
+    direction: DOWN
+    timeout: 20000
+- waitForAnimationToEnd
+- takeScreenshot: launch-worktree-listed

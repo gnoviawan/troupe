@@ -1,0 +1,11 @@
+# The new version: the computer and the words are still there.
+appId: ${APP_ID}
+---
+- runFlow: ../flows/common/workspace.yaml
+- extendedWaitUntil:
+    visible: "Kept over the update"
+    timeout: 15000
+- takeScreenshot: 05-home-after
+- runFlow: settings.yaml
+- assertVisible: "Up to date"
+- takeScreenshot: 06-settings-after

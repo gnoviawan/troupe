@@ -1,0 +1,14 @@
+# From Home: opens its composer in alpha-app, where every chat starts. Leaves the keyboard up.
+appId: ${APP_ID}
+---
+- runFlow:
+    file: show.yaml
+    env:
+      WHAT: alpha-app
+- extendedWaitUntil:
+    visible: "New task in alpha-app.*"
+    timeout: 15000
+- tapOn: "Start a task"
+- extendedWaitUntil:
+    visible: "Project alpha-app, change"
+    timeout: 10000

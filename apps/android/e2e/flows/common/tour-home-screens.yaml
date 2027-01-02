@@ -1,0 +1,193 @@
+# The screens of Home, in THEME (dark or light).
+appId: ${APP_ID}
+---
+- runScript:
+    file: ../scripts/control.js
+    env:
+      PATH_AND_QUERY: /phone?do=${THEME}
+- runScript:
+    file: ../scripts/tour.js
+    env:
+      PATH_AND_QUERY: /tour/seed?stage=empty
+- runFlow:
+    label: home-first
+    commands:
+      - runFlow:
+          file: tour-restart.yaml
+      - extendedWaitUntil:
+          visible: "What should we work on\\?"
+          timeout: 30000
+      - waitForAnimationToEnd:
+          timeout: 3000
+      - takeScreenshot: home-first-${THEME}
+- runScript:
+    file: ../scripts/tour.js
+    env:
+      PATH_AND_QUERY: /tour/seed?stage=quiet
+- runFlow:
+    label: home-quiet
+    commands:
+      - runFlow:
+          file: tour-restart.yaml
+      - extendedWaitUntil:
+          visible: "(?s).*Swap the icon set, .*"
+          timeout: 30000
+      - waitForAnimationToEnd:
+          timeout: 3000
+      - takeScreenshot: home-quiet-${THEME}
+- runFlow:
+    label: home-off
+    commands:
+      - runFlow:
+          file: tour-restart.yaml
+      - extendedWaitUntil:
+          visible: "(?s).*Swap the icon set, .*"
+          timeout: 30000
+      - runScript:
+          file: ../scripts/control.js
+          env:
+            PATH_AND_QUERY: /server/stop
+      - runFlow:
+          file: home-offline.yaml
+      - waitForAnimationToEnd:
+          timeout: 3000
+      - takeScreenshot: home-off-${THEME}
+- runScript:
+    file: ../scripts/tour.js
+    env:
+      PATH_AND_QUERY: /tour/seed?stage=full
+- runFlow:
+    label: home-a-now
+    commands:
+      - runFlow:
+          file: tour-restart.yaml
+      - extendedWaitUntil:
+          visible: "(?s).*Clean up the build cache, Needs you, .*"
+          timeout: 30000
+      - waitForAnimationToEnd:
+          timeout: 3000
+      - takeScreenshot: home-a-now-${THEME}
+- runFlow:
+    label: home-b
+    commands:
+      - runFlow:
+          file: tour-restart.yaml
+      - extendedWaitUntil:
+          visible: "(?s).*Clean up the build cache, Needs you, .*"
+          timeout: 30000
+      - runFlow:
+          file: view.yaml
+          env:
+            VIEW: By project
+      - extendedWaitUntil:
+          visible: "(?s).*Clean up the build cache.*"
+          timeout: 15000
+      - waitForAnimationToEnd:
+          timeout: 3000
+      - takeScreenshot: home-b-${THEME}
+- runFlow:
+    label: home-c
+    commands:
+      - runFlow:
+          file: tour-restart.yaml
+      - runFlow:
+          file: view.yaml
+          env:
+            VIEW: Focus
+      - extendedWaitUntil:
+          visible: "(?s).*Clean up the build cache.*"
+          timeout: 15000
+      - waitForAnimationToEnd:
+          timeout: 3000
+      - takeScreenshot: home-c-${THEME}
+- runFlow:
+    file: tour-restart.yaml
+- runFlow:
+    file: view.yaml
+    env:
+      VIEW: Inbox
+- runFlow:
+    label: home-scope
+    commands:
+      - runFlow:
+          file: tour-restart.yaml
+      - tapOn: "(?s).*\\. Change"
+      - extendedWaitUntil:
+          visible: "Show"
+          timeout: 15000
+      - waitForAnimationToEnd:
+          timeout: 3000
+      - takeScreenshot: home-scope-${THEME}
+- runFlow:
+    label: home-search
+    commands:
+      - runFlow:
+          file: tour-restart.yaml
+      - tapOn: "Search chats"
+      - inputText: "claude"
+      - runFlow:
+          file: hide-keyboard.yaml
+      # Another agent's chat is gone, and the last one of this agent has come up.
+      - extendedWaitUntil:
+          notVisible: "(?s).*Pick the footer for signup, .*"
+          timeout: 15000
+      - extendedWaitUntil:
+          visible: "(?s).*Swap the icon set, .*"
+          timeout: 15000
+      - waitForAnimationToEnd:
+          timeout: 3000
+      - takeScreenshot: home-search-${THEME}
+- runFlow:
+    label: home-hold
+    commands:
+      - runFlow:
+          file: tour-restart.yaml
+      - extendedWaitUntil:
+          visible: "(?s).*Clean up the build cache, Needs you, .*"
+          timeout: 30000
+      - longPressOn: "(?s).*Add dark mode to settings, .*"
+      - extendedWaitUntil:
+          visible: "Pin"
+          timeout: 15000
+      - waitForAnimationToEnd:
+          timeout: 3000
+      - takeScreenshot: home-hold-${THEME}
+- runFlow:
+    label: home-swipe
+    commands:
+      - runFlow:
+          file: tour-restart.yaml
+      - extendedWaitUntil:
+          visible: "(?s).*Clean up the build cache, Needs you, .*"
+          timeout: 30000
+      - scrollUntilVisible:
+          element: "(?s).*Write the release notes, .*"
+          direction: DOWN
+      - swipe:
+          from:
+            text: "(?s).*Write the release notes, .*"
+          direction: LEFT
+          duration: 400
+      - extendedWaitUntil:
+          visible: "Undo"
+          timeout: 5000
+      - takeScreenshot: home-swipe-${THEME}
+      - tapOn: "Undo"
+- runFlow:
+    label: t-retry
+    commands:
+      - runFlow:
+          file: tour-restart.yaml
+      - extendedWaitUntil:
+          visible: "(?s).*Clean up the build cache, Needs you, .*"
+          timeout: 30000
+      - runScript:
+          file: ../scripts/control.js
+          env:
+            PATH_AND_QUERY: /server/stop
+      - extendedWaitUntil:
+          visible: "(?s).*, reconnecting.*\\. Change"
+          timeout: 30000
+      - waitForAnimationToEnd:
+          timeout: 3000
+      - takeScreenshot: t-retry-${THEME}

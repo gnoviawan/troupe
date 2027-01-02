@@ -1,0 +1,51 @@
+# S1: a chat switched to another agent in place, as the PWA does it (fixture POST /chats/switch:
+# spawn, create, record_agent_switch, handoff send_prompt), reads as one chat on the phone. Home
+# lists one row for it, and the chat shows the first agent's turn, the handoff divider with its
+# summary, then the second agent's turn. Seeded with [REPLY:n] turns only: the summary quotes the
+# earlier prompts and the fake acts on a marker anywhere in the text.
+appId: ${APP_ID}
+---
+- runFlow: common/workspace.yaml
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /chats/create?prompt=%5BREPLY%3A40%5D%20S1%20switch%20source
+      OUTPUT: source
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /chats/switch?sessionId=${output.source.sessionId}&draft=%5BREPLY%3A60%5D%20S1%20after%20switch
+      OUTPUT: switched
+# One row: the switched-to chat stands for the whole conversation and the source row is hidden.
+- extendedWaitUntil:
+    visible: "(?s).*S1 after switch, .*"
+    timeout: 30000
+- waitForAnimationToEnd
+- takeScreenshot: switch-read-home
+- assertNotVisible: "(?s).*S1 switch source, .*"
+- tapOn: "(?s).*S1 after switch, .*"
+- waitForAnimationToEnd
+# The second agent's half: its reply quotes the handoff prompt it was sent.
+- extendedWaitUntil:
+    visible: "(?s).*Replied to: # Conversation handoff.*"
+    timeout: 30000
+- takeScreenshot: switch-read-chat
+# The divider names both agents, and its summary card is open under it.
+- scrollUntilVisible:
+    element: "Handoff: Fake Longrun to Fake Second"
+    direction: UP
+    timeout: 20000
+- assertVisible:
+    text: "(?s)User: .REPLY:40. S1 switch source.*"
+    below: "Handoff: Fake Longrun to Fake Second"
+- takeScreenshot: switch-read-divider
+# The first agent's half, above the divider: its prompt and its reply.
+- scrollUntilVisible:
+    element: "(?s).*Replied to: .REPLY:40. S1 switch source"
+    direction: UP
+    timeout: 20000
+- scrollUntilVisible:
+    element: "\\[REPLY:40\\] S1 switch source"
+    direction: UP
+    timeout: 20000
+- takeScreenshot: switch-read-earlier

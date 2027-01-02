@@ -1,0 +1,455 @@
+name: Android
+run-name: ${{ inputs.tasks && format('Quick check of {0}', inputs.tasks) || '' }}
+
+# Builds the Android app in apps/android: debug and staging APKs, JVM unit and
+# Roborazzi screenshot tests, Android lint, Compose compiler stability reports.
+# Uploads the APKs, screenshots and reports. Emulator benchmarks: android-perf.yml.
+# A push to feat/android, or a manual run on it, also republishes the fixed-name
+# `android-nightly` pre-release with the staging APK; nothing is published from a pull request.
+#
+# A quick check of some modules on any branch, without the APKs and lint:
+#   gh workflow run android.yml --ref <branch> -f tasks=':feature:chat:testDebugUnitTest'
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches: [feat/android, dev]
+    paths:
+      - '.github/scripts/android-nightly-json.sh'
+      - '.github/workflows/android.yml'
+      - 'apps/android/**'
+  push:
+    branches: [feat/android]
+    paths:
+      - '.github/scripts/android-nightly-json.sh'
+      - '.github/workflows/android.yml'
+      - 'apps/android/**'
+  workflow_dispatch:
+    inputs:
+      tasks:
+        description: 'Gradle tasks for a quick check, space separated, such as :feature:chat:testDebugUnitTest. Empty runs the full build.'
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  # On feat/android a build that runs goes on to its end, and only the newest of the pushes that
+  # wait stays. Cancelling it would leave the nightly unpublished for as long as merges keep coming.
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.tasks || 'full' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/feat/android' }}
+
+jobs:
+  quick:
+    name: Quick check
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.tasks != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: apps/android
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: |
+            21
+            17
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-read-only: true
+
+      - name: Run the tasks
+        env:
+          TASKS: ${{ inputs.tasks }}
+        run: |
+          read -ra tasks <<<"$TASKS"
+          if [ "${#tasks[@]}" -eq 0 ]; then
+            echo "::error::The tasks input names no Gradle task." >&2
+            exit 1
+          fi
+          ./gradlew "${tasks[@]}" --continue -Proborazzi.test.record=true
+
+      - name: Upload screenshots
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: quick-screenshots
+          path: apps/android/**/build/outputs/roborazzi/
+          if-no-files-found: ignore
+
+      - name: Upload test reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: quick-reports
+          path: |
+            apps/android/**/build/reports/
+            apps/android/**/build/test-results/
+          if-no-files-found: ignore
+
+  build:
+    name: Assemble, test and lint
+    if: ${{ !inputs.tasks }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      staging-version-name: ${{ steps.staging-version.outputs.version-name }}
+      staging-version-code: ${{ steps.staging-version.outputs.version-code }}
+    defaults:
+      run:
+        working-directory: apps/android
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          # The last one is the default. The tests of formulas need 21.
+          java-version: |
+            21
+            17
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/feat/android' }}
+
+      - name: Assemble debug APK
+        run: ./gradlew assembleDebug
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: app-debug-apk
+          path: apps/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+      - name: Assemble staging APK and Compose reports
+        # Staging is the R8-minified build to test on a phone, signed with the fixed staging key (debug key on PRs). The same compile
+        # writes Compose stability reports; no build cache so every compile task runs and
+        # writes them. A push or manual run numbers the APK (see app/build.gradle.kts): versionCode
+        # 1000 + run number, versionName 0.1.0-staging.<run number>+<short commit>. A pull request
+        # keeps versionCode 1 and 0.1.0-staging.
+        env:
+          NUMBER_BUILD: ${{ github.event_name != 'pull_request' }}
+          # Pull requests never see the staging key; their APK keeps the debug key.
+          STAGING_KEYSTORE_B64: ${{ github.event_name != 'pull_request' && secrets.ANDROID_STAGING_KEYSTORE_B64 || '' }}
+          TROUPE_STAGING_KEYSTORE_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.ANDROID_STAGING_KEYSTORE_PASSWORD || '' }}
+          TROUPE_STAGING_KEY_ALIAS: ${{ github.event_name != 'pull_request' && secrets.ANDROID_STAGING_KEY_ALIAS || '' }}
+        run: |
+          if [ -n "$STAGING_KEYSTORE_B64" ]; then
+            export TROUPE_STAGING_KEYSTORE="$RUNNER_TEMP/staging.p12"
+            base64 -d <<<"$STAGING_KEYSTORE_B64" > "$TROUPE_STAGING_KEYSTORE"
+          fi
+          version_args=()
+          if [ "$NUMBER_BUILD" = true ]; then
+            version_args=(
+              "-Ptroupe.versionCode=$((1000 + GITHUB_RUN_NUMBER))"
+              "-Ptroupe.buildNumber=${GITHUB_RUN_NUMBER}"
+              "-Ptroupe.commit=${GITHUB_SHA:0:7}"
+            )
+          fi
+          ./gradlew :app:assembleStaging -Ptroupe.composeReports=true --no-build-cache "${version_args[@]}"
+
+      - name: Read staging APK version
+        # The version Android shows in App info; the nightly release notes quote it.
+        id: staging-version
+        run: |
+          set -euo pipefail
+          build_tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          "$build_tools/aapt2" dump badging app/build/outputs/apk/staging/app-staging.apk > "$RUNNER_TEMP/badging.txt"
+          package="$(grep -m 1 '^package:' "$RUNNER_TEMP/badging.txt")"
+          version_name="$(sed -n "s/.* versionName='\([^']*\)'.*/\1/p" <<<"$package")"
+          version_code="$(sed -n "s/.* versionCode='\([^']*\)'.*/\1/p" <<<"$package")"
+          if [ -z "$version_name" ] || [ -z "$version_code" ]; then
+            echo "No version in: $package" >&2
+            exit 1
+          fi
+          echo "version-name=$version_name" >> "$GITHUB_OUTPUT"
+          echo "version-code=$version_code" >> "$GITHUB_OUTPUT"
+          echo "Staging APK: versionName \`$version_name\`, versionCode $version_code" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Check staging APK signer
+        # A feat/android push must carry the fixed staging key, or the nightly would not install over
+        # the previous one.
+        env:
+          EXPECT_STAGING_KEY: ${{ github.event_name != 'pull_request' }}
+          STAGING_CERT_SHA256: ec0cdb815682e362935de0bbda3105a14ed27d72bca8e6a576df6c47ffbc7dec
+        run: |
+          set -euo pipefail
+          build_tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          "$build_tools/apksigner" verify --print-certs app/build/outputs/apk/staging/app-staging.apk > "$RUNNER_TEMP/signer.txt" 2>&1
+          cat "$RUNNER_TEMP/signer.txt"
+          digest="$(sed -n 's/^.*Signer.* certificate SHA-256 digest: //p' "$RUNNER_TEMP/signer.txt" | head -n 1)"
+          echo "Staging APK signer SHA-256: $digest" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$EXPECT_STAGING_KEY" = true ] && [ "$digest" != "$STAGING_CERT_SHA256" ]; then
+            echo "::error::The staging APK is not signed with the fixed staging key."
+            exit 1
+          fi
+          # Without the address in it, whoever installs this nightly would never get the next one.
+          feed='github\.com/gnoviawan/troupe/releases/download/android-nightly'
+          if [ "$EXPECT_STAGING_KEY" = true ] &&
+            ! unzip -p app/build/outputs/apk/staging/app-staging.apk 'classes*.dex' | grep -a "$feed" >/dev/null; then
+            echo "::error::The staging APK does not know where the next nightly is."
+            exit 1
+          fi
+
+      - name: Only the nightly may install apps
+        # A store refuses an app that holds this permission without installing apps for a living.
+        run: |
+          set -euo pipefail
+          ./gradlew :app:processReleaseMainManifest :app:processBenchmarkStagingMainManifest :app:processNonMinifiedStagingMainManifest
+          for variant in debug release benchmarkStaging nonMinifiedStaging staging; do
+            manifest="$(find "app/build/intermediates/merged_manifest/$variant" -name AndroidManifest.xml -print -quit)"
+            holds=no
+            grep -qE 'REQUEST_INSTALL_PACKAGES|UPDATE_PACKAGES_WITHOUT_USER_ACTION' "$manifest" && holds=yes
+            echo "$variant may install apps: $holds" | tee -a "$GITHUB_STEP_SUMMARY"
+            [ "$variant" = staging ] && expected=yes || expected=no
+            if [ "$holds" != "$expected" ]; then
+              echo "::error::$variant may install apps: $holds, expected $expected."
+              exit 1
+            fi
+          done
+
+      - name: Upload staging APK
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: app-staging-apk
+          path: apps/android/app/build/outputs/apk/staging/app-staging.apk
+          if-no-files-found: error
+
+      - name: Upload Compose reports
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: compose-reports
+          path: apps/android/**/build/compose_compiler/
+          if-no-files-found: error
+
+      - name: Unit and screenshot tests
+        # Records screenshots rather than verifying them until a baseline is committed.
+        run: ./gradlew testDebugUnitTest -Proborazzi.test.record=true
+
+      - name: Room schema is unchanged
+        # The build re-exports :core:data's Room schema; it must match the committed JSON, so a
+        # schema change is always a deliberate, reviewed version bump.
+        run: |
+          git diff --exit-code -- core/data/schemas
+          test -z "$(git status --porcelain -- core/data/schemas)"
+
+      - name: Lint
+        run: ./gradlew lintDebug
+
+      - name: Upload screenshots
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: screenshots
+          path: apps/android/**/build/outputs/roborazzi/
+          if-no-files-found: warn
+
+      - name: Upload test and lint reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: reports
+          path: |
+            apps/android/**/build/reports/
+            apps/android/**/build/test-results/
+          if-no-files-found: warn
+
+  nightly:
+    # Publishes the fixed-name pre-release that the download link points at:
+    # https://github.com/gnoviawan/troupe/releases/tag/android-nightly
+    # A push to feat/android or a manual full run on it. A pull request, including one from a fork,
+    # never publishes.
+    name: Publish android-nightly pre-release
+    needs: build
+    if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/feat/android' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    # The only job in this workflow that writes to the repository. `build`
+    # inherits the workflow-level `contents: read`.
+    permissions:
+      contents: write
+    # Two quick pushes must leave the newer APK on the release, never a mix.
+    # Not cancelling a publish that is already running: the waiting run
+    # overwrites its assets afterwards, so the newest commit wins.
+    concurrency:
+      group: android-nightly-publish
+      cancel-in-progress: false
+    steps:
+      - name: Checkout history
+        # Full commit history and tags, no file contents: the release notes list the commits
+        # since the commit the published release was built from.
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          sparse-checkout: .github
+          persist-credentials: false
+
+      - name: Download staging APK
+        uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
+        with:
+          name: app-staging-apk
+          path: dist
+
+      - name: Prepare assets and release notes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SHA: ${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          REPO: ${{ github.repository }}
+          VERSION_NAME: ${{ needs.build.outputs.staging-version-name }}
+          VERSION_CODE: ${{ needs.build.outputs.staging-version-code }}
+        run: |
+          set -euo pipefail
+          apk="$(find dist -name '*.apk' -print -quit)"
+          if [ -z "$apk" ]; then
+            echo "No APK in the app-staging-apk artifact." >&2
+            exit 1
+          fi
+          # Fixed asset names so the download URL is stable across commits.
+          # The APK is the R8-minified staging build, signed with the fixed staging key.
+          install -m 0644 "$apk" troupe-staging.apk
+          sha256sum troupe-staging.apk > troupe-staging.apk.sha256
+          date_utc="$(date -u +%Y-%m-%d)"
+          echo "DATE_UTC=$date_utc" >> "$GITHUB_ENV"
+          echo "TITLE=Troupe Android nightly ${date_utc} (${SHA:0:7})" >> "$GITHUB_ENV"
+          # What's new: the first-parent commits (squash-merged PR titles) since the commit named in
+          # the published notes. The tag cannot tell: a publish that failed halfway already moved it.
+          # With no published release, or nothing new since it, list this commit only.
+          published="$(gh release view android-nightly --repo "$REPO" --json body --jq .body 2>/dev/null |
+            sed -n 's/^- Commit: \([0-9a-f]\{40\}\).*/\1/p' | head -n 1 || true)"
+          prev="$(git rev-parse -q --verify "${published:-none}^{commit}" || true)"
+          whats_new=""
+          if [ -n "$prev" ] && [ "$prev" != "$SHA" ]; then
+            whats_new="$(git log --first-parent --format=%s "${prev}..${SHA}")"
+          fi
+          if [ -z "$whats_new" ]; then
+            whats_new="$(git log -1 --format=%s "$SHA")"
+          fi
+          .github/scripts/android-nightly-json.sh troupe-staging.apk "$VERSION_CODE" "$VERSION_NAME" "$SHA" \
+            <<<"$whats_new" | tee troupe-staging.json
+          cat > release-notes.md <<EOF
+          Staging build of the Android app from \`feat/android\`, published again
+          when that branch moves.
+
+          - Version: \`${VERSION_NAME}\` (versionCode ${VERSION_CODE})
+          - Commit: ${SHA}
+          - Date: ${date_utc}
+          - Build: ${RUN_URL}
+
+          What's new:
+
+          $(sed 's/^/- /' <<<"$whats_new")
+
+          How to test: install \`troupe-staging.apk\` over the previous nightly, then check that
+          Android's App info for Troupe Staging shows version \`${VERSION_NAME}\`. Every nightly
+          from build 179 on is signed with the same staging key. If Android reports a signature
+          conflict, the installed app predates build 179: uninstall it once (that removes its
+          paired hosts), and later nightlies install over it. From then on the app gets the next
+          nightlies by itself, once Android's own screen allows it: Settings > Updates in the app.
+
+          Assets:
+
+          - \`troupe-staging.apk\` — R8-minified staging build, signed with the fixed staging key.
+          - \`troupe-staging.apk.sha256\` — SHA-256 of the APK, in \`sha256sum\` format.
+          - \`troupe-staging.json\` — what the app reads to update itself.
+
+          This release is a pre-release that is never marked latest. It does not
+          replace stable or nightly desktop builds.
+          EOF
+          sha256sum troupe-staging.apk
+
+      - name: Publish android-nightly
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SHA: ${{ github.sha }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag=android-nightly
+
+          retry() {
+            local wait
+            for wait in 10 20 40 60 60 0; do
+              if "$@"; then return 0; fi
+              sleep "$wait"
+            done
+            echo "::error::Still failing after 6 tries: ${*:1:4}"
+            return 1
+          }
+
+          # Since 2026-12-23 GitHub often refuses, with a 403, writes from this job that point the
+          # tag or the release at a commit. The calls below therefore carry no commit: the notes
+          # name it, and the tag follows at the end if GitHub allows it.
+          if release_id="$(gh release view "$tag" --repo "$REPO" --json databaseId --jq .databaseId 2>/dev/null)"; then
+            # A pre-release is never "latest", but set the flag explicitly so the
+            # release cannot take over the latest pointer from a desktop channel.
+            jq -n --arg name "$TITLE" --rawfile body release-notes.md \
+              '{name: $name, body: $body, prerelease: true, make_latest: "false"}' > release.json
+            retry gh api --method PATCH "repos/${REPO}/releases/${release_id}" \
+              --input release.json --silent
+          else
+            retry gh release create "$tag" --repo "$REPO" --target "$SHA" \
+              --title "$TITLE" --notes-file release-notes.md --prerelease --latest=false
+          fi
+
+          # Replace the assets: clobber the fixed names, drop anything a
+          # previous scheme left behind so the release only serves this commit.
+          # The description is last: an app that reads it finds the file it is about.
+          retry gh release upload "$tag" --repo "$REPO" \
+            troupe-staging.apk troupe-staging.apk.sha256 --clobber
+          retry gh release upload "$tag" --repo "$REPO" troupe-staging.json --clobber
+          gh release view "$tag" --repo "$REPO" --json assets --jq '.assets[].name' |
+            while IFS= read -r name; do
+              case "$name" in
+                troupe-staging.apk|troupe-staging.apk.sha256|troupe-staging.json) ;;
+                *) retry gh release delete-asset "$tag" "$name" --repo "$REPO" --yes ;;
+              esac
+            done
+
+          # The tag only labels the release page, so a refusal here is a warning.
+          if ! gh api --method PATCH "repos/${REPO}/git/refs/tags/${tag}" \
+              -f sha="$SHA" -F force=true --silent; then
+            echo "::warning::The ${tag} tag still points at an older commit; the release notes name ${SHA}."
+          fi
+
+          {
+            echo "Published https://github.com/${REPO}/releases/tag/${tag}"
+            echo ""
+            echo '```'
+            cat troupe-staging.apk.sha256
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          # Fail loudly rather than leaving a release with the wrong flags or
+          # assets. A pre-release must never be the repository's latest release.
+          # `gh release view` has no latest flag, so ask the API which release is latest.
+          latest="$(gh api "repos/${REPO}/releases/latest" --jq .tag_name 2>/dev/null || true)"
+          state="$(gh release view "$tag" --repo "$REPO" --json tagName,isPrerelease,assets |
+            jq --arg latest "$latest" '. + {isLatest: (.tagName == $latest)}')"
+          jq -e '
+            .tagName == "android-nightly"
+            and .isPrerelease == true
+            and .isLatest == false
+            and ([.assets[].name] | sort
+                 == ["troupe-staging.apk", "troupe-staging.apk.sha256", "troupe-staging.json"])
+          ' <<<"$state" >/dev/null
+          jq -r '"\(.tagName) prerelease=\(.isPrerelease) latest=\(.isLatest) assets=\([.assets[].name] | join(", "))"' \
+            <<<"$state" | tee -a "$GITHUB_STEP_SUMMARY"

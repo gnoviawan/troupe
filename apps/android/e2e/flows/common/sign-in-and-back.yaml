@@ -1,0 +1,39 @@
+# From the page of the connector "Locked": signs in at the fake provider, then once more with the
+# address pasted.
+appId: ${APP_ID}
+---
+- takeScreenshot: sign-in-needed
+- tapOn: "Sign in to Locked"
+- runFlow: provider-page.yaml
+- takeScreenshot: sign-in-page
+- tapOn: "Allow"
+- extendedWaitUntil:
+    visible: "read_page"
+    timeout: 30000
+- assertVisible: "write_page"
+- assertNotVisible: "Sign in to Locked"
+- takeScreenshot: sign-in-done
+
+- runScript:
+    file: ../scripts/control.js
+    env:
+      PATH_AND_QUERY: /connectors/seed?servers=sign-in
+- extendedWaitUntil:
+    visible: "Sign in to Locked"
+    timeout: 20000
+- tapOn: "Sign in to Locked"
+- runFlow: provider-page.yaml
+- tapOn: "Copy the address"
+- extendedWaitUntil:
+    visible: "Address copied"
+    timeout: 5000
+- back
+- extendedWaitUntil:
+    visible: "Page did not come back\\? .*"
+    timeout: 10000
+- takeScreenshot: sign-in-paste
+- tapOn: "Paste"
+- extendedWaitUntil:
+    visible: "read_page"
+    timeout: 30000
+- takeScreenshot: sign-in-pasted

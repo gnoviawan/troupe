@@ -1,0 +1,130 @@
+# Which emulator job of android-e2e.yml runs each Maestro flow: <flow> <shard> <seconds>.
+# Seconds are the flow's last measured CI time. A shard runs its flows in this order.
+# A flow missing here still runs, on the shard with the fewest listed seconds. Only `tour-*` does not.
+# Keep chat-open first on its shard (RUNS_FIRST in shards.py says why).
+# Rebalance from the results.tsv of a green run (the logs artifacts):
+#   python3 -I apps/android/e2e/shards.py balance results.tsv... > apps/android/e2e/shards.txt
+
+# shard 1: 1022 s
+chat-actions 1 433
+dead-ui 1 180
+restored 1 92
+permission 1 76
+signout 1 41
+chat-states 1 200
+
+# shard 2: 1074 s
+chat-open 2 143
+shell 2 148
+offline-chat 2 99
+switch-project 2 45
+settings 2 36
+pair 2 96
+send 2 59
+rotate 2 41
+files-git 2 100
+decisions-composer 2 224
+terminal 2 83
+
+# shard 3: 1035 s
+connect 3 176
+review 3 144
+resume 3 126
+reopen 3 90
+offline 3 92
+copylog 3 87
+reconnect 3 87
+stop 3 80
+settings-menus 3 125
+host-select 3 28
+
+# shard 4: 393 s
+github 4 168
+back 4 41
+cleartext-off 4 52
+theme 4 51
+switch-read 4 81
+
+# shard 4 (C2)
+composer-agent 4 120
+
+# shard 5 (C3)
+work-sheet 5 420
+
+# shard 6 (C4)
+reading 6 205
+
+# shard 7 (C5)
+needs-you-states 7 160
+
+# shard 8 (C6)
+start-menus 8 210
+
+# shard 9 (S2)
+switch-agent 9 120
+switch-busy 9 120
+
+# shard 5 (Q2)
+composer-tokens 5 120
+
+# shard 7 (Q5)
+motion 7 240
+
+# shard 6 (Q6: grew by a scrolled turn)
+duration 6 200
+
+# shard 8 (Q1)
+one-composer 8 165
+
+# shard 8 (R1)
+send-feedback 8 320
+
+# shard 7 (R9)
+cards 7 150
+
+# shard 9 (R7)
+sent-attachments 9 80
+
+# shard 6 (R10)
+cards-charts 6 150
+
+# shard 9 (R11)
+card-tools 9 120
+
+# shard 8 (V08: not after switch-agent, which leaves the seeded chat on another agent)
+drafts 8 200
+steer 8 115
+
+# shard 4 (V33)
+devices 4 180
+
+# shard 9 (V04)
+connectors-chat 9 120
+
+# shard 9 (V07)
+launch-worktree 9 90
+
+# shard 6 (V32)
+agents-accounts 6 60
+
+# shard 7 (V15)
+connectors-composer 7 130
+
+# shard 9 (V17)
+install-request 9 110
+
+# shard 7 (V31)
+connectors-settings 7 120
+connector-sign-in 7 60
+
+# shard 5 (V22)
+swipe-archive 5 110
+
+# shard 6 (V08c: shard 8 took 1197 s of its 1200 s)
+never-lost 6 240
+
+# shard 5 (V58)
+model-settings 5 192
+
+# shard 9 (V57)
+pictures 9 90

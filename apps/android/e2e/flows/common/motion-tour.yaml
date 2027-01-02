@@ -1,0 +1,64 @@
+# Home > a chat and back (app bar, then the system button), a tab and back, the composer opened and closed, then
+# a sheet with a pushed view and back. Starts and ends on Home.
+appId: ${APP_ID}
+---
+- tapOn: "(?s).*Seeded chat from the fixture, .*"
+- extendedWaitUntil:
+    visible: "Chat menu"
+    timeout: 30000
+- waitForAnimationToEnd
+- tapOn: "Back"
+- extendedWaitUntil:
+    visible: "Search chats"
+    timeout: 15000
+- waitForAnimationToEnd
+- tapOn: "(?s).*Seeded chat from the fixture, .*"
+- extendedWaitUntil:
+    visible: "Chat menu"
+    timeout: 30000
+- waitForAnimationToEnd
+- tapOn: "Add to chat"
+- extendedWaitUntil:
+    visible: "(?s)Skills and commands.*"
+    timeout: 10000
+- waitForAnimationToEnd
+- tapOn: "(?s)Skills and commands.*"
+- waitForAnimationToEnd
+- pressKey: back
+- waitForAnimationToEnd
+- pressKey: back
+- extendedWaitUntil:
+    notVisible: "(?s)Skills and commands.*"
+    timeout: 10000
+- pressKey: back
+- extendedWaitUntil:
+    visible: "Search chats"
+    timeout: 15000
+- waitForAnimationToEnd
+- tapOn: "Files"
+# An earlier flow can have left a file open.
+- extendedWaitUntil:
+    visible: "More for files|Mention in chat"
+    timeout: 15000
+- runFlow:
+    when:
+      visible: "Mention in chat"
+    commands:
+      - pressKey: back
+- extendedWaitUntil:
+    visible: "More for files"
+    timeout: 15000
+- tapOn: "Chats.*"
+- extendedWaitUntil:
+    visible: "Search chats"
+    timeout: 10000
+- runFlow: open-composer.yaml
+- waitForAnimationToEnd
+- hideKeyboard
+- extendedWaitUntil:
+    notVisible: "Project alpha-app, change"
+    timeout: 5000
+- extendedWaitUntil:
+    visible: "Search chats"
+    timeout: 15000
+- waitForAnimationToEnd

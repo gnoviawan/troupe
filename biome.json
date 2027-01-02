@@ -19,7 +19,10 @@
       "!**/_bmad",
       "!**/_bmad-output",
       "!**/.agents",
-      "!**/public"
+      "!**/public",
+      "!apps/android/core/data/schemas",
+      "!apps/android/core/cards/fixtures",
+      "!apps/android/core/cards/lists"
     ]
   },
   "formatter": {

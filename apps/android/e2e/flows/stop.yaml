@@ -1,0 +1,24 @@
+# Lane 5: stop a running turn. Pass: the turn ends and the composer sends again (stop.png).
+appId: ${APP_ID}
+---
+- runFlow: common/workspace.yaml
+- runFlow: common/open-seeded-chat.yaml
+- runFlow:
+    file: common/send.yaml
+    env:
+      PROMPT: "[DURATION:120] lane five runs until stopped"
+- extendedWaitUntil:
+    visible: "Cancel turn"
+    timeout: 30000
+- takeScreenshot: stop-running
+- tapOn: "Cancel turn"
+- extendedWaitUntil:
+    notVisible: "Cancel turn"
+    timeout: 30000
+- tapOn: "Message"
+- inputText: "after the stop"
+- assertVisible:
+    text: "Send message"
+    enabled: true
+- takeScreenshot: stop
+- eraseText: 40

@@ -1,0 +1,26 @@
+# M5 lane 7: open a chat while the server is down. Pass: it shows the messages this phone kept
+# and its composer says it cannot send (offline-chat.png).
+appId: ${APP_ID}
+onFlowComplete:
+  # The server comes back even when a step fails, so later lanes find it up.
+  - runScript:
+      file: scripts/control.js
+      env:
+        PATH_AND_QUERY: /server/start
+---
+- runFlow: common/offline-with-cache.yaml
+# After a restart nothing of the chat is in memory: what it shows comes from the phone's cache.
+- launchApp:
+    appId: ${APP_ID}
+    stopApp: true
+- runFlow: common/home.yaml
+- runFlow: common/home-offline.yaml
+- tapOn: "(?s).*Seeded chat from the fixture, .*"
+- extendedWaitUntil:
+    visible: "(?s).*cached before the server stops.*"
+    timeout: 20000
+- extendedWaitUntil:
+    visible: "Can't send while offline"
+    timeout: 60000
+- takeScreenshot: offline-chat
+- tapOn: "Back"

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The staging build installs beside the debug one; the launcher tells them apart. -->
+    <string name="app_name">Troupe Staging</string>
+</resources>

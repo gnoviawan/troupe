@@ -1,0 +1,32 @@
+# M5 lane 4: sign out. Pass: the app returns to Welcome (signout.png) and stays there after a
+# restart, because the stored hosts and session are gone.
+appId: ${APP_ID}
+---
+- runFlow: common/workspace.yaml
+- runFlow: common/open-settings.yaml
+- tapOn: "(?s).*(Signed in with GitHub|This phone reaches your computers by pairing).*"
+- extendedWaitUntil:
+    visible: "Sign out"
+    timeout: 10000
+- waitForAnimationToEnd
+- tapOn: "Sign out"
+- extendedWaitUntil:
+    visible: "Sign out of Troupe?"
+    timeout: 10000
+- waitForAnimationToEnd
+- takeScreenshot: signout-confirm
+- tapOn:
+    text: "Sign out"
+    below: "Sign out of Troupe.*"
+- extendedWaitUntil:
+    visible: "Pair with a code instead"
+    timeout: 30000
+- takeScreenshot: signout
+- launchApp:
+    appId: ${APP_ID}
+    stopApp: true
+- extendedWaitUntil:
+    visible: "Pair with a code instead"
+    timeout: 30000
+- assertNotVisible: "Search chats"
+- takeScreenshot: signout-restart

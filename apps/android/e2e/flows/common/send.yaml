@@ -1,0 +1,6 @@
+# Types PROMPT into the chat composer and sends it.
+appId: ${APP_ID}
+---
+- tapOn: "Message"
+- inputText: ${PROMPT}
+- tapOn: "Send message"

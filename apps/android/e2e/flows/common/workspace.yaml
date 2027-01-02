@@ -1,0 +1,21 @@
+# The paired workspace, ending on Home. Reuses the pairing an earlier flow left (the suite
+# runs the lanes in order), and pairs a fresh install when there is none, so each lane also
+# runs alone. It also pairs afresh when the earlier pairing cannot connect because plain LAN
+# connections are off (cleartext-off leaves the app that way).
+appId: ${APP_ID}
+---
+- launchApp:
+    appId: ${APP_ID}
+    stopApp: true
+- extendedWaitUntil:
+    visible: "Search chats|Chat menu|Pair with a code instead|.*only reachable over plain http.*"
+    timeout: 30000
+- runFlow:
+    when:
+      visible: "Pair with a code instead"
+    file: paired.yaml
+- runFlow:
+    when:
+      visible: "(?s).*only reachable over plain http.*"
+    file: paired.yaml
+- runFlow: home.yaml

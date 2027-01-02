@@ -1,0 +1,47 @@
+# Lane 7: switch project in the sheet behind the header. Pass: the header and the composer name
+# it, Home lists only its chats, Files shows it too, and logcat shows no reconnect
+# (switch-project.logcheck; switch-project.png).
+appId: ${APP_ID}
+---
+- runFlow: common/workspace.yaml
+- tapOn: "(?s).*\\. Change"
+- extendedWaitUntil:
+    visible: "Show"
+    timeout: 10000
+- tapOn:
+    text: "(?s)beta-service.*"
+    below: "Show"
+- extendedWaitUntil:
+    visible: "(?s)beta-service\\. .*\\. Change"
+    timeout: 15000
+- extendedWaitUntil:
+    visible: "New task in beta-service.*"
+    timeout: 15000
+- assertNotVisible: "(?s).*Seeded chat from the fixture.*"
+- takeScreenshot: switch-project-beta
+# One choice for the whole app: Files is in the same project, and a pick there moves Home.
+- tapOn: "Files"
+- extendedWaitUntil:
+    visible: "(?s)beta-service\\. .*\\. Change"
+    timeout: 15000
+- tapOn: "(?s).*\\. Change"
+- extendedWaitUntil:
+    visible: "Show"
+    timeout: 10000
+# beta-service has an icon file. alpha-app shows the one of its Git host, or its letter without the internet.
+- waitForAnimationToEnd
+- takeScreenshot: switch-project-sheet
+- tapOn:
+    text: "(?s)alpha-app.*"
+    below: "Show"
+- extendedWaitUntil:
+    visible: "(?s)alpha-app\\. .*\\. Change"
+    timeout: 15000
+- tapOn: "Chats.*"
+- extendedWaitUntil:
+    visible: "New task in alpha-app.*"
+    timeout: 15000
+- extendedWaitUntil:
+    visible: "(?s).*Seeded chat from the fixture, .*"
+    timeout: 15000
+- takeScreenshot: switch-project

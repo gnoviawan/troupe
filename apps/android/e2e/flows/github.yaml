@@ -1,0 +1,206 @@
+# U09: the GitHub tab against the fixture's alpha-app. Its origin is
+# github.com/troupe-e2e/alpha-app, and the server runs a fake `gh` (e2e/fake-gh) with seeded
+# pull requests #125-#128 and issues #120, #129 and #131 (fake-gh/scenario.ts). The flow starts
+# signed out, opens the terminal to sign in with, reads the lists, comments on and closes an issue,
+# undoes the close, reads a pull request and its failed check, and merges #125.
+# Pass screenshots:
+# - g-signin (one sentence and Sign in), g-signin-terminal (Sign in typed the login command into a
+#   new terminal on the computer);
+# - g-home (Pull requests, the merged ones last), g-checks-segment;
+# - g-issues (Issues: open and recently closed), g-issue (#131 with its comments),
+#   g-comment-kept (the typed text is back after the sheet was closed), g-issue-commented (the
+#   new comment), g-issue-closed ("Issue closed" with Undo);
+# - g-handoff (Home's composer with the issue as an editable prompt);
+# - g-pr (#128: checks row, merge disabled while e2e fails, auto-merge switch);
+# - g-checks (#128's failed check with its log and "Hand to an agent");
+# - g-merge (#125's merge sheet), g-merged (#125 after the merge).
+# The review video (U09-review.mp4, in the logs artifact) covers the whole flow.
+# /github/reset restores the seeded data, so a second run starts clean.
+appId: ${APP_ID}
+---
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /github/reset
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /github/mode?mode=signed_out
+- runFlow: common/workspace.yaml
+# Picking a project in the header makes it the active one, which the GitHub tab shows.
+- runFlow:
+    file: common/show.yaml
+    env:
+      WHAT: alpha-app
+- extendedWaitUntil:
+    visible: "New task in alpha-app.*"
+    timeout: 15000
+
+- startRecording: U09-review
+- tapOn: "GitHub"
+- extendedWaitUntil:
+    visible: "Sign in to GitHub on .*"
+    timeout: 30000
+- takeScreenshot: g-signin
+- tapOn: "Sign in"
+- extendedWaitUntil:
+    visible: "(?s).*gh auth login --hostname github.com.*"
+    timeout: 60000
+- takeScreenshot: g-signin-terminal
+# The fake `gh` has no login of its own, so the fixture signs it in. The terminal goes again:
+# the terminal flow counts on being the first in its project.
+- tapOn: "Terminal actions"
+- tapOn: "Close terminal"
+- extendedWaitUntil:
+    visible: "The shell and anything running in it stop\\."
+    timeout: 10000
+- tapOn: "Close terminal"
+- extendedWaitUntil:
+    visible: "New terminal"
+    timeout: 15000
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /github/mode?mode=connected
+- tapOn: "GitHub"
+- extendedWaitUntil:
+    visible: "(?s)Fix the flaky login test.*"
+    timeout: 30000
+- extendedWaitUntil:
+    visible: "(?s)Write the release notes.*"
+    timeout: 15000
+- takeScreenshot: g-home
+- tapOn: "Checks"
+- extendedWaitUntil:
+    visible: "(?s)Rate limit the upload route.*"
+    timeout: 15000
+- takeScreenshot: g-checks-segment
+
+# Issues: #131 opens to its comments; comment, close, and undo the close.
+- tapOn: "Issues.*"
+- extendedWaitUntil:
+    visible: "(?s)Login test fails one run in five.*"
+    timeout: 15000
+- takeScreenshot: g-issues
+- tapOn: "(?s)Login test fails one run in five.*"
+- extendedWaitUntil:
+    visible: "(?s).*Seen it twice on CI today.*"
+    timeout: 15000
+- takeScreenshot: g-issue
+- tapOn: "Comment"
+- tapOn: "Leave a comment"
+- inputText: "Fixed by #128."
+# Close the sheet as a slip would; where hideKeyboard is a back press it may be closed already.
+- hideKeyboard
+- runFlow:
+    when:
+      visible: "Send"
+    commands:
+      - back
+- extendedWaitUntil:
+    notVisible: "Send"
+    timeout: 10000
+- tapOn: "Comment"
+- extendedWaitUntil:
+    visible: "(?s).*Fixed by #128\\..*"
+    timeout: 10000
+- takeScreenshot: g-comment-kept
+- tapOn: "Send"
+- extendedWaitUntil:
+    visible: "(?s).*Fixed by #128\\..*"
+    timeout: 15000
+- extendedWaitUntil:
+    notVisible: "Send"
+    timeout: 10000
+- takeScreenshot: g-issue-commented
+- tapOn: "More actions"
+- tapOn: "Close issue"
+- extendedWaitUntil:
+    visible: "Issue closed"
+    timeout: 15000
+- takeScreenshot: g-issue-closed
+- tapOn: "Undo"
+- extendedWaitUntil:
+    visible: "Issue reopened"
+    timeout: 15000
+
+# Hand to an agent opens Home's composer with the issue as a prompt the user can edit.
+- tapOn: "Hand to an agent"
+- tapOn: "Start working.*"
+- extendedWaitUntil:
+    visible: "(?s).*Work on GitHub issue.*"
+    timeout: 15000
+- takeScreenshot: g-handoff
+# The words would wait as alpha-app's draft and stand in the way of the flows after this one.
+# There are 750 letters, so they go in one stroke and not one by one.
+- longPressOn: "(?s).*Work on GitHub issue.*"
+- tapOn: "Select all"
+- pressKey: Backspace
+- extendedWaitUntil:
+    visible: "New task in alpha-app.*"
+    timeout: 10000
+# The first back closes the composer, the second returns to the issue.
+- hideKeyboard
+- pressKey: back
+- extendedWaitUntil:
+    visible: "Issue #131"
+    timeout: 15000
+- tapOn: "Back"
+
+# #128: e2e failed, so the host would refuse a merge; the checks row opens the log.
+- tapOn: "Pull requests.*"
+- tapOn: "(?s)Fix the flaky login test.*"
+- extendedWaitUntil:
+    visible: "Auto-merge when checks pass"
+    timeout: 15000
+- assertVisible: ".*failed. Fix it before merging.*"
+- takeScreenshot: g-pr
+- tapOn: "(?s)Checks\\b.*"
+- extendedWaitUntil:
+    visible: "Hand to an agent"
+    timeout: 15000
+- extendedWaitUntil:
+    visible: "(?s).*redirects after sign-in.*"
+    timeout: 15000
+- takeScreenshot: g-checks
+- tapOn: "Back"
+- extendedWaitUntil:
+    visible: "Auto-merge when checks pass"
+    timeout: 10000
+- tapOn: "Back"
+
+# #125 is clean: the merge sheet, then Squash and merge.
+- tapOn: "(?s)Rate limit the upload route.*"
+- extendedWaitUntil:
+    visible: "Squash and merge"
+    timeout: 15000
+- tapOn: "Merge options"
+- extendedWaitUntil:
+    visible: "Merge #125 into main"
+    timeout: 10000
+- takeScreenshot: g-merge
+- back
+- extendedWaitUntil:
+    notVisible: "Merge #125 into main"
+    timeout: 10000
+- tapOn: "Squash and merge"
+- extendedWaitUntil:
+    visible: "Merge requested on GitHub"
+    timeout: 20000
+- extendedWaitUntil:
+    visible: "Merged"
+    timeout: 20000
+- takeScreenshot: g-merged
+- stopRecording
+
+# Back to the GitHub tab's root, and from there to Chats.
+- tapOn: "Back"
+- extendedWaitUntil:
+    visible: "Search GitHub"
+    timeout: 10000
+- back
+- runFlow: common/home.yaml
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /github/reset

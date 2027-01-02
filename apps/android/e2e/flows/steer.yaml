@@ -1,0 +1,71 @@
+# V08, V13: "Steer" puts a queued message into the running turn when the agent takes one, and the turn
+# goes on. The fake agent answers it with `[STEERED] <text>` (`_session/steering`). It is quiet otherwise:
+# its usual text pushes the message off the screen within two seconds.
+# Pass screenshots: steer-queued, steer-sent, steer-reopened.
+appId: ${APP_ID}
+# The next flow gets agents that take no message into a turn.
+onFlowComplete:
+  - runScript:
+      file: scripts/control.js
+      env:
+        PATH_AND_QUERY: /server/stop
+  - runScript:
+      file: scripts/control.js
+      env:
+        PATH_AND_QUERY: /agent/start
+  - runScript:
+      file: scripts/control.js
+      env:
+        PATH_AND_QUERY: /server/start
+---
+- runFlow:
+    file: common/restart-agents.yaml
+    env:
+      START: "steer=1"
+- runFlow: common/open-seeded-chat.yaml
+- runFlow:
+    file: common/send.yaml
+    env:
+      PROMPT: "[DURATION:120] [QUIET] V08 long turn"
+- extendedWaitUntil:
+    visible: "Cancel turn"
+    timeout: 30000
+- tapOn: "Message"
+- inputText: "V08 look at the tests too"
+- assertVisible: "Steer"
+- tapOn: "Queue message"
+- extendedWaitUntil:
+    visible: "Steer: V08 look at the tests too"
+    timeout: 20000
+- takeScreenshot: steer-queued
+- tapOn: "Steer: V08 look at the tests too"
+- extendedWaitUntil:
+    visible: "(?s).*\\[STEERED\\] V08 look at the tests too.*"
+    timeout: 30000
+- assertVisible: "V08 look at the tests too"
+- assertNotVisible:
+    text: "V08 look at the tests too"
+    index: 1
+- assertNotVisible: "Steer: .*"
+# Under this turn's prompt only: the chat can hold a turn that an earlier flow stopped.
+- assertVisible: "(?s).*V08 long turn"
+- assertNotVisible:
+    text: "(?s).*CANCELLED after.*"
+    below: "(?s).*V08 long turn"
+- assertVisible: "Cancel turn"
+- takeScreenshot: steer-sent
+- tapOn: "Cancel turn"
+- extendedWaitUntil:
+    notVisible: "Cancel turn"
+    timeout: 30000
+# The same from the host's history, above what the agent wrote after it.
+- runFlow: common/workspace.yaml
+- runFlow: common/open-seeded-chat.yaml
+- scrollUntilVisible:
+    element: "V08 look at the tests too"
+    direction: UP
+    timeout: 60000
+- assertNotVisible:
+    text: "V08 look at the tests too"
+    index: 1
+- takeScreenshot: steer-reopened

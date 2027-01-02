@@ -1,0 +1,167 @@
+# C3, V13: what stands over the input while the agent works, and the Work sheet. One line says the step, the
+# subagents and what changed; a message typed meanwhile waits under it and is removed again; a tap opens Work
+# with the plan, which has a page of its own. After the turn the line stays, as the way into the sheet. The
+# flow visits each tab, opens a diff and a subagent, then discards the chat's files.
+# Pass screenshots: queued, working (the line while the turn runs), plan (three steps over the tabs),
+# plan-whole, strip (the line after the turn), changes, diff, subagents, subagent ("Subagent of <chat>"),
+# background, discard-confirm (its own page), discarded (the list is empty), closed.
+# Two turns from the fake agent (tests/e2e/fake-longrun-agent.ts):
+# - `[BG_SHELL:240]` leaves a command running in the background (Claude `run_in_background`:
+#   a terminal and no `terminal_exit`), which the host lists in `background_commands`;
+# - `[DOCK] [WRITE] [SUBAGENTS:150]` sends a five-step plan and three edits with diffs, writes the
+#   three files into alpha-app (a git repository, so `/git/status` lists them), and runs two
+#   legacy background `Agent` dispatches for 150 s. On a slow runner each tap during a streaming turn waits
+#   7-12 s for the UI to settle (C4.md), so the steps that need the turn come first and it outlasts them.
+# Waits, not asserts, after every tap: the same slow settling applies to what a tap opens.
+# The legacy dispatches still read Working once the turn ends (see dead-ui), so the sheet opens on them.
+# The background turn goes first: a new turn hides the earlier turn's settled subagents.
+appId: ${APP_ID}
+---
+- runFlow: common/paired.yaml
+- runFlow: common/open-seeded-chat.yaml
+- startRecording: C3-work-sheet
+- runFlow:
+    file: common/send.yaml
+    env:
+      PROMPT: "[BG_SHELL:240] C3 background"
+# The marker turn ends at once; a prompt sent before it does joins the queue and runs next.
+- runFlow:
+    file: common/send.yaml
+    env:
+      PROMPT: "[DOCK] [WRITE] [SUBAGENTS:150] C3 work sheet"
+- extendedWaitUntil:
+    visible: "(?s).*I will run two reviewers in the background.*"
+    timeout: 60000
+
+# The queue: a message typed while the turn runs waits under the line; x removes it.
+- tapOn: "Message"
+- inputText: "C3 queued follow-up"
+- tapOn: "Queue message"
+- extendedWaitUntil:
+    visible: "Edit: C3 queued follow-up"
+    timeout: 20000
+- assertVisible: "Send now: C3 queued follow-up"
+- takeScreenshot: queued
+- tapOn: "Remove from queue: C3 queued follow-up"
+- extendedWaitUntil:
+    notVisible: "Edit: C3 queued follow-up"
+    timeout: 20000
+
+# The line, also with the keyboard up. A tap opens Work, which lowers the keyboard.
+- extendedWaitUntil:
+    visible: "Step 4 of 5, 2 subagents, 3 files changed"
+    timeout: 20000
+- takeScreenshot: working
+- tapOn: "Step 4 of 5, 2 subagents, 3 files changed"
+- extendedWaitUntil:
+    visible: "Cover login with tests, in progress"
+    timeout: 20000
+- takeScreenshot: plan
+- tapOn: "Read the whole plan"
+- extendedWaitUntil:
+    visible: "Read the auth module, done"
+    timeout: 20000
+- takeScreenshot: plan-whole
+# Back to the tabs, then out of the sheet.
+- pressKey: back
+- extendedWaitUntil:
+    visible: "Read the whole plan"
+    timeout: 20000
+- pressKey: back
+- extendedWaitUntil:
+    notVisible: "Read the whole plan"
+    timeout: 20000
+
+# After the turn: no step any more, and the line is still the way into the sheet. The step goes first: another
+# flow may have left the same last words in this chat.
+- extendedWaitUntil:
+    notVisible: "Step 4 of 5.*"
+    timeout: 240000
+- extendedWaitUntil:
+    visible: "(?s).*Both reviewers finished.*"
+    timeout: 20000
+- extendedWaitUntil:
+    visible: "(Subagents working, 2 subagents, )?3 files changed"
+    timeout: 20000
+- takeScreenshot: strip
+
+# Changes: git's uncommitted files that this chat touched.
+- tapOn: "(Subagents working, 2 subagents, )?3 files changed"
+- extendedWaitUntil:
+    visible: "Changes\\s+3"
+    timeout: 20000
+- tapOn: "Changes\\s+3"
+- extendedWaitUntil:
+    visible: "Open files"
+    timeout: 20000
+- assertVisible: "src/auth\\.ts, .*"
+- assertVisible: "src/session\\.ts, .*"
+- assertVisible: "Discard all"
+- takeScreenshot: changes
+
+# A file opens its diff full-screen; back lands on the sheet, still on Changes.
+- tapOn: "src/auth\\.ts, .*"
+- extendedWaitUntil:
+    visible: "1 of 3"
+    timeout: 20000
+- assertVisible: "Added line 1: auth1"
+- takeScreenshot: diff
+- tapOn: "Back"
+- extendedWaitUntil:
+    visible: "Open files"
+    timeout: 20000
+
+# Subagents: a row opens the subagent's own chat; Back comes back to the sheet.
+- tapOn: "Subagents\\s+2"
+- extendedWaitUntil:
+    visible:
+      text: "(?s)Review the store.*"
+      below: "Subagents\\s+2"
+    timeout: 20000
+- takeScreenshot: subagents
+- tapOn:
+    text: "(?s)Review the store.*"
+    below: "Subagents\\s+2"
+- extendedWaitUntil:
+    visible: "(?s)Subagent of .*"
+    timeout: 20000
+- takeScreenshot: subagent
+- tapOn: "Back"
+- extendedWaitUntil:
+    notVisible: "(?s)Subagent of .*"
+    timeout: 20000
+- assertVisible:
+    text: "(?s)Review the store.*"
+    below: "Subagents\\s+2"
+
+# Background: the command the first turn left running.
+- tapOn: "Background\\s+1"
+- extendedWaitUntil:
+    visible: "(?s).*(sleep infinity|Run the e2e background command).*"
+    timeout: 20000
+- takeScreenshot: background
+
+# Discard all asks on its own page, then `POST /git/discard` reverts each file: the list empties.
+- tapOn: "Changes\\s+3"
+- tapOn: "Discard all"
+- extendedWaitUntil:
+    visible: "Discard changes in 3 files\\?"
+    timeout: 20000
+- waitForAnimationToEnd
+- takeScreenshot: discard-confirm
+- tapOn: "Discard"
+- extendedWaitUntil:
+    notVisible: "src/auth\\.ts, .*"
+    timeout: 20000
+- takeScreenshot: discarded
+
+# Back closes the sheet; the chat has nothing left to count but its subagents and command.
+- pressKey: back
+- extendedWaitUntil:
+    notVisible: "Subagents\\s+2"
+    timeout: 20000
+- extendedWaitUntil:
+    visible: "(Subagents working, 2 subagents|1 command running)"
+    timeout: 20000
+- takeScreenshot: closed
+- stopRecording
