@@ -103,7 +103,10 @@ fn a_folder_inside_a_repository_inherits_the_conflict() {
     let inner = dirs.dir.path().join("work/inner");
     std::fs::create_dir(&inner).unwrap();
     let request = json!({ "cwd": inner, "mcpServers": [host()] });
+    // A repository of its own keeps out whatever lies above the temp folder.
+    std::fs::create_dir(inner.join(".git")).unwrap();
     assert_eq!(name_after(&dirs.configs(), request.clone()), "troupe");
+    std::fs::remove_dir(inner.join(".git")).unwrap();
     std::fs::create_dir(dirs.dir.path().join("work/.git")).unwrap();
     assert_eq!(name_after(&dirs.configs(), request), ALIAS);
 }
