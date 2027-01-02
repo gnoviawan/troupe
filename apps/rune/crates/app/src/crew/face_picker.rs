@@ -113,11 +113,12 @@ pub(super) fn overlay(s: &State, t: &'static Tokens, phone: bool, layer: &mut Ve
         .w_full()
         .shrink()
         .min_h(0.0)
-        .max_h(if phone { 440.0 } else { 520.0 })
+        .max_h(if phone { 440.0 } else { 600.0 })
         .scroll(rune::ScrollSpec {
             stick_bottom: false,
         })
-        .child(panel(s, t, phone, Place::Popover))
+        // Beside the bar, which lies over what is scrolled.
+        .child(panel(s, t, phone, Place::Popover).pr(8.0))
         .thin_bar(t);
     Popover::new(FACE_POPOVER, rune::el())
         .label("Choose a face")
@@ -167,7 +168,7 @@ fn tile(t: &Tokens, side: f32, picked: bool, locked: bool, part: Part, n: u8, bo
         .focusable(!locked)
         .child(body)
         .on_press(move |s: &mut State| s.set_crew_face(part, n));
-    if picked { tile.fill(t.colors.foreground.alpha(0.10)) } else { tile }
+    if picked { tile.fill(t.colors.foreground.alpha(0.10)).border(1.5, t.colors.muted_foreground) } else { tile }
 }
 
 /// Character and colour as face and swatch tiles; the rest as small chips.
@@ -223,7 +224,9 @@ fn controls(s: &State, t: &'static Tokens, phone: bool, place: Place) -> El {
                     if n == picked {
                         chip = chip.fill(t.colors.foreground.alpha(0.10));
                     }
-                    chip.build(t)
+                    let chip = chip.build(t);
+                    let chip = if n == picked { chip.border(1.0, t.colors.muted_foreground) } else { chip };
+                    chip
                         .key(format!("crew-face-{}-{n}", part.title().to_lowercase()))
                         .on_press(move |s: &mut State| s.set_crew_face(part, n))
                 }

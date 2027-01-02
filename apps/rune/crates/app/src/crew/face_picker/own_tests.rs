@@ -43,7 +43,12 @@ fn plain(w: u32, h: u32, ink: [u8; 4]) -> Vec<u8> {
 
 fn choose(s: &mut State, bytes: Vec<u8>) {
     s.open_face_picture(Source::Bytes(bytes));
-    s.crew_pictures_tick();
+    // In a window it is opened on a thread of its own.
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !s.crew_pictures_tick() {
+        assert!(std::time::Instant::now() < until, "the picture never came");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
 }
 
 fn sent(s: &State, want: WsRequestType) -> Vec<(u64, Value)> {
@@ -109,7 +114,8 @@ fn a_computer_that_keeps_no_pictures_has_no_picture_tab() {
     s.crew.members[0].rest.insert("picture".into(), json!(MARK));
     let mut s = editing(s);
     assert!(s.crew_faces.wanted_pictures().is_empty());
-    choose(&mut s, plain(20, 20, [0, 0, 0, 255]));
+    s.open_face_picture(Source::Bytes(plain(20, 20, [0, 0, 0, 255])));
+    s.crew_pictures_tick();
     assert!(own(&s).photo().is_none());
     let rt = runtime_with(s, (1440.0, 900.0));
     assert!(present(&rt, "crew-face-picker"), "the characters stand in the panel");

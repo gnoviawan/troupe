@@ -52,7 +52,7 @@ pub(super) fn tab(s: &State, t: &'static Tokens, phone: bool) -> El {
     }
     out.on_drop_files(|s: &mut State, files, _| s.drop_face_picture(files))
         .on_drop_hover(|s: &mut State, over, _| s.face_drop_hover(over))
-        .on_key(|s: &mut State, key, tx: &mut Tx| {
+        .on_key(|_: &mut State, key, tx: &mut Tx| {
             let pastes = key.is_command('v') && !key.mods.shift && !key.mods.alt;
             if pastes {
                 tx.read_clipboard(|s: &mut State, content, _| {
@@ -137,9 +137,9 @@ fn chosen(s: &State, t: &'static Tokens, phone: bool) -> El {
         .items_center()
         .child(square(s, t, photo, off))
         .child(row().w(BOX).gap(8.0).items_center().child(sign(&i::MINUS)).child(slider).child(sign(&i::PLUS)))
-        .child(note(t, "Drag to move it", phone))
+        // In the hint's place, where it is in view on a phone too and moves nothing.
+        .child(problem(s, t, phone).unwrap_or_else(|| note(t, "Drag to move it", phone)))
         .child(row().gap(8.0).justify_center().child(another).child(remove))
-        .children(problem(s, t, phone))
 }
 
 fn square(s: &State, t: &'static Tokens, photo: Option<&Photo>, off: bool) -> El {
