@@ -416,8 +416,7 @@ fn pasted_web_files_attach_to_paste_target_even_when_focus_moves_during_read() {
             size: 6,
             bytes: b"# spec".to_vec(),
         }],
-        failed: 0,
-        refocus: false,
+        ..Arrival::default()
     }]);
     assert_eq!(routed.len(), 1);
     assert_eq!(routed[0].host, Some(host_a.clone()));
@@ -507,8 +506,7 @@ fn late_attachment_read_for_unmounted_chat_is_dropped_while_backgrounded_chat_st
             size: 4,
             bytes: b"# bg".to_vec(),
         }],
-        failed: 0,
-        refocus: false,
+        ..Arrival::default()
     });
     s.drain_attachments();
     assert_eq!(s.draft(&host).map(|d| d.attachments.len()), Some(1), "backgrounded chat keeps pending read");
@@ -535,8 +533,7 @@ fn late_attachment_read_for_unmounted_chat_is_dropped_while_backgrounded_chat_st
             size: 6,
             bytes: b"# late".to_vec(),
         }],
-        failed: 0,
-        refocus: false,
+        ..Arrival::default()
     }]);
     assert!(late_pasted.is_empty(), "unmounted chat drops late paste read");
 
@@ -549,8 +546,7 @@ fn late_attachment_read_for_unmounted_chat_is_dropped_while_backgrounded_chat_st
             size: 6,
             bytes: b"# pick".to_vec(),
         }],
-        failed: 0,
-        refocus: false,
+        ..Arrival::default()
     });
     s.drain_attachments();
     assert!(s.draft(&host).is_none(), "late picker read does not recreate closed draft");
