@@ -97,6 +97,9 @@ pub struct PermissionRequestEvent {
     pub options: Value,
     #[serde(rename = "_meta", default)]
     pub meta: Option<Value>,
+    /// The native subagent this request belongs to (`child_requests`).
+    #[serde(default)]
+    pub subagent_id: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -114,6 +117,9 @@ pub struct QuestionRequestEvent {
     pub allow_free_text: Option<bool>,
     #[serde(default)]
     pub multi_select: Option<bool>,
+    /// The native subagent this request belongs to (`child_requests`).
+    #[serde(default)]
+    pub subagent_id: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -146,6 +152,9 @@ pub struct ElicitationRequestEvent {
     pub fields: Option<Vec<Object>>,
     #[serde(default)]
     pub allow_other: Option<bool>,
+    /// The native subagent this request belongs to (`child_requests`).
+    #[serde(default)]
+    pub subagent_id: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -275,6 +284,10 @@ impl State {
         if self.book.history_covered(&event.session_id, event_seq) {
             return;
         }
+        let child = event.subagent_id.as_deref();
+        if !self.admit_child_request(&event.session_id, &event.request_id, child, event_seq) {
+            return;
+        }
         if let Some(ticket) = browser_ticket(&event) {
             self.on_browser_consent_ticket(ticket, fx);
             return;
@@ -349,6 +362,10 @@ impl State {
         if self.book.history_covered(&event.session_id, event_seq) {
             return;
         }
+        let child = event.subagent_id.as_deref();
+        if !self.admit_child_request(&event.session_id, &event.question_id, child, event_seq) {
+            return;
+        }
         let asked = Err("Error: The ACP agent asked an interactive question".to_owned());
         if self.settle_collector(&event.session_id, asked)
             || self.pending_questions.contains_key(&event.question_id)
@@ -371,11 +388,13 @@ impl State {
 
     pub(crate) fn on_permission_resolved(&mut self, event: PermissionResolvedEvent) {
         self.note_request_closed(&event.request_id);
+        self.forget_child_request(&event.request_id);
         self.pending_permissions.remove(&event.request_id);
     }
 
     pub(crate) fn on_question_cancelled(&mut self, event: QuestionCancelledEvent) {
         self.note_request_closed(&event.question_id);
+        self.forget_child_request(&event.question_id);
         self.pending_questions.remove(&event.question_id);
     }
 
@@ -385,6 +404,10 @@ impl State {
         event_seq: Option<f64>,
     ) {
         if !event.session_id.is_empty() && self.book.history_covered(&event.session_id, event_seq) {
+            return;
+        }
+        let child = event.subagent_id.as_deref();
+        if !self.admit_child_request(&event.session_id, &event.request_id, child, event_seq) {
             return;
         }
         let asked = Err("Error: The ACP agent requested more information".to_owned());

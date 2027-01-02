@@ -16,6 +16,9 @@ pub mod answer;
 mod browser_open_tests;
 #[cfg(test)]
 mod answer_tests;
+mod child_requests;
+#[cfg(test)]
+mod child_requests_tests;
 pub mod approvals;
 pub mod asking;
 #[cfg(test)]
@@ -354,6 +357,8 @@ pub struct Book {
     /// Unknown dispatch ids whose subagent text was dropped and logged.
     #[serde(skip)]
     pub orphans_logged: BTreeSet<String>,
+    #[serde(skip)]
+    pub(crate) child_requests: child_requests::ChildRequests,
     /// Turn ids whose end already applied, oldest first, capped.
     #[serde(skip)]
     pub ended_prompt_turns: VecDeque<String>,
@@ -684,6 +689,7 @@ pub fn step(state: &mut State, event: Event, env: &mut Env<'_>) -> Vec<Effect> {
         Event::PermissionResolved(event) => state.on_permission_resolved(event),
         Event::QuestionRequest(event, seq) => state.on_question_request(event, seq),
         Event::QuestionCancelled(event) => state.on_question_cancelled(event),
+        Event::ElicitationCancelled(event) => state.on_elicitation_cancelled(event),
         Event::ElicitationRequest(event, seq) => state.on_elicitation_request(event, seq),
         Event::BrowserTicketClosed(event) => state.on_browser_ticket_closed(event),
         Event::ModeUpdate(event) => state.on_mode_update(event, env, &mut fx),

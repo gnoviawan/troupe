@@ -42,6 +42,8 @@ mod wake;
 mod worktree;
 
 #[cfg(test)]
+mod native_subagents_tests;
+#[cfg(test)]
 mod work_turn_tests;
 
 #[cfg(test)]

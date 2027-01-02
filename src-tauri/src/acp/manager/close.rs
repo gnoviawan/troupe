@@ -220,6 +220,7 @@ fn end_questions(state: &Mutex<DriverState>, session_id: &str) {
     for elicitation in elicitations {
         cancel_elicitation(elicitation);
     }
+    crate::acp::session::child_requests::flush_child_requests(state);
 }
 
 /// Tell every sink the session was closed on request, after clearing the

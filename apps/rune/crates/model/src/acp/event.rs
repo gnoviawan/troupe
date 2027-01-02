@@ -58,6 +58,8 @@ pub enum Event {
     QuestionRequest(QuestionRequestEvent, #[serde(default)] Option<f64>),
     #[serde(rename = "_onQuestionCancelled")]
     QuestionCancelled(QuestionCancelledEvent),
+    #[serde(rename = "_onElicitationCancelled")]
+    ElicitationCancelled(super::child_requests::ElicitationCancelledEvent),
     #[serde(rename = "_onElicitationRequest")]
     ElicitationRequest(ElicitationRequestEvent, #[serde(default)] Option<f64>),
     #[serde(rename = "_onBrowserTicketClosed")]

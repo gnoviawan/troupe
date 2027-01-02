@@ -182,6 +182,7 @@ fn action(kind: WsEventType) -> Option<&'static str> {
         WsEventType::QuestionRequest => "_onQuestionRequest",
         WsEventType::QuestionCancelled => "_onQuestionCancelled",
         WsEventType::ElicitationRequest => "_onElicitationRequest",
+        WsEventType::ElicitationCancelled => "_onElicitationCancelled",
         WsEventType::BrowserTicketClosed => "_onBrowserTicketClosed",
         WsEventType::PromptComplete => "_onPromptComplete",
         WsEventType::AgentWorking => "_onAgentWorking",

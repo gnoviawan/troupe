@@ -516,7 +516,7 @@ impl OrchestratorEngine {
                 // The chat's own Claude account, as its agent runs on.
                 &crate::acp::claude_agent::LaunchChat::Existing(SessionId(root.clone())),
                 sinks,
-                crate::acp::manager::SubagentSessions::Advertise,
+                crate::acp::manager::SubagentSessions::Orchestrated,
             )
             .await
             .map_err(|error| {

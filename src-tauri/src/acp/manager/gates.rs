@@ -701,12 +701,26 @@ pub(crate) enum SubagentSessions {
     /// parent's turn only after its sub-agents end, so the reply the host
     /// reads is the final one.
     Withhold,
+    /// An orchestrated run, which ends with its one prompt turn. Claude is
+    /// not offered the capability, for the reason above; the run is not
+    /// headless. Other adapters keep it.
+    Orchestrated,
 }
 
 impl AgentRuntimeProfile {
     pub(super) fn for_spawn(config: &AgentConfig, sessions: SubagentSessions) -> Self {
         let mut profile = Self::resolve(config);
-        profile.native_subagents &= sessions == SubagentSessions::Advertise;
+        profile.native_subagents &= match sessions {
+            SubagentSessions::Advertise => true,
+            SubagentSessions::Withhold => false,
+            SubagentSessions::Orchestrated => {
+                let claude = super::native_subagents::is_claude_adapter(config);
+                if claude && profile.native_subagents {
+                    log::info!("[acp] orchestrated Claude run: not advertising subagents");
+                }
+                !claude
+            }
+        };
         profile.headless = sessions == SubagentSessions::Withhold;
         profile
     }

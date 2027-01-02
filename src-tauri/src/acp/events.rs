@@ -167,6 +167,8 @@ pub const EVENT_MCP_INSTALL_RESOLVED: &str = "acp:mcp_install_resolved";
 pub const EVENT_MCP_REGISTRY_CHANGED: &str = "acp:mcp_registry_changed";
 /// Event name: the agent requested structured user input (elicitation).
 pub const EVENT_ELICITATION_REQUEST: &str = "acp:elicitation_request";
+/// Event name: an elicitation of a native subagent no longer waits.
+pub const EVENT_ELICITATION_CANCELLED: &str = "acp:elicitation_cancelled";
 /// Event name: the agent asked the user to sign in at a URL outside any chat
 /// (a request-scoped URL elicitation such as Codex's device-code sign-in).
 /// Agent-level (`sid = None`); the payload is [`AgentSignInRequestEvent`],
