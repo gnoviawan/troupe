@@ -3,15 +3,18 @@
 //! homes.
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(unix)]
+use std::path::PathBuf;
 use std::sync::Arc;
 
-use super::{
-    CodexAgentService, CodexLaunchAuth, CodexLoginStatus, CODEX_ACP_CONFIG_ID, CODEX_HOME_ENV,
-    STRIP_CODEX_API_CREDENTIALS,
-};
+use super::{CodexAgentService, CodexLaunchAuth, CodexLoginStatus, CODEX_ACP_CONFIG_ID};
+#[cfg(unix)]
+use super::{CODEX_HOME_ENV, STRIP_CODEX_API_CREDENTIALS};
 use crate::acp::claude_agent::LaunchChat;
-use crate::acp::codex_accounts::{strip_signed_out_tag, CodexAccountStore};
+#[cfg(unix)]
+use crate::acp::codex_accounts::strip_signed_out_tag;
+use crate::acp::codex_accounts::CodexAccountStore;
 use crate::acp::config::AgentConfig;
 
 const CREDENTIALS: [&str; 9] = [
@@ -50,6 +53,8 @@ impl CodexLoginStatus for Probe {
 }
 
 struct Host {
+    // Kept alive for the service; only Unix tests read it.
+    #[cfg_attr(not(unix), allow(dead_code))]
     root: tempfile::TempDir,
     service: CodexAgentService,
     account_id: String,
@@ -98,6 +103,7 @@ async fn launch(host: &Host, config: &mut AgentConfig) -> Result<CodexLaunchAuth
         .await
 }
 
+#[cfg(unix)]
 fn fixed_home(host: &Host) -> String {
     let dir = host.root.path().join("fixed");
     std::fs::create_dir_all(&dir).unwrap();

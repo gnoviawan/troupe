@@ -189,6 +189,7 @@ fn npx(args: &[&str]) -> AgentConfig {
 }
 
 /// Installs over a fake npm that always succeeds, for tests of callers.
+#[cfg(unix)]
 pub(crate) fn working_installs(state_dir: &Path) -> CodexInstalls {
     CodexInstalls::new(
         state_dir,
@@ -198,6 +199,7 @@ pub(crate) fn working_installs(state_dir: &Path) -> CodexInstalls {
     )
 }
 
+#[cfg(unix)]
 pub(crate) fn seed_install(state_dir: &Path, version: &str) -> PathBuf {
     let prefix = layout::root_in(state_dir).join(version);
     fake_install(&prefix, version);
