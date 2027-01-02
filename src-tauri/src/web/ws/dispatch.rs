@@ -235,7 +235,8 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
         // existing `fan_out` → `WsRelaySink::emit` → WS frame → store pipeline.
         "create_session" => {
             // Trusting a folder lets the agent run what the folder configures.
-            let trusts = req.payload["trustWorkspace"] == true;
+            // Serde also reads a struct from an array, which has no named field.
+            let trusts = req.payload["trustWorkspace"] == true || req.payload.is_array();
             match trusts.then(|| approve_capability_refusal(&id, env)).flatten() {
                 Some(refusal) => refusal,
                 None => {
@@ -430,7 +431,7 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
         "logout_agent" => handle_logout_agent(id, &req.payload, acp).await,
         "delete_agent_session" => handle_delete_agent_session(id, &req.payload, acp).await,
         "respond_elicitation" => {
-            if crate::acp::vendor::approves(&req.payload["content"]) {
+            if req.payload.is_array() || crate::acp::vendor::approves(&req.payload["content"]) {
                 if let Some(refusal) = approve_capability_refusal(&id, env) {
                     return refusal;
                 }

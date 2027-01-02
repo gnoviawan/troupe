@@ -777,6 +777,8 @@ fn only_a_device_sign_in_replaces_the_browser_dialog() {
 fn trust_and_plan_approval_count_as_approvals() {
     assert!(approves(&json!({ "troupe_folder_trust": "trust" })));
     assert!(approves(&json!({ "troupe_plan_review": "approve" })));
+    assert!(approves(&json!({ "troupe_folder_trust": " trust " })));
+    assert!(approves(&json!({ "troupe_plan_review": "approve\n" })));
     assert!(!approves(&json!({ "troupe_plan_review": "reject" })));
     assert!(!approves(&Value::Null));
 }

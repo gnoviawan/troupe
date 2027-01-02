@@ -196,7 +196,10 @@ impl crate::web::EventSink for Shim {
 
 /// Whether an answer to a translated form trusts a folder or approves a plan.
 pub(crate) fn approves(content: &Value) -> bool {
-    content[ask::TRUST_FIELD] == "trust" || content[ask::PLAN_FIELD] == "approve"
+    // Read as the answer itself is read, so padding cannot slip past.
+    let answered =
+        ask::Answered::of(&json!({ "result": { "action": "accept", "content": content } }));
+    ask::trusts(&answered) || ask::verdict(&answered) == ask::Verdict::Approve
 }
 
 const TRANSLATED: &str = "troupe/vendor";
