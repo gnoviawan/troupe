@@ -154,9 +154,10 @@ async fn a_reaction_comes_before_the_words_and_the_sign_never_shows() {
 #[tokio::test]
 async fn a_member_asked_by_name_may_react_and_is_told_to_answer() {
     let host = talk_on(8, &["ana", "ben"]).await;
-    let (ben, mut ben_ends) = host.holding("ben", 2);
+    let (ben, mut ben_ends) = host.holding("ben", 3);
     for (reply, text) in [
         ("<react 🙏/>\nI order them.", Some("I order them.")),
+        ("I order them.\n\n<react 🙏/>", Some("I order them.")),
         ("<react 🙏/>", None),
     ] {
         let turn = host.send("Two are left", &["ben"]).remove(0);
@@ -164,7 +165,7 @@ async fn a_member_asked_by_name_may_react_and_is_told_to_answer() {
         assert_eq!((turn.state, turn.quiet), (TurnState::Done, false));
         assert_eq!((emoji(&turn), turn.text.as_deref()), (Some("🙏"), text));
     }
-    assert_eq!(times(&ben, "You still have to answer in words."), 2);
+    assert_eq!(times(&ben, "You still have to answer in words."), 3);
     assert_eq!(times(&ben, PASS), 0, "he cannot pass");
 }
 
